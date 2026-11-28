@@ -1,4 +1,4 @@
-//! What the hook's tests share: a scratch `HOME`, and the hook binaries run on a payload.
+//! What the hook's tests share: a scratch `HOME`, the hook binaries run on a payload, and the event log's lock held.
 use std::{
     fs,
     io::Write,
@@ -49,4 +49,11 @@ pub(crate) fn feed(mut cmd: Command, payload: &serde_json::Value) -> Child {
         .write_all(payload.to_string().as_bytes())
         .unwrap();
     child
+}
+
+/// Holds the event log's lock as another writer would, with the log open to append, until dropped.
+pub(crate) fn hold(log: &Path) -> studio_hook::Locked {
+    studio_hook::locked(log, std::time::Duration::from_secs(1))
+        .unwrap()
+        .expect("the log's lock is free")
 }
