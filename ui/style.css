@@ -735,6 +735,7 @@ body.panel-open .map-empty { inset-inline-start: calc(var(--inset) + var(--panel
 .plate.draft:has(.plate-open:hover) { background: var(--plate); }
 .map-scan[aria-busy="true"] { cursor: progress; }
 .map-scan-note { margin: 0; font-size: var(--size-small); color: var(--muted); }
+.map-scan-label { font-size: var(--size-small); color: var(--muted); }
 .map-scan-pick { min-width: 0; font: inherit; font-size: var(--size-small); color: var(--fg); background: var(--raised); border: var(--hair) solid var(--field-edge);
                  border-radius: var(--radius-small); padding: var(--sp-1) var(--sp-2); }
 /* The card above the plates (#753): centred, in its own row, so it covers no plate; its button the one strong thing on the screen. */

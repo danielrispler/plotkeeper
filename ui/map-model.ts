@@ -187,7 +187,9 @@ export function draftTime(parts: number): string {
 
 /** One row of the scan's loose list: a folder's own files, or a parent row (#790) over the rows below it, which holds no files to give. */
 // The files a reader could read: a folder holding none of them is suggested to leave out of the map.
-const codeFile = /\.(dart|ts|tsx|mts|js|jsx|mjs|cjs|py|rs|go|kt|kts|java|swift|c|cc|cpp|h|hpp|cs|rb|php|sql|sh)$/;
+// The scan's list (`system-map/src/scan.rs`, `is_code`), hidden folders left out as it leaves them.
+const codeFile = /\.(ts|tsx|js|jsx|mjs|cjs|go|py|rs|dart|java|kt|php|cs|rb|swift|c|h|cpp|cc|hpp|cxx|c\+\+|hh|hxx|h\+\+|inl|ipp|tcc|sql|sh|proto|html|css|vue|svelte)$/;
+const isCode = (file: string) => codeFile.test(file) && !file.split("/").slice(0, -1).some((folder) => folder.startsWith("."));
 
 export type LooseArea = { folder: string; label: string; files: string[]; code: number; muted: string | null; leave: boolean };
 
@@ -207,7 +209,7 @@ export function looseAreas(files: string[], parts: { name: string; paths: string
     const list = (byFolder.get(folder) ?? []).sort();
     const held = parts.filter((part) => part.paths.some((path) => path.startsWith(folder))).map((part) => part.name);
     const muted = !folder ? "Leaving out the root would leave out the whole repository" : held.length ? `Leaving out ${folder} would leave out the files of ${listed(held)}` : null;
-    const code = list.filter((file) => codeFile.test(file)).length;
+    const code = list.filter(isCode).length;
     return { folder, label: folder ? folder.slice(0, -1) : "Root files", files: list, code, muted, leave: !muted && code === 0 };
   });
 }

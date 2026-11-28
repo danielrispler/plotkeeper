@@ -436,6 +436,8 @@ test("the loose files are offered by top-level folder, a folder with no code sug
     [["src/index.ts", "src/x/deep/y.ts", "README.md"], [], [["Root files", 0, root, false], ["src", 2, null, false]]],
     // A folder with no code is suggested to leave out, hidden ones too; one code file keeps a folder among the code.
     [[".claude/settings.json", ".claude/skills/a/s.md", "assets/icon.png", "tool/run.sh", "tool/notes.md"], [], [[".claude", 0, null, true], ["assets", 0, null, true], ["tool", 1, null, false]]],
+    // Code is what the scan counts as code: an .html folder is code, and a script in a hidden folder is not, as the scan does not read it.
+    [[".github/scripts/x.sh", "web/index.html"], [], [[".github", 0, null, true], ["web", 1, null, false]]],
     // Leaving out a folder that holds a part's path is muted, and never suggested; the server refuses it too.
     [["src/index.ts", "docs/api.md", "wiki/a.md"], parts, [["docs", 0, "Leaving out docs/ would leave out the files of Docs", false], ["src", 1, "Leaving out src/ would leave out the files of App and Lib", false], ["wiki", 0, null, true]]],
   ];

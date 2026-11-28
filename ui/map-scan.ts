@@ -15,10 +15,11 @@ import type { MapScan, MapState, ScanEdit } from "./types.js";
 
 type Doc = Extract<MapDoc, { ok: true }>;
 /**
- * What the scan screen's presses do: `edit` sends one edit to the server, and `note` is why the last one did not apply, or null; `draft`
+ * What the scan screen's presses do: `edit` sends one edit to the server, `redraw` draws the screen again with no edit, and `note` is why the
+ * last edit did not apply, or null; `draft`
  * starts the drafting run from the skeleton as the edits leave it (#763), and `refused` is why the last start was refused, or null.
  */
-export type ScanActs = { edit: (edit: ScanEdit) => void; note: string | null; draft: () => void; refused: string | null };
+export type ScanActs = { edit: (edit: ScanEdit) => void; redraw: () => void; note: string | null; draft: () => void; refused: string | null };
 
 // The gutter kept around the plates when they are fitted to the canvas: `--map-gutter` in tokens.css.
 const gutter = 32;
@@ -34,6 +35,8 @@ let panelFocus: string | null = null;
 const canvasOf = new WeakMap<HTMLElement, MapScan>();
 // The folders the person kept in the map against the leave-out suggestion, as "<project> <folder>".
 const kept = new Set<string>();
+// What the latest draw offered to leave out: a kept button's press reads it, since `patch` keeps the first draw's listener.
+let latest: { leave: LooseArea[]; copies: { path: string }[] } = { leave: [], copies: [] };
 
 // A plate's actions: Merge into… the other parts, and Split by subfolders, muted with a reason when its folders have none to split by.
 function plateActions(menu: HTMLElement, doc: Doc, scan: MapScan, id: string, acts: ScanActs) {
@@ -247,12 +250,23 @@ function chip(name: string, words: string, button: HTMLButtonElement, out = fals
   return node;
 }
 
-// A chip's ×, which keeps `folder` in the map against the suggestion; `edit` changes nothing, and its answer draws the chip away.
-function keepButton(state: MapState, folder: string, words: string, edit: ScanEdit, acts: ScanActs): HTMLButtonElement {
+// A chip's ×, which keeps `folder` in the map against the suggestion: a folder needs no edit, and the redraw moves it among the code; a copy's
+// `edit` unticks what is unticked already, and its answer draws the chip away.
+const body = () => document.getElementById("map-body") ?? document.body;
+function keepButton(state: MapState, folder: string, words: string, edit: ScanEdit | null, acts: ScanActs): HTMLButtonElement {
   const keep = pressable(text("button", "×", "btn map-scan-chip-x"), null, () => {
     kept.add(`${state.project} ${folder}`);
-    panelFocus = "leave all";
-    acts.edit(edit);
+    const focus = () => {
+      const open = body().querySelector(".map-scan-drawer:popover-open");
+      (open?.querySelector<HTMLElement>("[data-focus='leave all']") ?? open?.querySelector<HTMLElement>(".map-scan-close"))?.focus({ preventScroll: true });
+    };
+    if (edit) {
+      panelFocus = "leave all";
+      acts.edit(edit);
+    } else {
+      acts.redraw();
+      focus();
+    }
   });
   keep.dataset.key = `scan keep ${folder}`;
   keep.setAttribute("aria-label", `Keep ${folder} in the map`);
@@ -265,7 +279,7 @@ function leaveSection(state: MapState, leave: LooseArea[], copies: { path: strin
   if (!leave.length && !copies.length) return null;
   const chips = text("div", "", "map-scan-chips");
   for (const area of leave) {
-    const keep = keepButton(state, area.folder, `Keep ${area.folder} in the map: it moves down among the folders to give a part`, { kind: "ignore-folder", folder: area.folder, ignored: false }, acts);
+    const keep = keepButton(state, area.folder, `Keep ${area.folder} in the map: it moves down among the folders to give a part`, null, acts);
     chips.append(chip(area.label, filesWord(area.files.length), keep));
   }
   for (const candidate of copies) {
@@ -274,10 +288,13 @@ function leaveSection(state: MapState, leave: LooseArea[], copies: { path: strin
   }
   const count = leave.length + copies.length;
   const all = pressable(text("button", count === 1 ? "Leave it out" : `Leave out these ${count}`, "btn primary map-scan-all"), null, () => {
-    const first = leave[0]?.folder ?? copies[0]?.path;
+    const now = latest;
+    // A second press while the first one's edits are on their way sends nothing again.
+    latest = { leave: [], copies: [] };
+    const first = now.leave[0]?.folder ?? now.copies[0]?.path;
     panelFocus = first ? `undo ${first}` : null;
-    for (const area of leave) acts.edit({ kind: "ignore-folder", folder: area.folder, ignored: true });
-    for (const candidate of copies) acts.edit({ kind: "ignore", folder: candidate.path, ignored: true });
+    for (const area of now.leave) acts.edit({ kind: "ignore-folder", folder: area.folder, ignored: true });
+    for (const candidate of now.copies) acts.edit({ kind: "ignore", folder: candidate.path, ignored: true });
   });
   all.dataset.key = "scan leave all";
   all.dataset.focus = "leave all";
@@ -299,14 +316,22 @@ function giveSection(doc: Doc, give: LooseArea[], acts: ScanActs): HTMLElement |
     pick.id = `map-scan-give-${i}`;
     pick.name = "part";
     pick.dataset.focus = `give ${area.folder}`;
-    pick.append(Object.assign(text("option", "Leave as is"), { value: "-" }), Object.assign(text("option", "New part"), { value: "" }), ...doc.parts.map((part) => Object.assign(text("option", part.name), { value: part.id })));
+    pick.dataset.files = JSON.stringify(area.files);
+    pick.dataset.folder = area.folder;
+    const out = area.muted ? [] : [Object.assign(text("option", "Leave out of the map"), { value: "out" })];
+    pick.append(Object.assign(text("option", "Leave as is"), { value: "-" }), Object.assign(text("option", "New part"), { value: "" }), ...doc.parts.map((part) => Object.assign(text("option", part.name), { value: part.id })), ...out);
     const label = text("label", `Part for ${area.label}`, "visually-hidden");
     label.htmlFor = pick.id;
+    // The row's files and folder are read from the picker, so a picker `patch` keeps sends what the latest draw listed.
     pick.addEventListener("change", () => {
       if (pick.value === "-") return;
-      const next = give[i + 1] ?? give[i - 1];
-      panelFocus = next ? `give ${next.folder}` : null;
-      acts.edit({ kind: "home", files: area.files, part: pick.value || null });
+      const picks = [...(pick.closest(".map-scan-sec")?.querySelectorAll<HTMLSelectElement>(".map-scan-pick") ?? [])];
+      const at = picks.indexOf(pick);
+      const next = picks[at + 1] ?? picks[at - 1];
+      panelFocus = next?.dataset.focus ?? null;
+      const folder = pick.dataset.folder ?? "";
+      if (pick.value === "out") acts.edit({ kind: "ignore-folder", folder, ignored: true });
+      else acts.edit({ kind: "home", files: JSON.parse(pick.dataset.files ?? "[]") as string[], part: pick.value || null });
     });
     row.append(what, label, pick);
     return row;
@@ -315,20 +340,19 @@ function giveSection(doc: Doc, give: LooseArea[], acts: ScanActs): HTMLElement |
 }
 
 // "Left out": the folders left out and the copies ticked, each with Undo, which puts its files back among the loose ones.
-function goneSection(state: MapState, scan: MapScan, acts: ScanActs): HTMLElement | null {
+function goneSection(scan: MapScan, acts: ScanActs): HTMLElement | null {
   const gone = [...ignoredFolders(scan).map((folder) => ({ folder, copy: false })), ...scan.ignore_candidates.filter((c) => c.ticked).map((c) => ({ folder: c.path, copy: true }))];
   if (!gone.length) return null;
   const chips = text("div", "", "map-scan-chips");
   for (const { folder, copy } of gone) {
     const undo = pressable(text("button", "Undo", "btn map-scan-chip-x"), null, () => {
       panelFocus = "leave all";
-      kept.add(`${state.project} ${folder}`);
       acts.edit(copy ? { kind: "ignore", folder, ignored: false } : { kind: "ignore-folder", folder, ignored: false });
     });
     undo.dataset.key = `scan undo ${folder}`;
     undo.dataset.focus = `undo ${folder}`;
     undo.setAttribute("aria-label", `Put ${folder} back in the map`);
-    hint(undo, `Put the files of ${folder} back among the loose ones`);
+    hint(undo, copy ? `Put ${folder} back in the map, as the scan proposed it` : `Put the files of ${folder} back among the loose ones`);
     chips.append(chip(folder.replace(/\/$/, ""), "", undo, true));
   }
   return section("scan gone", `Left out (${gone.length})`, null, [chips]);
@@ -339,8 +363,9 @@ function adjustBody(state: MapState, doc: Doc, scan: MapScan, acts: ScanActs): N
   const areas = looseAreas([...scan.loose_files, ...scan.loose_tests], doc.parts);
   const isKept = (folder: string) => kept.has(`${state.project} ${folder}`);
   const leave = areas.filter((area) => area.leave && !isKept(area.folder));
-  const give = areas.filter((area) => !leave.includes(area) && (area.folder || area.code));
+  const give = areas.filter((area) => !leave.includes(area));
   const copies = scan.ignore_candidates.filter((candidate) => !candidate.ticked && !isKept(candidate.path));
+  latest = { leave, copies };
   const nodes: Node[] = [text("p", "Optional. The draft works without this.", "map-scan-sub")];
   if (acts.note) {
     const note = text("p", `That change did not apply: ${acts.note}. Try it again, or draft the map as it is.`, "map-scan-why");
@@ -348,7 +373,7 @@ function adjustBody(state: MapState, doc: Doc, scan: MapScan, acts: ScanActs): N
     note.setAttribute("role", "status");
     nodes.push(note);
   }
-  nodes.push(...[leaveSection(state, leave, copies, acts), giveSection(doc, give, acts), goneSection(state, scan, acts)].filter((node) => node !== null));
+  nodes.push(...[leaveSection(state, leave, copies, acts), giveSection(doc, give, acts), goneSection(scan, acts)].filter((node) => node !== null));
   const languages = languagesLine(scan.read_languages, scan.unread_languages);
   const foot = text("div", "", "map-scan-foot");
   foot.dataset.key = "scan foot";
@@ -409,7 +434,7 @@ export function drawScan(body: HTMLElement, state: MapState, scan: MapScan, acts
     if (kept) patch(kept, [...panel.childNodes]);
     // A kept box the person ticked says the skeleton's tick again, as an edit that did not apply leaves it.
     // A picker the person changed shows the skeleton's choice again, as a change that did not apply leaves it.
-    for (const pick of drawn.querySelectorAll<HTMLSelectElement>(".map-scan-pick")) pick.value = "-";
+    for (const pick of drawn.querySelectorAll<HTMLSelectElement>(".map-scan-drawer .map-scan-pick")) pick.value = "-";
   } else {
     const screen = text("div", "", "map-scan scan-card");
     screen.dataset.key = key;

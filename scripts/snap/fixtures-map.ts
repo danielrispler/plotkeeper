@@ -1031,8 +1031,9 @@ export const mapScanIgnore = (): Fixture =>
     map_scan_edit: mapScanOf({ map: leftOut, loose_files: docsFiles.slice(2), loose_tests: [], ignore_candidates: [{ path: "reference-copy/", ticked: true }, { path: "vendor/", ticked: true }] }),
   });
 /**
- * A loose folder given a part in the Adjust drawer (#753, story 8): tests/'s picker sends `home` with its files and the part chosen as soon as
- * it changes, with no Add to press; the answer leaves src/ alone among the rows, the focus on its picker.
+ * A loose folder given a part in the Adjust drawer (#753, story 8): docs/'s × keeps it in the map with no edit sent, moving it among the rows
+ * with the focus on Leave out; src/, whose leaving out would take the parts' files, offers no "Leave out of the map", tests/ does. tests/'s
+ * picker sends `home` with its files and the part chosen as soon as it changes, with no Add to press; the answer leaves src/ and docs/.
  */
 export const mapScanGive = (): Fixture =>
   mapBaseOf(`
@@ -1049,23 +1050,32 @@ export const mapScanGive = (): Fixture =>
     await wait(100);
     const drawer = side.querySelector(".map-scan-drawer:popover-open");
     if (!drawer) return log("snap:fail Adjust parts opens no drawer");
+    const names = () => [...drawer.querySelectorAll(".map-scan-row .map-scan-name")].map((c) => c.textContent);
+    const keep = drawer.querySelector("[aria-label='Keep docs/ in the map']");
+    if (!keep) return log("snap:fail docs/ has no × to keep it");
+    keep.click();
+    await wait(200);
+    if (window.__sent.length) log("snap:fail keeping docs/ sent an edit: " + JSON.stringify(window.__sent));
+    if (JSON.stringify(names()) !== JSON.stringify(["docs", "src", "tests"])) log("snap:fail docs/ is not among the rows after its ×: " + JSON.stringify(names()));
+    if (document.activeElement !== drawer.querySelector(".map-scan-all")) log("snap:fail focus is not on Leave out after the ×, but on " + document.activeElement?.outerHTML.slice(0, 80));
     if (drawer.querySelector(".map-scan-row button")) log("snap:fail a row to give a part has a button to press");
-    const pick = [...drawer.querySelectorAll(".map-scan-row")].find((row) => row.querySelector(".map-scan-name").textContent === "tests")?.querySelector("select");
-    if (!pick) return log("snap:fail tests/ has no part picker");
+    const pickOf = (name) => [...drawer.querySelectorAll(".map-scan-row")].find((row) => row.querySelector(".map-scan-name").textContent === name)?.querySelector("select");
+    const outs = (name) => [...(pickOf(name)?.options ?? [])].some((o) => o.value === "out");
+    if (outs("src") || !outs("tests")) log("snap:fail Leave out of the map is offered on src/ or missing on tests/");
+    const pick = pickOf("tests");
     pick.focus();
     pick.value = "lib";
     pick.dispatchEvent(new Event("change"));
     await wait(300);
     const sent = window.__sent[0];
     if (sent?.edit?.kind !== "home" || sent.edit.part !== "lib" || JSON.stringify(sent.edit.files) !== JSON.stringify(["tests/app.test.ts"])) log("snap:fail the picker sent " + JSON.stringify(sent));
-    const rows = [...drawer.querySelectorAll(".map-scan-row .map-scan-name")].map((c) => c.textContent);
-    if (JSON.stringify(rows) !== JSON.stringify(["src"])) log("snap:fail the rows after giving tests/ a part: " + JSON.stringify(rows));
-    if (document.activeElement !== drawer.querySelector(".map-scan-pick")) log("snap:fail focus is not on src/'s picker, but on " + document.activeElement?.outerHTML.slice(0, 80));
+    if (JSON.stringify(names()) !== JSON.stringify(["docs", "src"])) log("snap:fail the rows after giving tests/ a part: " + JSON.stringify(names()));
+    if (document.activeElement !== pickOf("src")) log("snap:fail focus is not on src/'s picker, but on " + document.activeElement?.outerHTML.slice(0, 80));
     frame("after giving tests/ a part");
     log("base ok");`, {
     map_state: mapState({ status: "none", source: null, from: null }),
-    map_scan: mapScanOf(),
-    map_scan_edit: mapScanOf({ loose_tests: [] }),
+    map_scan: mapScanOf({ loose_files: docsFiles }),
+    map_scan_edit: mapScanOf({ loose_files: docsFiles, loose_tests: [] }),
   });
 /** Draft the map muted when `claude` is not found (#753, story 12): aria-disabled with its one-line reason, a press starts nothing, and the copy-prompt's opener leads, as the card's strong button. */
 export const mapScanNoClaude = (): Fixture =>
