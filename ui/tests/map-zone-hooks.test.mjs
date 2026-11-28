@@ -204,3 +204,80 @@ test("opening flies the frame and each part out of the closed plate for 200 ms, 
   assert.deepEqual(flown, [], "reduced motion");
   reduce = false;
 });
+
+// The two zones' map as a PR's Map diff draws it (spec #834, "PR briefs and the Map diff"): today's map with a link inside win and one from
+// srv to win, a gone zone with no part left in it, and the diff's tags.
+const diffOf = (tags) => {
+  const file = JSON.parse(twoZones);
+  file.zones.push({ id: "old", name: "Old zone", caption: "Gone now", purpose: "Held what moved." });
+  file.links.push({ id: "sheet-hook", from: "sheet", to: "hook", kind: "import" }, { id: "install-sheet", from: "install", to: "sheet", kind: "import" });
+  return { pr: 7, base: "a", head: "b", source: JSON.stringify(file), parts: {}, zones: { old: "removed" }, actors: {}, laws: {}, lines: [], ...tags };
+};
+const lineAt = (line) => ["x1", "y1", "x2", "y2"].map((name) => line.getAttribute(name));
+
+test("a playing brief opens the zones it needs unsaved, draws its hops' and the diff's links exactly so its light and Ratify's rows find them, and gives the open set back", async () => {
+  /** @type {any} */ (globalThis).CSS = { escape: (/** @type {string} */ id) => id };
+  const { setBrief } = await import("../../dist/map.js");
+  const { runLight } = await import("../../dist/map-brief-light.js");
+  const { lightsMark } = await import("../../dist/map-ratify.js");
+  await showZones({ open: ["win"] });
+  const saved = () => calls.filter(([command]) => command === "map_set_open" || command === "map_save_positions");
+  calls.length = 0;
+  // Install moved zones (an edited part) and page-server is a new line; the brief hops along sheet-hook, inside win, and page-server,
+  // across; a Ratify row names the link install-sheet.
+  const diff = diffOf({ parts: { install: "edited" }, lines: [{ ends: ["page", "server"], change: "added" }] });
+  setBrief(diff, { parts: ["page"], links: ["sheet-hook", "page-server"], marks: ["line:install|sheet"] });
+  let canvas = get("map-body");
+  assert.deepEqual(canvas.querySelectorAll(".zone-frame").map((frame) => frame.getAttribute("data-id")), ["srv", "win"], "srv opened for the brief");
+  assert.equal(canvas.querySelector('.plate[data-id="install"]')?.className.includes("d-edited"), true, "a part whose zone changed is Edited");
+  assert.deepEqual(saved(), [], "opening for the brief saves nothing");
+  const exact = canvas.querySelectorAll(".link.exact");
+  assert.deepEqual(exact.map((line) => ["data-link", "data-from", "data-mark", "class"].map((name) => line.getAttribute(name))), [
+    ["page-server", "page", "line:page|server", "link exact d-added"],
+    ["sheet-hook", "sheet", "line:hook|sheet", "link exact"],
+    ["install-sheet", "install", "line:install|sheet", "link exact"],
+  ]);
+  // The light runs each hop from its first end along its exact line: sheet-hook backwards from hook, page-server from page.
+  reduce = true;
+  const view = /** @type {any} */ ((await import("../../dist/map.js")).currentMap());
+  await runLight(view, [["sheet-hook", true], ["page-server", false]]);
+  reduce = false;
+  const trails = canvas.querySelectorAll(".light-trail").map(lineAt);
+  const [across, inside] = [lineAt(exact[0]), lineAt(exact[1])];
+  assert.deepEqual(trails, [[inside[2], inside[3], inside[0], inside[1]], across]);
+  // Ratify's rows light the part inside the opened zone, the link's exact line and a zone's frame.
+  const lit = (mark) => {
+    const row = /** @type {any} */ (new El("li"));
+    lightsMark(row, mark, () => get("map-body"));
+    row.listeners.pointerenter();
+    const marks = get("map-body").querySelectorAll(".ratify-lit").map((node) => node.getAttribute("data-id") ?? node.getAttribute("data-link"));
+    row.listeners.pointerleave();
+    return marks;
+  };
+  assert.deepEqual([lit("part:install"), lit("line:install|sheet"), lit("zone:win")], [["install"], ["install-sheet"], ["win"]]);
+  // Closing the brief gives back the open set it found.
+  setBrief(null, null);
+  canvas = get("map-body");
+  assert.deepEqual(canvas.querySelectorAll(".zone-frame").map((frame) => frame.getAttribute("data-id")), ["win"]);
+  assert.deepEqual(canvas.querySelectorAll(".link.exact"), []);
+  assert.deepEqual(shown.user.open, ["win"]);
+  assert.deepEqual(saved(), []);
+});
+
+test("the Map diff marks a zone New, Gone or Edited, closed or open, with its class and the word its button reads first; a gone zone's spot is not saved, and it has no +", async () => {
+  const { setBrief } = await import("../../dist/map.js");
+  await showZones({ open: ["srv"] });
+  calls.length = 0;
+  setBrief(diffOf({ zones: { srv: "edited", win: "added", old: "removed" } }), { parts: [], links: [], marks: [] });
+  const canvas = get("map-body");
+  const drawn = [...canvas.querySelectorAll(".plate.zone"), ...canvas.querySelectorAll(".zone-frame")];
+  assert.deepEqual(drawn.map((node) => [node.getAttribute("data-id"), node.className, node.querySelector(".plate-open").text]), [
+    ["win", "plate zone d-added", "NewWindowThe page2 parts"],
+    ["old", "plate zone d-removed", "GoneOld zoneGone now0 parts"],
+    ["srv", "zone-frame d-edited", "EditedServer crateThe Rust server2 parts"],
+  ]);
+  assert.deepEqual(calls.filter(([command]) => command === "map_save_positions"), [], "a ghost's spot is not saved");
+  assert.equal(drawn[1].querySelector(".zone-toggle"), null, "a gone zone has no + to open");
+  setBrief(null, null);
+  assert.deepEqual(get("map-body").querySelectorAll(".plate-tag"), [], "closing the brief takes the marks away");
+});
