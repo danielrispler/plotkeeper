@@ -24,7 +24,7 @@
 import { logStop, reviewNode, reviewOf } from "./stop-rules.js";
 import { availability, confirmed, element, failure, hint, invoke, isUnavailable, keyed, listen, mark, messageOf, newest, pageStore, patch, pressable, svg, text } from "./dom.js";
 import { cameraRig, type CameraRig, fitCamera, panTo, revealPan, zoomAt } from "./map-camera.js";
-import { type Box, brokenParts, brokenText, counted, draftPrompt, dragMove, dragStart, effectiveTier, escapeMap, type Drag, flights, focusLines, frameSize, insideSpots, openSpots, type Law, type Layer, type LayerName, type MapDoc, askedProject, startProject, switchProject, wasRemoved, parseMap, type Part, type Point, placement, plateSize, plateTitle, type Size, sizeOf, lineTag, markPoints, readingOrder, rimPoint, rolledLines, type Scrub, tagWord, type Tier, type Zone, zoneOf } from "./map-model.js";
+import { type Box, brokenParts, brokenText, counted, draftPrompt, dragMove, dragStart, effectiveTier, escapeMap, type Drag, arrangeInside, flights, focusLines, frameSize, insideSpots, openSpots, type Law, type Layer, type LayerName, type MapDoc, askedProject, startProject, switchProject, wasRemoved, parseMap, type Part, type Point, placement, plateSize, plateTitle, type Size, sizeOf, lineTag, markPoints, readingOrder, rimPoint, rolledLines, type Scrub, tagWord, type Tier, type Zone, zoneOf } from "./map-model.js";
 import { copyButton } from "./copy-button.js";
 import { askKeep, drawKeep, startKeep } from "./map-keep.js";
 import { type DraftField, drawDraft, openingWords, replaceAsked } from "./map-draft.js";
@@ -835,7 +835,7 @@ function placeAll(state: MapState, doc: LoadedMap, past: Scrub | null, shown: Ma
 
 // A part's plate: its tier and fog, its laws' marks and a broken law's, and its button. A past commit's parts get no fog or broken-law
 // mark.
-function plateNode(part: Part, current: MapView, links: SVGElement, fit: () => void): HTMLElement {
+function plateNode(part: Part, current: MapView, links: SVGElement, fit: () => void, nested?: Nested): HTMLElement {
   const { state, doc, scrub: past } = current;
   const tier = effectiveTier(part, state.user.tiers);
   // Fog under Daniel's effective tier, as the server worked it out (`fog.rs`); a part not listed is clear.
@@ -870,7 +870,7 @@ function plateNode(part: Part, current: MapView, links: SVGElement, fit: () => v
   hint(open, plateTitle(part));
   const context: PlateContext = { view: current, part, tier, plate, fog, marks, chips };
   plateHooks.forEach((hook) => hook(context));
-  grab(plate, part.id, current, links, fit, () => clickHooks.forEach((hook) => hook(context)));
+  grab(plate, part.id, current, links, fit, () => clickHooks.forEach((hook) => hook(context)), plate, undefined, nested);
   pointable(plate, part.id, current, links);
   return plate;
 }
@@ -939,6 +939,36 @@ function frameNode(zone: Zone, current: MapView, links: SVGElement, fit: () => v
   return frame;
 }
 
+// A part of the open zone `zone` dragged inside its frame (ticket #841): the frame grows past its right and bottom edges, and the zone's spot
+// moves with it so the frame's corner stays still. The part's spot inside it and the zone's spot are saved when it is let go.
+function arrangement(current: MapView, zone: string, part: string, frame: () => HTMLElement | undefined, follow: (to: Point) => void): Nested {
+  return {
+    move(to) {
+      const spot = current.positions[zone];
+      if (!spot) return;
+      const moved = arrangeInside(spot, current.inside[zone] ?? {}, part, to);
+      current.inside[zone] = moved.inside;
+      current.positions[zone] = moved.spot;
+      Object.assign(current.positions, openSpots(moved.spot, moved.inside));
+      const [node, size] = [frame(), drawnSize(current, zone)];
+      if (node) {
+        node.style.width = `${size.w}px`;
+        node.style.height = `${size.h}px`;
+        place(node, moved.spot);
+      }
+      follow(moved.spot);
+    },
+    save() {
+      const [spot, at] = [current.positions[zone], current.inside[zone]?.[part]];
+      if (current.scrub || !spot || !at) return;
+      current.state.user.positions = { ...current.state.user.positions, [zone]: [spot.x, spot.y] };
+      invoke("map_save_positions", { project: current.project, positions: { [zone]: [spot.x, spot.y] } }).catch(failure("map_save_positions"));
+      current.state.user.inside = { ...current.state.user.inside, [zone]: { ...current.state.user.inside?.[zone], [part]: [at.x, at.y] } };
+      invoke("map_save_inside", { project: current.project, inside: { [zone]: { [part]: [at.x, at.y] } } }).catch(failure("map_save_inside"));
+    },
+  };
+}
+
 // The plates and labels of `current`, by id, each at its spot: the parts outside a zone and the zones, closed or open, in reading order, so
 // Tab walks them top to bottom, then left to right, then the actors; an open zone's frame is followed by its parts.
 function drawnNodes(current: MapView, links: SVGElement, fit: () => void): Map<string, HTMLElement> {
@@ -956,15 +986,18 @@ function drawnNodes(current: MapView, links: SVGElement, fit: () => void): Map<s
     else if (zone && current.open.has(id)) {
       // An open zone's parts follow its header, in their own reading order.
       const inner = new Map(partsOf(current, id).map((each) => [each.id, each]));
-      const plates = readingOrder(Object.fromEntries([...inner.keys()].flatMap((each) => (positions[each] ? [[each, positions[each]]] : [])))).flatMap((each) => {
-        const held = inner.get(each);
-        return held ? [[each, plateNode(held, current, links, fit)] as const] : [];
-      });
+      let frame: HTMLElement | undefined;
       const follow = (to: Point) => {
         const spots = openSpots(to, current.inside[id] ?? {});
         for (const [each, plate] of plates) if (spots[each]) place(plate, spots[each]);
       };
-      nodes.set(id, frameNode(zone, current, links, fit, follow));
+      const arranging = (part: string) => arrangement(current, id, part, () => frame, follow);
+      const plates = readingOrder(Object.fromEntries([...inner.keys()].flatMap((each) => (positions[each] ? [[each, positions[each]]] : [])))).flatMap((each) => {
+        const held = inner.get(each);
+        return held ? [[each, plateNode(held, current, links, fit, arranging(each))] as const] : [];
+      });
+      frame = frameNode(zone, current, links, fit, follow);
+      nodes.set(id, frame);
       for (const [each, plate] of plates) nodes.set(each, plate);
     } else if (zone) nodes.set(id, zoneNode(zone, current, links, fit));
   }
@@ -1086,19 +1119,22 @@ function pan(canvas: HTMLElement) {
   }, { passive: false });
 }
 
+/** A part of an open zone being dragged inside its frame (ticket #841): `move` to a world centre, `save` once let go. */
+type Nested = { move: (to: Point) => void; save: () => void };
+
 // A press on a plate or label, which becomes a drag only past the threshold: a plate then follows the pointer and its place is
 // saved when it is let go; a press that never moved is a click, which `click` handles, and one that did swallows its click. A press on
 // an open zone's header moves its frame, `moved`, and `follow` moves the parts in it; a closed zone's parts are drawn in its place.
-function grab(node: HTMLElement, id: string, current: MapView, links: Element, fit: () => void, click: () => void, moved: HTMLElement = node, follow?: (to: Point) => void) {
+function grab(node: HTMLElement, id: string, current: MapView, links: Element, fit: () => void, click: () => void, moved: HTMLElement = node, follow?: (to: Point) => void, nested?: Nested) {
   let drag: Drag | null = null;
   let swallow = false;
   // The drag runs on the screen, so its threshold is in screen pixels whatever the zoom; the plate's place is that over the scale.
   let scale = 1;
   node.addEventListener("pointerdown", (event) => {
     // A press on a control on the plate, such as a session badge, is the control's: capturing it here would give its click to the plate.
-    // The part's own open button is the plate's, so a press on its text still drags (#460). A part in an open zone stays where it sits
-    // inside its frame, its press still its own click: moving it inside the frame is #841's.
-    if (event.button !== 0 || id in current.zoneOf || (event.target as Element).closest("button:not(.plate-open)")) return;
+    // The part's own open button is the plate's, so a press on its text still drags (#460). A part in an open zone drags only inside
+    // its frame, `nested`; one in a closed zone has no plate.
+    if (event.button !== 0 || (id in current.zoneOf && !nested) || (event.target as Element).closest("button:not(.plate-open)")) return;
     scale = rig?.shown().scale ?? 1;
     const at = current.positions[id];
     if (!at) return;
@@ -1112,13 +1148,16 @@ function grab(node: HTMLElement, id: string, current: MapView, links: Element, f
     if (!step.to) return;
     const half = drawnSize(current, id);
     const to = { x: Math.max(half.w / 2, step.to.x / scale), y: Math.max(half.h / 2, step.to.y / scale) };
-    current.positions[id] = to;
-    // A zone's parts follow it: in its frame when it is open, else in its place.
-    if (current.open.has(id)) Object.assign(current.positions, openSpots(to, current.inside[id] ?? {}));
-    else for (const [part, zone] of Object.entries(current.zoneOf)) if (zone === id) current.positions[part] = to;
+    if (nested) nested.move({ x: step.to.x / scale, y: step.to.y / scale });
+    else {
+      current.positions[id] = to;
+      // A zone's parts follow it: in its frame when it is open, else in its place.
+      if (current.open.has(id)) Object.assign(current.positions, openSpots(to, current.inside[id] ?? {}));
+      else for (const [part, zone] of Object.entries(current.zoneOf)) if (zone === id) current.positions[part] = to;
+      place(moved, to);
+      follow?.(to);
+    }
     moved.classList.add("dragging");
-    place(moved, to);
-    follow?.(to);
     fit();
     drawLinks(links, current);
   });
@@ -1129,6 +1168,7 @@ function grab(node: HTMLElement, id: string, current: MapView, links: Element, f
     if (!done?.moved) return;
     swallow = true;
     if (current.scrub) return;
+    if (nested) return nested.save();
     const at = current.positions[id];
     if (!at) return;
     current.state.user.positions = { ...current.state.user.positions, [id]: [at.x, at.y] };
