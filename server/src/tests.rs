@@ -126,14 +126,9 @@ fn a_session_whose_agent_process_is_gone_gets_a_synthetic_end_and_ends() {
 fn the_servers_lines_wait_for_the_logs_lock_then_land_whole() {
     let dir = tempfile::tempdir().unwrap();
     let log = dir.path().join("events.jsonl");
-    let held = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(dir.path().join("events.lock"))
+    let held = studio_hook::locked(&log, std::time::Duration::from_secs(1))
+        .unwrap()
         .unwrap();
-    held.lock().unwrap();
     let lines = [
         serde_json::json!({ "session_id": "s1", "hook_event_name": "StudioRename", "studio_name": "a" }),
         serde_json::json!({ "session_id": "s1", "hook_event_name": "StudioPromptName", "studio_name": "b" }),

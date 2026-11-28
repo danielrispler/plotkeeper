@@ -51,15 +51,9 @@ pub(crate) fn feed(mut cmd: Command, payload: &serde_json::Value) -> Child {
     child
 }
 
-/// Holds the event log's lock, `events.lock` beside `log`, as another writer or a prune would, until dropped.
-pub(crate) fn hold(log: &Path) -> fs::File {
-    let lock = fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(log.with_file_name("events.lock"))
-        .unwrap();
-    lock.lock().unwrap();
-    lock
+/// Holds the event log's lock as another writer would, with the log open to append, until dropped.
+pub(crate) fn hold(log: &Path) -> studio_hook::Locked {
+    studio_hook::locked(log, std::time::Duration::from_secs(1))
+        .unwrap()
+        .expect("the log's lock is free")
 }
