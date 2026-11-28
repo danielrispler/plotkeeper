@@ -7,12 +7,15 @@
 // check writes its pid, worktree and start time to a temporary file there and hard-links it to a slot's name: the link
 // fails when the name exists, so exactly one check wins a slot, and a slot file is never seen half written.
 //
+// On macOS it also puts the real `git` ahead of `/usr/bin/git` on the command's PATH when that stub, which runs `xcrun` on
+// every call, would be found first (#803, `gitPath` below).
+//
 // The tests set the folder and the timing limits through `CHECK_SLOT_DIR`, `CHECK_SLOT_POLL_MS`, `CHECK_SLOT_TOUCH_MS`
 // and `CHECK_SLOT_STALE_MS`; they are not a setting.
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { closeSync, fstatSync, ftruncateSync, futimesSync, linkSync, mkdirSync, openSync, readFileSync, rmdirSync, statSync, unlinkSync, writeSync } from "node:fs";
 import { constants, homedir } from "node:os";
-import { join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 
 const SLOTS = ["1", "2"];
 const env = process.env;
@@ -217,12 +220,38 @@ const hold = async () => {
   }
 };
 
+/**
+ * The command's PATH. On macOS `/usr/bin/git` is a stub that asks `xcrun` for Xcode's or the Command Line Tools' `git` on
+ * every call, which more than doubles the cost of a short call; a check's tests make about 18,000 `git` calls, which were
+ * 78% of its test run's CPU (#803). When the stub is the first `git` on PATH, the folder of the `git` it forwards to goes
+ * right before `/usr/bin`. Every folder before `/usr/bin` keeps its place, and the folder's other tools pass over only
+ * `/usr/bin`'s stubs, which run those same tools. Any other first `git`, such as Homebrew's or a test's fake, is left first.
+ */
+const gitPath = (path = "") => {
+  if (process.platform !== "darwin") return path;
+  const folders = path.split(delimiter);
+  const first = folders.findIndex((folder) => {
+    try {
+      return statSync(join(folder, "git")).isFile();
+    } catch {
+      return false;
+    }
+  });
+  if (folders[first] !== "/usr/bin") return path;
+  try {
+    const real = execFileSync("xcrun", ["-f", "git"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 10_000 }).trim();
+    return real ? [...folders.slice(0, first), dirname(real), ...folders.slice(first)].join(delimiter) : path;
+  } catch {
+    return path;
+  }
+};
+
 const run = (mine) => {
   // Through the open file, so a slot that was taken back and is now another check's file is never touched.
   if (mine) setInterval(() => futimesSync(mine.fd, new Date(), new Date()), TOUCH_MS).unref();
   // No standard input: in a terminal the child's group is not the foreground one, and a read of the terminal from it, such
   // as nextest's key handler, would stop it with SIGTTIN.
-  child = spawn(command, args, { stdio: ["ignore", "inherit", "inherit"], detached: true });
+  child = spawn(command, args, { stdio: ["ignore", "inherit", "inherit"], detached: true, env: { ...env, PATH: gitPath(env.PATH) } });
   child.on("close", (code, signal) => {
     if (mine) release(mine);
     process.exit(code ?? statusOf(signal));

@@ -210,3 +210,35 @@ for (const { kind, code, make } of UNWRITABLE) {
     assert.equal(ran.stderr, `check: the check slot folder ${slots} can't be written (${code}), so this check runs without a slot\n`);
   });
 }
+
+// The `git` the wrapped command finds first on PATH (#803). On macOS `/usr/bin/git` is a stub that runs `xcrun` on every
+// call, so the wrapper puts the `git` it forwards to right before `/usr/bin`; any other first `git`, such as a test's fake,
+// stays first. The command prints its `git` and its PATH's first folder, which must keep its place.
+const xcodeGit = process.platform === "darwin" ? spawnSync("xcrun", ["-f", "git"], { encoding: "utf8" }).stdout.trim() : "";
+const GIT_ON_PATH = [
+  {
+    kind: "the macOS stub `/usr/bin/git`",
+    skip: !xcodeGit && "no xcrun git here",
+    path: (dir) => `${dir}:/usr/bin:/bin`,
+    want: (dir) => `${xcodeGit} ${dir}`,
+  },
+  {
+    kind: "a fake `git` before the stub",
+    path: (dir) => {
+      mkdirSync(join(dir, "bin"));
+      writeFileSync(join(dir, "bin/git"), "#!/bin/sh\n", { mode: 0o755 });
+      return `${join(dir, "bin")}:/usr/bin:/bin`;
+    },
+    want: (dir) => `${join(dir, "bin/git")} ${join(dir, "bin")}`,
+  },
+];
+
+for (const { kind, skip, path, want } of GIT_ON_PATH) {
+  test(`the wrapped command's git, with ${kind} first on PATH`, { skip }, () => {
+    const dir = scratch();
+    const env = { ...process.env, PATH: path(dir), CHECK_SLOT_DIR: join(dir, "slots") };
+    const ran = spawnSync(process.execPath, [script, "/bin/sh", "-c", 'git=$(command -v git); IFS=:; set -- $PATH; echo "$git $1"'], { cwd: dir, env, encoding: "utf8" });
+    assert.equal(ran.status, 0, ran.stderr);
+    assert.equal(ran.stdout.trim(), want(dir));
+  });
+}
