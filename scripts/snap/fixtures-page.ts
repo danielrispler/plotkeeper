@@ -730,16 +730,19 @@ export const cutTextStill = (): Fixture => ({
  * The held order (spec #659): while the pointer is in the list, a session that changed state keeps its row, with its new glyph, its group
  * keeps its place, a new session joins the end of its project's group, and the strip holds the same way; ⌘] and ↓ follow the order on
  * screen. The strip's flat list reads the sidebar's order, held or not. The pointer on a hint of the list's, which opens outside `.list`,
- * is still in the list, also once the hint's row is gone; when it leaves the hint for the map, the list and the strip take the real order. The pointer's moves are synthetic
- * events on `.list` and the hint.
+ * is still in the list, also once the hint's row is gone; when it leaves the hint for the map, the list and the strip take the real order. A
+ * subagent that starts under a session while held waits, so the row below it keeps its place, and shows once the pointer leaves (spec #820,
+ * item F). The pointer's moves are synthetic events on `.list` and the hint.
  */
 export const listHeld = (): Fixture => {
   const plotkeeper = { cwd: "/w/plotkeeper", project: "/w/plotkeeper" };
   const timburr = { cwd: "/w/timburr", project: "/w/timburr", folder_name: "timburr" };
+  // s2 runs one subagent from the start; a second starts under it once the pointer is back in the list.
+  const docs = { ...plotkeeper, agents: [subagent("w1", "Read the docs")] };
   const sessions = [
     session("s1", "Fix the hook", "running", plotkeeper),
     session("s3", "Running tracker", "running", timburr),
-    session("s2", "Write the docs", "your_turn", plotkeeper),
+    session("s2", "Write the docs", "your_turn", docs),
   ];
   // s3 and s2 now need you and s4 started: unheld, timburr's group goes first and s2 above s1. In the server's order, which is not the
   // sidebar's, so the strip shows which one it reads.
@@ -747,8 +750,11 @@ export const listHeld = (): Fixture => {
     session("s3", "Running tracker", "needs_you", timburr),
     session("s1", "Fix the hook", "running", plotkeeper),
     session("s4", "Review the PR", "running", plotkeeper),
-    session("s2", "Write the docs", "needs_you", plotkeeper),
+    session("s2", "Write the docs", "needs_you", docs),
   ];
+  const spawned = later
+    .filter(({ id }) => id !== "s1")
+    .map((s) => (s.id === "s2" ? { ...s, agents: [...s.agents, subagent("w2", "Check the links")] } : s));
   return {
     ...base,
     sessions,
@@ -800,6 +806,20 @@ export const listHeld = (): Fixture => {
       expect("the rows once the pointer left", rows(), "s3,s2,s4");
       expect("the headers once the pointer left", heads(), "timburr,plotkeeper");
       expect("the strip once the pointer left", strip(), "s3,s2,s4");
+      // Held again, w2 starts under s2: it waits, so s4, the row below s2's subagents, stays where it is; it shows once the pointer leaves.
+      const agents = () => [...document.querySelectorAll("#groups .row:not(.session-row)")].map((row) => row.dataset.key.trim()).join();
+      const top = () => document.querySelector('#groups .session-row[data-key="s4 "]')?.getBoundingClientRect().top;
+      expect("the subagents before", agents(), "s2 w1");
+      list.dispatchEvent(new PointerEvent("pointerenter"));
+      const before = top();
+      window.__snapEmit("sessions", ${JSON.stringify(spawned)});
+      await wait(200);
+      expect("the subagents while held", agents(), "s2 w1");
+      expect("s4's top once w2 started under the pointer", top(), before);
+      list.dispatchEvent(new PointerEvent("pointerleave"));
+      await wait(200);
+      expect("the subagents once the pointer left", agents(), "s2 w1,s2 w2");
+      if (!(top() > before)) log("snap:fail s4 did not move below w2 once the pointer left: " + top() + ", " + before);
       log("held ok");`,
     snapDone: "held ok",
   };

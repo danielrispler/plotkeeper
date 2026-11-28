@@ -10,7 +10,7 @@ import { logo, logoKey, noContextNote } from "./logos.js";
 import { age, code, cut, element, failure, glyphOnly, hint, invoke, keepOnly, keyed, patch, pressable, prose, revealsOnOpen, text, unhint, unseenWords } from "./dom.js";
 import { askAnchor, asked } from "./ask.js";
 import { askFor, openDecision } from "./answer.js";
-import { rendered } from "./markdown.js";
+import { rendered, renderedInline } from "./markdown.js";
 import { drawSidebar } from "./list.js";
 import { agentState, sessionName, showsLanded } from "./list-model.js";
 import { briefNodes, briefSlots } from "./cards.js";
@@ -211,12 +211,13 @@ export function subagentHistory(session: Pick<Session, "agents" | "capabilities"
     }));
 }
 
-// A subagent's entry in the turn that ran it; its click opens that subagent.
-function historyElement(session: string, entry: HistoryEntry): HTMLElement {
+// A subagent's entry in the turn that ran it, its chip; its click opens that subagent.
+export function historyElement(session: string, entry: HistoryEntry): HTMLElement {
   const button = pressable(document.createElement("button"), null, () => void select(session, entry.agent));
   button.classList.add("subagent");
-  const lines = [text("span", entry.purpose, "asked"), ...(entry.asked ? [prose("span", entry.asked)] : [])];
-  button.append(...lines, prose("span", entry.result), text("span", entry.details, "kind"));
+  // The purpose, the asked line and the kind line are cut text that scrolls in place (#825); the status keeps its width.
+  const lines = [cut(text("span", entry.purpose, "asked")), ...(entry.asked ? [cut(prose("span", entry.asked))] : [])];
+  button.append(...lines, prose("span", entry.result), cut(text("span", entry.details, "kind")));
   button.setAttribute("data-key", `subagent-${session}-${entry.agent}`);
   hint(button, [entry.purpose, entry.asked, entry.result, entry.details].filter(Boolean).join(" · "));
   const item = keyed(document.createElement("li"), `subagent-item ${session} ${entry.agent}`);
@@ -652,7 +653,8 @@ export function foldedTurn(session: Session, block: FeedTurn): HTMLElement {
   first.setAttribute("data-key", `turn-${key}`);
   button.append(
     hint(first, turn.prompt.trim() || line.prompt),
-    cut(text("span", line.headline ?? "", "headline-text")),
+    // The Headline's Markdown, inline and with no link, so a press on it only folds or unfolds (#820, item E).
+    cut(renderedInline("span", line.headline ?? "", "headline-text")),
     // The ✕ is for the eye; assistive tech hears "failed" once (#456).
     ...(line.failed ? [hint(keyed(glyphOnly("✕", "mark check-failed"), `failed-${key}`), "A check ended failed"), unseenWords("failed")] : []),
   );

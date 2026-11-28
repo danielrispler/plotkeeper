@@ -4,13 +4,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import { El, fakeDocument } from "./dom.mjs";
 import { row, projectHead } from "../../dist/list.js";
 import * as dom from "../../dist/dom.js";
 import { hintOf } from "../../dist/dom.js";
 import { showPalette } from "../../dist/palette.js";
 import { showToast } from "../../dist/toast.js";
-import { checkElement, foldedTurn } from "../../dist/story.js";
+import { checkElement, foldedTurn, historyElement } from "../../dist/story.js";
+// The window loads marked as a plain script from `vendor/`; a folded line draws its Headline with it.
+globalThis.marked = createRequire(import.meta.url)("marked");
 import { studio } from "../../dist/state.js";
 
 // The stand-in page: elements by id, as the shell's index.html has them.
@@ -114,6 +117,23 @@ test("a folded turn line's prompt holds its full text in a hint, its Headline sc
   noEmptyTitle(node);
 });
 
+// #825, user story 7: a subagent's chip cuts its purpose, its asked line and its kind line as the page's cut text; its status keeps its width.
+test("a subagent chip's purpose, asked line and kind line scroll in place", () => {
+  const entry = { agent: "a1", purpose: "Review the whole diff against every token rule", asked: "Check `ui/style.css` and its tests", result: "running", details: "general-purpose · 2m · worker" };
+  const chip = every(historyElement("s", entry)).find((node) => node.tag === "button");
+  assert.ok(chip, "the chip is drawn");
+  const [purpose, asked, status, kind] = chip.childNodes;
+  cuts(chip, "asked", entry.purpose);
+  for (const [node, full] of [[asked, "Check ui/style.css and its tests"], [kind, entry.details]]) {
+    assert.equal(node.textContent, full);
+    assert.ok(node.className.split(" ").includes("cut"), `${full} scrolls in place`);
+  }
+  assert.ok(every(asked).some((node) => node.tag === "code"), "the asked line keeps its code");
+  assert.ok(!status.className.split(" ").includes("cut"), "the status is not cut text: it keeps its natural width");
+  assert.equal(purpose.textContent, entry.purpose);
+  noEmptyTitle(chip);
+});
+
 test("a toast's name and line scroll in place", () => {
   studio.selection = null;
   studio.listed = [{ ...session, state: "needs_you", questions: [/** @type {import("../../dist/types.js").Question} */ ({ answer: "open", questions: [{ question: "A long question the toast cuts?" }] })] }];
@@ -179,7 +199,7 @@ const covered = {
   ".turn .prompt": "story.ts: the prompt's title",
   ".turn-line .headline-text": "story.ts: the Headline's title",
   ".turn .subagents button": "story.ts: the button's title holds its lines",
-  ".turn .subagents button > :nth-child(2)": "story.ts: the button's title holds it",
+  ".turn .subagents button > *": "story.ts: the purpose, asked line and kind line scroll in place (#825); the button's hint holds the result",
   ".answered-card > summary": "cards.ts: the summary's title",
   ".unseen-card > summary": "cards.ts: the summary's title",
   ".subagent-log .log-title": "log.ts: the title's title",

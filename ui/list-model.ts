@@ -98,10 +98,12 @@ export function chipText(sessions: Pick<Session, "state">[]): string {
  * subagent's id. Built once per draw, so the tree and the "done" counts do not scan every subagent.
  */
 export type Children = Map<string, Subagent[]>;
+// The id of the agent that spawned `agent`: "session", "unattached" or a subagent's id.
+const parentId = (agent: Pick<Subagent, "parent">) => (typeof agent.parent === "string" ? agent.parent : agent.parent.agent);
 export function childrenOf(session: Pick<Session, "agents">): Children {
   const children: Children = new Map();
   for (const agent of session.agents) {
-    const parent = typeof agent.parent === "string" ? agent.parent : agent.parent.agent;
+    const parent = parentId(agent);
     const siblings = children.get(parent) ?? [];
     siblings.push(agent);
     children.set(parent, siblings);
@@ -120,6 +122,20 @@ export const doneCount = (all: Children, children: Subagent[] = []) => children.
 const standsOut = (session: Pick<Session, "asker">, agent: Subagent) =>
   session.asker?.agent === agent.id || (agent.failed && !agent.opened);
 
+
+/**
+ * The subagents the held list draws from (spec #659, spec #820 item F): those `known` when the pointer came into the list, and each that
+ * stands out, with the agents it spawned from, so it shows at once under its spawn. The rest wait until the pointer leaves. One that faded
+ * is still given, so `drawn` leaves it out at once.
+ */
+export function heldAgents(session: Pick<Session, "asker" | "agents">, known: (agent: Subagent) => boolean): Subagent[] {
+  const byId = new Map(session.agents.map((agent) => [agent.id, agent]));
+  const kept = new Set(session.agents.filter(known));
+  for (const agent of session.agents.filter((agent) => standsOut(session, agent))) {
+    for (let at: Subagent | undefined = agent; at && !kept.has(at); at = byId.get(parentId(at))) kept.add(at);
+  }
+  return session.agents.filter((agent) => kept.has(agent));
+}
 
 export type Folded = { has(id: string): boolean };
 
