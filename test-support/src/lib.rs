@@ -60,6 +60,16 @@ pub fn repo_in(base: &Path, name: &str) -> PathBuf {
     dir.canonicalize().unwrap()
 }
 
+/// A new bare repository at `path` whose default branch is `branch`. A push into it starts no auto maintenance: the
+/// pusher's `-c` flags never reach its receive-pack, so its own config turns maintenance off (#831).
+pub fn bare(path: &Path, branch: &str) {
+    let parent = path.parent().unwrap();
+    let name = path.file_name().unwrap().to_str().unwrap();
+    git(parent, &["init", "-q", "--bare", "-b", branch, name]);
+    git(path, &["config", "maintenance.auto", "false"]);
+    git(path, &["config", "receive.autogc", "false"]);
+}
+
 /// A bare `origin` whose default branch is `trunk`, with the commit `First` pushed to it from the
 /// clone `seed`, and a second clone `main` made after that.
 pub struct Origin {
@@ -78,10 +88,7 @@ pub fn origin() -> Origin {
     let origin = root.join("origin.git");
     let seed = root.join("seed");
     let main = root.join("main");
-    git(
-        &root,
-        &["init", "-q", "--bare", "-b", "trunk", "origin.git"],
-    );
+    bare(&origin, "trunk");
     git(&root, &["clone", "-q", "origin.git", "seed"]);
     git(&seed, &["commit", "-q", "--allow-empty", "-m", "First"]);
     git(&seed, &["push", "-q", "origin", "trunk"]);

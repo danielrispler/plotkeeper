@@ -187,7 +187,16 @@ fn a_saved_root_of_a_removed_worktrees_folder_is_dropped_and_the_file_saved_with
     let root = root.to_str().unwrap();
     let git = |args: &[&str]| {
         let ok = std::process::Command::new("git")
-            .args(["-c", "user.name=S", "-c", "user.email=s@example.com"])
+            .args([
+                "-c",
+                "user.name=S",
+                "-c",
+                "user.email=s@example.com",
+                "-c",
+                "maintenance.auto=false",
+                "-c",
+                "gc.auto=0",
+            ])
             .args(args)
             .current_dir(root)
             .status()

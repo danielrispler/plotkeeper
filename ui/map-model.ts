@@ -278,53 +278,31 @@ export function draftTime(parts: number): string {
 }
 
 /** One row of the scan's loose list: a folder's own files, or a parent row (#790) over the rows below it, which holds no files to give. */
-export type LooseRow = { folder: string; label: string; names: string; files: string[]; muted: string | null; parent: boolean; depth: number };
+// The files a reader could read: a folder holding none of them is suggested to leave out of the map.
+// The scan's list (`system-map/src/scan.rs`, `is_code`), hidden folders left out as it leaves them.
+const codeFile = /\.(ts|tsx|js|jsx|mjs|cjs|go|py|rs|dart|java|kt|php|cs|rb|swift|c|h|cpp|cc|hpp|cxx|c\+\+|hh|hxx|h\+\+|inl|ipp|tcc|sql|sh|proto|html|css|vue|svelte)$/;
+const isCode = (file: string) => codeFile.test(file) && !file.split("/").slice(0, -1).some((folder) => folder.startsWith("."));
+
+export type LooseArea = { folder: string; label: string; files: string[]; code: number; muted: string | null; leave: boolean };
 
 /**
- * The loose files or tests of a scan (#761) as the panel offers them: one row a folder, its label, the names of its files, and why Ignore is
- * muted on it, or null: the root, and a folder holding a path of one of `parts`, whose files `ignored` would take (`map_scan.rs` refuses it).
- * A folder with no files of its own that holds two or more rows gets a parent row above them (#790), so one Ignore takes them all; `depth`
- * counts the parent rows a row sits under, and a parent row's `names` counts the rows right below it.
+ * The loose files or tests of a scan as the scan screen's Adjust drawer offers them: one row a top-level folder (the root's own files are
+ * one row), how many of its files are code, why leaving it out is muted, or null (the root, and a folder holding a path of one of `parts`,
+ * whose files `ignored` would take: `map_scan.rs` refuses it), and whether it is suggested to leave out: a folder with no code that may be.
  */
-export function looseGroups(files: string[], parts: { name: string; paths: string[] }[] = []): LooseRow[] {
+export function looseAreas(files: string[], parts: { name: string; paths: string[] }[] = []): LooseArea[] {
   const byFolder = new Map<string, string[]>();
   for (const file of files) {
-    const cut = file.lastIndexOf("/") + 1;
+    const cut = file.indexOf("/") + 1;
     const folder = file.slice(0, cut);
     byFolder.set(folder, [...(byFolder.get(folder) ?? []), file]);
   }
-  // The rows, the deepest candidate parents first, so each counts the rows below it as they stand. The root never gets a parent row.
-  const rows = new Set(byFolder.keys());
-  const below = new Map<string, number>();
-  const ancestors = new Set<string>();
-  for (const folder of byFolder.keys()) {
-    for (let cut = folder.indexOf("/") + 1; cut > 0 && cut < folder.length; cut = folder.indexOf("/", cut) + 1) ancestors.add(folder.slice(0, cut));
-  }
-  const depthOf = (folder: string) => folder.split("/").length;
-  for (const ancestor of [...ancestors].filter((a) => !byFolder.has(a)).sort((a, b) => depthOf(b) - depthOf(a))) {
-    const inside = [...rows].filter((row) => row !== ancestor && row.startsWith(ancestor));
-    const direct = inside.filter((row) => !inside.some((other) => other !== row && row.startsWith(other)));
-    if (direct.length < 2) continue;
-    rows.add(ancestor);
-    below.set(ancestor, direct.length);
-  }
-  const sorted = [...rows].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
-  return sorted.map((folder) => {
-    const group = byFolder.get(folder) ?? [];
-    const names = group.map((file) => file.slice(folder.length)).sort();
-    const shown = names.length > 4 ? [...names.slice(0, 3), `${names.length - 3} more`] : names;
+  return [...byFolder.keys()].sort().map((folder) => {
+    const list = (byFolder.get(folder) ?? []).sort();
     const held = parts.filter((part) => part.paths.some((path) => path.startsWith(folder))).map((part) => part.name);
-    const muted = !folder ? "Ignoring the root would leave out the whole repository" : held.length ? `Ignoring ${folder} would leave out the files of ${listed(held)}` : null;
-    const parent = below.has(folder);
-    return {
-      folder,
-      label: folder || "The root",
-      names: parent ? `${below.get(folder)} folders` : listed(shown),
-      files: [...group].sort(),
-      muted,
-      parent,
-      depth: sorted.filter((other) => other && other !== folder && folder.startsWith(other) && below.has(other)).length,
-    };
+    const muted = !folder ? "Leaving out the root would leave out the whole repository" : held.length ? `Leaving out ${folder} would leave out the files of ${listed(held)}` : null;
+    const code = list.filter(isCode).length;
+    return { folder, label: folder ? folder.slice(0, -1) : "Root files", files: list, code, muted, leave: !muted && code === 0 };
   });
 }
 
@@ -463,8 +441,8 @@ export function focusLines(links: MapLink[], zones: Record<string, string>, focu
   });
 }
 
-/** A plate's hover text: its name, caption and purpose, never the held items, so a glance stays a glance. */
-export const plateTitle = (part: Pick<Part, "name" | "caption" | "purpose">): string => [part.name, part.caption, part.purpose].filter(Boolean).join("\n\n");
+/** A plate's hover text: its name, caption and purpose, never the held items, so a glance stays a glance. A hint is plain text, so backticks go. */
+export const plateTitle = (part: Part): string => [part.name, part.caption, part.purpose].filter(Boolean).join("\n\n").replaceAll("`", "");
 
 /**
  * Broken laws and the drawer (ticket #312). The drawer is read-only and holds any content a ticket gives it: blocks of code or text and

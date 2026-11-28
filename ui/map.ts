@@ -1272,7 +1272,7 @@ function draw() {
   // A Map draft shows in the scan's place until it is accepted or discarded (#763).
   const drafted = unreadable && scanned && draft && draft !== "asking" && drawDraft(body, unreadable, draft, draftActs(scanned));
   // A scan that failed, or whose map does not read, leaves today's empty screen with its prompt.
-  const acts = { edit: editScan, note: scanned?.note ?? null, draft: startDraft, refused: scanned?.refused ?? null };
+  const acts = { edit: editScan, redraw: draw, note: scanned?.note ?? null, draft: startDraft, refused: scanned?.refused ?? null };
   if (!drafted && (!unreadable || !scan || scan === "asking" || draft === "asking" || !drawScan(body, unreadable, scan, acts))) drawEmpty(body, unreadable);
   const slots = { side: element("map-side"), notPlaced: element("map-not-placed"), tray: element("map-tray"), runs: element("map-runs"), sheet: element("map-sheet"), drawer: element("map-drawer"), banner: element("map-banner") };
   // No map is drawn, so nothing of the last one may stay: its banner, sheet and drawer would belong to another project.

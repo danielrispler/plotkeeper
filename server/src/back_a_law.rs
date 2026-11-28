@@ -735,7 +735,7 @@ impl LawRuns {
     /// Proves the patches of the back a law run that just ended, and keeps or rejects them; the clone goes either way.
     fn prove_run(&self, ended: Ended) {
         // Dismiss waits until the proof is done with the run's folder; a run already dismissed left nothing to prove.
-        let Some(_hold) = self.runner.hold(&ended.id) else {
+        let Some(hold) = self.runner.hold(&ended.id) else {
             return;
         };
         let Some(dir) = ended.folder.parent() else {
@@ -791,6 +791,8 @@ impl LawRuns {
         };
         // Best effort: a file already gone is fine.
         fs::remove_dir_all(&ended.folder).ok();
+        // Done with the run's folder: Dismiss is no longer refused once the outcome below can be read (#821).
+        drop(hold);
         let mut shown = self.shown();
         match proved {
             Ok((diff, proof)) => {

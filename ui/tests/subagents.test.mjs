@@ -1,7 +1,7 @@
 // Finished subagents leave the list; the rail keeps their history (danielrispler/Falinks#535). Run: `npm test`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { agentLine, childrenOf, doneCount, drawn, folds, hidden } from "../../dist/list-model.js";
+import { agentLine, childrenOf, doneCount, drawn, folds, heldAgents, hidden } from "../../dist/list-model.js";
 import { subagentHistory } from "../../dist/story.js";
 
 test("a subagent row has a second line only while it runs or needs you (danielrispler/Falinks#572)", () => {
@@ -99,3 +99,24 @@ test("a row folds only when it has subagents drawn under it", () => {
   assert.deepEqual(folds(tree, childrenOf(tree), ["w1"], new Set()), { open: true, hiding: 0 });
   assert.equal(folds(tree, childrenOf(tree), ["w2"], new Set()), null);
 });
+
+// The held list (spec #659, spec #820 item F): while the pointer is in the list, a subagent the list did not know when the pointer came in
+// waits until it leaves, but one that needs you or failed unopened shows at once, under its spawn, and one that fades leaves at once.
+const heldRows = (session, known) =>
+  drawn(session, childrenOf({ agents: heldAgents(session, (a) => known.includes(a.id)) }), "session", 1, new Set()).map(({ agent, depth }) => `${agent.id}@${depth}`);
+const held = [
+  ["a new subagent waits", { asker: null, agents: [agent("w1"), agent("w2")] }, ["w1"], ["w1@1"]],
+  ["a new subagent that needs you shows", { asker: { agent: "w2", since: 0 }, agents: [agent("w1"), agent("w2")] }, ["w1"], ["w1@1", "w2@1"]],
+  ["a new subagent that failed unopened shows", { asker: null, agents: [agent("w1"), agent("w2", { status: "killed", failed: true })] }, ["w1"], ["w1@1", "w2@1"]],
+  ["a new subagent that failed and was opened waits", { asker: null, agents: [agent("w1"), agent("w2", { status: "killed", failed: true, opened: true })] }, ["w1"], ["w1@1"]],
+  [
+    "a new helper that needs you shows under its new worker",
+    { asker: { agent: "h1", since: 0 }, agents: [agent("w1"), agent("w2"), agent("h1", { kind: "helper", parent: { agent: "w2" } }), agent("h2", { kind: "helper", parent: { agent: "w2" } })] },
+    ["w1"],
+    ["w1@1", "w2@1", "h1@2"],
+  ],
+  ["a known subagent that fades leaves at once", { asker: null, agents: [agent("w1", { status: "completed", faded: true }), agent("w2")] }, ["w1", "w2"], ["w2@1"]],
+];
+for (const [name, session, known, want] of held) {
+  test(`while the list is held, ${name}`, () => assert.deepEqual(heldRows(session, known), want));
+}

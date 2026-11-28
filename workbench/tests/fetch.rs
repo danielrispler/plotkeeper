@@ -13,6 +13,9 @@ fn pushed() -> (tempfile::TempDir, String, std::path::PathBuf) {
         dir.path(),
         &["clone", "-q", "--bare", ".", origin.to_str().unwrap()],
     );
+    // A push into it starts no auto maintenance, as into `studio_test_support::bare`'s (#831).
+    git(&origin, &["config", "maintenance.auto", "false"]);
+    git(&origin, &["config", "receive.autogc", "false"]);
     git(
         dir.path(),
         &["remote", "add", "origin", origin.to_str().unwrap()],

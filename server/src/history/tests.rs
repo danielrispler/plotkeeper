@@ -171,6 +171,10 @@ fn git_at(dir: &Path, at: u64, args: &[&str]) {
             "user.name=Studio",
             "-c",
             "user.email=studio@example.com",
+            "-c",
+            "maintenance.auto=false",
+            "-c",
+            "gc.auto=0",
         ])
         .args(args)
         .env("GIT_AUTHOR_DATE", "@1000000000 +0000")

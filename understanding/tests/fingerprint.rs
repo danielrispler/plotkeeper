@@ -337,6 +337,10 @@ fn a_conflicted_merge_gives_only_its_resolution() {
             "user.name=Studio",
             "-c",
             "user.email=studio@example.com",
+            "-c",
+            "maintenance.auto=false",
+            "-c",
+            "gc.auto=0",
         ])
         .args(["merge", "-q", "other"])
         .current_dir(dir.path())

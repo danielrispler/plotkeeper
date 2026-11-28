@@ -457,6 +457,10 @@ fn git_at(repo: &Path, secs: u64, args: &[&str]) -> String {
             "user.name=Studio",
             "-c",
             "user.email=studio@example.com",
+            "-c",
+            "maintenance.auto=false",
+            "-c",
+            "gc.auto=0",
         ])
         .args(args)
         .current_dir(repo)
