@@ -167,3 +167,82 @@ test("with explanations on, the card carries the fog's line under its eyebrow an
   assert.equal(byId(card, main.getAttribute("aria-describedby"))?.text, SHEET.fogActions.catchUp);
   explanations(false);
 });
+
+// The zone's sheet (spec #834, ticket #842): name, caption and purpose, then Parts, Talks to (per other end as the top level draws it)
+// and Inside; no tier, laws, fog card, catch-up or History fold. Engine holds Core and Store; Shell is a part outside, Cloud an actor.
+const { zoneSheetCard, zoneTalks, zoneInside } = await import("../../dist/map-zone-sheet.js");
+const part = (id, name) => ({ id, name, caption: `${name} caption`, purpose: "p", tier: "core", paths: [], holds: [] });
+const zoned = /** @type {any} */ ({
+  project: "/w/app",
+  scrub: null,
+  slots: {},
+  zoneOf: { core: "engine", store: "engine", writer: "docs", notes: "docs" },
+  doc: {
+    parts: ["core", "store", "shell", "writer", "notes"].map((id) => part(id, id[0].toUpperCase() + id.slice(1))),
+    actors: [{ id: "cloud", name: "Cloud" }],
+    zones: [
+      { id: "engine", name: "Engine", caption: "Turns events into state", purpose: "Reads events and writes the state you read." },
+      { id: "docs", name: "Docs", caption: "Words", purpose: "Writes." },
+    ],
+    links: [
+      { id: "shell-core", from: "shell", to: "core", kind: "import" },
+      { id: "core-shell", from: "core", to: "shell", kind: "http", reason: "asks for a summary" },
+      { id: "store-writer", from: "store", to: "writer", kind: "import" },
+      { id: "store-notes", from: "store", to: "notes", kind: "import", reason: "keeps notes" },
+      { id: "core-cloud", from: "core", to: "cloud", kind: "http" },
+      { id: "core-store", from: "core", to: "store", kind: "import", reason: "reads the state" },
+      { id: "notes-writer", from: "notes", to: "writer", kind: "import" },
+    ],
+    laws: [{ id: "reads-once", on: "core-store", backing: "trust", text: "Core reads once." }],
+  },
+});
+const zoneCard = (view = zoned, zone = view.doc.zones[0], shown = []) => zoneSheetCard(view, zone, { show: (p) => shown.push(p.id), close() {}, whole: false, flipped() {} });
+
+test("the zone's sheet: name, caption, purpose and its three lists, and no part's cards", () => {
+  const card = zoneCard();
+  assert.equal(card.dataset.zone, "engine");
+  assert.equal(card.dataset.part, undefined);
+  assert.equal(classed(card, "sheet-name")[0].text, "Engine");
+  assert.equal(classed(card, "sheet-caption")[0].text, "Turns events into state");
+  assert.equal(classed(card, "sheet-purpose")[0].text, "Reads events and writes the state you read.");
+  assert.deepEqual(all(card).filter((n) => n.tag === "h3").map((n) => n.text), ["Parts", "Talks to", "Inside"]);
+  for (const gone of ["sheet-tiers", "sheet-laws", "sheet-catch-up", "sheet-folds", "sheet-extra"]) assert.equal(classed(card, gone).length, 0, gone);
+});
+
+test("Parts: each part opens its sheet", () => {
+  const shown = [];
+  const card = zoneCard(zoned, zoned.doc.zones[0], shown);
+  const buttons = classed(card, "sheet-zone-part").map((row) => kids(row)[0]);
+  assert.deepEqual(buttons.map((b) => b.text), ["Core", "Store"]);
+  buttons[1].listeners.click();
+  assert.deepEqual(shown, ["store"]);
+});
+
+test("Talks to: one group per other end as drawn, every link with its parts at both ends, kind and reason", () => {
+  assert.deepEqual(
+    zoneTalks(zoned, "engine").map((t) => [t.other, t.links.map((l) => [l.link, l.first, l.second, l.kind, l.reason])]),
+    [
+      ["Shell", [["shell-core", "Shell", "Core", "import", undefined], ["core-shell", "Core", "Shell", "http", "asks for a summary"]]],
+      ["Docs", [["store-writer", "Store", "Writer", "import", undefined], ["store-notes", "Store", "Notes", "import", "keeps notes"]]],
+      ["Cloud", [["core-cloud", "Core", "Cloud", "http", undefined]]],
+    ],
+  );
+  const rows = classed(classed(zoneCard(), "sheet-zone-end")[1], "sheet-link");
+  assert.deepEqual(rows.map((r) => r.dataset.link), ["store-writer", "store-notes"]);
+  assert.equal(classed(rows[1], "sheet-link-text")[0].text, "Store · Notes");
+  assert.equal(classed(rows[1], "sheet-link-dir")[0].text, "→");
+  assert.equal(classed(rows[1], "sheet-link-kind")[0].text, "import");
+  assert.equal(classed(rows[1], "sheet-link-reason")[0].text, "keeps notes");
+});
+
+test("Inside: the links between the zone's own parts, with the diamonds of their laws", () => {
+  assert.deepEqual(zoneInside(zoned, "engine").map((l) => [l.link, l.laws.map((law) => law.id)]), [["core-store", ["reads-once"]]]);
+  const inside = classed(zoneCard(), "sheet-zone-section").find((s) => kids(s)[0].text === "Inside");
+  const row = classed(inside, "sheet-link")[0];
+  assert.equal(row.dataset.link, "core-store");
+  assert.equal(classed(row, "law-mark").length, 1);
+  assert.equal(classed(row, "sheet-link-reason")[0].text, "reads the state");
+  // A zone with no link between its parts and none out says so.
+  const lonely = { ...zoned, doc: { ...zoned.doc, links: [] } };
+  assert.match(all(zoneCard(lonely)).filter((n) => n.className.includes("empty")).map((n) => n.text).join("|"), /No link out of this zone\|No link between its parts/);
+});

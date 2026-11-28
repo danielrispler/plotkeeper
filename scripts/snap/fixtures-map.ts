@@ -288,6 +288,49 @@ export const mapZones = (): Fixture =>
     snapDone: "zones ok",
   });
 /**
+ * The zone's sheet (spec #834, ticket #842): a press on closed Engine opens it in the part sheet's glass, with its name, caption and purpose,
+ * Parts (Core and Understanding), Talks to (grouped per other end as the top level draws it: Shell with its two links, Writer with one) and
+ * Inside (the one link between its own parts, with the diamond of its law); no tier, laws, fog or History. A part's button opens that part's
+ * sheet, and the picture is taken with the zone's sheet open.
+ */
+export const mapZoneSheet = (): Fixture => {
+  const file = JSON.parse(zonesFile());
+  file.links.push({ id: "core-understanding", from: "core", to: "understanding", kind: "import", reason: "Core hands each turn's events over for summaries." });
+  file.laws.push({ id: "events-once", on: "core-understanding", backing: "trust", text: "Core hands each event over once." });
+  return mapOpened(`
+      document.querySelector("#map .plate.zone[data-id=engine] .plate-open").click();
+      await wait(300);
+      const sheet = document.getElementById("map-sheet");
+      const card = sheet.querySelector(".zone-sheet[data-zone=engine]");
+      if (!card) return log("snap:fail no zone sheet: " + sheet.innerHTML.slice(0, 200));
+      if (!document.querySelector("#map .plate.zone[data-id=engine].open")) log("snap:fail Engine's plate is not marked open");
+      if (document.querySelector("#map .zone-frame")) log("snap:fail pressing changed the layout");
+      const words = (selector) => [...card.querySelectorAll(selector)].map((n) => n.textContent).join("|");
+      if (card.querySelector(".sheet-name").textContent !== "Engine" || !card.querySelector(".sheet-caption").textContent.includes("Session state")) log("snap:fail name or caption");
+      if (!card.querySelector(".sheet-purpose")?.textContent.includes("writes what you read")) log("snap:fail purpose");
+      if (words(".sheet-zone-part button") !== "Core|Understanding") log("snap:fail Parts: " + words(".sheet-zone-part button"));
+      if (words(".sheet-zone-other") !== "Shell|Writer") log("snap:fail Talks to ends: " + words(".sheet-zone-other"));
+      const ids = (selector) => [...card.querySelectorAll(selector + " .sheet-link")].map((n) => n.dataset.link).join(" ");
+      if (ids(".sheet-zone-end:nth-of-type(1)") !== "shell-core shell-understanding") log("snap:fail Shell's links: " + ids(".sheet-zone-end:nth-of-type(1)"));
+      const inside = [...card.querySelectorAll(".sheet-zone-section")].find((s) => s.querySelector(".sheet-fold-title").textContent === "Inside");
+      if ([...inside.querySelectorAll(".sheet-link")].map((n) => n.dataset.link).join() !== "core-understanding" || !inside.querySelector(".law-mark")) log("snap:fail Inside");
+      if (card.querySelector(".sheet-tiers, .sheet-laws, .sheet-folds, .sheet-chips")) log("snap:fail a part's cards are on the zone's sheet");
+      for (const rowOf of card.querySelectorAll(".sheet-link")) if (!rowOf.querySelector(".sheet-link-dir")) log("snap:fail a link row lacks its arrow: " + rowOf.textContent);
+      // A part's button opens that part's sheet, opening its zone first.
+      card.querySelector('.sheet-zone-part button[data-part="core"]').click();
+      await wait(300);
+      if (!document.querySelector("#map-sheet .sheet[data-part=core]")) log("snap:fail the part's sheet did not open");
+      if (!document.querySelector("#map .zone-frame[data-id=engine]")) log("snap:fail the part's zone did not open");
+      document.querySelector("#map .zone-head .plate-open").click();
+      await wait(300);
+      if (!document.querySelector("#map-sheet .zone-sheet[data-zone=engine]")) log("snap:fail the open zone's header did not open its sheet");
+      log("zone sheet ok");`, {
+    map_state: mapState({ source: JSON.stringify(file) }),
+    motion: "reduce",
+    snapDone: "zone sheet ok",
+  });
+};
+/**
  * One zone open beside a closed one (ticket #840): Engine, saved open, is a frame centred on its spot with Core and Understanding inside it,
  * on its grid; Terminals stays closed. Lines at rest end at the frame, and pointing at Core draws its own links from Core itself. Its −
  * folds Engine and its + opens it again, the keyboard kept on the zone's button, and neither moves any other plate. The picture is taken
