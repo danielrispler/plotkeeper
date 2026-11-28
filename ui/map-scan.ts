@@ -21,7 +21,6 @@ export type ScanActs = { edit: (edit: ScanEdit) => void; note: string | null; dr
 
 // The gutter kept around the plates when they are fitted to the canvas: `--map-gutter` in tokens.css.
 const gutter = 32;
-const name = (path: string) => path.split("/").filter(Boolean).pop() ?? path;
 const filesWord = (n: number) => `${n} ${n === 1 ? "file" : "files"}`;
 // "a/, b/ and c/".
 const listed = (items: string[]) => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`);
@@ -303,9 +302,10 @@ function draftBlock(parts: number, claude: boolean, acts: ScanActs): HTMLElement
     if (!isUnavailable(button)) acts.draft();
   });
   button.dataset.key = "scan draft button";
-  const why = claude ? null : "Draft the map needs the claude CLI, which plotkeeper did not find on your PATH. Give the prompt to your own agent instead.";
-  availability(button, "Name and describe these parts with Claude Code, in the background; nothing is written until you accept", why);
-  block.append(button, text("p", `${draftTime(parts)} · Uses your Claude Code plan`, "map-scan-time"));
+  const why = claude ? null : "Needs the claude CLI, which is not on your PATH.";
+  availability(button, "Name and describe these parts with Claude Code, in the background, on your Claude Code plan; nothing is written until you accept", why);
+  block.append(button);
+  if (claude) block.append(text("p", `Recommended · ${draftTime(parts).toLowerCase()}`, "map-scan-time"));
   if (why) block.append(text("p", why, "map-scan-why"));
   if (acts.refused) {
     const refused = text("p", `Draft the map did not start: ${acts.refused}`, "map-scan-why");
@@ -329,7 +329,7 @@ function promptBlock(skeleton: string, leads: boolean): HTMLElement {
   const copy = copyButton("Copy the prompt", "Copy this prompt, to paste into your own agent in the project", () => row.querySelector("pre")?.textContent ?? prompt);
   copy.dataset.key = "scan copy";
   row.append(pre, copy);
-  block.append(text("p", leads ? "Give this to your own agent in the project:" : "Or give this to your own agent in the project:", "empty"), row);
+  block.append(text("p", leads ? "Paste into your agent in the project:" : "Or paste into your agent in the project:", "empty"), row);
   return block;
 }
 
@@ -345,12 +345,12 @@ function panelOf(state: MapState, doc: Doc, scan: MapScan, acts: ScanActs): HTML
   };
   panel.append(
     said("No map yet", "map-empty-title", "scan title"),
-    said(`${name(state.project)} has no system-map.json on ${state.reference ?? "the default branch"}.`, "empty", "scan none"),
-    said("A map names your parts and their rules; changes light them up.", "empty", "scan teach"),
-    said(count ? `A free scan of its folders proposes ${count === 1 ? "this part" : `these ${count} parts`}, with the links its imports show. Nothing is written until you draft.` : "A free scan of its folders found no code to propose parts from.", "empty", "scan proposes"),
+    said(
+      !count ? "The scan found no code to propose parts from." : scan.claude ? `Claude can draft it from these ${count === 1 ? "part" : `${count} parts`}.` : "Give the prompt below to your own agent.",
+      "empty",
+      "scan lead",
+    ),
   );
-  const languages = languagesLine(scan.read_languages, scan.unread_languages);
-  if (languages) panel.append(said(languages, "map-scan-languages", "scan languages"));
   if (acts.note) {
     const note = said(`That change did not apply: ${acts.note}. Try it again, or draft the map as it is.`, "map-scan-why", "scan failed");
     note.setAttribute("role", "status");
@@ -358,15 +358,16 @@ function panelOf(state: MapState, doc: Doc, scan: MapScan, acts: ScanActs): HTML
   }
   // The edits are optional (#753, story 10): Draft the map needs none of them, so they wait in a closed fold, and the button stays in view.
   const edits = [ignoreBlock(scan, acts), looseBlock("files", scan.loose_files, doc, acts), looseBlock("tests", scan.loose_tests, doc, acts), ignoredBlock(scan, acts)].filter((node) => node !== null);
-  if (count) panel.append(said("Press a plate to merge or split it.", "map-scan-note", "scan edits"));
-  if (edits.length) {
+  const languages = languagesLine(scan.read_languages, scan.unread_languages);
+  const about = [count ? said("Press a plate to merge or split it.", "map-scan-note", "scan edits") : null, languages ? said(languages, "map-scan-languages", "scan languages") : null].filter((node) => node !== null);
+  if (edits.length || about.length) {
     const loose = looseGroups(scan.loose_files, doc.parts).length + looseGroups(scan.loose_tests, doc.parts).length;
-    const summary = loose ? `Adjust the grouping (optional) · ${loose} loose ${loose === 1 ? "folder" : "folders"}` : "Adjust the grouping (optional)";
-    panel.append(fold(`${state.project} scan adjust`, summary, "Show the folders no part holds yet, and the copies left out; Draft the map needs none of it", edits));
+    const summary = loose ? `Adjust parts first · ${loose} loose ${loose === 1 ? "folder" : "folders"}` : "Adjust parts first";
+    panel.append(fold(`${state.project} scan adjust`, summary, "Show the folders no part holds yet, and the copies left out; Draft the map needs none of it", [...about, ...edits]));
   }
   // Without `claude` the copy-prompt leads, open (#753, story 12); with it, the prompt waits in a fold under Draft the map.
   const draft = draftBlock(count, scan.claude, acts);
-  if (scan.claude) panel.append(draft, fold(`${state.project} scan prompt fold`, "Or use your own agent", "Show a prompt to paste into your own agent in the project, instead of Draft the map", [promptBlock(scan.map, true)]));
+  if (scan.claude) panel.append(draft, fold(`${state.project} scan prompt fold`, "Use your own agent instead", "Show a prompt to paste into your own agent in the project, instead of Draft the map", [promptBlock(scan.map, true)]));
   else panel.append(promptBlock(scan.map, true), draft);
   return panel;
 }

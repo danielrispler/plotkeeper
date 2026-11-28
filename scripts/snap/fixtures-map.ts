@@ -822,7 +822,7 @@ export const mapFresh = (): Fixture =>
 /**
  * A git repository without a map opens on the free scan (#753, ticket #760): its parts as grey plates, each with its folder and file count, no
  * fog, badges or footprints, the computed import links as lines, the languages line, Draft the map with its time hint, and the copy-prompt that
- * carries the skeleton. Nothing on it is a colour, and the teaching sentence follows the "no system-map.json" line.
+ * carries the skeleton. Nothing on it is a colour, and one lead line follows the title.
  */
 export const mapScan = (): Fixture =>
   mapBaseOf(`
@@ -846,13 +846,12 @@ export const mapScan = (): Fixture =>
       }
       const languages = screen.querySelector(".map-scan-languages")?.textContent;
       if (languages !== "TypeScript and Go: links computed. Ruby: no reader yet") log("snap:fail the languages line says " + languages);
-      const lines2 = [...screen.querySelectorAll(".empty")].map((p) => p.textContent);
-      const at = lines2.findIndex((line) => line.includes("has no system-map.json"));
-      if (at < 0 || lines2[at + 1] !== "A map names your parts and their rules; changes light them up.") log("snap:fail no teaching sentence after the no-map line: " + JSON.stringify(lines2));
+      const lead = screen.querySelector(".map-empty-title + .empty")?.textContent;
+      if (lead !== "Claude can draft it from these 3 parts.") log("snap:fail the lead line says " + JSON.stringify(lead));
       const draft = [...screen.querySelectorAll("button")].find((b) => b.textContent === "Draft the map");
       if (!draft || draft.getAttribute("aria-disabled") === "true") return log("snap:fail Draft the map is missing or muted with claude found");
       const time = screen.querySelector(".map-scan-time")?.textContent ?? "";
-      if (time !== "About 1 minute · Uses your Claude Code plan") log("snap:fail the time hint says " + JSON.stringify(time));
+      if (time !== "Recommended · about 1 minute") log("snap:fail the time hint says " + JSON.stringify(time));
       if (screen.textContent.includes("$")) log("snap:fail the scan screen shows a dollar figure");
       const prompt = screen.querySelector(".map-draft");
       if (!prompt?.textContent.includes('"src/lib/"') || !prompt.textContent.includes("npx plotkeeper map check")) log("snap:fail the copy-prompt lacks the skeleton or the check: " + prompt?.textContent);
