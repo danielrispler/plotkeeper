@@ -32,6 +32,21 @@ let focusAfter: string | null = null;
 let panelFocus: { act: "ignore" | "unignore"; folder: string } | null = null;
 // The scan each screen's plates were drawn from.
 const canvasOf = new WeakMap<HTMLElement, MapScan>();
+// The panel's folds the person opened, by key: a redraw's `patch` sets the attributes the new draw gives, so `open` is drawn from here.
+const openFolds = new Set<string>();
+
+// A fold of the panel, closed until pressed, that remembers being open across redraws.
+function fold(key: string, summary: string, tip: string, body: Node[]): HTMLDetailsElement {
+  const details = text("details", "", "map-scan-fold");
+  details.dataset.key = key;
+  if (openFolds.has(key)) details.open = true;
+  details.addEventListener("toggle", () => (details.open ? openFolds.add(key) : openFolds.delete(key)));
+  const head = text("summary", summary);
+  head.dataset.key = `${key} summary`;
+  hint(head, tip);
+  details.append(head, ...body);
+  return details;
+}
 
 // A plate's actions: Merge into… the other parts, and Split by subfolders, muted with a reason when its folders have none to split by.
 function plateActions(menu: HTMLElement, doc: Doc, scan: MapScan, id: string, acts: ScanActs) {
@@ -334,18 +349,23 @@ function panelOf(state: MapState, doc: Doc, scan: MapScan, acts: ScanActs): HTML
   );
   const languages = languagesLine(scan.read_languages, scan.unread_languages);
   if (languages) panel.append(said(languages, "map-scan-languages", "scan languages"));
-  // The edits are optional (#753, story 10): Draft the map needs none of them.
-  if (count) panel.append(said("Fix the grouping first if you like; none of it is needed. Press a plate to merge or split it.", "map-scan-note", "scan edits"));
   if (acts.note) {
     const note = said(`That change did not apply: ${acts.note}. Try it again, or draft the map as it is.`, "map-scan-why", "scan failed");
     note.setAttribute("role", "status");
     panel.append(note);
   }
-  const edits = [ignoreBlock(scan, acts), looseBlock("files", scan.loose_files, doc, acts), looseBlock("tests", scan.loose_tests, doc, acts), ignoredBlock(scan, acts)];
-  panel.append(...edits.filter((node) => node !== null));
-  // Without `claude` the copy-prompt leads (#753, story 12).
-  const [draft, prompt] = [draftBlock(count, scan.claude, acts), promptBlock(scan.map, !scan.claude)];
-  panel.append(...(scan.claude ? [draft, prompt] : [prompt, draft]));
+  // The edits are optional (#753, story 10): Draft the map needs none of them, so they wait in a closed fold, and the button stays in view.
+  const edits = [ignoreBlock(scan, acts), looseBlock("files", scan.loose_files, doc, acts), looseBlock("tests", scan.loose_tests, doc, acts), ignoredBlock(scan, acts)].filter((node) => node !== null);
+  if (count || edits.length) {
+    const loose = looseGroups(scan.loose_files, doc.parts).length + looseGroups(scan.loose_tests, doc.parts).length;
+    const summary = loose ? `Adjust the grouping (optional) · ${loose} loose ${loose === 1 ? "folder" : "folders"}` : "Adjust the grouping (optional)";
+    const note = count ? [said("Press a plate to merge or split it.", "map-scan-note", "scan edits")] : [];
+    panel.append(fold("scan adjust", summary, "Show the folders no part holds yet, and the copies left out; Draft the map needs none of it", [...note, ...edits]));
+  }
+  // Without `claude` the copy-prompt leads, open (#753, story 12); with it, the prompt waits in a fold under Draft the map.
+  const draft = draftBlock(count, scan.claude, acts);
+  if (scan.claude) panel.append(draft, fold("scan prompt fold", "Or use your own agent", "Show a prompt to paste into your own agent in the project, instead of Draft the map", [promptBlock(scan.map, false)]));
+  else panel.append(promptBlock(scan.map, true), draft);
   return panel;
 }
 

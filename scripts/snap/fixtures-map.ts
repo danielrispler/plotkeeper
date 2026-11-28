@@ -898,6 +898,11 @@ export const mapScanMerge = (): Fixture =>
     const screen = document.querySelector("#map .map-scan");
     if (!screen) return log("snap:fail no scan screen");
     const side = screen.querySelector(".map-scan-panel");
+    // The edits wait in a closed fold: open it, as the person would.
+    const adjust = side.querySelector(".map-scan-fold");
+    if (!adjust || adjust.open) return log("snap:fail the edits are not in a closed fold");
+    adjust.open = true;
+    await wait(50);
     side.style.maxBlockSize = "320px";
     side.scrollTop = 120;
     const scrolled = side.scrollTop;
@@ -978,6 +983,11 @@ export const mapScanIgnore = (): Fixture =>
     const screen = document.querySelector("#map .map-scan");
     if (!screen) return log("snap:fail no scan screen");
     const side = screen.querySelector(".map-scan-panel");
+    // The edits wait in a closed fold: open it, as the person would.
+    const adjust = side.querySelector(".map-scan-fold");
+    if (!adjust || adjust.open) return log("snap:fail the edits are not in a closed fold");
+    adjust.open = true;
+    await wait(50);
     window.__sent = [];
     const real = window.fetch;
     window.fetch = (url, init) => {
@@ -1043,6 +1053,11 @@ export const mapScanParent = (): Fixture =>
     const screen = document.querySelector("#map .map-scan");
     if (!screen) return log("snap:fail no scan screen");
     const side = screen.querySelector(".map-scan-panel");
+    // The edits wait in a closed fold: open it, as the person would.
+    const adjust = side.querySelector(".map-scan-fold");
+    if (!adjust || adjust.open) return log("snap:fail the edits are not in a closed fold");
+    adjust.open = true;
+    await wait(50);
     window.__sent = [];
     const real = window.fetch;
     window.fetch = (url, init) => {

@@ -722,6 +722,10 @@ body.panel-open .map-empty { inset-inline-start: calc(var(--inset) + var(--panel
 .map-scan-panel .map-empty-title, .map-scan-panel .empty, .map-scan-languages, .map-scan-time, .map-scan-why { margin: 0; }
 .map-scan-languages, .map-scan-time, .map-scan-why { font-size: var(--size-small); color: var(--muted); }
 .map-scan-draft { display: flex; flex-direction: column; align-items: start; gap: var(--sp-2); }
+/* With the edits' fold open, Draft the map stays at the panel's foot. */
+.map-scan-panel:has(.map-scan-fold[open]) { scroll-padding-block-end: 7rem; }
+.map-scan-fold[open] ~ .map-scan-draft { position: sticky; inset-block-end: calc(-1 * var(--sp-6)); z-index: 1; padding-block: var(--sp-3) var(--sp-6);
+  background: var(--bg); border-block-start: var(--hair) solid var(--line); }
 .map-scan-draft .primary { background: var(--selected); }
 .map-scan-prompt { display: flex; flex-direction: column; gap: var(--sp-2); min-height: 0; }
 .map-scan .map-draft-row { min-width: 0; }
@@ -739,7 +743,18 @@ body.panel-open .map-empty { inset-inline-start: calc(var(--inset) + var(--panel
 .map-scan-set legend { padding: 0; margin-block-end: var(--sp-1); font-weight: 600; }
 .map-scan-check { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; cursor: pointer; }
 .map-scan-check input { margin: 0; cursor: pointer; }
-.map-scan-check code, .map-scan-where code, .map-scan-ignored code { font-family: var(--mono); font-size: var(--size-small); overflow-wrap: anywhere; }
+.map-scan-check code, .map-scan-where code, .map-scan-ignored code { font-family: var(--mono); font-size: var(--size-small); white-space: normal; overflow-wrap: anywhere; }
+/* The panel's folds: the optional edits and the copy-prompt, closed until pressed, so Draft the map stays in view. */
+.map-scan-fold { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; }
+.map-scan-fold > summary { display: flex; align-items: center; gap: var(--sp-2); list-style: none; cursor: pointer; color: var(--muted);
+  font-size: var(--size-small); border-radius: var(--radius-small); }
+.map-scan-fold > summary::-webkit-details-marker { display: none; }
+.map-scan-fold > summary::before { content: "▸"; display: inline-block; rotate: 0deg; }
+.map-scan-fold[open] > summary::before { rotate: 90deg; }
+.map-scan-fold > summary:hover { color: var(--fg); }
+.map-scan-fold[open] > summary { color: var(--fg); margin-block-end: var(--sp-3); }
+.map-scan-fold .map-scan-set + .map-scan-set { margin-block-start: var(--sp-4); }
+@media (prefers-reduced-motion: no-preference) { .map-scan-fold > summary::before { transition: rotate 0.15s; } }
 .map-scan-loose { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: var(--sp-1) var(--sp-2); }
 .map-scan-loose { margin-inline-start: calc(var(--depth, 0) * var(--sp-5)); }
 .map-scan-parent { grid-template-columns: minmax(0, 1fr) auto; }
