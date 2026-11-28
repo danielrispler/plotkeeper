@@ -46,9 +46,9 @@ pub struct Config {
 /// The ratify kind of a flagged still-true item (spec #687, "Accept and Overturn").
 pub const STILL_TRUE_KIND: &str = "still-true";
 
-/// One piece of map text to review: its id (`part:<id>/purpose`, `held:<part>/<n>`, `link:<id>/reason`, `law:<id>/text`), its
-/// kind, and its verdict key's hash: of its text at the head for a changed item, and for a still-true item of its text and of the
-/// head's blobs of the files that reach it ([`still_true_items`]).
+/// One piece of map text to review: its id (`part:<id>/purpose`, `held:<part>/<n>`, `zone:<id>/purpose`, `link:<id>/reason`,
+/// `law:<id>/text`), its kind, and its verdict key's hash: of its text at the head for a changed item, and for a still-true item of
+/// its text and of the head's blobs of the files that reach it ([`still_true_items`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReviewItem {
     pub id: String,
@@ -294,7 +294,8 @@ fn takes(id: &str) -> bool {
 }
 
 /// The text `changes` added or changed: an added or edited part's name, purpose and caption (each only when it changed), its added
-/// or changed held items' text, an added or changed link's reason and an added or changed law's text. Nothing removed is reviewed.
+/// or changed held items' text, an added or changed zone's purpose and caption, an added or changed link's reason and an added or
+/// changed law's text. Nothing removed is reviewed.
 /// An item is named by its kind and the map's ids, and a held item by its place in its part, so the PR's text never names one.
 /// An id the review does not take ([`takes`]) could carry text, so its item is left out, and counted when it had text to review.
 fn items_of(changes: &[MapItem]) -> (Vec<ReviewItem>, usize) {
@@ -350,6 +351,15 @@ fn text_of(change: &MapItem) -> Vec<ReviewItem> {
                     format!("held:{id}/{}", n + 1),
                     held.text.before.as_deref(),
                     held.text.after.as_deref(),
+                );
+            }
+        }
+        ("zone", Some(Detail::Zone(zone))) => {
+            for (field, words) in [("purpose", &zone.purpose), ("caption", &zone.caption)] {
+                add(
+                    format!("zone:{id}/{field}"),
+                    words.before.as_deref(),
+                    words.after.as_deref(),
                 );
             }
         }
@@ -549,6 +559,8 @@ Each item is named by kind and id:
 - `part:<id>/name`, `part:<id>/purpose`, `part:<id>/caption`: that field of the part in `parts` whose `id` is <id> (in a map \
 of version 1, a part's purpose is its `description`);
 - `held:<part>/<n>`: the `text` of the n-th entry, counting from 1, of that part's `holds`;
+- `zone:<id>/purpose`, `zone:<id>/caption`: that field of the zone in `zones` whose `id` is <id>, which groups the parts whose \
+`zone` is <id>: its code is those parts' files;
 - `link:<id>/reason`: the `reason` of the link in `links` whose `id` is <id>;
 - `law:<id>/text`: the `text` of the law in `laws` whose `id` is <id>.
 

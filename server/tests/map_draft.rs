@@ -20,13 +20,14 @@ use studio_server::runner::{
 };
 use studio_test_support::{LauncherGuard, git};
 
-/// The skeleton the page gives: part `a` in zone `x`, `b` and `c` in zone `y`, so two writer groups, `[a]` and `[b, c]`;
+/// The skeleton the page gives: part `a` in no zone, `b` and `c` in zone `y`, so two writer groups, `[a]` and `[b, c]`;
 /// `vendor/` is a reference copy, ignored. `a` imports `b`, an edge the scan's links leave out, as Accept computes them again.
 const SKELETON: &str = r#"{"version":2,"extractors":["typescript-imports"],"parts":[
-  {"id":"a","name":"A","caption":"Not yet described","purpose":"Not yet described.","holds":[],"tier":"interface","paths":["a/"],"zone":"x"},
+  {"id":"a","name":"A","caption":"Not yet described","purpose":"Not yet described.","holds":[],"tier":"interface","paths":["a/"]},
   {"id":"b","name":"B","caption":"Not yet described","purpose":"Not yet described.","holds":[],"tier":"interface","paths":["b/"],"zone":"y"},
   {"id":"c","name":"C","caption":"Not yet described","purpose":"Not yet described.","holds":[],"tier":"interface","paths":["c/"],"zone":"y"}],
-  "actors":[],"links":[],"ignored":["vendor/"],"laws":[]}"#;
+  "actors":[],"links":[],"ignored":["vendor/"],"laws":[],
+  "zones":[{"id":"y","name":"Y","caption":"B and C","purpose":"The two parts b and c."}]}"#;
 
 /// The stub harness: the run's key from its prompt, and a script that answers for that key.
 struct Stub {

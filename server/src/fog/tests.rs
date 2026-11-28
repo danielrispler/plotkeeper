@@ -184,7 +184,7 @@ fn a_part_added_is_thick_and_one_removed_drops_out() {
 }
 
 #[test]
-fn a_new_caption_or_description_is_thin_and_zone_ignored_and_tier_are_nothing() {
+fn a_new_caption_description_or_zone_is_thin_and_ignored_and_tier_are_nothing() {
     let rig = Rig::new();
     rig.open();
     rig.commit(&[(
@@ -195,10 +195,17 @@ fn a_new_caption_or_description_is_thin_and_zone_ignored_and_tier_are_nothing() 
         ),
     )]);
     assert_eq!(rig.fog(), strengths(&[("c", Strength::Thin)]));
+    // A part moved into a zone (#838), like its other words.
+    let zoned = BASE.replace(r#""paths":["b/"]}"#, r#""paths":["b/"],"zone":"left"}"#);
+    let found = explain(Some(BASE), Some(&zoned), &[]);
+    let got: Vec<(&str, Strength, &[String])> = found
+        .iter()
+        .map(|(id, change)| (id.as_str(), change.strength, change.why.as_slice()))
+        .collect();
+    assert_eq!(got, [("b", Strength::Thin, words(&["zone"]).as_slice())]);
     let rig = Rig::new();
     rig.open();
     let quiet = BASE
-        .replace(r#""paths":["b/"]}"#, r#""paths":["b/"],"zone":"left"}"#)
         .replace(r#""ignored":["ign/"]"#, r#""ignored":["ign/","other/"]"#)
         .replace(
             r#""id":"c","name":"C","caption":"c","description":"d","tier":"core""#,

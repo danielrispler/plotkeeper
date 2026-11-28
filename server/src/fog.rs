@@ -5,8 +5,8 @@
 //! The walk is first-parent, from the commit last processed to the ref's tip. Each commit's changed paths are placed by the
 //! union of its map and its parent's, so a file moved between parts touches both. Strength is by what changed, never by how
 //! much: thick when a law on the part, a link at it, a flow through it or its `paths` changed, or it was added; thin when
-//! files it owns changed or only its `name`, `caption`, `purpose` or `holds` did (a version 1 map's `description` read as its
-//! `purpose`); nothing for `zone`, `ignored` or `tier`.
+//! files it owns changed or only its `name`, `caption`, `purpose`, `holds` or `zone` did (a version 1 map's `description` read as
+//! its `purpose`); nothing for `ignored` or `tier`.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -224,7 +224,7 @@ fn structure(map: &Value, part: &str) -> (Vec<Value>, Vec<Value>, Vec<Value>) {
 
 /// What a commit did to a part: its strength, and why, in the order the sheet tells it (#495): "added", "paths", each law, link and flow
 /// whose say on the part changed (`law <id>`, `link <id>`, `flow <id>`; a link's kind or reason too), each of the part's own words that
-/// changed (`name`, `caption`, `purpose`, `holds`), and the count of its files changed (`3 files`).
+/// changed (`name`, `caption`, `purpose`, `holds`, `zone`), and the count of its files changed (`3 files`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Change {
     pub strength: Strength,
@@ -314,7 +314,7 @@ pub fn explain(
                 why.extend(links);
                 why.extend(changed_ids("flow", &old_flows, &new_flows));
                 why.extend(
-                    ["name", "caption", "purpose", "holds"]
+                    ["name", "caption", "purpose", "holds", "zone"]
                         .iter()
                         .filter(|f| before[**f] != part[**f])
                         .map(ToString::to_string),

@@ -176,6 +176,75 @@ fn small(held: &str, links: &str, laws: &str) -> String {
     )
 }
 
+/// `small`'s map with a part d in no zone, `zones` as its zone list, and each part of `of` in the zone named.
+fn zoned(zones: Value, of: &[(&str, &str)]) -> String {
+    let mut map: Value = serde_json::from_str(&small("h", "[]", "[]")).unwrap();
+    let parts = map["parts"].as_array_mut().unwrap();
+    parts.push(serde_json::json!(
+        {"id":"d","name":"D","caption":"c","purpose":"p","tier":"core","paths":["d/"],"holds":[]}
+    ));
+    for part in parts {
+        if let Some((_, zone)) = of.iter().find(|(id, _)| part["id"] == *id) {
+            part["zone"] = (*zone).into();
+        }
+    }
+    map["zones"] = zones;
+    map.to_string()
+}
+
+#[test]
+fn zones_new_gone_and_edited_are_tagged_by_id_and_a_part_that_moved_zones_is_edited() {
+    let zone = |id: &str, caption: &str| serde_json::json!({"id": id, "name": id, "caption": caption, "purpose": "p"});
+    // Old goes and fresh comes; front's caption changes; a moves from front to fresh and c from old to fresh.
+    let before = zoned(
+        serde_json::json!([zone("front", "The page"), zone("old", "Gone soon")]),
+        &[("a", "front"), ("b", "front"), ("c", "old")],
+    );
+    let after = zoned(
+        serde_json::json!([zone("front", "The window"), zone("fresh", "New here")]),
+        &[("a", "fresh"), ("b", "front"), ("c", "fresh")],
+    );
+    let (dir, main) = repo();
+    let root = dir.path();
+    let base = commit(root, &before, "Map (#1)");
+    let head = commit(root, &after, "The change (#7)");
+    let diff = of(Path::new(&main), 7, None).expect("the zones changed");
+    assert_eq!(
+        diff.zones,
+        BTreeMap::from([
+            ("fresh".into(), Tag::Added),
+            ("front".into(), Tag::Edited),
+            ("old".into(), Tag::Removed),
+        ])
+    );
+    assert_eq!(
+        diff.parts,
+        BTreeMap::from([("a".into(), Tag::Edited), ("c".into(), Tag::Edited)])
+    );
+    // The gone zone is drawn from the base, beside today's.
+    assert_eq!(drawn(&diff, "zones"), ["fresh", "front", "old"]);
+    let found = counts(Path::new(&main), &base, &head).expect("the zones changed");
+    assert_eq!(
+        found.sentence(),
+        "2 parts edited, 1 zone added, 1 removed, 1 edited."
+    );
+    // A zone lights its parts: fresh's and front's at the head, old's at the base; d is in none.
+    assert_eq!(found.lit, ["a", "b", "c"]);
+}
+
+#[test]
+fn a_map_with_no_zones_gives_a_document_with_no_zones() {
+    let (_dir, main) = landed(&small("Old.", "[]", "[]"), &small("New.", "[]", "[]"), 7);
+    let diff = of(Path::new(&main), 7, None).expect("a held item changed");
+    assert!(diff.zones.is_empty());
+    let map: Value = serde_json::from_str(&diff.source).unwrap();
+    assert_eq!(
+        map.get("zones"),
+        None,
+        "no zones list is added to a map that has none"
+    );
+}
+
 #[test]
 fn a_held_items_edit_alone_tags_nothing_but_still_gives_a_document() {
     let (_dir, main) = landed(&small("Old.", "[]", "[]"), &small("New.", "[]", "[]"), 7);

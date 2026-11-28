@@ -21,6 +21,19 @@ pub(crate) struct Held {
 /// The fields of a held item, for `parse_lenient` to tell the unknown ones.
 pub(crate) const HELD_FIELDS: &[&str] = &["name", "text", "paths"];
 
+/// A named group of parts (spec #834): it owns no files; each part of it names it by its `zone`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Zone {
+    pub(crate) id: String,
+    pub(crate) name: String,
+    pub(crate) caption: String,
+    pub(crate) purpose: String,
+}
+
+/// The fields of a zone, for `parse_lenient` to tell the unknown ones.
+pub(crate) const ZONE_FIELDS: &[&str] = &["id", "name", "caption", "purpose"];
+
 /// The most characters a purpose holds: one or two sentences.
 const PURPOSE_CAP: usize = 240;
 /// The most characters a held item's text holds: one sentence.
@@ -157,6 +170,57 @@ pub(crate) fn check(map: &Map) -> Vec<String> {
                     grouped(length)
                 ));
             }
+        }
+    }
+    problems
+}
+
+/// The problems of the map's zones: a part naming a zone the map lacks, a zone of fewer than two parts, and a zone's
+/// blank name, caption or purpose or a purpose over the part's cap.
+pub(crate) fn check_zones(map: &Map) -> Vec<String> {
+    let mut problems = Vec::new();
+    let zones = map.zones.as_deref().unwrap_or_default();
+    for part in &map.parts {
+        if let Some(zone) = &part.zone
+            && !zones.iter().any(|z| &z.id == zone)
+        {
+            problems.push(format!(
+                "part {:?} names zone {zone:?}; add it to zones",
+                part.id
+            ));
+        }
+    }
+    for zone in zones {
+        let id = &zone.id;
+        let held = map
+            .parts
+            .iter()
+            .filter(|p| p.zone.as_ref() == Some(id))
+            .count();
+        if held < 2 {
+            problems.push(format!(
+                "zone {id:?} holds {held} part{}; add a part or remove the zone",
+                if held == 1 { "" } else { "s" }
+            ));
+        }
+        for (field, text) in [("name", &zone.name), ("caption", &zone.caption)] {
+            if text.trim().is_empty() {
+                problems.push(format!(
+                    "zone {id:?}: {field} is empty; give the zone its {field}"
+                ));
+            }
+        }
+        let length = zone.purpose.chars().count();
+        if zone.purpose.trim().is_empty() {
+            problems.push(format!(
+                "zone {id:?}: purpose is empty; say the zone's job in one or two sentences"
+            ));
+        } else if length > PURPOSE_CAP {
+            problems.push(format!(
+                "zone {id:?}: purpose is {} characters, the cap is {PURPOSE_CAP}; keep the job here, move the detail into its \
+                 parts' purposes or the area's doc under docs/studio/behaviour/, or split the zone",
+                grouped(length)
+            ));
         }
     }
     problems

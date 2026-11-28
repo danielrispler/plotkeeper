@@ -117,6 +117,17 @@ pub(crate) fn base() -> Value {
     })
 }
 
+/// `map` with one zone, `pair`, holding its parts `alpha` and `beta`.
+pub(crate) fn zoned(mut map: Value) -> Value {
+    map["zones"] = json!([{ "id": "pair", "name": "Pair", "caption": "Both parts", "purpose": "The two parts together." }]);
+    for part in map["parts"].as_array_mut().unwrap() {
+        if part["id"] == "alpha" || part["id"] == "beta" {
+            part["zone"] = json!("pair");
+        }
+    }
+    map
+}
+
 /// `base` as a version 1 map holds it: each part's text is one `description`, with no `holds`.
 pub(crate) fn base_v1() -> Value {
     json!({
