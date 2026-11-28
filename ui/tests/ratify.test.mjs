@@ -37,6 +37,7 @@ const partDetail = {
   name: words("Server", "Server"),
   purpose: words("Serves the page.", "Serves the page and keeps its state."),
   caption: words("Serves the page", "Serves the page"),
+  zone: words("", ""),
   holds: [
     { name: "Fog", text: words("Greys a part.", "Greys a part a PR changed."), paths_added: ["server/src/fog/"], paths_removed: [] },
     { name: "Same", text: words("Unchanged.", "Unchanged."), paths_added: [], paths_removed: [] },
@@ -94,7 +95,7 @@ test("a detail shows only what changed, old beside new, and an added part shows 
     { label: "Holds Locks", before: "One writer.", after: null },
   ]);
   /** @type {import("../../dist/types.js").RatifyDetail} */
-  const added = { of: "part", name: words(null, "Install"), purpose: words(null, "Installs the hook."), caption: words(null, "Wires the hook"), holds: [{ name: "Copies", text: words(null, "The hook's copies."), paths_added: [], paths_removed: [] }], paths_added: ["server/src/install.rs"], paths_removed: [] };
+  const added = { of: "part", name: words(null, "Install"), purpose: words(null, "Installs the hook."), caption: words(null, "Wires the hook"), zone: words(null, ""), holds: [{ name: "Copies", text: words(null, "The hook's copies."), paths_added: [], paths_removed: [] }], paths_added: ["server/src/install.rs"], paths_removed: [] };
   assert.deepEqual(detailLines(added), [
     { label: "Name", before: null, after: "Install" },
     { label: "Caption", before: null, after: "Wires the hook" },
@@ -107,6 +108,20 @@ test("a detail shows only what changed, old beside new, and an added part shows 
     { label: "Reason", before: "", after: "The page calls the server over HTTP." },
   ]);
   assert.deepEqual(detailLines(null), []);
+});
+
+test("a zone shows its name, caption and purpose, and a part that moved zones its Zone by name, old beside new (#838)", () => {
+  /** @type {import("../../dist/types.js").RatifyDetail} */
+  const zone = { of: "zone", name: words("Engine", "Engine"), caption: words("Runs it", "Runs the state"), purpose: words(null, "Folds and serves the state.") };
+  assert.deepEqual(detailLines(zone), [
+    { label: "Caption", before: "Runs it", after: "Runs the state" },
+    { label: "Purpose", before: null, after: "Folds and serves the state." },
+  ]);
+  const moved = { ...partDetail, purpose: words("p", "p"), holds: [], paths_added: [], paths_removed: [], zone: words("Front", "Server crate") };
+  assert.deepEqual(detailLines(moved), [{ label: "Zone", before: "Front", after: "Server crate" }]);
+  assert.deepEqual(detailLines({ ...moved, zone: words("", "Front") }), [{ label: "Zone", before: "", after: "Front" }], "into a zone from none");
+  const overturn = overturnPrompt(row("zone", "engine", "not-yet", { text: "Engine", change: "changed", detail: zone }), null);
+  assert.match(overturn, /the zone engine \(changed\): “Engine”, purpose: “Folds and serves the state\.” Undo it/);
 });
 
 test("a changed caption shows as Caption, and a link whose ends swapped as Direction, old beside new (#643)", () => {
@@ -244,7 +259,7 @@ const review = (state, items = [], line = null, left_out = 0) => ({ head: "cafe"
 
 test("a row's review flags are its part's, held items', link's or law's flagged verdicts, each with its field, why and cites (#645)", () => {
   const part = row("part", "server", "not-yet", {
-    detail: { of: "part", name: { before: null, after: "Server" }, purpose: { before: null, after: "Serves." }, caption: { before: null, after: null }, holds: [{ name: "Queue", text: { before: null, after: "Every failure is requeued." }, paths_added: [], paths_removed: [] }], paths_added: [], paths_removed: [] },
+    detail: { of: "part", name: { before: null, after: "Server" }, purpose: { before: null, after: "Serves." }, caption: { before: null, after: null }, zone: { before: null, after: "" }, holds: [{ name: "Queue", text: { before: null, after: "Every failure is requeued." }, paths_added: [], paths_removed: [] }], paths_added: [], paths_removed: [] },
   });
   const got = review("done", [
     verdict("part:server/purpose", true, "It also writes the page.", ["server/src/lib.rs:41", "server/src/api.rs:9"]),
@@ -253,6 +268,8 @@ test("a row's review flags are its part's, held items', link's or law's flagged 
     verdict("part:serverless/purpose", true, "another part's"),
     verdict("link:server-ui/reason", true, "The page never calls it.", ["ui/map.ts:3"]),
     verdict("law:one-queue/text", true, "Two queues run."),
+    verdict("zone:server/caption", true, "The zone's, not the part's."),
+    verdict("zone:engine/purpose", true, "It serves nothing.", ["server/src/lib.rs:2"]),
   ]);
   assert.deepEqual(reviewFlags(got, part), [
     "Purpose (overreach): It also writes the page. See server/src/lib.rs:41, server/src/api.rs:9.",
@@ -260,6 +277,7 @@ test("a row's review flags are its part's, held items', link's or law's flagged 
   ]);
   assert.deepEqual(reviewFlags(got, row("link", "server-ui")), ["Reason (overreach): The page never calls it. See ui/map.ts:3."]);
   assert.deepEqual(reviewFlags(got, row("law", "one-queue")), ["Text (overreach): Two queues run."]);
+  assert.deepEqual(reviewFlags(got, row("zone", "engine")), ["Purpose (overreach): It serves nothing. See server/src/lib.rs:2."], "a zone's own text (#838)");
   assert.deepEqual(reviewFlags(got, row("decision", "server")), [], "a decision is not map text");
   assert.deepEqual(reviewFlags(review("done", [verdict("part:server/name", false)]), part), [], "an unflagged row shows nothing");
   assert.deepEqual(reviewFlags(null, part), []);

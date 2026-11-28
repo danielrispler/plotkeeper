@@ -32,9 +32,8 @@ export type DetailLine = { label: string; before: string | null; after: string |
 
 const list = (patterns: string[]) => (patterns.length ? patterns.join(", ") : null);
 
-// The lines of a part's or a link's detail that changed, old beside new; an added item's every line, with nothing before. A link whose ends
-// swapped says its Direction. A part's own
-// paths and each held item's show the patterns removed beside those added.
+// The lines of a part's, a zone's or a link's detail that changed, old beside new; an added item's every line, with nothing before. A link
+// whose ends swapped says its Direction. A part's own paths and each held item's show the patterns removed beside those added.
 export function detailLines(detail: RatifyDetail | null | undefined): DetailLine[] {
   if (!detail) return [];
   const lines: DetailLine[] = [];
@@ -56,6 +55,9 @@ export function detailLines(detail: RatifyDetail | null | undefined): DetailLine
   // After the name, as the plate reads (#643): an Edited part whose caption alone changed still says what changed.
   words("Caption", detail.caption);
   words("Purpose", detail.purpose);
+  if (detail.of === "zone") return lines;
+  // The zone it is in, by name (#838): one that only moved shows this line alone.
+  words("Zone", detail.zone);
   paths("Paths", detail.paths_added, detail.paths_removed);
   for (const held of detail.holds) {
     words(`Holds ${held.name}`, held.text);
@@ -64,7 +66,8 @@ export function detailLines(detail: RatifyDetail | null | undefined): DetailLine
   return lines;
 }
 
-// What an overturn quotes of a part's or a link's new side: a part's purpose and the names of what it holds, a link's kind and reason.
+// What an overturn quotes of a part's, a zone's or a link's new side: a part's or a zone's purpose and the names of what a part holds, a
+// link's kind and reason.
 function newText(detail: RatifyDetail | null | undefined): string {
   if (!detail) return "";
   if (detail.of === "link") {
@@ -72,7 +75,7 @@ function newText(detail: RatifyDetail | null | undefined): string {
     return `, kind ${detail.kind.after || "none"}${detail.reason.after ? `, reason “${detail.reason.after}”` : ""}`;
   }
   if (detail.purpose.after === null) return "";
-  const held = detail.holds.filter((h) => h.text.after !== null).map((h) => h.name);
+  const held = detail.of === "part" ? detail.holds.filter((h) => h.text.after !== null).map((h) => h.name) : [];
   return `${detail.purpose.after ? `, purpose: “${detail.purpose.after}”` : ""}${held.length ? `, and it holds ${held.join(", ")}` : ""}`;
 }
 
@@ -117,7 +120,7 @@ export function sitesDrawer(row: Pick<RatifyRow, "text" | "evidence">, open: (si
 // A full stop after `words`, unless they already end with one, inside a closing quote or not.
 const stopped = (words: string) => (/[.!?]”?$/.test(words) ? words : `${words}.`);
 
-const kindWords: Record<string, string> = { part: "part", actor: "outside actor", link: "link", law: "law", flow: "flow", decision: "decision" };
+const kindWords: Record<string, string> = { part: "part", zone: "zone", actor: "outside actor", link: "link", law: "law", flow: "flow", decision: "decision" };
 
 // The prompt an overturn puts on the clipboard: it stands alone for any agent, naming the PR, its branch while it is open, the item's
 // id and its wording, for an added link the import sites behind it (#499), and for a row the Map text review flagged its why (`flags`,
@@ -202,7 +205,7 @@ export const mapCheckLine = (problems: string[] | undefined): string | null =>
   problems?.length ? `The map check fails at this head: ${problems.length} ${problems.length === 1 ? "problem" : "problems"}` : null;
 
 // The Map text review's item ids (#642) by the Ratify row they belong to: a part's own text and its held items are its part row's.
-const reviewPrefixes: Record<string, string[]> = { part: ["part"], link: ["link"], law: ["law"] };
+const reviewPrefixes: Record<string, string[]> = { part: ["part"], zone: ["zone"], link: ["link"], law: ["law"] };
 const fieldWords: Record<string, string> = { name: "Name", purpose: "Purpose", caption: "Caption", reason: "Reason", text: "Text" };
 
 /**
