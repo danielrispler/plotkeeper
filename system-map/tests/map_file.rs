@@ -2,7 +2,7 @@
 
 use serde_json::{Value, json};
 
-use crate::common::{FILES, base, has, problems, project, project_text, report};
+use crate::common::{FILES, base, has, problems, project, project_text, report, zoned};
 
 fn failing(map: Value) -> Vec<String> {
     let (_dir, root) = project(&map, &FILES);
@@ -16,14 +16,87 @@ fn a_valid_map_passes() {
 }
 
 #[test]
-fn a_map_with_flows_extractors_and_a_zone_passes() {
-    let mut map = base();
+fn a_map_with_flows_extractors_and_zones_passes() {
+    let mut map = zoned(base());
     map["extractors"] = json!([]);
-    map["parts"][0]["zone"] = json!("left");
     map["flows"] = json!([{ "id": "walk", "name": "Walk",
         "hops": [{ "link": "alpha-beta", "text": "Alpha hands over." }] }]);
     map["laws"][0]["on"] = json!("walk");
     assert_eq!(failing(map), Vec::<String>::new());
+}
+
+#[test]
+fn a_map_that_groups_parts_badly_fails_naming_the_zone_or_part_and_what_to_change() {
+    let zone = |field: &str, value: Value| {
+        let mut map = zoned(base());
+        map["zones"][0][field] = value;
+        map
+    };
+    let parts_in_pair = |count: usize| {
+        let mut map = zoned(base());
+        for part in &mut map["parts"].as_array_mut().unwrap()[count..] {
+            part.as_object_mut().unwrap().remove("zone");
+        }
+        map
+    };
+    let mut misnamed = zoned(base());
+    misnamed["parts"][1]["zone"] = json!("pear");
+    // Each case with what one problem says and how many there are: beta leaving the zone leaves it one part.
+    let cases: Vec<(&str, Value, &[&str], usize)> = vec![
+        (
+            "a part naming no zone",
+            misnamed,
+            &["part \"beta\" names zone \"pear\"; add it to zones"],
+            2,
+        ),
+        (
+            "a zone of one part",
+            parts_in_pair(1),
+            &["zone \"pair\" holds 1 part; add a part or remove the zone"],
+            1,
+        ),
+        (
+            "a zone of no part",
+            parts_in_pair(0),
+            &["zone \"pair\" holds 0 parts; add a part or remove the zone"],
+            1,
+        ),
+        (
+            "a blank purpose",
+            zone("purpose", json!("  ")),
+            &["zone \"pair\": purpose is empty"],
+            1,
+        ),
+        (
+            "a purpose over the cap",
+            zone("purpose", json!("a".repeat(3986))),
+            &[
+                "zone \"pair\": purpose is 3,986 characters, the cap is 240",
+                "docs/studio/behaviour/",
+            ],
+            1,
+        ),
+        (
+            "a blank name",
+            zone("name", json!("")),
+            &["zone \"pair\": name is empty"],
+            1,
+        ),
+        (
+            "a blank caption",
+            zone("caption", json!(" ")),
+            &["zone \"pair\": caption is empty"],
+            1,
+        ),
+    ];
+    for (case, map, needles, count) in cases {
+        let found = failing(map);
+        assert!(has(&found, needles), "{case}: {found:?}");
+        assert_eq!(found.len(), count, "{case}: {found:?}");
+    }
+    let mut map = zoned(base());
+    map["zones"][0]["purpose"] = json!("é".repeat(240));
+    assert_eq!(failing(map), Vec::<String>::new(), "a purpose at the cap");
 }
 
 #[test]
@@ -55,9 +128,33 @@ fn a_tier_outside_the_three_fails() {
 
 #[test]
 fn an_id_repeated_across_kinds_fails_and_names_it() {
-    let mut map = base();
-    map["actors"][0]["id"] = json!("alpha");
-    assert!(has(&failing(map), &["alpha", "more than once"]));
+    let mut actor = base();
+    actor["actors"][0]["id"] = json!("alpha");
+    let mut cases = vec![("an actor and a part", actor, "alpha")];
+    // A zone's id clashes with a part's, an actor's, a link's, a law's, a flow's or another zone's.
+    for (kind, id) in [
+        ("part", "alpha"),
+        ("actor", "writer"),
+        ("link", "alpha-beta"),
+        ("law", "stay-true"),
+        ("flow", "walk"),
+        ("zone", "pair"),
+    ] {
+        let mut map = zoned(base());
+        map["flows"] = json!([{ "id": "walk", "name": "Walk",
+            "hops": [{ "link": "alpha-beta", "text": "Alpha hands over." }] }]);
+        let mut second = map["zones"][0].clone();
+        second["id"] = json!(id);
+        map["zones"].as_array_mut().unwrap().push(second);
+        cases.push((kind, map, id));
+    }
+    for (case, map, id) in cases {
+        let found = failing(map);
+        assert!(
+            has(&found, &[&format!("{id:?}"), "more than once"]),
+            "{case}: {found:?}"
+        );
+    }
 }
 
 #[test]
@@ -111,7 +208,7 @@ mod lenient {
     use serde_json::json;
     use system_map::{parse, parse_lenient, touched_for_map};
 
-    use crate::common::base;
+    use crate::common::{FILES, base, has, problems, project, zoned};
 
     fn with_extras() -> serde_json::Value {
         let mut map = base();
@@ -122,6 +219,8 @@ mod lenient {
         map["laws"][0]["severity"] = json!("high");
         map["flows"] = json!([{ "id": "go", "name": "Go", "extra": 1,
             "hops": [{ "link": "alpha-beta", "text": "t", "extra": 1 }] }]);
+        let mut map = zoned(map);
+        map["zones"][0]["colour"] = json!("blue");
         map
     }
 
@@ -132,6 +231,23 @@ mod lenient {
         let map = parse_lenient(&text).expect("lenient parse");
         let got = touched_for_map(&map, &["alpha/a.rs".to_string()]);
         assert_eq!(got.parts[0].id, "alpha");
+    }
+
+    #[test]
+    fn a_free_text_zone_with_no_zones_list_fails_the_check_and_reads_leniently() {
+        // The chery trial's maps: version 2, each part's `zone` a word nothing else names.
+        let mut map = base();
+        map["parts"][0]["zone"] = json!("left");
+        map["parts"][1]["zone"] = json!("right");
+        let (_dir, root) = project(&map, &FILES);
+        let found = problems(&root);
+        for (part, zone) in [("alpha", "left"), ("beta", "right")] {
+            let problem = format!("part \"{part}\" names zone \"{zone}\"; add it to zones");
+            assert!(has(&found, &[&problem]), "{found:?}");
+        }
+        let map = parse_lenient(&map.to_string()).expect("lenient parse");
+        let got = touched_for_map(&map, &["beta/b.rs".to_string()]);
+        assert_eq!(got.parts[0].id, "beta");
     }
 
     #[test]

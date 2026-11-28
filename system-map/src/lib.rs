@@ -234,6 +234,7 @@ pub struct Map {
     ignored: Vec<String>,
     laws: Vec<Law>,
     flows: Option<Vec<Flow>>,
+    zones: Option<Vec<parts::Zone>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -399,8 +400,10 @@ fn check_with(
     };
     report.links = map.links.clone();
     report.problems.extend(check_ids_and_references(&map));
-    // A part's purpose and held items, and their caps, are `check`'s alone: `touched` and `imports` still answer a map over a cap.
+    // A part's purpose and held items, their caps and the zones are `check`'s alone: `touched` and `imports` still answer a
+    // map over a cap or with an old free-text zone.
     report.problems.extend(parts::check(&map));
+    report.problems.extend(parts::check_zones(&map));
     let actors: HashSet<&str> = map.actors.iter().map(|a| a.id.as_str()).collect();
     report
         .problems
@@ -525,6 +528,7 @@ const MAP_FIELDS: &[&str] = &[
     "ignored",
     "laws",
     "flows",
+    "zones",
 ];
 const PART_FIELDS: &[&str] = &[
     "id", "name", "caption", "purpose", "holds", "tier", "paths", "zone",
@@ -548,6 +552,7 @@ pub fn parse_lenient(text: &str) -> Result<Map, String> {
         ("links", LINK_FIELDS, None),
         ("laws", LAW_FIELDS, None),
         ("flows", FLOW_FIELDS, Some(("hops", HOP_FIELDS))),
+        ("zones", parts::ZONE_FIELDS, None),
     ] {
         let Some(items) = value.get_mut(key).and_then(|v| v.as_array_mut()) else {
             continue;
@@ -598,7 +603,8 @@ fn check_ids_and_references(map: &Map) -> Vec<String> {
         .chain(map.actors.iter().map(|a| ("actor", &a.id)))
         .chain(map.links.iter().map(|l| ("link", &l.id)))
         .chain(map.laws.iter().map(|l| ("law", &l.id)))
-        .chain(flows.iter().map(|f| ("flow", &f.id)));
+        .chain(flows.iter().map(|f| ("flow", &f.id)))
+        .chain(map.zones.iter().flatten().map(|z| ("zone", &z.id)));
     let mut seen = HashSet::new();
     for (kind, id) in ids {
         if !is_id(id) {
@@ -608,7 +614,7 @@ fn check_ids_and_references(map: &Map) -> Vec<String> {
         }
         if !seen.insert(id.as_str()) {
             problems.push(format!(
-                "id {id:?} is used more than once ({kind} repeats it); give each part, actor, link, law and flow its own id"
+                "id {id:?} is used more than once ({kind} repeats it); give each part, actor, link, law, flow and zone its own id"
             ));
         }
     }
