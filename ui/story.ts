@@ -10,7 +10,7 @@ import { logo, logoKey, noContextNote } from "./logos.js";
 import { age, code, cut, element, failure, glyphOnly, hint, invoke, keepOnly, keyed, patch, pressable, prose, revealsOnOpen, text, unhint, unseenWords } from "./dom.js";
 import { askAnchor, asked } from "./ask.js";
 import { askFor, openDecision } from "./answer.js";
-import { rendered } from "./markdown.js";
+import { rendered, renderedInline } from "./markdown.js";
 import { drawSidebar } from "./list.js";
 import { agentState, sessionName, showsLanded } from "./list-model.js";
 import { briefNodes, briefSlots } from "./cards.js";
@@ -652,7 +652,8 @@ export function foldedTurn(session: Session, block: FeedTurn): HTMLElement {
   first.setAttribute("data-key", `turn-${key}`);
   button.append(
     hint(first, turn.prompt.trim() || line.prompt),
-    cut(text("span", line.headline ?? "", "headline-text")),
+    // The Headline's Markdown, inline and with no link, so a press on it only folds or unfolds (#820, item E).
+    cut(renderedInline("span", line.headline ?? "", "headline-text")),
     // The ✕ is for the eye; assistive tech hears "failed" once (#456).
     ...(line.failed ? [hint(keyed(glyphOnly("✕", "mark check-failed"), `failed-${key}`), "A check ended failed"), unseenWords("failed")] : []),
   );

@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 
 // The window loads marked as a plain script from `vendor/`, so it is a global there too.
 globalThis.marked = createRequire(import.meta.url)("marked");
-const { markdown } = await import("../../dist/markdown.js");
+const { inlineMarkdown, markdown } = await import("../../dist/markdown.js");
 
 test("a table, a list, code and an http(s) link render", () => {
   const html = markdown(
@@ -58,4 +58,18 @@ test("inline code inside a Markdown link stays in the one link (danielrispler/Fa
   const html = markdown("[`src/a.rs`](https://x.com)");
   assert.equal(html.match(/<a\b/g)?.length, 1, html);
   assert.match(html, /<a href="https:\/\/x.com" target="_blank" rel="noopener noreferrer"><code>src\/a.rs<\/code><\/a>/);
+});
+
+// A folded turn's line (#820, item E) draws its Headline inline, under the same trust rules, and a link is its text, so pressing the line only unfolds it.
+test("the inline rendering escapes raw HTML, makes a link its text and an image its alt text", () => {
+  const rows = [
+    ["**#806** in `ui/story.ts`", "<strong>#806</strong> in <code>ui/story.ts</code>"],
+    ["a < b & `c<d`", "a &lt; b &amp; <code>c&lt;d</code>"],
+    ['hi <b onclick="x()">b</b> <script>alert(1)</script>', "hi &lt;b onclick=&quot;x()&quot;&gt;b&lt;/b&gt; &lt;script&gt;alert(1)&lt;/script&gt;"],
+    ["[docs](https://e.com) [`a.rs`](https://x.com) [f](src/a.rs) <https://e.org> www.e.net", "docs <code>a.rs</code> f https://e.org www.e.net"],
+    ["[x](javascript:alert(1))", "x"],
+    ['![a plot](https://e.com/p.png "t") ![<i>](x.png)', "a plot &lt;i&gt;"],
+    ["# Not a heading", "# Not a heading"],
+  ];
+  for (const [text, html] of rows) assert.equal(inlineMarkdown(text), html, text);
 });
