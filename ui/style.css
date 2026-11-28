@@ -725,8 +725,9 @@ body.panel-open .map-empty { inset-inline-start: calc(var(--inset) + var(--panel
 .map-scan-panel { display: flex; flex-direction: column; gap: var(--sp-4); min-height: 0; padding: var(--sp-6) var(--map-gutter) var(--sp-6) var(--sp-4); overflow-y: auto; overscroll-behavior: contain; }
 .map-scan-panel .map-empty-title, .map-scan-panel .empty, .map-scan-languages, .map-scan-time, .map-scan-why { margin: 0; }
 .map-scan-languages, .map-scan-time, .map-scan-why { font-size: var(--size-small); color: var(--muted); }
-.map-scan-draft { display: flex; flex-direction: column; align-items: start; gap: var(--sp-2); }
-.map-scan-draft .primary { background: var(--selected); }
+.map-scan-draft { display: flex; flex-direction: column; align-items: center; gap: var(--sp-2); }
+.map-scan-draft .primary, .map-scan-own { font-size: var(--size); padding: var(--sp-3) var(--sp-6); background: var(--fg); color: var(--bg); }
+.map-scan-draft .primary[aria-disabled="true"] { background: var(--selected); color: var(--muted); }
 .map-scan-prompt { display: flex; flex-direction: column; gap: var(--sp-2); min-height: 0; }
 .map-scan .map-draft-row { min-width: 0; }
 .map-scan .map-draft { min-width: 0; max-block-size: 40vh; overflow: auto; }
@@ -737,24 +738,46 @@ body.panel-open .map-empty { inset-inline-start: calc(var(--inset) + var(--panel
 .plate.draft .btn.plate-open { cursor: pointer; }
 .plate.draft:has(.plate-open:hover) { background: var(--plate); }
 .map-scan[aria-busy="true"] { cursor: progress; }
-/* The skeleton's optional edits (#761): the folders to ignore and the loose files and tests to give a part, quiet beside the plates. */
 .map-scan-note { margin: 0; font-size: var(--size-small); color: var(--muted); }
-.map-scan-set { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; margin: 0; padding: 0; border: 0; }
-.map-scan-set legend { padding: 0; margin-block-end: var(--sp-1); font-weight: 600; }
-.map-scan-check { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; cursor: pointer; }
-.map-scan-check input { margin: 0; cursor: pointer; }
-.map-scan-check code, .map-scan-where code, .map-scan-ignored code { font-family: var(--mono); font-size: var(--size-small); overflow-wrap: anywhere; }
-.map-scan-loose { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: var(--sp-1) var(--sp-2); }
-.map-scan-loose { margin-inline-start: calc(var(--depth, 0) * var(--sp-5)); }
-.map-scan-parent { grid-template-columns: minmax(0, 1fr) auto; }
-.map-scan-parent .map-scan-where { grid-column: auto; }
-.map-scan-ignored { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--sp-2); }
-.map-scan-ignored code { justify-self: start; }
-.map-scan-where { grid-column: 1 / -1; margin: 0; min-width: 0; overflow-wrap: anywhere; }
-.map-scan-names { color: var(--muted); font-size: var(--size-small); }
 .map-scan-label { font-size: var(--size-small); color: var(--muted); }
 .map-scan-pick { min-width: 0; font: inherit; font-size: var(--size-small); color: var(--fg); background: var(--raised); border: var(--hair) solid var(--field-edge);
                  border-radius: var(--radius-small); padding: var(--sp-1) var(--sp-2); }
+/* The card above the plates (#753): centred, in its own row, so it covers no plate; its button the one strong thing on the screen. */
+.map-scan.scan-card { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+.map-scan.scan-card .map-scan-canvas { grid-row: 2; }
+.map-scan-card { grid-row: 1; justify-self: center; margin-block-start: var(--sp-6); width: min(26rem, calc(100% - 2 * var(--sp-5)));
+  align-items: center; gap: var(--sp-3); padding: var(--sp-6); overflow: visible; text-align: center; border-radius: var(--radius);
+  background: var(--surface); border: var(--hair) solid var(--line); box-shadow: var(--shadow); }
+.map-scan-card .map-empty-title { font-size: 1.3em; text-wrap: balance; }
+.map-scan-links { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--sp-2) var(--sp-4); }
+.map-scan-link { background: none; border: 0; color: var(--muted); font-size: var(--size-small); text-decoration: underline; }
+.map-scan-link:hover { color: var(--fg); background: none; }
+/* The two drawers at the right edge, over everything, light-dismissed. */
+.map-scan-drawer { position: fixed; inset: 0 0 0 auto; margin: 0; width: min(28rem, 100vw); height: 100dvh; max-height: none; padding: var(--sp-6);
+  display: none; flex-direction: column; gap: var(--sp-5); overflow-y: auto; overscroll-behavior: contain; text-align: start;
+  color: var(--fg); background: var(--surface); border: 0; border-inline-start: var(--hair) solid var(--line); box-shadow: var(--shadow-start); }
+.map-scan-drawer:popover-open { display: flex; }
+.map-scan-drawer-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); }
+.map-scan-drawer-title { margin: 0; font-size: 1.2em; }
+.map-scan-close { background: none; border: 0; color: var(--muted); }
+.map-scan-close:hover { color: var(--fg); background: var(--hover); }
+.map-scan-sub { margin: 0; font-size: var(--size-small); color: var(--muted); }
+.map-scan-sec { display: flex; flex-direction: column; gap: var(--sp-3); padding-block-start: var(--sp-4); border-block-start: var(--hair) solid var(--line); }
+.map-scan-h { margin: 0; font-size: var(--size-xs); font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+.map-scan-chips { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.map-scan-chip { display: inline-flex; align-items: center; gap: var(--sp-1); max-width: 100%; padding-inline-start: var(--sp-3); border-radius: var(--radius-pane);
+  background: var(--raised); border: var(--hair) solid var(--line); }
+.map-scan-chip code { background: none; padding: 0; white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+.map-scan-chip.out { opacity: 0.8; }
+.map-scan-chip-x { background: none; border: 0; border-radius: var(--radius-pane); color: var(--muted); font-size: var(--size-small); padding: var(--sp-1) var(--sp-2); }
+.map-scan-chip-x:hover { color: var(--fg); background: var(--hover); }
+.map-scan-count { color: var(--muted); font-size: var(--size-small); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.map-scan-all { align-self: start; }
+.map-scan-row { display: grid; grid-template-columns: minmax(0, 1fr) 10rem; align-items: center; gap: var(--sp-3); }
+.map-scan-what { display: flex; flex-direction: column; min-width: 0; }
+.map-scan-name { background: none; padding: 0; white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+.map-scan-foot { display: flex; flex-direction: column; gap: var(--sp-1); margin-block-start: auto; }
+
 /* A plate's actions, placed by `map-scan.ts` beside its plate. */
 .menu.map-scan-actions { width: max-content; max-width: min(var(--popover), calc(100vw - 2 * var(--sp-5))); }
 .map-scan-actions-title { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
@@ -797,6 +820,8 @@ body.panel-open .map-empty { inset-inline-start: calc(var(--inset) + var(--panel
 body.panel-open .map-scan { inset-inline-start: calc(var(--inset) + var(--panel-w)); }
 body.narrow .map-scan { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
 body.narrow .map-scan-panel { max-block-size: 50vh; padding-inline: var(--map-gutter); }
+body.narrow .map-scan.scan-card { grid-template-rows: auto minmax(0, 1fr); }
+body.narrow .map-scan-card { max-block-size: none; padding-inline: var(--sp-6); }
 /* A fresh install (#386): one calm line and the install docs, quiet. */
 .map-install { font-size: var(--size-small); color: var(--muted); text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: var(--halo); }
 .map-install:hover { color: var(--fg); }
