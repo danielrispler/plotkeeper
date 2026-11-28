@@ -541,7 +541,7 @@ const chipScript = `
   for (let i = 0; i < 3; i++) await new Promise((resolve) => requestAnimationFrame(resolve));
   const chips = [...document.querySelectorAll(".turn .subagents button")];
   const long = chips.filter((b) => b.dataset.key?.endsWith("-a1") || b.dataset.key?.endsWith("-a3"));
-  // a1 (the newest turn's) has no asked line, three children, its status \"running\"; a3 (a past turn's) has one, four, its result a long line. (More than 3 frames after the click stalls snap's page time.)
+  // a1 (the newest turn's) has no asked line, three children, its status running; a3 (a past turn's) has one, four, its result a long line. (More than 3 frames after the click stalls snap's page time.)
   if (long.map((b) => b.children.length).sort().join() !== "3,4") return log("snap:fail the long-named chips are " + long.length + " with children " + long.map((b) => b.children.length));
   for (const chip of long) {
     const status = chip.children[chip.children.length - 2];
