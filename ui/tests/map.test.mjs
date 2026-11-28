@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { actorSize, autoPlace, draftPrompt, draftProgress, draftTime, partStage, languagesLine, looseGroups, ignoredFolders, scanPrompt, dragMove, dragStart, dragThreshold, effectiveTier, escapeMap, layerOrder, parseMap, plateSize, plateTitle, rimPoint, scrubTickets, sheetOf, sheetMarks, narrowBelow, withPanel, withSheet, pressRow, panelSession, switchProject, talksTo, linkLines, readingOrder, markPoints, placement, lineTag, tagWord, zoneOf, rolledLines, focusLines, zoneGrid, frameSize, insideSpots, openSpots, flights } from "../../dist/map-model.js";
+import { actorSize, autoPlace, draftPrompt, draftProgress, draftTime, partStage, languagesLine, looseGroups, ignoredFolders, scanPrompt, dragMove, dragStart, dragThreshold, effectiveTier, escapeMap, layerOrder, parseMap, plateSize, plateTitle, rimPoint, scrubTickets, sheetOf, sheetMarks, narrowBelow, withPanel, withSheet, pressRow, panelSession, switchProject, talksTo, linkLines, readingOrder, markPoints, placement, lineTag, tagWord, zoneOf, rolledLines, focusLines, zoneGrid, frameSize, insideSpots, openSpots, flights, arrangeInside } from "../../dist/map-model.js";
 import { cameraRig, revealPan } from "../../dist/map-camera.js";
 import { El, fakeDocument } from "./dom.mjs";
 
@@ -575,6 +575,39 @@ test("an open zone's parts sit in the world at its frame's corner plus their spo
   const inside = zoneGrid(["a", "b"]);
   // The frame is 616 by 152, so its corner is 308 left of and 76 above the zone's spot.
   assert.deepEqual(openSpots({ x: 700, y: 400 }, inside), { a: { x: 552, y: 410 }, b: { x: 848, y: 410 } });
+});
+
+test("dragging a part inside an open zone: the frame grows past its right and bottom edge, holds the part at its left and top, and its corner stays still", () => {
+  const inside = zoneGrid(["a", "b"]);
+  // The frame is 616 by 152, centred on (700, 400): its corner is (392, 324), and a's centre is (552, 410) in the world.
+  /** @type {[string, { x: number, y: number }, { x: number, y: number }, { w: number, h: number }][]} */
+  const cases = [
+    // (edge, where the pointer puts a's centre in the world, a's spot then inside the frame, the frame's size then)
+    ["inside the frame", { x: 600, y: 420 }, { x: 208, y: 96 }, { w: 616, h: 162 }],
+    ["past the right edge", { x: 1100, y: 410 }, { x: 708, y: 86 }, { w: 868, h: 152 }],
+    ["past the bottom edge", { x: 552, y: 700 }, { x: 160, y: 376 }, { w: 616, h: 442 }],
+    ["past the left edge", { x: 100, y: 410 }, { x: 160, y: 86 }, { w: 616, h: 152 }],
+    ["past the top edge", { x: 552, y: 100 }, { x: 160, y: 86 }, { w: 616, h: 152 }],
+  ];
+  for (const [edge, to, spot, size] of cases) {
+    const moved = arrangeInside({ x: 700, y: 400 }, inside, "a", to);
+    assert.deepEqual(moved.inside.a, spot, edge);
+    assert.deepEqual(moved.inside.b, inside.b, `${edge}: the other part stays`);
+    assert.deepEqual(frameSize(moved.inside), size, edge);
+    // The frame grows from its right and bottom: its corner does not move.
+    assert.deepEqual({ x: moved.spot.x - size.w / 2, y: moved.spot.y - size.h / 2 }, { x: 392, y: 324 }, `${edge}: the corner`);
+    assert.deepEqual(openSpots(moved.spot, moved.inside).a.x - spot.x, 392, edge);
+  }
+});
+
+test("a zone's reserved rectangle follows the spots saved inside it", () => {
+  const items = ["server", "install", "hook"].map((id) => ({ id }));
+  const grown = { server: { x: 160, y: 86 }, install: { x: 1500, y: 86 } };
+  const saved = { srv: { x: 700, y: 400 } };
+  const size = frameSize(grown);
+  assert.equal(size.w, 1660);
+  const { at } = placement(items, [], saved, [], [{ id: "srv", parts: ["server", "install"], inside: grown }]);
+  assert.ok(Math.abs(at.hook.x - 700) >= (size.w + plateSize.w) / 2 + 52 || Math.abs(at.hook.y - 400) >= (size.h + plateSize.h) / 2 + 52, JSON.stringify(at.hook));
 });
 
 test("opening flies the frame and each part out of the closed plate's rectangle, and folding flies the plate in from the frame's", () => {
