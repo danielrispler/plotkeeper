@@ -178,6 +178,20 @@ export function openSpots(spot: Point, inside: Record<string, Point>): Record<st
   return Object.fromEntries(Object.entries(inside).map(([id, at]) => [id, { x: corner.x + at.x, y: corner.y + at.y }]));
 }
 
+/**
+ * A part of an open zone dragged to `to`, its centre in the world (spec #834, "Positions"): its spot inside the frame is held at the
+ * frame's left and top, so it never leaves the zone, and past the right or bottom edge the frame grows. The frame's corner stays still,
+ * so the zone's `spot`, its centre, moves by half the growth.
+ */
+export function arrangeInside(spot: Point, inside: Record<string, Point>, part: string, to: Point): { spot: Point; inside: Record<string, Point> } {
+  const { pad, head } = zoneSpacing;
+  const size = frameSize(inside);
+  const corner = { x: spot.x - size.w / 2, y: spot.y - size.h / 2 };
+  const moved = { ...inside, [part]: { x: Math.max(pad + plateSize.w / 2, to.x - corner.x), y: Math.max(head + plateSize.h / 2, to.y - corner.y) } };
+  const grown = frameSize(moved);
+  return { spot: { x: corner.x + grown.w / 2, y: corner.y + grown.h / 2 }, inside: moved };
+}
+
 /** A box by its centre and its size. */
 export type Box = Point & Size;
 /**
@@ -706,12 +720,12 @@ export function placement(
   links: { from: string; to: string }[],
   saved: Record<string, Point>,
   unsaved: string[],
-  zones: { id: string; parts: string[] }[] = [],
+  zones: { id: string; parts: string[]; inside?: Record<string, Point> }[] = [],
 ): { at: Record<string, Point>; save: Record<string, Point> } {
   // A zone (spec #834, "Positions") is a top-level item in its parts' place, reserving its open frame. One with no spot of its own starts
   // at the centre of its parts' saved spots; a part's old world spot is never an obstacle, nor placed or saved here.
   const of = Object.fromEntries(zones.flatMap((zone) => zone.parts.map((part) => [part, zone.id])));
-  const sizes = Object.fromEntries(zones.map((zone) => [zone.id, frameSize(zoneGrid(zone.parts))]));
+  const sizes = Object.fromEntries(zones.map((zone) => [zone.id, frameSize(zone.inside ?? zoneGrid(zone.parts))]));
   const kept = Object.fromEntries(Object.entries(saved).filter(([id]) => !(id in of)));
   const centred = Object.fromEntries(zones.flatMap((zone) => {
     const spots = zone.parts.flatMap((part) => saved[part] ?? []);
