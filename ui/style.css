@@ -753,7 +753,7 @@ body.panel-open .map-empty { inset-inline-start: calc(var(--inset) + var(--panel
 .map-scan-fold[open] > summary::before { rotate: 90deg; }
 .map-scan-fold > summary:hover { color: var(--fg); }
 .map-scan-fold[open] > summary { color: var(--fg); margin-block-end: var(--sp-3); }
-.map-scan-fold .map-scan-set + .map-scan-set { margin-block-start: var(--sp-4); }
+.map-scan-fold > :not(summary) + :not(summary) { margin-block-start: var(--sp-4); }
 @media (prefers-reduced-motion: no-preference) { .map-scan-fold > summary::before { transition: rotate 0.15s; } }
 .map-scan-loose { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: var(--sp-1) var(--sp-2); }
 .map-scan-loose { margin-inline-start: calc(var(--depth, 0) * var(--sp-5)); }

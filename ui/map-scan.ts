@@ -44,6 +44,8 @@ function fold(key: string, summary: string, tip: string, body: Node[]): HTMLDeta
   const head = text("summary", summary);
   head.dataset.key = `${key} summary`;
   hint(head, tip);
+  // A press sets the state at once: a redraw before the toggle event would otherwise draw the fold as it was.
+  head.addEventListener("click", () => (details.open ? openFolds.delete(key) : openFolds.add(key)));
   details.append(head, ...body);
   return details;
 }
@@ -356,15 +358,15 @@ function panelOf(state: MapState, doc: Doc, scan: MapScan, acts: ScanActs): HTML
   }
   // The edits are optional (#753, story 10): Draft the map needs none of them, so they wait in a closed fold, and the button stays in view.
   const edits = [ignoreBlock(scan, acts), looseBlock("files", scan.loose_files, doc, acts), looseBlock("tests", scan.loose_tests, doc, acts), ignoredBlock(scan, acts)].filter((node) => node !== null);
-  if (count || edits.length) {
+  if (count) panel.append(said("Press a plate to merge or split it.", "map-scan-note", "scan edits"));
+  if (edits.length) {
     const loose = looseGroups(scan.loose_files, doc.parts).length + looseGroups(scan.loose_tests, doc.parts).length;
     const summary = loose ? `Adjust the grouping (optional) · ${loose} loose ${loose === 1 ? "folder" : "folders"}` : "Adjust the grouping (optional)";
-    const note = count ? [said("Press a plate to merge or split it.", "map-scan-note", "scan edits")] : [];
-    panel.append(fold("scan adjust", summary, "Show the folders no part holds yet, and the copies left out; Draft the map needs none of it", [...note, ...edits]));
+    panel.append(fold(`${state.project} scan adjust`, summary, "Show the folders no part holds yet, and the copies left out; Draft the map needs none of it", edits));
   }
   // Without `claude` the copy-prompt leads, open (#753, story 12); with it, the prompt waits in a fold under Draft the map.
   const draft = draftBlock(count, scan.claude, acts);
-  if (scan.claude) panel.append(draft, fold("scan prompt fold", "Or use your own agent", "Show a prompt to paste into your own agent in the project, instead of Draft the map", [promptBlock(scan.map, false)]));
+  if (scan.claude) panel.append(draft, fold(`${state.project} scan prompt fold`, "Or use your own agent", "Show a prompt to paste into your own agent in the project, instead of Draft the map", [promptBlock(scan.map, true)]));
   else panel.append(promptBlock(scan.map, true), draft);
   return panel;
 }
