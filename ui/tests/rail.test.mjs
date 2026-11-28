@@ -148,33 +148,33 @@ test("the block a session needs Daniel for is named by its kind", () => {
   assert.equal(blockKind([], { tool_name: "Bash" }), "permission");
 });
 
-test("a folded turn's line holds the prompt and Headline, and a mark for a failed check", () => {
-  const run = (status) => ({ suite: "check", status, retries: 0, runs: [] });
-  const line = (checks, headline = "Fixed the parser") => foldedLine({ prompt: "  Fix the parser\nand the lexer", checks }, headline);
-  assert.deepEqual(line([]), { prompt: "Fix the parser", headline: "Fixed the parser", failed: false });
-  assert.deepEqual(line([run("failed")]), { prompt: "Fix the parser", headline: "Fixed the parser", failed: true });
-  // A failure the agent fixed ends as passed, with its retry: no mark.
-  assert.equal(line([{ ...run("passed"), retries: 1 }]).failed, false);
-  assert.deepEqual(line([run("ran")], null), { prompt: "Fix the parser", headline: null, failed: false });
-  assert.equal(foldedLine({ prompt: "", checks: [] }, null).prompt, "No prompt");
-});
-
-// #820, item E: the folded line draws its Headline's Markdown, code as code and bold as bold, and a link as its text, so pressing the
-// line only unfolds the turn.
-test("a folded turn's line draws its Headline's Markdown, with no link", () => {
+// A folded turn's line (danielrispler/plotkeeper#117, #820 item E): the prompt's first line and the Headline, its Markdown drawn inline,
+// code as code and bold as bold, and a link as its text, so pressing the line only unfolds the turn; and a mark for a check that ended failed.
+test("a folded turn's line holds the prompt and Headline, drawn as Markdown with no link, and a mark for a failed check", () => {
   studio.selection = null;
+  const run = (status, retries = 0) => /** @type {import("../../dist/types.js").Check} */ (/** @type {unknown} */ ({ suite: "check", status, retries, runs: [] }));
+  const fixed = { prompt: "Fix the parser", headline: "Fixed the parser", failed: false };
   const rows = [
+    { checks: [], line: fixed },
+    { checks: [run("failed")], line: { ...fixed, failed: true } },
+    // A failure the agent fixed ends as passed, with its retry: no mark.
+    { checks: [run("passed", 1)], line: fixed },
+    { checks: [run("ran")], headline: null, line: { ...fixed, headline: null } },
+    { prompt: "", headline: null, line: { prompt: "No prompt", headline: null, failed: false } },
     { headline: "**#806** merged; `ui/story.ts` changed", words: "#806 merged; ui/story.ts changed", marks: ["<strong>#806</strong>", "<code>ui/story.ts</code>"] },
     { headline: "Opened [the PR](https://e.com/pr/1) for `a.rs`", words: "Opened the PR for a.rs", marks: ["<code>a.rs</code>"] },
   ];
-  for (const { headline, words, marks } of rows) {
-    const turn = { id: null, prompt: "Fix it", message: headline, checks: [] };
+  for (const { prompt = "  Fix the parser\nand the lexer", checks = [], headline = "Fixed the parser", line, words = headline ?? "", marks = [] } of rows) {
+    const model = foldedLine({ prompt, checks }, headline);
+    if (line) assert.deepEqual(model, line);
+    const turn = { id: null, prompt, message: headline, checks };
     const node = foldedTurn(/** @type {import("../../dist/types.js").Session} */ ({ id: "s" }), /** @type {import("../../dist/story.js").FeedTurn} */ (/** @type {unknown} */ ({ index: 0, turn, cards: [] })));
-    const line = node.querySelector(".headline-text");
-    const markup = every(line).map((each) => each.innerHTML ?? "").join("");
-    assert.equal(line.textContent, words, headline);
+    const drawn = node.querySelector(".headline-text");
+    const markup = every(drawn).map((each) => each.innerHTML ?? "").join("");
+    assert.equal(drawn.textContent, words, String(headline));
     for (const mark of marks) assert.ok(markup.includes(mark), `${headline} draws ${mark}`);
-    assert.doesNotMatch(markup, /<a\b/, headline);
+    assert.doesNotMatch(markup, /<a\b/, String(headline));
+    assert.equal(!!node.querySelector(".check-failed"), model.failed, `${checks.map((check) => check.status)} marks a failure`);
   }
 });
 

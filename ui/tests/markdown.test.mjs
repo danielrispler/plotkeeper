@@ -61,7 +61,7 @@ test("inline code inside a Markdown link stays in the one link (danielrispler/Fa
 });
 
 // A folded turn's line (#820, item E) draws its Headline inline, under the same trust rules, and a link is its text, so pressing the line only unfolds it.
-test("the inline rendering escapes raw HTML, makes a link its text and an image its alt text", () => {
+test("the inline rendering escapes raw HTML, makes a link its text, an image its alt text and a hard break a space", () => {
   const rows = [
     ["**#806** in `ui/story.ts`", "<strong>#806</strong> in <code>ui/story.ts</code>"],
     ["a < b & `c<d`", "a &lt; b &amp; <code>c&lt;d</code>"],
@@ -70,6 +70,9 @@ test("the inline rendering escapes raw HTML, makes a link its text and an image 
     ["[x](javascript:alert(1))", "x"],
     ['![a plot](https://e.com/p.png "t") ![<i>](x.png)', "a plot &lt;i&gt;"],
     ["# Not a heading", "# Not a heading"],
+    // A hard break, by two trailing spaces or a backslash, is a space: the folded line stays one line (#827, user story 14).
+    ["a  \nb second line", "a b second line"],
+    ["a\\\nb", "a b"],
   ];
   for (const [text, html] of rows) assert.equal(inlineMarkdown(text), html, text);
 });

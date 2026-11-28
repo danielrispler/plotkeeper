@@ -532,7 +532,7 @@ const tipScript = `
   if (tip.getBoundingClientRect().height >= 2 * parseFloat(style.fontSize) + parseFloat(style.paddingTop)) log("snap:fail the tip takes more than one line");
   log("tip: " + tip.textContent);`;
 
-// #825: a subagent's chip keeps its status at its natural width, its purpose and kind line cut, and the chip stays inside its card.
+// #825: a subagent's chip keeps its status at its natural width, its purpose and kind line cut text that scrolls in place, and the chip stays inside its card.
 const chipScript = `
   await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   // Unfold the past turns, so a3's chip, in a past turn, is drawn.
@@ -546,6 +546,8 @@ const chipScript = `
   for (const chip of long) {
     const status = chip.children[chip.children.length - 2];
     if (!status.textContent || status.getBoundingClientRect().width < 20 || (status.textContent === "running" && status.scrollWidth > status.clientWidth + 1)) log("snap:fail the status " + JSON.stringify(status.textContent) + " is squeezed to " + status.getBoundingClientRect().width + "px in a chip of " + chip.children.length);
+    const purpose = chip.children[0];
+    if (!purpose.classList.contains("cut") || purpose.children.length !== 1 || purpose.children[0].tagName !== "SPAN") log("snap:fail the purpose is not cut text that scrolls in place");
     if (chip.scrollWidth > chip.clientWidth + 1) log("snap:fail the chip overflows: " + chip.scrollWidth + " > " + chip.clientWidth);
     if (chip.getBoundingClientRect().right > chip.closest(".turn").getBoundingClientRect().right + 0.5) log("snap:fail the chip leaves its card");
     log("chip: " + [...chip.children].map((c) => Math.round(c.getBoundingClientRect().width)).join(" "));

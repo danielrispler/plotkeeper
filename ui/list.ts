@@ -146,9 +146,12 @@ function glyph(where: string, state: string, unseen = false, landed = false, unw
   return node;
 }
 
-// The rows collapsed, by session id then "session" or a subagent's id, kept while the app runs.
+// A row's key, by session id then "session" or a subagent's id: its item's, a collapsed row's and a known subagent's.
+const rowKey = (session: Pick<Session, "id">, id: string) => `${session.id} ${id}`;
+
+// The rows collapsed, by their key, kept while the app runs.
 const folded = new Set<string>();
-const foldedIn = (session: Pick<Session, "id">): Folded => ({ has: (id) => folded.has(`${session.id} ${id}`) });
+const foldedIn = (session: Pick<Session, "id">): Folded => ({ has: (id) => folded.has(rowKey(session, id)) });
 
 
 function done(all: Children, children: Subagent[] = []): HTMLElement[] {
@@ -308,19 +311,19 @@ export function deleting(session: Session): HTMLElement | null {
 // know when the pointer came in waits, but one that stands out shows at once, as under a collapsed row (`heldAgents`); one drawn meanwhile
 // stays known.
 function tree(session: Session, token: string | null): HTMLElement[] {
-  const agents = holding ? heldAgents(session, (agent) => knownAgents.has(`${session.id} ${agent.id}`)) : session.agents;
-  if (holding) for (const agent of agents) knownAgents.add(`${session.id} ${agent.id}`);
+  const agents = holding ? heldAgents(session, (agent) => knownAgents.has(rowKey(session, agent.id))) : session.agents;
+  if (holding) for (const agent of agents) knownAgents.add(rowKey(session, agent.id));
   const children = childrenOf({ agents });
   const shut = foldedIn(session);
   const rows = (parent: string, depth: number, under: boolean) =>
     drawn(session, children, parent, depth, shut, under).map(({ agent, depth }) =>
-      item(`${session.id} ${agent.id}`, depth, folds(session, children, [agent.id], shut), agentRow(session, children, agent, depth), null),
+      item(rowKey(session, agent.id), depth, folds(session, children, [agent.id], shut), agentRow(session, children, agent, depth), null),
     );
   const under = shut.has("session");
   const unattached = rows("unattached", 2, under);
   const label = text("p", "Unattached", "unattached");
   const brief = briefMarkFor(session, waitingOf(session, drawSidebar), openBriefOnMap);
-  const top = item(`${session.id} session`, 0, folds(session, children, ["session", "unattached"], shut), row(session, children, token), deleting(session), brief);
+  const top = item(rowKey(session, "session"), 0, folds(session, children, ["session", "unattached"], shut), row(session, children, token), deleting(session), brief);
   return [top, ...rows("session", 1, under), ...(unattached.length ? [label, ...unattached] : [])];
 }
 
@@ -474,7 +477,7 @@ function projectNode(group: ProjectGroup<Session>): HTMLElement {
 // The held order (spec #659): while the pointer is in the list (the full list, the list open over the map or the strip), the groups, the rows
 // and the strip's buttons keep the places of the last draw before it came in (`holdGroups`), and their states and lines still update; when
 // it leaves, the list and the strip are drawn once in the real order. `shownGroups` and `stripped` are the last draw's, held or not. The
-// subagent rows hold too (spec #820, item F): `knownAgents`, by session id then a subagent's id, are the subagents of the last draw before
+// subagent rows hold too (spec #820, item F): `knownAgents`, by their row's key, are the subagents of the last draw before
 // the pointer came in, and those drawn since.
 let holding = false;
 let shownGroups: ProjectGroup<Session>[] = [];
@@ -499,7 +502,7 @@ export function drawSidebar() {
   if (marksStale && studio.projects.length) readDots().catch(failure("map_marks"));
   const groups = projectGroups(studio.listed, studio.projects, landedClear.hidden);
   shownGroups = holding ? holdGroups(shownGroups, groups) : groups;
-  if (!holding) knownAgents = new Set(studio.listed.flatMap((session) => session.agents.map((agent) => `${session.id} ${agent.id}`)));
+  if (!holding) knownAgents = new Set(studio.listed.flatMap((session) => session.agents.map((agent) => rowKey(session, agent.id))));
   patch(element("groups"), shownGroups.map(projectNode));
   patch(element("history-link"), [...historyLink(studio.listed), ...clearLanded(landedToClear(studio.listed, landedClear.hidden))]);
 }

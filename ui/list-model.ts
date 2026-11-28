@@ -98,10 +98,12 @@ export function chipText(sessions: Pick<Session, "state">[]): string {
  * subagent's id. Built once per draw, so the tree and the "done" counts do not scan every subagent.
  */
 export type Children = Map<string, Subagent[]>;
+// The id of the agent that spawned `agent`: "session", "unattached" or a subagent's id.
+const parentId = (agent: Pick<Subagent, "parent">) => (typeof agent.parent === "string" ? agent.parent : agent.parent.agent);
 export function childrenOf(session: Pick<Session, "agents">): Children {
   const children: Children = new Map();
   for (const agent of session.agents) {
-    const parent = typeof agent.parent === "string" ? agent.parent : agent.parent.agent;
+    const parent = parentId(agent);
     const siblings = children.get(parent) ?? [];
     siblings.push(agent);
     children.set(parent, siblings);
@@ -130,7 +132,7 @@ export function heldAgents(session: Pick<Session, "asker" | "agents">, known: (a
   const byId = new Map(session.agents.map((agent) => [agent.id, agent]));
   const kept = new Set(session.agents.filter(known));
   for (const agent of session.agents.filter((agent) => standsOut(session, agent))) {
-    for (let at: Subagent | undefined = agent; at && !kept.has(at); at = byId.get(typeof at.parent === "string" ? at.parent : at.parent.agent)) kept.add(at);
+    for (let at: Subagent | undefined = agent; at && !kept.has(at); at = byId.get(parentId(at))) kept.add(at);
   }
   return session.agents.filter((agent) => kept.has(agent));
 }

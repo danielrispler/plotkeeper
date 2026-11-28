@@ -211,12 +211,13 @@ export function subagentHistory(session: Pick<Session, "agents" | "capabilities"
     }));
 }
 
-// A subagent's entry in the turn that ran it; its click opens that subagent.
-function historyElement(session: string, entry: HistoryEntry): HTMLElement {
+// A subagent's entry in the turn that ran it, its chip; its click opens that subagent.
+export function historyElement(session: string, entry: HistoryEntry): HTMLElement {
   const button = pressable(document.createElement("button"), null, () => void select(session, entry.agent));
   button.classList.add("subagent");
-  const lines = [text("span", entry.purpose, "asked"), ...(entry.asked ? [prose("span", entry.asked)] : [])];
-  button.append(...lines, prose("span", entry.result), text("span", entry.details, "kind"));
+  // The purpose, the asked line and the kind line are cut text that scrolls in place (#825); the status keeps its width.
+  const lines = [cut(text("span", entry.purpose, "asked")), ...(entry.asked ? [cut(prose("span", entry.asked))] : [])];
+  button.append(...lines, prose("span", entry.result), cut(text("span", entry.details, "kind")));
   button.setAttribute("data-key", `subagent-${session}-${entry.agent}`);
   hint(button, [entry.purpose, entry.asked, entry.result, entry.details].filter(Boolean).join(" · "));
   const item = keyed(document.createElement("li"), `subagent-item ${session} ${entry.agent}`);
