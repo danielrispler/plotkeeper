@@ -459,9 +459,9 @@ h1 { margin: 0 0 var(--sp-4); }
 .turn-line .headline-text { flex: 1 1 0; min-width: 0; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: var(--size-small); }
 .turn-line .mark { flex: none; font-size: var(--size-small); color: var(--muted); }
 .turn .subagents button { flex-direction: row; align-items: baseline; gap: var(--sp-4); white-space: nowrap; overflow: hidden; }
-/* A chip's status (its second-to-last child, an asked line or not) keeps its natural width; the rest take what is left and end in an ellipsis (#825). */
+/* A chip's status (its second-to-last child, an asked line or not) keeps its natural width; the rest take what is left and end in an ellipsis; a result longer than half the chip is cut too (#825). */
 .turn .subagents button > * { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.turn .subagents button > :nth-last-child(2) { flex: none; overflow: visible; }
+.turn .subagents button > :nth-last-child(2) { flex: none; max-width: 50%; }
 
 /* The evidence line (#113): one line of recorded facts that opens in place. */
 .evidence { margin: 0 0 var(--sp-4); font-size: var(--size-small); }
