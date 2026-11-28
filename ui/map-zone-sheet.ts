@@ -4,7 +4,7 @@
 // parts, with the diamonds of their laws). It has no tier, laws card, fog card, catch-up or History fold: it owns no files.
 
 import { hint, pressable, text } from "./dom.js";
-import { lawMark, type MapView } from "./map.js";
+import { lawMark, type MapView, zoneParts } from "./map.js";
 import type { Law, MapLink, Part, Zone } from "./map-model.js";
 import { purposeNodes } from "./map-sheet-folds.js";
 
@@ -22,9 +22,6 @@ const rowOf = (view: MapView, link: MapLink): ZoneLink => ({
   reason: link.reason,
   laws: view.doc.laws.filter((law) => law.on === link.id),
 });
-
-/** The parts of `zone`, in the map file's order. */
-const zoneParts = (view: MapView, zone: string): Part[] => view.doc.parts.filter((part) => view.zoneOf[part.id] === zone);
 
 /** Every link with exactly one end in `zone`, grouped by the other end as drawn: the other zone's name, else the part's or actor's. */
 export function zoneTalks(view: MapView, zone: string): ZoneTalk[] {

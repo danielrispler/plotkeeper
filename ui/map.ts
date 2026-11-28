@@ -24,7 +24,7 @@
 import { logStop, reviewNode, reviewOf } from "./stop-rules.js";
 import { availability, confirmed, element, failure, hint, invoke, isUnavailable, keyed, listen, mark, messageOf, newest, pageStore, patch, pressable, svg, text } from "./dom.js";
 import { cameraRig, type CameraRig, fitCamera, panTo, revealPan, zoomAt } from "./map-camera.js";
-import { type Box, brokenParts, brokenText, counted, draftPrompt, dragMove, dragStart, effectiveTier, escapeMap, type Drag, arrangeInside, flights, focusLines, frameSize, insideSpots, openSpots, type Law, type Layer, type LayerName, type MapDoc, askedProject, startProject, switchProject, wasRemoved, parseMap, type Part, type Point, placement, plateSize, plateTitle, type Size, sizeOf, lineTag, markPoints, readingOrder, rimPoint, rolledLines, type Scrub, tagWord, type Tier, type Zone, zoneOf, type BriefNeeds, briefZones } from "./map-model.js";
+import { type Box, brokenParts, brokenText, counted, draftPrompt, dragMove, dragStart, effectiveTier, escapeMap, type Drag, arrangeInside, drawnAs, flights, focusLines, frameSize, insideSpots, openSpots, type Law, type Layer, type LayerName, type MapDoc, type MapLink, askedProject, startProject, switchProject, wasRemoved, parseMap, type Part, type Point, placement, plateSize, plateTitle, type Size, sizeOf, lineTag, markPoints, readingOrder, rimPoint, rolledLines, type Scrub, tagWord, type Tier, type Zone, zoneOf, type BriefNeeds, briefZones } from "./map-model.js";
 import { copyButton } from "./copy-button.js";
 import { askKeep, drawKeep, startKeep } from "./map-keep.js";
 import { type DraftField, drawDraft, openingWords, replaceAsked } from "./map-draft.js";
@@ -724,7 +724,8 @@ function focusOf(current: MapView): string | null {
  * holding all its links' ids in `data-link`, space-separated, and the laws on any of them as marks about its middle, 10px apart. `data-from`
  * is the end it is drawn from, and `data-mark` its ends as a Ratify row names a line (#643). While a plate is in `focus` its own links are
  * drawn too, each alone and brighter, its `data-from` and `data-mark` its parts', and every other line dims. A playing brief's links are drawn
- * exactly as well (`exactNodes`). The marks go over every line.
+ * exactly as well (`exactNodes`). A law on a link inside one zone, which has no line at rest, is marked on that link's focus or exact line.
+ * The marks go over every line.
  */
 export function drawLinks(layer: Element, view: MapView, focus: string | null = focusOf(view)) {
   const lines: Element[] = [];
@@ -736,39 +737,53 @@ export function drawLinks(layer: Element, view: MapView, focus: string | null = 
     const tag = lineTag(view.diff, line.from, line.to);
     const looks = `link${tag ? ` d-${tag}` : ""}${focus === null ? "" : " dim"}`;
     lines.push(svg("line", { class: looks, "data-link": line.ids.join(" "), "data-mark": markOf(line.from, line.to), "data-from": line.from, ...ends(at) }));
-    const laws = view.doc.laws.filter((law) => line.ids.includes(law.on));
-    const points = markPoints(at.a, at.b, laws.length);
-    laws.forEach((law, i) => {
-      const point = points[i];
-      if (!point) return;
-      const lawTag = view.diff?.laws[law.id];
-      // An added law's ring around its diamond, drawn under it.
-      if (lawTag === "added") marks.push(svg("rect", { class: "link-ring", width: "13", height: "13", x: "-6.5", y: "-6.5", transform: `translate(${point.x} ${point.y}) rotate(45)` }));
-      const diamond = linkMark(line.ids, law, point);
-      diamond.setAttribute("data-mark", `law:${law.id}`);
-      if (lawTag) diamond.classList.add(`d-${lawTag}`);
-      marks.push(diamond);
-    });
+    marks.push(...lawMarks(view, line.ids, view.doc.laws.filter((law) => line.ids.includes(law.on)), at));
   }
+  const [exact, focused] = [exactNodes(view), focusNodes(view, focus)];
   layer.setAttribute("data-focus", focus ?? "");
-  layer.replaceChildren(...lines, ...exactNodes(view), ...focusNodes(view, focus), ...marks);
+  layer.replaceChildren(...lines, ...exact.lines, ...focused.lines, ...marks, ...exact.marks, ...focused.marks);
 }
+
+// The diamonds of `laws` about the middle of the line `at` holding links `ids`, 10px apart, each with an added law's ring under it, in
+// class `extra` too when one is given.
+function lawMarks(view: MapView, ids: string[], laws: Law[], at: { a: Point; b: Point }, extra?: string): Element[] {
+  const points = markPoints(at.a, at.b, laws.length);
+  return laws.flatMap((law, i) => {
+    const point = points[i];
+    if (!point) return [];
+    const lawTag = view.diff?.laws[law.id];
+    const ring = lawTag === "added" ? [svg("rect", { class: `link-ring${extra ? ` ${extra}` : ""}`, width: "13", height: "13", x: "-6.5", y: "-6.5", transform: `translate(${point.x} ${point.y}) rotate(45)` })] : [];
+    const diamond = linkMark(ids, law, point);
+    diamond.setAttribute("data-mark", `law:${law.id}`);
+    if (lawTag) diamond.classList.add(`d-${lawTag}`);
+    if (extra) diamond.classList.add(extra);
+    return [...ring, diamond];
+  });
+}
+
+// One link drawn alone between the ends drawn `from` and `to`, with its own id, its first end's `data-from` and its part-keyed `data-mark`,
+// in class `looks`; a link inside one zone carries its laws' diamonds, in class `marks` too, as it has no line at rest that would.
+function linkAlone(view: MapView, link: MapLink, from: string, to: string, looks: string, marks?: string): { lines: Element[]; marks: Element[] } {
+  const at = from === to ? null : rims(view, from, to);
+  if (!at) return { lines: [], marks: [] };
+  const zone = view.zoneOf[link.from];
+  const laws = zone !== undefined && zone === view.zoneOf[link.to] ? view.doc.laws.filter((law) => law.on === link.id) : [];
+  return {
+    lines: [svg("line", { class: looks, "data-link": link.id, "data-mark": markOf(link.from, link.to), "data-from": link.from, ...ends(at) })],
+    marks: lawMarks(view, [link.id], laws, at, marks),
+  };
+}
+const gathered = (each: { lines: Element[]; marks: Element[] }[]) => ({ lines: each.flatMap((one) => one.lines), marks: each.flatMap((one) => one.marks) });
 
 // The links a playing brief draws exactly, each a line of its own between its parts with its own id, its first end's `data-from`, the Map
 // diff's tag and its part-keyed `data-mark`, so the brief's light, the diff's line marks and Ratify's rows find it. A link with no end in a
 // zone is its line at rest already; a part in a zone still closed is drawn as its zone. Like a focus line it stays bright (`style.css`).
-function exactNodes(view: MapView): Element[] {
-  const drawnAs = (id: string) => {
-    const zone = view.zoneOf[id];
-    return zone !== undefined && !view.open.has(zone) ? zone : id;
-  };
-  return view.doc.links.flatMap((link) => {
-    const [from, to] = [drawnAs(link.from), drawnAs(link.to)];
-    const at = view.exact.has(link.id) && (link.from in view.zoneOf || link.to in view.zoneOf) && from !== to ? rims(view, from, to) : null;
-    if (!at) return [];
+function exactNodes(view: MapView) {
+  return gathered(view.doc.links.flatMap((link) => {
+    if (!view.exact.has(link.id) || !(link.from in view.zoneOf || link.to in view.zoneOf)) return [];
     const tag = lineTag(view.diff, link.from, link.to);
-    return [svg("line", { class: `link exact${tag ? ` d-${tag}` : ""}`, "data-link": link.id, "data-mark": markOf(link.from, link.to), "data-from": link.from, ...ends(at) })];
-  });
+    return [linkAlone(view, link, drawnAs(view.zoneOf, link.from, view.open), drawnAs(view.zoneOf, link.to, view.open), `link exact${tag ? ` d-${tag}` : ""}`)];
+  }));
 }
 
 // Where a line between the plates of `from` and `to` runs, rim to rim; null while either has no spot.
@@ -779,23 +794,22 @@ function rims(view: MapView, from: string, to: string) {
 const ends = ({ a, b }: { a: Point; b: Point }) => ({ x1: String(a.x), y1: String(a.y), x2: String(b.x), y2: String(b.y) });
 const markOf = (from: string, to: string) => `line:${[from, to].sort().join("|")}`;
 
-// The focused plate's own links, each a line of its own.
-function focusNodes(view: MapView, focus: string | null): Element[] {
-  return focusLines(view.doc.links, view.zoneOf, focus, view.open).flatMap(({ link, from, to }) => {
-    const at = rims(view, from, to);
-    return at ? [svg("line", { class: "link focus", "data-link": link.id, "data-mark": markOf(link.from, link.to), "data-from": link.from, ...ends(at) })] : [];
-  });
+// The focused plate's own links, each a line of its own; its marks are in class `focus` too, so a refocus takes them with the lines.
+function focusNodes(view: MapView, focus: string | null) {
+  return gathered(focusLines(view.doc.links, view.zoneOf, focus, view.open).map(({ link, from, to }) => linkAlone(view, link, from, to, "link focus", "focus")));
 }
 
-// The focus moved (a plate pointed at or left, a sheet opened or closed): only the focus lines are drawn again and the rest dim or brighten,
-// so the lines and law marks stay the same nodes and a mark's open hint stays with it.
+// The focus moved (a plate pointed at or left, a sheet opened or closed): only the focus lines and their marks are drawn again and the rest
+// dim or brighten, so the other lines and law marks stay the same nodes and a mark's open hint stays with it.
 function refocus(layer: Element, view: MapView) {
   const focus = focusOf(view);
   if (layer.getAttribute("data-focus") === (focus ?? "")) return;
-  layer.querySelectorAll(".link.focus").forEach((line) => line.remove());
+  layer.querySelectorAll(".focus").forEach((node) => node.remove());
   layer.querySelectorAll(".link:not(.exact)").forEach((line) => line.classList.toggle("dim", focus !== null));
+  const focused = focusNodes(view, focus);
   const marks = layer.querySelector(".link-mark, .link-ring");
-  for (const line of focusNodes(view, focus)) layer.insertBefore(line, marks);
+  for (const line of focused.lines) layer.insertBefore(line, marks);
+  layer.append(...focused.marks);
   layer.setAttribute("data-focus", focus ?? "");
 }
 
@@ -835,7 +849,7 @@ function placeAll(state: MapState, doc: LoadedMap, past: Scrub | null, shown: Ma
     const parts = doc.parts.flatMap((part) => (of[part.id] === zone.id ? [part.id] : []));
     return { id: zone.id, parts, ...insideSpots(parts, points(state.user.inside?.[zone.id])) };
   });
-  const zones = placedInside.map(({ id, parts, at }) => ({ id, parts, inside: at }));
+  const zones = placedInside.map(({ id, at }) => ({ id, inside: at }));
   const { at, save } = placement(items, doc.links, saved, past ? [...items, ...zones].map((item) => item.id) : ghosts, zones);
   if (Object.keys(save).length) {
     // Saved the first time they are placed, so they never move again on their own.
@@ -901,13 +915,14 @@ function plateNode(part: Part, current: MapView, links: SVGElement, fit: () => v
   return plate;
 }
 
-const partsOf = (current: MapView, zone: string) => current.doc.parts.filter((part) => current.zoneOf[part.id] === zone);
+/** The parts of `zone`, in the map file's order. */
+export const zoneParts = (current: MapView, zone: string): Part[] => current.doc.parts.filter((part) => current.zoneOf[part.id] === zone);
 
 // A zone's closed plate (spec #834): a part's size with a stacked edge, its name, caption and part count, its parts not drawn, and the +
 // that opens it (none on a past commit's map, which is read-only). It has no tier, laws or fog of its own; `onZone`'s hooks fill its slots,
 // and a press that is not a drag runs `onZoneClick`'s.
 function zoneNode(zone: Zone, current: MapView, links: SVGElement, fit: () => void): HTMLElement {
-  const parts = partsOf(current, zone.id);
+  const parts = zoneParts(current, zone.id);
   // Its parts' fog and broken laws roll up (#843): the thickest mist and one dot; none on a past commit's map.
   const mists = current.scrub ? [] : parts.flatMap((part) => current.state.fog?.[part.id] ?? []);
   const mist = mists.includes("thick") ? "thick" : mists[0];
@@ -961,7 +976,7 @@ function zoneToggle(zone: Zone, opening: boolean): HTMLElement {
 // parts are plates of their own, drawn after it. A press on the header that is not a drag runs `onZoneClick`'s hooks, and a drag of it
 // moves the zone's spot, `follow` moving the parts with it. The frame carries none of a closed zone's marks: its parts carry their own.
 function frameNode(zone: Zone, current: MapView, links: SVGElement, fit: () => void, follow: (to: Point) => void): HTMLElement {
-  const parts = partsOf(current, zone.id);
+  const parts = zoneParts(current, zone.id);
   const tag = current.diff?.zones[zone.id];
   const frame = text("div", "", `zone-frame${tag ? ` d-${tag}` : ""}`);
   frame.dataset.id = zone.id;
@@ -970,7 +985,8 @@ function frameNode(zone: Zone, current: MapView, links: SVGElement, fit: () => v
   frame.style.width = `${size.w}px`;
   frame.style.height = `${size.h}px`;
   const head = text("div", "", "zone-head");
-  head.append(sheetButton(zone, parts.length, tag), zoneToggle(zone, false));
+  // A zone only a playing brief holds open has no −: the brief gives the open set back when it closes.
+  head.append(sheetButton(zone, parts.length, tag), ...(savedOpen(current, zone.id) ? [zoneToggle(zone, false)] : []));
   frame.append(head);
   grab(head, zone.id, current, links, fit, () => zoneClickHooks.forEach((hook) => hook({ view: current, zone, parts, plate: frame, open: true })), frame, follow);
   pointable(head, zone.id, current, links);
@@ -1023,7 +1039,7 @@ function drawnNodes(current: MapView, links: SVGElement, fit: () => void): Map<s
     if (part) nodes.set(id, plateNode(part, current, links, fit));
     else if (zone && current.open.has(id)) {
       // An open zone's parts follow its header, in their own reading order.
-      const inner = new Map(partsOf(current, id).map((each) => [each.id, each]));
+      const inner = new Map(zoneParts(current, id).map((each) => [each.id, each]));
       let frame: HTMLElement | undefined;
       const follow = (to: Point) => {
         const spots = openSpots(to, current.inside[id] ?? {});
@@ -1227,11 +1243,15 @@ let flying: { zone: string; opening: boolean } | null = null;
 const flightTime = 200;
 const flightEase = "cubic-bezier(.2, .8, .2, 1)";
 
-// Opens or folds `zone` of the map shown, saved per project, and draws it with its move; a past commit's map, a zone the map lacks or one
-// already so changes nothing.
+// Whether Daniel saved `zone` open, rather than a playing brief opening it.
+const savedOpen = (current: MapView, zone: string) => current.state.user.open?.includes(zone) ?? false;
+
+// Opens or folds `zone` of the map shown, saved per project, and draws it with its move; a past commit's map, a zone the map lacks, one
+// already so, or one only a playing brief holds open changes nothing.
 function setOpen(zone: string, opening: boolean) {
   const current = view;
   if (!current || current.scrub || !current.doc.zones.some((each) => each.id === zone) || current.open.has(zone) === opening) return;
+  if (!opening && !savedOpen(current, zone)) return;
   const user = current.state.user;
   user.open = opening ? [...new Set([...(user.open ?? []), zone])] : (user.open ?? []).filter((id) => id !== zone);
   invoke("map_set_open", { project: current.project, zone, open: opening }).catch(failure("map_set_open"));

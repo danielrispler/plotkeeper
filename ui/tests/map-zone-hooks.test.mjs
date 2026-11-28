@@ -231,6 +231,9 @@ test("a playing brief opens the zones it needs unsaved, draws its hops' and the 
   assert.deepEqual(canvas.querySelectorAll(".zone-frame").map((frame) => frame.getAttribute("data-id")), ["srv", "win"], "srv opened for the brief");
   assert.equal(canvas.querySelector('.plate[data-id="install"]')?.className.includes("d-edited"), true, "a part whose zone changed is Edited");
   assert.deepEqual(saved(), [], "opening for the brief saves nothing");
+  // Only the brief holds srv open, so its frame has no − to fold it; win, saved open, keeps its −.
+  const toggles = () => canvas.querySelectorAll(".zone-frame").map((frame) => [frame.getAttribute("data-id"), frame.querySelector(".zone-toggle")?.text ?? null]);
+  assert.deepEqual(toggles(), [["srv", null], ["win", "−"]]);
   const exact = canvas.querySelectorAll(".link.exact");
   assert.deepEqual(exact.map((line) => ["data-link", "data-from", "data-mark", "class"].map((name) => line.getAttribute(name))), [
     ["page-server", "page", "line:page|server", "link exact d-added"],
