@@ -237,7 +237,7 @@ for (const { kind, skip, path, want } of GIT_ON_PATH) {
   test(`the wrapped command's git, with ${kind} first on PATH`, { skip }, () => {
     const dir = scratch();
     const env = { ...process.env, PATH: path(dir), CHECK_SLOT_DIR: join(dir, "slots") };
-    const ran = spawnSync(process.execPath, [script, "/bin/sh", "-c", 'echo "$(command -v git) \${PATH%%:*}"'], { cwd: dir, env, encoding: "utf8" });
+    const ran = spawnSync(process.execPath, [script, "/bin/sh", "-c", 'git=$(command -v git); IFS=:; set -- $PATH; echo "$git $1"'], { cwd: dir, env, encoding: "utf8" });
     assert.equal(ran.status, 0, ran.stderr);
     assert.equal(ran.stdout.trim(), want(dir));
   });
