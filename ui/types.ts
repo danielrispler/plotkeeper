@@ -562,30 +562,33 @@ export type Expected = { expected: string[]; touched: string[] };
 type RunEnd = "done" | "denied" | "failed" | "timed-out" | "died" | "setup-failed" | "not-logged-in" | "rate-limited";
 export type RunView = { id: string; kind: "back-law" | "micro-world" | "map-review" | "first-map"; state: "queued" | "running" | "ended"; at: number; outcome: RunEnd | null; line: string | null; warning?: string | null; denials: string[]; prompt: string | null };
 export type Runs = { paused: string | null; runs: RunView[] };
-/** Ratifying (`ratify.rs`): an item of a PR is a map change (kind part, actor, link, law or flow) or a decision the agent declared. */
+/** Ratifying (`ratify.rs`): an item of a PR is a map change (kind part, zone, actor, link, law or flow) or a decision the agent declared. */
 export type PendingItem = { pr: number; kind: string; id: string };
 // `evidence` (#499): on a link the PR adds, the import sites behind it, stored on its brief when it was written, read at `head`.
-// `mark` (#643): the id of the mark the row lights on the Map diff (`part:<id>`, `actor:<id>`, `law:<id>`, `line:<end>|<end>`); none for a decision or a flow.
+// `mark` (#643): the id of the mark the row lights on the Map diff (`part:<id>`, `zone:<id>`, `actor:<id>`, `law:<id>`, `line:<end>|<end>`); none for a decision or a flow.
 export type RatifyRow = { pr: number; kind: string; id: string; text: string; change: string; status: "ratified" | "accepted" | "overturned" | "not-yet"; detail: RatifyDetail | null; evidence?: LinkSites; mark?: string };
 // The Map diff (`map_diff.rs`, #640): today's map with a PR's added and removed items in it (`source`, version 2 JSON), and each one's tag.
-// A line is keyed by its two ends in sorted order. `pr_map_diff` answers null when the PR changed nothing on the map.
+// A line is keyed by its two ends in sorted order. A zone (#838) is tagged by its id; a part that moved to another zone is `edited`.
+// `pr_map_diff` answers null when the PR changed nothing on the map.
 export type MapTag = "added" | "removed" | "edited";
-export type MapDiff = { pr: number; base: string; head: string; source: string; parts: Record<string, MapTag>; actors: Record<string, MapTag>; lines: { ends: [string, string]; change: MapTag }[]; laws: Record<string, MapTag> };
+export type MapDiff = { pr: number; base: string; head: string; source: string; parts: Record<string, MapTag>; zones: Record<string, MapTag>; actors: Record<string, MapTag>; lines: { ends: [string, string]; change: MapTag }[]; laws: Record<string, MapTag> };
 // Where an import stands (`pr_brief.rs`, `ImportSite`): in the importing file, at its 1-based line when one is known.
 export type ImportSite = { file: string; line?: number };
 export type LinkSites = { head: string; sites: ImportSite[] };
 // An import site's code (`ratify_site`), read from the commit: its lines numbered from `first`, and the site's line to mark when it has one.
 export type SiteSnippet = { file: string; line?: number; first: number; lines: string[] };
-// Old beside new for a part or a link: a text on each side, null on the side that has no item.
+// Old beside new for a part, a zone or a link: a text on each side, null on the side that has no item. A part's `zone` is the name of
+// the zone it is in on each side (#838), empty in none.
 type RatifyWords = { before: string | null; after: string | null };
 type RatifyHeld = { name: string; text: RatifyWords; paths_added: string[]; paths_removed: string[] };
 export type RatifyDetail =
-  | { of: "part"; name: RatifyWords; purpose: RatifyWords; caption: RatifyWords; holds: RatifyHeld[]; paths_added: string[]; paths_removed: string[] }
+  | { of: "part"; name: RatifyWords; purpose: RatifyWords; caption: RatifyWords; zone: RatifyWords; holds: RatifyHeld[]; paths_added: string[]; paths_removed: string[] }
+  | { of: "zone"; name: RatifyWords; caption: RatifyWords; purpose: RatifyWords }
   | { of: "link"; kind: RatifyWords; reason: RatifyWords; direction?: RatifyWords };
 // A PR head's Map text review (`map_review.rs`, #642), null when the head has no item to review. `idle`: not started (a PR not by Daniel's
 // login waits for "Review map text", `map_review_start`); `failed` has `line` and offers "Run again", the same command. `items` holds
 // the head's items that have a verdict, by id: `part:<id>/name|purpose|caption`, `held:<part>/<n>` (n from 1, its place in `holds`),
-// `link:<id>/reason`, `law:<id>/text`. Any verdict but `supported` is `flagged`.
+// `zone:<id>/purpose|caption`, `link:<id>/reason`, `law:<id>/text`. Any verdict but `supported` is `flagged`.
 export type MapReviewItem = { id: string; verdict: "supported" | "overreach" | "contradicted" | "unreadable"; why: string; cites: string[]; flagged: boolean };
 // A flagged still-true item (#687): unchanged text of a part whose files the PR changed, judged false at the head. `name` and `text` are
 // the head's map's (the part's name and "purpose" or "caption", the held item's name, the link's ends, the law's id), read by the
