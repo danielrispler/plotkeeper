@@ -547,8 +547,8 @@ const chipScript = `
   log("chip: " + [...chip.children].map((c) => Math.round(c.getBoundingClientRect().width)).join(" "));`;
 const withLongChip = () => {
   const fixture = build("running");
-  const agent = fixture.selected.session.agents.find((a) => a.id === "a1")!;
-  agent.name = "Review the whole diff on this branch against every token rule in the stylesheet and the tests that cover them";
+  const agent = fixture.selected.session.agents.find((a) => a.id === "a1");
+  if (agent) agent.name = "Review the whole diff on this branch against every token rule in the stylesheet and the tests that cover them";
   return { ...fixture, snapScript: chipScript };
 };
 
