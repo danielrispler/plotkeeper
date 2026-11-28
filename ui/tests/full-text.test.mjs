@@ -179,7 +179,7 @@ const covered = {
   ".turn .prompt": "story.ts: the prompt's title",
   ".turn-line .headline-text": "story.ts: the Headline's title",
   ".turn .subagents button": "story.ts: the button's title holds its lines",
-  ".turn .subagents button > :nth-child(2)": "story.ts: the button's title holds it",
+  ".turn .subagents button > *": "story.ts: the button's title holds it",
   ".answered-card > summary": "cards.ts: the summary's title",
   ".unseen-card > summary": "cards.ts: the summary's title",
   ".subagent-log .log-title": "log.ts: the title's title",
