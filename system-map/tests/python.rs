@@ -4,8 +4,8 @@
 use serde_json::{Value, json};
 
 use crate::common::{
-    assert_only_candidate_links_relaxed, extractor_map, has, imports_json, pairs as edge_pairs,
-    repo, report, run, sites, write,
+    assert_only_candidate_links_relaxed, commit, extractor_map, has, imports_json,
+    pairs as edge_pairs, repo, report, run, sites, track_all, write,
 };
 
 /// Every file pair of the computed edges, as `from>to`, sorted.
@@ -958,8 +958,8 @@ fn commit_mode_gives_the_edges_of_the_working_tree() {
     );
     write(dir.path(), "proj/src/pkg/__init__.py", "import other\n");
     write(dir.path(), "proj/other.py", "");
-    studio_test_support::git(dir.path(), &["add", "-A"]);
-    studio_test_support::git(dir.path(), &["commit", "-q", "-m", "More"]);
+    track_all(dir.path());
+    commit(&root);
     let tree = run(&root, "check", &["--json"]);
     let commit = run(&root, "check", &["--json", "--commit", "HEAD"]);
     assert_eq!(

@@ -4,11 +4,11 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
-use crate::common::{base, has, problems, project, write};
+use crate::common::{base, folder, git_repo, has, problems, project, report, track, write};
 
 fn owned(map: &Value, files: &[&str]) -> Vec<(String, Vec<String>)> {
     let (_dir, root) = project(map, files);
-    let report = system_map::check(Path::new(&root));
+    let report = report(&root);
     assert_eq!(report.problems, Vec::<String>::new());
     report.parts.into_iter().map(|p| (p.id, p.files)).collect()
 }
@@ -100,7 +100,9 @@ fn an_ignored_match_wins_over_every_part() {
 
 #[test]
 fn an_untracked_file_is_never_counted() {
+    // A real repository: what git leaves out of `ls-files` is what `check` leaves out.
     let (dir, root) = project(&base(), &["alpha/a.rs", "beta/b", "docs/d"]);
+    git_repo(&root);
     write(dir.path(), "stray/new.rs", "x");
     write(dir.path(), "alpha/untracked.rs", "x");
     let report = system_map::check(Path::new(&root));
@@ -147,16 +149,20 @@ fn without_map_entry() -> Value {
 
 /// A project whose map file is on disk but no longer tracked.
 fn untracked_map(map: &Value) -> (tempfile::TempDir, String) {
-    let (dir, root) = project(map, &["alpha/a.rs", "beta/b", "docs/d"]);
-    studio_test_support::git(dir.path(), &["rm", "-q", "--cached", "system-map.json"]);
-    studio_test_support::git(dir.path(), &["commit", "-q", "-m", "Untrack the map"]);
+    let (dir, root) = folder();
+    write(dir.path(), "system-map.json", &map.to_string());
+    let files = ["alpha/a.rs", "beta/b", "docs/d"];
+    for file in files {
+        write(dir.path(), file, "x\n");
+    }
+    track(dir.path(), &files);
     (dir, root)
 }
 
 #[test]
 fn a_tracked_map_file_needs_no_owner_and_no_ignored_entry() {
     let (_dir, root) = project(&without_map_entry(), &["alpha/a.rs", "beta/b", "docs/d"]);
-    let report = system_map::check(Path::new(&root));
+    let report = report(&root);
     assert_eq!(report.problems, Vec::<String>::new());
     assert_eq!(report.counts.ignored, 2);
 }

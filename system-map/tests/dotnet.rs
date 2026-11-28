@@ -4,7 +4,8 @@
 use serde_json::{Value, json};
 
 use crate::common::{
-    assert_only_candidate_links_relaxed, extractor_map, has, pairs, repo, report, run, sites, write,
+    assert_only_candidate_links_relaxed, commit, extractor_map, has, pairs, repo, report, run,
+    sites, write,
 };
 
 /// A map naming `dotnet-projects` whose parts are `parts`, each an id with its paths, and whose import links are `links`.
@@ -756,6 +757,7 @@ fn commit_mode_gives_the_edges_of_the_working_tree() {
             ("core/Core.csproj", EMPTY),
         ],
     );
+    commit(&root);
     let tree = run(&root, "check", &["--json"]);
     let commit = run(&root, "check", &["--json", "--commit", "HEAD"]);
     assert_eq!(

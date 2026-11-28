@@ -3,18 +3,18 @@
 use std::path::Path;
 
 use serde_json::Value;
-use studio_test_support::{git, repo};
+use studio_test_support::git;
 
-use crate::common::write;
+use crate::common::{folder, write};
 
-/// A repository tracking `files`, each with its text.
+/// A repository tracking `files`, each with its text, in its index: the scan lists them with `git ls-files`.
 fn tracked(files: &[(&str, &str)]) -> (tempfile::TempDir, String) {
-    let (dir, root) = repo();
+    let (dir, root) = folder();
+    git(dir.path(), &["init", "-q", "-b", "main"]);
     for (file, text) in files {
         write(dir.path(), file, text);
     }
     git(dir.path(), &["add", "-A"]);
-    git(dir.path(), &["commit", "-q", "-m", "Files"]);
     (dir, root)
 }
 

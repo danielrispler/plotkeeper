@@ -4,7 +4,8 @@
 use serde_json::{Value, json};
 
 use crate::common::{
-    assert_only_candidate_links_relaxed, extractor_map, pairs, repo, report, run, sites, write,
+    assert_only_candidate_links_relaxed, commit, extractor_map, pairs, repo, report, run, sites,
+    write,
 };
 
 /// A map naming `c-includes` that gives every tracked file but `ignored` ones its own part, so that a file pair is a
@@ -377,6 +378,7 @@ fn commit_mode_gives_the_pairs_of_the_working_tree() {
         ),
         &files,
     );
+    commit(&root);
     let tree = run(&root, "check", &["--json"]);
     let commit = run(&root, "check", &["--json", "--commit", "HEAD"]);
     assert_eq!(

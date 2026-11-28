@@ -4,7 +4,7 @@
 use serde_json::{Value, json};
 
 use crate::common::{
-    assert_only_candidate_links_relaxed, assert_unsure_file_listed_and_link_unproven,
+    assert_only_candidate_links_relaxed, assert_unsure_file_listed_and_link_unproven, commit,
     extractor_map, has, imports_json, pairs, repo, report, run, sites, write,
 };
 
@@ -950,6 +950,7 @@ fn commit_mode_gives_the_edges_of_the_working_tree() {
             ("lib/z.dart", ""),
         ],
     );
+    commit(&root);
     let tree = run(&root, "check", &["--json"]);
     let commit = run(&root, "check", &["--json", "--commit", "HEAD"]);
     assert_eq!(

@@ -7,7 +7,7 @@ use std::{
 
 use serde_json::{Value, json};
 
-use crate::common::{base, project_text, write};
+use crate::common::{self, base, git_repo, project_text};
 
 /// The map `base` makes, naming `extractors`, with alpha and beta owning `alpha` and `beta` paths.
 fn map(extractors: &[&str], alpha: &[&str], beta: &[&str]) -> Value {
@@ -18,14 +18,10 @@ fn map(extractors: &[&str], alpha: &[&str], beta: &[&str]) -> Value {
     map
 }
 
-/// A repository holding `map` and `files` with their texts.
+/// A real repository whose index holds `map` and `files` with their texts: `imports` lists them with `git ls-files`.
 fn repo(map: &Value, files: &[(&str, &str)]) -> (tempfile::TempDir, String) {
-    let (dir, root) = project_text(&map.to_string(), &[]);
-    for (file, text) in files {
-        write(dir.path(), file, text);
-    }
-    studio_test_support::git(dir.path(), &["add", "-A"]);
-    studio_test_support::git(dir.path(), &["commit", "-q", "-m", "Code"]);
+    let (dir, root) = common::repo(map, files);
+    git_repo(&root);
     (dir, root)
 }
 
@@ -139,6 +135,7 @@ fn a_crate_roots_mod_lines_are_left_out_but_its_paths_count() {
 }
 
 fn run(root: &str, args: &[&str]) -> Output {
+    git_repo(root);
     Command::new(env!("CARGO_BIN_EXE_system-map"))
         .arg("imports")
         .args(args)
