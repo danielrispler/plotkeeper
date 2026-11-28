@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { actorSize, autoPlace, draftPrompt, draftProgress, draftTime, partStage, languagesLine, looseGroups, ignoredFolders, scanPrompt, dragMove, dragStart, dragThreshold, effectiveTier, escapeMap, layerOrder, parseMap, plateSize, plateTitle, rimPoint, scrubTickets, sheetOf, sheetMarks, narrowBelow, withPanel, withSheet, pressRow, panelSession, switchProject, talksTo, linkLines, readingOrder, markPoints, placement, lineTag, tagWord } from "../../dist/map-model.js";
+import { actorSize, autoPlace, draftPrompt, draftProgress, draftTime, partStage, languagesLine, looseAreas, ignoredFolders, scanPrompt, dragMove, dragStart, dragThreshold, effectiveTier, escapeMap, layerOrder, parseMap, plateSize, plateTitle, rimPoint, scrubTickets, sheetOf, sheetMarks, narrowBelow, withPanel, withSheet, pressRow, panelSession, switchProject, talksTo, linkLines, readingOrder, markPoints, placement, lineTag, tagWord } from "../../dist/map-model.js";
 import { cameraRig, revealPan } from "../../dist/map-camera.js";
 
 /** @returns {import("../../dist/map-model.js").Part} */
@@ -427,45 +427,22 @@ test("a Map draft's part stands where its latest group does, and the progress li
   }
 });
 
-test("the loose files are offered by folder, each folder with the names of its files and Ignore muted where it would take a part's files", () => {
-  // (files, parts, rows as [folder, words, why Ignore is muted]): the root's own files say so, and a long folder names three and counts the rest.
-  const root = "Ignoring the root would leave out the whole repository";
+test("the loose files are offered by top-level folder, a folder with no code suggested to leave out, and leaving out muted where it would take a part's files", () => {
   const parts = [{ name: "App", paths: ["src/app/"] }, { name: "Lib", paths: ["src/lib/"] }, { name: "Docs", paths: ["docs/guide.md"] }];
-  /** @type {[string[], {name: string, paths: string[]}[], [string, string, string | null][]][]} */
+  const root = "Leaving out the root would leave out the whole repository";
+  /** @type {[string[], { name: string, paths: string[] }[], [string, number, string | null, boolean][]][]} */
   const cases = [
-    [[], [], []],
-    [["src/index.ts"], [], [["src/", "index.ts", null]]],
-    [["src/index.ts", "main.go", "src/cli.ts", "example/demo/run.ts"], [], [["The root", "main.go", root], ["example/demo/", "run.ts", null], ["src/", "cli.ts and index.ts", null]]],
-    [["t/a.ts", "t/b.ts", "t/c.ts", "t/d.ts", "t/e.ts"], [], [["t/", "a.ts, b.ts, c.ts and 2 more", null]]],
-    // Files that are not code, hidden ones too, are rows like any other (#753: the check asks a home for every tracked file).
-    [["README.md", ".claude/settings.json", "docs/guide.md"], [], [["The root", "README.md", root], [".claude/", "settings.json", null], ["docs/", "guide.md", null]]],
-    // Ignore would leave out the files of a part with a path inside the folder, a folder's or a file's: the server refuses it too.
-    [["src/index.ts", "docs/api.md", "wiki/a.md"], parts, [["docs/", "api.md", "Ignoring docs/ would leave out the files of Docs"], ["src/", "index.ts", "Ignoring src/ would leave out the files of App and Lib"], ["wiki/", "a.md", null]]],
-    // A folder holding two or more loose rows and no files of its own is a parent row above them, at every level; one child row gets none.
-    [[...["a", "b"].map((n) => `.claude/skills/${n}/s.md`), ".claude/agents/x/a.md", ".claude/agents/y/a.md"], [], [
-      [".claude/", "2 folders", null], [".claude/agents/", "2 folders", null], [".claude/agents/x/", "a.md", null], [".claude/agents/y/", "a.md", null],
-      [".claude/skills/", "2 folders", null], [".claude/skills/a/", "s.md", null], [".claude/skills/b/", "s.md", null],
-    ]],
-    [["a/b/f.md"], [], [["a/b/", "f.md", null]]],
-    // A folder with files of its own keeps its row, and its subfolders' rows follow it; a part's files in a parent mute its Ignore only.
-    [["d/x.md", "d/e/y.md", "d/f/z.md", "k/p/1.md", "k/q/2.md"], [{ name: "Kit", paths: ["k/q/other.md"] }], [
-      ["d/", "x.md", null], ["d/e/", "y.md", null], ["d/f/", "z.md", null],
-      ["k/", "2 folders", "Ignoring k/ would leave out the files of Kit"], ["k/p/", "1.md", null], ["k/q/", "2.md", "Ignoring k/q/ would leave out the files of Kit"],
-    ]],
+    // One row a top-level folder, however deep its files sit; the root's own files are one row too.
+    [["src/index.ts", "src/x/deep/y.ts", "README.md"], [], [["Root files", 0, root, false], ["src", 2, null, false]]],
+    // A folder with no code is suggested to leave out, hidden ones too; one code file keeps a folder among the code.
+    [[".claude/settings.json", ".claude/skills/a/s.md", "assets/icon.png", "tool/run.sh", "tool/notes.md"], [], [[".claude", 0, null, true], ["assets", 0, null, true], ["tool", 1, null, false]]],
+    // Leaving out a folder that holds a part's path is muted, and never suggested; the server refuses it too.
+    [["src/index.ts", "docs/api.md", "wiki/a.md"], parts, [["docs", 0, "Leaving out docs/ would leave out the files of Docs", false], ["src", 1, "Leaving out src/ would leave out the files of App and Lib", false], ["wiki", 0, null, true]]],
   ];
   for (const [files, held, rows] of cases) {
-    const groups = looseGroups(files, held);
-    assert.deepEqual(groups.map((g) => [g.label, g.names, g.muted]), rows, JSON.stringify(files));
-    assert.deepEqual(groups.flatMap((g) => g.files).sort(), [...files].sort(), "every file is in one row");
-    assert.ok(groups.every((g) => !g.parent || !g.files.length), "a parent row holds no files to give");
-  }
-  // A row's depth is how many parent rows it sits under: the example's .claude/skills/a/ sits under .claude/skills/ and .claude/.
-  {
-    const deep = looseGroups([".claude/skills/a/s.md", ".claude/skills/b/s.md", ".claude/agents/x/a.md", ".claude/agents/y/a.md"]);
-    assert.deepEqual(deep.map((g) => [g.folder, g.parent, g.depth]), [
-      [".claude/", true, 0], [".claude/agents/", true, 1], [".claude/agents/x/", false, 2], [".claude/agents/y/", false, 2],
-      [".claude/skills/", true, 1], [".claude/skills/a/", false, 2], [".claude/skills/b/", false, 2],
-    ]);
+    const areas = looseAreas(files, held);
+    assert.deepEqual(areas.map((a) => [a.label, a.code, a.muted, a.leave]), rows, JSON.stringify(files));
+    assert.deepEqual(areas.flatMap((a) => a.files).sort(), [...files].sort(), "every file is in one row");
   }
   // The folders Ignore left out are the skeleton's ignored ones that are not the copies the scan asks about, which keep their checkboxes.
   const scan = { map: JSON.stringify({ ignored: ["vendor/", "wiki/", ".claude/"] }), ignore_candidates: [{ path: "vendor/", ticked: true }, { path: "copy/", ticked: false }] };

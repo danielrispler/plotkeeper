@@ -862,20 +862,30 @@ export const mapScan = (): Fixture =>
       copy.click();
       await wait(150);
       if (window.__copied !== prompt.textContent) log("snap:fail the clipboard holds " + JSON.stringify(window.__copied) + ", not the prompt");
-      // The skeleton's optional edits (#761): the copies to ignore, ticked as the scan set them, and the loose files and tests by folder, each
-      // offered a part or a new part.
-      const checks = [...screen.querySelectorAll(".map-scan-check")].map((row) => [row.textContent, row.querySelector("input[type=checkbox]")?.checked]);
-      if (JSON.stringify(checks) !== JSON.stringify([["reference-copy/", false], ["vendor/", true]])) log("snap:fail the ignore checkboxes: " + JSON.stringify(checks));
-      const legends = [...screen.querySelectorAll(".map-scan-set legend")].map((l) => l.textContent);
-      if (JSON.stringify(legends) !== JSON.stringify(["Copies and vendored code", "Loose files", "Loose tests"])) log("snap:fail the edits' groups: " + JSON.stringify(legends));
-      const rows = [...screen.querySelectorAll(".map-scan-loose")].map((row) => row.querySelector(".map-scan-where").textContent);
-      if (JSON.stringify(rows) !== JSON.stringify(["src/ · index.ts and main.ts", "tests/ · app.test.ts"])) log("snap:fail the loose rows: " + JSON.stringify(rows));
-      const offered = [...(screen.querySelector(".map-scan-loose select")?.options ?? [])].map((o) => o.textContent);
-      if (JSON.stringify(offered) !== JSON.stringify(["A new part", "App", "Cli", "Lib"])) log("snap:fail a loose row offers " + JSON.stringify(offered));
-      for (const pick of screen.querySelectorAll(".map-scan-panel select")) if (!pick.labels?.length) log("snap:fail a select has no label");
-      if (draft.compareDocumentPosition(screen.querySelector(".map-scan-set")) & Node.DOCUMENT_POSITION_FOLLOWING) log("snap:fail the edits come after Draft the map");
+      // The card sits over the dimmed plates, the drawers closed until pressed.
+      const card = screen.querySelector(".map-scan-card");
+      const box = card?.getBoundingClientRect();
+      if (!box || Math.abs((box.left + box.right) / 2 - (area.left + area.right) / 2) > 2) log("snap:fail the card is not centred on the canvas");
+      if (screen.querySelector(".map-scan-drawer:popover-open")) log("snap:fail a drawer is open before any press");
+      if (draft.compareDocumentPosition(card.querySelector(".map-scan-links")) & Node.DOCUMENT_POSITION_PRECEDING) log("snap:fail the drawers' openers come before Draft the map");
       frame("on the scan");
       checkColours("on the scan");
+      // The Adjust drawer (#761): the copy to leave out as a chip, the loose code by top-level folder with a part picker, the copy left out.
+      [...card.querySelectorAll(".map-scan-links button")].find((b) => b.textContent === "Adjust parts (optional)")?.click();
+      await wait(100);
+      const adjust = screen.querySelector(".map-scan-drawer:popover-open");
+      if (!adjust) return log("snap:fail Adjust parts opens no drawer");
+      const chips = [...adjust.querySelectorAll(".map-scan-sec[data-key='scan leave'] .map-scan-chip")].map((c) => c.querySelector("code").textContent);
+      if (JSON.stringify(chips) !== JSON.stringify(["reference-copy"])) log("snap:fail the leave-out chips: " + JSON.stringify(chips));
+      const rows = [...adjust.querySelectorAll(".map-scan-row")].map((row) => [row.querySelector(".map-scan-name").textContent, row.querySelector(".map-scan-count").textContent]);
+      if (JSON.stringify(rows) !== JSON.stringify([["src", "2 files"], ["tests", "1 file"]])) log("snap:fail the loose rows: " + JSON.stringify(rows));
+      const offered = [...(adjust.querySelector(".map-scan-pick")?.options ?? [])].map((o) => o.textContent);
+      if (JSON.stringify(offered) !== JSON.stringify(["Leave as is", "New part", "App", "Cli", "Lib"])) log("snap:fail a loose row offers " + JSON.stringify(offered));
+      for (const pick of adjust.querySelectorAll("select")) if (!pick.labels?.length) log("snap:fail a select has no label");
+      const gone = [...adjust.querySelectorAll(".map-scan-chip.out code")].map((c) => c.textContent);
+      if (JSON.stringify(gone) !== JSON.stringify(["vendor"])) log("snap:fail the left-out chips: " + JSON.stringify(gone));
+      frame("with the Adjust drawer open");
+      checkColours("with the Adjust drawer open");
       log("base ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_scan: mapScanOf() });
 // The base scan with App merged into Lib: Lib holds both folders, and Cli's line to Lib is the one left.
 const mergedScan = (() => {
@@ -889,23 +899,14 @@ const mergedScan = (() => {
 /**
  * Merge into… on a scan's plate (#753, story 9; ticket #761): App's press opens its actions beside it, with the other parts to merge into and
  * Split by subfolders muted, as its folder has none. Merging it into Lib sends the held skeleton and the edit; the answer redraws the plates
- * and lines (Cli's line to Lib alone) while the panel stays open, the same node at the same scroll, and focus lands on Lib's plate. A tick
- * in the panel then keeps its focus across the redraw.
+ * and lines (Cli's line to Lib alone) while the card stays, the same node, and focus lands on Lib's plate. Leave out in the drawer then keeps
+ * the focus in the drawer across the redraw.
  */
 export const mapScanMerge = (): Fixture =>
   mapBaseOf(`
     const screen = document.querySelector("#map .map-scan");
     if (!screen) return log("snap:fail no scan screen");
     const side = screen.querySelector(".map-scan-panel");
-    // The edits wait in a closed fold: open it, as the person would.
-    const adjust = side.querySelector(".map-scan-fold");
-    if (!adjust || adjust.open) return log("snap:fail the edits are not in a closed fold");
-    adjust.open = true;
-    await wait(50);
-    side.style.maxBlockSize = "320px";
-    side.scrollTop = 120;
-    const scrolled = side.scrollTop;
-    if (!(scrolled > 0)) log("snap:fail the panel does not scroll, so its scroll is not tested");
     window.__sent = [];
     const real = window.fetch;
     window.fetch = (url, init) => {
@@ -938,7 +939,6 @@ export const mapScanMerge = (): Fixture =>
     const after = document.querySelector("#map .map-scan");
     if (after !== screen) log("snap:fail the scan screen was drawn anew");
     if (after.querySelector(".map-scan-panel") !== side) log("snap:fail the panel was drawn anew, not kept open");
-    if (side.scrollTop !== scrolled) log("snap:fail the panel's scroll moved from " + scrolled + " to " + side.scrollTop);
     const plates = [...after.querySelectorAll(".plate")].map((p) => p.dataset.id);
     if (JSON.stringify(plates) !== JSON.stringify(["cli", "lib"])) log("snap:fail the plates after the merge: " + JSON.stringify(plates));
     const lines = [...after.querySelectorAll(".map-links line.link")].map((l) => l.dataset.link);
@@ -948,159 +948,125 @@ export const mapScanMerge = (): Fixture =>
     if (lib?.querySelector(".plate-caption")?.textContent !== "src/lib/ +1 · 42 files") log("snap:fail Lib's plate says " + lib?.textContent);
     if (document.activeElement !== lib?.querySelector(".plate-open")) log("snap:fail focus is not on the part merged into, but on " + document.activeElement?.outerHTML.slice(0, 80));
     if (!side.querySelector(".map-draft")?.textContent.includes('"src/app/"') || side.querySelector(".map-scan-proposes")) log("snap:fail the copy-prompt lost the merged folder");
-    const offered = [...side.querySelector(".map-scan-loose select").options].map((o) => o.textContent);
-    if (JSON.stringify(offered) !== JSON.stringify(["A new part", "Cli", "Lib"])) log("snap:fail a loose row still offers " + JSON.stringify(offered));
+    const offered = [...side.querySelector(".map-scan-pick").options].map((o) => o.textContent);
+    if (JSON.stringify(offered) !== JSON.stringify(["Leave as is", "New part", "Cli", "Lib"])) log("snap:fail a loose row still offers " + JSON.stringify(offered));
     if (!side.textContent.includes("these 2 parts")) log("snap:fail the panel still counts three parts");
     frame("after the merge");
     checkColours("after the merge");
-    // A tick in the panel is sent, and the redraw keeps the box focused.
-    const box = side.querySelector(".map-scan-check input");
-    box.focus();
-    box.click();
+    // Leave out in the drawer is sent, and the redraw keeps the focus in the drawer.
+    [...side.querySelectorAll(".map-scan-links button")].find((b) => b.textContent === "Adjust parts (optional)")?.click();
+    await wait(100);
+    const leave = side.querySelector(".map-scan-drawer:popover-open .map-scan-all");
+    if (!leave) return log("snap:fail no Leave out in the open drawer");
+    leave.focus();
+    leave.click();
     await wait(300);
     const tick = window.__sent[1];
-    if (tick?.edit?.kind !== "ignore" || tick.edit.folder !== "reference-copy/" || tick.edit.ignored !== true) log("snap:fail the tick sent " + JSON.stringify(tick));
-    if (document.activeElement !== box || !box.isConnected) log("snap:fail the tick's box lost its focus in the redraw");
+    if (tick?.edit?.kind !== "ignore" || tick.edit.folder !== "reference-copy/" || tick.edit.ignored !== true) log("snap:fail Leave out sent " + JSON.stringify(tick));
+    if (!document.activeElement?.closest(".map-scan-drawer:popover-open")) log("snap:fail the focus left the drawer in the redraw: " + document.activeElement?.outerHTML.slice(0, 80));
     log("base ok");`, {
     map_state: mapState({ status: "none", source: null, from: null }),
     map_scan: mapScanOf(),
     map_scan_edit: mapScanOf({ map: mergedScan, files: { cli: 1, lib: 42 } }),
   });
-// The base scan with the loose tests' folder ignored: no loose tests are left, and tests/ is in the skeleton's `ignored`.
-const testsIgnored = (() => {
+// The base scan with docs/ and the copy left out: docs/ and reference-copy/ join vendor/ in the skeleton's `ignored`.
+const leftOut = (() => {
   const map = JSON.parse(mapScanOf().map);
-  map.ignored = ["tests/", "vendor/"];
+  map.ignored = ["docs/", "reference-copy/", "vendor/"];
   return JSON.stringify(map);
 })();
+const docsFiles = ["docs/a.md", "docs/b.md", "src/index.ts", "src/main.ts"];
 /**
- * Ignore on a loose row (#753): each folder's row offers Ignore beside Add, muted with its reason on src/, whose ignoring would take the parts'
- * files, so its press sends nothing. Ignore on tests/ sends the held skeleton with the edit; the answer leaves no loose tests and lists tests/
- * under Ignored folders with Unignore, which takes the focus, and whose press sends the edit back.
+ * Leave out in the Adjust drawer (#753, story 7): docs/, which holds no code, and the copy reference-copy/ are chips under "Recommended: leave
+ * out"; src/, whose leaving out would take the parts' files, is no chip but a row to give a part. One press sends an edit for each with the
+ * held skeleton; the answer lists them under "Left out", each with Undo, the focus on docs/'s, whose press sends the edit back.
  */
 export const mapScanIgnore = (): Fixture =>
   mapBaseOf(`
     const screen = document.querySelector("#map .map-scan");
     if (!screen) return log("snap:fail no scan screen");
     const side = screen.querySelector(".map-scan-panel");
-    // The edits wait in a closed fold: open it, as the person would.
-    const adjust = side.querySelector(".map-scan-fold");
-    if (!adjust || adjust.open) return log("snap:fail the edits are not in a closed fold");
-    adjust.open = true;
-    await wait(50);
     window.__sent = [];
     const real = window.fetch;
     window.fetch = (url, init) => {
       if (String(url).endsWith("/map_scan_edit")) window.__sent.push(JSON.parse(init.body));
       return real(url, init);
     };
-    const hintText = (node) => document.getElementById(node?.getAttribute("interestfor") ?? node?.getAttribute("data-hint") ?? "")?.textContent;
-    const ignoreOf = (folder) => [...side.querySelectorAll(".map-scan-loose button")].find((b) => b.textContent === "Ignore" && b.closest(".map-scan-loose").querySelector(".map-scan-where code").textContent === folder);
-    const src = ignoreOf("src/");
-    if (src?.getAttribute("aria-disabled") !== "true") return log("snap:fail src/'s Ignore is missing or not muted, though src/ holds the parts");
-    if (hintText(src) !== "Ignoring src/ would leave out the files of App, Cli and Lib") log("snap:fail src/'s Ignore says " + JSON.stringify(hintText(src)));
-    src.click();
+    [...side.querySelectorAll(".map-scan-links button")].find((b) => b.textContent === "Adjust parts (optional)")?.click();
     await wait(100);
-    if (window.__sent.length) log("snap:fail a muted Ignore was sent");
-    const tests = ignoreOf("tests/");
-    if (!tests || tests.getAttribute("aria-disabled") === "true") return log("snap:fail tests/'s Ignore is missing or muted");
-    if (tests.type !== "button") log("snap:fail Ignore submits its row's form");
-    if (tests.getAttribute("aria-label") !== "Ignore tests/") log("snap:fail tests/'s Ignore is named " + tests.getAttribute("aria-label"));
-    if (side.querySelector(".map-scan-ignored")) log("snap:fail an ignored folder shows before any Ignore");
-    frame("with Ignore on each loose row");
-    checkColours("with Ignore on each loose row");
-    tests.focus();
-    tests.click();
-    await wait(300);
-    const sent = window.__sent[0];
-    if (sent?.edit?.kind !== "ignore-folder" || sent.edit.folder !== "tests/" || sent.edit.ignored !== true || !sent.map?.includes('"src/lib/"')) log("snap:fail the Ignore sent " + JSON.stringify(sent));
-    if (window.__sent.some((call) => call.edit?.kind === "home")) log("snap:fail Ignore gave the files a part");
-    if (document.querySelector("#map .map-scan-panel") !== side) log("snap:fail the panel was drawn anew, not kept open");
-    const legends = [...side.querySelectorAll(".map-scan-set legend")].map((l) => l.textContent);
-    if (JSON.stringify(legends) !== JSON.stringify(["Copies and vendored code", "Loose files", "Ignored folders"])) log("snap:fail the edits' groups after Ignore: " + JSON.stringify(legends));
-    const ignored = [...side.querySelectorAll(".map-scan-ignored")].map((row) => row.textContent);
-    if (JSON.stringify(ignored) !== JSON.stringify(["tests/Unignore"])) log("snap:fail the ignored rows: " + JSON.stringify(ignored));
-    const undo = side.querySelector(".map-scan-ignored button");
-    if (undo?.getAttribute("aria-label") !== "Unignore tests/") log("snap:fail Unignore is named " + undo?.getAttribute("aria-label"));
-    if (document.activeElement !== undo) log("snap:fail focus is not on Unignore, but on " + document.activeElement?.outerHTML.slice(0, 80));
-    if (!side.querySelector(".map-draft")?.textContent.includes('"tests/"')) log("snap:fail the copy-prompt's skeleton does not ignore tests/");
-    frame("after Ignore");
-    checkColours("after Ignore");
+    const drawer = side.querySelector(".map-scan-drawer:popover-open");
+    if (!drawer) return log("snap:fail Adjust parts opens no drawer");
+    const chips = [...drawer.querySelectorAll(".map-scan-sec[data-key='scan leave'] .map-scan-chip code")].map((c) => c.textContent);
+    if (JSON.stringify(chips) !== JSON.stringify(["docs", "reference-copy"])) log("snap:fail the leave-out chips: " + JSON.stringify(chips));
+    const rows = [...drawer.querySelectorAll(".map-scan-row .map-scan-name")].map((c) => c.textContent);
+    if (JSON.stringify(rows) !== JSON.stringify(["src"])) log("snap:fail the rows to give a part: " + JSON.stringify(rows));
+    const all = drawer.querySelector(".map-scan-all");
+    if (all?.textContent !== "Leave out these 2") return log("snap:fail Leave out says " + all?.textContent);
+    frame("with the leave-out chips");
+    checkColours("with the leave-out chips");
+    all.focus();
+    all.click();
+    await wait(400);
+    const edits = window.__sent.map((call) => call.edit);
+    if (JSON.stringify(edits) !== JSON.stringify([{ kind: "ignore-folder", folder: "docs/", ignored: true }, { kind: "ignore", folder: "reference-copy/", ignored: true }])) log("snap:fail Leave out sent " + JSON.stringify(edits));
+    if (!window.__sent[0]?.map?.includes('"src/lib/"')) log("snap:fail Leave out did not send the held skeleton");
+    if (document.querySelector("#map .map-scan-panel") !== side) log("snap:fail the card was drawn anew, not kept");
+    const gone = [...drawer.querySelectorAll(".map-scan-chip.out code")].map((c) => c.textContent);
+    if (JSON.stringify(gone) !== JSON.stringify(["docs", "reference-copy", "vendor"])) log("snap:fail the left-out chips: " + JSON.stringify(gone));
+    if (drawer.querySelector(".map-scan-sec[data-key='scan leave']")) log("snap:fail the leave-out section stays with nothing to leave out");
+    const undo = drawer.querySelector(".map-scan-chip.out button");
+    if (undo?.getAttribute("aria-label") !== "Put docs/ back in the map") log("snap:fail Undo is named " + undo?.getAttribute("aria-label"));
+    if (document.activeElement !== undo) log("snap:fail focus is not on docs/'s Undo, but on " + document.activeElement?.outerHTML.slice(0, 80));
+    frame("after Leave out");
+    checkColours("after Leave out");
+    const sentSoFar = window.__sent.length;
     undo.click();
     await wait(300);
-    const back = window.__sent[1];
-    if (back?.edit?.kind !== "ignore-folder" || back.edit.folder !== "tests/" || back.edit.ignored !== false || !back.map?.includes('"tests/"')) log("snap:fail the Unignore sent " + JSON.stringify(back));
+    const back = window.__sent[sentSoFar];
+    if (back?.edit?.kind !== "ignore-folder" || back.edit.folder !== "docs/" || back.edit.ignored !== false) log("snap:fail Undo sent " + JSON.stringify(back));
     log("base ok");`, {
     map_state: mapState({ status: "none", source: null, from: null }),
-    map_scan: mapScanOf(),
-    map_scan_edit: mapScanOf({ map: testsIgnored, loose_tests: [] }),
+    map_scan: mapScanOf({ loose_files: docsFiles, loose_tests: [] }),
+    map_scan_edit: mapScanOf({ map: leftOut, loose_files: docsFiles.slice(2), loose_tests: [], ignore_candidates: [{ path: "reference-copy/", ticked: true }, { path: "vendor/", ticked: true }] }),
   });
-// The loose files of two parent rows (#790): .claude/skills/ over its two folders, and src/, over two folders beside the parts' own.
-const parentFiles = [".claude/skills/a/s.md", ".claude/skills/b/s.md", "src/x/x.ts", "src/y/y.ts"];
-const parentIgnored = (() => {
-  const map = JSON.parse(mapScanOf().map);
-  map.ignored = [".claude/skills/", "vendor/"];
-  return JSON.stringify(map);
-})();
 /**
- * A loose folder holding only folders gets one Ignore (#790): `.claude/skills/` shows a parent row above its two folders' rows, indented, with
- * Ignore alone and no Give to or Add, and `src/` shows one muted, since the parts hold files there. The muted press sends nothing; the parent's
- * sends `ignore-folder` for `.claude/skills/`, the answer leaves only the `src/` rows, lists the folder under Ignored folders and puts the
- * focus on its Unignore, whose press sends the edit back.
+ * A loose folder given a part in the Adjust drawer (#753, story 8): tests/'s picker sends `home` with its files and the part chosen as soon as
+ * it changes, with no Add to press; the answer leaves src/ alone among the rows, the focus on its picker.
  */
-export const mapScanParent = (): Fixture =>
+export const mapScanGive = (): Fixture =>
   mapBaseOf(`
     const screen = document.querySelector("#map .map-scan");
     if (!screen) return log("snap:fail no scan screen");
     const side = screen.querySelector(".map-scan-panel");
-    // The edits wait in a closed fold: open it, as the person would.
-    const adjust = side.querySelector(".map-scan-fold");
-    if (!adjust || adjust.open) return log("snap:fail the edits are not in a closed fold");
-    adjust.open = true;
-    await wait(50);
     window.__sent = [];
     const real = window.fetch;
     window.fetch = (url, init) => {
       if (String(url).endsWith("/map_scan_edit")) window.__sent.push(JSON.parse(init.body));
       return real(url, init);
     };
-    const hintText = (node) => document.getElementById(node?.getAttribute("interestfor") ?? node?.getAttribute("data-hint") ?? "")?.textContent;
-    const rowOf = (folder) => [...side.querySelectorAll(".map-scan-loose")].find((r) => r.querySelector(".map-scan-where code").textContent === folder);
-    const folders = [...side.querySelectorAll(".map-scan-loose .map-scan-where code")].map((c) => c.textContent);
-    if (JSON.stringify(folders) !== JSON.stringify([".claude/skills/", ".claude/skills/a/", ".claude/skills/b/", "src/", "src/x/", "src/y/"])) return log("snap:fail the loose rows: " + JSON.stringify(folders));
-    const parent = rowOf(".claude/skills/");
-    if (!parent?.classList.contains("map-scan-parent") || parent.querySelector("select, .map-scan-pick") || [...parent.querySelectorAll("button")].map((b) => b.textContent).join() !== "Ignore") log("snap:fail the parent row is not an Ignore alone");
-    if (!parent.querySelector(".map-scan-names")?.textContent.includes("2 folders")) log("snap:fail the parent says " + parent.textContent);
-    if (rowOf(".claude/skills/a/").querySelector(".map-scan-parent") || !rowOf(".claude/skills/a/").querySelector("select")) log("snap:fail a folder's row lost its Give to");
-    if (parseFloat(getComputedStyle(rowOf(".claude/skills/a/")).marginInlineStart) <= parseFloat(getComputedStyle(parent).marginInlineStart)) log("snap:fail the folders are not indented under their parent");
-    const held = rowOf("src/").querySelector("button");
-    if (held?.getAttribute("aria-disabled") !== "true" || hintText(held) !== "Ignoring src/ would leave out the files of App, Cli and Lib") log("snap:fail src/'s Ignore: " + JSON.stringify(hintText(held)));
-    held.click();
+    [...side.querySelectorAll(".map-scan-links button")].find((b) => b.textContent === "Adjust parts (optional)")?.click();
     await wait(100);
-    if (window.__sent.length) log("snap:fail a muted Ignore was sent");
-    frame("with a parent row");
-    checkColours("with a parent row");
-    const ignore = parent.querySelector("button");
-    if (ignore.getAttribute("aria-label") !== "Ignore .claude/skills/") log("snap:fail the parent's Ignore is named " + ignore.getAttribute("aria-label"));
-    ignore.focus();
-    ignore.click();
+    const drawer = side.querySelector(".map-scan-drawer:popover-open");
+    if (!drawer) return log("snap:fail Adjust parts opens no drawer");
+    if (drawer.querySelector(".map-scan-row button")) log("snap:fail a row to give a part has a button to press");
+    const pick = [...drawer.querySelectorAll(".map-scan-row")].find((row) => row.querySelector(".map-scan-name").textContent === "tests")?.querySelector("select");
+    if (!pick) return log("snap:fail tests/ has no part picker");
+    pick.focus();
+    pick.value = "lib";
+    pick.dispatchEvent(new Event("change"));
     await wait(300);
     const sent = window.__sent[0];
-    if (sent?.edit?.kind !== "ignore-folder" || sent.edit.folder !== ".claude/skills/" || sent.edit.ignored !== true) log("snap:fail the Ignore sent " + JSON.stringify(sent));
-    if (JSON.stringify([...side.querySelectorAll(".map-scan-loose .map-scan-where code")].map((c) => c.textContent)) !== JSON.stringify(["src/", "src/x/", "src/y/"])) log("snap:fail the rows after Ignore");
-    const undo = side.querySelector(".map-scan-ignored button");
-    if (undo?.getAttribute("aria-label") !== "Unignore .claude/skills/") log("snap:fail Unignore is named " + undo?.getAttribute("aria-label"));
-    if (document.activeElement !== undo) log("snap:fail focus is not on Unignore, but on " + document.activeElement?.outerHTML.slice(0, 80));
-    frame("after the parent's Ignore");
-    undo.click();
-    await wait(300);
-    const back = window.__sent[1];
-    if (back?.edit?.kind !== "ignore-folder" || back.edit.folder !== ".claude/skills/" || back.edit.ignored !== false) log("snap:fail the Unignore sent " + JSON.stringify(back));
+    if (sent?.edit?.kind !== "home" || sent.edit.part !== "lib" || JSON.stringify(sent.edit.files) !== JSON.stringify(["tests/app.test.ts"])) log("snap:fail the picker sent " + JSON.stringify(sent));
+    const rows = [...drawer.querySelectorAll(".map-scan-row .map-scan-name")].map((c) => c.textContent);
+    if (JSON.stringify(rows) !== JSON.stringify(["src"])) log("snap:fail the rows after giving tests/ a part: " + JSON.stringify(rows));
+    if (document.activeElement !== drawer.querySelector(".map-scan-pick")) log("snap:fail focus is not on src/'s picker, but on " + document.activeElement?.outerHTML.slice(0, 80));
+    frame("after giving tests/ a part");
     log("base ok");`, {
     map_state: mapState({ status: "none", source: null, from: null }),
-    map_scan: mapScanOf({ loose_files: parentFiles, loose_tests: [] }),
-    map_scan_edit: mapScanOf({ map: parentIgnored, loose_files: parentFiles.slice(2), loose_tests: [] }),
+    map_scan: mapScanOf(),
+    map_scan_edit: mapScanOf({ loose_tests: [] }),
   });
-/** Draft the map muted when `claude` is not found (#753, story 12): aria-disabled with its one-line reason, a press starts nothing, and the copy-prompt leads. */
+/** Draft the map muted when `claude` is not found (#753, story 12): aria-disabled with its one-line reason, a press starts nothing, and the copy-prompt's opener leads, as the card's strong button. */
 export const mapScanNoClaude = (): Fixture =>
   mapOpened(`
     const screen = document.querySelector("#map .map-scan");
@@ -1109,8 +1075,8 @@ export const mapScanNoClaude = (): Fixture =>
     if (draft?.getAttribute("aria-disabled") !== "true") return log("snap:fail Draft the map is not muted without claude");
     const why = screen.querySelector(".map-scan-why")?.textContent ?? "";
     if (!why.includes("claude")) log("snap:fail the muted button gives no reason: " + JSON.stringify(why));
-    const prompt = screen.querySelector(".map-draft");
-    if (!prompt || !(draft.compareDocumentPosition(prompt) & Node.DOCUMENT_POSITION_PRECEDING)) log("snap:fail the copy-prompt does not lead without claude");
+    const own = screen.querySelector(".map-scan-own");
+    if (own?.textContent !== "Use your own agent" || !(draft.compareDocumentPosition(own) & Node.DOCUMENT_POSITION_PRECEDING)) log("snap:fail the copy-prompt's opener does not lead without claude");
     log("no claude ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_scan: mapScanOf({ claude: false }) });
 /**
  * The layout follows the payload while the Map view stays open (#760): a repository with no map shows a quiet line while its scan runs, then the
@@ -1192,7 +1158,7 @@ export const mapDraftSteps = (): Fixture =>
     const scan = body.querySelector(".map-scan");
     if (!scan || scan.classList.contains("map-drafting")) return log("snap:fail the scan does not show first: " + body.textContent.replace(/\\s+/g, " ").slice(0, 200));
     // An edit on its way when Draft the map is pressed: the draft starts from the skeleton it leaves.
-    scan.querySelector(".map-scan-check input").click();
+    scan.querySelector(".map-scan-all").click();
     button(scan, "Draft the map").click();
     await wait(800);
     const order = sent.map(([c]) => c).filter((c) => c === "map_scan_edit" || c === "map_draft_start");
@@ -1201,7 +1167,7 @@ export const mapDraftSteps = (): Fixture =>
     if (started?.project !== "/w/plotkeeper" || !JSON.parse(started.skeleton ?? "{}").ignored?.includes("reference-copy/")) log("snap:fail Draft the map sent " + JSON.stringify(started));
     const screen = body.querySelector(".map-scan.map-drafting");
     if (!screen) return log("snap:fail the Map draft does not show after Draft the map: " + body.textContent.replace(/\\s+/g, " ").slice(0, 200));
-    if (body.querySelector(".map-scan-check, .map-scan-prompt")) log("snap:fail the scan's edits stay on the Map draft");
+    if (body.querySelector(".map-scan-card, .map-scan-prompt")) log("snap:fail the scan's card stays on the Map draft");
     if (!document.getElementById("map-legend").hidden) log("snap:fail the map's legend shows on the Map draft");
     const states = () => ["app", "cli", "lib"].map((id) => plate(id)?.querySelector(".plate-state")?.textContent ?? "none");
     if (JSON.stringify(states()) !== JSON.stringify(["Being written…", "Being written…", "Being written…"])) log("snap:fail the plates being written say " + JSON.stringify(states()));
