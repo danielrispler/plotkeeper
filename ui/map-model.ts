@@ -442,7 +442,7 @@ export function focusLines(links: MapLink[], zones: Record<string, string>, focu
 }
 
 /** A plate's hover text: its name, caption and purpose, never the held items, so a glance stays a glance. A hint is plain text, so backticks go. */
-export const plateTitle = (part: Part): string => [part.name, part.caption, part.purpose].filter(Boolean).join("\n\n").replaceAll("`", "");
+export const plateTitle = (part: Pick<Part, "name" | "caption" | "purpose">): string => [part.name, part.caption, part.purpose].filter(Boolean).join("\n\n").replaceAll("`", "");
 
 /**
  * Broken laws and the drawer (ticket #312). The drawer is read-only and holds any content a ticket gives it: blocks of code or text and
