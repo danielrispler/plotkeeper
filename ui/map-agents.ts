@@ -9,7 +9,7 @@ import { currentMap, onCamera, onDraw, registerLayer, revealParts, syncSide } fr
 import { logStop } from "./stop-rules.js";
 import { logo, logoKey } from "./logos.js";
 import { sidebarOrder } from "./projects.js";
-import { type Badge, type BadgeRow, footprint, footprintNote, spotlightView, latestParts, askingOf, notPlacedLine, notPlacedTarget, placeGroups, type Placement, sessionBadges, spotlit, turnLight } from "./map-live.js";
+import { type Badge, type BadgeRow, footprint, rollBadge, footprintNote, spotlightView, latestParts, askingOf, notPlacedLine, notPlacedTarget, placeGroups, type Placement, sessionBadges, spotlit, turnLight } from "./map-live.js";
 import { stateLabels, type Session, type Subagent, type Turn } from "./types.js";
 
 // What the drawing needs of the window, given by `main.ts`: the sessions, the jump to a session or a Worker's log,
@@ -192,7 +192,7 @@ function openList(part: string, badge: HTMLElement, rows: Badge["rows"], byKeybo
 
 // A part's badge: the count of its sessions, accented when one needs you, dimmed while another session is spotlit. Its press opens its list
 // (a badge of one too, never the story directly) and stops there, so the plate's sheet does not open; hovering it spotlights nothing.
-function badgeButton(part: string, badge: Badge, dim: boolean): HTMLElement {
+function badgeButton(part: string, badge: Badge, dim: boolean, what = "part"): HTMLElement {
   const count = badge.rows.length;
   const asking = badge.rows.filter((row) => row.session.state === "needs_you").length;
   const button = pressable(text("button", String(count), `session-badge${badge.accent ? " needs-you" : ""}${dim ? " dim" : ""}`), null, (event) => {
@@ -207,7 +207,7 @@ function badgeButton(part: string, badge: Badge, dim: boolean): HTMLElement {
   button.addEventListener("pointerdown", () => (listWasOpen = listOpen() && listPart === part));
   button.addEventListener("click", (event) => event.stopPropagation());
   button.dataset.part = part;
-  button.setAttribute("aria-label", `${count} ${count === 1 ? "session" : "sessions"} on this part${asking ? `, ${asking} ${asking === 1 ? "needs" : "need"} you` : ""}`);
+  button.setAttribute("aria-label", `${count} ${count === 1 ? "session" : "sessions"} on this ${what}${asking ? `, ${asking} ${asking === 1 ? "needs" : "need"} you` : ""}`);
   button.setAttribute("aria-expanded", String(listOpen() && listPart === part));
   hint(button, [...badge.rows.map((row) => `${deps.name(row.session)} · ${stateWord(row.session)}`), "Show these sessions"].join("\n"));
   return button;
@@ -232,13 +232,18 @@ const notPlacedButton = () =>
     if (lineTarget !== null) deps.select(lineTarget, null);
   }));
 
+// The parts a plate stands for: a closed zone's, or the part's own (an open zone has a frame, which is no plate and carries no mark).
+const standsFor = (view: View, id: string): string[] =>
+  view.doc.zones.some((zone) => zone.id === id) ? view.doc.parts.flatMap((part) => (view.zoneOf[part.id] === id ? [part.id] : [])) : [id];
+
 // Corner brackets around the spotlit session's plates (#559): firm on its latest turn's parts, faint on the rest within the cut.
 function paintFootprint(view: View, spot: Session | null) {
   const { firm, faint } = spot ? footprint(spot, placed, Date.now()) : { firm: [], faint: [] };
   for (const plate of view.slots.canvas.querySelectorAll<HTMLElement>(".plate[data-id]")) {
-    const id = plate.dataset.id ?? "";
-    plate.classList.toggle("foot-firm", firm.includes(id));
-    plate.classList.toggle("foot-faint", faint.includes(id));
+    const held = standsFor(view, plate.dataset.id ?? "");
+    const hard = held.some((part) => firm.includes(part));
+    plate.classList.toggle("foot-firm", hard);
+    plate.classList.toggle("foot-faint", !hard && held.some((part) => faint.includes(part)));
   }
   paintTurn(view);
 }
@@ -262,7 +267,7 @@ export function lightTurn(turn: LitTurn | null, on = true) {
 
 function paintTurn(view: View) {
   const parts = litTurn ? turnLit(litTurn) : [];
-  for (const plate of view.slots.canvas.querySelectorAll<HTMLElement>(".plate[data-id]")) plate.classList.toggle("turn-lit", parts.includes(plate.dataset.id ?? ""));
+  for (const plate of view.slots.canvas.querySelectorAll<HTMLElement>(".plate[data-id]")) plate.classList.toggle("turn-lit", standsFor(view, plate.dataset.id ?? "").some((part) => parts.includes(part)));
 }
 
 // Pans `turn`'s parts clear of the panel and the sheet, by `revealParts`'s limits; nothing while a brief plays.
@@ -281,21 +286,29 @@ export function paint() {
   const { byPart, notPlaced } = sessionBadges(sidebarOrder(sessions), placed, now, (project) => project === view.project);
   const spot = spotOf(view, sessions);
   const plates = [...view.slots.canvas.querySelectorAll<HTMLElement>(".plate[data-id]")];
-  // The plates are drawn in the map's reading order.
-  const shown = spotlightView(byPart, spot, placed, now, plates.flatMap((plate) => plate.dataset.id ?? []));
+  // The plates are drawn in the map's reading order, a closed zone's parts at its place.
+  const shown = spotlightView(byPart, spot, placed, now, plates.flatMap((plate) => standsFor(view, plate.dataset.id ?? "")));
+  // A closed zone's badge rolls up its parts' (#843): one count of their distinct sessions.
+  const byPlate: Record<string, Badge> = {};
+  for (const plate of plates) {
+    const id = plate.dataset.id ?? "";
+    const badge = rollBadge(standsFor(view, id).map((part) => byPart[part]));
+    if (badge) byPlate[id] = badge;
+  }
   // The keyboard on a badge stays on its part's new one; a part's button that held it for a badge still to come (`map.ts`) gives it back.
   const active = document.activeElement as HTMLElement | null;
   const focused = active?.matches(".session-badge") ? active.dataset.part : active?.matches(".plate-open[data-wants-badge]") ? active.closest<HTMLElement>(".plate")?.dataset.id : undefined;
   for (const plate of plates) {
     const id = plate.dataset.id ?? "";
     const slot = plate.querySelector(".plate-chips");
-    if (spot && shown.chips.includes(id)) slot?.replaceChildren(spotChip(spot, id === shown.home, id));
-    else slot?.replaceChildren(...(byPart[id] ? [badgeButton(id, byPart[id], shown.dimmed.includes(id))] : []));
+    const held = standsFor(view, id);
+    if (spot && held.some((part) => shown.chips.includes(part))) slot?.replaceChildren(spotChip(spot, shown.home !== null && held.includes(shown.home), id));
+    else slot?.replaceChildren(...(byPlate[id] ? [badgeButton(id, byPlate[id], spot !== null && !byPlate[id].accent, held.length === 1 && held[0] === id ? "part" : "zone")] : []));
   }
   // A focused badge a spotlit chip replaced (its session's story opened from its list) leaves the keyboard on its part's button, as a redraw does.
   if (focused) (badgeOn(focused) ?? view.slots.canvas.querySelector<HTMLElement>(`.plate[data-id="${CSS.escape(focused)}"] .plate-open`))?.focus({ preventScroll: true });
   if (listPart !== null) {
-    const rows = byPart[listPart]?.rows;
+    const rows = byPlate[listPart]?.rows;
     if (!rows || listProject !== view.project || deps.briefOpen()) closeBadgeList();
     else fillRows(badgeList(), rowsKey(rows), () => rows.flatMap((row) => sessionRows(row.session, row.workers, closeBadgeList)));
   }

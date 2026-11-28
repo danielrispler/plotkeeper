@@ -376,6 +376,58 @@ export const mapZoneOpen = (): Fixture => {
     snapDone: "zone open ok",
   });
 };
+/**
+ * A closed zone's marks (spec #834, ticket #843): Engine, with thick fog on Core and the session badges of Core and Understanding, carries
+ * the thick mist and one badge counting their distinct sessions, accented since one needs Daniel; Terminals, whose Workbench has a broken law
+ * and whose daemon is picked by hand, carries the dot, the rim, the dashed frame and its word. Hovering a session of Engine's parts puts its
+ * chip, with its line, where Engine's badge was, and its footprint's brackets round Engine; the picture is taken with that hover.
+ */
+export const mapZoneMarks = (): Fixture => {
+  const sessions = badgeSessions();
+  const base = mapState();
+  const f = mapOpened(`
+      const zone = (id) => document.querySelector("#map .plate.zone[data-id=" + id + "]");
+      const list = document.getElementById("map-badge-list");
+      await wait(300);
+      const engine = zone("engine"), terminals = zone("terminals");
+      if (!engine || !terminals) return log("snap:fail the zones are not drawn closed");
+      if (!engine.classList.contains("fog-thick") || engine.querySelector(".plate-fog") === null) log("snap:fail Engine has no thick mist");
+      if (terminals.classList.contains("fog-thick") || terminals.classList.contains("fog-thin")) log("snap:fail Terminals has mist");
+      const badge = engine.querySelector(".session-badge");
+      if (badge?.textContent !== "3" || !badge.matches(".needs-you")) log("snap:fail Engine's badge: " + badge?.textContent + " " + badge?.className);
+      if (terminals.querySelector(".session-badge")) log("snap:fail Terminals has a badge");
+      if (!terminals.classList.contains("broken") || !terminals.querySelector(".law-broken")) log("snap:fail Terminals lacks the broken law's dot and rim");
+      if (engine.classList.contains("broken")) log("snap:fail Engine is broken");
+      if (!terminals.classList.contains("predicted") || terminals.querySelector(".plate-predicted")?.textContent !== "picked") log("snap:fail Terminals lacks the pre-flight's frame and word");
+      if (getComputedStyle(terminals).outlineStyle !== "dashed") log("snap:fail the pre-flight's frame is not dashed");
+      if (!getComputedStyle(terminals).boxShadow.includes("8px 8px")) log("snap:fail a mark dropped the stacked edge");
+      if (engine.querySelector(".law-mark, .plate-stale") || /tier-/.test(engine.className)) log("snap:fail Engine carries a law diamond, a band or a tier");
+      // The badge's press opens the list a part's badge opens.
+      await __snapClick(badge);
+      await wait(100);
+      if (!list.matches(":popover-open") || list.querySelectorAll(".session-pick").length !== 3) log("snap:fail Engine's list: " + list.querySelectorAll(".session-pick").length);
+      await __snapKey("Escape");
+      await wait(100);
+      const row = document.querySelector('#groups .session-row[data-key="s1 "]');
+      row.dispatchEvent(new PointerEvent("pointerenter"));
+      await wait(150);
+      const chip = engine.querySelector(".spot-chip");
+      if (!chip || engine.querySelector(".session-badge")) log("snap:fail Engine shows no chip in place of its badge");
+      if (!engine.classList.contains("foot-firm")) log("snap:fail Engine has no firm brackets");
+      if (!chip?.querySelector(".spot-chip-line")) log("snap:fail the chip lacks its line");
+      log("zone marks ok");`, {
+    map_state: mapState({
+      source: zonesFile(),
+      fog: { core: "thick" },
+      ci: { ...brokenCi, parts: ["workbench"] },
+      pre_flight: { issue: null, title: "", parts: ["daemon"], predicted: false, at: 0 },
+      user: base.user,
+    }),
+    map_place: badgePlace(),
+    select: { __by: "id", values: Object.fromEntries(sessions.map((s) => [s.id, { session: s, agent: null }])) },
+  });
+  return { ...f, sessions, selected: { session: sessions[6], agent: null }, realPointer: true, realKeys: true, snapDone: "zone marks ok" };
+};
 // The stop-rule review (#314, #384): Studio has run 20 active days and merged 25 PRs, and the Map view was engaged with on one of them, so
 // the Map view fell below its threshold, and so did the history strip and "See the proof".
 // Pre-flight (#394) was run twice and three explain-back lines (#397) were written, so the review lists only the modules of project 2.

@@ -169,6 +169,20 @@ export function sessionBadges(sessions: Session[], placed: Placement, now: numbe
   return { byPart, notPlaced };
 }
 
+// A closed zone's badge (spec #834): the sessions of its parts' badges, each once (its Workers on any of the parts), Needs you first as the
+// parts' lists have it; accented when any part's badge is. None when no part has a badge.
+export function rollBadge(badges: (Badge | undefined)[]): Badge | undefined {
+  const rows = new Map<string, BadgeRow>();
+  for (const badge of badges) {
+    for (const row of badge?.rows ?? []) {
+      const held = rows.get(row.session.id);
+      const more = row.workers.filter((worker) => !held?.workers.some((each) => each.id === worker.id));
+      rows.set(row.session.id, { session: row.session, workers: [...(held?.workers ?? []), ...more] });
+    }
+  }
+  return rows.size ? { rows: [...rows.values()], accent: badges.some((badge) => badge?.accent) } : undefined;
+}
+
 // The home part of a session, where its line sits while it is spotlit: while Running, the part that owns the in-flight edit's file; else the
 // part holding most of its latest turn's counted files (`latestPaths`, so always one of the chips' parts); a tie goes to the map's reading
 // `order`. Null with no part.
