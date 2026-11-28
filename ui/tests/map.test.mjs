@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { actorSize, autoPlace, draftPrompt, draftProgress, draftTime, partStage, languagesLine, looseGroups, ignoredFolders, scanPrompt, dragMove, dragStart, dragThreshold, effectiveTier, escapeMap, layerOrder, parseMap, plateSize, plateTitle, rimPoint, scrubTickets, sheetOf, sheetMarks, narrowBelow, withPanel, withSheet, pressRow, panelSession, switchProject, talksTo, linkLines, readingOrder, markPoints, placement, lineTag, tagWord, zoneOf, rolledLines, focusLines, zoneGrid, frameSize } from "../../dist/map-model.js";
+import { actorSize, autoPlace, draftPrompt, draftProgress, draftTime, partStage, languagesLine, looseGroups, ignoredFolders, scanPrompt, dragMove, dragStart, dragThreshold, effectiveTier, escapeMap, layerOrder, parseMap, plateSize, plateTitle, rimPoint, scrubTickets, sheetOf, sheetMarks, narrowBelow, withPanel, withSheet, pressRow, panelSession, switchProject, talksTo, linkLines, readingOrder, markPoints, placement, lineTag, tagWord, zoneOf, rolledLines, focusLines, zoneGrid, frameSize, insideSpots, openSpots, flights } from "../../dist/map-model.js";
 import { cameraRig, revealPan } from "../../dist/map-camera.js";
 import { El, fakeDocument } from "./dom.mjs";
 
@@ -524,17 +524,21 @@ test("at rest every part end is drawn as its zone: a pair of zones is one line h
   assert.deepEqual(rolledLines(pairLinks, {}), linkLines(pairLinks));
 });
 
-test("the focused plate's own links are drawn each alone, between the ends shown: a zone's are its parts' links that leave it", () => {
-  const drawn = (focus) => focusLines(zoneLinks, zones, focus).map(({ link, from, to }) => [link.id, from, to]);
-  /** @type {[string | null, string[][]][]} (the plate in focus, each focus line as [link, drawn from, drawn to]) */
+test("the focused plate's own links are drawn each alone, between the ends shown: a zone's are its parts' links that leave it, and an open zone's parts are ends of their own", () => {
+  const drawn = (focus, open) => focusLines(zoneLinks, zones, focus, new Set(open)).map(({ link, from, to }) => [link.id, from, to]);
+  /** @type {[string | null, string[], string[][]][]} (the plate in focus, the zones open, each focus line as [link, drawn from, drawn to]) */
   const cases = [
-    ["srv", [["page-server", "win", "srv"], ["server-sheet", "srv", "win"], ["install-page", "srv", "win"], ["hook-server", "hook", "srv"]]],
-    ["hook", [["hook-server", "hook", "srv"], ["agents-hook", "agents", "hook"]]],
+    ["srv", [], [["page-server", "win", "srv"], ["server-sheet", "srv", "win"], ["install-page", "srv", "win"], ["hook-server", "hook", "srv"]]],
+    ["hook", [], [["hook-server", "hook", "srv"], ["agents-hook", "agents", "hook"]]],
     // A part inside a closed zone (its sheet opened from elsewhere): its links, drawn from its zone; the one inside the zone draws none.
-    ["install", [["install-page", "srv", "win"]]],
-    [null, []],
+    ["install", [], [["install-page", "srv", "win"]]],
+    [null, [], []],
+    // srv open (ticket #840): its header's links run from its parts; a part in it draws its links to the parts beside it too.
+    ["srv", ["srv"], [["page-server", "win", "server"], ["server-sheet", "server", "win"], ["install-page", "install", "win"], ["hook-server", "hook", "server"]]],
+    ["install", ["srv"], [["install-page", "install", "win"], ["install-server", "install", "server"]]],
+    ["install", ["srv", "win"], [["install-page", "install", "page"], ["install-server", "install", "server"]]],
   ];
-  for (const [focus, lines] of cases) assert.deepEqual(drawn(focus), lines, String(focus));
+  for (const [focus, open, lines] of cases) assert.deepEqual(drawn(focus, open), lines, `${focus} with ${open.join() || "none"} open`);
 });
 
 test("a zone's parts sit on its grid, 32 px across and 40 px down inside its padding and header, and its open frame's size is theirs", () => {
@@ -548,6 +552,41 @@ test("a zone's parts sit on its grid, 32 px across and 40 px down inside its pad
     [["a"], { w: 320, h: 152 }],
   ];
   for (const [parts, size] of cases) assert.deepEqual(frameSize(zoneGrid(parts)), size, parts.join());
+});
+
+test("a part with no spot inside its zone goes on the zone's grid, on the first slot clear of the spots kept, and the frame reaches its farthest part", () => {
+  /** @type {[string, string[], Record<string, { x: number, y: number }>, Record<string, { x: number, y: number }>, string[], { w: number, h: number }][]} */
+  const cases = [
+    // (case, the zone's parts, the spots kept inside it, each part's spot, the spots placed, the open frame's size)
+    ["none kept: the grid", ["a", "b", "c"], {}, { a: { x: 160, y: 86 }, b: { x: 456, y: 86 }, c: { x: 160, y: 202 } }, ["a", "b", "c"], { w: 616, h: 268 }],
+    ["all kept, one moved far inside", ["a", "b"], { a: { x: 900, y: 400 }, b: { x: 160, y: 86 } }, { a: { x: 900, y: 400 }, b: { x: 160, y: 86 } }, [], { w: 1060, h: 466 }],
+    ["a new part takes the first free slot", ["a", "b", "c"], { a: { x: 160, y: 86 }, b: { x: 456, y: 86 } }, { a: { x: 160, y: 86 }, b: { x: 456, y: 86 }, c: { x: 160, y: 202 } }, ["c"], { w: 616, h: 268 }],
+    ["its own slot taken by a moved part", ["a", "b"], { a: { x: 456, y: 86 } }, { a: { x: 456, y: 86 }, b: { x: 160, y: 86 } }, ["b"], { w: 616, h: 152 }],
+  ];
+  for (const [name, parts, kept, spots, placed, size] of cases) {
+    const { at, added } = insideSpots(parts, kept);
+    assert.deepEqual(at, spots, name);
+    assert.deepEqual(Object.keys(added), placed, name);
+    assert.deepEqual(frameSize(at), size, name);
+  }
+});
+
+test("an open zone's parts sit in the world at its frame's corner plus their spots inside it, the frame centred on the zone's spot", () => {
+  const inside = zoneGrid(["a", "b"]);
+  // The frame is 616 by 152, so its corner is 308 left of and 76 above the zone's spot.
+  assert.deepEqual(openSpots({ x: 700, y: 400 }, inside), { a: { x: 552, y: 410 }, b: { x: 848, y: 410 } });
+});
+
+test("opening flies the frame and each part out of the closed plate's rectangle, and folding flies the plate in from the frame's", () => {
+  const inside = zoneGrid(["a", "b"]);
+  const plate = { x: 700, y: 400, w: 264, h: 76 };
+  const frame = { x: 700, y: 400, w: 616, h: 152 };
+  assert.deepEqual(flights("srv", { x: 700, y: 400 }, inside, true), [
+    { id: "srv", from: plate, to: frame },
+    { id: "a", from: plate, to: { x: 552, y: 410, w: 264, h: 76 } },
+    { id: "b", from: plate, to: { x: 848, y: 410, w: 264, h: 76 } },
+  ]);
+  assert.deepEqual(flights("srv", { x: 700, y: 400 }, inside, false), [{ id: "srv", from: frame, to: plate }]);
 });
 
 test("a zone starts at the centre of its parts' saved spots; what has no spot is placed clear of every plate and every zone's reserved rectangle, 52 px apart", () => {
@@ -585,7 +624,7 @@ test("the lines at rest end at the zones and carry their member links' ids and l
   const positions = { srv: { x: 700, y: 400 }, win: { x: 300, y: 400 }, hook: { x: 700, y: 700 }, agents: { x: 1100, y: 700 } };
   for (const [id, zone] of Object.entries(zones)) positions[id] = positions[zone];
   const view = /** @type {import("../../dist/map.js").MapView} */ (/** @type {unknown} */ ({
-    doc: { parts, actors: [{ id: "agents", name: "Agents" }], links: zoneLinks, laws, zones: [] }, positions, diff: null, zoneOf: zones,
+    doc: { parts, actors: [{ id: "agents", name: "Agents" }], links: zoneLinks, laws, zones: [] }, positions, diff: null, zoneOf: zones, open: new Set(), inside: {},
   }));
   const layer = new El("svg");
   /** @type {(focus: string | null) => string[][]} each line as [its links, drawn from, its mark, its class] */

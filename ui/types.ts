@@ -439,7 +439,17 @@ export type Camera = { scale: number; x: number; y: number };
 // `view`: the project's saved camera, none until it was first moved.
 // When Daniel last engaged with each part, and the baseline (`staleness.rs`); the window reads the bands, not this.
 type Staleness = { since: number | null; parts: Record<string, { at: number; kind: "know" | "refresher" | "catch-up" | "chapter" | "other" }> };
-export type UserMap = { positions: Record<string, [number, number]>; tiers: Record<string, string>; fog?: FogState; view?: Camera | null; staleness?: Staleness };
+// `open`: the zones Daniel opened (spec #834), a zone not listed being closed; `inside`: zone id to part id to the part's spot relative to
+// the zone's open frame's corner. A file from before zones has neither.
+export type UserMap = {
+  positions: Record<string, [number, number]>;
+  tiers: Record<string, string>;
+  fog?: FogState;
+  view?: Camera | null;
+  staleness?: Staleness;
+  open?: string[];
+  inside?: Record<string, Record<string, [number, number]>>;
+};
 export type MapState = {
   project: string;
   // "not-git": the project's folder is in no git repository, so there is no map to read or draft.
@@ -802,6 +812,8 @@ export interface Commands {
   map_save_positions: { args: Project & { positions: Record<string, [number, number]> }; reply: UserMap };
   map_save_view: { args: Project & { view: Camera }; reply: void };
   map_set_tier: { args: InPart & { tier?: string | null }; reply: UserMap };
+  map_set_open: { args: Project & { zone: string; open: boolean }; reply: UserMap };
+  map_save_inside: { args: Project & { inside: Record<string, Record<string, [number, number]>> }; reply: UserMap };
   map_know: { args: InPart; reply: UserMap };
   map_refresher: { args: InPart; reply: UserMap };
   map_history: { args: InPart; reply: HistoryEntry[] };

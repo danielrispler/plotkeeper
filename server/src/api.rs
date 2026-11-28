@@ -311,6 +311,15 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
             arg(a, "project")?,
             arg(a, "view")?,
         )),
+        "map_set_open" => res(crate::map::map_set_open(
+            arg(a, "project")?,
+            arg(a, "zone")?,
+            arg(a, "open")?,
+        )),
+        "map_save_inside" => res(crate::map::map_save_inside(
+            arg(a, "project")?,
+            arg(a, "inside")?,
+        )),
         "map_set_tier" => res(crate::map::map_set_tier(
             arg(a, "project")?,
             arg(a, "part")?,

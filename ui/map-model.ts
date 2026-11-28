@@ -155,6 +155,43 @@ export function frameSize(inside: Record<string, Point>): Size {
 }
 
 /**
+ * Each part's spot inside its zone's open frame (spec #834, "Positions"), relative to the frame's corner: the spot `kept` for it, else the
+ * first slot of the zone's grid (`zoneGrid`) that no spot already taken overlaps, in the order given; `added` holds the spots placed here.
+ */
+export function insideSpots(parts: string[], kept: Record<string, Point> = {}): { at: Record<string, Point>; added: Record<string, Point> } {
+  const at: Record<string, Point> = Object.fromEntries(parts.flatMap((id) => (kept[id] ? [[id, kept[id]]] : [])));
+  const added: Record<string, Point> = {};
+  const slots = Object.values(zoneGrid(parts.map((_, i) => String(i))));
+  for (const id of parts.filter((part) => !(part in at))) {
+    const free = (slot: Point) => Object.values(at).every((other) => Math.abs(other.x - slot.x) >= plateSize.w || Math.abs(other.y - slot.y) >= plateSize.h);
+    // Never every slot taken: a zone has as many slots as parts, and a part kept off the grid frees one.
+    const slot = slots.find(free) ?? { x: zoneSpacing.pad + plateSize.w / 2, y: Math.max(...Object.values(at).map((other) => other.y)) + plateSize.h + zoneSpacing.down };
+    at[id] = added[id] = slot;
+  }
+  return { at, added };
+}
+
+/** An open zone's parts in the world: its frame is centred on the zone's `spot`, and each part sits at the frame's corner plus its spot `inside`. */
+export function openSpots(spot: Point, inside: Record<string, Point>): Record<string, Point> {
+  const size = frameSize(inside);
+  const corner = { x: spot.x - size.w / 2, y: spot.y - size.h / 2 };
+  return Object.fromEntries(Object.entries(inside).map(([id, at]) => [id, { x: corner.x + at.x, y: corner.y + at.y }]));
+}
+
+/** A box by its centre and its size. */
+export type Box = Point & Size;
+/**
+ * The moves an opening or a fold plays (spec #834, "Animation"), each a drawn node's box flown from and to: opening flies the frame and each
+ * part out of the closed plate's box; folding flies the plate in from the frame's.
+ */
+export function flights(zone: string, spot: Point, inside: Record<string, Point>, opening: boolean): { id: string; from: Box; to: Box }[] {
+  const plate = { ...spot, ...plateSize };
+  const frame = { ...spot, ...frameSize(inside) };
+  if (!opening) return [{ id: zone, from: frame, to: plate }];
+  return [{ id: zone, from: plate, to: frame }, ...Object.entries(openSpots(spot, inside)).map(([id, at]) => ({ id, from: plate, to: { ...at, ...plateSize } }))];
+}
+
+/**
  * A press on a plate that may become a drag: the pointer where it began, the plate's centre then, and whether the pointer has
  * moved the threshold's distance yet.
  */
@@ -396,15 +433,18 @@ export function rolledLines(links: MapLink[], zones: Record<string, string>): Li
 
 /**
  * While a plate is hovered or selected (`focus`), its own links are drawn exactly, each alone (spec #834, "Focus"): a part's links, or a
- * zone's parts' links that leave it. Each runs between the ends drawn, a part in a closed zone being drawn as its zone, so one with both
- * drawn ends the same draws none.
+ * zone's parts' links that leave it. Each runs between the ends drawn, a part in a closed zone being drawn as its zone and one in an `open`
+ * zone as itself (ticket #840), so one with both drawn ends the same draws none.
  */
-export function focusLines(links: MapLink[], zones: Record<string, string>, focus: string | null): { link: MapLink; from: string; to: string }[] {
+export function focusLines(links: MapLink[], zones: Record<string, string>, focus: string | null, open: ReadonlySet<string> = new Set()): { link: MapLink; from: string; to: string }[] {
   if (focus === null) return [];
-  const drawnAs = (id: string) => zones[id] ?? id;
+  const drawnAs = (id: string) => {
+    const zone = zones[id];
+    return zone !== undefined && !open.has(zone) ? zone : id;
+  };
   return links.flatMap((link) => {
     const [from, to] = [drawnAs(link.from), drawnAs(link.to)];
-    const own = [link.from, link.to, zones[link.from], zones[link.to]].includes(focus);
+    const own = link.from === focus || link.to === focus || (zones[link.from] === focus) !== (zones[link.to] === focus);
     return own && from !== to ? [{ link, from, to }] : [];
   });
 }

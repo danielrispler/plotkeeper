@@ -9,7 +9,9 @@
 // - `onPlateClick(fn)`: a click on a plate that was not a drag, such as one that opens the part's sheet. A click on the empty map closes
 //   the `drawer` and `sheet` layers (#445).
 // - `onZone(fn)` and `onZoneClick(fn)` (spec #834): the same for a zone's closed plate, with its parts and the same slots, so a zone's
-//   sheet and marks fill it from their own files. A part in a closed zone gets no plate, so no `onPlate`.
+//   sheet and marks fill it from their own files. A part in a closed zone gets no plate, so no `onPlate`. `onZoneClick` runs too for a
+//   press on an open zone's header, its frame carrying no slots. `openZone(id)` and `openZones()` (ticket #840) open a zone from elsewhere
+//   and say which are open; a part in an open zone is a plate like any other.
 // - `onDraw(fn)`: runs after each draw with the whole `MapView`, for what is not on a plate: the side area (`slots.notPlaced`,
 //   `slots.sheet`, `slots.drawer`, `slots.runs`, shown by `syncSide`), the tray (`slots.tray`) and the banner (`slots.banner`).
 // - `registerLayer(name, layer)`: Esc's layers, `badges` (#562), `drawer`, `popover` (#491), `brief`, `scrubbed`, `sheet` and `panel` (#385), peeled in that order; on the bare map Esc does nothing.
@@ -22,7 +24,7 @@
 import { logStop, reviewNode, reviewOf } from "./stop-rules.js";
 import { availability, confirmed, element, failure, hint, invoke, isUnavailable, keyed, listen, mark, messageOf, newest, pageStore, patch, pressable, svg, text } from "./dom.js";
 import { cameraRig, type CameraRig, fitCamera, panTo, revealPan, zoomAt } from "./map-camera.js";
-import { brokenParts, brokenText, counted, draftPrompt, dragMove, dragStart, effectiveTier, escapeMap, type Drag, focusLines, type Law, type Layer, type LayerName, type MapDoc, askedProject, startProject, switchProject, wasRemoved, parseMap, type Part, type Point, placement, plateSize, plateTitle, sizeOf, lineTag, markPoints, readingOrder, rimPoint, rolledLines, type Scrub, tagWord, type Tier, type Zone, zoneOf } from "./map-model.js";
+import { type Box, brokenParts, brokenText, counted, draftPrompt, dragMove, dragStart, effectiveTier, escapeMap, type Drag, flights, focusLines, frameSize, insideSpots, openSpots, type Law, type Layer, type LayerName, type MapDoc, askedProject, startProject, switchProject, wasRemoved, parseMap, type Part, type Point, placement, plateSize, plateTitle, type Size, sizeOf, lineTag, markPoints, readingOrder, rimPoint, rolledLines, type Scrub, tagWord, type Tier, type Zone, zoneOf } from "./map-model.js";
 import { copyButton } from "./copy-button.js";
 import { askKeep, drawKeep, startKeep } from "./map-keep.js";
 import { type DraftField, drawDraft, openingWords, replaceAsked } from "./map-draft.js";
@@ -42,13 +44,18 @@ export type MapView = {
   scrub: Scrub | null;
   // The Map diff drawn on today's map while a PR brief plays (#640), null when the map shows only now.
   diff: MapDiff | null;
-  // Each part in a zone, by the zone's id (spec #834); such a part is drawn as its zone, which holds its place in `positions`.
+  // Each part in a zone, by the zone's id (spec #834); a part in a closed zone is drawn as its zone, which holds its place in `positions`.
   zoneOf: Record<string, string>;
+  // The zones drawn open (ticket #840), each a frame holding its parts, and each zone's parts' spots relative to its open frame's corner.
+  open: Set<string>;
+  inside: Record<string, Record<string, Point>>;
   slots: { canvas: HTMLElement; side: HTMLElement; notPlaced: HTMLElement; tray: HTMLElement; runs: HTMLElement; sheet: HTMLElement; drawer: HTMLElement; banner: HTMLElement };
 };
 export type PlateContext = { view: MapView; part: Part; tier: Tier; plate: HTMLElement; fog: HTMLElement; marks: HTMLElement; chips: HTMLElement };
 /** A zone's closed plate (spec #834), with the parts it holds and a part plate's slots. */
 export type ZoneContext = { view: MapView; zone: Zone; parts: Part[]; plate: HTMLElement; fog: HTMLElement; marks: HTMLElement; chips: HTMLElement };
+/** A press on a zone: on its closed plate, or on its open frame's header (`plate` is then the frame). */
+export type ZonePress = { view: MapView; zone: Zone; parts: Part[]; plate: HTMLElement; open: boolean };
 
 const plateHooks: ((context: PlateContext) => void)[] = [];
 const clickHooks: ((context: PlateContext) => void)[] = [];
@@ -57,9 +64,9 @@ const layers: Partial<Record<LayerName, Layer>> = {};
 export const onPlate = (hook: (context: PlateContext) => void) => void plateHooks.push(hook);
 export const onPlateClick = (hook: (context: PlateContext) => void) => void clickHooks.push(hook);
 const zoneHooks: ((context: ZoneContext) => void)[] = [];
-const zoneClickHooks: ((context: ZoneContext) => void)[] = [];
+const zoneClickHooks: ((press: ZonePress) => void)[] = [];
 export const onZone = (hook: (context: ZoneContext) => void) => void zoneHooks.push(hook);
-export const onZoneClick = (hook: (context: ZoneContext) => void) => void zoneClickHooks.push(hook);
+export const onZoneClick = (hook: (press: ZonePress) => void) => void zoneClickHooks.push(hook);
 export const onDraw = (hook: (view: MapView) => void) => void drawHooks.push(hook);
 // Runs when a draw has no map to show (none yet, or a past commit's cannot be read), with the banner and the scrub still set.
 const unreadHooks: ((banner: HTMLElement, scrub: Scrub | null) => void)[] = [];
@@ -270,9 +277,15 @@ export function giveCameraBack() {
   applyCamera(true);
 }
 
+/** The size drawn for `id` in `current`: an open zone's frame (ticket #840), else a plate's or an actor's (`sizeOf`). */
+const drawnSize = (current: Pick<MapView, "doc" | "open" | "inside">, id: string): Size => {
+  const inside = current.open.has(id) ? current.inside[id] : undefined;
+  return inside ? frameSize(inside) : sizeOf(current.doc, id);
+};
+
 // Where every plate and label of the view lies in the world, edges included.
 const worldBox = (current: MapView) => {
-  const edges = Object.entries(current.positions).map(([id, at]) => ({ at, size: sizeOf(current.doc, id) }));
+  const edges = Object.entries(current.positions).map(([id, at]) => ({ at, size: drawnSize(current, id) }));
   return {
     x0: Math.min(...edges.map(({ at, size }) => at.x - size.w / 2)), y0: Math.min(...edges.map(({ at, size }) => at.y - size.h / 2)),
     x1: Math.max(...edges.map(({ at, size }) => at.x + size.w / 2)), y1: Math.max(...edges.map(({ at, size }) => at.y + size.h / 2)),
@@ -325,7 +338,7 @@ export function revealParts(ids: string[]) {
   if (!shown || !rig || rig.lent() || !shown.slots.canvas.clientWidth) return;
   const spans = ids.flatMap((id) => {
     const at = shown.positions[id];
-    return at ? [at.x - sizeOf(shown.doc, id).w / 2, at.x + sizeOf(shown.doc, id).w / 2] : [];
+    return at ? [at.x - drawnSize(shown, id).w / 2, at.x + drawnSize(shown, id).w / 2] : [];
   });
   if (!spans.length) return;
   const to = revealPan(rig.user(), Math.min(...spans), Math.max(...spans), clearBand(shown.slots.canvas), mapGutter);
@@ -735,14 +748,14 @@ export function drawLinks(layer: Element, view: MapView, focus: string | null = 
 // Where a line between the plates of `from` and `to` runs, rim to rim; null while either has no spot.
 function rims(view: MapView, from: string, to: string) {
   const [p, q] = [view.positions[from], view.positions[to]];
-  return p && q ? { a: rimPoint(p, sizeOf(view.doc, from), q), b: rimPoint(q, sizeOf(view.doc, to), p) } : null;
+  return p && q ? { a: rimPoint(p, drawnSize(view, from), q), b: rimPoint(q, drawnSize(view, to), p) } : null;
 }
 const ends = ({ a, b }: { a: Point; b: Point }) => ({ x1: String(a.x), y1: String(a.y), x2: String(b.x), y2: String(b.y) });
 const markOf = (from: string, to: string) => `line:${[from, to].sort().join("|")}`;
 
 // The focused plate's own links, each a line of its own.
 function focusNodes(view: MapView, focus: string | null): Element[] {
-  return focusLines(view.doc.links, view.zoneOf, focus).flatMap(({ link, from, to }) => {
+  return focusLines(view.doc.links, view.zoneOf, focus, view.open).flatMap(({ link, from, to }) => {
     const at = rims(view, from, to);
     return at ? [svg("line", { class: "link focus", "data-link": link.id, "data-mark": markOf(link.from, link.to), "data-from": link.from, ...ends(at) })] : [];
   });
@@ -781,23 +794,43 @@ const place = (node: HTMLElement, at: Point) => {
   node.style.top = `${at.y}px`;
 };
 
-// The positions of the parts and actors: the saved ones, and the rest placed once. A past commit's map is read-only: what it places is
-// not saved. In a Map diff (#640) an added part's spot is saved too, so it stays put once the PR lands; a ghost keeps the spot it had, or
-// gets one that is not saved.
-function placeAll(state: MapState, doc: LoadedMap, past: Scrub | null, shown: MapDiff | null, of: Record<string, string>) {
-  const saved = Object.fromEntries(Object.entries(state.user.positions).map(([id, [x, y]]) => [id, { x, y }]));
+const pairs = (spots: Record<string, Point>) => Object.fromEntries(Object.entries(spots).map(([id, spot]) => [id, [spot.x, spot.y] as [number, number]]));
+const points = (spots: Record<string, [number, number]> = {}) => Object.fromEntries(Object.entries(spots).map(([id, [x, y]]) => [id, { x, y }]));
+
+// The positions of the parts, actors and zones: the saved ones, and the rest placed once. A past commit's map is read-only: what it places
+// is not saved. In a Map diff (#640) an added part's spot is saved too, so it stays put once the PR lands; a ghost keeps the spot it had,
+// or gets one that is not saved. Each zone's parts keep their spots inside it, a part with none placed on its grid and saved (ticket
+// #840); a part in an open zone is drawn in its frame, one in a closed zone as its zone.
+function placeAll(state: MapState, doc: LoadedMap, past: Scrub | null, shown: MapDiff | null, of: Record<string, string>, open: Set<string>) {
+  const saved = points(state.user.positions);
   const items = [...doc.parts, ...doc.actors];
-  // Each zone is placed as one item, drawn closed in its parts' place (spec #834).
-  const zones = doc.zones.map((zone) => ({ id: zone.id, parts: doc.parts.flatMap((part) => (of[part.id] === zone.id ? [part.id] : [])) }));
   const ghosts = shown ? [...Object.entries(shown.parts), ...Object.entries(shown.actors)].flatMap(([id, tag]) => (tag === "removed" ? [id] : [])) : [];
+  const placedInside = doc.zones.map((zone) => {
+    const parts = doc.parts.flatMap((part) => (of[part.id] === zone.id ? [part.id] : []));
+    return { id: zone.id, parts, ...insideSpots(parts, points(state.user.inside?.[zone.id])) };
+  });
+  const zones = placedInside.map(({ id, parts, at }) => ({ id, parts, inside: at }));
   const { at, save } = placement(items, doc.links, saved, past ? [...items, ...zones].map((item) => item.id) : ghosts, zones);
   if (Object.keys(save).length) {
     // Saved the first time they are placed, so they never move again on their own.
-    const stored = Object.fromEntries(Object.entries(save).map(([id, spot]) => [id, [spot.x, spot.y] as [number, number]]));
+    const stored = pairs(save);
     state.user.positions = { ...state.user.positions, ...stored };
     invoke("map_save_positions", { project: state.project, positions: stored }).catch(failure("map_save_positions"));
   }
-  return at;
+  const added = Object.fromEntries(placedInside.flatMap(({ id, added: spots }) => {
+    const kept = Object.entries(spots).filter(([part]) => !ghosts.includes(part));
+    return kept.length && !past ? [[id, pairs(Object.fromEntries(kept))]] : [];
+  }));
+  if (Object.keys(added).length) {
+    state.user.inside = { ...state.user.inside, ...Object.fromEntries(Object.entries(added).map(([id, spots]) => [id, { ...state.user.inside?.[id], ...spots }])) };
+    invoke("map_save_inside", { project: state.project, inside: added }).catch(failure("map_save_inside"));
+  }
+  const inside = Object.fromEntries(zones.map((zone) => [zone.id, zone.inside]));
+  for (const zone of open) {
+    const spot = at[zone];
+    if (spot) Object.assign(at, openSpots(spot, inside[zone] ?? {}));
+  }
+  return { at, inside };
 }
 
 // A part's plate: its tier and fog, its laws' marks and a broken law's, and its button. A past commit's parts get no fog or broken-law
@@ -842,28 +875,72 @@ function plateNode(part: Part, current: MapView, links: SVGElement, fit: () => v
   return plate;
 }
 
-// A zone's closed plate (spec #834): a part's size with a stacked edge, its name, caption and part count, its parts not drawn. It has no tier,
-// laws or fog of its own; `onZone`'s hooks fill its slots, and a press that is not a drag runs `onZoneClick`'s.
+const partsOf = (current: MapView, zone: string) => current.doc.parts.filter((part) => current.zoneOf[part.id] === zone);
+
+// A zone's closed plate (spec #834): a part's size with a stacked edge, its name, caption and part count, its parts not drawn, and the +
+// that opens it (none on a past commit's map, which is read-only). It has no tier, laws or fog of its own; `onZone`'s hooks fill its slots,
+// and a press that is not a drag runs `onZoneClick`'s.
 function zoneNode(zone: Zone, current: MapView, links: SVGElement, fit: () => void): HTMLElement {
-  const parts = current.doc.parts.filter((part) => current.zoneOf[part.id] === zone.id);
+  const parts = partsOf(current, zone.id);
   const plate = text("div", "", "plate zone");
   plate.dataset.id = zone.id;
   plate.dataset.mark = `zone:${zone.id}`;
   const [fog, marks, chips] = [text("div", "", "plate-fog"), text("div", "", "plate-marks"), text("div", "", "plate-chips")];
-  const open = pressable(text("button", "", "btn plate-open"), null);
-  open.append(text("span", zone.name, "plate-name"), text("span", zone.caption, "plate-caption"), text("span", counted(parts.length, "part", "parts"), "plate-count"));
-  plate.append(fog, open, marks, chips);
-  open.dataset.key = `zone ${zone.id}`;
-  hint(open, plateTitle(zone));
+  const open = sheetButton(zone, parts.length);
+  plate.append(fog, open, ...(current.scrub ? [] : [zoneToggle(zone, true)]), marks, chips);
   const context: ZoneContext = { view: current, zone, parts, plate, fog, marks, chips };
   zoneHooks.forEach((hook) => hook(context));
-  grab(plate, zone.id, current, links, fit, () => zoneClickHooks.forEach((hook) => hook(context)));
+  grab(plate, zone.id, current, links, fit, () => zoneClickHooks.forEach((hook) => hook({ view: current, zone, parts, plate, open: false })));
   pointable(plate, zone.id, current, links);
   return plate;
 }
 
-// The plates and labels of `current`, by id, each at its spot: the parts outside a zone and the zones, closed, in reading order, so Tab walks
-// them top to bottom, then left to right, then the actors.
+// A zone's sheet button: its name, caption and part count, the closed plate's text or the open frame's header.
+function sheetButton(zone: Zone, count: number): HTMLElement {
+  const open = pressable(text("button", "", "btn plate-open"), null);
+  open.append(text("span", zone.name, "plate-name"), text("span", zone.caption, "plate-caption"), text("span", counted(count, "part", "parts"), "plate-count"));
+  open.dataset.key = `zone ${zone.id}`;
+  hint(open, plateTitle(zone));
+  return open;
+}
+
+// A zone's + (on its closed plate) or − (on its open frame's header), a button of its own whose press stops there: it opens or folds the
+// zone and keeps the keyboard on the zone, on the frame's − once it opened, on the plate's + once it folded.
+function zoneToggle(zone: Zone, opening: boolean): HTMLElement {
+  const words = `${opening ? "Open" : "Fold"} ${zone.name}`;
+  const key = `zone-toggle ${zone.id}`;
+  const button = pressable(text("button", opening ? "+" : "−", "btn zone-toggle"), null, (event) => {
+    event.stopPropagation();
+    setOpen(zone.id, opening);
+    element("map-body").querySelector<HTMLElement>(`.zone-toggle[data-key="${key}"]`)?.focus({ preventScroll: true });
+  });
+  button.dataset.key = key;
+  button.setAttribute("aria-label", words);
+  hint(button, words);
+  return button;
+}
+
+// A zone's open frame (ticket #840), centred on the zone's spot in the space it keeps: its header, the zone's sheet button and its −; its
+// parts are plates of their own, drawn after it. A press on the header that is not a drag runs `onZoneClick`'s hooks, and a drag of it
+// moves the zone's spot, `follow` moving the parts with it. The frame carries none of a closed zone's marks: its parts carry their own.
+function frameNode(zone: Zone, current: MapView, links: SVGElement, fit: () => void, follow: (to: Point) => void): HTMLElement {
+  const parts = partsOf(current, zone.id);
+  const frame = text("div", "", "zone-frame");
+  frame.dataset.id = zone.id;
+  frame.dataset.mark = `zone:${zone.id}`;
+  const size = drawnSize(current, zone.id);
+  frame.style.width = `${size.w}px`;
+  frame.style.height = `${size.h}px`;
+  const head = text("div", "", "zone-head");
+  head.append(sheetButton(zone, parts.length), zoneToggle(zone, false));
+  frame.append(head);
+  grab(head, zone.id, current, links, fit, () => zoneClickHooks.forEach((hook) => hook({ view: current, zone, parts, plate: frame, open: true })), frame, follow);
+  pointable(head, zone.id, current, links);
+  return frame;
+}
+
+// The plates and labels of `current`, by id, each at its spot: the parts outside a zone and the zones, closed or open, in reading order, so
+// Tab walks them top to bottom, then left to right, then the actors; an open zone's frame is followed by its parts.
 function drawnNodes(current: MapView, links: SVGElement, fit: () => void): Map<string, HTMLElement> {
   const { doc, positions, zoneOf: of, diff: shown } = current;
   const nodes = new Map<string, HTMLElement>();
@@ -875,8 +952,21 @@ function drawnNodes(current: MapView, links: SVGElement, fit: () => void): Map<s
   }));
   for (const id of readingOrder(byId)) {
     const [part, zone] = [parts.get(id), zones.get(id)];
-    const plate = part ? plateNode(part, current, links, fit) : zone ? zoneNode(zone, current, links, fit) : null;
-    if (plate) nodes.set(id, plate);
+    if (part) nodes.set(id, plateNode(part, current, links, fit));
+    else if (zone && current.open.has(id)) {
+      // An open zone's parts follow its header, in their own reading order.
+      const inner = new Map(partsOf(current, id).map((each) => [each.id, each]));
+      const plates = readingOrder(Object.fromEntries([...inner.keys()].flatMap((each) => (positions[each] ? [[each, positions[each]]] : [])))).flatMap((each) => {
+        const held = inner.get(each);
+        return held ? [[each, plateNode(held, current, links, fit)] as const] : [];
+      });
+      const follow = (to: Point) => {
+        const spots = openSpots(to, current.inside[id] ?? {});
+        for (const [each, plate] of plates) if (spots[each]) place(plate, spots[each]);
+      };
+      nodes.set(id, frameNode(zone, current, links, fit, follow));
+      for (const [each, plate] of plates) nodes.set(each, plate);
+    } else if (zone) nodes.set(id, zoneNode(zone, current, links, fit));
   }
   for (const actor of doc.actors) {
     const actorTag = shown?.actors[actor.id];
@@ -895,16 +985,18 @@ function drawnNodes(current: MapView, links: SVGElement, fit: () => void): Map<s
 // Draws the parts as plates, the actors as labels and the links between them, placing what has no saved position once.
 function drawMap(body: HTMLElement, state: MapState, doc: LoadedMap, past: Scrub | null, shown: MapDiff | null) {
   const of = zoneOf(doc);
-  const positions = placeAll(state, doc, past, shown, of);
+  // The zones Daniel opened, which a past commit's map draws closed.
+  const open = new Set(past ? [] : (state.user.open ?? []).filter((id) => doc.zones.some((zone) => zone.id === id)));
+  const { at: positions, inside } = placeAll(state, doc, past, shown, of, open);
   const canvas = text("div", "", "map-canvas");
   const world = text("div", "", "map-world");
   const links = svg("svg", { class: "map-links", "aria-hidden": "true" });
   world.append(links);
   const slots = { canvas, side: element("map-side"), notPlaced: element("map-not-placed"), tray: element("map-tray"), runs: element("map-runs"), sheet: element("map-sheet"), drawer: element("map-drawer"), banner: element("map-banner") };
-  const current: MapView = { project: state.project, state, doc, positions, scrub: past, diff: shown, zoneOf: of, slots };
+  const current: MapView = { project: state.project, state, doc, positions, scrub: past, diff: shown, zoneOf: of, open, inside, slots };
 
   const fit = () => {
-    const reach = Object.entries(positions).map(([id, at]) => ({ x: at.x + sizeOf(current.doc, id).w / 2, y: at.y + sizeOf(current.doc, id).h / 2 }));
+    const reach = Object.entries(positions).map(([id, at]) => ({ x: at.x + drawnSize(current, id).w / 2, y: at.y + drawnSize(current, id).h / 2 }));
     world.style.width = `${Math.max(canvas.clientWidth, ...reach.map((p) => p.x + plateSize.w / 2))}px`;
     world.style.height = `${Math.max(canvas.clientHeight, ...reach.map((p) => p.y + plateSize.h / 2))}px`;
     links.setAttribute("width", world.style.width.replace("px", ""));
@@ -918,6 +1010,8 @@ function drawMap(body: HTMLElement, state: MapState, doc: LoadedMap, past: Scrub
   if (kept) nodes.get(kept)?.querySelector<HTMLElement>(".plate-open")?.focus({ preventScroll: true });
   fit();
   drawLinks(links, current);
+  if (flying) fly(flying.zone, flying.opening, current, nodes);
+  flying = null;
   view = current;
   rig ??= cameraRig(state.user.view ?? unmoved);
   applyCamera(false);
@@ -931,7 +1025,7 @@ function drawMap(body: HTMLElement, state: MapState, doc: LoadedMap, past: Scrub
 // the part whose button or badge has the focus in `body`, and whether it is the badge.
 function focusedPart(body: HTMLElement): { kept: string | undefined; onBadge: boolean } {
   const focused = document.activeElement;
-  const kept = focused?.matches(".plate-open, .session-badge") && body.contains(focused) ? focused.closest<HTMLElement>(".plate")?.dataset.id : undefined;
+  const kept = focused?.matches(".plate-open, .session-badge") && body.contains(focused) ? focused.closest<HTMLElement>(".plate, .zone-frame")?.dataset.id : undefined;
   return { kept, onBadge: focused?.matches(".session-badge") === true };
 }
 
@@ -955,7 +1049,7 @@ const clickSlop = 4;
 // A press that never moved past `clickSlop` before its release is a click on the empty map: it closes the part's sheet and its drawer (#445).
 function pan(canvas: HTMLElement) {
   canvas.addEventListener("pointerdown", (event) => {
-    if (event.button !== 0 || !rig || rig.lent() || (event.target as Element).closest(".plate, .actor")) return;
+    if (event.button !== 0 || !rig || rig.lent() || (event.target as Element).closest(".plate, .actor, .zone-head")) return;
     const [start, from] = [rig.user(), { x: event.clientX, y: event.clientY }];
     let far = 0;
     canvas.setPointerCapture(event.pointerId);
@@ -993,16 +1087,18 @@ function pan(canvas: HTMLElement) {
 }
 
 // A press on a plate or label, which becomes a drag only past the threshold: a plate then follows the pointer and its place is
-// saved when it is let go; a press that never moved is a click, which `click` handles, and one that did swallows its click.
-function grab(node: HTMLElement, id: string, current: MapView, links: Element, fit: () => void, click: () => void) {
+// saved when it is let go; a press that never moved is a click, which `click` handles, and one that did swallows its click. A press on
+// an open zone's header moves its frame, `moved`, and `follow` moves the parts in it; a closed zone's parts are drawn in its place.
+function grab(node: HTMLElement, id: string, current: MapView, links: Element, fit: () => void, click: () => void, moved: HTMLElement = node, follow?: (to: Point) => void) {
   let drag: Drag | null = null;
   let swallow = false;
   // The drag runs on the screen, so its threshold is in screen pixels whatever the zoom; the plate's place is that over the scale.
   let scale = 1;
   node.addEventListener("pointerdown", (event) => {
     // A press on a control on the plate, such as a session badge, is the control's: capturing it here would give its click to the plate.
-    // The part's own open button is the plate's, so a press on its text still drags (#460).
-    if (event.button !== 0 || (event.target as Element).closest("button:not(.plate-open)")) return;
+    // The part's own open button is the plate's, so a press on its text still drags (#460). A part in an open zone stays where it sits
+    // inside its frame, its press still its own click: moving it inside the frame is #841's.
+    if (event.button !== 0 || id in current.zoneOf || (event.target as Element).closest("button:not(.plate-open)")) return;
     scale = rig?.shown().scale ?? 1;
     const at = current.positions[id];
     if (!at) return;
@@ -1014,20 +1110,22 @@ function grab(node: HTMLElement, id: string, current: MapView, links: Element, f
     const step = dragMove(drag, { x: event.clientX, y: event.clientY });
     drag = step.drag;
     if (!step.to) return;
-    const half = sizeOf(current.doc, id);
+    const half = drawnSize(current, id);
     const to = { x: Math.max(half.w / 2, step.to.x / scale), y: Math.max(half.h / 2, step.to.y / scale) };
     current.positions[id] = to;
-    // A zone's parts are drawn in its place, so they follow it.
-    for (const [part, zone] of Object.entries(current.zoneOf)) if (zone === id) current.positions[part] = to;
-    node.classList.add("dragging");
-    place(node, to);
+    // A zone's parts follow it: in its frame when it is open, else in its place.
+    if (current.open.has(id)) Object.assign(current.positions, openSpots(to, current.inside[id] ?? {}));
+    else for (const [part, zone] of Object.entries(current.zoneOf)) if (zone === id) current.positions[part] = to;
+    moved.classList.add("dragging");
+    place(moved, to);
+    follow?.(to);
     fit();
     drawLinks(links, current);
   });
   const end = () => {
     const done = drag;
     drag = null;
-    node.classList.remove("dragging");
+    moved.classList.remove("dragging");
     if (!done?.moved) return;
     swallow = true;
     if (current.scrub) return;
@@ -1043,6 +1141,41 @@ function grab(node: HTMLElement, id: string, current: MapView, links: Element, f
     else click();
   });
 }
+
+// The zone opening or folding (ticket #840), whose move the next draw plays once.
+let flying: { zone: string; opening: boolean } | null = null;
+// How long an opening or a fold flies (spec #834, "Animation"), and its ease.
+const flightTime = 200;
+const flightEase = "cubic-bezier(.2, .8, .2, 1)";
+
+// Opens or folds `zone` of the map shown, saved per project, and draws it with its move; a past commit's map, a zone the map lacks or one
+// already so changes nothing.
+function setOpen(zone: string, opening: boolean) {
+  const current = view;
+  if (!current || current.scrub || !current.doc.zones.some((each) => each.id === zone) || current.open.has(zone) === opening) return;
+  const user = current.state.user;
+  user.open = opening ? [...new Set([...(user.open ?? []), zone])] : (user.open ?? []).filter((id) => id !== zone);
+  invoke("map_set_open", { project: current.project, zone, open: opening }).catch(failure("map_set_open"));
+  flying = { zone, opening };
+  draw();
+}
+
+/** Opens zone `id` in place, as its + does (for the zone's sheet and the PR brief). */
+export const openZone = (id: string) => setOpen(id, true);
+/** The zones the map shown draws open; none before a map is drawn. */
+export const openZones = (): ReadonlySet<string> => view?.open ?? new Set();
+
+// The move of an opening or a fold (`flights`), on the nodes just drawn: each flies from the box it came from to its own, fading in, scaled
+// about its centre. None under reduced motion; the camera moves the world, so a pan or a zoom never plays it again.
+function fly(zone: string, opening: boolean, current: MapView, nodes: Map<string, HTMLElement>) {
+  const spot = current.positions[zone];
+  if (!spot || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  for (const { id, from, to } of flights(zone, spot, current.inside[zone] ?? {}, opening)) nodes.get(id)?.animate(flightFrames(from, to), { duration: flightTime, easing: flightEase });
+}
+const flightFrames = (from: Box, to: Box): Keyframe[] => [
+  { translate: `${from.x - to.x}px ${from.y - to.y}px`, scale: `${from.w / to.w} ${from.h / to.h}`, opacity: 0, transformOrigin: "0 0" },
+  { translate: "0px 0px", scale: "1 1", opacity: 1, transformOrigin: "0 0" },
+];
 
 function draw() {
   drawHead(loaded);
