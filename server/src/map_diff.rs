@@ -217,8 +217,42 @@ fn lines_of(map: &Value) -> BTreeMap<[String; 2], Vec<&Value>> {
     lines
 }
 
-/// The fields of a part whose change marks it `edited`; a zone's are the first three.
-const OWN: [&str; 4] = ["name", "purpose", "caption", "zone"];
+/// The fields of a part whose change marks it `edited`.
+const PART_OWN: [&str; 4] = ["name", "purpose", "caption", "zone"];
+/// The fields of a zone whose change marks it `edited`.
+const ZONE_OWN: [&str; 3] = ["name", "purpose", "caption"];
+
+/// Puts each of `today`'s parts whose zone the PR changed from `old` to `new` in its zone at the head, so a new zone is drawn with
+/// its parts; a part the head puts in no zone stays in its base zone when the PR removed that zone, so the gone zone's ghost keeps
+/// its parts.
+fn in_drawn_zones(today: &mut Value, old: &Value, new: &Value, zones: &BTreeMap<String, Tag>) {
+    let (before, after) = (by_id(old, "parts"), by_id(new, "parts"));
+    for part in today["parts"].as_array_mut().into_iter().flatten() {
+        let Some(id) = part["id"].as_str() else {
+            continue;
+        };
+        let (Some(was), Some(now)) = (before.get(id), after.get(id)) else {
+            continue;
+        };
+        if was["zone"] == now["zone"] {
+            continue;
+        }
+        let gone = |zone: &Value| zone.as_str().and_then(|z| zones.get(z)) == Some(&Tag::Removed);
+        let drawn = if now["zone"].is_null() && gone(&was["zone"]) {
+            &was["zone"]
+        } else {
+            &now["zone"]
+        };
+        match drawn {
+            Value::Null => {
+                if let Some(part) = part.as_object_mut() {
+                    part.remove("zone");
+                }
+            }
+            zone => part["zone"] = zone.clone(),
+        }
+    }
+}
 
 /// Today's map with what `new` adds to `old` and what it removes put in it, and each one's tag.
 fn merge(
@@ -257,8 +291,8 @@ fn merge(
             }
         }
         let own: &[&str] = match key {
-            "parts" => &OWN,
-            "zones" => &OWN[..3],
+            "parts" => &PART_OWN,
+            "zones" => &ZONE_OWN,
             _ => &[],
         };
         for (id, was) in &before {
@@ -274,6 +308,7 @@ fn merge(
             today[key] = Value::Array(list);
         }
     }
+    in_drawn_zones(&mut today, old, new, &tags["zones"]);
     let (before, after) = (lines_of(old), lines_of(new));
     let mut links = today["links"].as_array().cloned().unwrap_or_default();
     let mut lines = Vec::new();

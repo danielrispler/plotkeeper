@@ -72,7 +72,7 @@ export function parseMap(text: string): MapDoc {
  * Each part's zone, by the zone's id (spec #834): a part's `zone` counts only when the map's `zones` list holds it, so a version 2 map whose
  * parts carry a free-text `zone` and no list (the chery maps) groups nothing.
  */
-export const zoneOf = (doc: { parts: Part[]; zones: Zone[] }): Record<string, string> => {
+export const zoneOf = (doc: { parts: Pick<Part, "id" | "zone">[]; zones: Pick<Zone, "id">[] }): Record<string, string> => {
   const ids = new Set(doc.zones.map((zone) => zone.id));
   return Object.fromEntries(doc.parts.flatMap((part) => (part.zone !== undefined && ids.has(part.zone) ? [[part.id, part.zone]] : [])));
 };
@@ -171,10 +171,15 @@ export function insideSpots(parts: string[], kept: Record<string, Point> = {}): 
   return { at, added };
 }
 
+// The top left corner of a zone's open frame, centred on the zone's `spot` and sized by its parts' spots `inside`.
+function frameCorner(spot: Point, inside: Record<string, Point>): Point {
+  const size = frameSize(inside);
+  return { x: spot.x - size.w / 2, y: spot.y - size.h / 2 };
+}
+
 /** An open zone's parts in the world: its frame is centred on the zone's `spot`, and each part sits at the frame's corner plus its spot `inside`. */
 export function openSpots(spot: Point, inside: Record<string, Point>): Record<string, Point> {
-  const size = frameSize(inside);
-  const corner = { x: spot.x - size.w / 2, y: spot.y - size.h / 2 };
+  const corner = frameCorner(spot, inside);
   return Object.fromEntries(Object.entries(inside).map(([id, at]) => [id, { x: corner.x + at.x, y: corner.y + at.y }]));
 }
 
@@ -185,8 +190,7 @@ export function openSpots(spot: Point, inside: Record<string, Point>): Record<st
  */
 export function arrangeInside(spot: Point, inside: Record<string, Point>, part: string, to: Point): { spot: Point; inside: Record<string, Point> } {
   const { pad, head } = zoneSpacing;
-  const size = frameSize(inside);
-  const corner = { x: spot.x - size.w / 2, y: spot.y - size.h / 2 };
+  const corner = frameCorner(spot, inside);
   const moved = { ...inside, [part]: { x: Math.max(pad + plateSize.w / 2, to.x - corner.x), y: Math.max(head + plateSize.h / 2, to.y - corner.y) } };
   const grown = frameSize(moved);
   return { spot: { x: corner.x + grown.w / 2, y: corner.y + grown.h / 2 }, inside: moved };
@@ -410,15 +414,20 @@ export function linkLines(links: MapLink[]): LinkLine[] {
   return [...lines.values()];
 }
 
+/** What end `id` is drawn as (spec #834): a part in a zone not `open` is drawn as its zone (`zones`, part id to zone id), any other as itself. */
+export const drawnAs = (zones: Record<string, string>, id: string, open: ReadonlySet<string> = new Set()): string => {
+  const zone = zones[id];
+  return zone !== undefined && !open.has(zone) ? zone : id;
+};
+
 /**
  * The lines at rest (spec #834, "Lines"): every part end is drawn as its zone (`zones`, part id to zone id), and the pairs go through
  * `linkLines`, so two zones joined by links of any kinds and directions are one line holding every link's id, with no count. A link with
  * both ends in one zone draws no line.
  */
 export function rolledLines(links: MapLink[], zones: Record<string, string>): LinkLine[] {
-  const drawnAs = (id: string) => zones[id] ?? id;
   return linkLines(links.flatMap((link) => {
-    const [from, to] = [drawnAs(link.from), drawnAs(link.to)];
+    const [from, to] = [drawnAs(zones, link.from), drawnAs(zones, link.to)];
     return from === to ? [] : [{ ...link, from, to }];
   }));
 }
@@ -430,12 +439,8 @@ export function rolledLines(links: MapLink[], zones: Record<string, string>): Li
  */
 export function focusLines(links: MapLink[], zones: Record<string, string>, focus: string | null, open: ReadonlySet<string> = new Set()): { link: MapLink; from: string; to: string }[] {
   if (focus === null) return [];
-  const drawnAs = (id: string) => {
-    const zone = zones[id];
-    return zone !== undefined && !open.has(zone) ? zone : id;
-  };
   return links.flatMap((link) => {
-    const [from, to] = [drawnAs(link.from), drawnAs(link.to)];
+    const [from, to] = [drawnAs(zones, link.from, open), drawnAs(zones, link.to, open)];
     const own = link.from === focus || link.to === focus || (zones[link.from] === focus) !== (zones[link.to] === focus);
     return own && from !== to ? [{ link, from, to }] : [];
   });
@@ -690,23 +695,24 @@ export function markPoints(a: Point, b: Point, count: number): Point[] {
 
 /**
  * Where each item is drawn (#640): its saved spot, else one placed once by `autoPlace`, saved (`save`) so it never moves on its own. The
- * `unsaved` ids are placed but never saved: a Map diff's ghosts, and every item of a past commit's map. `zones` are the map's zones with
- * their parts, each drawn closed in its parts' place.
+ * `unsaved` ids are placed but never saved: a Map diff's ghosts, and every item of a past commit's map. `zones` are the map's zones, with
+ * their parts' spots `inside` when they have them, each drawn closed in its parts' place: the `items` whose `zone` names it (`zoneOf`).
  */
 export function placement(
   items: { id: string; zone?: string }[],
   links: { from: string; to: string }[],
   saved: Record<string, Point>,
   unsaved: string[],
-  zones: { id: string; parts: string[]; inside?: Record<string, Point> }[] = [],
+  zones: { id: string; inside?: Record<string, Point> }[] = [],
 ): { at: Record<string, Point>; save: Record<string, Point> } {
   // A zone (spec #834, "Positions") is a top-level item in its parts' place, reserving its open frame. One with no spot of its own starts
   // at the centre of its parts' saved spots; a part's old world spot is never an obstacle, nor placed or saved here.
-  const of = Object.fromEntries(zones.flatMap((zone) => zone.parts.map((part) => [part, zone.id])));
-  const sizes = Object.fromEntries(zones.map((zone) => [zone.id, frameSize(zone.inside ?? zoneGrid(zone.parts))]));
+  const of = zoneOf({ parts: items, zones });
+  const partsOf = (zone: string) => Object.keys(of).filter((part) => of[part] === zone);
+  const sizes = Object.fromEntries(zones.map((zone) => [zone.id, frameSize(zone.inside ?? zoneGrid(partsOf(zone.id)))]));
   const kept = Object.fromEntries(Object.entries(saved).filter(([id]) => !(id in of)));
   const centred = Object.fromEntries(zones.flatMap((zone) => {
-    const spots = zone.parts.flatMap((part) => saved[part] ?? []);
+    const spots = partsOf(zone.id).flatMap((part) => saved[part] ?? []);
     if (zone.id in saved || !spots.length) return [];
     return [[zone.id, { x: Math.round(spots.reduce((s, p) => s + p.x, 0) / spots.length), y: Math.round(spots.reduce((s, p) => s + p.y, 0) / spots.length) }]];
   }));

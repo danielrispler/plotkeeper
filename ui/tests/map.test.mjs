@@ -581,12 +581,12 @@ test("dragging a part inside an open zone: the frame grows past its right and bo
 });
 
 test("a zone's reserved rectangle follows the spots saved inside it", () => {
-  const items = ["server", "install", "hook"].map((id) => ({ id }));
+  const items = [{ id: "server", zone: "srv" }, { id: "install", zone: "srv" }, { id: "hook" }];
   const grown = { server: { x: 160, y: 86 }, install: { x: 1500, y: 86 } };
   const saved = { srv: { x: 700, y: 400 } };
   const size = frameSize(grown);
   assert.equal(size.w, 1660);
-  const { at } = placement(items, [], saved, [], [{ id: "srv", parts: ["server", "install"], inside: grown }]);
+  const { at } = placement(items, [], saved, [], [{ id: "srv", inside: grown }]);
   assert.ok(Math.abs(at.hook.x - 700) >= (size.w + plateSize.w) / 2 + 52 || Math.abs(at.hook.y - 400) >= (size.h + plateSize.h) / 2 + 52, JSON.stringify(at.hook));
 });
 
@@ -603,8 +603,8 @@ test("opening flies the frame and each part out of the closed plate's rectangle,
 });
 
 test("a zone starts at the centre of its parts' saved spots; what has no spot is placed clear of every plate and every zone's reserved rectangle, 52 px apart", () => {
-  const items = ["server", "install", "page", "sheet", "hook", "agents", "loose"].map((id) => ({ id }));
-  const zoneList = [{ id: "srv", parts: ["server", "install"] }, { id: "win", parts: ["page", "sheet"] }];
+  const items = ["server", "install", "page", "sheet", "hook", "agents", "loose"].map((id) => ({ id, ...(zones[id] ? { zone: zones[id] } : {}) }));
+  const zoneList = [{ id: "srv" }, { id: "win" }];
   const saved = { server: { x: 500, y: 400 }, install: { x: 900, y: 400 }, hook: { x: 700, y: 700 } };
   const { at, save } = placement(items, zoneLinks, saved, [], zoneList);
   assert.deepEqual(at.srv, { x: 700, y: 400 }, "the centre of its parts' old spots");
@@ -627,7 +627,10 @@ test("a zone starts at the centre of its parts' saved spots; what has no spot is
   assert.deepEqual([past.at.srv, past.at.win], [at.srv, at.win]);
 });
 
-test("the lines at rest end at the zones and carry their member links' ids and law diamonds; a focused plate's own links are drawn exactly and the rest dim", () => {
+// The zones' map drawn on an svg layer: srv and win closed, hook and the actor agents alone, and a law on install-page (across the zones)
+// and one on install-server (inside srv). `lines` draws it with a focus and gives each line as [its links, drawn from, its mark, its
+// class]; `diamonds` gives each law diamond's mark and transform.
+function zoneDrawing() {
   /** @type {import("../../dist/map-model.js").Law[]} */
   const laws = [
     { id: "pages-installed", on: "install-page", backing: "check", text: "The installer writes the page." },
@@ -640,11 +643,17 @@ test("the lines at rest end at the zones and carry their member links' ids and l
     doc: { parts, actors: [{ id: "agents", name: "Agents" }], links: zoneLinks, laws, zones: [] }, positions, diff: null, zoneOf: zones, open: new Set(), inside: {}, exact: new Set(),
   }));
   const layer = new El("svg");
-  /** @type {(focus: string | null) => string[][]} each line as [its links, drawn from, its mark, its class] */
+  /** @type {(focus: string | null) => string[][]} */
   const lines = (focus) => {
     drawLinks(layer, view, focus);
     return layer.childNodes.filter((node) => node.tag === "line").map((line) => ["data-link", "data-from", "data-mark", "class"].map((name) => line.getAttribute(name)));
   };
+  const diamonds = () => layer.childNodes.filter((node) => node.tag === "rect").map((node) => [node.getAttribute("data-mark"), node.getAttribute("transform")]);
+  return { view, positions, layer, lines, diamonds };
+}
+
+test("the lines at rest end at the zones and carry their member links' ids and law diamonds; a focused plate's own links are drawn exactly and the rest dim", () => {
+  const { view, positions, layer, lines, diamonds } = zoneDrawing();
   const rest = [
     ["page-server server-sheet install-page", "win", "line:srv|win"],
     ["hook-server", "hook", "line:hook|srv"],
@@ -652,7 +661,7 @@ test("the lines at rest end at the zones and carry their member links' ids and l
   ];
   assert.deepEqual(lines(null), rest.map((line) => [...line, "link"]));
   // The rolled line carries the diamond of the law on its member link; the law on the link inside srv shows none at rest.
-  assert.deepEqual(layer.childNodes.filter((node) => node.tag === "rect").map((node) => node.getAttribute("data-mark")), ["law:pages-installed"]);
+  assert.deepEqual(diamonds().map(([id]) => id), ["law:pages-installed"]);
   // Pointing at srv: its own links, each alone with its own id, its part ends' `data-from` and `data-mark`, brighter; the rest dim.
   assert.deepEqual(lines("srv"), [
     ...rest.map((line) => [...line, "link dim"]),
@@ -680,4 +689,16 @@ test("the lines at rest end at the zones and carry their member links' ids and l
   ]);
   const inside = layer.childNodes.find((node) => node.getAttribute("data-link") === "install-server");
   assert.deepEqual(["x1", "y1", "x2", "y2"].map((name) => inside.getAttribute(name)), ["768", "400", "732", "400"], "install's left rim to server's right one");
+  // The law on install-server, a link inside srv, has no line at rest: it shows on that exact line, about its middle, and the rolled line
+  // keeps its own law's.
+  const marked = () => [diamonds().map(([id]) => id), diamonds()[1]];
+  const onInside = [["law:pages-installed", "law:install-first"], ["law:install-first", "translate(750 400) rotate(45)"]];
+  assert.deepEqual(marked(), onInside);
+  // And on a focused plate's exact line once the brief is gone.
+  Object.assign(view, { diff: null, exact: new Set() });
+  assert.deepEqual(lines("install").slice(rest.length), [
+    ["install-page", "install", "line:install|page", "link focus"],
+    ["install-server", "install", "line:install|server", "link focus"],
+  ]);
+  assert.deepEqual(marked(), onInside);
 });
