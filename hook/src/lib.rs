@@ -113,7 +113,7 @@ pub fn drops_file(log: &Path) -> PathBuf {
 /// The event log's lock beside the log `log`, `events.lock`, which every writer of the log holds while it writes and a
 /// prune holds while it puts a new log in the old one's place. Its bytes mean nothing: it is never written, read,
 /// truncated, replaced or deleted, and no reader takes it, so the log itself is never locked.
-fn lock_file(log: &Path) -> PathBuf {
+pub fn lock_file(log: &Path) -> PathBuf {
     log.with_file_name("events.lock")
 }
 

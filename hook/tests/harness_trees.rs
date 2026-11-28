@@ -391,7 +391,7 @@ fn opencode_turns_whose_hooks_run_at_once_out_of_order_each_list_their_own_edit(
     let log = studio_hook::event_log(&home);
     fs::create_dir_all(log.parent().unwrap()).unwrap();
     let run = |lines: Vec<Value>| {
-        let held = studio_hook::locked(&log, Duration::from_secs(1)).unwrap();
+        let held = hold(&log);
         let children: Vec<_> = (lines.iter().rev())
             .map(|payload| {
                 let mut cmd = hook(&home);
