@@ -981,14 +981,10 @@ fn the_new_extractors_do_not_run_when_the_map_does_not_name_them() {
     assert_eq!(edges(&report(&root)), Vec::<String>::new());
 }
 
-fn run_check(root: &str, args: &[&str]) -> std::process::Output {
-    run(root, "check", args)
-}
-
 #[test]
 fn check_prints_an_undeclared_edge_as_a_problem_and_json_has_no_unlinked() {
     let (_dir, root) = workspace(&map(&["cargo"], json!([])), &[("alpha", "beta")], &[]);
-    let out = run_check(&root, &[]);
+    let out = run(&root, "check", &[]);
     assert!(!out.status.success());
     let text = String::from_utf8(out.stdout).unwrap();
     assert_eq!(text.lines().count(), 1, "{text}");
@@ -997,7 +993,7 @@ fn check_prints_an_undeclared_edge_as_a_problem_and_json_has_no_unlinked() {
         "{text}"
     );
 
-    let out = run_check(&root, &["--json"]);
+    let out = run(&root, "check", &["--json"]);
     let value: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(value.get("unlinked"), None);
 }
@@ -1663,7 +1659,7 @@ fn a_file_whose_name_only_looks_like_a_test_keeps_its_edges() {
 fn sites(root: &str, args: &[&str]) -> Vec<String> {
     let mut args = args.to_vec();
     args.push("--json");
-    let out = run_check(root, &args);
+    let out = run(root, "check", &args);
     let value: Value = serde_json::from_slice(&out.stdout)
         .unwrap_or_else(|_| panic!("{}", String::from_utf8_lossy(&out.stderr)));
     let mut found = Vec::new();
@@ -1864,8 +1860,8 @@ fn every_extractor() -> (tempfile::TempDir, String) {
 #[test]
 fn commit_mode_gives_what_the_working_tree_gives_on_the_same_tree() {
     let (_dir, root) = every_extractor();
-    let tree = run_check(&root, &["--json"]);
-    let commit = run_check(&root, &["--json", "--commit", "HEAD"]);
+    let tree = run(&root, "check", &["--json"]);
+    let commit = run(&root, "check", &["--json", "--commit", "HEAD"]);
     assert_eq!(
         String::from_utf8_lossy(&commit.stderr),
         String::from_utf8_lossy(&tree.stderr)
@@ -1899,7 +1895,7 @@ fn commit_mode_reads_the_commit_not_the_working_tree() {
     commit(&root);
     assert_eq!(sites(&root, &["--commit", "HEAD~1"]), before);
 
-    let out = run_check(&root, &["--commit", "no-such-commit"]);
+    let out = run(&root, "check", &["--commit", "no-such-commit"]);
     assert!(!out.status.success());
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.contains("no-such-commit"), "{text}");

@@ -4,7 +4,7 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
-use crate::common::{base, project, project_text};
+use crate::common::{base, project, project_text, report};
 
 fn touched(map: &Value, paths: &[&str]) -> system_map::Touched {
     let (_dir, root) = project(map, &["alpha/a.rs"]);
@@ -179,7 +179,7 @@ fn a_map_that_fails_the_shape_check_makes_touched_fail_with_every_problem() {
     let (_dir, root) = project(&map, &["alpha/a.rs"]);
     let problems = system_map::touched(Path::new(&root), &["alpha/a.rs".to_string()])
         .expect_err("a map with problems must not answer");
-    let check = system_map::check(Path::new(&root)).problems;
+    let check = report(&root).problems;
     for needle in ["Bad Id", "more than once", "nowhere", "nothing"] {
         assert!(
             problems.iter().any(|p| p.contains(needle)),

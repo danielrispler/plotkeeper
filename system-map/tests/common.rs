@@ -16,6 +16,7 @@ use studio_test_support::git;
 /// The files each folder tracks, by its real path.
 static TRACKED: Mutex<BTreeMap<PathBuf, BTreeSet<String>>> = Mutex::new(BTreeMap::new());
 
+/// The registry's key for the folder at `root`: its real path, however the test spells it.
 fn key(root: &Path) -> PathBuf {
     root.canonicalize().unwrap()
 }
@@ -68,12 +69,10 @@ pub(crate) fn track_all(root: &Path) {
     }
 }
 
-/// The files the folder at `root` tracks, or `None` for a repository a test built itself.
-fn tracked(root: &Path) -> Option<Vec<String>> {
+/// The files the folder at `root` tracks.
+fn tracked(root: &Path) -> Vec<String> {
     let tracked = TRACKED.lock().unwrap();
-    tracked
-        .get(&key(root))
-        .map(|files| files.iter().cloned().collect())
+    tracked[&key(root)].iter().cloned().collect()
 }
 
 /// Makes the folder at `root` a git repository whose index holds its tracked files, with no commit: `git ls-files` reads
@@ -84,7 +83,7 @@ pub(crate) fn git_repo(root: &str) {
         return;
     }
     git(root, &["init", "-q", "-b", "main"]);
-    let files = tracked(root).unwrap_or_default();
+    let files = tracked(root);
     if !files.is_empty() {
         let files: Vec<&str> = files.iter().map(String::as_str).collect();
         git(root, &[&["add", "--"], &files[..]].concat());
@@ -207,14 +206,10 @@ pub(crate) fn repo(map: &Value, files: &[(&str, &str)]) -> (tempfile::TempDir, S
     (dir, root)
 }
 
-/// What `check` reports for a folder, against its tracked files; for a repository a test built itself, what `check`
-/// reports from git.
+/// What `check` reports for a folder, against its tracked files.
 pub(crate) fn report(root: &str) -> system_map::Report {
     let root = Path::new(root);
-    match tracked(root) {
-        Some(files) => system_map::check_files(root, files),
-        None => system_map::check(root),
-    }
+    system_map::check_files(root, tracked(root))
 }
 
 /// Every file pair of the computed edges, as `from>to`.

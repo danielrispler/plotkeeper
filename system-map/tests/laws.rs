@@ -18,7 +18,8 @@ fn with_backing(backing: &str) -> Value {
     map
 }
 
-fn commit(root: &str, file: &str, text: &str) {
+/// Writes `file` holding `text` into the folder at `root` and tracks it.
+fn write_tracked(root: &str, file: &str, text: &str) {
     write(Path::new(root), file, text);
     track_all(Path::new(root));
 }
@@ -32,7 +33,7 @@ fn a_law_that_says_check_with_no_tag_fails_naming_the_law() {
 #[test]
 fn a_law_that_says_check_with_a_tag_passes_and_lists_the_tag() {
     let (_dir, root) = project(&with_backing("check"), &FILES);
-    commit(
+    write_tracked(
         &root,
         "alpha/a.rs",
         &format!("fn a() {{}}\n{}fn b() {{}}\n", tag("stay-true")),
@@ -56,7 +57,7 @@ fn a_law_on_trust_with_no_tag_passes() {
 #[test]
 fn a_law_on_trust_with_a_tag_fails_naming_the_law_and_the_tag() {
     let (_dir, root) = project(&with_backing("trust"), &FILES);
-    commit(&root, "beta/b.rs", &format!("\n\n{}", tag("stay-true")));
+    write_tracked(&root, "beta/b.rs", &format!("\n\n{}", tag("stay-true")));
     assert!(has(
         &problems(&root),
         &["stay-true", "trust", "beta/b.rs:3"]
@@ -66,7 +67,7 @@ fn a_law_on_trust_with_a_tag_fails_naming_the_law_and_the_tag() {
 #[test]
 fn a_tag_naming_no_law_fails_naming_the_tag() {
     let (_dir, root) = project(&with_backing("trust"), &FILES);
-    commit(&root, "beta/b.rs", &tag("no-such-law"));
+    write_tracked(&root, "beta/b.rs", &tag("no-such-law"));
     assert!(has(&problems(&root), &["no-such-law", "beta/b.rs:1"]));
 }
 
@@ -74,8 +75,8 @@ fn a_tag_naming_no_law_fails_naming_the_tag() {
 fn tags_are_found_in_ignored_paths_and_one_file_may_carry_several() {
     let (_dir, root) = project(&with_backing("check"), &FILES);
     let two = format!("{}{}", tag("stay-true"), tag("stay-true"));
-    commit(&root, "docs/d.md", &two);
-    commit(&root, "alpha/a.rs", &tag("stay-true"));
+    write_tracked(&root, "docs/d.md", &two);
+    write_tracked(&root, "alpha/a.rs", &tag("stay-true"));
     let report = report(&root);
     assert_eq!(report.problems, Vec::<String>::new());
     let lines: Vec<_> = report.laws[0]
@@ -103,7 +104,7 @@ fn only_a_comment_line_of_its_own_is_a_tag() {
     let text = format!(
         "let s = \"// {marker} stay-true\";\nprintln!(\"{marker} stay-true\");\nsee {marker} stay-true\n"
     );
-    commit(&root, "alpha/a.rs", &text);
+    write_tracked(&root, "alpha/a.rs", &text);
     assert_eq!(problems(&root), Vec::<String>::new());
 }
 
@@ -121,7 +122,7 @@ fn comment_leaders_of_other_languages_and_indentation_are_accepted() {
     .enumerate()
     {
         let file = format!("alpha/f{i}.txt");
-        commit(&root, &file, &format!("{line}\n"));
+        write_tracked(&root, &file, &format!("{line}\n"));
         assert!(has(&problems(&root), &[&file, "stay-true"]), "{line}");
     }
 }
