@@ -1,5 +1,5 @@
-// `delegate.mjs run`'s cheap candidates: which models it starts, the silent ones it marks out, and a run that could not
-// start. Stand-ins for `opencode`, `npm`, `gh` and `herdr` are first on the PATH. Run: `npm test`.
+// `delegate.mjs run`'s cheap candidates: which models it starts, the silent ones it marks out, a process a worker
+// leaves holding its output, and a run that could not start. Stand-ins for `opencode`, `npm`, `gh` and `herdr` are first on the PATH. Run: `npm test`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
