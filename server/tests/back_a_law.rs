@@ -15,7 +15,7 @@ use studio_server::{
     ratify,
     runner::{self, Harness, HarnessCommand, Plan, Runner},
 };
-use studio_test_support::{LauncherGuard, git};
+use studio_test_support::{LauncherGuard, bare, git};
 use studio_understanding::pr_brief::{BriefReply, BriefWriter, Guard, StoredBrief};
 
 /// The fake agent: `sh -c <script>` in the run's working folder, whatever the prompt.
@@ -112,7 +112,7 @@ fn bench_on(map: &str, agent: &str) -> Bench {
 fn bench_with(map: &str, agent: &str, home: bool) -> Bench {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
-    git(&root, &["init", "-q", "--bare", "-b", "main", "origin.git"]);
+    bare(&root.join("origin.git"), "main");
     git(&root, &["clone", "-q", "origin.git", "seed"]);
     let seed = root.join("seed");
     for (file, text) in [

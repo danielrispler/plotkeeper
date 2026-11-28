@@ -1,28 +1,48 @@
 //! The tests' `git`: what it starts besides the command it was given.
 
-use std::fs;
-use studio_test_support::{git, repo};
+use std::{fs, path::PathBuf};
+use studio_test_support::{git, origin, repo};
 
+/// A commit through the tests' `git` (#823), and a push into `origin()`'s bare repo, whose receive-pack never sees the
+/// pusher's `-c` flags (#831).
 #[test]
-fn a_commit_through_the_tests_git_starts_no_auto_maintenance() {
-    let (dir, _) = repo();
-    let trace = dir.path().join("trace");
-    // SAFETY: nextest runs each test in a process of its own, and no thread has started yet; this file's binary
-    // holds this one test, so under `cargo test` no other test thread reads the environment either.
-    unsafe { std::env::set_var("GIT_TRACE", &trace) };
+fn the_tests_git_starts_no_auto_maintenance() {
+    let commit = || {
+        let (dir, _) = repo();
+        git(
+            dir.path(),
+            &["commit", "-q", "--allow-empty", "-m", "Second"],
+        );
+    };
+    let push = || {
+        let origin = origin();
+        git(
+            &origin.main,
+            &["commit", "-q", "--allow-empty", "-m", "Second"],
+        );
+        git(&origin.main, &["push", "-q", "origin", "trunk"]);
+    };
+    let cases: [(&str, &str, &dyn Fn()); 2] = [
+        ("a commit", "commit", &commit),
+        ("a push into origin", "receive-pack", &push),
+    ];
+    let traces = tempfile::tempdir().unwrap();
+    for (case, started, run) in cases {
+        let trace: PathBuf = traces.path().join(started);
+        // SAFETY: nextest runs each test in a process of its own, and no thread has started yet; this file's binary
+        // holds this one test, so under `cargo test` no other test thread reads the environment either.
+        unsafe { std::env::set_var("GIT_TRACE", &trace) };
 
-    git(
-        dir.path(),
-        &["commit", "-q", "--allow-empty", "-m", "Second"],
-    );
+        run();
 
-    let trace = fs::read_to_string(&trace).unwrap();
-    assert!(
-        trace.contains("commit"),
-        "the trace caught the commit:\n{trace}"
-    );
-    assert!(
-        !trace.contains("maintenance"),
-        "the commit started auto maintenance:\n{trace}"
-    );
+        let trace = fs::read_to_string(&trace).unwrap();
+        assert!(
+            trace.contains(started),
+            "{case}: the trace caught {started}:\n{trace}"
+        );
+        assert!(
+            !trace.contains("maintenance run"),
+            "{case} started auto maintenance:\n{trace}"
+        );
+    }
 }

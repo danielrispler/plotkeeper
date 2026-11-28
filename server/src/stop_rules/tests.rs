@@ -330,6 +330,10 @@ fn a_start_is_inclusive_of_the_commits_own_second() {
             "user.name=S",
             "-c",
             "user.email=s@e.com",
+            "-c",
+            "maintenance.auto=false",
+            "-c",
+            "gc.auto=0",
             "commit",
             "-q",
         ])
