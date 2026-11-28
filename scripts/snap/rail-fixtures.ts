@@ -224,6 +224,8 @@ const barScript = `
     if (box.right > room + 0.5) log("snap:fail the bar cuts #" + item.id + " at " + innerWidth);
     if (item.scrollWidth > item.clientWidth + 1 && item.id !== "bar-project") log("snap:fail #" + item.id + " is clipped at " + innerWidth);
   }
+  const gear = document.getElementById("settings-button").getBoundingClientRect();
+  if (gear.width < 24 || gear.height < 24) log("snap:fail the Settings button is " + gear.width + " x " + gear.height + ", under 24 x 24");
   if (document.getElementById("bar-project").hidden) log("snap:fail the project's name is missing");
   log("bar at " + innerWidth + ": " + [...top.children].filter((i) => !i.hidden && i.id).map((i) => i.id).join(" "));`;
 
@@ -530,8 +532,29 @@ const tipScript = `
   if (tip.getBoundingClientRect().height >= 2 * parseFloat(style.fontSize) + parseFloat(style.paddingTop)) log("snap:fail the tip takes more than one line");
   log("tip: " + tip.textContent);`;
 
+// #825: a subagent's chip keeps its status at its natural width, its purpose and kind line cut, and the chip stays inside its card.
+const chipScript = `
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  const chips = [...document.querySelectorAll(".turn .subagents button")];
+  const chip = chips.find((b) => b.dataset.key?.endsWith("-a1"));
+  if (!chip) return log("snap:fail no chip for the long-named running subagent among " + chips.length);
+  const status = chip.children[chip.children.length - 2];
+  if (!status || status.textContent !== "running") log("snap:fail the chip's second-to-last child is " + JSON.stringify(status?.textContent));
+  else if (status.getBoundingClientRect().width < 20 || status.scrollWidth > status.clientWidth + 1) log("snap:fail the status is squeezed to " + status.getBoundingClientRect().width + "px");
+  if (chip.scrollWidth > chip.clientWidth + 1) log("snap:fail the chip overflows: " + chip.scrollWidth + " > " + chip.clientWidth);
+  const card = chip.closest(".turn");
+  if (chip.getBoundingClientRect().right > card.getBoundingClientRect().right + 0.5) log("snap:fail the chip leaves its card");
+  log("chip: " + [...chip.children].map((c) => Math.round(c.getBoundingClientRect().width)).join(" "));`;
+const withLongChip = () => {
+  const fixture = build("running");
+  const agent = fixture.selected.session.agents.find((a) => a.id === "a1")!;
+  agent.name = "Review the whole diff on this branch against every token rule in the stylesheet and the tests that cover them";
+  return { ...fixture, snapScript: chipScript };
+};
+
 export const railFixtures = {
   readmeTurn,
+  railSubagentChip: withLongChip,
   readmeWhere,
   railPlain: () => build("your_turn"),
   railDiff: () => ({ ...build("your_turn"), snapScript: diffScript }),
