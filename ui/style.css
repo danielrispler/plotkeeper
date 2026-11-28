@@ -920,6 +920,15 @@ body.narrow .map-scan-panel { max-block-size: 50vh; padding-inline: var(--map-gu
 .sheet-link-text { min-width: 0; overflow-wrap: anywhere; }
 .sheet-link-kind { font-size: var(--size-xs); color: var(--faint); }
 .sheet-link-reason { color: var(--muted); text-wrap: pretty; overflow-wrap: anywhere; }
+/* The zone's sheet (spec #834, ticket #842): Parts, Talks to and Inside as plain sections under the purpose, links grouped per other end. */
+.sheet-zone-section { display: flex; flex-direction: column; gap: var(--sp-3); margin-top: var(--sp-4); padding-top: var(--sp-3); border-top: var(--hair) solid var(--edge); }
+.sheet-zone-section > .sheet-fold-title { margin: 0; }
+.sheet-zone-parts { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--sp-2); }
+.sheet-zone-part { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-1) var(--sp-3); font-size: var(--size-small); }
+.sheet-zone-caption { min-width: 0; color: var(--muted); overflow-wrap: anywhere; }
+.sheet-zone-end { display: flex; flex-direction: column; gap: var(--sp-2); }
+.sheet-zone-other { margin: 0; font-size: var(--size-small); font-weight: 600; overflow-wrap: anywhere; }
+.sheet-link-laws { display: flex; gap: var(--sp-2); }
 /* "This session here" (#561): the open session's turns that changed the part, each its number, Headline and age, a press going to the turn. */
 .sheet-here { display: contents; }
 .sheet-here-turns { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-1); }
