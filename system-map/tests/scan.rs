@@ -434,7 +434,7 @@ fn a_language_no_extractor_reads_is_detected_and_named() {
     let mut unread = files(&[code("src", 1)]);
     unread.push(("src/Main.kt".into(), "x\n"));
     unread.push(("src/main.go".into(), "package main\n"));
-    let cases: Vec<Case> = vec![
+    let mut cases: Vec<Case> = vec![
         (
             "a language no extractor reads",
             unread,
@@ -454,6 +454,18 @@ fn a_language_no_extractor_reads_is_detected_and_named() {
             vec!["c-includes"],
         ),
     ];
+    // Each C++ extension alone, so a missing one shows.
+    for ext in [
+        "cc", "cpp", "cxx", "c++", "hpp", "hh", "hxx", "h++", "inl", "ipp", "tcc",
+    ] {
+        cases.push((
+            ext,
+            vec![(format!("src/a.{ext}"), "int a;\n")],
+            vec!["C++"],
+            vec![],
+            vec!["c-includes"],
+        ));
+    }
     for (name, tree, read, unread, extractors) in cases {
         let f = found(&tree);
         assert_eq!(strings(&f.read), read, "{name}");

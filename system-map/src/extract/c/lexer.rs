@@ -200,7 +200,8 @@ fn skip_quoted(text: &[u8], i: usize, quote: u8) -> usize {
     while let Some(&b) = text.get(at) {
         match b {
             b'\n' => return at,
-            b'\\' => at += 2,
+            // An escape takes the next byte, but never the line's end: a lone backslash left there ends the literal.
+            b'\\' if text.get(at + 1) != Some(&b'\n') => at += 2,
             _ if b == quote => return at + 1,
             _ => at += 1,
         }

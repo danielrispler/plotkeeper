@@ -158,7 +158,7 @@ fn an_ignored_or_skipped_file_gives_no_pair_and_an_adjacent_one_stops_the_search
 #[test]
 fn the_lexer_reads_what_the_preprocessor_reads() {
     // The lines of `src/a.c` that pair with `src/x.h`, for the text of `src/a.c`.
-    let cases: [(&str, &str, &[u32]); 33] = [
+    let cases: [(&str, &str, &[u32]); 35] = [
         ("a line comment", "// #include \"x.h\"\n", &[]),
         ("a block comment", "/* \n#include \"x.h\"\n*/\n", &[]),
         (
@@ -188,6 +188,16 @@ fn the_lexer_reads_what_the_preprocessor_reads() {
             &[2],
         ),
         ("a char literal", "char c = '\"';\n#include \"x.h\"\n", &[2]),
+        (
+            "a comment opener inside a string",
+            "const char *s = \"/*\";\n#include \"x.h\"\n",
+            &[2],
+        ),
+        (
+            "a backslash before a line's end in a character literal",
+            "#error don't \\\\\n\n#include \"x.h\"\n",
+            &[3],
+        ),
         ("spaces after the hash", "#  include \"x.h\"\n", &[1]),
         ("a space before the hash", "  # include \"x.h\"\n", &[1]),
         ("tabs", "#\tinclude\t\"x.h\"\n", &[1]),
