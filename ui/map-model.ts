@@ -22,7 +22,8 @@ type Actor = { id: string; name: string };
 export type LinkKind = "import" | "http" | "spawn" | "file";
 export type MapLink = { id: string; from: string; to: string; kind?: LinkKind; reason?: string };
 export type Law = { id: string; on: string; backing: "check" | "trust"; text: string };
-export type MapDoc = { ok: true; parts: Part[]; actors: Actor[]; links: MapLink[]; laws: Law[] } | { ok: false; why: string };
+export type Zone = { id: string; name: string; caption: string; purpose: string };
+export type MapDoc = { ok: true; parts: Part[]; actors: Actor[]; links: MapLink[]; laws: Law[]; zones: Zone[] } | { ok: false; why: string };
 
 /** The sizes the stylesheet draws, `--plate-w` and the rest of tokens.css; a test holds them equal. */
 export const plateSize: Size = { w: 264, h: 76 };
@@ -48,6 +49,7 @@ const isPart = (value: unknown): value is Part => named(value, ["id", "name"]);
 const isActor = (value: unknown): value is Actor => named(value, ["id", "name"]);
 const isLink = (value: unknown): value is MapLink => named(value, ["id", "from", "to"]);
 const isLaw = (value: unknown): value is Law => named(value, ["id", "on"]);
+const isZone = (value: unknown): value is Zone => named(value, ["id", "name"]);
 const listOf = <T>(value: unknown, is: (entry: unknown) => entry is T): T[] | null => (Array.isArray(value) && value.every(is) ? value : null);
 
 /** The map file's text as the window draws it. The server already read it leniently, so an unknown field is ignored here too. */
@@ -61,8 +63,19 @@ export function parseMap(text: string): MapDoc {
   if (!isObject(file)) return { ok: false, why: "the map is not a JSON object" };
   const [parts, actors, links, laws] = [listOf(file.parts, isPart), listOf(file.actors, isActor), listOf(file.links, isLink), listOf(file.laws, isLaw)];
   if (!parts || !actors || !links || !laws) return { ok: false, why: "the map lacks its parts, actors, links or laws" };
-  return { ok: true, parts, actors, links, laws };
+  // Zones (spec #834) are optional: a map without the list, or one the check would refuse, draws no zones rather than breaking.
+  const zones = Array.isArray(file.zones) ? file.zones.filter(isZone) : [];
+  return { ok: true, parts, actors, links, laws, zones };
 }
+
+/**
+ * Each part's zone, by the zone's id (spec #834): a part's `zone` counts only when the map's `zones` list holds it, so a version 2 map whose
+ * parts carry a free-text `zone` and no list (the chery maps) groups nothing.
+ */
+export const zoneOf = (doc: { parts: Part[]; zones: Zone[] }): Record<string, string> => {
+  const ids = new Set(doc.zones.map((zone) => zone.id));
+  return Object.fromEntries(doc.parts.flatMap((part) => (part.zone !== undefined && ids.has(part.zone) ? [[part.id, part.zone]] : [])));
+};
 
 /** Daniel's tier for a part beats the map's own; a choice that is no tier is ignored. */
 export const effectiveTier = (part: Part, chosen: Record<string, string>): Tier => {
@@ -70,21 +83,21 @@ export const effectiveTier = (part: Part, chosen: Record<string, string>): Tier 
   return own && tiers.includes(own) ? own : part.tier;
 };
 
-// The gap kept between plates, and the corner of the world they start from.
-const gap = 48;
-const corner: Point = { x: plateSize.w / 2 + gap, y: plateSize.h / 2 + gap };
+// The gap kept between top-level items (spec #834, "Geometry": 52 px, tuned on the prototype), and where the world starts placing.
+const gap = 52;
 const start: Point = { x: 640, y: 360 };
 const directions: Point[] = [0, 90, 180, 270, 45, 135, 225, 315].map((degrees) => ({ x: Math.cos((degrees * Math.PI) / 180), y: Math.sin((degrees * Math.PI) / 180) }));
 
 /**
  * Where each item without a saved position goes, once: never an item already placed. An item is put near what it links to, else near
- * the others of its `zone`, else near the middle of the plates there are, on the nearest spot clear of every plate. The one with
- * the most placed neighbours goes first, so a map grows outwards from what is placed; ties go in the map's order. Pure, so the
- * same map and positions always give the same places.
+ * the others of its `zone`, else near the middle of the plates there are, on the nearest spot clear of every item by `gap`, each item
+ * taking its box in `sizes` (a zone's reserved rectangle), else a plate's. The one with the most placed neighbours goes first, so a map
+ * grows outwards from what is placed; ties go in the map's order. Pure, so the same map and positions always give the same places.
  */
-export function autoPlace(items: { id: string; zone?: string }[], links: { from: string; to: string }[], placed: Record<string, Point>): Record<string, Point> {
+export function autoPlace(items: { id: string; zone?: string }[], links: { from: string; to: string }[], placed: Record<string, Point>, sizes: Record<string, Size> = {}): Record<string, Point> {
   const all: Record<string, Point> = { ...placed };
   const added: Record<string, Point> = {};
+  const box = (id: string) => sizes[id] ?? plateSize;
   let waiting = items.filter((item) => !(item.id in placed));
   const neighbours = (id: string) => links.flatMap((link) => (link.from === id ? [link.to] : link.to === id ? [link.from] : [])).filter((other) => other in all);
   const mean = (points: Point[]): Point => ({ x: points.reduce((s, p) => s + p.x, 0) / points.length, y: points.reduce((s, p) => s + p.y, 0) / points.length });
@@ -95,8 +108,10 @@ export function autoPlace(items: { id: string; zone?: string }[], links: { from:
     const zoned = items.filter((other) => other.zone !== undefined && other.zone === item.zone && other.id in all && other.id !== item.id).map((other) => other.id);
     const anchors = [...near, ...zoned].flatMap((id) => all[id] ?? []);
     const where = anchors.length ? mean(anchors) : Object.keys(all).length ? mean(Object.values(all)) : start;
+    const own = box(item.id);
     const free = (at: Point) =>
-      at.x >= corner.x - gap && at.y >= corner.y - gap && Object.values(all).every((other) => Math.abs(other.x - at.x) >= plateSize.w + gap || Math.abs(other.y - at.y) >= plateSize.h + gap);
+      at.x >= own.w / 2 && at.y >= own.h / 2 &&
+      Object.entries(all).every(([id, other]) => Math.abs(other.x - at.x) >= (box(id).w + own.w) / 2 + gap || Math.abs(other.y - at.y) >= (box(id).h + own.h) / 2 + gap);
     let spot: Point | null = null;
     for (let ring = 0; spot === null; ring++) {
       const around = ring === 0 ? [{ x: 0, y: 0 }] : directions.map((d) => ({ x: d.x * ring * (plateSize.w + gap), y: d.y * ring * (plateSize.h + gap) }));
@@ -111,6 +126,32 @@ export function autoPlace(items: { id: string; zone?: string }[], links: { from:
     all[item.id] = added[item.id] = spot;
   }
   return added;
+}
+
+// A zone's open frame (spec #834, "Geometry"): its parts 32 px apart across and 40 px down, inside its padding and under its header.
+const zoneSpacing = { across: 32, down: 40, pad: 28, head: 48 };
+
+/**
+ * A zone's parts on its grid, before any is moved inside it: each part's centre relative to the open frame's corner, as many columns as
+ * the square root of the count, two at least, in the order given.
+ */
+export function zoneGrid(parts: string[]): Record<string, Point> {
+  const columns = Math.max(2, Math.ceil(Math.sqrt(parts.length)));
+  const { across, down, pad, head } = zoneSpacing;
+  return Object.fromEntries(parts.map((id, i) => [id, {
+    x: pad + (i % columns) * (plateSize.w + across) + plateSize.w / 2,
+    y: head + Math.floor(i / columns) * (plateSize.h + down) + plateSize.h / 2,
+  }]));
+}
+
+/** The size of a zone's open frame, from its parts' centres in it (`zoneGrid`): reaching its farthest part, then its padding. */
+export function frameSize(inside: Record<string, Point>): Size {
+  const { pad, head } = zoneSpacing;
+  const spots = Object.values(inside);
+  return {
+    w: Math.max(pad + plateSize.w, ...spots.map((at) => at.x + plateSize.w / 2)) + pad,
+    h: Math.max(head + plateSize.h, ...spots.map((at) => at.y + plateSize.h / 2)) + pad,
+  };
 }
 
 /**
@@ -340,8 +381,36 @@ export function linkLines(links: MapLink[]): LinkLine[] {
   return [...lines.values()];
 }
 
+/**
+ * The lines at rest (spec #834, "Lines"): every part end is drawn as its zone (`zones`, part id to zone id), and the pairs go through
+ * `linkLines`, so two zones joined by links of any kinds and directions are one line holding every link's id, with no count. A link with
+ * both ends in one zone draws no line.
+ */
+export function rolledLines(links: MapLink[], zones: Record<string, string>): LinkLine[] {
+  const drawnAs = (id: string) => zones[id] ?? id;
+  return linkLines(links.flatMap((link) => {
+    const [from, to] = [drawnAs(link.from), drawnAs(link.to)];
+    return from === to ? [] : [{ ...link, from, to }];
+  }));
+}
+
+/**
+ * While a plate is hovered or selected (`focus`), its own links are drawn exactly, each alone (spec #834, "Focus"): a part's links, or a
+ * zone's parts' links that leave it. Each runs between the ends drawn, a part in a closed zone being drawn as its zone, so one with both
+ * drawn ends the same draws none.
+ */
+export function focusLines(links: MapLink[], zones: Record<string, string>, focus: string | null): { link: MapLink; from: string; to: string }[] {
+  if (focus === null) return [];
+  const drawnAs = (id: string) => zones[id] ?? id;
+  return links.flatMap((link) => {
+    const [from, to] = [drawnAs(link.from), drawnAs(link.to)];
+    const own = [link.from, link.to, zones[link.from], zones[link.to]].includes(focus);
+    return own && from !== to ? [{ link, from, to }] : [];
+  });
+}
+
 /** A plate's hover text: its name, caption and purpose, never the held items, so a glance stays a glance. */
-export const plateTitle = (part: Part): string => [part.name, part.caption, part.purpose].filter(Boolean).join("\n\n");
+export const plateTitle = (part: Pick<Part, "name" | "caption" | "purpose">): string => [part.name, part.caption, part.purpose].filter(Boolean).join("\n\n");
 
 /**
  * Broken laws and the drawer (ticket #312). The drawer is read-only and holds any content a ticket gives it: blocks of code or text and
@@ -589,12 +658,34 @@ export function markPoints(a: Point, b: Point, count: number): Point[] {
 
 /**
  * Where each item is drawn (#640): its saved spot, else one placed once by `autoPlace`, saved (`save`) so it never moves on its own. The
- * `unsaved` ids are placed but never saved: a Map diff's ghosts, and every item of a past commit's map.
+ * `unsaved` ids are placed but never saved: a Map diff's ghosts, and every item of a past commit's map. `zones` are the map's zones with
+ * their parts, each drawn closed in its parts' place.
  */
-export function placement(items: { id: string; zone?: string }[], links: { from: string; to: string }[], saved: Record<string, Point>, unsaved: string[]): { at: Record<string, Point>; save: Record<string, Point> } {
-  const added = autoPlace(items, links, saved);
+export function placement(
+  items: { id: string; zone?: string }[],
+  links: { from: string; to: string }[],
+  saved: Record<string, Point>,
+  unsaved: string[],
+  zones: { id: string; parts: string[] }[] = [],
+): { at: Record<string, Point>; save: Record<string, Point> } {
+  // A zone (spec #834, "Positions") is a top-level item in its parts' place, reserving its open frame. One with no spot of its own starts
+  // at the centre of its parts' saved spots; a part's old world spot is never an obstacle, nor placed or saved here.
+  const of = Object.fromEntries(zones.flatMap((zone) => zone.parts.map((part) => [part, zone.id])));
+  const sizes = Object.fromEntries(zones.map((zone) => [zone.id, frameSize(zoneGrid(zone.parts))]));
+  const kept = Object.fromEntries(Object.entries(saved).filter(([id]) => !(id in of)));
+  const centred = Object.fromEntries(zones.flatMap((zone) => {
+    const spots = zone.parts.flatMap((part) => saved[part] ?? []);
+    if (zone.id in saved || !spots.length) return [];
+    return [[zone.id, { x: Math.round(spots.reduce((s, p) => s + p.x, 0) / spots.length), y: Math.round(spots.reduce((s, p) => s + p.y, 0) / spots.length) }]];
+  }));
+  const top = [...items.filter((item) => !(item.id in of)), ...zones.map((zone) => ({ id: zone.id }))];
+  const rolled = links.map((link) => ({ from: of[link.from] ?? link.from, to: of[link.to] ?? link.to }));
+  const added = { ...centred, ...autoPlace(top, rolled, { ...kept, ...centred }, sizes) };
   const save = Object.fromEntries(Object.entries(added).filter(([id]) => !unsaved.includes(id)));
-  return { at: { ...saved, ...added }, save };
+  const at: Record<string, Point> = { ...kept, ...added };
+  // A part in a closed zone is drawn as its zone.
+  for (const [part, zone] of Object.entries(of)) if (at[zone]) at[part] = at[zone];
+  return { at, save };
 }
 /** A Map diff's tag of the line between `from` and `to`, either way round; none for an untagged line or with no diff. */
 export const lineTag = (diff: Pick<MapDiff, "lines"> | null, from: string, to: string): MapTag | undefined => {

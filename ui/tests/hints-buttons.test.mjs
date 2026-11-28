@@ -40,7 +40,7 @@ test("a run's Cancel button has a hint and no title", () => {
 
 test("pre-flight's buttons have hints and no title", () => {
   const act = { predict() {}, byHand() {}, pick() {}, clear() {} };
-  const nodes = preFlightNodes({ kind: "start", issues: [{ number: 394, title: "Studio: pre-flight" }] }, { ok: true, parts: [], actors: [], links: [], laws: [] }, /** @type {any} */ ({}), act);
+  const nodes = preFlightNodes({ kind: "start", issues: [{ number: 394, title: "Studio: pre-flight" }] }, { ok: true, parts: [], actors: [], links: [], laws: [], zones: [] }, /** @type {any} */ ({}), act);
   const buttons = stand(nodes).flatMap((node) => node.find("button"));
   assert.ok(buttons.length > 0);
   for (const button of buttons) {

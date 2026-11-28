@@ -8,6 +8,8 @@
 //   A ticket fills a slot.
 // - `onPlateClick(fn)`: a click on a plate that was not a drag, such as one that opens the part's sheet. A click on the empty map closes
 //   the `drawer` and `sheet` layers (#445).
+// - `onZone(fn)` and `onZoneClick(fn)` (spec #834): the same for a zone's closed plate, with its parts and the same slots, so a zone's
+//   sheet and marks fill it from their own files. A part in a closed zone gets no plate, so no `onPlate`.
 // - `onDraw(fn)`: runs after each draw with the whole `MapView`, for what is not on a plate: the side area (`slots.notPlaced`,
 //   `slots.sheet`, `slots.drawer`, `slots.runs`, shown by `syncSide`), the tray (`slots.tray`) and the banner (`slots.banner`).
 // - `registerLayer(name, layer)`: Esc's layers, `badges` (#562), `drawer`, `popover` (#491), `brief`, `scrubbed`, `sheet` and `panel` (#385), peeled in that order; on the bare map Esc does nothing.
@@ -20,7 +22,7 @@
 import { logStop, reviewNode, reviewOf } from "./stop-rules.js";
 import { availability, confirmed, element, failure, hint, invoke, isUnavailable, keyed, listen, mark, messageOf, newest, pageStore, patch, pressable, svg, text } from "./dom.js";
 import { cameraRig, type CameraRig, fitCamera, panTo, revealPan, zoomAt } from "./map-camera.js";
-import { brokenParts, brokenText, draftPrompt, dragMove, dragStart, effectiveTier, escapeMap, type Drag, type Law, type Layer, type LayerName, type MapDoc, askedProject, startProject, switchProject, wasRemoved, parseMap, type Part, type Point, placement, plateSize, plateTitle, sizeOf, lineTag, linkLines, markPoints, readingOrder, rimPoint, type Scrub, tagWord, type Tier } from "./map-model.js";
+import { brokenParts, brokenText, counted, draftPrompt, dragMove, dragStart, effectiveTier, escapeMap, type Drag, focusLines, type Law, type Layer, type LayerName, type MapDoc, askedProject, startProject, switchProject, wasRemoved, parseMap, type Part, type Point, placement, plateSize, plateTitle, sizeOf, lineTag, markPoints, readingOrder, rimPoint, rolledLines, type Scrub, tagWord, type Tier, type Zone, zoneOf } from "./map-model.js";
 import { copyButton } from "./copy-button.js";
 import { askKeep, drawKeep, startKeep } from "./map-keep.js";
 import { type DraftField, drawDraft, openingWords, replaceAsked } from "./map-draft.js";
@@ -40,9 +42,13 @@ export type MapView = {
   scrub: Scrub | null;
   // The Map diff drawn on today's map while a PR brief plays (#640), null when the map shows only now.
   diff: MapDiff | null;
+  // Each part in a zone, by the zone's id (spec #834); such a part is drawn as its zone, which holds its place in `positions`.
+  zoneOf: Record<string, string>;
   slots: { canvas: HTMLElement; side: HTMLElement; notPlaced: HTMLElement; tray: HTMLElement; runs: HTMLElement; sheet: HTMLElement; drawer: HTMLElement; banner: HTMLElement };
 };
 export type PlateContext = { view: MapView; part: Part; tier: Tier; plate: HTMLElement; fog: HTMLElement; marks: HTMLElement; chips: HTMLElement };
+/** A zone's closed plate (spec #834), with the parts it holds and a part plate's slots. */
+export type ZoneContext = { view: MapView; zone: Zone; parts: Part[]; plate: HTMLElement; fog: HTMLElement; marks: HTMLElement; chips: HTMLElement };
 
 const plateHooks: ((context: PlateContext) => void)[] = [];
 const clickHooks: ((context: PlateContext) => void)[] = [];
@@ -50,6 +56,10 @@ const drawHooks: ((view: MapView) => void)[] = [];
 const layers: Partial<Record<LayerName, Layer>> = {};
 export const onPlate = (hook: (context: PlateContext) => void) => void plateHooks.push(hook);
 export const onPlateClick = (hook: (context: PlateContext) => void) => void clickHooks.push(hook);
+const zoneHooks: ((context: ZoneContext) => void)[] = [];
+const zoneClickHooks: ((context: ZoneContext) => void)[] = [];
+export const onZone = (hook: (context: ZoneContext) => void) => void zoneHooks.push(hook);
+export const onZoneClick = (hook: (context: ZoneContext) => void) => void zoneClickHooks.push(hook);
 export const onDraw = (hook: (view: MapView) => void) => void drawHooks.push(hook);
 // Runs when a draw has no map to show (none yet, or a past commit's cannot be read), with the banner and the scrub still set.
 const unreadHooks: ((banner: HTMLElement, scrub: Scrub | null) => void)[] = [];
@@ -82,6 +92,8 @@ let rig: CameraRig | null = null;
 let revealed: string | null = null;
 // The Map diff drawn on today's map (#640): set by a PR brief whose PR changed the map, for the whole brief; a scrub's past map draws without it.
 let diff: MapDiff | null = null;
+// The plate pointed at (spec #834, "Focus"), whose own links are drawn exactly: kept across draws, so a draw under a still pointer keeps them.
+let hovered: string | null = null;
 // The free scan of `project` while it has no map (#760): asked once per `openMap`, "asking" until it answers, null when it failed. Its
 // skeleton is the one the person edited (#761), each edit's answer replacing it; `note` is why the last edit did not apply, and `edits`
 // chains the edits, so each is sent with the skeleton the one before it left. Draft the map (#763) starts the drafting run (#762) from
@@ -151,7 +163,7 @@ export function openMap(path: string | null) {
   if (path !== project) {
     // A PR brief and the pre-flight belong to the project they opened on; the next may have no map to draw, so they close here, not by a draw.
     switchProject(layers);
-    [scrub, rig, revealed, diff] = [null, null, null, null];
+    [scrub, rig, revealed, diff, hovered] = [null, null, null, null, null];
   }
   project = path;
   loaded = null;
@@ -285,6 +297,9 @@ export const syncSide = (slots: Omit<MapView["slots"], "canvas">) => {
   // When a part's sheet opens, the camera pans just enough to show that part whole beside it, once per part, so a later draw never pans
   // Daniel's view back; positions are never written here.
   const shown = view && view.slots === slots ? view : null;
+  // A sheet opened or closed: the lines show the selected plate's own (spec #834, "Focus").
+  const lines = shown?.slots.canvas.querySelector(".map-links");
+  if (shown && lines) refocus(lines, shown);
   const focus = shown ? (slots.sheet.querySelector<HTMLElement>("[data-part]")?.dataset.part ?? null) : null;
   if (focus === revealed) return;
   revealed = focus;
@@ -677,35 +692,88 @@ function drawEmpty(body: HTMLElement, state: MapState | null) {
 }
 
 
-// The links as lines from rim to rim, one per pair of ends (spec #473), with the laws on any of its links as marks about its middle, 10px apart. A line's
-// `data-link` holds all its links' ids, space-separated, and `data-from` the end it is drawn from.
-function drawLinks(layer: Element, view: MapView) {
-  const nodes: Element[] = [];
-  for (const line of linkLines(view.doc.links)) {
-    const [from, to] = [view.positions[line.from], view.positions[line.to]];
-    if (!from || !to) continue;
-    const a = rimPoint(from, sizeOf(view.doc, line.from), to);
-    const b = rimPoint(to, sizeOf(view.doc, line.to), from);
+// The plate whose own links are drawn exactly: the one pointed at, else the selected one, whose sheet is open (a part's, or a zone's).
+function focusOf(current: MapView): string | null {
+  const sheet = current.slots.sheet.querySelector<HTMLElement>("[data-part], [data-zone]");
+  return hovered ?? sheet?.dataset.part ?? sheet?.dataset.zone ?? null;
+}
+
+/**
+ * The links as lines from rim to rim (spec #473), every part end drawn as its zone (spec #834, "Lines"): one line per pair of ends drawn,
+ * holding all its links' ids in `data-link`, space-separated, and the laws on any of them as marks about its middle, 10px apart. `data-from`
+ * is the end it is drawn from, and `data-mark` its ends as a Ratify row names a line (#643). While a plate is in `focus` its own links are
+ * drawn too, each alone and brighter, its `data-from` and `data-mark` its parts', and every other line dims. The marks go over every line.
+ */
+export function drawLinks(layer: Element, view: MapView, focus: string | null = focusOf(view)) {
+  const lines: Element[] = [];
+  const marks: Element[] = [];
+  for (const line of rolledLines(view.doc.links, view.zoneOf)) {
+    const at = rims(view, line.from, line.to);
+    if (!at) continue;
     // A Map diff's new line is bright and thick, its removed one dashed (#640); a line on both sides keeps the plain stroke.
     const tag = lineTag(view.diff, line.from, line.to);
-    // `data-mark` is the line's id as a Ratify row names it (#643): its ends in sorted order.
-    const mark = `line:${[line.from, line.to].sort().join("|")}`;
-    nodes.push(svg("line", { class: `link${tag ? ` d-${tag}` : ""}`, "data-link": line.ids.join(" "), "data-mark": mark, "data-from": line.from, x1: String(a.x), y1: String(a.y), x2: String(b.x), y2: String(b.y) }));
+    const looks = `link${tag ? ` d-${tag}` : ""}${focus === null ? "" : " dim"}`;
+    lines.push(svg("line", { class: looks, "data-link": line.ids.join(" "), "data-mark": markOf(line.from, line.to), "data-from": line.from, ...ends(at) }));
     const laws = view.doc.laws.filter((law) => line.ids.includes(law.on));
-    const points = markPoints(a, b, laws.length);
+    const points = markPoints(at.a, at.b, laws.length);
     laws.forEach((law, i) => {
-      const at = points[i];
-      if (!at) return;
+      const point = points[i];
+      if (!point) return;
       const lawTag = view.diff?.laws[law.id];
       // An added law's ring around its diamond, drawn under it.
-      if (lawTag === "added") nodes.push(svg("rect", { class: "link-ring", width: "13", height: "13", x: "-6.5", y: "-6.5", transform: `translate(${at.x} ${at.y}) rotate(45)` }));
-      const diamond = linkMark(line.ids, law, at);
+      if (lawTag === "added") marks.push(svg("rect", { class: "link-ring", width: "13", height: "13", x: "-6.5", y: "-6.5", transform: `translate(${point.x} ${point.y}) rotate(45)` }));
+      const diamond = linkMark(line.ids, law, point);
       diamond.setAttribute("data-mark", `law:${law.id}`);
       if (lawTag) diamond.classList.add(`d-${lawTag}`);
-      nodes.push(diamond);
+      marks.push(diamond);
     });
   }
-  layer.replaceChildren(...nodes);
+  layer.setAttribute("data-focus", focus ?? "");
+  layer.replaceChildren(...lines, ...focusNodes(view, focus), ...marks);
+}
+
+// Where a line between the plates of `from` and `to` runs, rim to rim; null while either has no spot.
+function rims(view: MapView, from: string, to: string) {
+  const [p, q] = [view.positions[from], view.positions[to]];
+  return p && q ? { a: rimPoint(p, sizeOf(view.doc, from), q), b: rimPoint(q, sizeOf(view.doc, to), p) } : null;
+}
+const ends = ({ a, b }: { a: Point; b: Point }) => ({ x1: String(a.x), y1: String(a.y), x2: String(b.x), y2: String(b.y) });
+const markOf = (from: string, to: string) => `line:${[from, to].sort().join("|")}`;
+
+// The focused plate's own links, each a line of its own.
+function focusNodes(view: MapView, focus: string | null): Element[] {
+  return focusLines(view.doc.links, view.zoneOf, focus).flatMap(({ link, from, to }) => {
+    const at = rims(view, from, to);
+    return at ? [svg("line", { class: "link focus", "data-link": link.id, "data-mark": markOf(link.from, link.to), "data-from": link.from, ...ends(at) })] : [];
+  });
+}
+
+// The focus moved (a plate pointed at or left, a sheet opened or closed): only the focus lines are drawn again and the rest dim or brighten,
+// so the lines and law marks stay the same nodes and a mark's open hint stays with it.
+function refocus(layer: Element, view: MapView) {
+  const focus = focusOf(view);
+  if (layer.getAttribute("data-focus") === (focus ?? "")) return;
+  layer.querySelectorAll(".link.focus").forEach((line) => line.remove());
+  layer.querySelectorAll(".link").forEach((line) => line.classList.toggle("dim", focus !== null));
+  const marks = layer.querySelector(".link-mark, .link-ring");
+  for (const line of focusNodes(view, focus)) layer.insertBefore(line, marks);
+  layer.setAttribute("data-focus", focus ?? "");
+}
+
+// Pointing at a plate, or the keyboard on it, draws its own links exactly (spec #834, "Focus"); leaving it draws the lines at rest.
+function pointable(node: HTMLElement, id: string, current: MapView, links: Element) {
+  const point = (to: string | null) => {
+    if (hovered === to) return;
+    hovered = to;
+    refocus(links, current);
+  };
+  const leave = () => {
+    if (hovered === id) point(null);
+  };
+  node.addEventListener("pointerenter", () => point(id));
+  node.addEventListener("pointerleave", leave);
+  node.addEventListener("focusin", () => point(id));
+  node.addEventListener("focusout", leave);
 }
 
 const place = (node: HTMLElement, at: Point) => {
@@ -716,11 +784,13 @@ const place = (node: HTMLElement, at: Point) => {
 // The positions of the parts and actors: the saved ones, and the rest placed once. A past commit's map is read-only: what it places is
 // not saved. In a Map diff (#640) an added part's spot is saved too, so it stays put once the PR lands; a ghost keeps the spot it had, or
 // gets one that is not saved.
-function placeAll(state: MapState, doc: LoadedMap, past: Scrub | null, shown: MapDiff | null) {
+function placeAll(state: MapState, doc: LoadedMap, past: Scrub | null, shown: MapDiff | null, of: Record<string, string>) {
   const saved = Object.fromEntries(Object.entries(state.user.positions).map(([id, [x, y]]) => [id, { x, y }]));
   const items = [...doc.parts, ...doc.actors];
+  // Each zone is placed as one item, drawn closed in its parts' place (spec #834).
+  const zones = doc.zones.map((zone) => ({ id: zone.id, parts: doc.parts.flatMap((part) => (of[part.id] === zone.id ? [part.id] : [])) }));
   const ghosts = shown ? [...Object.entries(shown.parts), ...Object.entries(shown.actors)].flatMap(([id, tag]) => (tag === "removed" ? [id] : [])) : [];
-  const { at, save } = placement(items, doc.links, saved, past ? items.map((item) => item.id) : ghosts);
+  const { at, save } = placement(items, doc.links, saved, past ? [...items, ...zones].map((item) => item.id) : ghosts, zones);
   if (Object.keys(save).length) {
     // Saved the first time they are placed, so they never move again on their own.
     const stored = Object.fromEntries(Object.entries(save).map(([id, spot]) => [id, [spot.x, spot.y] as [number, number]]));
@@ -768,18 +838,70 @@ function plateNode(part: Part, current: MapView, links: SVGElement, fit: () => v
   const context: PlateContext = { view: current, part, tier, plate, fog, marks, chips };
   plateHooks.forEach((hook) => hook(context));
   grab(plate, part.id, current, links, fit, () => clickHooks.forEach((hook) => hook(context)));
+  pointable(plate, part.id, current, links);
   return plate;
+}
+
+// A zone's closed plate (spec #834): a part's size with a stacked edge, its name, caption and part count, its parts not drawn. It has no tier,
+// laws or fog of its own; `onZone`'s hooks fill its slots, and a press that is not a drag runs `onZoneClick`'s.
+function zoneNode(zone: Zone, current: MapView, links: SVGElement, fit: () => void): HTMLElement {
+  const parts = current.doc.parts.filter((part) => current.zoneOf[part.id] === zone.id);
+  const plate = text("div", "", "plate zone");
+  plate.dataset.id = zone.id;
+  plate.dataset.mark = `zone:${zone.id}`;
+  const [fog, marks, chips] = [text("div", "", "plate-fog"), text("div", "", "plate-marks"), text("div", "", "plate-chips")];
+  const open = pressable(text("button", "", "btn plate-open"), null);
+  open.append(text("span", zone.name, "plate-name"), text("span", zone.caption, "plate-caption"), text("span", counted(parts.length, "part", "parts"), "plate-count"));
+  plate.append(fog, open, marks, chips);
+  open.dataset.key = `zone ${zone.id}`;
+  hint(open, plateTitle(zone));
+  const context: ZoneContext = { view: current, zone, parts, plate, fog, marks, chips };
+  zoneHooks.forEach((hook) => hook(context));
+  grab(plate, zone.id, current, links, fit, () => zoneClickHooks.forEach((hook) => hook(context)));
+  pointable(plate, zone.id, current, links);
+  return plate;
+}
+
+// The plates and labels of `current`, by id, each at its spot: the parts outside a zone and the zones, closed, in reading order, so Tab walks
+// them top to bottom, then left to right, then the actors.
+function drawnNodes(current: MapView, links: SVGElement, fit: () => void): Map<string, HTMLElement> {
+  const { doc, positions, zoneOf: of, diff: shown } = current;
+  const nodes = new Map<string, HTMLElement>();
+  const parts = new Map(doc.parts.flatMap((part) => (part.id in of ? [] : [[part.id, part]])));
+  const zones = new Map(doc.zones.map((zone) => [zone.id, zone]));
+  const byId = Object.fromEntries([...zones.keys(), ...parts.keys()].flatMap((id) => {
+    const at = positions[id];
+    return at ? [[id, at]] : [];
+  }));
+  for (const id of readingOrder(byId)) {
+    const [part, zone] = [parts.get(id), zones.get(id)];
+    const plate = part ? plateNode(part, current, links, fit) : zone ? zoneNode(zone, current, links, fit) : null;
+    if (plate) nodes.set(id, plate);
+  }
+  for (const actor of doc.actors) {
+    const actorTag = shown?.actors[actor.id];
+    const label = text("div", actor.name, `actor${actorTag ? ` d-${actorTag}` : ""}`);
+    Object.assign(label.dataset, { id: actor.id, mark: `actor:${actor.id}` }); // the mark a Ratify row lights (#643)
+    grab(label, actor.id, current, links, fit, () => {});
+    nodes.set(actor.id, label);
+  }
+  for (const [id, node] of nodes) {
+    const at = positions[id];
+    if (at) place(node, at);
+  }
+  return nodes;
 }
 
 // Draws the parts as plates, the actors as labels and the links between them, placing what has no saved position once.
 function drawMap(body: HTMLElement, state: MapState, doc: LoadedMap, past: Scrub | null, shown: MapDiff | null) {
-  const positions = placeAll(state, doc, past, shown);
+  const of = zoneOf(doc);
+  const positions = placeAll(state, doc, past, shown, of);
   const canvas = text("div", "", "map-canvas");
   const world = text("div", "", "map-world");
   const links = svg("svg", { class: "map-links", "aria-hidden": "true" });
   world.append(links);
   const slots = { canvas, side: element("map-side"), notPlaced: element("map-not-placed"), tray: element("map-tray"), runs: element("map-runs"), sheet: element("map-sheet"), drawer: element("map-drawer"), banner: element("map-banner") };
-  const current: MapView = { project: state.project, state, doc, positions, scrub: past, diff: shown, slots };
+  const current: MapView = { project: state.project, state, doc, positions, scrub: past, diff: shown, zoneOf: of, slots };
 
   const fit = () => {
     const reach = Object.entries(positions).map(([id, at]) => ({ x: at.x + sizeOf(current.doc, id).w / 2, y: at.y + sizeOf(current.doc, id).h / 2 }));
@@ -788,33 +910,8 @@ function drawMap(body: HTMLElement, state: MapState, doc: LoadedMap, past: Scrub
     links.setAttribute("width", world.style.width.replace("px", ""));
     links.setAttribute("height", world.style.height.replace("px", ""));
   };
-  const nodes = new Map<string, HTMLElement>();
-  const elements: HTMLElement[] = [];
-
-  // In reading order, so Tab walks the parts top to bottom, then left to right.
-  const parts = new Map(doc.parts.map((part) => [part.id, part]));
-  const byId = Object.fromEntries(doc.parts.flatMap((part) => {
-    const at = positions[part.id];
-    return at ? [[part.id, at]] : [];
-  }));
-  for (const part of readingOrder(byId).flatMap((id) => parts.get(id) ?? [])) {
-    const plate = plateNode(part, current, links, fit);
-    nodes.set(part.id, plate);
-    elements.push(plate);
-  }
-  for (const actor of doc.actors) {
-    const actorTag = shown?.actors[actor.id];
-    const label = text("div", actor.name, `actor${actorTag ? ` d-${actorTag}` : ""}`);
-    Object.assign(label.dataset, { id: actor.id, mark: `actor:${actor.id}` }); // the mark a Ratify row lights (#643)
-    grab(label, actor.id, current, links, fit, () => {});
-    nodes.set(actor.id, label);
-    elements.push(label);
-  }
-  for (const [id, node] of nodes) {
-    const at = positions[id];
-    if (at) place(node, at);
-  }
-  world.append(...elements);
+  const nodes = drawnNodes(current, links, fit);
+  world.append(...nodes.values());
   canvas.append(world);
   const { kept, onBadge } = focusedPart(body);
   body.replaceChildren(canvas);
@@ -920,6 +1017,8 @@ function grab(node: HTMLElement, id: string, current: MapView, links: Element, f
     const half = sizeOf(current.doc, id);
     const to = { x: Math.max(half.w / 2, step.to.x / scale), y: Math.max(half.h / 2, step.to.y / scale) };
     current.positions[id] = to;
+    // A zone's parts are drawn in its place, so they follow it.
+    for (const [part, zone] of Object.entries(current.zoneOf)) if (zone === id) current.positions[part] = to;
     node.classList.add("dragging");
     place(node, to);
     fit();
