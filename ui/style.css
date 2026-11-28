@@ -682,7 +682,8 @@ button.tray-row { display: block; width: 100%; font: inherit; color: inherit; te
 .map-links .link { stroke: var(--link); stroke-width: var(--link-width); }
 /* A plate pointed at or selected (spec #834): its own links drawn brighter over the lines at rest, which dim. */
 .map-links .link.dim { stroke: var(--link-dim); }
-.map-links .link.focus { stroke: var(--link-focus); stroke-width: var(--link-focus-width); }
+/* A link a playing brief draws exactly between its parts (spec #834) is drawn as a focus line. */
+.map-links .link.focus, .map-links .link.exact { stroke: var(--link-focus); stroke-width: var(--link-focus-width); }
 .link-mark { pointer-events: auto; }
 .link-mark.check { fill: var(--law-check); }
 .link-mark.trust { fill: var(--map-bg); stroke: var(--law-trust); stroke-width: var(--hair); }
@@ -1277,6 +1278,12 @@ mark.drawer-line .drawer-n::before { content: "→ " / ""; color: var(--fg); }
              border-radius: var(--radius-small); background: var(--map-bg); font-size: var(--diff-tag-size); font-weight: 600; letter-spacing: .1em;
              text-transform: uppercase; line-height: var(--diff-tag-line); color: var(--fg); }
 .plate.d-removed .plate-tag { color: var(--muted); }
+/* A zone's open frame (spec #834) takes its closed plate's marks, as outlines and words: a new one's firm edge, a gone one hollow and dashed,
+   its name and caption struck; its word sits over the frame's top edge. */
+.zone-frame.d-added { outline: var(--mark) solid var(--diff-new-edge); }
+.zone-frame.d-removed { background: transparent; box-shadow: none; outline: var(--hair) dashed var(--muted); }
+.zone-frame.d-removed :is(.plate-name, .plate-caption) { text-decoration: line-through; color: var(--faint); }
+.zone-frame.d-removed .plate-tag { color: var(--muted); }
 .map-links .link.d-added { stroke: var(--diff-link-new); stroke-width: var(--diff-link-width); }
 .map-links .link.d-removed { stroke: var(--diff-link-gone); stroke-dasharray: var(--diff-dash); }
 .law-mark.d-added { outline: var(--hair) solid var(--fg); outline-offset: var(--diff-ring); }
@@ -1293,6 +1300,9 @@ mark.drawer-line .drawer-n::before { content: "→ " / ""; color: var(--fg); }
    ghost keeps its dashed one outside the ring, as under the brief's light. */
 .plate.ratify-lit { box-shadow: inset 0 0 0 var(--hair) var(--ring-warm), 0 0 0 var(--sp-2) color-mix(in srgb, var(--ring-warm) 35%, transparent), var(--shadow); }
 .plate.d-removed.ratify-lit { outline-offset: var(--diff-ghost-gap); }
+/* A zone's row (spec #834) lights its closed plate with its stacked edge kept, or its open frame. */
+.plate.zone.ratify-lit { box-shadow: inset 0 0 0 var(--hair) var(--ring-warm), 0 0 0 var(--sp-2) color-mix(in srgb, var(--ring-warm) 35%, transparent), var(--zone-stack), var(--shadow); }
+.zone-frame.ratify-lit { box-shadow: inset 0 0 0 var(--hair) var(--ring-warm), 0 0 0 var(--sp-2) color-mix(in srgb, var(--ring-warm) 35%, transparent); }
 .actor.ratify-lit { color: var(--fg); outline: var(--hair) solid var(--ring-warm); outline-offset: var(--sp-2); border-radius: var(--radius-small); }
 .map-world.briefing .plate.ratify-lit, .map-world.briefing .actor.ratify-lit { opacity: 1; }
 .law-mark.ratify-lit { box-shadow: 0 0 0 var(--sp-2) color-mix(in srgb, var(--ring-warm) 60%, transparent); }
@@ -1302,8 +1312,8 @@ mark.drawer-line .drawer-n::before { content: "→ " / ""; color: var(--fg); }
 /* Forced colours drop box-shadows: the pointed plate or diamond gets an outline in the system's highlight instead; one the Map diff already
    outlines keeps its outline's style (solid new, dashed gone) in that colour. */
 @media (forced-colors: active) {
-  :is(.plate, .law-mark).ratify-lit:not(.d-added, .d-removed) { outline: var(--mark) solid Highlight; outline-offset: var(--sp-2); }
-  :is(.plate, .law-mark).ratify-lit:is(.d-added, .d-removed) { outline-color: Highlight; }
+  :is(.plate, .zone-frame, .law-mark).ratify-lit:not(.d-added, .d-removed) { outline: var(--mark) solid Highlight; outline-offset: var(--sp-2); }
+  :is(.plate, .zone-frame, .law-mark).ratify-lit:is(.d-added, .d-removed) { outline-color: Highlight; }
 }
 .plate.arrive { animation: brief-arrive var(--brief-arrive); }
 .plate.pick { cursor: pointer; }

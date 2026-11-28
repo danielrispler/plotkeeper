@@ -746,6 +746,33 @@ export const lineTag = (diff: Pick<MapDiff, "lines"> | null, from: string, to: s
   const [a, b] = [from, to].sort();
   return diff?.lines.find((line) => line.ends[0] === a && line.ends[1] === b)?.change;
 };
+/** What a playing PR brief lights on the map: the parts its steps light, its hops' links and its Ratify rows' marks (`RatifyRow.mark`). */
+export type BriefNeeds = { parts: string[]; links: string[]; marks: string[] };
+/**
+ * What a playing brief needs of the zones (spec #834, "PR briefs and the Map diff"), on the map `doc` it plays on, `of` its parts' zones:
+ * `open`, the zones holding a part it lights, either end of a hop's link, or any mark of the Map diff `diff` (a new, gone or edited part,
+ * line or law) or of a Ratify row (`part:`, `line:` or `law:`; a zone's or an actor's plate shows closed); and `exact`, the links drawn
+ * exactly between their parts while it plays: its hops', and every link on a line the diff tags or a Ratify row names.
+ */
+export function briefZones(doc: { links: Pick<MapLink, "id" | "from" | "to">[]; laws: Pick<Law, "id" | "on">[] }, of: Record<string, string>, diff: Pick<MapDiff, "parts" | "lines" | "laws"> | null, needs: BriefNeeds): { open: string[]; exact: string[] } {
+  const linkEnds = (id: string) => doc.links.flatMap((link) => (link.id === id ? [link.from, link.to] : []));
+  const lawEnds = (id: string) => doc.laws.flatMap((law) => (law.id !== id ? [] : doc.links.some((link) => link.id === law.on) ? linkEnds(law.on) : [law.on]));
+  const markEnds = (mark: string) => {
+    const [kind, id = ""] = [mark.slice(0, mark.indexOf(":")), mark.slice(mark.indexOf(":") + 1)];
+    return kind === "part" ? [id] : kind === "line" ? id.split("|") : kind === "law" ? lawEnds(id) : [];
+  };
+  const parts = [
+    ...needs.parts,
+    ...needs.links.flatMap(linkEnds),
+    ...needs.marks.flatMap(markEnds),
+    ...Object.keys(diff?.parts ?? {}),
+    ...(diff?.lines ?? []).flatMap((line) => line.ends),
+    ...Object.keys(diff?.laws ?? {}).flatMap(lawEnds),
+  ];
+  const named = new Set(needs.marks.filter((mark) => mark.startsWith("line:")));
+  const tagged = doc.links.flatMap((link) => (lineTag(diff, link.from, link.to) || named.has(`line:${[link.from, link.to].sort().join("|")}`) ? [link.id] : []));
+  return { open: [...new Set(parts.flatMap((id) => of[id] ?? []))], exact: [...new Set([...needs.links, ...tagged])] };
+}
 /** The word a Map diff's tag writes on a plate's edge. */
 export const tagWord = (tag: MapTag): string => ({ added: "New", removed: "Gone", edited: "Edited" })[tag];
 

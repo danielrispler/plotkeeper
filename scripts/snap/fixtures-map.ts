@@ -428,6 +428,56 @@ export const mapZoneMarks = (): Fixture => {
   });
   return { ...f, sessions, selected: { session: sessions[6], agent: null }, realPointer: true, realKeys: true, snapDone: "zone marks ok" };
 };
+/**
+ * The Map diff of a PR that reshapes zones (spec #834, ticket #844), drawn while its brief plays: it reworded Engine's caption (Edited),
+ * moved Agent plugins and the Hook out of IO, which it removed (a ghost, Gone, with no part left in it), into a new zone, Surface (New).
+ * The two parts that moved zones are Edited, so Surface opens for the brief, unsaved, its frame marked New; Engine and the ghost stay
+ * closed with their words, the ghost with no +. The step's light runs from Agent plugins to the Hook, inside Surface, then on to Shell,
+ * across zones, each along the link drawn exactly between its parts, as is Agents' new link into Surface. The step's dim and ring are
+ * taken off after the checks, so the picture shows the marks and the light alone.
+ */
+export const mapDiffZones = (): Fixture => {
+  const today = JSON.parse(zonesFile());
+  today.zones.push({ id: "surface", name: "Surface", caption: "Where agents meet plotkeeper", purpose: "Wires each agent to the hook that records it." });
+  today.zones[0].caption = "Session state and what you read";
+  for (const part of today.parts as { id: string; zone?: string }[]) if (part.id === "plugins" || part.id === "hook") part.zone = "surface";
+  const source = JSON.parse(JSON.stringify(today));
+  source.zones.push({ id: "io", name: "IO", caption: "Agents in, events out", purpose: "Held the plugins and the hook." });
+  const base = mapState();
+  const parts = (today.parts as { id: string }[]).map((part) => part.id);
+  const chapters = [{ behaviour: "story", parts, title: "The change", steps: [step("Where", "Surface replaces IO", "The plugins and the hook now sit in <b>Surface</b>.", ["shell"], { hops: [["plugins-hook", false], ["hook-shell", false]] })], flags: [] }];
+  const fixture = mapBrief(briefOf([], false, { chapters }), 0, `
+      const tagOf = (node) => node?.querySelector(".plate-tag")?.textContent;
+      const engine = document.querySelector('#map .plate.zone[data-id="engine"]');
+      const ghost = document.querySelector('#map .plate.zone[data-id="io"]');
+      const surface = document.querySelector('#map .zone-frame[data-id="surface"]');
+      if (!engine?.classList.contains("d-edited") || tagOf(engine) !== "Edited") log("snap:fail Engine is not marked Edited: " + engine?.className);
+      if (!ghost?.classList.contains("d-removed") || tagOf(ghost) !== "Gone") return log("snap:fail IO is not a Gone ghost: " + ghost?.className);
+      if (getComputedStyle(ghost).outlineStyle !== "dashed") log("snap:fail the gone zone's edge is not dashed");
+      if (ghost.querySelector(".zone-toggle")) log("snap:fail the gone zone has a +");
+      if (!getComputedStyle(ghost.querySelector(".plate-name")).textDecorationLine.includes("line-through")) log("snap:fail the gone zone's name is not struck");
+      if (!surface?.classList.contains("d-added") || tagOf(surface) !== "New") return log("snap:fail Surface is not open and New: " + surface?.className);
+      if (getComputedStyle(surface).outlineStyle !== "solid") log("snap:fail the new zone's edge is not a solid outline");
+      if (!__snapName(surface.querySelector(".plate-open")).startsWith("New")) log("snap:fail the new zone's button does not say New first");
+      const moved = [...document.querySelectorAll(".plate.d-edited:not(.zone)")].map((plate) => plate.dataset.id).sort().join("|");
+      if (moved !== "hook|plugins") log("snap:fail the parts that moved zones: " + moved);
+      if (document.querySelector('#map .zone-frame[data-id="engine"], #map .zone-frame[data-id="terminals"]')) log("snap:fail a zone the brief does not need opened");
+      const exact = [...document.querySelectorAll("#map .map-links .link.exact")].map((l) => [l.dataset.link, l.dataset.from, l.dataset.mark, l.getAttribute("class")].join(" ")).join(" | ");
+      if (exact !== "agents-plugins agents line:agents|plugins link exact d-added | plugins-hook plugins line:hook|plugins link exact | hook-shell hook line:hook|shell link exact") log("snap:fail the exact lines: " + exact);
+      const trails = [...document.querySelectorAll("#map .light-trail")];
+      const inside = document.querySelector('#map .link.exact[data-link="plugins-hook"]');
+      if (trails.length !== 2 || trails[0].getAttribute("x1") !== inside?.getAttribute("x1") || trails[0].getAttribute("y2") !== inside?.getAttribute("y2")) log("snap:fail the light does not run the exact lines: " + trails.length);
+      const off = document.createElement("style");
+      off.textContent = ".map-world.briefing .plate, .map-world.briefing .actor { opacity: 1 !important; } " +
+        ".map-world.briefing .plate.lit { box-shadow: inset 0 0 0 var(--hair) var(--plate-edge), var(--shadow) !important; } " +
+        "#map-brief { display: none !important; } body.brief-open .map-panel > *, body.brief-open .map-side > * > * { opacity: 1 !important; }";
+      document.head.append(off);`, false, 300);
+  return {
+    ...fixture,
+    map_state: mapState({ source: JSON.stringify(today), user: { ...base.user, positions: { ...base.user.positions, surface: at(420, 900), io: at(440, 430) } }, ready: [{ number: 334, title: "The change", head: "b".repeat(40), brief: { stale: false, writing: false, chapters: ["The change"], quiet: false } }] }),
+    pr_map_diff: { pr: 334, base: "a".repeat(40), head: "b".repeat(40), source: JSON.stringify(source), parts: { plugins: "edited", hook: "edited" }, zones: { engine: "edited", surface: "added", io: "removed" }, actors: {}, lines: [{ ends: ["agents", "plugins"], change: "added" }], laws: {} },
+  };
+};
 // The stop-rule review (#314, #384): Studio has run 20 active days and merged 25 PRs, and the Map view was engaged with on one of them, so
 // the Map view fell below its threshold, and so did the history strip and "See the proof".
 // Pre-flight (#394) was run twice and three explain-back lines (#397) were written, so the review lists only the modules of project 2.

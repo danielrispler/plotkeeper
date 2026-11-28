@@ -89,8 +89,9 @@ export async function runLight(view: MapView, hops: [string, boolean][]) {
   const layer = svg("svg", { class: "map-light", "aria-hidden": "true", width: links.getAttribute("width") ?? "0", height: links.getAttribute("height") ?? "0" });
   root.append(layer);
   const legs = hops.flatMap((hop) => {
-    // A pair's links share one line (spec #473), whose `data-link` lists them all.
-    const line = links.querySelector(`[data-link~="${CSS.escape(hop[0])}"]`);
+    // A link with an end in a zone is drawn exactly for the brief (spec #834); else a pair's links share one line (spec #473), whose
+    // `data-link` lists them all.
+    const line = links.querySelector(`.exact[data-link="${CSS.escape(hop[0])}"]`) ?? links.querySelector(`[data-link~="${CSS.escape(hop[0])}"]`);
     const pair = ends(view, hop);
     if (!line || !pair) return [];
     const read = (name: string) => Number(line.getAttribute(name));

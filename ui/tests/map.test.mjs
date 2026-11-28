@@ -657,7 +657,7 @@ test("the lines at rest end at the zones and carry their member links' ids and l
   const positions = { srv: { x: 700, y: 400 }, win: { x: 300, y: 400 }, hook: { x: 700, y: 700 }, agents: { x: 1100, y: 700 } };
   for (const [id, zone] of Object.entries(zones)) positions[id] = positions[zone];
   const view = /** @type {import("../../dist/map.js").MapView} */ (/** @type {unknown} */ ({
-    doc: { parts, actors: [{ id: "agents", name: "Agents" }], links: zoneLinks, laws, zones: [] }, positions, diff: null, zoneOf: zones, open: new Set(), inside: {},
+    doc: { parts, actors: [{ id: "agents", name: "Agents" }], links: zoneLinks, laws, zones: [] }, positions, diff: null, zoneOf: zones, open: new Set(), inside: {}, exact: new Set(),
   }));
   const layer = new El("svg");
   /** @type {(focus: string | null) => string[][]} each line as [its links, drawn from, its mark, its class] */
@@ -684,4 +684,20 @@ test("the lines at rest end at the zones and carry their member links' ids and l
   // A focus line runs rim to rim between the plates drawn: page-server from win's right edge to srv's left one.
   const exact = layer.childNodes.find((node) => node.getAttribute("data-link") === "page-server");
   assert.deepEqual(["x1", "y1", "x2", "y2"].map((name) => exact.getAttribute(name)), ["432", "400", "568", "400"]);
+  // While a brief plays (spec #834, "PR briefs and the Map diff"), srv and win opened for it: each link it draws exactly that has an end in a
+  // zone is a line of its own between its parts, its own id, its first end's `data-from`, the diff's tag and its part-keyed mark. A link
+  // with no end in a zone is drawn exactly by its line at rest already.
+  Object.assign(view, {
+    open: new Set(["srv", "win"]),
+    positions: { ...positions, server: { x: 600, y: 400 }, install: { x: 900, y: 400 }, page: { x: 200, y: 400 }, sheet: { x: 400, y: 600 } },
+    diff: { parts: {}, zones: {}, actors: {}, laws: {}, lines: [{ ends: ["install", "server"], change: "added" }] },
+    exact: new Set(["install-server", "page-server", "agents-hook"]),
+  });
+  assert.deepEqual(lines(null), [
+    ...rest.map((line) => [...line, "link"]),
+    ["page-server", "page", "line:page|server", "link exact"],
+    ["install-server", "install", "line:install|server", "link exact d-added"],
+  ]);
+  const inside = layer.childNodes.find((node) => node.getAttribute("data-link") === "install-server");
+  assert.deepEqual(["x1", "y1", "x2", "y2"].map((name) => inside.getAttribute(name)), ["768", "400", "732", "400"], "install's left rim to server's right one");
 });
