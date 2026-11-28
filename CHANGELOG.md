@@ -2,6 +2,38 @@
 
 All notable changes to plotkeeper's npm package. Newest first; each version's section is the notes of its GitHub Release.
 
+## 0.6.0
+
+### Added
+
+- First map: in a repository with no `system-map.json`, the map shows a free scan of its parts and drafts a map with your `claude` in about a minute, with a reviewer checking each group's text. Before drafting you can leave out the folders it recommends, or give the job to your own agent. You review the draft, then write `system-map.json` to your checkout or open a draft PR. Keep it current gives you a line for your agents and a CI step that keep the map true. Until the map is committed, the map and PR briefs read it from your checkout or the pending PR. (#776, #798, #830)
+- `plotkeeper map check` checks a repository's map at the prompt or in CI (`--json`, `--root`, `--commit`), exiting 0 on pass, 1 on fail and 2 on error. (#776)
+- Starting `plotkeeper` in a git repository shows that repository, with no agent run first. A second `plotkeeper` started while one runs opens the page on its repository. (#776)
+- `plotkeeper install` records Cline sessions through a Cline plugin, and a headless `cline` run's reply is the answer it showed. (#747, #781)
+- An OpenCode session shows its subagents, each named by its task with its calls and reply. A wake-up names the subagents whose results it took, and a subagent whose result failed ends failed. (#742, #791)
+- An OpenCode turn lists the files it changed, and an OpenCode session shows its context size. (#746, #752, #787)
+- The map can read C and C++ includes: add `c-includes` to your map's `extractors`. (#814)
+- A background run on a Claude Code version the sandbox gate has not passed on still starts, and its row says so. (#796)
+
+### Changed
+
+- The map's "N not placed" list is one line that counts only the sessions off the map that need you, and pressing it opens the next one. (#745)
+- While any hint is open, moving to another control anywhere on the page shows its hint at once. (#743)
+- A background run's tools can no longer write into Claude Code's shared temp folder, where every session keeps its scratchpad. (#789)
+- The session list holds new subagent rows still while the pointer is in it, but a row that needs you shows at once. (#836)
+- Settings is a gear, and a bigger target. (#836)
+- The npm page names all eight supported agents, the summary writers, the map languages and the platforms. (#851)
+
+### Fixed
+
+- Ask and a turn's files count edits by Qwen Code, Copilot, Antigravity and OpenCode, and a failed edit no longer claims its file. (#739)
+- Copilot in VS Code turns get their reply and summary, and Copilot's terminal commands and patch edits count as commands and edits. (#749)
+- A pasted prompt shows its text on its turn instead of a `<pasted_content>` tag. (#836)
+- A part's purpose and a folded turn line show their Markdown formatted instead of raw `**` and backticks. (#836)
+- Subagent chips no longer squeeze their status out or cut their kind mid-word, and the proof drawer no longer scrolls sideways. (#836)
+- Dismiss right after a proof shows Proven is no longer refused as "still checking". (#846)
+- A background run whose launcher died no longer leaves its temp folder behind. (#782)
+
 ## 0.5.0
 
 ### Added
