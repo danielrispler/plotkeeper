@@ -121,6 +121,20 @@ const standsOut = (session: Pick<Session, "asker">, agent: Subagent) =>
   session.asker?.agent === agent.id || (agent.failed && !agent.opened);
 
 
+/**
+ * The subagents the held list draws from (spec #659, spec #820 item F): those `known` when the pointer came into the list, and each that
+ * stands out, with the agents it spawned from, so it shows at once under its spawn. The rest wait until the pointer leaves. One that faded
+ * is still given, so `drawn` leaves it out at once.
+ */
+export function heldAgents(session: Pick<Session, "asker" | "agents">, known: (agent: Subagent) => boolean): Subagent[] {
+  const byId = new Map(session.agents.map((agent) => [agent.id, agent]));
+  const kept = new Set(session.agents.filter(known));
+  for (const agent of session.agents.filter((agent) => standsOut(session, agent))) {
+    for (let at: Subagent | undefined = agent; at && !kept.has(at); at = byId.get(typeof at.parent === "string" ? at.parent : at.parent.agent)) kept.add(at);
+  }
+  return session.agents.filter((agent) => kept.has(agent));
+}
+
 export type Folded = { has(id: string): boolean };
 
 /**
