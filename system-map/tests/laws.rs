@@ -4,8 +4,7 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
-use crate::common::{FILES, base, has, problems, project, write};
-use studio_test_support::git;
+use crate::common::{FILES, base, has, problems, project, report, track_all, write};
 
 /// A tag line for `id`. The tag's marker is spliced in, so that no line of this file is itself a
 /// tag line: the checker runs on this repository and would count it.
@@ -21,8 +20,7 @@ fn with_backing(backing: &str) -> Value {
 
 fn commit(root: &str, file: &str, text: &str) {
     write(Path::new(root), file, text);
-    git(Path::new(root), &["add", "-A"]);
-    git(Path::new(root), &["commit", "-q", "-m", "More"]);
+    track_all(Path::new(root));
 }
 
 #[test]
@@ -39,7 +37,7 @@ fn a_law_that_says_check_with_a_tag_passes_and_lists_the_tag() {
         "alpha/a.rs",
         &format!("fn a() {{}}\n{}fn b() {{}}\n", tag("stay-true")),
     );
-    let report = system_map::check(Path::new(&root));
+    let report = report(&root);
     assert_eq!(report.problems, Vec::<String>::new());
     let law = report.laws.iter().find(|l| l.id == "stay-true").unwrap();
     assert_eq!(law.tags.len(), 1);
@@ -50,7 +48,7 @@ fn a_law_that_says_check_with_a_tag_passes_and_lists_the_tag() {
 #[test]
 fn a_law_on_trust_with_no_tag_passes() {
     let (_dir, root) = project(&with_backing("trust"), &FILES);
-    let report = system_map::check(Path::new(&root));
+    let report = report(&root);
     assert_eq!(report.problems, Vec::<String>::new());
     assert!(report.laws[0].tags.is_empty());
 }
@@ -78,7 +76,7 @@ fn tags_are_found_in_ignored_paths_and_one_file_may_carry_several() {
     let two = format!("{}{}", tag("stay-true"), tag("stay-true"));
     commit(&root, "docs/d.md", &two);
     commit(&root, "alpha/a.rs", &tag("stay-true"));
-    let report = system_map::check(Path::new(&root));
+    let report = report(&root);
     assert_eq!(report.problems, Vec::<String>::new());
     let lines: Vec<_> = report.laws[0]
         .tags
@@ -138,9 +136,8 @@ fn a_tag_behind_a_tracked_symlink_to_a_file_outside_the_repository_is_not_read()
         Path::new(&root).join("alpha/link.rs"),
     )
     .unwrap();
-    git(Path::new(&root), &["add", "-A"]);
-    git(Path::new(&root), &["commit", "-q", "-m", "Link"]);
-    let report = system_map::check(Path::new(&root));
+    track_all(Path::new(&root));
+    let report = report(&root);
     assert_eq!(report.problems, Vec::<String>::new());
     assert!(report.laws[0].tags.is_empty());
     let alpha = report.parts.iter().find(|p| p.id == "alpha").unwrap();
@@ -153,9 +150,8 @@ fn a_tag_in_a_file_that_is_not_valid_utf8_is_still_found() {
     let mut bytes = b"\xff\xfe junk\n".to_vec();
     bytes.extend(tag("stay-true").as_bytes());
     std::fs::write(Path::new(&root).join("alpha/a.rs"), bytes).unwrap();
-    git(Path::new(&root), &["add", "-A"]);
-    git(Path::new(&root), &["commit", "-q", "-m", "Bytes"]);
-    let report = system_map::check(Path::new(&root));
+    track_all(Path::new(&root));
+    let report = report(&root);
     assert_eq!(report.problems, Vec::<String>::new());
     assert_eq!(report.laws[0].tags.len(), 1);
     assert_eq!(report.laws[0].tags[0].line, 2);
@@ -165,7 +161,7 @@ mod resolver {
     use system_map::{LawTest, Tag, law_tests, test_name_after};
 
     use super::tag;
-    use crate::common::{base, project, write};
+    use crate::common::{base, project, report, track_all, write};
 
     fn after(source: &str) -> Option<String> {
         test_name_after(source, 1)
@@ -263,9 +259,9 @@ mod resolver {
             "alpha/a.rs",
             &format!("{}#[test]\nfn holds() {{}}\n", tag("stay-true")),
         );
-        studio_test_support::git(dir.path(), &["add", "-A"]);
+        track_all(dir.path());
+        let report = report(&root);
         let root = std::path::Path::new(&root);
-        let report = system_map::check(root);
         assert_eq!(
             law_tests(root, &report.laws),
             vec![LawTest {

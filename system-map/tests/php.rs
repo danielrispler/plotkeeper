@@ -4,7 +4,7 @@
 
 use serde_json::{Value, json};
 
-use crate::common::{extractor_map, pairs, repo, report, run, sites, write};
+use crate::common::{commit, extractor_map, pairs, repo, report, run, sites, write};
 
 /// A map naming `php-imports` whose parts are `parts`, each an id with its paths, whose import links are `links`, and
 /// which ignores `ignored` besides its own file.
@@ -735,6 +735,7 @@ fn a_commit_resolves_a_class_use_through_its_own_composer_json() {
         let out = run(&root, "check", &args);
         serde_json::from_slice::<Value>(&out.stdout).unwrap()["edges"].clone()
     };
+    commit(&root);
     let at_commit = edges(&["--commit", "HEAD"]);
     assert_eq!(at_commit[0]["pairs"][0]["to"], "src/X.php", "{at_commit}");
     assert_eq!(edges(&[]), at_commit);
@@ -1283,6 +1284,7 @@ fn commit_mode_gives_the_edges_of_the_working_tree() {
             (X, "<?php\ninclude __DIR__ . '/../a/main.php';\n"),
         ],
     );
+    commit(&root);
     let tree = run(&root, "check", &["--json"]);
     let commit = run(&root, "check", &["--json", "--commit", "HEAD"]);
     assert_eq!(

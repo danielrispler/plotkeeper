@@ -2,7 +2,7 @@
 
 use serde_json::{Value, json};
 
-use crate::common::{FILES, base, has, problems, project, project_text};
+use crate::common::{FILES, base, has, problems, project, project_text, report};
 
 fn failing(map: Value) -> Vec<String> {
     let (_dir, root) = project(&map, &FILES);
@@ -156,7 +156,7 @@ fn check_text_reports_what_check_reports_for_the_same_map_on_disk() {
             .chain(&["system-map.json"])
             .map(ToString::to_string)
             .collect();
-        let on_disk = system_map::check(std::path::Path::new(&root));
+        let on_disk = report(&root);
         let from_text =
             system_map::check_text(std::path::Path::new(&root), files, &map.to_string());
         assert_eq!(

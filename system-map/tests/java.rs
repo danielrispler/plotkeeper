@@ -4,8 +4,8 @@
 use serde_json::{Value, json};
 
 use crate::common::{
-    assert_only_candidate_links_relaxed, assert_unsure_file_listed_and_link_unproven,
-    extractor_map, has, imports_json, pairs, repo, report, run, sites, write,
+    assert_only_candidate_links_relaxed, assert_unsure_file_listed_and_link_unproven, commit,
+    extractor_map, has, imports_json, pairs, repo, report, run, sites, track_all, write,
 };
 
 /// A map naming `java-imports` whose parts are `parts`, each an id with its paths, whose import links are `links`, and
@@ -1005,8 +1005,8 @@ fn commit_mode_gives_the_edges_and_doubts_of_the_working_tree() {
         "c/src/main/java/c/Thing.java",
         "package c;\n\nimport app.Main;\n\npublic class Thing {}\n",
     );
-    studio_test_support::git(dir.path(), &["add", "-A"]);
-    studio_test_support::git(dir.path(), &["commit", "-q", "-m", "Thing"]);
+    track_all(dir.path());
+    commit(&root);
     let tree = run(&root, "check", &["--json"]);
     let commit = run(&root, "check", &["--json", "--commit", "HEAD"]);
     assert_eq!(

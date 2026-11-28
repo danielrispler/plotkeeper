@@ -1,10 +1,8 @@
 //! Computed edges, read by the named extractors, and the link check that holds the map's import links to them.
 
-use std::{path::Path, process::Command};
-
 use serde_json::{Value, json};
 
-use crate::common::{base, has, project_text, write};
+use crate::common::{base, commit, has, project_text, report, run, track_all, write};
 
 /// The map `base` makes, naming `extractors` and with `links` instead of its own.
 fn map(extractors: &[&str], links: Value) -> Value {
@@ -47,14 +45,8 @@ fn workspace(
         write(dir.path(), &format!("{folder}/Cargo.toml"), &text);
         write(dir.path(), &format!("{folder}/src/lib.rs"), "");
     }
-    let git = |args: &[&str]| studio_test_support::git(dir.path(), args);
-    git(&["add", "-A"]);
-    git(&["commit", "-q", "-m", "Workspace"]);
+    track_all(dir.path());
     (dir, root)
-}
-
-fn report(root: &str) -> system_map::Report {
-    system_map::check(Path::new(root))
 }
 
 /// The computed edges no import link declares, as `from>to` strings, read from their problems.
@@ -276,8 +268,7 @@ fn a_registry_dependency_sharing_a_workspace_crate_name_is_not_reported() {
         "alpha/Cargo.toml",
         &manifest("alpha", "beta = \"0.4\"\n", ""),
     );
-    studio_test_support::git(dir.path(), &["add", "-A"]);
-    studio_test_support::git(dir.path(), &["commit", "-q", "-m", "Registry beta"]);
+    track_all(dir.path());
     assert_eq!(edges(&report(&root)), Vec::<String>::new());
 }
 
@@ -306,8 +297,7 @@ fn workspace_in_one_part(map: &Value) -> (tempfile::TempDir, String) {
     for f in ["alpha/src/lib.rs", "beta/src/lib.rs"] {
         write(dir.path(), f, "");
     }
-    studio_test_support::git(dir.path(), &["add", "-A"]);
-    studio_test_support::git(dir.path(), &["commit", "-q", "-m", "Workspace"]);
+    track_all(dir.path());
     (dir, root)
 }
 
@@ -362,9 +352,7 @@ fn tree(map: &Value, files: &[(&str, &str)]) -> (tempfile::TempDir, String) {
     for (file, text) in files {
         write(dir.path(), file, text);
     }
-    let git = |args: &[&str]| studio_test_support::git(dir.path(), args);
-    git(&["add", "-A"]);
-    git(&["commit", "-q", "-m", "Tree"]);
+    track_all(dir.path());
     (dir, root)
 }
 
@@ -518,7 +506,7 @@ fn a_mod_line_naming_a_deleted_or_symlinked_module_file_still_pairs_and_does_not
         std::fs::remove_file(&a).unwrap();
         if symlink {
             std::os::unix::fs::symlink("target.rs", &a).unwrap();
-            studio_test_support::git(dir.path(), &["add", "-A"]);
+            track_all(dir.path());
         }
         let report = report(&root);
         assert_eq!(edges(&report), ["alpha>beta"], "symlink {symlink}");
@@ -994,12 +982,7 @@ fn the_new_extractors_do_not_run_when_the_map_does_not_name_them() {
 }
 
 fn run_check(root: &str, args: &[&str]) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_system-map"))
-        .arg("check")
-        .args(args)
-        .args(["--root", root])
-        .output()
-        .unwrap()
+    run(root, "check", args)
 }
 
 #[test]
@@ -1792,8 +1775,7 @@ fn a_cargo_site_is_the_line_of_the_dependency_s_key_when_a_text_search_finds_it(
         write(dir.path(), "beta/Cargo.toml", &manifest("beta", "", ""));
         write(dir.path(), "alpha/src/lib.rs", "");
         write(dir.path(), "beta/src/lib.rs", "");
-        studio_test_support::git(dir.path(), &["add", "-A"]);
-        studio_test_support::git(dir.path(), &["commit", "-q", "-m", "Workspace"]);
+        track_all(dir.path());
         assert_eq!(sites(&root, &[]), [site], "{text}");
     }
 }
@@ -1834,8 +1816,7 @@ fn a_cargo_site_in_a_root_manifest_is_the_package_s_dependency_never_the_workspa
         write(dir.path(), "src/lib.rs", "");
         write(dir.path(), "beta/Cargo.toml", &manifest("beta", "", ""));
         write(dir.path(), "beta/src/lib.rs", "");
-        studio_test_support::git(dir.path(), &["add", "-A"]);
-        studio_test_support::git(dir.path(), &["commit", "-q", "-m", "Workspace"]);
+        track_all(dir.path());
         assert_eq!(sites(&root, &[]), [site], "{text}");
     }
 }
@@ -1850,7 +1831,7 @@ fn every_extractor() -> (tempfile::TempDir, String) {
     );
     map["ignored"] = json!(["system-map.json", "Cargo.toml", "lib/"]);
     map["laws"][0]["backing"] = json!("check");
-    tree(
+    let (dir, root) = tree(
         &map,
         &[
             (
@@ -1875,7 +1856,9 @@ fn every_extractor() -> (tempfile::TempDir, String) {
             ("lib/index.ts", "export { B } from '../beta/b';\n"),
             ("beta/b.ts", "export const B = 1;\n"),
         ],
-    )
+    );
+    commit(&root);
+    (dir, root)
 }
 
 #[test]
@@ -1912,8 +1895,8 @@ fn commit_mode_reads_the_commit_not_the_working_tree() {
     write(dir.path(), "alpha/c.ts", "import { B } from '../beta/b';\n");
     assert_eq!(sites(&root, &["--commit", "HEAD"]), before);
     assert_ne!(sites(&root, &[]), before);
-    studio_test_support::git(dir.path(), &["add", "-A"]);
-    studio_test_support::git(dir.path(), &["commit", "-q", "-m", "Edit"]);
+    track_all(dir.path());
+    commit(&root);
     assert_eq!(sites(&root, &["--commit", "HEAD~1"]), before);
 
     let out = run_check(&root, &["--commit", "no-such-commit"]);

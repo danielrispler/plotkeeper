@@ -4,9 +4,11 @@ use std::process::{Command, Output};
 
 use serde_json::Value;
 
-use crate::common::{FILES, base, project};
+use crate::common::{FILES, base, git_repo, project};
 
+/// `check` with `args` run by the binary on the folder at `root`, made a real repository first.
 fn run(root: &str, args: &[&str]) -> Output {
+    git_repo(root);
     Command::new(env!("CARGO_BIN_EXE_system-map"))
         .arg("check")
         .args(args)
@@ -45,7 +47,6 @@ fn the_pass_line_counts_in_the_plural_links_by_kind_and_laws_by_backing() {
         &["alpha/a.rs", "alpha/b.rs", "beta/b.rs", "docs/d.md"],
     );
     crate::common::write(dir.path(), "beta/b.rs", &format!("// @{}: held\n", "law"));
-    studio_test_support::git(dir.path(), &["commit", "-qam", "Tag"]);
     let out = run(&root, &[]);
     assert!(out.status.success(), "{out:?}");
     assert_eq!(
@@ -96,8 +97,6 @@ fn json_lists_each_law_with_its_backing_and_its_tags_by_file_and_line() {
     let (dir, root) = project(&map, &FILES);
     let tag = format!("// @{}: stay-true\n", "law");
     crate::common::write(dir.path(), "alpha/a.rs", &format!("fn a() {{}}\n{tag}"));
-    studio_test_support::git(dir.path(), &["add", "-A"]);
-    studio_test_support::git(dir.path(), &["commit", "-q", "-m", "Tag"]);
     let out = run(&root, &["--json"]);
     let value: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(value["problems"].as_array().unwrap().len(), 0);

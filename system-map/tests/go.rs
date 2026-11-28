@@ -4,8 +4,8 @@
 use serde_json::{Value, json};
 
 use crate::common::{
-    assert_only_candidate_links_relaxed, assert_unsure_file_listed_and_link_unproven,
-    extractor_map, has, imports_json, pairs, repo, report, run, sites, write,
+    assert_only_candidate_links_relaxed, assert_unsure_file_listed_and_link_unproven, commit,
+    extractor_map, has, imports_json, pairs, repo, report, run, sites, track_all, write,
 };
 
 /// A map naming `go-imports` whose parts are `parts`, each an id with its paths, and whose import links are `links`.
@@ -396,8 +396,7 @@ fn worked(work: &[(&str, &str)]) -> system_map::Report {
     for (file, text) in work {
         write(dir.path(), file, text);
     }
-    studio_test_support::git(dir.path(), &["add", "-A"]);
-    studio_test_support::git(dir.path(), &["commit", "-q", "-m", "Work"]);
+    track_all(dir.path());
     report(&root)
 }
 
@@ -862,8 +861,8 @@ fn commit_mode_gives_the_edges_and_doubts_of_the_working_tree() {
         "app/main.go",
         "package main\n\nimport (\n\t\"example.com/x/sub\"\n\t\"example.com/app/lib\"\n)\n",
     );
-    studio_test_support::git(dir.path(), &["add", "-A"]);
-    studio_test_support::git(dir.path(), &["commit", "-q", "-m", "Lib"]);
+    track_all(dir.path());
+    commit(&root);
     let tree = run(&root, "check", &["--json"]);
     let commit = run(&root, "check", &["--json", "--commit", "HEAD"]);
     assert_eq!(
