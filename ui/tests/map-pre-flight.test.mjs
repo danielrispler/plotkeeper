@@ -17,6 +17,7 @@ const doc = {
   parts: [part("hook", "Hook"), part("core", "Core"), part("window", "Window")],
   actors: [],
   links: [],
+  zones: [],
   laws: [
     { id: "core-order", on: "core", backing: "trust", text: "Events apply in order." },
     { id: "core-pure", on: "core", backing: "check", text: "The core reads no file." },

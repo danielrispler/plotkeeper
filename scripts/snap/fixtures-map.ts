@@ -195,7 +195,8 @@ export const mapBriefPairLight = (): Fixture => {
 };
 /**
  * "Talks to" on Shell's sheet (spec #473): every link at either end, with its arrow, other end, kind and reason, and no other list of
- * links; the unratified run-time link carries Accept and Overturn on its row. On the map the Shell and Understanding pair is one line.
+ * links; the unratified run-time link carries Accept and Overturn on its row. On the map the Shell and Understanding pair is one line at rest,
+ * and with the sheet open each of Shell's links is drawn exactly beside the dimmed rest (spec #834).
  */
 export const mapTalksTo = (): Fixture =>
   mapOpened(`
@@ -228,8 +229,10 @@ export const mapTalksTo = (): Fixture =>
       if (!spawn.textContent.includes("spawn") || !spawn.textContent.includes("starts the daemon")) log("snap:fail the spawn row: " + spawn.textContent);
       if (!back.classList.contains("unratified") || !back.querySelector(".ratify-accept") || !back.querySelector(".ratify-overturn")) log("snap:fail the unratified row has no Accept and Overturn");
       if (sheet.querySelectorAll(".sheet-link.unratified").length !== 1) log("snap:fail a ratified link shows as unratified");
-      const lines = [...document.querySelectorAll("#map .map-links line.link")];
+      const lines = [...document.querySelectorAll("#map .map-links line.link:not(.focus)")];
       if (lines.length !== 10) log("snap:fail one line per pair: " + lines.length);
+      // Shell's sheet is open, so it is selected (spec #834): its 7 links drawn exactly, each alone, and the lines at rest dim.
+      if (document.querySelectorAll("#map .map-links line.focus").length !== 7 || lines.some((l) => !l.classList.contains("dim"))) log("snap:fail the selected part's focus lines");
       const pair = document.querySelector('#map .map-links [data-link~="understanding-shell"]');
       if (!pair || pair !== document.querySelector('#map .map-links [data-link~="shell-understanding"]')) log("snap:fail the pair is not one line");
       if (!document.querySelector("#map .map-links .link-mark.trust")) log("snap:fail the law on the pair's run-time link has no mark");
@@ -237,6 +240,49 @@ export const mapTalksTo = (): Fixture =>
     map_state: mapState({ source: pairFile, ratify: [{ pr: 334, kind: "link", id: "understanding-shell" }] }),
     snapDone: "talks to ok",
   });
+/**
+ * Closed zones (spec #834, ticket #839): Engine holds Core and Understanding, Terminals holds the daemon and the Workbench. Each is drawn
+ * closed, a part's size with its stacked edge, name, caption and part count, its parts not drawn, in the plates' reading order by its spot,
+ * which starts at the centre of its parts' saved spots. Every line ends at a zone: Shell's two links into Engine are one line, carrying the
+ * diamond of the law on one of them. Pointing at Engine draws its own links exactly, brighter, each with its id and its parts' ends, and
+ * dims the rest; the picture is taken with it pointed at.
+ */
+export const mapZones = (): Fixture => {
+  const file = JSON.parse(mapFile);
+  file.zones = [
+    { id: "engine", name: "Engine", caption: "Session state and summaries", purpose: "Turns events into state and writes what you read." },
+    { id: "terminals", name: "Terminals", caption: "Terminals, git and worktrees", purpose: "Owns the terminals and the repositories they work in." },
+  ];
+  const zoned: Record<string, string> = { core: "engine", understanding: "engine", daemon: "terminals", workbench: "terminals" };
+  for (const part of file.parts as { id: string; zone?: string }[]) if (zoned[part.id]) part.zone = zoned[part.id];
+  file.laws.push({ id: "summaries-asked", on: "shell-understanding", backing: "trust", text: "The Shell asks for a summary once a turn." });
+  return mapOpened(`
+      const ids = [...document.querySelectorAll("#map .plate")].map((plate) => plate.dataset.id).join();
+      if (ids !== "engine,plugins,hook,shell,window,terminals") log("snap:fail the plates' reading order: " + ids);
+      for (const [id, words] of [["engine", "EngineSession state and summaries2 parts"], ["terminals", "TerminalsTerminals, git and worktrees2 parts"]]) {
+        const plate = document.querySelector("#map .plate.zone[data-id=" + id + "]");
+        if (!plate) return log("snap:fail no closed plate for " + id);
+        if (plate.querySelector(".plate-open")?.textContent !== words) log("snap:fail " + id + "'s plate reads " + plate.querySelector(".plate-open")?.textContent);
+        const box = plate.getBoundingClientRect(), part = document.querySelector("#map .plate[data-id=shell]").getBoundingClientRect();
+        if (Math.round(box.width) !== Math.round(part.width) || Math.round(box.height) !== Math.round(part.height)) log("snap:fail " + id + " is not a part's size");
+        if (!getComputedStyle(plate).boxShadow.includes("8px 8px")) log("snap:fail " + id + " has no stacked edge");
+      }
+      if (document.querySelector('#map .plate[data-id="core"], #map .plate[data-id="daemon"]')) log("snap:fail a part inside a closed zone is drawn");
+      const line = (selector) => [...document.querySelectorAll("#map .map-links line" + selector)].map((l) => l.dataset.link).sort().join(" | ");
+      const rest = "agents-plugins | hook-shell | plugins-hook | shell-core shell-understanding | shell-daemon shell-workbench | shell-window | understanding-writer | workbench-github";
+      if (line(".link") !== rest) log("snap:fail the lines at rest: " + line(".link"));
+      if (document.querySelectorAll('#map .map-links .link-mark[data-mark="law:summaries-asked"]').length !== 1) log("snap:fail the rolled line lacks its member link's law");
+      document.querySelector("#map .plate[data-id=engine]").dispatchEvent(new PointerEvent("pointerenter"));
+      if (line(".focus") !== "shell-core | shell-understanding | understanding-writer") log("snap:fail Engine's focus lines: " + line(".focus"));
+      const exact = document.querySelector('#map .map-links .focus[data-link="shell-core"]');
+      if (exact?.dataset.from !== "shell" || exact?.dataset.mark !== "line:core|shell") log("snap:fail a focus line's ends: " + exact?.outerHTML);
+      if (line(".dim") !== rest) log("snap:fail the other lines are not dimmed: " + line(".dim"));
+      if (getComputedStyle(document.querySelector("#map .map-links .focus")).pointerEvents !== "none") log("snap:fail a line takes the pointer");
+      log("zones ok");`, {
+    map_state: mapState({ source: JSON.stringify(file) }),
+    snapDone: "zones ok",
+  });
+};
 // The stop-rule review (#314, #384): Studio has run 20 active days and merged 25 PRs, and the Map view was engaged with on one of them, so
 // the Map view fell below its threshold, and so did the history strip and "See the proof".
 // Pre-flight (#394) was run twice and three explain-back lines (#397) were written, so the review lists only the modules of project 2.
