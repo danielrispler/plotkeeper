@@ -126,8 +126,12 @@ function handle() {
   return bar;
 }
 
-/** The part whose sheet is open on the shown map, null with none. */
-export const sheetPart = () => (open && currentMap()?.project === open.project ? open.part : null);
+/** The plate whose sheet is open on the shown map, a part's or a zone's id, null with none. */
+export function sheetPlate(): string | null {
+  const project = currentMap()?.project;
+  if (open && open.project === project) return open.part;
+  return openedZone && openedZone.project === project ? openedZone.zone : null;
+}
 
 export function closeSheet() {
   const view = currentMap();
@@ -140,7 +144,7 @@ export function closeSheet() {
 // Fills the sheet slot for the open part (or empties it) and marks its plate.
 function drawSheet(view: MapView) {
   const slot = view.slots.sheet;
-  view.slots.canvas.querySelectorAll(".plate.open").forEach((plate) => plate.classList.remove("open"));
+  view.slots.canvas.querySelectorAll(".plate.open, .zone-frame.open").forEach((node) => node.classList.remove("open"));
   const zone = openedZone && openedZone.project === view.project ? view.doc.zones.find((each) => each.id === openedZone?.zone) : undefined;
   if (zone) return drawZoneSheet(view, zone);
   openedZone = null;
@@ -175,7 +179,6 @@ function drawSheet(view: MapView) {
 // The zone's sheet in the sheet slot, its plate or frame marked open.
 function drawZoneSheet(view: MapView, zone: Zone) {
   const slot = view.slots.sheet;
-  view.slots.canvas.querySelectorAll(".plate.open, .zone-frame.open").forEach((node) => node.classList.remove("open"));
   view.slots.canvas.querySelector(`.plate[data-id="${CSS.escape(zone.id)}"], .zone-frame[data-id="${CSS.escape(zone.id)}"]`)?.classList.add("open");
   const card = zoneSheetCard(view, zone, {
     show: showPart,
@@ -507,7 +510,7 @@ const hereAge = (from: number, now: number) => (now - from >= day ? `${Math.floo
  * the press of a "This session here" row (`story.ts`, so the sheet never imports the story and its clocks).
  */
 export type SheetDeps = {
-  besideSheet: (part: string) => void;
+  besideSheet: (plate: string) => void;
   panelShown: () => PanelContent | null;
   headline: (session: Session, index: number) => string | null;
   show: (index: number) => void;
@@ -644,6 +647,7 @@ export function startMapSheet(given: SheetDeps) {
     open = null;
     refreshing = null;
     openedZone = { project: view.project, zone: zone.id };
+    given.besideSheet(zone.id);
     logStop("map-action", view.project);
     drawSheet(view);
   });

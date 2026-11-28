@@ -267,6 +267,21 @@ test("a playing brief opens the zones it needs unsaved, draws its hops' and the 
   assert.deepEqual(saved(), []);
 });
 
+test("folding a zone saved open that a playing brief still holds open saves the fold and flies nothing; its frame folds when the brief closes", async () => {
+  const { setBrief } = await import("../../dist/map.js");
+  await showZones({ open: ["win"] });
+  calls.length = 0;
+  // The brief hops along sheet-hook, inside win.
+  setBrief(diffOf({}), { parts: [], links: ["sheet-hook"], marks: [] });
+  flown.length = 0;
+  press(get("map-body").querySelector('.zone-frame[data-id="win"]').querySelector(".zone-toggle"));
+  const frames = () => get("map-body").querySelectorAll(".zone-frame").map((frame) => frame.getAttribute("data-id"));
+  const saved = calls.filter(([command]) => command === "map_set_open").map(([, args]) => args);
+  assert.deepEqual([frames(), flown, saved], [["win"], [], [{ project: "/z", zone: "win", open: false }]]);
+  setBrief(null, null);
+  assert.deepEqual([frames(), shown.user.open], [[], []]);
+});
+
 test("the Map diff marks a zone New, Gone or Edited, closed or open, with its class and the word its button reads first; a gone zone's spot is not saved, and it has no +", async () => {
   const { setBrief } = await import("../../dist/map.js");
   await showZones({ open: ["srv"] });
@@ -283,4 +298,40 @@ test("the Map diff marks a zone New, Gone or Edited, closed or open, with its cl
   assert.equal(drawn[1].querySelector(".zone-toggle"), null, "a gone zone has no + to open");
   setBrief(null, null);
   assert.deepEqual(get("map-body").querySelectorAll(".plate-tag"), [], "closing the brief takes the marks away");
+});
+
+test("a zone's sheet stands among the overlays as a part's does: it takes the left panel's place, is reported open, marks only its plate or frame open, and is the zone's when a part's sheet is revealed from it", async () => {
+  /** @type {any} */ (globalThis).CSS = { escape: (/** @type {string} */ id) => id };
+  /** @type {any} */ (globalThis).HTMLElement ??= El;
+  const sheet = await import("../../dist/map-sheet.js");
+  /** @type {string[]} */
+  const beside = [];
+  sheet.startMapSheet({ besideSheet: (id) => beside.push(id), panelShown: () => null, headline: () => null, show() {} });
+  await showZones({ open: ["srv"] });
+  const frame = () => get("map-body").querySelector('.zone-frame[data-id="srv"]');
+  // Below 1007 px, or over the widened diff, the panel gives way to it (`besideSheet`), and `showPanel` closes it as it closes a part's.
+  frame().querySelector(".zone-head").listeners.click();
+  assert.deepEqual([beside, sheet.sheetPlate(), frame().classList.contains("open")], [["srv"], "srv", true]);
+  sheet.closeSheet();
+  assert.deepEqual([sheet.sheetPlate(), frame().classList.contains("open")], [null, false], "closing it takes the frame's open mark too");
+  // A part's sheet opened from it reveals the part, its first one too: the zone's sheet is the zone's, not its first part's. The map is
+  // 1400 px wide, with the panel to 300 px and the sheet from 1000 px; srv closed sits inside that band, server once srv opens does not.
+  const { onCamera } = await import("../../dist/map.js");
+  let moves = 0;
+  onCamera(() => moves++);
+  const sizes = { "map-canvas": { left: 0, right: 1400, width: 1400 }, "map-panel": { left: 0, right: 300, width: 300 }, "map-sheet": { left: 1000, right: 1400, width: 400 } };
+  const { getBoundingClientRect } = El.prototype;
+  El.prototype.getBoundingClientRect = function () {
+    const box = sizes[this.className] ?? (this === get("map-panel") ? sizes["map-panel"] : this === get("map-sheet") ? sizes["map-sheet"] : null);
+    return box ? { top: 0, bottom: 800, height: 800, ...box } : getBoundingClientRect.call(this);
+  };
+  Object.defineProperty(El.prototype, "clientWidth", { configurable: true, get() { return this.className === "map-canvas" ? 1400 : 0; } });
+  await showZones({});
+  get("map-body").querySelector('.plate.zone[data-id="srv"]').listeners.click();
+  assert.equal(moves, 0, "srv is in view");
+  const server = get("map-sheet").querySelectorAll(".sheet-zone-part")[0].querySelector("button");
+  server.listeners.click();
+  assert.deepEqual([sheet.sheetPlate(), moves > 0], ["server", true], "server is brought into view");
+  delete El.prototype.clientWidth;
+  El.prototype.getBoundingClientRect = getBoundingClientRect;
 });

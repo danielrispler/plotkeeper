@@ -97,7 +97,7 @@ let drawn = "";
 let scrub: Scrub | null = null;
 // The camera of `project`, made by the first draw of its map from its saved view; `openMap` of another project drops it.
 let rig: CameraRig | null = null;
-// The sheet's part the camera last revealed, so a later draw does not pan Daniel's view back to it.
+// The sheet's plate the camera last revealed, so a later draw does not pan Daniel's view back to it.
 let revealed: string | null = null;
 // The Map diff drawn on today's map (#640): set by a PR brief whose PR changed the map, for the whole brief; a scrub's past map draws without it.
 let diff: MapDiff | null = null;
@@ -315,13 +315,13 @@ export const mapEscape = () => void escapeMap(layers);
 /** The side area shows while any of its slots holds something; the tray floats on its own (#385). */
 export const syncSide = (slots: Omit<MapView["slots"], "canvas">) => {
   slots.side.hidden = ![slots.notPlaced, slots.runs, slots.sheet, slots.drawer].some((slot) => slot.childElementCount > 0);
-  // When a part's sheet opens, the camera pans just enough to show that part whole beside it, once per part, so a later draw never pans
-  // Daniel's view back; positions are never written here.
+  // When a part's or a zone's sheet opens, the camera pans just enough to show its plate whole beside it, once per plate, so a later draw
+  // never pans Daniel's view back; positions are never written here.
   const shown = view && view.slots === slots ? view : null;
   // A sheet opened or closed: the lines show the selected plate's own (spec #834, "Focus").
   const lines = shown?.slots.canvas.querySelector(".map-links");
   if (shown && lines) refocus(lines, shown);
-  const focus = shown ? (slots.sheet.querySelector<HTMLElement>("[data-part]")?.dataset.part ?? null) : null;
+  const focus = shown ? sheetOn(slots.sheet) : null;
   if (focus === revealed) return;
   revealed = focus;
   if (focus !== null) revealParts([focus]);
@@ -713,11 +713,14 @@ function drawEmpty(body: HTMLElement, state: MapState | null) {
 }
 
 
-// The plate whose own links are drawn exactly: the one pointed at, else the selected one, whose sheet is open (a part's, or a zone's).
-function focusOf(current: MapView): string | null {
-  const sheet = current.slots.sheet.querySelector<HTMLElement>("[data-part], [data-zone]");
-  return hovered ?? sheet?.dataset.part ?? sheet?.dataset.zone ?? null;
+// The plate whose sheet is in `slot`: a part's, or a zone's (whose card holds its parts' buttons, each with its `data-part`).
+function sheetOn(slot: HTMLElement): string | null {
+  const card = slot.querySelector<HTMLElement>("[data-part], [data-zone]");
+  return card?.dataset.part ?? card?.dataset.zone ?? null;
 }
+
+// The plate whose own links are drawn exactly: the one pointed at, else the selected one, whose sheet is open.
+const focusOf = (current: MapView): string | null => hovered ?? sheetOn(current.slots.sheet);
 
 /**
  * The links as lines from rim to rim (spec #473), every part end drawn as its zone (spec #834, "Lines"): one line per pair of ends drawn,
@@ -780,11 +783,13 @@ const gathered = (each: { lines: Element[]; marks: Element[] }[]) => ({ lines: e
 // zone is its line at rest already; a part in a zone still closed is drawn as its zone. Like a focus line it stays bright (`style.css`).
 function exactNodes(view: MapView) {
   return gathered(view.doc.links.flatMap((link) => {
-    if (!view.exact.has(link.id) || !(link.from in view.zoneOf || link.to in view.zoneOf)) return [];
+    if (!drawnExactly(view, link)) return [];
     const tag = lineTag(view.diff, link.from, link.to);
     return [linkAlone(view, link, drawnAs(view.zoneOf, link.from, view.open), drawnAs(view.zoneOf, link.to, view.open), `link exact${tag ? ` d-${tag}` : ""}`)];
   }));
 }
+
+const drawnExactly = (view: MapView, link: MapLink) => view.exact.has(link.id) && (link.from in view.zoneOf || link.to in view.zoneOf);
 
 // Where a line between the plates of `from` and `to` runs, rim to rim; null while either has no spot.
 function rims(view: MapView, from: string, to: string) {
@@ -794,9 +799,13 @@ function rims(view: MapView, from: string, to: string) {
 const ends = ({ a, b }: { a: Point; b: Point }) => ({ x1: String(a.x), y1: String(a.y), x2: String(b.x), y2: String(b.y) });
 const markOf = (from: string, to: string) => `line:${[from, to].sort().join("|")}`;
 
-// The focused plate's own links, each a line of its own; its marks are in class `focus` too, so a refocus takes them with the lines.
+// The focused plate's own links, each a line of its own; its marks are in class `focus` too, so a refocus takes them with the lines. A link
+// a playing brief draws exactly keeps its laws' diamonds on that line only.
 function focusNodes(view: MapView, focus: string | null) {
-  return gathered(focusLines(view.doc.links, view.zoneOf, focus, view.open).map(({ link, from, to }) => linkAlone(view, link, from, to, "link focus", "focus")));
+  return gathered(focusLines(view.doc.links, view.zoneOf, focus, view.open).map(({ link, from, to }) => {
+    const drawn = linkAlone(view, link, from, to, "link focus", "focus");
+    return drawnExactly(view, link) ? { lines: drawn.lines, marks: [] } : drawn;
+  }));
 }
 
 // The focus moved (a plate pointed at or left, a sheet opened or closed): only the focus lines and their marks are drawn again and the rest
@@ -849,7 +858,7 @@ function placeAll(state: MapState, doc: LoadedMap, past: Scrub | null, shown: Ma
     const parts = doc.parts.flatMap((part) => (of[part.id] === zone.id ? [part.id] : []));
     return { id: zone.id, parts, ...insideSpots(parts, points(state.user.inside?.[zone.id])) };
   });
-  const zones = placedInside.map(({ id, at }) => ({ id, inside: at }));
+  const zones = placedInside.map(({ id, parts, at }) => ({ id, parts, inside: at }));
   const { at, save } = placement(items, doc.links, saved, past ? [...items, ...zones].map((item) => item.id) : ghosts, zones);
   if (Object.keys(save).length) {
     // Saved the first time they are placed, so they never move again on their own.
@@ -1098,7 +1107,8 @@ function drawMap(body: HTMLElement, state: MapState, doc: LoadedMap, past: Scrub
   if (kept) nodes.get(kept)?.querySelector<HTMLElement>(".plate-open")?.focus({ preventScroll: true });
   fit();
   drawLinks(links, current);
-  if (flying) fly(flying.zone, flying.opening, current, nodes);
+  // A fold a playing brief still holds open flies nothing: the frame folds when the brief closes.
+  if (flying && current.open.has(flying.zone) === flying.opening) fly(flying.zone, flying.opening, current, nodes);
   flying = null;
   view = current;
   rig ??= cameraRig(state.user.view ?? unmoved);

@@ -698,7 +698,7 @@ test("a brief opens the zones holding what it lights, its hops' ends and every M
       { id: "page-server", from: "page", to: "server" }, { id: "install-sheet", from: "install", to: "sheet" }, { id: "hook-page", from: "hook", to: "page" },
       { id: "a-b", from: "a", to: "b" }, { id: "server-install", from: "server", to: "install" }, { id: "agents-page", from: "agents", to: "page" },
     ],
-    laws: [{ id: "hook-law", on: "hook" }, { id: "ab-law", on: "a-b" }],
+    laws: [{ id: "hook-law", on: "hook" }, { id: "ab-law", on: "a-b" }, { id: "is-law", on: "install-sheet" }],
   };
   const none = { parts: [], links: [], marks: [] };
   const diff = (extra) => ({ parts: {}, lines: [], laws: {}, ...extra });
@@ -712,7 +712,10 @@ test("a brief opens the zones holding what it lights, its hops' ends and every M
     ["a diff's line, drawn exactly", none, diff({ lines: [{ ends: ["a", "b"], change: "added" }] }), { open: ["etc"], exact: ["a-b"] }],
     ["a diff's law on a part", none, diff({ laws: { "hook-law": "added" } }), { open: ["win"], exact: [] }],
     ["Ratify rows' marks", { ...none, marks: ["part:a", "line:install|sheet", "zone:srv", "actor:agents"] }, null, { open: ["etc", "srv", "win"], exact: ["install-sheet"] }],
-    ["a Ratify row's law on a link", { ...none, marks: ["law:ab-law"] }, null, { open: ["etc"], exact: [] }],
+    // A law on a link inside one zone has no line at rest to carry its diamond, so its link is drawn exactly; one across zones rides its line.
+    ["a Ratify row's law on a link inside one zone", { ...none, marks: ["law:ab-law"] }, null, { open: ["etc"], exact: ["a-b"] }],
+    ["a diff's law on a link inside one zone", none, diff({ laws: { "ab-law": "edited" } }), { open: ["etc"], exact: ["a-b"] }],
+    ["a Ratify row's law on a link across zones", { ...none, marks: ["law:is-law"] }, null, { open: ["srv", "win"], exact: [] }],
   ];
   for (const [name, needs, shown, want] of cases) {
     const got = briefZones(doc, zoneOf, shown, needs);
