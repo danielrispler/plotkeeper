@@ -697,6 +697,11 @@ button.tray-row { display: block; width: 100%; font: inherit; color: inherit; te
 .plate.tier-black-box .plate-caption { color: var(--faint); }
 /* A zone's closed plate (spec #834): a part's size on a stack of two plates, its part count under the caption, and no tier. */
 .plate.zone { padding-block: var(--sp-4); box-shadow: inset 0 0 0 var(--hair) var(--plate-edge), var(--zone-stack), var(--shadow); }
+/* A closed zone's rolled-up marks keep its stacked edge (#843). */
+.plate.zone.fog-thick { box-shadow: inset 0 0 0 var(--hair) var(--mist), var(--zone-stack), var(--shadow); }
+.plate.zone.broken { box-shadow: inset 0 0 0 var(--hair) var(--conflict), var(--zone-stack), var(--shadow); }
+.plate.zone.turn-lit { box-shadow: inset 0 0 0 var(--hair) var(--ring-warm), 0 0 0 var(--sp-2) color-mix(in srgb, var(--ring-warm) 35%, transparent), var(--zone-stack), var(--shadow); }
+.plate.zone.broken.turn-lit { box-shadow: inset 0 0 0 var(--hair) var(--conflict), 0 0 0 var(--sp-2) color-mix(in srgb, var(--ring-warm) 35%, transparent), var(--zone-stack), var(--shadow); }
 .plate.zone.open { box-shadow: inset 0 0 0 var(--hair) var(--ring-warm), var(--zone-stack), var(--shadow); }
 .plate-count { font-size: var(--size-xs); line-height: 1.3; color: var(--faint); }
 /* A zone's + and − (ticket #840): a small square of its own in the closed plate's or the open header's top right corner; a closed zone's
@@ -706,6 +711,7 @@ button.tray-row { display: block; width: 100%; font: inherit; color: inherit; te
                    box-shadow: inset 0 0 0 var(--hair) var(--plate-edge); touch-action: manipulation; }
 .btn.zone-toggle:hover:not(:disabled, [aria-disabled="true"]) { color: var(--fg); }
 .plate.zone .plate-marks { right: calc(var(--sp-4) + var(--zone-toggle) + var(--sp-3)); }
+.plate.zone .plate-chips { bottom: calc(-1 * var(--sp-7)); } /* clear of the part count */
 .plate.zone .btn.plate-open { padding-inline-end: calc(var(--zone-toggle) + var(--sp-3)); }
 /* An open zone's frame (ticket #840), centred on the zone's spot, under the lines and its parts' plates, which are drawn over it; its header
    is the handle a drag moves it by, and the rest of it is the map's, so a drag there pans. */

@@ -1,0 +1,183 @@
+// A closed zone's marks (spec #834, ticket #843): the mist, one session badge or the spotlit session's chip, the footprint brackets, the
+// broken-law dot and rim, a story turn's light and pre-flight's frame roll up from its parts; opening the zone moves each to the parts and
+// the frame carries none, folding it brings them back. Drawn whole on the tests' small DOM (`dom.mjs`).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { El, fakeDocument, tauri } from "./dom.mjs";
+
+const els = new Map();
+const get = (id) => {
+  if (!els.has(id)) els.set(id, Object.assign(new El("div"), { hidden: false }));
+  return els.get(id);
+};
+const body = { classList: { contains: () => true, add() {}, remove() {}, toggle() {} } };
+globalThis.document = fakeDocument({ getElementById: get, body, createElementNS: (_ns, tag) => new El(tag) });
+globalThis.history = /** @type {any} */ ({ replaceState() {} });
+globalThis.location = /** @type {any} */ ({ hash: "", pathname: "/", search: "" });
+globalThis.matchMedia = /** @type {any} */ (() => ({ matches: false }));
+El.prototype.animate = () => {};
+
+const part = (id, zone) => ({ id, name: id, caption: "", purpose: "", holds: [], tier: "core", paths: [], ...(zone ? { zone } : {}) });
+// srv holds server and install, win holds sheet and hook; page stands alone.
+const source = JSON.stringify({
+  version: 2,
+  zones: [
+    { id: "srv", name: "Server crate", caption: "The Rust server", purpose: "Serves the page." },
+    { id: "win", name: "Window", caption: "The page", purpose: "Draws the map." },
+  ],
+  parts: [part("server", "srv"), part("install", "srv"), part("sheet", "win"), part("hook", "win"), part("page")],
+  actors: [],
+  links: [],
+  laws: [],
+});
+const now = Date.now();
+const file = (path) => ({ root: "/z", path, from: null, added: 1, removed: 0, agent: null });
+const turn = (paths) => ({ started_at: now - 1000, ended_at: now - 500, prompt: "", id: null, message: null, checks: [], listed: [], files: { files: paths.map(file), merged: 0 } });
+const session = (id, state, paths) => /** @type {any} */ ({
+  id, state, name: `session ${id}`, cwd: "/z", project: "/z", asker: null, agents: [], turns: [turn(paths)], last_step: null,
+  capabilities: { turn_trees: true }, identity: { name: `identity ${id}` }, unseen: false,
+});
+// Two sessions on the zones' parts: `a` (running) on server and page, `b` (needs you) on server and sheet, `c` (running) on hook only.
+const sessions = [session("a", "running", ["s/server.rs", "p/page.ts"]), session("b", "needs_you", ["s/server.rs", "w/sheet.ts"])];
+const placement = { "s/server.rs": ["server"], "p/page.ts": ["page"], "w/sheet.ts": ["sheet"], "w/hook.ts": ["hook"], "s/install.rs": ["install"] };
+
+/** @type {any} */
+let shown;
+const states = (user, extra = {}) => ({
+  project: "/z", status: "loaded", source, from: "default-branch", pending: null, problems: [], reference: null, commit: null, note: null,
+  user: { tiers: {}, positions: { srv: [500, 200], win: [1200, 200], page: [500, 600] }, ...user },
+  fog: {}, ci: null, ready: [], ratify: [], runs: { paused: null, runs: [] }, stale: {}, stale_why: {}, catch_ups: {}, ...extra,
+});
+const press = (button) => button.listeners.click({ stopPropagation() {}, detail: 1 });
+const { startMap, openMap } = await import("../../dist/map.js");
+await import("../../dist/map-pre-flight.js");
+const { startMapAgents, hoverAgents, lightTurn } = await import("../../dist/map-agents.js");
+let liveSessions = sessions;
+const placed = placement;
+tauri([], () => null);
+/** @type {any} */ (globalThis.window).__TAURI__.event = { listen: async () => () => {} };
+const page = /** @type {any} */ (globalThis.window);
+Object.assign(page, { addEventListener() {} });
+startMap({ selectedProject: () => null, removeProject() {}, shown() {} });
+startMapAgents({ sessions: () => liveSessions, select() {}, briefOpen: () => false, name: (s) => s.name, line: () => "editing", placed() {} });
+
+// Draws the map with the state, and settles the placement; gives the canvas.
+async function show(user, extra, sessionsNow = sessions) {
+  liveSessions = sessionsNow;
+  shown = states(user, extra);
+  tauri([], (command) => (command === "map_state" ? shown : command === "map_place" ? placed : null));
+  page.__TAURI__.event = { listen: async () => () => {} };
+  openMap("/z");
+  await settle();
+  return get("map-body").querySelector(".map-canvas") ?? get("map-body");
+}
+const settle = () => new Promise((done) => setTimeout(done, 30));
+const canvas = () => get("map-body");
+const zonePlate = (id) => canvas().querySelectorAll(".plate.zone").find((p) => p.getAttribute("data-id") === id);
+const plate = (id) => canvas().querySelectorAll(".plate").find((p) => p.getAttribute("data-id") === id);
+const frame = (id) => canvas().querySelectorAll(".zone-frame").find((p) => p.getAttribute("data-id") === id);
+const classes = (node) => (node?.className ?? "").split(/\s+/);
+const toggle = (node) => node.querySelector(".zone-toggle");
+// Opens srv, then folds it, with the marks read at each step.
+async function cycle(read) {
+  const closed = read();
+  press(toggle(zonePlate("srv")));
+  await settle();
+  const open = read();
+  press(toggle(frame("srv")));
+  await settle();
+  return { closed, open, folded: read() };
+}
+
+test("the mist: a closed zone shows thin or thick fog by its thickest part, its parts carry their own once open, and the frame none", async () => {
+  await show({}, { fog: { server: "thin", sheet: "thick", hook: "thin" } });
+  const fog = () => ["srv", "win"].map((id) => (frame(id) ? "frame" : classes(zonePlate(id)).filter((c) => c.startsWith("fog-")).join()));
+  const marks = await cycle(() => [fog(), classes(plate("server")).filter((c) => c.startsWith("fog-")).join(), classes(frame("srv")).filter((c) => c.startsWith("fog-")).join()]);
+  assert.deepEqual(marks.closed, [["fog-thin", "fog-thick"], "", ""]);
+  assert.deepEqual(marks.open, [["frame", "fog-thick"], "fog-thin", ""]);
+  assert.deepEqual(marks.folded, marks.closed);
+});
+
+test("the broken-law dot and rim: a closed zone with a part whose law broke carries both; open, the part does and the frame does not", async () => {
+  await show({}, { ci: { status: "broken", run_url: null, commit: null, earlier: false, parts: ["install"] } });
+  const read = () => [classes(zonePlate("srv")).includes("broken"), Boolean(zonePlate("srv")?.querySelector(".law-broken")), classes(zonePlate("win")).includes("broken"), classes(plate("install")).includes("broken"), classes(frame("srv")).includes("broken")];
+  const marks = await cycle(read);
+  assert.deepEqual(marks.closed, [true, true, false, false, false]);
+  assert.deepEqual(marks.open, [false, false, false, true, false]);
+  assert.deepEqual(marks.folded, marks.closed);
+});
+
+test("pre-flight's dashed frame and word: a closed zone holding a predicted or picked part carries them, and the part once it is open", async () => {
+  await show({}, { pre_flight: { issue: 1, title: "t", parts: ["hook"], predicted: false, at: 1 } });
+  const read = () => [classes(zonePlate("win")).includes("predicted"), zonePlate("win")?.querySelector(".plate-predicted")?.textContent ?? null, classes(zonePlate("srv")).includes("predicted")];
+  const closed = read();
+  assert.deepEqual(closed, [true, "picked", false]);
+  press(toggle(zonePlate("win")));
+  await settle();
+  assert.deepEqual([frame("win") !== undefined, classes(frame("win")).includes("predicted"), classes(plate("hook")).includes("predicted"), classes(plate("sheet")).includes("predicted")], [true, false, true, false]);
+  press(toggle(frame("win")));
+  await settle();
+  assert.deepEqual(read(), closed);
+});
+
+test("one session badge: the count of distinct sessions on any part, accented when one needs Daniel, on the closed zone only; Tab reaches it after the +/−", async () => {
+  await show({});
+  const badge = (node) => node?.querySelector(".session-badge");
+  const read = () => [badge(zonePlate("srv"))?.textContent ?? null, classes(badge(zonePlate("srv"))).includes("needs-you"), badge(zonePlate("win"))?.textContent ?? null, badge(plate("server"))?.textContent ?? null, badge(frame("srv")) ?? null];
+  const marks = await cycle(read);
+  // a and b both touch server: one badge counting two sessions, not four marks; win holds sheet only, touched by b.
+  assert.deepEqual(marks.closed, ["2", true, "1", null, null]);
+  assert.deepEqual(marks.open, [null, false, "1", "2", null]);
+  assert.deepEqual(marks.folded, marks.closed);
+  const order = zonePlate("srv").querySelectorAll("button").map((b) => b.getAttribute("data-key") ?? (b.className.includes("session-badge") ? "badge" : ""));
+  assert.deepEqual(order, ["zone srv", "zone-toggle srv", "badge"]);
+  // Its press opens the list a part's badge opens, of the zone's sessions.
+  press(badge(zonePlate("srv")));
+  assert.deepEqual(get("map-badge-list").querySelectorAll(".session-pick").map((row) => row.dataset.session), ["b", "a"]);
+});
+
+test("the footprint brackets: a closed zone shows firm when any of its parts is in the spotlit session's latest turn, faint when it holds only older ones", async () => {
+  const older = session("a", "running", ["s/server.rs"]);
+  older.turns = [turn(["s/install.rs"]), turn(["w/sheet.ts"])];
+  await show({}, {}, [older]);
+  hoverAgents("a");
+  const read = () => [classes(zonePlate("srv")).filter((c) => c.startsWith("foot-")).join(), classes(zonePlate("win")).filter((c) => c.startsWith("foot-")).join(), classes(frame("win")).filter((c) => c.startsWith("foot-")).join(), classes(plate("install")).filter((c) => c.startsWith("foot-")).join()];
+  const marks = await cycle(read);
+  assert.deepEqual(marks.closed, ["foot-faint", "foot-firm", "", ""]);
+  assert.deepEqual(marks.open, ["", "foot-firm", "", "foot-faint"]);
+  assert.deepEqual(marks.folded, marks.closed);
+  hoverAgents(null);
+});
+
+test("the spotlight: a closed zone holding a part of the spotlit session's latest turn shows its chip in place of its badge, with its line when the home part is inside; other badges dim", async () => {
+  await show({});
+  hoverAgents("a");
+  await settle();
+  const chip = (node) => node?.querySelector(".spot-chip") ?? null;
+  const read = () => [Boolean(chip(zonePlate("srv"))), chip(zonePlate("srv"))?.querySelector(".spot-chip-line")?.textContent ?? null, zonePlate("srv")?.querySelector(".session-badge") ?? null, zonePlate("win")?.querySelector(".session-badge")?.className.includes("dim") ?? null, Boolean(chip(plate("server"))), chip(plate("server"))?.querySelector(".spot-chip-line")?.textContent ?? null, chip(plate("page"))?.querySelector(".spot-chip-line")?.textContent ?? null, Boolean(chip(frame("srv")))];
+  const marks = await cycle(read);
+  // a's latest turn is server (inside srv) and page; srv comes first in reading order, so its home part, server, holds the line. win's badge
+  // needs Daniel (b) and is not dimmed.
+  assert.deepEqual(marks.closed, [true, "editing", null, false, false, null, null, false]);
+  assert.deepEqual(marks.open, [false, null, null, false, true, "editing", null, false]);
+  assert.deepEqual(marks.folded, marks.closed);
+  hoverAgents(null);
+});
+
+test("a story turn's light: a closed zone takes turn-lit when the turn lit any of its parts, and the part once open, never the frame", async () => {
+  await show({});
+  lightTurn(sessions[1].turns[0]);
+  const read = () => [classes(zonePlate("srv")).includes("turn-lit"), classes(zonePlate("win")).includes("turn-lit"), classes(plate("server")).includes("turn-lit"), classes(frame("srv")).includes("turn-lit")];
+  const marks = await cycle(read);
+  assert.deepEqual(marks.closed, [true, true, false, false]);
+  assert.deepEqual(marks.open, [false, true, true, false]);
+  assert.deepEqual(marks.folded, marks.closed);
+  lightTurn(null);
+});
+
+test("no law diamonds, staleness band or tier on a closed zone", async () => {
+  await show({}, { stale: { server: 2 }, stale_why: { server: "x" } });
+  const plateNode = zonePlate("srv");
+  assert.equal(classes(plateNode).some((c) => c.startsWith("tier-") || c.startsWith("stale")), false);
+  assert.equal(plateNode.querySelector(".law-mark"), null);
+});

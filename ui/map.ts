@@ -882,10 +882,17 @@ const partsOf = (current: MapView, zone: string) => current.doc.parts.filter((pa
 // and a press that is not a drag runs `onZoneClick`'s.
 function zoneNode(zone: Zone, current: MapView, links: SVGElement, fit: () => void): HTMLElement {
   const parts = partsOf(current, zone.id);
-  const plate = text("div", "", "plate zone");
+  // Its parts' fog and broken laws roll up (#843): the thickest mist and one dot; none on a past commit's map.
+  const mists = current.scrub ? [] : parts.flatMap((part) => current.state.fog?.[part.id] ?? []);
+  const mist = mists.includes("thick") ? "thick" : mists[0];
+  const plate = text("div", "", `plate zone${mist ? ` fog-${mist}` : ""}`);
   plate.dataset.id = zone.id;
   plate.dataset.mark = `zone:${zone.id}`;
   const [fog, marks, chips] = [text("div", "", "plate-fog"), text("div", "", "plate-marks"), text("div", "", "plate-chips")];
+  if (!current.scrub && parts.some((part) => brokenParts(current.state.ci).has(part.id))) {
+    marks.append(brokenMark(zone.id));
+    plate.classList.add("broken");
+  }
   const open = sheetButton(zone, parts.length);
   plate.append(fog, open, ...(current.scrub ? [] : [zoneToggle(zone, true)]), marks, chips);
   const context: ZoneContext = { view: current, zone, parts, plate, fog, marks, chips };

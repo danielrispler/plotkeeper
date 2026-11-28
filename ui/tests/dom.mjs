@@ -82,7 +82,22 @@ class StandIn {
       typeof name === "string" && this.hasAttribute(dataName(name)) ? { value: this.getAttribute(dataName(name)), enumerable: true, configurable: true, writable: true } : undefined,
   });
   style = {};
-  classList = { add() {}, remove() {}, toggle() {}, contains: () => false };
+  // Reads and writes `className`, so a class a draw adds or drops is seen by `.cls` selectors and by tests.
+  classList = {
+    contains: (/** @type {string} */ name) => this.className.split(/\s+/).includes(name),
+    add: (/** @type {string[]} */ ...names) => {
+      for (const name of names) if (!this.classList.contains(name)) this.className = `${this.className} ${name}`.trim();
+    },
+    remove: (/** @type {string[]} */ ...names) => {
+      this.className = this.className.split(/\s+/).filter((one) => one && !names.includes(one)).join(" ");
+    },
+    toggle: (/** @type {string} */ name, /** @type {boolean | undefined} */ force) => {
+      const on = force ?? !this.classList.contains(name);
+      if (on) this.classList.add(name);
+      else this.classList.remove(name);
+      return on;
+    },
+  };
   className = "";
   constructor(tag, attrs = {}, children = []) {
     this.tag = tag;
