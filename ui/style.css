@@ -737,9 +737,10 @@ body.panel-open .map-empty { inset-inline-start: calc(var(--inset) + var(--panel
 .map-scan-note { margin: 0; font-size: var(--size-small); color: var(--muted); }
 .map-scan-pick { min-width: 0; font: inherit; font-size: var(--size-small); color: var(--fg); background: var(--raised); border: var(--hair) solid var(--field-edge);
                  border-radius: var(--radius-small); padding: var(--sp-1) var(--sp-2); }
-/* The card over the plates (#753): centred on the canvas, its button the one strong thing on the screen. */
-.map-scan.scan-card { grid-template-columns: minmax(0, 1fr); }
-.map-scan-card { position: absolute; inset-block-start: 50%; inset-inline-start: 50%; translate: -50% -50%; width: min(26rem, calc(100% - 2 * var(--sp-5)));
+/* The card above the plates (#753): centred, in its own row, so it covers no plate; its button the one strong thing on the screen. */
+.map-scan.scan-card { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+.map-scan.scan-card .map-scan-canvas { grid-row: 2; }
+.map-scan-card { grid-row: 1; justify-self: center; margin-block-start: var(--sp-6); width: min(26rem, calc(100% - 2 * var(--sp-5)));
   align-items: center; gap: var(--sp-3); padding: var(--sp-6); overflow: visible; text-align: center; border-radius: var(--radius);
   background: var(--surface); border: var(--hair) solid var(--line); box-shadow: var(--shadow); }
 .map-scan-card .map-empty-title { font-size: 1.3em; text-wrap: balance; }
@@ -814,6 +815,8 @@ body.panel-open .map-empty { inset-inline-start: calc(var(--inset) + var(--panel
 body.panel-open .map-scan { inset-inline-start: calc(var(--inset) + var(--panel-w)); }
 body.narrow .map-scan { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
 body.narrow .map-scan-panel { max-block-size: 50vh; padding-inline: var(--map-gutter); }
+body.narrow .map-scan.scan-card { grid-template-rows: auto minmax(0, 1fr); }
+body.narrow .map-scan-card { max-block-size: none; padding-inline: var(--sp-6); }
 /* A fresh install (#386): one calm line and the install docs, quiet. */
 .map-install { font-size: var(--size-small); color: var(--muted); text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: var(--halo); }
 .map-install:hover { color: var(--fg); }

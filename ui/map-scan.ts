@@ -1,6 +1,6 @@
 // The scan screen (spec danielrispler/plotkeeper#753, "The free scan"; tickets #760, #761): a git repository with no map opens on its free scan. The
 // proposed parts are grey plates, each with its folder and file count, with no fog, badges or footprints, and the import links the readers
-// computed are lines between them, under a card: the title, one line, Draft the map with its recommendation, and two drawers' openers.
+// computed are lines between them, below a card: the title, one line, Draft the map with its recommendation, and two drawers' openers.
 // The Adjust drawer holds the skeleton's optional edits (the folders with no code and the copies to leave out, the loose code to give a part by
 // top-level folder, and the folders left out); the other holds the copy-prompt for another agent. A plate's press opens its
 // Merge into… and Split by subfolders. Each edit goes to the server, which computes the lines again (`map_scan_edit`); its answer redraws the
@@ -358,7 +358,7 @@ function adjustBody(state: MapState, doc: Doc, scan: MapScan, acts: ScanActs): N
   return nodes;
 }
 
-// The card over the plates (#753): the title, one line, Draft the map with its recommendation, and the two drawers' openers; without
+// The card above the plates (#753): the title, one line, Draft the map with its recommendation, and the two drawers' openers; without
 // `claude` the copy-prompt's opener leads (story 12) and Draft the map is muted.
 function panelOf(state: MapState, doc: Doc, scan: MapScan, acts: ScanActs): HTMLElement {
   const panel = text("aside", "", "map-scan-panel map-scan-card");

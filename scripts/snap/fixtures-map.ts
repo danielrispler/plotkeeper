@@ -862,10 +862,11 @@ export const mapScan = (): Fixture =>
       copy.click();
       await wait(150);
       if (window.__copied !== prompt.textContent) log("snap:fail the clipboard holds " + JSON.stringify(window.__copied) + ", not the prompt");
-      // The card sits over the dimmed plates, the drawers closed until pressed.
+      // The card sits above the plates, centred, the drawers closed until pressed.
       const card = screen.querySelector(".map-scan-card");
       const box = card?.getBoundingClientRect();
       if (!box || Math.abs((box.left + box.right) / 2 - (area.left + area.right) / 2) > 2) log("snap:fail the card is not centred on the canvas");
+      if (!(box.bottom <= area.top + 1)) log("snap:fail the card covers the canvas, so a plate may sit under it");
       if (screen.querySelector(".map-scan-drawer:popover-open")) log("snap:fail a drawer is open before any press");
       if (draft.compareDocumentPosition(card.querySelector(".map-scan-links")) & Node.DOCUMENT_POSITION_PRECEDING) log("snap:fail the drawers' openers come before Draft the map");
       frame("on the scan");
