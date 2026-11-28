@@ -573,6 +573,8 @@ export const mapBroken = (open: "none" | "sheet" | "proof" | "log"): Fixture => 
       if (!code || !code.textContent.includes("@law: wire-types-agree")) return log("snap:fail the proof drawer does not show the tag");
       const jumps = [...document.querySelectorAll("#map-drawer .drawer-jump")].map((b) => b.textContent);
       if (jumps.length) log("snap:fail the proof has jumps out of the page: " + jumps);
+      const side = document.querySelector(".map-side");
+      if (side.scrollWidth > side.clientWidth) log("snap:fail the side column scrolls sideways: " + side.scrollWidth + " > " + side.clientWidth);
       document.dispatchEvent(new KeyboardEvent("keydown", { code: "Escape", key: "Escape", bubbles: true }));
       await wait(100);
       if (document.querySelector("#map-drawer .drawer") || !document.querySelector("#map-sheet .sheet")) log("snap:fail the first Esc did not close the drawer alone");
@@ -600,7 +602,7 @@ export const mapBroken = (open: "none" | "sheet" | "proof" | "log"): Fixture => 
       log("broken " + marked.join());`, {
     map_state: mapState({ ci: brokenCi }),
     map_place: busyPlace(),
-    map_proof: [{ file: "workbench/tests/wire.rs", line: 11, test: "wire_types_match", first: 11, snippet: "// @law: wire-types-agree\n#[test]\nfn wire_types_match() {\n    studio_test_support::assert_wire_types_agree();\n}" }],
+    map_proof: [{ file: "workbench/tests/wire.rs", line: 11, test: "studio_workbench::wire::the_wire_types_the_server_sends_match_the_types_the_page_reads_for_every_command", first: 11, snippet: "// @law: wire-types-agree\n#[test]\nfn wire_types_match() {\n    studio_test_support::assert_wire_types_agree();\n}" }],
   });
   return { ...f, sessions, selected: { session: sessions[6], agent: null } };
 };
