@@ -4,6 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import { El, fakeDocument } from "./dom.mjs";
 import { row, projectHead } from "../../dist/list.js";
 import * as dom from "../../dist/dom.js";
@@ -11,6 +12,8 @@ import { hintOf } from "../../dist/dom.js";
 import { showPalette } from "../../dist/palette.js";
 import { showToast } from "../../dist/toast.js";
 import { checkElement, foldedTurn } from "../../dist/story.js";
+// The window loads marked as a plain script from `vendor/`; a folded line draws its Headline with it.
+globalThis.marked = createRequire(import.meta.url)("marked");
 import { studio } from "../../dist/state.js";
 
 // The stand-in page: elements by id, as the shell's index.html has them.

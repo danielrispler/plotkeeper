@@ -12,6 +12,16 @@ class TextNode {
   }
 }
 
+// What an element's `innerHTML` was set to (no parser here): one child holding the markup, whose text is the markup's, tags dropped and
+// entities read, so the text a browser would show is the element's `textContent`, and moving the child moves the markup with it.
+const decoded = { "&lt;": "<", "&gt;": ">", "&quot;": '"', "&#39;": "'", "&amp;": "&" };
+class MarkupNode extends TextNode {
+  constructor(html) {
+    super(html.replace(/<[^>]*>/g, "").replace(/&(lt|gt|quot|#39|amp);/g, (entity) => decoded[entity]));
+    this.html = html;
+  }
+}
+
 const node = (item) => (typeof item === "string" ? new TextNode(item) : item);
 
 // Whether `el` fits `selector`: a comma list of compounds, each a tag or `*`, then any `.class`, `[name]`, `[name="value"]` and
@@ -168,6 +178,14 @@ class StandIn {
   }
   set textContent(value) {
     this.childNodes = [new TextNode(value)];
+  }
+  // The markup this element holds, as it was set; undefined while it holds none.
+  get innerHTML() {
+    const markup = this.childNodes.filter((c) => c instanceof MarkupNode);
+    return markup.length ? markup.map((c) => c.html).join("") : undefined;
+  }
+  set innerHTML(html) {
+    this.replaceChildren(new MarkupNode(html));
   }
   get text() {
     return this.childNodes.map((c) => c.text).join("");

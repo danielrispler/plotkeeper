@@ -159,6 +159,25 @@ test("a folded turn's line holds the prompt and Headline, and a mark for a faile
   assert.equal(foldedLine({ prompt: "", checks: [] }, null).prompt, "No prompt");
 });
 
+// #820, item E: the folded line draws its Headline's Markdown, code as code and bold as bold, and a link as its text, so pressing the
+// line only unfolds the turn.
+test("a folded turn's line draws its Headline's Markdown, with no link", () => {
+  studio.selection = null;
+  const rows = [
+    { headline: "**#806** merged; `ui/story.ts` changed", words: "#806 merged; ui/story.ts changed", marks: ["<strong>#806</strong>", "<code>ui/story.ts</code>"] },
+    { headline: "Opened [the PR](https://e.com/pr/1) for `a.rs`", words: "Opened the PR for a.rs", marks: ["<code>a.rs</code>"] },
+  ];
+  for (const { headline, words, marks } of rows) {
+    const turn = { id: null, prompt: "Fix it", message: headline, checks: [] };
+    const node = foldedTurn(/** @type {import("../../dist/types.js").Session} */ ({ id: "s" }), /** @type {import("../../dist/story.js").FeedTurn} */ (/** @type {unknown} */ ({ index: 0, turn, cards: [] })));
+    const line = node.querySelector(".headline-text");
+    const markup = every(line).map((each) => each.innerHTML ?? "").join("");
+    assert.equal(line.textContent, words, headline);
+    for (const mark of marks) assert.ok(markup.includes(mark), `${headline} draws ${mark}`);
+    assert.doesNotMatch(markup, /<a\b/, headline);
+  }
+});
+
 // A session as the server sends it, with two turns: an older one, folded, and the newest, at your turn.
 const NOW = 1_800_000_000_000;
 const ended = (n, fields = {}) => ({ started_at: NOW - (10 - n) * 60e3, ended_at: NOW - (9 - n) * 60e3, prompt: `Prompt ${n}`, id: `t${n}`, message: `Reply ${n}.\nMore of reply ${n}.`, checks: [], listed: [], files: { files: [], merged: 0 }, ...fields });
