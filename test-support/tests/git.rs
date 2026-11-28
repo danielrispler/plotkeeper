@@ -21,5 +21,8 @@ fn a_commit_through_the_tests_git_starts_no_auto_maintenance() {
         trace.contains("commit"),
         "the trace caught the commit:\n{trace}"
     );
-    assert!(!trace.contains("maintenance"), "{trace}");
+    assert!(
+        !trace.contains("maintenance"),
+        "the commit started auto maintenance:\n{trace}"
+    );
 }

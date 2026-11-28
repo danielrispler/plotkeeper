@@ -15,7 +15,7 @@ use std::{
 
 /// Runs `git` in `dir` as the studio's own identity, away from the developer's git config, and
 /// returns its output without the trailing newline. It never starts auto maintenance, which every
-/// commit would otherwise start in the background (#823), as the hook's `git` doesn't (#141).
+/// commit would otherwise start in the background (#823); the hook's `git` turns it off too (#141).
 pub fn git(dir: &Path, args: &[&str]) -> String {
     let output = Command::new("git")
         .args([
