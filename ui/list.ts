@@ -29,6 +29,7 @@ import {
   doneCount,
   drawn,
   folds,
+  heldAgents,
   landedToClear,
   rowMark,
   rowText,
@@ -303,9 +304,13 @@ export function deleting(session: Session): HTMLElement | null {
 // A session's row, then its subagents under the agent that spawned them, at any depth, and those
 // with no known spawn under "Unattached". A faded subagent is not drawn, and its parent's line counts
 // it, unless anything below it is drawn: then it keeps its line, so its children stay under it. A
-// collapsed row hides its subagents, but not one that needs Daniel or failed unopened.
+// collapsed row hides its subagents, but not one that needs Daniel or failed unopened. While the list is held, a subagent it did not
+// know when the pointer came in waits, but one that stands out shows at once, as under a collapsed row (`heldAgents`); one drawn meanwhile
+// stays known.
 function tree(session: Session, token: string | null): HTMLElement[] {
-  const children = childrenOf(session);
+  const agents = holding ? heldAgents(session, (agent) => knownAgents.has(`${session.id} ${agent.id}`)) : session.agents;
+  if (holding) for (const agent of agents) knownAgents.add(`${session.id} ${agent.id}`);
+  const children = childrenOf({ agents });
   const shut = foldedIn(session);
   const rows = (parent: string, depth: number, under: boolean) =>
     drawn(session, children, parent, depth, shut, under).map(({ agent, depth }) =>
@@ -468,10 +473,13 @@ function projectNode(group: ProjectGroup<Session>): HTMLElement {
 
 // The held order (spec #659): while the pointer is in the list (the full list, the list open over the map or the strip), the groups, the rows
 // and the strip's buttons keep the places of the last draw before it came in (`holdGroups`), and their states and lines still update; when
-// it leaves, the list and the strip are drawn once in the real order. `shownGroups` and `stripped` are the last draw's, held or not.
+// it leaves, the list and the strip are drawn once in the real order. `shownGroups` and `stripped` are the last draw's, held or not. The
+// subagent rows hold too (spec #820, item F): `knownAgents`, by session id then a subagent's id, are the subagents of the last draw before
+// the pointer came in, and those drawn since.
 let holding = false;
 let shownGroups: ProjectGroup<Session>[] = [];
 let stripped: string[] = [];
+let knownAgents = new Set<string>();
 
 /** The pointer came into the list or left it, from `main.ts`. */
 export function holdList(held: boolean) {
@@ -491,6 +499,7 @@ export function drawSidebar() {
   if (marksStale && studio.projects.length) readDots().catch(failure("map_marks"));
   const groups = projectGroups(studio.listed, studio.projects, landedClear.hidden);
   shownGroups = holding ? holdGroups(shownGroups, groups) : groups;
+  if (!holding) knownAgents = new Set(studio.listed.flatMap((session) => session.agents.map((agent) => `${session.id} ${agent.id}`)));
   patch(element("groups"), shownGroups.map(projectNode));
   patch(element("history-link"), [...historyLink(studio.listed), ...clearLanded(landedToClear(studio.listed, landedClear.hidden))]);
 }
