@@ -7,10 +7,11 @@
 use crate::Studio;
 use std::{cell::Cell, collections::BTreeMap, fmt};
 
-/// The saved state's format. Bump it when a saved field changes meaning or a field the pane's JSON
-/// leaves out is added, so an older file is not read as the new shape: a field the old file lacks
-/// makes it unreadable anyway, unless it has a default.
-const FORMAT: u32 = 10;
+/// The saved state's format. Bump it when a saved field changes meaning, the replay makes a saved
+/// field differently (11: a pasted prompt's turn line, #824), or a field the pane's JSON leaves out
+/// is added, so an older file is not read as the new shape and the first launch replays the whole
+/// log: a field the old file lacks makes it unreadable anyway, unless it has a default.
+const FORMAT: u32 = 11;
 
 thread_local! {
     static SAVING: Cell<bool> = const { Cell::new(false) };

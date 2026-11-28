@@ -1324,13 +1324,7 @@ impl Session {
         let line = match &prompt.sender {
             // From the wake-up's own task: a queued one's turn starts after the row's `returned` may be cleared.
             Sender::WakeUp(task_id) => format!("worker {} returned", self.agent_name(task_id)),
-            _ => prompt
-                .text
-                .lines()
-                .map(str::trim)
-                .find(|l| !l.is_empty())
-                .unwrap_or_default()
-                .into(),
+            _ => prompt_line(&prompt.text),
         };
         if let Some(turn) = self.turns.last_mut().filter(|t| t.prompt.is_empty()) {
             turn.prompt = line;
@@ -1681,4 +1675,42 @@ pub(crate) fn card_time(id: &str) -> u64 {
 /// The first `n` characters of an id.
 pub(crate) fn short(id: &str, n: usize) -> &str {
     id.get(..n).unwrap_or(id)
+}
+
+/// A prompt's line in the feed: its first non-empty line once every `<pasted_content id="N">` and
+/// `</pasted_content id="N">` tag is removed, wherever it sits (#824), and `Pasted text` for a
+/// prompt whose paste holds no text.
+fn prompt_line(text: &str) -> String {
+    let mut kept = String::with_capacity(text.len());
+    let mut pasted = false;
+    let mut rest = text;
+    while let Some(at) = rest.find("<") {
+        kept.push_str(&rest[..at]);
+        let tag = &rest[at..];
+        match pasted_tag_len(tag) {
+            Some(len) => {
+                pasted = true;
+                rest = &tag[len..];
+            }
+            None => {
+                kept.push('<');
+                rest = &tag[1..];
+            }
+        }
+    }
+    kept.push_str(rest);
+    match kept.lines().map(str::trim).find(|l| !l.is_empty()) {
+        Some(line) => line.into(),
+        None if pasted => "Pasted text".into(),
+        None => String::new(),
+    }
+}
+
+/// The length of the pasted-content tag `text` starts with, opening or closing, if it starts with one.
+fn pasted_tag_len(text: &str) -> Option<usize> {
+    let after = (text.strip_prefix("<pasted_content id=\""))
+        .or_else(|| text.strip_prefix("</pasted_content id=\""))?;
+    let digits = after.bytes().take_while(u8::is_ascii_digit).count();
+    let close = after[digits..].strip_prefix("\">")?;
+    (digits > 0).then(|| text.len() - close.len())
 }

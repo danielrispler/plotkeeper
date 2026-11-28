@@ -91,9 +91,12 @@ fn saved_state_of_another_format_or_beside_a_shorter_log_is_ignored() {
     };
 
     let newline = saved.iter().position(|b| *b == b'\n').unwrap();
-    let mut other_format = b"studio-state 0".to_vec();
-    other_format.extend(&saved[newline..]);
-    again(&other_format, log.len() as u64);
+    // Format 10 is the build's before #824, whose turns kept a pasted prompt's tag as their line.
+    for format in ["studio-state 0", "studio-state 10"] {
+        let mut other_format = format.as_bytes().to_vec();
+        other_format.extend(&saved[newline..]);
+        again(&other_format, log.len() as u64);
+    }
     again(&with_terminals(&saved), log.len() as u64);
     again(&saved, log.len() as u64 - 1);
     again(&saved[..saved.len() / 2], log.len() as u64);
