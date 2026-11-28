@@ -247,7 +247,9 @@ export const mapTalksTo = (): Fixture =>
  * diamond of the law on one of them. Pointing at Engine draws its own links exactly, brighter, each with its id and its parts' ends, and
  * dims the rest; the picture is taken with it pointed at.
  */
-export const mapZones = (): Fixture => {
+// The map with two zones: Engine holds Core and Understanding, Terminals the daemon and the Workbench, and a law on one of Shell's links into
+// Engine.
+const zonesFile = () => {
   const file = JSON.parse(mapFile);
   file.zones = [
     { id: "engine", name: "Engine", caption: "Session state and summaries", purpose: "Turns events into state and writes what you read." },
@@ -256,7 +258,10 @@ export const mapZones = (): Fixture => {
   const zoned: Record<string, string> = { core: "engine", understanding: "engine", daemon: "terminals", workbench: "terminals" };
   for (const part of file.parts as { id: string; zone?: string }[]) if (zoned[part.id]) part.zone = zoned[part.id];
   file.laws.push({ id: "summaries-asked", on: "shell-understanding", backing: "trust", text: "The Shell asks for a summary once a turn." });
-  return mapOpened(`
+  return JSON.stringify(file);
+};
+export const mapZones = (): Fixture =>
+  mapOpened(`
       const ids = [...document.querySelectorAll("#map .plate")].map((plate) => plate.dataset.id).join();
       if (ids !== "engine,plugins,hook,shell,window,terminals") log("snap:fail the plates' reading order: " + ids);
       for (const [id, words] of [["engine", "EngineSession state and summaries2 parts"], ["terminals", "TerminalsTerminals, git and worktrees2 parts"]]) {
@@ -279,8 +284,53 @@ export const mapZones = (): Fixture => {
       if (line(".dim") !== rest) log("snap:fail the other lines are not dimmed: " + line(".dim"));
       if (getComputedStyle(document.querySelector("#map .map-links .focus")).pointerEvents !== "none") log("snap:fail a line takes the pointer");
       log("zones ok");`, {
-    map_state: mapState({ source: JSON.stringify(file) }),
+    map_state: mapState({ source: zonesFile() }),
     snapDone: "zones ok",
+  });
+/**
+ * One zone open beside a closed one (ticket #840): Engine, saved open, is a frame centred on its spot with Core and Understanding inside it,
+ * on its grid; Terminals stays closed. Lines at rest end at the frame, and pointing at Core draws its own links from Core itself. Its −
+ * folds Engine and its + opens it again, the keyboard kept on the zone's button, and neither moves any other plate. The picture is taken
+ * open.
+ */
+export const mapZoneOpen = (): Fixture => {
+  const base = mapState();
+  return mapOpened(`
+      const box = (node) => node.getBoundingClientRect();
+      const frame = () => document.querySelector('#map .zone-frame[data-id="engine"]');
+      if (!frame()) return log("snap:fail Engine is not drawn open");
+      if (document.querySelector('#map .plate.zone[data-id="engine"]')) log("snap:fail Engine is drawn closed too");
+      if (!document.querySelector('#map .plate.zone[data-id="terminals"]')) log("snap:fail Terminals is not drawn closed");
+      const f = box(frame());
+      for (const id of ["core", "understanding"]) {
+        const plate = document.querySelector("#map .plate[data-id=" + id + "]");
+        if (!plate) return log("snap:fail no plate for " + id + " inside Engine");
+        const p = box(plate);
+        if (p.left < f.left || p.right > f.right || p.top < f.top || p.bottom > f.bottom) log("snap:fail " + id + " is outside Engine's frame");
+      }
+      if (!document.querySelector('#map .map-links line.link:not(.focus)[data-link~="shell-core"]')) log("snap:fail the line at rest into Engine");
+      document.querySelector("#map .plate[data-id=core]").dispatchEvent(new PointerEvent("pointerenter"));
+      if (document.querySelector('#map .map-links .focus[data-link="shell-core"]')?.dataset.from !== "shell") log("snap:fail Core's focus line");
+      document.querySelector("#map .plate[data-id=core]").dispatchEvent(new PointerEvent("pointerleave"));
+      const others = ["plugins", "hook", "shell", "window", "terminals", "agents", "writer", "github"];
+      const spots = () => others.map((id) => { const b = box(document.querySelector('#map [data-id="' + id + '"]')); return [id, Math.round(b.left), Math.round(b.top)].join(); }).join(" ");
+      const before = spots();
+      frame().querySelector(".zone-toggle").click();
+      await wait(50);
+      const plate = document.querySelector('#map .plate.zone[data-id="engine"]');
+      if (!plate || frame()) return log("snap:fail − did not fold Engine");
+      if (document.activeElement !== plate.querySelector(".zone-toggle")) log("snap:fail the keyboard is not on Engine's +");
+      if (spots() !== before) log("snap:fail folding moved a plate: " + spots());
+      plate.querySelector(".zone-toggle").click();
+      await wait(50);
+      if (!frame()) return log("snap:fail + did not open Engine");
+      if (document.activeElement !== frame().querySelector(".zone-toggle")) log("snap:fail the keyboard is not on Engine's −");
+      if (spots() !== before) log("snap:fail opening moved a plate: " + spots());
+      document.activeElement.blur();
+      log("zone open ok");`, {
+    map_state: mapState({ source: zonesFile(), user: { ...base.user, open: ["engine"] } }),
+    motion: "reduce",
+    snapDone: "zone open ok",
   });
 };
 // The stop-rule review (#314, #384): Studio has run 20 active days and merged 25 PRs, and the Map view was engaged with on one of them, so

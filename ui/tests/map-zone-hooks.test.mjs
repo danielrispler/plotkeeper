@@ -1,5 +1,6 @@
-// A zone's closed plate on a drawn map (spec #834, ticket #839): `onZone` hands the sheet and marks tickets its plate, parts and slots, and a
-// press on it that is not a drag runs `onZoneClick`. Drawn whole, on the tests' small DOM (`dom.mjs`).
+// A zone on a drawn map (spec #834): closed (ticket #839), `onZone` hands the sheet and marks tickets its plate, parts and slots, and a press
+// on it that is not a drag runs `onZoneClick`; its + opens it in place and the open frame's − folds it (ticket #840). Drawn whole, on the
+// tests' small DOM (`dom.mjs`).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { El, fakeDocument, tauri } from "./dom.mjs";
@@ -14,6 +15,15 @@ const body = { classList: { contains: () => true, add() {}, remove() {}, toggle(
 globalThis.document = fakeDocument({ getElementById: get, body, createElementNS: (_ns, tag) => new El(tag) });
 globalThis.history = /** @type {any} */ ({ replaceState() {} });
 globalThis.location = /** @type {any} */ ({ hash: "", pathname: "/", search: "" });
+
+// The flights an opening or a fold plays, by the node's id, and whether the system asks for reduced motion.
+/** @type {[string, Keyframe[], number][]} */
+const flown = [];
+El.prototype.animate = function (/** @type {Keyframe[]} */ keyframes, /** @type {{ duration: number }} */ options) {
+  flown.push([this.getAttribute("data-id"), keyframes, options.duration]);
+};
+let reduce = false;
+globalThis.matchMedia = /** @type {any} */ ((/** @type {string} */ query) => ({ matches: reduce && query.includes("reduce") }));
 
 test("a zone draws one closed plate in its parts' place, handed to onZone with its parts and slots, and a press on it runs onZoneClick", async () => {
   const part = (id, zone) => ({ id, name: id, caption: "", purpose: "", holds: [], tier: "core", paths: [], ...(zone ? { zone } : {}) });
@@ -60,4 +70,137 @@ test("a zone draws one closed plate in its parts' place, handed to onZone with i
   assert.deepEqual(calls.filter(([command]) => command === "map_save_positions").map(([, args]) => args.positions), [{ srv: [500, 200] }]);
   plate.listeners.click();
   assert.deepEqual(pressed, ["srv"]);
+});
+
+// Two zones: srv holds server and install, win holds sheet and hook; page stands alone, agents is an actor.
+const twoZones = (() => {
+  const part = (id, zone) => ({ id, name: id, caption: "", purpose: "", holds: [], tier: "core", paths: [], ...(zone ? { zone } : {}) });
+  return JSON.stringify({
+    version: 2,
+    zones: [
+      { id: "srv", name: "Server crate", caption: "The Rust server", purpose: "Serves the page." },
+      { id: "win", name: "Window", caption: "The page", purpose: "Draws the map." },
+    ],
+    parts: [part("server", "srv"), part("install", "srv"), part("sheet", "win"), part("hook", "win"), part("page")],
+    actors: [{ id: "agents", name: "Agents" }],
+    links: [{ id: "page-server", from: "page", to: "server", kind: "http", reason: "The page asks." }, { id: "agents-page", from: "agents", to: "page" }],
+    laws: [],
+  });
+})();
+const positions = { srv: [500, 200], win: [1200, 200], page: [500, 600], agents: [900, 600] };
+/** @type {any} */
+let shown;
+/** @type {any[][]} */
+let calls = [];
+// Draws the two zones' map with Daniel's state `user`, and gives the map's body.
+async function showZones(user) {
+  shown = { project: "/z", status: "loaded", source: twoZones, from: "default-branch", pending: null, problems: [], reference: null, commit: null, note: null, user: { tiers: {}, positions, ...user }, fog: {}, ci: null, ready: [], ratify: [], runs: { paused: null, runs: [] }, stale: {}, stale_why: {}, catch_ups: {} };
+  calls = [];
+  tauri(calls, (command) => (command === "map_state" ? shown : null));
+  Object.assign(/** @type {any} */ (globalThis.window), { addEventListener() {} });
+  /** @type {any} */ (globalThis.window).__TAURI__.event = { listen: async () => () => {} };
+  const { openMap } = await import("../../dist/map.js");
+  openMap("/z");
+  await new Promise((done) => setTimeout(done, 20));
+  return get("map-body");
+}
+const spot = (node) => [node.style.left, node.style.top];
+const spotsOf = (canvas, ids) => ids.map((id) => spot(canvas.querySelector(`[data-id="${id}"]`)));
+const press = (button) => button.listeners.click({ stopPropagation() {} });
+
+test("+ opens a closed zone in place into a frame holding its parts, − folds it, and no other plate moves; each is saved, and neither runs onZoneClick", async () => {
+  const { onZoneClick } = await import("../../dist/map.js");
+  /** @type {string[]} */
+  const pressed = [];
+  onZoneClick(({ zone }) => pressed.push(zone.id));
+  let canvas = await showZones({});
+  // The parts' spots inside their zones are placed on the zones' grids, and saved once.
+  assert.deepEqual(calls.filter(([command]) => command === "map_save_inside").map(([, args]) => args.inside), [
+    { srv: { server: [160, 86], install: [456, 86] }, win: { sheet: [160, 86], hook: [456, 86] } },
+  ]);
+  const others = ["win", "page", "agents"];
+  const before = spotsOf(canvas, others);
+  press(canvas.querySelector(".plate.zone").querySelector(".zone-toggle"));
+  canvas = get("map-body");
+  const frame = canvas.querySelector(".zone-frame");
+  assert.equal(frame?.getAttribute("data-id"), "srv");
+  assert.equal(canvas.querySelector(".plate.zone")?.getAttribute("data-id"), "win", "only win is still closed");
+  // The frame is centred on the zone's spot, 616 by 152, and its parts sit on its grid: the frame's corner is at (192, 124).
+  assert.deepEqual([...spot(frame), frame.style.width, frame.style.height], ["500px", "200px", "616px", "152px"]);
+  assert.deepEqual(spotsOf(canvas, ["server", "install"]), [["352px", "210px"], ["648px", "210px"]]);
+  assert.deepEqual(spotsOf(canvas, others), before, "every other plate's drawn spot is the same");
+  press(frame.querySelector(".zone-toggle"));
+  canvas = get("map-body");
+  assert.equal(canvas.querySelector(".zone-frame"), null);
+  assert.deepEqual(canvas.querySelectorAll(".plate.zone").map((plate) => [plate.getAttribute("data-id"), ...spot(plate)]), [["srv", "500px", "200px"], ["win", "1200px", "200px"]]);
+  assert.equal(canvas.querySelector('[data-id="server"]'), null, "a closed zone's parts get no plate");
+  assert.deepEqual(spotsOf(canvas, others), before);
+  assert.deepEqual(calls.filter(([command]) => command === "map_set_open").map(([, args]) => args), [{ project: "/z", zone: "srv", open: true }, { project: "/z", zone: "srv", open: false }]);
+  assert.deepEqual(pressed, [], "the +/− press stops there");
+});
+
+test("the open set survives a reload: a zone saved open draws open with its parts where they were kept, one never opened is closed, a past commit's map draws every zone closed with no +/−, and openZone opens one", async () => {
+  const { setScrub } = await import("../../dist/map.js");
+  let canvas = await showZones({ open: ["srv", "gone"], inside: { srv: { server: [160, 86], install: [600, 200] } } });
+  assert.deepEqual(canvas.querySelectorAll(".zone-frame").map((frame) => frame.getAttribute("data-id")), ["srv"]);
+  assert.deepEqual(canvas.querySelectorAll(".plate.zone").map((plate) => plate.getAttribute("data-id")), ["win"]);
+  // Install kept a spot far inside, so the frame reaches it: 760 by 266, its corner at (120, 67).
+  const frame = canvas.querySelector(".zone-frame");
+  assert.deepEqual([frame.style.width, frame.style.height], ["760px", "266px"]);
+  assert.deepEqual(spotsOf(canvas, ["server", "install"]), [["280px", "153px"], ["720px", "267px"]]);
+  setScrub({ commit: "abc1234", short: "abc1234", label: "An older map", source: twoZones });
+  canvas = get("map-body");
+  assert.equal(canvas.querySelector(".zone-frame"), null);
+  assert.deepEqual(canvas.querySelectorAll(".plate.zone").map((plate) => plate.getAttribute("data-id")), ["srv", "win"]);
+  assert.equal(canvas.querySelector(".zone-toggle"), null);
+  setScrub(null);
+  // The sheet and the brief open a zone as its + does, and read which are open; a zone the map lacks opens nothing.
+  const { openZone, openZones } = await import("../../dist/map.js");
+  assert.deepEqual([...openZones()], ["srv"]);
+  openZone("win");
+  openZone("gone");
+  assert.deepEqual(get("map-body").querySelectorAll(".zone-frame").map((frame) => frame.getAttribute("data-id")), ["srv", "win"]);
+  assert.deepEqual([...openZones()].sort(), ["srv", "win"]);
+  assert.deepEqual(calls.filter(([command]) => command === "map_set_open").map(([, args]) => args), [{ project: "/z", zone: "win", open: true }]);
+});
+
+test("a press on an open zone's header runs onZoneClick, and Tab reaches a zone's sheet button, then its +/−, an open zone's parts following its header", async () => {
+  const { onZoneClick } = await import("../../dist/map.js");
+  /** @type {[string, boolean][]} */
+  const pressed = [];
+  onZoneClick(({ zone, open }) => pressed.push([zone.id, open]));
+  const canvas = await showZones({ open: ["srv"] });
+  assert.deepEqual(canvas.querySelectorAll("button").map((button) => button.getAttribute("data-key")), [
+    "zone srv", "zone-toggle srv", "plate server", "plate install", "zone win", "zone-toggle win", "plate page",
+  ]);
+  const toggles = canvas.querySelectorAll(".zone-toggle");
+  assert.deepEqual(toggles.map((button) => [button.textContent, button.getAttribute("aria-label")]), [["−", "Fold Server crate"], ["+", "Open Window"]]);
+  canvas.querySelector(".zone-head").listeners.click();
+  assert.deepEqual(pressed, [["srv", true]]);
+});
+
+test("opening flies the frame and each part out of the closed plate for 200 ms, folding flies the plate in from the frame, a later draw flies nothing, and under reduced motion nothing flies", async () => {
+  const { reloadMap } = await import("../../dist/map.js");
+  let canvas = await showZones({});
+  flown.length = 0;
+  press(canvas.querySelector(".plate.zone").querySelector(".zone-toggle"));
+  const first = (keyframes) => [keyframes[0].translate, keyframes[0].scale, keyframes[0].opacity, keyframes.at(-1).opacity];
+  assert.deepEqual(flown.map(([id, keyframes, duration]) => [id, ...first(keyframes), duration]), [
+    ["srv", "0px 0px", "0.42857142857142855 0.5", 0, 1, 200],
+    ["server", "148px -10px", "1 1", 0, 1, 200],
+    ["install", "-148px -10px", "1 1", 0, 1, 200],
+  ]);
+  flown.length = 0;
+  canvas = get("map-body");
+  press(canvas.querySelector(".zone-frame").querySelector(".zone-toggle"));
+  assert.deepEqual(flown.map(([id, keyframes, duration]) => [id, ...first(keyframes), duration]), [["srv", "0px 0px", "2.3333333333333335 2", 0, 1, 200]]);
+  flown.length = 0;
+  shown = { ...shown, note: "read again" };
+  await reloadMap();
+  assert.deepEqual(flown, [], "a draw that opens or folds nothing flies nothing");
+  reduce = true;
+  press(get("map-body").querySelector(".plate.zone").querySelector(".zone-toggle"));
+  assert.ok(get("map-body").querySelector(".zone-frame"), "it opened");
+  assert.deepEqual(flown, [], "reduced motion");
+  reduce = false;
 });

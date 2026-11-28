@@ -51,6 +51,8 @@
   /* A focused plate's own links and the dimmed rest (spec #834), and a zone's closed plate: two plates stacked behind it, down and right. */
   --link-focus: #ffffffaa; --link-dim: #ffffff10; --link-focus-width: 2px;
   --zone-stack: 4px 4px 0 -1px #1a1b1e, 4px 4px 0 0 var(--plate-edge), 8px 8px 0 -1px #16171a, 8px 8px 0 0 #ffffff12;
+  /* An open zone's frame (ticket #840): a faint panel under its parts, its header's line, and the +/− in a zone's corner, a 24 px target. */
+  --zone-frame: #ffffff08; --zone-frame-edge: #ffffff22; --zone-head: 40px; --zone-toggle: 24px;
   --plate-w: 264px; --plate-h: 76px; --actor-w: 120px; --actor-h: 28px; --map-grid: 28px; --law-mark: 7px; --link-width: 1.5px;
   /* The dot before the catch-up card's eyebrow (#636), a law mark's size. */
   --catch-up-dot: var(--law-mark);

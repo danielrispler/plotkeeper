@@ -44,6 +44,8 @@ export const base = {
   map_place: {},
   map_save_positions: { positions: {}, tiers: {} },
   map_set_tier: { positions: {}, tiers: {} },
+  map_set_open: { positions: {}, tiers: {}, open: [], inside: {} },
+  map_save_inside: { positions: {}, tiers: {}, open: [], inside: {} },
   map_know: { positions: {}, tiers: {} },
   map_refresher: { positions: {}, tiers: {} },
   map_history: [],

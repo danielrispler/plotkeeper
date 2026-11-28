@@ -72,7 +72,7 @@ fn catch_ups() -> BTreeMap<String, studio_server::part_catch_ups::Offer> {
     ])
 }
 
-/// Daniel's state with every field filled: positions, tiers, fog with a brief partly read, and a saved view.
+/// Daniel's state with every field filled: positions, tiers, fog with a brief partly read, a saved view, and open zones with their spots.
 fn user() -> UserState {
     let reads = BTreeMap::from([(
         334,
@@ -127,6 +127,12 @@ fn user() -> UserState {
                 },
             )]),
         },
+        // An open zone and a part's spot inside a zone (spec #834).
+        open: std::collections::BTreeSet::from(["srv".into()]),
+        inside: BTreeMap::from([(
+            "srv".into(),
+            BTreeMap::from([("server".into(), [160.0, 86.0])]),
+        )]),
     }
 }
 
