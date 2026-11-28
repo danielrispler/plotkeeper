@@ -3,7 +3,7 @@
 **A local control room for coding agents that explains what your prompts changed.**
 
 [![npm version](https://img.shields.io/npm/v/plotkeeper)](https://www.npmjs.com/package/plotkeeper)
-[![Platforms](https://img.shields.io/badge/platform-macOS%20%7C%20Linux-black)](#quick-start)
+[![Platforms](https://img.shields.io/badge/platform-macOS%20%7C%20Linux-black)](#platforms)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 ```sh
@@ -25,40 +25,51 @@ plotkeeper sits beside the sessions you run in your own terminals and editors. I
 
   ![Where we were](docs/studio/assets/readme/where-we-were.png)
 
-- **See who needs you.** [Every session sits in one list](docs/studio/behaviour/sessions.md); only "needs you" is in colour, and you can answer Claude Code questions, plans and permissions from the page.
-- **Your subscription, your machine.** The [writer](docs/studio/behaviour/pr-briefs.md#the-writers-limits) runs `claude -p` (or another writer in Settings) with no tools and no MCP servers.
+- **See who needs you.** [Every session sits in one list](docs/studio/behaviour/sessions.md); only "needs you" is in colour, and you can answer Claude Code's questions, plans and permissions from the page.
+- **A map that stays true.** **First map** drafts it, and `plotkeeper map check` fails CI when code and map disagree. [Back a law](docs/studio/behaviour/background-runs.md#back-a-law) has a sandboxed run write a test for a rule, proven to fail when the rule breaks.
 
 ## Supported agents
 
-| Agent | Live turns | Turn diffs | Answer in page | Context |
-| --- | :---: | :---: | :---: | :---: |
-| **Claude Code** | Full | Yes | Yes | Yes |
-| **Codex** | Hooks | Yes | — | — |
-| **Cursor** (IDE & CLI) | Finished calls | Yes | — | — |
-| **Antigravity CLI** (agy) | Hooks + transcript | — | — | — |
+All record sessions and turns live; the rest varies:
 
-Copilot, Qwen Code, OpenCode (version 2) and Cline are experimental (wired, untrialled).
+| Agent | Files per turn | Needs you | Context size |
+| --- | :---: | :---: | :---: |
+| **Claude Code** | ✓ | ✓ | ✓ |
+| **Codex** | ✓ | ✓ | |
+| **Cursor** (IDE and CLI) | ✓ | | |
+| **Antigravity CLI** (agy) | | | |
+| **OpenCode** (2.x) | ✓ | ✓ | ✓ |
+| **Qwen Code** | | ✓ | |
+| **GitHub Copilot** (CLI and VS Code) | | | |
+| **Cline** (CLI) | | | |
+
+The last four are newer, with fewer real runs.
+
+## Writers and models
+
+Turn summaries come from the writer you pick in Settings: `claude -p` (the default, Haiku), `codex exec` (GPT models), Antigravity CLI (Gemini models), Copilot CLI, Cursor CLI, an Anthropic API key, or an OpenAI-compatible API such as local Ollama. PR briefs (Opus), First map and background runs use Claude Code.
+
+## Map languages
+
+The map proves its links from imports in Rust, TypeScript and JavaScript, Go, Python, Java, PHP, Dart, C and C++, and .NET projects (C#, F#, Visual Basic). Other languages get parts with unproven links.
 
 ## Quick start
 
-macOS (Apple Silicon and Intel) and Linux (x86_64 and arm64, a desktop as the target) with Node.js. Run `npx plotkeeper`: first start lists detected agents and asks `Wire these? [Y/n]`. Yes wires them and opens the page (in Codex, run `/hooks` once to trust its hooks); No starts without recording. Answers are kept per agent; `Ctrl+C` stops plotkeeper.
-
-Summaries default to `claude -p` (`claude` on your login shell's `PATH`); Settings picks another CLI or API-key writer.
+Run `npx plotkeeper` with Node.js. First start lists detected agents and asks `Wire these? [Y/n]`. Yes wires them and opens the page (in Codex, run `/hooks` once to trust its hooks); No starts without recording. Answers are kept per agent; `Ctrl+C` stops plotkeeper.
 
 A git repository with no map opens on **First map**: a free scan, then **Draft the map** with Claude Code, then **Accept** writes `system-map.json` or opens a draft PR ([how it works](docs/studio/behaviour/map.md#the-map-draft-on-the-map)).
 
 - **Daily use:** `npm i -g plotkeeper && plotkeeper` (avoids ~70 s offline `npx` wait; or `npx --prefer-offline plotkeeper`).
-- **CLI:** `plotkeeper install` (`--yes` for scripts), `plotkeeper uninstall` (undoes wiring, keeps history; [details](docs/studio/plugin.md)), `plotkeeper --version`.
-- **From source** (Rust): `git clone ... && npm ci && npm start`.
+- **CLI:** `plotkeeper install` (`--yes` for scripts), `plotkeeper uninstall` (undoes wiring, keeps history; [details](docs/studio/plugin.md)), `plotkeeper map check` (for CI), `plotkeeper --version`.
+- **From source** (with Rust): `git clone https://github.com/danielrispler/plotkeeper && cd plotkeeper && npm ci && npm start`.
 
-## Linux and WSL2
+## Platforms
 
-Linux (x86_64 and arm64, desktop as the target) is supported. Install `bubblewrap` and `socat` for [background runs](docs/studio/behaviour/background-runs.md), and `libsecret-tools` with a keyring (GNOME Keyring or KWallet) for API keys; without a keyring, saving a key is refused.
-
-- **Confirmed** in a Docker trial (arm64; x86_64 only in CI): install wires Claude Code and Codex, their sessions are recorded and end when the agent exits, and the background-run sandbox check refuses where user namespaces are barred and passes where allowed. Codex's terminal app records no process id, as on macOS: `/quit` ends its session, `Ctrl+C` leaves it idle.
-- **WSL2** (untried): agents inside WSL2 should record and run in the background as on Linux; API keys and Windows-side agents do not.
-- **Remote box:** reach its `127.0.0.1` page with `ssh -L <port>:127.0.0.1:<port> <host>`.
-- **Unverified:** a desktop secret store with a real keyring; Cursor, agy, Copilot and Qwen Code sessions; shortcut collisions in a Linux browser; Ubuntu 24.04's AppArmor limit on user namespaces.
+- **macOS:** Apple silicon and Intel.
+- **Linux:** x86_64 and arm64, a desktop as the target. Background runs need `bubblewrap` and `socat`; API keys need `libsecret-tools` and a keyring (GNOME Keyring or KWallet). A Docker trial confirmed Claude Code, Codex and the sandbox; other agents and a real keyring are untried.
+- **WSL2** (untried): agents inside WSL2 should work as on Linux; API keys and Windows-side agents do not.
+- **Windows:** not yet ([native port](https://github.com/danielrispler/plotkeeper/issues/847)).
+- **Remote box:** `ssh -L <port>:127.0.0.1:<port> <host>` reaches its page.
 
 ## Local-first & privacy
 
@@ -72,7 +83,7 @@ Coding agents write code faster than I can read their diffs. I was losing track 
 
 ## Status
 
-Early preview · macOS and Linux (see [Linux and WSL2](#linux-and-wsl2)). Issues are welcome; pull requests are not reviewed yet.
+Early preview. [Issues](https://github.com/danielrispler/plotkeeper/issues) are welcome; pull requests are not reviewed yet.
 
 ## Documentation
 
