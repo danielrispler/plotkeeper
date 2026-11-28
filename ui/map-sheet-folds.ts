@@ -3,7 +3,7 @@
 // side by side) with a short value beside its title. Which folds are open is kept in this browser's page store, as the sheet's width is;
 // a browser that keeps nothing starts with all folded and keeps them for as long as the page lives. `map-sheet.ts` fills each fold.
 
-import { hint, pageStore, pressable, text } from "./dom.js";
+import { hint, pageStore, pressable, prose, text } from "./dom.js";
 import { explainLine, SHEET_FOLDS } from "./explanations.js";
 import { type FoldKey, foldTitles } from "./map-model.js";
 
@@ -82,7 +82,8 @@ export function chip(label: string, target: Fold, bad = false): HTMLElement {
  * sheet is in the page).
  */
 export function purposeNodes(purpose: string, open: boolean, flipped: (open: boolean) => void): HTMLElement[] {
-  const words = text("p", purpose, "sheet-purpose");
+  const words = prose("p", purpose);
+  words.className = "sheet-purpose";
   words.id = "sheet-purpose";
   const more = pressable(text("button", "", "btn quiet sheet-more"), null);
   more.setAttribute("aria-controls", words.id);

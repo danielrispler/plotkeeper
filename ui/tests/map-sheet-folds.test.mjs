@@ -234,3 +234,14 @@ test("the purpose sits under the card clamped to two lines with More, which show
   classed(again, "sheet-more")[0].listeners.click();
   assert.ok(classed(sheetCard(view(), store).card, "sheet-purpose")[0].className.includes("clamped"), "Less clamps it again");
 });
+
+test("the purpose draws a backtick span as code, with no backtick left, and keeps its clamp and More", () => {
+  explanations(false);
+  const ticked = { ...store, purpose: "Serves the page that `plotkeeper` starts." };
+  const { card } = sheetCard(view(), ticked);
+  const purpose = classed(card, "sheet-purpose")[0];
+  assert.equal(all(purpose).filter((each) => each.nodeName === "CODE").map((each) => each.text).join(), "plotkeeper");
+  assert.ok(!purpose.text.includes("`"));
+  assert.ok(purpose.className.includes("clamped"));
+  assert.equal(classed(card, "sheet-more")[0].text, "More");
+});

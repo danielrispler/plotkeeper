@@ -207,6 +207,7 @@ test("a part's sheet gives its purpose, then each held item with its key files, 
     { name: "Rules", text: "What must hold.", files: [] },
   ]);
   assert.equal(plateTitle(core), "Core\n\nEvents to state\n\nPlain Rust.");
+  assert.equal(plateTitle(part("x", { name: "`X`", caption: "A `c`", purpose: "Runs `plotkeeper`." })), "X\n\nA c\n\nRuns plotkeeper.");
 });
 
 test("a part's sheet names it, lists its laws by backing, and offers the three tiers with the effective one pressed", () => {
