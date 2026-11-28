@@ -695,19 +695,19 @@ export function markPoints(a: Point, b: Point, count: number): Point[] {
 
 /**
  * Where each item is drawn (#640): its saved spot, else one placed once by `autoPlace`, saved (`save`) so it never moves on its own. The
- * `unsaved` ids are placed but never saved: a Map diff's ghosts, and every item of a past commit's map. `zones` are the map's zones, with
- * their parts' spots `inside` when they have them, each drawn closed in its parts' place: the `items` whose `zone` names it (`zoneOf`).
+ * `unsaved` ids are placed but never saved: a Map diff's ghosts, and every item of a past commit's map. `zones` are the map's zones, each
+ * with the `parts` it holds (`zoneOf`; never an actor) and their spots `inside` when they have them, each drawn closed in its parts' place.
  */
 export function placement(
   items: { id: string; zone?: string }[],
   links: { from: string; to: string }[],
   saved: Record<string, Point>,
   unsaved: string[],
-  zones: { id: string; inside?: Record<string, Point> }[] = [],
+  zones: { id: string; parts: string[]; inside?: Record<string, Point> }[] = [],
 ): { at: Record<string, Point>; save: Record<string, Point> } {
   // A zone (spec #834, "Positions") is a top-level item in its parts' place, reserving its open frame. One with no spot of its own starts
   // at the centre of its parts' saved spots; a part's old world spot is never an obstacle, nor placed or saved here.
-  const of = zoneOf({ parts: items, zones });
+  const of: Record<string, string> = Object.fromEntries(zones.flatMap((zone) => zone.parts.map((part) => [part, zone.id])));
   const partsOf = (zone: string) => Object.keys(of).filter((part) => of[part] === zone);
   const sizes = Object.fromEntries(zones.map((zone) => [zone.id, frameSize(zone.inside ?? zoneGrid(partsOf(zone.id)))]));
   const kept = Object.fromEntries(Object.entries(saved).filter(([id]) => !(id in of)));
@@ -736,7 +736,8 @@ export type BriefNeeds = { parts: string[]; links: string[]; marks: string[] };
  * What a playing brief needs of the zones (spec #834, "PR briefs and the Map diff"), on the map `doc` it plays on, `of` its parts' zones:
  * `open`, the zones holding a part it lights, either end of a hop's link, or any mark of the Map diff `diff` (a new, gone or edited part,
  * line or law) or of a Ratify row (`part:`, `line:` or `law:`; a zone's or an actor's plate shows closed); and `exact`, the links drawn
- * exactly between their parts while it plays: its hops', and every link on a line the diff tags or a Ratify row names.
+ * exactly between their parts while it plays: its hops', every link on a line the diff tags or a Ratify row names, and the link inside one
+ * zone of a law either marks, which has no line at rest to carry its diamond.
  */
 export function briefZones(doc: { links: Pick<MapLink, "id" | "from" | "to">[]; laws: Pick<Law, "id" | "on">[] }, of: Record<string, string>, diff: Pick<MapDiff, "parts" | "lines" | "laws"> | null, needs: BriefNeeds): { open: string[]; exact: string[] } {
   const linkEnds = (id: string) => doc.links.flatMap((link) => (link.id === id ? [link.from, link.to] : []));
@@ -755,7 +756,9 @@ export function briefZones(doc: { links: Pick<MapLink, "id" | "from" | "to">[]; 
   ];
   const named = new Set(needs.marks.filter((mark) => mark.startsWith("line:")));
   const tagged = doc.links.flatMap((link) => (lineTag(diff, link.from, link.to) || named.has(`line:${[link.from, link.to].sort().join("|")}`) ? [link.id] : []));
-  return { open: [...new Set(parts.flatMap((id) => of[id] ?? []))], exact: [...new Set([...needs.links, ...tagged])] };
+  const marked = new Set([...needs.marks.flatMap((mark) => (mark.startsWith("law:") ? [mark.slice(4)] : [])), ...Object.keys(diff?.laws ?? {})]);
+  const inside = doc.links.flatMap((link) => (of[link.from] !== undefined && of[link.from] === of[link.to] && doc.laws.some((law) => law.on === link.id && marked.has(law.id)) ? [link.id] : []));
+  return { open: [...new Set(parts.flatMap((id) => of[id] ?? []))], exact: [...new Set([...needs.links, ...tagged, ...inside])] };
 }
 /** The word a Map diff's tag writes on a plate's edge. */
 export const tagWord = (tag: MapTag): string => ({ added: "New", removed: "Gone", edited: "Edited" })[tag];

@@ -169,18 +169,22 @@ export function sessionBadges(sessions: Session[], placed: Placement, now: numbe
   return { byPart, notPlaced };
 }
 
-// A closed zone's badge (spec #834): the sessions of its parts' badges, each once (its Workers on any of the parts), Needs you first as the
-// parts' lists have it; accented when any part's badge is. None when no part has a badge.
+// A closed zone's badge (spec #834): the sessions of its parts' badges, each once (its Workers on any of the parts), in a part's badge's
+// order, Needs you first, then the session list's; accented when any part's badge is. None when no part has a badge.
 export function rollBadge(badges: (Badge | undefined)[]): Badge | undefined {
-  const rows = new Map<string, BadgeRow>();
-  for (const badge of badges) {
-    for (const row of badge?.rows ?? []) {
-      const held = rows.get(row.session.id);
-      const more = row.workers.filter((worker) => !held?.workers.some((each) => each.id === worker.id));
-      rows.set(row.session.id, { session: row.session, workers: [...(held?.workers ?? []), ...more] });
-    }
+  // Each part's rows keep that one order, so the next session is a first row that no part's rows hold later; it leads every list it is in.
+  const lists = badges.map((badge) => [...(badge?.rows ?? [])]);
+  const later = (id: string) => lists.some((list) => list.slice(1).some((row) => row.session.id === id));
+  const rows: BadgeRow[] = [];
+  for (;;) {
+    const heads = lists.flatMap((list) => list.slice(0, 1));
+    const next = heads.find((head) => !later(head.session.id)) ?? heads[0];
+    if (!next) break;
+    const same = lists.flatMap((list) => (list[0]?.session.id === next.session.id ? [list.shift() as BadgeRow] : []));
+    const workers = same.flatMap((row) => row.workers).filter((worker, i, all) => all.findIndex((each) => each.id === worker.id) === i);
+    rows.push({ session: next.session, workers });
   }
-  return rows.size ? { rows: [...rows.values()], accent: badges.some((badge) => badge?.accent) } : undefined;
+  return rows.length ? { rows, accent: badges.some((badge) => badge?.accent) } : undefined;
 }
 
 // The home part of a session, where its line sits while it is spotlit: while Running, the part that owns the in-flight edit's file; else the

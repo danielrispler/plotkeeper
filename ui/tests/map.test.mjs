@@ -586,7 +586,7 @@ test("a zone's reserved rectangle follows the spots saved inside it", () => {
   const saved = { srv: { x: 700, y: 400 } };
   const size = frameSize(grown);
   assert.equal(size.w, 1660);
-  const { at } = placement(items, [], saved, [], [{ id: "srv", inside: grown }]);
+  const { at } = placement(items, [], saved, [], [{ id: "srv", parts: ["server", "install"], inside: grown }]);
   assert.ok(Math.abs(at.hook.x - 700) >= (size.w + plateSize.w) / 2 + 52 || Math.abs(at.hook.y - 400) >= (size.h + plateSize.h) / 2 + 52, JSON.stringify(at.hook));
 });
 
@@ -603,8 +603,9 @@ test("opening flies the frame and each part out of the closed plate's rectangle,
 });
 
 test("a zone starts at the centre of its parts' saved spots; what has no spot is placed clear of every plate and every zone's reserved rectangle, 52 px apart", () => {
-  const items = ["server", "install", "page", "sheet", "hook", "agents", "loose"].map((id) => ({ id, ...(zones[id] ? { zone: zones[id] } : {}) }));
-  const zoneList = [{ id: "srv" }, { id: "win" }];
+  // The actor agents names srv as its zone, which an actor cannot be in: a zone holds the parts it lists only.
+  const items = ["server", "install", "page", "sheet", "hook", "agents", "loose"].map((id) => ({ id, ...(zones[id] ? { zone: zones[id] } : id === "agents" ? { zone: "srv" } : {}) }));
+  const zoneList = [{ id: "srv", parts: ["server", "install"] }, { id: "win", parts: ["page", "sheet"] }];
   const saved = { server: { x: 500, y: 400 }, install: { x: 900, y: 400 }, hook: { x: 700, y: 700 } };
   const { at, save } = placement(items, zoneLinks, saved, [], zoneList);
   assert.deepEqual(at.srv, { x: 700, y: 400 }, "the centre of its parts' old spots");
@@ -693,6 +694,9 @@ test("the lines at rest end at the zones and carry their member links' ids and l
   // keeps its own law's.
   const marked = () => [diamonds().map(([id]) => id), diamonds()[1]];
   const onInside = [["law:pages-installed", "law:install-first"], ["law:install-first", "translate(750 400) rotate(45)"]];
+  assert.deepEqual(marked(), onInside);
+  // Focusing install while the brief plays draws install-server as its focus line too: its law keeps one diamond, the exact line's.
+  lines("install");
   assert.deepEqual(marked(), onInside);
   // And on a focused plate's exact line once the brief is gone.
   Object.assign(view, { diff: null, exact: new Set() });
