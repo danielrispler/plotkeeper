@@ -431,8 +431,8 @@ startWatching(() => showView(studio.selection));
 
 // The page's reads of data, at load and again when its stream reopens to the same start of plotkeeper (#909), so a tab that was away shows what
 // happened meanwhile: the settings, the saved projects, the sessions, the selection, the writer's notice (a page opened after the writer failed
-// has missed its event, danielrispler/plotkeeper#328), the store files moved aside at the start (#912), whether a harness is wired and the cards. The selection is returned for the load, which
-// alone opens its panel and map, as it alone shows What's new: a re-read leaves the view where Daniel left it.
+// has missed its event, danielrispler/plotkeeper#328), whether a harness is wired and the cards. The selection is returned for the load, which
+// alone opens its panel and map, as it alone shows What's new and the store notice: a re-read leaves the view where Daniel left it.
 function readData(): Promise<Selection | null> {
   invoke("settings_files").then(applySettings).catch(failure("settings_files"));
   invoke("projects").then(showProjects).catch(failure("projects"));
@@ -444,14 +444,15 @@ function readData(): Promise<Selection | null> {
   invoke("writer_notice")
     .then((notice) => notice && showWriterNotice(notice))
     .catch(failure("writer_notice"));
-  // A store file that did not read at the start was moved aside, and its store opened empty (#912): a line Daniel dismisses.
-  invoke("store_notice")
-    .then((notice) => notice && showError(notice))
-    .catch(failure("store_notice"));
   void checkWired();
   invoke("cards").then(showCardsOf).catch(failure("cards"));
   return selected;
 }
+// A store file that did not read at the start was moved aside, and its store opened empty (#912): a line Daniel dismisses, so only the load
+// shows it, never a reopen's re-read.
+invoke("store_notice")
+  .then((notice) => notice && showError(notice))
+  .catch(failure("store_notice"));
 // A session selected before the page opened opens in the left panel, its story or its worker's log, over its project's map.
 readData()
   .then((selected) => {
@@ -461,9 +462,10 @@ readData()
   .catch(failure("selected"));
 
 // The tab across a drop or a restart (#909), in the top bar's line. While the stream retries, the line says so, until it opens again. Each open
-// after the first asks which start of plotkeeper answers: the same one, and the data is read again with no word; another, as a stream the browser
-// gave up on is too, and the tab is out of date. Its stream then closes, so the new build's events never reach this page's code, and a notice that
-// stays offers Reload. Nothing is redrawn: the page keeps what it showed, and its actions stay.
+// after the first asks which start of plotkeeper answers: the same one, or any when the load's `about` failed and the page holds none (it keeps
+// that one), and the data is read again with no word; another, as a stream the browser gave up on is too, and the tab is out of date. Its stream
+// then closes, so the new build's events never reach this page's code, and a notice that stays offers Reload. Nothing is redrawn: the page keeps
+// what it showed, and its actions stay. A reopen whose `about` fails is not live yet, so the line says it is retrying again.
 const RETRYING = "Lost connection to plotkeeper — retrying";
 const RESTARTED = "plotkeeper restarted — this tab is out of date";
 const connection = element("connection");
@@ -485,8 +487,12 @@ watchConnection((state) => {
   invoke("about")
     .then((about) => {
       if (outOfDate) return;
+      start ??= about.start;
       if (about.start === start) void readData().catch(failure("selected"));
       else restarted();
     })
-    .catch(failure("about"));
+    .catch((why: unknown) => {
+      if (!outOfDate) connection.textContent = RETRYING;
+      failure("about")(why);
+    });
 });

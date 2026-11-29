@@ -354,7 +354,18 @@ impl MapDrafts {
     fn read(&self, main: &str) -> Option<Draft> {
         let text = fs::read(self.file(main)).ok()?;
         match serde_json::from_slice::<Draft>(&text) {
-            Ok(draft) => Some(draft),
+            Ok(mut draft) => {
+                // A Map draft saved before the zone run's answer was checked (#908) can hold a done group with a zone
+                // unwritten: it reads as the writer failed, as the check now fails it, so Retry writes the zone.
+                for group in &mut draft.groups {
+                    if group.state == GroupState::Done
+                        && let Some(why) = unwritten_why(group)
+                    {
+                        fail(group, GroupState::WriterFailed, why);
+                    }
+                }
+                Some(draft)
+            }
             Err(e) => {
                 log::warn!("first map: the Map draft of {main} does not read: {e}");
                 None
@@ -503,11 +514,10 @@ impl MapDrafts {
                 .iter()
                 .flat_map(|group| group.not_written.iter().cloned())
                 .collect(),
-            // A zone left unwritten keeps it locked, in a Map draft saved before the zone run's answer was checked for one too.
             ready: draft
                 .groups
                 .iter()
-                .all(|group| group.state == GroupState::Done && unwritten(group).is_empty()),
+                .all(|group| group.state == GroupState::Done),
             path: Path::new(main)
                 .join(system_map::MAP_FILE)
                 .display()
@@ -612,13 +622,7 @@ impl MapDrafts {
         group.not_written = not_written;
         group.verdicts.clear();
         // A zone with no caption or purpose would keep the skeleton's placeholder: its group fails, retryable (#908).
-        let left = unwritten(group);
-        if !left.is_empty() {
-            let named = match left.as_slice() {
-                [one] => format!("zone {one}"),
-                many => format!("zones {}", many.join(", ")),
-            };
-            let why = format!("The writer left {named} unwritten: retry it");
+        if let Some(why) = unwritten_why(group) {
             fail(group, GroupState::WriterFailed, why);
             return;
         }
@@ -1305,6 +1309,16 @@ fn unwritten(group: &Group) -> Vec<&str> {
         })
         .map(String::as_str)
         .collect()
+}
+
+/// Why `group`'s writer failed when it left a zone unwritten (`unwritten`), naming the zones; none when it wrote them all.
+fn unwritten_why(group: &Group) -> Option<String> {
+    let named = match unwritten(group).as_slice() {
+        [] => return None,
+        [one] => format!("zone {one}"),
+        many => format!("zones {}", many.join(", ")),
+    };
+    Some(format!("The writer left {named} unwritten: retry it"))
 }
 
 /// Fails `group` at `state` with `why`.

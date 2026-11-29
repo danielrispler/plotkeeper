@@ -1525,11 +1525,13 @@ fn a_dead_run_is_failed_and_frees_the_queue() {
     }
 }
 
-/// Rows: the harness's leader still running when the start finds the run dead, and the leader gone, its child left in
-/// its group. Either way nothing the run started is left (#910).
+/// Rows (leader exits, record from before the boot): the harness's leader still running when the start finds the run dead,
+/// and the leader gone, its child left in its group. Either way nothing the run started is left (#910). Last, the leader gone
+/// with a record written before the machine's boot, as a run's folder left by a restart holds: its group's id may name another
+/// group now, so nothing is signalled.
 #[test]
 fn a_run_found_dead_at_start_is_failed_and_frees_the_queue() {
-    for leader_exits in [false, true] {
+    for (leader_exits, before_boot) in [(false, false), (true, false), (true, true)] {
         let Bench {
             dir,
             // Before `runner`, so it drops after it and before `dir`.
@@ -1568,12 +1570,29 @@ fn a_run_found_dead_at_start_is_failed_and_frees_the_queue() {
             assert!(gone(leader));
         }
         assert!(alive(child), "the run's child went before the start");
+        if before_boot {
+            let record = fs::File::options()
+                .write(true)
+                .open(folder.join("harness.json"))
+                .unwrap();
+            record
+                .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(1))
+                .unwrap();
+        }
 
         let (runner, changes) = open(dir.path(), Arc::new(WithTmp));
-        assert!(
-            gone(leader) && gone(child),
-            "the harness outlived its launcher past the start (leader exits: {leader_exits})"
-        );
+        if before_boot {
+            assert!(
+                alive(child),
+                "a group written down before the machine's boot was signalled"
+            );
+            kill_one(child);
+        } else {
+            assert!(
+                gone(leader) && gone(child),
+                "the harness outlived its launcher past the start (leader exits: {leader_exits})"
+            );
+        }
         until(&runner, &changes, ended(&next));
         assert_eq!(runner.outcome(&dead).unwrap().end, End::Died);
         assert_eq!(runner.outcome(&next).unwrap().result, "next ran");

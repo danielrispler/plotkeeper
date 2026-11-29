@@ -150,7 +150,10 @@ function layout(doc: Doc) {
     const spot = at[grid.id];
     if (spot) Object.assign(at, openSpots(spot, grid.inside));
   }
-  const size = (id: string) => (inside[id] ? frameSize(inside[id]) : plateSize);
+  const size = (id: string) => {
+    const grid = Object.hasOwn(inside, id) ? inside[id] : undefined;
+    return grid ? frameSize(grid) : plateSize;
+  };
   return { at, size, zones, of };
 }
 

@@ -127,10 +127,24 @@ function countingContext(streams) {
   /** @type {any} */
   const event = ctx.event;
   let subscribed = 0;
+  // The abort listeners on the plugin's signal, added and not yet removed or run.
+  const listeners = new Set();
   // Events flow once the prompt hook has made the session seen.
   let release = () => {};
   const gate = new Promise((resolve) => (release = () => resolve(undefined)));
   event.subscribe = ({ signal }) => {
+    if (!subscribed) {
+      const [add, remove] = [signal.addEventListener.bind(signal), signal.removeEventListener.bind(signal)];
+      signal.addEventListener = (type, fn, options) => {
+        if (type === "abort") listeners.add(fn);
+        add(type, fn, options);
+      };
+      signal.removeEventListener = (type, fn, options) => {
+        if (type === "abort") listeners.delete(fn);
+        remove(type, fn, options);
+      };
+      add("abort", () => listeners.clear());
+    }
     const mine = streams[subscribed++] ?? [];
     return {
       async *[Symbol.asyncIterator]() {
@@ -141,7 +155,7 @@ function countingContext(streams) {
       },
     };
   };
-  return { ctx, hooks, release, subscribed: () => subscribed };
+  return { ctx, hooks, release, subscribed: () => subscribed, listening: () => listeners.size };
 }
 
 async function until(check) {
@@ -172,20 +186,36 @@ test("a throwing event is skipped and the next is recorded, with nothing on the 
   assert.deepEqual(written, []);
 });
 
-// #914: a subscription that ends while the plugin runs is subscribed again; an aborted one is not.
+// #914: a subscription that ends while the plugin runs is subscribed again; an aborted one is not. Each pause before
+// subscribing again takes its abort listener off when it ends, and none starts once the signal is raised.
 test("a stream that ends unaborted is subscribed again, an aborted one is not", async () => {
   const { plugin, lines } = await loadPlugin();
   /** @type {any} */
   const open = [];
   open.ended = true;
-  const { ctx, hooks, release, subscribed } = countingContext([[], [succeeded("ses_a")], open]);
+  const { ctx, hooks, release, subscribed, listening } = countingContext([[], [succeeded("ses_a")], open]);
   const stop = plugin.setup(ctx);
   await hooks["session.prompt"]({ sessionID: "ses_a", messageID: "msg_0", prompt: { text: "hi" } });
   release();
   await until(() => subscribed() === 3);
   assert.equal(subscribed(), 3);
   assert.ok((await settled(lines, 2)).some((l) => l.hook_event_name === "session.execution.succeeded"));
-  stop();
-  await new Promise((r) => setTimeout(r, 1500));
+  // Only the open stream's own listener is left: the two pauses took theirs off.
+  assert.equal(listening(), 1);
+  const real = globalThis.setTimeout;
+  /** @type {number[]} */
+  const pauses = [];
+  // @ts-ignore: a recording stand-in for the plugin's timer.
+  globalThis.setTimeout = (fn, ms, ...rest) => {
+    if (ms === 1000) pauses.push(ms);
+    return real(fn, ms, ...rest);
+  };
+  try {
+    stop();
+    await new Promise((r) => real(r, 1500));
+  } finally {
+    globalThis.setTimeout = real;
+  }
+  assert.deepEqual(pauses, [], "no pause starts once the signal is raised");
   assert.equal(subscribed(), 3);
 });
