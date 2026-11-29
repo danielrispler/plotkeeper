@@ -74,7 +74,7 @@ fn every_entry_that_records_names_its_agent() {
     }
 }
 
-/// The hook records turn trees from Claude Code's, Codex's, Cursor's and Qwen Code's lines only (#426, #857), so a
+/// The hook records turn trees from Claude Code's, Codex's, Cursor's, Qwen Code's and Cline's lines only (#426, #857, #859), so a
 /// harness whose capabilities say `turn_trees: false` gets none, though its payload is Claude-shaped
 /// (#359; spec #320, "Turn trees and pruning per harness").
 #[test]
@@ -84,7 +84,7 @@ fn the_hook_keeps_no_turn_of_an_agent_whose_turns_it_does_not_map() {
         ("claude", true),
         ("codex", true),
         ("qwen", true),
-        ("cline", false),
+        ("copilot", false),
     ] {
         let home = scratch(&format!("agents-turns-{agent}"));
         let mut cmd = hook(&home);

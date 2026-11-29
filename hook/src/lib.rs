@@ -802,6 +802,10 @@ pub fn trees(
         Some("opencode") => opencode_shaped(event),
         Some(_) => return Ok(None),
     };
+    // A line that is no event of a turn takes no trees.
+    if shaped.get("hook_event_name").and_then(|n| n.as_str()) == Some("StudioIgnored") {
+        return Ok(None);
+    }
     let held = claude_trees(&mut shaped, data)?.filter(|_| agent == Some("opencode"));
     for key in [
         "studio_touched_roots",

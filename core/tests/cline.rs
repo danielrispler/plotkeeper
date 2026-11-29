@@ -91,7 +91,9 @@ fn a_cline_turn_whose_batch_edits_two_files_lists_both() {
         ("/Users/me/work/edits", &["a.txt", "b.txt"]),
     );
     assert_eq!(listed, ["a.txt", "b.txt"]);
-    assert!(CLINE_CAPABILITIES.turn_trees && CLINE_CAPABILITIES.context);
+    let studio = Studio::replayed(BATCH.lines());
+    let capabilities = studio.sessions()[0].capabilities;
+    assert!(capabilities.turn_trees && capabilities.context);
 }
 
 /// A subagent's request never sets the session's context size: the latest top-level `afterModel`'s
@@ -99,7 +101,10 @@ fn a_cline_turn_whose_batch_edits_two_files_lists_both() {
 #[test]
 fn a_subagents_request_does_not_change_the_sessions_context_size() {
     let mut lines: Vec<String> = BATCH.lines().map(Into::into).collect();
-    let model = lines.iter().rposition(|l| l.contains("\"afterModel\"")).unwrap();
+    let model = lines
+        .iter()
+        .rposition(|l| l.contains("\"afterModel\""))
+        .unwrap();
     let mut sub: Value = serde_json::from_str(&lines[model]).unwrap();
     sub["parent_agent_id"] = "agent_26ef".into();
     sub["agent_id"] = "agent_sub".into();
@@ -110,7 +115,10 @@ fn a_subagents_request_does_not_change_the_sessions_context_size() {
     lines.insert(model + 1, sub.to_string());
     let studio = Studio::replayed(&lines);
     let session = studio.session("1795944530629_clrao").unwrap();
-    assert_eq!(session.transcript.context.as_ref().map(|c| c.tokens), Some(12_498));
+    assert_eq!(
+        session.transcript.context.as_ref().map(|c| c.tokens),
+        Some(12_498)
+    );
 }
 
 /// Line `n` of the fixture with `fields` set.
