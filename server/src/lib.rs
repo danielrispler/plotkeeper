@@ -12,7 +12,7 @@ use std::{
     io::{self, Write},
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex, MutexGuard, OnceLock,
+        Arc, LazyLock, Mutex, MutexGuard, OnceLock,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
@@ -228,6 +228,7 @@ impl App {
         effects: Arc<dyn Effects>,
         writer_notices: mpsc::Sender<Option<String>>,
     ) -> io::Result<App> {
+        LazyLock::force(&STARTED);
         // The store sits beside the log, in the studio's data directory.
         let cards: Cards = Arc::new(Mutex::new(CardStore::open_beside(log)?));
         let notes: Notes = Arc::new(Mutex::new(RiskNotes::open_beside(log)?));
@@ -510,15 +511,22 @@ pub fn forward_writer_notices(app: &Arc<App>, notices: mpsc::Receiver<Option<Str
     });
 }
 
-/// What the page asks at start (#527): plotkeeper's package version, for the "Updated to X.Y.Z" toast after an update.
+/// What the page asks at start (#527): plotkeeper's package version, for the "Updated to X.Y.Z" toast after an update, and which
+/// start of plotkeeper it is (#909), which a tab reads again when its stream reopens, to tell a restart from a drop.
 #[derive(serde::Serialize)]
 pub struct About {
     pub version: String,
+    /// The start's id: when this process started, in Unix ms, so each start has its own.
+    pub start: u64,
 }
+
+/// When this process started, in Unix ms: set by the first [`App::open`], or the first ask before it.
+static STARTED: LazyLock<u64> = LazyLock::new(millis);
 
 pub fn about() -> About {
     About {
         version: env!("CARGO_PKG_VERSION").into(),
+        start: *STARTED,
     }
 }
 

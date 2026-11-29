@@ -767,8 +767,11 @@ export type MapAccepted = { kind: "written"; path: string } | { kind: "replace";
 /** The draft PR Accept's Open a draft PR opened (`OpenedPr` in `server/src/map_draft.rs`, #765): the map waits on it until it merges. */
 export type MapPrOpened = { number: number; url: string };
 
-/** What the page asks at start (#527): plotkeeper's package version, for the toast after an update (`whats-new.ts`). */
-export type About = { version: string };
+/**
+ * What the page asks at start (#527): plotkeeper's package version, for the toast after an update (`whats-new.ts`), and the start's id, its start
+ * time in Unix ms, which the page reads again when its stream reopens to tell a restart from a drop (#909).
+ */
+export type About = { version: string; start: number };
 /** Why a project header's quiet dot lights (`map.rs`, #386): fog on a Core part, a broken law, a PR brief waiting. */
 export type MarkWhy = "fog" | "broken" | "brief";
 export type ProjectMark = { project: string; why: MarkWhy[] };
