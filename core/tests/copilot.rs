@@ -287,7 +287,12 @@ fn each_copilot_edit_and_run_tool_records_its_file_or_command() {
 /// them.
 #[test]
 fn a_copilot_turn_lists_the_file_it_changed() {
-    assert!(COPILOT_CAPABILITIES.turn_trees);
+    let studio = Studio::replayed(TRIAL.lines());
+    let session = studio
+        .session("db57d703-bf1b-446f-9572-38ab375a8393")
+        .unwrap();
+    assert!(session.capabilities.turn_trees);
+    assert_eq!(session.capabilities, COPILOT_CAPABILITIES);
     let rows = [
         (
             "cli",
