@@ -74,7 +74,10 @@ export function parseMap(text: string): MapDoc {
  */
 export const zoneOf = (doc: { parts: Pick<Part, "id" | "zone">[]; zones: Pick<Zone, "id">[] }): Record<string, string> => {
   const ids = new Set(doc.zones.map((zone) => zone.id));
-  return Object.fromEntries(doc.parts.flatMap((part) => (part.zone !== undefined && ids.has(part.zone) ? [[part.id, part.zone]] : [])));
+  // No prototype, so a part id such as `constructor` is never found through `Object.prototype` by a reader's `in` or `[]`.
+  const lookup: Record<string, string> = Object.create(null);
+  for (const part of doc.parts) if (part.zone !== undefined && ids.has(part.zone)) lookup[part.id] = part.zone;
+  return lookup;
 };
 
 /** Daniel's tier for a part beats the map's own; a choice that is no tier is ignored. */
