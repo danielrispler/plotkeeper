@@ -14,7 +14,7 @@ type RealMap = { parts: { id: string; zone?: string }[]; zones: { id: string }[]
 
 // The hero's hand-set spots for the top level: a part outside every zone, a zone and an actor. A new one of these has none, and the script fails.
 const heroSpots: Record<string, [number, number]> = {
-  agents: at(70, 190), plugins: at(290, 190), hook: at(580, 190), core: at(870, 190),
+  agents: at(70, 190), plugins: at(290, 190), hook: at(580, 190), core: at(870, 190), apps: at(1075, 190),
   window: at(290, 400), "server-crate": at(580, 400), understanding: at(870, 400), writer: at(1075, 400),
   "npm-package": at(290, 610), "map-engine": at(580, 610), workbench: at(870, 610), github: at(1075, 610),
 };
