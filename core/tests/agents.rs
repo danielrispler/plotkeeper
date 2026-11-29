@@ -502,7 +502,10 @@ fn a_turn_ends_count_is_the_sessions_context_size_and_an_end_without_one_keeps_i
                 .clone();
             line["studio_received_ms"] = (at + offset).into();
             line[id] = "second-turn".into();
-            line.as_object_mut().unwrap().remove("context_tokens");
+            // Qwen Code's count is its `input_tokens`, the others' `context_tokens`.
+            let fields = line.as_object_mut().unwrap();
+            fields.remove("context_tokens");
+            fields.remove("input_tokens");
             second.insert(second.len() - usize::from(!last), line);
         }
         assert_eq!(
