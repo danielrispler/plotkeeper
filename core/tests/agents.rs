@@ -299,7 +299,7 @@ fn a_permission_request_needs_you_until_its_call_ends() {
     rows.push(("cline", cline.to_owned(), "1795948737001_dyjsm", 4, 5));
     // A batch (spec #853, Q9: Cline runs every `beforeTool` of a batch before any of its tools) whose
     // tools run in parallel (Cline's `toolExecution: "parallel"`): the question run's later
-    // `read_files` call (its 10th to 12th lines) moved ahead of the question and retimed to it. Both
+    // `read_files` call (its 11th to 13th lines) moved ahead of the question and retimed to it. Both
     // `beforeTool`s and both starts, the question's the sixth line; then the read ends first, which
     // leaves the question waiting, or still runs when the question ends.
     let at = |ms: u64| json!({ "studio_received_ms": ms });
@@ -307,12 +307,12 @@ fn a_permission_request_needs_you_until_its_call_ends() {
     let starts = [
         (1, none()),
         (2, none()),
-        (10, at(1_795_948_740_660)),
+        (11, at(1_795_948_740_660)),
         (3, none()),
-        (11, at(1_795_948_740_664)),
+        (12, at(1_795_948_740_664)),
         (4, none()),
     ];
-    let read_first = [(12, at(1_795_948_740_680)), (5, none())];
+    let read_first = [(13, at(1_795_948_740_680)), (5, none())];
     let batch = |ends: &[(usize, Value)]| reordered(cline, &[&starts[..], ends].concat());
     let id = "1795948737001_dyjsm";
     rows.push((
