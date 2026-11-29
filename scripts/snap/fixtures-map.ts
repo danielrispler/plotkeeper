@@ -1482,7 +1482,8 @@ const zoneGone = (() => {
 })();
 /**
  * The one-part rule on the scan screen (spec #855): an edit that leaves a zone with one part removes it, and the card says so in a polite
- * live region, "Lib had one part left, so it is no longer a zone.", until the next edit, whose answer clears it.
+ * live region, "Lib had one part left, so it is no longer a zone.", until the next edit, whose answer clears it. `mapScanDissolvedNone`
+ * is the line when no part is left.
  */
 export const mapScanDissolved = (): Fixture =>
   mapBaseOf(`
@@ -1512,7 +1513,38 @@ export const mapScanDissolved = (): Fixture =>
     map_state: mapState({ status: "none", source: null, from: null }),
     map_scan: zonedScan({ map: zoneOfTwo, files: { app: 30, cli: 1, lib: 2, net: 10 }, splits: {} }),
     // Each edit's answer by the skeleton it was sent: the first removes the zone, the next removes nothing.
-    map_scan_edit: { __by: "map", values: { [zoneOfTwo]: mapScanOf({ map: zoneGone, dissolved: ["Lib"] }), [zoneGone]: mapScanOf({ map: zoneGone }) } } as never,
+    map_scan_edit: { __by: "map", values: { [zoneOfTwo]: mapScanOf({ map: zoneGone, dissolved: [{ name: "Lib", left: 1 }] }), [zoneGone]: mapScanOf({ map: zoneGone }) } } as never,
+  });
+// The zoned scan with a second zone, Vendor, of X and Y in vendor/, a folder that looks like a copy.
+const vendorZoned = JSON.stringify({
+  ...zonedSkeleton,
+  parts: [...zonedSkeleton.parts, zonedPart("x", "X", ["vendor/x/"], "vendor"), zonedPart("y", "Y", ["vendor/y/"], "vendor")],
+  zones: [...zonedSkeleton.zones, { id: "vendor", name: "Vendor", caption: "Not yet described", purpose: "Not yet described." }],
+});
+/**
+ * The one-part rule when no part is left (spec #855): leaving out the folder that holds all of a zone's parts removes the zone, and the
+ * card's line says none was left, "Vendor had no parts left, so it is no longer a zone.", not that one was.
+ */
+export const mapScanDissolvedNone = (): Fixture =>
+  mapBaseOf(`
+    const screen = document.querySelector("#map .map-scan");
+    if (!screen) return log("snap:fail no scan screen");
+    const card = screen.querySelector(".map-scan-card");
+    const region = card.querySelector("[data-key='scan dissolved']");
+    [...card.querySelectorAll(".map-scan-links button")].find((b) => b.textContent === "Adjust parts (optional)")?.click();
+    await wait(100);
+    const all = screen.querySelector(".map-scan-drawer:popover-open .map-scan-all");
+    if (all?.textContent !== "Leave it out") return log("snap:fail Leave out says " + all?.textContent);
+    all.click();
+    await wait(400);
+    if (screen.querySelector(".zone-frame[data-id=vendor]")) log("snap:fail the zone's frame stays with no part in it");
+    const lines = [...region.querySelectorAll("p")].map((p) => p.textContent);
+    if (JSON.stringify(lines) !== JSON.stringify(["Vendor had no parts left, so it is no longer a zone."])) log("snap:fail the card says " + JSON.stringify(region.textContent));
+    frame("with a zone left with no parts");
+    log("base ok");`, {
+    map_state: mapState({ status: "none", source: null, from: null }),
+    map_scan: zonedScan({ map: vendorZoned, files: { app: 12, cli: 1, lib: 2, core: 18, net: 10, x: 3, y: 2 }, ignore_candidates: [{ path: "vendor/", ticked: false }] }),
+    map_scan_edit: { __by: "map", values: { [vendorZoned]: zonedScan({ map: JSON.stringify({ ...zonedSkeleton, ignored: ["vendor/"] }), ignore_candidates: [{ path: "vendor/", ticked: true }], dissolved: [{ name: "Vendor", left: 0 }] }) } } as never,
   });
 // First map's Map draft (#753, stories 14-22; ticket #763) on the base scan's three parts. `written` is what the writers gave each part,
 // `draftOf` a draft whose map shows the texts of `landed` (the parts whose writer answered) and `edits`, and `group` one writer group.

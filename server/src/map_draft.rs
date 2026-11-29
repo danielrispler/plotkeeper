@@ -801,16 +801,16 @@ impl MapDrafts {
             .ok_or_else(|| "The Map draft is gone".into())
     }
 
-    /// The person's edit of `part`, a part's id or a zone's: each field given replaces what the map shows, and a redraft of the
+    /// The person's edit of `id`, a part's id or a zone's: each field given replaces what the map shows, and a redraft of the
     /// part replaces it again. A zone has no tier.
-    pub fn edit(&self, project: &str, part: &str, edit: Edit) -> Result<MapDraftView, String> {
+    pub fn edit(&self, project: &str, id: &str, edit: Edit) -> Result<MapDraftView, String> {
         let main = studio_workbench::main_checkout(Path::new(project))?;
         let guard = self.lock();
         let mut draft = self.read(&main).ok_or("There is no Map draft")?;
         let map = skeleton_of(&draft.skeleton)?;
-        let is_zone = zones_of(&map).any(|each| str_of(each, "id") == part);
-        if !is_zone && !parts_of(&map).any(|each| str_of(each, "id") == part) {
-            return Err(format!("The skeleton has no part {part}"));
+        let is_zone = zones_of(&map).any(|each| str_of(each, "id") == id);
+        if !is_zone && !parts_of(&map).any(|each| str_of(each, "id") == id) {
+            return Err(format!("The skeleton has no part {id}"));
         }
         if is_zone && edit.tier.is_some() {
             return Err("A zone has no tier".into());
@@ -820,7 +820,7 @@ impl MapDrafts {
         {
             return Err(format!("{tier} is not a tier"));
         }
-        let kept = draft.edits.entry(part.to_string()).or_default();
+        let kept = draft.edits.entry(id.to_string()).or_default();
         for (field, given) in [
             (&mut kept.name, edit.name),
             (&mut kept.caption, edit.caption),
@@ -1530,7 +1530,7 @@ fn accepted_map(root: &Path, map: &str) -> Result<String, String> {
     map["flows"] = Value::Array(Vec::new());
     let files = system_map::tracked_files(root)?;
     let report = system_map::check_text(root, files.clone(), &map.to_string());
-    map["links"] = crate::map_scan::import_links(&report);
+    map["links"] = crate::map_scan::import_links(&report, &map);
     let text = serde_json::to_string_pretty(&Ordered(&map)).map_err(|e| e.to_string())? + "\n";
     let problems = system_map::check_text(root, files, &text).problems;
     if problems.is_empty() {

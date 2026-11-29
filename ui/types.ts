@@ -713,7 +713,7 @@ export type SavedProject = { path: string; gone: boolean; temporary: boolean };
  * The free scan of a git repository with no map (`server/src/map_scan.rs`, #753): the skeleton map with the computed edges as `import` links, as
  * text; each part's tracked file count; the languages a reader reads and those none reads yet; whether `claude` was found; the folders that
  * look like copies, each ticked while the skeleton ignores it; the code files and tests no part owns; the subfolders each part that can
- * split would split into (#761); and the names of the zones the edit removed, each left with fewer than two parts (#855).
+ * split would split into (#761); and the zones the edit removed, each with how many parts were left in it, one or none (#855).
  */
 export type MapScan = {
   map: string;
@@ -725,7 +725,7 @@ export type MapScan = {
   loose_files: string[];
   loose_tests: string[];
   splits: Record<string, string[]>;
-  dissolved: string[];
+  dissolved: { name: string; left: number }[];
 };
 
 /**

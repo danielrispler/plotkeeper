@@ -1214,7 +1214,10 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
                 loose_files: vec!["src/index.ts".into()],
                 loose_tests: vec!["tests/app.test.ts".into()],
                 splits: BTreeMap::from([("app".into(), vec!["src/app/core/".into()])]),
-                dissolved: vec!["Web".into()],
+                dissolved: vec![studio_server::map_scan::Dissolved {
+                    name: "Web".into(),
+                    left: 1,
+                }],
             }),
         ),
         ("ScanEdit", fold.clone()),

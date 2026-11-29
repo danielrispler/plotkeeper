@@ -480,7 +480,7 @@ function panelOf(state: MapState, doc: Doc, scan: MapScan, acts: ScanActs): HTML
   const dissolved = text("div", "", "map-scan-dissolved");
   dissolved.dataset.key = "scan dissolved";
   dissolved.setAttribute("aria-live", "polite");
-  dissolved.append(...(acts.note ? [] : scan.dissolved).map((name) => text("p", `${name} had one part left, so it is no longer a zone.`, "map-scan-why")));
+  dissolved.append(...(acts.note ? [] : scan.dissolved).map(({ name, left }) => text("p", `${name} had ${left === 1 ? "one part" : "no parts"} left, so it is no longer a zone.`, "map-scan-why")));
   panel.append(title, lead, dissolved);
   if (acts.note) {
     const note = text("p", "A change did not apply; the drawer says why.", "map-scan-why");

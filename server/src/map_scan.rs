@@ -27,8 +27,15 @@ pub struct MapScan {
     pub loose_tests: Vec<String>,
     /// The subfolders each part that Split by subfolders can split would split into, by part id.
     pub splits: BTreeMap<String, Vec<String>>,
-    /// The names of the zones the edit removed because fewer than two parts were left in them (#855); none for the scan.
-    pub dissolved: Vec<String>,
+    /// The zones the edit removed because fewer than two parts were left in them (#855); none for the scan.
+    pub dissolved: Vec<Dissolved>,
+}
+
+/// A zone an edit removed (`MapScan.dissolved` in `ui/types.ts`): its name, and how many parts were left in it, one or none.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Dissolved {
+    pub name: String,
+    pub left: usize,
 }
 
 /// One change of the skeleton on the scan screen (`ScanEdit` in `ui/types.ts`; #753, stories 7-9).
@@ -105,20 +112,20 @@ fn edit_of(repo: &Path, map: &str, edit: Edit, claude: bool) -> Result<MapScan, 
 }
 
 /// The one-part rule (#855): removes each zone that fewer than two parts name, drops its remaining part's `zone`, and gives the removed
-/// zones' names. A skeleton left with no zones has no `zones`.
-fn dissolve(map: &mut Value) -> Vec<String> {
-    let held = |map: &Value, id: &Value| {
+/// zones with how many parts were left in each. A skeleton left with no zones has no `zones`.
+fn dissolve(map: &mut Value) -> Vec<Dissolved> {
+    let held = |id: &Value| {
         parts_of(map)
             .iter()
             .filter(|part| &part["zone"] == id)
             .count()
     };
-    let (kept, gone): (Vec<Value>, Vec<Value>) = zones_of(map)
+    let (kept, gone): (Vec<(Value, usize)>, Vec<(Value, usize)>) = zones_of(map)
         .iter()
-        .cloned()
-        .partition(|zone| held(map, &zone["id"]) >= 2);
+        .map(|zone| (zone.clone(), held(&zone["id"])))
+        .partition(|(_, left)| *left >= 2);
     for part in parts_mut(map) {
-        if gone.iter().any(|zone| zone["id"] == part["zone"]) {
+        if gone.iter().any(|(zone, _)| zone["id"] == part["zone"]) {
             part.as_object_mut()
                 .expect("a part is an object")
                 .remove("zone");
@@ -129,10 +136,15 @@ fn dissolve(map: &mut Value) -> Vec<String> {
             fields.remove("zones");
         }
     } else {
-        map["zones"] = kept.into();
+        map["zones"] = kept.into_iter().map(|(zone, _)| zone).collect();
     }
-    gone.iter()
-        .filter_map(|zone| zone["name"].as_str().map(String::from))
+    gone.into_iter()
+        .filter_map(|(zone, left)| {
+            Some(Dissolved {
+                name: zone["name"].as_str()?.to_string(),
+                left,
+            })
+        })
         .collect()
 }
 
@@ -475,15 +487,28 @@ pub(crate) fn scan_of(repo: &Path, claude: bool) -> Result<MapScan, String> {
     Ok(screen_of(root, map, found, files, claude))
 }
 
-/// The edges `report` computed, as `import` links: one per pair of parts in the edge's direction, `<from>-<to>`, with no reason, which an
-/// `import` link needs none of (`system-map/src/edges.rs`).
-pub(crate) fn import_links(report: &system_map::Report) -> Value {
+/// The edges `report` computed on `map`, as `import` links: one per pair of parts in the edge's direction, `<from>-<to>`, with no
+/// reason, which an `import` link needs none of (`system-map/src/edges.rs`). A link's id gives way when it is taken by another of the
+/// map's ids or an earlier link's, a zone made before the line was drawn among them (#855), and gets the first free number.
+pub(crate) fn import_links(report: &system_map::Report, map: &Value) -> Value {
+    let mut taken: std::collections::HashSet<String> =
+        ["parts", "actors", "laws", "flows", "zones"]
+            .iter()
+            .flat_map(|kind| map[kind].as_array().into_iter().flatten())
+            .filter_map(|each| each["id"].as_str().map(String::from))
+            .collect();
     report
         .edges
         .iter()
         .map(|edge| {
+            let base = format!("{}-{}", edge.from, edge.to);
+            let id = std::iter::once(base.clone())
+                .chain((2..).map(|n| format!("{base}-{n}")))
+                .find(|id| !taken.contains(id))
+                .unwrap_or_default();
+            taken.insert(id.clone());
             serde_json::json!({
-                "id": format!("{}-{}", edge.from, edge.to),
+                "id": id,
                 "from": edge.from,
                 "to": edge.to,
                 "kind": "import",
@@ -502,7 +527,7 @@ fn screen_of(
     claude: bool,
 ) -> MapScan {
     let report = system_map::check_text(root, files.clone(), &map.to_string());
-    map["links"] = import_links(&report);
+    map["links"] = import_links(&report, &map);
     let loose = |tests: bool| -> Vec<String> {
         let free = |file: &&String| {
             system_map::is_test(file) == tests
@@ -587,8 +612,8 @@ mod tests {
         assert!(scan.claude);
     }
 
-    /// The skeleton's zones as (id, name, the ids of the parts naming it), and the names of the zones the edit dissolved.
-    type Zoned = (Vec<(String, String, Vec<String>)>, Vec<String>);
+    /// The skeleton's zones as (id, name, the ids of the parts naming it), and the zones the edit dissolved as (name, parts left).
+    type Zoned = (Vec<(String, String, Vec<String>)>, Vec<(String, usize)>);
     /// The skeleton's parts as (id, paths), its links as (from, to), the loose files and tests, the ticked candidates, the splits
     /// and the zones.
     type Seen = (
@@ -651,7 +676,13 @@ mod tests {
                 .map(|c| c.path.clone())
                 .collect(),
             scan.splits.clone(),
-            (zones, scan.dissolved.clone()),
+            (
+                zones,
+                scan.dissolved
+                    .iter()
+                    .map(|zone| (zone.name.clone(), zone.left))
+                    .collect(),
+            ),
         )
     }
 
@@ -997,7 +1028,7 @@ mod tests {
                     s(&["tests/b.test.ts"]),
                     s(&["vendor/"]),
                     BTreeMap::from([("app".to_string(), s(&["src/lib/core/deep/"]))]),
-                    (vec![], s(&["Lib"])),
+                    (vec![], vec![("Lib".to_string(), 1)]),
                 ),
             ),
             (
@@ -1024,11 +1055,11 @@ mod tests {
                     s(&["tests/b.test.ts"]),
                     s(&["vendor/"]),
                     BTreeMap::from([("app".to_string(), s(&["src/lib/core/deep/"]))]),
-                    (vec![], s(&["Lib"])),
+                    (vec![], vec![("Lib".to_string(), 1)]),
                 ),
             ),
             (
-                "leaving out a folder that held a zone's parts dissolves the zone",
+                "leaving out a folder that held a zone's parts dissolves the zone, none of its parts left",
                 vec![
                     Edit::Ignore {
                         folder: "vendor/".into(),
@@ -1049,7 +1080,7 @@ mod tests {
                     s(&["tests/b.test.ts"]),
                     s(&["vendor/"]),
                     lib_splits.clone(),
-                    (vec![], s(&["Vendor"])),
+                    (vec![], vec![("Vendor".to_string(), 0)]),
                 ),
             ),
             (
@@ -1128,6 +1159,28 @@ mod tests {
                     flat(),
                 ),
             ),
+            (
+                "a link's id passes over a zone's id: the line src to lib, drawn after the zone src-lib was made",
+                vec![
+                    Edit::Split { part: "lib".into() },
+                    Edit::Home {
+                        files: s(&["src/index.ts"]),
+                        part: None,
+                    },
+                ],
+                (
+                    [split_lib.clone(), vec![part("src", &["src/index.ts"])]].concat(),
+                    [split_links.clone(), vec![link("src", "lib")]].concat(),
+                    s(&["docs/guide.md", "docs/src/lib/notes.md"]),
+                    s(&["tests/b.test.ts"]),
+                    s(&["vendor/"]),
+                    core_splits.clone(),
+                    (
+                        vec![zone("src-lib", "Lib", &["lib", "core", "edge"])],
+                        vec![],
+                    ),
+                ),
+            ),
         ];
         let files = system_map::tracked_files(dir.path()).unwrap();
         for (name, edits, want) in cases {
@@ -1158,11 +1211,15 @@ mod tests {
             loose.sort();
             assert_eq!(unowned, loose, "{name}: the check's unowned files");
             // Every skeleton answered passes the check's zone rules: no part names a missing zone, none holds fewer than two parts,
-            // none has blank text.
+            // none has blank text; and no id of a part, zone or link is another's.
             let zoned: Vec<&String> = report
                 .problems
                 .iter()
-                .filter(|problem| problem.starts_with("zone ") || problem.contains("names zone"))
+                .filter(|problem| {
+                    problem.starts_with("zone ")
+                        || problem.contains("names zone")
+                        || problem.contains("is used more than once")
+                })
                 .collect();
             assert!(zoned.is_empty(), "{name}: {zoned:?}");
         }
