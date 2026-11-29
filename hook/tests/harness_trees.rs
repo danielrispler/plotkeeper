@@ -547,7 +547,7 @@ fn turns_whose_hooks_run_at_once_out_of_order_each_list_their_own_edit() {
                 drop(stdin);
                 std::thread::sleep(Duration::from_millis(30));
             }
-            // Long enough for every hook of the group to reach the log's lock, or the turns file's.
+            // Long enough for every hook of the group to reach the log's lock, or the turn record's.
             std::thread::sleep(Duration::from_millis(300));
             drop(held);
             for (mut child, _) in children {
@@ -582,9 +582,9 @@ fn turns_whose_hooks_run_at_once_out_of_order_each_list_their_own_edit() {
     }
 }
 
-/// An OpenCode or agy line keeps its session's record in `turns/` locked until the line is in the
+/// An OpenCode or agy line keeps the lock of its session's record in `turns/` until the line is in the
 /// log, so the next line the hook takes of the session waits for it (#744, #861): neither is given
-/// the trees budget, which gives the record up as soon as the trees are taken, as a Codex line does.
+/// the trees budget, which gives the lock up as soon as the trees are taken, as a Codex line does.
 /// Here each line's append waits on the log's lock, which the test holds.
 #[test]
 fn an_opencode_or_agy_lines_session_record_stays_locked_until_the_line_is_in_the_log() {
@@ -632,7 +632,7 @@ fn an_opencode_or_agy_lines_session_record_stays_locked_until_the_line_is_in_the
             );
             std::thread::sleep(Duration::from_millis(10));
         }
-        let file = fs::File::open(&record).unwrap();
+        let file = fs::File::open(record.with_extension("lock")).unwrap();
         let free = |file: &fs::File| {
             let began = std::time::Instant::now();
             while began.elapsed() < Duration::from_millis(500) {
