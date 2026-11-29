@@ -78,7 +78,7 @@ impl Transcript {
                 if let Some(model) = line["model"].as_str() {
                     self.model = Some(model.into());
                 }
-                // agy's token fields are undocumented (Q8): the latest response's input and
+                // agy's token fields are undocumented (spec #853's Q8): the latest response's input and
                 // cache-read tokens are the context size, as Claude Code's measure is.
                 if let Some(input) = line["input_tokens"].as_u64() {
                     self.context = Some(Context {

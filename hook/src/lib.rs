@@ -829,16 +829,34 @@ pub const LATE: &str = "studio_late";
 
 type Line = serde_json::Map<String, serde_json::Value>;
 
+/// The first file a patch in `apply_patch`'s grammar names (`*** Update File: <path>`).
+// The patch reading copies `patched_file` in core/src/codex.rs, as the hook does not depend on core.
+// shortcut: a patch that changes several files is taken as touching its first.
+fn patched_file(patch: &str) -> Option<&str> {
+    patch.lines().find_map(|line| {
+        let line = line.trim_start().strip_prefix("*** ")?;
+        Some(line.split_once(" File: ")?.1.trim())
+    })
+}
+
+/// Makes `shaped` an `Edit` of `file`, a path from the folder `cwd` the call ran in.
+fn edit_of(shaped: &mut Line, cwd: &str, file: Option<&str>) {
+    let file = file.map(|f| Path::new(cwd).join(f).to_string_lossy().into_owned());
+    shaped.insert("tool_name".into(), "Edit".into());
+    shaped.insert(
+        "tool_input".into(),
+        serde_json::json!({ "file_path": file }),
+    );
+}
+
 /// Codex line `event` in the names `claude_trees` reads: its turn's `turn_id` is the prompt id, an
 /// `Interrupt` ends its turn as the studio's `INTERRUPTED` line does, and an `apply_patch` edits the
 /// first file its patch names (as `studio_core`'s Codex adapter reads it).
-// The patch reading copies `patched_file` in core/src/codex.rs, as the hook does not depend on core.
-// shortcut: a patch that changes several files is taken as touching its first.
 // shortcut: Codex runs its hooks with `"async": true` (plugin-codex/hooks.json), so the `PreToolUse`
 // of a call that first touches a worktree other than the session's folder may record its start tree
 // after the call changed it, and the turn loses that change.
 fn codex_shaped(event: &Line) -> Line {
-    use serde_json::{Value, json};
+    use serde_json::Value;
     let mut shaped = event.clone();
     shaped.remove("studio_agent");
     if let Some(turn) = event.get("turn_id") {
@@ -849,17 +867,8 @@ fn codex_shaped(event: &Line) -> Line {
     }
     if event.get("tool_name").and_then(Value::as_str) == Some("apply_patch") {
         let patch = event.get("tool_input").and_then(|i| i["command"].as_str());
-        let file = patch.and_then(|patch| {
-            patch.lines().find_map(|line| {
-                let line = line.trim_start().strip_prefix("*** ")?;
-                Some(line.split_once(" File: ")?.1.trim())
-            })
-        });
-        // A path from the folder the call ran in.
         let cwd = event.get("cwd").and_then(Value::as_str).unwrap_or_default();
-        let file = file.map(|f| Path::new(cwd).join(f).to_string_lossy().into_owned());
-        shaped.insert("tool_name".into(), "Edit".into());
-        shaped.insert("tool_input".into(), json!({ "file_path": file }));
+        edit_of(&mut shaped, cwd, patch.and_then(patched_file));
     }
     shaped
 }
@@ -896,7 +905,7 @@ fn qwen_shaped(event: &Line) -> Line {
 // run's folder.
 // shortcut: no real run of Cline's subagents was recorded, so their mapping is unchecked.
 fn cline_shaped(event: &Line) -> Line {
-    use serde_json::{Value, json};
+    use serde_json::Value;
     let text = |key: &str| event.get(key).and_then(Value::as_str);
     let mut shaped = event.clone();
     shaped.remove("studio_agent");
@@ -920,26 +929,12 @@ fn cline_shaped(event: &Line) -> Line {
     };
     shaped.insert("hook_event_name".into(), name.into());
     let input = event.get("tool_input");
+    let cwd = text("cwd").unwrap_or_default();
     match text("tool_name") {
-        Some("editor") => {
-            let path = input.and_then(|i| i["path"].as_str());
-            let cwd = text("cwd").unwrap_or_default();
-            let file = path.map(|p| Path::new(cwd).join(p).to_string_lossy().into_owned());
-            shaped.insert("tool_name".into(), "Edit".into());
-            shaped.insert("tool_input".into(), json!({ "file_path": file }));
-        }
+        Some("editor") => edit_of(&mut shaped, cwd, input.and_then(|i| i["path"].as_str())),
         Some("apply_patch") => {
             let patch = input.and_then(|i| i["input"].as_str().or(i.as_str()));
-            let file = patch.and_then(|patch| {
-                patch.lines().find_map(|line| {
-                    let line = line.trim_start().strip_prefix("*** ")?;
-                    Some(line.split_once(" File: ")?.1.trim())
-                })
-            });
-            let cwd = text("cwd").unwrap_or_default();
-            let file = file.map(|f| Path::new(cwd).join(f).to_string_lossy().into_owned());
-            shaped.insert("tool_name".into(), "Edit".into());
-            shaped.insert("tool_input".into(), json!({ "file_path": file }));
+            edit_of(&mut shaped, cwd, patch.and_then(patched_file));
         }
         Some("run_commands") => {
             shaped.insert("tool_name".into(), "Bash".into());
@@ -959,7 +954,7 @@ fn cline_shaped(event: &Line) -> Line {
 // shortcut: `apply_patch` is taken as editing the first file its patch names, and a relative path as from the
 // line's folder.
 fn copilot_shaped(event: &Line) -> Line {
-    use serde_json::{Value, json};
+    use serde_json::Value;
     let text = |key: &str| event.get(key).and_then(Value::as_str);
     let mut shaped = event.clone();
     shaped.remove("studio_agent");
@@ -1005,16 +1000,8 @@ fn copilot_shaped(event: &Line) -> Line {
             let named = ["path", "file_path", "filePath"]
                 .iter()
                 .find_map(|k| input[k].as_str());
-            let patched = input.as_str().and_then(|patch| {
-                patch.lines().find_map(|line| {
-                    let line = line.trim_start().strip_prefix("*** ")?;
-                    Some(line.split_once(" File: ")?.1.trim())
-                })
-            });
-            let file = named.or(patched);
-            let file = file.map(|f| Path::new(cwd).join(f).to_string_lossy().into_owned());
-            shaped.insert("tool_name".into(), "Edit".into());
-            shaped.insert("tool_input".into(), json!({ "file_path": file }));
+            let file = named.or(input.as_str().and_then(patched_file));
+            edit_of(&mut shaped, cwd, file);
         }
         Some("bash" | "run_in_terminal") => {
             shaped.insert("tool_name".into(), "Bash".into());
@@ -1100,7 +1087,7 @@ fn cursor_shaped(event: &Line) -> Line {
 // shortcut: OpenCode does not wait for its hooks, so a call's start may record the start tree of a
 // worktree other than the session folder's after the call changed it, as with Codex's async hooks.
 fn opencode_shaped(event: &Line) -> Line {
-    use serde_json::{Value, json};
+    use serde_json::Value;
     let text = |key: &str| event.get(key).and_then(Value::as_str);
     let mut shaped = event.clone();
     shaped.remove("studio_agent");
@@ -1138,11 +1125,8 @@ fn opencode_shaped(event: &Line) -> Line {
     let input = event.get("tool_input");
     match text("tool_name") {
         Some("write" | "edit" | "patch") => {
-            let path = input.and_then(|i| i["path"].as_str());
             let cwd = text("cwd").unwrap_or_default();
-            let file = path.map(|p| Path::new(cwd).join(p).to_string_lossy().into_owned());
-            shaped.insert("tool_name".into(), "Edit".into());
-            shaped.insert("tool_input".into(), json!({ "file_path": file }));
+            edit_of(&mut shaped, cwd, input.and_then(|i| i["path"].as_str()));
         }
         Some("shell") => {
             shaped.insert("tool_name".into(), "Bash".into());
