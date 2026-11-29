@@ -32,7 +32,7 @@ import { besideSheet, closePanel, panelShown, showHistory, showPanel, startPanel
 import { showPalette } from "./palette.js";
 import { selectedProject } from "./projects.js";
 import { narrowBelow, selectedView } from "./map-model.js";
-import { focusSend } from "./questions.js";
+import { answerKey } from "./questions.js";
 import { reload } from "./settings.js";
 import { setFocus, setMissed, setProjects, setSettings, studio } from "./state.js";
 import { askDelete, drawFeed, forgetStories, lastHeadline, showCards, showTurn, showView, startStory, turnHeadline } from "./story.js";
@@ -127,23 +127,17 @@ function moveInList(by: 1 | -1) {
   next?.click(); // a click without a pointer selects (`list.ts`)
 }
 
-// The docked card's open request, if any, on screen: only then are its answer buttons drawn, and
-// focus mode (`visibility`) or a closed overlay (`display`) hides the rail.
+// The docked card's open request, if any, on screen: only then are its answers drawn (a question's choices, a plan's or a
+// permission's buttons), and focus mode (`visibility`) or a closed overlay (`display`) hides the rail.
 const answerable = () => {
   const dock = element("dock");
-  return !dock.hidden && dock.offsetParent !== null && getComputedStyle(dock).visibility === "visible" && dock.querySelector(".answer-buttons") !== null;
+  return (
+    !dock.hidden &&
+    dock.offsetParent !== null &&
+    getComputedStyle(dock).visibility === "visible" &&
+    dock.querySelector(".answer-buttons, .choices button") !== null
+  );
 };
-
-// Chooses choice `n` of the docked card's first question not yet chosen, else a plan's or a
-// permission's `n`th button. Once every question has a choice, "Send" takes focus, for Enter.
-// shortcut: a multi-select takes one choice by key; more by Tab and Enter.
-function answer(n: number) {
-  const dock = element("dock");
-  const open = [...dock.querySelectorAll("ul.choices")].find((list) => list.querySelector("button") && !list.querySelector('[aria-pressed="true"]'));
-  const buttons = (open ?? dock.querySelector(".decision .answer-buttons"))?.querySelectorAll<HTMLButtonElement>("button");
-  buttons?.[n - 1]?.click();
-  focusSend(dock);
-}
 
 const named: Record<string, (arg?: string) => void> = {
   // Wide, the full list and its strip swap, and the overlay's classes go, so the full list never stays fixed over the map (spec #658);
@@ -189,7 +183,7 @@ const named: Record<string, (arg?: string) => void> = {
   "studio::NextNeedsYou": () => void (jumpToNeedsYou() || go(nextNeedsYou(inSidebar(), selectedId()))),
   "studio::SelectNext": () => moveInList(1),
   "studio::SelectPrevious": () => moveInList(-1),
-  "studio::Answer": (n) => answer(Number(n)),
+  "studio::Answer": (n) => answerKey(element("dock"), Number(n)),
   // The selected session's newest turn's whole diff (danielrispler/plotkeeper#131); none for an agent without trees.
   "studio::OpenFullDiff": () => {
     const session = studio.selection?.session;

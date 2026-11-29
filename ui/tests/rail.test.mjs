@@ -496,7 +496,7 @@ test("a dock, Brief or Decisions draw that throws is drawn again on the next cal
   const cards = { brief: null, goal: "A goal never drawn before", answers: [], open: [], design: [], decisions: [], risk_notes: [], decision_notes: [] };
   failOnce("brief", () => showCards(cards));
   /** @type {import("../../dist/types.js").Decision} */
-  const decision = { call: "toolu_9", agent: null, tool: "Bash", input: {}, answer: "allow", at: NOW, source: "card" };
+  const decision = { call: "toolu_9", agent: null, tool: "Bash", input: {}, answer: "allow", at: NOW, source: "card", mode: null, message: null };
   failOnce("decisions-list", () => showCards({ ...cards, decisions: [decision] }));
   const open = question({ tool_use_id: "toolu_q9", agent: null, answer: "open", questions: [{ question: "Which?", header: "Which", options: [{ label: "A", description: "" }], multiSelect: false }] });
   failOnce("dock", () => draw(sessionOf({ id: "s10", questions: [open] })));

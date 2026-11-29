@@ -179,9 +179,9 @@ const design = [
 ];
 
 const decisions: Decision[] = [
-  { call: "c1", agent: null, tool: "AskUserQuestion", input: { questions: [{ question: "Hide the delete with display or visibility?", options: [] }] }, answer: { "Hide the delete with display or visibility?": "visibility" }, at: Date.now() - 3 * 60 * MIN, source: "card" },
-  { call: "c2", agent: null, tool: "ExitPlanMode", input: { plan: "Add a fold toggle and a delete column to each row." }, answer: "allow", at: Date.now() - 4 * 60 * MIN, source: "card" },
-  { call: "c3", agent: null, tool: "Bash", input: { command: "git push -u origin issue-56-row-controls" }, answer: "allow", at: Date.now() - 90 * MIN, source: "terminal" },
+  { call: "c1", agent: null, tool: "AskUserQuestion", input: { questions: [{ question: "Hide the delete with display or visibility?", options: [] }] }, answer: { "Hide the delete with display or visibility?": "visibility" }, at: Date.now() - 3 * 60 * MIN, source: "card", mode: null, message: null },
+  { call: "c2", agent: null, tool: "ExitPlanMode", input: { plan: "Add a fold toggle and a delete column to each row." }, answer: "allow", at: Date.now() - 4 * 60 * MIN, source: "card", mode: "auto", message: null },
+  { call: "c3", agent: null, tool: "Bash", input: { command: "git push -u origin issue-56-row-controls" }, answer: "allow", at: Date.now() - 90 * MIN, source: "terminal", mode: null, message: null },
 ];
 
 // The answer hook's request for the open question, matched to it by its questions (#892).
@@ -230,6 +230,30 @@ const barScript = `
   if (document.getElementById("bar-project").hidden) log("snap:fail the project's name is missing");
   log("bar at " + innerWidth + ": " + [...top.children].filter((i) => !i.hidden && i.id).map((i) => i.id).join(" "));`;
 
+// #892: a plan the answer hook waits on, docked with the terminal's three answers, and one whose wait ended, which says it timed
+// out and offers the Jump to the session's terminal (on macOS, where the Jump is).
+const plan = "# Row controls\n\n## Fold toggle\nAdd a fold toggle to each row that has subagents.\n\n## Delete column\nMove the delete into its own column, so the names line up.";
+const planAsk: Ask = { nonce: "n2", hook_event_name: "PermissionRequest", tool_name: "ExitPlanMode", agent_id: null, tool_input: { plan }, asked_ms: Date.now() - 2 * MIN };
+const planScript = `
+  const card = document.querySelector("#dock .decision");
+  if (!card) throw new Error("no plan card docked");
+  const labels = [...card.querySelectorAll(".answer-buttons button")].map((b) => b.textContent);
+  if (labels.join("|") !== "Approve · auto mode|Approve · I review edits|Change…") log("snap:fail the plan's answers are " + labels.join(", "));
+  if (card.textContent.includes("Answer in the terminal")) log("snap:fail the card still hands the answer to the terminal");
+  if (!card.querySelector(".change")?.hidden) log("snap:fail the Change box is open before Change…");`;
+const timedOut = () => {
+  const fixture = build("needs_you");
+  const herdr = { bundle: "dev.herdr.app", program: null, herdr: "t1", app: "Herdr" };
+  const s: Session = { ...fixture.selected.session, terminal: herdr, stopped_waiting: [{ tool: "ExitPlanMode", input: { plan }, agent: null }] };
+  return { ...fixture, sessions: fixture.sessions.map((other) => (other.id === s.id ? s : other)), selected: { session: s, agent: null } };
+};
+const timedOutScript = `
+  const line = document.querySelector("#dock .timed-out");
+  if (!line) throw new Error("no timed-out line docked");
+  if (!line.textContent.startsWith("Timed out: plotkeeper stopped waiting. Answer in the terminal.")) log("snap:fail the line reads " + line.textContent);
+  if (/^Mac/.test(navigator.platform) && line.querySelector("button")?.textContent !== "Open in Herdr") log("snap:fail no Jump beside the line");
+  if (document.querySelector("#dock .answer-buttons")) log("snap:fail a timed-out plan has answers");`;
+
 // One fixture per state of the rail. `railStates` is what `npm run snap:rail` renders.
 export const railStates = {
   railRunning: () => build("running"),
@@ -237,6 +261,8 @@ export const railStates = {
   // The contrast pass (#455) runs here too.
   railNeeds: () => ({ ...build("needs_you", { ask: questionAsk }), snapScript: barScript, contrast: true }),
   railIdle: () => build("idle", { withBrief: true }),
+  railPlanAsk: () => ({ ...build("needs_you", { ask: planAsk }), snapScript: planScript }),
+  railPlanTimedOut: () => ({ ...timedOut(), snapScript: timedOutScript }),
 };
 
 // #444: the rail's header in two lines, at a narrow rail. Line 1 the logo, then the name on one line with an ellipsis, its full text

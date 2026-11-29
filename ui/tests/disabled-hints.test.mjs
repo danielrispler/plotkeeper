@@ -51,7 +51,7 @@ const { hintOf } = await import("../../dist/dom.js");
 const disabled = (node) => node.getAttribute("aria-disabled") === "true";
 
 test("the Send of a question card is aria-disabled with its reason as a hint until every question has a choice", async () => {
-  studio.selection = /** @type {any} */ ({ session: { id: "s", resume_id: "s" }, agent: null });
+  studio.selection = /** @type {any} */ ({ session: { id: "s", resume_id: "s", capabilities: { agent: "claude" } }, agent: null });
   startWatching(() => {});
   await new Promise((done) => setTimeout(done, 5));
   const question = { tool_use_id: "t1", agent: null, answer: "open", questions: firstQuestions };
@@ -70,7 +70,7 @@ test("a card's Send takes the answer keys' focus only once every question has a 
   const [send] = card.find("button").filter((button) => button.className.includes("send"));
   let focused = 0;
   send.focus = () => focused++;
-  const [first, second] = card.find("button").filter((button) => !button.className.includes("send") && button.text !== "Answer in the terminal");
+  const [first, second] = card.find("button").filter((button) => !button.className.includes("send"));
   first.listeners.click();
   focusSend(card);
   assert.ok(disabled(send), "one question still waits for a choice");

@@ -2,11 +2,12 @@
 // visible, the server watches it and sends the session's open requests, every one, in its read loop
 // (danielrispler/Falinks#569, #892), and an answer echoes its request's nonce. The hook waits for a plan or a question
 // while plotkeeper runs, and for any other tool's permission only while its session's view shows (D5). A request made
-// at the permission request names no call id, so a card takes the request of its call's tool, input and agent.
+// at the permission request names no call id, so a card takes the request of its call's tool, input and agent. Only
+// Claude Code runs the answer hook, so another agent's session gets no requests and no "Timed out" (D24).
 
 import { failure, invoke, listen } from "./dom.js";
 import { studio } from "./state.js";
-import { type Ask, askKind, type Question } from "./types.js";
+import { type Ask, type AskedCall, askKind, type PlanMode, type Question, type Session } from "./types.js";
 
 /**
  * Whether `ask`'s card shows in the view of `agent` (null: the session's own): a question docks only
@@ -15,10 +16,14 @@ import { type Ask, askKind, type Question } from "./types.js";
 export const cardShown = (ask: Ask, agent: string | null) =>
   askKind(ask.tool_name) !== "question" || (ask.agent_id ?? null) === agent;
 /**
- * A question's answer: each question's text to its label, or a multi-select's to its labels. A plan's
- * or a permission's: allow or deny. Null answers in the terminal.
+ * A question's answer: each question's text to its label, or a multi-select's to its labels. A permission's: allow or deny. A
+ * plan's, the terminal's three (#892): approved in auto mode or reviewing each edit, or sent back with what to change.
  */
-export type Reply = { answers: Record<string, string | string[]> } | { decision: "allow" | "deny" } | null;
+export type Reply =
+  | { answers: Record<string, string | string[]> }
+  | { decision: "allow" | "deny" }
+  | { decision: "allow"; mode: PlanMode }
+  | { decision: "deny"; message: string };
 
 let current: { session: string; asks: Ask[] } | null = null;
 let redraw = () => {};
@@ -47,6 +52,23 @@ export const askFor = (question: Pick<Question, "questions" | "agent">) =>
 /** The open plan and permission requests, oldest first (danielrispler/Falinks#478): the core keeps no question for either. */
 export const openDecisions = () => current?.asks.filter((ask) => askKind(ask.tool_name) !== "question") ?? [];
 
+// Whether `session` is Claude Code's, the one agent whose answer hook waits for the page (D24).
+const answersHere = (session: Pick<Session, "capabilities"> | undefined) => session?.capabilities.agent === "claude";
+
+// The shown session's calls whose answer hook stopped waiting for the page (#892), none for another agent's. A session from
+// before #894 holds no list.
+const stopped = (): AskedCall[] => {
+  const session = studio.selection?.session;
+  return answersHere(session) ? (session?.stopped_waiting ?? []) : [];
+};
+
+/** Whether the answer hook stopped waiting for `question` (#892): the page says it timed out. */
+export const timedOut = (question: Pick<Question, "questions" | "agent">) =>
+  stopped().some((call) => askKind(call.tool) === "question" && call.agent === question.agent && same(call.input.questions, question.questions));
+
+/** The shown session's plans whose answer hook stopped waiting for the page (#892), oldest first. */
+export const timedOutPlans = () => stopped().filter((call) => askKind(call.tool) === "plan");
+
 const watch = (session: string | null) =>
   invoke("watch", { session }).catch((e: unknown) => {
     failure("watch")(e);
@@ -59,7 +81,7 @@ let watched = "";
 // The session and subagent whose view shows, null while the window is hidden.
 const shown = () => {
   const selection = document.visibilityState === "visible" ? studio.selection : null;
-  const selected = selection?.session;
+  const selected = answersHere(selection?.session) ? selection?.session : undefined;
   // The hook's payload names the latest conversation, which a `/clear` changes, not the row (danielrispler/Falinks#474).
   const session = selected ? selected.resume_id || selected.id : null;
   return { session, agent: selection?.agent ?? null };
@@ -108,6 +130,6 @@ export async function sendAnswer(ask: Ask, reply: Reply) {
   const left = current.asks.filter((open) => open.nonce !== ask.nonce);
   current = left.length > 0 ? { session, asks: left } : null;
   redraw();
-  const args = { session, nonce: ask.nonce, answers: null, decision: null, ...reply };
+  const args = { session, nonce: ask.nonce, answers: null, decision: null, mode: null, message: null, ...reply };
   await invoke("answer", args).catch(failure("answer", "error"));
 }

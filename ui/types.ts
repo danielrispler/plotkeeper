@@ -262,7 +262,8 @@ type Tap =
 type QuizTap = Tap & { at: number };
 /**
  * An answered question, plan or permission in the session's decision history (danielrispler/Falinks#479): the call's input,
- * Daniel's answers by question text or "allow"/"deny", when, and where he answered.
+ * Daniel's answers by question text or "allow"/"deny", when, and where he answered. A plan answered on the card (#892) keeps
+ * its `mode` when approved (auto mode, or reviewing each edit) or its `message` when sent back; both are null otherwise.
  */
 export type Decision = {
   call: string;
@@ -272,7 +273,11 @@ export type Decision = {
   answer: Record<string, string> | "allow" | "deny";
   at: number;
   source: "card" | "terminal";
+  mode: PlanMode | null;
+  message: string | null;
 };
+/** How a plan approved on the card goes on (#892): in auto mode, or asking for each edit. */
+export type PlanMode = "auto" | "review";
 /**
  * A Bash command auto mode blocked (danielrispler/plotkeeper#170): the command in full, its folder, the rule that blocked it, the
  * subagent that asked (null for the session's own agent) and where it stands. Since its card went (#572) it only waits on Daniel
@@ -827,7 +832,18 @@ export interface Commands {
   agent_summary: { args: { agentId: string }; reply: string | null };
   alive: { args: None; reply: void };
   about: { args: None; reply: About };
-  answer: { args: { session: string; nonce: string; answers?: Record<string, string | string[]> | null; decision?: "allow" | "deny" | null }; reply: void };
+  answer: {
+    args: {
+      session: string;
+      nonce: string;
+      answers?: Record<string, string | string[]> | null;
+      decision?: "allow" | "deny" | null;
+      // A plan's (#892): approved with its mode, or sent back with what to change.
+      mode?: PlanMode | null;
+      message?: string | null;
+    };
+    reply: void;
+  };
   ask: { args: { session: string; item: string; question: string }; reply: string };
   ask_anchor: { args: { session: string; anchor: Anchor; what: string; question: string }; reply: string };
   ask_facts: { args: { session: string; anchor: Anchor }; reply: Facts | null };

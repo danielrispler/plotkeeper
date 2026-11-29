@@ -402,11 +402,21 @@ h1 { margin: 0 0 var(--sp-4); }
 .choices li .btn { display: flex; flex-direction: column; align-items: flex-start; width: 100%; padding: var(--sp-3) var(--sp-5);
                    background: none; }
 .choices li .btn:hover:not(:disabled, [aria-disabled="true"]) { background: var(--hover); }
-.answer-buttons { display: flex; gap: var(--sp-4); }
+.answer-buttons { display: flex; flex-wrap: wrap; gap: var(--sp-4); }
 /* A plan the card can approve (danielrispler/Falinks#478): its text, scrolled within the dock. */
 .decision .plan { white-space: pre-wrap; max-height: 30vh; overflow-y: auto; margin: var(--sp-3) 0 0; padding: var(--sp-3) var(--sp-5);
                   background: var(--hover); border-radius: var(--radius); }
 .decision .description { color: var(--muted); }
+/* A plan's three answers (#892): "Approve · auto mode" leads, and Change… opens a box for what to change, which grows with its
+   words between three lines and ten. */
+.question .primary:not([aria-disabled="true"]) { background: var(--selected); }
+.change textarea { display: block; box-sizing: border-box; width: 100%; margin-top: var(--sp-3); font: inherit; font-size: var(--size);
+                   color: var(--fg); background: var(--bg); border: var(--hair) solid var(--field-edge); border-radius: var(--radius);
+                   padding: var(--sp-3) var(--sp-4); field-sizing: content; height: auto; min-block-size: 3lh; max-block-size: 10lh;
+                   resize: vertical; }
+.change-buttons { display: flex; flex-wrap: wrap; gap: var(--sp-4); }
+/* A wait that ended (#892): plain words, as colour is only for "needs you", and the Jump beside them. */
+.timed-out { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-3); }
 
 /* The palette (danielrispler/Falinks#575), a native popover in the top layer (#458), under the top bar at its end. */
 .picker { position: fixed; inset: auto; top: calc(var(--bar) + var(--sp-2)); right: var(--sp-5); margin: 0; border: 0; color: var(--fg);

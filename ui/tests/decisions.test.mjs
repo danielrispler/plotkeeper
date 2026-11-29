@@ -9,23 +9,23 @@ const at = 1793262013905;
 
 test("a question's answer is its choices; a plan's and a permission's is their verdict", () => {
   /** @type {Decision} */
-  const question = { call: "toolu_1", agent: null, tool: "AskUserQuestion", input: {}, answer: { "Which?": "Install", "Also?": "A, B" }, at, source: "terminal" };
+  const question = { call: "toolu_1", agent: null, tool: "AskUserQuestion", input: {}, answer: { "Which?": "Install", "Also?": "A, B" }, at, source: "terminal", mode: null, message: null };
   assert.equal(answerText(question), "Install · A, B");
   assert.equal(kindText(question), "Question");
   assert.equal(sourceText(question), "in the terminal");
   /** @type {Decision} */
-  const plan = { call: "toolu_1", agent: null, tool: "ExitPlanMode", input: {}, answer: "deny", at, source: "card" };
+  const plan = { call: "toolu_1", agent: null, tool: "ExitPlanMode", input: {}, answer: "deny", at, source: "card", mode: null, message: null };
   assert.equal(answerText(plan), "Rejected");
   assert.equal(sourceText(plan), "on the card");
   /** @type {Decision} */
-  const permission = { call: "toolu_1", agent: null, tool: "Bash", input: {}, answer: "allow", at, source: "card" };
+  const permission = { call: "toolu_1", agent: null, tool: "Bash", input: {}, answer: "allow", at, source: "card", mode: null, message: null };
   assert.equal(answerText(permission), "Allowed");
   assert.equal(kindText(permission), "Permission · Bash");
 });
 
 // The risk note beside a blocked command's answer (danielrispler/plotkeeper#299).
 /** @returns {Decision} */
-const bash = (answer) => ({ call: "toolu_1", agent: null, tool: "Bash", input: { command: "git push" }, answer, at, source: "card" });
+const bash = (answer) => ({ call: "toolu_1", agent: null, tool: "Bash", input: { command: "git push" }, answer, at, source: "card", mode: null, message: null });
 /**
  * @param {number} [arrived]
  * @returns {RiskView}

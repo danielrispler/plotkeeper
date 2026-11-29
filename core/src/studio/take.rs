@@ -5,8 +5,8 @@
 use super::{Roots, Studio};
 use crate::{
     Agent, Answer, Asker, BlockedCommand, BlockedStatus, Change, CheckLists, Decision, Fingerprint,
-    Kind, NameRequest, Output, Prompt, Purpose, Question, Sender, Session, Source, Span, State,
-    Step, Stopped, Transcript, Turn, agy,
+    Kind, NameRequest, Output, PlanMode, Prompt, Purpose, Question, Sender, Session, Source, Span,
+    State, Step, Stopped, Transcript, Turn, agy,
     checks::{self, matched},
     claude,
     event::{Event, Happened, Origin, Start, Tool, ToolKind},
@@ -14,6 +14,7 @@ use crate::{
     session::{Block, Cause, STALE_AFTER_MS, card_id, claimed},
     transcript, wants_summary,
 };
+use serde::Deserialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -714,6 +715,8 @@ impl Take<'_> {
                 answer: answer["decision"].clone(),
                 at: self.at,
                 source: Source::Card,
+                mode: None,
+                message: None,
             });
         }
         session.blocks.retain(|w| w.denied.as_deref() != Some(id));
@@ -1087,6 +1090,9 @@ impl Take<'_> {
                 answer: answer["decision"].clone(),
                 at: self.at,
                 source: Source::Card,
+                // A plan's three answers (#892): approved with its mode, or sent back with Daniel's message.
+                mode: PlanMode::deserialize(&answer["mode"]).ok(),
+                message: answer["message"].as_str().map(str::to_owned),
             });
         }
         session.blocks.retain(|w| !decided(w));
@@ -1175,6 +1181,8 @@ impl Take<'_> {
                 answer: answer.into(),
                 at: self.at,
                 source: Source::Terminal,
+                mode: None,
+                message: None,
             });
         }
         session.resolve(|(call, _)| Some(call) == id.as_ref());
@@ -1208,6 +1216,8 @@ impl Take<'_> {
                     answer: answers.clone(),
                     at: self.at,
                     source: if card { Source::Card } else { Source::Terminal },
+                    mode: None,
+                    message: None,
                 });
             }
         }

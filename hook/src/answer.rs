@@ -2,7 +2,7 @@
 //! answer from the plotkeeper card while Claude Code's own dialog stays open, so the first answer, page or terminal,
 //! decides (#892). It leaves a request in `asks/<session>/<nonce>.json`, one per call, and waits for
 //! `asks/<session>/<nonce>.answer.json` echoing the nonce. It returns no decision, so the terminal decides, when the
-//! card answers in the terminal, its own ask file is removed (the server does that once the terminal answered), the
+//! answer names none, its own ask file is removed (the server does that once the terminal answered), the
 //! wait's condition goes, or its deadline passes.
 //!
 //! - A plan (`ExitPlanMode`) or a question (`AskUserQuestion`) waits in the background: while the server whose pid
@@ -19,8 +19,9 @@
 //!   "asked_ms"}`. A `PermissionRequest` names no call id, so the studio matches an ask to its call by tool, input and
 //!   agent.
 //! - `asks/<session>/<nonce>.answer.json`, by the studio: for a question `{"nonce", "answers"}`, each answer a
-//!   label or, for a multi-select, a list of labels; for a plan or a permission (danielrispler/Falinks#478)
-//!   `{"nonce", "decision"}`, `allow` or `deny`. With neither, Daniel answers in the terminal.
+//!   label or, for a multi-select, a list of labels; for a permission (danielrispler/Falinks#478)
+//!   `{"nonce", "decision"}`, `allow` or `deny`; for a plan (#892) `{"nonce", "decision": "allow", "mode"}`, `auto` or
+//!   `review`, or `{"nonce", "decision": "deny", "message"}`. With none of these, the terminal decides.
 //!
 //! A card answer that decides the call is also appended to the event log as a `StudioAnswer` line
 //! (`answered_line`), so the core and the decision history see it.
@@ -71,6 +72,15 @@ impl Kind {
 pub enum Verdict {
     Allow,
     Deny,
+}
+
+/// How a plan approved on the card goes on (#892), `auto` or `review` in JSON: the core's `PlanMode`, which the hook,
+/// reading no log, does not link.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PlanMode {
+    Auto,
+    Review,
 }
 
 pub fn watching_file(data: &Path) -> PathBuf {
@@ -203,12 +213,20 @@ pub fn server_runs(data: &Path) -> bool {
 }
 
 /// The hook's output for the studio's `answer` to `payload`, or `None` for no decision: a question
-/// takes `answers`, a plan or a permission a `decision` of `allow` or `deny`.
+/// takes `answers`, a permission a `decision` of `allow` or `deny`, and a plan `allow` with its `mode` or `deny` with
+/// its `message` (#892).
 pub fn reply(payload: &Value, answer: &Value) -> Option<Value> {
     let kind = kind(payload);
-    if kind != Kind::Question {
+    if kind == Kind::Plan {
+        return plan_decision(payload, answer).map(permission_decision);
+    }
+    if kind == Kind::Permission {
         let verdict = Verdict::deserialize(answer.get("decision")?).ok()?;
-        return Some(decide(payload, kind, verdict));
+        return Some(permission_decision(match verdict {
+            Verdict::Allow => json!({ "behavior": "allow" }),
+            Verdict::Deny => json!({ "behavior": "deny",
+                "message": "Daniel denied this from the plotkeeper card." }),
+        }));
     }
     let answers = answer.get("answers")?.as_object()?;
     let mut joined = Map::new();
@@ -240,18 +258,29 @@ fn permission_decision(decision: Value) -> Value {
     json!({ "hookSpecificOutput": { "hookEventName": "PermissionRequest", "decision": decision } })
 }
 
-/// A plan's or a permission's output for `verdict`. A plan needs its input back with `allow` (F6).
-fn decide(payload: &Value, kind: Kind, verdict: Verdict) -> Value {
-    permission_decision(match (kind, verdict) {
-        (Kind::Plan, Verdict::Allow) => {
-            json!({ "behavior": "allow", "updatedInput": payload["tool_input"] })
+/// A plan's decision for the card's `answer`, the terminal's three answers (#892), or `None` when it names none of
+/// them:
+/// - approved in auto mode (`mode: auto`) or reviewing each edit (`mode: review`): `allow` with the plan's input, which
+///   Claude Code needs back (F6), and the session's mode set, `default` sent explicitly so the session asks for each
+///   edit whatever mode plan mode was entered from (critic #11);
+/// - sent back (`deny` with a `message`): Daniel's text, which Claude receives and plans again on (F9).
+fn plan_decision(payload: &Value, answer: &Value) -> Option<Value> {
+    match Verdict::deserialize(answer.get("decision")?).ok()? {
+        Verdict::Allow => {
+            let mode = match PlanMode::deserialize(answer.get("mode")?).ok()? {
+                PlanMode::Auto => "auto",
+                PlanMode::Review => "default",
+            };
+            Some(
+                json!({ "behavior": "allow", "updatedInput": payload["tool_input"],
+                "updatedPermissions": [{ "type": "setMode", "mode": mode, "destination": "session" }] }),
+            )
         }
-        (Kind::Plan, Verdict::Deny) => json!({ "behavior": "deny",
-            "message": "Daniel rejected this plan from the plotkeeper card. Ask him what to change." }),
-        (_, Verdict::Allow) => json!({ "behavior": "allow" }),
-        (_, Verdict::Deny) => json!({ "behavior": "deny",
-            "message": "Daniel denied this from the plotkeeper card." }),
-    })
+        Verdict::Deny => {
+            let message = answer.get("message")?.as_str()?;
+            (!message.trim().is_empty()).then(|| json!({ "behavior": "deny", "message": message }))
+        }
+    }
 }
 
 /// The event log line that records Daniel's card answer to `payload` (danielrispler/Falinks#461, decision 17): the

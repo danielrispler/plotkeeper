@@ -402,6 +402,13 @@ pub struct Decision {
     /// When it was answered, in Unix milliseconds.
     pub at: u64,
     pub source: Source,
+    /// How a plan approved on the card goes on (#892): `auto` for auto mode, `review` for reviewing each edit. `None`
+    /// for any other decision, an answer in the terminal and every decision stored before.
+    #[serde(default)]
+    pub mode: Option<PlanMode>,
+    /// What Daniel told Claude to change in a plan he sent back from the card (#892), `None` otherwise.
+    #[serde(default)]
+    pub message: Option<String>,
 }
 
 /// A Bash command auto mode blocked, as a card on its session's view (danielrispler/plotkeeper#170).
@@ -539,6 +546,15 @@ pub(crate) struct Closed {
     /// The closing event's time, in Unix milliseconds.
     #[serde(default)]
     pub(crate) at: u64,
+}
+
+/// How a plan approved on the card goes on (#892), as the terminal's first two answers: in auto mode, or asking for
+/// each edit (`review`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlanMode {
+    Auto,
+    Review,
 }
 
 /// Where Daniel answered: the plotkeeper card, through the answer hook, or the terminal.
