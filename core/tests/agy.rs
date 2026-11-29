@@ -313,6 +313,27 @@ fn an_agy_session_ended_by_the_process_check_stays_agy_live_and_after_a_restart(
 }
 
 #[test]
+fn an_agy_session_ended_stale_stays_agy_live_and_after_a_restart() {
+    let mut lines = fixture();
+    let end = server_line(
+        PARENT,
+        "SessionEnd",
+        1_794_738_300_000 + 24 * 60 * 60 * 1000,
+        json!({ "reason": "stale" }),
+    );
+
+    let mut studio = Studio::replayed(&lines);
+    studio.apply(&end);
+    assert_eq!(studio.session(PARENT).unwrap().state, State::Ended);
+    assert_still_agy(&mut studio);
+
+    lines.push(end);
+    let mut restarted = Studio::replayed(&lines);
+    assert_eq!(restarted.session(PARENT).unwrap().state, State::Ended);
+    assert_still_agy(&mut restarted);
+}
+
+#[test]
 fn an_interrupted_agy_turn_stays_agy_live_and_after_a_restart() {
     let mut lines = fixture();
     let line = interrupted(PARENT, 1_794_738_300_000);

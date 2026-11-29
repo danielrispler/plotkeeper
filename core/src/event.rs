@@ -81,6 +81,8 @@ pub(crate) enum Happened {
     StartedFrom(Start),
     /// The session ended by a `/clear`.
     EndedByClear,
+    /// The studio ended it for having no pid and no event for a day (#854); its next event revives it.
+    EndedStale,
     /// Daniel typed a slash command, by its text: a skill with forked execution starts its
     /// subagent with no call that names it, in a turn of the same prompt id.
     SkillTyped(String),

@@ -173,6 +173,15 @@ impl Take<'_> {
         let (session, event) = (&mut *self.session, self.event);
         // A deleted session that starts again, by a resume, is back in the list; a late end is not.
         session.deleted &= !event.session_starts();
+        // An agent that was quiet for a day and speaks again is not gone; one of the studio's own
+        // lines or a late end says nothing of it (#854).
+        if session.ended_stale
+            && !event.written_by_studio()
+            && !event.has(|h| matches!(h, Happened::SessionEnd))
+        {
+            session.ended = false;
+            session.ended_stale = false;
+        }
         // The hooks are async, so the latest event can land before an earlier one.
         session.agent.last_event_at = session.agent.last_event_at.max(event.studio_received_ms);
         // A subagent's event is the same process as its session's.
@@ -932,6 +941,7 @@ impl Take<'_> {
         }
         session.turn_ended = true;
         session.ended = true;
+        session.ended_stale = self.event.has(|h| matches!(h, Happened::EndedStale));
         session.clearing = self.event.has(|h| matches!(h, Happened::EndedByClear));
     }
 
@@ -939,6 +949,7 @@ impl Take<'_> {
     fn session_start(&mut self) {
         let session = &mut *self.session;
         session.ended = false;
+        session.ended_stale = false;
         session.clearing = false;
         session.turn_ended |= self.event.started_from() != Some(Start::Compact);
     }
