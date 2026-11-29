@@ -14,6 +14,7 @@ The page picks its defaults by platform (#705): Cmd on macOS, Ctrl on Linux, whe
 | Cmd+], Cmd+[ | Ctrl+], Ctrl+[ | selects the next, the previous session in the list's order |
 | Cmd+J | Ctrl+\ | selects the next session that needs you, else the next unseen one (Chrome's Ctrl+J opens Downloads) |
 | Cmd+Shift+U | Ctrl+Shift+\ | selects the newest unseen session, in any project (IBus takes Ctrl+Shift+U to type a Unicode character) |
+| J | J | the selected session's **Jump** (spec #873): its terminal to the front, as its header's "Open in <app>" does; nothing where the header has no button (`studio::JumpToTerminal`) |
 | Up, Down | Up, Down | while the list has focus, selects the row above, below |
 | Cmd+Shift+Enter | Ctrl+Shift+F | focus mode: hides the list and the rail; again to leave (Chrome's Ctrl+Shift+Enter opens the address bar's site in a new window) |
 | 1 to 4 | 1 to 4 | while the docked card shows answer buttons and no text box has focus, chooses that answer |

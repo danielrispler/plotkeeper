@@ -93,6 +93,8 @@ const macKeymap: Keymap = keymapOf({
     "cmd-[": "studio::PreviousSession",
     "cmd-j": "studio::NextNeedsYou",
     "shift-cmd-u": "studio::JumpToUnseen",
+    // Jump (spec #873): the selected session's terminal. A single key, so a text field keeps it.
+    j: "studio::JumpToTerminal",
     ...answers,
     // Back to the map (#386): closes the left panel. The old Home key and the old Map key are both this one action.
     "shift-cmd-h": "studio::ShowMap",
@@ -118,6 +120,7 @@ const linuxKeymap: Keymap = keymapOf({
     // Chrome's Ctrl+J opens Downloads; IBus's Ctrl+Shift+U types a Unicode character. The key beside ].
     "ctrl-\\": "studio::NextNeedsYou",
     "ctrl-shift-\\": "studio::JumpToUnseen",
+    j: "studio::JumpToTerminal",
     ...answers,
     // Chrome's Ctrl+Shift+M switches profiles; Firefox's Ctrl+Shift+H opens its history.
     "ctrl-shift-l": "studio::ShowMap",

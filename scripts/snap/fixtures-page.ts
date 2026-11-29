@@ -824,3 +824,34 @@ export const listHeld = (): Fixture => {
     snapDone: "held ok",
   };
 };
+
+/**
+ * Jump (spec #873, ticket #880): the selected session runs in Herdr.app, so its header has "Open in Herdr" with its key, between the
+ * headline and the "⋯", on the name's line, with a hint; the name gives way, the button never shrinks.
+ */
+export const railJumpHerdr = (): Fixture => {
+  const sessions = [...(list().sessions as Session[])];
+  const herdr = { ...sessions[0], terminal: { bundle: "dev.herdr.app", program: "ghostty", herdr: "t10y", app: "Herdr" } } satisfies Session;
+  sessions[0] = herdr;
+  return {
+    ...list(),
+    sessions,
+    selected: { session: herdr, agent: null },
+    snapScript: `
+      const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+      await wait(300);
+      const jump = document.getElementById("jump");
+      if (!jump.checkVisibility()) return log("snap:fail the header has no jump button");
+      const kbd = jump.querySelector("kbd");
+      if (jump.textContent !== "Open in HerdrJ" || kbd?.textContent !== "J") log("snap:fail the jump reads " + JSON.stringify(jump.textContent));
+      const hint = document.getElementById(jump.getAttribute("interestfor"));
+      if (!hint?.textContent.startsWith("Bring this session's terminal to the front")) log("snap:fail the jump's hint is " + JSON.stringify(hint?.textContent));
+      const [head, button, more] = ["headline", "jump", "rail-more"].map((id) => document.getElementById(id).getBoundingClientRect());
+      if (!(head.right <= button.left + 0.5 && button.right <= more.left + 0.5)) log("snap:fail the jump is not between the headline and the ⋯: " + [head.right, button.left, button.right, more.left].map(Math.round));
+      const name = document.getElementById("session-name").getBoundingClientRect();
+      if (button.bottom <= name.top || button.top >= name.bottom) log("snap:fail the jump is not on the name's line");
+      if (jump.scrollWidth > jump.clientWidth) log("snap:fail the jump's label is cut");
+      log("jump ok");`,
+    snapDone: "jump ok",
+  };
+};

@@ -39,6 +39,7 @@ import { askDelete, drawFeed, forgetStories, lastHeadline, showCards, showTurn, 
 import { startRailBriefs } from "./rail-brief.js";
 import { barKeyDown } from "./story-bar.js";
 import { startWriters } from "./writers.js";
+import { jumpToTerminal } from "./jump.js";
 import { jumpToNeedsYou, showToast, showWhatsNewToast, watchToasts } from "./toast.js";
 import { askOnce, notifyIfAway, type Alert } from "./alerts.js";
 import { type Copied, finishedNote, showCopyToast, showNote, watchNotes } from "./notes.js";
@@ -195,6 +196,8 @@ const named: Record<string, (arg?: string) => void> = {
     if (session && turn !== null) diffRequest.open(session.id, turn);
   },
   "studio::JumpToUnseen": () => void go(newestUnseen(inSidebar())),
+  // The selected session's terminal (spec #873), as its header's "Open in <app>"; nothing where the header has none.
+  "studio::JumpToTerminal": () => jumpToTerminal(),
   // Back to the map (#386): the left panel closes. A keymap's `studio::GoHome` is read as this (`settings.ts`).
   "studio::ShowMap": () => closePanel(),
   // The whole map in view (#383).

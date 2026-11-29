@@ -56,6 +56,8 @@
           <p class="line-1"><span id="mark" class="mark"></span><span id="session-name" class="session-name"></span></p>
           <p class="line-2"><span id="state" class="state"></span><span id="block" class="block"></span><span id="mode" class="mode"></span><span id="phase" class="phase"></span></p>
         </div>
+        <!-- Jump (spec #873): "Open in <app>" and its key, only for a terminal whose app the core knows, on macOS. -->
+        <button id="jump" class="btn small jump" type="button" hidden></button>
         <button id="rail-more" class="btn small" type="button" popovertarget="rail-actions" aria-label="More actions" hidden>⋯</button>
         <div id="rail-actions" class="menu" popover>
           <!-- Rename and close (danielrispler/Falinks#469). -->

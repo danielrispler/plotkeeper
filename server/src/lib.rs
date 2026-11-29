@@ -57,6 +57,7 @@ pub mod settings;
 pub mod staleness;
 pub mod stop_rules;
 pub(crate) mod story_bar;
+pub mod switchboard;
 pub mod web;
 
 pub use learning::*;
@@ -164,6 +165,8 @@ pub struct App {
     changes: ratify::ChangesCache,
     /// Each project's part births (`staleness::births`).
     births: staleness::Births,
+    /// Where the switchboard finds the programs it starts, and the platform it runs on (`switchboard.rs`).
+    pub switchboard: switchboard::Switchboard,
 }
 
 impl App {
@@ -375,6 +378,7 @@ impl App {
             drafts,
             changes: Mutex::default(),
             births: Mutex::default(),
+            switchboard: switchboard::Switchboard::here(),
         })
     }
 

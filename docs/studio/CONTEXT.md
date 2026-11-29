@@ -136,6 +136,14 @@ _Avoid_: Server (the program that serves the page, below), multiplexer
 The `server/` library and its `plotkeeper` program, which has no window: it holds the core state, the card store and the writer, follows the event log, writes the summaries and the PR briefs, and serves the learning layer as a page on 127.0.0.1 (one per data folder, behind a token) that Daniel opens in a browser tab. It owns no terminals: the **Terminal daemon** and the Tauri app's shell that also hosted the library are retired (#332, #415). On plotkeeper's own system map `server/` is three parts (spec #473): **Server**, **Install** (`plotkeeper install` and the hook binaries' copies) and **Map, briefs and runs** (the Map view's modules, the PR briefs and the background runs).
 _Avoid_: Backend, daemon (the terminal daemon is another process)
 
+**Switchboard**:
+The server's module that leads from the page to where Daniel works (spec #873, `server/src/switchboard.rs`): today **Jump**. It starts only fixed programs (`open`, Herdr's own command and `ps`), with arguments it builds and never through a shell; it owns no terminal.
+_Avoid_: Launcher, opener
+
+**Jump**:
+Going from the selected session to its terminal (spec #873): "Open in <app>" in the session's header, or the `J` key (`studio::JumpToTerminal`). In Herdr.app it shows that session's agent and brings Herdr to the front; in another terminal it brings that app to the front. Only on macOS, and only when the core knows the terminal's app by name; a jump that can't happen says why in one line, such as "Herdr isn't running".
+_Avoid_: Focus, switch to terminal
+
 **Wiring**:
 plotkeeper putting its hooks into an agent, such as Claude Code or Codex, only with the user's consent. Each agent found is wired, declined or not yet asked: a start in a terminal asks only about the agents not yet asked, a start with no terminal never asks or wires, `plotkeeper install` wires every agent found, and `plotkeeper uninstall` unwires them all and forgets the answers.
 _Avoid_: Setup, registering

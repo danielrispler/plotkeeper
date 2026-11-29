@@ -47,6 +47,7 @@
         { "name": "The commands", "text": "The functions behind the page's learning-layer and session-view commands.", "paths": ["server/src/learning.rs", "server/src/session_view.rs"] },
         { "name": "The read loop", "text": "Follows the event log and sends what changed (the list, the selection, the brief, notices, the text of the settings files) to the page.", "paths": ["server/src/read_loop.rs"] },
         { "name": "Settings and projects", "text": "The writer, its API keys in plotkeeper's own Keychain entries (the Secret Service's on Linux), the settings and the saved project list.", "paths": ["server/src/settings.rs", "server/src/settings/", "server/src/projects.rs", "server/src/projects/"] },
+        { "name": "The switchboard", "text": "Jump: brings a session's terminal app to the front, in Herdr.app showing its agent first, with fixed programs only.", "paths": ["server/src/switchboard.rs"] },
         { "name": "The programs", "text": "`plotkeeper`, which starts the server, adds its folder's repository and opens the page on it, and `plotkeeper-run`, one run's launcher.", "paths": ["server/src/bin/plotkeeper.rs", "server/src/bin/plotkeeper-run.rs"] }
       ],
       "tier": "core", "zone": "server-crate", "paths": ["server/"]
@@ -149,7 +150,8 @@
   "actors": [
     { "id": "agents", "name": "Agents" },
     { "id": "writer", "name": "Writer" },
-    { "id": "github", "name": "GitHub" }
+    { "id": "github", "name": "GitHub" },
+    { "id": "apps", "name": "Desktop apps" }
   ],
   "links": [
     { "id": "npm-package-server", "from": "npm-package", "to": "server", "kind": "spawn",
@@ -195,6 +197,8 @@
       "reason": "The runner starts headless agent runs, such as back a law and micro-worlds, in a sandbox." },
     { "id": "install-agents", "from": "install", "to": "agents", "kind": "spawn",
       "reason": "Install runs each agent's own install command, such as `claude plugin` or `qwen extensions`." },
+    { "id": "server-apps", "from": "server", "to": "apps", "kind": "spawn",
+      "reason": "The switchboard runs `open` to raise a session's terminal app, and Herdr's own command to show its agent first." },
     { "id": "workbench-agents", "from": "workbench", "to": "agents", "kind": "spawn",
       "reason": "Workbench runs the `agy` command to install and remove agy's plugin." }
   ],
@@ -222,6 +226,8 @@
       "text": "The hook never makes the agent wait, except for your answer." },
     { "id": "log-writers-hold-the-log-lock", "on": "hook", "backing": "check",
       "text": "Every line written to the event log is written whole, under `events.lock`; a prune replaces the log only while holding it, and no reader takes it." },
+    { "id": "switchboard-runs-fixed-programs", "on": "server", "backing": "check",
+      "text": "The switchboard starts only `open`, Herdr, the chosen editor's tool and `ps`, with arguments it builds and never through a shell; its `git` is built by the runner." },
     { "id": "projects-leave-only-by-remove", "on": "server", "backing": "check",
       "text": "A saved project stays after its sessions end or are deleted, and leaves only through Remove project; the start-up tidy only replaces a saved folder inside a git repository by that repository." },
     { "id": "core-reads-only-transcripts", "on": "core", "backing": "trust",

@@ -240,7 +240,7 @@ export type Session = {
  * A session's terminal (spec #873): the host app's bundle id, `TERM_PROGRAM` and Herdr's terminal id, as its hook read
  * them, and `app`, the app's name from the core's table, null for an app it does not know.
  */
-type Terminal = { bundle: string | null; program: string | null; herdr: string | null; app: string | null };
+export type Terminal = { bundle: string | null; program: string | null; herdr: string | null; app: string | null };
 /** What happened in a session since Daniel looked (danielrispler/plotkeeper#124). */
 export type Since = { turns: number; files: number; passed: number; failed: number; ran: number };
 // A multiple-choice question as the store kept it on a summary written before #347; `key` is the right option, counting from 0.
@@ -877,6 +877,7 @@ export interface Commands {
   projects: { args: None; reply: SavedProject[] };
   remove_project: { args: { path: string }; reply: SavedProject[] };
   ratify_set: { args: Project & { pr: number; kind: string; id: string; state: "accepted" | "overturned" | "pending"; text: string }; reply: void };
+  jump: { args: { session: string }; reply: void };
   mark_unseen: { args: { id: string }; reply: void };
   open: { args: { agentId: string }; reply: Selection | null };
   rail_shown: { args: { shown: boolean }; reply: void };

@@ -56,6 +56,27 @@ test("[, ] and 0 run their actions, and do nothing while typing in a field", () 
   for (const code of ["Digit1", "Digit2", "Digit0"]) assert.equal(windowBinding(initial.keymap, key(code, { metaKey: true }), false), undefined, `⌘${code}`);
 });
 
+// Jump (spec #873, ticket #880): a plain J on both keymaps, left to a text field like every key without the modifier; it asks the
+// server's `jump` for the selected session.
+test("J jumps to the selected session's terminal on both keymaps, and does nothing while typing in a field", async () => {
+  for (const on of /** @type {const} */ (["mac", "linux"])) {
+    const { keymap } = defaultsFor(on);
+    assert.equal(windowBinding(keymap, key("KeyJ", {}, "j"), false, false, false, on), "studio::JumpToTerminal", on);
+    assert.equal(windowBinding(keymap, key("KeyJ", {}, "j"), true, false, false, on), undefined, `${on} while typing`);
+    assert.equal(windowBinding(keymap, key("KeyJ", {}, "j"), false, true, false, on), "studio::JumpToTerminal", `${on} in the list`);
+  }
+  const { tauri } = await import("./dom.mjs");
+  const calls = [];
+  tauri(calls);
+  const { jumpToTerminal } = await import("../../dist/jump.js");
+  const { setSelection } = await import("../../dist/state.js");
+  const terminal = { bundle: "dev.herdr.app", program: "ghostty", herdr: "t10y", app: "Herdr" };
+  setSelection(/** @type {any} */ ({ session: { id: "s7", terminal }, agent: null }));
+  run(new Map([["studio::JumpToTerminal", jumpToTerminal]]), windowBinding(initial.keymap, key("KeyJ", {}, "j"), false));
+  assert.deepEqual(calls, [["jump", { session: "s7" }]]);
+  setSelection(null);
+});
+
 // A held key without Cmd runs its action once (spec #658's review): `[` and `]` would flicker, and a held digit answer the next question
 // too. The arrows still step down the list while held, and a held Cmd key repeats.
 test("a held key without Cmd runs once, except the list's arrows", () => {
@@ -215,6 +236,7 @@ test("every default window action has a title and a key in the palette", () => {
   assert.deepEqual(entries.find((entry) => entry.title === "Toggle list").keys, ["["]);
   assert.deepEqual(entries.find((entry) => entry.title === "Toggle rail").keys, ["]"]);
   assert.deepEqual(entries.find((entry) => entry.title === "Fit map").keys, ["0"]);
+  assert.deepEqual(entries.find((entry) => entry.title === "Jump to terminal")?.keys, ["J"]);
 });
 
 test("↑ and ↓ move the palette's highlighted row, and the window's keys leave them to its field (#24)", () => {

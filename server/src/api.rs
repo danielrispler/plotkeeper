@@ -399,6 +399,7 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
             arg(a, "expected")?,
             arg(a, "on")?,
         )),
+        "jump" => res(crate::switchboard::jump(app, arg(a, "session")?)),
         "refresh_landed_tasks" => done!(crate::refresh_landed_tasks(arc)),
         "page_focus" => {
             page.focus(arg(a, "focused")?);

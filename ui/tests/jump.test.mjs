@@ -1,0 +1,106 @@
+// Jump (spec #873, ticket #880): the selected session's header has "Open in <app>" when its terminal's app is known and
+// the page runs on macOS, drawn again as the terminal changes; pressing it asks the server's `jump`. Run: `npm test`.
+import { test, mock } from "node:test";
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { connect, fakeDocument, Live, tauri } from "./dom.mjs";
+
+mock.timers.enable({ apis: ["setInterval", "Date"], now: 1_800_000_000_000 });
+const page = new Map();
+globalThis.document = fakeDocument(
+  { getElementById: (id) => page.get(id) ?? page.set(id, connect(document.createElement("div"))).get(id), body: { dataset: {} } },
+  Live,
+);
+globalThis.marked = createRequire(import.meta.url)("marked");
+const calls = [];
+let refusal = null;
+tauri(calls, (command) => {
+  if (command === "jump" && refusal) throw new Error(refusal);
+  return null;
+});
+const { showView } = await import("../../dist/story.js");
+const { jumpLabel, jumpToTerminal } = await import("../../dist/jump.js");
+const { setSelection } = await import("../../dist/state.js");
+
+const NOW = 1_800_000_000_000;
+const terminal = (fields) => ({ bundle: null, program: null, herdr: null, app: null, ...fields });
+/** @returns {any} */
+const sessionOf = (fields = {}) => ({
+  id: "s1", capabilities: { agent: "claude", asks: true, replies: true, turn_trees: true, permission_mode: true }, model: null, cwd: "/w/p", folder_name: "p",
+  name: "Story", prompt_name: null, resume_id: "r", permission_mode: null, cleared: [],
+  landed: false, last_step: null, started_at: NOW - 3600e3, last_event_at: NOW, turn_span: null, step_span: null, state: "your_turn",
+  agents: [], asker: null, prompts: [], turns: [], questions: [], blocked_commands: [], returned: null,
+  transcript: { intention: null, steps_ago: 0, unavailable: null, responses: [], effort: null, context: null },
+  identity: { issue: null, pr: null, name: "p" }, work: { kind: null, phases: [], agent_ms: 0, estimate: { range: null, depends_on_you: false } }, seen: 0, since_looked: { turns: 0 },
+  terminal: null,
+  ...fields,
+});
+const draw = (session) => {
+  const selected = { session, agent: null };
+  setSelection(selected);
+  showView(selected);
+};
+const later = () => new Promise((done) => setImmediate(done));
+
+test("the jump is named for the terminal's app, and there is none without an app or off macOS", () => {
+  const rows = [
+    [terminal({ bundle: "dev.herdr.app", program: "ghostty", herdr: "t10y", app: "Herdr" }), "mac", "Open in Herdr"],
+    [terminal({ bundle: "com.mitchellh.ghostty", app: "Ghostty" }), "mac", "Open in Ghostty"],
+    [terminal({ bundle: "com.microsoft.VSCode", program: "vscode", app: "VS Code" }), "mac", "Open in VS Code"],
+    [terminal({ bundle: "com.jetbrains.intellij", app: "IntelliJ IDEA" }), "mac", "Open in IntelliJ IDEA"],
+    [terminal({ program: "vscode" }), "mac", null],
+    [null, "mac", null],
+    [undefined, "mac", null],
+    [terminal({ bundle: "dev.herdr.app", herdr: "t10y", app: "Herdr" }), "linux", null],
+  ];
+  for (const [given, on, want] of rows) assert.equal(jumpLabel(given, on), want, `${JSON.stringify(given)} on ${on}`);
+});
+
+test("the header's button appears, renames and goes as the session's terminal changes while the header is open", async () => {
+  draw(sessionOf());
+  const button = page.get("jump");
+  assert.ok(button, "the header draws a jump button");
+  assert.equal(button.hidden, true, "no terminal, no button");
+
+  draw(sessionOf({ terminal: terminal({ bundle: "dev.herdr.app", herdr: "t10y", app: "Herdr" }) }));
+  assert.equal(page.get("jump"), button, "the same node");
+  assert.equal(button.hidden, false);
+  assert.equal(button.textContent, "Open in HerdrJ", "its label, then its key");
+  assert.equal(button.querySelector("kbd")?.textContent, "J");
+
+  draw(sessionOf({ terminal: terminal({ bundle: "com.mitchellh.ghostty", app: "Ghostty" }) }));
+  assert.equal(button.hidden, false);
+  assert.equal(button.textContent, "Open in GhosttyJ");
+  calls.length = 0;
+  button.onclick();
+  await later();
+  assert.deepEqual(calls, [["jump", { session: "s1" }]]);
+
+  draw(sessionOf({ terminal: terminal({ program: "vscode" }) }));
+  assert.equal(button.hidden, true, "an app it doesn't know has none");
+  draw(sessionOf({ terminal: terminal({ bundle: "dev.herdr.app", herdr: "t10y", app: "Herdr" }) }));
+  showView(null);
+  assert.equal(button.hidden, true, "no session selected, no button");
+});
+
+test("a jump that fails says why in the notice line", async () => {
+  draw(sessionOf({ terminal: terminal({ bundle: "dev.herdr.app", herdr: "t10y", app: "Herdr" }) }));
+  refusal = "Herdr isn't running";
+  calls.length = 0;
+  jumpToTerminal();
+  await later();
+  refusal = null;
+  assert.deepEqual(calls, [["jump", { session: "s1" }]]);
+  assert.match(page.get("notice").textContent, /Herdr isn't running/);
+  assert.equal(page.get("notice").hidden, false);
+});
+
+test("with no jump for the selected session, the key does nothing", async () => {
+  draw(sessionOf({ terminal: terminal({ program: "vscode" }) }));
+  calls.length = 0;
+  jumpToTerminal();
+  setSelection(null);
+  jumpToTerminal();
+  await later();
+  assert.deepEqual(calls.filter(([command]) => command === "jump"), []);
+});
