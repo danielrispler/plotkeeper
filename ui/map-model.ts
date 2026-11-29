@@ -770,21 +770,31 @@ export function briefZones(doc: { links: Pick<MapLink, "id" | "from" | "to">[]; 
 export const tagWord = (tag: MapTag): string => ({ added: "New", removed: "Gone", edited: "Edited" })[tag];
 
 /**
- * Where a Map draft's part stands (#753, stories 14-16 and 20; ticket #763): as its latest group does, since a Redraft this part is a group
- * of its own after the first; a done part is flagged when the reviewer's verdict on its purpose is.
+ * Where a Map draft's part or zone stands (#753, stories 14-16 and 20; ticket #763; spec #855): as its latest group does, since a Redraft
+ * this part is a group of its own after the first; a done part or zone is flagged when the reviewer's verdict on its purpose is. Only the
+ * zone group waits, for its parts' writers.
  */
-export type DraftStage = "writing" | "redrafting" | "checking" | "checked" | "flagged" | "writer-failed" | "reviewer-failed";
+export type DraftStage = "waiting" | "writing" | "redrafting" | "checking" | "checked" | "flagged" | "writer-failed" | "reviewer-failed";
 export function partStage(draft: MapDraft, id: string): DraftStage {
-  const group = draft.groups.filter((each) => each.parts.includes(id)).at(-1);
-  if (!group || group.state === "writing" || group.state === "waiting") return group?.redraft ? "redrafting" : "writing";
+  const group = draft.groups.filter((each) => each.parts.includes(id) || each.zones.includes(id)).at(-1);
+  if (!group || group.state === "writing") return group?.redraft ? "redrafting" : "writing";
   if (group.state === "done") return draft.verdicts[id]?.flagged ? "flagged" : "checked";
   return group.state;
 }
 
-/** The Map draft's progress line: how many of `ids` a reviewer answered on, and how many are being checked, being written or failed. */
+/**
+ * The Map draft's progress line: how many of `ids` a reviewer answered on, and how many are being checked, being written or failed; then,
+ * while the zone group (spec #855) is not done, where it stands.
+ */
 export function draftProgress(draft: MapDraft, ids: string[]): string {
   const stages = ids.map((id) => partStage(draft, id));
   const count = (...of: DraftStage[]) => stages.filter((stage) => of.includes(stage)).length;
   const rest: [number, string][] = [[count("checking"), "being checked"], [count("writing", "redrafting"), "being written"], [count("writer-failed", "reviewer-failed"), "failed"]];
-  return [`${count("checked", "flagged")} of ${ids.length} ${ids.length === 1 ? "part" : "parts"} checked`, ...rest.filter(([n]) => n > 0).map(([n, words]) => `${n} ${words}`)].join(" · ");
+  const zoned = draft.groups.find((group) => group.zones.length)?.state;
+  const zones = { waiting: "zones wait for their parts", writing: "zones being written", checking: "zones being checked", "writer-failed": "zones failed", "reviewer-failed": "zones failed", done: null };
+  return [
+    `${count("checked", "flagged")} of ${ids.length} ${ids.length === 1 ? "part" : "parts"} checked`,
+    ...rest.filter(([n]) => n > 0).map(([n, words]) => `${n} ${words}`),
+    ...(zoned && zones[zoned] ? [zones[zoned]] : []),
+  ].join(" · ");
 }

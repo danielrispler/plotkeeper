@@ -1706,6 +1706,140 @@ export const mapDraftRedraft = (): Fixture =>
     budget: 9000,
     snapDone: "draft redraft ok",
   });
+// The Map draft of the scan with Lib split (spec #855, "The Map draft's panel and canvas"): App and Cli at the top level, the zone Lib of Lib,
+// Core and Net. Its two writer groups come first, then the zone group, at index 2. `zonedDraftOf` is a draft whose map shows the texts of
+// `landed` (the parts and zones whose writer answered) and `edits`.
+const zonedWritten: Record<string, { name?: string; caption: string; purpose: string }> = {
+  ...written,
+  core: { name: "Records", caption: "Keeps the records", purpose: "Keeps each record in one file under the data folder." },
+  net: { name: "Sync", caption: "Syncs with the server", purpose: "Sends changed records to the server and pulls the others." },
+  "src-lib": { caption: "The store and its sync", purpose: "Keeps the records on disk and syncs them with the server." },
+};
+const zonedDraftOf = (landed: string[], extra: Partial<MapDraft> = {}, edits: Record<string, Record<string, string>> = {}): MapDraft => {
+  const map = structuredClone(zonedSkeleton);
+  for (const item of [...map.parts, ...map.zones]) Object.assign(item, landed.includes(item.id) ? zonedWritten[item.id] : {}, edits[item.id] ?? {});
+  return { map: JSON.stringify(map), groups: [], verdicts: {}, not_written: [], ready: false, path: "/w/plotkeeper/system-map.json", pr_muted: null, ...extra };
+};
+const zoneGroups = (writers: MapDraftState, zone: MapDraftState, why: string | null = null) => [group(["app", "cli"], writers), group(["lib", "core", "net"], writers), { parts: [], zones: ["src-lib"], state: zone, why, redraft: false }];
+const zonedParts = ["app", "cli", "lib", "core", "net"];
+const partsChecked = Object.fromEntries(zonedParts.map((id) => [id, verdict(id)]));
+const zoneVerdict = (flag: MapReviewItem["verdict"] = "supported", why = "", cites: string[] = []) => ({ ...verdict("src-lib", flag, why, cites), id: "zone:src-lib/purpose" });
+// The zone's card and its frame's header on the canvas, and what each says it stands at.
+const zoneHarness = `
+    const zoneCard = () => card("src-lib");
+    const zoneFrame = () => document.querySelector('#map .map-drafting .zone-frame[data-id="src-lib"]');
+    const stages = () => [zoneCard()?.querySelector(".map-drafting-state")?.textContent, zoneFrame()?.querySelector(".zone-head .plate-state")?.textContent];
+    const progress = () => document.querySelector("#map .map-drafting-progress")?.textContent;`;
+/**
+ * A zone's card and frame through the zone group's stages (spec #855, stories 23-26 and 29-32), while the Map view stays open: the zone's
+ * card comes before its parts' cards, with no tier picker and no Redraft; it waits for its parts, then is written, both read-only, then
+ * checked; its frame's header on the canvas says the same stage and is the same node at each, patched by the zone's id. A zone caption
+ * being typed keeps its words and its focus while the zone's reviewer answers, and is kept in the Map draft once committed, by the zone's
+ * id. The progress line adds the zones' item until they are checked, and Accept's locked hint names zones. A flag shows its verdict, reason
+ * and cited lines on the card, and the frame's header says it.
+ */
+export const mapDraftZoneSteps = (): Fixture =>
+  mapOpened(`
+    ${draftHarness}
+    ${zoneHarness}
+    if (!zoneCard()) return log("snap:fail no zone card: " + document.getElementById("map-body").textContent.replace(/\\s+/g, " ").slice(0, 200));
+    const order = [...document.querySelectorAll("#map .map-drafting-part")].map((each) => each.dataset.id);
+    if (JSON.stringify(order) !== JSON.stringify(["app", "cli", "src-lib", "lib", "core", "net"])) log("snap:fail the cards come in the order " + JSON.stringify(order));
+    if (zoneCard().querySelector("select") || button(zoneCard(), "Redraft this part")) log("snap:fail the zone's card offers a tier or Redraft");
+    if (zoneCard().getAttribute("aria-label") !== "A zone of Lib, Core and Net") log("snap:fail the zone's card is named " + zoneCard().getAttribute("aria-label"));
+    const readOnly = () => ["name", "caption", "purpose"].map((name) => field("src-lib", name)?.readOnly);
+    if (JSON.stringify(stages()) !== JSON.stringify(["Waits for its parts", "Waits for its parts"])) log("snap:fail a waiting zone says " + JSON.stringify(stages()));
+    if (JSON.stringify(readOnly()) !== "[true,true,true]") log("snap:fail a waiting zone's fields can be edited: " + JSON.stringify(readOnly()));
+    if (progress() !== "0 of 5 parts checked · 5 being written · zones wait for their parts") log("snap:fail the progress line says " + JSON.stringify(progress()));
+    if (hintText(accept()) !== "Accept unlocks once a reviewer has checked every part and zone") log("snap:fail locked Accept says " + JSON.stringify(hintText(accept())));
+    const [cardNode, frameNode] = [zoneCard(), zoneFrame()];
+    const kept = (when) => {
+      if (zoneCard() !== cardNode) log("snap:fail the zone's card was drawn anew " + when);
+      if (zoneFrame() !== frameNode) log("snap:fail the zone's frame was drawn anew " + when);
+    };
+    await land(${JSON.stringify(zonedDraftOf(zonedParts, { groups: zoneGroups("checking", "writing") }))});
+    kept("when its writer started");
+    if (JSON.stringify(stages()) !== JSON.stringify(["Being written…", "Being written…"])) log("snap:fail a zone being written says " + JSON.stringify(stages()));
+    if (JSON.stringify(readOnly()) !== "[true,true,true]") log("snap:fail a zone being written can be edited: " + JSON.stringify(readOnly()));
+    if (progress() !== "0 of 5 parts checked · 5 being checked · zones being written") log("snap:fail the progress line says " + JSON.stringify(progress()));
+    await land(${JSON.stringify(zonedDraftOf([...zonedParts, "src-lib"], { groups: zoneGroups("done", "checking"), verdicts: partsChecked }))});
+    kept("when its text landed");
+    if (JSON.stringify(stages()) !== JSON.stringify(["Being checked", "Being checked"])) log("snap:fail a zone being checked says " + JSON.stringify(stages()));
+    if (JSON.stringify(readOnly()) !== "[false,false,false]") log("snap:fail a zone being checked cannot be edited: " + JSON.stringify(readOnly()));
+    if (field("src-lib", "caption")?.value !== "The store and its sync" || field("src-lib", "name")?.value !== "Lib") log("snap:fail the zone's landed text is not in its card");
+    if (zoneFrame()?.querySelector(".plate-name")?.textContent !== "Lib") log("snap:fail the frame's header names " + zoneFrame()?.querySelector(".plate-name")?.textContent);
+    if (progress() !== "5 of 5 parts checked · zones being checked") log("snap:fail the progress line says " + JSON.stringify(progress()));
+    // A caption being typed in the zone's card while its reviewer answers keeps its words and its focus.
+    const caption = field("src-lib", "caption");
+    caption.focus();
+    caption.value = "The records and their sync";
+    await land(${JSON.stringify(zonedDraftOf([...zonedParts, "src-lib"], { groups: zoneGroups("done", "done"), verdicts: { ...partsChecked, "src-lib": zoneVerdict() }, ready: true }))});
+    kept("when its reviewer answered");
+    if (document.activeElement !== caption || !caption.isConnected) log("snap:fail the zone caption being typed lost its focus");
+    if (caption.value !== "The records and their sync") log("snap:fail the zone caption being typed was replaced by " + JSON.stringify(caption.value));
+    if (JSON.stringify(stages()) !== JSON.stringify(["Checked", "Checked"])) log("snap:fail a checked zone says " + JSON.stringify(stages()));
+    if (progress() !== "5 of 5 parts checked") log("snap:fail the progress line says " + JSON.stringify(progress()));
+    if (accept()?.hasAttribute("aria-disabled")) log("snap:fail Accept stays locked once the zone was checked");
+    // Committed, it is kept in the Map draft by the zone's id.
+    answer("map_draft_edit", ${JSON.stringify(zonedDraftOf([...zonedParts, "src-lib"], { groups: zoneGroups("done", "done"), verdicts: { ...partsChecked, "src-lib": zoneVerdict() }, ready: true }, { "src-lib": { caption: "The records and their sync" } }))});
+    caption.dispatchEvent(new Event("change", { bubbles: true }));
+    await wait(300);
+    if (JSON.stringify(sentOf("map_draft_edit")) !== JSON.stringify([{ project: "/w/plotkeeper", part: "src-lib", caption: "The records and their sync" }])) log("snap:fail the zone caption's edit sent " + JSON.stringify(sentOf("map_draft_edit")));
+    // The frame's header goes to the zone's card.
+    caption.blur();
+    zoneFrame()?.querySelector(".zone-head .plate-open")?.click();
+    if (document.activeElement !== field("src-lib", "name")) log("snap:fail the frame's header did not go to the zone's name");
+    await land(${JSON.stringify(zonedDraftOf([...zonedParts, "src-lib"], { groups: zoneGroups("done", "done"), verdicts: { ...partsChecked, "src-lib": zoneVerdict("overreach", "Its parts keep and sync records; nothing in them talks to the server's accounts.", ["src/lib/net/sync.ts:4-20"]) }, ready: true }, { "src-lib": { caption: "The records and their sync" } }))});
+    kept("when its flag came");
+    if (JSON.stringify(stages()) !== JSON.stringify(["Flagged: overreach", "Flagged: overreach"])) log("snap:fail a flagged zone says " + JSON.stringify(stages()));
+    if (!zoneFrame()?.querySelector(".zone-head")?.classList.contains("flagged")) log("snap:fail the flagged zone's header is not marked");
+    const flag = zoneCard()?.querySelector(".map-drafting-flag");
+    if (!flag?.textContent.includes("overreach") || !flag.textContent.includes("accounts") || !flag.textContent.includes("src/lib/net/sync.ts:4-20")) log("snap:fail the zone's flag says " + flag?.textContent);
+    if (accept()?.hasAttribute("aria-disabled")) log("snap:fail a zone's flag locks Accept");
+    for (const pick of document.querySelectorAll("#map .map-drafting input, #map .map-drafting textarea, #map .map-drafting select")) if (!pick.labels?.length) log("snap:fail a field has no label: " + pick.name);
+    // The picture shows the zone's card with its flag.
+    document.activeElement?.blur();
+    zoneCard().scrollIntoView({ block: "start" });
+    log("draft zone steps ok");`, {
+    map_state: mapState({ status: "none", source: null, from: null }),
+    map_draft: zonedDraftOf([], { groups: zoneGroups("writing", "waiting") }),
+    budget: 9000,
+    snapDone: "draft zone steps ok",
+  });
+/**
+ * A failed zone group (spec #855, story 27): among the failed groups, its line names its zone and says why, with Retry of it alone, which
+ * sends the zone group's index; the zone's card and frame say Writing failed, and the progress line says the zones failed. Once retried and
+ * then failed at its reviewer, it says Checking failed.
+ */
+export const mapDraftZoneFailed = (): Fixture =>
+  // In a block of its own: the base checks name a `plate` too.
+  mapBaseOf(`{
+    ${draftHarness}
+    ${zoneHarness}
+    const screen = document.querySelector("#map .map-scan.map-drafting");
+    if (!screen) return log("snap:fail no Map draft: " + document.getElementById("map-body").textContent.replace(/\\s+/g, " ").slice(0, 200));
+    const failed = () => [...screen.querySelectorAll(".map-drafting-failed")];
+    const line = () => failed()[0]?.querySelector(".map-scan-why")?.textContent;
+    if (failed().length !== 1 || line() !== "Writing the zone Lib failed: The writer's answer held no JSON") log("snap:fail the failed groups say " + JSON.stringify(failed().map((row) => row.textContent)));
+    if (JSON.stringify(stages()) !== JSON.stringify(["Writing failed", "Writing failed"])) log("snap:fail a zone whose writing failed says " + JSON.stringify(stages()));
+    if (progress() !== "5 of 5 parts checked · zones failed") log("snap:fail the progress line says " + JSON.stringify(progress()));
+    if (hintText(button(failed()[0], "Retry")) !== "Run the zones' writer again; the parts stay as they are") log("snap:fail Retry's hint says " + JSON.stringify(hintText(button(failed()[0], "Retry"))));
+    frame("with a failed zone group");
+    checkColours("with a failed zone group");
+    answer("map_draft_retry", ${JSON.stringify(zonedDraftOf(zonedParts, { groups: zoneGroups("done", "writing"), verdicts: partsChecked }))});
+    button(failed()[0], "Retry")?.click();
+    await wait(300);
+    if (JSON.stringify(sentOf("map_draft_retry")) !== JSON.stringify([{ project: "/w/plotkeeper", group: 2 }])) log("snap:fail Retry sent " + JSON.stringify(sentOf("map_draft_retry")));
+    if (failed().length || JSON.stringify(stages()) !== JSON.stringify(["Being written…", "Being written…"])) log("snap:fail the retried zone says " + JSON.stringify(stages()));
+    await land(${JSON.stringify(zonedDraftOf([...zonedParts, "src-lib"], { groups: zoneGroups("done", "reviewer-failed", "The reviewer's process went away before it finished"), verdicts: partsChecked }))});
+    if (line() !== "Checking the zone Lib failed: The reviewer's process went away before it finished") log("snap:fail the failed groups say " + JSON.stringify(failed().map((row) => row.textContent)));
+    if (JSON.stringify(stages()) !== JSON.stringify(["Checking failed", "Checking failed"])) log("snap:fail a zone whose checking failed says " + JSON.stringify(stages()));
+    checkColours("with a zone group whose checking failed");
+    log("base ok");
+    }`, {
+    map_state: mapState({ status: "none", source: null, from: null }),
+    map_draft: zonedDraftOf(zonedParts, { groups: zoneGroups("done", "writer-failed", "The writer's answer held no JSON"), verdicts: partsChecked }),
+  });
 /**
  * Accept's two ways out (#753, stories 23 and 26; tickets #764 and #765) once every reviewer answered: Write system-map.json to the checkout's
  * path, with the line saying it adds an uncommitted file like a CLAUDE.md, and Open a draft PR, open to press while `gh` is logged in.
