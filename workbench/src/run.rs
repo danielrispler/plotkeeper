@@ -206,6 +206,17 @@ pub fn run_logged(
     deadline: Duration,
     given_up: &dyn Fn() -> bool,
 ) -> Result<ExitStatus, RunError> {
+    run_logged_telling(command, deadline, given_up, &|_| {})
+}
+
+/// [`run_logged`], telling `spawned` the child's process id, which is also its process group's, right after it starts and
+/// before it is waited on: for a caller that writes it down, so the group can be killed when the caller itself is killed.
+pub fn run_logged_telling(
+    command: &mut Command,
+    deadline: Duration,
+    given_up: &dyn Fn() -> bool,
+    spawned: &dyn Fn(u32),
+) -> Result<ExitStatus, RunError> {
     let end = Instant::now() + deadline;
     let mut child = command
         .stdin(Stdio::null())
@@ -217,6 +228,7 @@ pub fn run_logged(
     // SAFETY: `kill` takes no pointers. The group is the one made for this child above, and it is signalled only while
     // the child is unreaped, so its id names no one else.
     let kill_group = || unsafe { libc::kill(-group, libc::SIGKILL) };
+    spawned(child.id());
     let mut nap = Duration::from_millis(1);
     loop {
         // SAFETY: an all-zero `siginfo_t` is a valid value of it: plain integers and a null pointer.
