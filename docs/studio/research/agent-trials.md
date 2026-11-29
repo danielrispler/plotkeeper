@@ -1,0 +1,81 @@
+# Agent trials
+
+How to run each agent against plotkeeper's hook without touching Daniel's real event log, and how to write a script he runs. From #853's run (PR #864), where five implementers each found this out alone; their notes lived only in a session scratchpad. An implementer whose ticket has a real agent trial reads its section before the trial and adds what it learns. The versions are the ones last checked.
+
+A trial's wiring is always the same idea: the hook writes to `<HOME>/Library/Application Support/plotkeeper/events.jsonl`, so a scratch `HOME` (or a wrapper that runs the hook under one) keeps a trial's lines out of the real log. Each agent then needs its own login kept reachable, and each has its own way for the hook to load.
+
+Already written elsewhere, not copied here:
+- Codex hooks tested with no login, through a custom provider: `windows.md` (lines 139 and 430).
+- `PLOTKEEPER_INTERNAL=1` drops every event, so it must never reach a worker's `npm run check`, where the hook's tests fail: `opencode-free-models.md` (lines 173-181).
+- Running agents headless with an empty config dir or `HOME`, and each agent's logged-out behaviour: `delivery-writer-facts.md`.
+- What each agent's hook records, Cline's `plugin install --cwd`, Copilot's scratch `COPILOT_HOME`: `docs/studio/plugin.md`.
+
+## Codex (0.172.0)
+
+```
+HOME=<scratch>/home CODEX_HOME=<real home>/.codex codex exec --skip-git-repo-check "<prompt>" </dev/null
+```
+
+- The real `CODEX_HOME` keeps the login, the rollouts and the already-trusted `~/.codex/hooks.json` (plotkeeper's installed hook); the scratch `HOME` makes that hook write to `<scratch>/home/Library/Application Support/plotkeeper/events.jsonl`. Spell `<real home>` out, or save it first (see "Scripts for Daniel"): `CODEX_HOME="$HOME/.codex"` in the same assignment list reads the scratch `HOME`.
+- `</dev/null`: with a prompt argument and an open stdin, `codex exec` waits for stdin and hangs.
+- A run takes 40 to 150 s: run it in the background.
+- A project `.codex/hooks.json` does not fire (the folder is untrusted).
+- Auto mode blocks `--dangerously-bypass-hook-trust`; do not use it.
+- `codex exec` can exit before its async hooks run: four `exec` runs logged no `Stop`, and the last `PreToolUse` or `PostToolUse` was sometimes lost. A trial that needs `Stop` runs interactively (`core/tests/fixtures/codex/context/README.md`).
+- The rollout (`~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`) holds `event_msg` records of type `token_count` with `info.last_token_usage.input_tokens`. A fixture keeps only those records: the rest holds the user's own instructions.
+
+## Qwen Code (0.29.0)
+
+```
+HOME=<scratch>/home qwen -p "<prompt>" --approval-mode auto-edit </dev/null
+```
+
+- `<scratch>/home/.qwen` is a symlink to `~/.qwen`, so the installed extension and the auth stay; `QWEN_HOME` also exists. The installed extension (an old copy) lacks `StopFailure`.
+- Without auth `qwen -p` stops with "No auth type is selected" (0.28.7, with or without `--safe-mode`); the 0.29.0 run with the same symlinked `.qwen` authenticated (`Notification` `auth_success`).
+- Auto mode blocks `--approval-mode yolo`; `--approval-mode auto-edit` passes.
+- The run logged `SessionStart`, `Notification`, `UserPromptSubmit`, `PreToolUse` and `PostToolUse` for `read_file` and `edit`, and `Stop` with `input_tokens` 16223. `prompt_id` is `<uuid>########0`. Fixture: `core/tests/fixtures/qwen/trial.jsonl`.
+
+## Cline (3.0.76)
+
+```
+HOME=<scratch>/home cline --json --config <real home>/.cline --cwd <repo> "<prompt>" </dev/null
+```
+
+- Install the plugin under test into the throwaway repo only: `cline plugin install --cwd <repo> <plugin folder>` (project-local, `~/.cline` untouched). Rename its `name` (in `plugin.js` and `package.json`) to `plotkeeper-trial`: Daniel's installed `plotkeeper` plugin wins a name clash.
+- Point the plugin's hook command at a wrapper that copies stdin to a file, then runs `HOME=<scratch>/home2 exec <worktree>/target/debug/plotkeeper-hook "$@"`. The new plugin's lines land under `home2`; Daniel's installed plugin also loads and writes under `home` (the scratch `HOME`): ignore that log.
+- A prompt run is auto-approving; `--auto-approve false` makes `editor` ask and the edit fail. A run takes about 20 s.
+- `afterModel`'s `metrics` are per request, and `inputTokens` already holds the cached tokens (16203 with `cacheWriteTokens` 16199): the context size is `inputTokens` alone. A batch of two `editor` calls runs one after the other. Fixture: `core/tests/fixtures/cline/batch.jsonl`.
+
+## Copilot CLI (1.0.117)
+
+```
+COPILOT_HOME=<scratch>/chome copilot -p "<prompt>" --allow-tool write --allow-tool 'shell(cat)' </dev/null
+```
+
+- Auth comes from the keychain and survives a scratch `COPILOT_HOME`; a scratch `HOME` loses it ("No authentication information found").
+- Hooks load only from a `hooks` key in `COPILOT_HOME/settings.json` (the event arrays of `plugin-copilot/hooks.json`, the command a wrapper that copies stdin to a file and runs the hook under a scratch `HOME`). Repo-local `.github/hooks/*.json` did not fire (untrusted folder), nor did a plugin installed into the scratch `COPILOT_HOME`.
+- Auto mode passes `--allow-tool write`; no allow-all flag is needed. A run takes about 15 s.
+- Copilot auto-approves a read-only command (`sleep 1; cat a.txt`: `postToolUse` 1.1 s after `preToolUse`, no `notification`). To see a permission prompt, ask for a command that writes.
+- The run's 12 lines are in `core/tests/fixtures/copilot/trial.jsonl`; `toolArgs` was an object for `bash` and `view`, not a JSON string.
+
+## agy (1.5.20)
+
+```
+cd <repo> && TRIAL_RAW=raw.jsonl PLOTKEEPER_INTERNAL=1 agy -p "<prompt>" </dev/null
+```
+
+- A scratch `HOME` loses the login ("Please sign in"): run under the real `HOME`.
+- Project hooks go in `<repo>/.agents/hooks.json` (`plugin-agy/hooks.json` with `__PLOTKEEPER_HOOK__` set to a wrapper, its group renamed `plotkeeper-trial`); list `.agents/` in `.git/info/exclude`. They loaded in `-p` with no trust prompt.
+- The wrapper appends stdin to a raw file, then runs `env -u PLOTKEEPER_INTERNAL HOME=<scratch>/hooklog <worktree>/target/debug/plotkeeper-hook "$@"`.
+- `PLOTKEEPER_INTERNAL=1` in agy's environment silences Daniel's installed agy plugin (it still fires, but its hook drops every line), so nothing reaches his real log; the wrapper unsets it for the hook under test.
+- No mode flag: headless `-p` defaults to Auto mode. A run takes about 35 s, as `-p` waits for a subagent and its wake-up.
+- Fixture: `core/tests/fixtures/agy/trees/run.jsonl` and `version.txt`. An interactive agy session once logged no hook lines at all; its cause is its own ticket in spec #886.
+
+## Scripts for Daniel
+
+A `run-*.sh` that Daniel runs in his terminal (`AGENTS.md`, "Blocked commands go to Daniel"). In #862, three of four such scripts failed his first run. Each script:
+
+1. **Preflights its wiring.** Before the agent starts, it pipes a sample payload through the installed hook command and stops, saying so, if no line reaches the scratch log. A script that cannot capture fails in a second, not after Daniel has driven an agent through it.
+2. **Supports `DRY=1`**, which stops after the preflight. The worker runs `DRY=1 bash run-<name>.sh` and reads its output before it hands the script over.
+3. **Prompts an action that fires the real signal.** A permission prompt needs a command that writes: Copilot auto-approved the read-only `sleep 1; cat a.txt` and showed none.
+4. **Saves the real home in a variable before any `HOME=` assignment**: `REAL_HOME="$HOME"` first, then `HOME="$T/home" CODEX_HOME="$REAL_HOME/.codex" codex …`. Bash performs prefix assignments left to right, so `CODEX_HOME="$HOME/.codex"` after `HOME=…` is the scratch one (the same in sh, zsh and dash), and Codex stopped with "CODEX_HOME points to …/home/.codex, but that path does not exist".
