@@ -622,7 +622,7 @@ function turnContent(session: Session, block: FeedTurn, now: Now | null): HTMLEl
   }
   // The evidence line, under the Headline: a running turn shows only a check that ended failed.
   if (turn && index !== null && hasEvidence(turn, session.capabilities)) {
-    const line = evidenceElement(session.id, index, turn, { only: session.state === "running" && now ? "failed" : "all" });
+    const line = evidenceElement(session, index, turn, { only: session.state === "running" && now ? "failed" : "all" });
     if (line) node.append(line);
   }
   if (turn) node.append(...turnMapNodes(session, turn, now !== null && index !== null));

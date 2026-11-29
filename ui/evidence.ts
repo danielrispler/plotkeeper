@@ -7,10 +7,12 @@
 import { code, failure, glyphOnly, hint, invoke, keyed, messageOf, pressable, scrollingPre, statusRegion, text } from "./dom.js";
 import { askAnchor, hunkText } from "./ask.js";
 import { diffRequest } from "./diff.js";
-import type { Capabilities, Check, CheckOutput, Hunk, Turn, TurnFile } from "./types.js";
+import type { Capabilities, Check, CheckOutput, Hunk, Session, Turn, TurnFile } from "./types.js";
 import { HOVERS } from "./hovers.js";
 
 type Facts = Pick<Turn, "files" | "checks">;
+// The session a line is drawn for: its id, and its project, whose checkout a file opens from.
+type At = Pick<Session, "id" | "project">;
 type Ended = { ended_at: Turn["ended_at"] };
 export type EvidenceRow = { kind: "file" | "check" | "merged"; label: string; call?: string; agent?: string | null; file?: TurnFile };
 
@@ -177,16 +179,29 @@ function hunkToggle(row: EvidenceRow, path: string, openKey: string, after: () =
   return button;
 }
 
+// The row's "Open in editor ↗" (spec #873, S1), its own control beside the row's press: the file in Daniel's editor, from the checkout
+// it changed in, at its first changed line once its hunk is read (`line`). A refusal's reason shows in the notice line.
+function fileOpen(project: string, file: TurnFile, line: () => number | null): HTMLButtonElement {
+  const open = () => invoke("open_in_editor", { project, root: file.root, path: file.path, line: line() }).catch(failure("open_in_editor", "error"));
+  const button = pressable(text("button", "Open in editor", "editor-link"), null, () => void open());
+  // Every row has one, so its name says which file.
+  button.setAttribute("aria-label", `Open in editor: ${file.path}`);
+  hint(button, `Open ${file.path} in your editor`);
+  button.append(glyphOnly("↗"));
+  return button;
+}
+
 // The row's Ask anchor, about the file's change in this turn.
 function fileAsk(session: string, index: number, file: TurnFile, scope: string) {
   return askAnchor(session, { kind: "file", turn: index, root: file.root, path: file.path, from: file.from }, `the file ${file.path}`, scope);
 }
 
-// A file's row: its label, which opens the real hunk between the turn's two trees under it, with "Open in editor" at its
-// first changed line. Only this row changes.
+// A file's row: its label, which opens the real hunk between the turn's two trees under it, and "Open in editor", at its first
+// changed line once the hunk is read. Only this row changes.
 // biome-ignore lint/complexity/noExcessiveLinesPerFunction: ratcheted at #554; split it rather than grow it
-export function fileRow(session: string, index: number, row: EvidenceRow & { file: TurnFile }, scope = "", ended = false): HTMLElement {
+export function fileRow(at: At, index: number, row: EvidenceRow & { file: TurnFile }, scope = "", ended = false): HTMLElement {
   const { file } = row;
+  const session = at.id;
   const key = `${session} ${index} ${file.root} ${file.path}`;
   // Whether it is open is its own to each place that draws it; the hunk read is shared.
   const openKey = `${scope}${key}`;
@@ -242,7 +257,12 @@ export function fileRow(session: string, index: number, row: EvidenceRow & { fil
   });
   show();
   if (openHunks.has(openKey)) fetch();
-  item.append(button, pre, live, more, fileAsk(session, index, file, scope));
+  // A binary file's hunk has no line: it opens at the top.
+  const line = () => {
+    const hunk = kept()?.hunk;
+    return hunk && !hunk.binary ? hunk.first_line : null;
+  };
+  item.append(button, pre, live, more, fileOpen(at.project, file, line), fileAsk(session, index, file, scope));
   return item;
 }
 
@@ -264,10 +284,11 @@ function lineInto(node: HTMLElement, line: string) {
 }
 
 /**
- * The line for turn `index` of `session`. `only: "failed"` is the running turn's: just the checks whose last run failed.
+ * The line for turn `index` of the session `at`. `only: "failed"` is the running turn's: just the checks whose last run failed.
  * Null when there is nothing to show.
  */
-export function evidenceElement(session: string, index: number, turn: Facts & Ended, { only }: { only: "all" | "failed" }): HTMLElement | null {
+export function evidenceElement(at: At, index: number, turn: Facts & Ended, { only }: { only: "all" | "failed" }): HTMLElement | null {
+  const session = at.id;
   const facts: Facts = only === "failed" ? { files: null, checks: turn.checks.filter((c) => c.status === "failed") } : turn;
   const words = (c: Check) => {
     const key = wordsKey(session, c);
@@ -283,7 +304,7 @@ export function evidenceElement(session: string, index: number, turn: Facts & En
   list.className = "evidence-rows";
   list.append(
     ...evidenceRows(facts).map((row) =>
-      row.kind === "check" ? checkRow(session, row) : row.kind === "merged" || !row.file ? mergedRow(row) : fileRow(session, index, { ...row, file: row.file }, "", turn.ended_at != null),
+      row.kind === "check" ? checkRow(session, row) : row.kind === "merged" || !row.file ? mergedRow(row) : fileRow(at, index, { ...row, file: row.file }, "", turn.ended_at != null),
     ),
     ...(facts.files?.files.length ? [fullDiffRow(session, index)] : []),
   );

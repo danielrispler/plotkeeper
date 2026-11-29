@@ -440,6 +440,32 @@ const hunkScript = `
   log("rail scrollTop " + at + " -> " + story.scrollTop);
   if (story.scrollTop !== at) log("snap:fail the rail's scrollTop moved from " + at + " to " + story.scrollTop);`;
 
+// #882: opens the evidence line and a file's hunk, and fails unless every file row has its own underlined "Open in editor ↗" under the
+// row's press, and pressing it leaves the hunk open.
+const editorLinksScript = `
+  const wait = () => new Promise((resolve) => setTimeout(resolve, 200));
+  const toggle = document.querySelector(".evidence-toggle");
+  if (!toggle) return log("snap:fail there is no evidence line");
+  toggle.click();
+  await wait();
+  const rows = [...toggle.parentElement.querySelectorAll(".evidence-file")];
+  if (!rows.length) return log("snap:fail the opened line has no file row");
+  for (const row of rows) {
+    const link = row.querySelector(".editor-link");
+    if (!link?.checkVisibility()) { log("snap:fail a file row has no Open in editor"); continue; }
+    if (link.textContent !== "Open in editor↗") log("snap:fail the link reads " + JSON.stringify(link.textContent));
+    if (!getComputedStyle(link).textDecorationLine.includes("underline")) log("snap:fail the link is not underlined");
+    if (link.closest(".evidence-fail")) log("snap:fail the link is inside the row's press");
+    const press = row.querySelector(".evidence-fail").getBoundingClientRect();
+    if (link.getBoundingClientRect().top < press.bottom - 0.5) log("snap:fail the link is not under the row's press");
+  }
+  rows[0].querySelector(".evidence-fail").click();
+  await wait();
+  rows[0].querySelector(".editor-link").click();
+  await wait();
+  const hunk = rows[0].querySelector(".evidence-hunk");
+  if (!hunk || hunk.hidden) log("snap:fail the link closed the file's hunk");`;
+
 // #131: opens the evidence line, then "Open full diff", and fails when the diff pane does not list a file with its hunk.
 const diffScript = `
   const wait = () => new Promise((resolve) => setTimeout(resolve, 300));
@@ -568,6 +594,7 @@ export const railFixtures = {
   railAskCheck: () => ({ ...build("your_turn"), snapScript: askScript([".evidence-check"]) }),
   railAskWhyNotIme: () => ({ ...build("your_turn"), snapScript: whyNotImeScript, realKeys: true, snapDone: "why-not ime ok" }),
   railHunk: () => ({ ...build("your_turn"), snapScript: hunkScript }),
+  railEditorLinks: () => ({ ...build("your_turn"), snapScript: editorLinksScript }),
   railMerged: () => {
     const fixture = build("your_turn");
     const files = fixture.selected.session.turns[4]?.files;

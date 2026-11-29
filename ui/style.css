@@ -497,6 +497,12 @@ h1 { margin: 0 0 var(--sp-4); }
 .diff-line.del { color: var(--faint); text-decoration: line-through; }
 .diff-line.hunk, .diff-line.meta { color: var(--faint); }
 .evidence-more[hidden] { display: none; }
+/* Open in editor (spec #873, S1): a text button marked as a link, always, by its underline and its ↗, which is not underlined;
+   quiet until hovered. A turn's file rows hold one each, under the row's own press. */
+.btn.editor-link { display: inline-block; margin-top: var(--sp-2); padding: 0; background: none; color: var(--muted); font-size: var(--size-small);
+                   text-decoration: underline; text-underline-offset: .2em; }
+.btn.editor-link:is(:hover, :active):not(:disabled, [aria-disabled="true"]) { background: none; color: var(--fg); }
+.editor-link span { display: inline-block; margin-inline-start: var(--sp-1); text-decoration: none; }
 
 /* "Where we were" (#124): the banner above the newest turn. */
 .banner { margin: 0 0 var(--sp-4); padding: var(--sp-3) var(--sp-4); border: var(--hair) solid var(--line); border-radius: var(--radius); font-size: var(--size-small); }

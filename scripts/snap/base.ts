@@ -102,6 +102,8 @@ export const base = {
   remove_api_key: null,
   set_api_key: null,
   set_explanations: "{}",
+  set_open_files_in: '{ "openFilesIn": "auto" }',
+  open_in_editor: "main",
   settings_files: { settings: null, keymap: null },
   subagent_log: null,
   back_a_law: { kind: "run", id: "19a2f-9" },

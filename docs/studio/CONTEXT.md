@@ -137,12 +137,16 @@ The `server/` library and its `plotkeeper` program, which has no window: it hold
 _Avoid_: Backend, daemon (the terminal daemon is another process)
 
 **Switchboard**:
-The server's module that leads from the page to where Daniel works (spec #873, `server/src/switchboard.rs`): today **Jump**. It starts only fixed programs (`open`, Herdr's own command and `ps`), with arguments it builds and never through a shell; it owns no terminal.
+The server's module that leads from the page to where Daniel works (spec #873, `server/src/switchboard.rs`): **Jump** and **Open in editor**. It starts only fixed programs (`open`, `xdg-open` on Linux, Herdr's own command, the chosen editor's tool and `ps`), with arguments it builds and never through a shell; its `git` is the runner's. It owns no terminal.
 _Avoid_: Launcher, opener
 
 **Jump**:
 Going from the selected session to its terminal (spec #873): "Open in <app>" in the session's header, or the `J` key (`studio::JumpToTerminal`). In Herdr.app it shows that session's agent and brings Herdr to the front; in another terminal it brings that app to the front. Only on macOS, and only when the core knows the terminal's app by name; a jump that can't happen says why in one line, such as "Herdr isn't running".
 _Avoid_: Focus, switch to terminal
+
+**Open in editor**:
+Opening a file the page names in Daniel's editor (spec #873): today a turn's file rows in the rail, each with its own "Open in editor ↗" link, which opens the file in the checkout it changed in, at its first changed line once its hunk is read. The editor is the `openFilesIn` setting's: `auto` (the default) takes the first of Zed, Cursor, VS Code and a JetBrains IDE that runs and whose command-line tool can run, else the first whose tool can run, else an installed editor's URL scheme; a forced editor is used alone. The file must lie inside a checkout of a saved project, its main checkout or one of its worktrees. One that can't open says why in one line, such as "No editor found: choose one in Settings, Open files in".
+_Avoid_: Reveal, jump to file (a **Jump** goes to a terminal)
 
 **Wiring**:
 plotkeeper putting its hooks into an agent, such as Claude Code or Codex, only with the user's consent. Each agent found is wired, declined or not yet asked: a start in a terminal asks only about the agents not yet asked, a start with no terminal never asks or wires, `plotkeeper install` wires every agent found, and `plotkeeper uninstall` unwires them all and forgets the answers.

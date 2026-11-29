@@ -243,6 +243,33 @@ fn save_explanations_in(
     )
 }
 
+/// Saves `openFilesIn` (spec #873, "Settings"): the editor Open in editor uses. `expected` is the text the page last read.
+/// Returns the new text.
+pub fn save_open_files_in(
+    expected: Option<String>,
+    value: crate::switchboard::OpenFilesIn,
+) -> Result<String, String> {
+    write_setting(
+        expected,
+        vec!["openFilesIn".to_string()],
+        Some(serde_json::json!(value)),
+    )
+}
+
+/// The editor `settings.json`'s `openFilesIn` names, read from the file on each call: `auto` when it is missing, broken or
+/// names no editor plotkeeper knows.
+pub fn open_files_in() -> crate::switchboard::OpenFilesIn {
+    let text = paths().and_then(|[settings, _]| fs::read_to_string(settings).ok());
+    open_files_in_in(&text.unwrap_or_default())
+}
+
+fn open_files_in_in(text: &str) -> crate::switchboard::OpenFilesIn {
+    serde_json::from_str::<serde_json::Value>(&plain_json(text))
+        .ok()
+        .and_then(|json| serde_json::from_value(json["openFilesIn"].clone()).ok())
+        .unwrap_or_default()
+}
+
 /// The card writer `settings.json` names, `summaries.writer`: `claude` unless the file says `agy`, or is missing or broken
 /// (danielrispler/plotkeeper#325: the web server applies it at start, as the page's first save did in the app).
 pub fn summary_writer() -> studio_understanding::WriterKind {

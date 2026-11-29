@@ -306,8 +306,9 @@ fn a_jump_for_a_session_it_does_not_know_is_refused() {
     assert_eq!(args(&world.ps), Vec::<Vec<String>>::new());
 }
 
-/// Every program the switchboard starts, in every case of the jump, is on its list, and none is a shell: the fakes on
-/// its `PATH` record each start. In its source, every program is built in one place, and no shell is named.
+/// Every program the switchboard starts, in every case of the jump and of Open in editor, is on its list (`open`,
+/// `xdg-open`, `ps`, Herdr's command and the editors' tools), and none is a shell: the fakes on its `PATH` and in its
+/// app bundles record each start. In its source, every program is built in one place, and no shell is named.
 // @law: switchboard-runs-fixed-programs
 #[test]
 fn the_switchboard_starts_only_its_listed_programs_and_never_a_shell() {
@@ -337,6 +338,28 @@ fn the_switchboard_starts_only_its_listed_programs_and_never_a_shell() {
         }
     }
 
+    for row in editor_rows() {
+        let world = editor_world(&row);
+        called(&world.app, "open_in_editor", world.filled(&row.ask)).ok();
+        world.started(row.started.len());
+        for shell in SHELLS {
+            assert_eq!(
+                args(&world.bin.join(shell)),
+                Vec::<Vec<String>>::new(),
+                "{}: {shell} was started",
+                row.name
+            );
+        }
+        let editors = ["open", "xdg-open", "ps", "zed", "cursor", "code"];
+        for entry in fs::read_dir(&world.bin).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_str().unwrap();
+            if path.extension().is_none() && !editors.contains(&name) {
+                assert!(calls(&path).is_empty(), "{}: {name} was started", row.name);
+            }
+        }
+    }
+
     let source = include_str!("../src/switchboard.rs");
     let code = &source[..source.find("#[cfg(test)]").unwrap_or(source.len())];
     assert_eq!(
@@ -347,4 +370,524 @@ fn the_switchboard_starts_only_its_listed_programs_and_never_a_shell() {
     for shell in ["\"sh\"", "\"bash\"", "\"zsh\"", "/bin/sh", "\"-c\""] {
         assert!(!code.contains(shell), "the switchboard names {shell}");
     }
+}
+
+// Open in editor (ticket #882): a file of a saved project's checkout, in the editor `openFilesIn` picks. The project is
+// a real repository with a worktree on `feature`, and the editors' tools are fakes on `PATH` or in app bundles under
+// the test's own `Applications`.
+
+/// Where a row has an editor.
+#[derive(Clone, Copy)]
+enum At {
+    /// Its tool by name on `PATH`.
+    Path(&'static str),
+    /// Its tool at this path under `Applications`, the app installed.
+    Bundle(&'static str),
+    /// Only its app, with no tool in it: this folder under `Applications`.
+    App(&'static str),
+    /// Linux: its app's desktop file, under `Applications`.
+    Desktop(&'static str),
+}
+
+const ZED: &str = "Zed.app/Contents/MacOS/cli";
+const CURSOR: &str = "Cursor.app/Contents/Resources/app/bin/cursor";
+const VSCODE: &str = "Visual Studio Code.app/Contents/Resources/app/bin/code";
+const RUSTROVER: &str = "RustRover.app/Contents/MacOS/rustrover";
+const GOLAND: &str = "GoLand.app/Contents/MacOS/goland";
+
+/// One case of `open_in_editor`: the platform, what `ps` lists, where editors are, the setting, what the page asks,
+/// and what it answers and starts: each started fake by its path in the world, with its arguments. `{main}`, `{wt}`,
+/// `{other}`, `{dir}` and `{b}` stand for the main checkout, the worktree, another repository, the world's folder and
+/// the worktree's commit.
+struct EditorRow {
+    name: &'static str,
+    platform: Platform,
+    ps: &'static str,
+    have: Vec<At>,
+    setting: &'static str,
+    ask: Value,
+    reply: Result<&'static str, &'static str>,
+    started: Vec<(&'static str, Vec<&'static str>)>,
+}
+
+/// `ps -axo comm` with nothing but the system running.
+const NOTHING: &str = "/sbin/launchd\n/usr/libexec/logd\n";
+
+const NO_EDITOR: &str = "No editor found: choose one in Settings, Open files in";
+
+#[allow(
+    clippy::too_many_lines,
+    reason = "one row per case: the table reads as one"
+)]
+fn editor_rows() -> Vec<EditorRow> {
+    let ask = || json!({ "project": "{main}", "path": "src/a.rs", "line": 3 });
+    let with = |extra: Value| {
+        let mut ask = ask();
+        for (k, v) in extra.as_object().unwrap() {
+            ask[k] = v.clone();
+        }
+        ask
+    };
+    let row = |name, have, reply, started| EditorRow {
+        name,
+        platform: Platform::Mac,
+        ps: NOTHING,
+        have,
+        setting: "auto",
+        ask: ask(),
+        reply,
+        started,
+    };
+    let zed = |file| vec![("Applications/Zed.app/Contents/MacOS/cli", vec![file])];
+    vec![
+        EditorRow {
+            ps: "/sbin/launchd\n/Applications/Cursor.app/Contents/MacOS/Cursor\n",
+            ..row(
+                "auto: the running editor whose tool runs",
+                vec![At::Bundle(ZED), At::Bundle(CURSOR)],
+                Ok("main"),
+                vec![(
+                    "Applications/Cursor.app/Contents/Resources/app/bin/cursor",
+                    vec!["-g", "{main}/src/a.rs:3"],
+                )],
+            )
+        },
+        EditorRow {
+            ps: "/sbin/launchd\n/Applications/Zed.app/Contents/MacOS/zed\n",
+            ..row(
+                "auto skips a running editor with no tool",
+                vec![At::App("Zed.app"), At::Bundle(VSCODE)],
+                Ok("main"),
+                vec![(
+                    "Applications/Visual Studio Code.app/Contents/Resources/app/bin/code",
+                    vec!["-g", "{main}/src/a.rs:3"],
+                )],
+            )
+        },
+        row(
+            "auto with none running: the first runnable, on PATH",
+            vec![At::Bundle(RUSTROVER), At::Path("code")],
+            Ok("main"),
+            vec![("bin/code", vec!["-g", "{main}/src/a.rs:3"])],
+        ),
+        row(
+            "auto with no tool: the URL scheme of an installed app",
+            vec![At::App("Zed.app")],
+            Ok("main"),
+            vec![("bin/open", vec!["zed://file{main}/src/a.rs:3"])],
+        ),
+        EditorRow {
+            ask: with(json!({ "path": "docs/a b.md", "line": null })),
+            ..row(
+                "the URL scheme with no line, its path encoded",
+                vec![At::App("Visual Studio Code.app")],
+                Ok("main"),
+                vec![("bin/open", vec!["vscode://file{main}/docs/a%20b.md"])],
+            )
+        },
+        row("no editor: the reason", vec![], Err(NO_EDITOR), vec![]),
+        EditorRow {
+            setting: "vscode",
+            ps: "/Applications/Zed.app/Contents/MacOS/zed\n",
+            ..row(
+                "a forced setting uses that editor, though another runs",
+                vec![At::Bundle(ZED), At::Bundle(VSCODE)],
+                Ok("main"),
+                vec![(
+                    "Applications/Visual Studio Code.app/Contents/Resources/app/bin/code",
+                    vec!["-g", "{main}/src/a.rs:3"],
+                )],
+            )
+        },
+        EditorRow {
+            setting: "jetbrains",
+            ..row(
+                "a forced editor that isn't there: the reason",
+                vec![At::Bundle(ZED)],
+                Err("JetBrains IDE wasn't found: choose another in Settings, Open files in"),
+                vec![],
+            )
+        },
+        row(
+            "Zed: the file and its line",
+            vec![At::Bundle(ZED)],
+            Ok("main"),
+            zed("{main}/src/a.rs:3"),
+        ),
+        EditorRow {
+            ask: with(json!({ "line": null })),
+            ..row(
+                "with no line, the file alone",
+                vec![At::Bundle(ZED)],
+                Ok("main"),
+                zed("{main}/src/a.rs"),
+            )
+        },
+        EditorRow {
+            ps: "/Applications/RustRover.app/Contents/MacOS/rustrover\n",
+            ..row(
+                "JetBrains: the running IDE's launcher, the line before the file",
+                vec![At::Bundle(GOLAND), At::Bundle(RUSTROVER)],
+                Ok("main"),
+                vec![(
+                    "Applications/RustRover.app/Contents/MacOS/rustrover",
+                    vec!["--line", "3", "{main}/src/a.rs"],
+                )],
+            )
+        },
+        EditorRow {
+            ask: with(json!({ "root": "{wt}" })),
+            ..row(
+                "a worktree root is accepted",
+                vec![At::Bundle(ZED)],
+                Ok("worktree"),
+                zed("{wt}/src/a.rs:3"),
+            )
+        },
+        EditorRow {
+            ask: with(json!({ "root": "{other}" })),
+            ..row(
+                "a foreign root is refused",
+                vec![At::Bundle(ZED)],
+                Err("That folder isn't one of the project's checkouts"),
+                vec![],
+            )
+        },
+        EditorRow {
+            ask: with(json!({ "project": "{other}" })),
+            ..row(
+                "a project that isn't saved is refused",
+                vec![At::Bundle(ZED)],
+                Err("That project isn't saved"),
+                vec![],
+            )
+        },
+        EditorRow {
+            ask: with(json!({ "head": { "branch": "feature", "commit": "0000000" } })),
+            ..row(
+                "head by branch: the worktree on it",
+                vec![At::Bundle(ZED)],
+                Ok("worktree"),
+                zed("{wt}/src/a.rs:3"),
+            )
+        },
+        EditorRow {
+            ask: with(json!({ "head": { "branch": "not-here", "commit": "{b}" } })),
+            ..row(
+                "head by commit: the worktree at it",
+                vec![At::Bundle(ZED)],
+                Ok("worktree"),
+                zed("{wt}/src/a.rs:3"),
+            )
+        },
+        EditorRow {
+            ask: with(json!({ "head": { "branch": "not-here", "commit": "0000000" } })),
+            ..row(
+                "head with no worktree: the main checkout, and the reply says so",
+                vec![At::Bundle(ZED)],
+                Ok("main"),
+                zed("{main}/src/a.rs:3"),
+            )
+        },
+        EditorRow {
+            ask: with(json!({ "path": "link.rs" })),
+            ..row(
+                "a path leaving the root through a symlink is refused",
+                vec![At::Bundle(ZED)],
+                Err("That file is outside its checkout"),
+                vec![],
+            )
+        },
+        EditorRow {
+            ask: with(json!({ "path": "../outside.rs" })),
+            ..row(
+                "a path leaving the root through .. is refused",
+                vec![At::Bundle(ZED)],
+                Err("That file is outside its checkout"),
+                vec![],
+            )
+        },
+        EditorRow {
+            ask: with(json!({ "path": "src" })),
+            ..row(
+                "a folder is refused",
+                vec![At::Bundle(ZED)],
+                Err("That is a folder, not a file"),
+                vec![],
+            )
+        },
+        EditorRow {
+            ask: with(json!({ "path": "nope.rs" })),
+            ..row(
+                "a missing file is refused",
+                vec![At::Bundle(ZED)],
+                Err("That file isn't there"),
+                vec![],
+            )
+        },
+        EditorRow {
+            platform: Platform::Linux,
+            ps: "systemd\ncode\n",
+            ..row(
+                "Linux: the running editor's tool on PATH",
+                vec![At::Path("zed"), At::Path("code")],
+                Ok("main"),
+                vec![("bin/code", vec!["-g", "{main}/src/a.rs:3"])],
+            )
+        },
+        EditorRow {
+            platform: Platform::Linux,
+            ..row(
+                "Linux: an app bundle's tool doesn't count, the desktop file's URL scheme through xdg-open",
+                vec![At::Bundle(ZED), At::Desktop("code.desktop")],
+                Ok("main"),
+                vec![("bin/xdg-open", vec!["vscode://file{main}/src/a.rs:3"])],
+            )
+        },
+        EditorRow {
+            platform: Platform::Linux,
+            ..row(
+                "Linux: no editor, the reason",
+                vec![At::App("Zed.app")],
+                Err(NO_EDITOR),
+                vec![],
+            )
+        },
+    ]
+}
+
+/// An editor row's world: the project's checkouts, the fakes, and the app.
+struct EditorWorld {
+    _dir: tempfile::TempDir,
+    /// The world's folder, as `canonicalize` spells it.
+    real: PathBuf,
+    bin: PathBuf,
+    /// Every fake but `ps`.
+    fakes: Vec<PathBuf>,
+    /// What the placeholders stand for.
+    names: Vec<(&'static str, String)>,
+    app: Arc<App>,
+}
+
+fn editor_world(row: &EditorRow) -> EditorWorld {
+    isolated_home::set();
+    let dir = tempfile::tempdir().unwrap();
+    let real = dir.path().canonicalize().unwrap();
+    let main = studio_test_support::repo_in(&real, "main");
+    fs::create_dir_all(main.join("src")).unwrap();
+    fs::create_dir_all(main.join("docs")).unwrap();
+    fs::write(main.join("src/a.rs"), "one\ntwo\nthree\n").unwrap();
+    fs::write(main.join("docs/a b.md"), "# A\n").unwrap();
+    fs::write(real.join("outside.rs"), "outside\n").unwrap();
+    std::os::unix::fs::symlink(real.join("outside.rs"), main.join("link.rs")).unwrap();
+    studio_test_support::git(&main, &["add", "-A"]);
+    studio_test_support::git(&main, &["commit", "-q", "-m", "Files"]);
+    studio_test_support::git(&main, &["worktree", "add", "-q", "-b", "feature", "../wt"]);
+    let wt = real.join("wt");
+    fs::write(wt.join("src/a.rs"), "one\n2\nthree\n").unwrap();
+    studio_test_support::git(&wt, &["commit", "-q", "-am", "Two"]);
+    let b = studio_test_support::git(&wt, &["rev-parse", "HEAD"]);
+    let other = studio_test_support::repo_in(&real, "other");
+
+    let bin = real.join("bin");
+    let applications = real.join("Applications");
+    fs::create_dir_all(&bin).unwrap();
+    fs::create_dir_all(&applications).unwrap();
+    let mut fakes = vec![
+        fake(&bin, "open", &says("", 0)),
+        fake(&bin, "xdg-open", &says("", 0)),
+    ];
+    fake(&bin, "ps", &says(row.ps, 0));
+    for shell in SHELLS {
+        fakes.push(fake(&bin, shell, &says("", 0)));
+    }
+    for at in &row.have {
+        match *at {
+            At::Path(name) => fakes.push(fake(&bin, name, &says("", 0))),
+            At::Bundle(path) => {
+                let file = applications.join(path);
+                fs::create_dir_all(file.parent().unwrap()).unwrap();
+                let name = file.file_name().unwrap().to_str().unwrap().to_string();
+                fakes.push(fake(file.parent().unwrap(), &name, &says("", 0)));
+            }
+            At::App(folder) => fs::create_dir_all(applications.join(folder)).unwrap(),
+            At::Desktop(file) => fs::write(applications.join(file), "[Desktop Entry]\n").unwrap(),
+        }
+    }
+
+    let log = real.join("events.jsonl");
+    let cards = Arc::new(Mutex::new(CardStore::open_beside(&log).unwrap()));
+    let notes = Arc::new(Mutex::new(RiskNotes::open_beside(&log).unwrap()));
+    let mut app = App::open_with(
+        &log,
+        cards,
+        notes,
+        Arc::new(FakeWriter),
+        Arc::new(NoEffects),
+    )
+    .unwrap();
+    app.projects = studio_server::projects::Projects::at(real.join("projects.json"));
+    app.projects.register(main.to_str().unwrap()).unwrap();
+    app.switchboard = Switchboard {
+        platform: row.platform,
+        path: vec![bin.clone()],
+        applications: vec![applications],
+    };
+    let app = Arc::new(app);
+    set_open_files_in(&app, row.setting).unwrap();
+    let names = vec![
+        ("{main}", main.display().to_string()),
+        ("{wt}", wt.display().to_string()),
+        ("{other}", other.display().to_string()),
+        ("{dir}", real.display().to_string()),
+        ("{b}", b),
+    ];
+    EditorWorld {
+        _dir: dir,
+        real,
+        bin,
+        fakes,
+        names,
+        app,
+    }
+}
+
+impl EditorWorld {
+    /// `text` with each placeholder filled in.
+    fn fill(&self, text: &str) -> String {
+        (self.names.iter()).fold(text.to_string(), |text, (name, is)| text.replace(name, is))
+    }
+
+    /// `ask` with each string's placeholders filled in.
+    fn filled(&self, ask: &Value) -> Value {
+        match ask {
+            Value::String(s) => Value::String(self.fill(s)),
+            Value::Object(map) => Value::Object(
+                map.iter()
+                    .map(|(k, v)| (k.clone(), self.filled(v)))
+                    .collect(),
+            ),
+            other => other.clone(),
+        }
+    }
+
+    /// Each fake's calls, by its path in the world, once `want` calls have arrived in all, and a moment more for one
+    /// that should not: the editors start detached, so the reply comes before they record.
+    fn started(&self, want: usize) -> Vec<(String, Vec<String>)> {
+        let seen = || -> Vec<(String, Vec<String>)> {
+            (self.fakes.iter())
+                .flat_map(|fake| {
+                    let at = fake.strip_prefix(&self.real).unwrap().display().to_string();
+                    args(fake).into_iter().map(move |args| (at.clone(), args))
+                })
+                .collect()
+        };
+        let end = Instant::now() + Duration::from_secs(10);
+        while seen().len() < want && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        std::thread::sleep(Duration::from_millis(200));
+        seen()
+    }
+}
+
+/// What a command answered: its reply or its reason.
+fn called(app: &Arc<App>, name: &str, args: Value) -> Result<Value, String> {
+    match api::call(app, &NoPage, name, args) {
+        Ok(reply) => Ok(reply),
+        Err(Failure::Failed(why)) => Err(why),
+        Err(other) => panic!("{name} failed with {other:?}"),
+    }
+}
+
+/// Saves `openFilesIn` as the page would: over the settings text it last read.
+fn set_open_files_in(app: &Arc<App>, value: &str) -> Result<Value, String> {
+    let read = called(app, "settings_files", Value::Null)?;
+    called(
+        app,
+        "set_open_files_in",
+        json!({ "value": value, "expected": read["settings"] }),
+    )
+}
+
+#[test]
+fn open_in_editor_opens_a_checkouts_file_in_the_editor_it_picks() {
+    for row in editor_rows() {
+        let world = editor_world(&row);
+        let reply = called(&world.app, "open_in_editor", world.filled(&row.ask));
+        let want: Result<Value, String> = row.reply.map(|r| json!(r)).map_err(String::from);
+        assert_eq!(reply, want, "{}", row.name);
+        let started: Vec<(String, Vec<String>)> = (row.started.iter())
+            .map(|(at, args)| (at.to_string(), args.iter().map(|a| world.fill(a)).collect()))
+            .collect();
+        assert_eq!(
+            world.started(started.len()),
+            started,
+            "{}: started",
+            row.name
+        );
+    }
+}
+
+/// The editor's tool starts detached: the reply comes while the editor still runs.
+#[test]
+fn an_editors_tool_starts_detached() {
+    let row = editor_rows().remove(8);
+    let world = editor_world(&row);
+    let cli = world.real.join("Applications").join(ZED);
+    fake(
+        cli.parent().unwrap(),
+        "cli",
+        &Behaviour {
+            wait: Duration::from_secs(30),
+            ..says("", 0)
+        },
+    );
+    let asked = Instant::now();
+    let reply = called(&world.app, "open_in_editor", world.filled(&row.ask));
+    assert_eq!(reply, Ok(json!("main")));
+    assert!(
+        asked.elapsed() < Duration::from_secs(5),
+        "the reply waited on the editor"
+    );
+    assert_eq!(world.started(1).len(), 1);
+}
+
+#[test]
+fn set_open_files_in_saves_the_setting_the_switchboard_reads_and_refuses_a_stale_read() {
+    // Cursor runs, so `auto` would pick it.
+    let row = editor_rows().remove(0);
+    let world = editor_world(&row);
+    let saved = set_open_files_in(&world.app, "zed").unwrap();
+    assert!(
+        saved.as_str().unwrap().contains(r#""openFilesIn": "zed""#),
+        "{saved}"
+    );
+    let read = called(&world.app, "settings_files", Value::Null).unwrap();
+    assert_eq!(read["settings"], saved);
+    let reply = called(&world.app, "open_in_editor", world.filled(&row.ask));
+    assert_eq!(reply, Ok(json!("main")));
+    let zed = "Applications/Zed.app/Contents/MacOS/cli".to_string();
+    assert_eq!(
+        world.started(1),
+        vec![(zed, vec![world.fill("{main}/src/a.rs:3")])]
+    );
+
+    let stale = called(
+        &world.app,
+        "set_open_files_in",
+        json!({ "value": "cursor", "expected": "{}" }),
+    );
+    assert!(
+        stale
+            .unwrap_err()
+            .contains("changed since the page read it")
+    );
+    let bad = api::call(
+        &world.app,
+        &NoPage,
+        "set_open_files_in",
+        json!({ "value": "emacs", "expected": saved }),
+    );
+    assert!(matches!(bad, Err(Failure::Bad(_))), "{bad:?}");
 }
