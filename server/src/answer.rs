@@ -72,7 +72,7 @@ impl Watching {
 
 /// Every open request of `session`, oldest first: each `<nonce>.json` in its folder, leaving out the answers and the
 /// hook's temp files.
-fn asks(data: &Path, session: &str) -> Vec<Value> {
+pub(crate) fn asks(data: &Path, session: &str) -> Vec<Value> {
     let Ok(entries) = fs::read_dir(answer::asks_dir(data, session)) else {
         return Vec::new();
     };

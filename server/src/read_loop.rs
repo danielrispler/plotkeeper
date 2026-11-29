@@ -259,6 +259,8 @@ impl Follower {
         let list_changed = app.list_changed.swap(false, Ordering::AcqRel);
         let files_changed = turn_files(&app.core);
         let changed = read || transcripts_changed || list_changed || files_changed;
+        // Before the asks are sent, so the page drops an ask the terminal answered in the same pass.
+        end_answered_waits(app);
         emit_watched(app);
         let seen = see_selected(app);
         if app.core().tick(millis()) || changed || seen {
@@ -429,6 +431,13 @@ impl Follower {
                 }
             }
         }
+    }
+}
+
+/// Removes the asks whose block the core saw open and then close, which ends their hooks' waits (#892).
+fn end_answered_waits(app: &App) {
+    if let Ok(data) = crate::answer::data() {
+        crate::asks::pass(&data, &app.core());
     }
 }
 
