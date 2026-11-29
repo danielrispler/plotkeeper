@@ -974,6 +974,7 @@ fn qwen_goes_through_qwen_extensions_and_never_opens_its_files() {
             "SessionEnd",
             "SessionStart",
             "Stop",
+            "StopFailure",
             "UserPromptSubmit"
         ]
     );
