@@ -60,6 +60,7 @@ startWatching(() => showView(studio.selection));
 // The project's map as the plan view reads it: two parts, and laws on one of them.
 const part = (id, name) => ({ id, name, caption: "", purpose: "", holds: [], tier: "core", paths: [] });
 const law = (id, on, text, backing = "check") => ({ id, on, text, backing });
+/** @type {any} */
 const doc = {
   parts: [part("page", "The page"), part("server", "The server")],
   laws: [
@@ -263,7 +264,7 @@ test("a file that is there opens in the editor in the session's checkout; a new 
   await later();
   await later();
   replies.plan_files = was;
-  const asked = calls.filter(([command]) => command === "plan_files").map(([, args]) => args.paths);
+  const asked = calls.filter(([command]) => command === "plan_files").map(([, args]) => /** @type {any} */ (args).paths);
   assert.deepEqual(asked, [["src/a.rs", "ui/fold.ts"], ["core/src/a.rs", "ui/fold.ts"]], "read against the folder, then asked again against the checkout");
   const view = byId("plan-view");
   const link = named(view, "Open in editor: core/src/a.rs");
