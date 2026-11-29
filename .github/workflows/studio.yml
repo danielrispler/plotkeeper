@@ -20,11 +20,19 @@ permissions:
   contents: read
 
 jobs:
-  macos:
-    # The macOS run of the checks; the `ubuntu` job runs the same ones on Linux (#510).
-    # A draft pull request skips it. The snap fixtures run in `snap.yml`.
+  check:
+    # `npm run check`'s steps in two halves per system, so the slow half, the Rust tests, starts without waiting on the rest:
+    # `rust` builds the page the server embeds, runs nextest and type-checks the wire samples it wrote (`scripts/wire/`, #246);
+    # `static` runs fmt, machete, lint, build, knip, clippy and the map check, then the Node tests (package.json, `check:*`).
+    # Both run on macOS and on Linux (#510, #699). A draft pull request skips them. The snap fixtures run in `snap.yml`.
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
-    runs-on: macos-latest
+    name: ${{ matrix.os == 'macos-latest' && 'macos' || 'ubuntu' }} ${{ matrix.half }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+        half: [rust, static]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
@@ -33,52 +41,22 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: package-lock.json
-      # Reads rust-toolchain.toml; caches cargo's registry and target.
+      # Reads rust-toolchain.toml; caches cargo's registry and target, one cache per half, as they build different profiles.
       - uses: actions-rust-lang/setup-rust-toolchain@v2
         with:
           rustflags: ""
           cache-workspaces: . -> target
-      # `check` runs the Rust tests with nextest, then type-checks the wire samples they wrote (`scripts/wire/`, #246),
-      # and looks for unused Rust dependencies with cargo machete.
+          cache-key: ${{ matrix.half }}
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-nextest,cargo-machete
       - run: npm ci
-      # The same command an agent runs locally (package.json, `check`).
-      # The runner has 3 cores and most tests wait on git, processes and timers, so nextest runs 5 at once, not 3.
-      # Not more: the hook gives up on its trees after 1.2s, and at twice the cores its tests fail on a loaded machine.
-      - run: npm run check
-        env:
-          NEXTEST_TEST_THREADS: 5
-
-  ubuntu:
-    # The Linux run of the same checks (#510, #699). The suite passes here; the job becomes required when Daniel makes it a required check.
-    # A draft pull request skips it. The snap fixtures run in `snap.yml`, on macOS.
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: package-lock.json
-      # Reads rust-toolchain.toml; caches cargo's registry and target.
-      - uses: actions-rust-lang/setup-rust-toolchain@v2
-        with:
-          rustflags: ""
-          cache-workspaces: . -> target
-      # `check` runs the Rust tests with nextest, then type-checks the wire samples they wrote (`scripts/wire/`, #246),
-      # and looks for unused Rust dependencies with cargo machete.
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-nextest,cargo-machete
-      - run: npm ci
-      # The same command an agent runs locally (package.json, `check`).
+      # Through the check slot's wrapper, as `npm run check` runs, for its `git` on PATH (#803).
       # The macOS runner has 3 cores and most tests wait on git, processes and timers, so nextest runs 5 at once, not 3.
       # Not more: the hook gives up on its trees after 1.2s, and at twice the cores its tests fail on a loaded machine.
-      - run: npm run check
+      - if: matrix.half == 'rust'
+        run: npm run build && node scripts/check/slot.mjs npm run check:rust
         env:
           NEXTEST_TEST_THREADS: 5
-
+      - if: matrix.half == 'static'
+        run: node scripts/check/slot.mjs npm run check:static && npm run test:node
