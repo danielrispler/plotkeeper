@@ -25,11 +25,14 @@ export type Reply =
   | { decision: "allow"; mode: PlanMode }
   | { decision: "deny"; message: string };
 
+// The open requests the server last sent, and the session (its latest conversation) they were taken for; an empty list once it says it
+// has none for it, null while the page watches none.
 let current: { session: string; asks: Ask[] } | null = null;
 let redraw = () => {};
 // The requests answered, which the server may still send until their hooks take the answers.
 const sent = new Set<string>();
-// The answer sent last, so the plan view can say how a plan it showed was answered before its decision comes (#892).
+// The answer sent last, so the plan view can say how a plan it showed was answered before its decision comes (#892); dropped when the
+// server refuses it.
 let lastSent: { nonce: string; reply: Reply } | null = null;
 
 /** The answer the page sent last to request `nonce`, null if it was not the last one sent. */
@@ -47,7 +50,7 @@ const same = (a: unknown, b: unknown) => JSON.stringify(canonical(a)) === JSON.s
 
 /** The open request for `question`, if the card can answer it: the question's tool, its questions and its agent (#892). */
 export const askFor = (question: Pick<Question, "questions" | "agent">) =>
-  current?.asks.find(
+  here().find(
     (ask) =>
       askKind(ask.tool_name) === "question" &&
       (ask.agent_id ?? null) === question.agent &&
@@ -55,7 +58,18 @@ export const askFor = (question: Pick<Question, "questions" | "agent">) =>
   ) ?? null;
 
 /** The open plan and permission requests, oldest first (danielrispler/Falinks#478): the core keeps no question for either. */
-export const openDecisions = () => current?.asks.filter((ask) => askKind(ask.tool_name) !== "question") ?? [];
+export const openDecisions = () => here().filter((ask) => askKind(ask.tool_name) !== "question");
+
+// The open requests the page holds for the shown session, none for another. A new selection draws its view before the server answers
+// for it, while `current` still holds the session left (#892).
+const here = (): Ask[] => (current !== null && current.session === shown().session ? current.asks : []);
+
+/**
+ * Whether the page holds the server's open requests for `session` (#892): it is shown, watched and the server answered for it. Until then
+ * a plan missing from them may still wait.
+ */
+export const asksKnown = (session: Pick<Session, "id" | "resume_id">) =>
+  current !== null && current.session === (session.resume_id || session.id) && current.session === shown().session;
 
 // Whether `session` is Claude Code's, the one agent whose answer hook waits for the page (D24).
 const answersHere = (session: Pick<Session, "capabilities"> | undefined) => session?.capabilities.agent === "claude";
@@ -97,7 +111,7 @@ function take(asks: Ask[]) {
   const { session, agent } = shown();
   for (const nonce of sent) if (!asks.some((ask) => ask.nonce === nonce)) sent.delete(nonce);
   const open = asks.filter((ask) => cardShown(ask, agent) && !sent.has(ask.nonce));
-  const next = session !== null && open.length > 0 ? { session, asks: open } : null;
+  const next = session === null ? null : { session, asks: open };
   const nonces = (asked: typeof current) => asked?.asks.map((ask) => ask.nonce).join() ?? "";
   if (nonces(next) === nonces(current) && next?.session === current?.session) return;
   current = next;
@@ -129,13 +143,17 @@ export function startWatching(draw: () => void) {
 }
 
 export async function sendAnswer(ask: Ask, reply: Reply) {
-  if (!current?.asks.some((open) => open.nonce === ask.nonce)) return;
+  if (current === null || !here().some((open) => open.nonce === ask.nonce)) return;
   const { session } = current;
   sent.add(ask.nonce);
   lastSent = { nonce: ask.nonce, reply };
-  const left = current.asks.filter((open) => open.nonce !== ask.nonce);
-  current = left.length > 0 ? { session, asks: left } : null;
+  current = { session, asks: current.asks.filter((open) => open.nonce !== ask.nonce) };
   redraw();
   const args = { session, nonce: ask.nonce, answers: null, decision: null, mode: null, message: null, ...reply };
-  await invoke("answer", args).catch(failure("answer", "error"));
+  await invoke("answer", args).catch((e: unknown) => {
+    // Refused (answered in the terminal first, or the hook stopped waiting): the page did not answer it.
+    if (lastSent?.nonce === ask.nonce) lastSent = null;
+    redraw();
+    failure("answer", "error")(e);
+  });
 }

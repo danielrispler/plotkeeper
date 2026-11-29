@@ -80,15 +80,16 @@
           <button id="delete" class="btn small" type="button" hidden>Delete</button>
         </div>
       </div>
+      <!-- The notice line, above the dock and the plan view, so an error or a refusal from either shows while the story is hidden (#892). -->
+      <div class="notice-row">
+        <p id="notice" role="status" hidden></p>
+        <button id="notice-dismiss" class="btn small" type="button">Dismiss</button>
+      </div>
       <!-- "Now" starts with the open question, docked so it never scrolls away; above the plan view too, for the session's other asks. -->
       <div id="dock" class="dock" hidden></div>
       <!-- The plan view (#899): a waiting plan, step by step, in place of the story, with "Back to the story". -->
       <section id="plan-view" class="plan-view" aria-label="Plan" hidden></section>
       <div id="story" class="story">
-        <div class="notice-row">
-          <p id="notice" role="status" hidden></p>
-          <button id="notice-dismiss" class="btn small" type="button">Dismiss</button>
-        </div>
         <!-- With no session picked, the rail says what will show there (#526). -->
         <div id="empty" class="rail-empty">
           <p class="empty">Pick a session in the list.</p>

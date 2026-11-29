@@ -54,8 +54,8 @@ const selected = (name) => fixtures[name]().selected.session;
 
 test("a rail fixture exists for each state, and all are rendered by `snap:rail`", () => {
   // A plan the answer hook waits on, one whose wait ended (#892), each in the plan view, the dock's row for a plan (#899), a permission
-  // docked above a waiting plan (#892, story 7), and answered plans read-only: approved on the card, in the terminal, and sent back (#901).
-  assert.deepEqual(Object.keys(railStates), ["railRunning", "railYourTurn", "railNeeds", "railIdle", "railPlanAsk", "railPlanTimedOut", "railPlanRow", "railPlanWithPermission", "railPlanApproved", "railPlanTerminal", "railPlanSentBack"]);
+  // docked above a waiting plan (#892, story 7), an answer the server refused, shown on the notice line above the plan view, and answered plans read-only: approved on the card, in the terminal, and sent back (#901).
+  assert.deepEqual(Object.keys(railStates), ["railRunning", "railYourTurn", "railNeeds", "railIdle", "railPlanAsk", "railPlanTimedOut", "railPlanRow", "railPlanWithPermission", "railPlanRefused", "railPlanApproved", "railPlanTerminal", "railPlanSentBack"]);
   for (const name of Object.keys(railStates)) assert.equal(fixtures[name]().selected.session.id, "s1");
 });
 

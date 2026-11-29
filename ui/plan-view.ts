@@ -5,7 +5,7 @@
 // An answered plan opens here too, read-only, from the story (#901): the header's "Plan" link and the history's "Earlier plans"; and a plan
 // the view showed stays in it, read-only, once it stops waiting (#892, story 4). Other asks of the session dock above the view (story 7).
 
-import { openDecisions, sentTo, timedOutPlans } from "./answer.js";
+import { asksKnown, openDecisions, sentTo, timedOutPlans } from "./answer.js";
 import { planLine } from "./decisions.js";
 import { code, element, failure, glyphOnly, hint, invoke, keyed, pressable, prose, text } from "./dom.js";
 import { pathLink } from "./editor-link.js";
@@ -30,11 +30,11 @@ const back = new Set<string>();
 let preferred = "";
 // The answered plan shown while no plan waits: its session, and the decision's call and time when opened from the story (#901), "latest"
 // for the Plan link's, which a later plan decision replaces; or, for a plan the view showed until it stopped waiting, its text, when it
-// was asked, and the line to show until its decision comes.
-type Pin = { call: string; at: number } | "latest" | { plan: string; since: number; line: string };
+// was asked, and its ask's nonce, for the answer the page sent it.
+type Pin = { call: string; at: number } | "latest" | { plan: string; since: number; nonce: string | null };
 let pinned: { session: string; decision: Pin } | null = null;
 // The waiting plan the view shows: once it stops waiting, the view keeps it, pinned.
-let following: { session: string; plan: string; ask: Ask | null } | null = null;
+let following: Shown | null = null;
 // The plan the view shows, its current step and the steps seen.
 let open: { key: string; step: number; seen: Set<number> } | null = null;
 // What the view drew last, so a redraw that changes nothing keeps its nodes.
@@ -74,9 +74,9 @@ function plansOf(session: Session): Shown[] {
   return [...asked, ...stopped];
 }
 
-// What the bar says of a plan that stopped waiting before its decision comes: the answer the page sent it, else the terminal's.
-function answeredLine(ask: Ask | null): string {
-  const reply = ask === null ? null : sentTo(ask.nonce);
+// What the bar says of a plan that stopped waiting before its decision comes: the answer the page sent its ask `nonce`, else the terminal's.
+function answeredLine(nonce: string | null): string {
+  const reply = nonce === null ? null : sentTo(nonce);
   if (reply === null || !("decision" in reply)) return "Answered in the terminal";
   const { decision, mode = null, message = null } = reply as { decision: "allow" | "deny"; mode?: PlanMode; message?: string };
   return planLine({ answer: decision, mode, message, source: "card" });
@@ -90,13 +90,15 @@ function shownPlan(selected: Selection | null): Shown | null {
   const plans = plansOf(session).filter((one) => !back.has(keyOf(one.session.id, one.plan)));
   const waiting = plans.find((one) => keyOf(one.session.id, one.plan) === preferred) ?? plans[0];
   if (waiting) {
-    following = { session: session.id, plan: waiting.plan, ask: waiting.ask };
+    following = waiting;
     pinned = null;
     return waiting;
   }
-  if (following?.session === session.id) {
+  if (following?.session.id === session.id) {
+    // The page does not hold the session's asks (a hidden tab, or the server not answered yet): the plan may still wait.
+    if (!asksKnown(session)) return { ...following, session };
     const { plan, ask } = following;
-    pinned = { session: session.id, decision: { plan, since: ask?.asked_ms ?? 0, line: answeredLine(ask) } };
+    pinned = { session: session.id, decision: { plan, since: ask?.asked_ms ?? 0, nonce: ask?.nonce ?? null } };
   }
   following = null;
   if (pinned?.session !== session.id) {
@@ -107,7 +109,7 @@ function shownPlan(selected: Selection | null): Shown | null {
   const answered = planDecisions();
   if (typeof wanted === "object" && "plan" in wanted) {
     const decision = answered.filter((one) => String(one.input.plan ?? "") === wanted.plan && one.at >= wanted.since).at(-1);
-    return { session, plan: wanted.plan, ask: null, answered: decision ? planLine(decision) : wanted.line };
+    return { session, plan: wanted.plan, ask: null, answered: decision ? planLine(decision) : answeredLine(wanted.nonce) };
   }
   const decision = wanted === "latest" ? answered.at(-1) : answered.find((one) => one.call === wanted.call && one.at === wanted.at);
   return decision ? { session, plan: String(decision.input.plan ?? ""), ask: null, answered: planLine(decision) } : null;
@@ -183,7 +185,10 @@ export function drawPlanView(selected: Selection | null) {
   hint(toStory, line !== null ? "Show the session's story" : "Show the session's story; the plan still waits in the dock");
   const body = text("div", "", "plan-body");
   body.append(railOf(rules.steps, at, seen), ...(rules.steps[at] ? [stepElement(context, at)] : []));
+  // A focus in the bar, on an answer just pressed, goes to the line that replaces it, not to the page.
+  const barFocused = view.querySelector(".plan-bar")?.contains(document.activeElement) ?? false;
   view.replaceChildren(toStory, body, barOf(shown, line));
+  if (barFocused && line !== null) view.querySelector<HTMLElement>(".plan-answered")?.focus({ preventScroll: true });
 }
 
 // What a step is drawn from: its session, its project's map, the plan's files as placed (null until they are) and its steps.
@@ -344,7 +349,12 @@ function lawElement(context: Context, law: Law, named: boolean): HTMLElement {
 // Jump; for an answered plan, one quiet line of how it was answered (#901). Only a waiting plan has anything for the keys to press.
 function barOf(shown: Shown, line: string | null): HTMLElement {
   const bar = text("div", "", "decision plan-bar");
-  if (line !== null) bar.append(text("p", line, "plan-answered"));
+  if (line !== null) {
+    const said = text("p", line, "plan-answered");
+    // It takes the focus from the answer that turned the bar into it.
+    said.tabIndex = -1;
+    bar.append(said);
+  }
   else if (shown.ask) {
     const status = text("span", "Waiting", "plan-status");
     status.prepend(glyphOnly("", "live"));

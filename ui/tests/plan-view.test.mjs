@@ -51,7 +51,7 @@ globalThis.window = /** @type {any} */ ({
 });
 
 const { showCards, showView, startStory } = await import("../../dist/story.js");
-const { startWatching } = await import("../../dist/answer.js");
+const { rewatch, startWatching } = await import("../../dist/answer.js");
 const { answerPlace, startPlanView } = await import("../../dist/plan-view.js");
 const { answerKey } = await import("../../dist/questions.js");
 const { setSelection, studio } = await import("../../dist/state.js");
@@ -487,18 +487,20 @@ test("Earlier plans list the earlier plan decisions, each opening its plan read-
 
 // #892, stories 4 and 36: a plan the view shows that stops waiting, answered on the page or in the terminal, stays in the view read-only:
 // its bar says how it was answered and holds no answers, at once from the answer the page sent or "Answered in the terminal", then from
-// its decision once the store has it. A plan Daniel went back to the story from does not come back once answered.
+// its decision once the store has it. An answer the server refuses (the terminal answered first) says so. A focus in the bar moves to its
+// line. A plan Daniel went back to the story from does not come back once answered.
 test("a plan the view shows stays read-only once it is answered, here or in the terminal, its bar saying how", async () => {
   // Each case: how it is answered (a key on the bar, with what is typed for Change…, or the terminal), the bar's line at once, the
   // decision the store then gives, and the line after it.
   const rows = [
+    { name: "approved here, refused by the server", key: 1, typed: null, refused: true, now: "Answered in the terminal", decision: { source: "terminal", mode: null }, decided: "Approved in the terminal" },
     { name: "approved here, auto mode", key: 1, typed: null, now: "Approved · auto mode", decision: { source: "card", mode: "auto" }, decided: "Approved · auto mode" },
     { name: "approved here, reviewing edits", key: 2, typed: null, now: "Approved · you review edits", decision: { source: "card", mode: "review" }, decided: "Approved · you review edits" },
     { name: "sent back here", key: 3, typed: "Split it.\nThen check.", now: "Sent back: Split it.", decision: { answer: "deny", source: "card", mode: null, message: "Split it.\nThen check." }, decided: "Sent back: Split it." },
     { name: "approved in the terminal", key: null, typed: null, now: "Answered in the terminal", decision: { source: "terminal", mode: null }, decided: "Approved in the terminal" },
     { name: "sent back in the terminal", key: null, typed: null, now: "Answered in the terminal", decision: { answer: "deny", source: "terminal", mode: null }, decided: "Sent back in the terminal" },
   ];
-  for (const [n, { name, key, typed, now, decision, decided }] of rows.entries()) {
+  for (const [n, { name, key, typed, refused = false, now, decision, decided }] of rows.entries()) {
     const session = sessionOf({ id: `a${n}`, resume_id: `a${n}` });
     sendAsks([]);
     showCards(cardsOf([]));
@@ -508,6 +510,8 @@ test("a plan the view shows stays read-only once it is answered, here or in the 
     await later();
     const view = byId("plan-view");
     assert.equal(view.querySelector(".plan-status")?.text, "Waiting", `${name}: it waits`);
+    buttons(view.querySelector(".answer-buttons"))[0].focus();
+    replies.answer = refused ? () => Promise.reject(new Error("Answered in the terminal")) : () => null;
     if (key !== null) {
       answerKey(answerPlace(), key);
       if (typed !== null) {
@@ -525,6 +529,8 @@ test("a plan the view shows stays read-only once it is answered, here or in the 
     assert.equal(stepTitle(view), `Answered ${n} step`, name);
     assert.equal(lineOf(view), now, `${name}: at once`);
     assert.equal(view.querySelector(".answer-buttons"), null, `${name}: no answers`);
+    assert.equal(document.activeElement, view.querySelector(".plan-answered"), `${name}: the focus is on the line`);
+    if (refused) assert.match(byId("notice").text, /Answered in the terminal/, `${name}: the refusal is on the notice line`);
     showCards(cardsOf([planDecision(NOW + n, `Answered ${n}`, { input: { plan: text }, ...decision })]));
     assert.equal(lineOf(view), decided, `${name}: from its decision`);
   }
@@ -541,6 +547,39 @@ test("a plan the view shows stays read-only once it is answered, here or in the 
   await later();
   draw(session);
   assert.equal(byId("plan-view").hidden, true, "the story stays");
+  delete replies.answer;
+});
+
+// #892: the asks the page holds are the shown session's. Selecting another session draws its view before the server answers for it, so
+// a plan waiting in the session left neither shows nor turns read-only there; and hiding the tab, which stops the watch, leaves a waiting
+// plan waiting, not answered.
+test("a waiting plan stays with its session, and stays waiting while the tab is hidden", async () => {
+  const first = sessionOf({ id: "m1", resume_id: "m1" });
+  const second = sessionOf({ id: "m2", resume_id: "m2" });
+  sendAsks([]);
+  showCards(cardsOf([]));
+  draw(first);
+  sendAsks([planAsk("m1")]);
+  await later();
+  const view = byId("plan-view");
+  assert.equal(view.hidden, false, "the plan view shows in its session");
+  draw(second);
+  assert.equal(view.hidden, true, "no plan view in the other session");
+  assert.equal(named(byId("dock"), "Plan waiting: open the plan view"), undefined, "no plan row there");
+  draw(second);
+  assert.equal(view.hidden, true, "nor after a redraw");
+
+  draw(first);
+  sendAsks([planAsk("m1")]);
+  await later();
+  replies.watch = () => [];
+  /** @type {any} */ (document).visibilityState = "hidden";
+  await rewatch();
+  draw(first);
+  /** @type {any} */ (document).visibilityState = "visible";
+  delete replies.watch;
+  assert.equal(view.querySelector(".plan-answered"), null, "not turned read-only by the hidden tab");
+  assert.equal(view.querySelector(".plan-status")?.text, "Waiting");
 });
 
 // #892, story 7: a question or a permission that comes while a plan waits shows in the dock above the plan view, answerable by a press,

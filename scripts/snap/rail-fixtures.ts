@@ -300,6 +300,22 @@ const withPermissionScript = `${planScript}
   const allow = [...(card?.querySelectorAll(".answer-buttons button") ?? [])].map((b) => b.textContent);
   if (allow.join("|") !== "Allow|Deny") log("snap:fail the dock's permission answers are " + allow.join(", "));
   if (dock.getBoundingClientRect().bottom > view.getBoundingClientRect().top + 0.5) log("snap:fail the dock is not above the plan view");`;
+// #892: the server refuses the bar's answer, the terminal having answered first. The plan stays read-only, "Answered in the terminal",
+// the focus on that line, and the refusal shows on the notice line above the plan view, though the story is hidden.
+const refusedScript = `
+  const approve = [...document.querySelectorAll("#plan-view .plan-bar .answer-buttons button")].find((b) => b.textContent === "Approve · auto mode");
+  if (!approve) throw new Error("no Approve · auto mode");
+  approve.focus();
+  approve.click();
+  for (let i = 0; i < 20 && !document.getElementById("notice").checkVisibility(); i++) await new Promise((resolve) => setTimeout(resolve, 50));
+  ${planViewChecks}
+  const notice = document.getElementById("notice");
+  if (!notice.checkVisibility()) log("snap:fail the refusal is not visible while the plan view shows");
+  if (!notice.textContent.includes("Answered in the terminal")) log("snap:fail the notice reads " + JSON.stringify(notice.textContent));
+  if (notice.getBoundingClientRect().bottom > view.getBoundingClientRect().top + 0.5) log("snap:fail the notice is not above the plan view");
+  const said = view.querySelector(".plan-bar .plan-answered");
+  if (said?.textContent !== "Answered in the terminal") log("snap:fail the bar reads " + JSON.stringify(said?.textContent));
+  if (document.activeElement !== said) log("snap:fail the focus is not on the bar's line");`;
 const timedOut = () => {
   const fixture = build("needs_you");
   const herdr = { bundle: "dev.herdr.app", program: null, herdr: "t1", app: "Herdr" };
@@ -360,6 +376,7 @@ export const railStates = {
   railPlanTimedOut: () => ({ ...timedOut(), snapScript: timedOutScript }),
   railPlanRow: () => ({ ...planned(build("needs_you", { ask: planAsk })), snapScript: rowScript }),
   railPlanWithPermission: () => ({ ...withPermission(), snapScript: withPermissionScript }),
+  railPlanRefused: () => ({ ...planned(build("needs_you", { ask: planAsk })), answer: { __throw: "Answered in the terminal" } as never, snapScript: refusedScript }),
   railPlanApproved: () => ({ ...answered([planDecision({})]), snapScript: answeredScript(byLink, "Approved · auto mode") }),
   railPlanTerminal: () => ({ ...answered([planDecision({ source: "terminal", mode: null })]), snapScript: answeredScript(byLink, "Approved in the terminal") }),
   railPlanSentBack: () => ({

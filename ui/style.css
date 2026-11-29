@@ -255,9 +255,13 @@ h1 { margin: 0 0 var(--sp-4); }
 .toast.copy .ratify-prompt { margin-top: 0; resize: vertical; }
 .toast.copy > .btn.small:not(.quiet) { margin: var(--sp-3) 0 0; }
 
-/* The rail (danielrispler/Falinks#574): a header of two lines (#444), the open question docked under it, then the story: "now" and the
-   feed of turns. It shows in the left panel over the map (#385, #386). */
-.rail { display: grid; grid-template-rows: auto auto 1fr; grid-template-columns: minmax(0, 1fr); }
+/* The rail (danielrispler/Falinks#574): a header of two lines (#444), the notice line, the open question docked under it, then the story:
+   "now" and the feed of turns, or the plan view in its place (#899). Each has its row, so a row left empty takes no room and the story or
+   the plan view always has the rest. It shows in the left panel over the map (#385, #386). */
+.rail { display: grid; grid-template-rows: auto auto auto minmax(0, 1fr); grid-template-columns: minmax(0, 1fr); }
+.rail > .notice-row { grid-row: 2; }
+.rail > .dock { grid-row: 3; }
+.rail > :is(.story, .plan-view) { grid-row: 4; }
 .rail-h { display: flex; align-items: flex-start; gap: var(--sp-4); padding: var(--sp-4) var(--sp-5); min-height: var(--sp-7); }
 /* Two lines (#444). Line 1 the agent's mark and the session's name, on one line: a name too long for the rail ends in a CSS ellipsis,
    never a cut in script, with its full text in the page and on hover. Line 2, muted, one line too: the verdict, the block's kind, the
@@ -296,7 +300,7 @@ h1 { margin: 0 0 var(--sp-4); }
 .story { overflow-y: auto; padding: var(--sp-4) var(--sp-5) var(--sp-5); }
 /* The rail with no session picked (#526): its line, then what will show there. */
 .rail-empty { display: grid; gap: var(--sp-3); }
-.notice-row { display: flex; align-items: flex-start; gap: var(--sp-3); margin: 0 0 var(--sp-4); }
+.notice-row { display: flex; align-items: flex-start; gap: var(--sp-3); margin: 0; padding: var(--sp-3) var(--sp-5); }
 .notice-row:has(#notice[hidden]) { display: none; }
 #notice { flex: 1; min-width: 0; margin: 0; color: var(--muted); white-space: pre-line; overflow-wrap: anywhere; }
 .notice-row .btn { flex: none; }
@@ -417,14 +421,12 @@ h1 { margin: 0 0 var(--sp-4); }
 /* A wait that ended (#892): plain words, as colour is only for "needs you", and the Jump beside them. */
 .timed-out { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-3); }
 
-/* The plan view (#899, B3 of spec #892's prototype, D21): in place of the story while a plan waits, under the session's header and the
-   dock, which holds the session's other asks (story 7) and is kept short so the plan has the room. "Back to the story", then the column
+/* The plan view (#899, B3 of spec #892's prototype, D21): in place of the story while a plan waits, under the session's header, the notice
+   line and the dock, which holds the session's other asks (story 7) and is kept short so the plan has the room. "Back to the story", then the column
    of step numbers on the panel's left edge beside the current step, which scrolls on its own, and the decision bar at the foot. The
    current number is filled in the brief's light, a seen one ringed; a line joins them. */
-.rail:has(> .plan-view:not([hidden])) { grid-template-rows: auto auto minmax(0, 1fr); }
 .rail:has(> .plan-view:not([hidden])) > .story { display: none; }
 .rail:has(> .plan-view:not([hidden])) > .dock { max-height: 30vh; }
-.rail > .plan-view { grid-row: 3; }
 .plan-view { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-height: 0; border-top: var(--hair) solid var(--line); }
 .btn.plan-back { justify-self: start; margin: var(--sp-3) var(--sp-5); }
 .plan-body { display: grid; grid-template-columns: var(--plan-rail) minmax(0, 1fr); min-height: 0; }

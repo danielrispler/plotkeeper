@@ -62,8 +62,10 @@ const turn = (started_at, prompt) => /** @type {import("../../dist/types.js").Tu
 /** @param {Partial<import("../../dist/types.js").Question>} fields */
 const question = (fields) => /** @type {import("../../dist/types.js").Question} */ (fields);
 
-test("the rail is the dock, the intention and the feed; the newest card is inside its turn", () => {
-  const order = ["dock", "now-asked", "intention", "feed"].map((id) => rail.indexOf(`id="${id}"`));
+// The notice line sits above the dock and the plan view, outside the story, so a refusal from the plan view's bar shows while the plan
+// view hides the story (#892).
+test("the rail is the notice, the dock, the plan view and the story: the intention and the feed; the newest card is inside its turn", () => {
+  const order = ["notice", "dock", "plan-view", "story", "now-asked", "intention", "feed"].map((id) => rail.indexOf(`id="${id}"`));
   assert.ok(order.every((at) => at > 0));
   assert.deepEqual([...order].sort((a, b) => a - b), order);
   assert.ok(!rail.includes('id="now-card"'));
