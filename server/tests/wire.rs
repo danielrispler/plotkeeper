@@ -1233,6 +1233,10 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
         json(studio_server::about())["version"],
         env!("CARGO_PKG_VERSION")
     );
+    // A start's id is the same at every ask of it (#909), so a tab whose stream reopens tells a restart from a drop.
+    let start = json(studio_server::about())["start"].clone();
+    assert!(start.as_u64().is_some_and(|ms| ms > 0), "{start}");
+    assert_eq!(json(studio_server::about())["start"], start);
     write(
         env!("CARGO_MANIFEST_DIR"),
         "server-replies",

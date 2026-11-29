@@ -63,6 +63,10 @@ body[data-layout="focus"] .list { visibility: hidden; }
 .top .sp { flex: 1; }
 .top .menu[popover] { top: var(--bar); right: var(--sp-5); left: auto; width: max-content; max-width: calc(100vw - 2 * var(--sp-5)); }
 .top .menu .chip { text-align: start; }
+/* The tab across a drop or a restart (#909): the retrying line muted; the restart notice, which stays until Reload, in the text's colour. The
+   line is always there, empty while the stream is live, so its live region is in place before it speaks. */
+.connection { margin: 0; font-size: var(--size-small); color: var(--muted); }
+.connection.restarted { color: var(--fg); font-weight: 600; }
 /* The writer section (spec #320) in the Settings panel (#387): a label over each picker, then Test and its outcome. */
 .panel-view.settings { padding: 0 var(--sp-6) var(--sp-6); }
 .writers { display: flex; flex-direction: column; white-space: normal; gap: var(--sp-4); }

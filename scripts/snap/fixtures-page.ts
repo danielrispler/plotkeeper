@@ -452,6 +452,85 @@ export const notRecording = () => ({
     const shown = [...document.querySelectorAll("[role=status]")].filter((el) => el.checkVisibility() && /^Not recording: .*\`plotkeeper install\`/.test(el.textContent));
     if (shown.length !== 1) log("snap:fail the not-recording line is not visible once on the base Map view: " + shown.length);`,
 });
+// The tab across a drop or a restart (#909): the top bar's line, and what the page asks for, from the moment the script starts.
+const streamScript = (body: string) => `
+    const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+    await wait(200);
+    const line = document.getElementById("connection");
+    const reload = document.getElementById("connection-reload");
+    const rows = () => document.querySelectorAll("#groups .session-row").length;
+    // The reads of data the page makes at load and again at a reopen to the same start; the heartbeat and the focus report are not among them.
+    const reads = ["about", "settings_files", "projects", "sessions", "selected", "writer_notice", "wired", "cards"];
+    const asked = [];
+    const answered = window.fetch;
+    window.fetch = (url, init) => {
+      const command = String(url).replace("/api/", "");
+      if (reads.includes(command)) asked.push(command);
+      return answered(url, init);
+    };
+    __snapStream("open");
+${body}`;
+/**
+ * The stream drops and comes back to the same start (#909): the top bar says it is retrying, the line clears on the reopen, and the page
+ * reads its data again with no word, leaving the view where it was: the story closed stays closed. It drops again, for the picture.
+ */
+export const streamRetrying = (): Fixture => ({
+  ...list(),
+  snapScript: streamScript(`
+    __snapStream("error");
+    if (!line.checkVisibility() || line.textContent !== "Lost connection to plotkeeper — retrying") log("snap:fail the retrying line: " + line.textContent);
+    if (!reload.hidden) log("snap:fail Reload shows while the stream retries");
+    document.getElementById("panel-close").click();
+    await wait(100);
+    const panel = document.body.dataset.panel;
+    asked.length = 0;
+    __snapStream("open");
+    await wait(200);
+    if (line.textContent !== "") log("snap:fail the retrying line stays after the reopen: " + line.textContent);
+    const missed = reads.filter((c) => !asked.includes(c));
+    if (missed.length) log("snap:fail the reopen did not read " + missed.join(", "));
+    if (document.body.dataset.panel !== panel) log("snap:fail the reopen moved the view: " + panel + " → " + document.body.dataset.panel);
+    __snapStream("error");
+    log("stream retrying ok");`),
+  snapDone: "stream retrying ok",
+});
+/**
+ * The stream comes back to another start (#909): the top bar's notice stays, with Reload, the stream is closed so the new build's events are
+ * not applied, and the page reads nothing more.
+ */
+export const streamRestarted = (): Fixture => ({
+  ...list(),
+  snapScript: streamScript(`
+    const ask = window.fetch;
+    window.fetch = (url, init) =>
+      String(url) === "/api/about" ? Promise.resolve({ ok: true, status: 200, json: async () => ({ version: "0.2.0", start: 2 }) }) : ask(url, init);
+    __snapStream("error");
+    __snapStream("open");
+    await wait(200);
+    if (!line.checkVisibility() || line.textContent !== "plotkeeper restarted — this tab is out of date") log("snap:fail the restart notice: " + line.textContent);
+    if (!reload.checkVisibility() || reload.textContent !== "Reload") log("snap:fail no Reload beside the notice");
+    const before = rows();
+    asked.length = 0;
+    __snapEmit("sessions", []);
+    __snapStream("open");
+    await wait(100);
+    if (rows() !== before) log("snap:fail an event reached the page after the restart: " + before + " → " + rows() + " rows");
+    if (asked.length) log("snap:fail the page read after the restart: " + asked.join(", "));
+    log("stream restarted ok");`),
+  snapDone: "stream restarted ok",
+});
+/** The stream is refused, so the browser closes it for good (#909): the same notice, with Reload. */
+export const streamRefused = (): Fixture => ({
+  ...list(),
+  snapScript: streamScript(`
+    __snapStream("refused");
+    await wait(50);
+    if (!line.checkVisibility() || line.textContent !== "plotkeeper restarted — this tab is out of date") log("snap:fail the restart notice: " + line.textContent);
+    if (!reload.checkVisibility()) log("snap:fail no Reload beside the notice");
+    if (asked.length) log("snap:fail the page read after the refusal: " + asked.join(", "));
+    log("stream refused ok");`),
+  snapDone: "stream refused ok",
+});
 /** A harness wired (#437): no not-recording line anywhere on the page. */
 export const recording = () => ({
   ...base,
