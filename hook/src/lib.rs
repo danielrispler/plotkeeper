@@ -1225,7 +1225,7 @@ fn claude_trees(
     let turns = data.join("turns");
     let state = turns.join(format!("{session}.json"));
     let lock = turn_lock(&state);
-    // A session's record and its lock go with it; a start, which is rare, prunes those whose end never came.
+    // A session's record goes with it, its lock staying (#913); a start, which is rare, prunes those whose end never came.
     if name == "SessionEnd" && plain {
         remove_record(&state, true);
     }
@@ -1439,10 +1439,12 @@ fn prune_turns(turns: &Path) {
     }
 }
 
-/// Removes a session's `record` and its lock while it holds that lock (#913), so a hook that holds it while it puts
-/// its record in place finishes first and never brings the record back. With `wait` it waits for the lock; without,
-/// a lock another hook holds keeps both. Best effort: a file already gone is fine.
-fn remove_record(record: &Path, wait: bool) {
+/// Removes a session's `record` while it holds the record's lock (#913), so a hook that holds it while it puts its
+/// record in place finishes first. At the session's end (`end`) it waits for the lock, saying so on stderr, and keeps
+/// the lock file: a hook waiting for it would otherwise hold a deleted file while a later hook locks a new one, so two
+/// hooks would hold the lock at once. A prune takes the lock only when no hook holds it, and removes it with the record.
+/// Best effort: a file already gone is fine.
+fn remove_record(record: &Path, end: bool) {
     let lock = turn_lock(record);
     let options = fs::OpenOptions::new()
         .create(true)
@@ -1453,13 +1455,17 @@ fn remove_record(record: &Path, wait: bool) {
     let Ok(file) = options else {
         return;
     };
-    if wait {
+    if file.try_lock().is_err() {
+        if !end {
+            return;
+        }
+        eprintln!("plotkeeper-hook: the session's end waits for its record's lock");
         file.lock().ok();
-    } else if file.try_lock().is_err() {
-        return;
     }
     fs::remove_file(record).ok();
-    fs::remove_file(&lock).ok();
+    if !end {
+        fs::remove_file(&lock).ok();
+    }
 }
 
 /// Worktree `root`'s tree now, as a JSON pair.

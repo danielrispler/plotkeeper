@@ -6,11 +6,12 @@
 import { logStop } from "./stop-rules.js";
 import { hint, hintOf, invoke, keyed, mark, text } from "./dom.js";
 import { onPlate, reloadMap, type MapView } from "./map.js";
+import { own } from "./map-model.js";
 import { exploreRow } from "./micro-world.js";
 import { refresherOf, staleWords } from "./refresher.js";
 
 onPlate(({ view, part, plate }) => {
-  const band = view.scrub ? undefined : view.state.stale?.[part.id];
+  const band = view.scrub ? undefined : own(view.state.stale, part.id);
   if (!band) return;
   plate.classList.add("stale", `stale-${band}`);
   plate.append(staleMark(part.id, band));
@@ -26,14 +27,14 @@ export const staleMark = (part: string, band: number) => mark(keyed(text("div", 
  * is not stale (or a past commit is shown).
  */
 export function staleWhy(view: MapView, part: string): { line: string; band: number } | null {
-  const band = view.scrub ? undefined : view.state.stale?.[part];
-  return band ? { line: view.state.stale_why?.[part] ?? staleWords(band), band } : null;
+  const band = view.scrub ? undefined : own(view.state.stale, part);
+  return band ? { line: own(view.state.stale_why, part) ?? staleWords(band), band } : null;
 }
 
 /** Enters `part`'s refresher: logged (with "stale-entered" when the part had a band) and kept by the server as an activity on the part. */
 export async function enterRefresher(view: MapView, part: string) {
   logStop("refresher-entered", view.project);
-  if (view.state.stale?.[part]) logStop("stale-entered", view.project);
+  if (own(view.state.stale, part)) logStop("stale-entered", view.project);
   await invoke("map_refresher", { project: view.project, part });
   await reloadMap();
 }

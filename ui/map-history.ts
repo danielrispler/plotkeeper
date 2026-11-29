@@ -11,7 +11,7 @@ import { failure, hint, invoke, pressable, text } from "./dom.js";
 import { currentMap, currentScrub, onDraw, onUnread, registerLayer, setScrub, type MapView } from "./map.js";
 import { closeDrawer, openDrawer } from "./map-drawer.js";
 import { hideAgents } from "./map-agents.js";
-import { type Scrub, briefOffer, commitDrawer, scrubBanner, scrubTickets, stripOf } from "./map-model.js";
+import { type Scrub, briefOffer, commitDrawer, own, scrubBanner, scrubTickets, stripOf } from "./map-model.js";
 import type { HistoryEntry } from "./types.js";
 
 const tickets = scrubTickets();
@@ -77,7 +77,7 @@ function rows(view: MapView, list: HTMLElement, entries: HistoryEntry[]) {
 
 /** Fills `slot` (the body of the sheet's History fold, whose summary is its heading, #637) with the strip of `part`. */
 export function drawStrip(view: MapView, part: string, slot: HTMLElement) {
-  const key = `${view.project}|${part}|${view.state.commit}|${view.state.fog?.[part] ?? ""}`;
+  const key = `${view.project}|${part}|${view.state.commit}|${own(view.state.fog, part) ?? ""}`;
   const list = text("ul", "", "hist");
   slot.replaceChildren(list);
   const found = known.get(key);

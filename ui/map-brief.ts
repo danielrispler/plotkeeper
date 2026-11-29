@@ -29,7 +29,7 @@ import { copyButton, type Prompt } from "./copy-button.js";
 import { type Bar, explainsBack, storyBar } from "./story-bar.js";
 import { agentPrompt, alsoAt, diffArgs, type AlsoRow, awaitedWrite, citeDrawer, figureMax, figureShapes, figureSize, latestReplies, latestRequest, partialFactsLines, storySteps, type Shape, stepCode, unconfirmed, unconfirmedReasons } from "./map-brief-model.js";
 import { awaitedCatchUp, fogListLines, stageLabel } from "./map-catch-up.js";
-import { effectiveTier, commitDrawer } from "./map-model.js";
+import { effectiveTier, commitDrawer, own } from "./map-model.js";
 import type { BriefFigure, BriefStep, CatchUpOffer, CommitFiles, MapDiff, MapReview, PrBrief, RatifyRow, ReadyPr, StaleBase } from "./types.js";
 import { BRIEF, explained, explainLine, explanationsOn, explainToggle, onExplanations, pressToggle, RATIFY, stepLine } from "./explanations.js";
 import { briefOpen, catchUpId, clearPlaying, decidedStillTrue, mapReview, panel, player, playingBrief, playingCatchUp, prOf, ratifyRows, setPlaying, setReview, steps, stopWatching, watchLast } from "./map-brief-player.js";
@@ -239,7 +239,7 @@ export async function openBriefOf(project: string, number: number, chapter: numb
  */
 export async function openCatchUpOf(project: string, part: string, older = false) {
   // The card says which call of the write runs (#450), as the map's last state has it.
-  const writing = () => stageOf(currentMap()?.state.catch_ups?.[part]);
+  const writing = () => stageOf(own(currentMap()?.state.catch_ups, part));
   const asked = await ask(
     () => invoke("part_catch_up", older ? { project, part, older } : { project, part }),
     // A catch-up has no tray row for the wait to mark.
@@ -262,7 +262,7 @@ export async function openCatchUpOf(project: string, part: string, older = false
   const brief = { brief: { version: got.version, pr: id, head: got.fog.join(","), written_at: got.written_at, stale: false, model: got.model, brief: got.brief }, partial: got.partial };
   const opened = () => {
     logStop("catch-up-opened", project);
-    if (view.state.stale?.[part]) logStop("stale-entered", project);
+    if (own(view.state.stale, part)) logStop("stale-entered", project);
   };
   play(view, [brief, { part, fog: got.fog, summary: got.summary }, []], opened, { project, pr: id, chapter: 0 });
 }
@@ -274,8 +274,8 @@ onDraw((view) => {
     return;
   }
   const { project, part } = awaitingCatchUp;
-  const next = awaitedCatchUp(view.state.catch_ups?.[part]);
-  if (next === "wait") return showWriting(null, stageOf(view.state.catch_ups?.[part]), CATCH_UP_WAIT);
+  const next = awaitedCatchUp(own(view.state.catch_ups, part));
+  if (next === "wait") return showWriting(null, stageOf(own(view.state.catch_ups, part)), CATCH_UP_WAIT);
   awaitingCatchUp = null;
   if (next === "open") void openCatchUpOf(project, part);
   else if (!briefOpen()) hideWriting();

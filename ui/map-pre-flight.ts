@@ -7,6 +7,7 @@
 
 import { drawWithStatus, element, failure, hint, invoke, messageOf, pressable, text } from "./dom.js";
 import { currentMap, onDraw, onPlate, onZone, registerLayer, reloadMap, shownProject, type LoadedMap } from "./map.js";
+import { own } from "./map-model.js";
 import { staleWords } from "./refresher.js";
 import { logStop } from "./stop-rules.js";
 import type { Expected, Fog, MapState, OpenIssue, PreFlight } from "./types.js";
@@ -43,8 +44,8 @@ export function preFlightRows(pre: PreFlight, doc: LoadedMap, state: MapState): 
     const part = doc.parts.find((each) => each.id === id);
     if (!part) return [];
     const trust = doc.laws.filter((law) => law.on === id && law.backing === "trust").map((law) => law.text);
-    const mist = state.fog?.[id];
-    const band = state.stale?.[id];
+    const mist = own(state.fog, id);
+    const band = own(state.stale, id);
     return [{ id, name: part.name, trust, fog: mist ? fogWords[mist] : null, stale: band ? staleWords(band) : null }];
   });
 }
