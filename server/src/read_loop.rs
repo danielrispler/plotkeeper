@@ -247,7 +247,7 @@ impl Follower {
         // A session whose agent is gone ends within about 30 s (#330); the lines are read on the next pass.
         if self.live && self.checked.is_none_or(|at| at.elapsed() >= PROCESS_CHECK) {
             self.checked = Some(Instant::now());
-            let ends = process_ends(&app.core, studio_hook::sys::pid_alive);
+            let ends = process_ends(&app.core, studio_hook::sys::pid_alive, millis());
             if !ends.is_empty()
                 && let Err(e) = append_to(&self.log, &ends)
             {

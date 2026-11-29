@@ -11,7 +11,7 @@ use crate::{
     claude,
     event::{Event, Happened, Origin, Start, Tool, ToolKind},
     output::{Call, is_bare_command},
-    session::{Block, Cause, card_id, claimed},
+    session::{Block, Cause, STALE_AFTER_MS, card_id, claimed},
     transcript, wants_summary,
 };
 use serde_json::Value;
@@ -39,6 +39,18 @@ impl Studio {
             self.rows.insert(own_id.clone(), event.session_id.clone());
         }
         if self.take_mark(&event) {
+            return Vec::new();
+        }
+        // A stale end the sweep wrote before the session's last event reached it: the session spoke
+        // less than a day before the line, so it is not stale (#854).
+        if event.has(|h| matches!(h, Happened::EndedStale))
+            && self.sessions.get(&event.session_id).is_some_and(|s| {
+                event
+                    .studio_received_ms
+                    .saturating_sub(s.agent.last_event_at)
+                    < STALE_AFTER_MS
+            })
+        {
             return Vec::new();
         }
         let looks = self.looks(&event);
@@ -173,6 +185,15 @@ impl Take<'_> {
         let (session, event) = (&mut *self.session, self.event);
         // A deleted session that starts again, by a resume, is back in the list; a late end is not.
         session.deleted &= !event.session_starts();
+        // An agent that was quiet for a day and speaks again is not gone; one of the studio's own
+        // lines or a late end says nothing of it (#854).
+        if session.ended_stale
+            && !event.written_by_studio()
+            && !event.has(|h| matches!(h, Happened::SessionEnd))
+        {
+            session.ended = false;
+            session.ended_stale = false;
+        }
         // The hooks are async, so the latest event can land before an earlier one.
         session.agent.last_event_at = session.agent.last_event_at.max(event.studio_received_ms);
         // A subagent's event is the same process as its session's.
@@ -199,7 +220,10 @@ impl Take<'_> {
     /// the workers that failed or were promoted by it.
     fn track(&mut self, own_id: &str, continues: bool, command: Option<&str>) -> Before {
         let (session, event) = (&mut *self.session, self.event);
-        let working = session.state == State::Running;
+        // A replay never ticked a quiet session idle, so its stale end must not count the day it was
+        // quiet as work (#854).
+        let working =
+            session.state == State::Running && !event.has(|h| matches!(h, Happened::EndedStale));
         session.work.passes(event.studio_received_ms, working);
         let phases = session.work.phases.len();
         // The old id of a fork goes on sending late events, but the fork is what `--resume` takes.
@@ -924,14 +948,20 @@ impl Take<'_> {
         session.unblock();
         session.blocks.clear();
         session.running.clear();
-        if session.in_turn() {
-            session.close_spans(at);
-            if let Some(turn) = session.turns.last_mut().filter(|t| t.ended_at.is_none()) {
-                turn.ended_at = Some(at);
+        // A session that ended stale may be mid-turn: its turn stays as it was, so the event that
+        // revives it finds it running or at your turn (#854).
+        let stale = self.event.has(|h| matches!(h, Happened::EndedStale));
+        if !stale {
+            if session.in_turn() {
+                session.close_spans(at);
+                if let Some(turn) = session.turns.last_mut().filter(|t| t.ended_at.is_none()) {
+                    turn.ended_at = Some(at);
+                }
             }
+            session.turn_ended = true;
         }
-        session.turn_ended = true;
         session.ended = true;
+        session.ended_stale = stale;
         session.clearing = self.event.has(|h| matches!(h, Happened::EndedByClear));
     }
 
@@ -939,6 +969,7 @@ impl Take<'_> {
     fn session_start(&mut self) {
         let session = &mut *self.session;
         session.ended = false;
+        session.ended_stale = false;
         session.clearing = false;
         session.turn_ended |= self.event.started_from() != Some(Start::Compact);
     }
