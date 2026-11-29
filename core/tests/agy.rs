@@ -649,7 +649,7 @@ fn an_agy_question_or_permission_tool_needs_you_until_its_call_ends() {
             line["toolCall"]["name"] = tool.into();
             line.to_string()
         };
-        let mut log: Vec<String> = lines[..2].iter().map(|l| l.to_string()).collect();
+        let mut log: Vec<String> = lines[..2].iter().map(ToString::to_string).collect();
         log.push(rename(2));
         let asking = Studio::replayed(&log);
         let session_asking = asking.session(session).unwrap();

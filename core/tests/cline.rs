@@ -254,9 +254,9 @@ fn an_ask_question_call_needs_you_until_it_ends_and_is_no_question_card() {
         .lines()
         .collect();
     let id = "1795948737001_dyjsm";
-    assert!(CLINE_CAPABILITIES.asks);
     let asking = Studio::replayed(&lines[..4]);
     let session = asking.session(id).unwrap();
+    assert!(session.capabilities.asks);
     assert!(session.questions.is_empty(), "{:?}", session.questions);
     assert_eq!(session.state, State::NeedsYou);
     assert_eq!(

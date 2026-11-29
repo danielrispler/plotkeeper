@@ -325,18 +325,18 @@ fn a_copilot_notification_needs_you_when_it_asks_and_changes_nothing_when_idle()
         .lines()
         .collect();
     let id = "c911f2a8-4814-404e-a41a-f3c0161af3ef";
-    assert!(COPILOT_CAPABILITIES.asks);
     // The notification is the fourth line, the call's `postToolUse` the fifth.
     let notified = |kind: &str| {
         let mut line: serde_json::Value = serde_json::from_str(lines[3]).unwrap();
         line["notification_type"] = kind.into();
-        let mut log: Vec<String> = lines[..3].iter().map(|l| l.to_string()).collect();
+        let mut log: Vec<String> = lines[..3].iter().map(ToString::to_string).collect();
         log.push(line.to_string());
         Studio::replayed(&log)
     };
     for kind in ["permission_prompt", "elicitation_dialog"] {
         let studio = notified(kind);
         let session = studio.session(id).unwrap();
+        assert!(session.capabilities.asks);
         assert_eq!(session.state, State::NeedsYou, "{kind}");
         assert!(session.questions.is_empty(), "{kind}");
     }
