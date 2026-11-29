@@ -1243,104 +1243,72 @@ mod tests {
         git(dir.path(), &["add", "-A"]);
         git(dir.path(), &["commit", "-q", "-m", "Code"]);
         let scan = scan_of(dir.path(), true).unwrap();
-        // (the skeleton the page holds, the edit): the scan's own skeleton, then malformed ones, each with one flaw, so each guard is held
-        // by its own row.
-        let not_an_object = r#"{"parts": [{"id": "app", "paths": ["src/app/"]}, {"id": "lib", "paths": ["src/lib/"]}, 5], "zones": []}"#;
-        let no_zone_id = r#"{"parts": [{"id": "app", "paths": ["src/app/"]}, {"id": "lib", "paths": ["src/lib/"]}], "zones": [{"name": "No id"}]}"#;
+        // Each edit on the scan's own skeleton, then a merge on malformed ones, each with one flaw, so each guard is held by its own row.
+        let malformed = [
+            (
+                "a part that is not an object",
+                r#"{"parts": [{"id": "app", "paths": ["src/app/"]}, {"id": "lib", "paths": ["src/lib/"]}, 5], "zones": []}"#,
+            ),
+            (
+                "a zone with no id",
+                r#"{"parts": [{"id": "app", "paths": ["src/app/"]}, {"id": "lib", "paths": ["src/lib/"]}], "zones": [{"name": "No id"}]}"#,
+            ),
+        ];
         for (name, map, edit) in [
-            (
-                scan.map.clone(),
-                Edit::Merge {
-                    part: "app".into(),
-                    into: "nothing".into(),
-                },
-            ),
-            (
-                scan.map.clone(),
-                Edit::Merge {
-                    part: "app".into(),
-                    into: "app".into(),
-                },
-            ),
-            (
-                scan.map.clone(),
-                Edit::Split {
-                    part: "nothing".into(),
-                },
-            ),
-            (
-                scan.map.clone(),
-                Edit::Fold {
-                    zone: "nothing".into(),
-                },
-            ),
-            (
-                scan.map.clone(),
-                Edit::Home {
-                    files: vec!["src/app/main.ts".into()],
-                    part: Some("lib".into()),
-                },
-            ),
-            (
-                scan.map.clone(),
-                Edit::Ignore {
-                    folder: "src/app/".into(),
-                    ignored: true,
-                },
-            ),
+            Edit::Merge {
+                part: "app".into(),
+                into: "nothing".into(),
+            },
+            Edit::Merge {
+                part: "app".into(),
+                into: "app".into(),
+            },
+            Edit::Split {
+                part: "nothing".into(),
+            },
+            Edit::Fold {
+                zone: "nothing".into(),
+            },
+            Edit::Home {
+                files: vec!["src/app/main.ts".into()],
+                part: Some("lib".into()),
+            },
+            Edit::Ignore {
+                folder: "src/app/".into(),
+                ignored: true,
+            },
             // A folder of loose files that holds a part's files too, the root, a file, a folder of nothing, and one not ignored.
-            (
-                scan.map.clone(),
-                Edit::IgnoreFolder {
-                    folder: "src/".into(),
-                    ignored: true,
-                },
-            ),
-            (
-                scan.map.clone(),
-                Edit::IgnoreFolder {
-                    folder: String::new(),
-                    ignored: true,
-                },
-            ),
-            (
-                scan.map.clone(),
-                Edit::IgnoreFolder {
-                    folder: "README.md".into(),
-                    ignored: true,
-                },
-            ),
-            (
-                scan.map.clone(),
-                Edit::IgnoreFolder {
-                    folder: "nothing/".into(),
-                    ignored: true,
-                },
-            ),
-            (
-                scan.map.clone(),
-                Edit::IgnoreFolder {
-                    folder: "src/".into(),
-                    ignored: false,
-                },
-            ),
+            Edit::IgnoreFolder {
+                folder: "src/".into(),
+                ignored: true,
+            },
+            Edit::IgnoreFolder {
+                folder: String::new(),
+                ignored: true,
+            },
+            Edit::IgnoreFolder {
+                folder: "README.md".into(),
+                ignored: true,
+            },
+            Edit::IgnoreFolder {
+                folder: "nothing/".into(),
+                ignored: true,
+            },
+            Edit::IgnoreFolder {
+                folder: "src/".into(),
+                ignored: false,
+            },
         ]
         .into_iter()
-        .map(|(map, edit)| (format!("{edit:?}"), map, edit))
+        .map(|edit| (format!("{edit:?}"), scan.map.clone(), edit))
         // A part that is not an object, and a zone with no id: refused, not a panic in `dissolve`.
-        .chain(
-            [
-                ("a part that is not an object", not_an_object),
-                ("a zone with no id", no_zone_id),
-            ]
-            .map(|(name, map)| {
-                let edit = Edit::Merge {
-                    part: "app".into(),
-                    into: "lib".into(),
-                };
-                (name.to_string(), map.to_string(), edit)
-            }),
-        ) {
+        .chain(malformed.map(|(name, map)| {
+            let edit = Edit::Merge {
+                part: "app".into(),
+                into: "lib".into(),
+            };
+            (name.to_string(), map.to_string(), edit)
+        })) {
             assert!(edit_of(dir.path(), &map, edit, true).is_err(), "{name}");
         }
     }
