@@ -182,13 +182,15 @@ fn adapt(raw: Raw) -> Event {
             });
         }
         // Copilot shows a permission prompt or asks a question: it waits on Daniel until its call ends.
+        // The notification names no call, and comes right after its call's `preToolUse`, so it is the
+        // latest call's: a call Copilot refused earlier sends no `postToolUse`, and must not hold it.
         // `agent_idle`, and any kind not known, is not read: a pause alone is no ask (#862).
         "notification" | "Notification" => {
             if matches!(
                 raw.notification_type.as_str(),
                 "permission_prompt" | "elicitation_dialog"
             ) {
-                happened.push(Happened::PermissionNotice);
+                happened.push(Happened::CallNotice(None));
             }
         }
         "postToolUseFailure" | "PostToolUseFailure" => {

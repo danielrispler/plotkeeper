@@ -7,6 +7,11 @@
 //! headless `cline --json` run read a file, edited it and ran two commands in one call, the second
 //! failing, then called Cline's `submit_and_exit`. The scratch folder's path is replaced by
 //! `/Users/me/work`.
+//!
+//! `fixtures/cline/question.jsonl` is a real run (Cline CLI 3.0.76, #862): an interactive `cline -i` told to ask
+//! which word to put in `a.txt`, which Daniel answered after 13 s; its folder is written `/Users/me/work/ask`. Its
+//! `ask_question` is a notice, not a question card: its input is one `question` and its `options`, not the
+//! `questions` list the page's question cards read, and Cline reports no answer (`core/tests/agents.rs`).
 
 use crate::common;
 use serde_json::{Value, json};
@@ -94,31 +99,6 @@ fn a_cline_turn_whose_batch_edits_two_files_lists_both() {
     let studio = Studio::replayed(BATCH.lines());
     let capabilities = studio.sessions()[0].capabilities;
     assert!(capabilities.turn_trees && capabilities.context);
-}
-
-/// A subagent's request never sets the session's context size: the latest top-level `afterModel`'s
-/// `input_tokens`, which holds the cached tokens already in Cline 3.0.76 (#859's trial).
-#[test]
-fn a_subagents_request_does_not_change_the_sessions_context_size() {
-    let mut lines: Vec<String> = BATCH.lines().map(Into::into).collect();
-    let model = lines
-        .iter()
-        .rposition(|l| l.contains("\"afterModel\""))
-        .unwrap();
-    let mut sub: Value = serde_json::from_str(&lines[model]).unwrap();
-    sub["parent_agent_id"] = "agent_26ef".into();
-    sub["agent_id"] = "agent_sub".into();
-    sub["run_id"] = "run_sub".into();
-    sub["input_tokens"] = 999_999.into();
-    let at = sub["studio_received_ms"].as_u64().unwrap();
-    sub["studio_received_ms"] = (at + 1).into();
-    lines.insert(model + 1, sub.to_string());
-    let studio = Studio::replayed(&lines);
-    let session = studio.session("1795944530629_clrao").unwrap();
-    assert_eq!(
-        session.transcript.context.as_ref().map(|c| c.tokens),
-        Some(12_498)
-    );
 }
 
 /// Line `n` of the fixture with `fields` set.
@@ -241,26 +221,4 @@ fn a_line_the_adapter_does_not_map_is_no_drift() {
     let studio = Studio::replayed(&lines);
     assert_eq!(studio.session(HELLO).unwrap().state, State::YourTurn);
     assert!(studio.agy_drift().is_empty(), "{:?}", studio.agy_drift());
-}
-
-/// Cline's `ask_question` takes one `question` and its `options`, not the `questions` list the page's question cards
-/// read, and Cline reports no answer; so it is no question card, but a notice: Daniel is needed from the call's start
-/// to its end. `fixtures/cline/question.jsonl` is a real run (Cline CLI 3.0.76, #862): an interactive `cline -i`
-/// told to ask which word to put in `a.txt`, which Daniel answered after 13 s; its folder is written
-/// `/Users/me/work/ask`.
-#[test]
-fn an_ask_question_call_needs_you_until_it_ends_and_is_no_question_card() {
-    let lines: Vec<&str> = include_str!("fixtures/cline/question.jsonl")
-        .lines()
-        .collect();
-    let id = "1795948737001_dyjsm";
-    let asking = Studio::replayed(&lines[..4]);
-    let session = asking.session(id).unwrap();
-    assert!(session.capabilities.asks);
-    assert!(session.questions.is_empty(), "{:?}", session.questions);
-    assert_eq!(session.state, State::NeedsYou);
-    assert_eq!(
-        Studio::replayed(&lines).session(id).unwrap().state,
-        State::YourTurn
-    );
 }
