@@ -162,6 +162,26 @@ const openHunks = new Set<string>();
 // file's line counts stay as they were at the read, and a turn that ended since is read again.
 const hunks = new Map<string, { hunk: Hunk | null; ended: boolean; added: number | null; removed: number | null }>();
 
+// The row's head: its label (and agent), which shows or hides the file's hunk, then runs `after` with the new state.
+function hunkToggle(row: EvidenceRow, path: string, openKey: string, after: () => void): HTMLButtonElement {
+  const button = pressable(document.createElement("button"), null, () => {
+    if (openHunks.has(openKey)) openHunks.delete(openKey);
+    else openHunks.add(openKey);
+    button.setAttribute("aria-expanded", String(openHunks.has(openKey)));
+    after();
+  });
+  button.classList.add("evidence-fail");
+  hint(button, `Show or hide this file's change: ${path}`);
+  button.setAttribute("aria-expanded", String(openHunks.has(openKey)));
+  button.append(text("span", row.label), ...(row.agent ? [text("span", row.agent, "evidence-agent")] : []));
+  return button;
+}
+
+// The row's Ask anchor, about the file's change in this turn.
+function fileAsk(session: string, index: number, file: TurnFile, scope: string) {
+  return askAnchor(session, { kind: "file", turn: index, root: file.root, path: file.path, from: file.from }, `the file ${file.path}`, scope);
+}
+
 // A file's row: its label, which opens the real hunk between the turn's two trees under it, with "Open in editor" at its
 // first changed line. Only this row changes.
 // biome-ignore lint/complexity/noExcessiveLinesPerFunction: ratcheted at #554; split it rather than grow it
@@ -214,22 +234,15 @@ export function fileRow(session: string, index: number, row: EvidenceRow & { fil
       );
     readRow(readKey, "Reading the hunk…", start, "The hunk could not be read: ", draw, again);
   };
-  const button = pressable(document.createElement("button"), null, () => {
-    if (openHunks.has(openKey)) openHunks.delete(openKey);
-    else openHunks.add(openKey);
-    button.setAttribute("aria-expanded", String(openHunks.has(openKey)));
+  const button = hunkToggle(row, file.path, openKey, () => {
     // An open turn's hunk is read again at each opening.
     if (!ended) hunks.delete(key);
     show();
     if (openHunks.has(openKey)) fetch(true);
   });
-  button.classList.add("evidence-fail");
-  hint(button, `Show or hide this file's change: ${file.path}`);
-  button.setAttribute("aria-expanded", String(openHunks.has(openKey)));
-  button.append(text("span", row.label), ...(row.agent ? [text("span", row.agent, "evidence-agent")] : []));
   show();
   if (openHunks.has(openKey)) fetch();
-  item.append(button, pre, live, more, askAnchor(session, { kind: "file", turn: index, root: file.root, path: file.path, from: file.from }, `the file ${file.path}`, scope));
+  item.append(button, pre, live, more, fileAsk(session, index, file, scope));
   return item;
 }
 
