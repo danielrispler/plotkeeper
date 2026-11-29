@@ -1,7 +1,14 @@
 // Settings and keymap (danielrispler/Falinks#524), run on the `tsc` output. Run: `npm test`.
-import { test } from "node:test";
+import { test, mock } from "node:test";
 import assert from "node:assert/strict";
+import { fakeDocument, tauri } from "./dom.mjs";
 import { initial, reload } from "../../dist/settings.js";
+
+const calls = [];
+tauri(calls, (command) => (command === "set_open_files_in" ? '{ "openFilesIn": "zed" }' : null));
+globalThis.window.addEventListener = () => {};
+globalThis.document = fakeDocument({ getElementById: () => document.createElement("div") });
+const { switchboardSection } = await import("../../dist/switchboard.js");
 
 test("missing files give the defaults", () => {
   const loaded = reload(initial, { settings: null, keymap: null });
@@ -168,4 +175,71 @@ test("__proto__, constructor and toString in a keymap are ordinary names and lea
   assert.equal(bound(loaded.keymap, "constructor", cmd("9")), "studio::ToggleRail");
   assert.equal(bound(loaded.keymap, "toString", cmd("9")), undefined);
   assert.equal(loaded.keymap.get("Workspace").get("["), "studio::ToggleList", "the defaults stay");
+});
+
+test("openFilesIn is auto by default, the file's value when it is one of the editors, and a bad one is reported", () => {
+  const read = (openFilesIn) => reload(initial, { settings: openFilesIn === undefined ? null : `{ "openFilesIn": ${JSON.stringify(openFilesIn)} }`, keymap: null });
+  for (const [given, want, errors] of [[undefined, "auto", 0], ["zed", "zed", 0], ["jetbrains", "jetbrains", 0], ["emacs", "auto", 1], [3, "auto", 1]]) {
+    const loaded = read(given);
+    assert.equal(loaded.settings.openFilesIn, want, `${given}`);
+    assert.equal(loaded.errors.length, errors, `${given}`);
+  }
+});
+
+const descend = (node, found = []) => {
+  found.push(node);
+  for (const child of node.childNodes ?? []) descend(child, found);
+  return found;
+};
+const within = (node, tag) => descend(node).filter((n) => n.tag === tag);
+
+test("the Switchboard section's select shows the saved editor and saves a pick through set_open_files_in", async () => {
+  calls.length = 0;
+  const saved = [];
+  const section = switchboardSection({ openFilesIn: () => "cursor", texts: () => ({ settings: "TEXT", keymap: null }), saved: (text) => saved.push(text) });
+  const [pick] = within(section, "select");
+  assert.equal(pick.value, "cursor");
+  assert.deepEqual(within(pick, "option").map((o) => o.textContent), ["Automatic", "Zed", "Cursor", "VS Code", "JetBrains IDE"]);
+  pick.value = "zed";
+  pick.listeners.change();
+  await new Promise((done) => setImmediate(done));
+  assert.deepEqual(calls, [["set_open_files_in", { value: "zed", expected: "TEXT" }]]);
+  assert.deepEqual(saved, ['{ "openFilesIn": "zed" }']);
+});
+
+test("the status-line snippet is shown and its Copy copies it", async () => {
+  const written = [];
+  Object.defineProperty(globalThis, "navigator", { value: { clipboard: { writeText: async (words) => void written.push(words) } }, configurable: true });
+  const section = switchboardSection({ openFilesIn: () => "auto", texts: () => ({ settings: null, keymap: null }), saved: () => {} });
+  const snippet = '"statusLine": { "type": "command", "command": "plotkeeper statusline" }';
+  assert.ok(descend(section).some((n) => n.textContent === snippet), "the snippet is on show");
+  assert.match(section.textContent, /Claude Code only\. It replaces a status line you already have; to keep yours, call both from one script\./);
+  const copy = within(section, "button").find((b) => b.textContent === "Copy");
+  copy.listeners.click();
+  await new Promise((done) => setImmediate(done));
+  assert.deepEqual(written, [snippet]);
+});
+
+test("Copy says Copied or Copy failed in a status region beside the button, and clears it after a moment", async () => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  let refuse = false;
+  Object.defineProperty(globalThis, "navigator", { value: { clipboard: { writeText: () => (refuse ? Promise.reject(new Error("denied")) : Promise.resolve()) } }, configurable: true });
+  const section = switchboardSection({ openFilesIn: () => "auto", texts: () => ({ settings: null, keymap: null }), saved: () => {} });
+  const copy = within(section, "button").find((b) => b.textContent === "Copy");
+  const status = descend(section).find((n) => n.getAttribute?.("role") === "status");
+  assert.ok(status, "a role=status region is in the section");
+  assert.ok(!descend(copy).includes(status), "the region is outside the button");
+  assert.equal(status.textContent, "");
+  const settle = () => new Promise((done) => setImmediate(done));
+  copy.listeners.click();
+  await settle();
+  assert.equal(status.textContent, "Copied");
+  mock.timers.tick(2000);
+  assert.equal(status.textContent, "");
+  refuse = true;
+  copy.listeners.click();
+  await settle();
+  assert.equal(status.textContent, "Copy failed");
+  assert.equal(copy.disabled ?? false, false, "the button stays enabled");
+  mock.timers.reset();
 });

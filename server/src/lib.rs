@@ -55,6 +55,7 @@ pub mod runner;
 pub mod session_view;
 pub mod settings;
 pub mod staleness;
+pub mod statusline;
 pub mod stop_rules;
 pub(crate) mod story_bar;
 pub mod switchboard;

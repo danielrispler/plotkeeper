@@ -802,7 +802,7 @@ type InPart = { project: string; part: string };
 type InPr = { project: string; number: number };
 type Expecting = { expected?: string | null };
 // The editor Open in editor uses, `openFilesIn` in `settings.json` (spec #873, "Settings"): `auto` picks the one that runs.
-type OpenFilesIn = "auto" | "zed" | "cursor" | "vscode" | "jetbrains";
+export type OpenFilesIn = "auto" | "zed" | "cursor" | "vscode" | "jetbrains";
 // Open in editor's checkout (`server/src/switchboard.rs`): `root`, the project's main checkout or one of its worktrees; else the
 // worktree on `head`'s branch or at its commit (a PR brief's); else the main checkout. It replies which copy it opened.
 type EditorArgs = Project & { root?: string | null; head?: { branch: string; commit: string } | null; path: string; line?: number | null };
