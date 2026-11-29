@@ -1,0 +1,51 @@
+name: site
+
+on:
+  push:
+    branches: [main]
+    paths: ["site/**", ".github/workflows/site.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+      - id: deployment
+        uses: actions/deploy-pages@v5
+
+  indexnow:
+    needs: deploy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Post the sitemap's URLs to IndexNow
+        run: |
+          # The key file is site/<key>.txt, its name 32 hex characters; exactly one must exist.
+          keys=$(ls site | grep -E '^[0-9a-f]{32}\.txt$')
+          [ "$(echo "$keys" | wc -l)" -eq 1 ] || { echo "expected one IndexNow key file, found: $keys"; exit 1; }
+          key=${keys%.txt}
+          urls=$(grep -o '<loc>[^<]*' site/sitemap.xml | sed 's/<loc>//' | jq -R . | jq -s .)
+          body=$(jq -n --arg key "$key" --argjson urls "$urls" \
+            '{host: "plotkeeper.dev", key: $key, keyLocation: ("https://plotkeeper.dev/" + $key + ".txt"), urlList: $urls}')
+          status=$(curl -s -o /dev/null -w '%{http_code}' -X POST https://api.indexnow.org/indexnow \
+            -H 'Content-Type: application/json; charset=utf-8' -d "$body")
+          echo "IndexNow answered $status"
+          [ "$status" = 200 ] || [ "$status" = 202 ]

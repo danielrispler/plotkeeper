@@ -4,7 +4,7 @@
   "description": "Local control room for coding agents (Claude Code, Codex, Cursor, Antigravity CLI, OpenCode, GitHub Copilot, Qwen Code, Cline) on macOS and Linux that explains what your prompts changed on a live system map",
   "license": "MIT",
   "author": "Daniel Rispler",
-  "homepage": "https://github.com/danielrispler/plotkeeper#readme",
+  "homepage": "https://plotkeeper.dev",
   "bugs": {
     "url": "https://github.com/danielrispler/plotkeeper/issues"
   },
