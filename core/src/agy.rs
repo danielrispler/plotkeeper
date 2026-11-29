@@ -20,7 +20,7 @@ use std::{
 
 /// What agy reports. It has no permission or question hook, no background task ids, no last message
 /// on a stop, no permission mode and no call durations; its transcript carries no version
-/// (`agy --version` does).
+/// (`agy --version` does). Its transcript's latest response gives the context size.
 pub const CAPABILITIES: Capabilities = Capabilities {
     agent: "agy",
     asks: false,
@@ -30,7 +30,7 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     durations: false,
     transcript_version: false,
     transcript_model: false,
-    context: false,
+    context: true,
     turn_trees: false,
     empty_window_starts: false,
     transcript_format: TranscriptFormat::Agy,
