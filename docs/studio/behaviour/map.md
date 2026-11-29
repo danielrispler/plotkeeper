@@ -87,7 +87,7 @@ An extractor reads which tracked file depends on which; the checker turns each p
 - **Over-counts are stated.** An edge the code may not really hold is allowed only where its section below says so, as the barrel over-counts of `typescript-imports` are.
 - **Invisible dependencies are listed.** A dependency the text shows no import for is a silent under-count, and its section lists it.
 
-- `cargo`: the workspace's crates and the workspace crates each depends on, from `cargo metadata --no-deps --offline`. Dev-dependencies are left out.
+- `cargo`: the workspace's crates and the workspace crates each depends on, from `cargo metadata --no-deps --offline`, cut off after 60 s (then the one "cargo metadata failed" problem says it timed out, #915). Dev-dependencies are left out.
 - `rust-modules`: `mod` declarations and paths, each resolved through the module tree of the crate it names to the file that defines the module (the longest stretch of the path that names a module). It reads paths in `use` lines and inline, anywhere in the code, in a type, a field, a bound or an expression alike, with or without a leading `::`; a `use` line's glob reaches the module it names (`use studio_server::*;` reaches the crate's `lib.rs`):
   - `crate::<module>::…`, from the file's own crate root;
   - a bare path whose first word is a module the file declares (or an inline module it sits in declares), such as `ci_laws::CiCache` in a crate root holding `pub mod ci_laws;`, or a name a `use` line brought in;

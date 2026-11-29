@@ -24,3 +24,29 @@ fn with_shell_unset_gh_is_found_through_bin_sh() {
     }
     assert_eq!(gh_path(), gh.to_str().unwrap());
 }
+
+/// #915: a login shell that never answers gives bare `gh` within the deadline, as when no `gh` is found.
+#[test]
+fn a_shell_that_does_not_answer_gives_bare_gh_within_the_deadline() {
+    use std::time::{Duration, Instant};
+    use studio_test_support::fake::{Behaviour, fake};
+    let dir = tempfile::tempdir().unwrap();
+    // It prints a `gh` path, then hangs: a shell cut off at its deadline has said nothing to use.
+    let shell = fake(
+        dir.path(),
+        "sh",
+        &Behaviour {
+            stdout: "/somewhere/gh\n".into(),
+            wait: Duration::from_secs(5),
+            ..Behaviour::default()
+        },
+    );
+    let started = Instant::now();
+    let found = studio_workbench::gh_found_by(shell.as_os_str(), Duration::from_millis(300));
+    assert_eq!(found, "gh");
+    assert!(
+        started.elapsed() < Duration::from_secs(3),
+        "{:?}",
+        started.elapsed()
+    );
+}

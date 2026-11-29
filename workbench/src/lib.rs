@@ -12,6 +12,7 @@ pub mod run;
 
 use serde::Serialize;
 use std::{
+    ffi::OsStr,
     io::{self, Write},
     path::Path,
     process::Command,
@@ -60,21 +61,29 @@ pub fn fetch(repo: &Path) -> Result<(), String> {
 }
 
 /// The `gh` to run: the first on Daniel's login shell's `PATH`, found once; bare `gh` when it
-/// finds none.
+/// finds none, or when the lookup does not answer within [`GH_LOOKUP_LIMIT`] (#915).
 pub fn gh_path() -> &'static str {
     static GH: OnceLock<String> = OnceLock::new();
     GH.get_or_init(|| {
         // An app started from the Dock gets launchd's `PATH`, which lacks Homebrew's folder.
         let shell = std::env::var_os("SHELL").unwrap_or_else(|| "/bin/sh".into());
-        let found = Command::new(shell).args(["-lc", "command -v gh"]).output();
-        let found = found.ok().filter(|o| o.status.success()).map(|o| o.stdout);
-        found
-            .as_deref()
-            .map(String::from_utf8_lossy)
-            .and_then(|out| out.lines().last().map(str::to_owned))
-            .filter(|path| path.starts_with('/'))
-            .unwrap_or_else(|| "gh".into())
+        gh_found_by(&shell, GH_LOOKUP_LIMIT)
     })
+}
+
+/// The longest the `gh` lookup may take: a login shell's start-up files can wait on anything.
+const GH_LOOKUP_LIMIT: Duration = Duration::from_secs(5);
+
+/// The path `shell`, as a login shell, finds `gh` at within `deadline`, or bare `gh` when it finds none or does not
+/// answer in time. [`gh_path`] runs it once; it takes the shell and the deadline so a test can pass a hanging one.
+pub fn gh_found_by(shell: &OsStr, deadline: Duration) -> String {
+    let found = run::run_until(Command::new(shell).args(["-lc", "command -v gh"]), deadline);
+    found
+        .ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .and_then(|out| out.lines().last().map(str::to_owned))
+        .filter(|path| path.starts_with('/'))
+        .unwrap_or_else(|| "gh".into())
 }
 
 /// What removing a task's worktree would lose: its uncommitted changes as `git status --short`
