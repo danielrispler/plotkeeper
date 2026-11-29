@@ -228,7 +228,7 @@ fn unfocused_no_notification_means_no_sound() {
     let due = notifications.due(at(4_000), || false, |_| false, Vec::new);
     assert_eq!((due.notification, due.sound), (None, None));
     // A failed worker notifies with no sound.
-    notifications.push("Worker failed", String::new(), at(5_000));
+    notifications.push("Worker failed", ASKING, String::new(), at(5_000));
     let due = notifications.due(at(8_000), || false, |_| false, Vec::new);
     assert!(due.notification.is_some());
     assert_eq!(due.sound, None);

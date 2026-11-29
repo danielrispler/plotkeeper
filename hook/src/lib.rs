@@ -1486,6 +1486,34 @@ pub fn agent_pid(
     }
 }
 
+/// The variables `terminal` reads, by the key each goes under: the host app's bundle id, which macOS sets in every
+/// process an app starts (`dev.herdr.app` inside Herdr.app, whose `TERM_PROGRAM` is `ghostty`), the terminal's own
+/// name, the fallback where there is no app (an SSH session, Linux), and Herdr's id of the terminal (spec #873,
+/// "Recording the terminal").
+pub const TERMINAL_VARS: [(&str, &str); 3] = [
+    ("bundle", "__CFBundleIdentifier"),
+    ("program", "TERM_PROGRAM"),
+    ("herdr", "HC_TERMINAL_ID"),
+];
+
+/// The terminal the session runs in, as the hook records it in `studio_terminal`: each of `TERMINAL_VARS` that `var`
+/// gives set and non-empty, and `None` when none is. `pid` is the agent's process as the hook records it
+/// (`agent_pid`): where that is dropped, the hook runs in a process that outlives its sessions (an IDE app, Codex's
+/// shared daemon), whose environment is no session's terminal, so none is recorded either. It only reads the
+/// variables, so it adds no wait.
+pub fn terminal(
+    pid: Option<u32>,
+    var: impl Fn(&str) -> Option<String>,
+) -> Option<serde_json::Value> {
+    pid?;
+    let set = TERMINAL_VARS.iter().filter_map(|(key, name)| {
+        let value = var(name).filter(|v| !v.is_empty())?;
+        Some(((*key).to_owned(), serde_json::Value::from(value)))
+    });
+    let found: serde_json::Map<String, serde_json::Value> = set.collect();
+    (!found.is_empty()).then_some(found.into())
+}
+
 /// Whether `command` is Codex's `app-server` daemon, which runs the hooks of every Codex TUI session
 /// and outlives them (#369, Codex 0.172.0), under `$CODEX_HOME/packages/` (`~/.codex` by default);
 /// `codex exec` runs its hooks itself.

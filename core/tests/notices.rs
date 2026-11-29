@@ -117,13 +117,19 @@ fn due(notifications: &mut Notifications, ms: u64) -> Option<(String, String)> {
     notifications
         .due(at(ms), || false, |_| false, Vec::new)
         .notification
+        .map(|n| (n.title, n.body))
 }
 
 #[test]
 fn notices_within_3_seconds_of_the_first_give_one_notification() {
     let mut notifications = Notifications::default();
-    notifications.push("Worker failed", "Falinks e3b1c7a2".into(), at(10_000));
-    notifications.push("New card", "Falinks 5d7f69ab".into(), at(11_500));
+    notifications.push(
+        "Worker failed",
+        FIRST,
+        "Falinks e3b1c7a2".into(),
+        at(10_000),
+    );
+    notifications.push("New card", SECOND, "Falinks 5d7f69ab".into(), at(11_500));
 
     assert_eq!(due(&mut notifications, 12_999), None);
     assert_eq!(
@@ -138,6 +144,7 @@ fn notices_within_3_seconds_of_the_first_give_one_notification() {
     // A later notice starts its own.
     notifications.push(
         "Worker failed",
+        SECOND,
         "Falinks 5d7f69ab · Implement #355".into(),
         at(21_000),
     );
@@ -150,10 +157,45 @@ fn notices_within_3_seconds_of_the_first_give_one_notification() {
     );
 }
 
+/// Notices pushed, each its title and session.
+type Pushed<'a> = &'a [(&'a str, &'a str)];
+
+/// A notification of one notice names its session, so that pressing it selects that session; notices combined into one
+/// name none (spec #873). A row is the notices pushed 1 second apart, the sessions still needing Daniel, and the session
+/// the notification names.
+#[test]
+fn a_notification_names_its_session_when_it_is_one_notice() {
+    let rows: [(Pushed, &[&str], Option<&str>); 4] = [
+        (&[("Worker failed", FIRST)], &[], Some(FIRST)),
+        (&[("Needs you", SECOND)], &[SECOND], Some(SECOND)),
+        // The needs-you no longer needs Daniel when it is due, so one notice is left.
+        (
+            &[("Needs you", SECOND), ("Worker failed", FIRST)],
+            &[],
+            Some(FIRST),
+        ),
+        (&[("Worker failed", FIRST), ("Your turn", FIRST)], &[], None),
+    ];
+    for (pushed, needing, named) in rows {
+        let mut notifications = Notifications::default();
+        for (i, (title, session)) in pushed.iter().enumerate() {
+            let now = at(10_000 + 1_000 * i as u64);
+            match *title {
+                "Needs you" => notifications.push_needs_you(session, String::new(), now),
+                "Your turn" => notifications.push_your_turn(session, String::new(), now),
+                title => notifications.push(title, session, String::new(), now),
+            }
+        }
+        let due = notifications.due(at(14_000), || false, |id| needing.contains(&id), Vec::new);
+        let notification = due.notification.expect("a notification");
+        assert_eq!(notification.session.as_deref(), named, "{pushed:?}");
+    }
+}
+
 #[test]
 fn a_focused_window_gets_no_notification() {
     let mut notifications = Notifications::default();
-    notifications.push("New card", "Falinks e3b1c7a2".into(), at(10_000));
+    notifications.push("New card", FIRST, "Falinks e3b1c7a2".into(), at(10_000));
 
     // Daniel is looking at the list, so the notice is dropped, not held for later.
     assert_eq!(
@@ -190,6 +232,7 @@ fn needs_you_notification(upto: usize) -> Option<(String, String)> {
     notifications
         .due(at(4_000), || false, needs_you, Vec::new)
         .notification
+        .map(|n| (n.title, n.body))
 }
 
 #[test]
@@ -229,7 +272,9 @@ fn your_turn_due(stopped: &[&str], focused: bool) -> Due {
 
 /// The notification of `your_turn_due`.
 fn your_turn_notification(stopped: &[&str], focused: bool) -> Option<(String, String)> {
-    your_turn_due(stopped, focused).notification
+    your_turn_due(stopped, focused)
+        .notification
+        .map(|n| (n.title, n.body))
 }
 
 #[test]

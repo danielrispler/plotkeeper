@@ -143,7 +143,7 @@ pub fn tell(app: &App, notice: Notice, session_id: &str, agent: Option<&str>) {
     let body = app.core().notice_body(session_id, agent);
     let mut notices = app.notices();
     match notice {
-        Notice::Titled(title) => notices.push(title, body, uptime()),
+        Notice::Titled(title) => notices.push(title, session_id, body, uptime()),
         Notice::NeedsYou => notices.push_needs_you(session_id, body, uptime()),
         Notice::YourTurn => notices.push_your_turn(session_id, body, uptime()),
     }
@@ -472,11 +472,17 @@ fn notify(app: &App) {
         drop(studio);
         on_screen
     });
-    if let Some((title, body)) = due.notification {
-        // The page shows it as a browser notification, when no tab of it is visible and focused (#331).
+    if let Some(notification) = due.notification {
+        // The page shows it as a browser notification, when no tab of it is visible and focused (#331), and pressing
+        // it selects its session, when it names one (spec #873).
+        let studio_core::Notification {
+            title,
+            body,
+            session,
+        } = notification;
         app.events.emit(
             "notification",
-            serde_json::json!({ "title": title, "body": body }),
+            serde_json::json!({ "title": title, "body": body, "session": session }),
         );
     }
     if !due.finished.is_empty() {

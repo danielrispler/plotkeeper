@@ -5,11 +5,12 @@ use std::time::Duration;
 /// 3 seconds, a starting guess for "a few seconds" (danielrispler/Falinks#369, decision 22 and Further Notes).
 const COMBINE: Duration = Duration::from_secs(3);
 
-/// A notice not shown yet: its title and body, and for "needs you" or "your turn" the session it is
-/// about.
+/// A notice not shown yet: its title and body, the session it is about, and that session again for "needs you" or
+/// "your turn".
 struct Pending {
     title: String,
     body: String,
+    session: String,
     needs_you: Option<String>,
     your_turn: Option<String>,
 }
@@ -45,34 +46,59 @@ pub enum Sound {
     YourTurn,
 }
 
-/// What `Notifications::due` gives the shell: a notification, as its title and body, a sound, and
-/// the sessions whose turn ended off screen in a focused window, for the window's toast.
+/// What `Notifications::due` gives the shell: a notification, a sound, and the sessions whose turn ended off screen in a
+/// focused window, for the window's toast.
 #[derive(Debug, Default, PartialEq)]
 pub struct Due {
-    pub notification: Option<(String, String)>,
+    pub notification: Option<Notification>,
     pub sound: Option<Sound>,
     pub finished: Vec<String>,
 }
 
+/// A notification: its title and body, and the session it is about when it is one notice, so that pressing it selects
+/// that session (spec #873); `None` for notices combined into one.
+#[derive(Debug, PartialEq)]
+pub struct Notification {
+    pub title: String,
+    pub body: String,
+    pub session: Option<String>,
+}
+
 impl Notifications {
-    pub fn push(&mut self, title: &str, body: String, now: Duration) {
-        self.queue(title, body, None, None, now);
+    /// A notice titled `title` on session `session_id`.
+    pub fn push(&mut self, title: &str, session_id: &str, body: String, now: Duration) {
+        self.queue(title, session_id, body, None, None, now);
     }
 
     /// A "needs you" notice on session `session_id`, which shows only if the session still needs
     /// Daniel when it is due (danielrispler/Falinks#434, decision 27).
     pub fn push_needs_you(&mut self, session_id: &str, body: String, now: Duration) {
-        self.queue("Needs you", body, Some(session_id.into()), None, now);
+        self.queue(
+            "Needs you",
+            session_id,
+            body,
+            Some(session_id.into()),
+            None,
+            now,
+        );
     }
 
     /// A "your turn" notice on session `session_id` (danielrispler/Falinks#517, decision 6).
     pub fn push_your_turn(&mut self, session_id: &str, body: String, now: Duration) {
-        self.queue("Your turn", body, None, Some(session_id.into()), now);
+        self.queue(
+            "Your turn",
+            session_id,
+            body,
+            None,
+            Some(session_id.into()),
+            now,
+        );
     }
 
     fn queue(
         &mut self,
         title: &str,
+        session: &str,
         body: String,
         needs_you: Option<String>,
         your_turn: Option<String>,
@@ -85,12 +111,13 @@ impl Notifications {
         self.pending.push(Pending {
             title,
             body,
+            session: session.into(),
             needs_you,
             your_turn,
         });
     }
 
-    /// The notification due at `now`, as its title and body: the pending notices, once `COMBINE`
+    /// The notification due at `now`: the pending notices, once `COMBINE`
     /// has passed since the first, less the "needs you" ones whose session `needs_you` says no
     /// longer needs Daniel. A focused window drops them, since Daniel sees the list; a "your turn"
     /// on a session `on_screen` does not name goes to the window's toast instead, as `finished`.
@@ -159,13 +186,21 @@ impl Notifications {
                 finished,
             };
         }
-        let pending: Vec<(String, String)> =
-            pending.into_iter().map(|p| (p.title, p.body)).collect();
         let notification = Some(match &pending[..] {
-            [one] => one.clone(),
+            [one] => Notification {
+                title: one.title.clone(),
+                body: one.body.clone(),
+                session: Some(one.session.clone()),
+            },
             many => {
-                let lines: Vec<String> = many.iter().map(|(t, b)| format!("{t}: {b}")).collect();
-                (format!("{} notices", many.len()), lines.join("\n"))
+                let lines: Vec<String> = (many.iter())
+                    .map(|p| format!("{}: {}", p.title, p.body))
+                    .collect();
+                Notification {
+                    title: format!("{} notices", many.len()),
+                    body: lines.join("\n"),
+                    session: None,
+                }
             }
         });
         Due {

@@ -146,6 +146,7 @@ impl Adapter {
         event.studio_pid = raw["studio_pid"]
             .as_u64()
             .and_then(|p| u32::try_from(p).ok());
+        event.studio_terminal = serde_json::from_value(raw["studio_terminal"].clone()).ok();
         event.studio_turn_start = strings(&raw["studio_turn_start"]);
         event.studio_turn_end = strings(&raw["studio_turn_end"]);
         event.studio_touched_roots = (raw["studio_touched_roots"].as_array()).map(|roots| {
@@ -385,6 +386,7 @@ fn frame(conversation: &Conversation, session: String, at: u64) -> Event {
         prompt_id: None,
         studio_received_ms: at,
         studio_pid: None,
+        studio_terminal: None,
         studio_turn_start: BTreeMap::new(),
         studio_turn_end: BTreeMap::new(),
         studio_touched_roots: None,

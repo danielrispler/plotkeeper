@@ -29,6 +29,10 @@ pub struct Session {
     /// could not tell, and then it never ends by a dead process (#330).
     #[serde(default)]
     pub pid: Option<u32>,
+    /// The terminal it runs in, `studio_terminal` of its latest event that has one, so a resumed session in another
+    /// terminal moves with it; `None` when its hook recorded none (spec #873).
+    #[serde(default)]
+    pub terminal: Option<crate::Terminal>,
     /// Daniel's name for it, from the studio's latest rename line in the log (danielrispler/Falinks#469); `None` for its
     /// folder's.
     pub name: Option<String>,

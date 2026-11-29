@@ -164,6 +164,8 @@ fn a_due_notice_goes_to_the_page_as_an_event_only_while_it_is_unfocused() {
     let sent = sink.take("notification");
     assert_eq!(sent.len(), 1, "no tab is focused: the page is told");
     assert_eq!(sent[0]["title"], "A card is ready");
+    // Its session, so that pressing it selects that session (spec #873).
+    assert_eq!(sent[0]["session"], FIRST);
 
     sink.focused.store(true, Ordering::Release);
     tell(&app, Notice::Titled("Another"), FIRST, None);

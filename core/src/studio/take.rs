@@ -200,6 +200,9 @@ impl Take<'_> {
         if event.studio_pid.is_some() {
             session.pid = event.studio_pid;
         }
+        if let Some(terminal) = &event.studio_terminal {
+            session.terminal = Some(terminal.clone().named());
+        }
         if let Some(mode) = event.permission_mode() {
             session.permission_mode = Some(mode.into());
         }
