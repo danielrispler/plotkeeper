@@ -4,10 +4,12 @@ import { readFileSync } from "node:fs";
 import type { Fixture } from "./base.ts";
 import type { MapDraft, SummaryLine } from "../../ui/types.ts";
 import { group, mapBaseOf, verdict } from "./fixtures-map.ts";
-import { at, busyPlace, mapState, session } from "./fixtures-shared.ts";
+import { at, busyPlace, busySessions, mapState, session } from "./fixtures-shared.ts";
 
-// The repository's map, read when the fixture is built, so the picture follows it.
-const realMap = readFileSync(new URL("../../system-map.json", import.meta.url), "utf8");
+// The repository's map, read when the fixtures are built, so the README's pictures follow it.
+export const realMap = readFileSync(new URL("../../system-map.json", import.meta.url), "utf8");
+// The README pictures' size: `npm run snap:readme` draws them at it, and `snap:all` draws these fixtures at it.
+export const readmeSize = "1400x800";
 type RealMap = { parts: { id: string; zone?: string }[]; zones: { id: string }[]; actors: { id: string }[] };
 
 // The hero's hand-set spots for the top level: a part outside every zone, a zone and an actor. A new one of these has none, and the script fails.
@@ -16,6 +18,9 @@ const heroSpots: Record<string, [number, number]> = {
   window: at(290, 400), "server-crate": at(580, 400), understanding: at(870, 400), writer: at(1075, 400),
   "npm-package": at(290, 610), "map-engine": at(580, 610), workbench: at(870, 610), github: at(1075, 610),
 };
+
+// The busy sessions with one that needs you (story 4): Ship PR 286, on Hook. The brief GIF shows them too.
+export const readmeSessions = () => busySessions().filter((one) => one.id !== "s6");
 
 /** The README hero: the real map with its zone closed, and the busy sessions on it. */
 const readmeHero = (): Fixture => {
@@ -32,17 +37,22 @@ const readmeHero = (): Fixture => {
         if (!zone) log("snap:fail the zone " + id + " is not drawn closed");
         else if (zone.querySelector(".plate-count")?.textContent !== count + (count === 1 ? " part" : " parts")) log("snap:fail " + id + " counts " + zone.querySelector(".plate-count")?.textContent + ", the map has " + count);
       }
-      for (const node of document.querySelectorAll("#map .plate-name, #map .plate-caption, #map .plate-count, #map .actor")) if (node.scrollWidth > node.clientWidth) log("snap:fail a caption is cut short: " + node.textContent);
+      for (const node of document.querySelectorAll("#map .plate-name, #map .plate-caption, #map .plate-count, #map .actor")) if (node.scrollWidth > node.clientWidth || node.scrollHeight > node.clientHeight) log("snap:fail a caption is cut short: " + node.textContent);
+      // One "needs you" (story 4): the top bar's chip and one session row.
+      const chip = document.getElementById("needs-you").textContent;
+      const asking = [...document.querySelectorAll("#groups .session-row")].filter((row) => row.textContent.includes("Needs you")).length;
+      if (chip !== "1 needs you" || asking !== 1) log("snap:fail the hero shows " + JSON.stringify(chip) + " and " + asking + " Needs you rows, not one");
       frame("on the readme hero");
       checkColours("on the readme hero");
       log("base ok");`, {
     map_state: mapState({ source: realMap, fog: { understanding: "thin" }, user: { tiers: {}, positions: heroSpots } }),
     map_place: busyPlace("server"),
+    sessions: readmeSessions(),
   });
 };
 
 // The Spotlit still's spots: the rail covers the left of the map, so the parts the picture is about, Window and the closed zone, sit in the middle columns.
-const spotSpots: Record<string, [number, number]> = {
+const spotlitSpots: Record<string, [number, number]> = {
   ...heroSpots, plugins: at(290, 190), "npm-package": at(290, 400), workbench: at(290, 610),
   hook: at(580, 190), window: at(580, 400), "map-engine": at(580, 610),
   core: at(870, 190), "server-crate": at(870, 400), understanding: at(870, 610),
@@ -73,10 +83,10 @@ const readmeSpotlit = (): Fixture => {
   const sessions = [
     zones,
     session("s2", "Ship PR 286", "needs_you", { turns: [turn("t3", 30, 5, "hook/src/main.rs")] }),
-    session("s3", "#841 · Zone marks", "running"),
+    session("s3", "#843 · Zone marks", "running"),
     session("s4", "#55 · Delete default", "your_turn"),
   ];
-  const f = mapBaseOf(`
+  const page = mapBaseOf(`
       const map = document.querySelector("#map .map-canvas");
       if (!map) return log("snap:fail the page did not open on a map");
       const headline = document.querySelector(".now-turn .headline-text")?.textContent;
@@ -96,21 +106,21 @@ const readmeSpotlit = (): Fixture => {
       checkColours("on the spotlit session");
       frame("on the spotlit session");
       log("base ok");`, {
-    map_state: mapState({ source: realMap, fog: { understanding: "thin" }, user: { tiers: {}, positions: spotSpots } }),
+    map_state: mapState({ source: realMap, fog: { understanding: "thin" }, user: { tiers: {}, positions: spotlitSpots } }),
     map_place: spotPlace,
     turn_summary: { __by: "id", values: Object.fromEntries(["t1", "t2", "t3"].map((id) => [id, { summary: { summary: spotHeadline, headline: spotHeadline, lines: spotLines } }])) },
     select: { __by: "id", values: Object.fromEntries(sessions.map((s) => [s.id, { session: s, agent: null }])) },
   });
-  return { ...f, sessions, selected: { session: zones, agent: null } };
+  return { ...page, sessions, selected: { session: zones, agent: null } };
 };
 
 // First map's review screen on this repository's own map, as if it had none: the real parts, captions, purposes and zone, every writer and reviewer answered.
 const readmeFirstMap = (): Fixture => {
-  const map: RealMap & { parts: { id: string; zone?: string }[] } = JSON.parse(realMap);
+  const map: RealMap = JSON.parse(realMap);
   const parts = map.parts.map((part) => part.id);
   const zone = map.zones[0].id;
-  const outside = parts.filter((id) => !map.parts.find((part) => part.id === id)?.zone);
-  const inside = parts.filter((id) => !outside.includes(id));
+  const outside = map.parts.filter((part) => !part.zone).map((part) => part.id);
+  const inside = map.parts.filter((part) => part.zone).map((part) => part.id);
   const draft: MapDraft = {
     map: JSON.stringify(map),
     groups: [group(outside, "done"), group(inside, "done"), { parts: [], zones: [zone], state: "done", why: null, redraft: false }],
@@ -124,24 +134,38 @@ const readmeFirstMap = (): Fixture => {
         if (!screen.querySelector('.map-drafting-part[data-id="' + id + '"]')) log("snap:fail " + id + " has no card on the review screen");
         if (!document.querySelector('#map .map-drafting [data-id="' + id + '"]')) log("snap:fail " + id + " is not drawn on the review screen");
       }
-      // The camera: the draft canvas fits itself when Chrome lays it out, which a snap's Chrome rarely does, so the picture frames the plates here, whole and filling the canvas.
+      // The camera. The canvas fits itself, at the map's least zoom, which cuts this map's plates off, at its first layout after it changes
+      // size; in a snap's Chrome that is often only the screenshot, where Chrome also makes the page its picture's size. So the canvas takes
+      // its height in the picture now, and the plates are framed whole, filling it, by a stylesheet rule that outranks the transform its fit
+      // writes inline.
       {
         const canvas = document.querySelector("#map .map-scan-canvas");
-        const world = canvas.querySelector(".map-world");
-        const [, tx, ty, scale] = /translate\\(([-\\d.]+)px, ([-\\d.]+)px\\) scale\\(([\\d.]+)\\)/.exec(world.style.transform) ?? [null, 0, 0, 1];
+        canvas.style.height = canvas.clientHeight + outerHeight - innerHeight + "px";
+        const framing = document.createElement("style");
+        const frame = (transform) => (framing.textContent = "#map .map-scan-canvas .map-world { transform-origin: 0 0 !important; transform: " + transform + " !important; }");
+        frame("none");
+        document.head.append(framing);
         const area = canvas.getBoundingClientRect();
-        const boxes = [...world.querySelectorAll(".plate:not(.zone-frame .plate), .zone-frame")].map((node) => node.getBoundingClientRect());
-        const [x0, y0, x1, y1] = [Math.min(...boxes.map((b) => b.left)), Math.min(...boxes.map((b) => b.top)), Math.max(...boxes.map((b) => b.right)), Math.max(...boxes.map((b) => b.bottom))].map((v, i) => (v - (i % 2 ? area.top : area.left) - (i % 2 ? +ty : +tx)) / +scale);
+        const boxes = [...canvas.querySelectorAll(".map-world .plate:not(.zone-frame .plate), .map-world .zone-frame")].map((node) => node.getBoundingClientRect());
+        const [x0, x1] = [Math.min(...boxes.map((b) => b.left)), Math.max(...boxes.map((b) => b.right))].map((x) => x - area.left);
+        const [y0, y1] = [Math.min(...boxes.map((b) => b.top)), Math.max(...boxes.map((b) => b.bottom))].map((y) => y - area.top);
         const gutter = 40;
         const fit = Math.min((area.width - 2 * gutter) / (x1 - x0), (area.height - 2 * gutter) / (y1 - y0));
-        world.style.transformOrigin = "0 0";
-        world.style.setProperty("transform", "translate(" + ((area.width - fit * (x0 + x1)) / 2) + "px, " + ((area.height - fit * (y0 + y1)) / 2) + "px) scale(" + fit + ")");
-        // The canvas's own fit runs again at its next resize and would undo this: its assignments to the transform are ignored from here.
-        Object.defineProperty(world.style, "transform", { set() {}, get: () => world.style.getPropertyValue("transform") });
-        await wait(600);
+        frame("translate(" + (area.width - fit * (x0 + x1)) / 2 + "px, " + (area.height - fit * (y0 + y1)) / 2 + "px) scale(" + fit + ")");
       }
-      // Every plate lies whole on the visible canvas: inside it, and clear of the review panel over its right.
+      // Every plate lies whole on the canvas as the picture has it: inside it, and clear of the review panel over its right. So the canvas
+      // already has its height in the picture, where the page is \`outerHeight - innerHeight\` taller.
       const room = document.querySelector("#map .map-scan-canvas").getBoundingClientRect();
+      const pictured = document.querySelector("#map .map-scan").getBoundingClientRect().bottom + outerHeight - innerHeight;
+      if (Math.abs(room.bottom - pictured) > 1) log("snap:fail the canvas ends at " + Math.round(room.bottom) + " px, not at " + Math.round(pictured) + " as in the picture");
+      // The frame holds against the canvas's own fit, which writes the world's transform inline, as here.
+      {
+        const world = document.querySelector("#map .map-scan-canvas .map-world");
+        const [framed, was] = [getComputedStyle(world).transform, world.style.transform];
+        world.style.transform = "translate(0px, 0px) scale(1)";
+        if (getComputedStyle(world).transform !== framed) log("snap:fail the canvas's own fit undoes the frame: " + getComputedStyle(world).transform + ", not " + framed);
+        world.style.transform = was;
+      }
       const panelBox = document.querySelector("#map .map-drafting-panel").getBoundingClientRect();
       for (const plate of document.querySelectorAll("#map .map-drafting .plate[data-id]")) {
         const box = plate.getBoundingClientRect();

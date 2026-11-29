@@ -2,6 +2,10 @@
 // These tests need no Chrome. Run: `npm test`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import vm from "node:vm";
 import { chromeFailure, consoleLines, failed, headSource, snapPage, stubSource } from "../../scripts/snap/page.mjs";
 import { fixtures } from "../../scripts/snap/fixtures.ts";
@@ -234,11 +238,7 @@ test("a map brief fixture that never printed its ok line fails: Chrome's time bu
 
 // snap run end to end against a stand-in Chrome (`CHROME`): one that never ends, one that ends without writing the screenshot, and
 // one slow to tear down after writing it (#413).
-const runSnap = async (chromeBody, env = {}, fixture = "mapBusy") => {
-  const { mkdtempSync, writeFileSync, chmodSync } = await import("node:fs");
-  const { tmpdir } = await import("node:os");
-  const { join } = await import("node:path");
-  const { spawnSync } = await import("node:child_process");
+const runSnap = (chromeBody, env = {}, fixture = "mapBusy") => {
   const dir = mkdtempSync(join(tmpdir(), "snap-fake-chrome-"));
   const chrome = join(dir, "chrome");
   writeFileSync(chrome, `#!/bin/sh\n${chromeBody}\n`);
@@ -295,8 +295,7 @@ test("a page that logged snap:fail still fails when Chrome is ended at its scree
 });
 
 // Chrome's DevTools port opens only for a fixture that asks for real input (#454): real pointer or real keys.
-test("Chrome runs with its DevTools port for real keys or a frames folder, and without it for a fixture with neither, one that calls the frame helper included", async () => {
-  const { readFileSync } = await import("node:fs");
+test("Chrome runs with its DevTools port for real keys or a frames folder, and without it for a fixture with neither, one that calls the frame helper included", async (t) => {
   // A stand-in Chrome that writes its arguments as the screenshot, and logs the demos' ok lines.
   const argsAsShot = `for a in "$@"; do case "$a" in --screenshot=*) out="\${a#--screenshot=}";; esac; done
 echo '[1124/103501.828596:INFO:CONSOLE:61] "keys ok", source: http://127.0.0.1:1/index.html (61)' >&2
@@ -307,10 +306,8 @@ echo "1 bytes written to file $out" >&2`;
   const runSnapOut = {};
   // Rows: a fixture, its SNAP_FRAMES folder (or none), and whether the port opens. A frames folder opens it for any fixture (frame mode, spec #893);
   // a fixture that calls the frame helper (`snapFrames`) does not open it without one.
-  const { mkdtempSync } = await import("node:fs");
-  const { tmpdir } = await import("node:os");
-  const { join } = await import("node:path");
   const frames = mkdtempSync(join(tmpdir(), "snap-frames-"));
+  t.after(() => rmSync(frames, { recursive: true, force: true }));
   /** @type {{ row: string; fixture: string; folder: string | null; opens: boolean }[]} */
   const rows = [
     { row: "mapBusy", fixture: "mapBusy", folder: null, opens: false },
@@ -328,24 +325,31 @@ echo "1 bytes written to file $out" >&2`;
 });
 
 // The page's frame helper (spec #893): without a frames folder it resolves at once and asks snap for nothing; with one it starts the frame
-// with its hold, then asks until the frame is written.
+// with its hold, then asks until the frame is written. The page snap writes (`snapPage`) passes its frames option on to the stub.
 test("__snapFrame resolves at once without a frames folder, and with one starts the frame and waits until it is written", async () => {
-  const asked = [];
-  const run = async (options) => {
-    asked.length = 0;
+  // The stub's script out of the page snap writes, from an index that is only the module script's tag.
+  const pageStub = (options) => /<script>([\s\S]*?)<\/script>/.exec(snapPage('<script type="module"', {}, options))[1];
+  const framed = ["/__snap/frame-start?hold=1500", "/__snap/frame", "/__snap/frame", "/__snap/frame"];
+  /** @type {{ row: string; source: string; asked: string[] }[]} */
+  const rows = [
+    { row: "the stub with no options", source: stubSource({}), asked: [] },
+    { row: "the stub without frames", source: stubSource({}, { frames: false }), asked: [] },
+    { row: "the stub with frames", source: stubSource({}, { frames: true }), asked: framed },
+    { row: "the page without frames", source: pageStub({ frames: false }), asked: [] },
+    { row: "the page with frames", source: pageStub({ frames: true }), asked: framed },
+  ];
+  for (const { row, source, asked: expected } of rows) {
+    const asked = [];
     const answers = [202, 202, 200];
     const fetch = (url) => {
       asked.push(String(url));
       return Promise.resolve({ ok: true, status: String(url).includes("frame-start") ? 200 : answers.shift() });
     };
     const window = { fetch };
-    vm.runInNewContext(stubSource({}, options), { window, Date, setTimeout, URLSearchParams });
+    vm.runInNewContext(source, { window, Date, setTimeout, URLSearchParams, addEventListener: () => {} });
     await window.__snapFrame(1500);
-    return [...asked];
-  };
-  assert.deepEqual(await run({}), []);
-  assert.deepEqual(await run({ frames: false }), []);
-  assert.deepEqual(await run({ frames: true }), ["/__snap/frame-start?hold=1500", "/__snap/frame", "/__snap/frame", "/__snap/frame"]);
+    assert.deepEqual(asked, expected, row);
+  }
 });
 
 // CI renders the fixtures in two jobs (#432): `snap:all --shard=i/n` takes every n-th fixture from the i-th.
