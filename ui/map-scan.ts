@@ -156,7 +156,9 @@ function layout(doc: Doc) {
 
 /**
  * `doc`'s plates, each made by `plateOf`, each zone's open frame round its parts' plates (spec #855), its header made by `frameOf`, and the
- * lines, fitted to a canvas now and again whenever the canvas changes size; `menu`, a popover the canvas holds, is closed by a fit. The
+ * lines, fitted to a canvas as soon as the caller has put it in the page, in the same task, and again whenever the canvas changes size;
+ * `menu`, a popover the canvas holds, is closed by a fit that moves the plates. Fitted on its first frame instead, a canvas drawn by an
+ * edit could close the actions opened on it before that frame, which snap's Chrome may draw late (`mapScanDissolved`). The
  * scan's grey plates and the Map draft's (#763) are placed the same way, afresh on each draw, a zone's parts on its grid at the Map view's
  * open-frame geometry, and each line ends at the frame of a zone it leaves, as the Map view's open zones' lines do. A frame is a
  * `.zone-frame` this sizes and places, its `data-id` and its `data-key` (`frame <zone id>`) the zone's, so a patch keeps it by zone; it
@@ -202,7 +204,12 @@ export function plateCanvas(doc: Doc, plateOf: (part: Part) => HTMLElement, fram
     const spot = at[id];
     return spot ? [{ ...spot, ...size(id) }] : [];
   });
+  let fitted = "";
   const fit = () => {
+    // A resize observer's first call, for the size the canvas was fitted to as it was drawn, moves nothing.
+    const now = `${canvas.clientWidth}x${canvas.clientHeight}`;
+    if (now === fitted) return;
+    fitted = now;
     if (menu?.matches(":popover-open")) menu.hidePopover();
     if (!boxes.length) return;
     const box = {
@@ -215,6 +222,10 @@ export function plateCanvas(doc: Doc, plateOf: (part: Part) => HTMLElement, fram
   };
   const resized = new ResizeObserver(() => (canvas.isConnected ? fit() : resized.disconnect()));
   resized.observe(canvas);
+  // The caller puts the canvas in the page in the task that drew it: fitted then, before any frame or press.
+  queueMicrotask(() => {
+    if (canvas.isConnected) fit();
+  });
   return canvas;
 }
 
