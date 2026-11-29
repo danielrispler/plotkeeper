@@ -28,6 +28,7 @@ test("a question's answer is its choices; a plan's and a permission's is their v
 test("an answered plan's line: approved in auto mode, reviewing edits or in the terminal; sent back with its note's first line", () => {
   /** @type {Decision} */
   const plan = { call: "toolu_1", agent: null, tool: "ExitPlanMode", input: { plan: "# Rows" }, answer: "allow", at, source: "card", mode: null, message: null };
+  /** @type {(Pick<Decision, "answer" | "source" | "mode" | "message"> & { line: string })[]} */
   const rows = [
     { answer: "allow", source: "card", mode: "auto", message: null, line: "Approved · auto mode" },
     { answer: "allow", source: "card", mode: "review", message: null, line: "Approved · you review edits" },

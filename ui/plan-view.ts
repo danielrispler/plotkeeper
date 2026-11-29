@@ -49,7 +49,7 @@ export function startPlanView(given: PlanViewDeps) {
 }
 
 // The selected session's answered plans, oldest first (the decisions come with its cards).
-export const planDecisions = (): Decision[] =>
+const planDecisions = (): Decision[] =>
   studio.cards.decisions.filter((decision) => askKind(decision.tool) === "plan").sort((a, b) => a.at - b.at);
 
 /** Opens an answered plan of `session` read-only: `decision`, or the latest one. */
