@@ -103,3 +103,40 @@ fn a_tree_with_more_untracked_bytes_than_its_cap_is_not_recorded() {
     assert_eq!(capped, None);
     assert!(within.is_some());
 }
+
+// A same-size edit within the stat cache's timestamp of the last `add` must reach the tree, as git's
+// racy-clean check gives the real index: the scratch copy keeps the index's mtime (the failing
+// `harness_trees` case on Linux CI, PR #926). macOS's `fs::copy` keeps it anyway, so this fails
+// without the fix only on Linux.
+#[test]
+fn a_same_size_edit_with_the_indexed_mtime_is_in_the_tree() {
+    let dir = repo("racy");
+    // The rewrite changes the file's ctime; Linux CI's git compares it only to the second, which
+    // ignoring it here stands for.
+    git(&dir, &["config", "core.trustctime", "false"]);
+    let file = dir.join("calc.py");
+    fs::write(&file, "return a - b\n").unwrap();
+    git(&dir, &["add", "."]);
+    git(&dir, &["commit", "-qm", "init"]);
+    let indexed = fs::metadata(&file).unwrap().modified().unwrap();
+    fs::write(&file, "return a + b\n").unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&file)
+        .unwrap()
+        .set_modified(indexed)
+        .unwrap();
+    // The index is no older than the entry, as when the edit lands in the second of the commit.
+    let index = fs::File::options()
+        .write(true)
+        .open(dir.join(".git/index"))
+        .unwrap();
+    index.set_modified(indexed).unwrap();
+
+    let (_, tree) = record_tree(&dir).expect("a tree");
+
+    let committed = git(&dir, &["rev-parse", "HEAD^{tree}"]);
+    // Cleanup: a leftover temp file fails no test.
+    fs::remove_dir_all(&dir).ok();
+    assert_ne!(tree, committed);
+}
