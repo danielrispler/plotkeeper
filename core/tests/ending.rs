@@ -263,3 +263,25 @@ fn a_stale_end_written_before_the_session_had_been_quiet_a_day_is_ignored() {
     let studio = Studio::replayed(&lines);
     assert_eq!(studio.session(SESSION).unwrap().state, State::Running);
 }
+
+#[test]
+fn a_stale_end_adds_no_work_time_though_a_replay_never_ticked_the_session_idle() {
+    let mut lines = vec![started(SESSION, None), prompt(SESSION, START + 1, None)];
+    let before = Studio::replayed(&lines)
+        .session(SESSION)
+        .unwrap()
+        .work
+        .agent_ms;
+    lines.push(event(
+        SESSION,
+        "SessionEnd",
+        START + 1 + DAY,
+        json!({ "reason": "stale" }),
+    ));
+    let after = Studio::replayed(&lines)
+        .session(SESSION)
+        .unwrap()
+        .work
+        .agent_ms;
+    assert_eq!(after, before);
+}

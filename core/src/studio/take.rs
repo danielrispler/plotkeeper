@@ -220,7 +220,10 @@ impl Take<'_> {
     /// the workers that failed or were promoted by it.
     fn track(&mut self, own_id: &str, continues: bool, command: Option<&str>) -> Before {
         let (session, event) = (&mut *self.session, self.event);
-        let working = session.state == State::Running;
+        // A replay never ticked a quiet session idle, so its stale end must not count the day it was
+        // quiet as work (#854).
+        let working =
+            session.state == State::Running && !event.has(|h| matches!(h, Happened::EndedStale));
         session.work.passes(event.studio_received_ms, working);
         let phases = session.work.phases.len();
         // The old id of a fork goes on sending late events, but the fork is what `--resume` takes.
