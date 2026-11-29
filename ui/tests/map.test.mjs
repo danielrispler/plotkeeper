@@ -460,12 +460,24 @@ test("the loose files are offered by top-level folder, a folder with no code sug
   assert.deepEqual(ignoredFolders({ map: JSON.stringify({ parts: [] }), ignore_candidates: [] }), []);
 });
 
-test("the copy-prompt carries the skeleton and says where to write the map and which check to pass", () => {
-  const skeleton = JSON.stringify({ version: 2, parts: [{ id: "app", paths: ["src/app/"] }], links: [] });
-  const prompt = scanPrompt(skeleton);
-  assert.ok(prompt.includes(JSON.stringify(JSON.parse(skeleton), null, 2)), prompt);
-  assert.match(prompt, /system-map\.json at the root of this repository's main checkout/);
-  assert.match(prompt, /`npx plotkeeper map check`[^.]*until it passes/);
+test("the copy-prompt carries the skeleton, says where to write the map and which check to pass, and asks for the zones' text when it has zones", () => {
+  const flat = { version: 2, parts: [{ id: "app", paths: ["src/app/"] }], links: [] };
+  // A Split made a zone (spec #855): its caption and purpose are the placeholders, written from its parts.
+  const zoned = { ...flat, parts: [{ id: "core", paths: ["src/lib/core/"], zone: "lib" }, { id: "net", paths: ["src/lib/net/"], zone: "lib" }], zones: [{ id: "lib", name: "Lib", caption: "Not yet described", purpose: "Not yet described." }] };
+  const zoneAsk = /For each zone, write a caption of a few words and a purpose of one or two sentences from its parts' names and purposes/;
+  /** @type {[string, object, boolean][]} (case, skeleton, asks for the zones' text) */
+  const cases = [
+    ["no zones", flat, false],
+    ["a zone", zoned, true],
+  ];
+  for (const [name, file, asks] of cases) {
+    const skeleton = JSON.stringify(file);
+    const prompt = scanPrompt(skeleton);
+    assert.ok(prompt.includes(JSON.stringify(JSON.parse(skeleton), null, 2)), name);
+    assert.match(prompt, /system-map\.json at the root of this repository's main checkout/, name);
+    assert.match(prompt, /`npx plotkeeper map check`[^.]*until it passes/, name);
+    assert.equal(zoneAsk.test(prompt), asks, `${name}: ${prompt}`);
+  }
 });
 
 // Zones (spec #834, ticket #839): a part names its zone by id; the map's `zones` list says which zones there are.

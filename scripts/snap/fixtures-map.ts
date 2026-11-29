@@ -1,6 +1,6 @@
 // The Map view: its states, fog and marks, the camera, broken laws, the scrubbed history, the base and its projects.
 
-import type { Ci, MapDraft, MapDraftState, MapReviewItem, MapState } from "../../ui/types.ts";
+import type { Ci, MapDraft, MapDraftState, MapReviewItem, MapScan, MapState } from "../../ui/types.ts";
 import { base, type Fixture } from "./base.ts";
 import { at, briefOf, busyPlace, busySessions, confirmFirst, mapBrief, mapFile, mapOpened, mapScanOf, mapState, pairFile, panelChecks, session, step, storySteps, withSaved } from "./fixtures-shared.ts";
 
@@ -1355,6 +1355,165 @@ export const mapScanSwitch = (): Fixture =>
     if (!body.querySelector(".map-canvas .plate[data-id=shell]")) log("snap:fail the map that appeared is not drawn");
     if (document.getElementById("map-ref").textContent !== "Map not committed yet") log("snap:fail the head says " + document.getElementById("map-ref").textContent);
     log("switch ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_scan: { __delay: 3500, value: mapScanOf() } as never, budget: 9000, snapDone: "switch ok" });
+// The base scan with Lib split by its subfolders (spec #855): a zone, "Lib", of Lib (its own files), Core and Net, beside App and Cli at the
+// top level. App's and Cli's links end in the zone, and the links between its parts are inside it. `zonedPart` is a skeleton part.
+const zonedPart = (id: string, name: string, paths: string[], zone?: string) => ({ id, name, caption: "Not yet described", purpose: "Not yet described.", holds: [], tier: "interface", paths, ...(zone ? { zone } : {}) });
+const zonedSkeleton = {
+  version: 2,
+  extractors: ["typescript-imports", "go-imports"],
+  parts: [zonedPart("app", "App", ["src/app/"]), zonedPart("cli", "Cli", ["src/cli/"]), zonedPart("lib", "Lib", ["src/lib/index.ts"], "src-lib"), zonedPart("core", "Core", ["src/lib/core/"], "src-lib"), zonedPart("net", "Net", ["src/lib/net/"], "src-lib")],
+  actors: [],
+  links: [
+    { id: "app-core", from: "app", to: "core", kind: "import" }, { id: "cli-net", from: "cli", to: "net", kind: "import" },
+    { id: "lib-core", from: "lib", to: "core", kind: "import" }, { id: "net-core", from: "net", to: "core", kind: "import" },
+  ],
+  ignored: [],
+  laws: [],
+  zones: [{ id: "src-lib", name: "Lib", caption: "Not yet described", purpose: "Not yet described." }],
+};
+const zonedScan = (extra: Partial<MapScan> = {}) =>
+  mapScanOf({ map: JSON.stringify(zonedSkeleton), files: { app: 12, cli: 1, lib: 2, core: 18, net: 10 }, splits: { app: ["src/app/api/", "src/app/web/"], core: ["src/lib/core/disk/", "src/lib/core/mem/"] }, ...extra });
+// Back to one part on the zone: Lib holds every path of the zone's parts, and the zone is gone.
+const foldedScan = (() => {
+  const { zones: _, ...map } = zonedSkeleton;
+  const parts = [zonedPart("app", "App", ["src/app/"]), zonedPart("cli", "Cli", ["src/cli/"]), zonedPart("lib", "Lib", ["src/lib/index.ts", "src/lib/core/", "src/lib/net/"])];
+  const links = [{ id: "app-lib", from: "app", to: "lib", kind: "import" }, { id: "cli-lib", from: "cli", to: "lib", kind: "import" }];
+  return mapScanOf({ map: JSON.stringify({ ...map, parts, links }), files: { app: 12, cli: 1, lib: 30 }, splits: {} });
+})();
+/**
+ * The scan screen with one zone (spec #855, "The scan screen"): the zone is an open frame, its name and part count on its header and its
+ * parts' grey plates inside it, at the Map view's open-frame geometry, and the lines from App and Cli end at the frame, none drawn between
+ * its own parts. Split's hint says it makes a zone on a top-level plate and adds parts on a zone's. The header's press opens Back to one
+ * part beside it, which sends `fold` and puts the focus on the merged plate.
+ */
+export const mapScanZone = (): Fixture =>
+  mapBaseOf(`
+    const screen = document.querySelector("#map .map-scan");
+    if (!screen) return log("snap:fail no scan screen: " + document.getElementById("map-body").textContent);
+    const hintText = (node) => document.getElementById(node?.getAttribute("interestfor") ?? node?.getAttribute("data-hint") ?? "")?.textContent;
+    const zoneFrame = screen.querySelector(".zone-frame[data-id='src-lib']");
+    if (!zoneFrame) return log("snap:fail the zone is not drawn as a frame");
+    const head = zoneFrame.querySelector(".zone-head .plate-open");
+    if (head?.querySelector(".plate-name")?.textContent !== "Lib" || head.querySelector(".plate-count")?.textContent !== "3 parts") log("snap:fail the frame's header says " + head?.textContent);
+    // Its parts are plates inside it, on its grid; App and Cli stand outside it.
+    const box = (node) => node.getBoundingClientRect();
+    const within = (inner, outer) => inner.left >= outer.left - 1 && inner.right <= outer.right + 1 && inner.top >= outer.top - 1 && inner.bottom <= outer.bottom + 1;
+    const plates = Object.fromEntries([...screen.querySelectorAll(".plate")].map((p) => [p.dataset.id, p]));
+    if (JSON.stringify(Object.keys(plates)) !== JSON.stringify(["app", "cli", "lib", "core", "net"])) log("snap:fail the plates: " + JSON.stringify(Object.keys(plates)));
+    for (const id of ["lib", "core", "net"]) if (!plates[id] || !within(box(plates[id]), box(zoneFrame))) log("snap:fail " + id + "'s plate is not inside the zone's frame");
+    for (const id of ["app", "cli"]) if (!plates[id] || within(box(plates[id]), box(zoneFrame))) log("snap:fail " + id + "'s plate is inside the zone's frame");
+    if (!(box(plates.lib).bottom <= box(plates.net).top || box(plates.core).bottom <= box(plates.net).top)) log("snap:fail the zone's third part is not on a second row");
+    if (!(box(head).bottom <= box(plates.lib).top)) log("snap:fail the header overlaps the zone's first part");
+    // The lines are rolled up to the frame: one from App and one from Cli, each ending at its rim, none between the zone's parts.
+    const lines = [...screen.querySelectorAll(".map-links line.link")];
+    if (JSON.stringify(lines.map((l) => l.dataset.link)) !== JSON.stringify(["app-core", "cli-net"])) log("snap:fail the scan's lines: " + JSON.stringify(lines.map((l) => l.dataset.link)));
+    const world = screen.querySelector(".map-world");
+    const [w, h] = [parseFloat(zoneFrame.style.width), parseFloat(zoneFrame.style.height)];
+    const [cx, cy] = [parseFloat(zoneFrame.style.left), parseFloat(zoneFrame.style.top)];
+    for (const line of lines) {
+      const [x, y] = [Number(line.getAttribute("x2")), Number(line.getAttribute("y2"))];
+      const onRim = (Math.abs(Math.abs(x - cx) - w / 2) < 1 && Math.abs(y - cy) <= h / 2 + 1) || (Math.abs(Math.abs(y - cy) - h / 2) < 1 && Math.abs(x - cx) <= w / 2 + 1);
+      if (!onRim) log("snap:fail " + line.dataset.link + " does not end at the frame's rim: " + line.outerHTML);
+    }
+    // Everything is fitted to the canvas, once the canvas's first resize has run: snap's Chrome may draw no frame for a while.
+    for (let tries = 0; tries < 40 && !world.style.transform; tries++) await wait(50);
+    if (!world.style.transform.includes("scale")) log("snap:fail the world is not fitted");
+    const area = box(screen.querySelector(".map-scan-canvas"));
+    for (const node of [zoneFrame, ...Object.values(plates)]) if (!within(box(node), area)) log("snap:fail " + (node.dataset.id ?? "a node") + " is cut by the canvas's edge");
+    frame("with a zone");
+    checkColours("with a zone");
+    // Split's hint: a top-level part makes a zone, a zone's part adds parts to it; the label stays.
+    const actionsOf = async (id) => {
+      plates[id].querySelector(".plate-open").click();
+      await wait(100);
+      return screen.querySelector(".map-scan-actions:popover-open");
+    };
+    let menu = await actionsOf("app");
+    let split = [...(menu?.querySelectorAll("button") ?? [])].find((b) => b.dataset.key === "scan split app");
+    if (split?.textContent !== "Split by subfolders") log("snap:fail App's Split is labelled " + split?.textContent);
+    if (hintText(split) !== "Make a zone of src/app/api/ and src/app/web/") log("snap:fail App's Split hint says " + JSON.stringify(hintText(split)));
+    menu?.hidePopover();
+    menu = await actionsOf("core");
+    split = [...(menu?.querySelectorAll("button") ?? [])].find((b) => b.dataset.key === "scan split core");
+    if (split?.textContent !== "Split by subfolders") log("snap:fail Core's Split is labelled " + split?.textContent);
+    if (hintText(split) !== "Make a part of each of src/lib/core/disk/ and src/lib/core/mem/") log("snap:fail Core's Split hint says " + JSON.stringify(hintText(split)));
+    frame("with a zone's part's actions open");
+    menu?.hidePopover();
+    // The header's press opens Back to one part beside it.
+    window.__sent = [];
+    const real = window.fetch;
+    window.fetch = (url, init) => {
+      if (String(url).endsWith("/map_scan_edit")) window.__sent.push(JSON.parse(init.body));
+      return real(url, init);
+    };
+    head.focus();
+    head.click();
+    await wait(100);
+    menu = screen.querySelector(".map-scan-actions:popover-open");
+    if (!menu) return log("snap:fail the header's press opens no actions");
+    if (head.getAttribute("aria-expanded") !== "true") log("snap:fail the header does not say its actions are open");
+    const [headBox, menuBox] = [box(head.closest(".zone-head")), box(menu)];
+    if (Math.abs(menuBox.top - headBox.bottom) > 16 && Math.abs(headBox.top - menuBox.bottom) > 16) log("snap:fail the actions are not beside the header");
+    const fold = menu.querySelector("button[data-key='scan fold src-lib']");
+    if (fold?.textContent !== "Back to one part") return log("snap:fail the zone's actions hold " + menu.textContent);
+    if (hintText(fold) !== "Merge its 3 parts into one") log("snap:fail Back to one part's hint says " + JSON.stringify(hintText(fold)));
+    if (menu.querySelector("select") || [...menu.querySelectorAll("button")].some((b) => b.textContent === "Split by subfolders")) log("snap:fail the zone's actions offer a part's");
+    frame("with the zone's actions open");
+    fold.click();
+    await wait(300);
+    const sent = window.__sent[0];
+    if (sent?.edit?.kind !== "fold" || sent.edit.zone !== "src-lib" || !sent.map?.includes('"src-lib"')) log("snap:fail Back to one part sent " + JSON.stringify(sent));
+    if (menu.matches(":popover-open")) log("snap:fail the actions stay open after Back to one part");
+    if (screen.querySelector(".zone-frame")) log("snap:fail the frame stays after Back to one part");
+    const lib = screen.querySelector(".plate[data-id=lib]");
+    if (lib?.querySelector(".plate-caption")?.textContent !== "src/lib/index.ts +2 · 30 files") log("snap:fail Lib's plate says " + lib?.textContent);
+    if (document.activeElement !== lib?.querySelector(".plate-open")) log("snap:fail focus is not on the merged plate, but on " + document.activeElement?.outerHTML.slice(0, 80));
+    log("base ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_scan: zonedScan(), map_scan_edit: foldedScan });
+// Core merged into App out of the zone: Lib's zone keeps Lib and Net. Then Net merged into Cli leaves Lib alone, and the zone goes.
+const zoneOfTwo = JSON.stringify({
+  ...zonedSkeleton,
+  parts: [zonedPart("app", "App", ["src/app/", "src/lib/core/"]), zonedPart("cli", "Cli", ["src/cli/"]), zonedPart("lib", "Lib", ["src/lib/index.ts"], "src-lib"), zonedPart("net", "Net", ["src/lib/net/"], "src-lib")],
+  links: [{ id: "cli-net", from: "cli", to: "net", kind: "import" }, { id: "lib-app", from: "lib", to: "app", kind: "import" }, { id: "net-app", from: "net", to: "app", kind: "import" }],
+});
+const zoneGone = (() => {
+  const { zones: _, ...map } = zonedSkeleton;
+  const parts = [zonedPart("app", "App", ["src/app/", "src/lib/core/"]), zonedPart("cli", "Cli", ["src/cli/", "src/lib/net/"]), zonedPart("lib", "Lib", ["src/lib/index.ts"])];
+  return JSON.stringify({ ...map, parts, links: [{ id: "cli-app", from: "cli", to: "app", kind: "import" }, { id: "lib-app", from: "lib", to: "app", kind: "import" }] });
+})();
+/**
+ * The one-part rule on the scan screen (spec #855): an edit that leaves a zone with one part removes it, and the card says so in a polite
+ * live region, "Lib had one part left, so it is no longer a zone.", until the next edit, whose answer clears it.
+ */
+export const mapScanDissolved = (): Fixture =>
+  mapBaseOf(`
+    const screen = document.querySelector("#map .map-scan");
+    if (!screen) return log("snap:fail no scan screen");
+    const card = screen.querySelector(".map-scan-card");
+    const region = card.querySelector("[data-key='scan dissolved']");
+    if (region?.getAttribute("aria-live") !== "polite" || region.textContent !== "") return log("snap:fail the card has no quiet polite region before an edit: " + region?.outerHTML);
+    const merge = async (id, into) => {
+      screen.querySelector(".plate[data-id=" + id + "] .plate-open").click();
+      await wait(100);
+      const menu = screen.querySelector(".map-scan-actions:popover-open");
+      menu.querySelector("select").value = into;
+      menu.querySelector("form").requestSubmit();
+      await wait(300);
+    };
+    await merge("net", "cli");
+    if (screen.querySelector(".zone-frame")) log("snap:fail the zone's frame stays once it has one part");
+    const lines = [...region.querySelectorAll("p")].map((p) => p.textContent);
+    if (JSON.stringify(lines) !== JSON.stringify(["Lib had one part left, so it is no longer a zone."])) log("snap:fail the card says " + JSON.stringify(region.textContent));
+    if (card.querySelector("[data-key='scan dissolved']") !== region) log("snap:fail the live region was drawn anew, so it may not be read out");
+    frame("with a zone dissolved");
+    checkColours("with a zone dissolved");
+    await merge("lib", "app");
+    if (region.textContent !== "") log("snap:fail the next edit left the line: " + region.textContent);
+    log("base ok");`, {
+    map_state: mapState({ status: "none", source: null, from: null }),
+    map_scan: zonedScan({ map: zoneOfTwo, files: { app: 30, cli: 1, lib: 2, net: 10 }, splits: {} }),
+    // Each edit's answer by the skeleton it was sent: the first removes the zone, the next removes nothing.
+    map_scan_edit: { __by: "map", values: { [zoneOfTwo]: mapScanOf({ map: zoneGone, dissolved: ["Lib"] }), [zoneGone]: mapScanOf({ map: zoneGone }) } } as never,
+  });
 // First map's Map draft (#753, stories 14-22; ticket #763) on the base scan's three parts. `written` is what the writers gave each part,
 // `draftOf` a draft whose map shows the texts of `landed` (the parts whose writer answered) and `edits`, and `group` one writer group.
 const written: Record<string, { name: string; caption: string; purpose: string }> = {

@@ -11,7 +11,7 @@
 // the fields not being typed in say the Map draft's text again.
 
 import { availability, confirmed, hint, isUnavailable, patch, pressable, text } from "./dom.js";
-import { draftProgress, type DraftStage, type MapDoc, parseMap, partStage, type Tier } from "./map-model.js";
+import { draftProgress, type DraftStage, type MapDoc, parseMap, partStage, type Tier, type Zone } from "./map-model.js";
 import { plateCanvas } from "./map-scan.js";
 import type { MapDraft, MapState } from "./types.js";
 
@@ -80,6 +80,13 @@ function plateOf(part: Part, draft: MapDraft): HTMLElement {
   hint(open, `${part.name}: ${state}\nEdit it in the panel`);
   plate.append(open);
   return plate;
+}
+
+// A zone's frame header on the draft's canvas (spec #855): its name.
+function frameHead(zone: Zone): HTMLElement {
+  const head = text("div", "", "zone-head");
+  head.append(text("span", zone.name, "plate-name"));
+  return head;
 }
 
 // A labelled field of a part's card, saying the Map draft's text, kept in the Map draft once committed.
@@ -272,7 +279,7 @@ export function drawDraft(body: HTMLElement, state: MapState, draft: MapDraft, a
   if (!doc.ok) return false;
   const key = `draft ${state.project}`;
   const parts = doc.parts.map((part) => part.id).join(" ");
-  const canvas = plateCanvas(doc, (part) => plateOf(part, draft));
+  const canvas = plateCanvas(doc, (part) => plateOf(part, draft), frameHead);
   canvas.dataset.parts = parts;
   const panel = panelOf(draft, doc, acts);
   const drawn = body.firstElementChild;

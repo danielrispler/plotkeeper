@@ -3,17 +3,20 @@
 // computed are lines between them, below a card: the title, one line, Draft the map with its recommendation, and two drawers' openers.
 // The Adjust drawer holds the skeleton's optional edits (the folders with no code and the copies to leave out, the loose code to give a part by
 // top-level folder, and the folders left out); the other holds the copy-prompt for another agent. A plate's press opens its
-// Merge into… and Split by subfolders. Each edit goes to the server, which computes the lines again (`map_scan_edit`); its answer redraws the
+// Merge into… and Split by subfolders; a zone (spec #855) is an open frame round its parts' plates, and its header's press opens Back to one
+// part. Each edit goes to the server, which computes the lines again (`map_scan_edit`); its answer redraws the
 // plates and lines and patches the panel in place, so the panel keeps its scroll and its focus. Nothing here is saved: the skeleton is the
 // value `map.ts` holds, the plates are placed afresh on each draw, and the camera only fits them in the canvas. `map-model.ts` holds its words.
 
 import { availability, hint, isUnavailable, patch, pressable, svg, text } from "./dom.js";
 import { fitCamera } from "./map-camera.js";
-import { autoPlace, draftTime, ignoredFolders, languagesLine, linkLines, looseAreas, type LooseArea, type MapDoc, parseMap, plateSize, rimPoint, scanPrompt } from "./map-model.js";
+import { counted, draftTime, frameSize, ignoredFolders, languagesLine, looseAreas, type LooseArea, type MapDoc, openSpots, parseMap, placement, plateSize, rimPoint, rolledLines, scanPrompt, zoneGrid, zoneOf } from "./map-model.js";
 import { copyButton } from "./copy-button.js";
 import type { MapScan, MapState, ScanEdit } from "./types.js";
 
 type Doc = Extract<MapDoc, { ok: true }>;
+type Part = Doc["parts"][number];
+type Zone = Doc["zones"][number];
 /**
  * What the scan screen's presses do: `edit` sends one edit to the server, `redraw` draws the screen again with no edit, and `note` is why the
  * last edit did not apply, or null; `draft`
@@ -26,7 +29,7 @@ const gutter = 32;
 const filesWord = (n: number) => `${n} ${n === 1 ? "file" : "files"}`;
 // "a/, b/ and c/".
 const listed = (items: string[]) => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`);
-// The plate to focus once the next draw is in: a merge's target, or the split part; its plate's key.
+// The plate to focus once the next draw is in: a merge's target, the split part, or a folded zone's merged part; its plate's key.
 let focusAfter: string | null = null;
 // The drawer's control to focus once the next scan is drawn, after a press took the pressed one away: its `data-focus`, or, with none
 // such, the open drawer's Close.
@@ -73,17 +76,36 @@ function plateActions(menu: HTMLElement, doc: Doc, scan: MapScan, id: string, ac
     acts.edit({ kind: "split", part: id });
   });
   split.dataset.key = `scan split ${id}`;
-  availability(split, `Make a part of each of ${listed(into ?? [])}`, into ? null : "Its folders have no subfolders of code to split by");
+  // A part in no zone becomes a zone of its subfolders' parts; a zone's part adds them to its zone (spec #855).
+  const words = id in zoneOf(doc) ? `Make a part of each of ${listed(into ?? [])}` : `Make a zone of ${listed(into ?? [])}`;
+  availability(split, words, into ? null : "Its folders have no subfolders of code to split by");
   nodes.push(split);
+  menu.setAttribute("aria-label", "Change this part");
   menu.replaceChildren(...nodes);
 }
 
+// A zone's actions (spec #855): Back to one part, which merges its parts into its first, the plate the focus goes to.
+function zoneActions(menu: HTMLElement, zone: Zone, parts: Part[], acts: ScanActs) {
+  const fold = pressable(text("button", "Back to one part", "btn small"), null, () => {
+    focusAfter = `scan ${parts[0]?.id}`;
+    menu.hidePopover();
+    acts.edit({ kind: "fold", zone: zone.id });
+  });
+  fold.dataset.key = `scan fold ${zone.id}`;
+  hint(fold, `Merge its ${parts.length} parts into one`);
+  menu.setAttribute("aria-label", "Change this zone");
+  menu.replaceChildren(text("p", zone.name, "map-scan-actions-title"), fold);
+}
+
+// A press that opens actions beside `anchor`: the opener pressed and the press itself.
+type Press = (anchor: HTMLElement, open: HTMLElement, event: MouseEvent) => void;
+
 // A grey plate: its name, its folder (and how many more a merged part has) and file count, on a button that opens its actions.
-function plateOf(part: Doc["parts"][number], files: number, press: (plate: HTMLElement, open: HTMLElement, id: string, event: MouseEvent) => void): HTMLElement {
+function plateOf(part: Part, files: number, press: Press): HTMLElement {
   const plate = text("div", "", "plate draft");
   plate.dataset.id = part.id;
   const where = part.paths.length > 1 ? `${part.paths[0]} +${part.paths.length - 1}` : (part.paths[0] ?? "");
-  const open: HTMLButtonElement = pressable(text("button", "", "btn plate-open"), null, (event) => press(plate, open, part.id, event));
+  const open: HTMLButtonElement = pressable(text("button", "", "btn plate-open"), null, (event) => press(plate, open, event));
   open.append(text("span", part.name, "plate-name"), text("span", `${where} · ${filesWord(files)}`, "plate-caption"));
   open.setAttribute("aria-expanded", "false");
   // A long folder is cut on the plate: its hint holds it whole, with every folder of a merged part.
@@ -93,45 +115,99 @@ function plateOf(part: Doc["parts"][number], files: number, press: (plate: HTMLE
   return plate;
 }
 
-// Places an open `menu` under `plate`'s box on the screen, over it when there is no room below, always inside the window.
-function placeBeside(menu: HTMLElement, plate: HTMLElement) {
-  const box = plate.getBoundingClientRect();
+// A zone's frame header (spec #855): its name and part count, on a button that opens its actions.
+function frameHead(zone: Zone, parts: Part[], press: Press): HTMLElement {
+  const head = text("div", "", "zone-head");
+  const open: HTMLButtonElement = pressable(text("button", "", "btn plate-open"), null, (event) => press(head, open, event));
+  open.append(text("span", zone.name, "plate-name"), text("span", counted(parts.length, "part", "parts"), "plate-count"));
+  open.setAttribute("aria-expanded", "false");
+  open.dataset.key = `scan zone ${zone.id}`;
+  hint(open, `${zone.name}: a zone of ${listed(parts.map((part) => part.name))}\nPut it back as one part`);
+  head.append(open);
+  return head;
+}
+
+// Places an open `menu` under `anchor`'s box on the screen (a plate's, or a frame's header), over it when there is no room below, always
+// inside the window.
+function placeBeside(menu: HTMLElement, anchor: HTMLElement) {
+  const box = anchor.getBoundingClientRect();
   const [w, h, room] = [menu.offsetWidth, menu.offsetHeight, 8];
   const below = box.bottom + room + h <= window.innerHeight - room;
   menu.style.left = `${Math.max(room, Math.min(box.left, window.innerWidth - w - room))}px`;
   menu.style.top = `${Math.max(room, below ? box.bottom + room : box.top - room - h)}px`;
 }
 
+// Where `doc` is drawn, afresh: each zone open, its parts on its grid (`zoneGrid`) and its frame placed as a top-level item, as the Map view
+// places a zone; `size` is a frame's for a zone and a plate's for a part, `zones` the zones holding a part, with their parts, `of` each
+// part's zone.
+function layout(doc: Doc) {
+  const of = zoneOf(doc);
+  const zones = doc.zones.map((zone) => ({ zone, parts: doc.parts.filter((part) => of[part.id] === zone.id) })).filter((each) => each.parts.length);
+  const grids = zones.map(({ zone, parts }) => ({ id: zone.id, parts: parts.map((part) => part.id), inside: zoneGrid(parts.map((part) => part.id)) }));
+  const inside = Object.fromEntries(grids.map((grid) => [grid.id, grid.inside]));
+  const { at } = placement(doc.parts, doc.links, {}, [], grids);
+  for (const grid of grids) {
+    const spot = at[grid.id];
+    if (spot) Object.assign(at, openSpots(spot, grid.inside));
+  }
+  const size = (id: string) => (inside[id] ? frameSize(inside[id]) : plateSize);
+  return { at, size, zones, of };
+}
+
 /**
- * `doc`'s plates, each made by `plateOf`, and its lines, fitted to a canvas now and again whenever the canvas changes size; `menu`, a popover
- * the canvas holds, is closed by a fit. The scan's grey plates and the Map draft's (#763) are placed the same way, afresh on each draw.
+ * `doc`'s plates, each made by `plateOf`, each zone's open frame round its parts' plates (spec #855), its header made by `frameOf`, and the
+ * lines, fitted to a canvas now and again whenever the canvas changes size; `menu`, a popover the canvas holds, is closed by a fit. The
+ * scan's grey plates and the Map draft's (#763) are placed the same way, afresh on each draw, a zone's parts on its grid at the Map view's
+ * open-frame geometry, and each line ends at the frame of a zone it leaves, as the Map view's open zones' lines do. A frame is a
+ * `.zone-frame` this sizes and places, its `data-id` and its `data-key` (`frame <zone id>`) the zone's, so a patch keeps it by zone; it
+ * comes before its zone's plates, in its first part's place.
  */
-export function plateCanvas(doc: Doc, plateOf: (part: Doc["parts"][number]) => HTMLElement, menu: HTMLElement | null = null): HTMLElement {
+export function plateCanvas(doc: Doc, plateOf: (part: Part) => HTMLElement, frameOf: (zone: Zone, parts: Part[]) => HTMLElement, menu: HTMLElement | null = null): HTMLElement {
   const canvas = text("div", "", "map-scan-canvas");
   const world = text("div", "", "map-world");
   const links = svg("svg", { class: "map-links", "aria-hidden": "true" });
-  const at = autoPlace(doc.parts, doc.links, {});
-  const plates = doc.parts.map((part) => {
-    const plate = plateOf(part);
-    const spot = at[part.id];
-    if (spot) Object.assign(plate.style, { left: `${spot.x}px`, top: `${spot.y}px` });
-    return plate;
+  const { at, size, zones, of } = layout(doc);
+  const placed = (node: HTMLElement, id: string) => {
+    const spot = at[id];
+    if (spot) Object.assign(node.style, { left: `${spot.x}px`, top: `${spot.y}px` });
+    return node;
+  };
+  const frameNode = (zone: Zone, parts: Part[]) => {
+    const frame = text("div", "", "zone-frame");
+    frame.dataset.id = zone.id;
+    frame.dataset.key = `frame ${zone.id}`;
+    const { w, h } = size(zone.id);
+    Object.assign(frame.style, { width: `${w}px`, height: `${h}px` });
+    frame.append(frameOf(zone, parts));
+    return placed(frame, zone.id);
+  };
+  const drawn = new Set<string>();
+  const nodes = doc.parts.flatMap((part) => {
+    const zoned = zones.find(({ zone }) => zone.id === of[part.id]);
+    if (!zoned) return [placed(plateOf(part), part.id)];
+    if (drawn.has(zoned.zone.id)) return [];
+    drawn.add(zoned.zone.id);
+    return [frameNode(zoned.zone, zoned.parts), ...zoned.parts.map((each) => placed(plateOf(each), each.id))];
   });
-  links.replaceChildren(...linkLines(doc.links).flatMap((line) => {
+  links.replaceChildren(...rolledLines(doc.links, of).flatMap((line) => {
     const [from, to] = [at[line.from], at[line.to]];
     if (!from || !to) return [];
-    const [a, b] = [rimPoint(from, plateSize, to), rimPoint(to, plateSize, from)];
+    const [a, b] = [rimPoint(from, size(line.from), to), rimPoint(to, size(line.to), from)];
     return [svg("line", { class: "link", "data-link": line.ids.join(" "), x1: String(a.x), y1: String(a.y), x2: String(b.x), y2: String(b.y) })];
   }));
-  world.append(links, ...plates);
+  world.append(links, ...nodes);
   canvas.append(world, ...(menu ? [menu] : []));
-  const spots = Object.values(at);
+  // What the fit frames: each part outside a zone, and each zone's frame.
+  const boxes = [...doc.parts.filter((part) => !(part.id in of)).map((part) => part.id), ...zones.map(({ zone }) => zone.id)].flatMap((id) => {
+    const spot = at[id];
+    return spot ? [{ ...spot, ...size(id) }] : [];
+  });
   const fit = () => {
     if (menu?.matches(":popover-open")) menu.hidePopover();
-    if (!spots.length) return;
+    if (!boxes.length) return;
     const box = {
-      x0: Math.min(...spots.map((p) => p.x)) - plateSize.w / 2, y0: Math.min(...spots.map((p) => p.y)) - plateSize.h / 2,
-      x1: Math.max(...spots.map((p) => p.x)) + plateSize.w / 2, y1: Math.max(...spots.map((p) => p.y)) + plateSize.h / 2,
+      x0: Math.min(...boxes.map((b) => b.x - b.w / 2)), y0: Math.min(...boxes.map((b) => b.y - b.h / 2)),
+      x1: Math.max(...boxes.map((b) => b.x + b.w / 2)), y1: Math.max(...boxes.map((b) => b.y + b.h / 2)),
     };
     const { scale, x, y } = fitCamera(box, { w: canvas.clientWidth, h: canvas.clientHeight }, gutter);
     world.style.transformOrigin = "0 0";
@@ -142,7 +218,7 @@ export function plateCanvas(doc: Doc, plateOf: (part: Doc["parts"][number]) => H
   return canvas;
 }
 
-// The grey plates and their lines; a plate's press opens its actions.
+// The grey plates, the zones' frames and the lines; a plate's press, or a frame header's, opens its actions.
 function drawCanvas(doc: Doc, scan: MapScan, acts: ScanActs): HTMLElement {
   // The actions of the plate last pressed: one popover in the top layer, placed by the plate's box on the screen, as the badges' list is.
   const menu = text("div", "", "menu map-scan-actions");
@@ -152,17 +228,22 @@ function drawCanvas(doc: Doc, scan: MapScan, acts: ScanActs): HTMLElement {
   menu.addEventListener("toggle", (event) => {
     if ((event as ToggleEvent).newState === "closed") opener?.setAttribute("aria-expanded", "false");
   });
-  const press = (plate: HTMLElement, open: HTMLElement, id: string, event: MouseEvent) => {
+  const press = (fill: () => void): Press => (anchor, open, event) => {
     if (opener === open && menu.matches(":popover-open")) return menu.hidePopover();
-    plateActions(menu, doc, scan, id, acts);
+    fill();
     opener = open;
     menu.showPopover({ source: open });
     open.setAttribute("aria-expanded", "true");
-    placeBeside(menu, plate);
+    placeBeside(menu, anchor);
     // A keyboard press (no pointer, `detail` 0) goes into the actions.
     if (event.detail === 0) menu.querySelector<HTMLElement>("select, button")?.focus();
   };
-  return plateCanvas(doc, (part) => plateOf(part, scan.files[part.id] ?? 0, press), menu);
+  return plateCanvas(
+    doc,
+    (part) => plateOf(part, scan.files[part.id] ?? 0, press(() => plateActions(menu, doc, scan, part.id, acts))),
+    (zone, parts) => frameHead(zone, parts, press(() => zoneActions(menu, zone, parts, acts))),
+    menu,
+  );
 }
 
 // Draft the map, its time hint, and why it is muted when `claude` was not found; it starts the drafting run (#762) with the skeleton
@@ -394,7 +475,13 @@ function panelOf(state: MapState, doc: Doc, scan: MapScan, acts: ScanActs): HTML
   lead.dataset.key = "scan lead";
   const title = text("p", "No map yet", "map-empty-title");
   title.dataset.key = "scan title";
-  panel.append(title, lead);
+  // The zones the last edit removed (spec #855, "The one-part rule"), in a live region kept across draws, so its new words are read out;
+  // the next edit's answer, or its failure, clears it.
+  const dissolved = text("div", "", "map-scan-dissolved");
+  dissolved.dataset.key = "scan dissolved";
+  dissolved.setAttribute("aria-live", "polite");
+  dissolved.append(...(acts.note ? [] : scan.dissolved).map((name) => text("p", `${name} had one part left, so it is no longer a zone.`, "map-scan-why")));
+  panel.append(title, lead, dissolved);
   if (acts.note) {
     const note = text("p", "A change did not apply; the drawer says why.", "map-scan-why");
     note.dataset.key = "scan failed card";
