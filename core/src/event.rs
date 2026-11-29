@@ -151,6 +151,10 @@ pub(crate) enum Happened {
         id: String,
         answer: Value,
     },
+    /// The answer hook stopped waiting for the card on a plan or a question (#892).
+    WaitEnded {
+        tool: Tool,
+    },
 }
 
 /// Where a turn came from, where an adapter can tell.
@@ -204,6 +208,15 @@ impl Tool {
     /// Whether it asks Daniel, before any permission request.
     pub(crate) fn asks(&self) -> bool {
         matches!(self.kind, ToolKind::Question | ToolKind::Plan)
+    }
+
+    /// Its call by `agent` (`None` for the session's own), as an ask names it.
+    pub(crate) fn asked_by<'a>(&'a self, agent: Option<&'a str>) -> crate::AskedCallRef<'a> {
+        crate::AskedCallRef {
+            tool: &self.name,
+            input: &self.input,
+            agent,
+        }
     }
 }
 

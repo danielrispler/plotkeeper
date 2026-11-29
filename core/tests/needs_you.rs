@@ -552,3 +552,154 @@ fn a_question_answered_on_the_card_waits_for_its_result() {
     // Its PostToolUse carries the answer, so it stays open until then.
     assert_eq!(states(&log, asker)[2], Some(NeedsYou));
 }
+
+/// The answer hook's `StudioWaitEnded` line for `line`'s call (#892): it stopped waiting for the card, at its
+/// deadline.
+fn wait_ended(line: &str) -> String {
+    let mut event: serde_json::Value = serde_json::from_str(line).unwrap();
+    event["studio_asked_by"] = event["hook_event_name"].clone();
+    event["hook_event_name"] = "StudioWaitEnded".into();
+    event["studio_wait_ended"] = "deadline".into();
+    event["studio_received_ms"] = (event["studio_received_ms"].as_u64().unwrap() + 1).into();
+    event.to_string()
+}
+
+/// `line` with `planFilePath` added to its plan's input, as Claude Code 2.1.326 sends a plan's permission request.
+fn with_plan_file(line: &str) -> String {
+    let mut event: serde_json::Value = serde_json::from_str(line).unwrap();
+    event["tool_input"]["planFilePath"] = "/Users/danielrispler/.claude/plans/fix.md".into();
+    event.to_string()
+}
+
+/// #892: when the answer hook gives up on the card, the plan's block still needs you, marked "stopped waiting" on the
+/// session the page reads, until the call ends.
+#[test]
+fn a_wait_ended_marks_its_block_stopped_waiting_until_it_closes() {
+    let asker = "2d8a6f41-c95e-4b37-a1d0-7e3f8b2c6a95";
+    let lines: Vec<&str> = include_str!("fixtures/ask-then-plan.jsonl")
+        .lines()
+        .collect();
+    let request = with_plan_file(lines[12]);
+    let ended = wait_ended(&request);
+    let mut studio = Studio::default();
+    for line in &lines[..12] {
+        studio.replay(line);
+    }
+    studio.replay(&request);
+    assert_eq!(studio.session(asker).unwrap().stopped_waiting, []);
+    studio.replay(&ended);
+    let session = studio.session(asker).unwrap();
+    assert_eq!(session.state, NeedsYou);
+    let plan: serde_json::Value = serde_json::from_str(lines[11]).unwrap();
+    assert_eq!(
+        session.stopped_waiting,
+        [studio_core::AskedCall {
+            tool: "ExitPlanMode".into(),
+            input: plan["tool_input"].clone(),
+            agent: None,
+        }]
+    );
+    for line in &lines[13..15] {
+        studio.replay(line);
+    }
+    assert_eq!(studio.session(asker).unwrap().stopped_waiting, []);
+}
+
+/// #892, the core query the asks pass and the `answer` command read: where an ask's call stands, by its tool, input
+/// and agent, for a plan whose ask carries `planFilePath` and for a question.
+#[test]
+fn an_asks_call_is_unseen_then_open_then_stopped_waiting_or_closed_by_the_card_or_the_terminal() {
+    use studio_core::{AskState, Source};
+    let asker = "2d8a6f41-c95e-4b37-a1d0-7e3f8b2c6a95";
+    let lines: Vec<&str> = include_str!("fixtures/ask-then-plan.jsonl")
+        .lines()
+        .collect();
+    let plan = with_plan_file(lines[12]);
+    let question = lines[2].to_string();
+    let allowed = card_answer(&plan, decision("allow"));
+    let answered = card_answer(
+        &question,
+        serde_json::json!({ "answers": { "Which README section should I fix?": "Install" } }),
+    );
+    let (plan_ended, question_ended) = (wait_ended(&plan), wait_ended(&question));
+    let seq = |range: std::ops::Range<usize>| {
+        lines[range]
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+    };
+    let then = |mut log: Vec<String>, more: &[&str]| {
+        log.extend(more.iter().map(ToString::to_string));
+        log
+    };
+    // Each case: the ask's line, the log replayed, and where its call stands.
+    let cases: Vec<(&str, &str, Vec<String>, AskState)> = vec![
+        (
+            "a plan before its PreToolUse",
+            &plan,
+            seq(0..11),
+            AskState::Unseen,
+        ),
+        ("a plan open", &plan, seq(0..13), AskState::Open),
+        (
+            "a plan the hook gave up on",
+            &plan,
+            then(seq(0..13), &[&plan_ended]),
+            AskState::StoppedWaiting,
+        ),
+        (
+            "a plan allowed on the card",
+            &plan,
+            then(seq(0..13), &[&allowed]),
+            AskState::Closed(Source::Card),
+        ),
+        (
+            "a plan approved in the terminal",
+            &plan,
+            seq(0..15),
+            AskState::Closed(Source::Terminal),
+        ),
+        (
+            "a question before its PreToolUse",
+            &question,
+            seq(0..1),
+            AskState::Unseen,
+        ),
+        ("a question open", &question, seq(0..3), AskState::Open),
+        (
+            "a question the hook gave up on",
+            &question,
+            then(seq(0..3), &[&question_ended]),
+            AskState::StoppedWaiting,
+        ),
+        (
+            "a question answered on the card",
+            &question,
+            then(seq(0..3), &[&answered, lines[3], lines[4]]),
+            AskState::Closed(Source::Card),
+        ),
+        (
+            "a question answered in the terminal",
+            &question,
+            seq(0..5),
+            AskState::Closed(Source::Terminal),
+        ),
+        (
+            "a question its turn's end left",
+            &question,
+            then(seq(0..3), &[lines[5]]),
+            AskState::Closed(Source::Terminal),
+        ),
+    ];
+    for (case, ask, log, expected) in cases {
+        let studio = Studio::replayed(&log);
+        let ask: serde_json::Value = serde_json::from_str(ask).unwrap();
+        let call = studio_core::AskedCallRef {
+            tool: ask["tool_name"].as_str().unwrap(),
+            input: &ask["tool_input"],
+            agent: None,
+        };
+        let state = (studio.session(asker).unwrap()).ask_state(call, 0);
+        assert_eq!(state, expected, "{case}");
+    }
+}

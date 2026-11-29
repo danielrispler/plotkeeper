@@ -1,11 +1,14 @@
 // An agent's question, laid out as its choices, the one Daniel chose marked. While the answer hook
-// waits for it (danielrispler/Falinks#461, decision 16), its choices are buttons, chosen by click or Enter, and "Answer in
-// the terminal" hands it back to the TUI; otherwise answering stays in the terminal. A plan or a
-// permission the hook waits on gets the same card with allow and deny (danielrispler/Falinks#478).
+// waits for it (danielrispler/Falinks#461, decision 16), its choices are buttons, chosen by click or Enter; otherwise answering
+// stays in the terminal, whose dialog stays open meanwhile (#892). A permission the hook waits on gets the same card with
+// allow and deny (danielrispler/Falinks#478). A plan has the plan view (#899), whose bar holds the terminal's three answers made
+// here (#892). A plan or a question whose wait ended says it timed out, with the Jump to the session's terminal.
 
-import { askFor, sendAnswer } from "./answer.js";
-import { availability, code, hint, pressable, prose, text } from "./dom.js";
-import { type Ask, askKind, type Question } from "./types.js";
+import { askFor, sendAnswer, timedOut } from "./answer.js";
+import { availability, code, hint, isUnavailable, pressable, text } from "./dom.js";
+import { jump, jumpLabel } from "./jump.js";
+import { studio } from "./state.js";
+import type { Ask, Question } from "./types.js";
 
 // Whether a question is open, answered in the terminal, or not answered: its call failed, or its turn
 // or its agent ended first. An open one needs Daniel, so only it takes the colour.
@@ -82,12 +85,13 @@ export function questionElement(question: Question): HTMLElement {
     block.append(text("p", asked.header ?? "", "header"), text("p", asked.question, "asked"), choices);
     if (chosen !== null) block.append(text("p", `Your answer: ${chosen}`));
   }
-  if (ask !== null) block.append(answerButtons(ask, sendButton ? [["Send", send, "send"]] : []));
+  if (ask !== null && sendButton) block.append(answerButtons([["Send", send, "send"]]));
+  if (ask === null && answer === "open" && timedOut(question)) block.append(timedOutLine());
   readySend(block, picked.size === questions.length);
   return block;
 }
 
-/** A plan or a permission the answer hook waits on (danielrispler/Falinks#478): what it asks, then allow or deny. */
+/** A permission the answer hook waits on (danielrispler/Falinks#478): what it asks, then allow or deny. A plan has the plan view (#899). */
 export function decisionElement(ask: Ask): HTMLElement {
   const block = document.createElement("article");
   block.className = "question decision";
@@ -96,23 +100,116 @@ export function decisionElement(ask: Ask): HTMLElement {
   block.append(state);
   const decide = (decision: "allow" | "deny") => () => sendAnswer(ask, { decision });
   const input = ask.tool_input;
-  if (askKind(ask.tool_name) === "plan") {
-    block.append(text("p", "Plan", "header"), text("p", "Approve this plan?", "asked"));
-    const plan = prose("div", String(input.plan ?? ""));
-    plan.className = "plan";
-    block.append(plan);
-    block.append(answerButtons(ask, [["Approve", decide("allow")], ["Reject", decide("deny")]]));
-  } else {
-    // What the call does: a command, a path or a link; otherwise its whole input.
-    const detail = input.command ?? input.file_path ?? input.url ?? JSON.stringify(input);
-    block.append(text("p", "Permission", "header"), text("p", `Allow ${ask.tool_name}?`, "asked"));
-    const shown = document.createElement("p");
-    shown.append(code(String(detail)));
-    if (typeof input.description === "string") shown.append(text("span", ` ${input.description}`, "description"));
-    block.append(shown);
-    block.append(answerButtons(ask, [["Allow", decide("allow")], ["Deny", decide("deny")]]));
-  }
+  // What the call does: a command, a path or a link; otherwise its whole input.
+  const detail = input.command ?? input.file_path ?? input.url ?? JSON.stringify(input);
+  block.append(text("p", "Permission", "header"), text("p", `Allow ${ask.tool_name}?`, "asked"));
+  const shown = document.createElement("p");
+  shown.append(code(String(detail)));
+  if (typeof input.description === "string") shown.append(text("span", ` ${input.description}`, "description"));
+  block.append(shown);
+  block.append(answerButtons([["Allow", decide("allow")], ["Deny", decide("deny")]]));
   return block;
+}
+
+/**
+ * A plan's three answers, as the terminal's (#892): Approve · auto mode, Approve · I review edits and Change…, which opens the box
+ * under them. The row is `.answer-buttons`, in a `.decision`, so the answer keys press them in order (`answerKey`).
+ */
+export function planAnswers(ask: Ask): HTMLElement[] {
+  const change = changeBox(ask);
+  const approve = (mode: "auto" | "review") => () => sendAnswer(ask, { decision: "allow", mode });
+  const row = answerButtons([
+    ["Approve · auto mode", approve("auto"), "primary"],
+    ["Approve · I review edits", approve("review")],
+    ["Change…", change.open],
+  ]);
+  const changeButton = row.querySelectorAll("button")[2];
+  if (changeButton) change.toggledBy(changeButton);
+  return [row, change.box];
+}
+
+// What Daniel typed to send plan `nonce` back, and whether its box is open: they outlast the dock's redraws.
+let draft = { nonce: "", open: false, text: "" };
+const draftFor = (nonce: string) => {
+  if (draft.nonce !== nonce) draft = { nonce, open: false, text: "" };
+  return draft;
+};
+
+// The plan's Change box (#892): what to change, typed, then "Send to Claude", which sends the plan back with it, or Cancel.
+function changeBox(ask: Ask) {
+  const kept = draftFor(ask.nonce);
+  const box = document.createElement("div");
+  box.className = "change";
+  box.hidden = !kept.open;
+  const field = document.createElement("textarea");
+  field.name = "change";
+  field.autocomplete = "off";
+  field.setAttribute("aria-label", "What should Claude change?");
+  field.placeholder = "Tell Claude what to change…";
+  field.value = kept.text;
+  const send = pressable(text("button", "Send to Claude", "send-change primary"), null);
+  const ready = () => availability(send, answerHovers["Send to Claude"], field.value.trim() ? null : "Write what to change first");
+  field.addEventListener("input", () => {
+    kept.text = field.value;
+    ready();
+  });
+  send.addEventListener("click", () => {
+    if (isUnavailable(send)) return;
+    void sendAnswer(ask, { decision: "deny", message: field.value.trim() });
+  });
+  // The Change… button, which says whether the box is open and takes the focus back when it closes.
+  let trigger: HTMLElement | null = null;
+  const toggledBy = (button: HTMLElement) => {
+    trigger = button;
+    trigger.setAttribute("aria-expanded", String(kept.open));
+  };
+  const cancel = pressable(text("button", "Cancel"), null, () => {
+    kept.open = false;
+    box.hidden = true;
+    trigger?.setAttribute("aria-expanded", "false");
+    trigger?.focus();
+  });
+  hint(cancel, "Close the box; the plan still waits");
+  ready();
+  const row = document.createElement("p");
+  row.className = "change-buttons";
+  row.append(send, cancel);
+  box.append(field, row);
+  const open = () => {
+    kept.open = true;
+    box.hidden = false;
+    trigger?.setAttribute("aria-expanded", "true");
+    field.focus();
+  };
+  return { box, open, toggledBy };
+}
+
+/** "Timed out" (#892), and the Jump to the shown session's terminal where it has one (#880): a question's card's, and the plan view's bar. */
+export function timedOutLine(): HTMLElement {
+  const line = document.createElement("p");
+  line.className = "timed-out";
+  line.append(text("span", "Timed out: plotkeeper stopped waiting. Answer in the terminal."));
+  const session = studio.selection?.session;
+  const label = session ? jumpLabel(session.terminal) : null;
+  if (session && label !== null) {
+    const button = pressable(text("button", label), null, () => jump(session.id));
+    hint(button, "Bring this session's terminal to the front");
+    line.append(" ", button);
+  }
+  return line;
+}
+
+/**
+ * Answer key `n` on the dock (#892, `studio::Answer`): choice `n` of the first question not yet chosen, else the `n`th
+ * answer of the first plan or permission with answers. Once every question has a choice, "Send" takes focus, for Enter.
+ */
+// shortcut: a multi-select takes one choice by key; more by Tab and Enter.
+export function answerKey(dock: HTMLElement, n: number) {
+  const open = [...dock.querySelectorAll("ul.choices")].find((list) => list.querySelector("button") && !list.querySelector('[aria-pressed="true"]'));
+  const decided = [...dock.querySelectorAll(".decision")].map((card) => card.querySelector(".answer-buttons")).find((row) => row !== null);
+  const buttons = (open ?? decided)?.querySelectorAll<HTMLButtonElement>("button");
+  buttons?.[n - 1]?.click();
+  focusSend(dock);
 }
 
 /** The card's "Send", in `dock`, takes focus for Enter once it is available, every question having a choice. */
@@ -127,18 +224,19 @@ function readySend(block: HTMLElement, ready: boolean) {
 }
 
 // What each of the card's buttons does, on its hover: a label without one does not compile.
-type AnswerButton = "Send" | "Approve" | "Reject" | "Allow" | "Deny";
+type AnswerButton = "Send" | "Approve · auto mode" | "Approve · I review edits" | "Change…" | "Send to Claude" | "Allow" | "Deny";
 const answerHovers: Record<AnswerButton, string> = {
   Send: "Send your answers to the agent",
-  Approve: "Approve the plan; the agent goes on with it",
-  Reject: "Reject the plan; the agent is told",
+  "Approve · auto mode": "Approve the plan; Claude goes on in auto mode",
+  "Approve · I review edits": "Approve the plan; Claude asks before each edit",
+  "Change…": "Tell Claude what to change; it plans again",
+  "Send to Claude": "Send the plan back with what to change",
   Allow: "Let the agent make this call",
   Deny: "Refuse this call; the agent is told",
 };
 
-// The card's own buttons, each a label, its click and a class, then "Answer in the terminal". "Send"
-// starts disabled, until every question has a choice.
-function answerButtons(ask: Ask, buttons: [AnswerButton, () => void, string?][]): HTMLElement {
+// The card's own buttons, each a label, its click and a class. "Send" starts disabled, until every question has a choice.
+function answerButtons(buttons: [AnswerButton, () => void, string?][]): HTMLElement {
   const row = document.createElement("p");
   row.className = "answer-buttons";
   const button = (label: string, hover: string, click: () => void, className = "") => {
@@ -150,6 +248,5 @@ function answerButtons(ask: Ask, buttons: [AnswerButton, () => void, string?][])
   };
   row.append(...buttons.map(([label, click, className]) => button(label, answerHovers[label], click, className)));
   readySend(row, false);
-  row.append(button("Answer in the terminal", "Leave the card and answer in the session's terminal", () => void sendAnswer(ask, null)));
   return row;
 }

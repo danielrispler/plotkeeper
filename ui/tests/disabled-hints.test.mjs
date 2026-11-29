@@ -15,7 +15,17 @@ globalThis.document = fakeDocument({
 });
 const invoked = [];
 let release = () => {};
-const asked = { nonce: "n1", hook_event_name: "PreToolUse", tool_name: "AskUserQuestion", tool_use_id: "t1", tool_input: {}, agent_id: null };
+// The two cards' questions, and the server's open request for each: it is a card's by its questions (#892).
+const firstQuestions = [
+  { question: "A?", header: "a", multiSelect: false, options: [{ label: "x", description: null }] },
+  { question: "B?", header: "b", multiSelect: false, options: [{ label: "y", description: null }] },
+];
+const secondQuestions = [
+  { question: "C?", header: "c", multiSelect: false, options: [{ label: "x", description: null }] },
+  { question: "D?", header: "d", multiSelect: false, options: [{ label: "y", description: null }] },
+];
+const request = (nonce, questions) => ({ nonce, hook_event_name: "PermissionRequest", tool_name: "AskUserQuestion", tool_input: { questions }, agent_id: null, asked_ms: 1 });
+const asked = [request("n1", firstQuestions), request("n2", secondQuestions)];
 globalThis.window = /** @type {any} */ ({
   __TAURI__: {
     core: {
@@ -41,17 +51,10 @@ const { hintOf } = await import("../../dist/dom.js");
 const disabled = (node) => node.getAttribute("aria-disabled") === "true";
 
 test("the Send of a question card is aria-disabled with its reason as a hint until every question has a choice", async () => {
-  studio.selection = /** @type {any} */ ({ session: { id: "s", resume_id: "s" }, agent: null });
+  studio.selection = /** @type {any} */ ({ session: { id: "s", resume_id: "s", capabilities: { agent: "claude" } }, agent: null });
   startWatching(() => {});
   await new Promise((done) => setTimeout(done, 5));
-  const question = {
-    tool_use_id: "t1",
-    answer: "open",
-    questions: [
-      { question: "A?", header: "a", multiSelect: false, options: [{ label: "x", description: null }] },
-      { question: "B?", header: "b", multiSelect: false, options: [{ label: "y", description: null }] },
-    ],
-  };
+  const question = { tool_use_id: "t1", agent: null, answer: "open", questions: firstQuestions };
   const card = /** @type {any} */ (questionElement(/** @type {any} */ (question)));
   const [send] = card.find("button").filter((button) => button.className.includes("send"));
   assert.ok(send, "the card has a Send");
@@ -62,19 +65,12 @@ test("the Send of a question card is aria-disabled with its reason as a hint unt
 });
 
 test("a card's Send takes the answer keys' focus only once every question has a choice", () => {
-  const question = {
-    tool_use_id: "t1",
-    answer: "open",
-    questions: [
-      { question: "C?", header: "c", multiSelect: false, options: [{ label: "x", description: null }] },
-      { question: "D?", header: "d", multiSelect: false, options: [{ label: "y", description: null }] },
-    ],
-  };
+  const question = { tool_use_id: "t2", agent: null, answer: "open", questions: secondQuestions };
   const card = /** @type {any} */ (questionElement(/** @type {any} */ (question)));
   const [send] = card.find("button").filter((button) => button.className.includes("send"));
   let focused = 0;
   send.focus = () => focused++;
-  const [first, second] = card.find("button").filter((button) => !button.className.includes("send") && button.text !== "Answer in the terminal");
+  const [first, second] = card.find("button").filter((button) => !button.className.includes("send"));
   first.listeners.click();
   focusSend(card);
   assert.ok(disabled(send), "one question still waits for a choice");

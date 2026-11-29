@@ -327,6 +327,11 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
             arg(a, "tier")?,
         )),
         "map_place" => out(crate::map::map_place(arg(a, "project")?, arg(a, "groups")?)),
+        "plan_files" => res(crate::map::plan_files(
+            app,
+            &arg::<String>(a, "session")?,
+            arg(a, "paths")?,
+        )),
         "micro_world_explore" => res(crate::micro_worlds::micro_world_explore(
             app,
             arg(a, "project")?,
@@ -385,10 +390,15 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
         "watch" => res(server_answer::watch(arg(a, "session")?, &app.watching)),
         "alive" => done!(server_answer::alive(&app.watching)),
         "answer" => res(server_answer::answer(
-            arg(a, "session")?,
-            arg(a, "nonce")?,
-            arg(a, "answers")?,
-            arg(a, "decision")?,
+            &app.core(),
+            server_answer::Reply {
+                session: arg(a, "session")?,
+                nonce: arg(a, "nonce")?,
+                answers: arg(a, "answers")?,
+                decision: arg(a, "decision")?,
+                mode: arg(a, "mode")?,
+                message: arg(a, "message")?,
+            },
         )),
         "projects" => out(app.projects.list()),
         "register_folder" => res(crate::register_folder(app, &arg::<String>(a, "folder")?)),

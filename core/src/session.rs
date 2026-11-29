@@ -126,6 +126,12 @@ pub struct Session {
     /// The Bash commands auto mode blocked, in block order (danielrispler/plotkeeper#170).
     #[serde(default)]
     pub blocked_commands: Vec<BlockedCommand>,
+    /// Its open plans and questions whose answer hook stopped waiting for the card (#892): the page says "Timed out".
+    #[serde(default)]
+    pub stopped_waiting: Vec<AskedCall>,
+    /// Its blocks on a call that closed lately, newest last, for `ask_state` (#892).
+    #[serde(skip_serializing_if = "crate::saved::unsaved", default)]
+    pub(crate) closed: Vec<Closed>,
     /// The questions answered on the plotkeeper card, by call, whose result has not landed yet.
     #[serde(skip_serializing_if = "crate::saved::unsaved", default)]
     pub(crate) carded: BTreeSet<String>,
@@ -396,6 +402,24 @@ pub struct Decision {
     /// When it was answered, in Unix milliseconds.
     pub at: u64,
     pub source: Source,
+    /// How a plan approved on the card goes on (#892): `auto` for auto mode, `review` for reviewing each edit. `None`
+    /// for any other decision, an answer in the terminal and every decision stored before.
+    #[serde(default)]
+    pub mode: Option<PlanMode>,
+    /// What Daniel told Claude to change in a plan he sent back from the card (#892), `None` otherwise.
+    #[serde(default)]
+    pub message: Option<String>,
+}
+
+impl Decision {
+    /// The call it decided, as an ask names it.
+    pub(crate) fn asked(&self) -> AskedCallRef<'_> {
+        AskedCallRef {
+            tool: &self.tool,
+            input: &self.input,
+            agent: self.agent.as_deref(),
+        }
+    }
 }
 
 /// A Bash command auto mode blocked, as a card on its session's view (danielrispler/plotkeeper#170).
@@ -470,6 +494,91 @@ impl BlockedStatus {
     pub fn waits(self) -> bool {
         matches!(self, Self::Blocked | Self::BlockedAgain)
     }
+}
+
+/// A call that asks Daniel, as the answer hook's ask names it: its tool, its input and the subagent that asks (`None`
+/// for the session's own agent).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AskedCall {
+    pub tool: String,
+    pub input: Value,
+    pub agent: Option<String>,
+}
+
+/// A call an ask names, borrowed: its tool, its input and the subagent that asks (`None` for the session's own agent).
+#[derive(Clone, Copy, Debug)]
+pub struct AskedCallRef<'a> {
+    pub tool: &'a str,
+    pub input: &'a Value,
+    pub agent: Option<&'a str>,
+}
+
+/// Where an ask's call stands in the core (#892), by `Session::ask_state`: what the server's asks pass and the
+/// `answer` command read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AskState {
+    /// No block for it yet: its `PreToolUse`, from an async hook, may land after the ask.
+    Unseen,
+    /// Its block waits on Daniel.
+    Open,
+    /// Its block waits on Daniel, and the answer hook stopped waiting for the card.
+    StoppedWaiting,
+    /// Its block closed, answered on the card or in the terminal (which includes the session moving on).
+    Closed(Source),
+}
+
+/// How many closed blocks a session keeps for `ask_state`: an ask outlives its block by a pass of the read loop.
+const CLOSED_KEPT: usize = 16;
+
+impl AskedCall {
+    /// It, borrowed.
+    pub fn as_ref(&self) -> AskedCallRef<'_> {
+        AskedCallRef {
+            tool: &self.tool,
+            input: &self.input,
+            agent: self.agent.as_deref(),
+        }
+    }
+}
+
+impl AskedCallRef<'_> {
+    /// Whether it names the same call as `other`: a plan by its text and a question by its questions, so a field one
+    /// event carries and another lacks (`planFilePath` at the permission request) can't break the match (#892); any
+    /// other call by its whole input; always with its tool and agent.
+    pub(crate) fn same(self, other: AskedCallRef<'_>) -> bool {
+        self.tool == other.tool
+            && self.agent == other.agent
+            && asked(self.tool, self.input) == asked(other.tool, other.input)
+    }
+}
+
+/// The part of `tool`'s input that names its call for `AskedCallRef::same`.
+fn asked<'a>(tool: &str, input: &'a Value) -> &'a Value {
+    match tool {
+        crate::claude::PLAN_TOOL => &input["plan"],
+        crate::claude::QUESTION_TOOL => &input["questions"],
+        _ => input,
+    }
+}
+
+/// A block on a call that closed, where, and when.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Closed {
+    pub(crate) call: AskedCall,
+    pub(crate) source: Source,
+    /// The closing event's time, in Unix milliseconds.
+    #[serde(default)]
+    pub(crate) at: u64,
+}
+
+/// How a plan approved on the card goes on (#892), as the terminal's first two answers: in auto mode, or asking for
+/// each edit (`review`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlanMode {
+    Auto,
+    Review,
 }
 
 /// Where Daniel answered: the plotkeeper card, through the answer hook, or the terminal.
@@ -1490,6 +1599,45 @@ impl Session {
         !self.blocks.is_empty()
     }
 
+    /// Where the call an ask written at `asked_ms` names stands, matched as `Block::asks` matches it (#892). A block
+    /// on the same call that closed before the ask is an earlier call's, so the ask's own block is not seen yet.
+    pub fn ask_state(&self, call: AskedCallRef<'_>, asked_ms: u64) -> AskState {
+        let open = self.blocks.iter().rev().find(|w| w.asks(call));
+        if let Some(block) = open {
+            return if block.stopped {
+                AskState::StoppedWaiting
+            } else {
+                AskState::Open
+            };
+        }
+        let mut closed = self.closed.iter().rev();
+        match closed.find(|c| c.at >= asked_ms && c.call.as_ref().same(call)) {
+            Some(closed) => AskState::Closed(closed.source),
+            None => AskState::Unseen,
+        }
+    }
+
+    /// Records the blocks on a call in `before` that are gone now as closed at `at`, on the card when a decision
+    /// in `decided` is the card's for it, else in the terminal; and which open ones stopped waiting.
+    pub(crate) fn note_closed(&mut self, before: &[Block], decided: usize, at: u64) {
+        let gone = before
+            .iter()
+            .filter(|old| old.cause == Cause::Call && !self.blocks.iter().any(|w| w.same(old)));
+        let calls: Vec<AskedCall> = gone.map(Block::call).collect();
+        for call in calls {
+            let decisions = self.decisions.get(decided..).unwrap_or_default();
+            let card = decisions
+                .iter()
+                .any(|d| d.source == Source::Card && call.as_ref().same(d.asked()));
+            let source = if card { Source::Card } else { Source::Terminal };
+            self.closed.push(Closed { call, source, at });
+        }
+        let over = self.closed.len().saturating_sub(CLOSED_KEPT);
+        self.closed.drain(..over);
+        let stopped = self.blocks.iter().filter(|w| w.stopped);
+        self.stopped_waiting = stopped.map(Block::call).collect();
+    }
+
     /// How many blocked commands wait on Daniel: blocked, also again, and the session has not moved on (#572).
     pub fn blocked_waiting(&self) -> usize {
         let waits = |c: &&BlockedCommand| c.status.waits();
@@ -1529,6 +1677,7 @@ impl Session {
             at,
             noticed: false,
             denied: None,
+            stopped: false,
         };
         let mut calls = self.running.iter().filter(|c| block.takes(c));
         let calls: Vec<&Call> = if named {
@@ -1557,6 +1706,7 @@ impl Session {
             at,
             noticed: false,
             denied: None,
+            stopped: false,
         };
         let mut calls = self.running.iter().filter(|c| block.takes(c));
         let call = match id {
@@ -1609,6 +1759,9 @@ pub(crate) struct Block {
     /// For a blocked command, the denied call, which Daniel's choice names.
     #[serde(default)]
     pub(crate) denied: Option<String>,
+    /// The answer hook stopped waiting for the card on it (#892).
+    #[serde(default)]
+    pub(crate) stopped: bool,
 }
 
 /// What a block waits on.
@@ -1637,6 +1790,37 @@ impl Block {
             Cause::Denied => false,
         };
         tool && (!self.named || self.agent == call.agent)
+    }
+
+    /// The call it asks for, as an ask names it.
+    pub(crate) fn call(&self) -> AskedCall {
+        AskedCall {
+            tool: self.tool.clone(),
+            input: self.input.clone(),
+            agent: self.agent.clone(),
+        }
+    }
+
+    /// Whether it is a block on the call an ask names (`AskedCallRef::same`).
+    pub(crate) fn asks(&self, call: AskedCallRef<'_>) -> bool {
+        let own = AskedCallRef {
+            tool: &self.tool,
+            input: &self.input,
+            agent: self.agent.as_deref(),
+        };
+        self.cause == Cause::Call && own.same(call)
+    }
+
+    /// Whether it is the same block as `other`, which an event may since have changed.
+    fn same(&self, other: &Block) -> bool {
+        (self.cause, &self.tool, &self.input, &self.agent, self.at)
+            == (
+                other.cause,
+                &other.tool,
+                &other.input,
+                &other.agent,
+                other.at,
+            )
     }
 
     /// Who it names: its agent, or with no agent named, the agent of its one call. `None` is the

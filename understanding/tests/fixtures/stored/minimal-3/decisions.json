@@ -1,0 +1,6 @@
+{
+  "sess-1": [
+    { "call": "toolu_1", "tool": "ExitPlanMode", "input": {}, "answer": "deny", "at": 1, "source": "card", "message": "Again." },
+    { "call": "toolu_2", "tool": "ExitPlanMode", "input": {}, "answer": "allow", "at": 2, "source": "card", "mode": "review" }
+  ]
+}

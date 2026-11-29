@@ -9,7 +9,7 @@ import { modelLine, reports } from "./capabilities.js";
 import { logo, logoKey, noContextNote } from "./logos.js";
 import { age, code, cut, element, failure, glyphOnly, hint, invoke, keepOnly, keyed, patch, pressable, prose, revealsOnOpen, text, unhint, unseenWords } from "./dom.js";
 import { askAnchor, asked } from "./ask.js";
-import { askFor, openDecision } from "./answer.js";
+import { askFor, openDecisions, timedOut, timedOutPlans } from "./answer.js";
 import { rendered, renderedInline } from "./markdown.js";
 import { drawSidebar } from "./list.js";
 import { agentState, sessionName, showsLanded } from "./list-model.js";
@@ -17,8 +17,9 @@ import { briefNodes, briefSlots } from "./cards.js";
 import { type Banner, bannerElement, bannerFor, bannerLives } from "./banner.js";
 import { evidenceElement, hasEvidence } from "./evidence.js";
 import { railBriefRow } from "./rail-brief.js";
-import { showCleared, showDecisions } from "./decisions.js";
+import { showCleared, showDecisions, startDecisions } from "./decisions.js";
 import { decisionElement, questionElement } from "./questions.js";
+import { drawPlanView, openAnswered, planRow } from "./plan-view.js";
 import { shortPaths } from "./paths.js";
 import { checkTime, counts, estimateText, times } from "./times.js";
 import { setCards, studio } from "./state.js";
@@ -54,6 +55,11 @@ export function startStory(selectSession: (id: string, agent: string | null) => 
   select = selectSession;
   // Brief and Decisions sit at the panel's foot, so each opens into view (spec #661, Q33).
   for (const id of ["brief-fold", "decisions"]) revealsOnOpen(element(id));
+  // An earlier plan in the history opens in the plan view, read-only (#901).
+  startDecisions((decision) => {
+    const session = studio.selection?.session.id;
+    if (session !== undefined) openAnswered(session, decision);
+  });
   // The jump's hint, before a header shows it.
   hintJump();
   // A keymap read or saved after the header was drawn (on load `keymap.json` can come after the selection) moves the jump's key at once.
@@ -69,6 +75,7 @@ function clearView() {
   for (const id of ["state", "block", "mode", "mark", "session-name", "phase"]) element(id).textContent = "";
   element("jump").hidden = true;
   showQuestions([]);
+  drawPlanView(null);
   showCleared([]);
   shownSession = null;
   banner = null;
@@ -84,7 +91,7 @@ function showHeader(session: Session, agent: Subagent | null) {
   element("state").textContent = agent === null && showsLanded(state, session.landed) ? "Landed" : label;
   element("state").dataset.state = state;
   const open = session.questions.filter((question) => question.agent === (agent?.id ?? null));
-  cut(element("block"), (state === "needs_you" ? blockKind(open, openDecision()) : null) ?? "");
+  cut(element("block"), (state === "needs_you" ? blockKind(open, openDecisions()) : null) ?? "");
   // A subagent runs in its session's mode.
   element("mode").textContent = reports(session, "permission_mode") ? modeText(session.permission_mode) : "";
   // The agent's logo, titled with its model line when it has one (#158); agy's keeps its note that it has no context size.
@@ -171,6 +178,7 @@ export function showView(selected: Selection | null) {
   showIntention(storyOf(session, agent));
   showTip(session);
   drawDock(selected);
+  drawPlanView(selected);
   showCleared(agent === null ? session.cleared : []);
   // A subagent's view has no intention of its own: its written summary takes that line (danielrispler/Falinks#535).
   if ((agent?.id ?? null) !== shownAgent) {
@@ -258,10 +266,11 @@ export function historyElement(session: string, entry: HistoryEntry): HTMLElemen
 }
 
 /**
- * The kind of block a session needs Daniel for: a question, else a plan or permission by its tool; null when
- * none is open.
+ * The kind of block a session needs Daniel for: the first open plan or permission request by its tool, else a question;
+ * null when none is open.
  */
-export function blockKind(questions: Pick<Question, "answer">[], decision: Pick<Ask, "tool_name"> | null): AskKind | null {
+export function blockKind(questions: Pick<Question, "answer">[], decisions: Pick<Ask, "tool_name">[]): AskKind | null {
+  const [decision] = decisions;
   if (decision) return askKind(decision.tool_name);
   return questions.some((question) => question.answer === "open") ? "question" : null;
 }
@@ -855,17 +864,22 @@ function drawDock({ session, agent: id }: Selection) {
   showQuestions(reports(session, "asks") ? session.questions.filter((question) => question.agent === (agent?.id ?? null)) : []);
 }
 
-// The open question of the viewed agent, docked at the top of the rail, newest first; a plan or a
-// permission the answer hook waits on docks too, whichever agent asks (danielrispler/Falinks#478). A question never
-// answered shows in its turn; an answered one is in the decision history (danielrispler/Falinks#479). The dock is drawn again
-// only when what it shows changed (spec #661), so a choice on its way stays under the pointer.
+// The open question of the viewed agent, docked at the top of the rail, newest first; every plan or
+// permission the answer hook waits on docks too, whichever agent asks (danielrispler/Falinks#478, #892). A plan, waiting or timed
+// out, docks as one row that opens the plan view (D34). A question never answered shows in its turn; an answered one is in the
+// decision history (danielrispler/Falinks#479). The dock is drawn again only when what it shows changed (spec #661), so a choice on
+// its way stays under the pointer.
 let docked = "";
 function showQuestions(questions: Question[]) {
   const open = [...questions].reverse().filter((question) => question.answer === "open");
-  const decision = openDecision();
-  const shown = JSON.stringify([decision, open.map((question) => [question, askFor(question)])]);
+  const decisions = openDecisions();
+  const stopped = timedOutPlans();
+  const session = studio.selection?.session.id ?? "";
+  const shown = JSON.stringify([session, decisions, stopped, open.map((question) => [question, askFor(question), timedOut(question)])]);
   if (shown === docked) return;
-  const nodes = [...(decision ? [decisionElement(decision)] : []), ...open.map(questionElement)];
+  const plans = [...decisions.filter((ask) => askKind(ask.tool_name) === "plan").map((ask) => ask.tool_input.plan), ...stopped.map((call) => call.input.plan)];
+  const permissions = decisions.filter((ask) => askKind(ask.tool_name) !== "plan");
+  const nodes = [...plans.map((plan) => planRow(session, String(plan ?? ""))), ...permissions.map(decisionElement), ...open.map(questionElement)];
   element("dock").replaceChildren(...nodes);
   element("dock").hidden = nodes.length === 0;
   docked = shown;
@@ -887,6 +901,8 @@ export function showCards(cards: SessionCards) {
   setCards(cards);
   showBrief(cards);
   showDecisions(cards.decisions, cards.decision_notes);
+  // A plan decision came or went: the Plan link, and an answered plan the view shows.
+  drawPlanView(studio.selection);
   // The store changed: a summary missing before may be in it now.
   forgetMissingSummaries();
   drawFeed();

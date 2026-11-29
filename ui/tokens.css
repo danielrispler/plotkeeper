@@ -61,6 +61,11 @@
      edges, the diff widens the panel, and a card slides in 12 px with a fade on Treatment C's ease. */
   --glass: #1c1d20f2; --glass-blur: 18px; --glass-radius: 14px; --glass-shadow: inset 0 1px 0 #ffffff14, 0 0 0 1px #ffffff10, 0 24px 60px #000b;
   --inset: 22px; --panel-wide: 780px; --panel-slide: 12px; --glass-in: 350ms; --glass-ease: cubic-bezier(.2,.7,.2,1);
+  /* The plan view (#899, B3 of spec #892's prototype): the column of step numbers, each number's ring, the step's title, and the width of a
+     Files line's part name, and the left panel's width while it shows. It lights in the brief's own light, never a colour of its own. */
+  --plan-panel: 500px; --plan-rail: 44px; --plan-num: 26px; --plan-num-gap: 18px; --plan-ring: 1.5px; --plan-title: 17px; --plan-part: 110px;
+  /* The plan's light on the map (#900), in the brief's cream light: a planned part's dashed outline, a lit link, and a step's badge. */
+  --plan-dash: color-mix(in srgb, var(--brief-light) 50%, transparent); --plan-link: color-mix(in srgb, var(--brief-light) 80%, transparent); --plan-badge: 17px;
   /* The catch-up card (#449): its text's 56ch measure at reading size plus its padding, a share of the map's height above which its step
      scrolls, and one width for Next, Check and Done so Back never shifts. */
   --brief-width: 528px; --brief-max: 62%; --brief-next: 64px; --brief-blur: 22px; --brief-arrive: 320ms ease-out; --brief-dot: 18px; --brief-dot-at: 30px; --brief-fig-w: 292px; --brief-fig-ratio: 292 / 150; --brief-light: #f0ece1; --ord: 20px; --brief-dim: .38; --brief-camera: 450ms cubic-bezier(.2,.7,.2,1);

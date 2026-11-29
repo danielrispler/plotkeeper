@@ -255,9 +255,13 @@ h1 { margin: 0 0 var(--sp-4); }
 .toast.copy .ratify-prompt { margin-top: 0; resize: vertical; }
 .toast.copy > .btn.small:not(.quiet) { margin: var(--sp-3) 0 0; }
 
-/* The rail (danielrispler/Falinks#574): a header of two lines (#444), the open question docked under it, then the story: "now" and the
-   feed of turns. It shows in the left panel over the map (#385, #386). */
-.rail { display: grid; grid-template-rows: auto auto 1fr; grid-template-columns: minmax(0, 1fr); }
+/* The rail (danielrispler/Falinks#574): a header of two lines (#444), the notice line, the open question docked under it, then the story:
+   "now" and the feed of turns, or the plan view in its place (#899). Each has its row, so a row left empty takes no room and the story or
+   the plan view always has the rest. It shows in the left panel over the map (#385, #386). */
+.rail { display: grid; grid-template-rows: auto auto auto minmax(0, 1fr); grid-template-columns: minmax(0, 1fr); }
+.rail > .notice-row { grid-row: 2; }
+.rail > .dock { grid-row: 3; }
+.rail > :is(.story, .plan-view) { grid-row: 4; }
 .rail-h { display: flex; align-items: flex-start; gap: var(--sp-4); padding: var(--sp-4) var(--sp-5); min-height: var(--sp-7); }
 /* Two lines (#444). Line 1 the agent's mark and the session's name, on one line: a name too long for the rail ends in a CSS ellipsis,
    never a cut in script, with its full text in the page and on hover. Line 2, muted, one line too: the verdict, the block's kind, the
@@ -266,6 +270,8 @@ h1 { margin: 0 0 var(--sp-4); }
 .headline { flex: 1; min-width: 0; margin: 0; }
 /* Jump (spec #873, S1): "Open in <app>" as a text button beside the "⋯", its key in a quiet keycap; it never shrinks, the name does. */
 .rail-h .jump { flex: none; display: inline-flex; align-items: center; gap: var(--sp-2); white-space: nowrap; }
+/* Plan (#901): the session's latest answered plan, a text button beside the Jump that never shrinks. */
+.rail-h .plan-link { flex: none; white-space: nowrap; }
 .jump kbd, .toast-jump kbd { font: 600 var(--size-xs) var(--mono); color: var(--faint); border: var(--hair) solid var(--line); border-radius: var(--radius-small); padding: 0 var(--sp-1); }
 .headline p { margin: 0; }
 .line-1 { display: flex; align-items: center; gap: var(--sp-3); min-width: 0; }
@@ -294,7 +300,7 @@ h1 { margin: 0 0 var(--sp-4); }
 .story { overflow-y: auto; padding: var(--sp-4) var(--sp-5) var(--sp-5); }
 /* The rail with no session picked (#526): its line, then what will show there. */
 .rail-empty { display: grid; gap: var(--sp-3); }
-.notice-row { display: flex; align-items: flex-start; gap: var(--sp-3); margin: 0 0 var(--sp-4); }
+.notice-row { display: flex; align-items: flex-start; gap: var(--sp-3); margin: 0; padding: var(--sp-3) var(--sp-5); }
 .notice-row:has(#notice[hidden]) { display: none; }
 #notice { flex: 1; min-width: 0; margin: 0; color: var(--muted); white-space: pre-line; overflow-wrap: anywhere; }
 .notice-row .btn { flex: none; }
@@ -402,11 +408,83 @@ h1 { margin: 0 0 var(--sp-4); }
 .choices li .btn { display: flex; flex-direction: column; align-items: flex-start; width: 100%; padding: var(--sp-3) var(--sp-5);
                    background: none; }
 .choices li .btn:hover:not(:disabled, [aria-disabled="true"]) { background: var(--hover); }
-.answer-buttons { display: flex; gap: var(--sp-4); }
-/* A plan the card can approve (danielrispler/Falinks#478): its text, scrolled within the dock. */
-.decision .plan { white-space: pre-wrap; max-height: 30vh; overflow-y: auto; margin: var(--sp-3) 0 0; padding: var(--sp-3) var(--sp-5);
-                  background: var(--hover); border-radius: var(--radius); }
+.answer-buttons { display: flex; flex-wrap: wrap; gap: var(--sp-4); }
 .decision .description { color: var(--muted); }
+/* A plan's three answers (#892): "Approve · auto mode" leads, and Change… opens a box for what to change, which grows with its
+   words between three lines and ten. */
+:is(.question, .plan-bar) .primary:not([aria-disabled="true"]) { background: var(--selected); }
+.change textarea { display: block; box-sizing: border-box; width: 100%; margin-top: var(--sp-3); font: inherit; font-size: var(--size);
+                   color: var(--fg); background: var(--bg); border: var(--hair) solid var(--field-edge); border-radius: var(--radius);
+                   padding: var(--sp-3) var(--sp-4); field-sizing: content; height: auto; min-block-size: 3lh; max-block-size: 10lh;
+                   resize: vertical; }
+.change-buttons { display: flex; flex-wrap: wrap; gap: var(--sp-4); }
+/* A wait that ended (#892): plain words, as colour is only for "needs you", and the Jump beside them. */
+.timed-out { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-3); }
+
+/* The plan view (#899, B3 of spec #892's prototype, D21): in place of the story while a plan waits, under the session's header, the notice
+   line and the dock, which holds the session's other asks (story 7) and is kept short so the plan has the room. "Back to the story", then the column
+   of step numbers on the panel's left edge beside the current step, which scrolls on its own, and the decision bar at the foot. The
+   current number is filled in the brief's light, a seen one ringed; a line joins them. */
+.rail:has(> .plan-view:not([hidden])) > .story { display: none; }
+.rail:has(> .plan-view:not([hidden])) > .dock { max-height: 30vh; }
+.plan-view { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-height: 0; border-top: var(--hair) solid var(--line); }
+.btn.plan-back { justify-self: start; margin: var(--sp-3) var(--sp-5); }
+.plan-body { display: grid; grid-template-columns: var(--plan-rail) minmax(0, 1fr); min-height: 0; }
+.plan-steps { display: flex; flex-direction: column; align-items: center; gap: var(--plan-num-gap); padding: var(--sp-5) 0; overflow-y: auto;
+              overscroll-behavior: contain; border-right: var(--hair) solid var(--line); }
+.plan-steps .btn { position: relative; flex: none; display: grid; place-items: center; width: var(--plan-num); height: var(--plan-num); padding: 0;
+                   border-radius: 50%; background: var(--bg); color: var(--faint); font: 600 var(--size-xs) var(--mono);
+                   box-shadow: inset 0 0 0 var(--plan-ring) var(--edge); font-variant-numeric: tabular-nums; }
+.plan-steps .btn:not(:last-child)::after { content: ""; position: absolute; top: 100%; left: calc(50% - var(--hair) / 2); width: var(--hair);
+                                           height: var(--plan-num-gap); background: var(--line); }
+.plan-steps .btn:hover:not([aria-current="step"]) { background: var(--bg); color: var(--fg); box-shadow: inset 0 0 0 var(--plan-ring) var(--muted); }
+.plan-steps .btn.seen { color: var(--muted); box-shadow: inset 0 0 0 var(--plan-ring) var(--faint); }
+.plan-steps .btn[aria-current="step"] { background: var(--brief-light); color: var(--chrome); box-shadow: 0 0 0 var(--halo) var(--selected); }
+.plan-step { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--sp-5) var(--sp-6) var(--sp-6); overflow-wrap: anywhere; }
+.plan-tags { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3) var(--sp-4); margin: 0; color: var(--faint);
+             font-size: var(--size-xs); letter-spacing: .09em; text-transform: uppercase; font-variant-numeric: tabular-nums; }
+.plan-tags .tag { padding: 0 var(--sp-4); border-radius: var(--radius-pane); background: var(--selected); color: var(--muted); letter-spacing: .02em;
+                  text-transform: none; }
+.plan-title { margin: var(--sp-3) 0 0; font-size: var(--plan-title); font-weight: 600; line-height: 1.3; text-wrap: balance; }
+.plan-lead { margin: var(--sp-3) 0 0; color: var(--muted); line-height: 1.5; text-wrap: pretty; }
+.plan-step > .plan-lead + *, .plan-step > .plan-title + .plan-section { margin-top: var(--sp-5); }
+.plan-section { display: grid; gap: var(--sp-3); padding: var(--sp-5) 0; border-top: var(--hair) solid var(--edge); }
+.plan-section > .label { margin: 0; color: var(--faint); font-size: var(--size-xs); font-weight: 400; letter-spacing: .09em; text-transform: uppercase; }
+.plan-points, .plan-checks { display: grid; gap: var(--sp-2); margin: 0; padding: 0; list-style: none; }
+.plan-points li { position: relative; padding-inline-start: var(--sp-6); line-height: 1.5; text-wrap: pretty; }
+.plan-points li::before { content: ""; position: absolute; left: 0; top: .75em; width: var(--sp-4); height: var(--hair); background: var(--faint); }
+.plan-checks li { display: grid; grid-template-columns: var(--sp-6) minmax(0, 1fr); line-height: 1.5; }
+.plan-checks li::before { content: ""; width: var(--sp-5); height: var(--sp-5); margin-top: var(--sp-2); border-radius: var(--radius-small);
+                          box-shadow: inset 0 0 0 var(--plan-ring) var(--faint); }
+.plan-callout, .plan-law { padding: var(--sp-4) var(--sp-5); border-radius: var(--radius); background: var(--hover); color: var(--fg);
+                           font-size: var(--size-small); box-shadow: inset var(--mark) 0 0 var(--brief-light); }
+.plan-law { box-shadow: inset var(--mark) 0 0 var(--muted); }
+.plan-callout p, .plan-law p { margin: 0; }
+.plan-callout .ct, .plan-law .ct { margin-bottom: var(--sp-1); color: var(--faint); font-size: var(--size-xs); letter-spacing: .06em; text-transform: uppercase; }
+.plan-law .named-badge { padding: 0 var(--sp-3); border-radius: var(--radius-pane); background: var(--selected); color: var(--brief-light);
+                         letter-spacing: 0; text-transform: none; }
+.plan-law.named { box-shadow: inset var(--mark) 0 0 var(--brief-light); }
+.plan-runs, .plan-code { margin: 0; padding: var(--sp-4) var(--sp-5); border-radius: var(--radius); background: var(--chrome); color: var(--fg);
+                         font: var(--size-xs) / 1.7 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.plan-runs .prompt { color: var(--faint); user-select: none; }
+.plan-files { display: grid; grid-template-columns: var(--plan-part) minmax(0, 1fr); align-items: baseline; gap: var(--sp-4); margin: 0; font-size: var(--size-small); }
+.plan-files .part { color: var(--muted); font-weight: 600; overflow-wrap: anywhere; }
+.plan-files .list { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-2) var(--sp-4); min-width: 0; }
+.plan-files .plan-new code { padding: 0 var(--sp-2); border-radius: var(--radius-small); color: var(--muted); outline: var(--hair) dashed var(--edge); outline-offset: calc(-1 * var(--hair)); }
+.plan-files .plan-new .tag { margin-inline-start: var(--sp-2); color: var(--faint); font-size: var(--size-xs); font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
+.plan-moves { display: flex; gap: var(--sp-4); margin: 0; padding-top: var(--sp-5); border-top: var(--hair) solid var(--edge); }
+.plan-moves .next { margin-inline-start: auto; text-align: end; }
+.plan-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3) var(--sp-4); padding: var(--sp-4) var(--sp-5);
+            border-top: var(--hair) solid var(--line); background: var(--surface); }
+.plan-bar .answer-buttons { margin: 0; }
+.plan-bar .change { flex-basis: 100%; }
+.plan-bar .timed-out { margin: 0; }
+/* An answered plan's bar (#901): one quiet line, no live dot and no answers, so it never reads as waiting. */
+.plan-answered { margin: 0; color: var(--muted); font-size: var(--size-small); overflow-wrap: anywhere; }
+.plan-status { display: inline-flex; align-items: center; gap: var(--sp-3); margin-inline-end: auto; color: var(--muted); font-size: var(--size-small); white-space: nowrap; }
+.plan-status .live { width: var(--dot); height: var(--dot); border-radius: 50%; background: var(--needs-you); }
+/* The dock's one row for a waiting plan (D34), which opens the plan view. */
+.dock .btn.plan-row { display: block; width: 100%; text-align: start; }
 
 /* The palette (danielrispler/Falinks#575), a native popover in the top layer (#458), under the top bar at its end. */
 .picker { position: fixed; inset: auto; top: calc(var(--bar) + var(--sp-2)); right: var(--sp-5); margin: 0; border: 0; color: var(--fg);
@@ -444,7 +522,10 @@ h1 { margin: 0 0 var(--sp-4); }
 .decisions .asked, .decisions .answer { font-size: var(--size-read); }
 .decisions .answer { font-weight: 600; }
 .decisions .cleared { border-left-style: dashed; }
-.decisions .plan { white-space: pre-wrap; max-height: 30vh; overflow-y: auto; font-size: var(--size-read); }
+/* Earlier plans (#901), above the decisions: each plan's title opens it read-only in the plan view, its answer muted under it. */
+.earlier-plans { margin: var(--sp-3) 0 0; }
+.earlier-plans .label { margin: 0; color: var(--muted); font-size: var(--size-xs); font-weight: 500; }
+.earlier-plans .btn { margin-inline-start: calc(-1 * var(--sp-4)); max-width: 100%; color: var(--fg); text-align: start; overflow-wrap: anywhere; }
 /* A turn's subagents (danielrispler/Falinks#535, danielrispler/Falinks#574): each entry a button that opens its subagent, its lines stacked. */
 .subagents button { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-1); width: 100%; text-align: start; overflow-wrap: anywhere; }
 /* A subagent's log in the pane's place (danielrispler/plotkeeper#54): read-only; tool calls are rows, folded once they have a result. */
@@ -574,6 +655,8 @@ h1 { margin: 0 0 var(--sp-4); }
 /* The map fills the stage; the left panel, the side area and the tray float over it, so opening one never moves or squashes a part (#385). */
 .map-stage { --panel-w: var(--rail); display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); min-height: 0; position: relative; }
 body[data-panel="diff"] .map-stage { --panel-w: min(var(--panel-wide), calc(100% - 2 * var(--inset))); }
+/* The plan view (#899) widens the panel to B3's width (D21), so a step reads without long scrolling and the decision bar is one row. */
+.map-stage:has(.plan-view:not([hidden])) { --panel-w: min(var(--plan-panel), calc(100% - 2 * var(--inset))); }
 .map-body { position: relative; min-width: 0; min-height: 0; }
 /* One glass recipe (#385) for every card over the map, Treatment C's part sheet: a near-opaque surface, a backdrop blur, a top highlight, a
    faint edge, a deep shadow and a round corner. It never darkens the map under it. */
@@ -733,8 +816,8 @@ button.tray-row { display: block; width: 100%; font: inherit; color: inherit; te
 /* A closed zone's rolled-up marks keep its stacked edge (#843). */
 .plate.zone.fog-thick { box-shadow: inset 0 0 0 var(--hair) var(--mist), var(--zone-stack), var(--shadow); }
 .plate.zone.broken { box-shadow: inset 0 0 0 var(--hair) var(--conflict), var(--zone-stack), var(--shadow); }
-.plate.zone.turn-lit { box-shadow: inset 0 0 0 var(--hair) var(--ring-warm), 0 0 0 var(--sp-2) color-mix(in srgb, var(--ring-warm) 35%, transparent), var(--zone-stack), var(--shadow); }
-.plate.zone.broken.turn-lit { box-shadow: inset 0 0 0 var(--hair) var(--conflict), 0 0 0 var(--sp-2) color-mix(in srgb, var(--ring-warm) 35%, transparent), var(--zone-stack), var(--shadow); }
+.plate.zone:is(.turn-lit, .plan-lit) { box-shadow: inset 0 0 0 var(--hair) var(--ring-warm), 0 0 0 var(--sp-2) color-mix(in srgb, var(--ring-warm) 35%, transparent), var(--zone-stack), var(--shadow); }
+.plate.zone.broken:is(.turn-lit, .plan-lit) { box-shadow: inset 0 0 0 var(--hair) var(--conflict), 0 0 0 var(--sp-2) color-mix(in srgb, var(--ring-warm) 35%, transparent), var(--zone-stack), var(--shadow); }
 .plate.zone.open { box-shadow: inset 0 0 0 var(--hair) var(--ring-warm), var(--zone-stack), var(--shadow); }
 .plate-count { font-size: var(--size-xs); line-height: 1.3; color: var(--faint); }
 /* A zone's + and − (ticket #840): a small square of its own in the closed plate's or the open header's top right corner; a closed zone's
@@ -1336,8 +1419,28 @@ mark.drawer-line .drawer-n::before { content: "→ " / ""; color: var(--fg); }
 .map-world.briefing .actor.lit { color: var(--fg); }
 /* A story's turn, hovered or focused (#560): its parts take a brief's lit ring, outside a brief, with nothing dimmed; a broken part keeps
    its red edge inside the ring. */
-.plate.turn-lit { box-shadow: inset 0 0 0 var(--hair) var(--ring-warm), 0 0 0 var(--sp-2) color-mix(in srgb, var(--ring-warm) 35%, transparent), var(--shadow); }
-.plate.broken.turn-lit { box-shadow: inset 0 0 0 var(--hair) var(--conflict), 0 0 0 var(--sp-2) color-mix(in srgb, var(--ring-warm) 35%, transparent), var(--shadow); }
+.plate:is(.turn-lit, .plan-lit) { box-shadow: inset 0 0 0 var(--hair) var(--ring-warm), 0 0 0 var(--sp-2) color-mix(in srgb, var(--ring-warm) 35%, transparent), var(--shadow); }
+.plate.broken:is(.turn-lit, .plan-lit) { box-shadow: inset 0 0 0 var(--hair) var(--conflict), 0 0 0 var(--sp-2) color-mix(in srgb, var(--ring-warm) 35%, transparent), var(--shadow); }
+/* The plan's light (#900), in the brief's own light and no colour of its own: the current step's parts take the brief's ring (above) and
+   the links between them its light; the plan's other parts a dashed cream outline, solid while their step's number is hovered. Every
+   other plate's body dims to the brief's dim, its background under a veil of the map and its text and marks faded, while its chips (the
+   session's badge or chip), its footprint brackets (::after) and its fog stay full. Each planned part's steps and new files sit under it. */
+.plate:is(.plan-planned, .plan-preview) { outline: var(--hair) dashed var(--plan-dash); outline-offset: var(--halo); }
+.plate.plan-preview { outline-style: solid; }
+.map-links .link.plan-lit { stroke: var(--plan-link); stroke-width: var(--link-focus-width); }
+.plate.plan-dim::before { content: ""; position: absolute; inset: 0; z-index: -2; border-radius: inherit; background: var(--map-bg); opacity: calc(1 - var(--brief-dim)); }
+.plate.plan-dim > :is(.plate-open, .plate-marks, .zone-toggle), .actor.plan-dim { opacity: var(--brief-dim); }
+.plan-badges { position: absolute; left: var(--sp-4); top: calc(100% + var(--sp-5)); display: flex; gap: var(--sp-1); }
+.plate.zone .plan-badges { top: calc(100% + var(--sp-7) + var(--sp-2)); } /* under the zone's chips */
+.plan-badges > :is(.plan-num, .plan-new) { min-width: var(--plan-badge); height: var(--plan-badge); padding: 0 var(--sp-2); border-radius: calc(var(--plan-badge) / 2); display: grid; place-items: center;
+                       font: 600 var(--size-xs) / 1 var(--mono); font-variant-numeric: tabular-nums; color: var(--muted); background: var(--raised); box-shadow: inset 0 0 0 var(--hair) var(--plate-edge); }
+.plan-badges > .plan-num.on { color: var(--bg); background: var(--brief-light); box-shadow: none; }
+/* Scoped to the badges: the plan view's new files are `.plan-new` too, a path and its tag on one line. */
+.plan-badges > .plan-new { font-family: var(--font); letter-spacing: .04em; }
+@media (forced-colors: active) {
+  .plate.plan-lit { outline: var(--mark) solid Highlight; outline-offset: var(--halo); }
+  .plan-num.on { outline: var(--mark) solid Highlight; }
+}
 /* The Map diff (#640), drawn on today's map while a PR brief plays: outlines and words, never a box-shadow, so they survive forced colours, and
    no hue, so colour still means "needs you". A new part: lighter fill, firm edge and "New"; a removed one: a hollow dashed ghost, its name
    and caption struck, and "Gone"; an edited one: "Edited". A new line is bright and thick, a removed one dashed; an added law has a ring

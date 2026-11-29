@@ -1,6 +1,6 @@
-//! The answer hook's command (danielrispler/Falinks#461, decision 16; see `studio_hook::answer`). It prints a decision on
-//! stdout only when Daniel answers from the plotkeeper card; otherwise it prints nothing, so the terminal
-//! asks as today. It always exits 0.
+//! The answer hook's command (danielrispler/Falinks#461, decision 16; see `studio_hook::answer`), on Claude Code's
+//! `PermissionRequest`. It prints a decision on stdout only when Daniel answers from the plotkeeper card; otherwise it
+//! prints nothing, so the terminal's dialog decides. It always exits 0.
 
 use std::{env, error::Error, io::Read, time::Duration};
 use studio_hook::answer;
@@ -35,10 +35,10 @@ fn run() -> Result<Option<serde_json::Value>, Box<dyn Error>> {
         return Ok(None);
     }
     let data = studio_hook::hook_data_dir(&env::home_dir().ok_or("no home directory")?);
-    // Tests shorten the 120 seconds.
+    // Tests shorten the wait (`answer::Wait::timeout`).
     let timeout = env::var("PLOTKEEPER_ANSWER_TIMEOUT_MS")
         .ok()
-        .and_then(|ms| ms.parse().ok());
-    let timeout = Duration::from_millis(timeout.unwrap_or(answer::TIMEOUT_MS));
+        .and_then(|ms| ms.parse().ok())
+        .map(Duration::from_millis);
     Ok(answer::run(&payload, &data, timeout)?)
 }

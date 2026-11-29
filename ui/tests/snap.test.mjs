@@ -53,7 +53,9 @@ test("the list fixture has a nested, a selected and a landed row", () => {
 const selected = (name) => fixtures[name]().selected.session;
 
 test("a rail fixture exists for each state, and all are rendered by `snap:rail`", () => {
-  assert.deepEqual(Object.keys(railStates), ["railRunning", "railYourTurn", "railNeeds", "railIdle"]);
+  // A plan the answer hook waits on, one whose wait ended (#892), each in the plan view, the dock's row for a plan (#899), a permission
+  // docked above a waiting plan (#892, story 7), an answer the server refused, shown on the notice line above the plan view, and answered plans read-only: approved on the card, in the terminal, and sent back (#901).
+  assert.deepEqual(Object.keys(railStates), ["railRunning", "railYourTurn", "railNeeds", "railIdle", "railPlanAsk", "railPlanTimedOut", "railPlanRow", "railPlanWithPermission", "railPlanRefused", "railPlanApproved", "railPlanTerminal", "railPlanSentBack"]);
   for (const name of Object.keys(railStates)) assert.equal(fixtures[name]().selected.session.id, "s1");
 });
 
@@ -81,7 +83,10 @@ test("railNeeds: the session needs you, with a question docked", () => {
   assert.equal(s.state, "needs_you");
   assert.ok(s.asker);
   assert.equal(s.questions[0].answer, "open");
-  assert.equal(f.watch.tool_name, "AskUserQuestion");
+  // The answer hook's request for that question, which matches it by its questions (#892).
+  assert.equal(f.watch.length, 1);
+  assert.equal(f.watch[0].tool_name, "AskUserQuestion");
+  assert.deepEqual(f.watch[0].tool_input.questions, s.questions[0].questions);
 });
 
 test("railIdle: an idle session with five turns and its brief", () => {

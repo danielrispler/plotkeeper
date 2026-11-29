@@ -1,17 +1,27 @@
-//! The answer hook (danielrispler/Falinks#461, decision 16): a synchronous hook that lets Daniel answer from the plotkeeper card.
-//! While the studio watches the asking session, the hook leaves a request in `asks/<session>.json`
-//! with a one-time nonce and waits for `asks/<session>.answer.json` echoing it. It returns no decision,
-//! so the terminal asks as today, when nobody watches, the watching goes stale, Daniel answers in the
-//! terminal, or 120 seconds pass.
+//! The answer hook (danielrispler/Falinks#461, decision 16): a synchronous hook on `PermissionRequest` that lets Daniel
+//! answer from the plotkeeper card while Claude Code's own dialog stays open, so the first answer, page or terminal,
+//! decides (#892). It leaves a request in `asks/<session>/<nonce>.json`, one per call, and waits for
+//! `asks/<session>/<nonce>.answer.json` echoing the nonce. It returns no decision, so the terminal decides, when the
+//! answer names none, its own ask file is removed (the server does that once the terminal answered), the
+//! wait's condition goes, or its deadline passes.
+//!
+//! - A plan (`ExitPlanMode`) or a question (`AskUserQuestion`) waits in the background: while the server whose pid
+//!   `plotkeeper.running.json` names lives, whether or not the page shows its session, for up to 29 min 50 s, just
+//!   under the entry's 1800 s timeout. When it gives up (its deadline, the server gone) it appends a `StudioWaitEnded`
+//!   line, so the page can say it timed out.
+//! - Any other tool's permission waits only while the studio watches the asking session, for up to 120 s (D5).
 //!
 //! Files, all in the studio's data directory, written whole (temp file plus rename) with mode 0600:
+//! - `plotkeeper.running.json`, by the server while it runs: `{"port", "token", "version", "pid"}`.
 //! - `watching.json`, by the studio's read loop every 200 ms while its window shows life:
 //!   `{"session_id", "pid", "heartbeat_ms"}`.
-//! - `asks/<session>.json`, by the hook: `{"nonce", "hook_event_name", "tool_name", "tool_use_id",
-//!   "tool_input", "asked_ms"}`.
-//! - `asks/<session>.answer.json`, by the studio: for a question `{"nonce", "answers"}`, each answer a
-//!   label or, for a multi-select, a list of labels; for a plan or a permission (danielrispler/Falinks#478)
-//!   `{"nonce", "decision"}`, `allow` or `deny`. With neither, Daniel answers in the terminal.
+//! - `asks/<session>/<nonce>.json`, by the hook: `{"nonce", "hook_event_name", "tool_name", "tool_input", "agent_id",
+//!   "asked_ms"}`. A `PermissionRequest` names no call id, so the studio matches an ask to its call by tool, input and
+//!   agent.
+//! - `asks/<session>/<nonce>.answer.json`, by the studio: for a question `{"nonce", "answers"}`, each answer a
+//!   label or, for a multi-select, a list of labels; for a permission (danielrispler/Falinks#478)
+//!   `{"nonce", "decision"}`, `allow` or `deny`; for a plan (#892) `{"nonce", "decision": "allow", "mode"}`, `auto` or
+//!   `review`, or `{"nonce", "decision": "deny", "message"}`. With none of these, the terminal decides.
 //!
 //! A card answer that decides the call is also appended to the event log as a `StudioAnswer` line
 //! (`answered_line`), so the core and the decision history see it.
@@ -32,8 +42,10 @@ use std::{
 
 /// A heartbeat older than this counts as nobody watching (decision 22).
 pub const STALE_MS: u64 = 5_000;
-/// With no answer by then, the terminal asks (decision 22).
+/// A permission with no answer by then is the terminal's (decision 22).
 pub const TIMEOUT_MS: u64 = 120_000;
+/// A plan or a question with no answer by then is the terminal's: just under the entry's `timeout` of 1800 s (#892).
+pub const BACKGROUND_TIMEOUT_MS: u64 = 1_790_000;
 
 /// What a call asks Daniel: a question, a plan to approve, or a permission for any other tool.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,16 +74,43 @@ pub enum Verdict {
     Deny,
 }
 
+/// How a plan approved on the card goes on (#892), `auto` or `review` in JSON: the core's `PlanMode`, which the hook,
+/// reading no log, does not link.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PlanMode {
+    Auto,
+    Review,
+}
+
 pub fn watching_file(data: &Path) -> PathBuf {
     data.join("watching.json")
 }
 
-pub fn ask_file(data: &Path, session: &str) -> PathBuf {
-    data.join("asks").join(format!("{session}.json"))
+/// The running server's file, `plotkeeper.running.json`, which names its `pid` (#892).
+pub fn running_file(data: &Path) -> PathBuf {
+    data.join(RUNNING_FILE)
 }
 
-pub fn answer_file(data: &Path, session: &str) -> PathBuf {
-    data.join("asks").join(format!("{session}.answer.json"))
+/// The running file's name in the data folder; the server writes it (`lock::Held::publish`).
+pub const RUNNING_FILE: &str = "plotkeeper.running.json";
+
+/// The folder of every session's folder of asks (#892).
+pub fn asks_root(data: &Path) -> PathBuf {
+    data.join("asks")
+}
+
+/// The folder of `session`'s asks, one per call (#892).
+pub fn asks_dir(data: &Path, session: &str) -> PathBuf {
+    asks_root(data).join(session)
+}
+
+pub fn ask_file(data: &Path, session: &str, nonce: &str) -> PathBuf {
+    asks_dir(data, session).join(format!("{nonce}.json"))
+}
+
+pub fn answer_file(data: &Path, session: &str, nonce: &str) -> PathBuf {
+    asks_dir(data, session).join(format!("{nonce}.answer.json"))
 }
 
 /// Whether a session id may name a file: letters, digits, `-` and `_` only.
@@ -125,25 +164,69 @@ fn kind(payload: &Value) -> Kind {
     Kind::of(payload["tool_name"].as_str().unwrap_or_default())
 }
 
-/// Whether the hook waits for the card on this call: a question or a plan at its `PreToolUse`, or
-/// a permission request. A question or a plan asked already, so its permission request needs no
-/// second wait.
-fn waits_for(payload: &Value) -> bool {
-    let permission = kind(payload) == Kind::Permission;
-    match payload["hook_event_name"].as_str() {
-        Some("PreToolUse") => !permission,
-        Some("PermissionRequest") => permission,
-        _ => false,
+/// How the hook waits for the card on a call.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wait {
+    /// A plan or a question: while plotkeeper's server runs (#892).
+    Background,
+    /// Any other tool's permission: while the page shows its session (D5).
+    Watched,
+}
+
+impl Wait {
+    /// How the hook waits on `payload`'s call, `None` when it does not: only a permission request waits, which
+    /// leaves Claude Code's dialog open meanwhile (F6).
+    pub fn of(payload: &Value) -> Option<Self> {
+        if payload["hook_event_name"] != "PermissionRequest" {
+            return None;
+        }
+        Some(match kind(payload) {
+            Kind::Permission => Self::Watched,
+            Kind::Question | Kind::Plan => Self::Background,
+        })
+    }
+
+    /// How long it waits at most.
+    pub fn timeout(self) -> Duration {
+        Duration::from_millis(match self {
+            Self::Background => BACKGROUND_TIMEOUT_MS,
+            Self::Watched => TIMEOUT_MS,
+        })
+    }
+
+    /// Whether its condition holds for `session` now.
+    fn holds(self, data: &Path, session: &str) -> bool {
+        match self {
+            Self::Background => server_runs(data),
+            Self::Watched => watched(data, session),
+        }
     }
 }
 
+/// Whether plotkeeper's server runs: its running file names a pid that lives. A file a killed server left behind
+/// names a dead pid (#892, Q9).
+pub fn server_runs(data: &Path) -> bool {
+    let Ok(text) = fs::read_to_string(running_file(data)) else {
+        return false;
+    };
+    file_pid_lives(&serde_json::from_str(&text).unwrap_or_default())
+}
+
 /// The hook's output for the studio's `answer` to `payload`, or `None` for no decision: a question
-/// takes `answers`, a plan or a permission a `decision` of `allow` or `deny`.
+/// takes `answers`, a permission a `decision` of `allow` or `deny`, and a plan `allow` with its `mode` or `deny` with
+/// its `message` (#892).
 pub fn reply(payload: &Value, answer: &Value) -> Option<Value> {
     let kind = kind(payload);
-    if kind != Kind::Question {
+    if kind == Kind::Plan {
+        return plan_decision(payload, answer).map(permission_decision);
+    }
+    if kind == Kind::Permission {
         let verdict = Verdict::deserialize(answer.get("decision")?).ok()?;
-        return Some(decide(payload, kind, verdict));
+        return Some(permission_decision(match verdict {
+            Verdict::Allow => json!({ "behavior": "allow" }),
+            Verdict::Deny => json!({ "behavior": "deny",
+                "message": "Daniel denied this from the plotkeeper card." }),
+        }));
     }
     let answers = answer.get("answers")?.as_object()?;
     let mut joined = Map::new();
@@ -165,29 +248,39 @@ pub fn reply(payload: &Value, answer: &Value) -> Option<Value> {
     // `updatedInput` replaces the whole input, so it keeps the original questions.
     let mut input = payload["tool_input"].as_object()?.clone();
     input.insert("answers".into(), joined.into());
-    Some(json!({ "hookSpecificOutput": {
-        "hookEventName": "PreToolUse", "permissionDecision": "allow", "updatedInput": input } }))
+    Some(permission_decision(
+        json!({ "behavior": "allow", "updatedInput": input }),
+    ))
 }
 
-/// A plan's or a permission's output for `verdict`.
-fn decide(payload: &Value, kind: Kind, verdict: Verdict) -> Value {
-    let out = if kind == Kind::Permission {
-        let decision = match verdict {
-            Verdict::Allow => json!({ "behavior": "allow" }),
-            Verdict::Deny => json!({ "behavior": "deny",
-                "message": "Daniel denied this from the plotkeeper card." }),
-        };
-        json!({ "hookEventName": "PermissionRequest", "decision": decision })
-    } else if verdict == Verdict::Allow {
-        // A plan needs its input back with `allow`.
-        json!({ "hookEventName": "PreToolUse", "permissionDecision": "allow",
-            "updatedInput": payload["tool_input"] })
-    } else {
-        json!({ "hookEventName": "PreToolUse", "permissionDecision": "deny",
-            "permissionDecisionReason":
-                "Daniel rejected this plan from the plotkeeper card. Ask him what to change." })
-    };
-    json!({ "hookSpecificOutput": out })
+/// A `PermissionRequest` hook's output for `decision`.
+fn permission_decision(decision: Value) -> Value {
+    json!({ "hookSpecificOutput": { "hookEventName": "PermissionRequest", "decision": decision } })
+}
+
+/// A plan's decision for the card's `answer`, the terminal's three answers (#892), or `None` when it names none of
+/// them:
+/// - approved in auto mode (`mode: auto`) or reviewing each edit (`mode: review`): `allow` with the plan's input, which
+///   Claude Code needs back (F6), and the session's mode set, `default` sent explicitly so the session asks for each
+///   edit whatever mode plan mode was entered from (critic #11);
+/// - sent back (`deny` with a `message`): Daniel's text, which Claude receives and plans again on (F9).
+fn plan_decision(payload: &Value, answer: &Value) -> Option<Value> {
+    match Verdict::deserialize(answer.get("decision")?).ok()? {
+        Verdict::Allow => {
+            let mode = match PlanMode::deserialize(answer.get("mode")?).ok()? {
+                PlanMode::Auto => "auto",
+                PlanMode::Review => "default",
+            };
+            Some(
+                json!({ "behavior": "allow", "updatedInput": payload["tool_input"],
+                "updatedPermissions": [{ "type": "setMode", "mode": mode, "destination": "session" }] }),
+            )
+        }
+        Verdict::Deny => {
+            let message = answer.get("message")?.as_str()?;
+            (!message.trim().is_empty()).then(|| json!({ "behavior": "deny", "message": message }))
+        }
+    }
 }
 
 /// The event log line that records Daniel's card answer to `payload` (danielrispler/Falinks#461, decision 17): the
@@ -206,76 +299,113 @@ pub fn answered_line(payload: &Value, answer: &Value) -> Value {
     line
 }
 
-/// Appends a `StudioAnswer` line to the event log and says whether it got there; the decision stands
-/// even if it cannot be logged.
-pub fn log_answer(data: &Path, line: &Value) -> bool {
+/// The event log line that records that the hook stopped waiting for the card on `payload`'s call (#892): the payload
+/// as `StudioWaitEnded`, with the event that asked, `reason` (`deadline` or `server_gone`) and the time. The core
+/// marks the call's block "stopped waiting", so the page can say it timed out.
+pub fn wait_ended_line(payload: &Value, reason: &str) -> Value {
+    let mut line = payload.clone();
+    line["studio_asked_by"] = payload["hook_event_name"].clone();
+    line["hook_event_name"] = "StudioWaitEnded".into();
+    line["studio_wait_ended"] = reason.into();
+    line["studio_received_ms"] = now_ms().into();
+    line
+}
+
+/// Appends `line`, the hook's `what` line, to the event log under its lock and says whether it got there; the
+/// decision stands even if it cannot be logged.
+pub fn log_line(data: &Path, line: &Value, what: &str) -> bool {
     match crate::append(&crate::event_log_in(data), line, crate::PATIENCE) {
         Ok(true) => true,
         Ok(false) => {
-            eprintln!("plotkeeper-answer: log the answer: the log stayed locked");
+            eprintln!("plotkeeper-answer: log the {what}: the log stayed locked");
             false
         }
         Err(e) => {
-            eprintln!("plotkeeper-answer: log the answer: {e}");
+            eprintln!("plotkeeper-answer: log the {what}: {e}");
             false
         }
     }
 }
 
-/// Runs the hook for `payload` with the studio's data directory `data`: the output to print, if any.
-pub fn run(payload: &Value, data: &Path, timeout: Duration) -> io::Result<Option<Value>> {
+/// Runs the hook for `payload` with the studio's data directory `data`: the output to print, if any. `timeout`
+/// replaces the wait's own (`Wait::timeout`), as tests do.
+pub fn run(payload: &Value, data: &Path, timeout: Option<Duration>) -> io::Result<Option<Value>> {
     let session = payload["session_id"].as_str().unwrap_or_default();
-    if !waits_for(payload) || !is_file_safe(session) || !watched(data, session) {
+    let Some(how) = Wait::of(payload) else {
+        return Ok(None);
+    };
+    if !is_file_safe(session) || !how.holds(data, session) {
         return Ok(None);
     }
     let nonce = nonce()?;
-    let (ask, answer_path) = (ask_file(data, session), answer_file(data, session));
-    // Best effort: a file already gone is fine.
-    fs::remove_file(&answer_path).ok();
+    let (ask, answer_path) = (
+        ask_file(data, session, &nonce),
+        answer_file(data, session, &nonce),
+    );
     // `agent_id` (absent for the session's own agent) tells the studio whose card shows it.
     let request = json!({
         "nonce": nonce,
         "hook_event_name": payload["hook_event_name"],
         "tool_name": payload["tool_name"],
-        "tool_use_id": payload["tool_use_id"],
         "tool_input": payload["tool_input"],
         "agent_id": payload["agent_id"],
         "asked_ms": now_ms(),
     });
     write_private(&ask, &request)?;
-    let answer = wait(data, session, &nonce, timeout);
-    // shortcut: one ask per session at a time; a second ask meanwhile replaces the request, so this
-    // one only times out. Key the files by tool_use_id if parallel subagent questions show up.
-    let request_still_ours = fs::read_to_string(&ask).is_ok_and(|text| text.contains(&nonce));
-    if request_still_ours {
-        // Best effort: a file already gone is fine.
-        fs::remove_file(&ask).ok();
-        // Best effort: a file already gone is fine.
-        fs::remove_file(&answer_path).ok();
-    }
-    let Some(answer) = answer else {
-        return Ok(None);
+    let ended = wait(data, session, &nonce, how, timeout.unwrap_or(how.timeout()));
+    // Only its own files: another call's ask waits on (critic #2). Best effort: a file already gone is fine.
+    fs::remove_file(&ask).ok();
+    // Best effort: a file already gone is fine.
+    fs::remove_file(&answer_path).ok();
+    let answer = match ended {
+        Ended::Answered(answer) => answer,
+        Ended::Removed => return Ok(None),
+        Ended::GaveUp(reason) => {
+            if how == Wait::Background {
+                log_line(data, &wait_ended_line(payload, reason), "end of the wait");
+            }
+            return Ok(None);
+        }
     };
     let out = reply(payload, &answer);
     if out.is_some() {
         // The decision stands even if its line cannot be logged.
-        log_answer(data, &answered_line(payload, &answer));
+        log_line(data, &answered_line(payload, &answer), "answer");
     }
     Ok(out)
 }
 
-/// The answer file that echoes `nonce`, once it comes; `None` when watching stops or time runs out.
-fn wait(data: &Path, session: &str, nonce: &str, timeout: Duration) -> Option<Value> {
+/// How a wait ended.
+enum Ended {
+    /// The answer file that echoes the nonce came.
+    Answered(Value),
+    /// Its ask file went: the server saw the terminal answer.
+    Removed,
+    /// Its condition went (`server_gone`, or `unwatched` for a permission) or its deadline passed (`deadline`).
+    GaveUp(&'static str),
+}
+
+/// Waits for the answer file that echoes `nonce`, looking every 100 ms.
+fn wait(data: &Path, session: &str, nonce: &str, how: Wait, timeout: Duration) -> Ended {
     let until = Instant::now() + timeout;
     loop {
-        if let Some(answer) = take_private_answer(&answer_file(data, session)) {
+        if let Some(answer) = take_private_answer(&answer_file(data, session, nonce)) {
             if answer["nonce"] == nonce {
-                return Some(answer);
+                return Ended::Answered(answer);
             }
             eprintln!("plotkeeper-answer: an answer with a wrong nonce was refused");
         }
-        if !watched(data, session) || Instant::now() >= until {
-            return None;
+        if !ask_file(data, session, nonce).exists() {
+            return Ended::Removed;
+        }
+        if !how.holds(data, session) {
+            return Ended::GaveUp(match how {
+                Wait::Background => "server_gone",
+                Wait::Watched => "unwatched",
+            });
+        }
+        if Instant::now() >= until {
+            return Ended::GaveUp("deadline");
         }
         thread::sleep(Duration::from_millis(100));
     }

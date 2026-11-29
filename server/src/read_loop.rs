@@ -259,6 +259,8 @@ impl Follower {
         let list_changed = app.list_changed.swap(false, Ordering::AcqRel);
         let files_changed = turn_files(&app.core);
         let changed = read || transcripts_changed || list_changed || files_changed;
+        // Before the asks are sent, so the page drops an ask the terminal answered in the same pass.
+        end_answered_waits(app);
         emit_watched(app);
         let seen = see_selected(app);
         if app.core().tick(millis()) || changed || seen {
@@ -432,13 +434,20 @@ impl Follower {
     }
 }
 
-/// Sends the open answer request when it changed. The open request goes
+/// Removes the asks whose block the core saw open and then close, which ends their hooks' waits (#892).
+fn end_answered_waits(app: &App) {
+    if let Ok(data) = crate::answer::data() {
+        crate::asks::pass(&data, &app.core());
+    }
+}
+
+/// Sends the watched session's open answer requests, every one (#892), when they changed. They go
 /// in the same pass as the list that shows "needs you" (danielrispler/Falinks#569).
 fn emit_watched(app: &App) {
     if let Ok(data) = crate::answer::data()
-        && let Some(ask) = app.watching().pass(&data, studio_hook::answer::now_ms())
+        && let Some(asks) = app.watching().pass(&data, studio_hook::answer::now_ms())
     {
-        app.events.emit("ask", serde_json::to_value(ask).unwrap());
+        app.events.emit("ask", asks);
     }
 }
 

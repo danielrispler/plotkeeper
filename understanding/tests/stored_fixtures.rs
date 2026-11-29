@@ -9,7 +9,7 @@
 use std::fs;
 use std::path::Path;
 use studio_core::CheckStatus as Status;
-use studio_core::Source;
+use studio_core::{PlanMode, Source};
 use studio_understanding::{CardStore, Level, Reason};
 use studio_understanding::{CheckResult, RiskLevel, RiskNotes, RiskView, Surface, Tap};
 
@@ -161,6 +161,53 @@ fn the_minimal_samples_of_every_stored_file_load_with_their_values() {
     };
     assert_eq!(retest.of, "sess-1@1761743900000");
     assert!(retest.quiz.is_none());
+}
+
+/// #892: `decisions.json` as written once a plan's card answer keeps its `mode` or its `message`, which the older samples
+/// lack and read as `None`. `full-3/` and `minimal-3/` hold that file alone; the store reads the others as missing.
+// @law: old-stored-files-load
+#[test]
+fn the_samples_of_a_plans_mode_and_message_load_with_their_values() {
+    type Want = [(&'static str, Option<PlanMode>, Option<&'static str>); 2];
+    let cases: [(&str, Want); 2] = [
+        (
+            "full-3",
+            [
+                ("toolu_1", None, Some("Split step one in two.")),
+                ("toolu_2", Some(PlanMode::Auto), None),
+            ],
+        ),
+        (
+            "minimal-3",
+            [
+                ("toolu_1", None, Some("Again.")),
+                ("toolu_2", Some(PlanMode::Review), None),
+            ],
+        ),
+    ];
+    for (sample, want) in cases {
+        let from = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/stored")
+            .join(sample)
+            .join("decisions.json");
+        let data = tempfile::tempdir().unwrap();
+        fs::copy(&from, data.path().join("decisions.json"))
+            .unwrap_or_else(|e| panic!("sample `{sample}/decisions.json`: {e}"));
+        let store = CardStore::open(data.path().join("cards-v2.json"))
+            .unwrap_or_else(|e| panic!("the `{sample}` sample does not load: {e}"));
+        let decisions = store.session_cards("sess-1").decisions;
+        let got: Vec<_> = (decisions.iter())
+            .map(|d| (d.call.as_str(), d.mode, d.message.as_deref()))
+            .collect();
+        assert_eq!(got, want, "{sample}");
+    }
+    // The older samples, from before, read with neither.
+    for sample in ["full", "minimal"] {
+        let (_data, store) = open(sample);
+        for d in store.session_cards("sess-1").decisions {
+            assert_eq!((d.mode, d.message), (None, None), "{sample}");
+        }
+    }
 }
 
 /// The risk notes (#298) of the frozen sample folder `sample`, read for session `sess-1` with a card for each of `commands`,

@@ -1,0 +1,26 @@
+{
+  "sess-1": [
+    {
+      "call": "toolu_1",
+      "agent": "agent-1",
+      "tool": "ExitPlanMode",
+      "input": { "plan": "# Sample plan\n\n## Step one\nDo it." },
+      "answer": "deny",
+      "at": 1761743950000,
+      "source": "card",
+      "mode": null,
+      "message": "Split step one in two."
+    },
+    {
+      "call": "toolu_2",
+      "agent": null,
+      "tool": "ExitPlanMode",
+      "input": { "plan": "# Sample plan\n\n## Step one\nDo it.\n\n## Step two\nThen this." },
+      "answer": "allow",
+      "at": 1761743960000,
+      "source": "card",
+      "mode": "auto",
+      "message": null
+    }
+  ]
+}

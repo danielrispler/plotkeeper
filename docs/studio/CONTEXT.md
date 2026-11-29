@@ -180,7 +180,7 @@ The empty file `present` in the studio's data folder, kept while the window is f
 The studio's own diagnostics: its errors, warnings and panics, one line each with a local time and a level, in `~/Library/Logs/dev.falinks.studio/`. Not the event log, which holds the agents' hook events.
 
 **Decision**:
-A question, plan or permission Daniel answered, or a blocked command he answered on its old card (before #572), with his answer and where he gave it: on the card or in the terminal. A session's decisions, newest first, are its decision history.
+A question, plan or permission Daniel answered, or a blocked command he answered on its old card (before #572), with his answer and where he gave it: on the card or in the terminal. A session's decisions, newest first, are its decision history; its plans are read in the plan view, the latest from the rail header's "Plan" and the others under "Earlier plans" (#901). A plan sent back is "Sent back".
 _Avoid_: Verdict (only a plan's or a permission's allow or deny)
 
 **Blocked command**:
@@ -211,8 +211,16 @@ Retired with the context share (#416); its code is in `archive/ui/`. A neutral n
 An agent session that is selected in a focused window. A finished turn on screen raises no note or sound. It is not the same as seen: a turn is seen only when the story rail shows it.
 
 **Needs you**:
-The state of an agent session that is blocked on Daniel: waiting for his permission, on a command auto mode blocked until the session moves on, his answer to a question tool, his approval of a plan, or an MCP request for input. A reply that ends with a question in its text blocks nothing, so it is your turn. It is known only from the agent saying it asks, never guessed from a pause.
+The state of an agent session that is blocked on Daniel: waiting for his permission, on a command auto mode blocked until the session moves on, his answer to a question tool, his approval of a plan, or an MCP request for input. A reply that ends with a question in its text blocks nothing, so it is your turn. It is known only from the agent saying it asks, never guessed from a pause. A Claude Code plan or question can be answered from the page whenever plotkeeper runs, while the terminal's own dialog stays open; another tool's permission only while the page shows its session.
 _Avoid_: Stuck (a session that is not progressing, which is a different state)
+
+**Plan view**:
+A Claude Code plan the answer hook waits on, read in the left panel in place of the story: a column of step numbers, one step at a time broken into sections (what changes, what changes how it works, what it runs, checks, its files by part, the laws on those parts), and a decision bar with the terminal's three answers. Its steps come from the plan's Markdown by fixed rules, with no model. "Back to the story" leaves it; the dock then holds one row that opens it again.
+_Avoid_: Plan card (the dock's card it replaced), plan usage (retired, an agent's limits)
+
+**Planned part**:
+A part named by the open plan: a part that holds one of its steps' files. While the plan view shows, the map lights the current step's planned parts with the PR brief's ring, outlines the plan's other planned parts dashed, and dims every other plate; each planned part carries the numbers of the steps that touch it.
+_Avoid_: Predicted part (pre-flight's guess before work starts)
 
 **Running**:
 The state of an agent session in a turn: from Daniel's prompt until the agent ends its turn or the session ends.

@@ -20,6 +20,11 @@ old folders: every format the app ever wrote stays covered. The card store's and
 reads on its own beside the card store: the full one with two sessions and two levels, the minimal one with one note and only
 its required fields. They also freeze the hash that keys a note (the command, a NUL and its folder, hashed with FNV-1a).
 
+`full-3/` and `minimal-3/` each hold one file, `decisions.json`, as written once a plan answered on the card keeps how (#892): its
+`mode` (`auto` or `review`) when approved, its `message` when sent back. The full one, as today's types write it, with every field
+set, `null` included; the minimal one with only the required fields and the one new field each decision has. The store reads the
+other files as missing. The older samples, with neither field, read with none.
+
 `pr-brief-v4/` holds a stored PR brief and a stored part catch-up as written once chapters carry a gist (#397): `gist` and its
 `gist_flags` on a Core chapter, an empty gist on a chapter of no Core part. `understanding/tests/pr_brief.rs` loads them beside
 `pr-brief-v3/`, whose replies and stored briefs have no gist and still read.

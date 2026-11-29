@@ -7,14 +7,18 @@
  * permission request, which names no call (danielrispler/Falinks#478). `agent_id` is the asking subagent's, null for the
  * session's own agent.
  */
+/** An open request of the answer hook (`studio_hook::answer`), one per call (#892): it names no call id. */
 export type Ask = {
   nonce: string;
   hook_event_name: string;
   tool_name: string;
-  tool_use_id: string | null;
   tool_input: Record<string, unknown>;
   agent_id: string | null;
+  asked_ms: number;
 };
+
+/** A call that asks Daniel, as an ask names it: the core's `AskedCall`. */
+export type AskedCall = { tool: string; input: Record<string, unknown>; agent: string | null };
 
 /** What Ask is opened on: the core's `Anchor`. */
 export type Anchor =
@@ -213,6 +217,8 @@ export type Session = {
   prompts: Prompt[];
   turns: Turn[];
   questions: Question[];
+  // Its open plans and questions whose answer hook stopped waiting for the card (#892): "Timed out".
+  stopped_waiting: AskedCall[];
   // Its blocked commands, in block order.
   blocked_commands: BlockedCommand[];
   // "worker <name> returned", after a wake-up until its next step or Daniel's next prompt.
@@ -256,7 +262,8 @@ type Tap =
 type QuizTap = Tap & { at: number };
 /**
  * An answered question, plan or permission in the session's decision history (danielrispler/Falinks#479): the call's input,
- * Daniel's answers by question text or "allow"/"deny", when, and where he answered.
+ * Daniel's answers by question text or "allow"/"deny", when, and where he answered. A plan answered on the card (#892) keeps
+ * its `mode` when approved (auto mode, or reviewing each edit) or its `message` when sent back; both are null otherwise.
  */
 export type Decision = {
   call: string;
@@ -266,7 +273,11 @@ export type Decision = {
   answer: Record<string, string> | "allow" | "deny";
   at: number;
   source: "card" | "terminal";
+  mode: PlanMode | null;
+  message: string | null;
 };
+/** How a plan approved on the card goes on (#892): in auto mode, or asking for each edit. */
+export type PlanMode = "auto" | "review";
 /**
  * A Bash command auto mode blocked (danielrispler/plotkeeper#170): the command in full, its folder, the rule that blocked it, the
  * subagent that asked (null for the session's own agent) and where it stands. Since its card went (#572) it only waits on Daniel
@@ -817,11 +828,30 @@ export type OpenFilesIn = "auto" | "zed" | "cursor" | "vscode" | "jetbrains";
 // worktree on `head`'s branch or at its commit (a PR brief's); else the main checkout. It replies which copy it opened: `head` when the
 // main checkout is the one on `head`, so only a fallback to it replies `main`.
 type EditorArgs = Project & { root?: string | null; head?: { branch: string; commit: string } | null; path: string; line?: number | null };
+// A plan's candidate paths, placed (spec #892, "Placing the files"; `plan_files` in `server/src/map.rs`). `root` is the session's
+// checkout. A path starting with `~/` is read from the home folder. Each path, in the order sent: `relative` to `root` (null outside it); `place`, by the project's map, or `outside` when it
+// leaves the checkout by `..`, an absolute path or a link; `part` when `place` is `part`; `exists`, a file is there; `file`, it is one
+// of the plan's files: inside, and there or owned by a part, so a new file lands on its part.
+export type PlanFiles = {
+  root: string;
+  files: { path: string; relative: string | null; place: "part" | "ignored" | "unowned" | "outside"; part: string | null; exists: boolean; file: boolean }[];
+};
 export interface Commands {
   agent_summary: { args: { agentId: string }; reply: string | null };
   alive: { args: None; reply: void };
   about: { args: None; reply: About };
-  answer: { args: { session: string; nonce: string; answers?: Record<string, string | string[]> | null; decision?: "allow" | "deny" | null }; reply: void };
+  answer: {
+    args: {
+      session: string;
+      nonce: string;
+      answers?: Record<string, string | string[]> | null;
+      decision?: "allow" | "deny" | null;
+      // A plan's (#892): approved with its mode, or sent back with what to change.
+      mode?: PlanMode | null;
+      message?: string | null;
+    };
+    reply: void;
+  };
   ask: { args: { session: string; item: string; question: string }; reply: string };
   ask_anchor: { args: { session: string; anchor: Anchor; what: string; question: string }; reply: string };
   ask_facts: { args: { session: string; anchor: Anchor }; reply: Facts | null };
@@ -895,6 +925,7 @@ export interface Commands {
   ratify_set: { args: Project & { pr: number; kind: string; id: string; state: "accepted" | "overturned" | "pending"; text: string }; reply: void };
   jump: { args: { session: string }; reply: void };
   open_in_editor: { args: EditorArgs; reply: "worktree" | "main" | "head" };
+  plan_files: { args: { session: string; paths: string[] }; reply: PlanFiles };
   mark_unseen: { args: { id: string }; reply: void };
   open: { args: { agentId: string }; reply: Selection | null };
   rail_shown: { args: { shown: boolean }; reply: void };
@@ -922,7 +953,7 @@ export interface Commands {
   turn_file_hunk: { args: { session: string; turn: number; root: string; path: string; from?: string | null; all?: boolean | null }; reply: Hunk | null };
   turn_reply: { args: { id: string; index: number }; reply: string | null };
   turn_summary: { args: { id: string }; reply: TurnSummary | null };
-  watch: { args: { session?: string | null }; reply: Ask | null };
+  watch: { args: { session?: string | null }; reply: Ask[] };
   wired: { args: None; reply: boolean };
   writer_notice: { args: None; reply: string | null };
   writers: { args: None; reply: Writers };

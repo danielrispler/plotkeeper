@@ -831,9 +831,7 @@ pub fn map_set_tier(
 /// The parts each group of paths touches, by the map on `repo`'s default branch: group key to part ids, in the map's order.
 /// A group whose paths are all ignored or owned by no part maps to no part; with no readable map every group does.
 pub fn place(repo: &Path, groups: &BTreeMap<String, Vec<String>>) -> BTreeMap<String, Vec<String>> {
-    let map = read_map(repo)
-        .source
-        .and_then(|text| system_map::parse_lenient(&text).ok());
+    let map = project_map(repo);
     groups
         .iter()
         .map(|(key, paths)| {
@@ -844,6 +842,121 @@ pub fn place(repo: &Path, groups: &BTreeMap<String, Vec<String>>) -> BTreeMap<St
             (key.clone(), parts)
         })
         .collect()
+}
+
+/// `repo`'s map as `read_map` reads it, parsed leniently; none when it has none that parses.
+fn project_map(repo: &Path) -> Option<system_map::Map> {
+    read_map(repo)
+        .source
+        .and_then(|text| system_map::parse_lenient(&text).ok())
+}
+
+/// What `plan_files` answers: the session's checkout and each path the page sent, in its order.
+#[derive(Debug, Serialize)]
+pub struct PlanFiles {
+    /// The checkout, git's top level of the session's `cwd`.
+    pub root: String,
+    pub files: Vec<PlanFile>,
+}
+
+/// One of a plan's candidate paths (spec #892, "Placing the files").
+#[derive(Debug, Serialize)]
+pub struct PlanFile {
+    /// As the page sent it.
+    pub path: String,
+    /// Relative to the checkout, as Open in editor and the map take it; none outside the checkout.
+    pub relative: Option<String>,
+    pub place: PlanPlace,
+    /// The part that owns it when `place` is `Part`.
+    pub part: Option<String>,
+    /// A file is there.
+    pub exists: bool,
+    /// It is one of the plan's files: inside the checkout, and there or owned by a part, so a new file under a part's
+    /// pattern lands on that part. A folder is not.
+    pub file: bool,
+}
+
+/// How the map places a candidate path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PlanPlace {
+    Part,
+    Ignored,
+    Unowned,
+    /// Outside the session's checkout, so neither looked at nor placed.
+    Outside,
+}
+
+/// Places a plan's candidate `paths` (spec #892, "Placing the files"): for each, whether it lies inside session
+/// `session`'s checkout (`switchboard::within`), whether a file is there, and its part by the project's map, by pattern
+/// alone, as `map_place` places a turn's paths. A path starting with `~/` is read from the home folder, which the page
+/// does not know.
+pub fn plan_files(
+    app: &crate::App,
+    session: &str,
+    paths: Vec<String>,
+) -> Result<PlanFiles, String> {
+    let cwd = (app.core().session(session))
+        .ok_or("No such session")?
+        .cwd
+        .clone();
+    let root = crate::switchboard::checkout_of(Path::new(&cwd))
+        .ok_or("That session's folder isn't in a git repository")?;
+    let home = std::env::home_dir();
+    let inside: Vec<_> = (paths.iter())
+        .map(|path| match path.strip_prefix("~/") {
+            Some(rest) => crate::switchboard::within(&root, home.as_ref()?.join(rest).to_str()?),
+            None => crate::switchboard::within(&root, path),
+        })
+        .map(|found| {
+            let found = found?;
+            let relative = found.named.strip_prefix(&root).ok()?.to_str()?.to_string();
+            Some((relative, found.target))
+        })
+        .collect();
+    let named: Vec<String> = inside.iter().flatten().map(|(r, _)| r.clone()).collect();
+    let mut places: HashMap<String, (PlanPlace, Option<String>)> = HashMap::new();
+    if let Some(map) = project_map(&root) {
+        let touched = system_map::touched_for_map(&map, &named);
+        for part in touched.parts {
+            for file in part.files {
+                places.insert(file, (PlanPlace::Part, Some(part.id.clone())));
+            }
+        }
+        for file in touched.ignored {
+            places.insert(file, (PlanPlace::Ignored, None));
+        }
+    }
+    let files = (paths.into_iter().zip(inside))
+        .map(|(path, inside)| {
+            let Some((relative, target)) = inside else {
+                return PlanFile {
+                    path,
+                    relative: None,
+                    place: PlanPlace::Outside,
+                    part: None,
+                    exists: false,
+                    file: false,
+                };
+            };
+            let (place, part) =
+                (places.get(&relative).cloned()).unwrap_or((PlanPlace::Unowned, None));
+            let exists = target.is_file();
+            let file = exists || (place == PlanPlace::Part && !target.exists());
+            PlanFile {
+                path,
+                relative: Some(relative),
+                place,
+                part,
+                exists,
+                file,
+            }
+        })
+        .collect();
+    Ok(PlanFiles {
+        root: root.display().to_string(),
+        files,
+    })
 }
 
 /// Which parts each live agent's current turn touched (ticket #311): the window sends its changed paths by agent key.

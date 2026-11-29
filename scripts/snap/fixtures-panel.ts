@@ -791,7 +791,7 @@ export const mapPanelBriefFoot = (): Fixture => {
   const turns = Array.from({ length: count }, (_, k) => turn(k + 1));
   const sessions = busySessions().map((s) => (s.id === "s1" ? { ...s, state: "your_turn" as const, turns, transcript: { ...s.transcript, responses: [turns[count - 1].message] } } : s));
   const design = Array.from({ length: 4 }, (_, i) => ({ text: "Design line " + (i + 1) + ": " + long, cite: "f1" }));
-  const decisions = [1, 2, 3].map((n) => ({ call: "c" + n, agent: null, tool: "Bash", input: { command: "git push" }, answer: "allow" as const, at: ago(n * 600e3), source: "terminal" as const }));
+  const decisions = [1, 2, 3].map((n) => ({ call: "c" + n, agent: null, tool: "Bash", input: { command: "git push" }, answer: "allow" as const, at: ago(n * 600e3), source: "terminal" as const, mode: null, message: null }));
   return mapPanel(`
       await press(row("s1"));
       if (!panelOpen()) return log("snap:fail #311's story did not open");

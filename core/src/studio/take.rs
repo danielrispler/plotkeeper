@@ -5,8 +5,8 @@
 use super::{Roots, Studio};
 use crate::{
     Agent, Answer, Asker, BlockedCommand, BlockedStatus, Change, CheckLists, Decision, Fingerprint,
-    Kind, NameRequest, Output, Prompt, Purpose, Question, Sender, Session, Source, Span, State,
-    Step, Stopped, Transcript, Turn, agy,
+    Kind, NameRequest, Output, PlanMode, Prompt, Purpose, Question, Sender, Session, Source, Span,
+    State, Step, Stopped, Transcript, Turn, agy,
     checks::{self, matched},
     claude,
     event::{Event, Happened, Origin, Start, Tool, ToolKind},
@@ -14,6 +14,7 @@ use crate::{
     session::{Block, Cause, STALE_AFTER_MS, card_id, claimed},
     transcript, wants_summary,
 };
+use serde::Deserialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -151,6 +152,10 @@ struct Before {
     phases: usize,
     needs_you: bool,
     state: State,
+    /// Its blocks, which the event may close (#892).
+    blocks: Vec<Block>,
+    /// How many decisions it had.
+    decisions: usize,
 }
 
 /// One event being taken into its session: the session, the studio's state its handlers read, and
@@ -271,6 +276,8 @@ impl Take<'_> {
             phases,
             needs_you: session.needs_you(),
             state: session.state,
+            blocks: session.blocks.clone(),
+            decisions: session.decisions.len(),
         }
     }
 
@@ -602,9 +609,14 @@ impl Take<'_> {
                 id: call_id,
                 answer,
             } if answer.get("decision").is_some() => self.decided_on_card(tool, call_id, answer),
-            // A question answered on the card: its result, which carries the answer, is the card's.
-            Happened::Answered { id: call_id, .. } => {
-                self.session.carded.insert(call_id.clone());
+            Happened::Answered {
+                tool, id: call_id, ..
+            } => self.question_on_card(tool, call_id),
+            Happened::WaitEnded { tool } => {
+                let agent = event.agent_id.as_deref();
+                let blocks = self.session.blocks.iter_mut();
+                let waited = blocks.filter(|w| w.asks(tool.asked_by(agent)));
+                waited.for_each(|w| w.stopped = true);
             }
             Happened::ToolEnd { tool, failed, .. } => self.tool_end(tool, *failed),
             _ => {}
@@ -703,6 +715,8 @@ impl Take<'_> {
                 answer: answer["decision"].clone(),
                 at: self.at,
                 source: Source::Card,
+                mode: None,
+                message: None,
             });
         }
         session.blocks.retain(|w| w.denied.as_deref() != Some(id));
@@ -1064,9 +1078,8 @@ impl Take<'_> {
     /// never. A question's result carries its answer, so its block waits for it.
     fn decided_on_card(&mut self, tool: &Tool, call_id: &str, answer: &Value) {
         let session = &mut *self.session;
-        let input = &tool.input;
-        let agent = &self.event.agent_id;
-        let decided = |w: &Block| w.tool == tool.name && w.input == *input && w.agent == *agent;
+        let agent = self.event.agent_id.as_deref();
+        let decided = |w: &Block| w.asks(tool.asked_by(agent));
         if let Some(block) = session.blocks.iter().find(|w| decided(w)) {
             let call = block.calls.first().map(|(call, _)| call.clone());
             session.decisions.push(Decision {
@@ -1077,9 +1090,27 @@ impl Take<'_> {
                 answer: answer["decision"].clone(),
                 at: self.at,
                 source: Source::Card,
+                // A plan's three answers (#892): approved with its mode, or sent back with Daniel's message.
+                mode: PlanMode::deserialize(&answer["mode"]).ok(),
+                message: answer["message"].as_str().map(str::to_owned),
             });
         }
         session.blocks.retain(|w| !decided(w));
+    }
+
+    /// A question answered on the card: its result, which carries the answer, is the card's. An answer asked at the
+    /// permission request names no call (#892), so its call is its open block's, matched by its questions and agent.
+    fn question_on_card(&mut self, tool: &Tool, call_id: &str) {
+        let session = &mut *self.session;
+        let agent = self.event.agent_id.as_deref();
+        let mut blocks = session.blocks.iter();
+        let block = blocks.find(|w| w.asks(tool.asked_by(agent)));
+        let call = block
+            .and_then(|w| w.calls.first())
+            .map(|(call, _)| call.as_str());
+        if let Some(call) = call.or(Some(call_id).filter(|id| !id.is_empty())) {
+            session.carded.insert(call.to_owned());
+        }
     }
 
     /// A tool call ends: its ledger row, a decision made in the terminal, its question's answer,
@@ -1150,6 +1181,8 @@ impl Take<'_> {
                 answer: answer.into(),
                 at: self.at,
                 source: Source::Terminal,
+                mode: None,
+                message: None,
             });
         }
         session.resolve(|(call, _)| Some(call) == id.as_ref());
@@ -1183,6 +1216,8 @@ impl Take<'_> {
                     answer: answers.clone(),
                     at: self.at,
                     source: if card { Source::Card } else { Source::Terminal },
+                    mode: None,
+                    message: None,
                 });
             }
         }
@@ -1191,11 +1226,12 @@ impl Take<'_> {
     /// The session's state after the event, and the notices it raises. Returns the outputs and
     /// whether a phase of its work started, which moves its estimate.
     fn settle(self, touches: Vec<String>, before: &Before) -> (Vec<Output>, bool) {
-        let (session, event, mut outputs) = (self.session, self.event, self.outputs);
+        let (session, event, mut outputs, at) = (self.session, self.event, self.outputs, self.at);
         // The worktrees its turn touched, each with its base from `looks` (danielrispler/Falinks#434, decision 9).
         if session.in_turn() {
             session.touched.extend(touches);
         }
+        session.note_closed(&before.blocks, before.decisions, at);
         // An open question whose block cleared with no answer was not answered: its call failed, or
         // its turn or its agent ended first.
         let blocks = &session.blocks;

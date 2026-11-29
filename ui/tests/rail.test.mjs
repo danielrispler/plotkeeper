@@ -62,8 +62,10 @@ const turn = (started_at, prompt) => /** @type {import("../../dist/types.js").Tu
 /** @param {Partial<import("../../dist/types.js").Question>} fields */
 const question = (fields) => /** @type {import("../../dist/types.js").Question} */ (fields);
 
-test("the rail is the dock, the intention and the feed; the newest card is inside its turn", () => {
-  const order = ["dock", "now-asked", "intention", "feed"].map((id) => rail.indexOf(`id="${id}"`));
+// The notice line sits above the dock and the plan view, outside the story, so a refusal from the plan view's bar shows while the plan
+// view hides the story (#892).
+test("the rail is the notice, the dock, the plan view and the story: the intention and the feed; the newest card is inside its turn", () => {
+  const order = ["notice", "dock", "plan-view", "story", "now-asked", "intention", "feed"].map((id) => rail.indexOf(`id="${id}"`));
   assert.ok(order.every((at) => at > 0));
   assert.deepEqual([...order].sort((a, b) => a - b), order);
   assert.ok(!rail.includes('id="now-card"'));
@@ -141,11 +143,13 @@ test("what now holds in each state", () => {
 });
 
 test("the block a session needs Daniel for is named by its kind", () => {
-  assert.equal(blockKind([], null), null);
-  assert.equal(blockKind([{ answer: "open" }], null), "question");
-  assert.equal(blockKind([{ answer: "not_answered" }], null), null);
-  assert.equal(blockKind([], { tool_name: "ExitPlanMode" }), "plan");
-  assert.equal(blockKind([], { tool_name: "Bash" }), "permission");
+  assert.equal(blockKind([], []), null);
+  assert.equal(blockKind([{ answer: "open" }], []), "question");
+  assert.equal(blockKind([{ answer: "not_answered" }], []), null);
+  assert.equal(blockKind([], [{ tool_name: "ExitPlanMode" }]), "plan");
+  assert.equal(blockKind([], [{ tool_name: "Bash" }]), "permission");
+  // A session's every request is open (#892): the first one's kind names the block.
+  assert.equal(blockKind([{ answer: "open" }], [{ tool_name: "ExitPlanMode" }, { tool_name: "Bash" }]), "plan");
 });
 
 // A folded turn's line (danielrispler/plotkeeper#117, #820 item E): the prompt's first line and the Headline, its Markdown drawn inline,
@@ -494,7 +498,7 @@ test("a dock, Brief or Decisions draw that throws is drawn again on the next cal
   const cards = { brief: null, goal: "A goal never drawn before", answers: [], open: [], design: [], decisions: [], risk_notes: [], decision_notes: [] };
   failOnce("brief", () => showCards(cards));
   /** @type {import("../../dist/types.js").Decision} */
-  const decision = { call: "toolu_9", agent: null, tool: "Bash", input: {}, answer: "allow", at: NOW, source: "card" };
+  const decision = { call: "toolu_9", agent: null, tool: "Bash", input: {}, answer: "allow", at: NOW, source: "card", mode: null, message: null };
   failOnce("decisions-list", () => showCards({ ...cards, decisions: [decision] }));
   const open = question({ tool_use_id: "toolu_q9", agent: null, answer: "open", questions: [{ question: "Which?", header: "Which", options: [{ label: "A", description: "" }], multiSelect: false }] });
   failOnce("dock", () => draw(sessionOf({ id: "s10", questions: [open] })));
