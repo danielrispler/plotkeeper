@@ -216,6 +216,9 @@ h1 { margin: 0 0 var(--sp-4); }
 .toast .toast-main { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-1) var(--sp-4); align-items: baseline;
                      min-width: 0; border-radius: var(--radius) 0 0 var(--radius); }
 .toast > .btn.quiet.small { margin: var(--sp-3) var(--sp-3) 0 0; }
+/* Open in <app> (#881): beside the main button and the ×, on the × row. */
+.toast:has(> .toast-jump) { grid-template-columns: minmax(0, 1fr) auto auto; }
+.toast > .toast-jump { display: inline-flex; align-items: center; gap: var(--sp-2); white-space: nowrap; margin-right: var(--sp-2); }
 .toast .name { color: var(--needs-you); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .toast .count { color: var(--muted); }
 .toast .btn { padding: 0 var(--sp-2); }
@@ -252,7 +255,7 @@ h1 { margin: 0 0 var(--sp-4); }
 .headline { flex: 1; min-width: 0; margin: 0; }
 /* Jump (spec #873, S1): "Open in <app>" as a text button beside the "⋯", its key in a quiet keycap; it never shrinks, the name does. */
 .rail-h .jump { flex: none; display: inline-flex; align-items: center; gap: var(--sp-2); white-space: nowrap; }
-.jump kbd { font: 600 var(--size-xs) var(--mono); color: var(--faint); border: var(--hair) solid var(--line); border-radius: var(--radius-small); padding: 0 var(--sp-1); }
+.jump kbd, .toast-jump kbd { font: 600 var(--size-xs) var(--mono); color: var(--faint); border: var(--hair) solid var(--line); border-radius: var(--radius-small); padding: 0 var(--sp-1); }
 .headline p { margin: 0; }
 .line-1 { display: flex; align-items: center; gap: var(--sp-3); min-width: 0; }
 .line-1 .mark { flex: none; display: inline-flex; }

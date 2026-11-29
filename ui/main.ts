@@ -401,7 +401,7 @@ listen<SessionCards>("cards", (cards) => {
 // Claude Code's version changed: re-record the subagent fixture.
 listen<string>("notice", showNotice);
 // A notice the server found due while no tab was focused (#331): the browser notification. The permission is asked once, on the first press.
-listen<Alert>("notification", notifyIfAway);
+listen<Alert>("notification", (alert) => notifyIfAway(alert, select));
 window.addEventListener("pointerdown", () => void askOnce(), { once: true });
 window.addEventListener("keydown", () => void askOnce(), { once: true });
 // An error the server logged, by its message (`notice.ts`).
