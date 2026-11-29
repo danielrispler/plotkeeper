@@ -804,8 +804,8 @@ button.tray-row { display: block; width: 100%; font: inherit; color: inherit; te
 /* A closed zone's rolled-up marks keep its stacked edge (#843). */
 .plate.zone.fog-thick { box-shadow: inset 0 0 0 var(--hair) var(--mist), var(--zone-stack), var(--shadow); }
 .plate.zone.broken { box-shadow: inset 0 0 0 var(--hair) var(--conflict), var(--zone-stack), var(--shadow); }
-.plate.zone.turn-lit { box-shadow: inset 0 0 0 var(--hair) var(--ring-warm), 0 0 0 var(--sp-2) color-mix(in srgb, var(--ring-warm) 35%, transparent), var(--zone-stack), var(--shadow); }
-.plate.zone.broken.turn-lit { box-shadow: inset 0 0 0 var(--hair) var(--conflict), 0 0 0 var(--sp-2) color-mix(in srgb, var(--ring-warm) 35%, transparent), var(--zone-stack), var(--shadow); }
+.plate.zone:is(.turn-lit, .plan-lit) { box-shadow: inset 0 0 0 var(--hair) var(--ring-warm), 0 0 0 var(--sp-2) color-mix(in srgb, var(--ring-warm) 35%, transparent), var(--zone-stack), var(--shadow); }
+.plate.zone.broken:is(.turn-lit, .plan-lit) { box-shadow: inset 0 0 0 var(--hair) var(--conflict), 0 0 0 var(--sp-2) color-mix(in srgb, var(--ring-warm) 35%, transparent), var(--zone-stack), var(--shadow); }
 .plate.zone.open { box-shadow: inset 0 0 0 var(--hair) var(--ring-warm), var(--zone-stack), var(--shadow); }
 .plate-count { font-size: var(--size-xs); line-height: 1.3; color: var(--faint); }
 /* A zone's + and − (ticket #840): a small square of its own in the closed plate's or the open header's top right corner; a closed zone's
@@ -1407,8 +1407,27 @@ mark.drawer-line .drawer-n::before { content: "→ " / ""; color: var(--fg); }
 .map-world.briefing .actor.lit { color: var(--fg); }
 /* A story's turn, hovered or focused (#560): its parts take a brief's lit ring, outside a brief, with nothing dimmed; a broken part keeps
    its red edge inside the ring. */
-.plate.turn-lit { box-shadow: inset 0 0 0 var(--hair) var(--ring-warm), 0 0 0 var(--sp-2) color-mix(in srgb, var(--ring-warm) 35%, transparent), var(--shadow); }
-.plate.broken.turn-lit { box-shadow: inset 0 0 0 var(--hair) var(--conflict), 0 0 0 var(--sp-2) color-mix(in srgb, var(--ring-warm) 35%, transparent), var(--shadow); }
+.plate:is(.turn-lit, .plan-lit) { box-shadow: inset 0 0 0 var(--hair) var(--ring-warm), 0 0 0 var(--sp-2) color-mix(in srgb, var(--ring-warm) 35%, transparent), var(--shadow); }
+.plate.broken:is(.turn-lit, .plan-lit) { box-shadow: inset 0 0 0 var(--hair) var(--conflict), 0 0 0 var(--sp-2) color-mix(in srgb, var(--ring-warm) 35%, transparent), var(--shadow); }
+/* The plan's light (#900), in the brief's own light and no colour of its own: the current step's parts take the brief's ring (above) and
+   the links between them its light; the plan's other parts a dashed cream outline, solid while their step's number is hovered. Every
+   other plate's body dims to the brief's dim, its background under a veil of the map and its text and marks faded, while its chips (the
+   session's badge or chip), its footprint brackets (::after) and its fog stay full. Each planned part's steps and new files sit under it. */
+.plate:is(.plan-planned, .plan-preview) { outline: var(--hair) dashed var(--plan-dash); outline-offset: var(--halo); }
+.plate.plan-preview { outline-style: solid; }
+.map-links .link.plan-lit { stroke: var(--plan-link); stroke-width: var(--link-focus-width); }
+.plate.plan-dim::before { content: ""; position: absolute; inset: 0; z-index: -2; border-radius: inherit; background: var(--map-bg); opacity: calc(1 - var(--brief-dim)); pointer-events: none; }
+.plate.plan-dim > :is(.plate-open, .plate-marks, .zone-toggle), .actor.plan-dim { opacity: var(--brief-dim); }
+.plan-badges { position: absolute; left: var(--sp-4); top: calc(100% + var(--sp-5)); display: flex; gap: var(--sp-1); pointer-events: none; }
+.plate.zone .plan-badges { top: calc(100% + var(--sp-7) + var(--sp-2)); } /* under the zone's chips */
+.plan-num, .plan-new { min-width: var(--plan-badge); height: var(--plan-badge); padding: 0 var(--sp-2); border-radius: calc(var(--plan-badge) / 2); display: grid; place-items: center;
+                       font: 600 var(--size-xs) / 1 var(--mono); font-variant-numeric: tabular-nums; color: var(--muted); background: var(--raised); box-shadow: inset 0 0 0 var(--hair) var(--plate-edge); }
+.plan-num.on { color: var(--bg); background: var(--brief-light); box-shadow: none; }
+.plan-new { font-family: var(--font); letter-spacing: .04em; }
+@media (forced-colors: active) {
+  .plate.plan-lit { outline: var(--mark) solid Highlight; outline-offset: var(--halo); }
+  .plan-num.on { outline: var(--mark) solid Highlight; }
+}
 /* The Map diff (#640), drawn on today's map while a PR brief plays: outlines and words, never a box-shadow, so they survive forced colours, and
    no hue, so colour still means "needs you". A new part: lighter fill, firm edge and "New"; a removed one: a hollow dashed ghost, its name
    and caption struck, and "Gone"; an edited one: "Edited". A new line is bright and thick, a removed one dashed; an added law has a ring

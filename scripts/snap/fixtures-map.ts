@@ -2,6 +2,7 @@
 
 import type { Ci, MapDraft, MapDraftState, MapReviewItem, MapScan, MapState } from "../../ui/types.ts";
 import { base, type Fixture } from "./base.ts";
+import { planWaiting } from "./rail-fixtures.ts";
 import { at, briefOf, busyPlace, busySessions, confirmFirst, mapBrief, mapFile, mapOpened, mapScanOf, mapState, pairFile, panelChecks, session, step, storySteps, withSaved } from "./fixtures-shared.ts";
 
 // The page opens on pokedex, the last viewed project, whose folder is gone: its header is hidden, as it has no live session (spec #659).
@@ -2471,5 +2472,66 @@ export const mapMarkHints = (): Fixture => {
   ),
   realPointer: true,
   snapDone: "mark hints ok",
+  };
+};
+/**
+ * The plan's light on the map (spec #892, ticket #900): a plan waits in the plan view on its first step, whose parts, Core and Shell, take
+ * the brief's ring and their link its light; Window, the second step's, is dashed with its step's number and "+1 new"; every other plate
+ * dims. Understanding, dimmed, keeps the open session's footprint brackets and its thick fog at full strength. Hovering step
+ * 2's number previews Window; the picture is taken once the pointer has left it.
+ */
+export const mapPlanLight = (): Fixture => {
+  const text = [
+    "# Row folds",
+    "",
+    "## Keep the fold state",
+    "Keep each row's fold state in `core/src/rows.rs`, read by the shell in `src-tauri/src/fold.rs`.",
+    "",
+    "## Fold toggle",
+    "Add a fold toggle to each row in `ui/list.ts`, drawn in `ui/fold.ts`.",
+    "",
+    "## Verification",
+    "- Run `npm run check`.",
+  ].join("\n");
+  const fixture = planWaiting(text, [["core/src/rows.rs", "core", true], ["src-tauri/src/fold.rs", "shell", false], ["ui/list.ts", "window", true], ["ui/fold.ts", "window", false]]);
+  const session = fixture.selected.session;
+  // The session strays: its latest turn also touched Understanding, which no step names.
+  const latest = session.turns.at(-1);
+  latest?.files?.files.push({ ...latest.files.files[0], path: "understanding/src/brief.rs" });
+  return {
+    ...fixture,
+    map_state: { ...fixture.map_state, fog: { understanding: "thick", core: "thin" } },
+    map_place: { "ui/style.css": ["window"], "ui/list.ts": ["window"], "ui/tests/rows.test.mjs": ["window"], "understanding/src/brief.rs": ["understanding"] },
+    snapScript: `
+      const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+      const plate = (id) => document.querySelector("#map .plate[data-id=" + id + "]");
+      const ids = (cls) => [...document.querySelectorAll("#map .plate." + cls)].map((p) => p.dataset.id).sort().join();
+      await wait(400);
+      if (!document.getElementById("plan-view").checkVisibility()) return log("snap:fail no plan view");
+      if (ids("plan-lit") !== "core,shell") log("snap:fail lit: " + ids("plan-lit"));
+      if (ids("plan-planned") !== "window") log("snap:fail dashed: " + ids("plan-planned"));
+      if (ids("plan-dim") !== "daemon,hook,plugins,understanding,workbench") log("snap:fail dimmed: " + ids("plan-dim"));
+      const lines = [...document.querySelectorAll("#map .link.plan-lit")].map((l) => l.dataset.link).join();
+      if (lines !== "shell-core") log("snap:fail lit lines: " + lines);
+      const badges = (id) => plate(id)?.querySelector(".plan-badges")?.textContent ?? "";
+      if (badges("core") !== "1" || badges("shell") !== "1+1 new" || badges("window") !== "2+1 new") log("snap:fail badges: " + ["core", "shell", "window"].map(badges).join(" | "));
+      if (getComputedStyle(plate("window")).outlineStyle !== "dashed") log("snap:fail Window's outline is not dashed");
+      // A dimmed plate's body dims; its chip, brackets and fog do not.
+      const u = plate("understanding");
+      if (!u.classList.contains("foot-firm") || !u.classList.contains("fog-thick")) log("snap:fail Understanding lost its brackets or fog: " + u.className);
+      const opacity = (node, pseudo) => getComputedStyle(node, pseudo).opacity;
+      if (opacity(u) !== "1" || opacity(u.querySelector(".plate-chips")) !== "1" || opacity(u.querySelector(".plate-fog")) !== "1") log("snap:fail the chip, the fog or the plate is dimmed");
+      if (opacity(u.querySelector(".plate-open")) === "1" || getComputedStyle(u, "::before").content === "none") log("snap:fail Understanding's body is not dimmed");
+      if (getComputedStyle(u, "::after").content === "none") log("snap:fail Understanding's brackets are not drawn");
+      // Step 2's number previews Window; leaving it ends the preview.
+      const two = document.querySelector('#plan-view .plan-steps button[data-key="plan-step-1"]');
+      two.dispatchEvent(new PointerEvent("pointerenter"));
+      await wait(50);
+      if (!plate("window").classList.contains("plan-preview") || getComputedStyle(plate("window")).outlineStyle !== "solid") log("snap:fail hovering step 2 did not preview Window");
+      two.dispatchEvent(new PointerEvent("pointerleave"));
+      await wait(50);
+      if (ids("plan-preview") !== "") log("snap:fail the preview stayed: " + ids("plan-preview"));
+      log("plan light ok");`,
+    snapDone: "plan light ok",
   };
 };

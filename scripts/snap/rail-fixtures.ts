@@ -255,11 +255,17 @@ const plan = [
 const planAsk: Ask = { nonce: "n2", hook_event_name: "PermissionRequest", tool_name: "ExitPlanMode", agent_id: null, tool_input: { plan }, asked_ms: Date.now() - 2 * MIN };
 const placed = (path: string, part: string | null, exists = true) => ({ path, relative: path, place: part ? ("part" as const) : ("unowned" as const), part, exists, file: true });
 // The plan's files as the server places them, and the map its parts and laws come from.
-const planned = (fixture: ReturnType<typeof build>) => ({
+const planned = (fixture: ReturnType<typeof build>, files = [placed("ui/list.ts", "window"), placed("ui/fold.ts", "window", false), placed("core/src/rows.rs", "core"), placed("docs/studio/behaviour/rail.md", null)]) => ({
   ...fixture,
-  plan_files: { root: cwd, files: [placed("ui/list.ts", "window"), placed("ui/fold.ts", "window", false), placed("core/src/rows.rs", "core"), placed("docs/studio/behaviour/rail.md", null)] },
+  plan_files: { root: cwd, files },
   map_state: mapState({ project: fixture.selected.session.project }),
 });
+/**
+ * The session "#56 · Row controls" needing Daniel on the plan `text`, shown in the plan view, its files on the parts of `files`
+ * (`[path, part, exists]`), and the map's plan light reading it (#900).
+ */
+export const planWaiting = (text: string, files: [string, string | null, boolean][]) =>
+  planned(build("needs_you", { ask: { ...planAsk, tool_input: { plan: text } } }), files.map(([path, part, exists]) => placed(path, part, exists)));
 // The plan view shows in place of the dock and the story, and nothing in it is cut sideways.
 const planViewChecks = `
   const view = document.getElementById("plan-view");

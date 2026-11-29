@@ -232,8 +232,8 @@ const notPlacedButton = () =>
     if (lineTarget !== null) deps.select(lineTarget, null);
   }));
 
-// The parts a plate stands for: a closed zone's, or the part's own (an open zone has a frame, which is no plate and carries no mark).
-const standsFor = (view: View, id: string): string[] =>
+/** The parts a plate stands for: a closed zone's, or the part's own (an open zone has a frame, which is no plate and carries no mark). */
+export const standsFor = (view: View, id: string): string[] =>
   view.doc.zones.some((zone) => zone.id === id) ? view.doc.parts.flatMap((part) => (view.zoneOf[part.id] === id ? [part.id] : [])) : [id];
 
 // Corner brackets around the spotlit session's plates (#559): firm on its latest turn's parts, faint on the rest within the cut.

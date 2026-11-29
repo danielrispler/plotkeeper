@@ -9,7 +9,7 @@ import { pathLink } from "./editor-link.js";
 import type { Law, Part } from "./map-model.js";
 import { namedInStep, planRules } from "./plan-rules.js";
 import { planAnswers, timedOutLine } from "./questions.js";
-import { setPlan, studio } from "./state.js";
+import { setPlan, setPlanPreview, studio } from "./state.js";
 import { type Ask, askKind, type PlanFiles, type Selection, type Session } from "./types.js";
 
 // A plan the view can show: its session, its Markdown and the ask that waits on it, null once its wait timed out.
@@ -106,7 +106,7 @@ export function drawPlanView(selected: Selection | null) {
   drawn = signature;
   const rules = rulesOf(plan, files?.root ?? session.cwd);
   const context: Context = { session, map, files, steps: rules.steps, alsoNamed: rules.alsoNamed };
-  setPlan({ session: session.id, step: at, steps: rules.steps.map((step, i) => ({ title: step.title, parts: lightOf(stepFiles(context, i)) })) });
+  setPlan({ session: session.id, project: session.project, step: at, steps: rules.steps.map((step, i) => ({ title: step.title, parts: lightOf(stepFiles(context, i)) })) });
   const toStory = pressable(text("button", "Back to the story", "plan-back small quiet"), null, () => {
     back.add(key);
     redraw();
@@ -126,8 +126,8 @@ type Context = {
   alsoNamed: string[];
 };
 
-/** Goes to step `n` of the shown plan, marking it seen. */
-function goTo(n: number) {
+/** Goes to step `n` of the shown plan, marking it seen (its rail and Back and Next, and a press on a planned part on the map, #900). */
+export function goTo(n: number) {
   if (open === null) return;
   open.step = n;
   open.seen.add(n);
@@ -145,6 +145,9 @@ function railOf(steps: Step[], at: number, seen: Set<number>): HTMLElement {
       button.setAttribute("aria-label", `Step ${i + 1}: ${step.title}`);
       if (i === at) button.setAttribute("aria-current", "step");
       hint(button, `${i + 1}. ${step.title}`);
+      // The map previews the step's parts while the pointer or the keyboard is on its number (#900).
+      for (const on of ["pointerenter", "focus"] as const) button.addEventListener(on, () => setPlanPreview(i));
+      for (const off of ["pointerleave", "blur"] as const) button.addEventListener(off, () => setPlanPreview(null));
       return button;
     }),
   );
@@ -159,9 +162,9 @@ const stepFiles = (context: Context, i: number) => ({
   also: i === context.steps.length - 1 ? filesOf(context, context.alsoNamed) : [],
 });
 const partsOf = (files: Placed[]) => [...new Set(files.flatMap((one) => (one.part === null ? [] : [one.part])))];
-// A step's parts for the map's light, each with its count of new files.
+// A step's parts for the map's light, each with its new files.
 const lightOf = ({ own, also }: { own: Placed[]; also: Placed[] }) =>
-  partsOf([...own, ...also]).map((id) => ({ id, fresh: [...own, ...also].filter((one) => one.part === id && !one.exists).length }));
+  partsOf([...own, ...also]).map((id) => ({ id, fresh: [...own, ...also].flatMap((one) => (one.part === id && !one.exists ? [one.path] : [])) }));
 const partName = (context: Context, id: string) => context.map?.parts.find((part) => part.id === id)?.name ?? id;
 
 // A section of the step, divided from the one above by a hairline, with its small label.

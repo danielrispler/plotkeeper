@@ -5,10 +5,10 @@ import { initial } from "./settings.js";
 import type { SavedProject, Selection, Session, SessionCards, SettingsFiles } from "./types.js";
 
 /**
- * The plan the plan view shows (#899), for the map's light to read (#900): its session, the current step, and each step's title and
- * parts, with how many of its files on each part are new. Null while no plan view shows. A change sends `plan` on the window.
+ * The plan the plan view shows (#899), for the map's light to read (#900): its session and project, the current step, and each step's
+ * title and parts, with the step's new files on each part. Null while no plan view shows. A change sends `plan` on the window.
  */
-type PlanLight = { session: string; step: number; steps: { title: string; parts: { id: string; fresh: number }[] }[] };
+type PlanLight = { session: string; project: string; step: number; steps: { title: string; parts: { id: string; fresh: string[] }[] }[] };
 
 /** The press waiting for its reply: the row Daniel just pressed, shown selected until the server replies (danielrispler/Falinks#570). */
 type Pending = { id: string; agent: string | null };
@@ -29,6 +29,8 @@ export const studio = {
   // The two files' text as the server last sent it: what a settings write is made from.
   texts: { settings: null, keymap: null } as SettingsFiles,
   plan: null as PlanLight | null,
+  // The step whose number the pointer is on in the plan view (#900), whose parts the map previews; null with none.
+  planPreview: null as number | null,
 };
 
 /** The session list, as the server sent it. */
@@ -59,6 +61,14 @@ export const setCards = (cards: SessionCards) => {
 export const setPlan = (plan: PlanLight | null) => {
   if (JSON.stringify(plan) === JSON.stringify(studio.plan)) return;
   studio.plan = plan;
+  // The view drew again, so the step number the pointer was on is gone with its preview.
+  studio.planPreview = null;
+  window.dispatchEvent(new Event("plan"));
+};
+/** The step number the pointer is on in the plan view, or none, told to the map by the window's `plan` event when it changed. */
+export const setPlanPreview = (step: number | null) => {
+  if (step === studio.planPreview) return;
+  studio.planPreview = step;
   window.dispatchEvent(new Event("plan"));
 };
 /** Focus mode on or off. */

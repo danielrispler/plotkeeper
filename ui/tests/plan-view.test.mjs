@@ -230,14 +230,25 @@ test("each section of a step, from a fixture plan: what changes, how it works, r
   // The map's light reads which step is current and the parts of each, with the new files on each part (#900).
   const light = (step) => ({
     session: "s1",
+    project: "/w/p",
     step,
-    steps: [{ title: "Fold toggle", parts: [{ id: "page", fresh: 1 }] }, { title: "Run it", parts: [] }, { title: "Verification", parts: [] }],
+    steps: [{ title: "Fold toggle", parts: [{ id: "page", fresh: ["ui/fold.ts"] }] }, { title: "Run it", parts: [] }, { title: "Verification", parts: [] }],
   });
   assert.deepEqual(studio.plan, light(0));
   sentEvents.length = 0;
   named(view, "Next: Run it").click();
   assert.deepEqual(studio.plan, light(1));
   assert.deepEqual(sentEvents, ["plan"], "the map is told");
+  // The pointer on a step's number previews its parts on the map, and leaving it ends the preview.
+  const third = named(view, "Step 3: Verification");
+  third.listeners.pointerenter();
+  assert.equal(studio.planPreview, 2);
+  third.listeners.pointerleave();
+  assert.equal(studio.planPreview, null);
+  third.listeners.focus();
+  assert.equal(studio.planPreview, 2, "the keyboard's focus previews too");
+  third.listeners.blur();
+  assert.deepEqual(sentEvents, ["plan", "plan", "plan", "plan", "plan"]);
   assert.deepEqual(sectionsOf(view), [
     ["What changes", 'What changes{ "fold": true }'],
     ["Runs", "Runs$ npm run check\n$ cargo test -p studio-core"],

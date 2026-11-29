@@ -33,7 +33,8 @@ import { showPalette } from "./palette.js";
 import { selectedProject } from "./projects.js";
 import { narrowBelow, selectedView } from "./map-model.js";
 import { answerKey } from "./questions.js";
-import { answerPlace, drawPlanView, startPlanView } from "./plan-view.js";
+import { answerPlace, drawPlanView, goTo, startPlanView } from "./plan-view.js";
+import { startPlanLight } from "./map-plan-light.js";
 import { reload } from "./settings.js";
 import { setFocus, setMissed, setProjects, setSettings, studio } from "./state.js";
 import { askDelete, drawFeed, forgetStories, lastHeadline, showCards, showTurn, showView, startStory, turnHeadline } from "./story.js";
@@ -279,6 +280,8 @@ startPlanView({
 });
 // A map that loaded after the plan view drew names its parts and laws: the view draws again, only when they changed.
 onDraw(() => drawPlanView(studio.selection));
+// The plan's light on the map (#900): its step's parts, a press on one going to a step, aside while a PR brief plays.
+startPlanLight({ briefOpen, goTo });
 startList({
   pressSession,
   askDelete,
