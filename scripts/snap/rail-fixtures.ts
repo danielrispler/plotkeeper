@@ -266,11 +266,16 @@ const planned = (fixture: ReturnType<typeof build>, files = [placed("ui/list.ts"
  */
 export const planWaiting = (text: string, files: [string, string | null, boolean][]) =>
   planned(build("needs_you", { ask: { ...planAsk, tool_input: { plan: text } } }), files.map(([path, part, exists]) => placed(path, part, exists)));
-// The plan view shows in place of the dock and the story, and nothing in it is cut sideways.
+// The plan view shows in place of the story, the dock above it only while it holds another ask (story 7), and nothing in it is cut
+// sideways.
 const planViewChecks = `
   const view = document.getElementById("plan-view");
   if (!view.checkVisibility()) throw new Error("no plan view");
-  for (const id of ["story", "dock"]) if (document.getElementById(id).checkVisibility()) log("snap:fail #" + id + " shows beside the plan view");
+  if (document.getElementById("story").checkVisibility()) log("snap:fail #story shows beside the plan view");
+  const dock = document.getElementById("dock");
+  const others = [...dock.children].filter((node) => !node.classList.contains("plan-row"));
+  if (dock.checkVisibility() !== others.length > 0) log("snap:fail #dock shows " + dock.checkVisibility() + " holding " + others.length + " other asks");
+  if (document.querySelector("#dock .plan-row")?.checkVisibility()) log("snap:fail the dock shows a row for the plan the view shows");
   if (view.scrollWidth > view.clientWidth + 1) log("snap:fail the plan view scrolls sideways: " + view.scrollWidth + " > " + view.clientWidth);
   const numbers = [...view.querySelectorAll(".plan-steps button")].map((b) => b.textContent);
   if (numbers.join() !== "1,2,3") log("snap:fail the step rail holds " + numbers.join());
@@ -284,6 +289,17 @@ const planScript = `${planViewChecks}
   if (!view.querySelector(".plan-new")?.textContent.endsWith("new")) log("snap:fail no new file tagged new");
   if (!view.querySelector(".plan-law.named .named-badge")) log("snap:fail no law named in the plan");
   log("plan view: " + [...view.querySelectorAll(".plan-section > .label")].map((l) => l.textContent).join(" | "));`;
+// #892, story 7: a watched permission of the same session, while its plan waits, docks above the plan view, its answers pressable.
+const permissionAsk: Ask = { nonce: "n3", hook_event_name: "PermissionRequest", tool_name: "Bash", agent_id: null, tool_input: { command: "npm run check", description: "Run the checks" }, asked_ms: Date.now() - MIN };
+const withPermission = () => {
+  const fixture = planned(build("needs_you", { ask: planAsk }));
+  return { ...fixture, watch: [planAsk, permissionAsk] };
+};
+const withPermissionScript = `${planScript}
+  const card = dock.querySelector(".decision");
+  const allow = [...(card?.querySelectorAll(".answer-buttons button") ?? [])].map((b) => b.textContent);
+  if (allow.join("|") !== "Allow|Deny") log("snap:fail the dock's permission answers are " + allow.join(", "));
+  if (dock.getBoundingClientRect().bottom > view.getBoundingClientRect().top + 0.5) log("snap:fail the dock is not above the plan view");`;
 const timedOut = () => {
   const fixture = build("needs_you");
   const herdr = { bundle: "dev.herdr.app", program: null, herdr: "t1", app: "Herdr" };
@@ -343,6 +359,7 @@ export const railStates = {
   railPlanAsk: () => ({ ...planned(build("needs_you", { ask: planAsk })), snapScript: planScript }),
   railPlanTimedOut: () => ({ ...timedOut(), snapScript: timedOutScript }),
   railPlanRow: () => ({ ...planned(build("needs_you", { ask: planAsk })), snapScript: rowScript }),
+  railPlanWithPermission: () => ({ ...withPermission(), snapScript: withPermissionScript }),
   railPlanApproved: () => ({ ...answered([planDecision({})]), snapScript: answeredScript(byLink, "Approved · auto mode") }),
   railPlanTerminal: () => ({ ...answered([planDecision({ source: "terminal", mode: null })]), snapScript: answeredScript(byLink, "Approved in the terminal") }),
   railPlanSentBack: () => ({
