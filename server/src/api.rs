@@ -327,6 +327,11 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
             arg(a, "tier")?,
         )),
         "map_place" => out(crate::map::map_place(arg(a, "project")?, arg(a, "groups")?)),
+        "plan_files" => res(crate::map::plan_files(
+            app,
+            &arg::<String>(a, "session")?,
+            arg(a, "paths")?,
+        )),
         "micro_world_explore" => res(crate::micro_worlds::micro_world_explore(
             app,
             arg(a, "project")?,

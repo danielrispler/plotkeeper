@@ -47,7 +47,7 @@
         { "name": "The commands", "text": "The functions behind the page's learning-layer and session-view commands.", "paths": ["server/src/learning.rs", "server/src/session_view.rs"] },
         { "name": "The read loop", "text": "Follows the event log, sends what changed (the list, the brief, notices, settings) to the page, removes the asks the terminal answered.", "paths": ["server/src/read_loop.rs", "server/src/asks.rs"] },
         { "name": "Settings and projects", "text": "The writer, its API keys in plotkeeper's own Keychain entries (the Secret Service's on Linux), the settings and the saved project list.", "paths": ["server/src/settings.rs", "server/src/settings/", "server/src/projects.rs", "server/src/projects/"] },
-        { "name": "The switchboard", "text": "Jump brings a session's terminal to the front; Open in editor opens a checkout's file in the chosen editor. Fixed programs only.", "paths": ["server/src/switchboard.rs"] },
+        { "name": "The switchboard", "text": "Jump raises a session's terminal; Open in editor opens a checkout's file; a page's path must stay in its checkout. Fixed programs only.", "paths": ["server/src/switchboard.rs"] },
         { "name": "The programs", "text": "`plotkeeper`, which starts the server, adds its folder's repository and opens the page on it, and `plotkeeper-run`, one run's launcher.", "paths": ["server/src/bin/plotkeeper.rs", "server/src/bin/plotkeeper-run.rs"] }
       ],
       "tier": "core", "zone": "server-crate", "paths": ["server/"]

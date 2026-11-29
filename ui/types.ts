@@ -828,6 +828,14 @@ export type OpenFilesIn = "auto" | "zed" | "cursor" | "vscode" | "jetbrains";
 // worktree on `head`'s branch or at its commit (a PR brief's); else the main checkout. It replies which copy it opened: `head` when the
 // main checkout is the one on `head`, so only a fallback to it replies `main`.
 type EditorArgs = Project & { root?: string | null; head?: { branch: string; commit: string } | null; path: string; line?: number | null };
+// A plan's candidate paths, placed (spec #892, "Placing the files"; `plan_files` in `server/src/map.rs`). `root` is the session's
+// checkout. Each path, in the order sent: `relative` to `root` (null outside it); `place`, by the project's map, or `outside` when it
+// leaves the checkout by `..`, an absolute path or a link; `part` when `place` is `part`; `exists`, a file is there; `file`, it is one
+// of the plan's files: inside, and there or owned by a part, so a new file lands on its part.
+export type PlanFiles = {
+  root: string;
+  files: { path: string; relative: string | null; place: "part" | "ignored" | "unowned" | "outside"; part: string | null; exists: boolean; file: boolean }[];
+};
 export interface Commands {
   agent_summary: { args: { agentId: string }; reply: string | null };
   alive: { args: None; reply: void };
@@ -917,6 +925,7 @@ export interface Commands {
   ratify_set: { args: Project & { pr: number; kind: string; id: string; state: "accepted" | "overturned" | "pending"; text: string }; reply: void };
   jump: { args: { session: string }; reply: void };
   open_in_editor: { args: EditorArgs; reply: "worktree" | "main" | "head" };
+  plan_files: { args: { session: string; paths: string[] }; reply: PlanFiles };
   mark_unseen: { args: { id: string }; reply: void };
   open: { args: { agentId: string }; reply: Selection | null };
   rail_shown: { args: { shown: boolean }; reply: void };
