@@ -538,7 +538,7 @@ export function sheetGlances(sheet: Sheet, links: number, ci: Ci | null) {
   };
 }
 
-/** "See the proof" for a law: each tagged test's code from the tag on. The page has no editor to jump to. */
+/** "See the proof" for a law: each tagged test's code from the tag on, with the file and line named in its label, not linked. */
 export function proofDrawer(law: string, proofs: Proof[]): Drawer {
   const blocks: Block[] = proofs.map((proof) => ({
     label: `${proof.file}:${proof.line}${proof.test ? ` · ${proof.test}` : ""}`,

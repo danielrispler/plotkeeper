@@ -506,6 +506,11 @@ h1 { margin: 0 0 var(--sp-4); }
                    text-decoration: underline; text-underline-offset: .2em; }
 .btn.editor-link:is(:hover, :active):not(:disabled, [aria-disabled="true"]) { background: none; color: var(--fg); }
 .editor-link span { display: inline-block; margin-inline-start: var(--sp-1); text-decoration: none; }
+/* A file path as the link (a part's held files, a brief's Also touched): the row's own type, not the button's. */
+.btn.editor-link.path-link { margin-top: 0; font: inherit; color: inherit; text-align: start; overflow-wrap: anywhere; }
+.path-link code { font: inherit; }
+.brief-also-copy { margin: var(--sp-2) 0 0; }
+.brief-also-copy:empty { display: none; }
 
 /* "Where we were" (#124): the banner above the newest turn. */
 .banner { margin: 0 0 var(--sp-4); padding: var(--sp-3) var(--sp-4); border: var(--hair) solid var(--line); border-radius: var(--radius); font-size: var(--size-small); }
