@@ -9,8 +9,22 @@ import type { Command } from "./types.js";
 type Seam = {
   core: { invoke<T>(command: string, args?: Record<string, unknown>): Promise<T> };
   log: { warn(message: string): Promise<void>; error(message: string): Promise<void> };
-  event: { listen<T>(event: string, handler: (event: { payload: T }) => void): Promise<() => void> };
+  event: {
+    listen<T>(event: string, handler: (event: { payload: T }) => void): Promise<() => void>;
+    /** Hears the stream open, reopen after its first open, fail while the browser retries it, and close for good (#909). */
+    connection(handler: (state: Connection) => void): void;
+    /** Closes the stream for good: no event of it reaches a listener after. */
+    stop(): void;
+  };
 };
+/**
+ * The stream's state for a tab across a restart or a drop (#909): `opened` on its first open, the load's, `reopened` on each open after it,
+ * `retrying` on an error the browser retries (plotkeeper stopped, or the network dropped), `closed` when the browser gave up on it, as it does
+ * when a refusal answers.
+ */
+export type Connection = "opened" | "reopened" | "retrying" | "closed";
+// `EventSource.CLOSED`, by its value, so a stand-in `EventSource` need not define it.
+const CLOSED = 2;
 declare global {
   interface Window {
     __TAURI__: Seam;
@@ -33,12 +47,20 @@ async function post(command: Command | "log" | "page_focus", args: unknown): Pro
 /** The seam over `fetch` and `EventSource`, which are read when used, so a page or test may stub them. */
 export function transport(): Seam {
   let source: EventSource | undefined;
+  const heard: ((state: Connection) => void)[] = [];
+  let opens = 0;
+  const tell = (state: Connection) => {
+    for (const handler of heard) handler(state);
+  };
   // Whether this tab is one Daniel is looking at: visible and focused. The server reads it as the window's focus.
   const reportFocus = () => post("page_focus", { focused: document.visibilityState === "visible" && document.hasFocus() }).catch(() => {});
   const stream = () => {
     if (!source) {
       source = new EventSource("/events");
       source.addEventListener("open", reportFocus);
+      source.addEventListener("open", () => tell(opens++ > 0 ? "reopened" : "opened"));
+      const opened = source;
+      opened.addEventListener("error", () => tell(opened.readyState === CLOSED ? "closed" : "retrying"));
       addEventListener("focus", reportFocus);
       addEventListener("blur", reportFocus);
       document.addEventListener("visibilitychange", reportFocus);
@@ -56,6 +78,11 @@ export function transport(): Seam {
         stream().addEventListener(name, on);
         return Promise.resolve(() => source?.removeEventListener(name, on));
       },
+      connection: (handler) => {
+        heard.push(handler);
+        stream();
+      },
+      stop: () => source?.close(),
     },
     log: { warn: logger("warn"), error: logger("error") },
   };

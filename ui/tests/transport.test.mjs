@@ -12,6 +12,7 @@ globalThis.fetch = /** @type {any} */ (async (url, init) => {
 const sources = [];
 globalThis.EventSource = /** @type {any} */ (class {
   handlers = {};
+  readyState = 0;
   constructor(url) {
     this.url = url;
     sources.push(this);
@@ -21,6 +22,12 @@ globalThis.EventSource = /** @type {any} */ (class {
   }
   removeEventListener(name, handler) {
     this.handlers[name] = (this.handlers[name] ?? []).filter((h) => h !== handler);
+  }
+  close() {
+    this.readyState = 2;
+  }
+  fire(name) {
+    for (const h of this.handlers[name] ?? []) h({});
   }
 });
 // The page's globals, stood in for with only what transport.ts reads.
@@ -75,4 +82,42 @@ test("the page tells the server whether it is visible and focused when the strea
   for (const h of sources[0].handlers.open) h();
   await new Promise((done) => setTimeout(done));
   assert.deepEqual(requests.at(-1), ["/api/page_focus", "POST", { focused: true }]);
+});
+
+// Repro of a review finding (2026-11-29): a server restart makes a new token, so the stream's reconnect gets 403 and the
+// browser closes it for good. Nothing listens for that, so the tab keeps showing the old state without a word.
+test("the transport hears its event stream fail, so a tab can say it is no longer live", () => {
+  assert.ok((sources[0].handlers.error ?? []).length > 0, "no listener for the stream's error event");
+});
+
+// A tab across a restart or a drop (#909): the page hears its first open, the load's, as `opened`, each open after it as `reopened`, an error the
+// browser retries, and a stream closed for good. An error before the first open is retried too, and its open clears the line.
+test("the page hears its stream open, reopen, retry and close for good", async () => {
+  const { transport } = await import("../../dist/transport.js");
+  for (const [fired, heard] of [
+    [["open"], ["opened"]],
+    [["open", "open"], ["opened", "reopened"]],
+    [["open", "error", "open", "error", "open"], ["opened", "retrying", "reopened", "retrying", "reopened"]],
+    [["open", "closed"], ["opened", "closed"]],
+    [["error", "open", "open"], ["retrying", "opened", "reopened"]],
+  ]) {
+    const seam = transport();
+    const states = [];
+    seam.event.connection((state) => states.push(state));
+    const source = sources.at(-1);
+    for (const name of fired) {
+      // A refused stream is one the browser closed before its error.
+      if (name === "closed") source.readyState = 2;
+      source.fire(name === "closed" ? "error" : name);
+    }
+    assert.deepEqual(states, heard, fired.join(", "));
+  }
+});
+
+test("a stopped stream is closed, so no event of it reaches the page", async () => {
+  const { transport } = await import("../../dist/transport.js");
+  const seam = transport();
+  await seam.event.listen("cards", () => {});
+  seam.event.stop();
+  assert.equal(sources.at(-1).readyState, 2);
 });

@@ -2,13 +2,17 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { actorSize, autoPlace, draftPrompt, draftProgress, draftTime, partStage, languagesLine, looseAreas, ignoredFolders, scanPrompt, dragMove, dragStart, dragThreshold, effectiveTier, escapeMap, layerOrder, parseMap, plateSize, plateTitle, rimPoint, scrubTickets, sheetOf, sheetMarks, narrowBelow, withPanel, withSheet, pressRow, panelSession, switchProject, talksTo, linkLines, readingOrder, markPoints, placement, lineTag, tagWord, zoneOf, rolledLines, focusLines, zoneGrid, frameSize, insideSpots, openSpots, flights, arrangeInside } from "../../dist/map-model.js";
+import { actorSize, autoPlace, draftPrompt, draftProgress, draftTime, partStage, languagesLine, looseAreas, ignoredFolders, scanPrompt, dragMove, dragStart, dragThreshold, effectiveTier, escapeMap, layerOrder, parseMap, plateSize, plateTitle, rimPoint, scrubTickets, sheetOf, sheetMarks, narrowBelow, withPanel, withSheet, pressRow, panelSession, switchProject, talksTo, linkLines, readingOrder, markPoints, placement, lineTag, tagWord, zoneOf, rolledLines, focusLines, zoneGrid, frameSize, insideSpots, openSpots, openAt, flights, arrangeInside } from "../../dist/map-model.js";
 import { cameraRig, revealPan } from "../../dist/map-camera.js";
+import { sessionBadges } from "../../dist/map-live.js";
 import { El, fakeDocument } from "./dom.mjs";
 
 // The map's lines are drawn on the tests' small DOM (`dom.mjs`).
 globalThis.document = fakeDocument({ createElementNS: (_ns, tag) => new El(tag) });
 const { drawLinks } = await import("../../dist/map.js");
+// The part sheet, for the zone lookups' sheet rows; its media query never asks for reduced motion.
+globalThis.matchMedia = () => /** @type {any} */ ({ matches: false, addEventListener() {} });
+const { sheetCard } = await import("../../dist/map-sheet.js");
 
 /** @returns {import("../../dist/map-model.js").Part} */
 const part = (id, extra = {}) => ({ id, name: id, caption: "", purpose: "", holds: [], tier: "core", paths: [], ...extra });
@@ -500,8 +504,57 @@ test("a part is in a zone only when the map's zones list holds it, so a free-tex
     const map = parseMap(JSON.stringify(file));
     assert.equal(map.ok, true, name);
     assert.deepEqual(map.zones.map((zone) => zone.id), ids, name);
-    assert.deepEqual(zoneOf(map), of, name);
+    assert.deepEqual({ ...zoneOf(map) }, of, name);
   }
+});
+
+test("the zone lookups hold only part ids, so a part named like an Object member is never read as zoned", () => {
+  const ids = ["constructor", "toString", "__proto__"];
+  const map = parseMap(JSON.stringify({ version: 2, parts: ids.map((id) => part(id)), actors: [], links: [], laws: [], zones: [] }));
+  assert.equal(map.ok, true);
+  const layout = placement(ids.map((id) => ({ id })), [], {}, [], [{ id: "srv", parts: ["server"] }]);
+  const spot = (at, id) => Object.hasOwn(at, id) && Number.isFinite(at[id].x) && Number.isFinite(at[id].y);
+  const running = { id: "s", state: "running", project: "/w/p", cwd: "/w/p", unseen: false, agents: [], last_step: null };
+  /** @type {any} A session with only the fields the badges read. */
+  const touching = { ...running, turns: [{ started_at: 0, ended_at: 1, files: { files: [{ path: "x.rs", agent: null }], merged: 0 } }] };
+  const badges = (id) => sessionBadges([touching], { "x.rs": [id] }, 2, () => true).byPart;
+  // A sheet of a part with no fog, on a map where another part is fogged and has a catch-up waiting: none of it is the part's.
+  const all = (node) => [node, ...node.childNodes.filter((child) => child instanceof El).flatMap(all)];
+  const classed = (node, name) => all(node).filter((each) => each.className.split(" ").includes(name));
+  const entry = { commit: "a".repeat(40), strength: "thick", pr: 601, why: ["paths"] };
+  const offer = { kind: "catch-up", ready: false, writing: true, failed: false, outline: null };
+  const sheet = (id) => {
+    /** @type {any} The view with only what the sheet reads. */
+    const view = {
+      project: "/w/p", scrub: null, positions: {}, slots: {}, zoneOf: {}, open: new Set(), inside: {}, diff: null,
+      doc: { parts: [part(id), part("store")], actors: [], links: [], laws: [], zones: [] },
+      state: { source: null, user: { tiers: {}, fog: { parts: { store: [entry] } } }, ratify: [], ci: null, fog: { store: "thick" }, stale: {}, stale_why: {}, catch_ups: { store: offer }, law_patches: [] },
+    };
+    return sheetCard(view, part(id)).card;
+  };
+  /** @type {[string, (id: string) => boolean][]} (case, whether the part `id` is misread through `Object.prototype`) */
+  const cases = [
+    ["zoneOf's lookup", (id) => id in zoneOf(map)],
+    // A zoned part is drawn in its zone's place, so an unzoned one is placed on a spot of its own.
+    ["placement's layout", (id) => !spot(layout.at, id)],
+    // A part in a closed zone is drawn in its zone's place, and one in an open zone at its spot in the frame: each its own key, `at`'s
+    // prototype untouched.
+    ["a closed zone's part", (id) => {
+      const { at } = placement([{ id }], [], {}, [], [{ id: "z", parts: [id] }]);
+      return Object.getPrototypeOf(at) !== Object.prototype || !Object.hasOwn(at, id) || at[id] !== at.z;
+    }],
+    ["an open zone's part", (id) => {
+      const at = { z: { x: 500, y: 300 } };
+      openAt(at, ["z"], { z: zoneGrid([id]) });
+      // A one-part frame is 320 by 152, its part 86 px below its top: 10 px below the zone's spot.
+      return Object.getPrototypeOf(at) !== Object.prototype || !Object.hasOwn(at, id) || at[id].y !== 310;
+    }],
+    ["a zone's grid", (id) => !spot(insideSpots([id]).added, id)],
+    ["the session badges", (id) => { try { return badges(id)[id]?.rows.length !== 1; } catch { return true; } }],
+    ["the sheet's marks", (id) => { try { return classed(sheet(id), "sheet-mark").length !== 0; } catch { return true; } }],
+    ["the catch-up card", (id) => { try { return classed(sheet(id), "catch-up-eyebrow")[0]?.text !== "Caught up"; } catch { return true; } }],
+  ];
+  for (const [name, misread] of cases) for (const id of ids) assert.equal(misread(id), false, `${name}: ${id}`);
 });
 
 // Two zones: srv holds server and install, win holds page and sheet; hook stands alone, and agents is an actor.

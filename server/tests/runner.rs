@@ -1470,115 +1470,170 @@ fn a_run_on_an_ungated_claude_code_starts_and_warns_while_queued_running_ended_a
     );
 }
 
+/// Rows: a harness its launcher wrote down, which goes with the launcher, and one whose record names its leader with
+/// another start time, as when the id was reused by a later process, which is never signalled (#910).
 #[test]
 fn a_dead_run_is_failed_and_frees_the_queue() {
-    let bench = bench_with(Arc::new(WithTmp));
-    let dead = bench.run("sleep 60");
-    let next = bench.run("echo next ran");
-    bench.until(|_| bench.state(&dead) == Some(RunState::Running));
-    let tmp = private_tmp(&bench.folder(&dead).join("work"));
-    // The launcher makes the folder after its check and setup: wait for it, then a running run keeps it.
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while !tmp.exists() {
-        assert!(
-            Instant::now() < deadline,
-            "the run never made its temp folder"
-        );
-        std::thread::sleep(Duration::from_millis(20));
+    for reused in [false, true] {
+        let bench = bench_with(Arc::new(WithTmp));
+        // The harness writes its own pid, then becomes `sleep`, so the pid is the process a launcher's death must not leave.
+        let dead = bench.run("echo $$ > harness.pid; exec sleep 60");
+        let next = bench.run("echo next ran");
+        bench.until(|_| bench.state(&dead) == Some(RunState::Running));
+        let folder = bench.folder(&dead);
+        let tmp = private_tmp(&folder.join("work"));
+        // The launcher makes the folder after its check and setup: wait for it, then a running run keeps it.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !tmp.exists() {
+            assert!(
+                Instant::now() < deadline,
+                "the run never made its temp folder"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let pid = launch(&folder)["pid"].as_u64().unwrap();
+        let harness = pid_in(&folder.join("work/harness.pid"));
+        written_down(&folder);
+        if reused {
+            let mut record: serde_json::Value =
+                serde_json::from_str(&fs::read_to_string(folder.join("harness.json")).unwrap())
+                    .unwrap();
+            record["start"] = "0.000000".into();
+            fs::write(folder.join("harness.json"), record.to_string()).unwrap();
+        }
+        // The launcher dies with no final status (SIGKILL to its group, as Cancel's escalation or an OOM kill sends).
+        kill_group(pid);
+        if !reused {
+            assert!(
+                gone(harness),
+                "the harness outlived its launcher: nothing a run started may outlive it (background-runs.md)"
+            );
+        }
+        bench.until(ended(&next));
+        let outcome = bench.runner.outcome(&dead).unwrap();
+        assert_eq!((outcome.end, outcome.exit), (End::Died, None));
+        assert_eq!(bench.runner.outcome(&next).unwrap().result, "next ran");
+        assert_eq!(bench.records()[0]["outcome"], "died");
+        assert!(!tmp.exists(), "a dead run's temp folder was left behind");
+        if reused {
+            assert!(
+                alive(harness),
+                "a process whose start time differs from the record was signalled"
+            );
+            kill_one(harness);
+        }
     }
-    let pid = launch(&bench.folder(&dead))["pid"].as_u64().unwrap();
-    // The launcher and its child die with no final status.
-    kill_group(pid);
-    bench.until(ended(&next));
-    let outcome = bench.runner.outcome(&dead).unwrap();
-    assert_eq!((outcome.end, outcome.exit), (End::Died, None));
-    assert_eq!(bench.runner.outcome(&next).unwrap().result, "next ran");
-    assert_eq!(bench.records()[0]["outcome"], "died");
-    assert!(!tmp.exists(), "a dead run's temp folder was left behind");
 }
 
+/// Rows (leader exits, record from before the boot): the harness's leader still running when the start finds the run dead,
+/// and the leader gone, its child left in its group. Either way nothing the run started is left (#910). Last, the leader gone
+/// with a record written before the machine's boot, as a run's folder left by a restart holds: its group's id may name another
+/// group now, so nothing is signalled.
 #[test]
 fn a_run_found_dead_at_start_is_failed_and_frees_the_queue() {
-    let Bench {
-        dir,
-        // Before `runner`, so it drops after it and before `dir`.
-        guard: _guard,
-        runner,
-        changes,
-    } = bench_with(Arc::new(WithTmp));
-    let submit = |runner: &Runner, script: &str| {
-        runner
-            .submit(Request {
-                kind: Kind::BackLaw,
-                project: PROJECT.into(),
-                folder: runner.new_folder().unwrap(),
-                prompt: script.into(),
-                limits: Limits::of(Kind::BackLaw),
-            })
-            .unwrap()
-    };
-    let dead = submit(&runner, "sleep 60");
-    let next = submit(&runner, "echo next ran");
-    until(&runner, &changes, |r| {
-        state(r, &dead) == Some(RunState::Running)
-    });
-    let pid = launch(&dir.path().join("runs").join(&dead))["pid"]
-        .as_u64()
-        .unwrap();
-    let tmp = private_tmp(&dir.path().join("runs").join(&dead).join("work"));
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while !tmp.exists() {
-        assert!(
-            Instant::now() < deadline,
-            "the run never made its temp folder"
+    for (leader_exits, before_boot) in [(false, false), (true, false), (true, true)] {
+        let Bench {
+            dir,
+            // Before `runner`, so it drops after it and before `dir`.
+            guard: _guard,
+            runner,
+            changes,
+        } = bench_with(Arc::new(WithTmp));
+        let dead = submit(
+            &runner,
+            PROJECT,
+            "echo $$ > harness.pid; sleep 60 & echo $! > child.pid; wait",
         );
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    drop((runner, changes));
-    kill_group(pid);
-    assert!(gone(pid));
+        let next = submit(&runner, PROJECT, "echo next ran");
+        until(&runner, &changes, |r| {
+            state(r, &dead) == Some(RunState::Running)
+        });
+        let folder = dir.path().join("runs").join(&dead);
+        let pid = launch(&folder)["pid"].as_u64().unwrap();
+        let tmp = private_tmp(&folder.join("work"));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !tmp.exists() {
+            assert!(
+                Instant::now() < deadline,
+                "the run never made its temp folder"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let leader = pid_in(&folder.join("work/harness.pid"));
+        let child = pid_in(&folder.join("work/child.pid"));
+        written_down(&folder);
+        drop((runner, changes));
+        kill_group(pid);
+        assert!(gone(pid));
+        if leader_exits {
+            kill_one(leader);
+            assert!(gone(leader));
+        }
+        assert!(alive(child), "the run's child went before the start");
+        if before_boot {
+            let record = fs::File::options()
+                .write(true)
+                .open(folder.join("harness.json"))
+                .unwrap();
+            record
+                .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(1))
+                .unwrap();
+        }
 
-    let (runner, changes) = open(dir.path(), Arc::new(WithTmp));
-    until(&runner, &changes, ended(&next));
-    assert_eq!(runner.outcome(&dead).unwrap().end, End::Died);
-    assert_eq!(runner.outcome(&next).unwrap().result, "next ran");
-    assert!(!tmp.exists(), "a dead run's temp folder was left behind");
+        let (runner, changes) = open(dir.path(), Arc::new(WithTmp));
+        if before_boot {
+            assert!(
+                alive(child),
+                "a group written down before the machine's boot was signalled"
+            );
+            kill_one(child);
+        } else {
+            assert!(
+                gone(leader) && gone(child),
+                "the harness outlived its launcher past the start (leader exits: {leader_exits})"
+            );
+        }
+        until(&runner, &changes, ended(&next));
+        assert_eq!(runner.outcome(&dead).unwrap().end, End::Died);
+        assert_eq!(runner.outcome(&next).unwrap().result, "next ran");
+        assert!(!tmp.exists(), "a dead run's temp folder was left behind");
+    }
 }
 
+/// Rows: a launcher that ends on Cancel's `SIGTERM`, and one hung past it, which Cancel kills with `SIGKILL` after its
+/// grace, so the launcher never kills its harness's group itself (#910).
 #[test]
 fn cancel_kills_the_group_and_removes_the_folder() {
-    let bench = bench();
-    let id = bench.run("sleep 60 & echo $! > child.pid; wait");
-    let queued = bench.run("echo after the cancel");
-    bench.until(|_| bench.state(&id) == Some(RunState::Running));
-    let folder = bench.folder(&id);
-    let deadline = Instant::now() + Duration::from_secs(10);
-    let child = loop {
-        match fs::read_to_string(folder.join("work/child.pid"))
-            .ok()
-            .and_then(|text| text.trim().parse::<u64>().ok())
-        {
-            Some(pid) => break pid,
-            None => assert!(
-                Instant::now() < deadline,
-                "the fake harness never wrote its child's pid"
-            ),
+    for hung in [false, true] {
+        let bench = bench();
+        let id = bench.run("echo $$ > harness.pid; sleep 60 & echo $! > child.pid; wait");
+        let queued = bench.run("echo after the cancel");
+        bench.until(|_| bench.state(&id) == Some(RunState::Running));
+        let folder = bench.folder(&id);
+        let harness = pid_in(&folder.join("work/harness.pid"));
+        let child = pid_in(&folder.join("work/child.pid"));
+        written_down(&folder);
+        let launcher = launch(&folder)["pid"].as_u64().unwrap();
+        assert!(alive(child) && alive(launcher));
+        if hung {
+            stall(launcher);
         }
-        std::thread::sleep(Duration::from_millis(20));
-    };
-    let launcher = launch(&folder)["pid"].as_u64().unwrap();
-    assert!(alive(child) && alive(launcher));
 
-    bench.runner.cancel(&id).unwrap();
-    assert!(!folder.exists(), "Cancel removes the run's folder");
-    assert_eq!(bench.state(&id), None);
-    assert!(gone(launcher), "the launcher outlived Cancel");
-    assert!(gone(child), "a child of the run outlived Cancel");
-    assert_eq!(bench.records()[0]["outcome"], "cancelled");
-    // The queue moves on.
-    bench.until(ended(&queued));
+        bench.runner.cancel(&id).unwrap();
+        assert!(!folder.exists(), "Cancel removes the run's folder");
+        assert_eq!(bench.state(&id), None);
+        assert!(gone(launcher), "the launcher outlived Cancel");
+        assert!(
+            gone(harness) && gone(child),
+            "the run's harness outlived Cancel (hung: {hung})"
+        );
+        assert_eq!(bench.records()[0]["outcome"], "cancelled");
+        // The queue moves on.
+        bench.until(ended(&queued));
+    }
 
     // A queued run is cancelled before it ever starts.
+    let bench = bench();
     let running = bench.run(&waits("x"));
     let waiting = bench.run("touch started");
     bench.until(|_| bench.state(&running) == Some(RunState::Running));
@@ -1708,6 +1763,36 @@ fn pid_in(file: &Path) -> u64 {
         );
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+/// Waits until the launcher of the run in `folder` has written down its harness's process group, which it does right
+/// after the harness starts: a launcher that dies before that leaves the harness running, the limit
+/// `background-runs.md` names.
+fn written_down(folder: &Path) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !folder.join("harness.json").exists() {
+        assert!(
+            Instant::now() < deadline,
+            "the launcher never wrote its harness down"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Kills process `pid` alone.
+fn kill_one(pid: u64) {
+    let pid = libc::pid_t::try_from(pid).unwrap();
+    // SAFETY: kill takes plain integers and touches no memory of this process.
+    let killed = unsafe { libc::kill(pid, libc::SIGKILL) };
+    assert_eq!(killed, 0, "{}", std::io::Error::last_os_error());
+}
+
+/// Stops process `pid`, as a launcher hung past the reach of a `SIGTERM`.
+fn stall(pid: u64) {
+    let pid = libc::pid_t::try_from(pid).unwrap();
+    // SAFETY: kill takes plain integers and touches no memory of this process.
+    let stopped = unsafe { libc::kill(pid, libc::SIGSTOP) };
+    assert_eq!(stopped, 0, "{}", std::io::Error::last_os_error());
 }
 
 /// A script that starts a helper, writes its pid to `file`, and sleeps.

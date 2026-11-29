@@ -74,13 +74,30 @@ export function parseMap(text: string): MapDoc {
  */
 export const zoneOf = (doc: { parts: Pick<Part, "id" | "zone">[]; zones: Pick<Zone, "id">[] }): Record<string, string> => {
   const ids = new Set(doc.zones.map((zone) => zone.id));
-  return Object.fromEntries(doc.parts.flatMap((part) => (part.zone !== undefined && ids.has(part.zone) ? [[part.id, part.zone]] : [])));
+  // No prototype, so a part id such as `constructor` is never found through `Object.prototype` by a reader's `in` or `[]`.
+  const lookup: Record<string, string> = Object.create(null);
+  for (const part of doc.parts) if (part.zone !== undefined && ids.has(part.zone)) lookup[part.id] = part.zone;
+  return lookup;
+};
+
+/**
+ * The value `record` holds under its own `key`, none for no record: never one of `Object.prototype`'s members, for a key such as
+ * `constructor`. Every read keyed by a part or zone id from the server's JSON goes through it (#917).
+ */
+export const own = <T>(record: Readonly<Record<string, T>> | null | undefined, key: string): T | undefined => (record && Object.hasOwn(record, key) ? record[key] : undefined);
+
+/** Sets `record`'s own `key` to `value`: never `Object.prototype`'s setter, for a key such as `__proto__`. */
+export const put = <T>(record: Record<string, T>, key: string, value: T) => Object.defineProperty(record, key, { value, enumerable: true, writable: true, configurable: true });
+
+/** Sets each of `spots` on `record` as its own key, as `put` does: `Object.assign` would set `record`'s prototype for a `__proto__` key. */
+const putAll = <T>(record: Record<string, T>, spots: Record<string, T>) => {
+  for (const [key, value] of Object.entries(spots)) put(record, key, value);
 };
 
 /** Daniel's tier for a part beats the map's own; a choice that is no tier is ignored. */
 export const effectiveTier = (part: Part, chosen: Record<string, string>): Tier => {
-  const own = chosen[part.id] as Tier | undefined;
-  return own && tiers.includes(own) ? own : part.tier;
+  const mine = own(chosen, part.id) as Tier | undefined;
+  return mine && tiers.includes(mine) ? mine : part.tier;
 };
 
 // The gap kept between top-level items (spec #834, "Geometry": 52 px, tuned on the prototype), and where the world starts placing.
@@ -95,10 +112,11 @@ const directions: Point[] = [0, 90, 180, 270, 45, 135, 225, 315].map((degrees) =
  * grows outwards from what is placed; ties go in the map's order. Pure, so the same map and positions always give the same places.
  */
 export function autoPlace(items: { id: string; zone?: string }[], links: { from: string; to: string }[], placed: Record<string, Point>, sizes: Record<string, Size> = {}): Record<string, Point> {
-  const all: Record<string, Point> = { ...placed };
+  // Read by own key only, and `all` has no prototype, so an item id such as `constructor` or `__proto__` is placed like any other.
+  const all: Record<string, Point> = Object.assign(Object.create(null), placed);
   const added: Record<string, Point> = {};
-  const box = (id: string) => sizes[id] ?? plateSize;
-  let waiting = items.filter((item) => !(item.id in placed));
+  const box = (id: string) => own(sizes, id) ?? plateSize;
+  let waiting = items.filter((item) => !Object.hasOwn(placed, item.id));
   const neighbours = (id: string) => links.flatMap((link) => (link.from === id ? [link.to] : link.to === id ? [link.from] : [])).filter((other) => other in all);
   const mean = (points: Point[]): Point => ({ x: points.reduce((s, p) => s + p.x, 0) / points.length, y: points.reduce((s, p) => s + p.y, 0) / points.length });
   while (waiting.length) {
@@ -108,10 +126,10 @@ export function autoPlace(items: { id: string; zone?: string }[], links: { from:
     const zoned = items.filter((other) => other.zone !== undefined && other.zone === item.zone && other.id in all && other.id !== item.id).map((other) => other.id);
     const anchors = [...near, ...zoned].flatMap((id) => all[id] ?? []);
     const where = anchors.length ? mean(anchors) : Object.keys(all).length ? mean(Object.values(all)) : start;
-    const own = box(item.id);
+    const size = box(item.id);
     const free = (at: Point) =>
-      at.x >= own.w / 2 && at.y >= own.h / 2 &&
-      Object.entries(all).every(([id, other]) => Math.abs(other.x - at.x) >= (box(id).w + own.w) / 2 + gap || Math.abs(other.y - at.y) >= (box(id).h + own.h) / 2 + gap);
+      at.x >= size.w / 2 && at.y >= size.h / 2 &&
+      Object.entries(all).every(([id, other]) => Math.abs(other.x - at.x) >= (box(id).w + size.w) / 2 + gap || Math.abs(other.y - at.y) >= (box(id).h + size.h) / 2 + gap);
     let spot: Point | null = null;
     for (let ring = 0; spot === null; ring++) {
       const around = ring === 0 ? [{ x: 0, y: 0 }] : directions.map((d) => ({ x: d.x * ring * (plateSize.w + gap), y: d.y * ring * (plateSize.h + gap) }));
@@ -123,7 +141,8 @@ export function autoPlace(items: { id: string; zone?: string }[], links: { from:
         }
       }
     }
-    all[item.id] = added[item.id] = spot;
+    all[item.id] = spot;
+    put(added, item.id, spot);
   }
   return added;
 }
@@ -159,14 +178,18 @@ export function frameSize(inside: Record<string, Point>): Size {
  * first slot of the zone's grid (`zoneGrid`) that no spot already taken overlaps, in the order given; `added` holds the spots placed here.
  */
 export function insideSpots(parts: string[], kept: Record<string, Point> = {}): { at: Record<string, Point>; added: Record<string, Point> } {
-  const at: Record<string, Point> = Object.fromEntries(parts.flatMap((id) => (kept[id] ? [[id, kept[id]]] : [])));
+  const at: Record<string, Point> = Object.fromEntries(parts.flatMap((id) => {
+    const spot = own(kept, id);
+    return spot ? [[id, spot]] : [];
+  }));
   const added: Record<string, Point> = {};
   const slots = Object.values(zoneGrid(parts.map((_, i) => String(i))));
-  for (const id of parts.filter((part) => !(part in at))) {
+  for (const id of parts.filter((part) => !Object.hasOwn(at, part))) {
     const free = (slot: Point) => Object.values(at).every((other) => Math.abs(other.x - slot.x) >= plateSize.w || Math.abs(other.y - slot.y) >= plateSize.h);
     // Never every slot taken: a zone has as many slots as parts, and a part kept off the grid frees one.
     const slot = slots.find(free) ?? { x: zoneSpacing.pad + plateSize.w / 2, y: Math.max(...Object.values(at).map((other) => other.y)) + plateSize.h + zoneSpacing.down };
-    at[id] = added[id] = slot;
+    put(at, id, slot);
+    put(added, id, slot);
   }
   return { at, added };
 }
@@ -181,6 +204,17 @@ function frameCorner(spot: Point, inside: Record<string, Point>): Point {
 export function openSpots(spot: Point, inside: Record<string, Point>): Record<string, Point> {
   const corner = frameCorner(spot, inside);
   return Object.fromEntries(Object.entries(inside).map(([id, at]) => [id, { x: corner.x + at.x, y: corner.y + at.y }]));
+}
+
+/**
+ * Each of `zones` that has a spot in `at` opened there: its parts, from `inside`, set at their spots in its frame, each its own key, so a
+ * part id such as `__proto__` never sets `at`'s prototype (#917).
+ */
+export function openAt(at: Record<string, Point>, zones: Iterable<string>, inside: Record<string, Record<string, Point>>) {
+  for (const zone of zones) {
+    const spot = own(at, zone);
+    if (spot) putAll(at, openSpots(spot, own(inside, zone) ?? {}));
+  }
 }
 
 /**
@@ -713,13 +747,14 @@ export function placement(
 ): { at: Record<string, Point>; save: Record<string, Point> } {
   // A zone (spec #834, "Positions") is a top-level item in its parts' place, reserving its open frame. One with no spot of its own starts
   // at the centre of its parts' saved spots; a part's old world spot is never an obstacle, nor placed or saved here.
-  const of: Record<string, string> = Object.fromEntries(zones.flatMap((zone) => zone.parts.map((part) => [part, zone.id])));
+  // Read by own key only, and `of` has no prototype, so a part id such as `constructor` is never taken for a zoned part (#917).
+  const of: Record<string, string> = Object.assign(Object.create(null), Object.fromEntries(zones.flatMap((zone) => zone.parts.map((part) => [part, zone.id]))));
   const partsOf = (zone: string) => Object.keys(of).filter((part) => of[part] === zone);
   const sizes = Object.fromEntries(zones.map((zone) => [zone.id, frameSize(zone.inside ?? zoneGrid(partsOf(zone.id)))]));
   const kept = Object.fromEntries(Object.entries(saved).filter(([id]) => !(id in of)));
   const centred = Object.fromEntries(zones.flatMap((zone) => {
-    const spots = partsOf(zone.id).flatMap((part) => saved[part] ?? []);
-    if (zone.id in saved || !spots.length) return [];
+    const spots = partsOf(zone.id).flatMap((part) => own(saved, part) ?? []);
+    if (Object.hasOwn(saved, zone.id) || !spots.length) return [];
     return [[zone.id, { x: Math.round(spots.reduce((s, p) => s + p.x, 0) / spots.length), y: Math.round(spots.reduce((s, p) => s + p.y, 0) / spots.length) }]];
   }));
   const top = [...items.filter((item) => !(item.id in of)), ...zones.map((zone) => ({ id: zone.id }))];
@@ -728,7 +763,10 @@ export function placement(
   const save = Object.fromEntries(Object.entries(added).filter(([id]) => !unsaved.includes(id)));
   const at: Record<string, Point> = { ...kept, ...added };
   // A part in a closed zone is drawn as its zone.
-  for (const [part, zone] of Object.entries(of)) if (at[zone]) at[part] = at[zone];
+  for (const [part, zone] of Object.entries(of)) {
+    const spot = own(at, zone);
+    if (spot) put(at, part, spot);
+  }
   return { at, save };
 }
 /** A Map diff's tag of the line between `from` and `to`, either way round; none for an untagged line or with no diff. */
@@ -778,7 +816,7 @@ export type DraftStage = "waiting" | "writing" | "redrafting" | "checking" | "ch
 export function partStage(draft: MapDraft, id: string): DraftStage {
   const group = draft.groups.filter((each) => each.parts.includes(id) || each.zones.includes(id)).at(-1);
   if (!group || group.state === "writing") return group?.redraft ? "redrafting" : "writing";
-  if (group.state === "done") return draft.verdicts[id]?.flagged ? "flagged" : "checked";
+  if (group.state === "done") return own(draft.verdicts, id)?.flagged ? "flagged" : "checked";
   return group.state;
 }
 

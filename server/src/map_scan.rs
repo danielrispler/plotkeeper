@@ -79,6 +79,12 @@ fn edit_of(repo: &Path, map: &str, edit: Edit, claude: bool) -> Result<MapScan, 
     if !map["parts"].is_array() {
         return Err("the skeleton has no parts".into());
     }
+    if !parts_of(&map).iter().all(Value::is_object) {
+        return Err("a part of the skeleton is not an object".into());
+    }
+    if !zones_of(&map).iter().all(|zone| zone["id"].is_string()) {
+        return Err("a zone of the skeleton has no id".into());
+    }
     match edit {
         Edit::Ignore { folder, ignored } => {
             if !found.ignore_candidates.iter().any(|c| c.path == folder) {
@@ -127,10 +133,10 @@ fn dissolve(map: &mut Value) -> Vec<Dissolved> {
         .map(|zone| (zone.clone(), held(&zone["id"])))
         .partition(|(_, left)| *left >= 2);
     for part in parts_mut(map) {
-        if gone.iter().any(|(zone, _)| zone["id"] == part["zone"]) {
-            part.as_object_mut()
-                .expect("a part is an object")
-                .remove("zone");
+        if gone.iter().any(|(zone, _)| zone["id"] == part["zone"])
+            && let Some(fields) = part.as_object_mut()
+        {
+            fields.remove("zone");
         }
     }
     if kept.is_empty() {
@@ -1237,7 +1243,18 @@ mod tests {
         git(dir.path(), &["add", "-A"]);
         git(dir.path(), &["commit", "-q", "-m", "Code"]);
         let scan = scan_of(dir.path(), true).unwrap();
-        for edit in [
+        // Each edit on the scan's own skeleton, then a merge on malformed ones, each with one flaw, so each guard is held by its own row.
+        let malformed = [
+            (
+                "a part that is not an object",
+                r#"{"parts": [{"id": "app", "paths": ["src/app/"]}, {"id": "lib", "paths": ["src/lib/"]}, 5], "zones": []}"#,
+            ),
+            (
+                "a zone with no id",
+                r#"{"parts": [{"id": "app", "paths": ["src/app/"]}, {"id": "lib", "paths": ["src/lib/"]}], "zones": [{"name": "No id"}]}"#,
+            ),
+        ];
+        for (name, map, edit) in [
             Edit::Merge {
                 part: "app".into(),
                 into: "nothing".into(),
@@ -1281,12 +1298,18 @@ mod tests {
                 folder: "src/".into(),
                 ignored: false,
             },
-        ] {
-            let name = format!("{edit:?}");
-            assert!(
-                edit_of(dir.path(), &scan.map, edit, true).is_err(),
-                "{name}"
-            );
+        ]
+        .into_iter()
+        .map(|edit| (format!("{edit:?}"), scan.map.clone(), edit))
+        // A part that is not an object, and a zone with no id: refused, not a panic in `dissolve`.
+        .chain(malformed.map(|(name, map)| {
+            let edit = Edit::Merge {
+                part: "app".into(),
+                into: "lib".into(),
+            };
+            (name.to_string(), map.to_string(), edit)
+        })) {
+            assert!(edit_of(dir.path(), &map, edit, true).is_err(), "{name}");
         }
     }
 

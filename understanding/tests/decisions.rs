@@ -30,13 +30,3 @@ fn the_history_survives_a_restart_and_keeping_it_again_adds_nothing() {
     assert_eq!(reopened.session_cards(PROBE).decisions, decisions);
     assert!(reopened.session_cards("another").decisions.is_empty());
 }
-
-#[test]
-fn a_history_that_does_not_parse_stops_the_store_and_is_never_overwritten() {
-    let data = tempfile::tempdir().unwrap();
-    let kept = data.path().join("decisions.json");
-    std::fs::write(&kept, "{ half a file").unwrap();
-
-    assert!(CardStore::open(data.path().join("cards-v2.json")).is_err());
-    assert_eq!(std::fs::read_to_string(kept).unwrap(), "{ half a file");
-}

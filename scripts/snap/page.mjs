@@ -1,6 +1,7 @@
 // The page `npm run snap` renders: dist's index.html with the page's transport stubbed in front of the app's module script: `fetch`
 // answers `POST /api/<command>` from the fixture's key of that name, else null, and `EventSource` takes the page's listeners, which
-// `window.__snapEmit(name, payload)` and the fixture's `appErrors` raise as the server's stream would; `window.__snapClick(node)`, `__snapDoubleClick(node)` and
+// `window.__snapEmit(name, payload)` and the fixture's `appErrors` raise as the server's stream would, and `window.__snapStream(state)` opens,
+// fails or refuses; `window.__snapClick(node)`, `__snapDoubleClick(node)` and
 // `__snapDrag(node, dx, dy)` and `__snapMove(node)` are real mouse input, which snap sends (`realPointer`), `__snapKey(key)` a real key press (`realKeys`), and the fixture's `storage` is put in localStorage first.
 // It exists only in the page written to a temp directory, never in dist or the shipped page.
 
@@ -71,9 +72,15 @@ export const stubSource = (fixture, { frames = false } = {}) => `(() => {
   // A fixture's \`storage\` is what this browser had kept from an earlier visit, written before the app starts.
   for (const [key, value] of Object.entries(fixture.storage ?? {})) localStorage.setItem(key, value);
   const listeners = {};
-  const fire = (name, payload) => (listeners[name] ?? []).forEach((h) => h({ data: JSON.stringify(payload) }));
+  // A closed stream, as the page's Reload notice closes it (#909), delivers nothing more.
+  let stream = null;
+  const fire = (name, payload) => stream?.readyState !== 2 && (listeners[name] ?? []).forEach((h) => h({ data: JSON.stringify(payload) }));
   // The app's errors are the fixture's appErrors key (none by default), sent as \`server-error\` events, as the server sends an error it logged.
   window.EventSource = class {
+    readyState = 0;
+    constructor() {
+      stream = this;
+    }
     addEventListener(name, handler) {
       (listeners[name] ??= []).push(handler);
       if (name === "server-error") for (const message of fixture.appErrors ?? []) setTimeout(() => handler({ data: JSON.stringify(message) }));
@@ -81,7 +88,9 @@ export const stubSource = (fixture, { frames = false } = {}) => `(() => {
     removeEventListener(name, handler) {
       listeners[name] = (listeners[name] ?? []).filter((h) => h !== handler);
     }
-    close() {}
+    close() {
+      this.readyState = 2;
+    }
   };
   const invoke = async (command, args) => {
     const reply = fixture[command];
@@ -111,6 +120,13 @@ export const stubSource = (fixture, { frames = false } = {}) => `(() => {
   };
   // A fixture's script raises a server event with __snapEmit, as the stream would.
   window.__snapEmit = fire;
+  // \`__snapStream(state)\`: the stream opens ("open"), fails while the browser retries it ("error"), or is refused, so the browser closes it
+  // for good ("refused"), as a real one does across a drop or a restart (#909).
+  window.__snapStream = (state) => {
+    if (stream.readyState === 2) return;
+    if (state === "refused") stream.readyState = 2;
+    (listeners[state === "open" ? "open" : "error"] ?? []).forEach((h) => h({}));
+  };
   // \`__snapName(node)\`: a node's accessible name, as the accessibility pass reads it (a11y.mjs).
   ${nameSource}
 })();`;

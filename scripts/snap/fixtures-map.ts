@@ -1356,8 +1356,7 @@ export const mapScanZone = (): Fixture =>
       const onRim = (Math.abs(Math.abs(x - cx) - w / 2) < 1 && Math.abs(y - cy) <= h / 2 + 1) || (Math.abs(Math.abs(y - cy) - h / 2) < 1 && Math.abs(x - cx) <= w / 2 + 1);
       if (!onRim) log("snap:fail " + line.dataset.link + " does not end at the frame's rim: " + line.outerHTML);
     }
-    // Everything is fitted to the canvas, once the canvas's first resize has run: snap's Chrome may draw no frame for a while.
-    for (let tries = 0; tries < 40 && !world.style.transform; tries++) await wait(50);
+    // Everything is fitted to the canvas as it is drawn, with no wait for a frame, which snap's Chrome may draw late.
     if (!world.style.transform.includes("scale")) log("snap:fail the world is not fitted");
     const area = box(screen.querySelector(".map-scan-canvas"));
     for (const node of [zoneFrame, ...Object.values(plates)]) if (!within(box(node), area)) log("snap:fail " + (node.dataset.id ?? "a node") + " is cut by the canvas's edge");
@@ -1433,6 +1432,13 @@ export const mapScanDissolved = (): Fixture =>
     const card = screen.querySelector(".map-scan-card");
     const region = card.querySelector("[data-key='scan dissolved']");
     if (region?.getAttribute("aria-live") !== "polite" || region.textContent !== "") return log("snap:fail the card has no quiet polite region before an edit: " + region?.outerHTML);
+    // Each canvas an edit draws is fitted in the task that draws it, before Chrome draws a frame: a fit on its first frame would close the
+    // actions opened before it. Checked once the task's other microtasks have run, as no frame can come between them.
+    const unfitted = [];
+    new MutationObserver(() => queueMicrotask(() => {
+      const world = screen.querySelector(".map-scan-canvas .map-world");
+      if (!world?.style.transform.includes("scale")) unfitted.push(world?.outerHTML.slice(0, 80));
+    })).observe(screen, { childList: true });
     const merge = async (id, into) => {
       screen.querySelector(".plate[data-id=" + id + "] .plate-open").click();
       await wait(100);
@@ -1450,6 +1456,7 @@ export const mapScanDissolved = (): Fixture =>
     checkColours("with a zone dissolved");
     await merge("lib", "app");
     if (region.textContent !== "") log("snap:fail the next edit left the line: " + region.textContent);
+    if (unfitted.length) log("snap:fail a canvas was drawn unfitted: " + JSON.stringify(unfitted));
     log("base ok");`, {
     map_state: mapState({ status: "none", source: null, from: null }),
     map_scan: zonedScan({ map: zoneOfTwo, files: { app: 30, cli: 1, lib: 2, net: 10 }, splits: {} }),

@@ -213,7 +213,7 @@ pub struct MapDraftView {
     pub verdicts: BTreeMap<String, Judged>,
     /// What the writers left out as ungrounded.
     pub not_written: Vec<NotWritten>,
-    /// Whether every group is done, so Accept may unlock.
+    /// Whether every group is done with each zone written, so Accept may unlock.
     pub ready: bool,
     /// Where Accept writes the map: `system-map.json` at the main checkout's root.
     pub path: String,
@@ -354,7 +354,18 @@ impl MapDrafts {
     fn read(&self, main: &str) -> Option<Draft> {
         let text = fs::read(self.file(main)).ok()?;
         match serde_json::from_slice::<Draft>(&text) {
-            Ok(draft) => Some(draft),
+            Ok(mut draft) => {
+                // A Map draft saved before the zone run's answer was checked (#908) can hold a done group with a zone
+                // unwritten: it reads as the writer failed, as the check now fails it, so Retry writes the zone.
+                for group in &mut draft.groups {
+                    if group.state == GroupState::Done
+                        && let Some(why) = unwritten_why(group)
+                    {
+                        fail(group, GroupState::WriterFailed, why);
+                    }
+                }
+                Some(draft)
+            }
             Err(e) => {
                 log::warn!("first map: the Map draft of {main} does not read: {e}");
                 None
@@ -570,7 +581,8 @@ impl MapDrafts {
     }
 
     /// Group `at`'s writer ended with `outcome`: a finished run's text is kept and its reviewer joins the batch, or the group
-    /// is done when it wrote no purpose. Any other end, or an answer with no JSON, fails the group.
+    /// is done when it wrote no purpose. Any other end, an answer with no JSON, or a zone run's answer that leaves a zone with no
+    /// caption or purpose, fails the group.
     fn wrote(&self, runner: &Runner, draft: &mut Draft, at: usize, outcome: &Outcome) {
         let group = &mut draft.groups[at];
         if !matches!(outcome.end, End::Done | End::Denied) {
@@ -609,6 +621,11 @@ impl MapDrafts {
         group.text = text;
         group.not_written = not_written;
         group.verdicts.clear();
+        // A zone with no caption or purpose would keep the skeleton's placeholder: its group fails, retryable (#908).
+        if let Some(why) = unwritten_why(group) {
+            fail(group, GroupState::WriterFailed, why);
+            return;
+        }
         self.check(runner, draft, at);
     }
 
@@ -1277,6 +1294,31 @@ fn checkout_file(project: &str) -> Option<String> {
     Some(format!(
         "system-map.json in the checkout does not read ({problem}): write over it, or remove it to open a draft PR"
     ))
+}
+
+/// The zones of the zone group `group` its text gives no caption or no purpose; none for a writer group.
+fn unwritten(group: &Group) -> Vec<&str> {
+    group
+        .zones
+        .iter()
+        .filter(|id| {
+            group
+                .text
+                .get(*id)
+                .is_none_or(|text| text.caption.is_none() || text.purpose.is_none())
+        })
+        .map(String::as_str)
+        .collect()
+}
+
+/// Why `group`'s writer failed when it left a zone unwritten (`unwritten`), naming the zones; none when it wrote them all.
+fn unwritten_why(group: &Group) -> Option<String> {
+    let named = match unwritten(group).as_slice() {
+        [] => return None,
+        [one] => format!("zone {one}"),
+        many => format!("zones {}", many.join(", ")),
+    };
+    Some(format!("The writer left {named} unwritten: retry it"))
 }
 
 /// Fails `group` at `state` with `why`.
