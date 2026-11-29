@@ -317,14 +317,20 @@ export function ignoredFolders(scan: { map: string; ignore_candidates: { path: s
   return (Array.isArray(ignored) ? ignored : []).filter((path): path is string => typeof path === "string" && !candidates.has(path)).sort();
 }
 
-/** The copy-prompt for the user's own agent (#753, story 13): the skeleton, the file to write and the check to pass, so the agent fills only the words. */
+/**
+ * The copy-prompt for the user's own agent (#753, story 13): the skeleton, the file to write and the check to pass, so the agent fills only the
+ * words; a skeleton with zones (Split, spec #855) asks for each zone's caption and purpose too, written from its parts.
+ */
 export function scanPrompt(skeleton: string): string {
+  const file = JSON.parse(skeleton) as { zones?: unknown };
+  const zoned = Array.isArray(file.zones) && file.zones.length > 0;
   return (
     "Write system-map.json at the root of this repository's main checkout, starting from the skeleton below, which plotkeeper's free scan " +
-    "proposed from the folders and build manifests. Keep its parts, paths and import links unless the check asks otherwise. For each part, " +
+    `proposed from the folders and build manifests. Keep its parts, ${zoned ? "zones, " : ""}paths and import links unless the check asks otherwise. For each part, ` +
     "read its files and write a name, a caption of a few words and a purpose of one or two sentences, saying only what the code shows. " +
+    (zoned ? "For each zone, write a caption of a few words and a purpose of one or two sentences from its parts' names and purposes, once theirs are written. " : "") +
     "Then run `npx plotkeeper map check` and fix what it reports until it passes.\n\n" +
-    JSON.stringify(JSON.parse(skeleton), null, 2)
+    JSON.stringify(file, null, 2)
   );
 }
 
