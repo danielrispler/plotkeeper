@@ -120,13 +120,32 @@ const readmeFirstMap = (): Fixture => {
   return mapBaseOf(`
       const screen = document.querySelector("#map .map-scan.map-drafting");
       if (!screen) return log("snap:fail no Map draft: " + document.getElementById("map-body").textContent.replace(/\\s+/g, " ").slice(0, 200));
-      document.getElementById("fit-map-button").click();
-      await wait(400);
-      document.getElementById("fit-map-button").click();
-      await wait(300);
       for (const id of ${JSON.stringify([...parts, zone])}) {
         if (!screen.querySelector('.map-drafting-part[data-id="' + id + '"]')) log("snap:fail " + id + " has no card on the review screen");
         if (!document.querySelector('#map .map-drafting [data-id="' + id + '"]')) log("snap:fail " + id + " is not drawn on the review screen");
+      }
+      // The camera: the draft canvas fits itself when Chrome lays it out, which a snap's Chrome rarely does, so the picture frames the plates here, whole and filling the canvas.
+      {
+        const canvas = document.querySelector("#map .map-scan-canvas");
+        const world = canvas.querySelector(".map-world");
+        const [, tx, ty, scale] = /translate\\(([-\\d.]+)px, ([-\\d.]+)px\\) scale\\(([\\d.]+)\\)/.exec(world.style.transform) ?? [null, 0, 0, 1];
+        const area = canvas.getBoundingClientRect();
+        const boxes = [...world.querySelectorAll(".plate:not(.zone-frame .plate), .zone-frame")].map((node) => node.getBoundingClientRect());
+        const [x0, y0, x1, y1] = [Math.min(...boxes.map((b) => b.left)), Math.min(...boxes.map((b) => b.top)), Math.max(...boxes.map((b) => b.right)), Math.max(...boxes.map((b) => b.bottom))].map((v, i) => (v - (i % 2 ? area.top : area.left) - (i % 2 ? +ty : +tx)) / +scale);
+        const gutter = 40;
+        const fit = Math.min((area.width - 2 * gutter) / (x1 - x0), (area.height - 2 * gutter) / (y1 - y0));
+        world.style.transformOrigin = "0 0";
+        world.style.setProperty("transform", "translate(" + ((area.width - fit * (x0 + x1)) / 2) + "px, " + ((area.height - fit * (y0 + y1)) / 2) + "px) scale(" + fit + ")");
+        // The canvas's own fit runs again at its next resize and would undo this: its assignments to the transform are ignored from here.
+        Object.defineProperty(world.style, "transform", { set() {}, get: () => world.style.getPropertyValue("transform") });
+        await wait(600);
+      }
+      // Every plate lies whole on the visible canvas: inside it, and clear of the review panel over its right.
+      const room = document.querySelector("#map .map-scan-canvas").getBoundingClientRect();
+      const panelBox = document.querySelector("#map .map-drafting-panel").getBoundingClientRect();
+      for (const plate of document.querySelectorAll("#map .map-drafting .plate[data-id]")) {
+        const box = plate.getBoundingClientRect();
+        if (box.left < room.left || box.top < room.top || box.bottom > room.bottom || box.right > Math.min(room.right, panelBox.left)) log("snap:fail the plate " + plate.dataset.id + " is not whole on the canvas: " + JSON.stringify([box.left, box.top, box.right, box.bottom].map(Math.round)) + " in " + JSON.stringify([room.left, room.top, Math.min(room.right, panelBox.left), room.bottom].map(Math.round)));
       }
       if (!document.querySelector('#map .map-drafting .zone-frame[data-id="${zone}"]')) log("snap:fail the zone ${zone} has no frame");
       log("base ok");`, {
