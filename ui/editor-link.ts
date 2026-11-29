@@ -2,7 +2,7 @@
 // Its press asks the server's switchboard (`open_in_editor`); a refusal's reason shows in the notice line. A part's file sends no root, so
 // the main checkout's copy opens; a PR brief's sends its head, and `said` hears the line to show when the reply says the PR's branch is
 // not checked out.
-import { code, failure, glyphOnly, hint, invoke, pressable, text } from "./dom.js";
+import { code, failure, glyphOnly, hint, invoke, pressable, sayAction, text } from "./dom.js";
 
 export const MAIN_CHECKOUT = "Opened the main checkout's copy: the PR's branch isn't checked out";
 
@@ -10,7 +10,12 @@ type Opened = { head?: { branch: string; commit: string }; said?: (line: string 
 
 export function pathLink(project: string, path: string, { head, said }: Opened = {}): HTMLButtonElement {
   const open = () =>
-    invoke("open_in_editor", { project, path, ...(head ? { head } : {}) }).then((reply) => said?.(reply === "main" ? MAIN_CHECKOUT : null), failure("open_in_editor", "error"));
+    invoke("open_in_editor", { project, path, ...(head ? { head } : {}) }).then((reply) => {
+      const line = reply === "main" ? MAIN_CHECKOUT : null;
+      // The line is drawn again with its brief, so it is not live; the press says it once, in the page's status region.
+      if (line) sayAction(line);
+      said?.(line);
+    }, failure("open_in_editor", "error"));
   const button = pressable(text("button", "", "editor-link path-link"), null, () => void open());
   const label = code(path);
   label.translate = false;

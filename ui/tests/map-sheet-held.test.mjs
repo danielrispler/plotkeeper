@@ -61,5 +61,9 @@ test("a brief's file link sends the PR's branch and commit as head, and says the
   link.listeners.click();
   await later();
   assert.deepEqual(said, [null, MAIN_CHECKOUT]);
+  // The line itself is redrawn with the brief, so it is not live: the click says it once in the page's status region.
+  await new Promise((done) => setTimeout(done, 150));
+  const region = [.../** @type {any} */ (globalThis.document.body).childNodes].find((child) => child instanceof El && child.getAttribute("role") === "status");
+  assert.equal(region?.text, MAIN_CHECKOUT, "a reply of main is announced");
   assert.equal(MAIN_CHECKOUT, "Opened the main checkout's copy: the PR's branch isn't checked out");
 });

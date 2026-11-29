@@ -536,9 +536,8 @@ function alsoInto(view: MapView, node: HTMLElement, groups: AlsoRow[]) {
   const box = text("section", "", "brief-also");
   box.setAttribute("aria-label", "Also touched");
   box.append(...explained(text("h4", "Also touched", "brief-quiet brief-also-title"), BRIEF.also, explanationsOn()));
-  // A file opens in the editor at the PR's head; this line says so when only the main checkout's copy opened (spec #873).
+  // A file opens in the editor at the PR's head; this line says so when only the main checkout's copy opened (spec #873). It is not live: `pathLink` says it once.
   const copy = text("p", "", "brief-quiet brief-also-copy");
-  copy.setAttribute("role", "status");
   const at = { branch: branchOf(playing.brief.pr) ?? "", commit: playing.brief.head };
   const said = (line: string | null) => (copy.textContent = line ?? "");
   for (const group of groups) {
