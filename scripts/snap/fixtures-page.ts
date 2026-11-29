@@ -197,10 +197,13 @@ export const whatsNewToast = (): Fixture => ({
  * holds the toasts back until it closes. A real Enter on the note and on the needs-you toast runs their action.
  */
 export const toastKeys = (): Fixture => {
-  const sessions = [...(list().sessions as Session[])];
+  // The needs-you toast's session has a terminal, so its toast carries "Open in Herdr" beside its main button (#881).
+  const herdr = { bundle: "dev.herdr.app", program: "ghostty", herdr: "t10y", app: "Herdr" };
+  const sessions = (list().sessions as Session[]).map((s) => (s.state === "needs_you" ? { ...s, terminal: herdr } : s));
   const blocked = { ...sessions[1], id: "s5" };
   return {
     ...list(),
+    sessions,
     select: { __by: "id", values: Object.fromEntries([...sessions, blocked].map((s) => [s.id, { session: s, agent: null }])) },
     snapScript: `
       const wait = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -220,6 +223,8 @@ export const toastKeys = (): Fixture => {
       const boxes = ["toast", "note-toast", "clear-toast"].map((id) => byId(id).getBoundingClientRect());
       const apart = (a, b) => a.bottom <= b.top || b.bottom <= a.top || a.right <= b.left || b.right <= a.left;
       if (!apart(boxes[0], boxes[1]) || !apart(boxes[0], boxes[2]) || !apart(boxes[1], boxes[2])) log("snap:fail two toasts overlap: " + boxes.map((b) => [b.left, b.top, b.right, b.bottom].map(Math.round)).join(" | "));
+      const [main, jumpBox, close] = ["toast-main", "toast-jump", "[aria-label=Dismiss]"].map((c) => byId("toast").querySelector(c[0] === "[" ? c : "." + c)?.getBoundingClientRect());
+      if (!jumpBox || !(main.right <= jumpBox.left + 0.5 && jumpBox.right <= close.left + 0.5) || jumpBox.top < boxes[0].top || jumpBox.bottom > boxes[0].bottom) log("snap:fail the toast's jump is not between its main button and its ×: " + [main.right, jumpBox?.left, jumpBox?.right, close.left].map(Math.round));
       if (boxes[1].top < boxes[0].bottom) log("snap:fail the note is not under the needs-you toast");
       const before = Object.assign(document.createElement("button"), { type: "button", textContent: "Before" });
       // The probe's own hint, as the hover rule asks of every control (spec #582).
@@ -240,7 +245,7 @@ export const toastKeys = (): Fixture => {
       before.focus();
       const buttons = [...region.querySelectorAll("button")];
       const reached = [];
-      for (let i = 0; i < 6; i++) {
+      for (let i = 0; i < buttons.length; i++) {
         await press("Tab");
         reached.push(document.activeElement);
       }
@@ -254,6 +259,9 @@ export const toastKeys = (): Fixture => {
       await press("Enter");
       if (open("clear-toast")) log("snap:fail Enter on the Clear toast's × left it open");
       if (document.activeElement !== byId("toast").querySelector("button")) log("snap:fail after the Clear toast's × the focus is on " + name(document.activeElement));
+      await press("Tab");
+      const jump = document.activeElement;
+      if (jump !== byId("toast").querySelector(".toast-jump") || jump.textContent !== "Open in HerdrJ") log("snap:fail the needs-you toast's second stop is " + name(jump));
       await press("Tab");
       await press("Enter");
       if (open("toast")) log("snap:fail Enter on the needs-you toast's × left it open");

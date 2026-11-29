@@ -10,6 +10,8 @@
 // the focus to the next toast, else back to where it was before it entered the toasts.
 
 import { cut, element, hint, pressable, text } from "./dom.js";
+import { jump, jumpLabel } from "./jump.js";
+import { keysOf } from "./keys.js";
 import type { LayoutMode } from "./layout.js";
 import { sessionName } from "./list-model.js";
 import { setFocus, studio } from "./state.js";
@@ -170,8 +172,33 @@ export function showToast() {
     main.replaceChildren(cut(text("strong", name, "name")), ...(more ? [text("span", more, "count")] : []), cut(text("span", line, "line")));
     toast.dataset.say = toastSays([name, more, line]);
     hint(main, titled(studio.files.keymap, HOVERS.goToSession, "studio::NextNeedsYou"));
+    showJump(toast, shown.session);
   }
   stackToasts();
+}
+
+// Jump (spec #873, ticket #881): the session's "Open in <app>" beside the main button, made when the session has one and dropped when it
+// has none, so it follows the terminal while the toast is open. One button, kept so a redraw keeps the focus on it.
+let jumpButton: HTMLElement | null = null;
+let jumpTo = "";
+function showJump(toast: HTMLElement, session: Session) {
+  const label = jumpLabel(session.terminal);
+  if (label === null) {
+    jumpButton?.remove();
+    return;
+  }
+  jumpTo = session.id;
+  if (!jumpButton) {
+    jumpButton = pressable(text("button", "", "btn quiet small toast-jump"), null);
+    jumpButton.dataset.key = "toast-jump";
+    hint(jumpButton, titled(studio.files.keymap, "Bring this session's terminal to the front", "studio::JumpToTerminal"));
+    jumpButton.addEventListener("click", () => jump(jumpTo));
+  }
+  const key = keysOf(studio.files.keymap, "studio::JumpToTerminal")[0];
+  const kbd = key === undefined ? null : text("kbd", key);
+  kbd?.setAttribute("aria-hidden", "true");
+  jumpButton.replaceChildren(...(kbd ? [label, kbd] : [label]));
+  if (jumpButton.parentNode !== toast) toast.insertBefore(jumpButton, toast.querySelector('[aria-label="Dismiss"]'));
 }
 
 // The ×: every block shown is dismissed, so the toast comes back only for a new one.
