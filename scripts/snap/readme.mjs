@@ -1,5 +1,5 @@
 // `npm run snap:readme`: draws the README's pictures into docs/studio/assets/readme/, dark, from fixtures, with headless Chrome:
-// hero.png (the whole page, on the `readmeHero` fixture) and brief.gif (a PR brief playing on its Map diff, the `readmeBrief` fixture in
+// hero.png (the whole page, on the `readmeHero` fixture), spotlit.png (`readmeSpotlit`), first-map.png (`readmeFirstMap`) and brief.gif (a PR brief playing on its Map diff, the `readmeBrief` fixture in
 // frame mode: snap keeps a PNG per moment the fixture names, and `ffmpeg` joins them into a looping GIF, each frame held as long as
 // the fixture said). A fixture that finds its content missing logs `snap:fail`, which stops this run. Run `npm run build` first.
 // Needs Chrome and `ffmpeg` (`brew install ffmpeg`). The GIF is over its budget, and the run fails with its size, at more than 1200 px
@@ -35,6 +35,8 @@ const snap = (fixture, file, env = {}) => {
 
 mkdirSync(folder, { recursive: true });
 snap("readmeHero", join(folder, "hero.png"));
+snap("readmeSpotlit", join(folder, "spotlit.png"));
+snap("readmeFirstMap", join(folder, "first-map.png"));
 
 // The GIF. Checked before the frames are drawn, so a machine without ffmpeg stops at once.
 if (spawnSync("ffmpeg", ["-version"], { encoding: "utf8" }).error) {
