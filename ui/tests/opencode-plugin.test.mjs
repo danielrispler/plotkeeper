@@ -121,19 +121,22 @@ test("a wake-up carries the subagent results its turn took, and a later one its 
 });
 
 /** A fake context whose subscriptions are counted and each ends after `perStream` events, or never when 0. */
+/** @param {any[][]} streams */
 function countingContext(streams) {
   const { ctx, hooks } = fakeContext({});
+  /** @type {any} */
+  const event = ctx.event;
   let subscribed = 0;
   // Events flow once the prompt hook has made the session seen.
   let release = () => {};
-  const gate = new Promise((resolve) => (release = resolve));
-  ctx.event.subscribe = ({ signal }) => {
+  const gate = new Promise((resolve) => (release = () => resolve(undefined)));
+  event.subscribe = ({ signal }) => {
     const mine = streams[subscribed++] ?? [];
     return {
       async *[Symbol.asyncIterator]() {
         await gate;
         for (const event of mine) yield event;
-        if (!mine.ended) return;
+        if (!/** @type {any} */ (mine).ended) return;
         await new Promise((resolve) => signal.addEventListener("abort", resolve));
       },
     };
@@ -172,6 +175,7 @@ test("a throwing event is skipped and the next is recorded, with nothing on the 
 // #914: a subscription that ends while the plugin runs is subscribed again; an aborted one is not.
 test("a stream that ends unaborted is subscribed again, an aborted one is not", async () => {
   const { plugin, lines } = await loadPlugin();
+  /** @type {any} */
   const open = [];
   open.ended = true;
   const { ctx, hooks, release, subscribed } = countingContext([[], [succeeded("ses_a")], open]);
