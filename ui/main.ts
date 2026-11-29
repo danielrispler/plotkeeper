@@ -434,6 +434,7 @@ invoke("cards").then(showCards).catch(failure("cards"));
 // The writer section in the Settings panel (spec #320, #387): its gate notice shares the writer's line, and a passed Test's save applies as one.
 startWriters({
   summaries: () => studio.files.settings.summaries,
+  openFilesIn: () => studio.files.settings.openFilesIn,
   texts: () => studio.texts,
   saved: (settings) => applySettings({ settings, keymap: studio.texts.keymap }),
   gate: (gated) => editNotice((text) => withGateNotice(text, gated)),

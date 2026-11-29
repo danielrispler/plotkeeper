@@ -73,6 +73,9 @@ body[data-layout="focus"] .list { visibility: hidden; }
 .writers .writer-test { align-self: flex-start; }
 .writer-key { display: flex; gap: var(--sp-3); }
 .writer-key input { flex: 1; min-width: 0; font: inherit; font-size: var(--size-small); color: var(--fg); background: var(--raised); border: var(--hair) solid var(--field-edge); border-radius: var(--radius-small); padding: var(--sp-1) var(--sp-3); }
+.switchboard { margin-top: var(--sp-6); }
+.switchboard-title { margin: 0; font-size: var(--size-small); font-weight: 500; }
+.switchboard-snippet { flex: 1; white-space: normal; min-width: 0; font-family: var(--mono); font-size: var(--size-small); overflow-wrap: anywhere; user-select: all; color: var(--fg); background: var(--raised); border: var(--hair) solid var(--field-edge); border-radius: var(--radius-small); padding: var(--sp-1) var(--sp-3); }
 .writer-outcome.passed, .writer-outcome.failed, .writer-briefs { color: var(--fg); }
 /* The needs-you chip (danielrispler/Falinks#572): the count of sessions that need Daniel, in the needs-you colour. */
 .top .chip { color: var(--needs-you); background: var(--needs-you-bg); font-weight: 600; }

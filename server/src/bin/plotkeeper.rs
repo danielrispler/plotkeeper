@@ -6,6 +6,8 @@
 //!
 //! Each start refreshes the hooks' copies of `plotkeeper-hook` and `plotkeeper-answer` in the data folder's `bin/` (#356).
 //!
+//! `plotkeeper statusline` is Claude Code's status line: it prints a link to the page for the session on its stdin (spec #873).
+//!
 //! `plotkeeper --version` prints the version, the npm package's (#368).
 //!
 //! A start in a git repository adds its project to the saved list and opens the page on its map (spec #753, "Projects"): a first
@@ -93,13 +95,24 @@ fn main() -> ExitCode {
         // `--yes` is for scripts: install never asks, as running it is the consent.
         ["install"] | ["install", "--yes"] => return wire("install", &home),
         ["uninstall"] => return wire("uninstall", &home),
+        // Claude Code's status line (spec #873): its JSON on stdin, one link to the page on stdout.
+        ["statusline"] => {
+            let mut input = String::new();
+            // An unreadable stdin reads as no session: the link still goes to the page.
+            std::io::Read::read_to_string(&mut std::io::stdin(), &mut input).ok();
+            print!(
+                "{}",
+                studio_server::statusline::line(&input, &studio_hook::data_dir(&home))
+            );
+            return ExitCode::SUCCESS;
+        }
         // The checker's own `check`, which `system-map check` also runs, and the free scan; its other commands stay its own.
         ["map", "check" | "scan", ..] => {
             return system_map::cli::main("plotkeeper map", args[1..].to_vec(), &["check", "scan"]);
         }
         _ => {
             eprintln!(
-                "plotkeeper: unknown command {:?}; run plotkeeper, plotkeeper install [--yes], plotkeeper uninstall, plotkeeper map check, plotkeeper map scan or plotkeeper --version",
+                "plotkeeper: unknown command {:?}; run plotkeeper, plotkeeper install [--yes], plotkeeper uninstall, plotkeeper statusline, plotkeeper map check, plotkeeper map scan or plotkeeper --version",
                 args.join(" ")
             );
             return ExitCode::FAILURE;

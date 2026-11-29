@@ -590,6 +590,8 @@ export const mapPanelSettings = (): Fixture =>
       if (!panelOpen() || panel.querySelector(".panel-title")?.textContent !== "Settings") return log("snap:fail the gear did not open Settings in the left panel");
       if (document.getElementById("settings-button").ariaPressed !== "true") log("snap:fail the gear does not show pressed");
       if (!panel.querySelector("#writers #writer-pick")) log("snap:fail the Settings panel does not hold the writer section");
+      if (!panel.querySelector("#switchboard #open-files-in")) log("snap:fail the Settings panel does not hold the Switchboard section");
+      if (!panel.querySelector("#switchboard .switchboard-snippet")?.textContent.includes("plotkeeper statusline")) log("snap:fail the Switchboard section does not show the status-line snippet");
       document.getElementById("settings-button").click();
       await wait(200);
       if (panelOpen()) log("snap:fail the gear again did not close Settings");

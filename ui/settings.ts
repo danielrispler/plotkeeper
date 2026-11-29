@@ -4,7 +4,8 @@
 // one stays in effect.
 
 import { messageOf } from "./dom.js";
-import type { SettingsFiles, WriterKind } from "./types.js";
+import { isOpenFilesIn } from "./switchboard.js";
+import type { OpenFilesIn, SettingsFiles, WriterKind } from "./types.js";
 
 /** An action, or an action with its argument, as Zed writes `["terminal::SendText", "\u0001"]`. */
 export type Binding = string | [string, string];
@@ -28,6 +29,8 @@ export interface Settings {
   explanations: boolean;
   // Wait tips (#523): one line at the foot of a running session's Intention box; `"tips": false` turns them off.
   tips: boolean;
+  // The editor Open in editor uses (spec #873): "auto" takes the one that is running.
+  openFilesIn: OpenFilesIn;
 }
 
 /** Both settings files, parsed: the settings and keymap in effect. */
@@ -51,12 +54,21 @@ function writerKind(value: unknown, report: (line: string) => void): WriterKind 
   return undefined;
 }
 
+// The editor the file names, or undefined, reporting a name that is none of them.
+function openFilesIn(value: unknown, report: (line: string) => void): OpenFilesIn | undefined {
+  if (value === undefined) return undefined;
+  if (isOpenFilesIn(value)) return value;
+  report('openFilesIn: expected "auto", "zed", "cursor", "vscode" or "jetbrains"');
+  return undefined;
+}
+
 const defaultSettings: Settings = {
   // Haiku at its default effort (danielrispler/Falinks#517, decision 14).
   summaries: { model: "haiku", effort: "", on_open: false, writer: "claude" },
   checks: {},
   explanations: true,
   tips: true,
+  openFilesIn: "auto",
 };
 
 /** The page's platform: "mac" takes Cmd shortcuts, shown as macOS glyphs; "linux", any other, takes Ctrl (spec #510, #705). */
@@ -164,6 +176,7 @@ function readSettings(json: unknown, report: Report): Settings {
     checks: readChecks(json.checks, report),
     explanations: pick("explanations", json.explanations, d.explanations),
     tips: pick("tips", json.tips, d.tips),
+    openFilesIn: openFilesIn(json.openFilesIn, report) ?? d.openFilesIn,
   };
 }
 

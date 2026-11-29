@@ -86,6 +86,11 @@ pub fn acquire(dir: &Path) -> io::Result<Instance> {
     }
 }
 
+/// The port the running file in `dir` names, `None` with no running file.
+pub fn running_port(dir: &Path) -> Option<u16> {
+    read_running(&dir.join(RUNNING)).map(|running| running.port)
+}
+
 fn read_running(file: &Path) -> Option<Running> {
     let value: serde_json::Value = serde_json::from_slice(&fs::read(file).ok()?).ok()?;
     Some(Running {
