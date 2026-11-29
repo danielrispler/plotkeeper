@@ -366,6 +366,7 @@ h1 em {
   color: #f1efe9;
   cursor: pointer;
   touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
   transition: background-color 0.15s;
 }
 
@@ -408,7 +409,9 @@ h1 em {
   color: var(--bg);
   font-family: var(--sans);
   font-size: 0.8rem;
-  white-space: nowrap;
+  width: max-content;
+  max-width: 13rem;
+  text-align: center;
   opacity: 0;
   pointer-events: none;
   transition: opacity 0.15s, translate 0.15s;
@@ -591,7 +594,7 @@ h3 {
   border-radius: var(--radius);
   background: var(--surface);
   border: 1px solid var(--line);
-  transition: border-color 0.2s, translate 0.2s;
+  transition: border-color 0.2s;
 }
 
 .card:hover {

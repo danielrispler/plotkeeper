@@ -144,6 +144,15 @@
         { "name": "The release script", "text": "Bumps the versions, writes each platform package's manifest, guards the publish and tags the release.", "paths": ["scripts/npm/release.mjs"] }
       ],
       "tier": "black-box", "paths": ["npm/", "scripts/npm/"]
+    },
+    {
+      "id": "site", "name": "Website", "caption": "plotkeeper.dev",
+      "purpose": "The one-page landing site at plotkeeper.dev, plain HTML and CSS with no generator, that `.github/workflows/site.yml` deploys to GitHub Pages and announces to IndexNow.",
+      "holds": [
+        { "name": "The page", "text": "The README's pitch, install command, pictures, agents table, privacy and an FAQ, with its search tags and JSON-LD.", "paths": ["site/index.html", "site/style.css", "site/copy.js"] },
+        { "name": "Search files", "text": "`robots.txt` naming the sitemap, `sitemap.xml`, the Open Graph image and the public IndexNow key file.", "paths": ["site/robots.txt", "site/sitemap.xml", "site/og.png"] }
+      ],
+      "tier": "black-box", "paths": ["site/"]
     }
   ],
   "actors": [

@@ -9,7 +9,7 @@ function report(button, ok) {
   clearTimeout(timers.get(button));
   button.removeAttribute("data-copied");
   tip.textContent = "";
-  let message = ok ? "Copied" : "Copy failed";
+  let message = ok ? "Copied" : "Copy failed: select the command and copy it";
   // VoiceOver skips a message identical to the last one from the same region.
   if (message === lastMessage) message += " ";
   lastMessage = message;
