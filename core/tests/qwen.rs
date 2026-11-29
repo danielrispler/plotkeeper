@@ -14,6 +14,7 @@ use serde_json::json;
 use studio_core::{Outcome, QWEN_CAPABILITIES, State, Studio};
 
 const RUN: &str = include_str!("fixtures/qwen/run.jsonl");
+const TRIAL: &str = include_str!("fixtures/qwen/trial.jsonl");
 const FIRST: &str = "5c0e1f7a-2b3d-4e8f-9a10-b2c3d4e5f601";
 const SECOND: &str = "9d8c7b6a-5f4e-4d3c-8b2a-1f0e9d8c7b02";
 
@@ -85,26 +86,45 @@ fn an_event_the_adapter_does_not_map_is_no_drift() {
     assert!(studio.agy_drift().is_empty(), "{:?}", studio.agy_drift());
 }
 
-/// The first turn of `FIRST` in `fixtures/qwen/run.jsonl` wrote `hello.txt`: taken live with the
-/// trees the hook records for it (#857), the turn lists the file, as a Codex turn does.
+/// A turn that wrote a file lists it, taken live with the trees the hook records for it (#857), as a
+/// Codex turn does: the first turn of `FIRST` in the docs-built `run.jsonl` wrote `hello.txt` with
+/// `write_file`, and the real run of `trial.jsonl` edited `calc.py` with `edit`.
 #[test]
 fn a_qwen_turn_that_writes_a_file_lists_it() {
-    let mut turn = Vec::new();
-    for line in RUN.lines().filter(|l| l.contains(FIRST)) {
-        turn.push(line);
-        if line.contains("\"Stop\"") {
-            break;
+    let first_turn = |run: &str, id: &str| {
+        let mut turn = Vec::new();
+        for line in run.lines().filter(|l| l.contains(id)) {
+            turn.push(line.to_owned());
+            if line.contains("\"Stop\"") {
+                break;
+            }
         }
+        turn.join("\n")
+    };
+    let rows = [
+        (first_turn(RUN, FIRST), "/Users/me/work/hello", "hello.txt"),
+        (TRIAL.to_owned(), "/w/trial", "calc.py"),
+    ];
+    for (turn, root, file) in rows {
+        let (listed, _) = common::trial_files(&turn, ("UserPromptSubmit", "Stop"), (root, &[file]));
+        assert_eq!(listed, [file]);
     }
-    let (listed, _) = common::trial_files(
-        &turn.join("\n"),
-        ("UserPromptSubmit", "Stop"),
-        ("/Users/me/work/hello", &["hello.txt"]),
-    );
-    assert_eq!(listed, ["hello.txt"]);
     let studio = Studio::replayed(RUN.lines());
     let capabilities = &studio.session(FIRST).unwrap().capabilities;
     assert!(capabilities.turn_trees && capabilities.context);
+}
+
+/// The real run's turn ends at a `StopFailure` as it does at its `Stop`.
+#[test]
+fn a_real_runs_stop_failure_ends_its_turn() {
+    let lines: Vec<String> = TRIAL
+        .lines()
+        .map(|l| l.replace("\"Stop\"", "\"StopFailure\""))
+        .collect();
+    let studio = Studio::replayed(&lines);
+    let session = &studio.sessions()[0];
+    assert!(session.turns[0].ended_at.is_some());
+    assert_ne!(session.state, State::Running);
 }
 
 /// A `StopFailure` ends its turn as a `Stop` does; a turn whose end never came (an aborted one sends

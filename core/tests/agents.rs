@@ -355,6 +355,12 @@ fn a_turn_ends_count_is_the_sessions_context_size_and_an_end_without_one_keeps_i
             ("beforeRun", "afterRun", "run_id"),
             12_498,
         ),
+        (
+            "qwen",
+            include_str!("fixtures/qwen/trial.jsonl"),
+            ("UserPromptSubmit", "Stop", "prompt_id"),
+            16_223,
+        ),
     ];
     for (agent, run, (starts, ends, id), tokens) in rows {
         let lines: Vec<Value> = run
