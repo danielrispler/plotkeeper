@@ -9,7 +9,7 @@ import { a11yAudit, nameSource } from "./a11y.mjs";
 import { contrastAudit } from "./contrast.mjs";
 import { hoverAudit } from "./hover.mjs";
 
-export const stubSource = (fixture) => `(() => {
+export const stubSource = (fixture, { frames = false } = {}) => `(() => {
   const fixture = ${JSON.stringify(fixture)};
   // A fixture with \`realPointer\` clicks as a person does: \`await __snapClick(node)\` asks snap to send Chrome a real mouse press and
   // release at the node's middle (\`Input.dispatchMouseEvent\`), so pointer capture and the click's target are the browser's own.
@@ -53,6 +53,21 @@ export const stubSource = (fixture) => `(() => {
       return { width: bytes.getUint32(0), height: bytes.getUint32(4), data: new Uint8ClampedArray(bytes.buffer, 8) };
     }
     throw new Error("no screenshot within a second of the page's time");
+  };
+  // \`await __snapFrame(holdMs)\` keeps the page as it is now as a frame of a moving picture, shown for \`holdMs\`: when snap has a frames folder
+  // (SNAP_FRAMES) it takes Chrome's own screenshot, as __snapShot does, and resolves once the frame is written; without one it resolves at once
+  // and captures nothing, so a fixture that calls it renders as any other (snap.mjs).
+  window.__snapFrame = async (holdMs) => {
+    if (!${JSON.stringify(frames)}) return;
+    const started = await serverFetch("/__snap/frame-start?" + new URLSearchParams({ hold: holdMs }));
+    if (!started.ok) throw new Error("no frame: " + (await started.text()));
+    for (let ask = 0; ask < 40; ask++) {
+      await new Promise((done) => setTimeout(done, 25));
+      const reply = await serverFetch("/__snap/frame");
+      if (!reply.ok) throw new Error("no frame: " + (await reply.text()));
+      if (reply.status === 200) return;
+    }
+    throw new Error("no frame within a second of the page's time");
   };
   // A fixture's \`storage\` is what this browser had kept from an earlier visit, written before the app starts.
   for (const [key, value] of Object.entries(fixture.storage ?? {})) localStorage.setItem(key, value);
@@ -141,7 +156,7 @@ export const headSource = ({ bodyClasses = [], script = null, contrast = false }
 export const snapPage = (index, fixture, options = {}) =>
   index.replace(
     '<script type="module"',
-    () => `${fixture.portLine ? "" : "<style>#port-line { display: none !important; }</style>\n  "}<script>${stubSource(fixture)}${headSource({ script: fixture.snapScript ?? null, contrast: !!fixture.contrast, ...options })}</script>\n  <script type="module"`,
+    () => `${fixture.portLine ? "" : "<style>#port-line { display: none !important; }</style>\n  "}<script>${stubSource(fixture, options)}${headSource({ script: fixture.snapScript ?? null, contrast: !!fixture.contrast, ...options })}</script>\n  <script type="module"`,
   );
 
 // The lines of Chrome's stderr that are page console output, as the page logged them.

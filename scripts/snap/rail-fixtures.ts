@@ -525,26 +525,6 @@ const whyNotImeScript = `
   if (asked.length !== 1) log("snap:fail a plain Enter after the composition asked " + asked.length + " time(s), not once");
   log("why-not ime ok");`;
 
-// `npm run snap:readme` (scripts/snap/readme.mjs): the README's rail crops. Each script scrolls the rail to its top, finds
-// its target (a missing one is a `snap:fail`) and logs `snap:crop x y width height`, the box in page pixels that the crop keeps.
-const cropScript = (setup: string, from: string, to: string) => `
-  const story = document.getElementById("story");
-  const wait = () => new Promise((resolve) => setTimeout(resolve, 200));
-  ${setup}
-  story.scrollTop = 0;
-  await wait();
-  const top = document.querySelector(${JSON.stringify(from)});
-  const bottom = document.querySelector(${JSON.stringify(to)});
-  if (!top || !bottom) return log("snap:fail the crop's target is missing: " + (top ? ${JSON.stringify(to)} : ${JSON.stringify(from)}));
-  const rail = story.getBoundingClientRect();
-  const start = top.getBoundingClientRect().top;
-  const end = bottom.getBoundingClientRect().bottom;
-  if (end - start < 40) return log("snap:fail the crop's target is empty");
-  log("snap:crop " + [rail.left, start - 8, story.clientWidth, end - start + 16].map(Math.round).join(" "));`;
-
-const readmeTurn = () => ({ ...build("your_turn"), snapScript: cropScript("", ".now-turn", ".now-turn .evidence-toggle") });
-const readmeWhere = () => ({ ...build("idle", { withBrief: true }), snapScript: cropScript("", "#banner", "#banner") });
-
 // #523: a Wait tip while running, the Intention box's last line under the step, set apart by a hair line, muted, one line ending in
 // "…" when cut, which scrolls in place on hover. The first tip of a fresh history teaches the palette, with its key from the keymap.
 const tipScript = `
@@ -585,9 +565,7 @@ const withLongChip = () => {
 };
 
 export const railFixtures = {
-  readmeTurn,
   railSubagentChip: withLongChip,
-  readmeWhere,
   railPlain: () => build("your_turn"),
   railDiff: () => ({ ...build("your_turn"), snapScript: diffScript }),
   railAsk: () => ({ ...build("your_turn"), snapScript: askScript([".evidence-file", ".evidence-check"]) }),

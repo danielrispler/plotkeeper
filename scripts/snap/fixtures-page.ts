@@ -126,6 +126,24 @@ export const listClearLanded = (): Fixture => ({
       log("cleared ok");`,
 });
 /**
+ * Frame mode (spec #893): \`await __snapFrame(holdMs)\` keeps the page as it is now as a frame that holds \`holdMs\` when the run has a frames
+ * folder (SNAP_FRAMES), and resolves at once, capturing nothing, when it has none. The demo draws two frames, a mark's colour changed between.
+ */
+export const snapFrames = (): Fixture => ({
+  ...base,
+  snapScript: `
+      const mark = Object.assign(document.createElement("div"), { textContent: "frame" });
+      mark.style.cssText = "position:fixed;top:0;left:0;padding:40px;background:#c33;color:#fff;font:32px sans-serif";
+      document.body.append(mark);
+      await __snapFrame(500);
+      mark.style.background = "#36c";
+      await __snapFrame(1500);
+      mark.remove();
+      log("frames ok");`,
+  snapDone: "frames ok", budget: 8000,
+});
+
+/**
  * Real keys (#454): \`await __snapKey(key)\` presses a key as Chrome's own input, so Tab moves focus and Esc closes a native popover, which a
  * synthetic KeyboardEvent does neither of. From the page's start, Tab reaches the page's first control and Shift+Tab leaves it; Enter
  * and Space press a focused button; the arrows reach the page as trusted keys; Esc closes an open popover.
