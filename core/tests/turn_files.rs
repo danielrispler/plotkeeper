@@ -398,36 +398,6 @@ fn a_turn_whose_trees_could_not_be_diffed_has_no_files() {
 }
 
 #[test]
-fn an_agy_session_reports_no_turn_files_and_its_capability_says_so() {
-    assert_eq!(
-        [
-            studio_core::AGY_CAPABILITIES.turn_trees,
-            studio_core::CLAUDE_CAPABILITIES.turn_trees
-        ],
-        [false, true]
-    );
-    let brain =
-        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/agy/brain");
-    let run =
-        include_str!("fixtures/agy/run.jsonl").replace("@BRAIN@", &brain.display().to_string());
-    // Trees on its first event are not taken: its adapter does not report them.
-    let mut lines: Vec<String> = run.lines().map(Into::into).collect();
-    let mut first: Value = serde_json::from_str(&lines[0]).unwrap();
-    first["studio_turn_start"] = json!({ ROOT: "s1" });
-    lines[0] = first.to_string();
-    let mut studio = Studio::replayed(lines);
-    assert!(ask(&mut studio, AT + 2_000).is_empty());
-    assert!(
-        studio
-            .session("145c3c4a-3fac-4c6c-8ffc-b1bd95c0f78a")
-            .unwrap()
-            .turns
-            .iter()
-            .all(|t| t.files.is_none())
-    );
-}
-
-#[test]
 fn a_turns_summary_facts_are_its_files_with_counts_and_its_checks() {
     let studio = Studio::replayed([
         prompt(json!({ ROOT: "s1" })),

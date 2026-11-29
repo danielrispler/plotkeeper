@@ -33,16 +33,26 @@ function append(line) {
 // out of order, as a run's end did before its last call's end in a real run.
 let queue = Promise.resolve();
 
+// The lines sent whose hook has not started yet.
+const waiting = new Set();
+
 /** Appends `line` to the event log after the lines before it, without making Cline wait: Cline gives a plugin's hook 3
  * seconds, and stops calling a plugin whose hooks fail 5 times in a row (Cline CLI 3.0.76, `@cline/core`'s plugin
- * registry), while the hook may wait 5 for the log's lock. */
+ * registry), while the hook may take 1.2 s for the turn's trees and wait 1 for the log's lock. */
 function send(line) {
-  queue = queue.then(() => append(line));
+  waiting.add(line);
+  queue = queue.then(() => waiting.delete(line) && append(line));
 }
 
 /** Waits for the lines sent so far, up to 2.5 seconds, so a one-shot `cline` writes its run's last line before it
- * exits. */
-const flushed = () => Promise.race([queue, new Promise((done) => setTimeout(done, 2500).unref?.())]);
+ * exits. The lines still waiting then start at once, out of turn: a hook already started outlives `cline`, while a line
+ * whose hook never started is lost. */
+async function flushed() {
+  await Promise.race([queue, new Promise((done) => setTimeout(done, 2500).unref?.())]);
+  // Not awaited: `append` never fails, and the run's end must not wait for them.
+  for (const line of waiting) void append(line);
+  waiting.clear();
+}
 
 /** The text of message `message`, its text parts joined. */
 const text = (message) =>
@@ -102,6 +112,26 @@ export default {
           tool_input: input ?? {},
           is_error: result?.isError === true,
           outcomes: outcomes(result?.output),
+        }),
+      );
+    },
+    // A call's real start: Cline runs every `beforeTool` of a batch before any of its tools, so a worktree's start tree
+    // taken at `beforeTool` would miss the changes the batch's earlier tools made (#859).
+    onEvent(event) {
+      if (event?.type !== "tool-started") return;
+      const { toolCall, snapshot } = event;
+      send(line("toolStarted", snapshot, { tool_name: toolCall.toolName, tool_use_id: toolCall.toolCallId, tool_input: toolCall.input ?? {} }));
+    },
+    // The request's token counts, on a line of their own; the core reads the latest top-level request's as the session's
+    // context size (#859). A request that reports none sends no line.
+    afterModel({ snapshot, assistantMessage }) {
+      const metrics = assistantMessage?.metrics;
+      if (!metrics) return;
+      send(
+        line("afterModel", snapshot, {
+          input_tokens: metrics.inputTokens ?? 0,
+          cache_read_tokens: metrics.cacheReadTokens ?? 0,
+          cache_write_tokens: metrics.cacheWriteTokens ?? 0,
         }),
       );
     },

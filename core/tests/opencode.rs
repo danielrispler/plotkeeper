@@ -283,7 +283,7 @@ fn an_opencode_turn_that_writes_a_file_by_a_relative_path_lists_it() {
     let (listed, carried) = common::trial_files(
         &turn.join("\n"),
         ("session.prompt", "session.execution.succeeded"),
-        ("/Users/me/work/hello", "hello.txt"),
+        ("/Users/me/work/hello", &["hello.txt"]),
     );
     assert_eq!(listed, ["hello.txt"]);
     assert_eq!(carried, None);

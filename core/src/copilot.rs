@@ -18,18 +18,19 @@ use crate::event::{Capabilities, Event, Happened, Start, Tool, ToolKind, Transcr
 use crate::ledger::Bytes;
 use serde::Deserialize;
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 /// The name Copilot's hook entries pass (`--agent copilot`), which its lines carry.
 pub(crate) const COPILOT: &str = "copilot";
 
-/// What Copilot reports: its prompts, tool calls and turn ends. Its `permissionRequest` payload is
-/// not documented, so install does not wire it and nothing waits on Daniel; no reply text, model or
+/// What Copilot reports: its prompts, tool calls and turn ends, and its `notification`s, which say a
+/// permission prompt or a question waits on Daniel (#862). Its `permissionRequest` payload is
+/// not documented, so install does not wire it; no reply text, model or
 /// permission mode reach its hooks, so a turn's reply is read from its transcript (#369), which is
-/// read for nothing else, and no turn trees until the hook maps its turns (spec #320, "Turn trees
-/// and pruning per harness").
+/// read for nothing else. The hook maps its turns, so they have trees (#860).
 pub const CAPABILITIES: Capabilities = Capabilities {
     agent: COPILOT,
-    asks: false,
+    asks: true,
     background_tasks: false,
     replies: false,
     permission_mode: false,
@@ -37,7 +38,7 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     transcript_version: false,
     transcript_model: false,
     context: false,
-    turn_trees: false,
+    turn_trees: true,
     empty_window_starts: false,
     transcript_format: TranscriptFormat::Unread,
 };
@@ -68,9 +69,18 @@ struct Raw {
     /// When Copilot sent the event: ms from Copilot CLI, an ISO string from VS Code's agent (#423).
     #[serde(default)]
     timestamp: Value,
+    /// A `notification`'s kind: `permission_prompt`, `elicitation_dialog` or `agent_idle`.
+    #[serde(default, alias = "notificationType")]
+    notification_type: String,
     #[serde(default)]
     studio_received_ms: u64,
     studio_pid: Option<u32>,
+    /// The trees the hook recorded for the turn, as for Claude Code's (#426).
+    #[serde(default)]
+    studio_turn_start: BTreeMap<String, String>,
+    #[serde(default)]
+    studio_turn_end: BTreeMap<String, String>,
+    studio_touched_roots: Option<Vec<String>>,
 }
 
 /// The event of Copilot hook line `line`; an error when it has no Copilot payload's shape.
@@ -171,6 +181,18 @@ fn adapt(raw: Raw) -> Event {
                 failed: false,
             });
         }
+        // Copilot shows a permission prompt or asks a question: it waits on Daniel until its call ends.
+        // The notification names no call, and comes right after its call's `preToolUse`, so it is the
+        // latest call's: a call Copilot refused earlier sends no `postToolUse`, and must not hold it.
+        // `agent_idle`, and any kind not known, is not read: a pause alone is no ask (#862).
+        "notification" | "Notification" => {
+            if matches!(
+                raw.notification_type.as_str(),
+                "permission_prompt" | "elicitation_dialog"
+            ) {
+                happened.push(Happened::CallNotice(None));
+            }
+        }
         "postToolUseFailure" | "PostToolUseFailure" => {
             let (tool, id) = call();
             happened.push(Happened::ToolEnd {
@@ -181,18 +203,24 @@ fn adapt(raw: Raw) -> Event {
         }
         _ => {}
     }
+    // Copilot has no turn id: a turn is keyed by its prompt's time, as the hook keys it (#860).
+    let prompt_id = match (name.unwrap_or_default(), &raw.timestamp) {
+        ("userPromptSubmitted" | "UserPromptSubmit", Value::String(at)) => Some(at.clone()),
+        ("userPromptSubmitted" | "UserPromptSubmit", at @ Value::Number(_)) => Some(at.to_string()),
+        _ => None,
+    };
     Event {
         session_id: raw.session_id,
         agent_id: None,
         agent_type: None,
         cwd: raw.cwd,
         transcript_path: raw.transcript_path,
-        prompt_id: None,
+        prompt_id,
         studio_received_ms: raw.studio_received_ms,
         studio_pid: raw.studio_pid,
-        studio_turn_start: Default::default(),
-        studio_turn_end: Default::default(),
-        studio_touched_roots: None,
+        studio_turn_start: raw.studio_turn_start,
+        studio_turn_end: raw.studio_turn_end,
+        studio_touched_roots: raw.studio_touched_roots,
         capabilities: CAPABILITIES,
         line: Bytes::default(),
         happened,
