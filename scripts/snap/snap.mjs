@@ -2,7 +2,7 @@
 // fed by a fixture (scripts/snap/fixtures.ts) to a PNG, with headless Chrome. Run `npm run build` first.
 // Chrome never opens a window, so it takes no focus. Set CHROME to a Chrome binary to override the default.
 import { spawn } from "node:child_process";
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, extname, join, resolve } from "node:path";
@@ -18,6 +18,13 @@ const [name, out] = process.argv.slice(2);
 const [width, height] = (process.env.SNAP_SIZE ?? "1900x900").split("x");
 // SNAP_SCALE=2 draws at twice the pixel density (the PNG is twice as wide).
 const scale = process.env.SNAP_SCALE ?? "1";
+// SNAP_FRAMES=<folder> is frame mode, for a moving picture: a fixture's `snapScript` calls `await __snapFrame(holdMs)` at each moment it
+// wants kept, and snap takes Chrome's own screenshot there (as `contrast` does, which opens Chrome's DevTools port for any fixture) and
+// writes it to the folder as `0001.png`, `0002.png`, … in the order called, with `frames.json` beside them: `[{ "file": "0001.png",
+// "holdMs": 2000 }, …]`, each frame's name and how long it is to be shown, which the GIF's maker reads. The folder is emptied first.
+// Without SNAP_FRAMES `__snapFrame` resolves at once and captures nothing, and the DevTools port stays as the fixture's own flags have it.
+// A fixture with many frames names a `budget` that covers the page's time they take. `snapFrames` is the demo.
+const framesFolder = process.env.SNAP_FRAMES ? resolve(process.env.SNAP_FRAMES) : null;
 // SNAP_CHROME_TIMEOUT_MS (default 90 s) is how long Chrome may run: past it Chrome is killed and the fixture fails, so a Chrome that
 // never writes its screenshot (or, with its DevTools port open, never ends) cannot hang a run until CI's own limit.
 const chromeTimeout = Number(process.env.SNAP_CHROME_TIMEOUT_MS ?? 90000);
@@ -34,13 +41,21 @@ const site = mkdtempSync(join(tmpdir(), "snap-site-"));
 const profile = mkdtempSync(join(tmpdir(), "snap-chrome-"));
 cpSync(dist, site, { recursive: true });
 const fixture = fixtures[name]();
-writeFileSync(join(site, "index.html"), snapPage(readFileSync(join(dist, "index.html"), "utf8"), fixture, { bodyClasses }));
+writeFileSync(join(site, "index.html"), snapPage(readFileSync(join(dist, "index.html"), "utf8"), fixture, { bodyClasses, frames: !!framesFolder }));
+if (framesFolder) {
+  rmSync(framesFolder, { recursive: true, force: true });
+  mkdirSync(framesFolder, { recursive: true });
+}
 
 // A fixture with `realPointer` or `realKeys` runs Chrome with its DevTools port open, and the page's `__snapClick`, `__snapDrag`,
 // `__snapDoubleClick`, `__snapMove` and `__snapKey` ask here for real input, sent as Chrome's own (`Input.dispatchMouseEvent`, `Input.dispatchKeyEvent`):
 // what `element.click()` or a synthetic KeyboardEvent skips, such as pointer capture, Tab moving focus or Esc closing a popover, then
 // happens as in use. `events` are that method's params in order; it returns Chrome's replies in that order.
-async function devtools(method, events) {
+function devtools(method, events) {
+  return devtoolsCalls(events.map((event) => [method, event]));
+}
+// The same for calls of different methods, `[method, params]` each, on one connection: a setting such as Emulation's lasts only as long as it.
+async function devtoolsCalls(calls) {
   const port = readFileSync(join(profile, "DevToolsActivePort"), "utf8").split("\n")[0];
   const targets = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
   const socket = new WebSocket(targets.find((target) => target.type === "page").webSocketDebuggerUrl);
@@ -54,12 +69,12 @@ async function devtools(method, events) {
     const reply = JSON.parse(message.data);
     waiting.get(reply.id)?.(reply);
   };
-  const send = (params) => new Promise((done) => {
+  const send = (method, params) => new Promise((done) => {
     waiting.set(++id, done);
     socket.send(JSON.stringify({ id, method, params }));
   });
   const replies = [];
-  for (const event of events) replies.push(await send(event));
+  for (const [method, params] of calls) replies.push(await send(method, params));
   socket.close();
   return replies;
 }
@@ -176,6 +191,43 @@ function predict(filter, left, up, corner) {
   return toLeft <= toUp && toLeft <= toCorner ? left : toUp <= toCorner ? up : corner;
 }
 
+// Frame mode: `/__snap/frame-start?hold=<ms>` starts the screenshot of the page as it is, written as the next numbered frame, and the page
+// asks `/__snap/frame` until it is there, as for `shot`, with the frame list written once the file is.
+const frames = [];
+let frame = null;
+async function realFrame(holdMs) {
+  // The page's viewport is smaller than the window (headless Chrome's own `--screenshot` resizes it to the window's size), so the frame
+  // sets the viewport to the window's size first, on the same connection, and so is as big as the picture `snap` writes.
+  const size = { width: Number(width), height: Number(height), deviceScaleFactor: Number(scale), mobile: false };
+  const [, reply] = await devtoolsCalls([["Emulation.setDeviceMetricsOverride", size], ["Page.captureScreenshot", { format: "png" }]]);
+  if (!reply.result) throw new Error(JSON.stringify(reply.error));
+  const file = `${String(frames.length + 1).padStart(4, "0")}.png`;
+  writeFileSync(join(framesFolder, file), Buffer.from(reply.result.data, "base64"));
+  frames.push({ file, holdMs });
+  writeFileSync(join(framesFolder, "frames.json"), `${JSON.stringify(frames, null, 2)}\n`);
+}
+
+async function answerFrame(url, res) {
+  try {
+    if (!framesFolder) throw new Error("snap has no SNAP_FRAMES folder");
+    if (url.pathname === "/__snap/frame-start") {
+      const holdMs = Number(url.searchParams.get("hold"));
+      if (!(holdMs > 0)) throw new Error(`a frame's hold must be a number of ms above 0, not ${url.searchParams.get("hold")}`);
+      frame = realFrame(holdMs);
+      frame.catch(() => {});
+      res.end("started");
+      return;
+    }
+    if (!frame) throw new Error("no frame was started");
+    const written = await Promise.race([frame.then(() => true), new Promise((done) => setTimeout(done, 100))]);
+    res.statusCode = written ? 200 : 202;
+    res.end(written ? "done" : "not yet");
+  } catch (why) {
+    res.statusCode = 500;
+    res.end(String(why));
+  }
+}
+
 const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css" };
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, "http://x");
@@ -203,6 +255,7 @@ const server = createServer(async (req, res) => {
     }
     return;
   }
+  if (url.pathname === "/__snap/frame-start" || url.pathname === "/__snap/frame") return answerFrame(url, res);
   const input = { "/__snap/click": realClick, "/__snap/dblclick": realDoubleClick, "/__snap/move": realMove, "/__snap/drag": realDrag, "/__snap/drag-start": realDragStart, "/__snap/drag-end": realDragEnd }[url.pathname];
   if (input || url.pathname === "/__snap/key") {
     try {
@@ -233,7 +286,7 @@ await new Promise((done) => server.listen(0, "127.0.0.1", done));
 const budget = fixture.budget ?? (fixture.contrast ? 6000 : 5000);
 const chromeArgs = [
   "--headless=new", "--enable-logging=stderr", "--v=0", "--disable-gpu", `--force-device-scale-factor=${scale}`, `--user-data-dir=${profile}`, `--window-size=${width},${height}`,
-  `--virtual-time-budget=${budget}`, `--screenshot=${resolve(out)}`, ...(fixture.realPointer || fixture.realKeys || fixture.contrast ? ["--remote-debugging-port=0"] : []),
+  `--virtual-time-budget=${budget}`, `--screenshot=${resolve(out)}`, ...(fixture.realPointer || fixture.realKeys || fixture.contrast || framesFolder ? ["--remote-debugging-port=0"] : []),
   ...(fixture.motion ? [fixture.motion === "reduce" ? "--force-prefers-reduced-motion" : "--force-prefers-no-reduced-motion"] : []),
   `http://127.0.0.1:${server.address().port}/index.html`,
 ];
