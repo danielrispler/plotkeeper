@@ -6,6 +6,10 @@
   <!-- Dark from the first paint, and the browser's frame in the top bar's tone, --chrome (#455). -->
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#0e0f11">
+  <!-- The installed app window (#885): its manifest and icons are served without the cookie (#878); the favicon is the same "p". -->
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
   <link rel="stylesheet" href="tokens.css">
   <link rel="stylesheet" href="style.css">
   <script src="vendor/marked.umd.js"></script>
@@ -21,6 +25,9 @@
     <header class="top">
       <!-- The top bar (#386): the shown project's name, the Needs you chip and the gear; the map takes the rest. -->
       <span id="bar-project" class="bar-project">plotkeeper</span>
+      <!-- Two quiet lines (#885): the install offer, which `install-hint.ts` shows after Chrome says it can install, and the port line. -->
+      <p id="install-hint" class="top-note" hidden></p>
+      <p id="port-line" class="top-note" hidden></p>
       <span class="sp"></span>
       <!-- How many sessions need Daniel (danielrispler/Falinks#572), anywhere, shown whenever any do; it selects the first. -->
       <button id="needs-you" class="btn small chip" type="button" hidden></button>

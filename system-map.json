@@ -119,8 +119,8 @@
         { "name": "The left panel", "text": "A session's story, History, a turn's diff, a worker's log or Settings, open over the map.", "paths": ["ui/panel.ts", "ui/story.ts", "ui/diff.ts"] },
         { "name": "The writer's settings", "text": "Pick the program that writes the summaries, or set up an API-key writer, and test it with one tiny call.", "paths": ["ui/settings.ts", "ui/writers.ts"] },
         { "name": "Patch review", "text": "A back a law run's proven test patch, to open as a draft PR or discard.", "paths": ["ui/patch-review.ts"] },
-        { "name": "Wait tips", "text": "While a session runs, one line in its Intention box teaches one feature, chosen with a cooldown; settings can turn them off.", "paths": ["ui/tips.ts"] },
-        { "name": "What's new", "text": "After an update to a new version, one toast with a link to that version's GitHub Release.", "paths": ["ui/whats-new.ts"] },
+        { "name": "Tips and what's new", "text": "A Wait tip teaches one feature while a session runs; after an update, one toast links to its Release.", "paths": ["ui/tips.ts", "ui/whats-new.ts"] },
+        { "name": "The app window", "text": "The manifest and icons Chrome installs the page by, the install line, Dock badge and port line.", "paths": ["ui/manifest.webmanifest", "ui/icons/", "ui/install-hint.ts"] },
         { "name": "Hints", "text": "`hint()` gives a control or a mark its own hover, the list's at its start; the snap hover rule fails a control without one and any `title`.", "paths": ["ui/dom.ts"] }
       ],
       "tier": "core", "paths": ["ui/"]

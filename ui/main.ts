@@ -43,6 +43,7 @@ import { jumpToTerminal } from "./jump.js";
 import { jumpToNeedsYou, showToast, showWhatsNewToast, watchToasts } from "./toast.js";
 import { askOnce, notifyIfAway, type Alert } from "./alerts.js";
 import { type Copied, finishedNote, showCopyToast, showNote, watchNotes } from "./notes.js";
+import { startInstallHint, startLaunchQueue, startPortLine } from "./install-hint.js";
 import { startWhatsNew } from "./whats-new.js";
 import type { SavedProject, Selection, Session, SessionCards, SettingsFiles } from "./types.js";
 import { explanationsApplied, startExplanations, toggleExplanations } from "./explanations.js";
@@ -285,6 +286,10 @@ startList({
 });
 startRailBriefs();
 startMap({ selectedProject, removeProject, shown: drawSidebar, select, history: showHistory });
+// The installed app window (#885): a link Chrome sends to the open window applies like one opened in the page, so it starts after the map's address handling.
+startLaunchQueue();
+startInstallHint();
+startPortLine();
 startPreFlight();
 // The map head's Fit (#669) runs `studio::FitMap`; its hint names the keys the keymap binds that to now.
 element("fit-map-button").addEventListener("click", () => fitMap());

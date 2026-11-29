@@ -191,6 +191,40 @@ export const whatsNewToast = (): Fixture => ({
   snapDone: "whats new ok",
 });
 /**
+ * The install line (#885): before Chrome says it can install (`beforeinstallprompt`) the top bar has none; after it, one quiet line with
+ * Install and ×. The screenshot is the line shown. Its presses are the page test's (`app-window.test.mjs`).
+ */
+export const installHint = (): Fixture => ({
+  ...list(),
+  contrast: true,
+  snapScript: `
+      const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+      const line = document.getElementById("install-hint");
+      if (!line.hidden) return log("snap:fail the install line shows before Chrome offers it");
+      await wait(300);
+      const first = Object.assign(new Event("beforeinstallprompt", { cancelable: true }), { prompt: async () => {} });
+      window.dispatchEvent(first);
+      await wait(50);
+      if (!first.defaultPrevented || line.hidden) return log("snap:fail the line did not show after the offer");
+      if (!line.textContent.startsWith("Install plotkeeper as an app: its own window and a Dock badge")) log("snap:fail the line says " + line.textContent);
+      const box = line.getBoundingClientRect();
+      if (box.height > 34) log("snap:fail the line is " + box.height + " px tall, over the bar's 34");
+      if (document.querySelector(".top").scrollWidth > document.querySelector(".top").clientWidth) log("snap:fail the bar overflows");
+      log("install hint ok");`,
+  snapDone: "install hint ok",
+});
+/** The port line (#885): the page is on a port other than 47800, so the top bar says an installed app window opens 47800. */
+export const portLine = (): Fixture => ({
+  ...list(),
+  portLine: true,
+  contrast: true,
+  snapScript: `
+      const line = document.getElementById("port-line");
+      if (line.hidden || line.textContent !== "plotkeeper is on port " + location.port + ": an installed app window opens 47800") return log("snap:fail the port line is " + line.hidden + " " + line.textContent);
+      log("port line ok");`,
+  snapDone: "port line ok",
+});
+/**
  * The toasts from the keyboard (#457): the needs-you, the note and the Clear toasts open at once in the Notifications region, apart.
  * A real press on Undo leaves the focus where it was. From the control before the region, a real Tab reaches each main action and
  * each ×; a real Enter on a × closes its toast and puts the focus on the next toast, and the last one hands it back. A modal dialog
