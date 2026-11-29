@@ -502,6 +502,8 @@ pub trait ApiKeys: Send + Sync {
 /// program, which only ever touches these entries.
 pub struct Keychain {
     program: PathBuf,
+    /// How long one `security` call may take.
+    deadline: std::time::Duration,
 }
 
 const SERVICE: &str = "plotkeeper";
@@ -520,29 +522,33 @@ impl Default for Keychain {
 impl Keychain {
     /// The Keychain through `program` in place of `security`, for a test, which must not touch the real Keychain.
     pub fn with_program(program: PathBuf) -> Self {
-        Self { program }
+        Self::with_program_and_deadline(program, std::time::Duration::from_secs(10))
     }
 
+    /// [`with_program`](Self::with_program) with each call cut off at `deadline`, for a test.
+    pub fn with_program_and_deadline(program: PathBuf, deadline: std::time::Duration) -> Self {
+        Self { program, deadline }
+    }
+
+    /// Runs `program` with `args`, `stdin` written whole, through the one process runner, so a call that does not
+    /// answer by the deadline, as a locked Keychain waiting on a prompt no one sees, is killed (#915).
     fn run(&self, args: &[&str], stdin: Option<&str>) -> Result<std::process::Output, String> {
-        use std::io::Write;
-        use std::process::{Command, Stdio};
-        let mut child = Command::new(&self.program)
-            .args(args)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|e| format!("the Keychain could not be reached: {e}"))?;
-        let mut input = child.stdin.take().expect("piped");
-        if let Some(stdin) = stdin {
-            input
-                .write_all(stdin.as_bytes())
-                .map_err(|e| format!("the Keychain could not be reached: {e}"))?;
+        use studio_workbench::run::{RunError, run_until, run_until_with_input};
+        let mut command = std::process::Command::new(&self.program);
+        command.args(args);
+        let ran = match stdin {
+            Some(stdin) => run_until_with_input(&mut command, stdin.as_bytes(), self.deadline),
+            None => run_until(&mut command, self.deadline),
+        };
+        match ran {
+            // A non-zero exit is the caller's to read, as `security` says "not found" with one.
+            Ok(out) | Err(RunError::Failed(out)) => Ok(out),
+            Err(RunError::TimedOut(deadline)) => Err(format!(
+                "the Keychain did not answer in {} s",
+                deadline.as_secs()
+            )),
+            Err(RunError::Start(e)) => Err(format!("the Keychain could not be reached: {e}")),
         }
-        drop(input);
-        child
-            .wait_with_output()
-            .map_err(|e| format!("the Keychain could not be reached: {e}"))
     }
 }
 

@@ -500,8 +500,15 @@ test("a part is in a zone only when the map's zones list holds it, so a free-tex
     const map = parseMap(JSON.stringify(file));
     assert.equal(map.ok, true, name);
     assert.deepEqual(map.zones.map((zone) => zone.id), ids, name);
-    assert.deepEqual(zoneOf(map), of, name);
+    assert.deepEqual({ ...zoneOf(map) }, of, name);
   }
+});
+
+test("the zone lookup holds only part ids, so a part named like an Object member is never read as zoned", () => {
+  const map = parseMap(JSON.stringify({ version: 2, parts: [part("constructor"), part("toString")], actors: [], links: [], laws: [], zones: [] }));
+  assert.equal(map.ok, true);
+  const lookup = zoneOf(map);
+  for (const id of ["constructor", "toString", "__proto__"]) assert.equal(id in lookup, false, id);
 });
 
 // Two zones: srv holds server and install, win holds page and sheet; hook stands alone, and agents is an actor.
