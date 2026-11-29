@@ -16,7 +16,9 @@
     "test:node": "npm run build && npm run test:types && node --import ./ui/tests/on-mac.mjs --test ui/tests/*.test.mjs",
     "test:types": "tsc -p ui/tests",
     "check": "node scripts/check/slot.mjs npm run check:steps",
-    "check:steps": "cargo fmt --all --check && cargo machete && npm run lint && npm run build && knip --no-progress && cargo clippy --locked --workspace --all-targets -- -D warnings && rm -f scripts/wire/*.ts && cargo nextest run --locked --workspace && cargo run --locked -q -p studio-system-map -- check && tsc -p scripts/wire && npm run test:node"
+    "check:steps": "npm run check:static && npm run check:rust && npm run test:node",
+    "check:static": "cargo fmt --all --check && cargo machete && npm run lint && npm run build && knip --no-progress && cargo clippy --locked --workspace --all-targets -- -D warnings && cargo run --locked -q -p studio-system-map -- check",
+    "check:rust": "rm -f scripts/wire/*.ts && cargo nextest run --locked --workspace && tsc -p scripts/wire"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.8",

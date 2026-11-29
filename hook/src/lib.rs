@@ -573,7 +573,18 @@ pub fn record_tree_within(folder: &Path, files: usize, bytes: u64) -> Option<(St
     let scratch = env::temp_dir().join(format!("plotkeeper-hook-{}-{call}.index", process::id()));
     // A copy of the real index keeps git's stat cache, so only changed files are hashed again.
     // Without the copy, `add` builds the index from scratch, only slower.
-    fs::copy(Path::new(&root).join(index), &scratch).ok();
+    // The copy keeps the index's mtime too, as git's racy-clean check reads it: an entry no older
+    // than the index is hashed again. With a fresh mtime, a same-size edit in the second of the last
+    // `add` would look clean and drop out of the tree (PR #926; macOS's copy keeps it, Linux's not).
+    let real = Path::new(&root).join(index);
+    if fs::copy(&real, &scratch).is_ok() {
+        let mtime = fs::metadata(&real).and_then(|m| m.modified());
+        let copy = fs::File::options().write(true).open(&scratch);
+        if let (Ok(mtime), Ok(copy)) = (mtime, copy) {
+            // Best effort: without it, `add` only trusts more of the stat cache.
+            copy.set_modified(mtime).ok();
+        }
+    }
     let added = git(Path::new(&root), &["add", "-A"], Some(&scratch));
     let tree = added.and_then(|_| git(Path::new(&root), &["write-tree"], Some(&scratch)));
     // Best effort: a file already gone is fine.
