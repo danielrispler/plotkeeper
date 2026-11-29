@@ -181,3 +181,14 @@ test("run: in Herdr, an existing workers tab gets a split pane without focus, an
   ]);
   assert.equal(argv.filter(([, verb]) => verb === "close").length, 1);
 });
+
+test("run: an integration branch that is not on origin gives could not start naming the push, and creates no worktree", () => {
+  const { git, run, worktree } = scratchRun();
+  git("branch", "local-only", "main");
+  const ran = run({ FAKE_OPENCODE: "edit" }, ["--integration", "local-only"]);
+  assert.equal(ran.status, 1);
+  assert.equal(ran.stdout, "");
+  assert.match(ran.stderr, /^could not start: the integration branch local-only is not on origin: git push -u origin local-only\n$/);
+  assert.equal(existsSync(worktree), false, "no worktree is created");
+  assert.equal(git("branch", "--list", "issue-7-cheap"), "", "no branch is created");
+});
