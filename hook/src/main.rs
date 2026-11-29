@@ -13,7 +13,7 @@ use std::{
     path::Path,
     sync::mpsc,
     thread,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 /// How long the trees of a Codex or Cursor line may take, how long its append may wait for the
@@ -97,10 +97,20 @@ fn append() -> Result<(), Box<dyn Error>> {
         .ok()
         .and_then(|ms| ms.parse().ok())
         .map_or(TREES_BUDGET, Duration::from_millis);
+    // A Codex `Stop`'s context size, read beside the trees and inside the same budget (#856).
+    let started = Instant::now();
+    let context = context_reader(&event);
     let (mut given_up, mut held) = (None, None);
     match trees(&mut event, data, timed.then_some(budget), &mut given_up) {
         Ok(lock) => held = lock,
         Err(e) => eprintln!("plotkeeper-hook: record the trees: {e}"),
+    }
+    if let Some(read) = context {
+        // A rollout that cannot be read in time adds nothing.
+        let left = budget.saturating_sub(started.elapsed());
+        if let Ok(Some(tokens)) = read.recv_timeout(left) {
+            event.insert("context_tokens".into(), tokens.into());
+        }
     }
     // A lock that never comes must not hold the agent: the event is dropped, with a trace (#43,
     // decision 11).
@@ -132,6 +142,20 @@ fn append() -> Result<(), Box<dyn Error>> {
         stopped.recv_timeout(STOP_BUDGET).ok();
     }
     Ok(())
+}
+
+/// The thread reading the rollout of a Codex `Stop` for its context size (`studio_hook::rollout`), when
+/// `event` is one that names a rollout; a thread, since a file that never opens (a pipe) must not
+/// hold the line.
+fn context_reader(event: &Map<String, Value>) -> Option<mpsc::Receiver<Option<u64>>> {
+    let text = |key: &str| event.get(key)?.as_str();
+    if text("studio_agent") != Some("codex") || text("hook_event_name") != Some("Stop") {
+        return None;
+    }
+    let path = text("transcript_path")?.to_owned();
+    let (done, read) = mpsc::channel();
+    thread::spawn(move || done.send(studio_hook::rollout::context_tokens(&path)).ok());
+    Some(read)
 }
 
 /// What the thread recording the trees sends back: the event with its trees, and how `studio_hook::trees` ended.

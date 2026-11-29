@@ -341,3 +341,52 @@ fn an_ide_session_with_no_pid_goes_idle_and_is_never_ended_by_the_process_check(
         assert!(studio.gone(|_| false).iter().all(|g| g != id), "{agent}");
     }
 }
+
+/// What each agent whose hook line carries a context size (`context_tokens`) does with it, replayed
+/// from a real run's lines: the session's context size is the count its last turn end carried, and a
+/// turn end without one keeps the last count. A row is an agent, its run's lines, the name of the
+/// line that carries the count, and that count. Codex's hook adds it from the rollout's last
+/// `token_count` (#856); the other agents' rows come with their tickets (spec #853).
+#[test]
+fn a_turn_ends_count_is_the_sessions_context_size_and_an_end_without_one_keeps_it() {
+    let rows = [(
+        "codex",
+        include_str!("fixtures/codex/context/logged.jsonl"),
+        "Stop",
+        19_858,
+    )];
+    for (agent, run, ends, tokens) in rows {
+        let lines: Vec<Value> = run
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        let count = |lines: &[Value]| {
+            let studio = Studio::replayed(lines.iter().map(Value::to_string));
+            let session = &studio.sessions()[0];
+            assert!(session.capabilities.context, "{agent}");
+            session.transcript.context.as_ref().map(|c| c.tokens)
+        };
+        assert_eq!(count(&lines), Some(tokens), "{agent}: the replayed run");
+
+        // A second turn that ends without a count.
+        let turn_end = lines.iter().find(|l| l["hook_event_name"] == ends).unwrap();
+        let at = turn_end["studio_received_ms"].as_u64().unwrap();
+        let mut second = lines.clone();
+        for (offset, name) in [(1, "UserPromptSubmit"), (2, ends)] {
+            let mut line = lines
+                .iter()
+                .find(|l| l["hook_event_name"] == name)
+                .unwrap()
+                .clone();
+            line["studio_received_ms"] = (at + offset).into();
+            line["turn_id"] = "second-turn".into();
+            line.as_object_mut().unwrap().remove("context_tokens");
+            second.insert(second.len() - 1, line);
+        }
+        assert_eq!(
+            count(&second),
+            Some(tokens),
+            "{agent}: an end without a count"
+        );
+    }
+}
