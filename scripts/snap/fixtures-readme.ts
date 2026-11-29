@@ -2,8 +2,9 @@
 
 import { readFileSync } from "node:fs";
 import type { Fixture } from "./base.ts";
-import { mapBaseOf } from "./fixtures-map.ts";
-import { at, busyPlace, mapState } from "./fixtures-shared.ts";
+import type { MapDraft, SummaryLine } from "../../ui/types.ts";
+import { group, mapBaseOf, verdict } from "./fixtures-map.ts";
+import { at, busyPlace, mapState, session } from "./fixtures-shared.ts";
 
 // The repository's map, read when the fixture is built, so the picture follows it.
 const realMap = readFileSync(new URL("../../system-map.json", import.meta.url), "utf8");
@@ -40,4 +41,99 @@ const readmeHero = (): Fixture => {
   });
 };
 
-export const readmeFixtures = { readmeHero };
+// The Spotlit still's spots: the rail covers the left of the map, so the parts the picture is about, Window and the closed zone, sit in the middle columns.
+const spotSpots: Record<string, [number, number]> = {
+  ...heroSpots, plugins: at(290, 190), "npm-package": at(290, 400), workbench: at(290, 610),
+  hook: at(580, 190), window: at(580, 400), "map-engine": at(580, 610),
+  core: at(870, 190), "server-crate": at(870, 400), understanding: at(870, 610),
+};
+
+// The Spotlit session's story, adapted from PR #848's work (zones): #834's newest turn drew a zone on the map in the window and read it in the server's map
+// code, which sits in the closed zone; its earlier turn changed the core.
+const spotHeadline = "Drew a zone closed as one plate, with its + opening it in place.";
+const spotLines: SummaryLine[] = [
+  { kind: "why", text: "A closed zone is one plate with a stacked edge and its part count; the plus opens it, and nothing else on the map moves." },
+  { kind: "reported", text: "The Map diff now reads each part's zone, so a PR that moves a part between zones shows it as Edited." },
+  { kind: "open", text: "Nobody looked at it in a real window." },
+];
+const spotPlace = { "ui/map.ts": ["window"], "ui/map-model.ts": ["window"], "ui/map-zone-sheet.ts": ["window"], "server/src/map_diff.rs": ["map-briefs-runs"], "core/lib.rs": ["core"], "hook/src/main.rs": ["hook"], "docs/notes.md": [] };
+
+/** The README's Spotlit session: the whole page on the real map, one session spotlit, its turn's Headline in the rail. */
+const readmeSpotlit = (): Fixture => {
+  const now = Date.now();
+  const turn = (id: string, startedAgo: number, endedAgo: number, ...paths: string[]) => ({
+    started_at: now - startedAgo * 60e3, ended_at: now - endedAgo * 60e3, prompt: "Draw a zone closed as one plate", id, message: "Done.", checks: [], listed: [],
+    files: { files: paths.map((path) => ({ root: "/w/plotkeeper", path, from: null, added: 18, removed: 4, agent: null })), merged: 0 },
+  });
+  const zones = session("s1", "#834 · Zones", "your_turn", {
+    turns: [turn("t1", 90, 70, "core/lib.rs"), turn("t2", 25, 4, "ui/map.ts", "ui/map-model.ts", "ui/map-zone-sheet.ts", "server/src/map_diff.rs")],
+    transcript: { intention: "Drew a zone closed as one plate", steps_ago: 0, responses: [], unavailable: null, context: { tokens: 85000 }, branch: "issue-834-zones", model: "claude-opus-5-5", effort: "high" },
+    identity: { issue: 834, branch: "issue-834-zones", pr: null, worktree: "", name: "#834 \u00B7 Zones" }, unseen: true, line: "Drew a zone closed as one plate",
+  });
+  const sessions = [
+    zones,
+    session("s2", "Ship PR 286", "needs_you", { turns: [turn("t3", 30, 5, "hook/src/main.rs")] }),
+    session("s3", "#841 · Zone marks", "running"),
+    session("s4", "#55 · Delete default", "your_turn"),
+  ];
+  const f = mapBaseOf(`
+      const map = document.querySelector("#map .map-canvas");
+      if (!map) return log("snap:fail the page did not open on a map");
+      const headline = document.querySelector(".now-turn .headline-text")?.textContent;
+      if (headline?.trim() !== ${JSON.stringify(spotHeadline)}) log("snap:fail the rail's Headline is " + JSON.stringify(headline));
+      document.getElementById("fit-map-button").click();
+      await wait(300);
+      const own = document.querySelector('#groups .session-row[data-key="s1 "]');
+      if (!own) return log("snap:fail the spotlit session has no row");
+      own.dispatchEvent(new PointerEvent("pointerenter"));
+      await wait(200);
+      const lit = (id) => document.querySelector('#map .plate[data-id="' + id + '"]');
+      for (const id of ["window", "server-crate"]) if (!lit(id)?.classList.contains("foot-firm")) log("snap:fail " + id + " has no firm footprint: " + lit(id)?.className);
+      if (!lit("core")?.classList.contains("foot-faint")) log("snap:fail Core, of an earlier turn, has no faint footprint");
+      const chips = [...document.querySelectorAll("#map .spot-chip")].map((c) => c.closest(".plate").dataset.id + (c.querySelector(".spot-chip-line") ? " with its line" : "")).sort().join("|");
+      if (chips !== "server-crate|window with its line") log("snap:fail the chips are on " + chips);
+      if (lit("window")?.querySelector(".session-badge")) log("snap:fail the lit part still shows its badge");
+      checkColours("on the spotlit session");
+      frame("on the spotlit session");
+      log("base ok");`, {
+    map_state: mapState({ source: realMap, fog: { understanding: "thin" }, user: { tiers: {}, positions: spotSpots } }),
+    map_place: spotPlace,
+    turn_summary: { __by: "id", values: Object.fromEntries(["t1", "t2", "t3"].map((id) => [id, { summary: { summary: spotHeadline, headline: spotHeadline, lines: spotLines } }])) },
+    select: { __by: "id", values: Object.fromEntries(sessions.map((s) => [s.id, { session: s, agent: null }])) },
+  });
+  return { ...f, sessions, selected: { session: zones, agent: null } };
+};
+
+// First map's review screen on this repository's own map, as if it had none: the real parts, captions, purposes and zone, every writer and reviewer answered.
+const readmeFirstMap = (): Fixture => {
+  const map: RealMap & { parts: { id: string; zone?: string }[] } = JSON.parse(realMap);
+  const parts = map.parts.map((part) => part.id);
+  const zone = map.zones[0].id;
+  const outside = parts.filter((id) => !map.parts.find((part) => part.id === id)?.zone);
+  const inside = parts.filter((id) => !outside.includes(id));
+  const draft: MapDraft = {
+    map: JSON.stringify(map),
+    groups: [group(outside, "done"), group(inside, "done"), { parts: [], zones: [zone], state: "done", why: null, redraft: false }],
+    verdicts: { ...Object.fromEntries(parts.map((id) => [id, verdict(id)])), [zone]: { ...verdict(zone), id: `zone:${zone}/purpose` } },
+    not_written: [], ready: true, path: "/w/plotkeeper/system-map.json", pr_muted: null,
+  };
+  return mapBaseOf(`
+      const screen = document.querySelector("#map .map-scan.map-drafting");
+      if (!screen) return log("snap:fail no Map draft: " + document.getElementById("map-body").textContent.replace(/\\s+/g, " ").slice(0, 200));
+      document.getElementById("fit-map-button").click();
+      await wait(400);
+      document.getElementById("fit-map-button").click();
+      await wait(300);
+      for (const id of ${JSON.stringify([...parts, zone])}) {
+        if (!screen.querySelector('.map-drafting-part[data-id="' + id + '"]')) log("snap:fail " + id + " has no card on the review screen");
+        if (!document.querySelector('#map .map-drafting [data-id="' + id + '"]')) log("snap:fail " + id + " is not drawn on the review screen");
+      }
+      if (!document.querySelector('#map .map-drafting .zone-frame[data-id="${zone}"]')) log("snap:fail the zone ${zone} has no frame");
+      log("base ok");`, {
+    map_state: mapState({ status: "none", source: null, from: null }),
+    map_draft: draft,
+    sessions: [],
+  });
+};
+
+export const readmeFixtures = { readmeHero, readmeSpotlit, readmeFirstMap };
