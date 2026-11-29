@@ -14,7 +14,7 @@ import { element, failure, hint, invoke, listen, logUncaught } from "./dom.js";
 import { type Actions, newestUnseen, nextNeedsYou, paletteEntries, run, stepLine, stepSession, titled, windowBinding } from "./keys.js";
 import { hover, realClock, shownGate } from "./hover.js";
 import { arrange } from "./layout.js";
-import { fitMap, mapEscape, openMap, projectsChanged, startMap } from "./map.js";
+import { fitMap, listRead, mapEscape, openMap, projectsChanged, startMap } from "./map.js";
 import { startMapHistory } from "./map-history.js";
 import { startMapSheet } from "./map-sheet.js";
 import { startMapTray } from "./map-tray.js";
@@ -281,7 +281,7 @@ startList({
   },
 });
 startRailBriefs();
-startMap({ selectedProject, removeProject, shown: drawSidebar });
+startMap({ selectedProject, removeProject, shown: drawSidebar, select, history: showHistory });
 startPreFlight();
 // The map head's Fit (#669) runs `studio::FitMap`; its hint names the keys the keymap binds that to now.
 element("fit-map-button").addEventListener("click", () => fitMap());
@@ -355,7 +355,7 @@ const showList = (sessions: Session[]) => {
   showToast();
 };
 listen<Session[]>("sessions", showList);
-invoke("sessions").then(showList).catch(failure("sessions"));
+const sessionsRead = invoke("sessions").then(showList).catch(failure("sessions"));
 // The toasts' presses keep the keyboard's focus, and a modal dialog holds them back (#457).
 watchToasts(select);
 // A turn that ended off screen in the focused window (the server's notices): the note toast names it.
@@ -382,13 +382,15 @@ listen<Selection | null>("selected", (selected) => {
   else show(selected);
 });
 // A session selected before the page opened opens in the left panel, its story or its worker's log, over its project's map.
-invoke("selected")
+const selectionRead = invoke("selected")
   .then((selected) => {
     show(selected);
     if (selected) openMap(selected.session.project);
     if (selected) showPanel(selectedView(selected.session.id, selected.session.project, selected.agent).panel);
   })
   .catch(failure("selected"));
+// The address's session (#879) is chosen once the list and the selection are read, so the selection read on load never draws over it.
+void Promise.all([sessionsRead, selectionRead]).then(listRead);
 listen<SessionCards>("cards", (cards) => {
   if (studio.pending) setMissed(true);
   else showCards(cards);

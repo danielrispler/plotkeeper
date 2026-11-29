@@ -643,8 +643,20 @@ export const panelSession = (panel: PanelContent | null): string | null =>
  */
 export const startProject = (wanted: (string | null)[], projects: string[], listed: string[]): string | null =>
   wanted.find((path) => path !== null && projects.includes(path)) ?? listed[0] ?? projects[0] ?? null;
-/** The project the page's address asks for: `#project=<path>`, which `plotkeeper` started in a repository opens on (#756). */
-export const askedProject = (hash: string): string | null => new URLSearchParams(hash.slice(1)).get("project");
+/** What the page's address asks for (#756, #879): `#project=<path>`, which `plotkeeper` started in a repository opens on, and `#session=<id>`. */
+export type Asked = { project: string | null; session: string | null };
+export const askedAddress = (hash: string): Asked => {
+  const fragment = new URLSearchParams(hash.slice(1));
+  return { project: fragment.get("project"), session: fragment.get("session") };
+};
+/**
+ * The live session an address's `#session=<id>` names: the row whose id it is, else the one whose latest conversation it is (`resume_id`, which
+ * a `/clear` changes, so a link made after one still finds its row). Null for an ended or unknown session.
+ */
+export const addressedSession = <S extends { id: string; resume_id: string; state: string }>(id: string, sessions: S[]): S | null => {
+  const live = sessions.filter((session) => session.state !== "ended");
+  return live.find((session) => session.id === id) ?? live.find((session) => session.resume_id === id) ?? null;
+};
 /**
  * Whether the shown project was removed from the saved list (`before` to `now`), so the map gives way: a project never saved, a temporary
  * one or a live session's, stays shown through another project's change.
