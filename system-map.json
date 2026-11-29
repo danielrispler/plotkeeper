@@ -150,7 +150,7 @@
       "purpose": "The one-page landing site at plotkeeper.dev, plain HTML and CSS with no generator, that `.github/workflows/site.yml` deploys to GitHub Pages and announces to IndexNow.",
       "holds": [
         { "name": "The page", "text": "The README's pitch, install command, pictures, agents table, privacy and an FAQ, with its search tags and JSON-LD.", "paths": ["site/index.html", "site/style.css", "site/copy.js"] },
-        { "name": "Search files", "text": "`robots.txt` naming the sitemap, `sitemap.xml`, the Open Graph image and the public IndexNow key file.", "paths": ["site/robots.txt", "site/sitemap.xml", "site/og.png"] }
+        { "name": "Search files", "text": "`robots.txt` naming the sitemap, `sitemap.xml`, the Open Graph image and the public IndexNow key file.", "paths": ["site/robots.txt", "site/sitemap.xml", "site/og.png", "site/5ed2e0735e17fee9d0cde6c56ecbffbb.txt"] }
       ],
       "tier": "black-box", "paths": ["site/"]
     }
