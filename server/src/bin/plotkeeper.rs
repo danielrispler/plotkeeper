@@ -246,7 +246,7 @@ fn run(log: &std::path::Path, held: lock::Held) -> std::io::Result<()> {
     app.reviews.pick_up();
     app.drafts.pick_up();
     let project = register(|folder| studio_server::register_folder(&app, folder));
-    let token = web::new_token();
+    let token = held.token()?;
     let page = Web::start(
         app.clone(),
         embedded::ASSETS,
