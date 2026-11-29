@@ -178,7 +178,7 @@ fn a_session_with_a_pid_is_never_stale_and_a_dead_pid_still_ends_process_gone() 
 }
 
 #[test]
-fn an_ended_or_deleted_session_is_not_stale() {
+fn an_ended_session_is_not_stale() {
     let end = event(
         SESSION,
         "SessionEnd",

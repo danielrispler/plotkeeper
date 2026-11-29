@@ -147,8 +147,8 @@ impl Studio {
         self.now = now;
         let mut changed = false;
         for session in self.sessions.values_mut() {
-            // With no process to watch, a session in a turn or waiting on Daniel goes idle too: it
-            // never ends by a guess, and its next event revives it (#330).
+            // With no process to watch, a session in a turn or waiting on Daniel goes idle too, and its
+            // next event revives it (#330); `stale` ends it after a day (#854).
             let unwatched =
                 session.pid.is_none() && matches!(session.state, State::Running | State::NeedsYou);
             if (session.state == State::YourTurn || unwatched)
