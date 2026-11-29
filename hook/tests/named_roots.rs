@@ -60,14 +60,19 @@ impl Scene {
 
     /// Runs the hook on `event` for session `s-1` in the main checkout, and returns the line it logged.
     fn hook(&self, name: &str, extra: Value) -> Value {
-        let mut event = json!({
-            "session_id": "s-1", "hook_event_name": name, "cwd": self.main, "prompt_id": "p-1",
-        });
-        event
-            .as_object_mut()
-            .unwrap()
-            .extend(extra.as_object().unwrap().clone());
+        let event = json!({ "hook_event_name": name, "prompt_id": "p-1" });
+        self.hook_as("claude", event, extra)
+    }
+
+    /// Runs `agent`'s hook entry on `event` and `extra` for session `s-1` in the main checkout, and
+    /// returns the line it logged.
+    fn hook_as(&self, agent: &str, mut event: Value, extra: Value) -> Value {
+        let fields = event.as_object_mut().unwrap();
+        fields.insert("session_id".into(), "s-1".into());
+        fields.insert("cwd".into(), json!(self.main));
+        fields.extend(extra.as_object().unwrap().clone());
         let mut cmd = hook(&self.home);
+        cmd.args(["--agent", agent]);
         cmd.env("PATH", self.path());
         assert!(feed(cmd, &event).wait().unwrap().success());
         let log = fs::read_to_string(studio_hook::event_log(&self.home)).unwrap();
@@ -113,21 +118,54 @@ fn roots(line: &Value) -> Vec<String> {
         .collect()
 }
 
+/// A session's command that names a worktree touches it: Claude Code's `Bash`, and Cline's
+/// `run_commands`, whose commands are a list (its shape in `core/tests/fixtures/cline/run.jsonl`).
 #[test]
 fn a_session_bash_naming_a_worktree_records_its_start_and_end_trees() {
-    let scene = Scene::new("session");
-    let second = scene.worktree(&scene.main.with_file_name("second"));
-    scene.hook("UserPromptSubmit", json!({ "prompt": "go" }));
+    // Each case: the agent, its prompt's, call's and stop's lines, given the command that names the worktree.
+    type Lines = fn(&str) -> [Value; 3];
+    let cases: [(&str, Lines); 2] = [
+        ("claude", |command| {
+            let base = |name: &str| json!({ "hook_event_name": name, "prompt_id": "p-1" });
+            let mut call = base("PreToolUse");
+            call["tool_name"] = "Bash".into();
+            call["tool_input"] = json!({ "command": command });
+            call["tool_use_id"] = "b1".into();
+            [base("UserPromptSubmit"), call, base("Stop")]
+        }),
+        ("cline", |command| {
+            let base =
+                |name: &str| json!({ "hook_event_name": name, "run_id": "p-1", "agent_id": "a-1" });
+            let mut call = base("toolStarted");
+            call["tool_name"] = "run_commands".into();
+            call["tool_input"] = json!({ "commands": ["true", command] });
+            call["tool_use_id"] = "b1".into();
+            [base("beforeRun"), call, base("afterRun")]
+        }),
+    ];
+    for (agent, lines) in cases {
+        let scene = Scene::new(&format!("session-{agent}"));
+        let second = scene.worktree(&scene.main.with_file_name("second"));
+        let [prompt, call, stop] = lines(&format!("cd {} && touch x", second.display()));
+        scene.hook_as(agent, prompt, json!({ "prompt": "go" }));
 
-    let call = scene.bash(&format!("cd {} && touch x", second.display()), json!({}));
+        let call = scene.hook_as(agent, call, json!({}));
 
-    let main = scene.main.to_str().unwrap();
-    let second_root = second.to_str().unwrap();
-    assert_eq!(call["studio_turn_start"][second_root], scene.tree(&second));
-    assert_eq!(roots(&call), [main, second_root]);
-    let stop = scene.hook("Stop", json!({}));
-    assert!(stop["studio_turn_end"][second_root].is_string(), "{stop}");
-    assert!(stop["studio_turn_end"][main].is_string(), "{stop}");
+        let main = scene.main.to_str().unwrap();
+        let second_root = second.to_str().unwrap();
+        assert_eq!(
+            call["studio_turn_start"][second_root],
+            scene.tree(&second),
+            "{agent}"
+        );
+        assert_eq!(roots(&call), [main, second_root], "{agent}");
+        let stop = scene.hook_as(agent, stop, json!({}));
+        assert!(
+            stop["studio_turn_end"][second_root].is_string(),
+            "{agent}: {stop}"
+        );
+        assert!(stop["studio_turn_end"][main].is_string(), "{agent}: {stop}");
+    }
 }
 
 #[test]

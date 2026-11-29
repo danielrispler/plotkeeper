@@ -10,11 +10,21 @@
 //! Claude-style tool names, and no `studio_pid`, as for a VS Code-hosted session whose pid the hook
 //! told as the IDE's. The tool names `edit` and `Read`, the edit's arguments, the ids and the
 //! transcript paths are made up: the docs give no example of them.
+//!
+//! `fixtures/copilot/trial.jsonl` is a real run (Copilot CLI 1.0.117, #860): `copilot -p` told to run
+//! `cat b.txt` and change a word in `a.txt`, in a scratch repository whose folder is written
+//! `/Users/me/work/edits`, with the hook's own log of it. Its first `bash` call was refused (no
+//! allowance matched it) and has no `postToolUse`; the edit is an `apply_patch` naming its file by
+//! its absolute path. `fixtures/copilot/vscode.jsonl` is not a run: one VS Code agent turn that edits
+//! `hello.txt`, shaped as #423's trial lines are (the agent was not trialled for #860).
 
+use crate::common;
 use serde_json::json;
 use studio_core::{COPILOT_CAPABILITIES, Output, State, Studio};
 
 const RUN: &str = include_str!("fixtures/copilot/run.jsonl");
+const TRIAL: &str = include_str!("fixtures/copilot/trial.jsonl");
+const VS_CODE: &str = include_str!("fixtures/copilot/vscode.jsonl");
 const CAMEL: &str = "cs-7a1f";
 const SNAKE: &str = "vs-3c9e";
 
@@ -270,4 +280,66 @@ fn each_copilot_edit_and_run_tool_records_its_file_or_command() {
         let got = rows[0].file.clone().or(rows[0].command.clone());
         assert_eq!(got.as_deref(), expected, "{case}");
     }
+}
+
+/// A Copilot turn lists the file it changed, from its real run and from VS Code-shaped lines, taken
+/// live with the trees the hook records for the turn (#860); Copilot's capabilities say it records
+/// them.
+#[test]
+fn a_copilot_turn_lists_the_file_it_changed() {
+    let studio = Studio::replayed(TRIAL.lines());
+    let session = studio
+        .session("db57d703-bf1b-446f-9572-38ab375a8393")
+        .unwrap();
+    assert!(session.capabilities.turn_trees);
+    assert_eq!(session.capabilities, COPILOT_CAPABILITIES);
+    let rows = [
+        (
+            "cli",
+            TRIAL,
+            ("userPromptSubmitted", "agentStop"),
+            ("/Users/me/work/edits", "a.txt"),
+        ),
+        (
+            "vs code",
+            VS_CODE,
+            ("UserPromptSubmit", "Stop"),
+            ("/Users/me/work/vscode", "hello.txt"),
+        ),
+    ];
+    for (case, lines, names, (root, file)) in rows {
+        let (listed, _) = common::trial_files(lines, names, (root, &[file]));
+        assert_eq!(listed, [file], "{case}");
+    }
+}
+
+/// Copilot's `notification` says a permission prompt or a question waits on Daniel: the session needs him until
+/// its call ends. `fixtures/copilot/needs-you.jsonl` is a real interactive run (Copilot CLI 1.0.117, #862): `copilot -i`
+/// told to run `echo hi > b.txt`, which Daniel approved after 7 s; the notification (`Notification`, snake_case
+/// `notification_type: permission_prompt`) came 45 ms after the call's `preToolUse`. Its folder is written
+/// `/Users/me/work/ask`. The other kinds are that line with its `notification_type` changed: `agent_idle` changes
+/// nothing.
+#[test]
+fn a_copilot_notification_needs_you_when_it_asks_and_changes_nothing_when_idle() {
+    let lines: Vec<&str> = include_str!("fixtures/copilot/needs-you.jsonl")
+        .lines()
+        .collect();
+    let id = "c911f2a8-4814-404e-a41a-f3c0161af3ef";
+    // The notification is the fourth line; its end is `core/tests/agents.rs`'s Needs-you row.
+    let notified = |kind: &str| {
+        let mut line: serde_json::Value = serde_json::from_str(lines[3]).unwrap();
+        line["notification_type"] = kind.into();
+        let mut log: Vec<String> = lines[..3].iter().map(ToString::to_string).collect();
+        log.push(line.to_string());
+        Studio::replayed(&log)
+    };
+    for kind in ["permission_prompt", "elicitation_dialog"] {
+        let studio = notified(kind);
+        let session = studio.session(id).unwrap();
+        assert!(session.capabilities.asks);
+        assert_eq!(session.state, State::NeedsYou, "{kind}");
+        assert!(session.questions.is_empty(), "{kind}");
+    }
+    let idle = notified("agent_idle");
+    assert_eq!(idle.session(id).unwrap().state, State::Running);
 }

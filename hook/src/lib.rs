@@ -1,6 +1,7 @@
 //! The event log (danielrispler/Falinks#328, module 2): one append-only JSON Lines file, the only source of session state.
 
 pub mod answer;
+pub mod rollout;
 pub mod sys;
 
 use std::{
@@ -781,11 +782,11 @@ pub const INTERRUPTED: &str = "StudioInterrupted";
 /// has none of, and an end of each worktree it touched at the later of that turn's end and its own
 /// stop. What it knows of the turn and its workers is kept in `turns/` in the data directory `data`,
 /// until the session ends or, if its end never comes, for 7 days.
-/// Codex's, Cursor's and OpenCode's turns are mapped by their lines in Claude Code's names (#426,
-/// #717); another agent's line records none, as its capabilities' `turn_trees: false` says, though
-/// its payload may be Claude-shaped (#359).
-/// For an OpenCode line it returns the session's record in `turns/` still locked, for the line's
-/// append to hold until it is in the log (#744): the hook takes a session's OpenCode lines in any
+/// Codex's, Cursor's, OpenCode's, Qwen Code's, Cline's, Copilot's and agy's turns are mapped by their lines in Claude
+/// Code's names (#426, #717, #857, #859, #860, #861); another agent's line records none, though its payload may be
+/// Claude-shaped (#359).
+/// For an OpenCode or agy line it returns the session's record in `turns/` still locked, for the line's
+/// append to hold until it is in the log (#744): the hook takes a session's OpenCode or agy lines in any
 /// order, and the core must read them in the order the hook took them.
 pub fn trees(
     event: &mut serde_json::Map<String, serde_json::Value>,
@@ -795,11 +796,20 @@ pub fn trees(
     let mut shaped = match agent {
         None | Some("claude") => return claude_trees(event, data).map(|_| None),
         Some("codex") => codex_shaped(event),
+        Some("qwen") => qwen_shaped(event),
+        Some("cline") => cline_shaped(event),
+        Some("copilot") => copilot_shaped(event),
         Some("cursor") => cursor_shaped(event),
         Some("opencode") => opencode_shaped(event),
+        Some("agy") => agy_shaped(event),
         Some(_) => return Ok(None),
     };
-    let held = claude_trees(&mut shaped, data)?.filter(|_| agent == Some("opencode"));
+    // A line that is no event of a turn takes no trees.
+    if shaped.get("hook_event_name").and_then(|n| n.as_str()) == Some("StudioIgnored") {
+        return Ok(None);
+    }
+    let late_lines = matches!(agent, Some("opencode" | "agy"));
+    let held = claude_trees(&mut shaped, data)?.filter(|_| late_lines);
     for key in [
         "studio_touched_roots",
         "studio_turn_end",
@@ -819,16 +829,34 @@ pub const LATE: &str = "studio_late";
 
 type Line = serde_json::Map<String, serde_json::Value>;
 
+/// The first file a patch in `apply_patch`'s grammar names (`*** Update File: <path>`).
+// The patch reading copies `patched_file` in core/src/codex.rs, as the hook does not depend on core.
+// shortcut: a patch that changes several files is taken as touching its first.
+fn patched_file(patch: &str) -> Option<&str> {
+    patch.lines().find_map(|line| {
+        let line = line.trim_start().strip_prefix("*** ")?;
+        Some(line.split_once(" File: ")?.1.trim())
+    })
+}
+
+/// Makes `shaped` an `Edit` of `file`, a path from the folder `cwd` the call ran in.
+fn edit_of(shaped: &mut Line, cwd: &str, file: Option<&str>) {
+    let file = file.map(|f| Path::new(cwd).join(f).to_string_lossy().into_owned());
+    shaped.insert("tool_name".into(), "Edit".into());
+    shaped.insert(
+        "tool_input".into(),
+        serde_json::json!({ "file_path": file }),
+    );
+}
+
 /// Codex line `event` in the names `claude_trees` reads: its turn's `turn_id` is the prompt id, an
 /// `Interrupt` ends its turn as the studio's `INTERRUPTED` line does, and an `apply_patch` edits the
 /// first file its patch names (as `studio_core`'s Codex adapter reads it).
-// The patch reading copies `patched_file` in core/src/codex.rs, as the hook does not depend on core.
-// shortcut: a patch that changes several files is taken as touching its first.
 // shortcut: Codex runs its hooks with `"async": true` (plugin-codex/hooks.json), so the `PreToolUse`
 // of a call that first touches a worktree other than the session's folder may record its start tree
 // after the call changed it, and the turn loses that change.
 fn codex_shaped(event: &Line) -> Line {
-    use serde_json::{Value, json};
+    use serde_json::Value;
     let mut shaped = event.clone();
     shaped.remove("studio_agent");
     if let Some(turn) = event.get("turn_id") {
@@ -839,17 +867,156 @@ fn codex_shaped(event: &Line) -> Line {
     }
     if event.get("tool_name").and_then(Value::as_str) == Some("apply_patch") {
         let patch = event.get("tool_input").and_then(|i| i["command"].as_str());
-        let file = patch.and_then(|patch| {
-            patch.lines().find_map(|line| {
-                let line = line.trim_start().strip_prefix("*** ")?;
-                Some(line.split_once(" File: ")?.1.trim())
-            })
-        });
-        // A path from the folder the call ran in.
         let cwd = event.get("cwd").and_then(Value::as_str).unwrap_or_default();
-        let file = file.map(|f| Path::new(cwd).join(f).to_string_lossy().into_owned());
-        shaped.insert("tool_name".into(), "Edit".into());
-        shaped.insert("tool_input".into(), json!({ "file_path": file }));
+        edit_of(&mut shaped, cwd, patch.and_then(patched_file));
+    }
+    shaped
+}
+
+/// Qwen Code line `event` in the names `claude_trees` reads: its payloads are Claude-shaped, with a
+/// `prompt_id` and `cwd` on every event; `write_file` and `edit` edit their `file_path`,
+/// `run_shell_command` is a command, and a `StopFailure` ends the turn as a `Stop` does.
+// The tool names copy `kind` in core/src/qwen.rs, as the hook does not depend on core.
+fn qwen_shaped(event: &Line) -> Line {
+    use serde_json::Value;
+    let mut shaped = event.clone();
+    shaped.remove("studio_agent");
+    if event.get("hook_event_name").and_then(Value::as_str) == Some("StopFailure") {
+        shaped.insert("hook_event_name".into(), "Stop".into());
+    }
+    match event.get("tool_name").and_then(Value::as_str) {
+        Some("write_file" | "edit") => {
+            shaped.insert("tool_name".into(), "Edit".into());
+        }
+        Some("run_shell_command") => {
+            shaped.insert("tool_name".into(), "Bash".into());
+        }
+        _ => {}
+    }
+    shaped
+}
+
+/// Cline line `event` in the names `claude_trees` reads: a run is a turn, its `run_id` the prompt id, and its
+/// plugin's `toolStarted` is a call's start (Cline runs every `beforeTool` of a batch before any of its tools, so
+/// that is no start), `afterTool` its end; `editor` and `apply_patch` edit the file they name and `run_commands`
+/// runs commands. A subagent's run, one with a `parent_agent_id`, is a worker of the turn, whose end ends it.
+// The tool names copy `kind` in core/src/cline.rs, as the hook does not depend on core.
+// shortcut: `apply_patch` is taken as editing the first file its patch names, and Cline's relative paths as from the
+// run's folder.
+// shortcut: no real run of Cline's subagents was recorded, so their mapping is unchecked.
+fn cline_shaped(event: &Line) -> Line {
+    use serde_json::Value;
+    let text = |key: &str| event.get(key).and_then(Value::as_str);
+    let mut shaped = event.clone();
+    shaped.remove("studio_agent");
+    let subagent = text("parent_agent_id").is_some();
+    // Every Cline line names its agent, but only a subagent is a worker.
+    if !subagent {
+        shaped.remove("agent_id");
+    }
+    if let Some(run) = text("run_id") {
+        shaped.insert("prompt_id".into(), run.into());
+    }
+    let name = match text("hook_event_name").unwrap_or_default() {
+        // The subagent's run starts no turn of the session's.
+        "beforeRun" if !subagent => "UserPromptSubmit",
+        "afterRun" if subagent => "SubagentStop",
+        "afterRun" => "Stop",
+        "toolStarted" => "PreToolUse",
+        "afterTool" => "PostToolUse",
+        // `beforeTool` is no call's start; the rest are no turn's events.
+        _ => "StudioIgnored",
+    };
+    shaped.insert("hook_event_name".into(), name.into());
+    let input = event.get("tool_input");
+    let cwd = text("cwd").unwrap_or_default();
+    match text("tool_name") {
+        Some("editor") => edit_of(&mut shaped, cwd, input.and_then(|i| i["path"].as_str())),
+        Some("apply_patch") => {
+            let patch = input.and_then(|i| i["input"].as_str().or(i.as_str()));
+            edit_of(&mut shaped, cwd, patch.and_then(patched_file));
+        }
+        // Its commands are a list, read as one command a line.
+        Some("run_commands") => {
+            let commands = input.and_then(|i| i["commands"].as_array());
+            let lines: Vec<&str> = (commands.into_iter().flatten())
+                .filter_map(Value::as_str)
+                .collect();
+            shaped.insert("tool_name".into(), "Bash".into());
+            shaped.insert(
+                "tool_input".into(),
+                serde_json::json!({ "command": lines.join("\n") }),
+            );
+        }
+        _ => {}
+    }
+    shaped
+}
+
+/// Copilot line `event` in the names `claude_trees` reads, in either casing (CLI: camelCase `sessionId`,
+/// `toolName`, `toolArgs` and the event the entry names in `studio_event`; VS Code: snake_case with a PascalCase
+/// `hook_event_name`). Copilot sends no turn id, so a turn runs from its prompt to its stop and its prompt id is
+/// the prompt's `timestamp`: its other lines carry none, and a call is the turn's by arriving in it. `edit`,
+/// `create`, `apply_patch` and VS Code's `insert_edit_into_file` edit the file they name (`path`, `file_path`,
+/// `filePath`, or the patch's first), `bash` and `run_in_terminal` run commands.
+// The tool names copy `kind` in core/src/copilot.rs, as the hook does not depend on core.
+// shortcut: `apply_patch` is taken as editing the first file its patch names, and a relative path as from the
+// line's folder.
+fn copilot_shaped(event: &Line) -> Line {
+    use serde_json::Value;
+    let text = |key: &str| event.get(key).and_then(Value::as_str);
+    let mut shaped = event.clone();
+    shaped.remove("studio_agent");
+    if let Some(session) = text("sessionId") {
+        shaped.insert("session_id".into(), session.into());
+    }
+    let name = match text("hook_event_name")
+        .or(text("studio_event"))
+        .unwrap_or_default()
+    {
+        "sessionStart" | "SessionStart" => "SessionStart",
+        "sessionEnd" | "SessionEnd" => "SessionEnd",
+        "userPromptSubmitted" | "UserPromptSubmit" => "UserPromptSubmit",
+        "agentStop" | "Stop" => "Stop",
+        "preToolUse" | "PreToolUse" => "PreToolUse",
+        "postToolUse" | "postToolUseFailure" | "PostToolUse" | "PostToolUseFailure" => {
+            "PostToolUse"
+        }
+        _ => "StudioIgnored",
+    };
+    shaped.insert("hook_event_name".into(), name.into());
+    if name == "UserPromptSubmit" {
+        let at = event.get("timestamp");
+        if let Some(id) =
+            at.and_then(|t| t.as_str().map(Into::into).or_else(|| Some(t.to_string())))
+        {
+            shaped.insert("prompt_id".into(), id.into());
+        }
+    }
+    // The CLI's arguments are an object, or a JSON string, or a patch's text; VS Code's are `tool_input`.
+    let args = event.get("tool_input").or(event.get("toolArgs"));
+    let input = match args {
+        Some(Value::String(text)) => {
+            serde_json::from_str(text).unwrap_or_else(|_| text.clone().into())
+        }
+        Some(other) => other.clone(),
+        None => Value::Null,
+    };
+    let cwd = text("cwd").unwrap_or_default();
+    let tool = text("tool_name").or(text("toolName"));
+    match tool {
+        Some("edit" | "create" | "apply_patch" | "insert_edit_into_file") => {
+            let named = ["path", "file_path", "filePath"]
+                .iter()
+                .find_map(|k| input[k].as_str());
+            let file = named.or(input.as_str().and_then(patched_file));
+            edit_of(&mut shaped, cwd, file);
+        }
+        Some("bash" | "run_in_terminal") => {
+            shaped.insert("tool_name".into(), "Bash".into());
+            shaped.insert("tool_input".into(), input);
+        }
+        _ => {}
     }
     shaped
 }
@@ -929,7 +1096,7 @@ fn cursor_shaped(event: &Line) -> Line {
 // shortcut: OpenCode does not wait for its hooks, so a call's start may record the start tree of a
 // worktree other than the session folder's after the call changed it, as with Codex's async hooks.
 fn opencode_shaped(event: &Line) -> Line {
-    use serde_json::{Value, json};
+    use serde_json::Value;
     let text = |key: &str| event.get(key).and_then(Value::as_str);
     let mut shaped = event.clone();
     shaped.remove("studio_agent");
@@ -967,14 +1134,70 @@ fn opencode_shaped(event: &Line) -> Line {
     let input = event.get("tool_input");
     match text("tool_name") {
         Some("write" | "edit" | "patch") => {
-            let path = input.and_then(|i| i["path"].as_str());
             let cwd = text("cwd").unwrap_or_default();
-            let file = path.map(|p| Path::new(cwd).join(p).to_string_lossy().into_owned());
-            shaped.insert("tool_name".into(), "Edit".into());
-            shaped.insert("tool_input".into(), json!({ "file_path": file }));
+            edit_of(&mut shaped, cwd, input.and_then(|i| i["path"].as_str()));
         }
         Some("shell") => {
             shaped.insert("tool_name".into(), "Bash".into());
+        }
+        _ => {}
+    }
+    shaped
+}
+
+/// agy line `event` in the names `claude_trees` reads (#861): its `conversationId` is the session. agy
+/// has no prompt event and no turn id, so a turn starts at a `PreInvocation` whose `invocationNum` is
+/// 0, a wake-up's as a prompt's, and its prompt id is that event's `initialNumSteps`; `Stop` ends it,
+/// and the other invocations are no turn's events. agy's wrapper backgrounds each hook, so its lines
+/// reach the hook in any order: each is sent at the hook's own start (`studio_received_ms`).
+/// `write_file`, `replace_file_content`, `multi_replace_file_content` and `edit_file` edit the file
+/// they name, and `run_command` runs its command.
+// The tool names and arguments copy `kind` and `tool_of` in core/src/agy.rs, as the hook does not depend on core.
+fn agy_shaped(event: &Line) -> Line {
+    use serde_json::{Value, json};
+    let text = |key: &str| event.get(key).and_then(Value::as_str);
+    let mut shaped = event.clone();
+    shaped.remove("studio_agent");
+    if let Some(conversation) = text("conversationId") {
+        shaped.insert("session_id".into(), conversation.into());
+    }
+    if let Some(at) = event.get("studio_received_ms") {
+        shaped.insert("studio_sent_ms".into(), at.clone());
+    }
+    let first = event.get("invocationNum").and_then(Value::as_u64) == Some(0);
+    let name = match text("hookEventName").unwrap_or_default() {
+        "SessionStart" => "SessionStart",
+        "PreInvocation" if first => {
+            let steps = event.get("initialNumSteps").and_then(Value::as_u64);
+            shaped.insert(
+                "prompt_id".into(),
+                steps.unwrap_or_default().to_string().into(),
+            );
+            "UserPromptSubmit"
+        }
+        "PreToolUse" => "PreToolUse",
+        "PostToolUse" => "PostToolUse",
+        "Stop" => "Stop",
+        _ => "StudioIgnored",
+    };
+    shaped.insert("hook_event_name".into(), name.into());
+    let call = event.get("toolCall");
+    let args = call.and_then(|c| c.get("args"));
+    let arg = |keys: &[&str]| keys.iter().find_map(|k| args?.get(*k)?.as_str());
+    match call.and_then(|c| c.get("name")).and_then(Value::as_str) {
+        Some(
+            "write_file" | "replace_file_content" | "multi_replace_file_content" | "edit_file",
+        ) => {
+            let file = arg(&["Path", "TargetFile", "AbsolutePath"]);
+            shaped.insert("tool_name".into(), "Edit".into());
+            shaped.insert("tool_input".into(), json!({ "file_path": file }));
+        }
+        Some("run_command") => {
+            shaped.insert("tool_name".into(), "Bash".into());
+            shaped.insert(
+                "tool_input".into(),
+                json!({ "command": arg(&["CommandLine"]) }),
+            );
         }
         _ => {}
     }

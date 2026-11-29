@@ -18,8 +18,9 @@ use std::collections::BTreeMap;
 pub(crate) const CODEX: &str = "codex";
 
 /// What Codex reports. Its `PermissionRequest` waits on Daniel, and every turn's event names the
-/// permission mode and the model. Its transcript (a rollout file) has no reader here, so no version,
-/// model or context size comes from it; no call durations and no background task ids. The hook maps
+/// permission mode and the model. Its transcript (a rollout file) has no reader here, so no version or
+/// model comes from it; its context size comes on a `Stop` line, which the hook adds from the
+/// rollout (#856). No call durations and no background task ids. The hook maps
 /// its turns, so they have trees (#426; spec #320, "Turn trees and pruning per harness").
 pub const CAPABILITIES: Capabilities = Capabilities {
     agent: CODEX,
@@ -30,7 +31,7 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     durations: false,
     transcript_version: false,
     transcript_model: false,
-    context: false,
+    context: true,
     turn_trees: true,
     empty_window_starts: false,
     transcript_format: TranscriptFormat::Unread,
@@ -61,6 +62,9 @@ struct Raw {
     tool_use_id: String,
     #[serde(default)]
     last_assistant_message: String,
+    /// The latest call's input tokens, cached ones included, which the hook reads from the rollout
+    /// at a `Stop` (#856).
+    context_tokens: Option<u64>,
     #[serde(default)]
     studio_received_ms: u64,
     studio_pid: Option<u32>,
@@ -141,6 +145,7 @@ fn adapt(raw: Raw) -> Event {
         "Stop" => {
             happened.push(Happened::TurnEnd);
             happened.push(Happened::Reply(raw.last_assistant_message.clone()));
+            happened.extend(raw.context_tokens.map(Happened::Context));
         }
         "Interrupt" => happened.push(Happened::Interrupted),
         "PreToolUse" => happened.push(Happened::ToolStart {

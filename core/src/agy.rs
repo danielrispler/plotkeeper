@@ -18,20 +18,21 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// What agy reports. It has no permission or question hook, no background task ids, no last message
+/// What agy reports. Its question and permission tools wait on Daniel (#862); it has no background task ids, no last message
 /// on a stop, no permission mode and no call durations; its transcript carries no version
-/// (`agy --version` does).
+/// (`agy --version` does). Its transcript's latest response gives the context size, and the hook
+/// maps its turns, so they have trees (#861).
 pub const CAPABILITIES: Capabilities = Capabilities {
     agent: "agy",
-    asks: false,
+    asks: true,
     background_tasks: false,
     replies: false,
     permission_mode: false,
     durations: false,
     transcript_version: false,
     transcript_model: false,
-    context: false,
-    turn_trees: false,
+    context: true,
+    turn_trees: true,
     empty_window_starts: false,
     transcript_format: TranscriptFormat::Agy,
 };
@@ -147,6 +148,13 @@ impl Adapter {
             .and_then(|p| u32::try_from(p).ok());
         event.studio_turn_start = strings(&raw["studio_turn_start"]);
         event.studio_turn_end = strings(&raw["studio_turn_end"]);
+        event.studio_touched_roots = (raw["studio_touched_roots"].as_array()).map(|roots| {
+            let roots = roots.iter().filter_map(Value::as_str);
+            roots.map(Into::into).collect()
+        });
+        // A line of a turn already past when the hook took it, as agy's backgrounded hooks land in
+        // any order (#861): it starts no turn and ends none, and its call is the turn before's.
+        let late = raw["studio_late"] == true;
         if let Some(model) = raw["modelName"].as_str().filter(|m| !m.is_empty()) {
             event.happened.push(Happened::Model(model.into()));
         }
@@ -158,12 +166,17 @@ impl Adapter {
                     .happened
                     .extend(branch(&event.cwd).map(Happened::Branch));
             }
-            Hook::PreInvocation if raw["invocationNum"] == 0 => {
+            // A late start's turn is already past: it opens none, and the running turn keeps its start.
+            Hook::PreInvocation if raw["invocationNum"] == 0 && !late => {
                 self.turn_starts(&id, &raw, &mut event);
+                // agy has no turn id: the hook keys a turn by its `initialNumSteps` (`agy_shaped`).
+                let steps = raw["initialNumSteps"].as_u64().unwrap_or_default();
+                event.prompt_id = Some(steps.to_string());
             }
             Hook::PreToolUse | Hook::PostToolUse => {
                 self.tool_event(&id, hook, &raw, &mut event);
             }
+            Hook::Stop if late => {}
             Hook::Stop => {
                 // agy's `Stop` carries no reply, so the turn's final response is read from its
                 // transcript, which agy has written by then (#358).
@@ -175,6 +188,9 @@ impl Adapter {
                 self.scan(&id, at);
             }
             _ => {}
+        }
+        if late {
+            event.happened.push(Happened::Late);
         }
         Some(vec![event])
     }
@@ -241,7 +257,15 @@ impl Adapter {
         if hook == Hook::PreToolUse {
             if !conversation.done.contains(&step) {
                 conversation.open.insert(step.clone());
-                event.happened.push(Happened::ToolStart { tool, id: step });
+                let asks = ASKING_TOOLS.contains(&name);
+                event.happened.push(Happened::ToolStart {
+                    tool,
+                    id: step.clone(),
+                });
+                // Its question and permission tools wait on Daniel until their own `PostToolUse` (#862).
+                if asks {
+                    event.happened.push(Happened::CallNotice(Some(step)));
+                }
             }
         } else {
             conversation.open.remove(&step);
@@ -413,6 +437,9 @@ pub(crate) fn kind(name: &str) -> ToolKind {
         _ => ToolKind::Other,
     }
 }
+
+/// agy's tools that wait on Daniel.
+const ASKING_TOOLS: [&str; 2] = ["ask_question", "ask_permission"];
 
 pub(crate) fn tool_of(name: &str, args: &Value) -> Tool {
     let kind = kind(name);

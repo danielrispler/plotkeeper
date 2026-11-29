@@ -74,30 +74,6 @@ fn every_entry_that_records_names_its_agent() {
     }
 }
 
-/// The hook records turn trees from Claude Code's, Codex's and Cursor's lines only (#426), so a
-/// harness whose capabilities say `turn_trees: false` gets none, though its payload is Claude-shaped
-/// (#359; spec #320, "Turn trees and pruning per harness").
-#[test]
-fn the_hook_keeps_no_turn_of_an_agent_whose_turns_it_does_not_map() {
-    let prompt = json!({ "session_id": "s-1", "hook_event_name": "UserPromptSubmit", "cwd": "/", "turn_id": "t-1", "prompt": "go" });
-    for (agent, kept) in [
-        ("claude", true),
-        ("codex", true),
-        ("qwen", false),
-        ("cline", false),
-    ] {
-        let home = scratch(&format!("agents-turns-{agent}"));
-        let mut cmd = hook(&home);
-        cmd.args(["--agent", agent]).stdout(Stdio::null());
-        assert!(feed(cmd, &prompt).wait().unwrap().success());
-        let turn = studio_hook::event_log(&home).with_file_name("turns/s-1.json");
-        assert_eq!(turn.exists(), kept, "{agent}");
-        let text = fs::read_to_string(studio_hook::event_log(&home)).unwrap();
-        let line: Value = serde_json::from_str(text.lines().next().unwrap()).unwrap();
-        assert_eq!(line["studio_agent"], agent);
-    }
-}
-
 /// Cursor loads Claude Code's hooks, so one Cursor event can reach plotkeeper's Claude entry and its
 /// Cursor entry (#320, "One event, one record, the right agent"): the Claude entry drops it, with
 /// one line on stderr, and the Cursor entry records it, once, as Cursor's (#362).
@@ -201,6 +177,7 @@ fn every_copilot_entry_names_copilot_and_its_event() {
     copilot.sort();
     let mut wired = [
         "agentStop",
+        "notification",
         "postToolUse",
         "postToolUseFailure",
         "preToolUse",

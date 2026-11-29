@@ -580,6 +580,10 @@ impl Take<'_> {
                 (self.session).block(Cause::Call, name, input, event.agent_id.clone(), self.at);
             }
             Happened::PermissionNotice => self.permission_notice(),
+            Happened::CallNotice(call) => {
+                let agent = event.agent_id.clone();
+                (self.session).notice_on(call.as_deref(), agent, self.at);
+            }
             Happened::ElicitationAsked => {
                 let agent = event.agent_id.clone();
                 (self.session).block(

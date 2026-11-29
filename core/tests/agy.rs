@@ -16,10 +16,31 @@ fn brain() -> String {
 }
 
 fn fixture() -> Vec<String> {
-    RUN.replace("@BRAIN@", &brain())
+    fixture_from(&brain())
+}
+
+/// `RUN` with `@BRAIN@` read from `brain`, which may be a copy holding a cut transcript.
+fn fixture_from(brain: &str) -> Vec<String> {
+    RUN.replace("@BRAIN@", brain)
         .lines()
         .map(Into::into)
         .collect()
+}
+
+/// A copy of the brain fixtures with every transcript cut after `lines` records.
+fn brain_cut_after(lines: usize) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    for conversation in [PARENT, CHILD] {
+        let logs = dir.path().join(conversation).join(".system_generated/logs");
+        std::fs::create_dir_all(&logs).unwrap();
+        let source = PathBuf::from(brain())
+            .join(conversation)
+            .join(".system_generated/logs/transcript_full.jsonl");
+        let text = std::fs::read_to_string(source).unwrap();
+        let cut: String = text.lines().take(lines).map(|l| format!("{l}\n")).collect();
+        std::fs::write(logs.join("transcript_full.jsonl"), cut).unwrap();
+    }
+    dir
 }
 
 #[test]
@@ -65,16 +86,149 @@ fn the_intention_comes_from_the_transcript() {
     assert!(session.transcript.intention.is_some());
 }
 
+/// `fixtures/agy/trees/run.jsonl` is the hook's own log of a real run (agy 1.5.20, #861), its folder
+/// written `/Users/me/work/agy`: one `agy -p` turn that edited `a.txt` and started a subagent in the
+/// background, whose return woke the conversation for a turn that created `c.txt`. Its trees are the
+/// ones the hook recorded; `git diff --numstat` of each pair in the trial's repository gave the files
+/// below. The prompt's turn lists `a.txt` and the wake-up's only its own `c.txt`; it replaces
+/// `an_agy_session_reports_no_turn_files_and_its_capability_says_so` (`turn_files.rs`).
+#[test]
+fn an_agy_turn_lists_the_files_it_changed_and_a_wake_ups_turn_only_its_own() {
+    use studio_core::{Numstat, RootDiff};
+    const TREES: &str = include_str!("fixtures/agy/trees/run.jsonl");
+    const ROOT: &str = "/Users/me/work/agy";
+    let diffs = [
+        (
+            "2e81171448eb9f2ee3821e3d447aa6b2fe3ddba1",
+            "84b96548bb025a5a2268359142acbc80bc5511e1",
+            ("a.txt", 1, 1),
+        ),
+        (
+            "84b96548bb025a5a2268359142acbc80bc5511e1",
+            "2316ffd743a8258cb91e1fc5473a2019c0a70f77",
+            ("c.txt", 1, 0),
+        ),
+    ];
+    let mut studio = Studio::replayed(TREES.lines());
+    let now = (TREES.lines())
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok()?["studio_received_ms"].as_u64())
+        .max()
+        .unwrap();
+    for ask in studio.turn_diffs(now + 20_000, 10) {
+        let files = (ask.trees.iter())
+            .filter(|t| t.end.as_ref() != Some(&t.start))
+            .map(|t| {
+                let found = diffs
+                    .iter()
+                    .find(|(start, end, _)| t.start == *start && t.end.as_deref() == Some(*end));
+                let (_, _, (path, added, removed)) = found.unwrap_or_else(|| panic!("{t:?}"));
+                Numstat {
+                    path: (*path).into(),
+                    from: None,
+                    added: Some(*added),
+                    removed: Some(*removed),
+                }
+            })
+            .collect();
+        let diff = RootDiff {
+            root: ROOT.into(),
+            moved: vec![],
+            files,
+        };
+        studio.set_turn_files(&ask, Some(vec![diff]));
+    }
+    let session = studio
+        .session("680280b7-5091-4e3b-a138-11a3435f86e5")
+        .unwrap();
+    assert!(session.capabilities.turn_trees);
+    let senders: Vec<bool> = (session.prompts.iter())
+        .map(|p| p.sender.is_daniels())
+        .collect();
+    assert_eq!(senders, [true, false]);
+    let listed: Vec<Vec<String>> = (session.turns.iter())
+        .map(|turn| {
+            let files = turn.files.iter().flat_map(|f| f.files.iter());
+            files.map(|f| f.path.clone()).collect()
+        })
+        .collect();
+    assert_eq!(listed, [["a.txt"], ["c.txt"]]);
+}
+
 #[test]
 fn the_adapter_declares_what_it_reports_and_emits_no_claude_only_variant() {
     let studio = Studio::replayed(fixture());
     let session = studio.session(PARENT).unwrap();
     assert_eq!(session.capabilities, studio_core::AGY_CAPABILITIES);
-    assert!(!session.capabilities.asks);
+    assert!(session.capabilities.context);
+    assert!(session.capabilities.asks);
     assert!(!session.capabilities.background_tasks);
-    // No permission block, question or background task id ever shows.
+    // The recorded run calls no question tool, so nothing waits on Daniel and no question card shows.
     assert!(session.questions.is_empty());
     assert_ne!(session.state, State::NeedsYou);
+}
+
+/// The context size of the recorded run replayed with its transcript read from `brain`.
+fn context_of_run(brain: &str) -> Option<u64> {
+    let mut studio = Studio::replayed(fixture_from(brain));
+    studio.follow_transcripts(|_| {});
+    let session = studio.session(PARENT).unwrap();
+    assert!(
+        session.transcript.unavailable.is_none(),
+        "{:?}",
+        session.transcript.unavailable
+    );
+    session.transcript.context.as_ref().map(|c| c.tokens)
+}
+
+/// agy's token fields are undocumented (Q8): the reader takes the latest `PLANNER_RESPONSE`'s
+/// `input_tokens + cache_read_tokens`, so the recorded run's last record (line 16) gives
+/// 2204 + 13770 and the transcript cut after line 6 gives that record's 2181 + 12268.
+#[test]
+fn an_agy_sessions_context_size_is_its_latest_planner_responses_input_and_cache_read_tokens() {
+    assert_eq!(context_of_run(&brain()), Some(15_974));
+    let cut = brain_cut_after(6);
+    assert_eq!(
+        context_of_run(&cut.path().display().to_string()),
+        Some(14_449)
+    );
+}
+
+/// The fields are undocumented: a transcript whose records lack them gives no context size and no
+/// error, as before.
+#[test]
+fn a_planner_response_without_token_fields_gives_no_context_size_and_no_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let logs = dir.path().join("s/.system_generated/logs");
+    std::fs::create_dir_all(&logs).unwrap();
+    let file = logs.join("transcript_full.jsonl");
+    let records = [
+        json!({ "step_index": 0, "type": "USER_INPUT", "content": "explain" }),
+        json!({ "step_index": 1, "type": "PLANNER_RESPONSE", "content": "Done." }),
+    ];
+    let text: String = records.iter().map(|r| format!("{r}\n")).collect();
+    std::fs::write(&file, text).unwrap();
+    let at = |event: &str, t: u64, fields: Value| {
+        let mut l: Value = serde_json::from_str(&line("s", event, t, fields)).unwrap();
+        l["transcriptPath"] = file.display().to_string().into();
+        l.to_string()
+    };
+    let mut studio = Studio::default();
+    studio.apply(&at("SessionStart", 1, json!({})));
+    studio.apply(&at(
+        "PreInvocation",
+        2,
+        json!({ "invocationNum": 0, "initialNumSteps": 1, "lastUserInput": "explain" }),
+    ));
+    studio.apply(&at("Stop", 3, json!({ "fullyIdle": true })));
+    studio.follow_transcripts(|_| {});
+
+    let session = studio.session("s").unwrap();
+    assert_eq!(session.transcript.context, None);
+    assert!(session.transcript.unavailable.is_none());
+    assert!(
+        session.transcript.intention.is_some(),
+        "the transcript was read"
+    );
 }
 
 fn line(session: &str, event: &str, at: u64, fields: Value) -> String {
@@ -193,7 +347,7 @@ fn a_session_names_its_agent_for_its_mark() {
     assert_eq!(studio_core::CLAUDE_CAPABILITIES.agent, "claude");
     let json = serde_json::to_value(Studio::replayed(fixture()).session(PARENT).unwrap()).unwrap();
     assert_eq!(json["capabilities"]["agent"], "agy");
-    assert_eq!(json["capabilities"]["asks"], false);
+    assert_eq!(json["capabilities"]["asks"], true);
 }
 
 #[test]
@@ -447,17 +601,8 @@ fn a_replayed_agy_run_gives_each_turn_its_own_final_response() {
 /// The final response each turn of a replayed session gets, for a transcript of `records` and turns
 /// starting at `starts` (their `initialNumSteps`).
 fn replayed_replies(records: &[Value], starts: &[u64]) -> Vec<String> {
-    let dir = tempfile::tempdir().unwrap();
-    let logs = dir.path().join("s/.system_generated/logs");
-    std::fs::create_dir_all(&logs).unwrap();
-    let file = logs.join("transcript_full.jsonl");
-    let text: String = records.iter().map(|r| format!("{r}\n")).collect();
-    std::fs::write(&file, text).unwrap();
-    let at = |event: &str, t: u64, fields: Value| {
-        let mut l: Value = serde_json::from_str(&line("s", event, t, fields)).unwrap();
-        l["transcriptPath"] = file.display().to_string().into();
-        l.to_string()
-    };
+    let (_dir, file) = transcript_of(records);
+    let at = |event: &str, t: u64, fields: Value| at(&file, event, t, fields);
     let mut lines = vec![at("SessionStart", 1, json!({}))];
     for (n, start) in starts.iter().enumerate() {
         let t = 10 * (n as u64 + 1);
@@ -471,6 +616,65 @@ fn replayed_replies(records: &[Value], starts: &[u64]) -> Vec<String> {
     let studio = Studio::replayed(lines.iter().map(String::as_str));
     let session = studio.session("s").unwrap();
     session.turns.iter().map(|t| t.reply.clone()).collect()
+}
+
+/// A transcript of `records` for session `s`, in a folder that lasts while the first value does.
+fn transcript_of(records: &[Value]) -> (tempfile::TempDir, String) {
+    let dir = tempfile::tempdir().unwrap();
+    let logs = dir.path().join("s/.system_generated/logs");
+    std::fs::create_dir_all(&logs).unwrap();
+    let file = logs.join("transcript_full.jsonl");
+    let text: String = records.iter().map(|r| format!("{r}\n")).collect();
+    std::fs::write(&file, text).unwrap();
+    (dir, file.display().to_string())
+}
+
+/// Hook line `event` of session `s`, whose transcript is `file`.
+fn at(file: &str, event: &str, t: u64, fields: Value) -> String {
+    let mut l: Value = serde_json::from_str(&line("s", event, t, fields)).unwrap();
+    l["transcriptPath"] = file.into();
+    l.to_string()
+}
+
+/// A turn's start the hook took late (`studio_late`), as agy's backgrounded hooks land in any order
+/// (#861), is of a turn already past: taken after its turn's `Stop` it opens no turn, and taken
+/// while a later turn runs it leaves that turn's start, so that turn's `Stop` takes its own reply.
+#[test]
+fn an_agy_turn_start_the_hook_took_late_opens_no_turn_and_leaves_the_running_turns_reply() {
+    let records = [
+        json!({ "step_index": 0, "type": "USER_INPUT" }),
+        json!({ "step_index": 1, "type": "PLANNER_RESPONSE", "content": "first" }),
+        json!({ "step_index": 2, "type": "USER_INPUT" }),
+        json!({ "step_index": 3, "type": "PLANNER_RESPONSE", "content": "second" }),
+    ];
+    let (_dir, file) = transcript_of(&records);
+    let start = |t: u64, steps: u64, late: bool| {
+        let fields = json!({ "invocationNum": 0, "initialNumSteps": steps, "lastUserInput": format!("p{steps}"), "studio_late": late });
+        at(&file, "PreInvocation", t, fields)
+    };
+    let stop = |t: u64| at(&file, "Stop", t, json!({ "fullyIdle": true }));
+    // Each case: the lines after the session's start, and the replies of its turns.
+    let cases = [
+        (
+            "the second turn's start taken after its stop",
+            vec![start(10, 0, false), stop(11), stop(21), start(20, 2, true)],
+            vec!["first"],
+        ),
+        (
+            "the first turn's start taken while the second runs",
+            vec![start(20, 2, false), start(10, 0, true), stop(21)],
+            vec!["second"],
+        ),
+    ];
+    for (case, after, replies) in cases {
+        let mut lines = vec![at(&file, "SessionStart", 1, json!({}))];
+        lines.extend(after);
+        let studio = Studio::replayed(&lines);
+        let session = studio.session("s").unwrap();
+        let got: Vec<&str> = session.turns.iter().map(|t| t.reply.as_str()).collect();
+        assert_eq!(got, replies, "{case}");
+        assert_eq!(session.state, State::YourTurn, "{case}");
+    }
 }
 
 #[test]
@@ -494,4 +698,55 @@ fn a_system_message_while_a_tool_runs_does_not_end_the_turn() {
         json!({ "step_index": 3, "type": "PLANNER_RESPONSE", "content": "All done." }),
     ];
     assert_eq!(replayed_replies(&records, &[1]), ["All done."]);
+}
+
+/// agy's `ask_question` and `ask_permission` tools wait on Daniel from their `PreToolUse` to their
+/// `PostToolUse` (#862); an ordinary call does not, and no other call keeps it waiting once the
+/// question's ends. `fixtures/agy/needs-you.jsonl` is a real interactive run (agy 1.5.20): `agy -i`
+/// told to use `ask_question`, which Daniel answered "alpha"; its folder is written
+/// `/Users/me/work/ask`. Its question call's lines are renamed here to check the other tool and an
+/// ordinary one, and a command that runs beside the question is made from its start.
+#[test]
+fn an_agy_question_or_permission_tool_needs_you_until_its_call_ends() {
+    const RUN: &str = include_str!("fixtures/agy/needs-you.jsonl");
+    let session = "7d165897-a34b-4f62-990f-ac90ffce0e25";
+    let lines: Vec<&str> = RUN.lines().collect();
+    // A `run_command` at step 9 that starts before the question and still runs after it.
+    let beside = {
+        let mut line: Value = serde_json::from_str(lines[2]).unwrap();
+        line["stepIdx"] = 9.into();
+        line["toolCall"] = json!({ "name": "run_command", "args": { "CommandLine": "sleep 9" } });
+        line.to_string()
+    };
+    // The question's `PreToolUse` is the third line, its `PostToolUse` the fourth.
+    for (tool, waits, running_beside) in [
+        ("ask_question", true, false),
+        ("ask_permission", true, false),
+        ("read_file", false, false),
+        ("ask_question", true, true),
+    ] {
+        let rename = |n: usize| {
+            let mut line: Value = serde_json::from_str(lines[n]).unwrap();
+            line["toolCall"]["name"] = tool.into();
+            line.to_string()
+        };
+        let mut log: Vec<String> = lines[..2].iter().map(ToString::to_string).collect();
+        log.extend(running_beside.then(|| beside.clone()));
+        log.push(rename(2));
+        let asking = Studio::replayed(&log);
+        let session_asking = asking.session(session).unwrap();
+        assert_eq!(
+            session_asking.state == State::NeedsYou,
+            waits,
+            "{tool}, beside: {running_beside}"
+        );
+        assert!(session_asking.questions.is_empty(), "{tool}");
+        log.push(rename(3));
+        let moved = Studio::replayed(&log);
+        assert_ne!(
+            moved.session(session).unwrap().state,
+            State::NeedsYou,
+            "{tool}, beside: {running_beside}"
+        );
+    }
 }

@@ -103,6 +103,9 @@ pub(crate) enum Happened {
     },
     /// A notice that a permission waits on Daniel.
     PermissionNotice,
+    /// A notice that one call waits on Daniel, until that call ends: the call by its id, or with
+    /// none the latest call started. No other call's end clears it (#862).
+    CallNotice(Option<String>),
     /// A notice that the agent waits for input.
     IdlePrompt,
     /// The shell's line for a turn Daniel interrupted, by its prompt id (`crate::INTERRUPTED`).
@@ -384,6 +387,7 @@ impl Event {
                 Happened::SessionStart
                     | Happened::SessionEnd
                     | Happened::PermissionNotice
+                    | Happened::CallNotice(_)
                     | Happened::IdlePrompt
                     | Happened::Interrupted
                     | Happened::OtherNotice

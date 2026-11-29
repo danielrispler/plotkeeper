@@ -1539,6 +1539,31 @@ impl Session {
         self.blocks.push(block);
     }
 
+    /// Adds a notice by `agent` on one running call alone, so that only its end clears it: call `id`,
+    /// or with none the latest started. With no such call, the next call to start takes it (the
+    /// hooks are async); otherwise it lasts until its turn ends.
+    pub(crate) fn notice_on(&mut self, id: Option<&str>, agent: Option<String>, at: u64) {
+        let mut block = Block {
+            cause: Cause::Notice,
+            tool: String::new(),
+            input: Value::Null,
+            named: agent.is_some(),
+            agent,
+            calls: Vec::new(),
+            at,
+            noticed: false,
+            denied: None,
+        };
+        let mut calls = self.running.iter().filter(|c| block.takes(c));
+        let call = match id {
+            Some(id) => calls.find(|c| c.id.as_deref() == Some(id)),
+            None => calls.next_back(),
+        };
+        let call = call.and_then(|c| Some((c.id.clone()?, c.agent.clone())));
+        block.calls = call.into_iter().collect();
+        self.blocks.push(block);
+    }
+
     /// Takes the calls that `gone` names off every block; a block whose last call went clears.
     pub(crate) fn resolve(&mut self, gone: impl Fn(&(String, Option<String>)) -> bool) {
         self.blocks.retain_mut(|w| {

@@ -13,10 +13,10 @@ use std::{
     path::Path,
     sync::mpsc,
     thread,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-/// How long the trees of a Codex or Cursor line may take, how long its append may wait for the
+/// How long the trees of a Cline, Codex, Copilot, Cursor or Qwen Code line may take, how long its append may wait for the
 /// log's lock, and how long the hook waits, once the line is logged, for trees it gave up to stop
 /// their `git`. Their hook entries give the hook 5 seconds, Codex's `Interrupt` and `SessionEnd` 3
 /// (plugin-codex/hooks.json, plugin-cursor/hooks.json), and one `git` call may take 20: the three
@@ -90,17 +90,27 @@ fn append() -> Result<(), Box<dyn Error>> {
     // The line goes in the log even when the trees cannot be recorded.
     let timed = matches!(
         event.get("studio_agent").and_then(Value::as_str),
-        Some("codex" | "cursor")
+        Some("cline" | "codex" | "copilot" | "cursor" | "qwen")
     );
     // Tests that check what the trees hold, not their budget, set a longer one.
     let budget = env::var("PLOTKEEPER_HOOK_TREES_BUDGET_MS")
         .ok()
         .and_then(|ms| ms.parse().ok())
         .map_or(TREES_BUDGET, Duration::from_millis);
+    // A Codex `Stop`'s context size, read beside the trees and inside the same budget (#856).
+    let started = Instant::now();
+    let context = context_reader(&event);
     let (mut given_up, mut held) = (None, None);
     match trees(&mut event, data, timed.then_some(budget), &mut given_up) {
         Ok(lock) => held = lock,
         Err(e) => eprintln!("plotkeeper-hook: record the trees: {e}"),
+    }
+    if let Some(read) = context {
+        // A rollout that cannot be read in time adds nothing.
+        let left = budget.saturating_sub(started.elapsed());
+        if let Ok(Some(tokens)) = read.recv_timeout(left) {
+            event.insert("context_tokens".into(), tokens.into());
+        }
     }
     // A lock that never comes must not hold the agent: the event is dropped, with a trace (#43,
     // decision 11).
@@ -122,9 +132,10 @@ fn append() -> Result<(), Box<dyn Error>> {
     if !studio_hook::append(&path, &event, patience)? {
         studio_hook::drop_event(&path, received_ms, name.as_deref().unwrap_or("-"))?;
     }
-    // An OpenCode line's session record stays locked until the line is in the log, so the log holds
-    // a session's lines in the order the hook took them (#744). The plugin never waits for its
-    // hooks, so the wait for the log's lock holds no agent, only the session's next hooks.
+    // An OpenCode or agy line's session record stays locked until the line is in the log, so the log
+    // holds a session's lines in the order the hook took them (#744, #861). OpenCode's plugin never
+    // waits for its hooks and agy's wrapper backgrounds them, so the wait for the log's lock holds no
+    // agent, only the session's next hooks.
     drop(held);
     // Trees given up stop their `git` and remove its scratch index in a moment.
     if let Some(stopped) = given_up {
@@ -132,6 +143,20 @@ fn append() -> Result<(), Box<dyn Error>> {
         stopped.recv_timeout(STOP_BUDGET).ok();
     }
     Ok(())
+}
+
+/// The thread reading the rollout of a Codex `Stop` for its context size (`studio_hook::rollout`), when
+/// `event` is one that names a rollout; a thread, since a file that never opens (a pipe) must not
+/// hold the line.
+fn context_reader(event: &Map<String, Value>) -> Option<mpsc::Receiver<Option<u64>>> {
+    let text = |key: &str| event.get(key)?.as_str();
+    if text("studio_agent") != Some("codex") || text("hook_event_name") != Some("Stop") {
+        return None;
+    }
+    let path = text("transcript_path")?.to_owned();
+    let (done, read) = mpsc::channel();
+    thread::spawn(move || done.send(studio_hook::rollout::context_tokens(&path)).ok());
+    Some(read)
 }
 
 /// What the thread recording the trees sends back: the event with its trees, and how `studio_hook::trees` ended.

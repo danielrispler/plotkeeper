@@ -9,10 +9,12 @@
 //! model name and the transcript path are made up, since the docs give no example of them. Two
 //! sessions run at once.
 
+use crate::common;
 use serde_json::json;
 use studio_core::{Outcome, QWEN_CAPABILITIES, State, Studio};
 
 const RUN: &str = include_str!("fixtures/qwen/run.jsonl");
+const TRIAL: &str = include_str!("fixtures/qwen/trial.jsonl");
 const FIRST: &str = "5c0e1f7a-2b3d-4e8f-9a10-b2c3d4e5f601";
 const SECOND: &str = "9d8c7b6a-5f4e-4d3c-8b2a-1f0e9d8c7b02";
 
@@ -82,4 +84,109 @@ fn an_event_the_adapter_does_not_map_is_no_drift() {
     let studio = Studio::replayed(&lines);
     assert_eq!(studio.session(FIRST).unwrap().state, State::Ended);
     assert!(studio.agy_drift().is_empty(), "{:?}", studio.agy_drift());
+}
+
+/// A turn that wrote a file lists it, taken live with the trees the hook records for it (#857), as a
+/// Codex turn does: the first turn of `FIRST` in the docs-built `run.jsonl` wrote `hello.txt` with
+/// `write_file`, and the real run of `trial.jsonl` edited `calc.py` with `edit`.
+#[test]
+fn a_qwen_turn_that_writes_a_file_lists_it() {
+    let first_turn = |run: &str, id: &str| {
+        let mut turn = Vec::new();
+        for line in run.lines().filter(|l| l.contains(id)) {
+            turn.push(line.to_owned());
+            if line.contains("\"Stop\"") {
+                break;
+            }
+        }
+        turn.join("\n")
+    };
+    let rows = [
+        (first_turn(RUN, FIRST), "/Users/me/work/hello", "hello.txt"),
+        (TRIAL.to_owned(), "/w/trial", "calc.py"),
+    ];
+    for (turn, root, file) in rows {
+        let (listed, _) = common::trial_files(&turn, ("UserPromptSubmit", "Stop"), (root, &[file]));
+        assert_eq!(listed, [file]);
+    }
+    let studio = Studio::replayed(RUN.lines());
+    let capabilities = &studio.session(FIRST).unwrap().capabilities;
+    assert!(capabilities.turn_trees && capabilities.context);
+}
+
+/// A `StopFailure` ends its turn as a `Stop` does; a turn whose end never came (an aborted one sends
+/// no `Stop`) is ended by the next prompt, and each turn keeps its own trees. A row: the case, its
+/// lines, how many turns end, the trees each keeps in `FIRST`'s `/Users/me/work/hello`, and the session's
+/// state after. The real run's row is `trial.jsonl` with its `Stop` made a `StopFailure`; it
+/// recorded no trees.
+#[test]
+fn a_stop_failure_or_the_next_prompt_ends_a_turn_and_each_turn_lists_only_its_own_files() {
+    let root = "/Users/me/work/hello";
+    let at = std::cell::Cell::new(1_795_800_000_000u64);
+    let line = |name: &str, prompt: &str, fields: serde_json::Value| {
+        at.set(at.get() + 10);
+        let mut line = json!({
+            "session_id": FIRST, "cwd": root, "hook_event_name": name, "studio_agent": "qwen",
+            "prompt_id": prompt, "studio_received_ms": at.get(),
+        });
+        line.as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
+        line.to_string()
+    };
+    let lines = [
+        line(
+            "UserPromptSubmit",
+            "p_1",
+            json!({ "prompt": "a", "studio_turn_start": { root: "t0" } }),
+        ),
+        line(
+            "StopFailure",
+            "p_1",
+            json!({ "studio_turn_end": { root: "t1" } }),
+        ),
+        line(
+            "UserPromptSubmit",
+            "p_2",
+            json!({ "prompt": "b", "studio_turn_start": { root: "t1" } }),
+        ),
+        // Turn 2 is aborted: no `Stop`; the next prompt carries its end.
+        line(
+            "UserPromptSubmit",
+            "p_3",
+            json!({ "prompt": "c", "studio_turn_end": { root: "t2" }, "studio_turn_start": { root: "t2" } }),
+        ),
+    ];
+    let real: Vec<String> = TRIAL
+        .lines()
+        .map(|l| l.replace("\"Stop\"", "\"StopFailure\""))
+        .collect();
+    type Row<'a> = (
+        &'a str,
+        &'a [String],
+        usize,
+        &'a [(&'a str, &'a str)],
+        State,
+    );
+    let rows: [Row; 2] = [
+        ("the real run", &real, 1, &[], State::YourTurn),
+        (
+            "an aborted turn",
+            &lines,
+            2,
+            &[("t0", "t1"), ("t1", "t2")],
+            State::Running,
+        ),
+    ];
+    for (case, lines, ended, trees, state) in rows {
+        let studio = Studio::replayed(lines);
+        let session = &studio.sessions()[0];
+        let ends = session.turns.iter().filter(|t| t.ended_at.is_some());
+        assert_eq!(ends.count(), ended, "{case}");
+        assert_eq!(session.state, state, "{case}");
+        for (turn, (start, end)) in trees.iter().enumerate() {
+            let tree = studio.turn_trees(FIRST, turn, root);
+            assert_eq!(tree, Some(((*start).into(), Some((*end).into()))), "{case}");
+        }
+    }
 }
