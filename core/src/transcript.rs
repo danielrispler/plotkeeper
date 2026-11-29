@@ -78,6 +78,13 @@ impl Transcript {
                 if let Some(model) = line["model"].as_str() {
                     self.model = Some(model.into());
                 }
+                // agy's token fields are undocumented (spec #853's Q8): the latest response's input and
+                // cache-read tokens are the context size, as Claude Code's measure is.
+                if let Some(input) = line["input_tokens"].as_u64() {
+                    self.context = Some(Context {
+                        tokens: input + line["cache_read_tokens"].as_u64().unwrap_or(0),
+                    });
+                }
                 let text = line["content"].as_str().unwrap_or_default().trim();
                 if !text.is_empty() {
                     self.intention = line_of(text, self.ended).map(Into::into);

@@ -13,15 +13,16 @@ use crate::event::{Capabilities, Event, Happened, Start, Tool, ToolKind, Transcr
 use crate::ledger::Bytes;
 use serde::Deserialize;
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 /// The name Qwen Code's hook entries pass (`--agent qwen`), which its lines carry.
 pub(crate) const QWEN: &str = "qwen";
 
 /// What Qwen Code reports. Its `PermissionRequest` waits on Daniel, every event names the
 /// permission mode, `SessionStart` names the model, and a call's end says how long it took. Its
-/// transcript has no reader here, so no version or context size comes from it; no background task
-/// ids (the docs give `Stop`'s `background_tasks` no shape), no subagents' replies, and no turn
-/// trees (spec #320, "Turn trees and pruning per harness").
+/// transcript has no reader here, so no version comes from it; its context size is `Stop`'s
+/// `input_tokens` (#857). No background task ids (the docs give `Stop`'s `background_tasks` no
+/// shape) and no subagents' replies. The hook maps its turns, so they have trees (#857).
 pub const CAPABILITIES: Capabilities = Capabilities {
     agent: QWEN,
     asks: true,
@@ -31,8 +32,8 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     durations: true,
     transcript_version: false,
     transcript_model: false,
-    context: false,
-    turn_trees: false,
+    context: true,
+    turn_trees: true,
     empty_window_starts: false,
     transcript_format: TranscriptFormat::Unread,
 };
@@ -67,9 +68,17 @@ struct Raw {
     /// The kind of a `Notification`, as its matcher names it: `permission_prompt`, `idle_prompt`, ….
     #[serde(default)]
     notification_type: String,
+    /// The session's context size, on a `Stop` (#857).
+    input_tokens: Option<u64>,
     #[serde(default)]
     studio_received_ms: u64,
     studio_pid: Option<u32>,
+    /// The trees the hook recorded for the turn, as for Claude Code's (#426).
+    #[serde(default)]
+    studio_turn_start: BTreeMap<String, String>,
+    #[serde(default)]
+    studio_turn_end: BTreeMap<String, String>,
+    studio_touched_roots: Option<Vec<String>>,
 }
 
 /// The event of Qwen Code hook line `line`; an error when it has no Qwen Code payload's shape.
@@ -126,7 +135,10 @@ fn adapt(raw: Raw) -> Event {
         "Stop" => {
             happened.push(Happened::TurnEnd);
             happened.push(Happened::Reply(raw.last_assistant_message.clone()));
+            happened.extend(raw.input_tokens.map(Happened::Context));
         }
+        // A turn that failed sends this instead of a `Stop` (#857).
+        "StopFailure" => happened.push(Happened::TurnEnd),
         "PreToolUse" => happened.push(Happened::ToolStart {
             tool: tool(&raw),
             id: id.clone(),
@@ -163,9 +175,9 @@ fn adapt(raw: Raw) -> Event {
         prompt_id: raw.prompt_id,
         studio_received_ms: raw.studio_received_ms,
         studio_pid: raw.studio_pid,
-        studio_turn_start: Default::default(),
-        studio_turn_end: Default::default(),
-        studio_touched_roots: None,
+        studio_turn_start: raw.studio_turn_start,
+        studio_turn_end: raw.studio_turn_end,
+        studio_touched_roots: raw.studio_touched_roots,
         capabilities: CAPABILITIES,
         line: Bytes::default(),
         happened,

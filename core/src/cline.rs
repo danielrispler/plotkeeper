@@ -8,9 +8,10 @@
 //! `hook_event_name`, the hook's name: `beforeRun` with the run's prompt, `beforeTool` and
 //! `afterTool` with the tool's name, call id and input, and at the end whether it failed
 //! (`is_error`) and, for a tool that does several things in one call, each one's outcome
-//! (`outcomes`), and `afterRun` with the run's status, its final text (`last_assistant_message`)
+//! (`outcomes`), `toolStarted` (a call's real start, which the hook reads for the turn's trees and the core for
+//! an `ask_question`'s wait: Cline runs every `beforeTool` of a batch before any of its tools), `afterModel` with the request's `input_tokens`, and `afterRun` with the run's status, its final text (`last_assistant_message`)
 //! and the text of its last message that has any (`last_text`). A run is a turn. Cline names no
-//! model to its plugins and reports no session start or end, nor any permission ask. A run whose
+//! model to its plugins and reports no session start or end, nor any permission ask; its `ask_question` call is a notice on that call, from its `toolStarted`, as it waits on Daniel. A run whose
 //! `parent_agent_id` is set is a subagent's, which `spawn_agent` starts and waits for: its calls go
 //! under the session with its own id, its run's start is not the session's turn's, and its run's end
 //! ends the subagent (unverified: no real run of Cline's subagents was recorded). The tool names and inputs are those of a real run of Cline CLI 3.0.76
@@ -22,25 +23,26 @@ use crate::event::{Capabilities, Event, Happened, Tool, ToolKind, TranscriptForm
 use crate::ledger::Bytes;
 use serde::Deserialize;
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 /// The name Cline's plugin passes (`--agent cline`), which its lines carry.
 pub(crate) const CLINE: &str = "cline";
 
 /// What Cline reports to its plugins: its runs, their prompts and last text, and its tool calls. No
 /// permission or question text, no model, no transcript plotkeeper reads, no background task ids,
-/// no permission mode, no durations, and no turn trees (spec #320, "Turn trees and pruning per
-/// harness").
+/// no permission mode, and no durations. Its plugin sends each model request's input tokens, the
+/// session's context size, and the hook maps its turns, so they have trees (#859).
 pub const CAPABILITIES: Capabilities = Capabilities {
     agent: CLINE,
-    asks: false,
+    asks: true,
     background_tasks: false,
     replies: false,
     permission_mode: false,
     durations: false,
     transcript_version: false,
     transcript_model: false,
-    context: false,
-    turn_trees: false,
+    context: true,
+    turn_trees: true,
     empty_window_starts: false,
     transcript_format: TranscriptFormat::Unread,
 };
@@ -78,9 +80,19 @@ struct Raw {
     /// Cline's `Submission recorded (…)` line as its final text, and its answer here (#372).
     #[serde(default)]
     last_text: String,
+    /// On `afterModel`: the request's input tokens, cached ones included (Cline CLI 3.0.76: its
+    /// `inputTokens` holds the cache tokens already, which the plugin also sends as `cache_read_tokens` and
+    /// `cache_write_tokens`).
+    input_tokens: Option<u64>,
     #[serde(default)]
     studio_received_ms: u64,
     studio_pid: Option<u32>,
+    /// The trees the hook recorded for the turn, as for Claude Code's (#426).
+    #[serde(default)]
+    studio_turn_start: BTreeMap<String, String>,
+    #[serde(default)]
+    studio_turn_end: BTreeMap<String, String>,
+    studio_touched_roots: Option<Vec<String>>,
 }
 
 /// How one part of a call went: one of `run_commands`' commands, or of `read_files`' files.
@@ -118,8 +130,8 @@ fn kind(name: &str) -> ToolKind {
     match name {
         "editor" | "apply_patch" => ToolKind::Edit,
         "run_commands" => ToolKind::Command,
-        // Not `Question`: its input is one `question` with its `options`, not the `questions` list the page's
-        // question cards read, and Cline reports no answer to its plugins.
+        // `ask_question` is not `Question`: its input is one `question` with its `options`, not the `questions`
+        // list the page's question cards read, and Cline reports no answer to its plugins; `adapt` makes it a notice.
         "spawn_agent" => ToolKind::Spawn,
         _ => ToolKind::Other,
     }
@@ -197,10 +209,17 @@ fn adapt(raw: Raw) -> Event {
             });
             happened.push(Happened::Reply(reply(&raw).to_owned()));
         }
+        // A subagent's requests are not the session's context.
+        "afterModel" if !subagent => happened.extend(raw.input_tokens.map(Happened::Context)),
         "beforeTool" => happened.push(Happened::ToolStart {
             tool: call(),
             id: id.clone(),
         }),
+        // Its `ask_question` waits on Daniel from its real start to its end (#862): Cline runs every
+        // `beforeTool` of a batch before any of its tools (spec #853, Q9).
+        "toolStarted" if raw.tool_name == "ask_question" => {
+            happened.push(Happened::CallNotice(Some(id.clone())));
+        }
         "afterTool" => {
             let parts = raw.outcomes.as_deref().unwrap_or_default();
             let failed = parts.iter().find(|p| !p.success);
@@ -226,9 +245,9 @@ fn adapt(raw: Raw) -> Event {
         prompt_id: raw.run_id,
         studio_received_ms: raw.studio_received_ms,
         studio_pid: raw.studio_pid,
-        studio_turn_start: Default::default(),
-        studio_turn_end: Default::default(),
-        studio_touched_roots: None,
+        studio_turn_start: raw.studio_turn_start,
+        studio_turn_end: raw.studio_turn_end,
+        studio_touched_roots: raw.studio_touched_roots,
         capabilities: CAPABILITIES,
         line: Bytes::default(),
         happened,

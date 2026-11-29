@@ -7,11 +7,18 @@
 //! headless `cline --json` run read a file, edited it and ran two commands in one call, the second
 //! failing, then called Cline's `submit_and_exit`. The scratch folder's path is replaced by
 //! `/Users/me/work`.
+//!
+//! `fixtures/cline/question.jsonl` is a real run (Cline CLI 3.0.76, #862): an interactive `cline -i` told to ask
+//! which word to put in `a.txt`, which Daniel answered after 13 s; its folder is written `/Users/me/work/ask`. Its
+//! `ask_question` is a notice, not a question card: its input is one `question` and its `options`, not the
+//! `questions` list the page's question cards read, and Cline reports no answer (`core/tests/agents.rs`).
 
+use crate::common;
 use serde_json::{Value, json};
 use studio_core::{CLINE_CAPABILITIES, Outcome, State, Status, Studio};
 
 const RUN: &str = include_str!("fixtures/cline/run.jsonl");
+const BATCH: &str = include_str!("fixtures/cline/batch.jsonl");
 const HELLO: &str = "1795785548678_7h0oj";
 
 fn fixture() -> Vec<&'static str> {
@@ -76,12 +83,22 @@ fn the_recorded_run_replays_into_its_session_turn_and_tools() {
     assert!(studio.agy_drift().is_empty(), "{:?}", studio.agy_drift());
 }
 
+/// `fixtures/cline/batch.jsonl` is a real run too (Cline CLI 3.0.76, #859): its plugin, with the
+/// `toolStarted` and `afterModel` lines, in a scratch repository whose folder is written
+/// `/Users/me/work/edits`. One run edited `a.txt` and `b.txt`, each in a batch of two `editor` calls.
+/// Taken live with the trees the hook records for it, the run's turn lists both files; it replaces
+/// `a_cline_session_records_no_turn_trees`.
 #[test]
-fn a_cline_session_records_no_turn_trees() {
-    let studio = Studio::replayed(fixture());
-    let session = studio.session(HELLO).unwrap();
-    assert!(!session.capabilities.turn_trees);
-    assert!(session.turns.iter().all(|t| t.files.is_none()));
+fn a_cline_turn_whose_batch_edits_two_files_lists_both() {
+    let (listed, _) = common::trial_files(
+        BATCH,
+        ("beforeRun", "afterRun"),
+        ("/Users/me/work/edits", &["a.txt", "b.txt"]),
+    );
+    assert_eq!(listed, ["a.txt", "b.txt"]);
+    let studio = Studio::replayed(BATCH.lines());
+    let capabilities = studio.sessions()[0].capabilities;
+    assert!(capabilities.turn_trees && capabilities.context);
 }
 
 /// Line `n` of the fixture with `fields` set.
@@ -204,19 +221,4 @@ fn a_line_the_adapter_does_not_map_is_no_drift() {
     let studio = Studio::replayed(&lines);
     assert_eq!(studio.session(HELLO).unwrap().state, State::YourTurn);
     assert!(studio.agy_drift().is_empty(), "{:?}", studio.agy_drift());
-}
-
-/// Cline's `ask_question` takes one `question` and its `options`, not the `questions` list the page's question cards
-/// read, and Cline reports no answer; so it is an ordinary call, not a question that waits on Daniel.
-#[test]
-fn an_ask_question_call_is_no_open_question() {
-    let call = json!({
-        "tool_name": "ask_question", "tool_use_id": "toolu_ask",
-        "tool_input": { "question": "Which file?", "options": ["a", "b"] },
-    });
-    let lines = [fixture()[0].to_owned(), changed(3, call)];
-    let studio = Studio::replayed(&lines);
-    let session = studio.session(HELLO).unwrap();
-    assert!(session.questions.is_empty(), "{:?}", session.questions);
-    assert_eq!(session.state, State::Running);
 }
