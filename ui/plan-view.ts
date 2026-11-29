@@ -2,9 +2,10 @@
 // the story, the B3 design (D21). Under the session's header: "Back to the story", a column of step numbers on the panel's left edge, the
 // current step, and the decision bar at the panel's foot. The steps come from the plan's Markdown by fixed rules (`plan-rules.ts`), its
 // files placed by the server (`plan_files`). Back to the story leaves it for the story, whose dock keeps one row that opens it again (D34).
-// An answered plan opens here too, read-only, from the story (#901): the header's "Plan" link and the history's "Earlier plans".
+// An answered plan opens here too, read-only, from the story (#901): the header's "Plan" link and the history's "Earlier plans"; and a plan
+// the view showed stays in it, read-only, once it stops waiting (#892, story 4). Other asks of the session dock above the view (story 7).
 
-import { openDecisions, timedOutPlans } from "./answer.js";
+import { openDecisions, sentTo, timedOutPlans } from "./answer.js";
 import { planLine } from "./decisions.js";
 import { code, element, failure, glyphOnly, hint, invoke, keyed, pressable, prose, text } from "./dom.js";
 import { pathLink } from "./editor-link.js";
@@ -12,11 +13,11 @@ import type { Law, Part } from "./map-model.js";
 import { namedInStep, planRules } from "./plan-rules.js";
 import { planAnswers, timedOutLine } from "./questions.js";
 import { setPlan, setPlanPreview, studio } from "./state.js";
-import { type Ask, askKind, type Decision, type PlanFiles, type Selection, type Session } from "./types.js";
+import { type Ask, askKind, type Decision, type PlanFiles, type PlanMode, type Selection, type Session } from "./types.js";
 
 // A plan the view can show: its session, its Markdown and the ask that waits on it, null once its wait timed out; or, read-only, the
-// decision that answered it.
-type Shown = { session: Session; plan: string; ask: Ask | null; decision: Decision | null };
+// one quiet line of how it was answered.
+type Shown = { session: Session; plan: string; ask: Ask | null; answered: string | null };
 type Step = ReturnType<typeof planRules>["steps"][number];
 type Placed = PlanFiles["files"][number];
 /** What the plan view reads of the page: the map of a project, its parts' names and its laws, null while none is loaded. */
@@ -27,9 +28,13 @@ const keyOf = (session: string, plan: string) => `${session}\n${plan}`;
 const back = new Set<string>();
 // The plan the dock's row opened last, shown before any other waiting plan.
 let preferred = "";
-// The answered plan opened from the story (#901), shown while no plan waits: its session, and its decision's call and time, or "latest"
-// for the Plan link's, which a later plan decision replaces.
-let pinned: { session: string; decision: { call: string; at: number } | "latest" } | null = null;
+// The answered plan shown while no plan waits: its session, and the decision's call and time when opened from the story (#901), "latest"
+// for the Plan link's, which a later plan decision replaces; or, for a plan the view showed until it stopped waiting, its text, when it
+// was asked, and the line to show until its decision comes.
+type Pin = { call: string; at: number } | "latest" | { plan: string; since: number; line: string };
+let pinned: { session: string; decision: Pin } | null = null;
+// The waiting plan the view shows: once it stops waiting, the view keeps it, pinned.
+let following: { session: string; plan: string; ask: Ask | null } | null = null;
 // The plan the view shows, its current step and the steps seen.
 let open: { key: string; step: number; seen: Set<number> } | null = null;
 // What the view drew last, so a redraw that changes nothing keeps its nodes.
@@ -64,24 +69,48 @@ export function openAnswered(session: string, decision: Decision | "latest") {
 function plansOf(session: Session): Shown[] {
   const asked = openDecisions()
     .filter((ask) => askKind(ask.tool_name) === "plan")
-    .map((ask) => ({ session, plan: String(ask.tool_input.plan ?? ""), ask, decision: null }));
-  const stopped = timedOutPlans().map((call) => ({ session, plan: String(call.input.plan ?? ""), ask: null, decision: null }));
+    .map((ask) => ({ session, plan: String(ask.tool_input.plan ?? ""), ask, answered: null }));
+  const stopped = timedOutPlans().map((call) => ({ session, plan: String(call.input.plan ?? ""), ask: null, answered: null }));
   return [...asked, ...stopped];
 }
 
-// The plan the view shows: a waiting one first, which ends the reading of an answered one; else the answered plan opened from the story.
+// What the bar says of a plan that stopped waiting before its decision comes: the answer the page sent it, else the terminal's.
+function answeredLine(ask: Ask | null): string {
+  const reply = ask === null ? null : sentTo(ask.nonce);
+  if (reply === null || !("decision" in reply)) return "Answered in the terminal";
+  const { decision, mode = null, message = null } = reply as { decision: "allow" | "deny"; mode?: PlanMode; message?: string };
+  return planLine({ answer: decision, mode, message, source: "card" });
+}
+
+// The plan the view shows: a waiting one first, which ends the reading of an answered one; else the plan the view showed until it stopped
+// waiting, or the answered plan opened from the story.
 function shownPlan(selected: Selection | null): Shown | null {
   if (selected === null) return null;
-  const plans = plansOf(selected.session).filter((one) => !back.has(keyOf(one.session.id, one.plan)));
+  const session = selected.session;
+  const plans = plansOf(session).filter((one) => !back.has(keyOf(one.session.id, one.plan)));
   const waiting = plans.find((one) => keyOf(one.session.id, one.plan) === preferred) ?? plans[0];
-  if (waiting || pinned?.session !== selected.session.id) {
+  if (waiting) {
+    following = { session: session.id, plan: waiting.plan, ask: waiting.ask };
     pinned = null;
-    return waiting ?? null;
+    return waiting;
+  }
+  if (following?.session === session.id) {
+    const { plan, ask } = following;
+    pinned = { session: session.id, decision: { plan, since: ask?.asked_ms ?? 0, line: answeredLine(ask) } };
+  }
+  following = null;
+  if (pinned?.session !== session.id) {
+    pinned = null;
+    return null;
   }
   const { decision: wanted } = pinned;
   const answered = planDecisions();
+  if (typeof wanted === "object" && "plan" in wanted) {
+    const decision = answered.filter((one) => String(one.input.plan ?? "") === wanted.plan && one.at >= wanted.since).at(-1);
+    return { session, plan: wanted.plan, ask: null, answered: decision ? planLine(decision) : wanted.line };
+  }
   const decision = wanted === "latest" ? answered.at(-1) : answered.find((one) => one.call === wanted.call && one.at === wanted.at);
-  return decision ? { session: selected.session, plan: String(decision.input.plan ?? ""), ask: null, decision } : null;
+  return decision ? { session, plan: String(decision.input.plan ?? ""), ask: null, answered: planLine(decision) } : null;
 }
 
 const redraw = () => drawPlanView(studio.selection);
@@ -109,6 +138,7 @@ export function drawPlanView(selected: Selection | null) {
   const view = element("plan-view");
   const shown = shownPlan(selected);
   view.hidden = shown === null;
+  syncDock(shown && keyOf(shown.session.id, shown.plan));
   // The Plan link, while the story shows and its session has answered a plan.
   element("plan-link").hidden = shown !== null || selected === null || planDecisions().length === 0;
   if (shown === null) {
@@ -134,7 +164,7 @@ export function drawPlanView(selected: Selection | null) {
   const map = deps.mapOf(session.project);
   const { step: at, seen } = open;
   const names = map?.parts.map((part) => [part.id, part.name]) ?? null;
-  const line = shown.decision && planLine(shown.decision);
+  const line = shown.answered;
   const signature = JSON.stringify([key, shown.ask?.nonce ?? null, line, at, [...seen], files !== null, names, map?.laws ?? null]);
   if (signature === drawn) return;
   drawn = signature;
@@ -142,12 +172,15 @@ export function drawPlanView(selected: Selection | null) {
   const context: Context = { session, map, files, steps: rules.steps, alsoNamed: rules.alsoNamed };
   setPlan({ session: session.id, project: session.project, step: at, steps: rules.steps.map((step, i) => ({ title: step.title, parts: lightOf(stepFiles(context, i)) })) });
   const toStory = pressable(text("button", "Back to the story", "plan-back small quiet"), null, () => {
-    if (shown.decision) pinned = null;
-    else back.add(key);
+    if (line !== null) pinned = null;
+    else {
+      back.add(key);
+      following = null;
+    }
     redraw();
-    if (shown.decision) element("plan-link").focus({ preventScroll: true });
+    if (line !== null) element("plan-link").focus({ preventScroll: true });
   });
-  hint(toStory, shown.decision ? "Show the session's story" : "Show the session's story; the plan still waits in the dock");
+  hint(toStory, line !== null ? "Show the session's story" : "Show the session's story; the plan still waits in the dock");
   const body = text("div", "", "plan-body");
   body.append(railOf(rules.steps, at, seen), ...(rules.steps[at] ? [stepElement(context, at)] : []));
   view.replaceChildren(toStory, body, barOf(shown, line));
@@ -323,6 +356,14 @@ function barOf(shown: Shown, line: string | null): HTMLElement {
 /** Where the answer keys act (`studio::Answer`, #892): the plan view's decision bar while the view shows, else the dock. */
 export const answerPlace = (): HTMLElement => (element("plan-view").hidden ? element("dock") : element("plan-view"));
 
+// The dock above the plan view (story 7): its row for the plan the view shows is hidden, as the view is that plan, and the dock goes when
+// nothing else is in it. The story draws the dock before the view, so the view sets this after every draw of either.
+function syncDock(shown: string | null) {
+  const dock = element("dock");
+  for (const row of dock.querySelectorAll<HTMLElement>(".plan-row")) row.hidden = row.dataset.plan === shown;
+  dock.hidden = ![...dock.children].some((node) => !(node as HTMLElement).hidden);
+}
+
 /** The dock's one row for a waiting plan (D34): it opens the plan view on it. */
 export function planRow(session: string, plan: string): HTMLElement {
   const key = keyOf(session, plan);
@@ -331,5 +372,6 @@ export function planRow(session: string, plan: string): HTMLElement {
     preferred = key;
     redraw();
   });
+  row.dataset.plan = key;
   return hint(row, "Read the plan step by step and answer it");
 }

@@ -47,7 +47,7 @@ export function kindText(decision: Decision): string {
  * An answered plan's one quiet line (#892, #901), in the plan view's bar and under "Earlier plans": how it was approved, from the card's
  * mode or the terminal, or the first line of the note it was sent back with. A card's approval stored before plans had modes is "Approved".
  */
-export function planLine(decision: Decision): string {
+export function planLine(decision: Pick<Decision, "answer" | "mode" | "message" | "source">): string {
   const { answer, mode, message, source } = decision;
   if (answer === "allow") {
     if (mode === "auto") return "Approved · auto mode";

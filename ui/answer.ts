@@ -29,6 +29,11 @@ let current: { session: string; asks: Ask[] } | null = null;
 let redraw = () => {};
 // The requests answered, which the server may still send until their hooks take the answers.
 const sent = new Set<string>();
+// The answer sent last, so the plan view can say how a plan it showed was answered before its decision comes (#892).
+let lastSent: { nonce: string; reply: Reply } | null = null;
+
+/** The answer the page sent last to request `nonce`, null if it was not the last one sent. */
+export const sentTo = (nonce: string): Reply | null => (lastSent?.nonce === nonce ? lastSent.reply : null);
 
 // A JSON value with every object's keys in order, so two values compare by their text whatever order they came in.
 const canonical = (value: unknown): unknown => {
@@ -127,6 +132,7 @@ export async function sendAnswer(ask: Ask, reply: Reply) {
   if (!current?.asks.some((open) => open.nonce === ask.nonce)) return;
   const { session } = current;
   sent.add(ask.nonce);
+  lastSent = { nonce: ask.nonce, reply };
   const left = current.asks.filter((open) => open.nonce !== ask.nonce);
   current = left.length > 0 ? { session, asks: left } : null;
   redraw();

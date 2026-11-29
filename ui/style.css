@@ -417,11 +417,14 @@ h1 { margin: 0 0 var(--sp-4); }
 /* A wait that ended (#892): plain words, as colour is only for "needs you", and the Jump beside them. */
 .timed-out { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-3); }
 
-/* The plan view (#899, B3 of spec #892's prototype, D21): in place of the dock and the story while a plan waits, under the session's header.
-   "Back to the story", then the column of step numbers on the panel's left edge beside the current step, which scrolls on its own, and the
-   decision bar at the foot. The current number is filled in the brief's light, a seen one ringed; a line joins them. */
-.rail:has(> .plan-view:not([hidden])) { grid-template-rows: auto 1fr; }
-.rail:has(> .plan-view:not([hidden])) > :is(.dock, .story) { display: none; }
+/* The plan view (#899, B3 of spec #892's prototype, D21): in place of the story while a plan waits, under the session's header and the
+   dock, which holds the session's other asks (story 7) and is kept short so the plan has the room. "Back to the story", then the column
+   of step numbers on the panel's left edge beside the current step, which scrolls on its own, and the decision bar at the foot. The
+   current number is filled in the brief's light, a seen one ringed; a line joins them. */
+.rail:has(> .plan-view:not([hidden])) { grid-template-rows: auto auto minmax(0, 1fr); }
+.rail:has(> .plan-view:not([hidden])) > .story { display: none; }
+.rail:has(> .plan-view:not([hidden])) > .dock { max-height: 30vh; }
+.rail > .plan-view { grid-row: 3; }
 .plan-view { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-height: 0; border-top: var(--hair) solid var(--line); }
 .btn.plan-back { justify-self: start; margin: var(--sp-3) var(--sp-5); }
 .plan-body { display: grid; grid-template-columns: var(--plan-rail) minmax(0, 1fr); min-height: 0; }
@@ -465,8 +468,8 @@ h1 { margin: 0 0 var(--sp-4); }
 .plan-files { display: grid; grid-template-columns: var(--plan-part) minmax(0, 1fr); align-items: baseline; gap: var(--sp-4); margin: 0; font-size: var(--size-small); }
 .plan-files .part { color: var(--muted); font-weight: 600; overflow-wrap: anywhere; }
 .plan-files .list { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-2) var(--sp-4); min-width: 0; }
-.plan-new code { padding: 0 var(--sp-2); border-radius: var(--radius-small); color: var(--muted); outline: var(--hair) dashed var(--edge); outline-offset: calc(-1 * var(--hair)); }
-.plan-new .tag { margin-inline-start: var(--sp-2); color: var(--faint); font-size: var(--size-xs); font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
+.plan-files .plan-new code { padding: 0 var(--sp-2); border-radius: var(--radius-small); color: var(--muted); outline: var(--hair) dashed var(--edge); outline-offset: calc(-1 * var(--hair)); }
+.plan-files .plan-new .tag { margin-inline-start: var(--sp-2); color: var(--faint); font-size: var(--size-xs); font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
 .plan-moves { display: flex; gap: var(--sp-4); margin: 0; padding-top: var(--sp-5); border-top: var(--hair) solid var(--edge); }
 .plan-moves .next { margin-inline-start: auto; text-align: end; }
 .plan-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3) var(--sp-4); padding: var(--sp-4) var(--sp-5);
@@ -1427,10 +1430,11 @@ mark.drawer-line .drawer-n::before { content: "→ " / ""; color: var(--fg); }
 .plate.plan-dim > :is(.plate-open, .plate-marks, .zone-toggle), .actor.plan-dim { opacity: var(--brief-dim); }
 .plan-badges { position: absolute; left: var(--sp-4); top: calc(100% + var(--sp-5)); display: flex; gap: var(--sp-1); }
 .plate.zone .plan-badges { top: calc(100% + var(--sp-7) + var(--sp-2)); } /* under the zone's chips */
-.plan-num, .plan-new { min-width: var(--plan-badge); height: var(--plan-badge); padding: 0 var(--sp-2); border-radius: calc(var(--plan-badge) / 2); display: grid; place-items: center;
+.plan-badges > :is(.plan-num, .plan-new) { min-width: var(--plan-badge); height: var(--plan-badge); padding: 0 var(--sp-2); border-radius: calc(var(--plan-badge) / 2); display: grid; place-items: center;
                        font: 600 var(--size-xs) / 1 var(--mono); font-variant-numeric: tabular-nums; color: var(--muted); background: var(--raised); box-shadow: inset 0 0 0 var(--hair) var(--plate-edge); }
-.plan-num.on { color: var(--bg); background: var(--brief-light); box-shadow: none; }
-.plan-new { font-family: var(--font); letter-spacing: .04em; }
+.plan-badges > .plan-num.on { color: var(--bg); background: var(--brief-light); box-shadow: none; }
+/* Scoped to the badges: the plan view's new files are `.plan-new` too, a path and its tag on one line. */
+.plan-badges > .plan-new { font-family: var(--font); letter-spacing: .04em; }
 @media (forced-colors: active) {
   .plate.plan-lit { outline: var(--mark) solid Highlight; outline-offset: var(--halo); }
   .plan-num.on { outline: var(--mark) solid Highlight; }
