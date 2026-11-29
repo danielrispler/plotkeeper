@@ -15,14 +15,16 @@ Daniel typed this, so he wants the next release prepared (spec #512; `docs/studi
 5. **Worktree.** Create a worktree under `.claude/worktrees/` on a new branch `release-vX.Y.Z`, the agreed version, from `origin/main` (`git worktree add -b release-vX.Y.Z .claude/worktrees/release-vX.Y.Z origin/main`), and do the rest there.
 6. **Bump.** `node scripts/npm/release.mjs bump <patch|minor>`. It rewrites `npm/package.json`, `server/Cargo.toml` and `Cargo.lock` and prints the new version, which must be the agreed one. The script owns the version: leave those three files as it wrote them.
 7. **Changelog.** Insert the agreed section into `CHANGELOG.md` as `## X.Y.Z`, above the newest version's section and below the intro.
-8. **README.** Read the root `README.md` against the release's changes, and list each sentence a change made wrong, quoted, with the PR that made it wrong, or one line "README: no sentence contradicted". This goes into the PR body; leave the README unedited, since its wording is Daniel's.
+8. **README and site.** Read the root `README.md` and the landing page's copy in `site/index.html` against the release's changes, and for each list each sentence a change made wrong, quoted, with the PR that made it wrong, or one line "README: no sentence contradicted" (and "Site: no sentence contradicted"). This goes into the PR body; leave both unedited, since their wording is Daniel's. The site deploys on its own when a fix to `site/` merges (`.github/workflows/site.yml`), not with the release.
 9. **Check.** `npm ci`, then `npm run check` from the worktree root, until green. Its node test fails when `CHANGELOG.md` lacks the new version's section.
-10. **PR.** Commit as `Release vX.Y.Z`, push, and run the outside review as `AGENTS.md` says; a Release PR's diff gets `skipped: no risk match`, which is the PR's "Outside review" line. No correctness pass is needed: the diff has no Rust or TypeScript. Open the PR titled `Release vX.Y.Z` against `main`, its body written with `$pr`, holding the notes and the README list.
+10. **PR.** Commit as `Release vX.Y.Z`, push, and run the outside review as `AGENTS.md` says; a Release PR's diff gets `skipped: no risk match`, which is the PR's "Outside review" line. No correctness pass is needed: the diff has no Rust or TypeScript. Open the PR titled `Release vX.Y.Z` against `main`, its body written with `$pr`, holding the notes and the README and site lists.
 11. **Hand-off.** Your last message gives the PR link and, for after Daniel has merged it:
 
         gh workflow run release.yml --ref main -f publish=true
 
     The publish must run on the Release PR's own commit: when anything merges to `main` after it, the release commit guard fails the run ("main moved past the Release PR, run /release again").
+
+    It then names the tickets the publish unblocks: read each open `parked` issue (`gh issue list --label parked --state open`) and list those whose start condition is an npm release, each with its condition's check (such as #907's `npm view plotkeeper readme`), as "After the publish, unpark: …", or one line "No parked ticket waits on a release". Leave the labels alone: the publish has not run yet.
 
 ## Notes rule
 
