@@ -193,7 +193,14 @@ test("the needs-you toast carries the session's Open in <app> beside its main bu
   await new Promise((done) => setImmediate(done));
   assert.deepEqual(invoked, [["jump", { session: "b" }]]);
   assert.equal(page.get("toast").hidden, false, "the toast stays");
+  // The button goes while the keyboard's focus is on it: the focus moves to the toast's main button, never to the page.
+  const main = page.get("toast").find("button").find((b) => b.className.includes("toast-main"));
+  let focusedOn = null;
+  main.focus = () => (focusedOn = "main");
+  document.activeElement = jump;
   studio.listed = [blocked({ ...herdr, app: null })];
   showToast();
+  document.activeElement = null;
+  assert.equal(focusedOn, "main", "the focus was on the button that went");
   assert.deepEqual(buttons(), ["toast-main", "Dismiss"], "the button goes with the app");
 });
