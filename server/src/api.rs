@@ -384,7 +384,17 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
         )),
         "watch" => res(server_answer::watch(arg(a, "session")?, &app.watching)),
         "alive" => done!(server_answer::alive(&app.watching)),
-        "answer" => res(server_answer::answer(&app.core(), whole(a)?)),
+        "answer" => res(server_answer::answer(
+            &app.core(),
+            server_answer::Reply {
+                session: arg(a, "session")?,
+                nonce: arg(a, "nonce")?,
+                answers: arg(a, "answers")?,
+                decision: arg(a, "decision")?,
+                mode: arg(a, "mode")?,
+                message: arg(a, "message")?,
+            },
+        )),
         "projects" => out(app.projects.list()),
         "register_folder" => res(crate::register_folder(app, &arg::<String>(a, "folder")?)),
         "remove_project" => res(app

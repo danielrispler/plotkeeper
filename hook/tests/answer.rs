@@ -252,10 +252,8 @@ enum Then {
 /// file, if any, what happens, the hook's output and the reason of the `StudioWaitEnded` line it appends, if any.
 type PlanCase = (&'static str, Option<u32>, Then, Value, Option<&'static str>);
 
-/// #892: a plan waits at its permission request whenever plotkeeper's server runs, whether or not the page shows its
-/// session, until the card answers it, its ask goes, its deadline passes or the server stops.
-#[test]
-fn a_plan_at_its_permission_request_waits_in_the_background() {
+/// The cases of `a_plan_at_its_permission_request_waits_in_the_background`.
+fn plan_cases() -> [PlanCase; 9] {
     let me = std::process::id();
     let input = planned()["tool_input"].clone();
     // Approved, it sets the session's mode, explicitly even for "review edits" (#892, critic #11).
@@ -266,7 +264,7 @@ fn a_plan_at_its_permission_request_waits_in_the_background() {
     };
     let changed = json!({ "hookSpecificOutput": { "hookEventName": "PermissionRequest",
         "decision": { "behavior": "deny", "message": "Split the token check into its own step." } } });
-    let cases: [PlanCase; 9] = [
+    [
         ("no running file", None, Then::Nothing, Value::Null, None),
         (
             "a dead server pid",
@@ -326,8 +324,15 @@ fn a_plan_at_its_permission_request_waits_in_the_background() {
             Value::Null,
             Some("server_gone"),
         ),
-    ];
-    for (case, server, then, out, ended) in cases {
+    ]
+}
+
+/// #892: a plan waits at its permission request whenever plotkeeper's server runs, whether or not the page shows its
+/// session, until the card answers it, its ask goes, its deadline passes or the server stops.
+#[test]
+fn a_plan_at_its_permission_request_waits_in_the_background() {
+    let input = planned()["tool_input"].clone();
+    for (case, server, then, out, ended) in plan_cases() {
         let home = scratch(&format!("plan-{}", case.replace(' ', "-")));
         if let Some(pid) = server {
             serve(&home, pid);

@@ -108,16 +108,16 @@ pub fn alive(watching: &Mutex<Watching>) {
 /// (danielrispler/Falinks#478); for a plan (#892), `allow` with its `mode` or `deny` with Daniel's `message`.
 #[derive(Debug, serde::Deserialize)]
 pub struct Reply {
-    session: String,
-    nonce: String,
+    pub session: String,
+    pub nonce: String,
     #[serde(default)]
-    answers: Option<Value>,
+    pub answers: Option<Value>,
     #[serde(default)]
-    decision: Option<answer::Verdict>,
+    pub decision: Option<answer::Verdict>,
     #[serde(default)]
-    mode: Option<answer::PlanMode>,
+    pub mode: Option<answer::PlanMode>,
     #[serde(default)]
-    message: Option<String>,
+    pub message: Option<String>,
 }
 
 /// Writes Daniel's `reply` for the answer hook.
