@@ -135,66 +135,88 @@ function recordTools(ctx, r) {
 /** A step's input tokens, the size of its prompt: fresh, cache-read and cache-written, as Claude Code's context (#719). */
 const inputTokens = (tokens) => tokens && (tokens.input ?? 0) + (tokens.cache?.read ?? 0) + (tokens.cache?.write ?? 0);
 
+/** The pause before a stream that ended is subscribed again. */
+const RESUBSCRIBE_MS = 1000;
+
 /** The event stream's permission asks and turn starts and ends, of the sessions this instance's hooks saw: a
- * subagent's runs end under its top-level session, with its own reply and no model or context size. */
+ * subagent's runs end under its top-level session, with its own reply and no model or context size. A bad event is
+ * skipped, and a stream that ends while the plugin runs (`signal` not raised) is subscribed again after a pause. */
 async function recordEvents(ctx, r, signal) {
   const steps = ["session.step.started", "session.step.ended"];
   const types = ["session.execution.started", ...steps, "session.text.ended", "permission.asked", ...TURN_ENDS];
   types.push("session.inbox.enqueued", "session.inbox.delivered");
-  for await (const event of ctx.event.subscribe({ types, signal })) {
-    const data = event.data ?? {};
-    if (!r.seen(data.sessionID)) continue;
-    const top = await r.root(data.sessionID);
-    if (event.type === "permission.asked") {
-      // An ask can come before its call's start; it is sent once the call starts.
-      const id = data.source?.type === "tool" ? data.source.id : undefined;
-      const call = r.calls.get(id);
-      if (id && !call) r.asks.set(id, (started) => askLine(r, top, data, started));
-      else r.send(askLine(r, top, data, call ?? {}));
-      continue;
+  while (!signal.aborted) {
+    try {
+      for await (const event of ctx.event.subscribe({ types, signal })) {
+        try {
+          await recordEvent(r, event);
+        } catch {
+          // The same as `send`: one bad event is skipped, silently.
+        }
+      }
+    } catch {
+      // A subscription that fails is subscribed again, as one that ends is.
     }
-    const own = data.sessionID;
-    const child = top !== own;
-    // A background job's result reaches its parent's inbox when it ends, and is delivered into the turn that takes
-    // it: a wake-up it starts, or one running. Only a subagent's is sent; a shell, image, video or Code Mode job's
-    // names no one (`docs/studio/research/opencode-background-results.md`).
-    if (event.type === "session.inbox.enqueued") {
-      const metadata = data.item?.payload?.metadata;
-      const result = { subagent_session_id: metadata?.childID, state: metadata?.state };
-      if (!child && metadata?.source === "subagent" && metadata.childID) r.results.set(data.inboxID, result);
-      continue;
-    }
-    if (event.type === "session.inbox.delivered") {
-      const result = r.results.get(data.inboxID);
-      r.results.delete(data.inboxID);
-      if (result && r.waking.has(top)) r.waking.get(top).reported.push(result);
-      else if (result) r.send(r.line(event.type, top, { reported: [result] }));
-      continue;
-    }
-    const turn = r.turns.get(own) ?? { reply: "" };
-    r.turns.set(own, turn);
-    if (event.type === "session.execution.started") {
-      // A top-level turn with no prompt is a wake-up; a subagent's run is never sent. Its results are delivered
-      // before its first step.
-      const wakeUp = !child && !r.prompted.delete(top);
-      if (child || wakeUp) turn.reply = "";
-      if (!child) r.flush(top);
-      if (wakeUp) r.waking.set(top, r.line(event.type, top, { reported: [] }));
-    } else if (event.type === "session.step.started") {
-      turn.model = data.model?.id;
-      if (!child) r.flush(top);
-    }
-    // A subagent's steps count on its own turn, whose end sends no count: they are not the session's context. A step
-    // that names no tokens, or none at all, keeps the last count.
-    else if (event.type === "session.step.ended") turn.context = inputTokens(data.tokens) || turn.context;
-    else if (event.type === "session.text.ended") turn.reply = data.text ?? "";
-    else if (child) {
-      r.send(r.line(event.type, top, { last_assistant_message: turn.reply, ...r.subagent(top, own) }));
-      r.turns.delete(own);
-    } else {
-      const fields = { model: turn.model ?? null, last_assistant_message: turn.reply, context_tokens: turn.context ?? null };
-      r.send(r.line(event.type, top, fields));
-    }
+    await new Promise((resolve) => {
+      const timer = setTimeout(resolve, RESUBSCRIBE_MS);
+      signal.addEventListener("abort", () => (clearTimeout(timer), resolve(undefined)), { once: true });
+    });
+  }
+}
+
+async function recordEvent(r, event) {
+  const data = event.data ?? {};
+  if (!r.seen(data.sessionID)) return;
+  const top = await r.root(data.sessionID);
+  if (event.type === "permission.asked") {
+    // An ask can come before its call's start; it is sent once the call starts.
+    const id = data.source?.type === "tool" ? data.source.id : undefined;
+    const call = r.calls.get(id);
+    if (id && !call) r.asks.set(id, (started) => askLine(r, top, data, started));
+    else r.send(askLine(r, top, data, call ?? {}));
+    return;
+  }
+  const own = data.sessionID;
+  const child = top !== own;
+  // A background job's result reaches its parent's inbox when it ends, and is delivered into the turn that takes
+  // it: a wake-up it starts, or one running. Only a subagent's is sent; a shell, image, video or Code Mode job's
+  // names no one (`docs/studio/research/opencode-background-results.md`).
+  if (event.type === "session.inbox.enqueued") {
+    const metadata = data.item?.payload?.metadata;
+    const result = { subagent_session_id: metadata?.childID, state: metadata?.state };
+    if (!child && metadata?.source === "subagent" && metadata.childID) r.results.set(data.inboxID, result);
+    return;
+  }
+  if (event.type === "session.inbox.delivered") {
+    const result = r.results.get(data.inboxID);
+    r.results.delete(data.inboxID);
+    if (result && r.waking.has(top)) r.waking.get(top).reported.push(result);
+    else if (result) r.send(r.line(event.type, top, { reported: [result] }));
+    return;
+  }
+  const turn = r.turns.get(own) ?? { reply: "" };
+  r.turns.set(own, turn);
+  if (event.type === "session.execution.started") {
+    // A top-level turn with no prompt is a wake-up; a subagent's run is never sent. Its results are delivered
+    // before its first step.
+    const wakeUp = !child && !r.prompted.delete(top);
+    if (child || wakeUp) turn.reply = "";
+    if (!child) r.flush(top);
+    if (wakeUp) r.waking.set(top, r.line(event.type, top, { reported: [] }));
+  } else if (event.type === "session.step.started") {
+    turn.model = data.model?.id;
+    if (!child) r.flush(top);
+  }
+  // A subagent's steps count on its own turn, whose end sends no count: they are not the session's context. A step
+  // that names no tokens, or none at all, keeps the last count.
+  else if (event.type === "session.step.ended") turn.context = inputTokens(data.tokens) || turn.context;
+  else if (event.type === "session.text.ended") turn.reply = data.text ?? "";
+  else if (child) {
+    r.send(r.line(event.type, top, { last_assistant_message: turn.reply, ...r.subagent(top, own) }));
+    r.turns.delete(own);
+  } else {
+    const fields = { model: turn.model ?? null, last_assistant_message: turn.reply, context_tokens: turn.context ?? null };
+    r.send(r.line(event.type, top, fields));
   }
 }
 
