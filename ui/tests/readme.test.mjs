@@ -39,10 +39,10 @@ test("the link finder reads links, images, and nested badges and skips URLs, anc
   assert.deepEqual(relativeLinks(text), ["pic.png", "docs/x.md", "LICENSE"]);
 });
 
-test("the README shows the three pictures", () => {
+test("the README shows four pictures, one of them the GIF", () => {
   const shown = [...readme.matchAll(/!\[[^\]]*\]\(([^)\s]+)\)/g)].map((match) => match[1]);
-  const pictures = shown.filter((target) => target.startsWith("docs/studio/assets/readme/") && target.endsWith(".png"));
-  assert.equal(new Set(pictures).size, 3);
+  const pictures = shown.filter((target) => target.startsWith("docs/studio/assets/readme/") && /\.(png|gif)$/.test(target));
+  assert.equal(new Set(pictures).size, 4);
 });
 
 test("rewriteReadmeForNpm rewrites relative images, doc links, and nested badge links to absolute GitHub URLs", () => {
