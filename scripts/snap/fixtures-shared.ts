@@ -11,7 +11,7 @@ export const session = (id: string, name: string, state: SessionState, extra: Pa
     model: null, cwd: `/w/plotkeeper/.claude/worktrees/${id}`, project: "/w/plotkeeper", folder_name: id, name, prompt_name: null,
     resume_id: id, permission_mode: null, cleared: [], landed: false, last_step: null,
     started_at: now - 3600e3, last_event_at: now - 60e3, turn_span: null, step_span: null, state, agents: [], asker: null,
-    prompts: [], turns: [], since_looked: { turns: 0, files: 0, passed: 0, failed: 0, ran: 0 }, questions: [], blocked_commands: [], returned: null,
+    prompts: [], turns: [], since_looked: { turns: 0, files: 0, passed: 0, failed: 0, ran: 0 }, questions: [], stopped_waiting: [], blocked_commands: [], returned: null,
     transcript: { intention: null, steps_ago: 0, responses: [], unavailable: null, context: null, branch: null, model: null, effort: null },
     identity: { issue: null, branch: null, pr: null, worktree: "", name },
     work: { kind: null, phases: [], agent_ms: 0, estimate: { range: null, depends_on_you: false } },

@@ -1,7 +1,8 @@
 // Answering from the card (danielrispler/Falinks#461, decision 16). While a session's view shows and the window is
-// visible, the server watches it, so the answer hook waits for the card; the server sends the session's
-// open request in its read loop (danielrispler/Falinks#569), and the answer echoes its nonce. The hook waits only while the
-// request's card shows: a question asked in a view that is not shown is handed to the terminal.
+// visible, the server watches it and sends the session's open requests, every one, in its read loop
+// (danielrispler/Falinks#569, #892), and an answer echoes its request's nonce. The hook waits for a plan or a question
+// while plotkeeper runs, and for any other tool's permission only while its session's view shows (D5). A request made
+// at the permission request names no call id, so a card takes the request of its call's tool, input and agent.
 
 import { failure, invoke, listen } from "./dom.js";
 import { studio } from "./state.js";
@@ -19,23 +20,37 @@ export const cardShown = (ask: Ask, agent: string | null) =>
  */
 export type Reply = { answers: Record<string, string | string[]> } | { decision: "allow" | "deny" } | null;
 
-let current: { session: string; ask: Ask } | null = null;
+let current: { session: string; asks: Ask[] } | null = null;
 let redraw = () => {};
-// The request last answered, which the server may still return until the hook takes the answer.
-let sent = "";
+// The requests answered, which the server may still send until their hooks take the answers.
+const sent = new Set<string>();
 
-/** The open request for `question`, if the card can answer it. */
-export const askFor = (question: Question) =>
-  current?.ask.tool_use_id === question.tool_use_id ? current.ask : null;
+// A JSON value with every object's keys in order, so two values compare by their text whatever order they came in.
+const canonical = (value: unknown): unknown => {
+  if (Array.isArray(value)) return value.map(canonical);
+  if (value === null || typeof value !== "object") return value;
+  // A fresh array, so sorting it in place changes nothing else.
+  const entries = Object.entries(value).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return Object.fromEntries(entries.map(([key, item]) => [key, canonical(item)]));
+};
+const same = (a: unknown, b: unknown) => JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
 
-/** The open plan or permission request, if any (danielrispler/Falinks#478): the core keeps no question for either. */
-export const openDecision = () =>
-  current !== null && askKind(current.ask.tool_name) !== "question" ? current.ask : null;
+/** The open request for `question`, if the card can answer it: the question's tool, its questions and its agent (#892). */
+export const askFor = (question: Pick<Question, "questions" | "agent">) =>
+  current?.asks.find(
+    (ask) =>
+      askKind(ask.tool_name) === "question" &&
+      (ask.agent_id ?? null) === question.agent &&
+      same(ask.tool_input.questions, question.questions),
+  ) ?? null;
+
+/** The open plan and permission requests, oldest first (danielrispler/Falinks#478): the core keeps no question for either. */
+export const openDecisions = () => current?.asks.filter((ask) => askKind(ask.tool_name) !== "question") ?? [];
 
 const watch = (session: string | null) =>
   invoke("watch", { session }).catch((e: unknown) => {
     failure("watch")(e);
-    return null;
+    return [];
   });
 
 // The view watched last, so a redraw of the same one asks the server nothing.
@@ -50,54 +65,48 @@ const shown = () => {
   return { session, agent: selection?.agent ?? null };
 };
 
-// Docks `ask`, the shown session's open request, or undocks when it is null.
-async function take(ask: Ask | null) {
+// Docks `asks`, the shown session's open requests whose cards show in the view and that were not answered here.
+function take(asks: Ask[]) {
   const { session, agent } = shown();
-  if (ask !== null && !cardShown(ask, agent)) {
-    // Its card is not shown, so stop watching: the hook hands the call to the terminal at once. Watch
-    // again once the hook, which looks every 100 ms, has let go, so the view's next request docks.
-    await watch(null);
-    watched = "";
-    setTimeout(rewatch, 300);
-    ask = null;
-  }
-  const next = session !== null && ask !== null && ask.nonce !== sent ? { session, ask } : null;
-  if (next?.ask.nonce === current?.ask.nonce) return;
+  for (const nonce of sent) if (!asks.some((ask) => ask.nonce === nonce)) sent.delete(nonce);
+  const open = asks.filter((ask) => cardShown(ask, agent) && !sent.has(ask.nonce));
+  const next = session !== null && open.length > 0 ? { session, asks: open } : null;
+  const nonces = (asked: typeof current) => asked?.asks.map((ask) => ask.nonce).join() ?? "";
+  if (nonces(next) === nonces(current) && next?.session === current?.session) return;
   current = next;
   redraw();
 }
 
 /**
  * Tells the server which session's view shows, when that changed (danielrispler/Falinks#569): the server keeps the
- * heartbeat and sends the session's open request as an `ask` event, with no poll here.
+ * heartbeat and sends the session's open requests as an `ask` event, with no poll here.
  */
 export async function rewatch() {
   const { session, agent } = shown();
   const key = JSON.stringify([session, agent]);
   if (key === watched) return;
   watched = key;
-  await take(await watch(session));
+  take(await watch(session));
 }
 
 export function startWatching(draw: () => void) {
   redraw = draw;
-  listen<Ask | null>("ask", (ask) => {
-    take(ask).catch(failure("ask"));
-  });
+  listen<Ask[]>("ask", (asks) => take(asks));
   document.addEventListener("visibilitychange", rewatch);
   rewatch().catch(failure("watch"));
-  // Shows the server the window is alive, so a frozen window lets the hook hand a question to the
-  // terminal within seconds (danielrispler/Falinks#569). It asks for nothing; the open request still comes as an event.
+  // Shows the server the window is alive, so a frozen window lets the hook hand a permission to the
+  // terminal within seconds (danielrispler/Falinks#569). It asks for nothing; the open requests still come as an event.
   setInterval(() => {
     if (document.visibilityState === "visible") invoke("alive").catch(() => {});
   }, 1000);
 }
 
 export async function sendAnswer(ask: Ask, reply: Reply) {
-  if (current?.ask.nonce !== ask.nonce) return;
+  if (!current?.asks.some((open) => open.nonce === ask.nonce)) return;
   const { session } = current;
-  sent = ask.nonce;
-  current = null;
+  sent.add(ask.nonce);
+  const left = current.asks.filter((open) => open.nonce !== ask.nonce);
+  current = left.length > 0 ? { session, asks: left } : null;
   redraw();
   const args = { session, nonce: ask.nonce, answers: null, decision: null, ...reply };
   await invoke("answer", args).catch(failure("answer", "error"));

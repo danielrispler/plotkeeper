@@ -432,13 +432,13 @@ impl Follower {
     }
 }
 
-/// Sends the open answer request when it changed. The open request goes
+/// Sends the watched session's open answer requests, every one (#892), when they changed. They go
 /// in the same pass as the list that shows "needs you" (danielrispler/Falinks#569).
 fn emit_watched(app: &App) {
     if let Ok(data) = crate::answer::data()
-        && let Some(ask) = app.watching().pass(&data, studio_hook::answer::now_ms())
+        && let Some(asks) = app.watching().pass(&data, studio_hook::answer::now_ms())
     {
-        app.events.emit("ask", serde_json::to_value(ask).unwrap());
+        app.events.emit("ask", asks);
     }
 }
 

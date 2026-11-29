@@ -78,39 +78,80 @@ fn a_question_and_a_plan_answered_in_the_terminal_leave_the_open_list_for_the_hi
     );
 }
 
+/// `line` with `planFilePath` added to its plan's input, as Claude Code 2.1.326 sends a plan's permission request
+/// (#892, the grilling's round-2 logs).
+fn with_plan_file(line: &str) -> String {
+    let mut event: Value = serde_json::from_str(line).unwrap();
+    event["tool_input"]["planFilePath"] =
+        "/Users/danielrispler/.claude/plans/fix-readme-install.md".into();
+    event.to_string()
+}
+
+/// A card's answer is matched to its call by tool, input and agent, so an answer asked at the permission request,
+/// which names no call id (#892), and a plan whose input there carries `planFilePath` are the card's too, recorded
+/// under the call's own id; as is an answer from a log of the hook's `PreToolUse` wait.
 #[test]
 fn a_question_and_a_plan_answered_on_the_card_are_the_cards() {
     let lines: Vec<&str> = include_str!("fixtures/ask-then-plan.jsonl")
         .lines()
         .collect();
-    let answer = card_answer(
-        lines[1],
-        json!({"answers": {"Which README section should I fix?": "Install"}}),
-    );
-    let rejected = card_answer(lines[11], json!({"decision": "deny"}));
-    let mut log = vec![lines[0], lines[1], &answer, lines[4]];
-    log.extend(&lines[5..12]);
-    log.push(&rejected);
-    let studio = replayed(&log);
+    let plan_request = with_plan_file(lines[12]);
+    // Each case: the lines the question's and the plan's card answers were asked at.
+    let cases: [(&str, &str, &str); 2] = [
+        ("asked at PreToolUse", lines[1], lines[11]),
+        ("asked at PermissionRequest", lines[2], &plan_request),
+    ];
+    for (case, question_asked, plan_asked) in cases {
+        let answer = card_answer(
+            question_asked,
+            json!({"answers": {"Which README section should I fix?": "Install"}}),
+        );
+        let rejected = card_answer(plan_asked, json!({"decision": "deny"}));
+        let mut log = vec![lines[0], lines[1], lines[2], &answer, lines[4]];
+        log.extend(&lines[5..12]);
+        log.push(&rejected);
+        let studio = replayed(&log);
 
-    assert_eq!(
-        history(&studio, ASKER),
-        [
-            (
-                "AskUserQuestion".into(),
-                json!({"Which README section should I fix?": "Install"}),
-                1_793_262_013_905,
-                Source::Card
-            ),
-            // A rejected plan may get no result, so the card's answer is the record.
-            (
-                "ExitPlanMode".into(),
-                json!("deny"),
-                1_793_262_052_411,
-                Source::Card
-            ),
-        ]
-    );
+        let rejected_at = 1
+            + serde_json::from_str::<Value>(plan_asked).unwrap()["studio_received_ms"]
+                .as_u64()
+                .unwrap();
+        assert_eq!(
+            history(&studio, ASKER),
+            [
+                (
+                    "AskUserQuestion".into(),
+                    json!({"Which README section should I fix?": "Install"}),
+                    1_793_262_013_905,
+                    Source::Card
+                ),
+                // A rejected plan may get no result, so the card's answer is the record.
+                (
+                    "ExitPlanMode".into(),
+                    json!("deny"),
+                    rejected_at,
+                    Source::Card
+                ),
+            ],
+            "{case}"
+        );
+        let calls: Vec<&str> = (studio.session(ASKER).unwrap().decisions.iter())
+            .map(|d| d.call.as_str())
+            .collect();
+        assert_eq!(
+            calls,
+            [
+                "toolu_01Ae3Qw7Zr5Ty9Ui1Op4As6D",
+                "toolu_01Qa4Ws6Ed8Rf0Tg2Yh4Uj6I"
+            ],
+            "{case}"
+        );
+        assert_eq!(
+            studio.session(ASKER).unwrap().state,
+            studio_core::State::Running,
+            "{case}"
+        );
+    }
 }
 
 #[test]

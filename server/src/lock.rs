@@ -1,6 +1,6 @@
 //! One plotkeeper per data folder (danielrispler/plotkeeper#325): a lock file the running one holds, and a file beside it with
-//! the port and token it serves on, so a second start can open the browser on the first, and its version, so a second
-//! start of another version can say so (#439). The holder also keeps the page's token in a `token` file there, across starts
+//! the port and token it serves on, so a second start can open the browser on the first, its version, so a second
+//! start of another version can say so (#439), and its pid, so the answer hook waits only while it runs (#892). The holder also keeps the page's token in a `token` file there, across starts
 //! (spec #873).
 
 use std::{
@@ -13,7 +13,7 @@ use std::{
 };
 
 const LOCK: &str = "plotkeeper.lock";
-const RUNNING: &str = "plotkeeper.running.json";
+const RUNNING: &str = studio_hook::answer::RUNNING_FILE;
 const TOKEN: &str = "token";
 
 /// The lock of the data folder, held while this value lives.
@@ -128,12 +128,14 @@ impl Held {
         Ok(token)
     }
 
-    /// Says where this plotkeeper serves and its version, for a second start. The file is for its owner only: it holds
-    /// the token.
+    /// Says where this plotkeeper serves and its version, for a second start, and its pid, which the answer hook waits on
+    /// while it lives (#892). The file is for its owner only: it holds the token.
     pub fn publish(&self, port: u16, token: &str) -> io::Result<()> {
         let version = env!("CARGO_PKG_VERSION");
+        let pid = std::process::id();
         let text =
-            serde_json::json!({ "port": port, "token": token, "version": version }).to_string();
+            serde_json::json!({ "port": port, "token": token, "version": version, "pid": pid })
+                .to_string();
         write_private(&self.running, &text)
     }
 }

@@ -7,14 +7,18 @@
  * permission request, which names no call (danielrispler/Falinks#478). `agent_id` is the asking subagent's, null for the
  * session's own agent.
  */
+/** An open request of the answer hook (`studio_hook::answer`), one per call (#892): it names no call id. */
 export type Ask = {
   nonce: string;
   hook_event_name: string;
   tool_name: string;
-  tool_use_id: string | null;
   tool_input: Record<string, unknown>;
   agent_id: string | null;
+  asked_ms: number;
 };
+
+/** A call that asks Daniel, as an ask names it: the core's `AskedCall`. */
+export type AskedCall = { tool: string; input: Record<string, unknown>; agent: string | null };
 
 /** What Ask is opened on: the core's `Anchor`. */
 export type Anchor =
@@ -213,6 +217,8 @@ export type Session = {
   prompts: Prompt[];
   turns: Turn[];
   questions: Question[];
+  // Its open plans and questions whose answer hook stopped waiting for the card (#892): "Timed out".
+  stopped_waiting: AskedCall[];
   // Its blocked commands, in block order.
   blocked_commands: BlockedCommand[];
   // "worker <name> returned", after a wake-up until its next step or Daniel's next prompt.
@@ -922,7 +928,7 @@ export interface Commands {
   turn_file_hunk: { args: { session: string; turn: number; root: string; path: string; from?: string | null; all?: boolean | null }; reply: Hunk | null };
   turn_reply: { args: { id: string; index: number }; reply: string | null };
   turn_summary: { args: { id: string }; reply: TurnSummary | null };
-  watch: { args: { session?: string | null }; reply: Ask | null };
+  watch: { args: { session?: string | null }; reply: Ask[] };
   wired: { args: None; reply: boolean };
   writer_notice: { args: None; reply: string | null };
   writers: { args: None; reply: Writers };

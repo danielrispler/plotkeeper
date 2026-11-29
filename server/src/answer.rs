@@ -1,10 +1,10 @@
 //! Answering from the card (danielrispler/Falinks#461, decision 16): the shell's side of the answer hook's files
 //! (`studio_hook::answer`). The window calls `watch` when the session whose view shows changes; each
 //! pass of the read loop then keeps the watching file's heartbeat fresh and sends that session's open
-//! request as an `ask` event when it changes, in the same pass as the session list (danielrispler/Falinks#569). The
-//! window calls `alive` every second, and the heartbeat stops once it has been silent for
-//! `STALE_MS`, so a frozen window hands the question to the terminal. `answer` writes the reply that
-//! echoes the request's nonce.
+//! requests, every one of them, oldest first (#892), as an `ask` event when they change, in the same pass as the
+//! session list (danielrispler/Falinks#569). The window calls `alive` every second, and the heartbeat stops once it
+//! has been silent for `STALE_MS`, so a frozen window hands a permission to the terminal; a plan or a question waits
+//! on while the server runs. `answer` writes the reply that echoes the request's nonce.
 
 use serde_json::{Value, json};
 use std::{
@@ -20,23 +20,23 @@ pub fn data() -> Result<PathBuf, String> {
     ))
 }
 
-/// The session whose view the window shows, and its open request as last sent.
+/// The session whose view the window shows, and its open requests as last sent.
 #[derive(Default)]
 pub struct Watching {
     session: Option<String>,
-    ask: Value,
+    asks: Value,
     /// When the window last showed life, by `watch` or `alive`.
     alive_ms: u64,
 }
 
 impl Watching {
-    /// Watches `session`, or none, and returns its open request, if any.
-    pub fn watch(&mut self, data: &Path, session: Option<String>) -> Option<Value> {
+    /// Watches `session`, or none, and returns its open requests.
+    pub fn watch(&mut self, data: &Path, session: Option<String>) -> Value {
         self.session = session.filter(|s| answer::is_file_safe(s));
-        self.ask = Value::Null;
+        self.asks = Value::Null;
         let now = answer::now_ms();
         self.alive(now);
-        self.pass(data, now).filter(|ask| !ask.is_null())
+        self.pass(data, now).unwrap_or_default()
     }
 
     /// The window showed life at `now`.
@@ -45,8 +45,7 @@ impl Watching {
     }
 
     /// One pass of the read loop at `now`: refreshes the heartbeat, or removes the watching file when
-    /// the window has been silent for `STALE_MS`, and returns the open
-    /// request (`null` for none) when it changed.
+    /// the window has been silent for `STALE_MS`, and returns the open requests, a list, when they changed.
     pub fn pass(&mut self, data: &Path, now: u64) -> Option<Value> {
         let watching = answer::watching_file(data);
         let silent = now.saturating_sub(self.alive_ms) > answer::STALE_MS;
@@ -59,23 +58,41 @@ impl Watching {
                 log::warn!("keep watching: {e}");
             }
         }
-        let ask = match &self.session {
-            None => Value::Null,
-            Some(session) => fs::read_to_string(answer::ask_file(data, session))
-                .ok()
-                .and_then(|text| serde_json::from_str(&text).ok())
-                .unwrap_or_default(),
+        let asks = match &self.session {
+            None => Vec::new(),
+            Some(session) => asks(data, session),
         };
-        (ask != self.ask).then(|| {
-            self.ask = ask.clone();
-            ask
+        let asks = Value::from(asks);
+        (asks != self.asks).then(|| {
+            self.asks = asks.clone();
+            asks
         })
     }
 }
 
+/// Every open request of `session`, oldest first: each `<nonce>.json` in its folder, leaving out the answers and the
+/// hook's temp files.
+fn asks(data: &Path, session: &str) -> Vec<Value> {
+    let Ok(entries) = fs::read_dir(answer::asks_dir(data, session)) else {
+        return Vec::new();
+    };
+    let mut asks: Vec<Value> = entries
+        .filter_map(|entry| {
+            let path = entry.ok()?.path();
+            let name = path.file_name()?.to_str()?;
+            let ask = name.ends_with(".json")
+                && !name.ends_with(".answer.json")
+                && !name.starts_with('.');
+            ask.then(|| serde_json::from_str(&fs::read_to_string(&path).ok()?).ok())?
+        })
+        .collect();
+    asks.sort_by_key(|ask: &Value| (ask["asked_ms"].as_u64(), ask["nonce"].to_string()));
+    asks
+}
+
 /// The window shows `session`'s view, or none (`None`, also while the window is hidden). Returns the
-/// session's open request, if any.
-pub fn watch(session: Option<String>, watching: &Mutex<Watching>) -> Result<Option<Value>, String> {
+/// session's open requests.
+pub fn watch(session: Option<String>, watching: &Mutex<Watching>) -> Result<Value, String> {
     Ok(watching.lock().unwrap().watch(&data()?, session))
 }
 
@@ -96,6 +113,10 @@ pub fn answer(
     if !answer::is_file_safe(&session) {
         return Err("not a session id".into());
     }
+    // The nonce names the answer's file (#892).
+    if !answer::is_file_safe(&nonce) {
+        return Err("not a request's nonce".into());
+    }
     let mut reply = json!({ "nonce": nonce });
     if let Some(answers) = answers {
         reply["answers"] = answers;
@@ -103,7 +124,7 @@ pub fn answer(
     if let Some(decision) = decision {
         reply["decision"] = json!(decision);
     }
-    answer::write_private(&answer::answer_file(&data()?, &session), &reply)
+    answer::write_private(&answer::answer_file(&data()?, &session, &nonce), &reply)
         .map_err(|e| e.to_string())
 }
 
@@ -113,26 +134,48 @@ mod tests {
     use serde_json::{Value, json};
     use studio_hook::answer;
 
-    /// danielrispler/Falinks#569: the read loop's pass that reads the request carries it to the window, so a question
-    /// docks within the loop's delay; a pass with nothing new sends nothing.
+    /// danielrispler/Falinks#569: the read loop's pass that reads the requests carries them to the window, so a question
+    /// docks within the loop's delay; a pass with nothing new sends nothing. Every ask of the session is sent, oldest
+    /// first, so a second ask does not hide the first (#892).
     #[test]
-    fn a_pass_sends_the_watched_sessions_request_once_it_appears() {
+    fn a_pass_sends_every_request_of_the_watched_session_once_it_appears() {
         let data = tempfile::tempdir().unwrap();
+        let ask_in = |session: &str, nonce: &str, at: u64| {
+            let ask = json!({ "nonce": nonce, "tool_name": "AskUserQuestion", "asked_ms": at });
+            answer::write_private(&answer::ask_file(data.path(), session, nonce), &ask).unwrap();
+            ask
+        };
         let mut watching = Watching::default();
-        assert_eq!(watching.watch(data.path(), Some("s1".into())), None);
+        assert_eq!(watching.watch(data.path(), Some("s1".into())), json!([]));
         assert!(answer::watched(data.path(), "s1"));
         assert_eq!(watching.pass(data.path(), answer::now_ms()), None);
 
-        let ask = json!({ "nonce": "n1", "tool_name": "AskUserQuestion" });
-        answer::write_private(&answer::ask_file(data.path(), "s1"), &ask).unwrap();
-
-        assert_eq!(watching.pass(data.path(), answer::now_ms()), Some(ask));
-        assert_eq!(watching.pass(data.path(), answer::now_ms()), None);
-
-        std::fs::remove_file(answer::ask_file(data.path(), "s1")).unwrap();
+        let first = ask_in("s1", "n1", 2);
         assert_eq!(
             watching.pass(data.path(), answer::now_ms()),
-            Some(Value::Null)
+            Some(json!([first]))
+        );
+        assert_eq!(watching.pass(data.path(), answer::now_ms()), None);
+
+        // An earlier ask, an answer file beside it and another session's ask.
+        let earlier = ask_in("s1", "n0", 1);
+        let answer = json!({ "nonce": "n1", "decision": "allow" });
+        answer::write_private(&answer::answer_file(data.path(), "s1", "n1"), &answer).unwrap();
+        ask_in("s2", "n2", 3);
+        assert_eq!(
+            watching.pass(data.path(), answer::now_ms()),
+            Some(json!([earlier, first]))
+        );
+        assert_eq!(
+            watching.watch(data.path(), Some("s1".into())),
+            json!([earlier, first])
+        );
+
+        std::fs::remove_file(answer::ask_file(data.path(), "s1", "n0")).unwrap();
+        std::fs::remove_file(answer::ask_file(data.path(), "s1", "n1")).unwrap();
+        assert_eq!(
+            watching.pass(data.path(), answer::now_ms()),
+            Some(json!([]))
         );
     }
 
@@ -160,17 +203,16 @@ mod tests {
         watching.watch(data.path(), Some("s1".into()));
         let input = json!({ "questions": [{ "question": "Which base?", "options": [] }] });
         let call = json!({ "tool_name": "AskUserQuestion", "tool_use_id": "toolu_ask",
-            "tool_input": input, "prompt_id": "p-1" });
+            "tool_input": input.clone(), "prompt_id": "p-1" });
 
-        let ask =
-            json!({ "nonce": "n1", "tool_name": "AskUserQuestion", "tool_use_id": "toolu_ask" });
-        answer::write_private(&answer::ask_file(data.path(), "s1"), &ask).unwrap();
+        let ask = json!({ "nonce": "n1", "tool_name": "AskUserQuestion", "tool_input": input });
+        answer::write_private(&answer::ask_file(data.path(), "s1", "n1"), &ask).unwrap();
         studio.apply(&line("PreToolUse", 3_000, call));
         let sent = watching.pass(data.path(), answer::now_ms());
 
         let state = studio.session("s1").unwrap().state;
         assert_eq!(state, studio_core::State::NeedsYou);
-        assert_eq!(sent, Some(ask));
+        assert_eq!(sent, Some(json!([ask])));
     }
 
     /// danielrispler/Falinks#569: the read loop keeps the heartbeat only while the window shows life, so a frozen window

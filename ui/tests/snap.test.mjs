@@ -81,7 +81,10 @@ test("railNeeds: the session needs you, with a question docked", () => {
   assert.equal(s.state, "needs_you");
   assert.ok(s.asker);
   assert.equal(s.questions[0].answer, "open");
-  assert.equal(f.watch.tool_name, "AskUserQuestion");
+  // The answer hook's request for that question, which matches it by its questions (#892).
+  assert.equal(f.watch.length, 1);
+  assert.equal(f.watch[0].tool_name, "AskUserQuestion");
+  assert.deepEqual(f.watch[0].tool_input.questions, s.questions[0].questions);
 });
 
 test("railIdle: an idle session with five turns and its brief", () => {

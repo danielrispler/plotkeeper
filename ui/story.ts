@@ -9,7 +9,7 @@ import { modelLine, reports } from "./capabilities.js";
 import { logo, logoKey, noContextNote } from "./logos.js";
 import { age, code, cut, element, failure, glyphOnly, hint, invoke, keepOnly, keyed, patch, pressable, prose, revealsOnOpen, text, unhint, unseenWords } from "./dom.js";
 import { askAnchor, asked } from "./ask.js";
-import { askFor, openDecision } from "./answer.js";
+import { askFor, openDecisions } from "./answer.js";
 import { rendered, renderedInline } from "./markdown.js";
 import { drawSidebar } from "./list.js";
 import { agentState, sessionName, showsLanded } from "./list-model.js";
@@ -84,7 +84,7 @@ function showHeader(session: Session, agent: Subagent | null) {
   element("state").textContent = agent === null && showsLanded(state, session.landed) ? "Landed" : label;
   element("state").dataset.state = state;
   const open = session.questions.filter((question) => question.agent === (agent?.id ?? null));
-  cut(element("block"), (state === "needs_you" ? blockKind(open, openDecision()) : null) ?? "");
+  cut(element("block"), (state === "needs_you" ? blockKind(open, openDecisions()) : null) ?? "");
   // A subagent runs in its session's mode.
   element("mode").textContent = reports(session, "permission_mode") ? modeText(session.permission_mode) : "";
   // The agent's logo, titled with its model line when it has one (#158); agy's keeps its note that it has no context size.
@@ -258,10 +258,11 @@ export function historyElement(session: string, entry: HistoryEntry): HTMLElemen
 }
 
 /**
- * The kind of block a session needs Daniel for: a question, else a plan or permission by its tool; null when
- * none is open.
+ * The kind of block a session needs Daniel for: the first open plan or permission request by its tool, else a question;
+ * null when none is open.
  */
-export function blockKind(questions: Pick<Question, "answer">[], decision: Pick<Ask, "tool_name"> | null): AskKind | null {
+export function blockKind(questions: Pick<Question, "answer">[], decisions: Pick<Ask, "tool_name">[]): AskKind | null {
+  const [decision] = decisions;
   if (decision) return askKind(decision.tool_name);
   return questions.some((question) => question.answer === "open") ? "question" : null;
 }
@@ -855,17 +856,17 @@ function drawDock({ session, agent: id }: Selection) {
   showQuestions(reports(session, "asks") ? session.questions.filter((question) => question.agent === (agent?.id ?? null)) : []);
 }
 
-// The open question of the viewed agent, docked at the top of the rail, newest first; a plan or a
-// permission the answer hook waits on docks too, whichever agent asks (danielrispler/Falinks#478). A question never
+// The open question of the viewed agent, docked at the top of the rail, newest first; every plan or
+// permission the answer hook waits on docks too, whichever agent asks (danielrispler/Falinks#478, #892). A question never
 // answered shows in its turn; an answered one is in the decision history (danielrispler/Falinks#479). The dock is drawn again
 // only when what it shows changed (spec #661), so a choice on its way stays under the pointer.
 let docked = "";
 function showQuestions(questions: Question[]) {
   const open = [...questions].reverse().filter((question) => question.answer === "open");
-  const decision = openDecision();
-  const shown = JSON.stringify([decision, open.map((question) => [question, askFor(question)])]);
+  const decisions = openDecisions();
+  const shown = JSON.stringify([decisions, open.map((question) => [question, askFor(question)])]);
   if (shown === docked) return;
-  const nodes = [...(decision ? [decisionElement(decision)] : []), ...open.map(questionElement)];
+  const nodes = [...decisions.map(decisionElement), ...open.map(questionElement)];
   element("dock").replaceChildren(...nodes);
   element("dock").hidden = nodes.length === 0;
   docked = shown;
