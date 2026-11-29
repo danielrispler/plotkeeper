@@ -23,13 +23,14 @@ use std::collections::BTreeMap;
 /// The name Copilot's hook entries pass (`--agent copilot`), which its lines carry.
 pub(crate) const COPILOT: &str = "copilot";
 
-/// What Copilot reports: its prompts, tool calls and turn ends. Its `permissionRequest` payload is
-/// not documented, so install does not wire it and nothing waits on Daniel; no reply text, model or
+/// What Copilot reports: its prompts, tool calls and turn ends, and its `notification`s, which say a
+/// permission prompt or a question waits on Daniel (#862). Its `permissionRequest` payload is
+/// not documented, so install does not wire it; no reply text, model or
 /// permission mode reach its hooks, so a turn's reply is read from its transcript (#369), which is
 /// read for nothing else. The hook maps its turns, so they have trees (#860).
 pub const CAPABILITIES: Capabilities = Capabilities {
     agent: COPILOT,
-    asks: false,
+    asks: true,
     background_tasks: false,
     replies: false,
     permission_mode: false,
@@ -68,6 +69,9 @@ struct Raw {
     /// When Copilot sent the event: ms from Copilot CLI, an ISO string from VS Code's agent (#423).
     #[serde(default)]
     timestamp: Value,
+    /// A `notification`'s kind: `permission_prompt`, `elicitation_dialog` or `agent_idle`.
+    #[serde(default, alias = "notificationType")]
+    notification_type: String,
     #[serde(default)]
     studio_received_ms: u64,
     studio_pid: Option<u32>,
@@ -176,6 +180,16 @@ fn adapt(raw: Raw) -> Event {
                 id,
                 failed: false,
             });
+        }
+        // Copilot shows a permission prompt or asks a question: it waits on Daniel until its call ends.
+        // `agent_idle`, and any kind not known, is not read: a pause alone is no ask (#862).
+        "notification" | "Notification" => {
+            if matches!(
+                raw.notification_type.as_str(),
+                "permission_prompt" | "elicitation_dialog"
+            ) {
+                happened.push(Happened::PermissionNotice);
+            }
         }
         "postToolUseFailure" | "PostToolUseFailure" => {
             let (tool, id) = call();

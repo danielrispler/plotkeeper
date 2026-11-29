@@ -18,13 +18,13 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// What agy reports. It has no permission or question hook, no background task ids, no last message
+/// What agy reports. Its question and permission tools wait on Daniel (#862); it has no background task ids, no last message
 /// on a stop, no permission mode and no call durations; its transcript carries no version
 /// (`agy --version` does). Its transcript's latest response gives the context size, and the hook
 /// maps its turns, so they have trees (#861).
 pub const CAPABILITIES: Capabilities = Capabilities {
     agent: "agy",
-    asks: false,
+    asks: true,
     background_tasks: false,
     replies: false,
     permission_mode: false,
@@ -258,7 +258,12 @@ impl Adapter {
         if hook == Hook::PreToolUse {
             if !conversation.done.contains(&step) {
                 conversation.open.insert(step.clone());
+                let asks = ASKING_TOOLS.contains(&name);
                 event.happened.push(Happened::ToolStart { tool, id: step });
+                // Its question and permission tools wait on Daniel until their `PostToolUse` (#862).
+                if asks {
+                    event.happened.push(Happened::PermissionNotice);
+                }
             }
         } else {
             conversation.open.remove(&step);
@@ -430,6 +435,9 @@ pub(crate) fn kind(name: &str) -> ToolKind {
         _ => ToolKind::Other,
     }
 }
+
+/// agy's tools that wait on Daniel.
+const ASKING_TOOLS: [&str; 2] = ["ask_question", "ask_permission"];
 
 pub(crate) fn tool_of(name: &str, args: &Value) -> Tool {
     let kind = kind(name);

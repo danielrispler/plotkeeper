@@ -244,16 +244,18 @@ fn a_line_the_adapter_does_not_map_is_no_drift() {
 }
 
 /// Cline's `ask_question` takes one `question` and its `options`, not the `questions` list the page's question cards
-/// read, and Cline reports no answer; so it is an ordinary call, not a question that waits on Daniel.
+/// read, and Cline reports no answer; so it is no question card, but a notice: Daniel is needed from the call's start
+/// to its end. `fixtures/cline/question.jsonl` is a real run (Cline CLI 3.0.76, #862): an interactive `cline -i`
+/// told to ask which word to put in `a.txt`, which Daniel answered after 13 s; its folder is written
+/// `/Users/me/work/ask`.
 #[test]
-fn an_ask_question_call_is_no_open_question() {
-    let call = json!({
-        "tool_name": "ask_question", "tool_use_id": "toolu_ask",
-        "tool_input": { "question": "Which file?", "options": ["a", "b"] },
-    });
-    let lines = [fixture()[0].to_owned(), changed(3, call)];
-    let studio = Studio::replayed(&lines);
-    let session = studio.session(HELLO).unwrap();
+fn an_ask_question_call_needs_you_until_it_ends_and_is_no_question_card() {
+    let lines: Vec<&str> = include_str!("fixtures/cline/question.jsonl").lines().collect();
+    let id = "1795948737001_dyjsm";
+    assert!(CLINE_CAPABILITIES.asks);
+    let asking = Studio::replayed(&lines[..4]);
+    let session = asking.session(id).unwrap();
     assert!(session.questions.is_empty(), "{:?}", session.questions);
-    assert_eq!(session.state, State::Running);
+    assert_eq!(session.state, State::NeedsYou);
+    assert_eq!(Studio::replayed(&lines).session(id).unwrap().state, State::YourTurn);
 }

@@ -11,7 +11,7 @@
 //! (`outcomes`), `toolStarted` (a call's real start, which only the hook reads, for the turn's trees: Cline runs
 //! every `beforeTool` of a batch before any of its tools), `afterModel` with the request's `input_tokens`, and `afterRun` with the run's status, its final text (`last_assistant_message`)
 //! and the text of its last message that has any (`last_text`). A run is a turn. Cline names no
-//! model to its plugins and reports no session start or end, nor any permission ask. A run whose
+//! model to its plugins and reports no session start or end, nor any permission ask; its `ask_question` call is a notice, as it waits on Daniel. A run whose
 //! `parent_agent_id` is set is a subagent's, which `spawn_agent` starts and waits for: its calls go
 //! under the session with its own id, its run's start is not the session's turn's, and its run's end
 //! ends the subagent (unverified: no real run of Cline's subagents was recorded). The tool names and inputs are those of a real run of Cline CLI 3.0.76
@@ -34,7 +34,7 @@ pub(crate) const CLINE: &str = "cline";
 /// session's context size, and the hook maps its turns, so they have trees (#859).
 pub const CAPABILITIES: Capabilities = Capabilities {
     agent: CLINE,
-    asks: false,
+    asks: true,
     background_tasks: false,
     replies: false,
     permission_mode: false,
@@ -130,8 +130,8 @@ fn kind(name: &str) -> ToolKind {
     match name {
         "editor" | "apply_patch" => ToolKind::Edit,
         "run_commands" => ToolKind::Command,
-        // Not `Question`: its input is one `question` with its `options`, not the `questions` list the page's
-        // question cards read, and Cline reports no answer to its plugins.
+        // `ask_question` is not `Question`: its input is one `question` with its `options`, not the `questions`
+        // list the page's question cards read, and Cline reports no answer to its plugins; `adapt` makes it a notice.
         "spawn_agent" => ToolKind::Spawn,
         _ => ToolKind::Other,
     }
@@ -211,10 +211,16 @@ fn adapt(raw: Raw) -> Event {
         }
         // A subagent's requests are not the session's context.
         "afterModel" if !subagent => happened.extend(raw.input_tokens.map(Happened::Context)),
-        "beforeTool" => happened.push(Happened::ToolStart {
-            tool: call(),
-            id: id.clone(),
-        }),
+        "beforeTool" => {
+            happened.push(Happened::ToolStart {
+                tool: call(),
+                id: id.clone(),
+            });
+            // Its `ask_question` waits on Daniel from its start to its end (#862).
+            if raw.tool_name == "ask_question" {
+                happened.push(Happened::PermissionNotice);
+            }
+        }
         "afterTool" => {
             let parts = raw.outcomes.as_deref().unwrap_or_default();
             let failed = parts.iter().find(|p| !p.success);

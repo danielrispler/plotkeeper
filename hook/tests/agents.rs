@@ -177,6 +177,7 @@ fn every_copilot_entry_names_copilot_and_its_event() {
     copilot.sort();
     let mut wired = [
         "agentStop",
+        "notification",
         "postToolUse",
         "postToolUseFailure",
         "preToolUse",

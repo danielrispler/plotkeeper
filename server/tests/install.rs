@@ -856,7 +856,9 @@ fn copilot_goes_through_copilot_plugin_and_never_opens_its_files() {
         serde_json::from_str(&fs::read_to_string(plugin.join("plugin.json")).unwrap()).unwrap();
     assert_eq!(manifest["name"], "plotkeeper");
     let hooks = commands(&plugin.join("hooks.json"));
-    assert_eq!(hooks.len(), 7, "{hooks:?}");
+    assert_eq!(hooks.len(), 8, "{hooks:?}");
+    // `notification` says a permission prompt or a question waits on Daniel (#862).
+    assert!(hooks.iter().any(|(_, c)| c.ends_with("--event notification")), "{hooks:?}");
     for (_, command) in hooks {
         let ours = format!(
             "\"{}/plotkeeper-hook\" --agent copilot --event ",
@@ -1756,7 +1758,10 @@ const RETRUST: &str = "run `/hooks` in Codex";
 
 #[test]
 fn a_start_rewires_only_the_wired_harnesses_whose_rendered_entries_changed() {
-    let machine = Machine::new(true, false).with_codex().with_cursor();
+    let machine = Machine::new(true, false)
+        .with_codex()
+        .with_cursor()
+        .with_copilot();
     machine.write(".codex/hooks.json", CODEX_OWN);
     machine.write(".cursor/hooks.json", CURSOR_OWN);
     machine.start(&["y"]);
@@ -1768,10 +1773,15 @@ fn a_start_rewires_only_the_wired_harnesses_whose_rendered_entries_changed() {
     as_an_older_template_left_it(&machine, ".cursor/hooks.json", "cursor", "afterFileEdit");
     set_fingerprint(&machine, "codex", Some("older"));
     set_fingerprint(&machine, "cursor", Some("older"));
+    // Copilot's plugin, as a build before its `notification` entry (#862) rendered it.
+    set_fingerprint(&machine, "copilot", Some("older"));
+    let copilot_calls = machine.calls("copilot").len();
 
     let text = machine.start(&[]);
 
     assert!(!text.contains(ASK), "{text}");
+    assert!(text.contains("plotkeeper: rewired Copilot"), "{text}");
+    assert!(machine.calls("copilot").len() > copilot_calls);
     assert!(text.contains("plotkeeper: rewired Codex"), "{text}");
     assert!(text.contains("plotkeeper: rewired Cursor"), "{text}");
     assert!(text.contains(RETRUST), "{text}");

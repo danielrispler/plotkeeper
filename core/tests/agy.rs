@@ -160,9 +160,9 @@ fn the_adapter_declares_what_it_reports_and_emits_no_claude_only_variant() {
     let session = studio.session(PARENT).unwrap();
     assert_eq!(session.capabilities, studio_core::AGY_CAPABILITIES);
     assert!(session.capabilities.context);
-    assert!(!session.capabilities.asks);
+    assert!(session.capabilities.asks);
     assert!(!session.capabilities.background_tasks);
-    // No permission block, question or background task id ever shows.
+    // The recorded run calls no question tool, so nothing waits on Daniel and no question card shows.
     assert!(session.questions.is_empty());
     assert_ne!(session.state, State::NeedsYou);
 }
@@ -347,7 +347,7 @@ fn a_session_names_its_agent_for_its_mark() {
     assert_eq!(studio_core::CLAUDE_CAPABILITIES.agent, "claude");
     let json = serde_json::to_value(Studio::replayed(fixture()).session(PARENT).unwrap()).unwrap();
     assert_eq!(json["capabilities"]["agent"], "agy");
-    assert_eq!(json["capabilities"]["asks"], false);
+    assert_eq!(json["capabilities"]["asks"], true);
 }
 
 #[test]
@@ -627,4 +627,36 @@ fn a_system_message_while_a_tool_runs_does_not_end_the_turn() {
         json!({ "step_index": 3, "type": "PLANNER_RESPONSE", "content": "All done." }),
     ];
     assert_eq!(replayed_replies(&records, &[1]), ["All done."]);
+}
+
+/// agy's `ask_question` and `ask_permission` tools wait on Daniel from their `PreToolUse` to their
+/// `PostToolUse` (#862); an ordinary call does not. `fixtures/agy/needs-you.jsonl` is a real interactive run
+/// (agy 1.5.20): `agy -i` told to use `ask_question`, which Daniel answered "alpha"; its folder is written
+/// `/Users/me/work/ask`. Its question call's lines are renamed here to check the other tool and an ordinary one.
+#[test]
+fn an_agy_question_or_permission_tool_needs_you_until_its_call_ends() {
+    const RUN: &str = include_str!("fixtures/agy/needs-you.jsonl");
+    let session = "7d165897-a34b-4f62-990f-ac90ffce0e25";
+    let lines: Vec<&str> = RUN.lines().collect();
+    // The question's `PreToolUse` is the third line, its `PostToolUse` the fourth.
+    for (tool, waits) in [
+        ("ask_question", true),
+        ("ask_permission", true),
+        ("read_file", false),
+    ] {
+        let rename = |n: usize| {
+            let mut line: Value = serde_json::from_str(lines[n]).unwrap();
+            line["toolCall"]["name"] = tool.into();
+            line.to_string()
+        };
+        let mut log: Vec<String> = lines[..2].iter().map(|l| l.to_string()).collect();
+        log.push(rename(2));
+        let asking = Studio::replayed(&log);
+        let session_asking = asking.session(session).unwrap();
+        assert_eq!(session_asking.state == State::NeedsYou, waits, "{tool}");
+        assert!(session_asking.questions.is_empty(), "{tool}");
+        log.push(rename(3));
+        let moved = Studio::replayed(&log);
+        assert_ne!(moved.session(session).unwrap().state, State::NeedsYou, "{tool}");
+    }
 }

@@ -1,7 +1,7 @@
 // Seam (#856): the hook binary fed a Codex `Stop`, with the rollout file its `transcript_path` names on
 // disk. It adds the input tokens of the rollout's latest `token_count` record as `context_tokens`
 // (`last_token_usage`, cached tokens included), and adds nothing, still logging the line, when it
-// cannot. `core/tests/fixtures/codex/context/` is a real `codex exec` run (Codex 0.172.0): its hook
+// cannot. `core/tests/fixtures/codex/context/` is a real interactive `codex` run (Codex 0.172.0, #862): its hook
 // lines and its rollout trimmed to the `event_msg` records.
 use crate::common::{feed, hook, scratch};
 use serde_json::{Value, json};
@@ -51,8 +51,8 @@ fn a_codex_stop_carries_the_latest_token_counts_input_tokens_as_the_context_size
     let null_info =
         json!({ "type": "event_msg", "payload": { "type": "token_count", "info": null } });
     let cases: [(&str, Option<String>, Option<u64>); 5] = [
-        // The real run: six records, the last one's input is 19,858.
-        ("the real run's rollout", Some(ROLLOUT.into()), Some(19_858)),
+        // The real run: four records, the last one's input is 17,563.
+        ("the real run's rollout", Some(ROLLOUT.into()), Some(17_563)),
         (
             "records in any order of size",
             Some([count(900), count(300), count(500)].join("\n")),

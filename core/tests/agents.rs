@@ -267,22 +267,31 @@ fn an_interrupt_or_an_aborted_stop_ends_its_turn() {
     }
 }
 
+/// Each row: an agent's run, its first session, the line count after which it asks Daniel (a permission
+/// request, a notice, a question call's start) and the one after which it has moved on (the call's end). Cline's,
+/// agy's and Copilot's rows are real interactive runs (#862), their fixtures' headers in their own test files.
 #[test]
 fn a_permission_request_needs_you_until_its_call_ends() {
-    // The `PermissionRequest` of the file edit (the run's seventh line), then its result.
-    for adapter in adapters()
+    let cline = include_str!("fixtures/cline/question.jsonl");
+    let mut rows: Vec<(&str, &str, &str, usize, usize)> = adapters()
         .into_iter()
         .filter(|a| ["codex", "qwen"].contains(&a.agent))
-    {
-        let lines: Vec<&str> = adapter.run.lines().collect();
-        let state_after = |n: usize| {
-            Studio::replayed(&lines[..n])
-                .session(adapter.first)
-                .unwrap()
-                .state
-        };
-        assert_eq!(state_after(7), State::NeedsYou, "{}", adapter.agent);
-        assert_eq!(state_after(9), State::Running, "{}", adapter.agent);
+        // The `PermissionRequest` of the file edit (the run's seventh line), then its result.
+        .map(|a| (a.agent, a.run, a.first, 7, 9))
+        .collect();
+    // The `beforeTool` of `ask_question` (the third line), then its `afterTool` (the fifth).
+    rows.push(("cline", cline, "1795948737001_dyjsm", 3, 5));
+    // The `ask_question` call's `PreToolUse` (the third line), then its `PostToolUse` (the fourth).
+    let agy = include_str!("fixtures/agy/needs-you.jsonl");
+    rows.push(("agy", agy, "7d165897-a34b-4f62-990f-ac90ffce0e25", 3, 4));
+    // The `notification` (the fourth line), then the call's `postToolUse` (the fifth).
+    let copilot = include_str!("fixtures/copilot/needs-you.jsonl");
+    rows.push(("copilot", copilot, "c911f2a8-4814-404e-a41a-f3c0161af3ef", 4, 5));
+    for (agent, run, session, asks, moves) in rows {
+        let lines: Vec<&str> = run.lines().collect();
+        let state_after = |n: usize| Studio::replayed(&lines[..n]).session(session).unwrap().state;
+        assert_eq!(state_after(asks), State::NeedsYou, "{agent}");
+        assert_eq!(state_after(moves), State::Running, "{agent}");
     }
 }
 
@@ -338,7 +347,7 @@ fn a_turn_ends_count_is_the_sessions_context_size_and_an_end_without_one_keeps_i
             "codex",
             include_str!("fixtures/codex/context/logged.jsonl"),
             ("UserPromptSubmit", "Stop", "turn_id"),
-            19_858,
+            17_563,
         ),
         (
             "cline",

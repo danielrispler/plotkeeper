@@ -312,3 +312,34 @@ fn a_copilot_turn_lists_the_file_it_changed() {
         assert_eq!(listed, [file], "{case}");
     }
 }
+
+/// Copilot's `notification` says a permission prompt or a question waits on Daniel: the session needs him until
+/// its call ends. `fixtures/copilot/needs-you.jsonl` is a real interactive run (Copilot CLI 1.0.117, #862): `copilot -i`
+/// told to run `echo hi > b.txt`, which Daniel approved after 7 s; the notification (`Notification`, snake_case
+/// `notification_type: permission_prompt`) came 45 ms after the call's `preToolUse`. Its folder is written
+/// `/Users/me/work/ask`. The other kinds are that line with its `notification_type` changed: `agent_idle` changes
+/// nothing.
+#[test]
+fn a_copilot_notification_needs_you_when_it_asks_and_changes_nothing_when_idle() {
+    let lines: Vec<&str> = include_str!("fixtures/copilot/needs-you.jsonl").lines().collect();
+    let id = "c911f2a8-4814-404e-a41a-f3c0161af3ef";
+    assert!(COPILOT_CAPABILITIES.asks);
+    // The notification is the fourth line, the call's `postToolUse` the fifth.
+    let notified = |kind: &str| {
+        let mut line: serde_json::Value = serde_json::from_str(lines[3]).unwrap();
+        line["notification_type"] = kind.into();
+        let mut log: Vec<String> = lines[..3].iter().map(|l| l.to_string()).collect();
+        log.push(line.to_string());
+        Studio::replayed(&log)
+    };
+    for kind in ["permission_prompt", "elicitation_dialog"] {
+        let studio = notified(kind);
+        let session = studio.session(id).unwrap();
+        assert_eq!(session.state, State::NeedsYou, "{kind}");
+        assert!(session.questions.is_empty(), "{kind}");
+    }
+    let idle = notified("agent_idle");
+    assert_eq!(idle.session(id).unwrap().state, State::Running);
+    let moved = Studio::replayed(&lines[..5]);
+    assert_eq!(moved.session(id).unwrap().state, State::Running);
+}
