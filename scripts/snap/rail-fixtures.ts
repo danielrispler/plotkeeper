@@ -301,6 +301,31 @@ const rowScript = `
   const row = document.querySelector("#dock .plan-row");
   if (!row?.checkVisibility() || row.textContent !== "Plan waiting: open the plan view") log("snap:fail no plan row in the dock");
   if (document.querySelector("#dock .decision")) log("snap:fail the dock still holds a plan card");`;
+// #901: an answered plan, read-only in the plan view, opened from the story: the latest through the header's Plan link (approved on the
+// card in auto mode, or in the terminal), an earlier one through "Earlier plans" (sent back with a note). The bar is one quiet line.
+const planDecision = (fields: Partial<Decision>): Decision => ({
+  call: "p1", agent: null, tool: "ExitPlanMode", input: { plan }, answer: "allow", at: Date.now() - 20 * MIN, source: "card", mode: "auto", message: null, ...fields,
+});
+const answered = (decisions: Decision[]) => {
+  const fixture = planned(build("your_turn"));
+  return { ...fixture, cards: { ...fixture.cards, decisions } };
+};
+const answeredScript = (open: string, line: string) => `
+  ${open}
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  ${planViewChecks}
+  const said = view.querySelector(".plan-bar .plan-answered")?.textContent;
+  if (said !== ${JSON.stringify(line)}) log("snap:fail the bar reads " + JSON.stringify(said));
+  if (view.querySelector(".plan-bar .answer-buttons, .plan-bar .plan-status")) log("snap:fail an answered plan still waits");
+  if (document.getElementById("plan-link").checkVisibility()) log("snap:fail the Plan link shows beside the plan view");`;
+const byLink = `
+  const link = document.getElementById("plan-link");
+  if (!link.checkVisibility()) throw new Error("no Plan link");
+  link.click();`;
+const byEarlier = `
+  const rows = [...document.querySelectorAll("#earlier-plans-list button")];
+  if (rows.length !== 1) log("snap:fail Earlier plans hold " + rows.length + " plans");
+  rows[0]?.click();`;
 
 // One fixture per state of the rail. `railStates` is what `npm run snap:rail` renders.
 export const railStates = {
@@ -312,6 +337,15 @@ export const railStates = {
   railPlanAsk: () => ({ ...planned(build("needs_you", { ask: planAsk })), snapScript: planScript }),
   railPlanTimedOut: () => ({ ...timedOut(), snapScript: timedOutScript }),
   railPlanRow: () => ({ ...planned(build("needs_you", { ask: planAsk })), snapScript: rowScript }),
+  railPlanApproved: () => ({ ...answered([planDecision({})]), snapScript: answeredScript(byLink, "Approved · auto mode") }),
+  railPlanTerminal: () => ({ ...answered([planDecision({ source: "terminal", mode: null })]), snapScript: answeredScript(byLink, "Approved in the terminal") }),
+  railPlanSentBack: () => ({
+    ...answered([
+      planDecision({ call: "p0", at: Date.now() - 50 * MIN, answer: "deny", mode: null, message: "Split the fold toggle into its own step.\nThen the delete." }),
+      planDecision({ input: { plan: "# Row controls, again\n\n## Fold toggle\nAdd the toggle." } }),
+    ]),
+    snapScript: answeredScript(byEarlier, "Sent back: Split the fold toggle into its own step."),
+  }),
 };
 
 // #444: the rail's header in two lines, at a narrow rail. Line 1 the logo, then the name on one line with an ellipsis, its full text
