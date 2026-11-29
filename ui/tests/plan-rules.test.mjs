@@ -135,9 +135,11 @@ test("a law is named in a step when they share four words in a row, ignoring cas
       files: ["ui/map-ratify.ts"],
     }),
   ]);
+  /** @type {[string, boolean][]} */
   const rows = [
     ["Never WRITE the map file, without asking Daniel.", true],
-    ["A step must never write maps.", false],
+    ["A step must never write maps.", true],
+    ["Never write the plan file.", false],
     ["The ratify step may write files freely.", false],
     ["Too short", false],
   ];

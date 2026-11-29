@@ -2,9 +2,9 @@
 // it yet; the plan-view ticket (#899) does. Run its tests with `npm test`.
 
 /** A fenced block in a language that is not a shell's, shown as a code block of its step. */
-export type PlanCode = { lang: string; text: string };
+type PlanCode = { lang: string; text: string };
 
-export type PlanStep = {
+type PlanStep = {
   title: string;
   /** The step's first sentence; null for a checks step. */
   lead: string | null;
@@ -86,8 +86,11 @@ function blocks(lines: string[]): { items: Item[]; fenced: { lang: string; lines
       endPara();
       items.push({ text: (b[1] ?? "").trim(), prose: false });
     } else if (!line.trim()) endPara();
-    else if (/^\s/.test(line) && items.length && !items.at(-1)!.prose && !para.length) items.at(-1)!.text += ` ${line.trim()}`;
-    else para.push(line);
+    else {
+      const last = items.at(-1);
+      if (/^\s/.test(line) && last && !last.prose && !para.length) last.text += ` ${line.trim()}`;
+      else para.push(line);
+    }
   }
   endPara();
   if (open) fenced.push(open);
