@@ -587,3 +587,36 @@ fn a_secret_tool_that_exits_before_reading_its_input_is_still_heard() {
     let said = super::SecretTool::default().run("store", WriterKind::Anthropic, Some(&input));
     assert_eq!(said.err().as_deref(), Some(super::NO_SECRET_STORE));
 }
+
+/// #915: a Keychain that does not answer errors within the deadline, saying so, and a lookup reads as no key.
+#[test]
+fn a_keychain_that_does_not_answer_errors_within_the_deadline() {
+    use super::{ApiKeys, Keychain};
+    use std::time::{Duration, Instant};
+    use studio_test_support::fake::{Behaviour, fake};
+    use studio_understanding::WriterKind::Anthropic;
+    let dir = tempfile::tempdir().unwrap();
+    let program = fake(
+        dir.path(),
+        "security",
+        &Behaviour {
+            wait: Duration::from_secs(5),
+            ..Behaviour::default()
+        },
+    );
+    let keys = Keychain::with_program_and_deadline(program, Duration::from_secs(1));
+    let started = Instant::now();
+    let said = keys.set(Anthropic, "sk-ant-hung-0001").unwrap_err();
+    assert_eq!(said, "the Keychain did not answer in 1 s");
+    assert_eq!(keys.get(Anthropic), None);
+    assert!(
+        keys.remove(Anthropic)
+            .unwrap_err()
+            .contains("did not answer")
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        started.elapsed()
+    );
+}

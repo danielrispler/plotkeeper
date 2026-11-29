@@ -277,39 +277,80 @@ pub struct CardStore {
     agent_summaries: BTreeMap<String, String>,
     /// The retests, in `retests.json` beside the cards (danielrispler/plotkeeper#129).
     retests: Vec<Retest>,
+    /// The files that did not parse at open, by where they were moved aside (`read`), oldest first.
+    moved: Vec<PathBuf>,
     /// Rises on every change, briefs included, so the shell sends the cards only when it moves.
     revision: u64,
 }
 
-/// The JSON file at `path`, or the default when it is missing. One that does not parse is an
-/// error, so it is never overwritten.
-fn read<T: Default + for<'de> Deserialize<'de>>(path: &Path) -> io::Result<T> {
-    match fs::read(path) {
-        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!("{}: {e}", path.display()),
-            )
-        }),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(T::default()),
-        Err(e) => Err(e),
+/// The JSON file at `path`, or the default when it is missing (#908, "Corrupt store"). One whose parse fails on its syntax or
+/// ends early, as a crash or a full disk leaves it, reads as the default and is added to `broken`, for the open to move aside,
+/// so the start goes on. One that is JSON but not of this build's types, as a newer plotkeeper may write it, is an error, so
+/// it is never overwritten, and so is one that fails to read.
+fn read<T: Default + for<'de> Deserialize<'de>>(
+    path: &Path,
+    broken: &mut Vec<PathBuf>,
+) -> io::Result<T> {
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(T::default()),
+        Err(e) => return Err(e),
+    };
+    match serde_json::from_slice(&bytes) {
+        Ok(value) => Ok(value),
+        Err(e) if e.is_syntax() || e.is_eof() => {
+            broken.push(path.to_path_buf());
+            Ok(T::default())
+        }
+        Err(e) => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "{}: {e}; a newer plotkeeper may have written it, so it is left as it is",
+                path.display()
+            ),
+        )),
     }
 }
 
+/// Renames `path` beside itself to `<name>.unreadable-<unix ms>.json`, never over a file already there, and returns where.
+fn move_aside(path: &Path) -> io::Result<PathBuf> {
+    let name = path.file_stem().unwrap_or_default().to_string_lossy();
+    let mut ms = millis();
+    let aside = loop {
+        let aside = path.with_file_name(format!("{name}.unreadable-{ms}.json"));
+        if !aside.exists() {
+            break aside;
+        }
+        ms += 1;
+    };
+    fs::rename(path, &aside)?;
+    Ok(aside)
+}
+
 impl CardStore {
-    /// Reads the store at `path`, and the briefs beside it. A missing store is empty.
+    /// Reads the store at `path`, and the briefs beside it. A missing store is empty, and so is one that did not parse, which is
+    /// moved aside (`moved_aside`) once every file has read, so an open that fails moves nothing.
     pub fn open(path: PathBuf) -> io::Result<Self> {
-        let cards = read(&path)?;
-        let briefs = read(&path.with_file_name("briefs.json"))?;
-        let facts = read(&path.with_file_name("live-facts.json"))?;
-        let decisions = read(&path.with_file_name("decisions.json"))?;
-        let summaries = read(&path.with_file_name("summaries.json"))?;
-        // A cache: a corrupt file costs the summaries again, never the studio's start.
-        let agent_summaries =
-            read(&path.with_file_name("agent-summaries.json")).unwrap_or_default();
-        let retests = read(&path.with_file_name("retests.json"))?;
+        let mut broken = Vec::new();
+        let cards = read(&path, &mut broken)?;
+        let beside = |name| path.with_file_name(name);
+        let briefs = read(&beside("briefs.json"), &mut broken)?;
+        let facts = read(&beside("live-facts.json"), &mut broken)?;
+        let decisions = read(&beside("decisions.json"), &mut broken)?;
+        let summaries = read(&beside("summaries.json"), &mut broken)?;
+        // A cache: a corrupt file costs the summaries again, never the studio's start, and is overwritten, not moved aside.
+        let agent_summaries = fs::read(beside("agent-summaries.json"))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default();
+        let retests = read(&beside("retests.json"), &mut broken)?;
+        let moved = broken
+            .iter()
+            .map(|path| move_aside(path))
+            .collect::<io::Result<_>>()?;
         Ok(CardStore {
             path,
+            moved,
             retests,
             cards,
             briefs,
@@ -333,6 +374,11 @@ impl CardStore {
             fs::rename(old, aside)?;
         }
         Self::open(log.with_file_name("cards-v2.json"))
+    }
+
+    /// The store files that did not parse at open, each moved aside under its new name, oldest first.
+    pub fn moved_aside(&self) -> &[PathBuf] {
+        &self.moved
     }
 
     /// A number that every change to the cards or the briefs raises.

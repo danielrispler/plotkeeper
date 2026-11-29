@@ -892,6 +892,90 @@ fn a_failed_group_is_kept_apart_and_retried_alone() {
     assert_eq!(refused.unwrap_err(), "That group has not failed");
 }
 
+/// A zone the zone run leaves without a caption and a purpose would put the skeleton's placeholder into the repository (#908,
+/// "First map zones"): its group fails, naming the zone, and Accept stays locked until a Retry writes it.
+#[test]
+fn a_zone_run_that_leaves_a_zone_unwritten_fails_its_group_and_keeps_accept_locked() {
+    let bench = bench();
+    bench.answer("writer-a", &wrote(&["a"]));
+    bench.answer("writer-b", &wrote(&["b", "c"]));
+    bench.answer("reviewer-a", &judged(&[("a", "supported")]));
+    bench.answer(
+        "reviewer-b",
+        &judged(&[("b", "supported"), ("c", "supported")]),
+    );
+    let unwritten = [
+        // Left out, and listed as not written.
+        serde_json::json!({
+            "zones": {}, "not_written": [{ "what": "y", "why": "Its parts' text says too little." }],
+        }),
+        // Only the name, which the zone run never gives.
+        serde_json::json!({ "zones": { "y": { "name": "Renamed" } }, "not_written": [] }),
+        // A caption with no purpose.
+        serde_json::json!({ "zones": { "y": { "caption": "Serves b and c" } }, "not_written": [] }),
+    ];
+    for (at, answer) in unwritten.iter().enumerate() {
+        bench.answer("zones", answer);
+        if at == 0 {
+            bench.start();
+        } else {
+            bench.drafts.retry(&bench.project(), 2).unwrap();
+        }
+        let view = bench.until(|view| view.groups[2].state == GroupState::WriterFailed);
+        assert_eq!(
+            view.groups[2].why.as_deref(),
+            Some("The writer left zone y unwritten: retry it"),
+            "{answer}"
+        );
+        assert!(!view.ready, "{answer}");
+        let refused = bench.drafts.accept(&bench.project(), None);
+        assert_eq!(
+            refused.unwrap_err(),
+            "Accept unlocks once a reviewer has checked every part and zone"
+        );
+    }
+    assert!(!bench.map_file().exists());
+    assert_eq!(
+        bench.asked_of("reviewer-zones"),
+        Vec::<serde_json::Value>::new()
+    );
+
+    // Retry, then a full answer, unlocks Accept.
+    bench.answer("zones", &zone_text("Serves b and c", "Y holds b and c."));
+    bench.drafts.retry(&bench.project(), 2).unwrap();
+    let view = bench.until(|view| view.ready);
+    assert_eq!(
+        zones(&view.map),
+        [zone("y", "Y", "Serves b and c", "Y holds b and c.")]
+    );
+
+    // A Map draft saved before this check, its zone group done with the zone not written, reads back as that group's writer
+    // failed, with the same why, so Accept stays locked and a Retry writes it.
+    let mut saved: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(bench.file()).unwrap()).unwrap();
+    assert_eq!(saved["groups"][2]["state"], "done");
+    saved["groups"][2]["text"] = serde_json::json!({});
+    saved["groups"][2]["verdicts"] = serde_json::json!([]);
+    saved["groups"][2]["not_written"] =
+        serde_json::json!([{ "what": "y", "why": "Its parts' text says too little." }]);
+    fs::write(bench.file(), saved.to_string()).unwrap();
+    let view = bench.view().unwrap();
+    assert_eq!(
+        (view.groups[2].state, view.groups[2].why.as_deref()),
+        (
+            GroupState::WriterFailed,
+            Some("The writer left zone y unwritten: retry it")
+        )
+    );
+    assert!(!view.ready, "{view:?}");
+    bench.drafts.retry(&bench.project(), 2).unwrap();
+    let view = bench.until(|view| view.ready);
+    assert_eq!(
+        zones(&view.map),
+        [zone("y", "Y", "Serves b and c", "Y holds b and c.")]
+    );
+}
+
 #[test]
 fn redraft_this_part_rewrites_one_part_with_its_flag_then_checks_it_again() {
     let bench = bench();
@@ -1240,6 +1324,10 @@ impl Bench {
     }
 
     /// plotkeeper stops, `meanwhile` is done, and it starts again once the runs of `pids` have ended.
+    ///
+    /// The stop waits until no thread still holds the runner or the drafts: a run's end told just before it (the end that
+    /// started the run `meanwhile` kills) holds them while it finishes, and a runner left alive would record a run `meanwhile`
+    /// ends, which the next start then reads as an orphan, its group lost rather than failed.
     fn restarted(self, pids: &[u64], meanwhile: impl FnOnce()) -> Bench {
         let Bench {
             runner,
@@ -1250,7 +1338,13 @@ impl Bench {
             _repo,
             work,
         } = self;
+        let stopped = (Arc::downgrade(&runner), Arc::downgrade(&drafts));
         drop((runner, drafts, changes));
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while stopped.0.strong_count() > 0 || stopped.1.strong_count() > 0 {
+            assert!(Instant::now() < deadline, "plotkeeper never stopped");
+            std::thread::sleep(Duration::from_millis(20));
+        }
         meanwhile();
         let deadline = Instant::now() + Duration::from_secs(30);
         while pids.iter().any(|pid| alive(*pid)) {

@@ -119,3 +119,103 @@ test("a wake-up carries the subagent results its turn took, and a later one its 
   ]));
   assert.equal(got.length, 7, JSON.stringify(shape));
 });
+
+/** A fake context whose subscriptions are counted and each ends after `perStream` events, or never when 0. */
+/** @param {any[][]} streams */
+function countingContext(streams) {
+  const { ctx, hooks } = fakeContext({});
+  /** @type {any} */
+  const event = ctx.event;
+  let subscribed = 0;
+  // The abort listeners on the plugin's signal, added and not yet removed or run.
+  const listeners = new Set();
+  // Events flow once the prompt hook has made the session seen.
+  let release = () => {};
+  const gate = new Promise((resolve) => (release = () => resolve(undefined)));
+  event.subscribe = ({ signal }) => {
+    if (!subscribed) {
+      const [add, remove] = [signal.addEventListener.bind(signal), signal.removeEventListener.bind(signal)];
+      signal.addEventListener = (type, fn, options) => {
+        if (type === "abort") listeners.add(fn);
+        add(type, fn, options);
+      };
+      signal.removeEventListener = (type, fn, options) => {
+        if (type === "abort") listeners.delete(fn);
+        remove(type, fn, options);
+      };
+      add("abort", () => listeners.clear());
+    }
+    const mine = streams[subscribed++] ?? [];
+    return {
+      async *[Symbol.asyncIterator]() {
+        await gate;
+        for (const event of mine) yield event;
+        if (!/** @type {any} */ (mine).ended) return;
+        await new Promise((resolve) => signal.addEventListener("abort", resolve));
+      },
+    };
+  };
+  return { ctx, hooks, release, subscribed: () => subscribed, listening: () => listeners.size };
+}
+
+async function until(check) {
+  const limit = Date.now() + 10_000;
+  while (!check() && Date.now() < limit) await new Promise((r) => setTimeout(r, 25));
+}
+
+const succeeded = (sessionID) => ({ type: "session.execution.succeeded", data: { sessionID } });
+
+// #914: one event whose handling throws is skipped silently; the plugin never writes to OpenCode's console.
+test("a throwing event is skipped and the next is recorded, with nothing on the console", async () => {
+  const { plugin, lines } = await loadPlugin();
+  const bad = { type: "session.step.started", get data() { throw new Error("bad event"); } };
+  const { ctx, hooks, release } = countingContext([[bad, succeeded("ses_a")]]);
+  const written = [];
+  const real = { ...console };
+  for (const name of ["log", "error", "warn", "info", "debug"]) console[name] = (...args) => written.push(args);
+  try {
+    const stop = plugin.setup(ctx);
+    await hooks["session.prompt"]({ sessionID: "ses_a", messageID: "msg_0", prompt: { text: "hi" } });
+    release();
+    const got = await settled(lines, 2);
+    stop();
+    assert.deepEqual(got.map((l) => l.hook_event_name).sort(), ["session.execution.succeeded", "session.prompt"]);
+  } finally {
+    Object.assign(console, real);
+  }
+  assert.deepEqual(written, []);
+});
+
+// #914: a subscription that ends while the plugin runs is subscribed again; an aborted one is not. Each pause before
+// subscribing again takes its abort listener off when it ends, and none starts once the signal is raised.
+test("a stream that ends unaborted is subscribed again, an aborted one is not", async () => {
+  const { plugin, lines } = await loadPlugin();
+  /** @type {any} */
+  const open = [];
+  open.ended = true;
+  const { ctx, hooks, release, subscribed, listening } = countingContext([[], [succeeded("ses_a")], open]);
+  const stop = plugin.setup(ctx);
+  await hooks["session.prompt"]({ sessionID: "ses_a", messageID: "msg_0", prompt: { text: "hi" } });
+  release();
+  await until(() => subscribed() === 3);
+  assert.equal(subscribed(), 3);
+  assert.ok((await settled(lines, 2)).some((l) => l.hook_event_name === "session.execution.succeeded"));
+  // Only the open stream's own listener is left: the two pauses took theirs off.
+  assert.equal(listening(), 1);
+  const real = globalThis.setTimeout;
+  /** @type {number[]} */
+  const pauses = [];
+  // A recording stand-in for the plugin's timer.
+  globalThis.setTimeout = /** @type {any} */ ((/** @type {any} */ fn, /** @type {number} */ ms, /** @type {any[]} */ ...rest) => {
+    if (ms === 1000) pauses.push(ms);
+    return real(fn, ms, ...rest);
+  });
+  try {
+    stop();
+    await new Promise((r) => real(r, 1500));
+  } finally {
+    globalThis.setTimeout = real;
+  }
+  assert.deepEqual(pauses, [], "no pause starts once the signal is raised");
+  assert.equal(subscribed(), 3);
+});

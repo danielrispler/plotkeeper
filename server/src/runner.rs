@@ -7,8 +7,8 @@
 //!   [`Outcome`] (result text, denials, cost, exit) comes out through [`Runner::outcome`]. The [`Harness`] builds the
 //!   command a run starts: [`Claude`] is the only real one, and the tests' fake is a shell script.
 //! - **A run's folder** is `<runs>/<id>/`, outside plotkeeper's data folder, which a run may not read. It holds what
-//!   plotkeeper and the launcher keep (`run.json`, `lock`, `launch.json`, `status.json`, the harness's output) and
-//!   `work/`, the working folder, the only place the agent writes. [`Runner::new_folder`] makes both.
+//!   plotkeeper and the launcher keep (`run.json`, `lock`, `launch.json`, `harness.json`, `status.json`, the harness's
+//!   output) and `work/`, the working folder, the only place the agent writes. [`Runner::new_folder`] makes both.
 //! - **The lifecycle.** A run starts through the launcher (`plotkeeper-run`, [`launch`]) in its own process group. The
 //!   launcher holds an exclusive lock on the folder's `lock` for as long as it lives and writes `status.json` whole when the
 //!   child exits. A run is alive while that lock is held: a free lock with no status is a dead run. So a run outlives
@@ -32,7 +32,7 @@ use std::{
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     thread,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 use studio_understanding::{FailureKind, login_or_quota, millis};
 use studio_workbench::run::RunError;
@@ -40,6 +40,7 @@ use studio_workbench::run::RunError;
 const RUN: &str = "run.json";
 const LOCK: &str = "lock";
 const LAUNCH: &str = "launch.json";
+const HARNESS: &str = "harness.json";
 const STATUS: &str = "status.json";
 const RECORDED: &str = "recorded";
 const WORK: &str = "work";
@@ -613,6 +614,16 @@ struct Launch {
     at_ms: u64,
 }
 
+/// The harness's process group, written down by the launcher as soon as the harness starts: its leader's id, which is the
+/// group's id, and when that leader started, as [`started`] reads it. It names the group to kill when the launcher
+/// dies before it can.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct Group {
+    pid: u32,
+    #[serde(default)]
+    start: Option<String>,
+}
+
 /// The launcher's last word on a run, written whole.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct Status {
@@ -685,6 +696,30 @@ fn process_start(pid: u32) -> Option<String> {
     (out.status.success() && !start.is_empty()).then_some(start)
 }
 
+/// When process `pid` started, read in this process with no program run, so the launcher writes its harness down at
+/// once ([`Group`]): seconds and microseconds on macOS, clock ticks since boot on Linux. None when there is no such
+/// process.
+#[cfg(target_os = "macos")]
+fn started(pid: u32) -> Option<String> {
+    let pid = libc::c_int::try_from(pid).ok()?;
+    let size = libc::c_int::try_from(std::mem::size_of::<libc::proc_bsdinfo>()).ok()?;
+    // SAFETY: an all-zero `proc_bsdinfo` is a valid value of it: plain integers and byte arrays.
+    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+    // SAFETY: `info` is a `proc_bsdinfo` of `size` bytes that `proc_pidinfo` writes into and that outlives the call.
+    let read =
+        unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size) };
+    (read == size).then(|| format!("{}.{:06}", info.pbi_start_tvsec, info.pbi_start_tvusec))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn started(pid: u32) -> Option<String> {
+    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    // The name, in parentheses, may hold spaces and parentheses: the fields are read after its last `)`. The start time is
+    // field 22, the 20th after the name.
+    let fields = stat.rsplit_once(')')?.1;
+    fields.split_whitespace().nth(19).map(str::to_string)
+}
+
 // The launcher.
 
 /// The launcher, `plotkeeper-run <run's folder>`: runs the project's setup command, then the harness, in the working
@@ -734,11 +769,16 @@ fn output(dir: &Path, name: &str) -> Result<File, Status> {
     })
 }
 
-/// Runs `command` until `deadline`, through the one process runner: its exit code, none when a signal ended it. The
-/// run's time limit passing, or a Stop ([`stopped`]), ends it as timed out, with nothing it started left running.
-fn run_step(command: &mut Command, deadline: Instant) -> Result<Option<i32>, RunOutcome> {
+/// Runs `command` until `deadline`, through the one process runner, telling `spawned` its process id once it starts: its
+/// exit code, none when a signal ended it. The run's time limit passing, or a Stop ([`stopped`]), ends it as timed out,
+/// with nothing it started left running.
+fn run_step(
+    command: &mut Command,
+    deadline: Instant,
+    spawned: &dyn Fn(u32),
+) -> Result<Option<i32>, RunOutcome> {
     let left = deadline.saturating_duration_since(Instant::now());
-    match studio_workbench::run::run_logged(command, left, &stopped) {
+    match studio_workbench::run::run_logged_telling(command, left, &stopped, spawned) {
         Ok(status) => Ok(status.code()),
         Err(RunError::TimedOut(_)) => Err(RunOutcome::TimedOut),
         Err(RunError::Start(e)) => Err(RunOutcome::NotStarted(e.to_string())),
@@ -825,7 +865,7 @@ fn run_setup(dir: &Path, stored: &Launched, deadline: Instant) -> Result<(), Sta
         setup_exit: Some(setup_exit),
         ..Status::default()
     };
-    match run_step(&mut command, deadline) {
+    match run_step(&mut command, deadline, &|_| {}) {
         Ok(Some(0)) => Ok(()),
         Ok(code) => Err(failed(code.unwrap_or(-1))),
         Err(RunOutcome::TimedOut) => Err(timed_out()),
@@ -846,7 +886,19 @@ fn run_harness(dir: &Path, stored: &Launched, deadline: Instant) -> Result<Optio
     for name in &command.env_remove {
         harness.env_remove(name);
     }
-    run_step(&mut harness, deadline).map_err(|outcome| match outcome {
+    // Written at once, so a launcher killed from here on leaves the group to kill ([`kill_harness`]): one small write and
+    // never synced, as a process group does not outlive the machine's restart. A write that fails, or is cut short and so
+    // does not read, leaves a run handled as one whose launcher died before the write.
+    let spawned = |pid| {
+        let group = Group {
+            pid,
+            start: started(pid),
+        };
+        if let Ok(record) = serde_json::to_vec(&group) {
+            fs::write(dir.join(HARNESS), record).ok();
+        }
+    };
+    run_step(&mut harness, deadline, &spawned).map_err(|outcome| match outcome {
         RunOutcome::TimedOut => timed_out(),
         RunOutcome::NotStarted(e) => Status {
             error: Some(format!(
@@ -893,6 +945,73 @@ fn kill_own_group() {
             libc::killpg(libc::getpgrp(), libc::SIGKILL);
         }
     }
+}
+
+/// Kills the harness's process group that the launcher in `dir` wrote down, for a launcher that died, or was killed, before
+/// it could. While the group's leader lives, only when it has the start time written down, so a reused id is never
+/// signalled; once the leader is gone, the group is signalled anyway: a group's id is not reused while any member of it
+/// lives, and an empty group answers `ESRCH`. That holds within one boot only, so a record written before the machine's
+/// boot, whose id may name another group now, kills nothing; nor is plotkeeper's own group ever signalled. A run with no
+/// record, from a build before it or a launcher that died between the harness's start and the write, kills nothing.
+fn kill_harness(dir: &Path) {
+    let file = dir.join(HARNESS);
+    let Some(group) = read_json::<Group>(&file) else {
+        return;
+    };
+    // The record's write, the harness's start, against the boot: Linux's start time counts from the boot it was read in,
+    // so it cannot tell one boot from another, and the file's time can.
+    let written = fs::metadata(&file).and_then(|meta| meta.modified()).ok();
+    if let (Some(written), Some(boot)) = (written, booted())
+        && written < boot
+    {
+        return;
+    }
+    let ours = match started(group.pid) {
+        Some(now) => group.start.as_ref() == Some(&now),
+        None => true,
+    };
+    // SAFETY: a plain system call on this process's own ids.
+    let own = unsafe { libc::getpgrp() };
+    // Never 0 or 1, which would name this process's own group or every process.
+    if let (true, Ok(id @ 2..)) = (ours, libc::pid_t::try_from(group.pid))
+        && id != own
+    {
+        // SAFETY: `killpg` takes plain integers; the group is the harness's, checked above.
+        unsafe { libc::killpg(id, libc::SIGKILL) };
+    }
+}
+
+/// When the machine booted, from `kern.boottime`; none when it does not read.
+#[cfg(target_os = "macos")]
+fn booted() -> Option<SystemTime> {
+    let mut boot = libc::timeval {
+        tv_sec: 0,
+        tv_usec: 0,
+    };
+    let mut size = std::mem::size_of::<libc::timeval>();
+    let mut name = [libc::CTL_KERN, libc::KERN_BOOTTIME];
+    // SAFETY: `name` names `kern.boottime`, a `timeval`, which `sysctl` writes into `boot`, `size` bytes that outlive the call.
+    let read = unsafe {
+        libc::sysctl(
+            name.as_mut_ptr(),
+            2,
+            (&raw mut boot).cast(),
+            &raw mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    let secs = u64::try_from(boot.tv_sec).ok()?;
+    (read == 0 && secs > 0).then(|| SystemTime::UNIX_EPOCH + Duration::from_secs(secs))
+}
+
+/// When the machine booted, from `/proc/stat`'s `btime`; none when it does not read.
+#[cfg(not(target_os = "macos"))]
+fn booted() -> Option<SystemTime> {
+    let stat = fs::read_to_string("/proc/stat").ok()?;
+    let secs = stat.lines().find_map(|line| line.strip_prefix("btime "))?;
+    let secs: u64 = secs.trim().parse().ok()?;
+    Some(SystemTime::UNIX_EPOCH + Duration::from_secs(secs))
 }
 
 // Reading a run's end.
@@ -1584,6 +1703,10 @@ impl Runner {
         // A launcher that ended with a status removed its own temp folder, if it made one. One that died wrote none, so
         // the folder is removed here, best effort, as Cancel removes it. A folder that was there before is never removed.
         let died = status.is_none();
+        // Nor did one that died kill its harness's group: that goes first, before the folder the harness writes in.
+        if died {
+            kill_harness(&dir);
+        }
         // Removed before the run is recorded: a crash in between leaves the run unrecorded, so the next start records it
         // and the folder is already gone.
         if let (true, Some(tmp)) = (died, &run.stored.command.private_tmp) {
@@ -1795,6 +1918,8 @@ impl Runner {
                         // SAFETY: as above.
                         unsafe { libc::killpg(group, libc::SIGKILL) };
                         wait_free(dir);
+                        // A launcher killed so never killed its harness's group.
+                        kill_harness(dir);
                     }
                     return Ok(true);
                 }

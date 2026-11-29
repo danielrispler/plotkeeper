@@ -7,7 +7,8 @@ use std::{
     time::{Duration, Instant},
 };
 use studio_workbench::run::{
-    RunError, gh_at, git, run_logged, run_until, run_until_unless, run_until_with_input,
+    RunError, gh_at, git, run_logged, run_logged_telling, run_until, run_until_unless,
+    run_until_with_input,
 };
 
 /// Long enough for a loaded machine to start a script; far short of the scripts' own sleeps.
@@ -304,6 +305,43 @@ fn a_helper_a_logged_run_left_behind_is_killed_when_it_exits() {
     assert!(started.elapsed() < Duration::from_secs(10));
     let helper = std::fs::read_to_string(&pid_file).unwrap();
     assert!(goes(helper.trim()), "the helper {helper} outlived the run");
+}
+
+/// A logged run's caller is told the child's id at its start, while it runs as the leader of its own group, so a caller
+/// killed before the child ends has left a record of the group to kill (#910).
+#[test]
+fn a_logged_run_tells_its_childs_id_while_it_leads_its_own_group() {
+    let dir = tempfile::tempdir().unwrap();
+    let program = studio_test_support::fake(
+        dir.path(),
+        "harness",
+        &studio_test_support::Behaviour {
+            wait: Duration::from_millis(300),
+            ..Default::default()
+        },
+    );
+    let told = std::cell::Cell::new(None);
+
+    let status = run_logged_telling(&mut Command::new(&program), AMPLE, &|| false, &|pid| {
+        let pid = libc::pid_t::try_from(pid).unwrap();
+        // SAFETY: `getpgid` takes a plain integer and touches no memory.
+        let group = unsafe { libc::getpgid(pid) };
+        let parent = Command::new("ps")
+            .args(["-o", "ppid=", "-p", &pid.to_string()])
+            .output()
+            .unwrap();
+        told.set(Some((
+            group == pid,
+            String::from_utf8_lossy(&parent.stdout).trim().to_string(),
+        )));
+    });
+
+    assert!(status.unwrap().success());
+    assert_eq!(
+        told.take(),
+        Some((true, std::process::id().to_string())),
+        "the caller was not told its child's id while the child led its own group"
+    );
 }
 
 #[test]

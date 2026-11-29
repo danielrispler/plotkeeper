@@ -18,7 +18,16 @@
 - `POST /api/log` puts the page's log line in plotkeeper's log (stderr).
 - `settings-files` carries the text of `settings.json` and `keymap.json`, as the `settings_files` command answers it. The read loop sends it when either file's text differs from what it last sent (#550), so a hand edit reaches every open page ([settings](../settings.md)).
 - `server-error` carries the message of an error plotkeeper logged, which is also on stderr (#550). The page shows it in the notice line until it is dismissed. Warnings stay on stderr only, the HTTP client's lines are never logged, and a page's own log lines are not sent back, since the page that logged an error already shows it. An error logged while no page is open is on stderr only.
-- A failed `writer_notice` or `wired` at the page's start is a warning in the log, not shown.
+- A failed `writer_notice`, `store_notice` or `wired` at the page's start is a warning in the log, not shown.
+
+## A tab across a restart or a drop
+
+Each start has its own id, its start time in Unix ms, which `about` returns beside the version; the page keeps the id it read at load (#909). The token stays per start and is not saved (spec #319), so a restart reaches a tab left open in one of two ways: its stream's reconnect is refused, since its cookie holds the old token, or, since the cookie is host-only and the new start's cookie covers every port, the stream opens again against the new server. Both look the same on the page:
+
+- While the stream retries (plotkeeper stopped, the machine asleep, the network down), the top bar says "Lost connection to plotkeeper — retrying". The line clears when the stream opens again, its first open, the load's, included: a stream that fails before it ever opened says it is retrying too, and its first open clears the line with no read again.
+- Each open after the first asks `about` before anything else. The same start: the page reads again what it reads at load, the settings, the saved projects, the sessions, the selection, the writer's notice, whether a harness is wired and the cards, with no notice. It does not open the selected session's panel or map again, or show What's new or the store notice again (#912), so the view stays where Daniel left it and a notice he dismissed stays dismissed. When the load's `about` failed, the page holds no start, so the first reopen whose `about` answers takes that start as the same one and reads again. A reopen whose `about` fails is not live yet: the top bar says "Lost connection to plotkeeper — retrying" again, until the next open.
+- Another start, or a stream the browser closed for good, as it does when a refusal answers: the page closes its stream, so no event of the new build reaches the old page's code, and reads none of its data again; only a focus or a press still asks the server, as before. The top bar says "plotkeeper restarted — this tab is out of date", with **Reload**, which loads the page again. The notice stays until then. Nothing is redrawn: the page keeps what it showed, and its actions stay, so a press reaches the new server as before.
+- The limit: events the new server sends between the reopen and `about`'s answer are applied, as at any open.
 
 ## One plotkeeper per data folder
 
@@ -28,13 +37,17 @@ At start it applies the writer `settings.json` names (`summaries.writer`, `claud
 
 `PLOTKEEPER_NO_BROWSER=1` leaves the browser closed; the address is printed either way (`plotkeeper: <url>`).
 
+## An unreadable store file at start
+
+A store file of the card store whose JSON is broken or cut short no longer stops the start (#912): plotkeeper moves it aside beside itself as `<name>.unreadable-<unix ms>.json`, opens that store empty, logs a warning and serves ([storage](storage.md#the-card-store)). The server keeps a notice naming each moved file and where it is kept, with how to restore it, for the start's life; a page opened at any time after asks for it (`store_notice`) at its load and shows it in the notice line until Dismiss; a reopen of its stream does not ask again. The next start finds no broken file and has no notice. A file that is valid JSON but not of this build's types, likely a newer plotkeeper's, still stops the start: the error names the file and says a newer plotkeeper may have written it, and the file is left as it is. A file that fails to read (permissions, I/O) stops the start too.
+
 ## A panic stops plotkeeper
 
 A panic on any thread (the read loop, a request, a background run's thread, a turn's writing job) stops plotkeeper (#551, spec #548). It prints one error line to stderr, `thread '<name>' panicked at <file>:<line>:<column>: <message>; plotkeeper stops`, and exits with code 101; the operating system frees the lock on `plotkeeper.lock`. It never goes on half-working, with a poisoned lock that fails every later command or a served page whose read loop is gone. Starting it again is safe: the sessions are rebuilt from the event log, the stores write by temp file and rename, and the background runs a start before left are picked up. The hooks are processes of their own and are not stopped by it.
 
 ## What's new after an update
 
-At start the page asks the server for plotkeeper's package version (`about`, #527). The page keeps the last version it showed in `localStorage` (`shown-version`). With none stored, a first install, it stores the current one and shows nothing; with the same version it shows nothing, so a rebuild without a version change stays quiet. With an older one, a downgrade, it stores the current one and shows nothing. With a newer one (X.Y.Z compared as numbers) it shows one toast, "Updated to X.Y.Z" with a "What's new" link to that version's GitHub Release (`https://github.com/danielrispler/plotkeeper/releases/tag/vX.Y.Z`) and a ×, in the toasts' region under the copy toast, not in colour. It stays until its ×. The new version is stored only once the toast has shown while the tab was visible: a page reloaded in a hidden tab stores it at the tab's first visible moment. The changelog's text stays on GitHub; a version published without a Release links to a missing page. A browser that refuses `localStorage` shows nothing and fails nothing.
+At start the page asks the server for plotkeeper's package version (`about`, #527); a stream that reopens to the same start never shows it again. The page keeps the last version it showed in `localStorage` (`shown-version`). With none stored, a first install, it stores the current one and shows nothing; with the same version it shows nothing, so a rebuild without a version change stays quiet. With an older one, a downgrade, it stores the current one and shows nothing. With a newer one (X.Y.Z compared as numbers) it shows one toast, "Updated to X.Y.Z" with a "What's new" link to that version's GitHub Release (`https://github.com/danielrispler/plotkeeper/releases/tag/vX.Y.Z`) and a ×, in the toasts' region under the copy toast, not in colour. It stays until its ×. The new version is stored only once the toast has shown while the tab was visible: a page reloaded in a hidden tab stores it at the tab's first visible moment. The changelog's text stays on GitHub; a version published without a Release links to a missing page. A browser that refuses `localStorage` shows nothing and fails nothing.
 
 ## Seen and notices
 
