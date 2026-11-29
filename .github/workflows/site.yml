@@ -1,0 +1,47 @@
+name: site
+
+on:
+  push:
+    branches: [main]
+    paths: ["site/**", ".github/workflows/site.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+      - id: deployment
+        uses: actions/deploy-pages@v5
+
+  indexnow:
+    needs: deploy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Post the sitemap's URLs to IndexNow
+        run: |
+          key_file=$(ls site/*.txt | grep -v robots.txt | head -n1)
+          key=$(basename "$key_file" .txt)
+          urls=$(grep -o '<loc>[^<]*' site/sitemap.xml | sed 's/<loc>//' | jq -R . | jq -s .)
+          body=$(jq -n --arg key "$key" --argjson urls "$urls" \
+            '{host: "plotkeeper.dev", key: $key, keyLocation: ("https://plotkeeper.dev/" + $key + ".txt"), urlList: $urls}')
+          status=$(curl -s -o /dev/null -w '%{http_code}' -X POST https://api.indexnow.org/indexnow \
+            -H 'Content-Type: application/json; charset=utf-8' -d "$body")
+          echo "IndexNow answered $status"
+          [ "$status" = 200 ] || [ "$status" = 202 ]
