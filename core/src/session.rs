@@ -76,6 +76,9 @@ pub struct Session {
     pub(crate) turn_ended: bool,
     #[serde(skip_serializing_if = "crate::saved::unsaved", default)]
     pub(crate) ended: bool,
+    /// It ended for having no pid and no event for a day, so any event of the agent revives it (#854).
+    #[serde(skip_serializing_if = "crate::saved::unsaved", default)]
+    pub(crate) ended_stale: bool,
     /// Whether a `Stop` of it requested Claude Code's version.
     #[serde(skip_serializing_if = "crate::saved::unsaved", default)]
     pub(crate) versioned: bool,
@@ -1639,6 +1642,9 @@ pub enum State {
 
 /// 2 hours, a starting guess (danielrispler/Falinks#369, decision 4).
 pub(crate) const IDLE_AFTER_MS: u64 = 2 * 60 * 60 * 1000;
+
+/// 24 hours with no events ends a session that has no pid to watch (#854).
+pub(crate) const STALE_AFTER_MS: u64 = 24 * 60 * 60 * 1000;
 
 /// A tool call the agent made, as the "now" line names it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
