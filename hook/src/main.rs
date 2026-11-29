@@ -16,7 +16,7 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-/// How long the trees of a Cline, Codex, Cursor or Qwen Code line may take, how long its append may wait for the
+/// How long the trees of a Cline, Codex, Copilot, Cursor or Qwen Code line may take, how long its append may wait for the
 /// log's lock, and how long the hook waits, once the line is logged, for trees it gave up to stop
 /// their `git`. Their hook entries give the hook 5 seconds, Codex's `Interrupt` and `SessionEnd` 3
 /// (plugin-codex/hooks.json, plugin-cursor/hooks.json), and one `git` call may take 20: the three
@@ -90,7 +90,7 @@ fn append() -> Result<(), Box<dyn Error>> {
     // The line goes in the log even when the trees cannot be recorded.
     let timed = matches!(
         event.get("studio_agent").and_then(Value::as_str),
-        Some("cline" | "codex" | "cursor" | "qwen")
+        Some("cline" | "codex" | "copilot" | "cursor" | "qwen")
     );
     // Tests that check what the trees hold, not their budget, set a longer one.
     let budget = env::var("PLOTKEEPER_HOOK_TREES_BUDGET_MS")

@@ -107,7 +107,9 @@ pub(crate) fn trial_files(
     for line in recorded.lines() {
         let mut line: Value = serde_json::from_str(line).unwrap();
         now = now.max(line["studio_received_ms"].as_u64().unwrap_or_default());
-        let name = line["hook_event_name"].clone();
+        // Copilot's camelCase lines name their event in `studio_event` alone.
+        let name = line.get("hook_event_name").or(line.get("studio_event"));
+        let name = name.cloned().unwrap_or_default();
         if name == start {
             line["studio_turn_start"] = json!({ root: "start-tree" });
         }

@@ -10,11 +10,21 @@
 //! Claude-style tool names, and no `studio_pid`, as for a VS Code-hosted session whose pid the hook
 //! told as the IDE's. The tool names `edit` and `Read`, the edit's arguments, the ids and the
 //! transcript paths are made up: the docs give no example of them.
+//!
+//! `fixtures/copilot/trial.jsonl` is a real run (Copilot CLI 1.0.117, #860): `copilot -p` told to run
+//! `cat b.txt` and change a word in `a.txt`, in a scratch repository whose folder is written
+//! `/Users/me/work/edits`, with the hook's own log of it. Its first `bash` call was refused (no
+//! allowance matched it) and has no `postToolUse`; the edit is an `apply_patch` naming its file by
+//! its absolute path. `fixtures/copilot/vscode.jsonl` is not a run: one VS Code agent turn that edits
+//! `hello.txt`, shaped as #423's trial lines are (the agent was not trialled for #860).
 
+use crate::common;
 use serde_json::json;
 use studio_core::{COPILOT_CAPABILITIES, Output, State, Studio};
 
 const RUN: &str = include_str!("fixtures/copilot/run.jsonl");
+const TRIAL: &str = include_str!("fixtures/copilot/trial.jsonl");
+const VS_CODE: &str = include_str!("fixtures/copilot/vscode.jsonl");
 const CAMEL: &str = "cs-7a1f";
 const SNAKE: &str = "vs-3c9e";
 
@@ -269,5 +279,31 @@ fn each_copilot_edit_and_run_tool_records_its_file_or_command() {
         let rows = studio.session("s").unwrap().ledger.rows();
         let got = rows[0].file.clone().or(rows[0].command.clone());
         assert_eq!(got.as_deref(), expected, "{case}");
+    }
+}
+
+/// A Copilot turn lists the file it changed, from its real run and from VS Code-shaped lines, taken
+/// live with the trees the hook records for the turn (#860); Copilot's capabilities say it records
+/// them.
+#[test]
+fn a_copilot_turn_lists_the_file_it_changed() {
+    assert!(COPILOT_CAPABILITIES.turn_trees);
+    let rows = [
+        (
+            "cli",
+            TRIAL,
+            ("userPromptSubmitted", "agentStop"),
+            ("/Users/me/work/edits", "a.txt"),
+        ),
+        (
+            "vs code",
+            VS_CODE,
+            ("UserPromptSubmit", "Stop"),
+            ("/Users/me/work/vscode", "hello.txt"),
+        ),
+    ];
+    for (case, lines, names, (root, file)) in rows {
+        let (listed, _) = common::trial_files(lines, names, (root, &[file]));
+        assert_eq!(listed, [file], "{case}");
     }
 }

@@ -14,6 +14,10 @@ const CURSOR: &str = include_str!("../../core/tests/fixtures/cursor/trial.jsonl"
 const OPENCODE: &str = include_str!("../../core/tests/fixtures/opencode/run.jsonl");
 const QWEN: &str = include_str!("../../core/tests/fixtures/qwen/run.jsonl");
 const CLINE: &str = include_str!("../../core/tests/fixtures/cline/batch.jsonl");
+const COPILOT: &str = include_str!("../../core/tests/fixtures/copilot/trial.jsonl");
+
+/// A VS Code agent turn that edits `hello.txt`, written from #423's trial, not recorded (#860).
+const VS_CODE: &str = include_str!("../../core/tests/fixtures/copilot/vscode.jsonl");
 
 const BUGGY: &str = "def add(a, b):\n    return a - b\n\nprint(\"2+3 =\", add(2, 3))\n";
 const FIXED: &str = "def add(a, b):\n    return a + b\n\nprint(\"2+3 =\", add(2, 3))\n";
@@ -53,13 +57,17 @@ fn replay(
         let fields = payload.as_object_mut().unwrap();
         fields.retain(|key, _| !key.starts_with("studio_"));
         if edited(&line) {
-            let input = line["tool_input"].to_string();
+            let input = line["tool_input"].to_string() + &line["toolArgs"].to_string();
             for file in files.iter().filter(|f| input.contains(**f)) {
                 fs::write(trial.join(file), FIXED).unwrap();
             }
         }
         let mut cmd = untimed(hook(&home));
         cmd.args(["--agent", agent]);
+        // Copilot's entries each name their event, which its camelCase payloads lack.
+        if let Some(event) = line["studio_event"].as_str() {
+            cmd.args(["--event", event]);
+        }
         assert!(feed(cmd, &payload).wait().unwrap().success());
     }
     let log = fs::read_to_string(studio_hook::event_log(&home)).unwrap();
@@ -70,9 +78,15 @@ fn replay(
     (root, logged)
 }
 
+/// Whether `line` is of event `name`: by its `hook_event_name`, or, for Copilot's camelCase
+/// payloads, the `studio_event` its entry names.
+fn named(line: &Value, name: &str) -> bool {
+    line["hook_event_name"] == name || line["studio_event"] == name
+}
+
 /// The tree the line named `name` recorded under `key` for `root`.
 fn tree(lines: &[Value], name: &str, key: &str, root: &str) -> String {
-    let line = lines.iter().find(|l| l["hook_event_name"] == name).unwrap();
+    let line = lines.iter().find(|l| named(l, name)).unwrap();
     let tree = line[key][root].as_str();
     tree.unwrap_or_else(|| panic!("{name} has no {key} for {root}: {line}"))
         .to_string()
@@ -148,9 +162,25 @@ fn a_harness_turn_that_edits_a_file_records_its_worktrees_start_and_end_trees() 
             ("afterTool", "editor"),
             ("beforeRun", "afterRun"),
         ),
+        // Copilot CLI's real run (1.0.117): a patch of `a.txt` among a denied and an allowed `bash`
+        // call and a `view`; its turn runs from the prompt to the stop.
+        (
+            "copilot",
+            COPILOT,
+            ("/Users/me/work/edits", &["a.txt"][..]),
+            ("postToolUse", "apply_patch"),
+            ("userPromptSubmitted", "agentStop"),
+        ),
+        (
+            "copilot",
+            VS_CODE,
+            ("/Users/me/work/vscode", &["hello.txt"][..]),
+            ("PostToolUse", "insert_edit_into_file"),
+            ("UserPromptSubmit", "Stop"),
+        ),
     ];
     for (agent, recorded, at, (call, tool), (starts, ends)) in cases {
-        let edits = |l: &Value| l["hook_event_name"] == call && l["tool_name"] == tool;
+        let edits = |l: &Value| named(l, call) && (l["tool_name"] == tool || l["toolName"] == tool);
         let (root, lines) = replay(agent, recorded, at, edits);
         let start = tree(&lines, starts, "studio_turn_start", &root);
         let end = tree(&lines, ends, "studio_turn_end", &root);
@@ -284,7 +314,7 @@ fn a_cursor_shell_call_touches_the_folder_it_ran_in() {
 /// a turn's trees that take too long are left out, and the line is still logged in time.
 #[test]
 fn a_hook_agents_line_is_logged_in_time_when_git_hangs() {
-    for agent in ["cursor", "qwen", "cline"] {
+    for agent in ["cursor", "qwen", "cline", "copilot"] {
         let base = std::env::temp_dir().join(format!("studio-{agent}-hang-{}", std::process::id()));
         // Cleanup: a leftover temp file fails no test.
         fs::remove_dir_all(&base).ok();
@@ -307,6 +337,10 @@ fn a_hook_agents_line_is_logged_in_time_when_git_hangs() {
                 "session_id": "s-1", "run_id": "r-1", "hook_event_name": "beforeRun",
                 "cwd": a, "prompt": "hi", "agent_id": "agent_1", "parent_agent_id": null,
             })
+        } else if agent == "copilot" {
+            serde_json::json!({
+                "sessionId": "s-1", "timestamp": 1_795_945_881_036_u64, "cwd": a, "prompt": "hi",
+            })
         } else {
             serde_json::json!({
                 "session_id": "s-1", "prompt_id": "p-1", "hook_event_name": "UserPromptSubmit",
@@ -315,6 +349,9 @@ fn a_hook_agents_line_is_logged_in_time_when_git_hangs() {
         };
         let mut cmd = hook(&home);
         cmd.args(["--agent", agent]).env("PATH", path);
+        if agent == "copilot" {
+            cmd.args(["--event", "userPromptSubmitted"]);
+        }
         let began = std::time::Instant::now();
         assert!(feed(cmd, &payload).wait().unwrap().success());
         let took = began.elapsed();

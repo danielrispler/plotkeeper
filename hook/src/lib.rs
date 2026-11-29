@@ -782,8 +782,8 @@ pub const INTERRUPTED: &str = "StudioInterrupted";
 /// has none of, and an end of each worktree it touched at the later of that turn's end and its own
 /// stop. What it knows of the turn and its workers is kept in `turns/` in the data directory `data`,
 /// until the session ends or, if its end never comes, for 7 days.
-/// Codex's, Cursor's, OpenCode's, Qwen Code's and Cline's turns are mapped by their lines in Claude Code's names
-/// (#426, #717, #857, #859); another agent's line records none, as its capabilities' `turn_trees: false` says, though
+/// Codex's, Cursor's, OpenCode's, Qwen Code's, Cline's and Copilot's turns are mapped by their lines in Claude Code's names
+/// (#426, #717, #857, #859, #860); another agent's line records none, as its capabilities' `turn_trees: false` says, though
 /// its payload may be Claude-shaped (#359).
 /// For an OpenCode line it returns the session's record in `turns/` still locked, for the line's
 /// append to hold until it is in the log (#744): the hook takes a session's OpenCode lines in any
@@ -798,6 +798,7 @@ pub fn trees(
         Some("codex") => codex_shaped(event),
         Some("qwen") => qwen_shaped(event),
         Some("cline") => cline_shaped(event),
+        Some("copilot") => copilot_shaped(event),
         Some("cursor") => cursor_shaped(event),
         Some("opencode") => opencode_shaped(event),
         Some(_) => return Ok(None),
@@ -940,6 +941,82 @@ fn cline_shaped(event: &Line) -> Line {
         }
         Some("run_commands") => {
             shaped.insert("tool_name".into(), "Bash".into());
+        }
+        _ => {}
+    }
+    shaped
+}
+
+/// Copilot line `event` in the names `claude_trees` reads, in either casing (CLI: camelCase `sessionId`,
+/// `toolName`, `toolArgs` and the event the entry names in `studio_event`; VS Code: snake_case with a PascalCase
+/// `hook_event_name`). Copilot sends no turn id, so a turn runs from its prompt to its stop and its prompt id is
+/// the prompt's `timestamp`: its other lines carry none, and a call is the turn's by arriving in it. `edit`,
+/// `create`, `apply_patch` and VS Code's `insert_edit_into_file` edit the file they name (`path`, `file_path`,
+/// `filePath`, or the patch's first), `bash` and `run_in_terminal` run commands.
+// The tool names copy `kind` in core/src/copilot.rs, as the hook does not depend on core.
+// shortcut: `apply_patch` is taken as editing the first file its patch names, and a relative path as from the
+// line's folder.
+fn copilot_shaped(event: &Line) -> Line {
+    use serde_json::{Value, json};
+    let text = |key: &str| event.get(key).and_then(Value::as_str);
+    let mut shaped = event.clone();
+    shaped.remove("studio_agent");
+    if let Some(session) = text("sessionId") {
+        shaped.insert("session_id".into(), session.into());
+    }
+    let name = match text("hook_event_name")
+        .or(text("studio_event"))
+        .unwrap_or_default()
+    {
+        "sessionStart" | "SessionStart" => "SessionStart",
+        "sessionEnd" | "SessionEnd" => "SessionEnd",
+        "userPromptSubmitted" | "UserPromptSubmit" => "UserPromptSubmit",
+        "agentStop" | "Stop" => "Stop",
+        "preToolUse" | "PreToolUse" => "PreToolUse",
+        "postToolUse" | "postToolUseFailure" | "PostToolUse" | "PostToolUseFailure" => {
+            "PostToolUse"
+        }
+        _ => "StudioIgnored",
+    };
+    shaped.insert("hook_event_name".into(), name.into());
+    if name == "UserPromptSubmit" {
+        let at = event.get("timestamp");
+        if let Some(id) =
+            at.and_then(|t| t.as_str().map(Into::into).or_else(|| Some(t.to_string())))
+        {
+            shaped.insert("prompt_id".into(), id.into());
+        }
+    }
+    // The CLI's arguments are an object, or a JSON string, or a patch's text; VS Code's are `tool_input`.
+    let args = event.get("tool_input").or(event.get("toolArgs"));
+    let input = match args {
+        Some(Value::String(text)) => {
+            serde_json::from_str(text).unwrap_or_else(|_| text.clone().into())
+        }
+        Some(other) => other.clone(),
+        None => Value::Null,
+    };
+    let cwd = text("cwd").unwrap_or_default();
+    let tool = text("tool_name").or(text("toolName"));
+    match tool {
+        Some("edit" | "create" | "apply_patch" | "insert_edit_into_file") => {
+            let named = ["path", "file_path", "filePath"]
+                .iter()
+                .find_map(|k| input[k].as_str());
+            let patched = input.as_str().and_then(|patch| {
+                patch.lines().find_map(|line| {
+                    let line = line.trim_start().strip_prefix("*** ")?;
+                    Some(line.split_once(" File: ")?.1.trim())
+                })
+            });
+            let file = named.or(patched);
+            let file = file.map(|f| Path::new(cwd).join(f).to_string_lossy().into_owned());
+            shaped.insert("tool_name".into(), "Edit".into());
+            shaped.insert("tool_input".into(), json!({ "file_path": file }));
+        }
+        Some("bash" | "run_in_terminal") => {
+            shaped.insert("tool_name".into(), "Bash".into());
+            shaped.insert("tool_input".into(), input);
         }
         _ => {}
     }
