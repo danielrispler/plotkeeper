@@ -4,6 +4,9 @@
 //! after its sessions end or are deleted, and leaves only through Remove project. A removed project comes back only for a
 //! session active after its removal, so the ended sessions still listed never bring it back.
 //!
+//! A list an earlier build saved may hold a folder inside a repository, as a build before #692 saved the folder a session started in;
+//! the start-up tidy replaces it by the repository's project ([`Projects::tidy`]).
+//!
 //! A repository also joins when `plotkeeper` starts in it (spec #753, "Projects"; #756), with no session: [`Projects::register`].
 //!
 //! A saved folder that no longer exists is listed as gone, never as an error, and Remove project works on it.
@@ -96,28 +99,46 @@ impl Projects {
         let saved = held.get_or_insert_with(|| read(&self.file));
         let mut changed = false;
         for session in sessions {
-            let repo = session.project.as_str();
-            if repo.is_empty() || self.temporary(repo) {
+            let own = session.project.as_str();
+            if own.is_empty() || self.temporary(own) || saved.projects.iter().any(|p| p == own) {
                 continue;
             }
-            if saved.projects.iter().any(|p| p == repo) {
+            // A session whose git lookup failed once has its folder for its project (the lookup's answer is kept); it joins as the
+            // repository holding it, so the start-up tidy's work is not undone.
+            let repo = self.enclosing(own).unwrap_or_else(|| own.to_string());
+            if saved.projects.contains(&repo) {
                 continue;
             }
             if saved
                 .removed
-                .get(repo)
+                .get(&repo)
                 .is_some_and(|&at| session.agent.last_event_at <= at)
             {
                 continue;
             }
-            saved.removed.remove(repo);
-            saved.projects.push(repo.to_string());
+            saved.removed.remove(&repo);
+            saved.projects.push(repo);
             changed = true;
         }
         if changed {
             write(&self.file, saved)?;
         }
         Ok(changed)
+    }
+
+    /// The project of `folder` as a session's is: its git root, a task's worktree's main checkout; `None` for a folder in no git
+    /// repository and for a temporary project, which is never saved.
+    fn project_of(&self, folder: &str) -> Option<String> {
+        let root = studio_understanding::worktree_root(folder)?;
+        let project = studio_core::project_of(&root);
+        (!self.temporary(project)).then(|| project.to_string())
+    }
+
+    /// The project that holds `folder` as a proper part of it: the repository a subfolder is in, a task's worktree's main checkout.
+    /// `None` when `folder` is its own project, is in no repository or the project is temporary.
+    fn enclosing(&self, folder: &str) -> Option<String> {
+        let project = self.project_of(folder)?;
+        (project != folder && Path::new(folder).starts_with(&project)).then_some(project)
     }
 
     /// Start-up registration (spec #753, "Projects"): adds the project of `folder`, the one plotkeeper started in, with no session. Its
@@ -129,13 +150,10 @@ impl Projects {
         reason = "the list is changed and written under one lock, so two changes never lose one"
     )]
     pub fn register(&self, folder: &str) -> Result<Option<String>, String> {
-        let Some(root) = studio_understanding::worktree_root(folder) else {
+        let Some(repo) = self.project_of(folder) else {
             return Ok(None);
         };
-        let repo = studio_core::project_of(&root);
-        if self.temporary(repo) {
-            return Ok(None);
-        }
+        let repo = repo.as_str();
         let mut held = self.saved.lock().unwrap();
         let saved = held.get_or_insert_with(|| read(&self.file));
         if !saved.projects.iter().any(|p| p == repo) {
@@ -144,6 +162,42 @@ impl Projects {
             write(&self.file, saved)?;
         }
         Ok(Some(repo.to_string()))
+    }
+
+    /// Start-up tidy (#659): replaces each saved folder that lies inside a git repository by that repository's project, as a build
+    /// before #692 saved the folder a session started in; a project joined twice that way is one. A folder in no repository, a
+    /// repository inside another, a main checkout and a temporary one stay as they are, and so does a folder whose project is a
+    /// removed one, which just goes. Returns whether the list changed.
+    #[allow(
+        clippy::significant_drop_tightening,
+        reason = "the list is changed and written under one lock, so two changes never lose one"
+    )]
+    pub fn tidy(&self) -> Result<bool, String> {
+        let mut held = self.saved.lock().unwrap();
+        let saved = held.get_or_insert_with(|| read(&self.file));
+        let mut tidied: Vec<String> = Vec::new();
+        for path in &saved.projects {
+            let project = match self.enclosing(path) {
+                // A repository Daniel removed does not come back for its subfolder: the subfolder just goes.
+                Some(project) if saved.removed.contains_key(&project) => continue,
+                Some(project) => project,
+                None => path.clone(),
+            };
+            if !tidied.contains(&project) {
+                tidied.push(project);
+            }
+        }
+        if tidied == saved.projects {
+            return Ok(false);
+        }
+        // Written first, so a write that fails leaves the list in memory as it is in the file.
+        let next = Saved {
+            projects: tidied,
+            ..saved.clone()
+        };
+        write(&self.file, &next)?;
+        *saved = next;
+        Ok(true)
     }
 
     /// The saved projects, in the order they joined, each marked gone when its folder is not there and temporary when it is under a

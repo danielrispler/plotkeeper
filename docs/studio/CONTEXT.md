@@ -440,7 +440,7 @@ Several agent sessions coordinated by the Falinks engine on one repository.
 A place the control room learns about agent sessions from, such as a worker runtime, Git, GitHub or the Falinks engine. The control room works fully without the Falinks engine as a data source.
 
 **Project**:
-A repository on plotkeeper's saved project list: added the first time a session starts in it (its **Main checkout**, the session's project), kept after its sessions end or are deleted, and removed only by Remove project. A folder under the system's temporary folders (`/tmp`, `/var/folders`, and their `/private` paths) is temporary and never added; one saved earlier stays saved, marked temporary. A project whose folder was moved or deleted is gone: it stays saved, says so, and can still be removed. The session list hides a gone or temporary project while it has no live session, and a gone one comes back when its folder does.
+A repository on plotkeeper's saved project list: added the first time a session starts in it (its **Main checkout**, the session's project), kept after its sessions end or are deleted, and removed only by Remove project (a folder inside a repository that an earlier build saved is replaced by the repository at start-up). A folder under the system's temporary folders (`/tmp`, `/var/folders`, and their `/private` paths) is temporary and never added; one saved earlier stays saved, marked temporary. A project whose folder was moved or deleted is gone: it stays saved, says so, and can still be removed. The session list hides a gone or temporary project while it has no live session, and a gone one comes back when its folder does.
 _Avoid_: Workspace (a checkout inside a project), repository list (it is plotkeeper's own list)
 
 **Engaged day**:

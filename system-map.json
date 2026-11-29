@@ -223,7 +223,7 @@
     { "id": "log-writers-hold-the-log-lock", "on": "hook", "backing": "check",
       "text": "Every line written to the event log is written whole, under `events.lock`; a prune replaces the log only while holding it, and no reader takes it." },
     { "id": "projects-leave-only-by-remove", "on": "server", "backing": "check",
-      "text": "A saved project stays after its sessions end or are deleted, and leaves only through Remove project." },
+      "text": "A saved project stays after its sessions end or are deleted, and leaves only through Remove project; the start-up tidy only replaces a saved folder inside a git repository by that repository." },
     { "id": "core-reads-only-transcripts", "on": "core", "backing": "trust",
       "text": "The core does no I/O except reading transcripts." },
     { "id": "check-result-is-last-run", "on": "core", "backing": "trust",
