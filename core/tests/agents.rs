@@ -286,10 +286,21 @@ fn a_permission_request_needs_you_until_its_call_ends() {
     rows.push(("agy", agy, "7d165897-a34b-4f62-990f-ac90ffce0e25", 3, 4));
     // The `notification` (the fourth line), then the call's `postToolUse` (the fifth).
     let copilot = include_str!("fixtures/copilot/needs-you.jsonl");
-    rows.push(("copilot", copilot, "c911f2a8-4814-404e-a41a-f3c0161af3ef", 4, 5));
+    rows.push((
+        "copilot",
+        copilot,
+        "c911f2a8-4814-404e-a41a-f3c0161af3ef",
+        4,
+        5,
+    ));
     for (agent, run, session, asks, moves) in rows {
         let lines: Vec<&str> = run.lines().collect();
-        let state_after = |n: usize| Studio::replayed(&lines[..n]).session(session).unwrap().state;
+        let state_after = |n: usize| {
+            Studio::replayed(&lines[..n])
+                .session(session)
+                .unwrap()
+                .state
+        };
         assert_eq!(state_after(asks), State::NeedsYou, "{agent}");
         assert_eq!(state_after(moves), State::Running, "{agent}");
     }

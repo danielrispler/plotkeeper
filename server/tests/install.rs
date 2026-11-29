@@ -858,7 +858,12 @@ fn copilot_goes_through_copilot_plugin_and_never_opens_its_files() {
     let hooks = commands(&plugin.join("hooks.json"));
     assert_eq!(hooks.len(), 8, "{hooks:?}");
     // `notification` says a permission prompt or a question waits on Daniel (#862).
-    assert!(hooks.iter().any(|(_, c)| c.ends_with("--event notification")), "{hooks:?}");
+    assert!(
+        hooks
+            .iter()
+            .any(|(_, c)| c.ends_with("--event notification")),
+        "{hooks:?}"
+    );
     for (_, command) in hooks {
         let ours = format!(
             "\"{}/plotkeeper-hook\" --agent copilot --event ",

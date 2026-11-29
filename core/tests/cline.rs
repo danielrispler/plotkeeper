@@ -250,12 +250,17 @@ fn a_line_the_adapter_does_not_map_is_no_drift() {
 /// `/Users/me/work/ask`.
 #[test]
 fn an_ask_question_call_needs_you_until_it_ends_and_is_no_question_card() {
-    let lines: Vec<&str> = include_str!("fixtures/cline/question.jsonl").lines().collect();
+    let lines: Vec<&str> = include_str!("fixtures/cline/question.jsonl")
+        .lines()
+        .collect();
     let id = "1795948737001_dyjsm";
     assert!(CLINE_CAPABILITIES.asks);
     let asking = Studio::replayed(&lines[..4]);
     let session = asking.session(id).unwrap();
     assert!(session.questions.is_empty(), "{:?}", session.questions);
     assert_eq!(session.state, State::NeedsYou);
-    assert_eq!(Studio::replayed(&lines).session(id).unwrap().state, State::YourTurn);
+    assert_eq!(
+        Studio::replayed(&lines).session(id).unwrap().state,
+        State::YourTurn
+    );
 }

@@ -321,7 +321,9 @@ fn a_copilot_turn_lists_the_file_it_changed() {
 /// nothing.
 #[test]
 fn a_copilot_notification_needs_you_when_it_asks_and_changes_nothing_when_idle() {
-    let lines: Vec<&str> = include_str!("fixtures/copilot/needs-you.jsonl").lines().collect();
+    let lines: Vec<&str> = include_str!("fixtures/copilot/needs-you.jsonl")
+        .lines()
+        .collect();
     let id = "c911f2a8-4814-404e-a41a-f3c0161af3ef";
     assert!(COPILOT_CAPABILITIES.asks);
     // The notification is the fourth line, the call's `postToolUse` the fifth.

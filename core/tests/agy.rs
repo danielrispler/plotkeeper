@@ -657,6 +657,10 @@ fn an_agy_question_or_permission_tool_needs_you_until_its_call_ends() {
         assert!(session_asking.questions.is_empty(), "{tool}");
         log.push(rename(3));
         let moved = Studio::replayed(&log);
-        assert_ne!(moved.session(session).unwrap().state, State::NeedsYou, "{tool}");
+        assert_ne!(
+            moved.session(session).unwrap().state,
+            State::NeedsYou,
+            "{tool}"
+        );
     }
 }
