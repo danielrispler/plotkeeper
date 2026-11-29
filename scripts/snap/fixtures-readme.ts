@@ -14,9 +14,10 @@ type RealMap = { parts: { id: string; zone?: string }[]; zones: { id: string }[]
 
 // The hero's hand-set spots for the top level: a part outside every zone, a zone and an actor. A new one of these has none, and the script fails.
 const heroSpots: Record<string, [number, number]> = {
-  agents: at(70, 190), plugins: at(290, 190), hook: at(580, 190), core: at(870, 190), apps: at(1075, 190),
-  window: at(290, 400), "server-crate": at(580, 400), understanding: at(870, 400), writer: at(1075, 400),
-  "npm-package": at(290, 610), "map-engine": at(580, 610), workbench: at(870, 610), github: at(1075, 610),
+  agents: at(70, 130), plugins: at(290, 130), hook: at(580, 130), core: at(870, 130), apps: at(1075, 130),
+  window: at(290, 300), "server-crate": at(580, 300), understanding: at(870, 300), writer: at(1075, 300),
+  "npm-package": at(290, 470), "map-engine": at(580, 470), workbench: at(870, 470), github: at(1075, 470),
+  site: at(580, 640),
 };
 
 // The busy sessions with one that needs you (story 4): Ship PR 286, on Hook. The brief GIF shows them too.
@@ -56,6 +57,7 @@ const spotlitSpots: Record<string, [number, number]> = {
   ...heroSpots, plugins: at(290, 190), "npm-package": at(290, 400), workbench: at(290, 610),
   hook: at(580, 190), window: at(580, 400), "map-engine": at(580, 610),
   core: at(870, 190), "server-crate": at(870, 400), understanding: at(870, 610),
+  agents: at(70, 190), apps: at(1075, 190), writer: at(1075, 400), github: at(1075, 610), site: at(580, 820),
 };
 
 // The Spotlit session's story, adapted from PR #848's work (zones): #834's newest turn drew a zone on the map in the window and read it in the server's map
