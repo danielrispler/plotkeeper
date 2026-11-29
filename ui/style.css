@@ -266,6 +266,8 @@ h1 { margin: 0 0 var(--sp-4); }
 .headline { flex: 1; min-width: 0; margin: 0; }
 /* Jump (spec #873, S1): "Open in <app>" as a text button beside the "⋯", its key in a quiet keycap; it never shrinks, the name does. */
 .rail-h .jump { flex: none; display: inline-flex; align-items: center; gap: var(--sp-2); white-space: nowrap; }
+/* Plan (#901): the session's latest answered plan, a text button beside the Jump that never shrinks. */
+.rail-h .plan-link { flex: none; white-space: nowrap; }
 .jump kbd, .toast-jump kbd { font: 600 var(--size-xs) var(--mono); color: var(--faint); border: var(--hair) solid var(--line); border-radius: var(--radius-small); padding: 0 var(--sp-1); }
 .headline p { margin: 0; }
 .line-1 { display: flex; align-items: center; gap: var(--sp-3); min-width: 0; }
@@ -472,6 +474,8 @@ h1 { margin: 0 0 var(--sp-4); }
 .plan-bar .answer-buttons { margin: 0; }
 .plan-bar .change { flex-basis: 100%; }
 .plan-bar .timed-out { margin: 0; }
+/* An answered plan's bar (#901): one quiet line, no live dot and no answers, so it never reads as waiting. */
+.plan-answered { margin: 0; color: var(--muted); font-size: var(--size-small); overflow-wrap: anywhere; }
 .plan-status { display: inline-flex; align-items: center; gap: var(--sp-3); margin-inline-end: auto; color: var(--muted); font-size: var(--size-small); white-space: nowrap; }
 .plan-status .live { width: var(--dot); height: var(--dot); border-radius: 50%; background: var(--needs-you); }
 /* The dock's one row for a waiting plan (D34), which opens the plan view. */
@@ -513,7 +517,10 @@ h1 { margin: 0 0 var(--sp-4); }
 .decisions .asked, .decisions .answer { font-size: var(--size-read); }
 .decisions .answer { font-weight: 600; }
 .decisions .cleared { border-left-style: dashed; }
-.decisions .plan { white-space: pre-wrap; max-height: 30vh; overflow-y: auto; font-size: var(--size-read); }
+/* Earlier plans (#901), above the decisions: each plan's title opens it read-only in the plan view, its answer muted under it. */
+.earlier-plans { margin: var(--sp-3) 0 0; }
+.earlier-plans .label { margin: 0; color: var(--muted); font-size: var(--size-xs); font-weight: 500; }
+.earlier-plans .btn { margin-inline-start: calc(-1 * var(--sp-4)); max-width: 100%; color: var(--fg); text-align: start; overflow-wrap: anywhere; }
 /* A turn's subagents (danielrispler/Falinks#535, danielrispler/Falinks#574): each entry a button that opens its subagent, its lines stacked. */
 .subagents button { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-1); width: 100%; text-align: start; overflow-wrap: anywhere; }
 /* A subagent's log in the pane's place (danielrispler/plotkeeper#54): read-only; tool calls are rows, folded once they have a result. */

@@ -17,9 +17,9 @@ import { briefNodes, briefSlots } from "./cards.js";
 import { type Banner, bannerElement, bannerFor, bannerLives } from "./banner.js";
 import { evidenceElement, hasEvidence } from "./evidence.js";
 import { railBriefRow } from "./rail-brief.js";
-import { showCleared, showDecisions } from "./decisions.js";
+import { showCleared, showDecisions, startDecisions } from "./decisions.js";
 import { decisionElement, questionElement } from "./questions.js";
-import { drawPlanView, planRow } from "./plan-view.js";
+import { drawPlanView, openAnswered, planRow } from "./plan-view.js";
 import { shortPaths } from "./paths.js";
 import { checkTime, counts, estimateText, times } from "./times.js";
 import { setCards, studio } from "./state.js";
@@ -55,6 +55,11 @@ export function startStory(selectSession: (id: string, agent: string | null) => 
   select = selectSession;
   // Brief and Decisions sit at the panel's foot, so each opens into view (spec #661, Q33).
   for (const id of ["brief-fold", "decisions"]) revealsOnOpen(element(id));
+  // An earlier plan in the history opens in the plan view, read-only (#901).
+  startDecisions((decision) => {
+    const session = studio.selection?.session.id;
+    if (session !== undefined) openAnswered(session, decision);
+  });
   // The jump's hint, before a header shows it.
   hintJump();
   // A keymap read or saved after the header was drawn (on load `keymap.json` can come after the selection) moves the jump's key at once.
@@ -896,6 +901,8 @@ export function showCards(cards: SessionCards) {
   setCards(cards);
   showBrief(cards);
   showDecisions(cards.decisions, cards.decision_notes);
+  // A plan decision came or went: the Plan link, and an answered plan the view shows.
+  drawPlanView(studio.selection);
   // The store changed: a summary missing before may be in it now.
   forgetMissingSummaries();
   drawFeed();

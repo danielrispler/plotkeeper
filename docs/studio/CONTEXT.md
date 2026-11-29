@@ -180,7 +180,7 @@ The empty file `present` in the studio's data folder, kept while the window is f
 The studio's own diagnostics: its errors, warnings and panics, one line each with a local time and a level, in `~/Library/Logs/dev.falinks.studio/`. Not the event log, which holds the agents' hook events.
 
 **Decision**:
-A question, plan or permission Daniel answered, or a blocked command he answered on its old card (before #572), with his answer and where he gave it: on the card or in the terminal. A session's decisions, newest first, are its decision history.
+A question, plan or permission Daniel answered, or a blocked command he answered on its old card (before #572), with his answer and where he gave it: on the card or in the terminal. A session's decisions, newest first, are its decision history; its plans are read in the plan view, the latest from the rail header's "Plan" and the others under "Earlier plans" (#901). A plan sent back is "Sent back".
 _Avoid_: Verdict (only a plan's or a permission's allow or deny)
 
 **Blocked command**:

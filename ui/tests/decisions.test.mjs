@@ -1,7 +1,7 @@
 // The decision history's words (danielrispler/Falinks#479): what Daniel answered and where. Run: `npm test`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { answerText, kindText, riskText, sourceText } from "../../dist/decisions.js";
+import { answerText, kindText, planLine, riskText, sourceText } from "../../dist/decisions.js";
 
 const at = 1793262013905;
 /** @typedef {import("../../dist/types.js").Decision} Decision */
@@ -15,12 +15,31 @@ test("a question's answer is its choices; a plan's and a permission's is their v
   assert.equal(sourceText(question), "in the terminal");
   /** @type {Decision} */
   const plan = { call: "toolu_1", agent: null, tool: "ExitPlanMode", input: {}, answer: "deny", at, source: "card", mode: null, message: null };
-  assert.equal(answerText(plan), "Rejected");
+  assert.equal(answerText(plan), "Sent back");
   assert.equal(sourceText(plan), "on the card");
   /** @type {Decision} */
   const permission = { call: "toolu_1", agent: null, tool: "Bash", input: {}, answer: "allow", at, source: "card", mode: null, message: null };
   assert.equal(answerText(permission), "Allowed");
   assert.equal(kindText(permission), "Permission · Bash");
+});
+
+// The quiet line an answered plan shows in the plan view and under "Earlier plans" (#892, #901): how it was approved, from the decision's
+// mode and source, or the first line of the note it was sent back with.
+test("an answered plan's line: approved in auto mode, reviewing edits or in the terminal; sent back with its note's first line", () => {
+  /** @type {Decision} */
+  const plan = { call: "toolu_1", agent: null, tool: "ExitPlanMode", input: { plan: "# Rows" }, answer: "allow", at, source: "card", mode: null, message: null };
+  /** @type {(Pick<Decision, "answer" | "source" | "mode" | "message"> & { line: string })[]} */
+  const rows = [
+    { answer: "allow", source: "card", mode: "auto", message: null, line: "Approved · auto mode" },
+    { answer: "allow", source: "card", mode: "review", message: null, line: "Approved · you review edits" },
+    { answer: "allow", source: "terminal", mode: null, message: null, line: "Approved in the terminal" },
+    // A card's approval stored before plans had modes.
+    { answer: "allow", source: "card", mode: null, message: null, line: "Approved" },
+    { answer: "deny", source: "card", mode: null, message: "Split the step in two.\nThen run the checks.", line: "Sent back: Split the step in two." },
+    { answer: "deny", source: "card", mode: null, message: "\n  Keep the toggle grey.  ", line: "Sent back: Keep the toggle grey." },
+    { answer: "deny", source: "terminal", mode: null, message: null, line: "Sent back in the terminal" },
+  ];
+  for (const { line, ...fields } of rows) assert.equal(planLine({ ...plan, ...fields }), line, JSON.stringify(fields));
 });
 
 // The risk note beside a blocked command's answer (danielrispler/plotkeeper#299).

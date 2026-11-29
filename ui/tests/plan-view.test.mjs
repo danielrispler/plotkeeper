@@ -50,7 +50,7 @@ globalThis.window = /** @type {any} */ ({
   },
 });
 
-const { showView, startStory } = await import("../../dist/story.js");
+const { showCards, showView, startStory } = await import("../../dist/story.js");
 const { startWatching } = await import("../../dist/answer.js");
 const { answerPlace, startPlanView } = await import("../../dist/plan-view.js");
 const { answerKey } = await import("../../dist/questions.js");
@@ -393,4 +393,95 @@ test("a non-Claude session has no plan view and no plan row", async () => {
   assert.equal(byId("plan-view").hidden, true);
   assert.equal(named(byId("dock"), "Plan waiting: open the plan view"), undefined);
   assert.equal(answerPlace(), byId("dock"));
+});
+
+// #901: an answered plan stays readable from the story. The session's latest plan decision is the header's "Plan" link and its earlier
+// ones sit under "Earlier plans" in the decision history; each opens the plan view read-only, its bar one quiet line of how it was
+// answered, with no answers for the keys, so it never looks like it still waits.
+const cardsOf = (decisions) => ({ brief: null, goal: null, answers: [], open: [], design: [], decisions, risk_notes: [], decision_notes: [] });
+const planDecision = (at, title, fields = {}) => ({
+  call: `toolu_${at}`, agent: null, tool: "ExitPlanMode", input: { plan: `# ${title}\n\n## ${title} step\nDo the ${title} work.` }, answer: "allow", at, source: "card",
+  mode: "auto", message: null, ...fields,
+});
+const lineOf = (view) => view.querySelector(".plan-bar")?.text;
+const stepTitle = (view) => view.querySelector(".plan-title")?.text;
+
+test("the Plan link opens the latest plan read-only, keeps it across a redraw, and follows a later plan decision", async () => {
+  sendAsks([]);
+  const session = sessionOf({ id: "s5", resume_id: "s5", state: "your_turn" });
+  draw(session);
+  const view = byId("plan-view");
+  const link = byId("plan-link");
+  const bash = { call: "toolu_b", agent: null, tool: "Bash", input: { command: "ls" }, answer: "allow", at: 5, source: "terminal", mode: null, message: null };
+  showCards(cardsOf([planDecision(1, "Old", { answer: "deny", mode: null, message: "Split it." }), planDecision(2, "Rows"), bash]));
+  assert.equal(link.hidden, false, "the latest plan decision gives the header a Plan link");
+  assert.equal(view.hidden, true, "the story shows until the link is pressed");
+
+  link.click();
+  await later();
+  assert.equal(view.hidden, false, "the link opens the plan view");
+  assert.equal(stepTitle(view), "Rows step", "the latest plan");
+  assert.equal(lineOf(view), "Approved · auto mode");
+  assert.equal(view.querySelector(".plan-status"), null, "no Waiting");
+  assert.equal(view.querySelector(".answer-buttons"), null, "no answers");
+  assert.equal(link.hidden, true, "no Plan link beside the plan view");
+  assert.equal(studio.plan?.session, "s5", "its parts still light the map beside the live footprint");
+  calls.length = 0;
+  answerKey(answerPlace(), 1);
+  await later();
+  assert.deepEqual(answers(), [], "the keys answer nothing");
+
+  // A redraw, as each session update brings, keeps it and its nodes.
+  const bar = view.querySelector(".plan-bar");
+  draw(session);
+  assert.equal(view.hidden, false);
+  assert.equal(view.querySelector(".plan-bar"), bar, "the same bar");
+
+  // A later plan, answered in the terminal, becomes the plan the link shows, while it is open.
+  showCards(cardsOf([planDecision(1, "Old", { answer: "deny", mode: null, message: "Split it." }), planDecision(2, "Rows"), bash, planDecision(9, "Later", { source: "terminal", mode: null })]));
+  assert.equal(stepTitle(view), "Later step");
+  assert.equal(lineOf(view), "Approved in the terminal");
+
+  named(view, "Back to the story").click();
+  assert.equal(view.hidden, true, "back to the story");
+  assert.equal(studio.plan, null);
+  assert.equal(link.hidden, false, "the Plan link again");
+  draw(session);
+  assert.equal(view.hidden, true, "a redraw leaves the story shown");
+});
+
+test("Earlier plans list the earlier plan decisions, each opening its plan read-only; a waiting plan looks unlike an answered one", async () => {
+  sendAsks([]);
+  const session = sessionOf({ id: "s6", resume_id: "s6", state: "your_turn" });
+  draw(session);
+  const view = byId("plan-view");
+  const decisions = [planDecision(1, "First", { answer: "deny", mode: null, message: "Split it.\nThen check." }), planDecision(2, "Second", { mode: "review" }), planDecision(3, "Third")];
+  showCards(cardsOf(decisions));
+  const earlier = byId("earlier-plans");
+  assert.equal(earlier.hidden, false);
+  const rows = buttons(byId("earlier-plans-list"));
+  assert.deepEqual(rows.map((b) => b.text), ["Second", "First"], "the earlier ones, newest first; the latest is the Plan link");
+  assert.match(byId("earlier-plans-list").text, /Sent back: Split it\./);
+  assert.doesNotMatch(byId("decisions-list").text, /First|Second|Third/, "plans are not listed again among the decisions");
+
+  rows[1].click();
+  await later();
+  assert.equal(view.hidden, false);
+  assert.equal(stepTitle(view), "First step");
+  assert.equal(lineOf(view), "Sent back: Split it.");
+  // A later plan decision does not replace an earlier plan opened by name.
+  showCards(cardsOf([...decisions, planDecision(4, "Fourth")]));
+  assert.equal(stepTitle(view), "First step");
+
+  // A plan that waits takes the view, with its bar's Waiting and answers; once answered, the view goes.
+  sendAsks([planAsk("e1", "# Fifth\n\n## Fifth step\nDo it.")]);
+  await later();
+  assert.equal(stepTitle(view), "Fifth step");
+  assert.equal(view.querySelector(".plan-status")?.text, "Waiting");
+  assert.ok(view.querySelector(".answer-buttons"), "answers while it waits");
+  assert.equal(view.querySelector(".plan-answered"), null, "no answered line while it waits");
+  sendAsks([]);
+  await later();
+  assert.equal(view.hidden, true, "answered, the view goes back to the story");
+  assert.equal(byId("plan-link").hidden, false);
 });
