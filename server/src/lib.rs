@@ -139,6 +139,9 @@ pub struct App {
     pub events: Arc<Events>,
     /// The notice the card writer last raised and not yet cleared, for a page opened after it (danielrispler/plotkeeper#328).
     writer_notice: Mutex<Option<String>>,
+    /// The notice naming the store files that did not parse at open and were moved aside, kept for the start's life, so a page
+    /// opened after it shows it (#908, "Corrupt store").
+    store_notice: Option<String>,
     /// Whether summaries are written: off until a writer passes Test for a user who arrived with none (spec #320).
     pub summaries_on: AtomicBool,
     /// The list changed outside the read loop since it last sent it: a PR was found, or Daniel marked a session unseen.
@@ -213,6 +216,11 @@ impl App {
     /// The card writer's last notice not yet cleared, locked.
     pub fn writer_notice(&self) -> MutexGuard<'_, Option<String>> {
         self.writer_notice.lock().unwrap()
+    }
+
+    /// The notice naming the store files moved aside at open, for a page opened after it (#908, "Corrupt store").
+    pub fn store_notice(&self) -> Option<String> {
+        self.store_notice.clone()
     }
 
     /// The writers whose API key is set, locked.
@@ -343,6 +351,10 @@ impl App {
         let catch_ups = part_catch_ups::CatchUps::telling(move |project| {
             told.emit("map-landed", project.into());
         });
+        let store_notice = moved_notice(cards.lock().unwrap().moved_aside());
+        if let Some(notice) = &store_notice {
+            log::warn!("{notice}");
+        }
         let projects = projects::Projects::beside(log);
         // A list an earlier build saved holds the folders its sessions started in (#659); a failed write leaves it as it was.
         if let Err(error) = projects.tidy() {
@@ -364,6 +376,7 @@ impl App {
             watching: Mutex::default(),
             events,
             writer_notice: Mutex::new(None),
+            store_notice,
             summaries_on: AtomicBool::new(true),
             list_changed: AtomicBool::new(false),
             rail_shown: AtomicBool::new(true),
@@ -382,6 +395,25 @@ impl App {
     /// The list changed outside the read loop: it sends it on its next pass.
     pub fn list_changed(&self) {
         self.list_changed.store(true, Ordering::Release);
+    }
+}
+
+/// The notice line's words for the store files moved aside at open (`CardStore::moved_aside`), `None` when there are none.
+fn moved_notice(moved: &[PathBuf]) -> Option<String> {
+    let kept: Vec<String> = moved
+        .iter()
+        .map(|path| path.display().to_string())
+        .collect();
+    match &kept[..] {
+        [] => None,
+        [one] => Some(format!(
+            "plotkeeper could not read a store file and started with it empty. It is kept as {one}: to restore it, stop plotkeeper, mend it and take `.unreadable-<ms>` out of its name."
+        )),
+        many => Some(format!(
+            "plotkeeper could not read {} store files and started with them empty. They are kept as {}: to restore one, stop plotkeeper, mend it and take `.unreadable-<ms>` out of its name.",
+            many.len(),
+            many.join(", ")
+        )),
     }
 }
 

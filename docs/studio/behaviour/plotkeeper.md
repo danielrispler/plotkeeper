@@ -18,14 +18,14 @@
 - `POST /api/log` puts the page's log line in plotkeeper's log (stderr).
 - `settings-files` carries the text of `settings.json` and `keymap.json`, as the `settings_files` command answers it. The read loop sends it when either file's text differs from what it last sent (#550), so a hand edit reaches every open page ([settings](../settings.md)).
 - `server-error` carries the message of an error plotkeeper logged, which is also on stderr (#550). The page shows it in the notice line until it is dismissed. Warnings stay on stderr only, the HTTP client's lines are never logged, and a page's own log lines are not sent back, since the page that logged an error already shows it. An error logged while no page is open is on stderr only.
-- A failed `writer_notice` or `wired` at the page's start is a warning in the log, not shown.
+- A failed `writer_notice`, `store_notice` or `wired` at the page's start is a warning in the log, not shown.
 
 ## A tab across a restart or a drop
 
 Each start has its own id, its start time in Unix ms, which `about` returns beside the version; the page keeps the id it read at load (#909). The token stays per start and is not saved (spec #319), so a restart reaches a tab left open in one of two ways: its stream's reconnect is refused, since its cookie holds the old token, or, since the cookie is host-only and the new start's cookie covers every port, the stream opens again against the new server. Both look the same on the page:
 
 - While the stream retries (plotkeeper stopped, the machine asleep, the network down), the top bar says "Lost connection to plotkeeper — retrying". The line clears when the stream opens again.
-- Each open after the first asks `about` before anything else. The same start: the page reads again what it reads at load, the settings, the saved projects, the sessions, the selection, the writer's notice, whether a harness is wired and the cards, with no notice. It does not open the selected session's panel or map again, or What's new, so the view stays where Daniel left it.
+- Each open after the first asks `about` before anything else. The same start: the page reads again what it reads at load, the settings, the saved projects, the sessions, the selection, the writer's notice, the store notice, whether a harness is wired and the cards, with no notice. It does not open the selected session's panel or map again, or What's new, so the view stays where Daniel left it.
 - Another start, or a stream the browser closed for good, as it does when a refusal answers: the page closes its stream, so no event of the new build reaches the old page's code, and reads none of its data again; only a focus or a press still asks the server, as before. The top bar says "plotkeeper restarted — this tab is out of date", with **Reload**, which loads the page again. The notice stays until then. Nothing is redrawn: the page keeps what it showed, and its actions stay, so a press reaches the new server as before.
 - The limit: events the new server sends between the reopen and `about`'s answer are applied, as at any open.
 
@@ -36,6 +36,10 @@ The first start holds a lock on `plotkeeper.lock` in the data folder and writes 
 At start it applies the writer `settings.json` names (`summaries.writer`, `claude` by default), so summaries are written with it before any page opens. A start asks `gh` about the PRs of the sessions' repositories once and writes the PR briefs of at most 3 ready PRs whose head moved within the catch-up window (`briefBackfill.hours`, 2 by default; the older `catchUp.hours` is still read), the newest first, always with `claude -p`; any other ready PR is written when its brief is opened (see [PR briefs](pr-briefs.md)). The writer's failures reach the page as `writer-notice`; see [cards](cards.md).
 
 `PLOTKEEPER_NO_BROWSER=1` leaves the browser closed; the address is printed either way (`plotkeeper: <url>`).
+
+## An unreadable store file at start
+
+A store file of the card store whose JSON is broken or cut short no longer stops the start (#912): plotkeeper moves it aside beside itself as `<name>.unreadable-<unix ms>.json`, opens that store empty, logs a warning and serves ([storage](storage.md#the-card-store)). The server keeps a notice naming each moved file and where it is kept, with how to restore it, for the start's life; a page opened at any time after asks for it (`store_notice`) among its reads of data and shows it in the notice line until Dismiss. The next start finds no broken file and has no notice. A file that is valid JSON but not of this build's types, likely a newer plotkeeper's, still stops the start, as does one that fails to read: the error names the file, says a newer plotkeeper may have written it, and the file is left as it is.
 
 ## A panic stops plotkeeper
 

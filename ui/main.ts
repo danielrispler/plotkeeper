@@ -431,7 +431,7 @@ startWatching(() => showView(studio.selection));
 
 // The page's reads of data, at load and again when its stream reopens to the same start of plotkeeper (#909), so a tab that was away shows what
 // happened meanwhile: the settings, the saved projects, the sessions, the selection, the writer's notice (a page opened after the writer failed
-// has missed its event, danielrispler/plotkeeper#328), whether a harness is wired and the cards. The selection is returned for the load, which
+// has missed its event, danielrispler/plotkeeper#328), the store files moved aside at the start (#912), whether a harness is wired and the cards. The selection is returned for the load, which
 // alone opens its panel and map, as it alone shows What's new: a re-read leaves the view where Daniel left it.
 function readData(): Promise<Selection | null> {
   invoke("settings_files").then(applySettings).catch(failure("settings_files"));
@@ -444,6 +444,10 @@ function readData(): Promise<Selection | null> {
   invoke("writer_notice")
     .then((notice) => notice && showWriterNotice(notice))
     .catch(failure("writer_notice"));
+  // A store file that did not read at the start was moved aside, and its store opened empty (#912): a line Daniel dismisses.
+  invoke("store_notice")
+    .then((notice) => notice && showError(notice))
+    .catch(failure("store_notice"));
   void checkWired();
   invoke("cards").then(showCardsOf).catch(failure("cards"));
   return selected;
