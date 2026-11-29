@@ -35,13 +35,15 @@ All record sessions and turns live; the rest varies:
 | Agent | Files per turn | Needs you | Context size |
 | --- | :---: | :---: | :---: |
 | **Claude Code** | ✓ | ✓ | ✓ |
-| **Codex** | ✓ | ✓ | |
+| **Codex** | ✓ | ✓ | ✓ |
 | **Cursor** (IDE and CLI) | ✓ | | |
-| **Antigravity CLI** (agy) | | | |
+| **Antigravity CLI** (agy) | ✓ | | ✓ |
 | **OpenCode** (2.x) | ✓ | ✓ | ✓ |
-| **Qwen Code** | | ✓ | |
-| **GitHub Copilot** (CLI and VS Code) | | | |
-| **Cline** (CLI) | | | |
+| **Qwen Code** | ✓ | ✓ | ✓ |
+| **GitHub Copilot** (CLI and VS Code) | ✓ | | |
+| **Cline** (CLI) | ✓ | | ✓ |
+
+Cursor and Copilot in VS Code have no hook while they wait on you; Cursor and Copilot report a context size only at compaction. agy's command approvals and Cline's permission prompts stay in the agent.
 
 The last four are newer, with fewer real runs.
 
