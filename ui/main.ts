@@ -14,7 +14,7 @@ import { element, failure, hint, invoke, listen, logUncaught, stopEvents, watchC
 import { type Actions, newestUnseen, nextNeedsYou, paletteEntries, run, stepLine, stepSession, titled, windowBinding } from "./keys.js";
 import { hover, realClock, shownGate } from "./hover.js";
 import { arrange } from "./layout.js";
-import { fitMap, mapEscape, openMap, projectsChanged, startMap } from "./map.js";
+import { fitMap, listRead, mapEscape, openMap, projectsChanged, startMap } from "./map.js";
 import { startMapHistory } from "./map-history.js";
 import { startMapSheet } from "./map-sheet.js";
 import { startMapTray } from "./map-tray.js";
@@ -39,9 +39,11 @@ import { askDelete, drawFeed, forgetStories, lastHeadline, showCards, showTurn, 
 import { startRailBriefs } from "./rail-brief.js";
 import { barKeyDown } from "./story-bar.js";
 import { startWriters } from "./writers.js";
+import { jumpToTerminal } from "./jump.js";
 import { jumpToNeedsYou, showToast, showWhatsNewToast, watchToasts } from "./toast.js";
 import { askOnce, notifyIfAway, type Alert } from "./alerts.js";
 import { type Copied, finishedNote, showCopyToast, showNote, watchNotes } from "./notes.js";
+import { startInstallHint, startLaunchQueue, startPortLine } from "./install-hint.js";
 import { startWhatsNew } from "./whats-new.js";
 import type { SavedProject, Selection, Session, SessionCards, SettingsFiles } from "./types.js";
 import { explanationsApplied, startExplanations, toggleExplanations } from "./explanations.js";
@@ -195,6 +197,8 @@ const named: Record<string, (arg?: string) => void> = {
     if (session && turn !== null) diffRequest.open(session.id, turn);
   },
   "studio::JumpToUnseen": () => void go(newestUnseen(inSidebar())),
+  // The selected session's terminal (spec #873), as its header's "Open in <app>"; nothing where the header has none.
+  "studio::JumpToTerminal": () => jumpToTerminal(),
   // Back to the map (#386): the left panel closes. A keymap's `studio::GoHome` is read as this (`settings.ts`).
   "studio::ShowMap": () => closePanel(),
   // The whole map in view (#383).
@@ -280,7 +284,11 @@ startList({
   },
 });
 startRailBriefs();
-startMap({ selectedProject, removeProject, shown: drawSidebar });
+startMap({ selectedProject, removeProject, shown: drawSidebar, select, history: showHistory });
+// The installed app window (#885): a link Chrome sends to the open window applies like one opened in the page, so it starts after the map's address handling.
+startLaunchQueue();
+startInstallHint();
+startPortLine();
 startPreFlight();
 // The map head's Fit (#669) runs `studio::FitMap`; its hint names the keys the keymap binds that to now.
 element("fit-map-button").addEventListener("click", () => fitMap());
@@ -338,6 +346,8 @@ const showProjects = (projects: SavedProject[]) => {
   staleDots();
   drawSidebar();
   projectsChanged();
+  // A turn file's Open in editor shows only for a saved project.
+  if (!studio.pending) showView(studio.selection);
 };
 function removeProject(path: string) {
   invoke("remove_project", { path }).then(showProjects).catch(failure("remove_project"));
@@ -393,7 +403,7 @@ listen<SessionCards>("cards", showCardsOf);
 // Claude Code's version changed: re-record the subagent fixture.
 listen<string>("notice", showNotice);
 // A notice the server found due while no tab was focused (#331): the browser notification. The permission is asked once, on the first press.
-listen<Alert>("notification", notifyIfAway);
+listen<Alert>("notification", (alert) => notifyIfAway(alert, select));
 window.addEventListener("pointerdown", () => void askOnce(), { once: true });
 window.addEventListener("keydown", () => void askOnce(), { once: true });
 // An error the server logged, by its message (`notice.ts`).
@@ -420,6 +430,7 @@ window.addEventListener("focus", checkWired);
 // The writer section in the Settings panel (spec #320, #387): its gate notice shares the writer's line, and a passed Test's save applies as one.
 startWriters({
   summaries: () => studio.files.settings.summaries,
+  openFilesIn: () => studio.files.settings.openFilesIn,
   texts: () => studio.texts,
   saved: (settings) => applySettings({ settings, keymap: studio.texts.keymap }),
   gate: (gated) => editNotice((text) => withGateNotice(text, gated)),
@@ -436,7 +447,7 @@ startWatching(() => showView(studio.selection));
 function readData(): Promise<Selection | null> {
   invoke("settings_files").then(applySettings).catch(failure("settings_files"));
   invoke("projects").then(showProjects).catch(failure("projects"));
-  invoke("sessions").then(showList).catch(failure("sessions"));
+  const sessions = invoke("sessions").then(showList).catch(failure("sessions"));
   const selected = invoke("selected").then((selected) => {
     showSelected(selected);
     return selected;
@@ -446,7 +457,8 @@ function readData(): Promise<Selection | null> {
     .catch(failure("writer_notice"));
   void checkWired();
   invoke("cards").then(showCardsOf).catch(failure("cards"));
-  return selected;
+  // The selection settles once the sessions are read too, so the load's choice of the address's session (#879) follows both.
+  return Promise.all([sessions, selected]).then(([, selected]) => selected);
 }
 // A store file that did not read at the start was moved aside, and its store opened empty (#912): a line Daniel dismisses, so only the load
 // shows it, never a reopen's re-read.
@@ -454,12 +466,14 @@ invoke("store_notice")
   .then((notice) => notice && showError(notice))
   .catch(failure("store_notice"));
 // A session selected before the page opened opens in the left panel, its story or its worker's log, over its project's map.
-readData()
+void readData()
   .then((selected) => {
     if (selected) openMap(selected.session.project);
     if (selected) showPanel(selectedView(selected.session.id, selected.session.project, selected.agent).panel);
   })
-  .catch(failure("selected"));
+  .catch(failure("selected"))
+  // The address's session (#879) is chosen once the list and the selection are read, so the selection read on load never draws over it.
+  .then(listRead);
 
 // The tab across a drop or a restart (#909), in the top bar's line. While the stream retries, the line says so, until it opens again. Each open
 // after the first asks which start of plotkeeper answers: the same one, or any when the load's `about` failed and the page holds none (it keeps

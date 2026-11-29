@@ -21,6 +21,7 @@ mod qwen;
 mod saved;
 mod session;
 mod studio;
+mod terminal;
 mod transcript;
 mod turn_files;
 mod work;
@@ -37,7 +38,7 @@ pub use copilot::CAPABILITIES as COPILOT_CAPABILITIES;
 pub use cursor::CAPABILITIES as CURSOR_CAPABILITIES;
 pub use event::{Capabilities, TranscriptFormat};
 pub use ledger::{Bytes, Details, Ledger, Outcome, Row};
-pub use notifications::{Due, Notifications, Sound};
+pub use notifications::{Due, Notification, Notifications, Sound};
 pub use opencode::CAPABILITIES as OPENCODE_CAPABILITIES;
 pub use output::{
     Asker, Base, CardRequest, CatchUp, Change, DELETE, FactFile, Facts, Fingerprint, INTERRUPTED,
@@ -51,6 +52,7 @@ pub use session::{
     Turn, project_of,
 };
 pub use studio::{BranchQuery, Selection, Studio, TaskFacts, TaskQuery};
+pub use terminal::Terminal;
 pub use transcript::{Context, LogEntry, SubagentLog, SubagentLogFile, Transcript};
 pub use turn_files::{
     Numstat, RootDiff, TurnDiff, TurnFile, TurnFiles, TurnFilesSnapshot, TurnTrees,

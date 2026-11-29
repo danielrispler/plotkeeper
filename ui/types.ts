@@ -227,6 +227,8 @@ export type Session = {
   unseen?: boolean;
   // Its agent's process, when its hook could tell; without one an idle session shows "Idle?" (#330).
   pid?: number | null;
+  // The terminal it runs in, from its latest event that recorded one; null when its hook recorded none (spec #873).
+  terminal?: Terminal | null;
   // How many of its turns Daniel has seen (danielrispler/plotkeeper#124).
   seen: number;
   // How many it had seen when Daniel selected it, which "Since you looked" counts from.
@@ -234,6 +236,11 @@ export type Session = {
   // What happened after the turns he had seen when he selected it, from the core's `Session::since`, as `since_looked` (the agent has its own `since`): the banner's count.
   since_looked: Since;
 };
+/**
+ * A session's terminal (spec #873): the host app's bundle id, `TERM_PROGRAM` and Herdr's terminal id, as its hook read
+ * them, and `app`, the app's name from the core's table, null for an app it does not know.
+ */
+export type Terminal = { bundle: string | null; program: string | null; herdr: string | null; app: string | null };
 /** What happened in a session since Daniel looked (danielrispler/plotkeeper#124). */
 export type Since = { turns: number; files: number; passed: number; failed: number; ran: number };
 // A multiple-choice question as the store kept it on a summary written before #347; `key` is the right option, counting from 0.
@@ -804,6 +811,12 @@ type Project = { project: string };
 type InPart = { project: string; part: string };
 type InPr = { project: string; number: number };
 type Expecting = { expected?: string | null };
+// The editor Open in editor uses, `openFilesIn` in `settings.json` (spec #873, "Settings"): `auto` picks the one that runs.
+export type OpenFilesIn = "auto" | "zed" | "cursor" | "vscode" | "jetbrains";
+// Open in editor's checkout (`server/src/switchboard.rs`): `root`, the project's main checkout or one of its worktrees; else the
+// worktree on `head`'s branch or at its commit (a PR brief's); else the main checkout. It replies which copy it opened: `head` when the
+// main checkout is the one on `head`, so only a fallback to it replies `main`.
+type EditorArgs = Project & { root?: string | null; head?: { branch: string; commit: string } | null; path: string; line?: number | null };
 export interface Commands {
   agent_summary: { args: { agentId: string }; reply: string | null };
   alive: { args: None; reply: void };
@@ -880,6 +893,8 @@ export interface Commands {
   projects: { args: None; reply: SavedProject[] };
   remove_project: { args: { path: string }; reply: SavedProject[] };
   ratify_set: { args: Project & { pr: number; kind: string; id: string; state: "accepted" | "overturned" | "pending"; text: string }; reply: void };
+  jump: { args: { session: string }; reply: void };
+  open_in_editor: { args: EditorArgs; reply: "worktree" | "main" | "head" };
   mark_unseen: { args: { id: string }; reply: void };
   open: { args: { agentId: string }; reply: Selection | null };
   rail_shown: { args: { shown: boolean }; reply: void };
@@ -898,6 +913,7 @@ export interface Commands {
   sessions: { args: None; reply: Session[] };
   set_api_key: { args: { writer: WriterKind; key?: string | null; baseUrl?: string | null } & Expecting; reply: string | null };
   set_explanations: { args: { on: boolean } & Expecting; reply: string };
+  set_open_files_in: { args: { value: OpenFilesIn } & Expecting; reply: string };
   settings_files: { args: None; reply: SettingsFiles };
   store_notice: { args: None; reply: string | null };
   subagent_log: { args: { session: string; agentId: string; offset: number }; reply: SubagentLog | null };

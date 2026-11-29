@@ -8,6 +8,7 @@ const { diffRequest } = await import("../../dist/diff.js");
 const diffOpens = [];
 diffRequest.open = (session, turn) => diffOpens.push([session, turn]);
 const { evidenceLine, evidenceRows, evidenceElement: drawEvidence, fileRow: drawFileRow, hasEvidence } = await import("../../dist/evidence.js");
+const { setProjects } = await import("../../dist/state.js");
 // The page's nodes here are the stand-in DOM's, which the tests read as such.
 /** @param {Parameters<typeof drawEvidence>} args @returns {any} */
 const evidenceElement = (...args) => drawEvidence(...args);
@@ -22,6 +23,8 @@ const file = (path, added, removed, extra = {}) => /** @type {import("../../dist
 const run = (status, call, exit_code = null) => /** @type {Check["runs"][number]} */ ({ command: "cargo test", status, exit_code, call, agent: null });
 /** @param {string} suite @param {CheckStatus} status @returns {Check} */
 const check = (suite, status, retries = 0, runs = [run(status, `c-${suite}`, status === "failed" ? 101 : 0)], worktree = "/r", foreign = false) => ({ suite, worktree, foreign, status, retries, runs });
+// The session a line is drawn for: its id and its project.
+const at = (id, project = "/p") => ({ id, project });
 const same = (a, b) => a.length === b.length && a.every((node, i) => node === b[i]);
 const files = (list, merged = 0) => ({ files: list, merged });
 
@@ -101,7 +104,7 @@ test("no line for an agy session, or a turn with no files and no checks", () => 
 test("opening the line, then a failed check's output, changes only those nodes, and the open line outlasts a refresh", async () => {
   tauri([], () => ({ exit_code: 101, tail: "error[E0308]: mismatched types" }));
   const turn = { ended_at: null, files: files([file("a.rs", 3, 1)]), checks: [check("cargo test", "failed")] };
-  const make = () => evidenceElement("s1", 4, turn, { only: "all" });
+  const make = () => evidenceElement(at("s1"), 4, turn, { only: "all" });
 
   const rail = new El("ul");
   const sibling = new El("p", {}, ["Headline"]);
@@ -133,15 +136,15 @@ test("opening the line, then a failed check's output, changes only those nodes, 
   assert.ok(!again.find("ul")[0].hasAttribute("hidden"));
   assert.match(again.text, /mismatched types/);
   // Another turn's line is not.
-  assert.ok(evidenceElement("s1", 3, turn, { only: "all" }).find("ul")[0].hasAttribute("hidden"));
+  assert.ok(evidenceElement(at("s1"), 3, turn, { only: "all" }).find("ul")[0].hasAttribute("hidden"));
 });
 
 test("while running, only a check whose last run failed shows", () => {
   const turn = { ended_at: null, files: files([file("a", 1, 0)]), checks: [check("cargo test", "passed"), check("cargo clippy", "failed")] };
-  const el = evidenceElement("s1", 9, turn, { only: "failed" });
+  const el = evidenceElement(at("s1"), 9, turn, { only: "failed" });
   assert.match(el.text, /✗ cargo clippy failed/);
   assert.doesNotMatch(el.text, /file|cargo test/);
-  assert.equal(evidenceElement("s1", 9, { ended_at: null, files: null, checks: [check("cargo test", "passed")] }, { only: "failed" }), null);
+  assert.equal(evidenceElement(at("s1"), 9, { ended_at: null, files: null, checks: [check("cargo test", "passed")] }, { only: "failed" }), null);
 });
 
 test("a file row opens its hunk in place and stays open across a refresh", async () => {
@@ -153,7 +156,7 @@ test("a file row opens its hunk in place and stays open across a refresh", async
     files: files([file("a.rs", 1, 0), file("new.rs", 1, 1, { from: "old.rs" }), file("img.png", null, null)]),
     checks: [check("cargo test", "failed")],
   };
-  const make = () => evidenceElement("s2", 7, turn, { only: "all" });
+  const make = () => evidenceElement(at("s2"), 7, turn, { only: "all" });
   const rail = new El("ul");
   // The failed check's words are read as the line is drawn (#345); this test follows the hunk's calls.
   const reads = () => calls.splice(0).filter(([command]) => command !== "check_output" && command !== "failed_check_name").forEach((c) => calls.push(c));
@@ -198,7 +201,7 @@ test("a binary file's hunk says so and a hunk that cannot be read says that", as
   let answer = { text: "", left_out: 0, binary: true, first_line: 1 };
   tauri([], () => answer);
   const turn = { ended_at: null, files: files([file("img.png", null, null), file("gone.rs", 1, 0)]), checks: [] };
-  const line = evidenceElement("s3", 1, turn, { only: "all" });
+  const line = evidenceElement(at("s3"), 1, turn, { only: "all" });
   line.find("button")[0].listeners.click();
   const [img, gone] = line.find("li");
   img.find("button")[0].listeners.click();
@@ -211,11 +214,11 @@ test("a binary file's hunk says so and a hunk that cannot be read says that", as
 });
 
 test("the opened line offers the full diff only when the turn has files", () => {
-  const line = evidenceElement("s9", 1, { ended_at: null, files: files([file("a.rs", 1, 0)]), checks: [] }, { only: "all" });
+  const line = evidenceElement(at("s9"), 1, { ended_at: null, files: files([file("a.rs", 1, 0)]), checks: [] }, { only: "all" });
   const open = line.find("button").find((b) => b.text === "Open full diff");
   open.listeners.click();
   assert.deepEqual(diffOpens.at(-1), ["s9", 1]);
-  assert.equal(evidenceElement("s9", 2, { ended_at: null, files: null, checks: [check("cargo test", "passed")] }, { only: "all" }).find("button").some((b) => b.text === "Open full diff"), false);
+  assert.equal(evidenceElement(at("s9"), 2, { ended_at: null, files: null, checks: [check("cargo test", "passed")] }, { only: "all" }).find("button").some((b) => b.text === "Open full diff"), false);
 });
 
 test("an open turn's hunk is read again at each opening and once the turn ended, and an ended turn's is kept", async () => {
@@ -228,20 +231,20 @@ test("an open turn's hunk is read again at each opening and once the turn ended,
     return settle();
   };
   // While the turn is open: open, close, open again reads twice.
-  const open = fileRow("s3", 1, row, "", false);
+  const open = fileRow(at("s3"), 1, row, "", false);
   await toggle(open);
   await toggle(open);
   await toggle(open);
   assert.equal(reads, 2);
   // The turn ended: its row, drawn again with the file still open, reads the hunk again; then it is kept.
-  const ended = fileRow("s3", 1, row, "", true);
+  const ended = fileRow(at("s3"), 1, row, "", true);
   await settle();
   assert.equal(reads, 3);
   assert.match(ended.find("pre")[0].text, /read 3/);
   await toggle(ended);
   await toggle(ended);
   assert.equal(reads, 3);
-  fileRow("s3", 1, row, "", true);
+  fileRow(at("s3"), 1, row, "", true);
   await settle();
   assert.equal(reads, 3);
 });
@@ -250,7 +253,7 @@ test("a redraw of an open turn's open hunk reads it again when the file's counts
   let reads = 0;
   tauri([], (command) => (command === "turn_file_hunk" ? { text: `read ${++reads}`, left_out: 0, binary: false, first_line: 1 } : null));
   const settle = () => new Promise((resolve) => setTimeout(resolve));
-  const draw = (added) => fileRow("s4", 1, { kind: "file", label: "m.rs", file: file("m.rs", added, 0) }, "", false);
+  const draw = (added) => fileRow(at("s4"), 1, { kind: "file", label: "m.rs", file: file("m.rs", added, 0) }, "", false);
   const first = draw(1);
   first.find("button")[0].listeners.click();
   await settle();
@@ -265,6 +268,35 @@ test("a redraw of an open turn's open hunk reads it again when the file's counts
   assert.match(grown.find("pre")[0].text, /read 2/);
 });
 
+test("a file row's Open in editor sends the project, its root and its first changed line once known, and shows only for a saved project; the row's press still toggles the hunk", async () => {
+  const calls = [];
+  setProjects([{ path: "/repo", gone: false, temporary: false }]);
+  const hunk = { text: "@@ -9 +9,2 @@\n a\n+b\n", left_out: 0, binary: false, first_line: 10 };
+  tauri(calls, (command) => (command === "turn_file_hunk" ? hunk : command === "open_in_editor" ? "worktree" : null));
+  const settle = () => new Promise((resolve) => setTimeout(resolve));
+  const row = fileRow(at("s6", "/repo"), 2, { kind: "file", label: "w.rs", file: file("w.rs", 1, 0, { root: "/repo-wt" }) }, "", true);
+  const link = row.find("button").find((b) => b.classList.contains("editor-link"));
+  assert.ok(link, "the row has its own Open in editor");
+  assert.match(link.text, /Open in editor/);
+  const hidden = () => row.find("pre")[0].hasAttribute("hidden");
+  link.listeners.click();
+  assert.deepEqual(calls.at(-1), ["open_in_editor", { project: "/repo", root: "/repo-wt", path: "w.rs", line: null }]);
+  assert.ok(hidden(), "the link leaves the hunk shut");
+  // The row's press opens its hunk, whose first changed line the link then sends.
+  row.find("button")[0].listeners.click();
+  await settle();
+  assert.ok(!hidden());
+  link.listeners.click();
+  assert.deepEqual(calls.at(-1), ["open_in_editor", { project: "/repo", root: "/repo-wt", path: "w.rs", line: 10 }]);
+  assert.ok(!hidden(), "the link leaves the hunk open");
+  row.find("button")[0].listeners.click();
+  assert.ok(hidden());
+  // The server opens files only of a saved project, so a session of another has no link.
+  const unsaved = fileRow(at("s7", "/elsewhere"), 2, { kind: "file", label: "w.rs", file: file("w.rs", 1, 0) }, "", true);
+  assert.equal(unsaved.find("button").filter((b) => b.classList.contains("editor-link")).length, 0, "no link for a project that isn't saved");
+  setProjects([]);
+});
+
 test("merged files are counted apart: the line's file count leaves them out, and the rows show \"+2 merged\"", () => {
   const facts = { files: files([file("a", 1, 0)], 2), checks: [check("cargo test", "passed")] };
   assert.equal(evidenceLine(facts), "1 file · +2 merged · 1 check passed");
@@ -276,7 +308,7 @@ test("merged files are counted apart: the line's file count leaves them out, and
 });
 
 test("the opened line draws the merged row as plain text, without a hunk", () => {
-  const node = evidenceElement("s", 0, { ended_at: 1, files: files([file("a", 1, 0)], 2), checks: [] }, { only: "all" });
+  const node = evidenceElement(at("s"), 0, { ended_at: 1, files: files([file("a", 1, 0)], 2), checks: [] }, { only: "all" });
   const items = [];
   const walk = (n) => (n.className === "evidence-merged" ? items.push(n) : (n.children ?? []).forEach(walk));
   walk(node);
@@ -292,7 +324,7 @@ test("a check whose last run is a worker's shows that worker, as a file row does
   const failed = evidenceRows({ files: null, checks: [byWorker("failed", "w1")] });
   assert.deepEqual([failed[0].call, failed[0].agent], ["w-call", "w1"]);
 
-  const agents = (checks) => evidenceElement("s5", 2, { ended_at: null, files: null, checks }, { only: "all" }).find("span").filter((s) => s.className === "evidence-agent");
+  const agents = (checks) => evidenceElement(at("s5"), 2, { ended_at: null, files: null, checks }, { only: "all" }).find("span").filter((s) => s.className === "evidence-agent");
   assert.deepEqual(agents([byWorker("passed", "w1")]).map((s) => s.text), ["w1"]);
   assert.deepEqual(agents([byWorker("failed", "w1")]).map((s) => s.text), ["w1"]);
   assert.deepEqual(agents([check("cargo test", "passed")]), []);
@@ -300,7 +332,7 @@ test("a check whose last run is a worker's shows that worker, as a file row does
 
 test("a failed check's output and a file's hunk scroll on their own, so each takes focus with a name (#462)", () => {
   tauri([], () => null);
-  const line = evidenceElement("s9", 1, { ended_at: null, files: files([file("a.rs", 1, 0)]), checks: [check("cargo test", "failed")] }, { only: "all" });
+  const line = evidenceElement(at("s9"), 1, { ended_at: null, files: files([file("a.rs", 1, 0)]), checks: [check("cargo test", "failed")] }, { only: "all" });
   const pres = line.find("pre");
   assert.deepEqual(pres.map((pre) => pre.className).sort(), ["evidence-hunk", "evidence-output"]);
   for (const pre of pres) assert.equal(pre.getAttribute("tabindex"), "0", pre.className);
@@ -343,11 +375,11 @@ const failedThenRead = async (make, rowOf, command, read, answer) => {
 test("a failed check's output that could not be read says so across a redraw, and opening it again reads it into the row shown", async () => {
   const turn = { ended_at: 1, files: null, checks: [check("cargo nextest", "failed", 0, [run("failed", "c-redraw", 101)])] };
   const rowOf = (line) => line.find("li").find((li) => li.getAttribute("data-key")?.startsWith("check-row"));
-  await failedThenRead(() => evidenceElement("s9", 2, turn, { only: "all" }), rowOf, "check_output", /mismatched types/, { exit_code: 101, tail: "mismatched types" });
+  await failedThenRead(() => evidenceElement(at("s9"), 2, turn, { only: "all" }), rowOf, "check_output", /mismatched types/, { exit_code: 101, tail: "mismatched types" });
 });
 
 test("a file's hunk that could not be read says so across a redraw, and opening it again reads it into the row shown", async () => {
   const turn = { ended_at: 1, files: files([file("redraw.rs", 2, 1)]), checks: [] };
   const rowOf = (line) => line.find("li").find((li) => li.getAttribute("data-key")?.startsWith("file-row"));
-  await failedThenRead(() => evidenceElement("s9", 3, turn, { only: "all" }), rowOf, "turn_file_hunk", /\+fixed/, { text: "+fixed", left_out: 0, binary: false, first_line: 1 });
+  await failedThenRead(() => evidenceElement(at("s9"), 3, turn, { only: "all" }), rowOf, "turn_file_hunk", /\+fixed/, { text: "+fixed", left_out: 0, binary: false, first_line: 1 });
 });

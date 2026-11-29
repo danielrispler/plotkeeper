@@ -14,7 +14,7 @@ type ReadCommand = { [C in Command]: Reply<C> extends void ? (void extends Reply
 // Beside the replies, the harness's own keys: errors for the log and a script that runs once the UI has drawn (page.mjs). `motion`
 // pins `prefers-reduced-motion` for a fixture that tests motion, since the machine's own setting differs (CI's macOS runner asks for reduce).
 // `budget` is the page's virtual time in ms, for a fixture whose script runs past the default 5 s (snap.mjs).
-export type Fixture = { [C in Command]?: Reply<C> | ByArg<Reply<C>> } & { appErrors?: string[]; snapScript?: string; snapDone?: string; realPointer?: boolean; realKeys?: boolean; motion?: "full" | "reduce"; contrast?: boolean; budget?: number; storage?: Record<string, string> };
+export type Fixture = { [C in Command]?: Reply<C> | ByArg<Reply<C>> } & { appErrors?: string[]; snapScript?: string; snapDone?: string; realPointer?: boolean; realKeys?: boolean; motion?: "full" | "reduce"; contrast?: boolean; budget?: number; portLine?: boolean; storage?: Record<string, string> };
 
 const noSelection: Selection | null = null;
 
@@ -103,6 +103,8 @@ export const base = {
   remove_api_key: null,
   set_api_key: null,
   set_explanations: "{}",
+  set_open_files_in: '{ "openFilesIn": "auto" }',
+  open_in_editor: "main",
   settings_files: { settings: null, keymap: null },
   subagent_log: null,
   back_a_law: { kind: "run", id: "19a2f-9" },

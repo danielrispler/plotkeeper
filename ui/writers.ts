@@ -10,8 +10,9 @@
 // `summaries.base_url` (none: OpenAI's own), and an optional key, kept in the same store, as a local Ollama needs none.
 
 import { confirmed, drawWithStatus, failure, hint, invoke, messageOf, pressable, text } from "./dom.js";
+import { type SwitchboardHooks, switchboardSection } from "./switchboard.js";
 import type { Settings } from "./settings.js";
-import type { SettingsFiles, Writers, WriterKind, WriterTest } from "./types.js";
+import type { Writers, WriterKind, WriterTest } from "./types.js";
 
 export type Choice = { writer: WriterKind; model: string; effort: string };
 
@@ -100,12 +101,9 @@ function field(label: string, control: HTMLElement) {
   return row;
 }
 
-export type Hooks = {
+export type Hooks = SwitchboardHooks & {
   // The summaries' settings in effect, and the settings files' text a save is made from.
   summaries: () => Settings["summaries"];
-  texts: () => SettingsFiles;
-  // A pass saved `settings.json`: its new text, applied as a save is.
-  saved: (settings: string) => void;
   // The gate in the writer's notice line, shown or cleared; clearing it keeps a writer's failure notice.
   gate: (gated: boolean) => void;
 };
@@ -393,5 +391,9 @@ export function writersIn(box: HTMLElement) {
     outcome = null;
     draw(panel, given);
   }
-  box.replaceChildren(panel);
+  box.replaceChildren(panel, switchboard(given));
 }
+
+// The Switchboard section, built once like the writer's, so its select keeps following the settings.
+let switchboardNode: HTMLElement | null = null;
+const switchboard = (hooks: Hooks) => (switchboardNode ??= switchboardSection(hooks));

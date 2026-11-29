@@ -145,6 +145,8 @@ export const headSource = ({ bodyClasses = [], script = null, contrast = false }
       log("snap:fail the ${what} threw: " + error);
     }`;
   return `
+  // Chrome's own \`beforeinstallprompt\` (the snap site is installable) never reaches the page: the install line's fixture sends its own (#885).
+  addEventListener("beforeinstallprompt", (event) => { if (event.isTrusted) event.stopImmediatePropagation(); }, true);
   addEventListener("DOMContentLoaded", () => document.body.classList.add(...${JSON.stringify(bodyClasses)}));
   addEventListener("load", () => setTimeout(async () => {
     const log = (...parts) => console.log(parts.join(" "));${passes.map(run).join("")}
@@ -154,7 +156,7 @@ export const headSource = ({ bodyClasses = [], script = null, contrast = false }
 export const snapPage = (index, fixture, options = {}) =>
   index.replace(
     '<script type="module"',
-    () => `<script>${stubSource(fixture, options)}${headSource({ script: fixture.snapScript ?? null, contrast: !!fixture.contrast, ...options })}</script>\n  <script type="module"`,
+    () => `${fixture.portLine ? "" : "<style>#port-line { display: none !important; }</style>\n  "}<script>${stubSource(fixture, options)}${headSource({ script: fixture.snapScript ?? null, contrast: !!fixture.contrast, ...options })}</script>\n  <script type="module"`,
   );
 
 // The lines of Chrome's stderr that are page console output, as the page logged them.

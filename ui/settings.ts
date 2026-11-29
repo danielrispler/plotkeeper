@@ -4,7 +4,8 @@
 // one stays in effect.
 
 import { messageOf } from "./dom.js";
-import type { SettingsFiles, WriterKind } from "./types.js";
+import { isOpenFilesIn, OPEN_FILES_IN_VALUES } from "./switchboard.js";
+import type { OpenFilesIn, SettingsFiles, WriterKind } from "./types.js";
 
 /** An action, or an action with its argument, as Zed writes `["terminal::SendText", "\u0001"]`. */
 export type Binding = string | [string, string];
@@ -28,6 +29,8 @@ export interface Settings {
   explanations: boolean;
   // Wait tips (#523): one line at the foot of a running session's Intention box; `"tips": false` turns them off.
   tips: boolean;
+  // The editor Open in editor uses (spec #873): "auto" takes the one that is running.
+  openFilesIn: OpenFilesIn;
 }
 
 /** Both settings files, parsed: the settings and keymap in effect. */
@@ -51,12 +54,21 @@ function writerKind(value: unknown, report: (line: string) => void): WriterKind 
   return undefined;
 }
 
+// The editor the file names, or undefined, reporting a name that is none of them.
+function openFilesIn(value: unknown, report: (line: string) => void): OpenFilesIn | undefined {
+  if (value === undefined) return undefined;
+  if (isOpenFilesIn(value)) return value;
+  report(`openFilesIn: expected ${OPEN_FILES_IN_VALUES}`);
+  return undefined;
+}
+
 const defaultSettings: Settings = {
   // Haiku at its default effort (danielrispler/Falinks#517, decision 14).
   summaries: { model: "haiku", effort: "", on_open: false, writer: "claude" },
   checks: {},
   explanations: true,
   tips: true,
+  openFilesIn: "auto",
 };
 
 /** The page's platform: "mac" takes Cmd shortcuts, shown as macOS glyphs; "linux", any other, takes Ctrl (spec #510, #705). */
@@ -93,6 +105,8 @@ const macKeymap: Keymap = keymapOf({
     "cmd-[": "studio::PreviousSession",
     "cmd-j": "studio::NextNeedsYou",
     "shift-cmd-u": "studio::JumpToUnseen",
+    // Jump (spec #873): the selected session's terminal. A single key, so a text field keeps it.
+    j: "studio::JumpToTerminal",
     ...answers,
     // Back to the map (#386): closes the left panel. The old Home key and the old Map key are both this one action.
     "shift-cmd-h": "studio::ShowMap",
@@ -118,6 +132,7 @@ const linuxKeymap: Keymap = keymapOf({
     // Chrome's Ctrl+J opens Downloads; IBus's Ctrl+Shift+U types a Unicode character. The key beside ].
     "ctrl-\\": "studio::NextNeedsYou",
     "ctrl-shift-\\": "studio::JumpToUnseen",
+    j: "studio::JumpToTerminal",
     ...answers,
     // Chrome's Ctrl+Shift+M switches profiles; Firefox's Ctrl+Shift+H opens its history.
     "ctrl-shift-l": "studio::ShowMap",
@@ -161,6 +176,7 @@ function readSettings(json: unknown, report: Report): Settings {
     checks: readChecks(json.checks, report),
     explanations: pick("explanations", json.explanations, d.explanations),
     tips: pick("tips", json.tips, d.tips),
+    openFilesIn: openFilesIn(json.openFilesIn, report) ?? d.openFilesIn,
   };
 }
 

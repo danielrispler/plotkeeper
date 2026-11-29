@@ -32,6 +32,7 @@ import type { CatchUpOutline, Session } from "./types.js";
 import { enterRefresher, refresherNode, staleWhy } from "./map-stale.js";
 import { changesLine, fogActions, olderLine } from "./map-catch-up.js";
 import { chip, type Fold, fitPurpose, fold, purposeNodes } from "./map-sheet-folds.js";
+import { pathLink } from "./editor-link.js";
 import { ciDrawer, effectiveTier, type FoldKey, foldOrder, type PanelContent, type Part, own, proofDrawer, type Sheet, sheetCi, sheetGlances, sheetMarks, sheetOf, talksTo, type Tier, type Zone } from "./map-model.js";
 import { openBriefOf, openCatchUpOf } from "./map-brief.js";
 import { lawAction, lawActionNodes, patchActs } from "./patch-review.js";
@@ -269,7 +270,7 @@ function sheetFolds(view: MapView, part: Part, sheet: Sheet, ci: ReturnType<type
     laws: () => fold("laws", glances.folds.laws, explain, lawsBody(view, part.id, sheet, unratified)),
     talks: () => fold("talks", glances.folds.talks, explain, talks.length ? [listOf("sheet-links", talks)] : [text("p", "No link at this part", "empty")]),
     here: () => fold("here", "", explain, [here]),
-    holds: () => fold("holds", glances.folds.holds, explain, [heldList(sheet.holds)]),
+    holds: () => fold("holds", glances.folds.holds, explain, [heldList(view.project, sheet.holds)]),
     tier: () => fold("tier", glances.folds.tier, explain, tierChoice(view, part.id, sheet, explain)),
     ci: () => fold("ci", glances.folds.ci, explain, ci ? [ciBody(view, ci)] : [], { forced: ci?.broken ?? false, bad: ci?.broken ?? false }),
     history: () => fold("history", "", explain, [extra]),
@@ -607,7 +608,7 @@ function marksList(view: MapView, part: string): HTMLElement[] {
  * The things a part holds, each its name, its sentence and its key files. An item with no key files is a note (#525): its name in italics,
  * then "· note", so it never reads as a section heading.
  */
-export function heldList(holds: Sheet["holds"]): HTMLElement {
+export function heldList(project: string, holds: Sheet["holds"]): HTMLElement {
   const list = text("ul", "", "sheet-holds");
   // Safari drops a list's semantics under `list-style: none` and flex; the role brings them back.
   list.setAttribute("role", "list");
@@ -623,8 +624,8 @@ export function heldList(holds: Sheet["holds"]): HTMLElement {
     row.append(text("span", item.text, "sheet-held-text"));
     if (!note) {
       const files = text("span", "", "sheet-held-files");
-      // A path is a code token: never machine-translated.
-      files.append(...item.files.map((file) => Object.assign(text("code", file), { translate: false })));
+      // A path is a code token: never machine-translated. A file opens in the editor; a folder stays text.
+      files.append(...item.files.map((file) => (file.endsWith("/") ? Object.assign(text("code", file), { translate: false }) : pathLink(project, file))));
       row.append(files);
     }
     list.append(row);

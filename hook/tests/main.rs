@@ -13,4 +13,5 @@ mod pid;
 mod prune;
 mod record_tree;
 mod rollout;
+mod terminal;
 mod turns;

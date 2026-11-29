@@ -1,0 +1,22 @@
+// Jump (spec #873, ticket #880): from the selected session to its terminal. The header's "Open in <app>" and the
+// `studio::JumpToTerminal` key ask the server's switchboard (`server/src/switchboard.rs`), which in Herdr shows the session's agent
+// and brings Herdr to the front, and elsewhere brings the terminal's app to the front. Only on macOS, and only for an app the core
+// knows by name.
+
+import { failure, invoke } from "./dom.js";
+import { type Platform, platform } from "./settings.js";
+import { studio } from "./state.js";
+import type { Terminal } from "./types.js";
+
+/** The jump's label for a session in `terminal`, such as "Open in Herdr"; none for an app the core doesn't know, or off macOS. */
+export const jumpLabel = (terminal: Terminal | null | undefined, on: Platform = platform): string | null =>
+  on === "mac" && terminal?.app ? `Open in ${terminal.app}` : null;
+
+/** Asks the switchboard to bring session `session`'s terminal to the front; a refusal's reason shows in the notice line. */
+export const jump = (session: string) => void invoke("jump", { session }).catch(failure("jump", "error"));
+
+/** `studio::JumpToTerminal`: the selected session's jump, and nothing where its header has none. */
+export function jumpToTerminal() {
+  const session = studio.selection?.session;
+  if (session && jumpLabel(session.terminal)) jump(session.id);
+}

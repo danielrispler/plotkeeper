@@ -73,6 +73,8 @@ struct Raw {
     #[serde(default)]
     studio_received_ms: u64,
     studio_pid: Option<u32>,
+    /// The terminal the agent runs in, from the hook (spec #873).
+    studio_terminal: Option<crate::Terminal>,
     /// The trees the hook recorded for the turn, as for Claude Code's (#426).
     #[serde(default)]
     studio_turn_start: BTreeMap<String, String>,
@@ -175,6 +177,7 @@ fn adapt(raw: Raw) -> Event {
         prompt_id: raw.prompt_id,
         studio_received_ms: raw.studio_received_ms,
         studio_pid: raw.studio_pid,
+        studio_terminal: raw.studio_terminal,
         studio_turn_start: raw.studio_turn_start,
         studio_turn_end: raw.studio_turn_end,
         studio_touched_roots: raw.studio_touched_roots,

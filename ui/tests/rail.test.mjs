@@ -436,6 +436,7 @@ test("a stored Headline leaves Full response whole", async () => {
 test("opening Brief or Decisions scrolls it into view, smoothly unless reduced motion is asked for", () => {
   let reduce = false;
   globalThis.matchMedia = (query) => /** @type {MediaQueryList} */ (/** @type {unknown} */ ({ matches: query.includes("no-preference") ? !reduce : reduce }));
+  /** @type {any} */ (globalThis.window).addEventListener ??= () => {};
   startStory(() => {});
   for (const id of ["brief-fold", "decisions"]) {
     /** @type {any} */

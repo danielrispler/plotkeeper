@@ -400,6 +400,19 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
             arg(a, "expected")?,
             arg(a, "on")?,
         )),
+        "jump" => res(crate::switchboard::jump(app, arg(a, "session")?)),
+        "open_in_editor" => res(crate::switchboard::open_in_editor(
+            app,
+            &arg::<String>(a, "project")?,
+            arg(a, "root")?,
+            arg(a, "head")?,
+            &arg::<String>(a, "path")?,
+            arg(a, "line")?,
+        )),
+        "set_open_files_in" => res(crate::settings::save_open_files_in(
+            arg(a, "expected")?,
+            arg(a, "value")?,
+        )),
         "refresh_landed_tasks" => done!(crate::refresh_landed_tasks(arc)),
         "page_focus" => {
             page.focus(arg(a, "focused")?);

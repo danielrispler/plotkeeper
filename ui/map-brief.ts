@@ -18,6 +18,7 @@ import { failure, hint, invoke, keyed, listen, messageOf, pressable, sayAction, 
 import { currentMap, onDraw, registerLayer, setBrief, type MapView } from "./map.js";
 import { closeDrawer, openDrawer } from "./map-drawer.js";
 import { paint as paintBadges } from "./map-agents.js";
+import { pathLink } from "./editor-link.js";
 import { watchSeen } from "./seen.js";
 import { logStop } from "./stop-rules.js";
 import { expectedLine } from "./map-pre-flight.js";
@@ -535,6 +536,10 @@ function alsoInto(view: MapView, node: HTMLElement, groups: AlsoRow[]) {
   const box = text("section", "", "brief-also");
   box.setAttribute("aria-label", "Also touched");
   box.append(...explained(text("h4", "Also touched", "brief-quiet brief-also-title"), BRIEF.also, explanationsOn()));
+  // A file opens in the editor at the PR's head; this line says so when only the main checkout's copy opened (spec #873). It is not live: `pathLink` says it once.
+  const copy = text("p", "", "brief-quiet brief-also-copy");
+  const at = { branch: branchOf(playing.brief.pr) ?? "", commit: playing.brief.head };
+  const said = (line: string | null) => (copy.textContent = line ?? "");
   for (const group of groups) {
     const row = text("div", "", "brief-also-group");
     const head = text("div", "", "brief-also-head");
@@ -554,7 +559,8 @@ function alsoInto(view: MapView, node: HTMLElement, groups: AlsoRow[]) {
     const files = text("ul", "", "brief-also-files");
     files.setAttribute("role", "list");
     for (const file of group.files) {
-      const item = text("li", file.path);
+      const item = text("li", "");
+      item.append(pathLink(view.project, file.path, { head: at, said }));
       if (file.laws.length) item.append(" ", text("span", `@law: ${file.laws.join(", ")}`, "brief-also-law"));
       if (file.ignored) item.append(" ", text("span", "ignored", "brief-tag"));
       files.append(item);
@@ -562,6 +568,7 @@ function alsoInto(view: MapView, node: HTMLElement, groups: AlsoRow[]) {
     row.append(files);
     box.append(row);
   }
+  box.append(copy);
   words.append(box);
 }
 

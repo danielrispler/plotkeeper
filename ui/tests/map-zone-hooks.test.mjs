@@ -49,7 +49,7 @@ test("a zone draws one closed plate in its parts' place, handed to onZone with i
   const pressed = [];
   onZone((context) => drawn.push(context));
   onZoneClick(({ zone }) => pressed.push(zone.id));
-  startMap({ selectedProject: () => null, removeProject() {}, shown() {} });
+  startMap({ selectedProject: () => null, removeProject() {}, shown() {}, select() {}, history() {} });
   openMap("/p");
   await new Promise((done) => setTimeout(done, 20));
 

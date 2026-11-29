@@ -13,13 +13,19 @@ export function showTitle(unseen: number) {
   document.title = titleFor(unseen);
 }
 
-export type Alert = { title: string; body: string };
+// The session it is about, when it is one notice; null for notices combined into one (spec #873).
+export type Alert = { title: string; body: string; session: string | null };
 
 /** A browser notification, only while no tab is visible and focused (the server also sends it only then). Returns whether it fired. */
-export function notifyIfAway({ title, body }: Alert): boolean {
+export function notifyIfAway({ title, body, session }: Alert, select?: (id: string) => unknown): boolean {
   if (looking() || typeof Notification === "undefined" || Notification.permission !== "granted") return false;
   // One tag, so a second tab's copy replaces this one instead of stacking.
-  new Notification(title, { body, tag: "plotkeeper" });
+  const notice = new Notification(title, { body, tag: "plotkeeper" });
+  // A press brings plotkeeper to the front, and selects the session when the notice is about one (spec #873, #881).
+  notice.onclick = () => {
+    window.focus();
+    if (session !== null) void select?.(session);
+  };
   return true;
 }
 

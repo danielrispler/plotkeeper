@@ -24,13 +24,14 @@
 import { logStop, reviewNode, reviewOf } from "./stop-rules.js";
 import { availability, confirmed, element, failure, hint, invoke, isUnavailable, keyed, listen, mark, messageOf, newest, pageStore, patch, pressable, svg, text } from "./dom.js";
 import { cameraRig, type CameraRig, fitCamera, panTo, revealPan, zoomAt } from "./map-camera.js";
-import { type Box, brokenParts, brokenText, counted, draftPrompt, dragMove, dragStart, effectiveTier, escapeMap, type Drag, arrangeInside, drawnAs, flights, focusLines, frameSize, insideSpots, openAt, openSpots, own, put, type Law, type Layer, type LayerName, type MapDoc, type MapLink, askedProject, startProject, switchProject, wasRemoved, parseMap, type Part, type Point, placement, plateSize, plateTitle, type Size, sizeOf, lineTag, markPoints, readingOrder, rimPoint, rolledLines, type Scrub, tagWord, type Tier, type Zone, zoneOf, type BriefNeeds, briefZones } from "./map-model.js";
+import { type Box, brokenParts, brokenText, counted, draftPrompt, dragMove, dragStart, effectiveTier, escapeMap, type Drag, arrangeInside, drawnAs, flights, focusLines, frameSize, insideSpots, openAt, openSpots, own, put, type Law, type Layer, type LayerName, type MapDoc, type MapLink, addressedSession, askedAddress, type Asked, startProject, switchProject, wasRemoved, parseMap, type Part, type Point, placement, plateSize, plateTitle, type Size, sizeOf, lineTag, markPoints, readingOrder, rimPoint, rolledLines, type Scrub, tagWord, type Tier, type Zone, zoneOf, type BriefNeeds, briefZones } from "./map-model.js";
 import { copyButton } from "./copy-button.js";
 import { askKeep, drawKeep, startKeep } from "./map-keep.js";
 import { type DraftField, drawDraft, openingWords, replaceAsked } from "./map-draft.js";
 import { drawScan } from "./map-scan.js";
 import { recheckSeen } from "./seen.js";
 import { knownProjects, listedProjects, projectGone } from "./projects.js";
+import { studio } from "./state.js";
 import type { Camera, MapDiff, MapDraft, MapScan, MapState, MapTag, ScanEdit } from "./types.js";
 
 export type LoadedMap = Extract<MapDoc, { ok: true }>;
@@ -87,6 +88,9 @@ export type MapDeps = {
   removeProject: (path: string) => void;
   // Another project's map shows (#386): the list marks its header.
   shown: () => void;
+  // The address's session (#879) is selected as a press on its row selects it, and the line for an ended one links to History.
+  select: (id: string) => unknown;
+  history: () => void;
 };
 let deps: MapDeps;
 let project: string | null = null;
@@ -165,12 +169,45 @@ async function load(path: string, fetch: boolean) {
 
 // The last viewed project, which the page opens on (#386): a per-browser convenience, so a store that throws only loses it.
 const lastViewed = pageStore("project");
-// The project the address asks for (#756), read at the saved list's first arrival; the fragment then leaves the address, so a reload
-// opens on the last viewed.
-function takeAsked(): string | null {
-  const asked = askedProject(location.hash);
-  if (asked !== null) history.replaceState(null, "", location.pathname + location.search);
-  return asked;
+// The page's address (#756, #879): `#project=<path>` and `#session=<id>`, read on load and on each `hashchange`; the fragment then leaves the
+// address, so a reload opens on the last viewed project. The project waits for the saved list's first arrival, the session for the session
+// list and the selection read on load (`listRead`), so that selection never draws over it.
+let asked: Asked = { project: null, session: null };
+let listed = false;
+function takeAddress() {
+  const now = askedAddress(location.hash);
+  if (now.project === null && now.session === null) return;
+  history.replaceState(null, "", location.pathname + location.search);
+  asked = now;
+  showEnded(false);
+  applyAddress();
+}
+// A project the saved list holds opens; a live session is selected, its project's map with it, and any other shows the ended line.
+function applyAddress() {
+  if (started && asked.project !== null) {
+    const path = asked.project;
+    asked = { ...asked, project: null };
+    if (knownProjects().includes(path)) openMap(path);
+  }
+  if (listed && asked.session !== null) {
+    const session = addressedSession(asked.session, studio.listed);
+    asked = { ...asked, session: null };
+    if (session) deps.select(session.id);
+    showEnded(session === null);
+  }
+}
+/** The session list and the selection have been read on load (`main.ts`): the address's session is chosen now. */
+export function listRead() {
+  listed = true;
+  applyAddress();
+}
+// "That session has ended", with History's link, in the map's head: an address's session that no live row matches.
+function showEnded(shown: boolean) {
+  const line = element("map-address");
+  line.hidden = !shown;
+  if (!shown) return line.replaceChildren();
+  const history = pressable(text("button", "History", "quiet small"), null, () => deps.history());
+  line.replaceChildren("That session has ended. ", hint(history, "Show the ended sessions"));
 }
 
 /** Shows `path`'s map. */
@@ -179,6 +216,9 @@ export function openMap(path: string | null) {
     // A PR brief and the pre-flight belong to the project they opened on; the next may have no map to draw, so they close here, not by a draw.
     switchProject(layers);
     [scrub, rig, revealed, diff, lit, hovered] = [null, null, null, null, null, null];
+    // The ended line goes with a move from a shown project to another, not with the load's first project, which the saved list can
+    // open after the address's session was read.
+    if (project !== null) showEnded(false);
   }
   project = path;
   loaded = null;
@@ -222,12 +262,13 @@ let saved: string[] = [];
 export function projectsChanged() {
   const first = !started;
   started = true;
-  const asked = first ? takeAsked() : null;
+  const wanted = first ? asked.project : null;
+  if (first) asked = { ...asked, project: null };
   const [before, now] = [saved, knownProjects()];
   saved = now;
   // A session selected before the list arrived has already shown its project's map.
   if (project === null) {
-    const opening = startProject([asked, lastViewed.get()], now, listedProjects());
+    const opening = startProject([wanted, lastViewed.get()], now, listedProjects());
     if (first || opening !== null) openMap(opening);
     return;
   }
@@ -1312,6 +1353,8 @@ function draw() {
 /** Wires the view: the project menu, the window's focus and a merge the server saw. */
 export function startMap(given: MapDeps) {
   deps = given;
+  takeAddress();
+  window.addEventListener("hashchange", takeAddress);
   startKeep(element("keep-current-button"), () => project, draw);
   element("map-legend").append(
     lawMark({ id: "", on: "", backing: "check", text: "a test stands behind it" }, "legend-check"), " law, backed by a check ",

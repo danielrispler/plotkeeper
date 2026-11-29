@@ -4,6 +4,7 @@
 
 import { logStop } from "./stop-rules.js";
 import { age, cut, element, failure, glyphOnly, hint, invoke, keepOnly, keyed, mark, newest, patch, pressable, prose, stepText, text } from "./dom.js";
+import { setBadge } from "./install-hint.js";
 import { hideClearToast, showClearToast } from "./toast.js";
 import { counts } from "./times.js";
 import { logo, logoKey, noContextNote } from "./logos.js";
@@ -548,6 +549,7 @@ export function drawChip(sessions: Pick<Session, "state">[]) {
   const chip = element("needs-you");
   chip.textContent = chipText(sessions);
   chip.hidden = chip.textContent === "";
+  setBadge(sessions.filter((session) => session.state === "needs_you").length);
   hint(chip, "Go to the first session that needs you");
 }
 

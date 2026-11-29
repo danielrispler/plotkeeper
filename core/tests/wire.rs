@@ -87,6 +87,14 @@ fn the_wire_samples_of_the_core_are_written_for_tsc() {
     studios.push(agy());
     let dir = tempfile::tempdir().unwrap();
     studios.push(claude_subagent(dir.path()));
+    // A session that knows its terminal, inside Herdr.app (spec #873).
+    let terminal =
+        serde_json::json!({ "bundle": "dev.herdr.app", "program": "ghostty", "herdr": "t10y" });
+    let line = serde_json::json!({
+        "session_id": "s2", "hook_event_name": "SessionStart", "cwd": "/w", "source": "startup",
+        "studio_terminal": terminal, "studio_received_ms": 0,
+    });
+    studios.push(Studio::replayed([line.to_string()]));
     let mut samples: Vec<Sample> = Vec::new();
     for studio in &mut studios {
         let ids: Vec<String> = studio
