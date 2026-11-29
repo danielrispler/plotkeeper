@@ -12,6 +12,9 @@
 //!   Retry runs the failed step again, joining the batch. A login or limit failure pauses the runner's queues, so a retry then
 //!   waits for Resume.
 //! - **Redraft this part** adds a group of one part, whose writer is given the part's flag, then its reviewer.
+//! - **The zone run** (#855). A skeleton with zones gets one more group after the writer groups, the zone group, waiting until
+//!   every other group's text has landed. Its run then writes each zone's caption and purpose from its parts' text as the map
+//!   stands, in an empty folder, joining the batch; its reviewer checks each zone's purpose. A redraft never rewrites it.
 //! - **The lock.** One lock serialises every read, change and write of a Map draft, and is held across a submission, so an end
 //!   told meanwhile waits until the run is written down. The runner never calls in here with its own lock held.
 
@@ -24,6 +27,7 @@ use serde_json::Value;
 use std::{
     cmp::Reverse,
     collections::BTreeMap,
+    fmt::Write as _,
     fs, io,
     path::{Path, PathBuf},
     process::Output,
@@ -142,12 +146,12 @@ struct Group {
     /// The flag its redraft's writer is given.
     #[serde(default)]
     flag: Option<Flag>,
-    /// What its writer gave, by part id.
+    /// What its writer gave, by part id, or the zone run by zone id.
     #[serde(default)]
     text: BTreeMap<String, PartText>,
     #[serde(default)]
     not_written: Vec<NotWritten>,
-    /// Its reviewer's verdicts on its `part:<id>/purpose` items.
+    /// Its reviewer's verdicts on its `part:<id>/purpose` items, or the zone group's `zone:<id>/purpose`.
     #[serde(default)]
     verdicts: Vec<Verdict>,
 }
@@ -174,9 +178,10 @@ struct Draft {
     /// The batch its runs join, named by its first run ([`Runner::submit_batch`]).
     #[serde(default)]
     batch: Option<String>,
-    /// The writer groups, then a group per Redraft this part, in the order they were started.
+    /// The writer groups, the zone group when the skeleton has zones, then a group per Redraft this part, in the order they
+    /// were made.
     groups: Vec<Group>,
-    /// The person's edits, by part id.
+    /// The person's edits, by part or zone id.
     #[serde(default)]
     edits: BTreeMap<String, Edit>,
     /// The Open a draft PR from it that pushed and stopped short.
@@ -198,11 +203,13 @@ pub struct GroupView {
 /// A project's Map draft as the page shows it (`map_draft`).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct MapDraftView {
-    /// The map as it stands: the skeleton with each part's latest written text and the person's edits, as text the page parses.
+    /// The map as it stands: the skeleton with each part's and zone's latest written text and the person's edits, as text the
+    /// page parses.
     pub map: String,
     /// The groups, by index: what `map_draft_retry` takes.
     pub groups: Vec<GroupView>,
-    /// The reviewer's verdict on each part's purpose as `map` shows it, by part id; none while it is being checked.
+    /// The reviewer's verdict on each part's and zone's purpose as `map` shows it, by part or zone id; none while it is being
+    /// checked.
     pub verdicts: BTreeMap<String, Judged>,
     /// What the writers left out as ungrounded.
     pub not_written: Vec<NotWritten>,
@@ -439,6 +446,7 @@ impl MapDrafts {
                     not_written: Vec::new(),
                     verdicts: Vec::new(),
                 })
+                .chain(zone_group(&map))
                 .collect(),
             edits: BTreeMap::new(),
             opening: None,
@@ -475,23 +483,7 @@ impl MapDrafts {
 
     fn read_view(&self, main: &str) -> Option<MapDraftView> {
         let draft = self.read(main)?;
-        let mut map: Value = serde_json::from_str(&draft.skeleton).ok()?;
-        let mut verdicts = BTreeMap::new();
-        if let Some(parts) = map["parts"].as_array_mut() {
-            for part in parts {
-                let id = str_of(part, "id").to_string();
-                if let Some(group) = shown(&draft, &id) {
-                    apply(part, &group.text[&id]);
-                    let item = format!("part:{id}/purpose");
-                    if let Some(verdict) = group.verdicts.iter().find(|v| v.id == item) {
-                        verdicts.insert(id.clone(), judged(verdict));
-                    }
-                }
-                if let Some(edit) = draft.edits.get(&id) {
-                    apply_edit(part, edit);
-                }
-            }
-        }
+        let (map, verdicts) = shown_map(&draft)?;
         Some(MapDraftView {
             map: map.to_string(),
             groups: draft
@@ -564,6 +556,7 @@ impl MapDrafts {
             | GroupState::WriterFailed
             | GroupState::ReviewerFailed => {}
         }
+        self.start_zones(&runner, &mut draft);
         // A draft that cannot be saved is logged; the run is kept, for its prompt to copy.
         let saved = self.write(&draft);
         drop(guard);
@@ -584,7 +577,16 @@ impl MapDrafts {
             fail(group, GroupState::WriterFailed, ended("writer", outcome));
             return;
         }
-        let Some((text, not_written)) = read_writing(&outcome.result, &group.parts) else {
+        let written = if group.zones.is_empty() {
+            read_writing(&outcome.result, "parts", &group.parts)
+        } else {
+            // The zone's name is the skeleton's: the zone run never changes it.
+            read_writing(&outcome.result, "zones", &group.zones).map(|(mut text, not_written)| {
+                text.values_mut().for_each(|text| text.name = None);
+                (text, not_written)
+            })
+        };
+        let Some((text, not_written)) = written else {
             fail(
                 group,
                 GroupState::WriterFailed,
@@ -657,14 +659,51 @@ impl MapDrafts {
         .map_err(|refusal| refusal.line)
     }
 
-    /// Starts group `at`'s writer, joining the batch.
+    /// The zone group's run starts once every other group's text has landed (#855): each is being checked, done, or its
+    /// reviewer failed. It joins the batch; a run that cannot start fails the group, retryable.
+    fn start_zones(&self, runner: &Runner, draft: &mut Draft) {
+        let Some(at) = draft
+            .groups
+            .iter()
+            .position(|group| !group.zones.is_empty() && group.state == GroupState::Waiting)
+        else {
+            return;
+        };
+        let landed = draft.groups.iter().all(|group| {
+            !group.zones.is_empty()
+                || matches!(
+                    group.state,
+                    GroupState::Checking | GroupState::Done | GroupState::ReviewerFailed
+                )
+        });
+        if !landed {
+            return;
+        }
+        match self.write_group(runner, draft, at) {
+            Ok(id) => {
+                let group = &mut draft.groups[at];
+                group.state = GroupState::Writing;
+                group.run = Some(id);
+                group.why = None;
+            }
+            Err(why) => fail(&mut draft.groups[at], GroupState::WriterFailed, why),
+        }
+    }
+
+    /// Starts group `at`'s writer, joining the batch. The zone group's reads no file: its folder is left empty, and its prompt
+    /// gives its zones' parts' text as the map stands, the person's edits included.
     fn write_group(&self, runner: &Runner, draft: &mut Draft, at: usize) -> Result<String, String> {
         let folder = runner.new_folder()?;
-        let root = Path::new(&draft.project);
-        fill(root, &draft.head, &folder, &draft.skeleton)?;
-        let map = skeleton_of(&draft.skeleton)?;
         let group = &draft.groups[at];
-        let prompt = writer_prompt(&group.parts, &ignored_of(&map), group.flag.as_ref());
+        let prompt = if group.zones.is_empty() {
+            let root = Path::new(&draft.project);
+            fill(root, &draft.head, &folder, &draft.skeleton)?;
+            let map = skeleton_of(&draft.skeleton)?;
+            writer_prompt(&group.parts, &ignored_of(&map), group.flag.as_ref())
+        } else {
+            let (map, _) = shown_map(draft).ok_or("The skeleton does not read")?;
+            zone_prompt(&map, &group.zones)
+        };
         self.join(
             runner,
             draft,
@@ -762,14 +801,19 @@ impl MapDrafts {
             .ok_or_else(|| "The Map draft is gone".into())
     }
 
-    /// The person's edit of `part`: each field given replaces what the map shows, and a redraft of the part replaces it again.
+    /// The person's edit of `part`, a part's id or a zone's: each field given replaces what the map shows, and a redraft of the
+    /// part replaces it again. A zone has no tier.
     pub fn edit(&self, project: &str, part: &str, edit: Edit) -> Result<MapDraftView, String> {
         let main = studio_workbench::main_checkout(Path::new(project))?;
         let guard = self.lock();
         let mut draft = self.read(&main).ok_or("There is no Map draft")?;
         let map = skeleton_of(&draft.skeleton)?;
-        if !parts_of(&map).any(|each| str_of(each, "id") == part) {
+        let is_zone = zones_of(&map).any(|each| str_of(each, "id") == part);
+        if !is_zone && !parts_of(&map).any(|each| str_of(each, "id") == part) {
             return Err(format!("The skeleton has no part {part}"));
+        }
+        if is_zone && edit.tier.is_some() {
+            return Err("A zone has no tier".into());
         }
         if let Some(tier) = &edit.tier
             && !TIERS.contains(&tier.as_str())
@@ -829,7 +873,7 @@ impl MapDrafts {
             .read_view(&main)
             .ok_or("There is no Map draft to accept")?;
         if !view.ready {
-            return Err("Accept unlocks once a reviewer has checked every part".into());
+            return Err(locked(&view));
         }
         let read = crate::map::read_map(root).from;
         if matches!(
@@ -866,7 +910,7 @@ impl MapDrafts {
                 .ok_or("There is no Map draft to accept")?
         };
         if !view.ready {
-            return Err("Accept unlocks once a reviewer has checked every part".into());
+            return Err(locked(&view));
         }
         let read = crate::map::read_map(root);
         let mapped = match read.from {
@@ -1317,20 +1361,31 @@ fn judged(verdict: &Verdict) -> Judged {
     }
 }
 
-/// The review items of `group`: the `part:<id>/purpose` of each part it wrote a purpose for.
+/// The review items of `group`: the `part:<id>/purpose` of each part it wrote a purpose for, or the zone group's
+/// `zone:<id>/purpose` of each zone it wrote one for. Captions are not reviewed in a draft.
 fn items_of(group: &Group) -> Vec<ReviewItem> {
-    group
-        .parts
-        .iter()
-        .filter_map(|id| {
+    let parts = group.parts.iter().map(|id| ("part", id));
+    let zones = group.zones.iter().map(|id| ("zone", id));
+    parts
+        .chain(zones)
+        .filter_map(|(kind, id)| {
             let purpose = group.text.get(id)?.purpose.as_deref()?;
             Some(ReviewItem {
-                id: format!("part:{id}/purpose"),
+                id: format!("{kind}:{id}/purpose"),
                 hash: map_review::hash(purpose),
                 kind: ItemKind::Changed,
             })
         })
         .collect()
+}
+
+/// Why Accept is locked: the zones are named when the draft has them.
+fn locked(view: &MapDraftView) -> String {
+    if view.groups.iter().any(|group| !group.zones.is_empty()) {
+        "Accept unlocks once a reviewer has checked every part and zone".into()
+    } else {
+        "Accept unlocks once a reviewer has checked every part".into()
+    }
 }
 
 /// The skeleton `text` as a version 2 map with parts, or why not.
@@ -1349,6 +1404,59 @@ fn skeleton_of(text: &str) -> Result<Value, String> {
 
 fn parts_of(map: &Value) -> impl Iterator<Item = &Value> {
     map["parts"].as_array().into_iter().flatten()
+}
+
+fn zones_of(map: &Value) -> impl Iterator<Item = &Value> {
+    map["zones"].as_array().into_iter().flatten()
+}
+
+/// The zone group of the skeleton `map`, waiting for the writers; none when it has no zone.
+fn zone_group(map: &Value) -> Option<Group> {
+    let zones: Vec<String> = zones_of(map)
+        .map(|zone| str_of(zone, "id").to_string())
+        .collect();
+    (!zones.is_empty()).then(|| Group {
+        parts: Vec::new(),
+        zones,
+        state: GroupState::Waiting,
+        run: None,
+        why: None,
+        redraft: false,
+        flag: None,
+        text: BTreeMap::new(),
+        not_written: Vec::new(),
+        verdicts: Vec::new(),
+    })
+}
+
+/// The map as `draft` stands: the skeleton with each part's and zone's latest written text and the person's edits, and the
+/// reviewer's verdict on each purpose it shows, by part or zone id. None when the skeleton does not read.
+fn shown_map(draft: &Draft) -> Option<(Value, BTreeMap<String, Judged>)> {
+    let mut map: Value = serde_json::from_str(&draft.skeleton).ok()?;
+    let mut verdicts = BTreeMap::new();
+    for kind in ["part", "zone"] {
+        // Never by index, which would add a `zones` the skeleton does not have.
+        let Some(items) = map
+            .get_mut(format!("{kind}s"))
+            .and_then(Value::as_array_mut)
+        else {
+            continue;
+        };
+        for item in items {
+            let id = str_of(item, "id").to_string();
+            if let Some(group) = shown(draft, &id) {
+                apply(item, &group.text[&id]);
+                let purpose = format!("{kind}:{id}/purpose");
+                if let Some(verdict) = group.verdicts.iter().find(|v| v.id == purpose) {
+                    verdicts.insert(id.clone(), judged(verdict));
+                }
+            }
+            if let Some(edit) = draft.edits.get(&id) {
+                apply_edit(item, edit);
+            }
+        }
+    }
+    Some((map, verdicts))
 }
 
 fn str_of<'a>(value: &'a Value, key: &str) -> &'a str {
@@ -1396,10 +1504,15 @@ fn map_with(skeleton: &str, text: &BTreeMap<String, PartText>) -> String {
     let Ok(mut map) = serde_json::from_str::<Value>(skeleton) else {
         return skeleton.to_string();
     };
-    if let Some(parts) = map["parts"].as_array_mut() {
-        for part in parts {
-            if let Some(text) = text.get(str_of(part, "id")) {
-                apply(part, text);
+    for kind in ["parts", "zones"] {
+        for item in map
+            .get_mut(kind)
+            .and_then(Value::as_array_mut)
+            .into_iter()
+            .flatten()
+        {
+            if let Some(text) = text.get(str_of(item, "id")) {
+                apply(item, text);
             }
         }
     }
@@ -1435,9 +1548,10 @@ fn accepted_map(root: &Path, map: &str) -> Result<String, String> {
 
 /// The keys of a map's objects in the order this repository's own map gives them, so the written file reads as one written by
 /// hand; other keys come after, by name.
-const KEY_ORDER: [&str; 19] = [
+const KEY_ORDER: [&str; 20] = [
     "version",
     "extractors",
+    "zones",
     "id",
     "name",
     "caption",
@@ -1612,10 +1726,12 @@ fn cut(text: &str, n: usize) -> String {
     text.trim().chars().take(n).collect()
 }
 
-/// The text a writer's answer `result` gives `parts`: the JSON object in it, each part's name, caption and purpose (cut to
-/// their limits, with room to spare) and its cites, and what it left out. None when it holds no JSON object with `parts`.
+/// The text a writer's answer `result` gives `parts`, under its `key` (`parts`, or the zone run's `zones`): the JSON object in it,
+/// each one's name, caption and purpose (cut to their limits, with room to spare) and its cites, and what it left out. None when
+/// it holds no JSON object with `key`.
 fn read_writing(
     result: &str,
+    key: &str,
     parts: &[String],
 ) -> Option<(BTreeMap<String, PartText>, Vec<NotWritten>)> {
     let json = match (result.find('{'), result.rfind('}')) {
@@ -1623,7 +1739,7 @@ fn read_writing(
         _ => return None,
     };
     let answer: Value = serde_json::from_str(json).ok()?;
-    let written = answer["parts"].as_object()?;
+    let written = answer[key].as_object()?;
     let field = |entry: &Value, key: &str, n: usize| {
         entry[key]
             .as_str()
@@ -1737,6 +1853,69 @@ part's name, caption and purpose so that every claim holds.\n",
         .replace("{parts}", &named(parts))
         .replace("{ignored}", &ignored)
         .replace("{flag}", &flag)
+}
+
+/// The zone run's brief (#855, "The zone run"): `{zones}` and `{text}` are filled in by [`zone_prompt`].
+const ZONE_BRIEF: &str = "\
+You write the zones of a repository's system map: each zone's caption and purpose. A zone groups a few of the map's parts, \
+whose names, captions and purposes are written already; they are below. A separate reviewer later checks each purpose you \
+write against the code of the zone's parts.
+
+Your zones: {zones}
+
+{text}
+## Rules
+
+- **From this text alone.** Write each zone from its parts' text as it is given here. Your folder is empty: open no file.
+- **Don't guess.** If the parts' text does not ground a zone's purpose, leave the zone out and add it to `not_written` with \
+the reason.
+- **Limits.** A `caption` is at most 6 words. A `purpose` is at most 2 sentences and 240 characters: what the zone's parts \
+do together. Plain words.
+- **Names.** Each zone's name is settled by the repository's owner. Don't write it.
+
+## Answer
+
+Reply with this JSON only, nothing before or after it:
+
+```json
+{
+  \"zones\": {
+    \"<id>\": { \"caption\": \"...\", \"purpose\": \"...\" }
+  },
+  \"not_written\": [{ \"what\": \"...\", \"why\": \"...\" }]
+}
+```
+";
+
+/// The zone run's prompt over `zones` of `map`, the map as it stands: each zone's id and name, and each of its parts' name,
+/// caption and purpose.
+fn zone_prompt(map: &Value, zones: &[String]) -> String {
+    let mut text = String::new();
+    for zone in zones_of(map).filter(|zone| zones.iter().any(|id| id == str_of(zone, "id"))) {
+        let id = str_of(zone, "id");
+        // Writing to a `String` cannot fail.
+        writeln!(text, "## Zone `{id}`: {}\n", str_of(zone, "name")).ok();
+        for part in parts_of(map).filter(|part| part["zone"].as_str() == Some(id)) {
+            writeln!(
+                text,
+                "- `{}`: {}. Caption: {}. Purpose: {}",
+                str_of(part, "id"),
+                str_of(part, "name"),
+                str_of(part, "caption"),
+                str_of(part, "purpose")
+            )
+            .ok();
+        }
+        text += "\n";
+    }
+    let named = zones
+        .iter()
+        .map(|id| format!("`{id}`"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    ZONE_BRIEF
+        .replace("{zones}", &named)
+        .replace("{text}", &text)
 }
 
 /// A part as the grouping sees it: its zone and how many tracked files it owns.
