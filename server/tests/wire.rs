@@ -688,6 +688,7 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
         stop_rules::{Facts, Kind as StopKind},
     };
     use studio_understanding::part_catch_up::{FogEntry, StoredCatchUp, Summary};
+    let fold = serde_json::json!({ "kind": "fold", "zone": "web" });
     let entry = |fogged, brief| HistoryEntry {
         commit: COMMIT.into(),
         short: "0123456".into(),
@@ -1213,14 +1214,29 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
                 loose_files: vec!["src/index.ts".into()],
                 loose_tests: vec!["tests/app.test.ts".into()],
                 splits: BTreeMap::from([("app".into(), vec!["src/app/core/".into()])]),
+                dissolved: vec![studio_server::map_scan::Dissolved {
+                    name: "Web".into(),
+                    left: 1,
+                }],
             }),
         ),
+        ("ScanEdit", fold.clone()),
     ];
+    // The page's Back to one part, as the server reads it.
+    let read = serde_json::from_value::<studio_server::map_scan::Edit>(fold);
+    assert!(
+        matches!(read, Ok(studio_server::map_scan::Edit::Fold { ref zone }) if zone == "web"),
+        "{read:?}"
+    );
     // The page's version is the package's, which the release bumps with npm's (#512).
     assert_eq!(
         json(studio_server::about())["version"],
         env!("CARGO_PKG_VERSION")
     );
+    // A start's id is the same at every ask of it (#909), so a tab whose stream reopens tells a restart from a drop.
+    let start = json(studio_server::about())["start"].clone();
+    assert!(start.as_u64().is_some_and(|ms| ms > 0), "{start}");
+    assert_eq!(json(studio_server::about())["start"], start);
     write(
         env!("CARGO_MANIFEST_DIR"),
         "server-replies",
@@ -1247,6 +1263,7 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
             "LawPatchOpened",
             "NewLaw",
             "MapScan",
+            "ScanEdit",
             "MapDraft",
             "MapAccepted",
             "MapPrOpened",
@@ -1255,11 +1272,12 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
     );
 }
 
-/// A Map draft with a group of each state, one failed with why, a flagged verdict and an item left out.
+/// A Map draft with a group of each state, one failed with why, the zone group waiting, a flagged verdict and an item left out.
 fn map_draft() -> studio_server::map_draft::MapDraftView {
     use studio_server::map_draft::{GroupState, GroupView, MapDraftView, NotWritten};
     let group = |part: &str, state, why: Option<&str>, redraft| GroupView {
         parts: vec![part.into()],
+        zones: Vec::new(),
         state,
         why: why.map(Into::into),
         redraft,
@@ -1282,6 +1300,13 @@ fn map_draft() -> studio_server::map_draft::MapDraftView {
                 Some("The reviewer stopped at its time limit"),
                 true,
             ),
+            GroupView {
+                parts: Vec::new(),
+                zones: vec!["web".into()],
+                state: GroupState::Waiting,
+                why: None,
+                redraft: false,
+            },
         ],
         verdicts: BTreeMap::from([(
             "c".into(),

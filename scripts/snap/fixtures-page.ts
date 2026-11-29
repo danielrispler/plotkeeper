@@ -482,6 +482,16 @@ export const noticeErrors = () => {
   ];
   return { ...list(), settings_files: { settings: "{ bad", keymap: null }, appErrors, snapScript };
 };
+/** A store file did not read at the start (#912): the page asks for the notice at load and shows it in the notice line, beside Dismiss. */
+export const storeMoved = () => {
+  const notice = "plotkeeper could not read a store file and started with it empty. It is kept as /Users/daniel/Library/Application Support/plotkeeper/summaries.unreadable-1764424800000.json: to restore it, stop plotkeeper, mend it and take `.unreadable-<ms>` out of its name.";
+  const snapScript = `
+    await new Promise((r) => setTimeout(r, 100));
+    const line = document.getElementById("notice");
+    if (!line.checkVisibility() || line.textContent !== ${JSON.stringify(notice)}) log("snap:fail the store notice: " + line.textContent);
+    log("store moved ok");`;
+  return { ...list(), store_notice: notice, snapScript, snapDone: "store moved ok" };
+};
 /**
  * No harness wired (#437): a first start declined, so no sessions and no story open; the base Map view still shows the
  * not-recording line, naming `plotkeeper install`.
@@ -493,6 +503,130 @@ export const notRecording = () => ({
     await new Promise((r) => setTimeout(r, 100));
     const shown = [...document.querySelectorAll("[role=status]")].filter((el) => el.checkVisibility() && /^Not recording: .*\`plotkeeper install\`/.test(el.textContent));
     if (shown.length !== 1) log("snap:fail the not-recording line is not visible once on the base Map view: " + shown.length);`,
+});
+// The tab across a drop or a restart (#909): the top bar's line, and what the page asks for, from the moment the script starts; `before` runs
+// before the stream's first open, the load's.
+const streamScript = (body: string, before = "") => `
+    const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+    await wait(200);
+    const line = document.getElementById("connection");
+    const reload = document.getElementById("connection-reload");
+    const rows = () => document.querySelectorAll("#groups .session-row").length;
+    // The reads of data the page makes at load and again at a reopen to the same start; the heartbeat, the focus report and the store notice,
+    // which only the load shows (#912), are not among them.
+    const reads = ["about", "settings_files", "projects", "sessions", "selected", "writer_notice", "wired", "cards"];
+    const asked = [];
+    const answered = window.fetch;
+    window.fetch = (url, init) => {
+      const command = String(url).replace("/api/", "");
+      if (reads.includes(command)) asked.push(command);
+      return answered(url, init);
+    };
+${before}
+    __snapStream("open");
+${body}`;
+/**
+ * The stream drops and comes back to the same start (#909): the top bar says it is retrying, the line clears on the reopen, and the page
+ * reads its data again with no word, leaving the view where it was: the story closed stays closed, and the store notice dismissed (#912)
+ * stays dismissed. An error before the first open says it is retrying too, and the first open clears the line with no read. It drops again,
+ * for the picture.
+ */
+export const streamRetrying = (): Fixture => ({
+  ...list(),
+  store_notice: "plotkeeper could not read a store file and started with it empty.",
+  snapScript: streamScript(`
+    await wait(100);
+    if (line.textContent !== "") log("snap:fail the first open left the retrying line: " + line.textContent);
+    if (asked.length) log("snap:fail the first open read again: " + asked.join(", "));
+    const notice = document.getElementById("notice");
+    if (notice.hidden) log("snap:fail no store notice at the load");
+    document.getElementById("notice-dismiss").click();
+    __snapStream("error");
+    if (!line.checkVisibility() || line.textContent !== "Lost connection to plotkeeper — retrying") log("snap:fail the retrying line: " + line.textContent);
+    if (!reload.hidden) log("snap:fail Reload shows while the stream retries");
+    document.getElementById("panel-close").click();
+    await wait(100);
+    const panel = document.body.dataset.panel;
+    asked.length = 0;
+    __snapStream("open");
+    await wait(200);
+    if (line.textContent !== "") log("snap:fail the retrying line stays after the reopen: " + line.textContent);
+    const missed = reads.filter((c) => !asked.includes(c));
+    if (missed.length) log("snap:fail the reopen did not read " + missed.join(", "));
+    if (document.body.dataset.panel !== panel) log("snap:fail the reopen moved the view: " + panel + " → " + document.body.dataset.panel);
+    if (!notice.hidden) log("snap:fail the reopen showed the dismissed store notice again: " + notice.textContent);
+    __snapStream("error");
+    log("stream retrying ok");`, `
+    __snapStream("error");
+    if (line.textContent !== "Lost connection to plotkeeper — retrying") log("snap:fail no retrying line before the first open: " + line.textContent);`),
+  snapDone: "stream retrying ok",
+});
+/**
+ * The stream comes back to another start (#909): the top bar's notice stays, with Reload, the stream is closed so the new build's events are
+ * not applied, and the page reads nothing more.
+ */
+export const streamRestarted = (): Fixture => ({
+  ...list(),
+  snapScript: streamScript(`
+    const ask = window.fetch;
+    window.fetch = (url, init) =>
+      String(url) === "/api/about" ? Promise.resolve({ ok: true, status: 200, json: async () => ({ version: "0.2.0", start: 2 }) }) : ask(url, init);
+    __snapStream("error");
+    __snapStream("open");
+    await wait(200);
+    if (!line.checkVisibility() || line.textContent !== "plotkeeper restarted — this tab is out of date") log("snap:fail the restart notice: " + line.textContent);
+    if (!reload.checkVisibility() || reload.textContent !== "Reload") log("snap:fail no Reload beside the notice");
+    const before = rows();
+    asked.length = 0;
+    __snapEmit("sessions", []);
+    __snapStream("open");
+    await wait(100);
+    if (rows() !== before) log("snap:fail an event reached the page after the restart: " + before + " → " + rows() + " rows");
+    if (asked.length) log("snap:fail the page read after the restart: " + asked.join(", "));
+    log("stream restarted ok");`),
+  snapDone: "stream restarted ok",
+});
+/**
+ * The load's `about` failed, so the page holds no start (#909): a reopen whose `about` fails too is not live, so the top bar says it is
+ * retrying again; one whose `about` answers takes its start and reads the data again, with no word; a later reopen to another start is a
+ * restart.
+ */
+export const streamAboutFailed = (): Fixture => ({
+  ...list(),
+  about: { __throw: "about: the server did not answer" } as never,
+  snapScript: streamScript(`
+    let about = null;
+    const ask = window.fetch;
+    window.fetch = (url, init) => (String(url) === "/api/about" && about ? ask(url, init).then(() => ({ ok: true, status: 200, json: async () => about })) : ask(url, init));
+    __snapStream("error");
+    __snapStream("open");
+    await wait(200);
+    if (line.textContent !== "Lost connection to plotkeeper — retrying") log("snap:fail a reopen whose about failed says nothing: " + line.textContent);
+    about = { version: "0.2.0", start: 1 };
+    asked.length = 0;
+    __snapStream("open");
+    await wait(200);
+    if (line.textContent !== "") log("snap:fail a reopen with no start held: " + line.textContent);
+    const missed = reads.filter((c) => !asked.includes(c));
+    if (missed.length) log("snap:fail the reopen did not read " + missed.join(", "));
+    about = { version: "0.2.0", start: 2 };
+    __snapStream("open");
+    await wait(200);
+    if (line.textContent !== "plotkeeper restarted — this tab is out of date") log("snap:fail the reopen to another start: " + line.textContent);
+    log("stream about failed ok");`),
+  snapDone: "stream about failed ok",
+});
+/** The stream is refused, so the browser closes it for good (#909): the same notice, with Reload. */
+export const streamRefused = (): Fixture => ({
+  ...list(),
+  snapScript: streamScript(`
+    __snapStream("refused");
+    await wait(50);
+    if (!line.checkVisibility() || line.textContent !== "plotkeeper restarted — this tab is out of date") log("snap:fail the restart notice: " + line.textContent);
+    if (!reload.checkVisibility()) log("snap:fail no Reload beside the notice");
+    if (asked.length) log("snap:fail the page read after the refusal: " + asked.join(", "));
+    log("stream refused ok");`),
+  snapDone: "stream refused ok",
 });
 /** A harness wired (#437): no not-recording line anywhere on the page. */
 export const recording = () => ({

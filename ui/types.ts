@@ -719,8 +719,8 @@ export type SavedProject = { path: string; gone: boolean; temporary: boolean };
 /**
  * The free scan of a git repository with no map (`server/src/map_scan.rs`, #753): the skeleton map with the computed edges as `import` links, as
  * text; each part's tracked file count; the languages a reader reads and those none reads yet; whether `claude` was found; the folders that
- * look like copies, each ticked while the skeleton ignores it; the code files and tests no part owns; and the subfolders each part that can
- * split would split into (#761).
+ * look like copies, each ticked while the skeleton ignores it; the code files and tests no part owns; the subfolders each part that can
+ * split would split into (#761); and the zones the edit removed, each with how many parts were left in it, one or none (#855).
  */
 export type MapScan = {
   map: string;
@@ -732,27 +732,34 @@ export type MapScan = {
   loose_files: string[];
   loose_tests: string[];
   splits: Record<string, string[]>;
+  dissolved: { name: string; left: number }[];
 };
 
-/** One change of the skeleton on the scan screen (`Edit` in `server/src/map_scan.rs`, #761); `part: null` gives the files a new part. */
+/**
+ * One change of the skeleton on the scan screen (`Edit` in `server/src/map_scan.rs`, #761); `part: null` gives the files a new part. Split
+ * of a part in no zone makes a zone of the parts that result, one in a zone adds them to it; `fold`, Back to one part, merges a zone's
+ * parts into its first and removes the zone (#855).
+ */
 export type ScanEdit =
   | { kind: "ignore"; folder: string; ignored: boolean }
   | { kind: "ignore-folder"; folder: string; ignored: boolean }
   | { kind: "home"; files: string[]; part: string | null }
   | { kind: "merge"; part: string; into: string }
-  | { kind: "split"; part: string };
+  | { kind: "split"; part: string }
+  | { kind: "fold"; zone: string };
 
 /**
  * First map's Map draft (`server/src/map_draft.rs`, #762): `map`, the skeleton with each part's latest written text and the person's
  * edits, as text; each writer group (and each Redraft this part) by index, which `map_draft_retry` takes, with its state and why it
- * failed; the reviewer's verdict on each part's purpose as `map` shows it, by part id; what the writers left out; and `ready`, true once
- * every group is done, for Accept; `path`, the `system-map.json` Accept writes; and `pr_muted`, why Open a draft PR is muted once Accept
+ * failed, and the zone group, whose `zones` are its zone ids (empty for a writer group) and which is `waiting` until it starts (#855);
+ * the reviewer's verdict on each part's purpose as `map` shows it, by part id; what the writers left out; and `ready`, true once every
+ * group is done, for Accept; `path`, the `system-map.json` Accept writes; and `pr_muted`, why Open a draft PR is muted once Accept
  * unlocks (`gh` missing or not logged in, #765), null when it is not.
  */
-export type MapDraftState = "writing" | "checking" | "done" | "writer-failed" | "reviewer-failed";
+export type MapDraftState = "waiting" | "writing" | "checking" | "done" | "writer-failed" | "reviewer-failed";
 export type MapDraft = {
   map: string;
-  groups: { parts: string[]; state: MapDraftState; why: string | null; redraft: boolean }[];
+  groups: { parts: string[]; zones: string[]; state: MapDraftState; why: string | null; redraft: boolean }[];
   verdicts: Record<string, MapReviewItem>;
   not_written: { what: string; why: string }[];
   ready: boolean;
@@ -767,8 +774,11 @@ export type MapAccepted = { kind: "written"; path: string } | { kind: "replace";
 /** The draft PR Accept's Open a draft PR opened (`OpenedPr` in `server/src/map_draft.rs`, #765): the map waits on it until it merges. */
 export type MapPrOpened = { number: number; url: string };
 
-/** What the page asks at start (#527): plotkeeper's package version, for the toast after an update (`whats-new.ts`). */
-export type About = { version: string };
+/**
+ * What the page asks at start (#527): plotkeeper's package version, for the toast after an update (`whats-new.ts`), and the start's id, its start
+ * time in Unix ms, which the page reads again when its stream reopens to tell a restart from a drop (#909).
+ */
+export type About = { version: string; start: number };
 /** Why a project header's quiet dot lights (`map.rs`, #386): fog on a Core part, a broken law, a PR brief waiting. */
 export type MarkWhy = "fog" | "broken" | "brief";
 export type ProjectMark = { project: string; why: MarkWhy[] };
@@ -904,6 +914,7 @@ export interface Commands {
   set_explanations: { args: { on: boolean } & Expecting; reply: string };
   set_open_files_in: { args: { value: OpenFilesIn } & Expecting; reply: string };
   settings_files: { args: None; reply: SettingsFiles };
+  store_notice: { args: None; reply: string | null };
   subagent_log: { args: { session: string; agentId: string; offset: number }; reply: SubagentLog | null };
   summary_settings: { args: { model: string; effort: string; writer: WriterKind; onOpen: boolean }; reply: void };
   test_writer: { args: { writer: WriterKind; model: string; effort: string } & Expecting; reply: WriterTest };

@@ -1,6 +1,7 @@
 // The page's small parts: the server's commands, events and log, and the elements every region builds.
 
 import { showError } from "./notice.js";
+import type { Connection } from "./transport.js";
 import type { Args, Command, Reply, Step } from "./types.js";
 
 type None = Record<string, never>;
@@ -14,6 +15,10 @@ export const invoke = <C extends Command>(command: C, ...args: Args<C> extends N
   seam().core.invoke<Reply<C>>(command, args[0]);
 export const listen = <T>(event: string, handler: (payload: T) => void) =>
   seam().event.listen<T>(event, (e) => handler(e.payload));
+/** Hears the event stream reopen, retry and close for good (#909). */
+export const watchConnection = (handler: (state: Connection) => void) => seam().event.connection(handler);
+/** Closes the event stream for good: no event reaches a listener after. */
+export const stopEvents = () => seam().event.stop();
 
 /**
  * Tells the newest of a series of requests: the promise it returns for a request resolves to `undefined` once a later request was

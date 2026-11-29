@@ -29,6 +29,10 @@
       <p id="install-hint" class="top-note" hidden></p>
       <p id="port-line" class="top-note" hidden></p>
       <span class="sp"></span>
+      <!-- The tab across a drop or a restart (#909): "Lost connection to plotkeeper — retrying" while the stream retries, and after a restart a
+           notice that stays, with Reload. In the top bar, so it shows whatever the panel and the map show. -->
+      <p id="connection" class="connection" role="status"></p>
+      <button id="connection-reload" class="btn small" type="button" hidden>Reload</button>
       <!-- How many sessions need Daniel (danielrispler/Falinks#572), anywhere, shown whenever any do; it selects the first. -->
       <button id="needs-you" class="btn small chip" type="button" hidden></button>
       <!-- Settings (#385): a quiet gear that opens the Settings panel over the map, which holds the writer section (#387); the palette's `studio::ShowSettings` does too. -->

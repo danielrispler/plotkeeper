@@ -16,6 +16,7 @@ mod cursor;
 mod decisions;
 mod ending;
 mod feed;
+mod fixtures_provenance;
 mod intention;
 mod interrupted;
 mod landed;

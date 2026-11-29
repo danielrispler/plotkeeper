@@ -24,7 +24,7 @@
 import { logStop, reviewNode, reviewOf } from "./stop-rules.js";
 import { availability, confirmed, element, failure, hint, invoke, isUnavailable, keyed, listen, mark, messageOf, newest, pageStore, patch, pressable, svg, text } from "./dom.js";
 import { cameraRig, type CameraRig, fitCamera, panTo, revealPan, zoomAt } from "./map-camera.js";
-import { type Box, brokenParts, brokenText, counted, draftPrompt, dragMove, dragStart, effectiveTier, escapeMap, type Drag, arrangeInside, drawnAs, flights, focusLines, frameSize, insideSpots, openSpots, type Law, type Layer, type LayerName, type MapDoc, type MapLink, addressedSession, askedAddress, type Asked, startProject, switchProject, wasRemoved, parseMap, type Part, type Point, placement, plateSize, plateTitle, type Size, sizeOf, lineTag, markPoints, readingOrder, rimPoint, rolledLines, type Scrub, tagWord, type Tier, type Zone, zoneOf, type BriefNeeds, briefZones } from "./map-model.js";
+import { type Box, brokenParts, brokenText, counted, draftPrompt, dragMove, dragStart, effectiveTier, escapeMap, type Drag, arrangeInside, drawnAs, flights, focusLines, frameSize, insideSpots, openAt, openSpots, own, put, type Law, type Layer, type LayerName, type MapDoc, type MapLink, addressedSession, askedAddress, type Asked, startProject, switchProject, wasRemoved, parseMap, type Part, type Point, placement, plateSize, plateTitle, type Size, sizeOf, lineTag, markPoints, readingOrder, rimPoint, rolledLines, type Scrub, tagWord, type Tier, type Zone, zoneOf, type BriefNeeds, briefZones } from "./map-model.js";
 import { copyButton } from "./copy-button.js";
 import { askKeep, drawKeep, startKeep } from "./map-keep.js";
 import { type DraftField, drawDraft, openingWords, replaceAsked } from "./map-draft.js";
@@ -793,7 +793,7 @@ function lawMarks(view: MapView, ids: string[], laws: Law[], at: { a: Point; b: 
   return laws.flatMap((law, i) => {
     const point = points[i];
     if (!point) return [];
-    const lawTag = view.diff?.laws[law.id];
+    const lawTag = own(view.diff?.laws, law.id);
     const ring = lawTag === "added" ? [svg("rect", { class: `link-ring${extra ? ` ${extra}` : ""}`, width: "13", height: "13", x: "-6.5", y: "-6.5", transform: `translate(${point.x} ${point.y}) rotate(45)` })] : [];
     const diamond = linkMark(ids, law, point);
     diamond.setAttribute("data-mark", `law:${law.id}`);
@@ -895,7 +895,7 @@ function placeAll(state: MapState, doc: LoadedMap, past: Scrub | null, shown: Ma
   const ghosts = shown ? [...Object.entries(shown.parts), ...Object.entries(shown.zones), ...Object.entries(shown.actors)].flatMap(([id, tag]) => (tag === "removed" ? [id] : [])) : [];
   const placedInside = doc.zones.map((zone) => {
     const parts = doc.parts.flatMap((part) => (of[part.id] === zone.id ? [part.id] : []));
-    return { id: zone.id, parts, ...insideSpots(parts, points(state.user.inside?.[zone.id])) };
+    return { id: zone.id, parts, ...insideSpots(parts, points(own(state.user.inside, zone.id))) };
   });
   const zones = placedInside.map(({ id, parts, at }) => ({ id, parts, inside: at }));
   const { at, save } = placement(items, doc.links, saved, past ? [...items, ...zones].map((item) => item.id) : ghosts, zones);
@@ -910,14 +910,11 @@ function placeAll(state: MapState, doc: LoadedMap, past: Scrub | null, shown: Ma
     return kept.length && !past ? [[id, pairs(Object.fromEntries(kept))]] : [];
   }));
   if (Object.keys(added).length) {
-    state.user.inside = { ...state.user.inside, ...Object.fromEntries(Object.entries(added).map(([id, spots]) => [id, { ...state.user.inside?.[id], ...spots }])) };
+    state.user.inside = { ...state.user.inside, ...Object.fromEntries(Object.entries(added).map(([id, spots]) => [id, { ...own(state.user.inside, id), ...spots }])) };
     invoke("map_save_inside", { project: state.project, inside: added }).catch(failure("map_save_inside"));
   }
   const inside = Object.fromEntries(zones.map((zone) => [zone.id, zone.inside]));
-  for (const zone of open) {
-    const spot = at[zone];
-    if (spot) Object.assign(at, openSpots(spot, inside[zone] ?? {}));
-  }
+  openAt(at, open, inside);
   return { at, inside };
 }
 
@@ -927,9 +924,9 @@ function plateNode(part: Part, current: MapView, links: SVGElement, fit: () => v
   const { state, doc, scrub: past } = current;
   const tier = effectiveTier(part, state.user.tiers);
   // Fog under Daniel's effective tier, as the server worked it out (`fog.rs`); a part not listed is clear.
-  const mist = past ? undefined : state.fog?.[part.id];
+  const mist = past ? undefined : own(state.fog, part.id);
   // A Map diff's tag (#640): a class for the plate's outline and a word over its top edge.
-  const tag = current.diff?.parts[part.id];
+  const tag = own(current.diff?.parts, part.id);
   const plate = text("div", "", `plate tier-${tier}${mist ? ` fog-${mist}` : ""}${tag ? ` d-${tag}` : ""}`);
   plate.dataset.id = part.id;
   // The mark's id a Ratify row lights (#643), as a law's and a line's are.
@@ -938,7 +935,7 @@ function plateNode(part: Part, current: MapView, links: SVGElement, fit: () => v
   marks.append(...doc.laws.filter((law) => law.on === part.id).map((law) => {
     const node = lawMark(law, `plate-${part.id}-${law.id}`);
     node.dataset.mark = `law:${law.id}`;
-    const lawTag = current.diff?.laws[law.id];
+    const lawTag = own(current.diff?.laws, law.id);
     if (lawTag) node.classList.add(`d-${lawTag}`);
     return node;
   }));
@@ -972,10 +969,10 @@ export const zoneParts = (current: MapView, zone: string): Part[] => current.doc
 function zoneNode(zone: Zone, current: MapView, links: SVGElement, fit: () => void): HTMLElement {
   const parts = zoneParts(current, zone.id);
   // Its parts' fog and broken laws roll up (#843): the thickest mist and one dot; none on a past commit's map.
-  const mists = current.scrub ? [] : parts.flatMap((part) => current.state.fog?.[part.id] ?? []);
+  const mists = current.scrub ? [] : parts.flatMap((part) => own(current.state.fog, part.id) ?? []);
   const mist = mists.includes("thick") ? "thick" : mists[0];
   // A Map diff's tag (spec #834), as a part's: a class for its outline and a word over its top edge.
-  const tag = current.diff?.zones[zone.id];
+  const tag = own(current.diff?.zones, zone.id);
   const plate = text("div", "", `plate zone${mist ? ` fog-${mist}` : ""}${tag ? ` d-${tag}` : ""}`);
   plate.dataset.id = zone.id;
   plate.dataset.mark = `zone:${zone.id}`;
@@ -1025,7 +1022,7 @@ function zoneToggle(zone: Zone, opening: boolean): HTMLElement {
 // moves the zone's spot, `follow` moving the parts with it. The frame carries none of a closed zone's marks: its parts carry their own.
 function frameNode(zone: Zone, current: MapView, links: SVGElement, fit: () => void, follow: (to: Point) => void): HTMLElement {
   const parts = zoneParts(current, zone.id);
-  const tag = current.diff?.zones[zone.id];
+  const tag = own(current.diff?.zones, zone.id);
   const frame = text("div", "", `zone-frame${tag ? ` d-${tag}` : ""}`);
   frame.dataset.id = zone.id;
   frame.dataset.mark = `zone:${zone.id}`;
@@ -1049,9 +1046,9 @@ function arrangement(current: MapView, zone: string, part: string, frame: () => 
       const spot = current.positions[zone];
       if (!spot) return;
       const moved = arrangeInside(spot, current.inside[zone] ?? {}, part, to);
-      current.inside[zone] = moved.inside;
-      current.positions[zone] = moved.spot;
-      Object.assign(current.positions, openSpots(moved.spot, moved.inside));
+      put(current.inside, zone, moved.inside);
+      put(current.positions, zone, moved.spot);
+      openAt(current.positions, [zone], current.inside);
       const [node, size] = [frame(), drawnSize(current, zone)];
       if (node) {
         node.style.width = `${size.w}px`;
@@ -1065,7 +1062,7 @@ function arrangement(current: MapView, zone: string, part: string, frame: () => 
       if (current.scrub || !spot || !at) return;
       current.state.user.positions = { ...current.state.user.positions, [zone]: [spot.x, spot.y] };
       invoke("map_save_positions", { project: current.project, positions: { [zone]: [spot.x, spot.y] } }).catch(failure("map_save_positions"));
-      current.state.user.inside = { ...current.state.user.inside, [zone]: { ...current.state.user.inside?.[zone], [part]: [at.x, at.y] } };
+      current.state.user.inside = { ...current.state.user.inside, [zone]: { ...own(current.state.user.inside, zone), [part]: [at.x, at.y] } };
       invoke("map_save_inside", { project: current.project, inside: { [zone]: { [part]: [at.x, at.y] } } }).catch(failure("map_save_inside"));
     },
   };
@@ -1254,10 +1251,10 @@ function grab(node: HTMLElement, id: string, current: MapView, links: Element, f
     const to = { x: Math.max(half.w / 2, step.to.x / scale), y: Math.max(half.h / 2, step.to.y / scale) };
     if (nested) nested.move({ x: step.to.x / scale, y: step.to.y / scale });
     else {
-      current.positions[id] = to;
+      put(current.positions, id, to);
       // A zone's parts follow it: in its frame when it is open, else in its place.
-      if (current.open.has(id)) Object.assign(current.positions, openSpots(to, current.inside[id] ?? {}));
-      else for (const [part, zone] of Object.entries(current.zoneOf)) if (zone === id) current.positions[part] = to;
+      if (current.open.has(id)) openAt(current.positions, [id], current.inside);
+      else for (const [part, zone] of Object.entries(current.zoneOf)) if (zone === id) put(current.positions, part, to);
       place(moved, to);
       follow?.(to);
     }

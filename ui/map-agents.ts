@@ -289,7 +289,8 @@ export function paint() {
   // The plates are drawn in the map's reading order, a closed zone's parts at its place.
   const shown = spotlightView(byPart, spot, placed, now, plates.flatMap((plate) => standsFor(view, plate.dataset.id ?? "")));
   // A closed zone's badge rolls up its parts' (#843): one count of their distinct sessions.
-  const byPlate: Record<string, Badge> = {};
+  // No prototype, so a plate id such as `constructor` is never found through `Object.prototype` by a reader's `[]`.
+  const byPlate: Record<string, Badge> = Object.create(null);
   for (const plate of plates) {
     const id = plate.dataset.id ?? "";
     const badge = rollBadge(standsFor(view, id).map((part) => byPart[part]));

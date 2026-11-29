@@ -33,7 +33,7 @@ import { enterRefresher, refresherNode, staleWhy } from "./map-stale.js";
 import { changesLine, fogActions, olderLine } from "./map-catch-up.js";
 import { chip, type Fold, fitPurpose, fold, purposeNodes } from "./map-sheet-folds.js";
 import { pathLink } from "./editor-link.js";
-import { ciDrawer, effectiveTier, type FoldKey, foldOrder, type PanelContent, type Part, proofDrawer, type Sheet, sheetCi, sheetGlances, sheetMarks, sheetOf, talksTo, type Tier, type Zone } from "./map-model.js";
+import { ciDrawer, effectiveTier, type FoldKey, foldOrder, type PanelContent, type Part, own, proofDrawer, type Sheet, sheetCi, sheetGlances, sheetMarks, sheetOf, talksTo, type Tier, type Zone } from "./map-model.js";
 import { openBriefOf, openCatchUpOf } from "./map-brief.js";
 import { lawAction, lawActionNodes, patchActs } from "./patch-review.js";
 import { explained, explainedChoice, explainedLinks, explainLine, explanationsOn, explainToggle, onExplanations, SHEET } from "./explanations.js";
@@ -216,7 +216,7 @@ function showPart(part: Part) {
 // The sheet's card for `part` on `view`, its History fold's body (the history strip's, drawn once the card is in the page) and its `?`.
 export function sheetCard(view: MapView, part: Part): { card: HTMLElement; extra: HTMLElement; toggle: HTMLElement } {
   const tier = effectiveTier(part, view.state.user.tiers);
-  const sheet = sheetOf(part, view.doc.laws, tier, view.scrub ? undefined : view.state.fog?.[part.id]);
+  const sheet = sheetOf(part, view.doc.laws, tier, view.scrub ? undefined : own(view.state.fog, part.id));
   const closer = pressable(text("button", "×", "btn quiet sheet-close"), null);
   closer.setAttribute("aria-label", "Close");
   hint(closer, "Close the sheet (Esc)");
@@ -395,16 +395,16 @@ function ciBody(view: MapView, state: NonNullable<ReturnType<typeof sheetCi>>): 
 // you have" (#638) with what the one stored for an earlier list covers. A part with no fog's says "Caught up" and holds the Refresher, which
 // opens inside it.
 function catchUpCard(view: MapView, part: string, sheet: Sheet, explain: boolean): HTMLElement {
-  const shown = view.state.fog?.[part];
+  const shown = own(view.state.fog, part);
   const card = text("article", "", `catch-up-card ${shown ?? "clear"}`);
-  const changes = view.state.user.fog?.parts[part]?.length ?? 0;
+  const changes = own(view.state.user.fog?.parts, part)?.length ?? 0;
   const eyebrow = text("p", shown ? changesLine(Math.max(1, changes)) : "Caught up", "catch-up-eyebrow");
   card.append(...explained(eyebrow, SHEET.fog, explain));
   if (!shown) {
     caughtUp(view, part, sheet, card);
     return card;
   }
-  const offer = view.state.catch_ups?.[part];
+  const offer = own(view.state.catch_ups, part);
   const outline = offer?.kind === "catch-up" ? offer.outline : undefined;
   if (outline) card.append(...outlineNodes(outline));
   card.append(...catchUpActions(view, part, fogActions(shown, offer), explain));
@@ -490,7 +490,7 @@ function olderNodes(view: MapView, part: string, older: { fog: string[] }): HTML
   const read = pressable(text("button", "Read the one you have", "btn quiet sheet-catch-up-older"), null);
   hint(read, "Play the catch-up written before the newest change; reading it to the end clears only what it covers");
   read.addEventListener("click", () => void openCatchUpOf(view.project, part, true));
-  const line = text("p", olderLine(older, view.state.user.fog?.parts[part] ?? []), "catch-up-older-line");
+  const line = text("p", olderLine(older, own(view.state.user.fog?.parts, part) ?? []), "catch-up-older-line");
   line.id = `catch-up-older-${++olderLines}`;
   read.setAttribute("aria-describedby", line.id);
   box.append(read, line);
@@ -583,9 +583,9 @@ export function refreshHere() {
 // Why the part's plate carries its marks (#495), first on its sheet: its fog, its staleness band and a broken law, each from this case's
 // facts; nothing when it carries none.
 function marksList(view: MapView, part: string): HTMLElement[] {
-  const shown = view.state.fog?.[part];
+  const shown = own(view.state.fog, part);
   const stale = staleWhy(view, part);
-  const marks = sheetMarks(part, shown, view.state.user.fog?.parts[part] ?? [], stale?.line, view.state.ci);
+  const marks = sheetMarks(part, shown, own(view.state.user.fog?.parts, part) ?? [], stale?.line, view.state.ci);
   const rows: HTMLElement[] = [];
   if (marks.fog) {
     const row = text("li", "", `sheet-mark sheet-mark-fog ${shown}`);

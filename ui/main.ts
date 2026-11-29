@@ -10,7 +10,7 @@ import { startWatching } from "./answer.js";
 import { forgetAsks, openAsk } from "./ask.js";
 import { recheckSeen } from "./seen.js";
 import { diffRequest, newestDiff } from "./diff.js";
-import { element, failure, hint, invoke, listen, logUncaught } from "./dom.js";
+import { element, failure, hint, invoke, listen, logUncaught, stopEvents, watchConnection } from "./dom.js";
 import { type Actions, newestUnseen, nextNeedsYou, paletteEntries, run, stepLine, stepSession, titled, windowBinding } from "./keys.js";
 import { hover, realClock, shownGate } from "./hover.js";
 import { arrange } from "./layout.js";
@@ -258,7 +258,6 @@ function applySettings(files: SettingsFiles) {
   window.dispatchEvent(new Event("settings"));
 }
 listen<SettingsFiles>("settings-files", applySettings);
-invoke("settings_files").then(applySettings).catch(failure("settings_files"));
 // The rail's "⋯" menu (danielrispler/Falinks#574) closes once an action in it is chosen.
 element("rail-actions").addEventListener("click", () => element("rail-actions").hidePopover());
 
@@ -329,6 +328,7 @@ for (const [id, words] of [
   ["delete-dialog-cancel", "Keep it (Esc)"],
   ["confirm-yes", "Go ahead; this cannot be undone"],
   ["confirm-dialog-cancel", "Keep it (Esc)"],
+  ["connection-reload", "Load this tab again from the plotkeeper that runs now"],
 ] as const)
   hint(element(id), words);
 element("settings-button").addEventListener("click", () => (panelShown()?.kind === "settings" ? showPanel(null) : void openSettings()));
@@ -351,7 +351,6 @@ function removeProject(path: string) {
   invoke("remove_project", { path }).then(showProjects).catch(failure("remove_project"));
 }
 listen<SavedProject[]>("projects", showProjects);
-invoke("projects").then(showProjects).catch(failure("projects"));
 element("remove-project").addEventListener("click", () => {
   const menu = element("project-actions");
   menu.hidePopover();
@@ -363,7 +362,6 @@ const showList = (sessions: Session[]) => {
   showToast();
 };
 listen<Session[]>("sessions", showList);
-const sessionsRead = invoke("sessions").then(showList).catch(failure("sessions"));
 // The toasts' presses keep the keyboard's focus, and a modal dialog holds them back (#457).
 watchToasts(select);
 // A turn that ended off screen in the focused window (the server's notices): the note toast names it.
@@ -374,9 +372,14 @@ window.addEventListener("copy-for-agent", (event) => {
   const { outcome, prompt } = (event as CustomEvent<Copied>).detail;
   showCopyToast(outcome, prompt);
 });
-// After an update to a new version, once (#527): "Updated to X.Y.Z" and a link to its GitHub Release.
+// After an update to a new version, once (#527): "Updated to X.Y.Z" and a link to its GitHub Release. The start's id is kept, for the
+// stream's reopen to tell a restart from a drop (#909).
+let start: number | undefined;
 invoke("about")
-  .then(({ version }) => startWhatsNew(version, showWhatsNewToast))
+  .then((about) => {
+    start = about.start;
+    startWhatsNew(about.version, showWhatsNewToast);
+  })
   .catch(failure("about"));
 listen<string[]>("finished", (ids) => {
   const note = finishedNote(ids, studio.listed);
@@ -385,24 +388,16 @@ listen<string[]>("finished", (ids) => {
 // While a press waits for its reply, the reply draws the rail once, with its cards; an event between
 // would draw it with the last session's cards for a frame (danielrispler/Falinks#570).
 // The press's settling fetches what it held back.
-listen<Selection | null>("selected", (selected) => {
+const showSelected = (selected: Selection | null) => {
   if (studio.pending) setMissed(true);
   else show(selected);
-});
-// A session selected before the page opened opens in the left panel, its story or its worker's log, over its project's map.
-const selectionRead = invoke("selected")
-  .then((selected) => {
-    show(selected);
-    if (selected) openMap(selected.session.project);
-    if (selected) showPanel(selectedView(selected.session.id, selected.session.project, selected.agent).panel);
-  })
-  .catch(failure("selected"));
-// The address's session (#879) is chosen once the list and the selection are read, so the selection read on load never draws over it.
-void Promise.all([sessionsRead, selectionRead]).then(listRead);
-listen<SessionCards>("cards", (cards) => {
+};
+listen<Selection | null>("selected", showSelected);
+const showCardsOf = (cards: SessionCards) => {
   if (studio.pending) setMissed(true);
   else showCards(cards);
-});
+};
+listen<SessionCards>("cards", showCardsOf);
 // Claude Code's version changed: re-record the subagent fixture.
 listen<string>("notice", showNotice);
 // A notice the server found due while no tab was focused (#331): the browser notification. The permission is asked once, on the first press.
@@ -420,10 +415,6 @@ const editNotice = (edit: (text: string) => string) => {
 };
 const showWriterNotice = (notice: string | null) => editNotice((text) => withWriterNotice(text, notice));
 listen<string | null>("writer-notice", showWriterNotice);
-// A page opened after the writer failed has missed the event (danielrispler/plotkeeper#328).
-invoke("writer_notice")
-  .then((notice) => notice && showWriterNotice(notice))
-  .catch(failure("writer_notice"));
 // No harness wired (#437): "not recording" in the map's head until one is. `plotkeeper install` runs in a terminal, so the page asks again at its focus.
 const checkWired = () =>
   invoke("wired")
@@ -433,9 +424,7 @@ const checkWired = () =>
       line.hidden = wired;
     })
     .catch(failure("wired"));
-checkWired();
 window.addEventListener("focus", checkWired);
-invoke("cards").then(showCards).catch(failure("cards"));
 // The writer section in the Settings panel (spec #320, #387): its gate notice shares the writer's line, and a passed Test's save applies as one.
 startWriters({
   summaries: () => studio.files.settings.summaries,
@@ -448,3 +437,74 @@ startWriters({
 startExplanations((settings) => applySettings({ settings, keymap: studio.texts.keymap }));
 // The answer hook waits for the card only while its session shows (danielrispler/Falinks#461, decision 16).
 startWatching(() => showView(studio.selection));
+
+// The page's reads of data, at load and again when its stream reopens to the same start of plotkeeper (#909), so a tab that was away shows what
+// happened meanwhile: the settings, the saved projects, the sessions, the selection, the writer's notice (a page opened after the writer failed
+// has missed its event, danielrispler/plotkeeper#328), whether a harness is wired and the cards. The selection is returned for the load, which
+// alone opens its panel and map, as it alone shows What's new and the store notice: a re-read leaves the view where Daniel left it.
+function readData(): Promise<Selection | null> {
+  invoke("settings_files").then(applySettings).catch(failure("settings_files"));
+  invoke("projects").then(showProjects).catch(failure("projects"));
+  const sessions = invoke("sessions").then(showList).catch(failure("sessions"));
+  const selected = invoke("selected").then((selected) => {
+    showSelected(selected);
+    return selected;
+  });
+  invoke("writer_notice")
+    .then((notice) => notice && showWriterNotice(notice))
+    .catch(failure("writer_notice"));
+  void checkWired();
+  invoke("cards").then(showCardsOf).catch(failure("cards"));
+  // The selection settles once the sessions are read too, so the load's choice of the address's session (#879) follows both.
+  return Promise.all([sessions, selected]).then(([, selected]) => selected);
+}
+// A store file that did not read at the start was moved aside, and its store opened empty (#912): a line Daniel dismisses, so only the load
+// shows it, never a reopen's re-read.
+invoke("store_notice")
+  .then((notice) => notice && showError(notice))
+  .catch(failure("store_notice"));
+// A session selected before the page opened opens in the left panel, its story or its worker's log, over its project's map.
+void readData()
+  .then((selected) => {
+    if (selected) openMap(selected.session.project);
+    if (selected) showPanel(selectedView(selected.session.id, selected.session.project, selected.agent).panel);
+  })
+  .catch(failure("selected"))
+  // The address's session (#879) is chosen once the list and the selection are read, so the selection read on load never draws over it.
+  .then(listRead);
+
+// The tab across a drop or a restart (#909), in the top bar's line. While the stream retries, the line says so, until it opens again. Each open
+// after the first asks which start of plotkeeper answers: the same one, or any when the load's `about` failed and the page holds none (it keeps
+// that one), and the data is read again with no word; another, as a stream the browser gave up on is too, and the tab is out of date. Its stream
+// then closes, so the new build's events never reach this page's code, and a notice that stays offers Reload. Nothing is redrawn: the page keeps
+// what it showed, and its actions stay. A reopen whose `about` fails is not live yet, so the line says it is retrying again.
+const RETRYING = "Lost connection to plotkeeper — retrying";
+const RESTARTED = "plotkeeper restarted — this tab is out of date";
+const connection = element("connection");
+const reloadButton = element("connection-reload");
+reloadButton.addEventListener("click", () => location.reload());
+let outOfDate = false;
+function restarted() {
+  outOfDate = true;
+  stopEvents();
+  connection.textContent = RESTARTED;
+  connection.classList.add("restarted");
+  reloadButton.hidden = false;
+}
+watchConnection((state) => {
+  if (outOfDate) return;
+  connection.textContent = state === "retrying" ? RETRYING : "";
+  if (state === "closed") return restarted();
+  if (state !== "reopened") return;
+  invoke("about")
+    .then((about) => {
+      if (outOfDate) return;
+      start ??= about.start;
+      if (about.start === start) void readData().catch(failure("selected"));
+      else restarted();
+    })
+    .catch((why: unknown) => {
+      if (!outOfDate) connection.textContent = RETRYING;
+      failure("about")(why);
+    });
+});

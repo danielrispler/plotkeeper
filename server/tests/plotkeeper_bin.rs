@@ -184,24 +184,60 @@ fn a_second_start_while_the_first_has_no_address_says_it_may_be_waiting_for_an_a
     );
 }
 
-/// The saved projects of the plotkeeper serving `url`, read through its API with the token the address carries.
-fn saved_projects(url: &str) -> Vec<String> {
+/// What command `command` of the plotkeeper serving `url` answers, through its API with the token the address carries.
+fn ask(url: &str, command: &str) -> serde_json::Value {
     let rest = url.strip_prefix("http://127.0.0.1:").unwrap();
     let (port, rest) = rest.split_once('/').unwrap();
     let token = rest.strip_prefix("?token=").unwrap();
     let token = token.split('#').next().unwrap();
     let mut stream = std::net::TcpStream::connect(format!("127.0.0.1:{port}")).unwrap();
     let request = format!(
-        "POST /api/projects HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nCookie: plotkeeper-{port}={token}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+        "POST /api/{command} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nCookie: plotkeeper-{port}={token}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
     );
     stream.write_all(request.as_bytes()).unwrap();
     let mut raw = String::new();
     stream.read_to_string(&mut raw).unwrap();
     let body = raw.split_once("\r\n\r\n").unwrap().1;
-    let list: Vec<serde_json::Value> = serde_json::from_str(body).unwrap();
-    list.iter()
+    serde_json::from_str(body).unwrap_or_else(|e| panic!("{command}: {e}: {raw}"))
+}
+
+/// The saved projects of the plotkeeper serving `url`.
+fn saved_projects(url: &str) -> Vec<String> {
+    let list = ask(url, "projects");
+    list.as_array()
+        .unwrap()
+        .iter()
         .map(|p| p["path"].as_str().unwrap().to_string())
         .collect()
+}
+
+/// A store file cut short (#908, "Corrupt store"): the start moves it aside and serves, and a page opened afterwards asks for the
+/// notice naming where it is kept.
+#[test]
+fn a_start_with_a_store_file_that_does_not_parse_serves_and_a_page_asks_for_its_notice() {
+    isolated_home::set();
+    let home = tempfile::tempdir().unwrap();
+    let data = studio_hook::data_dir(home.path());
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::write(data.join("summaries.json"), "[{\"request\": ").unwrap();
+
+    let mut running = Stopped(plotkeeper(home.path()));
+    let url = address(&mut running.0);
+
+    let notice = ask(&url, "store_notice");
+    let notice = notice
+        .as_str()
+        .unwrap_or_else(|| panic!("no notice: {notice}"));
+    let moved: Vec<_> = std::fs::read_dir(&data)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.to_string_lossy().contains(".unreadable-"))
+        .collect();
+    let [aside] = &moved[..] else {
+        panic!("one file moved aside in {}", data.display());
+    };
+    assert!(notice.contains(&aside.display().to_string()), "{notice}");
+    assert_eq!(std::fs::read(aside).unwrap(), b"[{\"request\": ");
 }
 
 /// Start-up registration (spec #753, "Projects"): a start in a repository adds it and opens the page on its map; a second start,

@@ -27,6 +27,15 @@ pub struct MapScan {
     pub loose_tests: Vec<String>,
     /// The subfolders each part that Split by subfolders can split would split into, by part id.
     pub splits: BTreeMap<String, Vec<String>>,
+    /// The zones the edit removed because fewer than two parts were left in them (#855); none for the scan.
+    pub dissolved: Vec<Dissolved>,
+}
+
+/// A zone an edit removed (`MapScan.dissolved` in `ui/types.ts`): its name, and how many parts were left in it, one or none.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Dissolved {
+    pub name: String,
+    pub left: usize,
 }
 
 /// One change of the skeleton on the scan screen (`ScanEdit` in `ui/types.ts`; #753, stories 7-9).
@@ -44,8 +53,10 @@ pub enum Edit {
     },
     /// Merge the part `part` into the part `into`.
     Merge { part: String, into: String },
-    /// Split the part `part` by its subfolders.
+    /// Split the part `part` by its subfolders: a part in no zone makes a zone of the parts that result, one in a zone adds them to it.
     Split { part: String },
+    /// Back to one part: merge the parts of the zone `zone` into its first part and remove the zone.
+    Fold { zone: String },
 }
 
 /// `map_scan_edit`: the skeleton `map` the page holds with `edit` made, and the scan screen for it, its lines computed again.
@@ -67,6 +78,12 @@ fn edit_of(repo: &Path, map: &str, edit: Edit, claude: bool) -> Result<MapScan, 
         serde_json::from_str(map).map_err(|e| format!("the skeleton does not read: {e}"))?;
     if !map["parts"].is_array() {
         return Err("the skeleton has no parts".into());
+    }
+    if !parts_of(&map).iter().all(Value::is_object) {
+        return Err("a part of the skeleton is not an object".into());
+    }
+    if !zones_of(&map).iter().all(|zone| zone["id"].is_string()) {
+        return Err("a zone of the skeleton has no id".into());
     }
     match edit {
         Edit::Ignore { folder, ignored } => {
@@ -91,31 +108,52 @@ fn edit_of(repo: &Path, map: &str, edit: Edit, claude: bool) -> Result<MapScan, 
                 .ok_or("a part has no paths")?;
             paths.extend(gone["paths"].as_array().cloned().unwrap_or_default());
         }
-        Edit::Split { part } => {
-            let at = index(&map, &part).ok_or_else(|| format!("no part {part}"))?;
-            let (keep, folders) = split_of(&map, &part, &files)
-                .ok_or_else(|| format!("{part} has no subfolders to split by"))?;
-            let mut new: Vec<Value> = Vec::new();
-            for folder in &folders {
-                let id = fresh_id(&map, &new, folder);
-                new.push(system_map::placeholder_part(
-                    &id,
-                    &system_map::folder_title(folder),
-                    vec![folder.clone()],
-                ));
-            }
-            let parts = parts_mut(&mut map);
-            let after = if keep.is_empty() {
-                parts.remove(at);
-                at
-            } else {
-                parts[at]["paths"] = keep.into();
-                at + 1
-            };
-            parts.splice(after..after, new);
+        Edit::Split { part } => split(&mut map, &part, &files)?,
+        Edit::Fold { zone } => fold(&mut map, &zone)?,
+    }
+    let dissolved = dissolve(&mut map);
+    let mut screen = screen_of(root, map, found, files, claude);
+    screen.dissolved = dissolved;
+    Ok(screen)
+}
+
+/// The one-part rule (#855): removes each zone that fewer than two parts name, drops its remaining part's `zone`, and gives the removed
+/// zones with how many parts were left in each. A skeleton left with no zones has no `zones`.
+fn dissolve(map: &mut Value) -> Vec<Dissolved> {
+    let held = |id: &Value| {
+        parts_of(map)
+            .iter()
+            .filter(|part| &part["zone"] == id)
+            .count()
+    };
+    // Each zone with how many parts name it.
+    type Held = Vec<(Value, usize)>;
+    let (kept, gone): (Held, Held) = zones_of(map)
+        .iter()
+        .map(|zone| (zone.clone(), held(&zone["id"])))
+        .partition(|(_, left)| *left >= 2);
+    for part in parts_mut(map) {
+        if gone.iter().any(|(zone, _)| zone["id"] == part["zone"])
+            && let Some(fields) = part.as_object_mut()
+        {
+            fields.remove("zone");
         }
     }
-    Ok(screen_of(root, map, found, files, claude))
+    if kept.is_empty() {
+        if let Some(fields) = map.as_object_mut() {
+            fields.remove("zones");
+        }
+    } else {
+        map["zones"] = kept.into_iter().map(|(zone, _)| zone).collect();
+    }
+    gone.into_iter()
+        .filter_map(|(zone, left)| {
+            Some(Dissolved {
+                name: zone["name"].as_str()?.to_string(),
+                left,
+            })
+        })
+        .collect()
 }
 
 /// Whether the path `pattern` of a skeleton (a folder ending in a slash, or a file) covers `file`.
@@ -145,6 +183,20 @@ fn parts_mut(map: &mut Value) -> &mut Vec<Value> {
         .expect("the skeleton's parts were checked")
 }
 
+fn zones_of(map: &Value) -> &[Value] {
+    map["zones"].as_array().map_or(&[], Vec::as_slice)
+}
+
+/// The skeleton's zones, made a list when it has none.
+fn zones_mut(map: &mut Value) -> &mut Vec<Value> {
+    if !map["zones"].is_array() {
+        map["zones"] = Value::Array(Vec::new());
+    }
+    map["zones"]
+        .as_array_mut()
+        .expect("the zones were made a list")
+}
+
 fn index(map: &Value, id: &str) -> Option<usize> {
     parts_of(map).iter().position(|part| part["id"] == id)
 }
@@ -166,10 +218,18 @@ fn owner<'a>(map: &'a Value, file: &str) -> Option<&'a str> {
     part["id"].as_str()
 }
 
-/// An id for a new part at `path`, as the scan gives one: its last folder's words, with its parents' added while the id is taken by a
-/// part of `map` or of `new`, then a number.
+/// An id for a new part or zone at `path`, as the scan gives one: its last folder's words, with its parents' added while the id is
+/// taken by a part, zone or link of `map` or a part of `new`, then a number.
 fn fresh_id(map: &Value, new: &[Value], path: &str) -> String {
-    let taken = |id: &str| parts_of(map).iter().chain(new).any(|part| part["id"] == id);
+    let links = map["links"].as_array().map_or(&[][..], Vec::as_slice);
+    let taken = |id: &str| {
+        parts_of(map)
+            .iter()
+            .chain(zones_of(map))
+            .chain(links)
+            .chain(new)
+            .any(|each| each["id"] == id)
+    };
     let words = system_map::id_words(path);
     (1..=words.len())
         .map(|take| words[words.len() - take..].join("-"))
@@ -244,6 +304,86 @@ fn ignore_folder(map: &mut Value, folder: &str, on: bool, files: &[String]) -> R
         return Err(format!("{folder} is not ignored"));
     }
     map["ignored"] = list.into();
+    Ok(())
+}
+
+/// Splits the part `id` by its subfolders (`split_of`): a part of each subfolder of code after it, and it keeps the rest or goes. The
+/// parts that result join its zone, or, when it is in none, a new zone named after its first folder path (#855).
+fn split(map: &mut Value, id: &str, files: &[String]) -> Result<(), String> {
+    let at = index(map, id).ok_or_else(|| format!("no part {id}"))?;
+    let (keep, folders) =
+        split_of(map, id, files).ok_or_else(|| format!("{id} has no subfolders to split by"))?;
+    let first = strings(&parts_of(map)[at]["paths"])
+        .find(|path| path.ends_with('/'))
+        .unwrap_or_default()
+        .to_string();
+    let zone = parts_of(map)[at]["zone"].as_str().map(String::from);
+    let mut new: Vec<Value> = Vec::new();
+    for folder in &folders {
+        let id = fresh_id(map, &new, folder);
+        new.push(system_map::placeholder_part(
+            &id,
+            &system_map::folder_title(folder),
+            vec![folder.clone()],
+        ));
+    }
+    let after = if keep.is_empty() {
+        parts_mut(map).remove(at);
+        at
+    } else {
+        parts_mut(map)[at]["paths"] = keep.into();
+        at + 1
+    };
+    // The parts that result: the kept part, when it stays, and the new ones after it.
+    let made = at..after + new.len();
+    parts_mut(map).splice(after..after, new);
+    let zone = zone.unwrap_or_else(|| {
+        // A zone's text is a part's placeholder text, which the check passes until First map writes it.
+        let id = fresh_id(map, &[], &first);
+        let part = system_map::placeholder_part(&id, &system_map::folder_title(&first), Vec::new());
+        zones_mut(map).push(serde_json::json!({
+            "id": part["id"],
+            "name": part["name"],
+            "caption": part["caption"],
+            "purpose": part["purpose"],
+        }));
+        id
+    });
+    for part in &mut parts_mut(map)[made] {
+        part["zone"] = zone.clone().into();
+    }
+    Ok(())
+}
+
+/// Back to one part: merges the parts of the zone `zone` into its first part in the skeleton's order, as Merge joins paths, and removes
+/// the zone (#855).
+fn fold(map: &mut Value, zone: &str) -> Result<(), String> {
+    let members: Vec<usize> = (0..parts_of(map).len())
+        .filter(|&at| parts_of(map)[at]["zone"] == zone)
+        .collect();
+    let (Some((&first, rest)), true) = (
+        members.split_first(),
+        zones_of(map).iter().any(|each| each["id"] == zone),
+    ) else {
+        return Err(format!("no zone {zone}"));
+    };
+    let parts = parts_mut(map);
+    let paths: Vec<Value> = rest
+        .iter()
+        .flat_map(|&at| parts[at]["paths"].as_array().cloned().unwrap_or_default())
+        .collect();
+    for &at in rest.iter().rev() {
+        parts.remove(at);
+    }
+    let kept = parts[first]
+        .as_object_mut()
+        .ok_or("a part is not an object")?;
+    kept.remove("zone");
+    kept.get_mut("paths")
+        .and_then(Value::as_array_mut)
+        .ok_or("a part has no paths")?
+        .extend(paths);
+    zones_mut(map).retain(|each| each["id"] != zone);
     Ok(())
 }
 
@@ -355,15 +495,28 @@ pub(crate) fn scan_of(repo: &Path, claude: bool) -> Result<MapScan, String> {
     Ok(screen_of(root, map, found, files, claude))
 }
 
-/// The edges `report` computed, as `import` links: one per pair of parts in the edge's direction, `<from>-<to>`, with no reason, which an
-/// `import` link needs none of (`system-map/src/edges.rs`).
-pub(crate) fn import_links(report: &system_map::Report) -> Value {
+/// The edges `report` computed on `map`, as `import` links: one per pair of parts in the edge's direction, `<from>-<to>`, with no
+/// reason, which an `import` link needs none of (`system-map/src/edges.rs`). A link's id gives way when it is taken by another of the
+/// map's ids or an earlier link's, a zone made before the line was drawn among them (#855), and gets the first free number.
+pub(crate) fn import_links(report: &system_map::Report, map: &Value) -> Value {
+    let mut taken: std::collections::HashSet<String> =
+        ["parts", "actors", "laws", "flows", "zones"]
+            .iter()
+            .flat_map(|kind| map[kind].as_array().into_iter().flatten())
+            .filter_map(|each| each["id"].as_str().map(String::from))
+            .collect();
     report
         .edges
         .iter()
         .map(|edge| {
+            let base = format!("{}-{}", edge.from, edge.to);
+            let id = std::iter::once(base.clone())
+                .chain((2..).map(|n| format!("{base}-{n}")))
+                .find(|id| !taken.contains(id))
+                .unwrap_or_default();
+            taken.insert(id.clone());
             serde_json::json!({
-                "id": format!("{}-{}", edge.from, edge.to),
+                "id": id,
                 "from": edge.from,
                 "to": edge.to,
                 "kind": "import",
@@ -382,7 +535,7 @@ fn screen_of(
     claude: bool,
 ) -> MapScan {
     let report = system_map::check_text(root, files.clone(), &map.to_string());
-    map["links"] = import_links(&report);
+    map["links"] = import_links(&report, &map);
     let loose = |tests: bool| -> Vec<String> {
         let free = |file: &&String| {
             system_map::is_test(file) == tests
@@ -417,6 +570,7 @@ fn screen_of(
         loose_tests: loose(true),
         splits,
         map: map.to_string(),
+        dissolved: Vec::new(),
     }
 }
 
@@ -466,7 +620,10 @@ mod tests {
         assert!(scan.claude);
     }
 
-    /// The skeleton's parts as (id, paths), its links as (from, to), the loose files and tests, the ticked candidates and the splits.
+    /// The skeleton's zones as (id, name, the ids of the parts naming it), and the zones the edit dissolved as (name, parts left).
+    type Zoned = (Vec<(String, String, Vec<String>)>, Vec<(String, usize)>);
+    /// The skeleton's parts as (id, paths), its links as (from, to), the loose files and tests, the ticked candidates, the splits
+    /// and the zones.
     type Seen = (
         Vec<(String, Vec<String>)>,
         Vec<(String, String)>,
@@ -474,6 +631,7 @@ mod tests {
         Vec<String>,
         Vec<String>,
         BTreeMap<String, Vec<String>>,
+        Zoned,
     );
     fn seen(scan: &MapScan) -> Seen {
         let map: serde_json::Value = serde_json::from_str(&scan.map).unwrap();
@@ -492,6 +650,22 @@ mod tests {
                 link["to"].as_str().unwrap().to_string(),
             )
         };
+        let text = |value: &serde_json::Value| value.as_str().unwrap().to_string();
+        let zones = map["zones"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|zone| {
+                let members = map["parts"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|part| part["zone"] == zone["id"])
+                    .map(|part| text(&part["id"]))
+                    .collect();
+                (text(&zone["id"]), text(&zone["name"]), members)
+            })
+            .collect();
         (
             parts
                 .map(|part| {
@@ -510,6 +684,13 @@ mod tests {
                 .map(|c| c.path.clone())
                 .collect(),
             scan.splits.clone(),
+            (
+                zones,
+                scan.dissolved
+                    .iter()
+                    .map(|zone| (zone.name.clone(), zone.left))
+                    .collect(),
+            ),
         )
     }
 
@@ -528,15 +709,18 @@ mod tests {
             ("src/app/more.ts", "export const x = 1;\n"),
             ("src/lib/b.ts", "export const b = 1;\n"),
             ("src/lib/core/c.ts", "export const c = 1;\n"),
+            ("src/lib/core/deep/d.ts", "export const d = 1;\n"),
             ("src/lib/edge/e.ts", "export const e = 1;\n"),
             (
                 "src/snapshot-copy/s.ts",
                 "import { b } from \"../lib/b\";\n",
             ),
-            ("src/index.ts", "export const i = 1;\n"),
+            ("src/index.ts", "import { b } from \"./lib/b\";\n"),
             ("docs/guide.md", "# Guide\n"),
+            ("docs/src/lib/notes.md", "# Notes\n"),
             ("tests/b.test.ts", "import { b } from \"../src/lib/b\";\n"),
             ("vendor/x/v.ts", "import { b } from \"../../src/lib/b\";\n"),
+            ("vendor/y/w.ts", "export const w = 1;\n"),
         ];
         for (file, text) in code {
             write(dir.path(), file, text);
@@ -555,7 +739,24 @@ mod tests {
             part("snapshot-copy", &["src/snapshot-copy/"]),
         );
         let first_links = vec![link("app", "lib"), link("snapshot-copy", "lib")];
-        let loose = s(&["docs/guide.md", "src/index.ts"]);
+        let zone =
+            |id: &str, name: &str, parts: &[&str]| (id.to_string(), name.to_string(), s(parts));
+        let lib_kept = part("lib", &["src/lib/b.ts"]);
+        let split_lib = vec![
+            app.clone(),
+            lib_kept.clone(),
+            part("core", &["src/lib/core/"]),
+            part("edge", &["src/lib/edge/"]),
+            copy.clone(),
+        ];
+        let split_links = vec![
+            link("app", "core"),
+            link("app", "lib"),
+            link("snapshot-copy", "lib"),
+        ];
+        let core_splits = BTreeMap::from([("core".to_string(), s(&["src/lib/core/deep/"]))]);
+        let loose = s(&["docs/guide.md", "docs/src/lib/notes.md", "src/index.ts"]);
+        let flat = || -> Zoned { (vec![], vec![]) };
         let cases: Vec<(&str, Vec<Edit>, Seen)> = vec![
             (
                 "the scan as it came: a sure candidate ticked, a loose file and a loose test, lib splittable",
@@ -567,6 +768,7 @@ mod tests {
                     s(&["tests/b.test.ts"]),
                     s(&["vendor/"]),
                     lib_splits.clone(),
+                    flat(),
                 ),
             ),
             (
@@ -582,6 +784,7 @@ mod tests {
                     s(&["tests/b.test.ts"]),
                     s(&["src/snapshot-copy/", "vendor/"]),
                     lib_splits.clone(),
+                    flat(),
                 ),
             ),
             (
@@ -605,7 +808,11 @@ mod tests {
                     loose.clone(),
                     s(&["tests/b.test.ts"]),
                     s(&[]),
-                    lib_splits.clone(),
+                    BTreeMap::from([
+                        ("lib".to_string(), s(&["src/lib/core/", "src/lib/edge/"])),
+                        ("vendor".to_string(), s(&["vendor/x/", "vendor/y/"])),
+                    ]),
+                    flat(),
                 ),
             ),
             (
@@ -627,6 +834,7 @@ mod tests {
                     s(&[]),
                     s(&["vendor/"]),
                     lib_splits.clone(),
+                    flat(),
                 ),
             ),
             (
@@ -648,6 +856,7 @@ mod tests {
                     s(&["tests/b.test.ts"]),
                     s(&["vendor/"]),
                     lib_splits.clone(),
+                    flat(),
                 ),
             ),
             (
@@ -663,10 +872,11 @@ mod tests {
                         copy.clone(),
                     ],
                     first_links.clone(),
-                    s(&["docs/guide.md"]),
+                    s(&["docs/guide.md", "docs/src/lib/notes.md"]),
                     s(&["tests/b.test.ts"]),
                     s(&["vendor/"]),
                     lib_splits.clone(),
+                    flat(),
                 ),
             ),
             (
@@ -687,6 +897,7 @@ mod tests {
                     s(&["tests/b.test.ts"]),
                     s(&["vendor/"]),
                     lib_splits.clone(),
+                    flat(),
                 ),
             ),
             (
@@ -707,6 +918,7 @@ mod tests {
                     s(&[]),
                     s(&["vendor/"]),
                     lib_splits.clone(),
+                    flat(),
                 ),
             ),
             (
@@ -722,28 +934,259 @@ mod tests {
                     s(&["tests/b.test.ts"]),
                     s(&["vendor/"]),
                     lib_splits.clone(),
+                    flat(),
                 ),
             ),
             (
-                "a split makes a part of each subfolder of code; the folder's own files stay, and the lines follow",
+                "a split of a part in no zone makes a part of each subfolder of code, the folder's own files staying, and a zone of \
+                 them named after the folder, by the new-part id rule; the lines follow",
                 vec![Edit::Split { part: "lib".into() }],
+                (
+                    split_lib.clone(),
+                    split_links.clone(),
+                    loose.clone(),
+                    s(&["tests/b.test.ts"]),
+                    s(&["vendor/"]),
+                    core_splits.clone(),
+                    (
+                        vec![zone("src-lib", "Lib", &["lib", "core", "edge"])],
+                        vec![],
+                    ),
+                ),
+            ),
+            (
+                "a split of a part in a zone adds its new parts to that zone and makes no zone",
+                vec![
+                    Edit::Split { part: "lib".into() },
+                    Edit::Split {
+                        part: "core".into(),
+                    },
+                ],
                 (
                     vec![
                         app.clone(),
-                        part("lib", &["src/lib/b.ts"]),
-                        part("core", &["src/lib/core/"]),
+                        lib_kept.clone(),
+                        part("core", &["src/lib/core/c.ts"]),
+                        part("deep", &["src/lib/core/deep/"]),
                         part("edge", &["src/lib/edge/"]),
                         copy.clone(),
                     ],
-                    vec![
-                        link("app", "core"),
-                        link("app", "lib"),
-                        link("snapshot-copy", "lib"),
-                    ],
+                    split_links.clone(),
                     loose.clone(),
                     s(&["tests/b.test.ts"]),
                     s(&["vendor/"]),
                     BTreeMap::new(),
+                    (
+                        vec![zone("src-lib", "Lib", &["lib", "core", "deep", "edge"])],
+                        vec![],
+                    ),
+                ),
+            ),
+            (
+                "a merged part's split names its zone after its first folder path",
+                vec![
+                    Edit::Merge {
+                        part: "lib".into(),
+                        into: "app".into(),
+                    },
+                    Edit::Split { part: "app".into() },
+                ],
+                (
+                    vec![
+                        part(
+                            "app",
+                            &["src/app/main.ts", "src/app/more.ts", "src/lib/b.ts"],
+                        ),
+                        part("core", &["src/lib/core/"]),
+                        part("edge", &["src/lib/edge/"]),
+                        copy.clone(),
+                    ],
+                    vec![link("app", "core"), link("snapshot-copy", "app")],
+                    loose.clone(),
+                    s(&["tests/b.test.ts"]),
+                    s(&["vendor/"]),
+                    core_splits.clone(),
+                    (
+                        vec![zone("src-app", "App", &["app", "core", "edge"])],
+                        vec![],
+                    ),
+                ),
+            ),
+            (
+                "merging a zone's parts out until one is left dissolves the zone; the merged part joins its target's zone, here none",
+                vec![
+                    Edit::Split { part: "lib".into() },
+                    Edit::Merge {
+                        part: "core".into(),
+                        into: "app".into(),
+                    },
+                    Edit::Merge {
+                        part: "edge".into(),
+                        into: "app".into(),
+                    },
+                ],
+                (
+                    vec![
+                        part("app", &["src/app/", "src/lib/core/", "src/lib/edge/"]),
+                        lib_kept.clone(),
+                        copy.clone(),
+                    ],
+                    first_links.clone(),
+                    loose.clone(),
+                    s(&["tests/b.test.ts"]),
+                    s(&["vendor/"]),
+                    BTreeMap::from([("app".to_string(), s(&["src/lib/core/deep/"]))]),
+                    (vec![], vec![("Lib".to_string(), 1)]),
+                ),
+            ),
+            (
+                "merging a zone's last two parts together dissolves it",
+                vec![
+                    Edit::Split { part: "lib".into() },
+                    Edit::Merge {
+                        part: "core".into(),
+                        into: "app".into(),
+                    },
+                    Edit::Merge {
+                        part: "edge".into(),
+                        into: "lib".into(),
+                    },
+                ],
+                (
+                    vec![
+                        part("app", &["src/app/", "src/lib/core/"]),
+                        part("lib", &["src/lib/b.ts", "src/lib/edge/"]),
+                        copy.clone(),
+                    ],
+                    first_links.clone(),
+                    loose.clone(),
+                    s(&["tests/b.test.ts"]),
+                    s(&["vendor/"]),
+                    BTreeMap::from([("app".to_string(), s(&["src/lib/core/deep/"]))]),
+                    (vec![], vec![("Lib".to_string(), 1)]),
+                ),
+            ),
+            (
+                "leaving out a folder that held a zone's parts dissolves the zone, none of its parts left",
+                vec![
+                    Edit::Ignore {
+                        folder: "vendor/".into(),
+                        ignored: false,
+                    },
+                    Edit::Split {
+                        part: "vendor".into(),
+                    },
+                    Edit::Ignore {
+                        folder: "vendor/".into(),
+                        ignored: true,
+                    },
+                ],
+                (
+                    vec![app.clone(), lib.clone(), copy.clone()],
+                    first_links.clone(),
+                    loose.clone(),
+                    s(&["tests/b.test.ts"]),
+                    s(&["vendor/"]),
+                    lib_splits.clone(),
+                    (vec![], vec![("Vendor".to_string(), 0)]),
+                ),
+            ),
+            (
+                "back to one part merges the zone's parts into its first one and removes the zone",
+                vec![
+                    Edit::Split { part: "lib".into() },
+                    Edit::Fold {
+                        zone: "src-lib".into(),
+                    },
+                ],
+                (
+                    vec![
+                        app.clone(),
+                        part("lib", &["src/lib/b.ts", "src/lib/core/", "src/lib/edge/"]),
+                        copy.clone(),
+                    ],
+                    first_links.clone(),
+                    loose.clone(),
+                    s(&["tests/b.test.ts"]),
+                    s(&["vendor/"]),
+                    BTreeMap::from([("lib".to_string(), s(&["src/lib/core/deep/"]))]),
+                    flat(),
+                ),
+            ),
+            (
+                "a new part's id passes over a zone's id and a link's: here src-lib, the zone's",
+                vec![
+                    Edit::Split { part: "lib".into() },
+                    Edit::Home {
+                        files: s(&["docs/src/lib/notes.md"]),
+                        part: None,
+                    },
+                ],
+                (
+                    [
+                        split_lib.clone(),
+                        vec![part("docs-src-lib", &["docs/src/lib/"])],
+                    ]
+                    .concat(),
+                    split_links.clone(),
+                    s(&["docs/guide.md", "src/index.ts"]),
+                    s(&["tests/b.test.ts"]),
+                    s(&["vendor/"]),
+                    core_splits.clone(),
+                    (
+                        vec![zone("src-lib", "Lib", &["lib", "core", "edge"])],
+                        vec![],
+                    ),
+                ),
+            ),
+            (
+                "a new part's id passes over a zone's id and a link's: here src-lib, the link's",
+                vec![
+                    Edit::Home {
+                        files: s(&["src/index.ts"]),
+                        part: None,
+                    },
+                    Edit::Home {
+                        files: s(&["docs/src/lib/notes.md"]),
+                        part: None,
+                    },
+                ],
+                (
+                    vec![
+                        app.clone(),
+                        lib.clone(),
+                        copy.clone(),
+                        part("src", &["src/index.ts"]),
+                        part("docs-src-lib", &["docs/src/lib/"]),
+                    ],
+                    [first_links.clone(), vec![link("src", "lib")]].concat(),
+                    s(&["docs/guide.md"]),
+                    s(&["tests/b.test.ts"]),
+                    s(&["vendor/"]),
+                    lib_splits.clone(),
+                    flat(),
+                ),
+            ),
+            (
+                "a link's id passes over a zone's id: the line src to lib, drawn after the zone src-lib was made",
+                vec![
+                    Edit::Split { part: "lib".into() },
+                    Edit::Home {
+                        files: s(&["src/index.ts"]),
+                        part: None,
+                    },
+                ],
+                (
+                    [split_lib.clone(), vec![part("src", &["src/index.ts"])]].concat(),
+                    [split_links.clone(), vec![link("src", "lib")]].concat(),
+                    s(&["docs/guide.md", "docs/src/lib/notes.md"]),
+                    s(&["tests/b.test.ts"]),
+                    s(&["vendor/"]),
+                    core_splits.clone(),
+                    (
+                        vec![zone("src-lib", "Lib", &["lib", "core", "edge"])],
+                        vec![],
+                    ),
                 ),
             ),
         ];
@@ -754,6 +1197,15 @@ mod tests {
                 got = edit_of(dir.path(), &got.map, edit, true).unwrap();
             }
             assert_eq!(seen(&got), want, "{name}");
+            let map: serde_json::Value = serde_json::from_str(&got.map).unwrap();
+            for zone in map["zones"].as_array().into_iter().flatten() {
+                let text = (&zone["caption"], &zone["purpose"]);
+                assert_eq!(
+                    text,
+                    (&"Not yet described".into(), &"Not yet described.".into()),
+                    "{name}: a new zone's text"
+                );
+            }
             // The check reads the skeleton as the scan screen does: the files it finds no owner for are the loose ones.
             let report = system_map::check_text(dir.path(), files.clone(), &got.map);
             let mut unowned: Vec<String> = report
@@ -766,6 +1218,18 @@ mod tests {
             let mut loose = [got.loose_files.clone(), got.loose_tests.clone()].concat();
             loose.sort();
             assert_eq!(unowned, loose, "{name}: the check's unowned files");
+            // Every skeleton answered passes the check's zone rules: no part names a missing zone, none holds fewer than two parts,
+            // none has blank text; and no id of a part, zone or link is another's.
+            let zoned: Vec<&String> = report
+                .problems
+                .iter()
+                .filter(|problem| {
+                    problem.starts_with("zone ")
+                        || problem.contains("names zone")
+                        || problem.contains("is used more than once")
+                })
+                .collect();
+            assert!(zoned.is_empty(), "{name}: {zoned:?}");
         }
     }
 
@@ -779,7 +1243,18 @@ mod tests {
         git(dir.path(), &["add", "-A"]);
         git(dir.path(), &["commit", "-q", "-m", "Code"]);
         let scan = scan_of(dir.path(), true).unwrap();
-        for edit in [
+        // Each edit on the scan's own skeleton, then a merge on malformed ones, each with one flaw, so each guard is held by its own row.
+        let malformed = [
+            (
+                "a part that is not an object",
+                r#"{"parts": [{"id": "app", "paths": ["src/app/"]}, {"id": "lib", "paths": ["src/lib/"]}, 5], "zones": []}"#,
+            ),
+            (
+                "a zone with no id",
+                r#"{"parts": [{"id": "app", "paths": ["src/app/"]}, {"id": "lib", "paths": ["src/lib/"]}], "zones": [{"name": "No id"}]}"#,
+            ),
+        ];
+        for (name, map, edit) in [
             Edit::Merge {
                 part: "app".into(),
                 into: "nothing".into(),
@@ -790,6 +1265,9 @@ mod tests {
             },
             Edit::Split {
                 part: "nothing".into(),
+            },
+            Edit::Fold {
+                zone: "nothing".into(),
             },
             Edit::Home {
                 files: vec!["src/app/main.ts".into()],
@@ -820,12 +1298,18 @@ mod tests {
                 folder: "src/".into(),
                 ignored: false,
             },
-        ] {
-            let name = format!("{edit:?}");
-            assert!(
-                edit_of(dir.path(), &scan.map, edit, true).is_err(),
-                "{name}"
-            );
+        ]
+        .into_iter()
+        .map(|edit| (format!("{edit:?}"), scan.map.clone(), edit))
+        // A part that is not an object, and a zone with no id: refused, not a panic in `dissolve`.
+        .chain(malformed.map(|(name, map)| {
+            let edit = Edit::Merge {
+                part: "app".into(),
+                into: "lib".into(),
+            };
+            (name.to_string(), map.to_string(), edit)
+        })) {
+            assert!(edit_of(dir.path(), &map, edit, true).is_err(), "{name}");
         }
     }
 

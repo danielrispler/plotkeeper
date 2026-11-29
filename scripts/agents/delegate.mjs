@@ -200,9 +200,9 @@ const pickCritic = ({ kind, draft: path, routing }) => {
   throw new Error(`no critic candidate is eligible: ${why}`);
 };
 
-// The cheap worker's limits (spec #592, step 4): killed after this long with no output (a silent stop: OpenCode waits
-// silently when the free limit is hit), or at this long in all; a retry (step 6) at its own, shorter limit. Tests shorten
-// them through these variables, their only use.
+// The cheap worker's limits (spec #592, step 4): killed after this long with no output (a silent stop: OpenCode 1.x
+// waited silently when the free limit was hit; 2.4.2 ends with an error event, read by `failure`, #919), or at this
+// long in all; a retry (step 6) at its own, shorter limit. Tests shorten them through these variables, their only use.
 const SILENCE_MS = Number(process.env.DELEGATE_SILENCE_MS) || 10 * 60_000;
 const ATTEMPT_MS = Number(process.env.DELEGATE_ATTEMPT_MS) || 20 * 60_000;
 const RETRY_MS = Number(process.env.DELEGATE_RETRY_MS) || 10 * 60_000;
@@ -290,6 +290,21 @@ const render = (line) => {
   return null;
 };
 
+/**
+ * The error an OpenCode JSON event reports, or null: its `type`, `message` and `status`, and `retryAfterMs`, which
+ * 2.4.2 gives at the event's top level on its free-usage limit (#919).
+ */
+const errorOf = (line) => {
+  try {
+    const event = JSON.parse(line);
+    if (event.type !== "error") return null;
+    const { type = null, message = null, status = null } = event.error ?? {};
+    return { type, message, status, retryAfterMs: event.retryAfterMs ?? event.error?.retryAfterMs ?? null };
+  } catch {
+    return null;
+  }
+};
+
 /** The session id an OpenCode JSON event names at its top level, as the spike's `run.jsonl` samples do. */
 const sessionOf = (line) => {
   try {
@@ -300,17 +315,30 @@ const sessionOf = (line) => {
 };
 
 /**
- * Runs the worker in the worktree with `message`, continuing `session` when one is given, until it exits or is killed
- * at `limit`; `killed` says why it was, `session` is the OpenCode session its events name. The command is the one the
- * spike verified (#599): `--session` goes with `--format json` and `-m`. OpenCode v2 has no `--variant` flag: the
- * variant rides on the model id, `-m provider/model#variant`.
+ * Reads a chunk of OpenCode's events into `seen`: the line not ended yet, the session id and the last error event.
+ * Returns the lines `run.log` shows.
  */
-const runWorker = (worktree, { candidate, effort, message, session = null, limit }) =>
+const readEvents = (seen, chunk) => {
+  const lines = (seen.partial + chunk).split("\n");
+  seen.partial = lines.pop();
+  seen.session ??= lines.map(sessionOf).find(Boolean) ?? null;
+  seen.error = lines.map(errorOf).filter(Boolean).at(-1) ?? seen.error;
+  return lines.map(render).filter(Boolean);
+};
+
+/**
+ * Runs the worker in the worktree with `message`, continuing `session` when one is given, until it exits or is killed
+ * at `limit`; `killed` says why it was, `session` is the OpenCode session its events name, `error` the last error
+ * event. Its events and stderr go to `logs`, outside the worktree, so that they outlive a worktree that is removed (#919).
+ * The command is the one the spike verified (#599): `--session` goes with `--format json` and `-m`. OpenCode v2 has no
+ * `--variant` flag: the variant rides on the model id, `-m provider/model#variant`.
+ */
+const runWorker = (worktree, { candidate, effort, message, session = null, limit, logs }) =>
   new Promise((resolve, reject) => {
     const variant = candidate.variant?.[effort] ?? null;
     const args = ["run", "--auto", "--format", "json", "-m", variant ? `${candidate.model}#${variant}` : candidate.model, ...(session ? ["--session", session] : []), message];
-    const jsonl = openSync(join(worktree, ".delegate/run.jsonl"), "a");
-    const stderr = openSync(join(worktree, ".delegate/stderr.txt"), "w");
+    const jsonl = openSync(join(logs, "run.jsonl"), "a");
+    const stderr = openSync(join(logs, "stderr.txt"), "a");
     const log = join(worktree, ".delegate/run.log");
     // Its own process group, so that a kill also ends the commands it started, such as `npm run check`.
     const child = spawn("opencode", args, { cwd: worktree, env: { ...childEnv(worktree), ...WORKER_ENV }, stdio: ["ignore", "pipe", stderr], detached: true });
@@ -333,8 +361,7 @@ const runWorker = (worktree, { candidate, effort, message, session = null, limit
       closeSync(jsonl);
       closeSync(stderr);
     };
-    let partial = "";
-    let sessionId = null;
+    const seen = { partial: "", session: null, error: null };
     // On its exit the timers stop, and what it started is killed: a command it left running would hold its output
     // open, so that `close` never comes and the silence limit kills a worker that is done.
     let exited = false;
@@ -350,10 +377,7 @@ const runWorker = (worktree, { candidate, effort, message, session = null, limit
       clearTimeout(silence);
       if (!exited) silence = setTimeout(() => kill("silent"), SILENCE_MS);
       appendFileSync(jsonl, chunk);
-      const lines = (partial + chunk).split("\n");
-      partial = lines.pop();
-      sessionId ??= lines.map(sessionOf).find(Boolean) ?? null;
-      const shown = lines.map(render).filter(Boolean);
+      const shown = readEvents(seen, chunk);
       if (shown.length) appendFileSync(log, `${shown.join("\n")}\n`);
     });
     child.on("error", (error) => {
@@ -362,7 +386,8 @@ const runWorker = (worktree, { candidate, effort, message, session = null, limit
     });
     child.on("close", (code, signal) => {
       done();
-      resolve({ code, signal, killed, session: sessionId });
+      // The last event may end without a newline.
+      resolve({ code, signal, killed, session: seen.session, error: errorOf(seen.partial) ?? seen.error });
     });
   });
 
@@ -419,14 +444,38 @@ const changedSince = (checkout, before) => {
   return changed.length ? [...new Set(changed.map((entry) => entry.slice(3)))].join(", ") : null;
 };
 
-/** Why a worker run that ended this way stops or escalates, or null when its work goes to the check. */
+const HOUR_MS = 60 * 60_000;
+
+/** The next UTC midnight. */
+const midnight = () => {
+  const next = new Date();
+  next.setUTCHours(24, 0, 0, 0);
+  return next;
+};
+
+/** An OpenCode error event's type and message, on one line. */
+const errorText = (error) => [error.type, error.message?.replace(/\s+/g, " ").trim().slice(0, 200)].filter(Boolean).join(": ");
+
+/**
+ * Why a worker run that ended this way stops or escalates, or null when its work goes to the check. A non-zero exit
+ * after a quota error (OpenCode's free-usage limit, or any 429) gives `limit`, with `until`, the time its model is marked
+ * out to: `retryAfterMs` from now, or the next UTC midnight when the event gives none. A worker that got past a 429 and
+ * exited 0 goes to the check.
+ */
 const failure = (exit) => {
   // Both guards' findings are said, so that the paths outside the worktree are named even when the worker also pushed.
   const stop = [exit.pushed, exit.escaped && `worker wrote outside its worktree (${exit.escaped})`].filter(Boolean).join("; ");
   if (stop) return { result: "stop", stop };
   if (exit.killed === "silent") return { result: "silent", escalate: "silent" };
   if (exit.killed === "timeout") return { result: "error", escalate: "timeout" };
-  if (exit.code !== 0) return { result: "error", escalate: `exit ${exit.code ?? exit.signal}` };
+  const error = exit.code !== 0 && exit.error;
+  if (error && (error.type === "provider.free-limit" || error.status === 429)) {
+    const until = error.retryAfterMs > 0 ? new Date(Date.now() + error.retryAfterMs) : midnight();
+    const wait = until - Date.now();
+    const retry = wait >= HOUR_MS ? `${Math.round(wait / HOUR_MS)}h` : minutes(wait);
+    return { result: "limit", escalate: `limit: ${error.type ?? `status ${error.status}`}, retry in ${retry}`, until };
+  }
+  if (exit.code !== 0) return { result: "error", escalate: [`exit ${exit.code ?? exit.signal}`, error && errorText(error)].filter(Boolean).join(": ") };
   return null;
 };
 
@@ -480,7 +529,7 @@ const pushed = (worktree, branch, commits) => {
  * One candidate's attempt in the worktree: its first run, and on the first red check one retry on the same session.
  * `runs` holds each worker run's result and time; `escalate` is the verdict's reason, absent on pass.
  */
-const attempt = async (worktree, { candidate, effort, base, integration, title, branch, launch }) => {
+const attempt = async (worktree, { candidate, effort, base, integration, title, branch, launch, logs }) => {
   const runs = [];
   // Every worker run is followed by the push guard, whatever its end, before anything resets the worker's commits away,
   // and by the escape guard: a change to the checkout this script was launched from is the worker's, whatever its
@@ -488,7 +537,7 @@ const attempt = async (worktree, { candidate, effort, base, integration, title, 
   const timed = async (given) => {
     const before = statusOf(launch);
     const started = Date.now();
-    const exit = await runWorker(worktree, { candidate, effort, ...given });
+    const exit = await runWorker(worktree, { candidate, effort, logs, ...given });
     runs.push({ ms: Date.now() - started });
     const escaped = changedSince(launch, before);
     const what = pushed(worktree, branch, madeBy(worktree, base));
@@ -539,11 +588,14 @@ export const outcomeSegment = ({ tier, effort, attempts }) => {
   return `${tier}·${effort} ${results} | ${times}`;
 };
 
-// The models a silent stop marked out, each until the next UTC midnight (spec #592, step 4), in a file in the git common
-// dir, so that every run of every worktree of this checkout reads the same marks.
-const MARKS = "delegate-silent.json";
+// The models marked out, each until an ISO time: by a silent stop until the next UTC midnight (spec #592, step 4), by a
+// quota error until OpenCode's retry time (#919). In a file in the git common dir, so that every run of every worktree
+// of this checkout reads the same marks. Before #919 the file was `delegate-silent.json`, in the same format: its marks
+// are still read.
+const MARKS = "delegate-marks.json";
+const OLD_MARKS = "delegate-silent.json";
 
-const readMarks = (file) => {
+const readJson = (file) => {
   try {
     return JSON.parse(readFileSync(file, "utf8"));
   } catch {
@@ -551,22 +603,31 @@ const readMarks = (file) => {
   }
 };
 
-const isOut = (file, model) => Date.parse(readMarks(file)[model] ?? "") > Date.now();
+/** The marks that have not expired, the old file's with them. */
+const readMarks = (file) => {
+  const marks = {};
+  for (const [model, until] of [...Object.entries(readJson(join(dirname(file), OLD_MARKS))), ...Object.entries(readJson(file))]) {
+    // A mark counts until its time has passed; when both files mark a model, the later time wins.
+    if (Date.parse(until) > Math.max(Date.now(), Date.parse(marks[model] ?? "") || 0)) marks[model] = until;
+  }
+  return marks;
+};
 
-const markOut = (file, model) => {
-  const midnight = new Date();
-  midnight.setUTCHours(24, 0, 0, 0);
-  const marks = Object.fromEntries(Object.entries(readMarks(file)).filter(([, until]) => Date.parse(until) > Date.now()));
+const isOut = (file, model) => model in readMarks(file);
+
+const markOut = (file, model, until) => {
+  const marks = readMarks(file);
   // Written whole and renamed into place, so that a run reading it at the same time never sees half a file.
   // The temporary file is this process's own, so that two runs marking at once do not rename each other's.
   const temporary = `${file}.${process.pid}.tmp`;
-  writeFileSync(temporary, `${JSON.stringify({ ...marks, [model]: midnight.toISOString() })}\n`);
+  writeFileSync(temporary, `${JSON.stringify({ ...marks, [model]: until.toISOString() })}\n`);
   renameSync(temporary, file);
 };
 
 /**
- * Runs each candidate not marked out in turn, from `first`, until one ends other than silent; each attempt goes into
- * `attempts`. A silent stop marks its model out and starts the next candidate from the integration branch again.
+ * Runs each candidate not marked out in turn, from `first`, until one ends other than silent or limit; each attempt
+ * goes into `attempts`. A silent stop or a quota error marks its model out and starts the next candidate from the
+ * integration branch again.
  */
 const candidates = async (worktree, { first, next, marks, attempts, base, integration, ...rest }) => {
   let candidate = first;
@@ -574,8 +635,8 @@ const candidates = async (worktree, { first, next, marks, attempts, base, integr
   for (;;) {
     const verdict = await attempt(worktree, { candidate, base: from, integration, ...rest });
     attempts.push({ worker: candidate.model, runs: verdict.runs });
-    if (verdict.result !== "silent") return verdict;
-    markOut(marks, candidate.model);
+    if (!["silent", "limit"].includes(verdict.result)) return verdict;
+    markOut(marks, candidate.model, verdict.until ?? midnight());
     candidate = next();
     if (!candidate) return verdict;
     try {
@@ -590,6 +651,28 @@ const candidates = async (worktree, { first, next, marks, attempts, base, integr
   }
 };
 
+/** Why no candidate can run: the earliest time a cheap model is marked out to, or silent when none is. */
+const markedOut = (marks, cheap) => {
+  const marked = readMarks(marks);
+  const until = cheap.map((each) => marked[each.model]).filter(Boolean).sort()[0];
+  return until ? `marked out until ${until}` : "silent";
+};
+
+/** The ticket's folder for the worker's events and stderr, emptied: kept when the worktree is removed (#919). */
+const freshLogs = (common, ticket) => {
+  const logs = join(common, "delegate-logs", `issue-${ticket}`);
+  rmSync(logs, { recursive: true, force: true });
+  mkdirSync(logs, { recursive: true });
+  return logs;
+};
+
+/** Prints the verdict, the staged change's stat, where the logs are unless it passed, and the Route outcome line. */
+const report = ({ verdict, attempts, effort, logs }) => {
+  const said = verdict.stop ? `stop: ${verdict.stop}` : verdict.escalate ? `escalate medium (${verdict.escalate})` : "pass";
+  const kept = verdict.result !== "pass" && logs && `Logs: ${logs}`;
+  console.log([said, verdict.stat, kept, `Route outcome: ${outcomeSegment({ tier: "cheap", effort, attempts })}`].filter(Boolean).join("\n"));
+};
+
 const runTicket = async ({ ticket, integration, effort, routing }) => {
   const cheap = JSON.parse(readFileSync(routing, "utf8")).cheap ?? [];
   const branch = `issue-${ticket}-cheap`;
@@ -598,6 +681,7 @@ const runTicket = async ({ ticket, integration, effort, routing }) => {
   let pane = null;
   const attempts = [];
   let verdict = { result: "silent", escalate: "silent" };
+  let logs = null;
   try {
     const common = git(process.cwd(), "rev-parse", "--path-format=absolute", "--git-common-dir");
     const launch = git(process.cwd(), "rev-parse", "--show-toplevel");
@@ -616,12 +700,16 @@ const runTicket = async ({ ticket, integration, effort, routing }) => {
     const next = () => cheap.find((each) => served.includes(each.model) && !isOut(marks, each.model));
     const candidate = next();
     if (!candidate) {
-      console.log("escalate medium (silent)");
+      console.log(`escalate medium (${markedOut(marks, cheap)})`);
       return 0;
     }
     git(root, "fetch", "--quiet", "origin");
+    if (exec(root, "git", ["show-ref", "--verify", "--quiet", `refs/remotes/origin/${integration}`]).status !== 0) {
+      throw new CouldNotStart(`the integration branch ${integration} is not on origin: git push -u origin ${integration}`);
+    }
     const base = git(root, "rev-parse", `origin/${integration}^{commit}`);
     git(root, "worktree", "add", "--quiet", "--no-track", "-b", branch, worktree, base);
+    logs = freshLogs(common, ticket);
     mkdirSync(join(worktree, ".delegate"));
     const { title, text } = fetchTicket(worktree, ticket);
     writeFileSync(join(worktree, ".delegate/ticket.md"), text);
@@ -629,7 +717,7 @@ const runTicket = async ({ ticket, integration, effort, routing }) => {
     writeFileSync(join(worktree, ".delegate/run.log"), "");
     must(worktree, "npm", ["ci"], { out: join(worktree, ".delegate/npm-ci.txt") });
     pane = openPane(worktree);
-    verdict = await candidates(worktree, { first: candidate, next, marks, attempts, effort, base, integration, title, branch, launch });
+    verdict = await candidates(worktree, { first: candidate, next, marks, attempts, effort, base, integration, title, branch, launch, logs });
   } catch (error) {
     if (!(error instanceof CouldNotStart)) throw error;
     console.error(`could not start: ${error.message}`);
@@ -639,9 +727,7 @@ const runTicket = async ({ ticket, integration, effort, routing }) => {
     // On pass the orchestrator removes it after the merge; on stop it is Daniel's evidence of what the worker did.
     if (worktree && !["pass", "stop"].includes(verdict.result) && existsSync(worktree)) removeWorktree(root, worktree, branch);
   }
-  const segment = outcomeSegment({ tier: "cheap", effort, attempts });
-  const said = verdict.stop ? `stop: ${verdict.stop}` : verdict.escalate ? `escalate medium (${verdict.escalate})` : "pass";
-  console.log([said, verdict.stat, `Route outcome: ${segment}`].filter(Boolean).join("\n"));
+  report({ verdict, attempts, effort, logs });
   return 0;
 };
 
