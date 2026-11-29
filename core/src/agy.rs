@@ -166,13 +166,12 @@ impl Adapter {
                     .happened
                     .extend(branch(&event.cwd).map(Happened::Branch));
             }
-            Hook::PreInvocation if raw["invocationNum"] == 0 => {
+            // A late start's turn is already past: it opens none, and the running turn keeps its start.
+            Hook::PreInvocation if raw["invocationNum"] == 0 && !late => {
                 self.turn_starts(&id, &raw, &mut event);
                 // agy has no turn id: the hook keys a turn by its `initialNumSteps` (`agy_shaped`).
-                if !late {
-                    let steps = raw["initialNumSteps"].as_u64().unwrap_or_default();
-                    event.prompt_id = Some(steps.to_string());
-                }
+                let steps = raw["initialNumSteps"].as_u64().unwrap_or_default();
+                event.prompt_id = Some(steps.to_string());
             }
             Hook::PreToolUse | Hook::PostToolUse => {
                 self.tool_event(&id, hook, &raw, &mut event);

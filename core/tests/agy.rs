@@ -601,17 +601,8 @@ fn a_replayed_agy_run_gives_each_turn_its_own_final_response() {
 /// The final response each turn of a replayed session gets, for a transcript of `records` and turns
 /// starting at `starts` (their `initialNumSteps`).
 fn replayed_replies(records: &[Value], starts: &[u64]) -> Vec<String> {
-    let dir = tempfile::tempdir().unwrap();
-    let logs = dir.path().join("s/.system_generated/logs");
-    std::fs::create_dir_all(&logs).unwrap();
-    let file = logs.join("transcript_full.jsonl");
-    let text: String = records.iter().map(|r| format!("{r}\n")).collect();
-    std::fs::write(&file, text).unwrap();
-    let at = |event: &str, t: u64, fields: Value| {
-        let mut l: Value = serde_json::from_str(&line("s", event, t, fields)).unwrap();
-        l["transcriptPath"] = file.display().to_string().into();
-        l.to_string()
-    };
+    let (_dir, file) = transcript_of(records);
+    let at = |event: &str, t: u64, fields: Value| at(&file, event, t, fields);
     let mut lines = vec![at("SessionStart", 1, json!({}))];
     for (n, start) in starts.iter().enumerate() {
         let t = 10 * (n as u64 + 1);
@@ -625,6 +616,65 @@ fn replayed_replies(records: &[Value], starts: &[u64]) -> Vec<String> {
     let studio = Studio::replayed(lines.iter().map(String::as_str));
     let session = studio.session("s").unwrap();
     session.turns.iter().map(|t| t.reply.clone()).collect()
+}
+
+/// A transcript of `records` for session `s`, in a folder that lasts while the first value does.
+fn transcript_of(records: &[Value]) -> (tempfile::TempDir, String) {
+    let dir = tempfile::tempdir().unwrap();
+    let logs = dir.path().join("s/.system_generated/logs");
+    std::fs::create_dir_all(&logs).unwrap();
+    let file = logs.join("transcript_full.jsonl");
+    let text: String = records.iter().map(|r| format!("{r}\n")).collect();
+    std::fs::write(&file, text).unwrap();
+    (dir, file.display().to_string())
+}
+
+/// Hook line `event` of session `s`, whose transcript is `file`.
+fn at(file: &str, event: &str, t: u64, fields: Value) -> String {
+    let mut l: Value = serde_json::from_str(&line("s", event, t, fields)).unwrap();
+    l["transcriptPath"] = file.into();
+    l.to_string()
+}
+
+/// A turn's start the hook took late (`studio_late`), as agy's backgrounded hooks land in any order
+/// (#861), is of a turn already past: taken after its turn's `Stop` it opens no turn, and taken
+/// while a later turn runs it leaves that turn's start, so that turn's `Stop` takes its own reply.
+#[test]
+fn an_agy_turn_start_the_hook_took_late_opens_no_turn_and_leaves_the_running_turns_reply() {
+    let records = [
+        json!({ "step_index": 0, "type": "USER_INPUT" }),
+        json!({ "step_index": 1, "type": "PLANNER_RESPONSE", "content": "first" }),
+        json!({ "step_index": 2, "type": "USER_INPUT" }),
+        json!({ "step_index": 3, "type": "PLANNER_RESPONSE", "content": "second" }),
+    ];
+    let (_dir, file) = transcript_of(&records);
+    let start = |t: u64, steps: u64, late: bool| {
+        let fields = json!({ "invocationNum": 0, "initialNumSteps": steps, "lastUserInput": format!("p{steps}"), "studio_late": late });
+        at(&file, "PreInvocation", t, fields)
+    };
+    let stop = |t: u64| at(&file, "Stop", t, json!({ "fullyIdle": true }));
+    // Each case: the lines after the session's start, and the replies of its turns.
+    let cases = [
+        (
+            "the second turn's start taken after its stop",
+            vec![start(10, 0, false), stop(11), stop(21), start(20, 2, true)],
+            vec!["first"],
+        ),
+        (
+            "the first turn's start taken while the second runs",
+            vec![start(20, 2, false), start(10, 0, true), stop(21)],
+            vec!["second"],
+        ),
+    ];
+    for (case, after, replies) in cases {
+        let mut lines = vec![at(&file, "SessionStart", 1, json!({}))];
+        lines.extend(after);
+        let studio = Studio::replayed(&lines);
+        let session = studio.session("s").unwrap();
+        let got: Vec<&str> = session.turns.iter().map(|t| t.reply.as_str()).collect();
+        assert_eq!(got, replies, "{case}");
+        assert_eq!(session.state, State::YourTurn, "{case}");
+    }
 }
 
 #[test]
