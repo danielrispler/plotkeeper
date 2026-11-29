@@ -90,9 +90,11 @@ export const pickCritic = (fake, kind = "spec") => {
 // also changes on the integration branch), "pull" (someone else moves the integration branch, the worker pulls it, then
 // edits), "pullmoved" (as "pull", then someone else changes the pulled file again), "linger" (edits and exits 0, leaving a \`sleep\` that holds its stdout and writes its pid to sleeper.pid), "pushint" (edits, commits and pushes its commit to the integration branch), "lost" (edits, and origin goes away), "empty" (exits 0 with no change), "fail" (exits 1), "chatty" (prints an event
 // every 50 ms and never ends), "push" (edits, commits and pushes its commit to a branch of its own), "branch" (edits and
-// pushes the integration tip as \`issue-7-cheap\`, no commit of its own), "escape" (edits, and also writes escaped.txt into
+// pushes the integration tip as \`issue-7-cheap\`, no commit of its own), "limit" (OpenCode's free-limit error event, with
+// FAKE_RETRY_AFTER_MS as its \`retryAfterMs\` when set, and exit 1), "rate" (a 429 error event of another type, no
+// \`retryAfterMs\`, exit 1), "failerror" (a two-line auth error event, exit 1), "recover" (a 429 error event, then edits and exits 0), "escape" (edits, and also writes escaped.txt into
 // the main checkout \`repo\`), "pushescape" (as "push", and also writes escaped.txt into \`repo\`) or "silent" (prints nothing and waits). FAKE_SILENT_MODELS, a comma-separated list, makes those models "silent" whatever FAKE_OPENCODE says;
-// a silent worker leaves a stray file first. Every worker call is logged with the environment it got. \`models\`
+// a silent worker leaves a stray file first. FAKE_LIMIT_MODELS makes those models "limit", or FAKE_LIMIT_KIND, in the same way. Every worker call is logged with the environment it got. \`models\`
 // (v2.4: no provider argument, which it refuses as the real one does) lists FAKE_MODELS, a comma-separated list, or the test models by default, and is not logged. Like \`opencode run\`
 // without \`--dir\` (1.19.6: \`process.env.PWD??process.cwd()\`), it works in PWD's folder, not in the cwd it was given.
 const fakeOpencode = `#!/usr/bin/env node
@@ -112,7 +114,8 @@ process.chdir(env.PWD ?? process.cwd());
 const seen = Object.fromEntries(Object.entries(env).filter(([key]) => key.startsWith("OPENCODE_") || key === "PLOTKEEPER_INTERNAL"));
 appendFileSync(join(env.FAKE_DIR, "opencode-calls.jsonl"), JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd(), env: seen }) + "\\n");
 const model = process.argv[process.argv.indexOf("-m") + 1].split("#")[0];
-const mode = (env.FAKE_SILENT_MODELS ?? "").split(",").includes(model) ? "silent" : env.FAKE_OPENCODE;
+const listed = (name) => (env[name] ?? "").split(",").includes(model);
+const mode = listed("FAKE_SILENT_MODELS") ? "silent" : listed("FAKE_LIMIT_MODELS") ? (env.FAKE_LIMIT_KIND ?? "limit") : env.FAKE_OPENCODE;
 const event = (type, part) => console.log(JSON.stringify({ type, timestamp: 1, sessionID: "ses_test", part: { sessionID: "ses_test", ...part } }));
 const other = (file, text) => {
   const git = (...args) => execFileSync("git", args, { cwd: join(env.FAKE_DIR, "other"), stdio: "ignore" });
@@ -122,6 +125,18 @@ const other = (file, text) => {
   git("commit", "--quiet", "-m", "someone else");
   git("push", "--quiet", "origin", "HEAD:int");
 };
+// OpenCode 2.4.2's free-limit event (#919), and two other errors it ends a run with.
+const failed = (error, more = {}) => {
+  event("step_start", { type: "step-start" });
+  console.log(JSON.stringify({ type: "error", timestamp: 1, sessionID: "ses_test", error, ...more }));
+  process.exit(1);
+};
+if (mode === "limit") failed({ type: "provider.free-limit", message: "Free usage limit reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models.", status: 429 }, env.FAKE_RETRY_AFTER_MS ? { retryAfterMs: Number(env.FAKE_RETRY_AFTER_MS) } : {});
+if (mode === "rate") failed({ type: "provider.rate-limit", message: "Too many requests.", status: 429 });
+if (mode === "recover") {
+  console.log(JSON.stringify({ type: "error", timestamp: 1, sessionID: "ses_test", error: { type: "provider.rate-limit", message: "Too many requests.", status: 429 } }));
+}
+if (mode === "failerror") failed({ type: "provider.auth", message: "Not logged in.\\nRun opencode auth login.", status: 401 });
 if (mode === "chatty") setInterval(() => event("text", { type: "text", text: "still going" }), 50);
 else if (mode === "silent") {
   writeFileSync("stray.txt", "left by a silent worker\\n");
@@ -134,7 +149,7 @@ else {
     other("other.txt", "someone else's file\\n");
     execFileSync("git", ["pull", "--quiet", "--no-rebase", "--no-edit", "origin", "int"]);
   }
-  if (["edit", "unignore", "commit", "moved", "conflict", "lost", "push", "pushint", "branch", "pull", "pullmoved", "linger", "escape", "pushescape"].includes(mode)) {
+  if (["edit", "recover", "unignore", "commit", "moved", "conflict", "lost", "push", "pushint", "branch", "pull", "pullmoved", "linger", "escape", "pushescape"].includes(mode)) {
     writeFileSync("shared.txt", "the worker's line\\n");
     event("tool_use", { type: "tool", tool: "edit", state: { status: "completed", input: { filePath: "shared.txt" }, output: "ok" } });
   }
