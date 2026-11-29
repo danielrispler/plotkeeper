@@ -138,10 +138,18 @@ fn the_wire_samples_of_the_understanding_layer_are_written_for_tsc() {
     let studio =
         Studio::replayed(include_str!("../../core/tests/fixtures/ask-then-plan.jsonl").lines());
     let checks = Studio::replayed(include_str!("../../core/tests/fixtures/checks.jsonl").lines());
+    // A session that knows its terminal, inside Herdr.app (spec #873).
+    let terminal = serde_json::json!({
+        "session_id": "s2", "hook_event_name": "SessionStart", "cwd": "/w", "source": "startup",
+        "studio_terminal": { "bundle": "dev.herdr.app", "program": "ghostty", "herdr": "t10y" },
+        "studio_received_ms": 0,
+    });
+    let terminal = Studio::replayed([terminal.to_string()]);
     let mut samples: Vec<Sample> = Vec::new();
 
     // The session list's rows, as `sessions` sends them.
-    for session in studio.sessions().into_iter().chain(checks.sessions()) {
+    let sessions = studio.sessions().into_iter().chain(checks.sessions());
+    for session in sessions.chain(terminal.sessions()) {
         let row = Row {
             line: store.line(session, AT),
             session: session.clone(),

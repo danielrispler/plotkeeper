@@ -227,6 +227,8 @@ export type Session = {
   unseen?: boolean;
   // Its agent's process, when its hook could tell; without one an idle session shows "Idle?" (#330).
   pid?: number | null;
+  // The terminal it runs in, from its latest event that recorded one; null when its hook recorded none (spec #873).
+  terminal?: Terminal | null;
   // How many of its turns Daniel has seen (danielrispler/plotkeeper#124).
   seen: number;
   // How many it had seen when Daniel selected it, which "Since you looked" counts from.
@@ -234,6 +236,11 @@ export type Session = {
   // What happened after the turns he had seen when he selected it, from the core's `Session::since`, as `since_looked` (the agent has its own `since`): the banner's count.
   since_looked: Since;
 };
+/**
+ * A session's terminal (spec #873): the host app's bundle id, `TERM_PROGRAM` and Herdr's terminal id, as its hook read
+ * them, and `app`, the app's name from the core's table, null for an app it does not know.
+ */
+type Terminal = { bundle: string | null; program: string | null; herdr: string | null; app: string | null };
 /** What happened in a session since Daniel looked (danielrispler/plotkeeper#124). */
 export type Since = { turns: number; files: number; passed: number; failed: number; ran: number };
 // A multiple-choice question as the store kept it on a summary written before #347; `key` is the right option, counting from 0.

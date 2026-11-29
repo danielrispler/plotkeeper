@@ -71,10 +71,15 @@ fn append() -> Result<(), Box<dyn Error>> {
     let wrapper = env::var("PLOTKEEPER_AGENT_PID").ok();
     let parent = std::os::unix::process::parent_id();
     let shared = agent.as_deref() == Some("opencode");
-    if let Some(pid) =
-        studio_hook::agent_pid(wrapper.as_deref(), parent, studio_hook::inspect).filter(|_| !shared)
-    {
+    let pid = studio_hook::agent_pid(wrapper.as_deref(), parent, studio_hook::inspect)
+        .filter(|_| !shared);
+    if let Some(pid) = pid {
         event.insert("studio_pid".into(), pid.into());
+    }
+    // The terminal the session runs in, only where its pid is recorded; a payload's own never stands for it.
+    event.remove("studio_terminal");
+    if let Some(terminal) = studio_hook::terminal(pid, |name| env::var(name).ok()) {
+        event.insert("studio_terminal".into(), terminal);
     }
     if let Some(agent) = agent {
         event.insert("studio_agent".into(), agent.into());

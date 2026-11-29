@@ -297,6 +297,8 @@ fn adapt(raw: Raw) -> Event {
         prompt_id,
         studio_received_ms: raw.studio_received_ms,
         studio_pid: raw.studio_pid,
+        // Its plugin runs in a shared service, so the hook records no terminal (spec #873).
+        studio_terminal: None,
         studio_turn_start: raw.studio_turn_start,
         studio_turn_end: raw.studio_turn_end,
         studio_touched_roots: raw.studio_touched_roots,

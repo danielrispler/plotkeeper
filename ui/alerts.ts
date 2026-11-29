@@ -13,7 +13,8 @@ export function showTitle(unseen: number) {
   document.title = titleFor(unseen);
 }
 
-export type Alert = { title: string; body: string };
+// The session it is about, when it is one notice; null for notices combined into one (spec #873).
+export type Alert = { title: string; body: string; session: string | null };
 
 /** A browser notification, only while no tab is visible and focused (the server also sends it only then). Returns whether it fired. */
 export function notifyIfAway({ title, body }: Alert): boolean {

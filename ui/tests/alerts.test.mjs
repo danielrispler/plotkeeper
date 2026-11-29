@@ -42,19 +42,19 @@ test("the title carries the unseen count, and none when there is none", () => {
 
 test("a notification fires when the tab is hidden or unfocused, and not when it is visible and focused", () => {
   Notification.permission = "granted";
-  assert.equal(notifyIfAway({ title: "Needs you", body: "api" }), false);
+  assert.equal(notifyIfAway({ title: "Needs you", body: "api", session: "s-1" }), false);
   doc.hasFocus = () => false;
-  assert.equal(notifyIfAway({ title: "Needs you", body: "api" }), true);
+  assert.equal(notifyIfAway({ title: "Needs you", body: "api", session: "s-1" }), true);
   doc.hasFocus = () => true;
   doc.visibilityState = "hidden";
-  assert.equal(notifyIfAway({ title: "Your turn", body: "web" }), true);
+  assert.equal(notifyIfAway({ title: "Your turn", body: "web", session: "s-2" }), true);
   assert.deepEqual(shown.map(([t]) => t), ["Needs you", "Your turn"]);
 });
 
 test("no notification without the permission", () => {
   doc.hasFocus = () => false;
   Notification.permission = "denied";
-  assert.equal(notifyIfAway({ title: "x", body: "y" }), false);
+  assert.equal(notifyIfAway({ title: "x", body: "y", session: null }), false);
   assert.equal(shown.length, 0);
 });
 
