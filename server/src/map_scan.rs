@@ -133,10 +133,10 @@ fn dissolve(map: &mut Value) -> Vec<Dissolved> {
         .map(|zone| (zone.clone(), held(&zone["id"])))
         .partition(|(_, left)| *left >= 2);
     for part in parts_mut(map) {
-        if gone.iter().any(|(zone, _)| zone["id"] == part["zone"]) {
-            if let Some(fields) = part.as_object_mut() {
-                fields.remove("zone");
-            }
+        if gone.iter().any(|(zone, _)| zone["id"] == part["zone"])
+            && let Some(fields) = part.as_object_mut()
+        {
+            fields.remove("zone");
         }
     }
     if kept.is_empty() {
