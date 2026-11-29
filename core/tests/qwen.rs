@@ -102,7 +102,9 @@ fn a_qwen_turn_that_writes_a_file_lists_it() {
         ("/Users/me/work/hello", "hello.txt"),
     );
     assert_eq!(listed, ["hello.txt"]);
-    assert!(QWEN_CAPABILITIES.turn_trees && QWEN_CAPABILITIES.context);
+    let studio = Studio::replayed(RUN.lines());
+    let capabilities = &studio.session(FIRST).unwrap().capabilities;
+    assert!(capabilities.turn_trees && capabilities.context);
 }
 
 /// A `StopFailure` ends its turn as a `Stop` does; a turn whose end never came (an aborted one sends
