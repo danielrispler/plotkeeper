@@ -43,6 +43,7 @@ test("the README shows four pictures, one of them the GIF", () => {
   const shown = [...readme.matchAll(/!\[[^\]]*\]\(([^)\s]+)\)/g)].map((match) => match[1]);
   const pictures = shown.filter((target) => target.startsWith("docs/studio/assets/readme/") && /\.(png|gif)$/.test(target));
   assert.equal(new Set(pictures).size, 4);
+  assert.equal(new Set(pictures.filter((target) => target.endsWith(".gif"))).size, 1);
 });
 
 test("rewriteReadmeForNpm rewrites relative images, doc links, and nested badge links to absolute GitHub URLs", () => {

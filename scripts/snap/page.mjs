@@ -58,7 +58,8 @@ export const stubSource = (fixture, { frames = false } = {}) => `(() => {
   // and captures nothing, so a fixture that calls it renders as any other (snap.mjs).
   window.__snapFrame = async (holdMs) => {
     if (!${JSON.stringify(frames)}) return;
-    await serverFetch("/__snap/frame-start?" + new URLSearchParams({ hold: holdMs }));
+    const started = await serverFetch("/__snap/frame-start?" + new URLSearchParams({ hold: holdMs }));
+    if (!started.ok) throw new Error("no frame: " + (await started.text()));
     for (let ask = 0; ask < 40; ask++) {
       await new Promise((done) => setTimeout(done, 25));
       const reply = await serverFetch("/__snap/frame");

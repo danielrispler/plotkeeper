@@ -325,29 +325,34 @@ echo "1 bytes written to file $out" >&2`;
 });
 
 // The page's frame helper (spec #893): without a frames folder it resolves at once and asks snap for nothing; with one it starts the frame
-// with its hold, then asks until the frame is written. The page snap writes (`snapPage`) passes its frames option on to the stub.
+// with its hold, then asks until the frame is written, and fails when snap refuses the start. The page snap writes (`snapPage`) passes its
+// frames option on to the stub.
 test("__snapFrame resolves at once without a frames folder, and with one starts the frame and waits until it is written", async () => {
   // The stub's script out of the page snap writes, from an index that is only the module script's tag.
   const pageStub = (options) => /<script>([\s\S]*?)<\/script>/.exec(snapPage('<script type="module"', {}, options))[1];
   const framed = ["/__snap/frame-start?hold=1500", "/__snap/frame", "/__snap/frame", "/__snap/frame"];
-  /** @type {{ row: string; source: string; asked: string[] }[]} */
+  /** @type {{ row: string; source: string; asked: string[]; refused?: boolean }[]} */
   const rows = [
     { row: "the stub with no options", source: stubSource({}), asked: [] },
     { row: "the stub without frames", source: stubSource({}, { frames: false }), asked: [] },
     { row: "the stub with frames", source: stubSource({}, { frames: true }), asked: framed },
     { row: "the page without frames", source: pageStub({ frames: false }), asked: [] },
     { row: "the page with frames", source: pageStub({ frames: true }), asked: framed },
+    { row: "a start snap refuses", source: stubSource({}, { frames: true }), asked: framed.slice(0, 1), refused: true },
   ];
-  for (const { row, source, asked: expected } of rows) {
+  for (const { row, source, asked: expected, refused } of rows) {
     const asked = [];
     const answers = [202, 202, 200];
     const fetch = (url) => {
       asked.push(String(url));
-      return Promise.resolve({ ok: true, status: String(url).includes("frame-start") ? 200 : answers.shift() });
+      const start = String(url).includes("frame-start");
+      if (start && refused) return Promise.resolve({ ok: false, status: 500, text: () => Promise.resolve("a frame's hold must be above 0") });
+      return Promise.resolve({ ok: true, status: start ? 200 : answers.shift() });
     };
     const window = { fetch };
     vm.runInNewContext(source, { window, Date, setTimeout, URLSearchParams, addEventListener: () => {} });
-    await window.__snapFrame(1500);
+    if (refused) await assert.rejects(window.__snapFrame(1500), /no frame: a frame's hold must be above 0/, row);
+    else await window.__snapFrame(1500);
     assert.deepEqual(asked, expected, row);
   }
 });

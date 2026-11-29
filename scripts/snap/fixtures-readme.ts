@@ -132,7 +132,7 @@ const readmeFirstMap = (): Fixture => {
       if (!screen) return log("snap:fail no Map draft: " + document.getElementById("map-body").textContent.replace(/\\s+/g, " ").slice(0, 200));
       for (const id of ${JSON.stringify([...parts, zone])}) {
         if (!screen.querySelector('.map-drafting-part[data-id="' + id + '"]')) log("snap:fail " + id + " has no card on the review screen");
-        if (!document.querySelector('#map .map-drafting [data-id="' + id + '"]')) log("snap:fail " + id + " is not drawn on the review screen");
+        if (!screen.querySelector('.map-scan-canvas .map-world [data-id="' + id + '"]')) log("snap:fail " + id + " is not drawn on the review screen's canvas");
       }
       // The camera. The canvas fits itself, at the map's least zoom, which cuts this map's plates off, at its first layout after it changes
       // size; in a snap's Chrome that is often only the screenshot, where Chrome also makes the page its picture's size. So the canvas takes
