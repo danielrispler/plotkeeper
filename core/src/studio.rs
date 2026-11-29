@@ -19,7 +19,7 @@ use crate::{
     compute_turn_files, copilot, cursor,
     event::{Event, Happened, Start, ToolKind},
     opencode, qwen, range,
-    session::{FALLBACK_MS, IDLE_AFTER_MS, Since, card_time, short, task_path},
+    session::{FALLBACK_MS, IDLE_AFTER_MS, STALE_AFTER_MS, Since, card_time, short, task_path},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -147,8 +147,8 @@ impl Studio {
         self.now = now;
         let mut changed = false;
         for session in self.sessions.values_mut() {
-            // With no process to watch, a session in a turn or waiting on Daniel goes idle too: it
-            // never ends by a guess, and its next event revives it (#330).
+            // With no process to watch, a session in a turn or waiting on Daniel goes idle too, and its
+            // next event revives it (#330); `stale` ends it after a day (#854).
             let unwatched =
                 session.pid.is_none() && matches!(session.state, State::Running | State::NeedsYou);
             if (session.state == State::YourTurn || unwatched)
@@ -169,6 +169,18 @@ impl Studio {
             .filter(|s| s.pid.is_some_and(|pid| !alive(pid)))
             .collect();
         let mut ids: Vec<String> = gone.into_iter().map(|s| s.resume_id.clone()).collect();
+        ids.sort();
+        ids
+    }
+
+    /// The resume ids of the sessions with no pid that have had no event for `STALE_AFTER_MS` at
+    /// `now`, whatever their state (#854).
+    pub fn stale(&self, now: u64) -> Vec<String> {
+        let mut ids: Vec<String> = (self.sessions.values())
+            .filter(|s| !s.ended && !s.deleted && s.pid.is_none())
+            .filter(|s| now.saturating_sub(s.agent.last_event_at) >= STALE_AFTER_MS)
+            .map(|s| s.resume_id.clone())
+            .collect();
         ids.sort();
         ids
     }

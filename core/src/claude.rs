@@ -195,8 +195,14 @@ fn adapt(raw: Raw) -> Event {
             if raw.reason == "clear" {
                 happened.push(Happened::EndedByClear);
             }
-            if matches!(raw.reason.as_str(), "process_gone" | "studio_close") {
+            if matches!(
+                raw.reason.as_str(),
+                "process_gone" | "studio_close" | "stale"
+            ) {
                 happened.push(Happened::WrittenByStudio);
+            }
+            if raw.reason == "stale" {
+                happened.push(Happened::EndedStale);
             }
         }
         "UserPromptSubmit" => {

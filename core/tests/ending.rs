@@ -11,6 +11,7 @@ const OTHER: &str = "8b2e4d6f-3c5a-4b7d-9e1f-0a2b3c4d5e6f";
 const CWD: &str = "/Users/danielrispler/work/plotkeeper";
 const START: u64 = 1_793_262_000_000;
 const HOUR: u64 = 60 * 60 * 1000;
+const DAY: u64 = 24 * HOUR;
 
 fn event(session: &str, name: &str, at: u64, extra: Value) -> String {
     common::event(session, name, CWD, at, extra)
@@ -114,4 +115,173 @@ fn a_running_session_with_a_pid_stays_running_however_quiet() {
     ]);
     studio.tick(START + 5 * HOUR);
     assert_eq!(studio.session(SESSION).unwrap().state, State::Running);
+}
+
+/// An `AskUserQuestion` call: the session needs Daniel until it resolves.
+fn asking(session: &str, at: u64) -> String {
+    event(
+        session,
+        "PreToolUse",
+        at,
+        json!({
+            "tool_name": "AskUserQuestion", "tool_use_id": "q1", "prompt_id": "p-1",
+            "tool_input": { "questions": [{ "question": "Which?", "options": [{ "label": "A" }] }] },
+        }),
+    )
+}
+
+/// A session with no pid, quiet since `START + 1`, in each state the stale rule covers.
+fn quiet(state: State) -> Studio {
+    let mut lines = vec![started(SESSION, None)];
+    match state {
+        State::YourTurn => {}
+        State::Idle => {}
+        State::Running => lines.push(prompt(SESSION, START + 1, None)),
+        State::NeedsYou => {
+            lines.push(prompt(SESSION, START + 1, None));
+            lines.push(asking(SESSION, START + 1));
+        }
+        State::Ended => unreachable!(),
+    }
+    let mut studio = Studio::replayed(&lines);
+    if state == State::Idle {
+        studio.tick(START + 3 * HOUR);
+    }
+    studio
+}
+
+#[test]
+fn a_session_with_no_pid_is_stale_after_a_day_in_every_state_and_not_a_millisecond_before() {
+    for state in [
+        State::YourTurn,
+        State::Idle,
+        State::Running,
+        State::NeedsYou,
+    ] {
+        let studio = quiet(state);
+        // Replayed lines set no tick, so the state is still the one the events left.
+        let last = studio.session(SESSION).unwrap().agent.last_event_at;
+        assert_eq!(studio.session(SESSION).unwrap().state, state, "{state:?}");
+        assert!(
+            studio.stale(last + DAY - 1).is_empty(),
+            "{state:?} at 24 h - 1 ms"
+        );
+        assert_eq!(studio.stale(last + DAY), [SESSION], "{state:?} at 24 h");
+    }
+}
+
+#[test]
+fn a_session_with_a_pid_is_never_stale_and_a_dead_pid_still_ends_process_gone() {
+    let studio = Studio::replayed(&[started(SESSION, Some(4001))]);
+    assert!(studio.stale(START + 30 * DAY).is_empty());
+    assert_eq!(studio.gone(table(&[])), [SESSION]);
+}
+
+#[test]
+fn an_ended_session_is_not_stale() {
+    let end = event(
+        SESSION,
+        "SessionEnd",
+        START + 1 + DAY,
+        json!({ "reason": "stale" }),
+    );
+    let studio = Studio::replayed(&[started(SESSION, None), end]);
+    assert!(studio.stale(START + 30 * DAY).is_empty());
+}
+
+#[test]
+fn a_stale_end_ends_the_session_and_its_next_event_revives_it_live_and_after_a_restart() {
+    let end = event(
+        SESSION,
+        "SessionEnd",
+        START + 1 + DAY,
+        json!({ "reason": "stale" }),
+    );
+    let again = prompt(SESSION, START + 2 * DAY, None);
+    let mut lines = vec![started(SESSION, None), prompt(SESSION, START + 1, None)];
+
+    let mut live = Studio::replayed(&lines);
+    live.apply(&end);
+    lines.push(end);
+    let restarted = Studio::replayed(&lines);
+    for studio in [&live, &restarted] {
+        assert_eq!(studio.session(SESSION).unwrap().state, State::Ended);
+    }
+    live.apply(&again);
+    lines.push(again);
+    let restarted = Studio::replayed(&lines);
+    for studio in [&live, &restarted] {
+        assert_eq!(studio.session(SESSION).unwrap().state, State::Running);
+    }
+}
+
+#[test]
+fn a_session_that_ended_stale_mid_turn_is_running_again_at_its_next_tool_call() {
+    let mut studio = Studio::replayed(&[started(SESSION, None), prompt(SESSION, START + 1, None)]);
+    let end = event(
+        SESSION,
+        "SessionEnd",
+        START + 1 + DAY,
+        json!({ "reason": "stale" }),
+    );
+    studio.apply(&end);
+    assert_eq!(studio.session(SESSION).unwrap().state, State::Ended);
+    let tool = event(
+        SESSION,
+        "PreToolUse",
+        START + 2 * DAY,
+        json!({
+            "tool_name": "Bash", "tool_use_id": "t1", "prompt_id": "p-1", "tool_input": { "command": "ls" },
+        }),
+    );
+    studio.apply(&tool);
+    assert_eq!(studio.session(SESSION).unwrap().state, State::Running);
+    let stop = event(
+        SESSION,
+        "Stop",
+        START + 2 * DAY + 1,
+        json!({ "prompt_id": "p-1" }),
+    );
+    studio.apply(&stop);
+    assert_eq!(studio.session(SESSION).unwrap().state, State::YourTurn);
+}
+
+#[test]
+fn a_stale_end_written_before_the_session_had_been_quiet_a_day_is_ignored() {
+    // The sweep read the log just before the session's last event landed: the line's own time
+    // says the session spoke less than a day before it.
+    let lines = [
+        started(SESSION, None),
+        prompt(SESSION, START + 1, None),
+        event(
+            SESSION,
+            "SessionEnd",
+            START + DAY,
+            json!({ "reason": "stale" }),
+        ),
+    ];
+    let studio = Studio::replayed(&lines);
+    assert_eq!(studio.session(SESSION).unwrap().state, State::Running);
+}
+
+#[test]
+fn a_stale_end_adds_no_work_time_though_a_replay_never_ticked_the_session_idle() {
+    let mut lines = vec![started(SESSION, None), prompt(SESSION, START + 1, None)];
+    let before = Studio::replayed(&lines)
+        .session(SESSION)
+        .unwrap()
+        .work
+        .agent_ms;
+    lines.push(event(
+        SESSION,
+        "SessionEnd",
+        START + 1 + DAY,
+        json!({ "reason": "stale" }),
+    ));
+    let after = Studio::replayed(&lines)
+        .session(SESSION)
+        .unwrap()
+        .work
+        .agent_ms;
+    assert_eq!(after, before);
 }

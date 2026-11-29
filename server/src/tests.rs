@@ -97,7 +97,7 @@ fn a_session_whose_agent_process_is_gone_gets_a_synthetic_end_and_ends() {
     ];
     let studio = std::sync::Mutex::new(studio_core::Studio::replayed(&lines));
     let alive = |pid: u32| pid == 4002;
-    let ends = super::process_ends(&studio, alive);
+    let ends = super::process_ends(&studio, alive, 1_793_262_000_003);
     let ended: Vec<_> = ends
         .iter()
         .map(|l| {
@@ -117,7 +117,20 @@ fn a_session_whose_agent_process_is_gone_gets_a_synthetic_end_and_ends() {
         studio.lock().unwrap().session("dead").unwrap().state,
         studio_core::State::Ended
     );
-    assert!(super::process_ends(&studio, alive).is_empty());
+    assert!(super::process_ends(&studio, alive, 1_793_262_000_003).is_empty());
+    // A day later, the session with no pid ends `stale`; the one with a live pid never does (#854).
+    let day = 24 * 60 * 60 * 1000;
+    let ends = super::process_ends(&studio, alive, 1_793_262_000_002 + day);
+    let ended: Vec<_> = ends
+        .iter()
+        .map(|l| {
+            (
+                l["session_id"].as_str().unwrap(),
+                l["reason"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(ended, [("unwatched", "stale")]);
 }
 
 /// The server's own lines wait for the log's lock, `events.lock`, as a hook's do, then land whole.

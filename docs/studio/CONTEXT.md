@@ -214,10 +214,10 @@ A your-turn agent session whose last ended turn Daniel has not seen; going idle 
 _Avoid_: Unread, new, done until seen
 
 **Idle**:
-The state of an agent session left at your turn with no events for 2 hours or more. Its next event brings it back.
+The state of an agent session left at your turn with no events for 2 hours or more, or, with no process to watch (no pid), in a turn or waiting on you as well. Its next event brings it back. With no pid it ends after 24 hours with no events (see **Ended**).
 
 **Ended**:
-The state of an agent session from its own end event until it starts again under its id. The control room never guesses that a session is gone.
+The state of an agent session from its own end event until it starts again under its id. The control room never guesses that a session is gone, except one that has no pid to watch: after 24 hours with no events it ends with the reason `stale`, and its next event brings it back.
 
 **Agent session**:
 One worker runtime session running one agent on a task, such as a Claude Code session in a terminal. The unit the control room watches. Claude Code and agy sessions are followed fully, from their hooks and transcripts; Codex, Qwen Code, Cursor, Copilot, OpenCode and Cline sessions from their hooks (OpenCode's and Cline's, their plugins) only (sessions, turns, prompts and calls; no transcript is read, and turn trees are recorded for Codex, Cursor and OpenCode only); each as far as its **agent adapter**'s **capabilities** reach.

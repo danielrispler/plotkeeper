@@ -117,19 +117,30 @@ pub fn delete_session(id: String) -> Result<(), String> {
 /// How often the follower checks each session's agent process (#330).
 pub const PROCESS_CHECK: Duration = Duration::from_secs(30);
 
-/// The `SessionEnd` lines for the sessions whose agent process `alive` no longer lists (#330, spec #319,
-/// "Session ending"). A session with no pid is never listed.
-pub fn process_ends(studio: &Mutex<Studio>, alive: impl Fn(u32) -> bool) -> Vec<serde_json::Value> {
-    let gone = studio.lock().unwrap().gone(alive);
-    gone.into_iter()
-        .map(|id| {
+/// The `SessionEnd` lines for the sessions whose agent process `alive` no longer lists, reason
+/// `process_gone` (#330, spec #319, "Session ending"), and for those with no pid that have had no
+/// event for 24 hours at `now`, reason `stale` (#854).
+pub fn process_ends(
+    studio: &Mutex<Studio>,
+    alive: impl Fn(u32) -> bool,
+    now: u64,
+) -> Vec<serde_json::Value> {
+    let (gone, stale) = {
+        let studio = studio.lock().unwrap();
+        (studio.gone(alive), studio.stale(now))
+    };
+    let ends = |ids: Vec<String>, reason: &'static str| {
+        ids.into_iter().map(move |id| {
             serde_json::json!({
                 "session_id": id,
                 "hook_event_name": "SessionEnd",
-                "reason": "process_gone",
+                "reason": reason,
                 "studio_received_ms": millis(),
             })
         })
+    };
+    ends(gone, "process_gone")
+        .chain(ends(stale, "stale"))
         .collect()
 }
 
