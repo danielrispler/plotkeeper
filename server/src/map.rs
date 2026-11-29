@@ -110,8 +110,8 @@ pub struct MapState {
     pub law_patches: Vec<crate::back_a_law::LawPatch>,
 }
 
-/// Daniel's choices for one project, kept in the data folder: a saved `(x, y)` per part or actor id, and a tier per part id
-/// that beats the map's own. Every field may be missing in an older file.
+/// Daniel's choices for one project, kept in the data folder: a saved `(x, y)` per part, actor or zone id, a tier per part id
+/// that beats the map's own, and the zones he opened with the spots inside them. Every field may be missing in an older file.
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 pub struct UserState {
     #[serde(default)]
@@ -127,6 +127,58 @@ pub struct UserState {
     /// When Daniel last engaged with each part, and the baseline (`staleness.rs`).
     #[serde(default)]
     pub staleness: crate::staleness::Staleness,
+    /// The zones Daniel opened on the Map view (spec #834), by id; a zone not listed is closed.
+    #[serde(default)]
+    pub open: BTreeSet<String>,
+    /// Where each part sits inside its zone's open frame: zone id to part id to a point relative to the frame's corner.
+    #[serde(default)]
+    pub inside: BTreeMap<String, BTreeMap<String, [f64; 2]>>,
+}
+
+/// Opens zone `zone` of `project` in `file`, or folds it (spec #834): a zone not in the open set is closed.
+pub fn set_open(file: &Path, project: &str, zone: &str, open: bool) -> Result<UserState, String> {
+    update_user(file, project, |user| {
+        if open {
+            user.open.insert(zone.to_string());
+        } else {
+            user.open.remove(zone);
+        }
+    })
+}
+
+/// Saves spots inside zones' open frames for `project` in `file`, zone id to part id to a point relative to the frame's corner,
+/// keeping each zone's other parts; a spot that is not a finite number is refused.
+pub fn save_inside(
+    file: &Path,
+    project: &str,
+    inside: BTreeMap<String, BTreeMap<String, [f64; 2]>>,
+) -> Result<UserState, String> {
+    if inside
+        .values()
+        .flat_map(BTreeMap::values)
+        .flatten()
+        .any(|n| !n.is_finite())
+    {
+        return Err("a spot inside a zone must be a number".into());
+    }
+    update_user(file, project, |user| {
+        for (zone, spots) in inside {
+            user.inside.entry(zone).or_default().extend(spots);
+        }
+    })
+}
+
+/// Opens or folds a zone of `project` on the Map view, in the data folder.
+pub fn map_set_open(project: String, zone: String, open: bool) -> Result<UserState, String> {
+    set_open(&state_file()?, &project, &zone, open)
+}
+
+/// Saves spots inside zones of `project` in the data folder.
+pub fn map_save_inside(
+    project: String,
+    inside: BTreeMap<String, BTreeMap<String, [f64; 2]>>,
+) -> Result<UserState, String> {
+    save_inside(&state_file()?, &project, inside)
 }
 
 /// The Map view's camera: a world point `p` shows at `p * scale + (x, y)` in the map area (`Camera` in `ui/types.ts`).

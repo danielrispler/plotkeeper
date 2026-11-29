@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { escapeMap } from "../../dist/map-model.js";
+import { briefZones, escapeMap } from "../../dist/map-model.js";
 import { alsoAt, alsoRows, awaitedWrite, chapterGate, storySteps, briefCamera, briefPlayer, latestReplies, latestRequest, figureShapes, figureSize, playlist, partialFactsLines, unconfirmed, unconfirmedReasons, agentPrompt, diffArgs } from "../../dist/map-brief-model.js";
 import { trayRows } from "../../dist/map-tray.js";
 
@@ -688,4 +688,37 @@ test("a short brief plays its one step, the map in this PR with its counts, then
   const gate = chapterGate(storySteps(list), () => read++);
   gate.sawLast();
   assert.equal(read, 1);
+});
+
+test("a brief opens the zones holding what it lights, its hops' ends and every Map diff mark, and draws exactly its hops' links, the diff's tagged ones and those a Ratify row names (spec #834)", () => {
+  // srv holds server and install, win sheet and hook, etc a and b; page stands alone and agents is an actor.
+  const zoneOf = { server: "srv", install: "srv", sheet: "win", hook: "win", a: "etc", b: "etc" };
+  const doc = {
+    links: [
+      { id: "page-server", from: "page", to: "server" }, { id: "install-sheet", from: "install", to: "sheet" }, { id: "hook-page", from: "hook", to: "page" },
+      { id: "a-b", from: "a", to: "b" }, { id: "server-install", from: "server", to: "install" }, { id: "agents-page", from: "agents", to: "page" },
+    ],
+    laws: [{ id: "hook-law", on: "hook" }, { id: "ab-law", on: "a-b" }, { id: "is-law", on: "install-sheet" }],
+  };
+  const none = { parts: [], links: [], marks: [] };
+  const diff = (extra) => ({ parts: {}, lines: [], laws: {}, ...extra });
+  /** @type {[string, any, any, { open: string[]; exact: string[] }][]} */
+  const cases = [
+    ["nothing lit, no diff", none, null, { open: [], exact: [] }],
+    ["a part a step lights", { ...none, parts: ["install", "page"] }, null, { open: ["srv"], exact: [] }],
+    ["a hop across zones opens its ends' zones", { ...none, links: ["hook-page"] }, null, { open: ["win"], exact: ["hook-page"] }],
+    ["a hop inside one zone", { ...none, links: ["server-install"] }, null, { open: ["srv"], exact: ["server-install"] }],
+    ["a diff's edited part", none, diff({ parts: { sheet: "edited" } }), { open: ["win"], exact: [] }],
+    ["a diff's line, drawn exactly", none, diff({ lines: [{ ends: ["a", "b"], change: "added" }] }), { open: ["etc"], exact: ["a-b"] }],
+    ["a diff's law on a part", none, diff({ laws: { "hook-law": "added" } }), { open: ["win"], exact: [] }],
+    ["Ratify rows' marks", { ...none, marks: ["part:a", "line:install|sheet", "zone:srv", "actor:agents"] }, null, { open: ["etc", "srv", "win"], exact: ["install-sheet"] }],
+    // A law on a link inside one zone has no line at rest to carry its diamond, so its link is drawn exactly; one across zones rides its line.
+    ["a Ratify row's law on a link inside one zone", { ...none, marks: ["law:ab-law"] }, null, { open: ["etc"], exact: ["a-b"] }],
+    ["a diff's law on a link inside one zone", none, diff({ laws: { "ab-law": "edited" } }), { open: ["etc"], exact: ["a-b"] }],
+    ["a Ratify row's law on a link across zones", { ...none, marks: ["law:is-law"] }, null, { open: ["srv", "win"], exact: [] }],
+  ];
+  for (const [name, needs, shown, want] of cases) {
+    const got = briefZones(doc, zoneOf, shown, needs);
+    assert.deepEqual({ open: [...got.open].sort(), exact: [...got.exact].sort() }, want, name);
+  }
 });

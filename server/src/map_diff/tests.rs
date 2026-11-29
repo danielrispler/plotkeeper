@@ -176,6 +176,75 @@ fn small(held: &str, links: &str, laws: &str) -> String {
     )
 }
 
+/// `small`'s map with a part d in no zone, `zones` as its zone list, and each part of `of` in the zone named.
+fn zoned(zones: Value, of: &[(&str, &str)]) -> String {
+    let mut map: Value = serde_json::from_str(&small("h", "[]", "[]")).unwrap();
+    let parts = map["parts"].as_array_mut().unwrap();
+    parts.push(serde_json::json!(
+        {"id":"d","name":"D","caption":"c","purpose":"p","tier":"core","paths":["d/"],"holds":[]}
+    ));
+    for part in parts {
+        if let Some((_, zone)) = of.iter().find(|(id, _)| part["id"] == *id) {
+            part["zone"] = (*zone).into();
+        }
+    }
+    map["zones"] = zones;
+    map.to_string()
+}
+
+#[test]
+fn zones_new_gone_and_edited_are_tagged_by_id_and_a_part_that_moved_zones_is_edited() {
+    let zone = |id: &str, caption: &str| serde_json::json!({"id": id, "name": id, "caption": caption, "purpose": "p"});
+    // Old goes and fresh comes; front's caption changes; a moves from front to fresh and c from old to fresh.
+    let before = zoned(
+        serde_json::json!([zone("front", "The page"), zone("old", "Gone soon")]),
+        &[("a", "front"), ("b", "front"), ("c", "old")],
+    );
+    let after = zoned(
+        serde_json::json!([zone("front", "The window"), zone("fresh", "New here")]),
+        &[("a", "fresh"), ("b", "front"), ("c", "fresh")],
+    );
+    let (dir, main) = repo();
+    let root = dir.path();
+    let base = commit(root, &before, "Map (#1)");
+    let head = commit(root, &after, "The change (#7)");
+    let diff = of(Path::new(&main), 7, None).expect("the zones changed");
+    assert_eq!(
+        diff.zones,
+        BTreeMap::from([
+            ("fresh".into(), Tag::Added),
+            ("front".into(), Tag::Edited),
+            ("old".into(), Tag::Removed),
+        ])
+    );
+    assert_eq!(
+        diff.parts,
+        BTreeMap::from([("a".into(), Tag::Edited), ("c".into(), Tag::Edited)])
+    );
+    // The gone zone is drawn from the base, beside today's.
+    assert_eq!(drawn(&diff, "zones"), ["fresh", "front", "old"]);
+    let found = counts(Path::new(&main), &base, &head).expect("the zones changed");
+    assert_eq!(
+        found.sentence(),
+        "2 parts edited, 1 zone added, 1 removed, 1 edited."
+    );
+    // A zone lights its parts: fresh's and front's at the head, old's at the base; d is in none.
+    assert_eq!(found.lit, ["a", "b", "c"]);
+}
+
+#[test]
+fn a_map_with_no_zones_gives_a_document_with_no_zones() {
+    let (_dir, main) = landed(&small("Old.", "[]", "[]"), &small("New.", "[]", "[]"), 7);
+    let diff = of(Path::new(&main), 7, None).expect("a held item changed");
+    assert!(diff.zones.is_empty());
+    let map: Value = serde_json::from_str(&diff.source).unwrap();
+    assert_eq!(
+        map.get("zones"),
+        None,
+        "no zones list is added to a map that has none"
+    );
+}
+
 #[test]
 fn a_held_items_edit_alone_tags_nothing_but_still_gives_a_document() {
     let (_dir, main) = landed(&small("Old.", "[]", "[]"), &small("New.", "[]", "[]"), 7);
@@ -330,4 +399,47 @@ fn an_open_pr_compares_its_merge_base_with_its_head_and_main_moving_after_it_sho
     assert_eq!(done.base, git(root, &["rev-parse", "HEAD~1"]));
     assert_eq!(lines(&done, Tag::Added), ["a|c"]);
     assert_eq!(drawn(&done, "links"), ["a-c"], "drawn once");
+}
+
+/// Each drawn part's zone in `diff`'s source, by part.
+fn drawn_zones(diff: &MapDiff) -> BTreeMap<String, String> {
+    let map: Value = serde_json::from_str(&diff.source).unwrap();
+    by_id(&map, "parts")
+        .into_iter()
+        .filter_map(|(id, part)| Some((id.to_string(), part["zone"].as_str()?.to_string())))
+        .collect()
+}
+
+#[test]
+fn a_prs_new_zone_is_drawn_with_the_parts_the_head_puts_in_it_and_a_gone_zone_keeps_its_base_parts()
+{
+    let zone = |id: &str| serde_json::json!({"id": id, "name": id, "caption": "c", "purpose": "p"});
+    // The PR adds srv, puts a and b in it, and removes gone, whose part c it leaves in no zone.
+    let before = zoned(serde_json::json!([zone("gone")]), &[("c", "gone")]);
+    let after = zoned(
+        serde_json::json!([zone("srv")]),
+        &[("a", "srv"), ("b", "srv")],
+    );
+    let (dir, main) = repo();
+    let root = dir.path();
+    commit(root, &before, "Map (#1)");
+    git(root, &["checkout", "-q", "-b", "work"]);
+    let head = commit(root, &after, "work");
+    git(root, &["checkout", "-q", "main"]);
+    let want = BTreeMap::from([
+        ("a".to_string(), "srv".to_string()),
+        ("b".into(), "srv".into()),
+        ("c".into(), "gone".into()),
+    ]);
+    // While it is open, today's map is the base's.
+    let open = of(Path::new(&main), 3, Some(&head)).expect("the PR changed the map");
+    assert_eq!(
+        open.zones,
+        BTreeMap::from([("gone".into(), Tag::Removed), ("srv".into(), Tag::Added)])
+    );
+    assert_eq!(drawn_zones(&open), want);
+    // Once it lands, today's map is the head's.
+    commit(root, &after, "The PR (#3)");
+    let done = of(Path::new(&main), 3, None).expect("the landed PR changed the map");
+    assert_eq!(drawn_zones(&done), want);
 }

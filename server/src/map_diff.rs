@@ -1,8 +1,9 @@
 //! The Map diff (spec #634, ticket #640): one picture of what a PR changed on the system map, drawn on today's map of the default
 //! branch. It compares as `ratify::pr_changes` does (the merge base with the head while the PR is open, its squash commit with the
-//! parent once it has landed) and adds to today's map each part, actor, link and law the PR adds (from the head) and each it removes
-//! (from the base, kept as a ghost), each tagged `added`, `removed` or `edited`:
-//! - a part is `edited` only when its own `name`, `purpose` or `caption` changed: held items and paths alone tag nothing;
+//! parent once it has landed) and adds to today's map each part, zone, actor, link and law the PR adds (from the head) and each it
+//! removes (from the base, kept as a ghost), each tagged `added`, `removed` or `edited`:
+//! - a part is `edited` only when its own `name`, `purpose`, `caption` or `zone` changed: held items and paths alone tag nothing;
+//! - a zone (#838) is `added`, `removed`, or `edited` when its own `name`, `purpose` or `caption` changed;
 //! - links are judged per pair of ends, as the canvas draws one line per pair: a pair on one side only is `added` or `removed`, and a
 //!   pair on both sides is untagged whatever its links say (a changed kind, reason or direction is Ratify's);
 //! - a law is `added` or `removed`, a changed one untagged; flows are not drawn.
@@ -42,6 +43,8 @@ pub struct MapDiff {
     /// Today's map with the PR's added items and its removed ones in it, as version 2 JSON text.
     pub source: String,
     pub parts: BTreeMap<String, Tag>,
+    /// Each zone the PR added, removed or edited (its own `name`, `caption` or `purpose`), by id (#838).
+    pub zones: BTreeMap<String, Tag>,
     pub actors: BTreeMap<String, Tag>,
     pub lines: Vec<LineTag>,
     pub laws: BTreeMap<String, Tag>,
@@ -76,8 +79,8 @@ pub fn counts(repo: &Path, base: &str, head: &str) -> Option<MapCounts> {
     between(repo, 0, base.to_string(), head.to_string()).map(|(_, counts)| counts)
 }
 
-/// Counts each of Ratify's map `items` under the mark `diff` gives it: an added or removed part, actor or law by its id's tag, a
-/// changed part by `edited`, and links per line, as the canvas draws one line per pair of ends: the links added or removed on a
+/// Counts each of Ratify's map `items` under the mark `diff` gives it: an added or removed part, zone, actor or law by its id's tag, a
+/// changed part or zone by `edited`, and links per line, as the canvas draws one line per pair of ends: the links added or removed on a
 /// tagged line count once. Any other (a held item, a changed link or law, a flow) is `unmarked`.
 fn count(diff: &MapDiff, items: &[crate::ratify::MapItem], old: &Value, new: &Value) -> MapCounts {
     let mut counts = MapCounts::default();
@@ -86,6 +89,7 @@ fn count(diff: &MapDiff, items: &[crate::ratify::MapItem], old: &Value, new: &Va
     for item in items {
         let tag = match (item.kind.as_str(), item.change.as_str()) {
             ("part", _) => diff.parts.get(&item.id).copied(),
+            ("zone", _) => diff.zones.get(&item.id).copied(),
             ("actor", _) => diff.actors.get(&item.id).copied(),
             ("law", _) => diff.laws.get(&item.id).copied(),
             ("link", change @ ("added" | "removed")) => {
@@ -109,6 +113,9 @@ fn count(diff: &MapDiff, items: &[crate::ratify::MapItem], old: &Value, new: &Va
             ("part", "added", Some(Tag::Added)) => &mut counts.parts_added,
             ("part", "removed", Some(Tag::Removed)) => &mut counts.parts_removed,
             ("part", "changed", Some(Tag::Edited)) => &mut counts.parts_edited,
+            ("zone", "added", Some(Tag::Added)) => &mut counts.zones_added,
+            ("zone", "removed", Some(Tag::Removed)) => &mut counts.zones_removed,
+            ("zone", "changed", Some(Tag::Edited)) => &mut counts.zones_edited,
             ("actor", "added", Some(Tag::Added)) => &mut counts.actors_added,
             ("actor", "removed", Some(Tag::Removed)) => &mut counts.actors_removed,
             ("link", "added", Some(Tag::Added)) => &mut counts.links_added,
@@ -130,8 +137,8 @@ fn count(diff: &MapDiff, items: &[crate::ratify::MapItem], old: &Value, new: &Va
     counts
 }
 
-/// The parts and actors a marked item of `kind` and `id` sits on in `map`: a part or actor itself, a link's ends, a law's part, or
-/// its link's ends.
+/// The parts and actors a marked item of `kind` and `id` sits on in `map`: a part or actor itself, a zone's parts, a link's ends, a
+/// law's part, or its link's ends.
 fn on_map(map: &Value, kind: &str, id: &str) -> Vec<String> {
     let link_ends = |id: &str| -> Vec<String> {
         by_id(map, "links")
@@ -142,6 +149,11 @@ fn on_map(map: &Value, kind: &str, id: &str) -> Vec<String> {
     };
     match kind {
         "part" | "actor" => vec![id.to_string()],
+        "zone" => by_id(map, "parts")
+            .into_iter()
+            .filter(|(_, part)| part["zone"] == id)
+            .map(|(part, _)| part.to_string())
+            .collect(),
         "link" => link_ends(id),
         "law" => by_id(map, "laws")
             .get(id)
@@ -206,7 +218,41 @@ fn lines_of(map: &Value) -> BTreeMap<[String; 2], Vec<&Value>> {
 }
 
 /// The fields of a part whose change marks it `edited`.
-const OWN: [&str; 3] = ["name", "purpose", "caption"];
+const PART_OWN: [&str; 4] = ["name", "purpose", "caption", "zone"];
+/// The fields of a zone whose change marks it `edited`.
+const ZONE_OWN: [&str; 3] = ["name", "purpose", "caption"];
+
+/// Puts each of `today`'s parts whose zone the PR changed from `old` to `new` in its zone at the head, so a new zone is drawn with
+/// its parts; a part the head puts in no zone stays in its base zone when the PR removed that zone, so the gone zone's ghost keeps
+/// its parts.
+fn in_drawn_zones(today: &mut Value, old: &Value, new: &Value, zones: &BTreeMap<String, Tag>) {
+    let (before, after) = (by_id(old, "parts"), by_id(new, "parts"));
+    for part in today["parts"].as_array_mut().into_iter().flatten() {
+        let Some(id) = part["id"].as_str() else {
+            continue;
+        };
+        let (Some(was), Some(now)) = (before.get(id), after.get(id)) else {
+            continue;
+        };
+        if was["zone"] == now["zone"] {
+            continue;
+        }
+        let gone = |zone: &Value| zone.as_str().and_then(|z| zones.get(z)) == Some(&Tag::Removed);
+        let drawn = if now["zone"].is_null() && gone(&was["zone"]) {
+            &was["zone"]
+        } else {
+            &now["zone"]
+        };
+        match drawn {
+            Value::Null => {
+                if let Some(part) = part.as_object_mut() {
+                    part.remove("zone");
+                }
+            }
+            zone => part["zone"] = zone.clone(),
+        }
+    }
+}
 
 /// Today's map with what `new` adds to `old` and what it removes put in it, and each one's tag.
 fn merge(
@@ -218,7 +264,7 @@ fn merge(
     head: String,
 ) -> MapDiff {
     let mut tags: BTreeMap<&str, BTreeMap<String, Tag>> = BTreeMap::new();
-    for key in ["parts", "actors", "laws"] {
+    for key in ["parts", "zones", "actors", "laws"] {
         let (before, after) = (by_id(old, key), by_id(new, key));
         let mut list = today[key].as_array().cloned().unwrap_or_default();
         let shown: Vec<String> = list
@@ -244,18 +290,25 @@ fn merge(
                 mine.insert(id, tag);
             }
         }
-        if key == "parts" {
-            for (id, was) in &before {
-                if let Some(now) = after.get(id)
-                    && shown.iter().any(|s| s == id)
-                    && OWN.iter().any(|field| was[field] != now[field])
-                {
-                    mine.insert(id.to_string(), Tag::Edited);
-                }
+        let own: &[&str] = match key {
+            "parts" => &PART_OWN,
+            "zones" => &ZONE_OWN,
+            _ => &[],
+        };
+        for (id, was) in &before {
+            if let Some(now) = after.get(id)
+                && shown.iter().any(|s| s == id)
+                && own.iter().any(|field| was[field] != now[field])
+            {
+                mine.insert(id.to_string(), Tag::Edited);
             }
         }
-        today[key] = Value::Array(list);
+        // A map with no zones keeps having none.
+        if !list.is_empty() || today.get(key).is_some() {
+            today[key] = Value::Array(list);
+        }
     }
+    in_drawn_zones(&mut today, old, new, &tags["zones"]);
     let (before, after) = (lines_of(old), lines_of(new));
     let mut links = today["links"].as_array().cloned().unwrap_or_default();
     let mut lines = Vec::new();
@@ -282,6 +335,7 @@ fn merge(
         base,
         head,
         parts: take("parts"),
+        zones: take("zones"),
         actors: take("actors"),
         laws: take("laws"),
         lines,

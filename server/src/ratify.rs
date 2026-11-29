@@ -22,8 +22,9 @@ pub const FILE: &str = "ratify.json";
 pub const DECISION: &str = "decision";
 
 /// The map's kinds of item, as `system-map.json` names their lists.
-const KINDS: [(&str, &str); 5] = [
+const KINDS: [(&str, &str); 6] = [
     ("parts", "part"),
+    ("zones", "zone"),
     ("actors", "actor"),
     ("links", "link"),
     ("laws", "law"),
@@ -70,7 +71,7 @@ impl Decided {
     }
 }
 
-/// One item of a PR: `kind` is a map kind (`part`, `actor`, `link`, `law`, `flow`) or `decision`.
+/// One item of a PR: `kind` is a map kind (`part`, `zone`, `actor`, `link`, `law`, `flow`) or `decision`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Item {
     pub pr: u64,
@@ -249,9 +250,9 @@ pub struct MapItem {
     /// a law whose text stayed is not reviewed again.
     #[serde(skip)]
     pub was: Option<String>,
-    /// Old beside new, for a part or a link.
+    /// Old beside new, for a part, a zone or a link.
     pub detail: Option<Detail>,
-    /// The id of the mark the item's Ratify row lights on the Map diff (#643): `part:<id>`, `actor:<id>`, `law:<id>`, or for a link
+    /// The id of the mark the item's Ratify row lights on the Map diff (#643): `part:<id>`, `zone:<id>`, `actor:<id>`, `law:<id>`, or for a link
     /// the line it is drawn on, `line:<end>|<end>` in sorted order; none for a flow, which the map does not draw.
     pub mark: Option<String>,
 }
@@ -296,20 +297,24 @@ pub struct Words {
     pub after: Option<String>,
 }
 
-/// What a part or a link said before and after, for the brief's ratify step.
+/// What a part, a zone or a link said before and after, for the brief's ratify step.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "of", rename_all = "lowercase")]
 pub enum Detail {
     Part(PartDetail),
     Link(LinkDetail),
+    Zone(ZoneDetail),
 }
 
-/// A part's name, purpose and caption, its held items matched by name, and the patterns its own `paths` gained and lost.
+/// A part's name, purpose, caption and zone, its held items matched by name, and the patterns its own `paths` gained and lost.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct PartDetail {
     pub name: Words,
     pub purpose: Words,
     pub caption: Words,
+    /// The name of the zone the part is in on each side (#838), empty when it is in none; a zone the map does not list is named by
+    /// its id.
+    pub zone: Words,
     pub holds: Vec<HeldDetail>,
     pub paths_added: Vec<String>,
     pub paths_removed: Vec<String>,
@@ -322,6 +327,14 @@ pub struct HeldDetail {
     pub text: Words,
     pub paths_added: Vec<String>,
     pub paths_removed: Vec<String>,
+}
+
+/// A zone's name, caption and purpose before and after (#838).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ZoneDetail {
+    pub name: Words,
+    pub caption: Words,
+    pub purpose: Words,
 }
 
 /// A link's kind and reason before and after.
@@ -347,16 +360,43 @@ fn words(kind: &str, item: &Value) -> String {
     }
 }
 
-/// What of an item counts as a change: a part's `tier` and `zone` are Daniel's to set, never a change of the system.
+/// What of an item counts as a change: a part's `tier` is Daniel's to set, never a change of the system. Its `zone` counts (#838).
 fn significant(kind: &str, item: &Value) -> Value {
     let mut item = item.clone();
     if kind == "part"
         && let Some(object) = item.as_object_mut()
     {
         object.remove("tier");
-        object.remove("zone");
     }
     item
+}
+
+/// The name of the zone `part` is in on `map`: empty when it is in none, its id when `zones` does not list it (a version 2 map from
+/// before zones, whose `zone` is free text).
+fn zone_name(map: &Value, part: &Value) -> String {
+    let id = field(part, "zone");
+    let mut listed = map["zones"].as_array().into_iter().flatten();
+    match listed.find(|zone| !id.is_empty() && zone["id"] == id) {
+        Some(zone) => field(zone, "name").to_string(),
+        None => id.to_string(),
+    }
+}
+
+/// The zone part `before`, on `old`, and `after`, on `new`, are in, by name. A part still in the same zone names it by its new name on
+/// both sides: a rename is the zone's change, not the part's.
+fn zone_change(maps: [&Value; 2], before: Option<&Value>, after: Option<&Value>) -> Words {
+    let stayed = before
+        .zip(after)
+        .is_some_and(|(was, now)| was["zone"] == now["zone"]);
+    let named_on = |map: &Value, part: Option<&Value>| part.map(|part| zone_name(map, part));
+    Words {
+        before: if stayed {
+            named_on(maps[1], after)
+        } else {
+            named_on(maps[0], before)
+        },
+        after: named_on(maps[1], after),
+    }
 }
 
 /// The text of `name` on each side that has the item.
@@ -449,23 +489,34 @@ fn swapped(before: Option<&Value>, after: Option<&Value>) -> Option<Words> {
 /// The id of the mark `item` of `kind` lights on the Map diff (`MapItem::mark`).
 fn mark_of(kind: &str, item: &Value) -> Option<String> {
     match kind {
-        "part" | "actor" | "law" => Some(format!("{kind}:{}", field(item, "id"))),
+        "part" | "zone" | "actor" | "law" => Some(format!("{kind}:{}", field(item, "id"))),
         "link" => crate::map_diff::ends(item).map(|[a, b]| format!("line:{a}|{b}")),
         _ => None,
     }
 }
 
-/// Old beside new for a part or a link; none for another kind.
-fn detail(kind: &str, before: Option<&Value>, after: Option<&Value>) -> Option<Detail> {
+/// Old beside new for a part, a zone or a link, on the maps `old` and `new`; none for another kind.
+fn detail(
+    kind: &str,
+    maps: [&Value; 2],
+    before: Option<&Value>,
+    after: Option<&Value>,
+) -> Option<Detail> {
     let (paths_added, paths_removed) = paths_change(before, after);
     match kind {
         "part" => Some(Detail::Part(PartDetail {
             name: words_of(before, after, "name"),
             purpose: words_of(before, after, "purpose"),
             caption: words_of(before, after, "caption"),
+            zone: zone_change(maps, before, after),
             holds: holds_change(before, after),
             paths_added,
             paths_removed,
+        })),
+        "zone" => Some(Detail::Zone(ZoneDetail {
+            name: words_of(before, after, "name"),
+            caption: words_of(before, after, "caption"),
+            purpose: words_of(before, after, "purpose"),
         })),
         "link" => Some(Detail::Link(LinkDetail {
             kind: words_of(before, after, "kind"),
@@ -509,7 +560,7 @@ pub fn map_items(old: Option<&str>, new: Option<&str>) -> Vec<MapItem> {
                 change: change.into(),
                 text: words(kind, item),
                 was: before.get(id).map(|was| words(kind, was)),
-                detail: detail(kind, before.get(id), Some(item)),
+                detail: detail(kind, [&old, &new], before.get(id), Some(item)),
                 mark: mark_of(kind, item),
             });
         }
@@ -521,7 +572,7 @@ pub fn map_items(old: Option<&str>, new: Option<&str>) -> Vec<MapItem> {
                     change: "removed".into(),
                     text: words(kind, item),
                     was: None,
-                    detail: detail(kind, Some(item), None),
+                    detail: detail(kind, [&old, &new], Some(item), None),
                     mark: mark_of(kind, item),
                 });
             }

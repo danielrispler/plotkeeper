@@ -4,8 +4,8 @@
 // crossfades between steps; a figure for a change inside one part is drawn under the step's words by `figureShapes` from the writer's labels;
 // citations sit in quiet type, a "Partial facts · N" chip lists what the brief was written without (#491), and an item not confirmed
 // from the facts carries a mark whose popover lists why. A step's "See the code" opens its parts' files in the drawer (`map-drawer.ts`) above it. Opening a brief returns the map to now;
-// a PR that changed the map plays on its Map diff (#640, `setDiff`), today's map with the PR's new parts and its removed ones as ghosts, which
-// its steps may light, until the brief closes.
+// a PR that changed the map plays on its Map diff (#640, `setBrief`), today's map with the PR's new parts and its removed ones as ghosts, which
+// its steps may light, until the brief closes; the zones holding what it lights open for it, unsaved, until then (spec #834).
 // A quiet copy icon (#493) on a Could break step, in the not-confirmed popover and on the No part group copies a prompt for the agent (`copy-button.ts`).
 // A step's check (#340) is answered in place: a pick in the panel, an order by tapping parts on the map into numbered slots (`pickRun`, `orderRun`);
 // Check grades it, a wrong answer shows the correction, and an order check replays the right path along the links.
@@ -15,7 +15,7 @@
 // clears the part's fog (`part_catch_up_done`) and completes no brief.
 
 import { failure, hint, invoke, keyed, listen, messageOf, pressable, sayAction, svg, text } from "./dom.js";
-import { currentMap, onDraw, registerLayer, setDiff, type MapView } from "./map.js";
+import { currentMap, onDraw, registerLayer, setBrief, type MapView } from "./map.js";
 import { closeDrawer, openDrawer } from "./map-drawer.js";
 import { paint as paintBadges } from "./map-agents.js";
 import { watchSeen } from "./seen.js";
@@ -175,8 +175,11 @@ function play(view: MapView, story: Parameters<typeof setPlaying>, opened: () =>
   }
   closeDrawer();
   player.open(at.project, at.pr, at.chapter, at.since);
-  // Both draw the map again, so the step is shown on the view they leave.
-  setDiff(diff);
+  // Both draw the map again, so the step is shown on the view they leave. The zones holding what the brief lights open for it, and its
+  // hops' links are drawn exactly (spec #834), before the camera frames.
+  const list = steps();
+  const marks = story[2].flatMap((row) => (row.mark ? [row.mark] : []));
+  setBrief(diff, { parts: list.flatMap((each) => each.on), links: list.flatMap((each) => each.hops.map(([link]) => link)), marks });
   show(currentMap() ?? view, false);
 }
 
@@ -355,8 +358,8 @@ function closeBrief() {
   clearPlaying();
   bars.clear();
   stopLight();
-  // Closing returns the map to now: the Map diff goes, and the map is drawn without it.
-  setDiff(null);
+  // Closing returns the map to now: the Map diff goes, the zones opened for the brief fold, and the map is drawn without them.
+  setBrief(null, null);
   const view = currentMap();
   panel().hidden = true;
   panel().classList.remove("open");

@@ -277,6 +277,162 @@ fn a_link_whose_ends_swapped_shows_its_direction_old_beside_new() {
     assert_eq!(link.direction, None);
 }
 
+/// `v2`'s map with `zones` as its zone list (none when `None`), and each part of `of` in the zone named.
+fn zoned(zones: Option<serde_json::Value>, of: &[(&str, &str)]) -> String {
+    let mut map: Value = serde_json::from_str(&v2("p", r#"["a/"]"#, "[]", "")).unwrap();
+    if let Some(zones) = zones {
+        map["zones"] = zones;
+    }
+    for part in map["parts"].as_array_mut().unwrap() {
+        if let Some((_, zone)) = of.iter().find(|(id, _)| part["id"] == *id) {
+            part["zone"] = (*zone).into();
+        }
+    }
+    map.to_string()
+}
+
+fn zone(id: &str, name: &str, caption: &str, purpose: &str) -> serde_json::Value {
+    serde_json::json!({"id": id, "name": name, "caption": caption, "purpose": purpose})
+}
+
+#[test]
+fn a_zone_added_removed_or_reworded_is_an_item_with_its_name_caption_and_purpose_old_beside_new() {
+    // The map with zone front of `words` (name, caption, purpose) holding a and b; none with no words.
+    let map = |words: Option<[&str; 3]>| match words {
+        Some([name, caption, purpose]) => zoned(
+            Some(serde_json::json!([zone("front", name, caption, purpose)])),
+            &[("a", "front"), ("b", "front")],
+        ),
+        None => zoned(None, &[]),
+    };
+    let front = Some(["Front", "The page", "Draws the map."]);
+    let side = |words: Option<[&'static str; 3]>, n: usize| -> Option<&'static str> {
+        words.map(|w| w[n])
+    };
+    // A case: its name, the zone's words before and after, and the item's change; none when it gives no item.
+    type Case = (
+        &'static str,
+        Option<[&'static str; 3]>,
+        Option<[&'static str; 3]>,
+        Option<&'static str>,
+    );
+    let cases: [Case; 5] = [
+        ("added", None, front, Some("added")),
+        ("removed", front, None, Some("removed")),
+        (
+            "its purpose reworded",
+            front,
+            Some(["Front", "The page", "Draws and moves the map."]),
+            Some("changed"),
+        ),
+        (
+            "renamed and recaptioned",
+            front,
+            Some(["Page", "The window", "Draws the map."]),
+            Some("changed"),
+        ),
+        ("unchanged", front, front, None),
+    ];
+    for (case, before, after, change) in cases {
+        let items = map_items(Some(&map(before)), Some(&map(after)));
+        let got: Vec<_> = items.iter().filter(|i| i.kind == "zone").collect();
+        let Some(change) = change else {
+            assert!(got.is_empty(), "{case}: {got:?}");
+            continue;
+        };
+        let [item] = got.as_slice() else {
+            panic!("{case}: one zone item, not {got:?}");
+        };
+        let shown = after.or(before).map(|w| w[0]).unwrap();
+        assert_eq!(
+            (
+                item.id.as_str(),
+                item.change.as_str(),
+                item.text.as_str(),
+                item.mark.as_deref()
+            ),
+            ("front", change, shown, Some("zone:front")),
+            "{case}"
+        );
+        let old_new = |n: usize| words(side(before, n), side(after, n));
+        assert_eq!(
+            item.detail,
+            Some(Detail::Zone(ZoneDetail {
+                name: old_new(0),
+                caption: old_new(1),
+                purpose: old_new(2),
+            })),
+            "{case}"
+        );
+    }
+}
+
+#[test]
+fn a_part_moved_to_another_zone_is_edited_with_its_zone_by_name_and_its_tier_is_still_daniels() {
+    let zones = || {
+        Some(serde_json::json!([
+            zone("front", "Front", "c", "p"),
+            zone("back", "Back", "c", "p")
+        ]))
+    };
+    // A case: its name, the old and new maps, and part a's Zone line; none when a is not an item.
+    type Case = (&'static str, String, String, Option<Words>);
+    let cases: [Case; 6] = [
+        (
+            "moved",
+            zoned(zones(), &[("a", "front"), ("b", "back")]),
+            zoned(zones(), &[("a", "back"), ("b", "back")]),
+            Some(words(Some("Front"), Some("Back"))),
+        ),
+        (
+            "into a zone from none",
+            zoned(zones(), &[]),
+            zoned(zones(), &[("a", "front")]),
+            Some(words(Some(""), Some("Front"))),
+        ),
+        (
+            // A version 2 map from before zones names its zone in free text, with no list: named by what it says.
+            "a free-text zone renamed",
+            zoned(None, &[("a", "left")]),
+            zoned(None, &[("a", "right")]),
+            Some(words(Some("left"), Some("right"))),
+        ),
+        (
+            "its tier alone",
+            zoned(zones(), &[("a", "front")]),
+            zoned(zones(), &[("a", "front")]).replacen(
+                r#""tier":"core""#,
+                r#""tier":"interface""#,
+                1,
+            ),
+            None,
+        ),
+        (
+            "unmoved, beside a changed purpose",
+            zoned(zones(), &[("a", "front")]),
+            zoned(zones(), &[("a", "front")]).replacen(r#""purpose":"p""#, r#""purpose":"q""#, 1),
+            Some(words(Some("Front"), Some("Front"))),
+        ),
+        (
+            // Its zone's rename is the zone's item: the part, still in it, names it by its new name on both sides.
+            "unmoved while its zone is renamed, beside a changed purpose",
+            zoned(zones(), &[("a", "front")]),
+            zoned(zones(), &[("a", "front")])
+                .replacen(r#""purpose":"p""#, r#""purpose":"q""#, 1)
+                .replace(r#""name":"Front""#, r#""name":"Page""#),
+            Some(words(Some("Page"), Some("Page"))),
+        ),
+    ];
+    for (case, old, new, want) in cases {
+        let items = map_items(Some(&old), Some(&new));
+        let got = items
+            .iter()
+            .find(|i| i.kind == "part" && i.id == "a")
+            .map(|i| (i.change.as_str(), part_detail(&items, "a").zone));
+        assert_eq!(got, want.map(|zone| ("changed", zone)), "{case}");
+    }
+}
+
 #[test]
 fn each_map_item_names_the_mark_it_lights_on_the_map_diff() {
     let old = v2("p", r#"["a/"]"#, "[]", "")

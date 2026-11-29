@@ -2,7 +2,7 @@
 
 use serde_json::{Value, json};
 
-use crate::common::{base, commit, has, project_text, report, run, track_all, write};
+use crate::common::{base, commit, has, project_text, report, run, track_all, write, zoned};
 
 /// The map `base` makes, naming `extractors` and with `links` instead of its own.
 fn map(extractors: &[&str], links: Value) -> Value {
@@ -77,24 +77,35 @@ fn import(id: &str, from: &str, to: &str) -> Value {
     json!({ "id": id, "from": from, "to": to, "kind": "import" })
 }
 
+/// The maps a link case runs on: `map` as it is, and with both its parts in one zone, which the link check never reads.
+fn plain_and_zoned(map: Value) -> [(&'static str, Value); 2] {
+    [("plain", map.clone()), ("zoned", zoned(map))]
+}
+
 #[test]
 fn a_dependency_across_parts_without_an_import_link_fails() {
-    let (_dir, root) = workspace(&map(&["cargo"], json!([])), &[("alpha", "beta")], &[]);
-    let report = report(&root);
-    assert_eq!(edges(&report), ["alpha>beta"]);
-    assert_eq!(other_problems(&report), Vec::<String>::new());
+    for (case, map) in plain_and_zoned(map(&["cargo"], json!([]))) {
+        let (_dir, root) = workspace(&map, &[("alpha", "beta")], &[]);
+        let report = report(&root);
+        assert_eq!(edges(&report), ["alpha>beta"], "{case}");
+        assert_eq!(other_problems(&report), Vec::<String>::new(), "{case}");
+    }
 }
 
 #[test]
 fn an_import_link_in_the_edge_s_direction_declares_it_and_is_proven() {
     let links = json!([import("alpha-beta", "alpha", "beta")]);
-    let (_dir, root) = workspace(&map(&["cargo"], links), &[("alpha", "beta")], &[]);
-    let report = report(&root);
-    assert_eq!(report.problems, Vec::<String>::new());
-    assert_eq!(
-        (report.counts.links.proven, report.counts.links.unproven),
-        (1, 0)
-    );
+    for (case, map) in plain_and_zoned(map(&["cargo"], links)) {
+        let (_dir, root) = workspace(&map, &[("alpha", "beta")], &[]);
+        let report = report(&root);
+        assert_eq!(report.problems, Vec::<String>::new(), "{case}");
+        let links = &report.counts.links;
+        assert_eq!(
+            (links.total, links.import, links.proven, links.unproven),
+            (1, 1, 1, 0),
+            "{case}"
+        );
+    }
 }
 
 #[test]
@@ -134,10 +145,16 @@ fn a_backwards_import_link_fails_and_so_does_the_edge_it_misses() {
 fn a_run_time_link_beside_an_undeclared_edge_does_not_declare_it() {
     for kind in ["http", "spawn", "file"] {
         let links = json!([{ "id": "joined", "from": "alpha", "to": "beta", "kind": kind, "reason": "Data crosses." }]);
-        let (_dir, root) = workspace(&map(&["cargo"], links), &[("alpha", "beta")], &[]);
-        let report = report(&root);
-        assert_eq!(edges(&report), ["alpha>beta"], "{kind}");
-        assert_eq!(other_problems(&report), Vec::<String>::new(), "{kind}");
+        for (case, map) in plain_and_zoned(map(&["cargo"], links)) {
+            let (_dir, root) = workspace(&map, &[("alpha", "beta")], &[]);
+            let report = report(&root);
+            assert_eq!(edges(&report), ["alpha>beta"], "{kind}, {case}");
+            assert_eq!(
+                other_problems(&report),
+                Vec::<String>::new(),
+                "{kind}, {case}"
+            );
+        }
     }
     // Beside the import link, a run-time link on the same pair is fine.
     let links = json!([

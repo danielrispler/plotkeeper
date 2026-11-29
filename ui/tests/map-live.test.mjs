@@ -2,7 +2,7 @@
 // the spotlit session, run on the `tsc` output.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { footprint, footprintNote, homePart, spotlightView, marked, notPlacedLine, notPlacedTarget, placeGroups, sessionBadges, sessionHere, spotlit, turnLight, oldTurn, OLD_TURN } from "../../dist/map-live.js";
+import { footprint, footprintNote, homePart, spotlightView, marked, notPlacedLine, notPlacedTarget, placeGroups, rollBadge, sessionBadges, sessionHere, spotlit, turnLight, oldTurn, OLD_TURN } from "../../dist/map-live.js";
 
 const day = 24 * 60 * 60 * 1000;
 const now = 100 * day;
@@ -193,6 +193,22 @@ test("a badge carries the accent when any of its sessions needs you, a Worker's 
   assert.equal(byPart.window.accent, true);
   assert.equal(byPart.core.accent, false);
   assert.deepEqual(counts(byPart), { core: ["b"], window: ["a", "b"] });
+});
+
+test("a closed zone's badge holds each of its parts' sessions once, with their Workers there, Needs you first, then the session list's order", () => {
+  const sessions = [
+    session("a", "running", { agents: [worker("w1")], turns: [turn(["ui/w.ts", ["core/y.rs", "w1"]])] }),
+    session("b", "running", { turns: [turn(["core/x.rs"])] }),
+    session("c", "needs_you", { turns: [turn(["ui/w.ts"])] }),
+  ];
+  const { byPart } = sessionBadges(sessions, placed, now, here);
+  assert.deepEqual(counts(byPart), { core: ["a", "b"], window: ["c", "a"] });
+  // Rolled up in either order of the parts.
+  for (const parts of [["core", "window"], ["window", "core"]]) {
+    const badge = rollBadge(parts.map((part) => byPart[part]));
+    assert.deepEqual([badge.rows.map((row) => [row.session.id, row.workers.map((w) => w.id)]), badge.accent], [[["c", []], ["a", ["w1"]], ["b", []]], true], parts.join(" "));
+  }
+  assert.equal(rollBadge([undefined, undefined]), undefined, "no part has a badge");
 });
 
 test("the not placed sessions are the marked sessions, Unseen included, whose latest turn touches no part, once each", () => {

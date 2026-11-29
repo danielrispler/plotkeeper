@@ -10,7 +10,7 @@
 import { element, failure, text } from "./dom.js";
 import { mapShown, onDraw, registerLayer, revealParts } from "./map.js";
 import { openAgents, spotlitParts } from "./map-agents.js";
-import { closeSheet, refreshHere, sheetPart } from "./map-sheet.js";
+import { closeSheet, refreshHere, sheetPlate } from "./map-sheet.js";
 import { panelSession, type PanelContent, withPanel, withSheet } from "./map-model.js";
 import { writersIn } from "./writers.js";
 
@@ -83,10 +83,10 @@ export function followPanelLog() {
   if (shown?.kind === "log" && place) deps.log(place, shown.session, shown.agent, true).catch(failure("subagent log"));
 }
 
-// The parts the panel's content is about, kept clear of it and of the sheet: the sheet's part, and the spotlit session's latest turn's parts
+// The parts the panel's content is about, kept clear of it and of the sheet: the sheet's plate, and the spotlit session's latest turn's parts
 // (#562), the open session's while no row is hovered.
 function reveal() {
-  const sheet = sheetPart();
+  const sheet = sheetPlate();
   revealParts([...(sheet === null ? [] : [sheet]), ...spotlitParts()]);
 }
 
@@ -97,8 +97,8 @@ function reveal() {
  */
 export function showPanel(content: PanelContent | null, keepSelection = false) {
   const before = shown;
-  const next = withPanel({ panel: shown, sheet: sheetPart() }, content, window.innerWidth);
-  if (next.sheet === null && sheetPart() !== null) closeSheet();
+  const next = withPanel({ panel: shown, sheet: sheetPlate() }, content, window.innerWidth);
+  if (next.sheet === null && sheetPlate() !== null) closeSheet();
   shown = next.panel;
   draw();
   if (shown) requestAnimationFrame(reveal);
@@ -110,9 +110,9 @@ export const closePanel = () => showPanel(null);
 /** History (`history.ts`), in the left panel: the ended sessions, searchable. Clicking a row selects the session. */
 export const showHistory = () => showPanel({ kind: "history" });
 
-/** A sheet is opening on part `part`: below 1007 px, or over the widened diff, it takes the panel's place. */
-export function besideSheet(part: string) {
-  if (shown && withSheet({ panel: shown, sheet: sheetPart() }, part, window.innerWidth).panel === null) closePanel();
+/** A sheet is opening on plate `plate` (a part or a zone): below 1007 px, or over the widened diff, it takes the panel's place. */
+export function besideSheet(plate: string) {
+  if (shown && withSheet({ panel: shown, sheet: sheetPlate() }, plate, window.innerWidth).panel === null) closePanel();
 }
 
 /** The selection changed: a panel that shows a session follows it to the new session's story, and closes when none is selected. */

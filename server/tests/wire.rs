@@ -72,7 +72,7 @@ fn catch_ups() -> BTreeMap<String, studio_server::part_catch_ups::Offer> {
     ])
 }
 
-/// Daniel's state with every field filled: positions, tiers, fog with a brief partly read, and a saved view.
+/// Daniel's state with every field filled: positions, tiers, fog with a brief partly read, a saved view, and open zones with their spots.
 fn user() -> UserState {
     let reads = BTreeMap::from([(
         334,
@@ -127,6 +127,12 @@ fn user() -> UserState {
                 },
             )]),
         },
+        // An open zone and a part's spot inside a zone (spec #834).
+        open: std::collections::BTreeSet::from(["srv".into()]),
+        inside: BTreeMap::from([(
+            "srv".into(),
+            BTreeMap::from([("server".into(), [160.0, 86.0])]),
+        )]),
     }
 }
 
@@ -677,7 +683,7 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
         projects::Project,
         ratify::{
             Detail, Evidence, HeldDetail, LinkDetail, PartDetail, Row, SiteSnippet,
-            Status as Ratified, Words,
+            Status as Ratified, Words, ZoneDetail,
         },
         stop_rules::{Facts, Kind as StopKind},
     };
@@ -732,6 +738,7 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
                 "Serves the page and keeps its state.",
             ),
             caption: words(Some("Serves the page"), "Serves the page"),
+            zone: words(Some(""), "Server crate"),
             holds: vec![HeldDetail {
                 name: "Fog".into(),
                 text: words(None, "Greys a part a PR changed."),
@@ -742,6 +749,28 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
             paths_removed: vec!["src-tauri/".into()],
         })),
         ..row(Ratified::NotYet, "changed")
+    };
+    // A zone added (#838), which the Map diff marks by its plate.
+    let zone_row = Row {
+        kind: "zone".into(),
+        id: "server-crate".into(),
+        text: "Server crate".into(),
+        detail: Some(Detail::Zone(ZoneDetail {
+            name: Words {
+                before: None,
+                after: Some("Server crate".into()),
+            },
+            caption: Words {
+                before: None,
+                after: Some("The server's code".into()),
+            },
+            purpose: Words {
+                before: None,
+                after: Some("Serves the page and installs the hook.".into()),
+            },
+        })),
+        mark: Some("zone:server-crate".into()),
+        ..row(Ratified::NotYet, "added")
     };
     let link_row = Row {
         kind: "link".into(),
@@ -920,9 +949,10 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
         ("RatifyRow", json(row(Ratified::Overturned, "removed"))),
         ("RatifyRow", json(row(Ratified::NotYet, ""))),
         ("RatifyRow", json(part_row)),
+        ("RatifyRow", json(zone_row)),
         (
             "MapDiff",
-            // A PR's Map diff (#640): an added part, a removed line, an added law.
+            // A PR's Map diff (#640): an added part, an edited zone (#838), a removed line, an added law.
             json(studio_server::map_diff::MapDiff {
                 pr: 334,
                 base: COMMIT.into(),
@@ -933,6 +963,7 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
                     ("server".to_string(), MapTag::Edited),
                 ]
                 .into(),
+                zones: [("server-crate".to_string(), MapTag::Edited)].into(),
                 actors: Default::default(),
                 lines: vec![studio_server::map_diff::LineTag {
                     ends: ["plugins".into(), "server".into()],

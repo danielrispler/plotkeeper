@@ -593,6 +593,59 @@ fn a_projects_view_is_saved_beside_its_positions_and_read_back_after_a_restart()
 }
 
 #[test]
+fn a_projects_open_zones_and_the_spots_inside_them_are_saved_beside_its_positions() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("map-state.json");
+    update_user(&file, "/p", |u| {
+        u.positions.insert("srv".into(), [500.0, 200.0]);
+    })
+    .unwrap();
+    set_open(&file, "/p", "srv", true).unwrap();
+    set_open(&file, "/p", "win", true).unwrap();
+    set_open(&file, "/p", "win", false).unwrap();
+    let spots = |pairs: &[(&str, [f64; 2])]| {
+        pairs
+            .iter()
+            .map(|(id, at)| ((*id).to_string(), *at))
+            .collect::<BTreeMap<_, _>>()
+    };
+    save_inside(
+        &file,
+        "/p",
+        BTreeMap::from([(
+            "srv".into(),
+            spots(&[("server", [160.0, 86.0]), ("install", [456.0, 86.0])]),
+        )]),
+    )
+    .unwrap();
+    // A later save of one part keeps the zone's others.
+    save_inside(
+        &file,
+        "/p",
+        BTreeMap::from([("srv".into(), spots(&[("install", [500.0, 120.5])]))]),
+    )
+    .unwrap();
+    let read = read_user(&file, "/p");
+    assert_eq!(read.open, BTreeSet::from(["srv".to_string()]));
+    assert_eq!(
+        read.inside["srv"],
+        spots(&[("server", [160.0, 86.0]), ("install", [500.0, 120.5])])
+    );
+    assert_eq!(read.positions["srv"], [500.0, 200.0], "positions are kept");
+    assert!(
+        read_user(&file, "/q").open.is_empty(),
+        "another project has its own"
+    );
+    let bad = BTreeMap::from([("srv".into(), spots(&[("server", [f64::NAN, 1.0])]))]);
+    assert!(save_inside(&file, "/p", bad).is_err());
+    assert_eq!(
+        read_user(&file, "/p").inside["srv"]["server"],
+        [160.0, 86.0],
+        "a refused spot changes nothing"
+    );
+}
+
+#[test]
 fn an_older_or_newer_state_file_is_tolerated() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("map-state.json");
@@ -604,6 +657,9 @@ fn an_older_or_newer_state_file_is_tolerated() {
     .unwrap();
     assert_eq!(read_user(&file, "/p").positions["core"], [1.0, 2.0]);
     assert!(read_user(&file, "/p").tiers.is_empty());
+    // A file from before zones opened reads with every zone closed and no spot inside one (spec #834).
+    assert!(read_user(&file, "/p").open.is_empty());
+    assert!(read_user(&file, "/p").inside.is_empty());
     // A change keeps what it does not know.
     update_user(&file, "/p", |u| {
         u.tiers.insert("core".into(), "interface".into());

@@ -19,7 +19,8 @@
 
 import { logStop } from "./stop-rules.js";
 import { age, cut, element, failure, hint, invoke, pageStore, pressable, text } from "./dom.js";
-import { currentMap, lawMark, onDraw, onPlateClick, reloadMap, registerLayer, syncSide, type MapView } from "./map.js";
+import { currentMap, lawMark, onDraw, onPlateClick, onZoneClick, openZone, openZones, reloadMap, registerLayer, syncSide, type MapView } from "./map.js";
+import { zoneSheetCard } from "./map-zone-sheet.js";
 import { openDrawer } from "./map-drawer.js";
 import { drawStrip } from "./map-history.js";
 import { overturnNote, ratifyActions } from "./map-ratify.js";
@@ -31,13 +32,15 @@ import type { CatchUpOutline, Session } from "./types.js";
 import { enterRefresher, refresherNode, staleWhy } from "./map-stale.js";
 import { changesLine, fogActions, olderLine } from "./map-catch-up.js";
 import { chip, type Fold, fitPurpose, fold, purposeNodes } from "./map-sheet-folds.js";
-import { ciDrawer, effectiveTier, type FoldKey, foldOrder, type PanelContent, type Part, proofDrawer, type Sheet, sheetCi, sheetGlances, sheetMarks, sheetOf, talksTo, type Tier } from "./map-model.js";
+import { ciDrawer, effectiveTier, type FoldKey, foldOrder, type PanelContent, type Part, proofDrawer, type Sheet, sheetCi, sheetGlances, sheetMarks, sheetOf, talksTo, type Tier, type Zone } from "./map-model.js";
 import { openBriefOf, openCatchUpOf } from "./map-brief.js";
 import { lawAction, lawActionNodes, patchActs } from "./patch-review.js";
 import { explained, explainedChoice, explainedLinks, explainLine, explanationsOn, explainToggle, onExplanations, SHEET } from "./explanations.js";
 
 // The part whose sheet is open, and the project it is in; a sheet never carries over to another project's map.
 let open: { project: string; part: string } | null = null;
+// The zone whose sheet is open (spec #834, ticket #842), in the same place; it and a part's sheet are never both open.
+let openedZone: { project: string; zone: string } | null = null;
 // The parts whose part catch-up the sheet offered, told once per window.
 const offered = new Set<string>();
 // The part as the live map last had it, so the sheet of a part a past commit no longer has still draws.
@@ -123,12 +126,17 @@ function handle() {
   return bar;
 }
 
-/** The part whose sheet is open on the shown map, null with none. */
-export const sheetPart = () => (open && currentMap()?.project === open.project ? open.part : null);
+/** The plate whose sheet is open on the shown map, a part's or a zone's id, null with none. */
+export function sheetPlate(): string | null {
+  const project = currentMap()?.project;
+  if (open && open.project === project) return open.part;
+  return openedZone && openedZone.project === project ? openedZone.zone : null;
+}
 
 export function closeSheet() {
   const view = currentMap();
   open = null;
+  openedZone = null;
   refreshing = null;
   if (view) drawSheet(view);
 }
@@ -136,7 +144,10 @@ export function closeSheet() {
 // Fills the sheet slot for the open part (or empties it) and marks its plate.
 function drawSheet(view: MapView) {
   const slot = view.slots.sheet;
-  view.slots.canvas.querySelectorAll(".plate.open").forEach((plate) => plate.classList.remove("open"));
+  view.slots.canvas.querySelectorAll(".plate.open, .zone-frame.open").forEach((node) => node.classList.remove("open"));
+  const zone = openedZone && openedZone.project === view.project ? view.doc.zones.find((each) => each.id === openedZone?.zone) : undefined;
+  if (zone) return drawZoneSheet(view, zone);
+  openedZone = null;
   const asked = open && open.project === view.project ? open.part : null;
   const there = asked === null ? undefined : view.doc.parts.find((each) => each.id === asked);
   if (there && !view.scrub) remembered = there;
@@ -163,6 +174,42 @@ function drawSheet(view: MapView) {
   syncSide(view.slots);
   // Measured once the side column shows: in a hidden one the purpose has no size.
   fitPurpose(slot);
+}
+
+// The zone's sheet in the sheet slot, its plate or frame marked open.
+function drawZoneSheet(view: MapView, zone: Zone) {
+  const slot = view.slots.sheet;
+  view.slots.canvas.querySelector(`.plate[data-id="${CSS.escape(zone.id)}"], .zone-frame[data-id="${CSS.escape(zone.id)}"]`)?.classList.add("open");
+  const card = zoneSheetCard(view, zone, {
+    show: showPart,
+    close: closeSheet,
+    whole: purposeOpen === `zone ${zone.id}`,
+    flipped: (whole) => {
+      purposeOpen = whole ? `zone ${zone.id}` : null;
+    },
+  });
+  showWidth(keptWidth());
+  const bar = handle();
+  if (bar.parentElement === slot) [...slot.children].forEach((child) => child !== bar && child.remove());
+  else slot.replaceChildren(bar);
+  slot.append(card);
+  syncSide(view.slots);
+  fitPurpose(slot);
+}
+
+// A part's sheet from the zone's sheet: its zone opens first when it is closed, so the part's plate is there to mark.
+function showPart(part: Part) {
+  const view = currentMap();
+  if (!view) return;
+  const zone = view.zoneOf[part.id];
+  if (zone && !openZones().has(zone)) openZone(zone);
+  const now = currentMap() ?? view;
+  openedZone = null;
+  refreshing = null;
+  open = { project: now.project, part: part.id };
+  deps?.besideSheet(part.id);
+  logStop("map-action", now.project);
+  drawSheet(now);
 }
 
 // The sheet's card for `part` on `view`, its History fold's body (the history strip's, drawn once the card is in the page) and its `?`.
@@ -463,7 +510,7 @@ const hereAge = (from: number, now: number) => (now - from >= day ? `${Math.floo
  * the press of a "This session here" row (`story.ts`, so the sheet never imports the story and its clocks).
  */
 export type SheetDeps = {
-  besideSheet: (part: string) => void;
+  besideSheet: (plate: string) => void;
   panelShown: () => PanelContent | null;
   headline: (session: Session, index: number) => string | null;
   show: (index: number) => void;
@@ -590,8 +637,17 @@ export function startMapSheet(given: SheetDeps) {
   deps = given;
   onPlateClick(({ view, part }) => {
     if (open?.part !== part.id) refreshing = null;
+    openedZone = null;
     open = { project: view.project, part: part.id };
     given.besideSheet(part.id);
+    logStop("map-action", view.project);
+    drawSheet(view);
+  });
+  onZoneClick(({ view, zone }) => {
+    open = null;
+    refreshing = null;
+    openedZone = { project: view.project, zone: zone.id };
+    given.besideSheet(zone.id);
     logStop("map-action", view.project);
     drawSheet(view);
   });
@@ -601,5 +657,5 @@ export function startMapSheet(given: SheetDeps) {
     const view = currentMap();
     if (view && open) drawSheet(view);
   });
-  registerLayer("sheet", { open: () => open !== null && currentMap() !== null, close: closeSheet });
+  registerLayer("sheet", { open: () => (open !== null || openedZone !== null) && currentMap() !== null, close: closeSheet });
 }

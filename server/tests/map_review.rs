@@ -417,6 +417,24 @@ fn of_kind(items: &[ReviewItem], kind: ItemKind) -> Vec<&str> {
     ids
 }
 
+/// `BASE` with Core and Server in a zone of `purpose` (#838).
+fn engine_zone(purpose: &str) -> String {
+    BASE.replace(
+        r#""tier":"core","paths":["core/"]"#,
+        r#""tier":"core","zone":"engine","paths":["core/"]"#,
+    )
+    .replace(
+        r#""tier":"core","paths":["server/"]"#,
+        r#""tier":"core","zone":"engine","paths":["server/"]"#,
+    )
+    .replace(
+        r#""actors":[]"#,
+        &format!(
+            r#""zones":[{{"id":"engine","name":"Engine","caption":"Runs the state","purpose":"{purpose}"}}],"actors":[]"#
+        ),
+    )
+}
+
 #[test]
 fn the_items_are_the_map_text_the_pr_changed_and_the_unchanged_text_of_the_parts_whose_files_it_changed()
  {
@@ -437,6 +455,10 @@ fn the_items_are_the_map_text_the_pr_changed_and_the_unchanged_text_of_the_parts
         "law:reads-only/text",
         "law:asks-politely/text",
     ];
+    let (zone_added, zone_reworded) = (
+        engine_zone("Folds and serves the state."),
+        engine_zone("Folds the state and serves it."),
+    );
     // A case: its name, the base when not `BASE`, the head's files, and its changed and still-true items.
     type Case<'a> = (
         &'a str,
@@ -445,7 +467,7 @@ fn the_items_are_the_map_text_the_pr_changed_and_the_unchanged_text_of_the_parts
         Vec<&'a str>,
         Vec<&'a str>,
     );
-    let cases: [Case; 4] = [
+    let cases: [Case; 6] = [
         (
             // An item the PR changed is a changed item only, and nothing it removed is reviewed.
             "the PR's map and code",
@@ -479,6 +501,21 @@ fn the_items_are_the_map_text_the_pr_changed_and_the_unchanged_text_of_the_parts
             None,
             vec![("system-map.json", &fields)],
             vec![],
+            vec![],
+        ),
+        (
+            // A zone's text, as a part's: its parts moving into it change no text.
+            "a zone added",
+            None,
+            vec![("system-map.json", &zone_added)],
+            vec!["zone:engine/caption", "zone:engine/purpose"],
+            vec![],
+        ),
+        (
+            "a zone's purpose reworded",
+            Some(&zone_added),
+            vec![("system-map.json", &zone_reworded)],
+            vec!["zone:engine/purpose"],
             vec![],
         ),
     ];

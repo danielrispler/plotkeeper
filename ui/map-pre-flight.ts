@@ -6,7 +6,7 @@
 // A brief of a PR that closes the pre-flighted issue, or a ticket under it, carries `expectedLine` (`map-brief.ts`).
 
 import { drawWithStatus, element, failure, hint, invoke, messageOf, pressable, text } from "./dom.js";
-import { currentMap, onDraw, onPlate, registerLayer, reloadMap, shownProject, type LoadedMap } from "./map.js";
+import { currentMap, onDraw, onPlate, onZone, registerLayer, reloadMap, shownProject, type LoadedMap } from "./map.js";
 import { staleWords } from "./refresher.js";
 import { logStop } from "./stop-rules.js";
 import type { Expected, Fog, MapState, OpenIssue, PreFlight } from "./types.js";
@@ -282,6 +282,13 @@ export function startPreFlight() {
 onPlate(({ view, part, plate, marks }) => {
   const pre = view.state.pre_flight;
   if (view.scrub || !pre?.parts.includes(part.id)) return;
+  plate.classList.add("predicted");
+  marks.prepend(text("span", pre.predicted ? "predicted" : "picked", "plate-predicted"));
+});
+// A closed zone holding any of them carries the frame and word, its parts' own once it opens (spec #834).
+onZone(({ view, parts, plate, marks }) => {
+  const pre = view.state.pre_flight;
+  if (view.scrub || !pre || !parts.some((part) => pre.parts.includes(part.id))) return;
   plate.classList.add("predicted");
   marks.prepend(text("span", pre.predicted ? "predicted" : "picked", "plate-predicted"));
 });

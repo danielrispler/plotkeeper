@@ -12,6 +12,10 @@ pub struct MapCounts {
     pub parts_added: usize,
     pub parts_removed: usize,
     pub parts_edited: usize,
+    /// Zones (#838), named after parts.
+    pub zones_added: usize,
+    pub zones_removed: usize,
+    pub zones_edited: usize,
     pub actors_added: usize,
     pub actors_removed: usize,
     pub links_added: usize,
@@ -19,8 +23,8 @@ pub struct MapCounts {
     pub laws_added: usize,
     pub laws_removed: usize,
     pub unmarked: usize,
-    /// The parts and actors the marks are on, sorted: each marked part or actor, a marked link's ends and a marked law's part. The
-    /// short brief's step lights them.
+    /// The parts and actors the marks are on, sorted: each marked part or actor, a marked zone's parts, a marked link's ends and a
+    /// marked law's part. The short brief's step lights them.
     pub lit: Vec<String>,
 }
 
@@ -31,13 +35,21 @@ impl MapCounts {
     /// The step's sentence: "2 parts added, 1 removed, 3 edited, 4 links added, 1 law added.", each kind's noun once, then the
     /// changes with no mark.
     pub fn sentence(&self) -> String {
-        let kinds: [(&str, &[(usize, &str)]); 4] = [
+        let kinds: [(&str, &[(usize, &str)]); 5] = [
             (
                 "part",
                 &[
                     (self.parts_added, "added"),
                     (self.parts_removed, "removed"),
                     (self.parts_edited, "edited"),
+                ],
+            ),
+            (
+                "zone",
+                &[
+                    (self.zones_added, "added"),
+                    (self.zones_removed, "removed"),
+                    (self.zones_edited, "edited"),
                 ],
             ),
             (

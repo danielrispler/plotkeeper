@@ -49,6 +49,7 @@ function fitsCompound(el, compound) {
   const simple = [
     { pattern: /^\.([\w-]+)/, test: (m) => el.className.split(" ").includes(m[1]) },
     { pattern: /^\[([\w-]+)(?:="([^"]*)")?\]/, test: (m) => (m[2] === undefined ? el.hasAttribute(m[1]) : el.getAttribute(m[1]) === m[2]) },
+    { pattern: /^\[([\w-]+)~="([^"]*)"\]/, test: (m) => (el.getAttribute(m[1]) ?? "").split(" ").includes(m[2]) },
     { pattern: /^:not\(((?:[^()]|\([^()]*\))*)\)/, test: (m) => !fits(el, m[1]) },
   ];
   while (rest) {
@@ -91,8 +92,24 @@ class StandIn {
     getOwnPropertyDescriptor: (_, name) =>
       typeof name === "string" && this.hasAttribute(dataName(name)) ? { value: this.getAttribute(dataName(name)), enumerable: true, configurable: true, writable: true } : undefined,
   });
-  style = {};
-  classList = { add() {}, remove() {}, toggle() {}, contains: () => false };
+  // `setProperty` sets a custom property as a field, out of the fields a test compares.
+  style = Object.defineProperty({}, "setProperty", { value(/** @type {string} */ name, /** @type {string} */ value) { this[name] = value; } });
+  // Reads and writes `className`, so a class a draw adds or drops is seen by `.cls` selectors and by tests.
+  classList = {
+    contains: (/** @type {string} */ name) => this.className.split(/\s+/).includes(name),
+    add: (/** @type {string[]} */ ...names) => {
+      for (const name of names) if (!this.classList.contains(name)) this.className = `${this.className} ${name}`.trim();
+    },
+    remove: (/** @type {string[]} */ ...names) => {
+      this.className = this.className.split(/\s+/).filter((one) => one && !names.includes(one)).join(" ");
+    },
+    toggle: (/** @type {string} */ name, /** @type {boolean | undefined} */ force) => {
+      const on = force ?? !this.classList.contains(name);
+      if (on) this.classList.add(name);
+      else this.classList.remove(name);
+      return on;
+    },
+  };
   className = "";
   constructor(tag, attrs = {}, children = []) {
     this.tag = tag;
@@ -106,11 +123,17 @@ class StandIn {
   get attributes() {
     return [...this.attrs].map(([name, value]) => ({ name, value }));
   }
+  // An SVG node's class is set as its attribute: it is its `className`, so `.cls` selectors and `classList` see it.
   getAttribute(name) {
+    if (name === "class" && this.attrs.has("class")) return this.className;
     return this.attrs.get(name) ?? null;
   }
   setAttribute(name, value) {
     this.attrs.set(name, value);
+    if (name === "class") this.className = value;
+  }
+  get firstElementChild() {
+    return this.childNodes.find((c) => c instanceof StandIn) ?? null;
   }
   removeAttribute(name) {
     this.attrs.delete(name);
