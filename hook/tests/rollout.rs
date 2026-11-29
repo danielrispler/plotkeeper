@@ -118,6 +118,7 @@ fn a_rollout_that_cannot_be_read_never_holds_the_line_past_the_trees_budget() {
     // A named pipe nobody writes to: opening it for reading blocks for good.
     let fifo = home.join("rollout.jsonl");
     let c_path = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
+    // SAFETY: `c_path` is a valid NUL-terminated path that outlives the call.
     assert_eq!(unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) }, 0);
     let started = Instant::now();
     let lines = logged(&home, &stop(&home, fifo.to_str().unwrap().into()));
