@@ -36,8 +36,8 @@ function badgesOf(plan: Plan, held: string[], on: number[]): HTMLElement {
   return row;
 }
 
-/** Puts the plan's light on the map's plates, actors and links, or takes it off. */
-export function paintPlan(view: MapView) {
+// Puts the plan's light on the map's plates, actors and links, or takes it off.
+function paintPlan(view: MapView) {
   const plan = planOn(view);
   const preview = studio.planPreview;
   for (const plate of view.slots.canvas.querySelectorAll<HTMLElement>(".plate[data-id]")) {
