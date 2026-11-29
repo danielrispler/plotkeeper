@@ -1018,8 +1018,10 @@ export const railJumpHerdr = (): Fixture => {
       await wait(300);
       const jump = document.getElementById("jump");
       if (!jump.checkVisibility()) return log("snap:fail the header has no jump button");
+      // Its label, then its key cap: the label is the text beside the kbd.
       const kbd = jump.querySelector("kbd");
-      if (jump.textContent !== "Open in Herdr" || kbd?.textContent !== "J") log("snap:fail the jump reads " + JSON.stringify(jump.textContent));
+      const label = [...jump.childNodes].filter((node) => node !== kbd).map((node) => node.textContent).join("");
+      if (label !== "Open in Herdr" || kbd?.textContent !== "J") log("snap:fail the jump reads " + JSON.stringify(label) + " with the key " + JSON.stringify(kbd?.textContent));
       const hint = document.getElementById(jump.getAttribute("interestfor"));
       if (!hint?.textContent.startsWith("Bring this session's terminal to the front")) log("snap:fail the jump's hint is " + JSON.stringify(hint?.textContent));
       const [head, button, more] = ["headline", "jump", "rail-more"].map((id) => document.getElementById(id).getBoundingClientRect());

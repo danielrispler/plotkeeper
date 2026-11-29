@@ -56,6 +56,12 @@ export function startStory(selectSession: (id: string, agent: string | null) => 
   for (const id of ["brief-fold", "decisions"]) revealsOnOpen(element(id));
   // The jump's hint, before a header shows it.
   hintJump();
+  // A keymap read or saved after the header was drawn (on load `keymap.json` can come after the selection) moves the jump's key at once.
+  window.addEventListener("settings", () => {
+    const shown = studio.selection;
+    if (shown) showJump(shown.session);
+    else hintJump();
+  });
 }
 
 // The rail with no session selected: its header empty, its dock and its cleared decisions too.

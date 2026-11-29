@@ -18,9 +18,15 @@ tauri(calls, (command) => {
   if (command === "jump" && refusal) throw new Error(refusal);
   return null;
 });
-const { showView } = await import("../../dist/story.js");
+// The page's window events: a saved settings or keymap file sends "settings".
+/** @type {Record<string, () => void>} */
+const windowListeners = {};
+/** @type {any} */ (globalThis.window).addEventListener = (name, run) => (windowListeners[name] = run);
+const { showView, startStory } = await import("../../dist/story.js");
 const { jumpLabel, jumpToTerminal } = await import("../../dist/jump.js");
-const { setSelection } = await import("../../dist/state.js");
+const { setSelection, setSettings, studio } = await import("../../dist/state.js");
+const { reload } = await import("../../dist/settings.js");
+startStory(() => {});
 
 const NOW = 1_800_000_000_000;
 const terminal = (fields) => ({ bundle: null, program: null, herdr: null, app: null, ...fields });
@@ -75,6 +81,20 @@ test("the header's button appears, renames and goes as the session's terminal ch
   button.onclick();
   await later();
   assert.deepEqual(calls, [["jump", { session: "s1" }]]);
+
+  // A keymap that binds the jump to G, read after the header was drawn (as on load) or edited: the button and its hint follow at once.
+  const before = studio.files;
+  const keymap = '[{ "bindings": { "g": "studio::JumpToTerminal" } }]';
+  setSettings({ settings: null, keymap }, reload(before, { settings: null, keymap }));
+  windowListeners.settings?.();
+  assert.equal(button.textContent, "Open in GhosttyG", "the key the keymap binds now");
+  // The stand-in header is a div, so its hint is named by data-hint.
+  const named = button.getAttribute("interestfor") ?? button.getAttribute("data-hint");
+  const jumpHint = [...page.get("hints").childNodes].find((node) => node.getAttribute?.("id") === named);
+  assert.equal(jumpHint?.textContent, "Bring this session's terminal to the front (G)");
+  setSettings({ settings: null, keymap: null }, before);
+  windowListeners.settings?.();
+  assert.equal(button.textContent, "Open in GhosttyJ");
 
   draw(sessionOf({ terminal: terminal({ program: "vscode" }) }));
   assert.equal(button.hidden, true, "an app it doesn't know has none");
