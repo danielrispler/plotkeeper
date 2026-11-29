@@ -1,14 +1,14 @@
 // An agent's question, laid out as its choices, the one Daniel chose marked. While the answer hook
 // waits for it (danielrispler/Falinks#461, decision 16), its choices are buttons, chosen by click or Enter; otherwise answering
 // stays in the terminal, whose dialog stays open meanwhile (#892). A permission the hook waits on gets the same card with
-// allow and deny (danielrispler/Falinks#478), a plan the terminal's three answers (#892). A plan or a question whose wait
-// ended says it timed out, with the Jump to the session's terminal.
+// allow and deny (danielrispler/Falinks#478). A plan has the plan view (#899), whose bar holds the terminal's three answers made
+// here (#892). A plan or a question whose wait ended says it timed out, with the Jump to the session's terminal.
 
 import { askFor, sendAnswer, timedOut } from "./answer.js";
-import { availability, code, hint, isUnavailable, pressable, prose, text } from "./dom.js";
+import { availability, code, hint, isUnavailable, pressable, text } from "./dom.js";
 import { jump, jumpLabel } from "./jump.js";
 import { studio } from "./state.js";
-import { type Ask, type AskedCall, askKind, type Question } from "./types.js";
+import type { Ask, Question } from "./types.js";
 
 // Whether a question is open, answered in the terminal, or not answered: its call failed, or its turn
 // or its agent ended first. An open one needs Daniel, so only it takes the colour.
@@ -91,7 +91,7 @@ export function questionElement(question: Question): HTMLElement {
   return block;
 }
 
-/** A plan or a permission the answer hook waits on (danielrispler/Falinks#478): what it asks, then allow or deny. */
+/** A permission the answer hook waits on (danielrispler/Falinks#478): what it asks, then allow or deny. A plan has the plan view (#899). */
 export function decisionElement(ask: Ask): HTMLElement {
   const block = document.createElement("article");
   block.className = "question decision";
@@ -100,37 +100,33 @@ export function decisionElement(ask: Ask): HTMLElement {
   block.append(state);
   const decide = (decision: "allow" | "deny") => () => sendAnswer(ask, { decision });
   const input = ask.tool_input;
-  if (askKind(ask.tool_name) === "plan") {
-    block.append(...planText(input.plan), text("p", "Approve this plan?", "asked"));
-    const change = changeBox(ask);
-    const approve = (mode: "auto" | "review") => () => sendAnswer(ask, { decision: "allow", mode });
-    const row = answerButtons([
-      ["Approve · auto mode", approve("auto"), "primary"],
-      ["Approve · I review edits", approve("review")],
-      ["Change…", change.open],
-    ]);
-    const changeButton = row.querySelectorAll("button")[2];
-    if (changeButton) change.toggledBy(changeButton);
-    block.append(row, change.box);
-  } else {
-    // What the call does: a command, a path or a link; otherwise its whole input.
-    const detail = input.command ?? input.file_path ?? input.url ?? JSON.stringify(input);
-    block.append(text("p", "Permission", "header"), text("p", `Allow ${ask.tool_name}?`, "asked"));
-    const shown = document.createElement("p");
-    shown.append(code(String(detail)));
-    if (typeof input.description === "string") shown.append(text("span", ` ${input.description}`, "description"));
-    block.append(shown);
-    block.append(answerButtons([["Allow", decide("allow")], ["Deny", decide("deny")]]));
-  }
+  // What the call does: a command, a path or a link; otherwise its whole input.
+  const detail = input.command ?? input.file_path ?? input.url ?? JSON.stringify(input);
+  block.append(text("p", "Permission", "header"), text("p", `Allow ${ask.tool_name}?`, "asked"));
+  const shown = document.createElement("p");
+  shown.append(code(String(detail)));
+  if (typeof input.description === "string") shown.append(text("span", ` ${input.description}`, "description"));
+  block.append(shown);
+  block.append(answerButtons([["Allow", decide("allow")], ["Deny", decide("deny")]]));
   return block;
 }
 
-// A plan's header and its text.
-const planText = (plan: unknown) => {
-  const shown = prose("div", String(plan ?? ""));
-  shown.className = "plan";
-  return [text("p", "Plan", "header"), shown];
-};
+/**
+ * A plan's three answers, as the terminal's (#892): Approve · auto mode, Approve · I review edits and Change…, which opens the box
+ * under them. The row is `.answer-buttons`, in a `.decision`, so the answer keys press them in order (`answerKey`).
+ */
+export function planAnswers(ask: Ask): HTMLElement[] {
+  const change = changeBox(ask);
+  const approve = (mode: "auto" | "review") => () => sendAnswer(ask, { decision: "allow", mode });
+  const row = answerButtons([
+    ["Approve · auto mode", approve("auto"), "primary"],
+    ["Approve · I review edits", approve("review")],
+    ["Change…", change.open],
+  ]);
+  const changeButton = row.querySelectorAll("button")[2];
+  if (changeButton) change.toggledBy(changeButton);
+  return [row, change.box];
+}
 
 // What Daniel typed to send plan `nonce` back, and whether its box is open: they outlast the dock's redraws.
 let draft = { nonce: "", open: false, text: "" };
@@ -188,18 +184,8 @@ function changeBox(ask: Ask) {
   return { box, open, toggledBy };
 }
 
-/** A plan whose answer hook stopped waiting for the page (#892): its text, and that it timed out, with the Jump. */
-export function timedOutElement(call: AskedCall): HTMLElement {
-  const block = document.createElement("article");
-  block.className = "question decision";
-  const state = text("p", answerLabels.open, "state");
-  state.dataset.state = "needs_you";
-  block.append(state, ...planText(call.input.plan), timedOutLine());
-  return block;
-}
-
-// "Timed out", and the Jump to the shown session's terminal where it has one (#880).
-function timedOutLine(): HTMLElement {
+/** "Timed out" (#892), and the Jump to the shown session's terminal where it has one (#880): a question's card's, and the plan view's bar. */
+export function timedOutLine(): HTMLElement {
   const line = document.createElement("p");
   line.className = "timed-out";
   line.append(text("span", "Timed out: plotkeeper stopped waiting. Answer in the terminal."));

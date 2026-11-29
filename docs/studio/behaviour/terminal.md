@@ -17,7 +17,7 @@ The page picks its defaults by platform (#705): Cmd on macOS, Ctrl on Linux, whe
 | J | J | the selected session's **Jump** (spec #873): its terminal to the front, as its header's "Open in <app>" does; nothing where the header has no button (`studio::JumpToTerminal`) |
 | Up, Down | Up, Down | while the list has focus, selects the row above, below |
 | Cmd+Shift+Enter | Ctrl+Shift+F | focus mode: hides the list and the rail; again to leave (Chrome's Ctrl+Shift+Enter opens the address bar's site in a new window) |
-| 1 to 4 | 1 to 4 | while the docked card shows its answers and no text box has focus, chooses that answer: a question's choice, or a permission's Allow (1) or Deny (2); on a plan's card (#892), 1 approves in auto mode, 2 approves with you reviewing each edit, and 3 opens Change… with its text box focused |
+| 1 to 4 | 1 to 4 | while the docked card shows its answers and no text box has focus, chooses that answer: a question's choice, or a permission's Allow (1) or Deny (2); while the plan view shows (#899), they answer its decision bar instead of the dock: 1 approves in auto mode, 2 approves with you reviewing each edit, and 3 opens Change… with its text box focused (#892); a timed-out plan's bar has no answers, so they do nothing |
 | Cmd+Shift+M, Cmd+Shift+H | Ctrl+Shift+L | back to the map: closes the left panel (`studio::ShowMap`; a `keymap.json` that still names `studio::GoHome` gets the same; Chrome's Ctrl+Shift+M switches profiles, Firefox's Ctrl+Shift+H opens its history) |
 | Cmd+Shift+P | Ctrl+Shift+Space | the palette: every action with its key; type to filter, Enter runs (Firefox's Ctrl+Shift+P opens a private window) |
 | Cmd+Enter | Ctrl+Enter | in an Ask box, asks |

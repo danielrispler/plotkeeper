@@ -18,7 +18,8 @@ import { type Banner, bannerElement, bannerFor, bannerLives } from "./banner.js"
 import { evidenceElement, hasEvidence } from "./evidence.js";
 import { railBriefRow } from "./rail-brief.js";
 import { showCleared, showDecisions } from "./decisions.js";
-import { decisionElement, questionElement, timedOutElement } from "./questions.js";
+import { decisionElement, questionElement } from "./questions.js";
+import { drawPlanView, planRow } from "./plan-view.js";
 import { shortPaths } from "./paths.js";
 import { checkTime, counts, estimateText, times } from "./times.js";
 import { setCards, studio } from "./state.js";
@@ -69,6 +70,7 @@ function clearView() {
   for (const id of ["state", "block", "mode", "mark", "session-name", "phase"]) element(id).textContent = "";
   element("jump").hidden = true;
   showQuestions([]);
+  drawPlanView(null);
   showCleared([]);
   shownSession = null;
   banner = null;
@@ -171,6 +173,7 @@ export function showView(selected: Selection | null) {
   showIntention(storyOf(session, agent));
   showTip(session);
   drawDock(selected);
+  drawPlanView(selected);
   showCleared(agent === null ? session.cleared : []);
   // A subagent's view has no intention of its own: its written summary takes that line (danielrispler/Falinks#535).
   if ((agent?.id ?? null) !== shownAgent) {
@@ -857,17 +860,21 @@ function drawDock({ session, agent: id }: Selection) {
 }
 
 // The open question of the viewed agent, docked at the top of the rail, newest first; every plan or
-// permission the answer hook waits on docks too, whichever agent asks (danielrispler/Falinks#478, #892). A question never
-// answered shows in its turn; an answered one is in the decision history (danielrispler/Falinks#479). The dock is drawn again
-// only when what it shows changed (spec #661), so a choice on its way stays under the pointer.
+// permission the answer hook waits on docks too, whichever agent asks (danielrispler/Falinks#478, #892). A plan, waiting or timed
+// out, docks as one row that opens the plan view (D34). A question never answered shows in its turn; an answered one is in the
+// decision history (danielrispler/Falinks#479). The dock is drawn again only when what it shows changed (spec #661), so a choice on
+// its way stays under the pointer.
 let docked = "";
 function showQuestions(questions: Question[]) {
   const open = [...questions].reverse().filter((question) => question.answer === "open");
   const decisions = openDecisions();
   const stopped = timedOutPlans();
-  const shown = JSON.stringify([decisions, stopped, open.map((question) => [question, askFor(question), timedOut(question)])]);
+  const session = studio.selection?.session.id ?? "";
+  const shown = JSON.stringify([session, decisions, stopped, open.map((question) => [question, askFor(question), timedOut(question)])]);
   if (shown === docked) return;
-  const nodes = [...decisions.map(decisionElement), ...stopped.map(timedOutElement), ...open.map(questionElement)];
+  const plans = [...decisions.filter((ask) => askKind(ask.tool_name) === "plan").map((ask) => ask.tool_input.plan), ...stopped.map((call) => call.input.plan)];
+  const permissions = decisions.filter((ask) => askKind(ask.tool_name) !== "plan");
+  const nodes = [...plans.map((plan) => planRow(session, String(plan ?? ""))), ...permissions.map(decisionElement), ...open.map(questionElement)];
   element("dock").replaceChildren(...nodes);
   element("dock").hidden = nodes.length === 0;
   docked = shown;
