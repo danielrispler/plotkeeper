@@ -295,22 +295,57 @@ test("a page that logged snap:fail still fails when Chrome is ended at its scree
 });
 
 // Chrome's DevTools port opens only for a fixture that asks for real input (#454): real pointer or real keys.
-test("a fixture with real keys runs Chrome with its DevTools port, and one with neither real pointer nor real keys runs without it", async () => {
+test("Chrome runs with its DevTools port for real keys or a frames folder, and without it for a fixture with neither, one that calls the frame helper included", async () => {
   const { readFileSync } = await import("node:fs");
-  // A stand-in Chrome that writes its arguments as the screenshot, and logs the demo's ok line.
+  // A stand-in Chrome that writes its arguments as the screenshot, and logs the demos' ok lines.
   const argsAsShot = `for a in "$@"; do case "$a" in --screenshot=*) out="\${a#--screenshot=}";; esac; done
 echo '[1124/103501.828596:INFO:CONSOLE:61] "keys ok", source: http://127.0.0.1:1/index.html (61)' >&2
+echo '[1124/103501.828596:INFO:CONSOLE:62] "frames ok", source: http://127.0.0.1:1/index.html (62)' >&2
 printf '%s\\n' "$@" > "$out"
 echo "1 bytes written to file $out" >&2`;
   const port = (fixture) => readFileSync(runSnapOut[fixture], "utf8").split("\n").includes("--remote-debugging-port=0");
   const runSnapOut = {};
-  for (const fixture of ["mapBusy", "snapRealKeys"]) {
-    const run = await runSnap(argsAsShot, {}, fixture);
-    assert.equal(run.status, 0, run.output);
-    runSnapOut[fixture] = run.out;
+  // Rows: a fixture, its SNAP_FRAMES folder (or none), and whether the port opens. A frames folder opens it for any fixture (frame mode, spec #893);
+  // a fixture that calls the frame helper (`snapFrames`) does not open it without one.
+  const { mkdtempSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const frames = mkdtempSync(join(tmpdir(), "snap-frames-"));
+  /** @type {{ row: string; fixture: string; folder: string | null; opens: boolean }[]} */
+  const rows = [
+    { row: "mapBusy", fixture: "mapBusy", folder: null, opens: false },
+    { row: "snapRealKeys", fixture: "snapRealKeys", folder: null, opens: true },
+    { row: "mapBusy with frames", fixture: "mapBusy", folder: frames, opens: true },
+    { row: "snapFrames", fixture: "snapFrames", folder: null, opens: false },
+    { row: "snapFrames with frames", fixture: "snapFrames", folder: frames, opens: true },
+  ];
+  for (const { row, fixture, folder } of rows) {
+    const run = await runSnap(argsAsShot, folder ? { SNAP_FRAMES: folder } : {}, fixture);
+    assert.equal(run.status, 0, `${row}: ${run.output}`);
+    runSnapOut[row] = run.out;
   }
-  assert.equal(port("mapBusy"), false, "a fixture with neither opened the DevTools port");
-  assert.equal(port("snapRealKeys"), true, "a fixture with real keys has no DevTools port");
+  for (const { row, opens } of rows) assert.equal(port(row), opens, `${row}: the DevTools port ${opens ? "did not open" : "opened"}`);
+});
+
+// The page's frame helper (spec #893): without a frames folder it resolves at once and asks snap for nothing; with one it starts the frame
+// with its hold, then asks until the frame is written.
+test("__snapFrame resolves at once without a frames folder, and with one starts the frame and waits until it is written", async () => {
+  const asked = [];
+  const run = async (options) => {
+    asked.length = 0;
+    const answers = [202, 202, 200];
+    const fetch = (url) => {
+      asked.push(String(url));
+      return Promise.resolve({ ok: true, status: String(url).includes("frame-start") ? 200 : answers.shift() });
+    };
+    const window = { fetch };
+    vm.runInNewContext(stubSource({}, options), { window, Date, setTimeout, URLSearchParams });
+    await window.__snapFrame(1500);
+    return [...asked];
+  };
+  assert.deepEqual(await run({}), []);
+  assert.deepEqual(await run({ frames: false }), []);
+  assert.deepEqual(await run({ frames: true }), ["/__snap/frame-start?hold=1500", "/__snap/frame", "/__snap/frame", "/__snap/frame"]);
 });
 
 // CI renders the fixtures in two jobs (#432): `snap:all --shard=i/n` takes every n-th fixture from the i-th.
