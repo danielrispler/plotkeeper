@@ -440,6 +440,16 @@ export const noticeErrors = () => {
   ];
   return { ...list(), settings_files: { settings: "{ bad", keymap: null }, appErrors, snapScript };
 };
+/** A store file did not read at the start (#912): the page asks for the notice at load and shows it in the notice line, beside Dismiss. */
+export const storeMoved = () => {
+  const notice = "plotkeeper could not read a store file and started with it empty. It is kept as /Users/daniel/Library/Application Support/plotkeeper/summaries.unreadable-1764424800000.json: to restore it, stop plotkeeper, mend it and take `.unreadable-<ms>` out of its name.";
+  const snapScript = `
+    await new Promise((r) => setTimeout(r, 100));
+    const line = document.getElementById("notice");
+    if (!line.checkVisibility() || line.textContent !== ${JSON.stringify(notice)}) log("snap:fail the store notice: " + line.textContent);
+    log("store moved ok");`;
+  return { ...list(), store_notice: notice, snapScript, snapDone: "store moved ok" };
+};
 /**
  * No harness wired (#437): a first start declined, so no sessions and no story open; the base Map view still shows the
  * not-recording line, naming `plotkeeper install`.
@@ -460,7 +470,7 @@ const streamScript = (body: string) => `
     const reload = document.getElementById("connection-reload");
     const rows = () => document.querySelectorAll("#groups .session-row").length;
     // The reads of data the page makes at load and again at a reopen to the same start; the heartbeat and the focus report are not among them.
-    const reads = ["about", "settings_files", "projects", "sessions", "selected", "writer_notice", "wired", "cards"];
+    const reads = ["about", "settings_files", "projects", "sessions", "selected", "writer_notice", "store_notice", "wired", "cards"];
     const asked = [];
     const answered = window.fetch;
     window.fetch = (url, init) => {

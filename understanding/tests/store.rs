@@ -730,3 +730,69 @@ fn a_corrupt_risk_notes_file_opens_empty_and_never_stops_the_start() {
         [arrived("toolu_1", RiskLevel::Low, "Pushes.", 7_000)]
     );
 }
+
+/// A store file cut short, as a full disk or a crash of another writer leaves it (#908, "Corrupt store"): it is moved aside under
+/// `<name>.unreadable-<ms>.json`, byte for byte, and its store opens empty, so the start goes on.
+#[test]
+fn a_store_file_that_does_not_parse_is_moved_aside_whole_and_its_store_opens_empty() {
+    let cut = &STORE_374.as_bytes()[..120];
+    for (name, bytes) in [
+        ("cards-v2.json", cut),
+        // The input of the test that held the old stop of the start, `a_history_that_does_not_parse_stops_the_store_and_is_never_overwritten`.
+        ("decisions.json", b"{ half a file".as_slice()),
+        ("briefs.json", b"{ not json".as_slice()),
+    ] {
+        let data = tempfile::tempdir().unwrap();
+        std::fs::write(data.path().join(name), bytes).unwrap();
+
+        let opened = CardStore::open(data.path().join("cards-v2.json"));
+
+        assert!(opened.is_ok(), "{name}: {:?}", opened.err());
+        let store = opened.unwrap();
+        assert_eq!(store.cards(), [], "{name}");
+        assert!(!data.path().join(name).exists(), "{name} is still in place");
+        let stem = name.trim_end_matches(".json");
+        let [aside] = store.moved_aside() else {
+            panic!("{name}: one file moved aside: {:?}", store.moved_aside());
+        };
+        let file = aside.file_name().unwrap().to_str().unwrap();
+        let ms = file
+            .strip_prefix(&format!("{stem}.unreadable-"))
+            .and_then(|rest| rest.strip_suffix(".json"));
+        assert!(ms.is_some_and(|ms| ms.parse::<u64>().is_ok()), "{file}");
+        assert_eq!(aside.parent(), Some(data.path()), "{name}");
+        assert_eq!(std::fs::read(aside).unwrap(), bytes, "{name}");
+    }
+}
+
+/// A store file that is JSON but not of this build's shape, as a newer plotkeeper may write it (#908, "Corrupt store"): the start
+/// stops, the file stays where it is, whole, the message says a newer plotkeeper may have written it, and a broken file beside it
+/// stays too.
+#[test]
+fn a_store_file_of_a_shape_this_build_does_not_know_stops_the_open_and_stays_in_place() {
+    let data = tempfile::tempdir().unwrap();
+    let path = data.path().join("summaries.json");
+    let newer = br#"{"version": 9, "summaries": []}"#;
+    std::fs::write(&path, newer).unwrap();
+
+    // A broken file beside it is not moved by an open that fails, so the next start still names it.
+    std::fs::write(data.path().join("briefs.json"), b"{ not json").unwrap();
+
+    let error = CardStore::open(data.path().join("cards-v2.json"))
+        .err()
+        .expect("the open fails");
+
+    assert!(error.to_string().contains("summaries.json"), "{error}");
+    assert!(
+        error
+            .to_string()
+            .contains("a newer plotkeeper may have written it"),
+        "{error}"
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), newer);
+    assert_eq!(std::fs::read_dir(data.path()).unwrap().count(), 2);
+    assert_eq!(
+        std::fs::read(data.path().join("briefs.json")).unwrap(),
+        b"{ not json"
+    );
+}

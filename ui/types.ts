@@ -899,6 +899,7 @@ export interface Commands {
   set_api_key: { args: { writer: WriterKind; key?: string | null; baseUrl?: string | null } & Expecting; reply: string | null };
   set_explanations: { args: { on: boolean } & Expecting; reply: string };
   settings_files: { args: None; reply: SettingsFiles };
+  store_notice: { args: None; reply: string | null };
   subagent_log: { args: { session: string; agentId: string; offset: number }; reply: SubagentLog | null };
   summary_settings: { args: { model: string; effort: string; writer: WriterKind; onOpen: boolean }; reply: void };
   test_writer: { args: { writer: WriterKind; model: string; effort: string } & Expecting; reply: WriterTest };
