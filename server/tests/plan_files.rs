@@ -175,6 +175,11 @@ fn outside(name: &'static str, path: &'static str) -> Row {
 }
 
 fn rows() -> Vec<Row> {
+    inside_rows().into_iter().chain(outside_rows()).collect()
+}
+
+/// The paths inside the checkout.
+fn inside_rows() -> Vec<Row> {
     vec![
         row(
             "an existing file on its part",
@@ -265,6 +270,12 @@ fn rows() -> Vec<Row> {
             false,
             false,
         ),
+    ]
+}
+
+/// The paths that leave the checkout.
+fn outside_rows() -> Vec<Row> {
+    vec![
         outside("a path leaving through ..", "../outside.rs"),
         outside(
             "a .. is refused though it comes back inside",

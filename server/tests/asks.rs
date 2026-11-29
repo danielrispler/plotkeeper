@@ -62,27 +62,36 @@ fn ask(nonce: &'static str, call: (&str, Value), at: u64) -> (&'static str, Valu
     (nonce, ask)
 }
 
-/// Each case's lines, read before the pass, its asks and the nonces with an answer file beside them; the pass leaves the
+/// A case: its lines, read before the pass, its asks and the nonces with an answer file beside them; the pass leaves the
 /// asks `kept` and the answers `answers_kept`, and removes the others: an answer whose ask is gone has no hook to take it.
-#[test]
-fn the_pass_removes_an_ask_only_once_its_block_opened_and_closed() {
-    struct Case {
-        name: &'static str,
-        lines: Vec<String>,
-        asks: Vec<(&'static str, Value)>,
-        kept: Vec<&'static str>,
-        answered: Vec<&'static str>,
-        answers_kept: Vec<&'static str>,
-    }
-    let case = |name, lines, asks, kept| Case {
+struct Case {
+    name: &'static str,
+    lines: Vec<String>,
+    asks: Vec<(&'static str, Value)>,
+    kept: Vec<&'static str>,
+    answered: Vec<&'static str>,
+    answers_kept: Vec<&'static str>,
+}
+
+/// A case with no answer files.
+fn case(
+    name: &'static str,
+    lines: Vec<String>,
+    asks: Vec<(&'static str, Value)>,
+    kept: Vec<&'static str>,
+) -> Case {
+    Case {
         name,
         lines,
         asks,
         kept,
         answered: vec![],
         answers_kept: vec![],
-    };
-    let cases = [
+    }
+}
+
+fn cases() -> Vec<Case> {
+    vec![
         case(
             "a plan answered in the terminal",
             vec![starts(plan(), "p1", 2_000), ends(plan(), "p1", 5_000)],
@@ -157,8 +166,12 @@ fn the_pass_removes_an_ask_only_once_its_block_opened_and_closed() {
                 vec![],
             )
         },
-    ];
-    for case in cases {
+    ]
+}
+
+#[test]
+fn the_pass_removes_an_ask_only_once_its_block_opened_and_closed() {
+    for case in cases() {
         let data = tempfile::tempdir().unwrap();
         let mut studio = Studio::default();
         studio.apply(&line("SessionStart", 1_000, json!({ "source": "startup" })));
