@@ -223,7 +223,7 @@ test("the status-line snippet is shown and its Copy copies it", async () => {
 test("Copy says Copied or Copy failed in a status region beside the button, and clears it after a moment", async () => {
   mock.timers.enable({ apis: ["setTimeout"] });
   let refuse = false;
-  Object.defineProperty(globalThis, "navigator", { value: { clipboard: { writeText: async () => { if (refuse) throw new Error("denied"); } } }, configurable: true });
+  Object.defineProperty(globalThis, "navigator", { value: { clipboard: { writeText: () => (refuse ? Promise.reject(new Error("denied")) : Promise.resolve()) } }, configurable: true });
   const section = switchboardSection({ openFilesIn: () => "auto", texts: () => ({ settings: null, keymap: null }), saved: () => {} });
   const copy = within(section, "button").find((b) => b.textContent === "Copy");
   const status = descend(section).find((n) => n.getAttribute?.("role") === "status");

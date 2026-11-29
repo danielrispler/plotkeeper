@@ -28,7 +28,19 @@ export type SwitchboardHooks = {
 export function switchboardSection(hooks: SwitchboardHooks): HTMLElement {
   const section = text("div", "", "writers switchboard");
   section.id = "switchboard";
+  section.append(
+    text("h3", "Switchboard", "side-title"),
+    openFilesInField(hooks),
+    text("h4", "Claude Code status line", "writer-label switchboard-title"),
+    text("p", "Shows a plotkeeper link in Claude Code's status line that opens the page on its session.", "writer-hint"),
+    snippetRow(),
+    text("p", "Claude Code only. It replaces a status line you already have; to keep yours, call both from one script.", "writer-hint"),
+  );
+  return section;
+}
 
+// The "Open files in" select, which saves through `set_open_files_in` and follows the settings.
+function openFilesInField(hooks: SwitchboardHooks): HTMLElement {
   const pick = document.createElement("select");
   pick.id = "open-files-in";
   pick.name = "open-files-in";
@@ -55,7 +67,11 @@ export function switchboardSection(hooks: SwitchboardHooks): HTMLElement {
   });
   const field = text("label", "", "writer-field");
   field.append(text("span", "Open files in", "writer-label"), pick);
+  return field;
+}
 
+// The status-line snippet, its Copy button and the status region that says how the copy went.
+function snippetRow(): HTMLElement {
   const snippet = text("code", STATUS_LINE, "switchboard-snippet");
   const copy = pressable(text("button", "Copy", "btn small"), null);
   hint(copy, "Copy the status-line setting; paste it into Claude Code's settings.json");
@@ -83,14 +99,5 @@ export function switchboardSection(hooks: SwitchboardHooks): HTMLElement {
   });
   const row = text("div", "", "writer-key");
   row.append(snippet, copy, said);
-
-  section.append(
-    text("h3", "Switchboard", "side-title"),
-    field,
-    text("h4", "Claude Code status line", "writer-label switchboard-title"),
-    text("p", "Shows a plotkeeper link in Claude Code's status line that opens the page on its session.", "writer-hint"),
-    row,
-    text("p", "Claude Code only. It replaces a status line you already have; to keep yours, call both from one script.", "writer-hint"),
-  );
-  return section;
+  return row;
 }
