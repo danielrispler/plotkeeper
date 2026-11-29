@@ -16,10 +16,31 @@ fn brain() -> String {
 }
 
 fn fixture() -> Vec<String> {
-    RUN.replace("@BRAIN@", &brain())
+    fixture_from(&brain())
+}
+
+/// `RUN` with `@BRAIN@` read from `brain`, which may be a copy holding a cut transcript.
+fn fixture_from(brain: &str) -> Vec<String> {
+    RUN.replace("@BRAIN@", brain)
         .lines()
         .map(Into::into)
         .collect()
+}
+
+/// A copy of the brain fixtures with every transcript cut after `lines` records.
+fn brain_cut_after(lines: usize) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    for conversation in [PARENT, CHILD] {
+        let logs = dir.path().join(conversation).join(".system_generated/logs");
+        std::fs::create_dir_all(&logs).unwrap();
+        let source = PathBuf::from(brain())
+            .join(conversation)
+            .join(".system_generated/logs/transcript_full.jsonl");
+        let text = std::fs::read_to_string(source).unwrap();
+        let cut: String = text.lines().take(lines).map(|l| format!("{l}\n")).collect();
+        std::fs::write(logs.join("transcript_full.jsonl"), cut).unwrap();
+    }
+    dir
 }
 
 #[test]
@@ -70,11 +91,76 @@ fn the_adapter_declares_what_it_reports_and_emits_no_claude_only_variant() {
     let studio = Studio::replayed(fixture());
     let session = studio.session(PARENT).unwrap();
     assert_eq!(session.capabilities, studio_core::AGY_CAPABILITIES);
+    assert!(session.capabilities.context);
     assert!(!session.capabilities.asks);
     assert!(!session.capabilities.background_tasks);
     // No permission block, question or background task id ever shows.
     assert!(session.questions.is_empty());
     assert_ne!(session.state, State::NeedsYou);
+}
+
+/// The context size of the recorded run replayed with its transcript read from `brain`.
+fn context_of_run(brain: &str) -> Option<u64> {
+    let mut studio = Studio::replayed(fixture_from(brain));
+    studio.follow_transcripts(|_| {});
+    let session = studio.session(PARENT).unwrap();
+    assert!(
+        session.transcript.unavailable.is_none(),
+        "{:?}",
+        session.transcript.unavailable
+    );
+    session.transcript.context.as_ref().map(|c| c.tokens)
+}
+
+/// agy's token fields are undocumented (Q8): the reader takes the latest `PLANNER_RESPONSE`'s
+/// `input_tokens + cache_read_tokens`, so the recorded run's last record (line 16) gives
+/// 2204 + 13770 and the transcript cut after line 6 gives that record's 2181 + 12268.
+#[test]
+fn an_agy_sessions_context_size_is_its_latest_planner_responses_input_and_cache_read_tokens() {
+    assert_eq!(context_of_run(&brain()), Some(15_974));
+    let cut = brain_cut_after(6);
+    assert_eq!(
+        context_of_run(&cut.path().display().to_string()),
+        Some(14_449)
+    );
+}
+
+/// The fields are undocumented: a transcript whose records lack them gives no context size and no
+/// error, as before.
+#[test]
+fn a_planner_response_without_token_fields_gives_no_context_size_and_no_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let logs = dir.path().join("s/.system_generated/logs");
+    std::fs::create_dir_all(&logs).unwrap();
+    let file = logs.join("transcript_full.jsonl");
+    let records = [
+        json!({ "step_index": 0, "type": "USER_INPUT", "content": "explain" }),
+        json!({ "step_index": 1, "type": "PLANNER_RESPONSE", "content": "Done." }),
+    ];
+    let text: String = records.iter().map(|r| format!("{r}\n")).collect();
+    std::fs::write(&file, text).unwrap();
+    let at = |event: &str, t: u64, fields: Value| {
+        let mut l: Value = serde_json::from_str(&line("s", event, t, fields)).unwrap();
+        l["transcriptPath"] = file.display().to_string().into();
+        l.to_string()
+    };
+    let mut studio = Studio::default();
+    studio.apply(&at("SessionStart", 1, json!({})));
+    studio.apply(&at(
+        "PreInvocation",
+        2,
+        json!({ "invocationNum": 0, "initialNumSteps": 1, "lastUserInput": "explain" }),
+    ));
+    studio.apply(&at("Stop", 3, json!({ "fullyIdle": true })));
+    studio.follow_transcripts(|_| {});
+
+    let session = studio.session("s").unwrap();
+    assert_eq!(session.transcript.context, None);
+    assert!(session.transcript.unavailable.is_none());
+    assert!(
+        session.transcript.intention.is_some(),
+        "the transcript was read"
+    );
 }
 
 fn line(session: &str, event: &str, at: u64, fields: Value) -> String {
