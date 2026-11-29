@@ -258,10 +258,13 @@ impl Adapter {
             if !conversation.done.contains(&step) {
                 conversation.open.insert(step.clone());
                 let asks = ASKING_TOOLS.contains(&name);
-                event.happened.push(Happened::ToolStart { tool, id: step });
-                // Its question and permission tools wait on Daniel until their `PostToolUse` (#862).
+                event.happened.push(Happened::ToolStart {
+                    tool,
+                    id: step.clone(),
+                });
+                // Its question and permission tools wait on Daniel until their own `PostToolUse` (#862).
                 if asks {
-                    event.happened.push(Happened::PermissionNotice);
+                    event.happened.push(Happened::CallNotice(Some(step)));
                 }
             }
         } else {

@@ -701,19 +701,29 @@ fn a_system_message_while_a_tool_runs_does_not_end_the_turn() {
 }
 
 /// agy's `ask_question` and `ask_permission` tools wait on Daniel from their `PreToolUse` to their
-/// `PostToolUse` (#862); an ordinary call does not. `fixtures/agy/needs-you.jsonl` is a real interactive run
-/// (agy 1.5.20): `agy -i` told to use `ask_question`, which Daniel answered "alpha"; its folder is written
-/// `/Users/me/work/ask`. Its question call's lines are renamed here to check the other tool and an ordinary one.
+/// `PostToolUse` (#862); an ordinary call does not, and no other call keeps it waiting once the
+/// question's ends. `fixtures/agy/needs-you.jsonl` is a real interactive run (agy 1.5.20): `agy -i`
+/// told to use `ask_question`, which Daniel answered "alpha"; its folder is written
+/// `/Users/me/work/ask`. Its question call's lines are renamed here to check the other tool and an
+/// ordinary one, and a command that runs beside the question is made from its start.
 #[test]
 fn an_agy_question_or_permission_tool_needs_you_until_its_call_ends() {
     const RUN: &str = include_str!("fixtures/agy/needs-you.jsonl");
     let session = "7d165897-a34b-4f62-990f-ac90ffce0e25";
     let lines: Vec<&str> = RUN.lines().collect();
+    // A `run_command` at step 9 that starts before the question and still runs after it.
+    let beside = {
+        let mut line: Value = serde_json::from_str(lines[2]).unwrap();
+        line["stepIdx"] = 9.into();
+        line["toolCall"] = json!({ "name": "run_command", "args": { "CommandLine": "sleep 9" } });
+        line.to_string()
+    };
     // The question's `PreToolUse` is the third line, its `PostToolUse` the fourth.
-    for (tool, waits) in [
-        ("ask_question", true),
-        ("ask_permission", true),
-        ("read_file", false),
+    for (tool, waits, running_beside) in [
+        ("ask_question", true, false),
+        ("ask_permission", true, false),
+        ("read_file", false, false),
+        ("ask_question", true, true),
     ] {
         let rename = |n: usize| {
             let mut line: Value = serde_json::from_str(lines[n]).unwrap();
@@ -721,17 +731,22 @@ fn an_agy_question_or_permission_tool_needs_you_until_its_call_ends() {
             line.to_string()
         };
         let mut log: Vec<String> = lines[..2].iter().map(ToString::to_string).collect();
+        log.extend(running_beside.then(|| beside.clone()));
         log.push(rename(2));
         let asking = Studio::replayed(&log);
         let session_asking = asking.session(session).unwrap();
-        assert_eq!(session_asking.state == State::NeedsYou, waits, "{tool}");
+        assert_eq!(
+            session_asking.state == State::NeedsYou,
+            waits,
+            "{tool}, beside: {running_beside}"
+        );
         assert!(session_asking.questions.is_empty(), "{tool}");
         log.push(rename(3));
         let moved = Studio::replayed(&log);
         assert_ne!(
             moved.session(session).unwrap().state,
             State::NeedsYou,
-            "{tool}"
+            "{tool}, beside: {running_beside}"
         );
     }
 }
