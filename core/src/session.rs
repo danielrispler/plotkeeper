@@ -538,11 +538,14 @@ fn asked<'a>(tool: &str, input: &'a Value) -> &'a Value {
     }
 }
 
-/// A block on a call that closed, and where.
+/// A block on a call that closed, where, and when.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Closed {
     pub(crate) call: AskedCall,
     pub(crate) source: Source,
+    /// The closing event's time, in Unix milliseconds.
+    #[serde(default)]
+    pub(crate) at: u64,
 }
 
 /// How a plan approved on the card goes on (#892), as the terminal's first two answers: in auto mode, or asking for
@@ -1575,6 +1578,18 @@ impl Session {
     /// Where the call an ask names stands: `tool`'s call with `input` by `agent` (`None` for its own agent), matched
     /// as `Block::asks` matches it (#892).
     pub fn ask_state(&self, tool: &str, input: &Value, agent: Option<&str>) -> AskState {
+        self.ask_state_since(tool, input, agent, 0)
+    }
+
+    /// [`Session::ask_state`] for an ask written at `asked_ms`: a block on the same call that closed before then is
+    /// an earlier call's, so the ask's own block is not seen yet (#892).
+    pub fn ask_state_since(
+        &self,
+        tool: &str,
+        input: &Value,
+        agent: Option<&str>,
+        asked_ms: u64,
+    ) -> AskState {
         let open = self
             .blocks
             .iter()
@@ -1588,15 +1603,15 @@ impl Session {
             };
         }
         let mut closed = self.closed.iter().rev();
-        match closed.find(|c| c.call.asks(tool, input, agent)) {
+        match closed.find(|c| c.at >= asked_ms && c.call.asks(tool, input, agent)) {
             Some(closed) => AskState::Closed(closed.source),
             None => AskState::Unseen,
         }
     }
 
-    /// Records the blocks on a call in `before` that are gone now as closed, on the card when a decision
+    /// Records the blocks on a call in `before` that are gone now as closed at `at`, on the card when a decision
     /// in `decided` is the card's for it, else in the terminal; and which open ones stopped waiting.
-    pub(crate) fn note_closed(&mut self, before: &[Block], decided: usize) {
+    pub(crate) fn note_closed(&mut self, before: &[Block], decided: usize, at: u64) {
         let gone = before
             .iter()
             .filter(|old| old.cause == Cause::Call && !self.blocks.iter().any(|w| w.same(old)));
@@ -1607,7 +1622,7 @@ impl Session {
                 d.source == Source::Card && call.asks(&d.tool, &d.input, d.agent.as_deref())
             });
             let source = if card { Source::Card } else { Source::Terminal };
-            self.closed.push(Closed { call, source });
+            self.closed.push(Closed { call, source, at });
         }
         let over = self.closed.len().saturating_sub(CLOSED_KEPT);
         self.closed.drain(..over);

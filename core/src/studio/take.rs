@@ -1226,12 +1226,12 @@ impl Take<'_> {
     /// The session's state after the event, and the notices it raises. Returns the outputs and
     /// whether a phase of its work started, which moves its estimate.
     fn settle(self, touches: Vec<String>, before: &Before) -> (Vec<Output>, bool) {
-        let (session, event, mut outputs) = (self.session, self.event, self.outputs);
+        let (session, event, mut outputs, at) = (self.session, self.event, self.outputs, self.at);
         // The worktrees its turn touched, each with its base from `looks` (danielrispler/Falinks#434, decision 9).
         if session.in_turn() {
             session.touched.extend(touches);
         }
-        session.note_closed(&before.blocks, before.decisions);
+        session.note_closed(&before.blocks, before.decisions, at);
         // An open question whose block cleared with no answer was not answered: its call failed, or
         // its turn or its agent ended first.
         let blocks = &session.blocks;

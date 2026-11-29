@@ -95,9 +95,14 @@ pub fn running_file(data: &Path) -> PathBuf {
 /// The running file's name in the data folder; the server writes it (`lock::Held::publish`).
 pub const RUNNING_FILE: &str = "plotkeeper.running.json";
 
+/// The folder of every session's folder of asks (#892).
+pub fn asks_root(data: &Path) -> PathBuf {
+    data.join("asks")
+}
+
 /// The folder of `session`'s asks, one per call (#892).
 pub fn asks_dir(data: &Path, session: &str) -> PathBuf {
-    data.join("asks").join(session)
+    asks_root(data).join(session)
 }
 
 pub fn ask_file(data: &Path, session: &str, nonce: &str) -> PathBuf {

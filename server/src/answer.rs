@@ -74,7 +74,7 @@ impl Watching {
 
 /// Every open request of `session`, oldest first: each `<nonce>.json` in its folder, leaving out the answers and the
 /// hook's temp files.
-fn asks(data: &Path, session: &str) -> Vec<Value> {
+pub(crate) fn asks(data: &Path, session: &str) -> Vec<Value> {
     let Ok(entries) = fs::read_dir(answer::asks_dir(data, session)) else {
         return Vec::new();
     };
@@ -173,8 +173,10 @@ fn closed(data: &Path, studio: &studio_core::Studio, session: &str, nonce: &str)
     let text = fs::read_to_string(answer::ask_file(data, session, nonce)).ok()?;
     let ask: Value = serde_json::from_str(&text).ok()?;
     let tool = ask["tool_name"].as_str().unwrap_or_default();
-    let state =
-        (studio.session(session)?).ask_state(tool, &ask["tool_input"], ask["agent_id"].as_str());
+    let (input, agent) = (&ask["tool_input"], ask["agent_id"].as_str());
+    // A block on the same call that closed before the ask is an earlier call's (#897).
+    let asked = ask["asked_ms"].as_u64().unwrap_or(0);
+    let state = (studio.session(session)?).ask_state_since(tool, input, agent, asked);
     match state {
         AskState::Closed(source) => Some(source),
         _ => None,
@@ -356,6 +358,15 @@ mod tests {
         );
         assert_eq!(late, Err("Answered in the terminal".into()));
         assert_eq!(written(), None);
+
+        // The same plan asked again after that block closed, its new block not landed yet: the page's answer is written.
+        let again = json!({ "nonce": "n2", "tool_name": "ExitPlanMode", "tool_input": ask["tool_input"],
+            "asked_ms": 5_000 });
+        answer::write_private(&answer::ask_file(data.path(), "s1", "n2"), &again).unwrap();
+        let mut reply = reply(json!({ "decision": "allow", "mode": "auto" }));
+        reply.nonce = "n2".into();
+        assert_eq!(super::answer_in(data.path(), &studio, reply), Ok(()));
+        assert!(answer::answer_file(data.path(), "s1", "n2").exists());
     }
 
     #[test]
