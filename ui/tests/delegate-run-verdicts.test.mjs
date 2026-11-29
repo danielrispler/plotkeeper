@@ -2,25 +2,34 @@
 // `npm`, `gh` and `herdr` are first on the PATH. Run: `npm test`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { commitsOn, gone, script, scratchRun } from "./delegate-fixtures.mjs";
 
+// Each reason is a pattern.
 for (const [what, fake, reason, result] of [
   ["an empty change, twice", { FAKE_OPENCODE: "empty" }, "red: no change", "red,red"],
   ["an error exit", { FAKE_OPENCODE: "fail" }, "exit 1", "error"],
+  ["an error exit with an error event", { FAKE_OPENCODE: "failerror" }, "exit 1: provider\\.auth: Not logged in\\. Run opencode auth login\\.", "error"],
+  ["the free-usage limit", { FAKE_OPENCODE: "limit", FAKE_RETRY_AFTER_MS: "36503000" }, "limit: provider\\.free-limit, retry in 10h", "limit"],
+  ["a 429 with no retry time", { FAKE_OPENCODE: "rate" }, "limit: provider\\.rate-limit, retry in \\d+[hm]", "limit"],
   ["a red check, twice", { FAKE_OPENCODE: "edit", FAKE_NPM_CHECK: "red" }, "red check", "red,red"],
   ["a merge conflict", { FAKE_OPENCODE: "conflict" }, "conflict", "conflict"],
   ["a worker silent past the limit", { FAKE_OPENCODE: "silent", DELEGATE_SILENCE_MS: "300" }, "silent", "silent"],
   ["a worker past the attempt limit", { FAKE_OPENCODE: "chatty", DELEGATE_ATTEMPT_MS: "600" }, "timeout", "error"],
 ]) {
-  test(`run: ${what} gives escalate medium (${reason}) and removes the worktree and branch`, () => {
+  test(`run: ${what} escalates, removes the worktree and branch, and keeps the worker's logs`, () => {
     const scratch = scratchRun();
     const ran = scratch.run(fake);
     assert.equal(ran.status, 0, ran.stderr);
     const lines = ran.stdout.trimEnd().split("\n");
-    assert.equal(lines[0], `escalate medium (${reason})`);
+    assert.match(lines[0], new RegExp(`^escalate medium \\(${reason}\\)$`));
     assert.match(lines.at(-1), new RegExp(`^Route outcome: cheap·medium opencode/test-free → ${result} \\| \\d+m(, \\d+m)*$`));
     gone(scratch);
+    const logs = join(scratch.repo, ".git/delegate-logs/issue-7");
+    assert.equal(lines.at(-2), `Logs: ${logs}`);
+    assert.ok(existsSync(join(logs, "stderr.txt")), "the worker's stderr is kept");
+    if (result !== "silent") assert.match(readFileSync(join(logs, "run.jsonl"), "utf8"), /"sessionID":"ses_test"/, "the worker's events are kept");
   });
 }
 
@@ -40,6 +49,13 @@ test("run: a red check, then green after one retry on the same session with the 
   assert.equal(retry.env.OPENCODE_DISABLE_CLAUDE_CODE_PROMPT, "1");
   assert.deepEqual(ran.calls("npm").map((call) => call.argv.join(" ")), ["ci", "run check", "run check"]);
   assert.deepEqual(commitsOn(git, "issue-7-cheap"), ["Workflow: the thing\n\nWorker: opencode/test-free"]);
+});
+
+test("run: a 429 the worker got past, exiting 0, goes to the check and passes", () => {
+  const ran = scratchRun().run({ FAKE_OPENCODE: "recover" });
+  assert.equal(ran.status, 0, ran.stderr);
+  assert.match(ran.stdout, /^pass\n/);
+  assert.doesNotMatch(ran.stdout, /^Logs: /m, "a pass names no logs");
 });
 
 test("run: an empty change is retried with the message that no change was made", () => {
