@@ -14,6 +14,7 @@ use studio_test_support::git;
 const CODEX: &str = include_str!("../../core/tests/fixtures/codex/trial.jsonl");
 const CURSOR: &str = include_str!("../../core/tests/fixtures/cursor/trial.jsonl");
 const OPENCODE: &str = include_str!("../../core/tests/fixtures/opencode/run.jsonl");
+const QWEN_TRIAL: &str = include_str!("../../core/tests/fixtures/qwen/trial.jsonl");
 const QWEN: &str = include_str!("../../core/tests/fixtures/qwen/run.jsonl");
 const CLINE: &str = include_str!("../../core/tests/fixtures/cline/batch.jsonl");
 const COPILOT: &str = include_str!("../../core/tests/fixtures/copilot/trial.jsonl");
@@ -156,6 +157,13 @@ fn a_harness_turn_that_edits_a_file_records_its_worktrees_start_and_end_trees() 
             qwen.as_str(),
             ("/Users/me/work/hello", &["hello.txt"][..]),
             ("PostToolUse", "write_file"),
+            ("UserPromptSubmit", "Stop"),
+        ),
+        (
+            "qwen",
+            QWEN_TRIAL,
+            trial,
+            ("PostToolUse", "edit"),
             ("UserPromptSubmit", "Stop"),
         ),
         // One batch of two edits: Cline runs both `beforeTool`s before either tool, so the start
