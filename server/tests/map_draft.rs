@@ -1,7 +1,8 @@
 //! First map's drafting run (spec danielrispler/plotkeeper#753, ticket #762) through the runner's real launcher, with a stub
 //! `claude` that answers canned JSON: each writer and reviewer waits while its `hold-<key>` file is there, then prints
 //! `answers/<key>.json` as Claude Code's result, and exits 1 when `fail-<key>` is there. A key is the run's role and its
-//! first part (`writer-a`, `reviewer-b`, `redraft-b`). No test runs `claude`.
+//! first part (`writer-a`, `reviewer-b`, `redraft-b`), or `zones` and `reviewer-zones` for the zone run (#855) and its reviewer.
+//! No test runs `claude`.
 
 mod isolated_home;
 use std::io::Write as _;
@@ -34,7 +35,8 @@ struct Stub {
     root: PathBuf,
 }
 
-/// The key of a run from its prompt: `writer-<first part>`, `redraft-<part>` or `reviewer-<first part>`.
+/// The key of a run from its prompt: `writer-<first part>`, `redraft-<part>`, `reviewer-<first part>`, `zones` or
+/// `reviewer-zones`.
 fn key_of(prompt: &str) -> String {
     let first = |after: &str, end: char| {
         let from = prompt.find(after).map(|at| at + after.len());
@@ -42,8 +44,12 @@ fn key_of(prompt: &str) -> String {
             .unwrap_or_default()
             .to_string()
     };
-    if prompt.contains("You review a project's system map") {
+    if prompt.contains("You review a project's system map") && prompt.contains("\n- zone:") {
+        "reviewer-zones".into()
+    } else if prompt.contains("You review a project's system map") {
         format!("reviewer-{}", first("\n- part:", '/'))
+    } else if prompt.contains("Your zones: `") {
+        "zones".into()
     } else if prompt.contains("This is a redraft") {
         format!("redraft-{}", first("Your parts: `", '`'))
     } else {
@@ -54,12 +60,18 @@ fn key_of(prompt: &str) -> String {
 impl Harness for Stub {
     fn command(&self, plan: &Plan) -> Result<HarnessCommand, String> {
         let key = key_of(plan.prompt);
-        // What each run was asked and the map its folder holds, one line each.
+        // What each run was asked, the map its folder holds and what else it holds, one line each.
+        let mut entries: Vec<String> = fs::read_dir(plan.folder)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        entries.sort();
         let line = serde_json::json!({
             "key": key,
             "prompt": plan.prompt,
             "map": fs::read_to_string(plan.folder.join("system-map.json")).unwrap_or_default(),
             "has_code": plan.folder.join("a/x.ts").exists(),
+            "entries": entries,
         });
         let mut log = fs::OpenOptions::new()
             .create(true)
@@ -131,6 +143,17 @@ fn bench_on(repo: tempfile::TempDir, work: PathBuf) -> Bench {
     git(&work, &["config", "user.email", "daniel@example.com"]);
     git(&work, &["config", "maintenance.auto", "false"]);
     fs::create_dir_all(root.join("answers")).unwrap();
+    // The zone run and its reviewer answer unless a test says otherwise, so a draft of the skeleton gets ready.
+    fs::write(
+        root.join("answers/zones.json"),
+        result(&zone_text("Serves b and c", "Y holds b and c.")),
+    )
+    .unwrap();
+    fs::write(
+        root.join("answers/reviewer-zones.json"),
+        result(&zone_judged("supported")),
+    )
+    .unwrap();
     stub_gh(root);
     std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_plotkeeper-run"), root.join("launcher"))
         .unwrap();
@@ -241,6 +264,21 @@ fn judged(verdicts: &[(&str, &str)]) -> serde_json::Value {
     serde_json::json!({ "items": items })
 }
 
+/// The zone run's answer for zone `y`: `caption` and `purpose`, and a name it may not give.
+fn zone_text(caption: &str, purpose: &str) -> serde_json::Value {
+    serde_json::json!({
+        "zones": { "y": { "name": "Renamed", "caption": caption, "purpose": purpose } },
+        "not_written": [],
+    })
+}
+
+/// The zone reviewer's answer: `verdict` on zone `y`'s purpose.
+fn zone_judged(verdict: &str) -> serde_json::Value {
+    serde_json::json!({ "items": [{
+        "id": "zone:y/purpose", "verdict": verdict, "why": format!("y is {verdict}."), "cites": ["b/y.ts:1"],
+    }] })
+}
+
 impl Bench {
     fn root(&self) -> &Path {
         self.dir.path()
@@ -282,6 +320,7 @@ impl Bench {
     }
 
     /// Waits, on the change notices, until the Map draft's view meets `what`.
+    #[track_caller]
     fn until(&self, what: impl Fn(&MapDraftView) -> bool) -> MapDraftView {
         let deadline = Instant::now() + Duration::from_secs(30);
         loop {
@@ -291,9 +330,12 @@ impl Bench {
                 return view;
             }
             let left = deadline.saturating_duration_since(Instant::now());
-            self.changes
-                .recv_timeout(left)
-                .expect("the Map draft never reached the state the test waits for");
+            if self.changes.recv_timeout(left).is_err() {
+                panic!(
+                    "the Map draft never reached the state the test waits for: {:?}",
+                    self.view()
+                );
+            }
         }
     }
 
@@ -368,7 +410,249 @@ fn purpose_of(view: &MapDraftView, id: &str) -> String {
     parts(view).into_iter().find(|part| part.0 == id).unwrap().2
 }
 
+/// The zones of a map's text, as `(id, name, caption, purpose)`.
+fn zones(map: &str) -> Vec<(String, String, String, String)> {
+    let map: serde_json::Value = serde_json::from_str(map).unwrap();
+    map["zones"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|zone| {
+            let field = |key: &str| zone[key].as_str().unwrap().to_string();
+            (
+                field("id"),
+                field("name"),
+                field("caption"),
+                field("purpose"),
+            )
+        })
+        .collect()
+}
+
+fn zone(id: &str, name: &str, caption: &str, purpose: &str) -> (String, String, String, String) {
+    (id.into(), name.into(), caption.into(), purpose.into())
+}
+
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one zone run followed from Draft the map to Accept"
+)]
+fn the_zone_run_writes_each_zones_text_from_its_parts_once_every_writer_lands_and_its_reviewer_checks_the_purposes()
+ {
+    let bench = bench();
+    for key in ["writer-a", "writer-b"] {
+        bench.hold(key);
+    }
+    bench.answer("writer-a", &wrote(&["a"]));
+    bench.answer("writer-b", &wrote(&["b", "c"]));
+    bench.answer("reviewer-a", &judged(&[("a", "supported")]));
+    bench.answer(
+        "reviewer-b",
+        &judged(&[("b", "supported"), ("c", "supported")]),
+    );
+    bench.answer("reviewer-zones", &zone_judged("overreach"));
+    let view = bench.start();
+    // One zone group after the writer groups: its zones, no parts, waiting.
+    let groups: Vec<(Vec<String>, Vec<String>)> = view
+        .groups
+        .iter()
+        .map(|g| (g.parts.clone(), g.zones.clone()))
+        .collect();
+    let none = Vec::<String>::new;
+    assert_eq!(
+        groups,
+        [
+            (vec!["a".to_string()], none()),
+            (vec!["b".into(), "c".into()], none()),
+            (none(), vec!["y".to_string()]),
+        ]
+    );
+    assert_eq!(
+        states(&view),
+        [
+            GroupState::Writing,
+            GroupState::Writing,
+            GroupState::Waiting
+        ]
+    );
+    // Until it answers, the zone keeps the skeleton's text.
+    assert_eq!(
+        zones(&view.map),
+        [zone("y", "Y", "B and C", "The two parts b and c.")]
+    );
+
+    // One writer group lands and is checked: the zone run still waits for the other.
+    bench.release("writer-b");
+    let view = bench.until(|view| view.groups[1].state == GroupState::Done);
+    assert_eq!(view.groups[2].state, GroupState::Waiting);
+    // An edit made before the zone run starts reaches its prompt.
+    let edit = Edit {
+        purpose: Some("Mine: b serves y.".into()),
+        ..Edit::default()
+    };
+    bench.drafts.edit(&bench.project(), "b", edit).unwrap();
+    bench.hold("zones");
+    bench.release("writer-a");
+    let view = bench.until(|view| view.groups[2].state == GroupState::Writing);
+    assert!(!view.ready);
+    let early = bench.drafts.accept(&bench.project(), None);
+    assert_eq!(
+        early.unwrap_err(),
+        "Accept unlocks once a reviewer has checked every part and zone"
+    );
+    let asked = bench.asked_of("zones");
+    let [asked] = asked.as_slice() else {
+        panic!("the zone run was asked {} times", asked.len());
+    };
+    let prompt = asked["prompt"].as_str().unwrap();
+    for said in [
+        "Your zones: `y`",
+        "## Zone `y`: Y\n",
+        "- `b`: B part. Caption: Does b. Purpose: Mine: b serves y.\n",
+        "- `c`: C part. Caption: Does c. Purpose: c does its job.\n",
+        "240 characters",
+        "`not_written`",
+    ] {
+        assert!(prompt.contains(said), "{said}\n{prompt}");
+    }
+    assert!(!prompt.contains("A part"), "{prompt}");
+    // Its folder is empty: it reads no file.
+    assert_eq!(asked["entries"], serde_json::json!([]));
+
+    // Its text lands, the zone's name kept, and its reviewer checks the zone's purpose alone, against the repository.
+    bench.hold("reviewer-zones");
+    bench.release("zones");
+    let view = bench.until(|view| view.groups[2].state == GroupState::Checking);
+    assert_eq!(
+        zones(&view.map),
+        [zone("y", "Y", "Serves b and c", "Y holds b and c.")]
+    );
+    let reviewer = &bench.asked_of("reviewer-zones")[0];
+    let prompt = reviewer["prompt"].as_str().unwrap();
+    assert!(prompt.contains("\n- zone:y/purpose\n"), "{prompt}");
+    assert!(!prompt.contains("zone:y/caption"), "{prompt}");
+    assert!(!prompt.contains("\n- part:"), "{prompt}");
+    assert_eq!(reviewer["has_code"], true);
+    assert_eq!(
+        zones(reviewer["map"].as_str().unwrap()),
+        [zone("y", "Y", "Serves b and c", "Y holds b and c.")]
+    );
+    assert!(!view.ready);
+    bench.release("reviewer-zones");
+    let view = bench.until(|view| view.ready);
+    assert_eq!(states(&view)[2], GroupState::Done);
+    let verdict = &view.verdicts["y"];
+    assert_eq!(
+        (
+            verdict.id.as_str(),
+            verdict.verdict.as_str(),
+            verdict.flagged
+        ),
+        ("zone:y/purpose", "overreach", true)
+    );
+
+    // The person edits the zone's text, kept in the Map draft; a zone has no tier.
+    let edit = Edit {
+        name: Some("Why".into()),
+        caption: Some("Mine".into()),
+        ..Edit::default()
+    };
+    bench.drafts.edit(&bench.project(), "y", edit).unwrap();
+    let tier = Edit {
+        tier: Some("core".into()),
+        ..Edit::default()
+    };
+    let refused = bench.drafts.edit(&bench.project(), "y", tier);
+    assert_eq!(refused.unwrap_err(), "A zone has no tier");
+    // Redraft this part leaves the zone's text alone.
+    bench.answer("redraft-b", &wrote(&["b"]));
+    bench.drafts.redraft(&bench.project(), "b").unwrap();
+    let view = bench.until(|view| view.ready);
+    assert_eq!(view.groups.len(), 4);
+    assert_eq!(
+        zones(&view.map),
+        [zone("y", "Why", "Mine", "Y holds b and c.")]
+    );
+    assert_eq!(bench.asked_of("zones").len(), 1);
+
+    // Accept writes the zones after `extractors`, with the written text and the person's edits.
+    bench.drafts.accept(&bench.project(), None).unwrap();
+    let text = fs::read_to_string(bench.map_file()).unwrap();
+    assert_eq!(zones(&text), [zone("y", "Why", "Mine", "Y holds b and c.")]);
+    // The top level's keys, as the file orders them: its lines indented by two spaces that open a key.
+    let keys: Vec<&str> = text
+        .lines()
+        .filter_map(|line| line.strip_prefix("  \""))
+        .filter_map(|line| line.split('"').next())
+        .collect();
+    assert_eq!(
+        keys,
+        [
+            "version",
+            "extractors",
+            "zones",
+            "parts",
+            "actors",
+            "links",
+            "ignored",
+            "laws",
+            "flows"
+        ]
+    );
+    assert_eq!(
+        system_map::check(Path::new(&bench.main())).problems,
+        Vec::<String>::new()
+    );
+}
+
+/// The skeleton with no zone: one writer group of its three parts, and no zone group.
+#[test]
+fn a_skeleton_with_no_zones_drafts_no_zone_group() {
+    let bench = bench();
+    let mut plain: serde_json::Value = serde_json::from_str(SKELETON).unwrap();
+    plain.as_object_mut().unwrap().remove("zones");
+    for part in plain["parts"].as_array_mut().unwrap() {
+        part.as_object_mut().unwrap().remove("zone");
+    }
+    bench.hold("writer-a");
+    bench.answer("writer-a", &wrote(&["a", "b", "c"]));
+    bench.answer(
+        "reviewer-a",
+        &judged(&[("a", "supported"), ("b", "supported"), ("c", "supported")]),
+    );
+    let view = bench
+        .drafts
+        .start(&bench.project(), Some(plain.to_string()))
+        .unwrap();
+    let groups: Vec<(Vec<String>, Vec<String>)> = view
+        .groups
+        .iter()
+        .map(|g| (g.parts.clone(), g.zones.clone()))
+        .collect();
+    assert_eq!(
+        groups,
+        [(vec!["a".into(), "b".into(), "c".into()], Vec::new())]
+    );
+    let early = bench.drafts.accept(&bench.project(), None);
+    assert_eq!(
+        early.unwrap_err(),
+        "Accept unlocks once a reviewer has checked every part"
+    );
+    bench.release("writer-a");
+    bench.until(|view| view.ready);
+    assert_eq!(bench.asked_of("zones"), Vec::<serde_json::Value>::new());
+    bench.drafts.accept(&bench.project(), None).unwrap();
+    let map: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(bench.map_file()).unwrap()).unwrap();
+    assert_eq!(map.get("zones"), None);
+}
+
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one draft followed from Draft the map to its edits"
+)]
 fn the_groups_land_in_order_and_each_reviewer_checks_its_groups_purposes_alone() {
     let bench = bench();
     for key in ["writer-a", "writer-b", "reviewer-b"] {
@@ -382,9 +666,17 @@ fn the_groups_land_in_order_and_each_reviewer_checks_its_groups_purposes_alone()
         &judged(&[("b", "supported"), ("c", "contradicted")]),
     );
     let view = bench.start();
+    // The zone group, which the zone run test follows, comes after the writer groups.
     let groups: Vec<Vec<String>> = view.groups.iter().map(|g| g.parts.clone()).collect();
-    assert_eq!(groups, [vec!["a"], vec!["b", "c"]]);
-    assert_eq!(states(&view), [GroupState::Writing, GroupState::Writing]);
+    assert_eq!(groups, [vec!["a"], vec!["b", "c"], vec![]]);
+    assert_eq!(
+        states(&view),
+        [
+            GroupState::Writing,
+            GroupState::Writing,
+            GroupState::Waiting
+        ]
+    );
     assert!(!view.ready);
     // Each writer reads the repository with the skeleton, its parts named and the reference copy left out.
     let writer = &bench.asked_of("writer-b")[0];
@@ -398,7 +690,14 @@ fn the_groups_land_in_order_and_each_reviewer_checks_its_groups_purposes_alone()
     // The second group lands first: its text shows, being checked, and its reviewer reads that group's text alone.
     bench.release("writer-b");
     let view = bench.until(|view| view.groups[1].state == GroupState::Checking);
-    assert_eq!(states(&view), [GroupState::Writing, GroupState::Checking]);
+    assert_eq!(
+        states(&view),
+        [
+            GroupState::Writing,
+            GroupState::Checking,
+            GroupState::Waiting
+        ]
+    );
     assert_eq!(purpose_of(&view, "b"), "b does its job.");
     assert_eq!(purpose_of(&view, "a"), "Not yet described.");
     assert!(view.verdicts.is_empty());
@@ -432,7 +731,10 @@ fn the_groups_land_in_order_and_each_reviewer_checks_its_groups_purposes_alone()
     assert!(!view.ready);
     bench.release("reviewer-b");
     let view = bench.until(|view| view.ready);
-    assert_eq!(states(&view), [GroupState::Done, GroupState::Done]);
+    assert_eq!(
+        states(&view),
+        [GroupState::Done, GroupState::Done, GroupState::Done]
+    );
     let flagged: Vec<(&str, &str, bool)> = view
         .verdicts
         .iter()
@@ -443,7 +745,8 @@ fn the_groups_land_in_order_and_each_reviewer_checks_its_groups_purposes_alone()
         [
             ("a", "supported", false),
             ("b", "supported", false),
-            ("c", "contradicted", true)
+            ("c", "contradicted", true),
+            ("y", "supported", false)
         ]
     );
     assert_eq!(view.verdicts["c"].why, "c is contradicted.");
@@ -507,19 +810,47 @@ fn a_failed_group_is_kept_apart_and_retried_alone() {
         why.starts_with("The reviewer failed: the launcher") && why.contains("did not start"),
         "{why}"
     );
-    // The rest stand: the second group's text shows.
+    // The rest stand: the second group's text shows. The zone run waits for the failed writer group.
     assert_eq!(purpose_of(&view, "b"), "b does its job.");
     assert!(!view.ready);
+    assert_eq!(view.groups[2].state, GroupState::Waiting);
+    assert_eq!(bench.asked_of("zones"), Vec::<serde_json::Value>::new());
 
-    // Retry runs the failed step of that group alone, as a new run. A purpose answered twice has its one verdict.
+    // Retry runs the failed step of that group alone, as a new run. A purpose answered twice has its one verdict. Its text
+    // landing starts the zone run, which fails here, its answer holding no JSON.
     bench.answer("writer-a", &wrote(&["a"]));
     bench.answer(
         "reviewer-a",
         &judged(&[("a", "supported"), ("a", "supported")]),
     );
+    fs::write(
+        bench.root().join("answers/zones.json"),
+        result(&"I could not tell.".into()),
+    )
+    .unwrap();
     let retried = bench.drafts.retry(&bench.project(), 0).unwrap();
     assert_eq!(retried.groups[0].why, None);
-    bench.until(|view| view.groups[0].state == GroupState::Done);
+    let view = bench.until(|view| {
+        view.groups[0].state == GroupState::Done && view.groups[2].state == GroupState::WriterFailed
+    });
+    assert_eq!(
+        view.groups[2].why.as_deref(),
+        Some("The writer's answer held no JSON")
+    );
+    assert_eq!(bench.asked_of("zones").len(), 1);
+    // A Redraft this part after the zone group is appended, so the zone group keeps its index, and its Retry reruns it alone.
+    // Its purpose has no flag, so its writer is asked as `writer-a`.
+    let view = bench.drafts.redraft(&bench.project(), "a").unwrap();
+    assert_eq!(view.groups.len(), 4);
+    bench.until(|view| view.groups[3].state == GroupState::Done);
+    bench.answer("zones", &zone_text("Serves b and c", "Y holds b and c."));
+    let view = bench.drafts.retry(&bench.project(), 2).unwrap();
+    assert_eq!(
+        (view.groups[2].zones.as_slice(), view.groups[2].state),
+        (["y".to_string()].as_slice(), GroupState::Writing)
+    );
+    let view = bench.until(|view| view.groups[2].state == GroupState::Done);
+    assert_eq!(view.verdicts["y"].verdict, "supported");
     // A reviewer that answers one purpose twice and the other never leaves that one without a verdict.
     bench.answer(
         "reviewer-b",
@@ -545,14 +876,17 @@ fn a_failed_group_is_kept_apart_and_retried_alone() {
         .map(|asked| asked["key"].as_str().unwrap().to_string())
         .collect();
     let count = |key: &str| asked.iter().filter(|each| *each == key).count();
+    // `writer-a` and `reviewer-a` also ran for the redraft.
     assert_eq!(
         [
             count("writer-a"),
             count("reviewer-a"),
             count("writer-b"),
-            count("reviewer-b")
+            count("reviewer-b"),
+            count("zones"),
+            count("reviewer-zones")
         ],
-        [2, 1, 1, 3]
+        [3, 2, 1, 3, 2, 1]
     );
     let refused = bench.drafts.retry(&bench.project(), 0);
     assert_eq!(refused.unwrap_err(), "That group has not failed");
@@ -594,7 +928,7 @@ fn redraft_this_part_rewrites_one_part_with_its_flag_then_checks_it_again() {
     let early = bench.drafts.accept(&bench.project(), None);
     assert_eq!(
         early.unwrap_err(),
-        "Accept unlocks once a reviewer has checked every part"
+        "Accept unlocks once a reviewer has checked every part and zone"
     );
     assert!(!bench.map_file().exists());
     assert_eq!(
@@ -714,12 +1048,29 @@ fn discard_mid_batch_stops_every_run_frees_the_slot_and_deletes_the_draft() {
     }
     // A new draft can start once the old one is gone.
     bench.release("writer-a");
+    bench.release("reviewer-b");
+    bench.answer("writer-a", &wrote(&["a"]));
+    bench.answer("reviewer-a", &judged(&[("a", "supported")]));
+    bench.hold("zones");
     assert!(
         bench
             .drafts
             .start(&bench.project(), Some(SKELETON.into()))
             .is_ok()
     );
+    // Discard while the zone run runs cancels it with the batch.
+    bench.until(|view| view.groups[2].state == GroupState::Writing);
+    assert_eq!(bench.asked_of("zones").len(), 1);
+    bench.drafts.discard(&bench.project()).unwrap();
+    assert_eq!(bench.view(), None);
+    let left: Vec<(String, RunState)> = bench
+        .runner
+        .runs(&main)
+        .runs
+        .into_iter()
+        .map(|run| (run.id, run.state))
+        .collect();
+    assert_eq!(left, [(later, RunState::Ended)]);
 }
 
 /// Claude Code's result on a usage limit, which the runner reads as a rate limit.
@@ -769,9 +1120,29 @@ fn a_limit_mid_batch_pauses_the_queues_keeps_the_landed_groups_and_retries_after
         runs.iter().map(|run| run.state).collect::<Vec<_>>(),
         [RunState::Queued]
     );
+    // The zone run waits for that writer, through the pause, then hits the limit itself: the queues pause again, and its
+    // retry waits for Resume too.
+    assert_eq!(view.groups[2].state, GroupState::Waiting);
+    fs::write(bench.root().join("answers/zones.json"), limited()).unwrap();
+    fs::write(bench.root().join("fail-zones"), "").unwrap();
     bench.runner.resume();
-    let view = bench.until(|view| view.ready);
+    let view = bench.until(|view| view.groups[2].state == GroupState::WriterFailed);
     assert_eq!(purpose_of(&view, "a"), "a does its job.");
+    let why = view.groups[2].why.clone().unwrap_or_default();
+    assert!(why.contains("usage or rate limit"), "{why}");
+    assert!(bench.runner.runs(&bench.main()).paused.is_some());
+    fs::remove_file(bench.root().join("fail-zones")).unwrap();
+    bench.answer("zones", &zone_text("Serves b and c", "Y holds b and c."));
+    let view = bench.drafts.retry(&bench.project(), 2).unwrap();
+    assert_eq!(view.groups[2].state, GroupState::Writing);
+    let queued = bench.runner.runs(&bench.main()).runs;
+    assert_eq!(
+        queued.iter().map(|run| run.state).collect::<Vec<_>>(),
+        [RunState::Queued]
+    );
+    bench.runner.resume();
+    bench.until(|view| view.ready);
+    assert_eq!(bench.asked_of("zones").len(), 2);
 }
 
 /// Kills the process group `pid` leads.
@@ -802,52 +1173,24 @@ fn a_restart_mid_batch_reads_the_draft_back_and_a_dead_runs_group_is_retryable()
         "b does its job."
     );
     assert_eq!(written["groups"][0]["state"], "writing");
-    let writer = written["groups"][0]["run"].as_str().unwrap().to_string();
-    let reviewer = written["groups"][1]["run"].as_str().unwrap().to_string();
-    let pid = |id: &str| {
-        let launch = fs::read_to_string(root.join("runs").join(id).join("launch.json")).unwrap();
-        serde_json::from_str::<serde_json::Value>(&launch).unwrap()["pid"]
-            .as_u64()
-            .unwrap()
-    };
-    let pids = [pid(&writer), pid(&reviewer)];
+    let pids = [bench.pid_of(0, &written), bench.pid_of(1, &written)];
 
     // plotkeeper stops; meanwhile the first writer dies and the second group's reviewer answers.
-    let Bench {
-        runner,
-        drafts,
-        changes,
-        _guard,
-        dir,
-        _repo,
-        work,
-    } = bench;
-    drop((runner, drafts, changes));
-    kill_group(pids[0]);
-    fs::remove_file(root.join("hold-reviewer-b")).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while pids.iter().any(|pid| alive(*pid)) {
-        assert!(Instant::now() < deadline, "the runs never ended");
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    std::thread::sleep(Duration::from_millis(200));
-
-    let (runner, drafts, changes) = open(&root, &work);
-    let bench = Bench {
-        runner,
-        drafts,
-        changes,
-        _guard,
-        dir,
-        _repo,
-        work,
-    };
+    let bench = bench.restarted(&pids, || {
+        kill_group(pids[0]);
+        fs::remove_file(root.join("hold-reviewer-b")).unwrap();
+    });
     // The draft reads back with its landed group, the reviewer's verdicts read at the pick-up, and the dead run's group failed.
     let view = bench.view().unwrap();
     assert_eq!(purpose_of(&view, "b"), "b does its job.");
+    // The zone group reads back waiting: a writer group has not landed.
     assert_eq!(
         states(&view),
-        [GroupState::WriterFailed, GroupState::Done],
+        [
+            GroupState::WriterFailed,
+            GroupState::Done,
+            GroupState::Waiting
+        ],
         "{view:?}"
     );
     assert_eq!(view.verdicts["c"].verdict, "overreach");
@@ -860,9 +1203,72 @@ fn a_restart_mid_batch_reads_the_draft_back_and_a_dead_runs_group_is_retryable()
     bench.answer("writer-a", &wrote(&["a"]));
     bench.answer("reviewer-a", &judged(&[("a", "supported")]));
     bench.release("writer-a");
+    // The retried writer's text landing starts the zone run.
+    bench.hold("zones");
     bench.drafts.retry(&bench.project(), 0).unwrap();
+    bench.until(|view| view.groups[2].state == GroupState::Writing);
+
+    // plotkeeper stops again, and the zone run dies meanwhile: its group fails, retryable by its index.
+    let written: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(bench.file()).unwrap()).unwrap();
+    let pids = [bench.pid_of(2, &written)];
+    let bench = bench.restarted(&pids, || kill_group(pids[0]));
+    let view = bench.view().unwrap();
+    assert_eq!(view.groups[2].state, GroupState::WriterFailed, "{view:?}");
+    assert_eq!(
+        view.groups[2].why.as_deref(),
+        Some("The writer's process went away before it finished")
+    );
+    bench.release("zones");
+    bench.drafts.retry(&bench.project(), 2).unwrap();
     let view = bench.until(|view| view.ready);
     assert_eq!(purpose_of(&view, "a"), "a does its job.");
+    assert_eq!(
+        zones(&view.map),
+        [zone("y", "Y", "Serves b and c", "Y holds b and c.")]
+    );
+}
+
+impl Bench {
+    /// The process id of the run of group `at` in the Map draft file `written`.
+    fn pid_of(&self, at: usize, written: &serde_json::Value) -> u64 {
+        let run = written["groups"][at]["run"].as_str().unwrap();
+        let launch = self.root().join("runs").join(run).join("launch.json");
+        let launch: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(launch).unwrap()).unwrap();
+        launch["pid"].as_u64().unwrap()
+    }
+
+    /// plotkeeper stops, `meanwhile` is done, and it starts again once the runs of `pids` have ended.
+    fn restarted(self, pids: &[u64], meanwhile: impl FnOnce()) -> Bench {
+        let Bench {
+            runner,
+            drafts,
+            changes,
+            _guard,
+            dir,
+            _repo,
+            work,
+        } = self;
+        drop((runner, drafts, changes));
+        meanwhile();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while pids.iter().any(|pid| alive(*pid)) {
+            assert!(Instant::now() < deadline, "the runs never ended");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        std::thread::sleep(Duration::from_millis(200));
+        let (runner, drafts, changes) = open(dir.path(), &work);
+        Bench {
+            runner,
+            drafts,
+            changes,
+            _guard,
+            dir,
+            _repo,
+            work,
+        }
+    }
 }
 
 fn alive(pid: u64) -> bool {

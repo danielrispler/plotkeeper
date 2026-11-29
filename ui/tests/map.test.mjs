@@ -414,22 +414,32 @@ test("Draft the map's time hint grows with the scan's part count", () => {
   for (const [parts, hint] of cases) assert.equal(draftTime(parts), hint, String(parts));
 });
 
-test("a Map draft's part stands where its latest group does, and the progress line counts the parts", () => {
-  const group = (parts, state, redraft = false) => ({ parts, state, why: null, redraft });
+test("a Map draft's part stands where its latest group does, a zone where the zone group does, and the progress line counts the parts and adds the zones' item", () => {
+  const group = (parts, state, redraft = false, zones = []) => ({ parts, zones, state, why: null, redraft });
   const verdict = (id, flag) => ({ id: `part:${id}/purpose`, verdict: flag, why: "", cites: [], flagged: flag !== "supported" });
-  // (groups, verdicts, each part's stage, the progress line): a redraft is the part's latest group, so it stands as that group does.
-  /** @type {[ReturnType<typeof group>[], Record<string, ReturnType<typeof verdict>>, string[], string][]} */
+  // (groups, verdicts, each part's stage, the progress line, zone web's stage): a redraft is the part's latest group, so it stands as that
+  // group does; the zone group (#855) holds no part, so a part never stands as it does, and while it is not done the line adds its item.
+  /** @type {[ReturnType<typeof group>[], Record<string, ReturnType<typeof verdict>>, string[], string, string?][]} */
   const cases = [
     [[group(["a", "b"], "writing"), group(["c"], "writing")], {}, ["writing", "writing", "writing"], "0 of 3 parts checked · 3 being written"],
     [[group(["a"], "done"), group(["b"], "checking"), group(["c"], "writer-failed")], { a: verdict("a", "supported") }, ["checked", "checking", "writer-failed"], "1 of 3 parts checked · 1 being checked · 1 failed"],
     [[group(["a", "b"], "done"), group(["c"], "reviewer-failed")], { a: verdict("a", "overreach"), b: verdict("b", "supported") }, ["flagged", "checked", "reviewer-failed"], "2 of 3 parts checked · 1 failed"],
     [[group(["a", "b", "c"], "done"), group(["b"], "writing", true)], { a: verdict("a", "supported"), c: verdict("c", "supported") }, ["checked", "redrafting", "checked"], "2 of 3 parts checked · 1 being written"],
     [[group(["a", "b", "c"], "done")], { a: verdict("a", "supported"), b: verdict("b", "supported"), c: verdict("c", "contradicted") }, ["checked", "checked", "flagged"], "3 of 3 parts checked"],
+    [[group(["a", "b"], "done"), group(["c"], "writing"), group([], "waiting", false, ["web"])], { a: verdict("a", "supported"), b: verdict("b", "supported") }, ["checked", "checked", "writing"], "2 of 3 parts checked · 1 being written · zones wait for their parts", "waiting"],
+    [[group(["a", "b"], "done"), group(["c"], "writer-failed"), group([], "waiting", false, ["web"])], { a: verdict("a", "supported"), b: verdict("b", "supported") }, ["checked", "checked", "writer-failed"], "2 of 3 parts checked · 1 failed · zones wait for their parts", "waiting"],
+    [[group(["a", "b", "c"], "checking"), group([], "writing", false, ["web"])], {}, ["checking", "checking", "checking"], "0 of 3 parts checked · 3 being checked · zones being written", "writing"],
+    [[group(["a", "b", "c"], "done"), group([], "checking", false, ["web"])], { a: verdict("a", "supported"), b: verdict("b", "supported"), c: verdict("c", "supported") }, ["checked", "checked", "checked"], "3 of 3 parts checked · zones being checked", "checking"],
+    [[group(["a", "b", "c"], "done"), group([], "writer-failed", false, ["web"])], { a: verdict("a", "supported"), b: verdict("b", "supported"), c: verdict("c", "supported") }, ["checked", "checked", "checked"], "3 of 3 parts checked · zones failed", "writer-failed"],
+    [[group(["a", "b", "c"], "done"), group([], "reviewer-failed", false, ["web"])], { a: verdict("a", "supported"), b: verdict("b", "supported"), c: verdict("c", "supported") }, ["checked", "checked", "checked"], "3 of 3 parts checked · zones failed", "reviewer-failed"],
+    [[group(["a", "b", "c"], "done"), group([], "done", false, ["web"])], { a: verdict("a", "supported"), b: verdict("b", "supported"), c: verdict("c", "supported"), web: verdict("web", "supported") }, ["checked", "checked", "checked"], "3 of 3 parts checked", "checked"],
+    [[group(["a", "b", "c"], "done"), group([], "done", false, ["web"])], { a: verdict("a", "supported"), b: verdict("b", "supported"), c: verdict("c", "supported"), web: { ...verdict("web", "overreach"), id: "zone:web/purpose" } }, ["checked", "checked", "checked"], "3 of 3 parts checked", "flagged"],
   ];
-  for (const [groups, verdicts, stages, line] of cases) {
+  for (const [groups, verdicts, stages, line, zone] of cases) {
     const draft = { map: "", groups, verdicts, not_written: [], ready: false, path: "/w/app/system-map.json", pr_muted: null };
     assert.deepEqual(["a", "b", "c"].map((id) => partStage(draft, id)), stages, JSON.stringify(groups));
     assert.equal(draftProgress(draft, ["a", "b", "c"]), line, JSON.stringify(groups));
+    if (zone) assert.equal(partStage(draft, "web"), zone, JSON.stringify(groups));
   }
 });
 
@@ -458,12 +468,24 @@ test("the loose files are offered by top-level folder, a folder with no code sug
   assert.deepEqual(ignoredFolders({ map: JSON.stringify({ parts: [] }), ignore_candidates: [] }), []);
 });
 
-test("the copy-prompt carries the skeleton and says where to write the map and which check to pass", () => {
-  const skeleton = JSON.stringify({ version: 2, parts: [{ id: "app", paths: ["src/app/"] }], links: [] });
-  const prompt = scanPrompt(skeleton);
-  assert.ok(prompt.includes(JSON.stringify(JSON.parse(skeleton), null, 2)), prompt);
-  assert.match(prompt, /system-map\.json at the root of this repository's main checkout/);
-  assert.match(prompt, /`npx plotkeeper map check`[^.]*until it passes/);
+test("the copy-prompt carries the skeleton, says where to write the map and which check to pass, and asks for the zones' text when it has zones", () => {
+  const flat = { version: 2, parts: [{ id: "app", paths: ["src/app/"] }], links: [] };
+  // A Split made a zone (spec #855): its caption and purpose are the placeholders, written from its parts.
+  const zoned = { ...flat, parts: [{ id: "core", paths: ["src/lib/core/"], zone: "lib" }, { id: "net", paths: ["src/lib/net/"], zone: "lib" }], zones: [{ id: "lib", name: "Lib", caption: "Not yet described", purpose: "Not yet described." }] };
+  const zoneAsk = /For each zone, write a caption of a few words and a purpose of one or two sentences from its parts' names and purposes/;
+  /** @type {[string, object, boolean][]} (case, skeleton, asks for the zones' text) */
+  const cases = [
+    ["no zones", flat, false],
+    ["a zone", zoned, true],
+  ];
+  for (const [name, file, asks] of cases) {
+    const skeleton = JSON.stringify(file);
+    const prompt = scanPrompt(skeleton);
+    assert.ok(prompt.includes(JSON.stringify(JSON.parse(skeleton), null, 2)), name);
+    assert.match(prompt, /system-map\.json at the root of this repository's main checkout/, name);
+    assert.match(prompt, /`npx plotkeeper map check`[^.]*until it passes/, name);
+    assert.equal(zoneAsk.test(prompt), asks, `${name}: ${prompt}`);
+  }
 });
 
 // Zones (spec #834, ticket #839): a part names its zone by id; the map's `zones` list says which zones there are.
