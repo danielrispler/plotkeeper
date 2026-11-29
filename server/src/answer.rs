@@ -13,7 +13,7 @@ use std::{
     path::{Path, PathBuf},
     sync::Mutex,
 };
-use studio_core::{AskState, Source};
+use studio_core::{AskState, AskedCallRef, Session};
 use studio_hook::answer;
 
 pub fn data() -> Result<PathBuf, String> {
@@ -127,7 +127,9 @@ pub fn answer(studio: &studio_core::Studio, reply: Reply) -> Result<(), String> 
 
 /// `answer` in the data folder `data`. It refuses once the core saw the ask's block close (#892), so a late page
 /// answer neither lands nor overwrites what was chosen: "Answered in the terminal". An answer in the sub-second gap
-/// before the block closes is still written, and may be recorded as the card's.
+/// before the block closes is still written, and may be recorded as the card's. It refuses too once the ask is gone,
+/// its hook ended, so no answer is left with no one to take it. The hook removes its ask before it logs a card answer,
+/// so a block closed on the card is never refused here: its ask is gone first.
 fn answer_in(data: &Path, studio: &studio_core::Studio, reply: Reply) -> Result<(), String> {
     let Reply {
         session,
@@ -144,12 +146,12 @@ fn answer_in(data: &Path, studio: &studio_core::Studio, reply: Reply) -> Result<
     if !answer::is_file_safe(&nonce) {
         return Err("not a request's nonce".into());
     }
-    if let Some(closed) = closed(data, studio, &session, &nonce) {
-        return Err(match closed {
-            Source::Terminal => "Answered in the terminal",
-            Source::Card => "Answered on the card",
-        }
-        .into());
+    let Some(ask) = read_ask(data, &session, &nonce) else {
+        return Err("plotkeeper stopped waiting: answer in the terminal".into());
+    };
+    let state = studio.session(&session).map(|s| ask_state(s, &ask));
+    if matches!(state, Some(AskState::Closed(_))) {
+        return Err("Answered in the terminal".into());
     }
     let mut reply = json!({ "nonce": nonce });
     if let Some(answers) = answers {
@@ -168,19 +170,21 @@ fn answer_in(data: &Path, studio: &studio_core::Studio, reply: Reply) -> Result<
         .map_err(|e| e.to_string())
 }
 
-/// Where the block of `session`'s ask `nonce` closed, `None` while it is open, not seen yet or the ask is gone.
-fn closed(data: &Path, studio: &studio_core::Studio, session: &str, nonce: &str) -> Option<Source> {
+/// `session`'s ask `nonce` as its hook wrote it, `None` once it is gone.
+fn read_ask(data: &Path, session: &str, nonce: &str) -> Option<Value> {
     let text = fs::read_to_string(answer::ask_file(data, session, nonce)).ok()?;
-    let ask: Value = serde_json::from_str(&text).ok()?;
-    let tool = ask["tool_name"].as_str().unwrap_or_default();
-    let (input, agent) = (&ask["tool_input"], ask["agent_id"].as_str());
-    // A block on the same call that closed before the ask is an earlier call's (#897).
-    let asked = ask["asked_ms"].as_u64().unwrap_or(0);
-    let state = (studio.session(session)?).ask_state_since(tool, input, agent, asked);
-    match state {
-        AskState::Closed(source) => Some(source),
-        _ => None,
-    }
+    serde_json::from_str(&text).ok()
+}
+
+/// Where `ask`, as its hook wrote it, stands in `session` (#892): its call by tool, input and agent, since it was
+/// asked, so a block on the same call that closed before is an earlier call's (#897).
+pub(crate) fn ask_state(session: &Session, ask: &Value) -> AskState {
+    let call = AskedCallRef {
+        tool: ask["tool_name"].as_str().unwrap_or_default(),
+        input: &ask["tool_input"],
+        agent: ask["agent_id"].as_str(),
+    };
+    session.ask_state(call, ask["asked_ms"].as_u64().unwrap_or(0))
 }
 
 #[cfg(test)]
@@ -314,7 +318,8 @@ mod tests {
         let call = json!({ "tool_name": "ExitPlanMode", "tool_use_id": "toolu_plan",
             "tool_input": input.clone(), "prompt_id": "p-1" });
         studio.apply(&line("PreToolUse", 3_000, call.clone()));
-        let ask = json!({ "nonce": "n1", "tool_name": "ExitPlanMode", "tool_input": input });
+        let ask = json!({ "nonce": "n1", "tool_name": "ExitPlanMode", "tool_input": input,
+            "asked_ms": 3_500 });
         answer::write_private(&answer::ask_file(data.path(), "s1", "n1"), &ask).unwrap();
         let reply = |reply: Value| -> super::Reply {
             let mut reply = reply;
@@ -367,6 +372,36 @@ mod tests {
         reply.nonce = "n2".into();
         assert_eq!(super::answer_in(data.path(), &studio, reply), Ok(()));
         assert!(answer::answer_file(data.path(), "s1", "n2").exists());
+
+        // Its hook ended, so its ask is gone: refused, and no answer is left behind for no one.
+        std::fs::remove_file(answer::answer_file(data.path(), "s1", "n2")).unwrap();
+        std::fs::remove_file(answer::ask_file(data.path(), "s1", "n2")).unwrap();
+        let reply = json!({ "session": "s1", "nonce": "n2", "decision": "allow", "mode": "auto" });
+        let gone = super::answer_in(data.path(), &studio, serde_json::from_value(reply).unwrap());
+        assert_eq!(
+            gone,
+            Err("plotkeeper stopped waiting: answer in the terminal".into())
+        );
+        assert!(!answer::answer_file(data.path(), "s1", "n2").exists());
+    }
+
+    /// #892: the page's mode passes through the hook's `PlanMode` into the answer file and the `StudioAnswer` line,
+    /// which the core reads as its own `PlanMode`; the two name each mode alike.
+    #[test]
+    fn the_hooks_plan_modes_are_the_cores() {
+        use studio_core::PlanMode as Core;
+        let modes = [
+            (answer::PlanMode::Auto, Core::Auto, "auto"),
+            (answer::PlanMode::Review, Core::Review, "review"),
+        ];
+        for (hook, core, name) in modes {
+            assert_eq!(json!(hook), json!(name), "the hook writes {name}");
+            assert_eq!(
+                serde_json::from_value::<Core>(json!(hook)).ok(),
+                Some(core),
+                "the core reads {name}"
+            );
+        }
     }
 
     #[test]

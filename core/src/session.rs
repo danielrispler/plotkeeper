@@ -411,6 +411,17 @@ pub struct Decision {
     pub message: Option<String>,
 }
 
+impl Decision {
+    /// The call it decided, as an ask names it.
+    pub(crate) fn asked(&self) -> AskedCallRef<'_> {
+        AskedCallRef {
+            tool: &self.tool,
+            input: &self.input,
+            agent: self.agent.as_deref(),
+        }
+    }
+}
+
 /// A Bash command auto mode blocked, as a card on its session's view (danielrispler/plotkeeper#170).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BlockedCommand {
@@ -494,6 +505,14 @@ pub struct AskedCall {
     pub agent: Option<String>,
 }
 
+/// A call an ask names, borrowed: its tool, its input and the subagent that asks (`None` for the session's own agent).
+#[derive(Clone, Copy, Debug)]
+pub struct AskedCallRef<'a> {
+    pub tool: &'a str,
+    pub input: &'a Value,
+    pub agent: Option<&'a str>,
+}
+
 /// Where an ask's call stands in the core (#892), by `Session::ask_state`: what the server's asks pass and the
 /// `answer` command read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -513,23 +532,28 @@ pub enum AskState {
 const CLOSED_KEPT: usize = 16;
 
 impl AskedCall {
-    /// Whether it is `tool`'s call with `input` by `agent`: a plan by its text and a question by its questions, so a
-    /// field one event carries and another lacks (`planFilePath` at the permission request) can't break the match
-    /// (#892); any other call by its whole input.
-    pub(crate) fn asks(&self, tool: &str, input: &Value, agent: Option<&str>) -> bool {
-        same_call(
-            (&self.tool, &self.input, self.agent.as_deref()),
-            (tool, input, agent),
-        )
+    /// It, borrowed.
+    pub fn as_ref(&self) -> AskedCallRef<'_> {
+        AskedCallRef {
+            tool: &self.tool,
+            input: &self.input,
+            agent: self.agent.as_deref(),
+        }
     }
 }
 
-/// Whether two (tool, input, agent) name the same call, as `AskedCall::asks` matches them.
-fn same_call(a: (&str, &Value, Option<&str>), b: (&str, &Value, Option<&str>)) -> bool {
-    a.0 == b.0 && a.2 == b.2 && asked(a.0, a.1) == asked(b.0, b.1)
+impl AskedCallRef<'_> {
+    /// Whether it names the same call as `other`: a plan by its text and a question by its questions, so a field one
+    /// event carries and another lacks (`planFilePath` at the permission request) can't break the match (#892); any
+    /// other call by its whole input; always with its tool and agent.
+    pub(crate) fn same(self, other: AskedCallRef<'_>) -> bool {
+        self.tool == other.tool
+            && self.agent == other.agent
+            && asked(self.tool, self.input) == asked(other.tool, other.input)
+    }
 }
 
-/// The part of `tool`'s input that names its call for `AskedCall::asks`.
+/// The part of `tool`'s input that names its call for `AskedCallRef::same`.
 fn asked<'a>(tool: &str, input: &'a Value) -> &'a Value {
     match tool {
         crate::claude::PLAN_TOOL => &input["plan"],
@@ -1575,26 +1599,10 @@ impl Session {
         !self.blocks.is_empty()
     }
 
-    /// Where the call an ask names stands: `tool`'s call with `input` by `agent` (`None` for its own agent), matched
-    /// as `Block::asks` matches it (#892).
-    pub fn ask_state(&self, tool: &str, input: &Value, agent: Option<&str>) -> AskState {
-        self.ask_state_since(tool, input, agent, 0)
-    }
-
-    /// [`Session::ask_state`] for an ask written at `asked_ms`: a block on the same call that closed before then is
-    /// an earlier call's, so the ask's own block is not seen yet (#892).
-    pub fn ask_state_since(
-        &self,
-        tool: &str,
-        input: &Value,
-        agent: Option<&str>,
-        asked_ms: u64,
-    ) -> AskState {
-        let open = self
-            .blocks
-            .iter()
-            .rev()
-            .find(|w| w.asks(tool, input, agent));
+    /// Where the call an ask written at `asked_ms` names stands, matched as `Block::asks` matches it (#892). A block
+    /// on the same call that closed before the ask is an earlier call's, so the ask's own block is not seen yet.
+    pub fn ask_state(&self, call: AskedCallRef<'_>, asked_ms: u64) -> AskState {
+        let open = self.blocks.iter().rev().find(|w| w.asks(call));
         if let Some(block) = open {
             return if block.stopped {
                 AskState::StoppedWaiting
@@ -1603,7 +1611,7 @@ impl Session {
             };
         }
         let mut closed = self.closed.iter().rev();
-        match closed.find(|c| c.at >= asked_ms && c.call.asks(tool, input, agent)) {
+        match closed.find(|c| c.at >= asked_ms && c.call.as_ref().same(call)) {
             Some(closed) => AskState::Closed(closed.source),
             None => AskState::Unseen,
         }
@@ -1618,9 +1626,9 @@ impl Session {
         let calls: Vec<AskedCall> = gone.map(Block::call).collect();
         for call in calls {
             let decisions = self.decisions.get(decided..).unwrap_or_default();
-            let card = decisions.iter().any(|d| {
-                d.source == Source::Card && call.asks(&d.tool, &d.input, d.agent.as_deref())
-            });
+            let card = decisions
+                .iter()
+                .any(|d| d.source == Source::Card && call.as_ref().same(d.asked()));
             let source = if card { Source::Card } else { Source::Terminal };
             self.closed.push(Closed { call, source, at });
         }
@@ -1793,10 +1801,14 @@ impl Block {
         }
     }
 
-    /// Whether it is a block on the call an ask names (`AskedCall::asks`).
-    pub(crate) fn asks(&self, tool: &str, input: &Value, agent: Option<&str>) -> bool {
-        let own = (self.tool.as_str(), &self.input, self.agent.as_deref());
-        self.cause == Cause::Call && same_call(own, (tool, input, agent))
+    /// Whether it is a block on the call an ask names (`AskedCallRef::same`).
+    pub(crate) fn asks(&self, call: AskedCallRef<'_>) -> bool {
+        let own = AskedCallRef {
+            tool: &self.tool,
+            input: &self.input,
+            agent: self.agent.as_deref(),
+        };
+        self.cause == Cause::Call && own.same(call)
     }
 
     /// Whether it is the same block as `other`, which an event may since have changed.

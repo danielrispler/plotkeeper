@@ -694,8 +694,12 @@ fn an_asks_call_is_unseen_then_open_then_stopped_waiting_or_closed_by_the_card_o
     for (case, ask, log, expected) in cases {
         let studio = Studio::replayed(&log);
         let ask: serde_json::Value = serde_json::from_str(ask).unwrap();
-        let tool = ask["tool_name"].as_str().unwrap();
-        let state = (studio.session(asker).unwrap()).ask_state(tool, &ask["tool_input"], None);
+        let call = studio_core::AskedCallRef {
+            tool: ask["tool_name"].as_str().unwrap(),
+            input: &ask["tool_input"],
+            agent: None,
+        };
+        let state = (studio.session(asker).unwrap()).ask_state(call, 0);
         assert_eq!(state, expected, "{case}");
     }
 }

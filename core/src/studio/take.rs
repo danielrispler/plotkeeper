@@ -615,7 +615,7 @@ impl Take<'_> {
             Happened::WaitEnded { tool } => {
                 let agent = event.agent_id.as_deref();
                 let blocks = self.session.blocks.iter_mut();
-                let waited = blocks.filter(|w| w.asks(&tool.name, &tool.input, agent));
+                let waited = blocks.filter(|w| w.asks(tool.asked_by(agent)));
                 waited.for_each(|w| w.stopped = true);
             }
             Happened::ToolEnd { tool, failed, .. } => self.tool_end(tool, *failed),
@@ -1079,7 +1079,7 @@ impl Take<'_> {
     fn decided_on_card(&mut self, tool: &Tool, call_id: &str, answer: &Value) {
         let session = &mut *self.session;
         let agent = self.event.agent_id.as_deref();
-        let decided = |w: &Block| w.asks(&tool.name, &tool.input, agent);
+        let decided = |w: &Block| w.asks(tool.asked_by(agent));
         if let Some(block) = session.blocks.iter().find(|w| decided(w)) {
             let call = block.calls.first().map(|(call, _)| call.clone());
             session.decisions.push(Decision {
@@ -1104,7 +1104,7 @@ impl Take<'_> {
         let session = &mut *self.session;
         let agent = self.event.agent_id.as_deref();
         let mut blocks = session.blocks.iter();
-        let block = blocks.find(|w| w.asks(&tool.name, &tool.input, agent));
+        let block = blocks.find(|w| w.asks(tool.asked_by(agent)));
         let call = block
             .and_then(|w| w.calls.first())
             .map(|(call, _)| call.as_str());

@@ -209,6 +209,15 @@ impl Tool {
     pub(crate) fn asks(&self) -> bool {
         matches!(self.kind, ToolKind::Question | ToolKind::Plan)
     }
+
+    /// Its call by `agent` (`None` for the session's own), as an ask names it.
+    pub(crate) fn asked_by<'a>(&'a self, agent: Option<&'a str>) -> crate::AskedCallRef<'a> {
+        crate::AskedCallRef {
+            tool: &self.name,
+            input: &self.input,
+            agent,
+        }
+    }
 }
 
 /// A spawn's response: the child it started.

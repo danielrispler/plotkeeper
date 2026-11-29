@@ -62,7 +62,8 @@ fn ask(nonce: &'static str, call: (&str, Value), at: u64) -> (&'static str, Valu
     (nonce, ask)
 }
 
-/// Each case's lines, read before the pass, and its asks; the pass leaves the asks `kept` and removes the others.
+/// Each case's lines, read before the pass, its asks and the nonces with an answer file beside them; the pass leaves the
+/// asks `kept` and the answers `answers_kept`, and removes the others: an answer whose ask is gone has no hook to take it.
 #[test]
 fn the_pass_removes_an_ask_only_once_its_block_opened_and_closed() {
     struct Case {
@@ -70,61 +71,91 @@ fn the_pass_removes_an_ask_only_once_its_block_opened_and_closed() {
         lines: Vec<String>,
         asks: Vec<(&'static str, Value)>,
         kept: Vec<&'static str>,
+        answered: Vec<&'static str>,
+        answers_kept: Vec<&'static str>,
     }
+    let case = |name, lines, asks, kept| Case {
+        name,
+        lines,
+        asks,
+        kept,
+        answered: vec![],
+        answers_kept: vec![],
+    };
     let cases = [
-        Case {
-            name: "a plan answered in the terminal",
-            lines: vec![starts(plan(), "p1", 2_000), ends(plan(), "p1", 5_000)],
-            asks: vec![ask("n1", plan(), 2_100)],
-            kept: vec![],
-        },
-        Case {
-            name: "a plan that waits",
-            lines: vec![starts(plan(), "p1", 2_000)],
-            asks: vec![ask("n1", plan(), 2_100)],
-            kept: vec!["n1"],
-        },
-        Case {
-            name: "a plan whose PreToolUse, from an async hook, has not landed",
-            lines: vec![],
-            asks: vec![ask("n1", plan(), 2_100)],
-            kept: vec!["n1"],
-        },
-        Case {
-            name: "a plan whose turn ended",
-            lines: vec![starts(plan(), "p1", 2_000), line("Stop", 5_000, json!({}))],
-            asks: vec![ask("n1", plan(), 2_100)],
-            kept: vec![],
-        },
-        Case {
-            name: "a permission answered in the terminal",
-            lines: vec![
+        case(
+            "a plan answered in the terminal",
+            vec![starts(plan(), "p1", 2_000), ends(plan(), "p1", 5_000)],
+            vec![ask("n1", plan(), 2_100)],
+            vec![],
+        ),
+        case(
+            "a plan that waits",
+            vec![starts(plan(), "p1", 2_000)],
+            vec![ask("n1", plan(), 2_100)],
+            vec!["n1"],
+        ),
+        case(
+            "a plan whose PreToolUse, from an async hook, has not landed",
+            vec![],
+            vec![ask("n1", plan(), 2_100)],
+            vec!["n1"],
+        ),
+        case(
+            "a plan whose turn ended",
+            vec![starts(plan(), "p1", 2_000), line("Stop", 5_000, json!({}))],
+            vec![ask("n1", plan(), 2_100)],
+            vec![],
+        ),
+        case(
+            "a permission answered in the terminal",
+            vec![
                 starts(bash(), "b1", 2_000),
                 asks_permission(bash(), 2_050),
                 ends(bash(), "b1", 5_000),
             ],
-            asks: vec![ask("n1", bash(), 2_100)],
-            kept: vec![],
-        },
-        Case {
-            name: "of two asks, the one whose block closed",
-            lines: vec![
+            vec![ask("n1", bash(), 2_100)],
+            vec![],
+        ),
+        case(
+            "of two asks, the one whose block closed",
+            vec![
                 starts(plan(), "p1", 2_000),
                 starts(question(), "q1", 2_200),
                 ends(question(), "q1", 5_000),
             ],
-            asks: vec![ask("n1", plan(), 2_100), ask("n2", question(), 2_300)],
-            kept: vec!["n1"],
-        },
-        Case {
-            name: "a call asked again whose new block has not landed, the earlier one closed",
-            lines: vec![
+            vec![ask("n1", plan(), 2_100), ask("n2", question(), 2_300)],
+            vec!["n1"],
+        ),
+        case(
+            "a call asked again whose new block has not landed, the earlier one closed",
+            vec![
                 starts(bash(), "b1", 2_000),
                 asks_permission(bash(), 2_050),
                 ends(bash(), "b1", 5_000),
             ],
-            asks: vec![ask("n2", bash(), 6_000)],
-            kept: vec!["n2"],
+            vec![ask("n2", bash(), 6_000)],
+            vec!["n2"],
+        ),
+        Case {
+            answered: vec!["n1"],
+            answers_kept: vec!["n1"],
+            ..case(
+                "a waiting plan's answer, not taken yet",
+                vec![starts(plan(), "p1", 2_000)],
+                vec![ask("n1", plan(), 2_100)],
+                vec!["n1"],
+            )
+        },
+        Case {
+            answered: vec!["n1", "n2"],
+            answers_kept: vec![],
+            ..case(
+                "answers whose hook ended: one with its ask gone, one whose block closed",
+                vec![starts(plan(), "p1", 2_000), ends(plan(), "p1", 5_000)],
+                vec![ask("n2", plan(), 2_100)],
+                vec![],
+            )
         },
     ];
     for case in cases {
@@ -140,6 +171,12 @@ fn the_pass_removes_an_ask_only_once_its_block_opened_and_closed() {
             answer::write_private(&answer::ask_file(data.path(), SESSION, nonce), ask).unwrap();
         }
 
+        for nonce in &case.answered {
+            let answer = json!({ "nonce": nonce, "decision": "allow", "mode": "auto" });
+            answer::write_private(&answer::answer_file(data.path(), SESSION, nonce), &answer)
+                .unwrap();
+        }
+
         studio_server::asks::pass(data.path(), &studio);
 
         let kept: Vec<&str> = (case.asks.iter())
@@ -147,5 +184,9 @@ fn the_pass_removes_an_ask_only_once_its_block_opened_and_closed() {
             .filter(|nonce| answer::ask_file(data.path(), SESSION, nonce).exists())
             .collect();
         assert_eq!(kept, case.kept, "{}", case.name);
+        let answers_kept: Vec<&str> = (case.answered.iter().copied())
+            .filter(|nonce| answer::answer_file(data.path(), SESSION, nonce).exists())
+            .collect();
+        assert_eq!(answers_kept, case.answers_kept, "{}: answers", case.name);
     }
 }
