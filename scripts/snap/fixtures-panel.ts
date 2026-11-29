@@ -590,6 +590,8 @@ export const mapPanelSettings = (): Fixture =>
       if (!panelOpen() || panel.querySelector(".panel-title")?.textContent !== "Settings") return log("snap:fail the gear did not open Settings in the left panel");
       if (document.getElementById("settings-button").ariaPressed !== "true") log("snap:fail the gear does not show pressed");
       if (!panel.querySelector("#writers #writer-pick")) log("snap:fail the Settings panel does not hold the writer section");
+      if (!panel.querySelector("#switchboard #open-files-in")) log("snap:fail the Settings panel does not hold the Switchboard section");
+      if (!panel.querySelector("#switchboard .switchboard-snippet")?.textContent.includes("plotkeeper statusline")) log("snap:fail the Switchboard section does not show the status-line snippet");
       document.getElementById("settings-button").click();
       await wait(200);
       if (panelOpen()) log("snap:fail the gear again did not close Settings");
@@ -846,7 +848,7 @@ const heldSheet = (() => {
   shell.purpose = "The program that holds the state, follows the event log and serves the page on 127.0.0.1.";
   shell.holds = [
     { name: "Serving the page", text: "The built page, a POST route per command and one event stream, behind a token, a cookie and a Host check.", paths: ["src-tauri/src/web.rs", "src-tauri/src/api.rs"] },
-    { name: "The read loop", text: "Follows the event log and sends what changed to the page.", paths: ["src-tauri/src/read_loop.rs"] },
+    { name: "The read loop", text: "Follows the event log and sends what changed to the page.", paths: ["src-tauri/src/read_loop.rs", "src-tauri/src/events/"] },
     { name: "The quiet log", text: "One line per thing you use, kept for the stop rules, with nothing shown." },
   ];
   return JSON.stringify(doc);
@@ -870,6 +872,11 @@ export const mapSheetHolds = (): Fixture =>
       const files = rows.map((row) => [...row.querySelectorAll(".sheet-held-files code")].map((code) => code.textContent));
       if (files[0].join() !== "src-tauri/src/web.rs,src-tauri/src/api.rs") log("snap:fail the first item's key files are " + files[0].join());
       if (files[2].length) log("snap:fail an item without paths shows key files");
+      // A file is a link that opens in the editor (ticket #883); a folder stays plain text.
+      const links = [...list.querySelectorAll(".sheet-held-files .path-link")].map((link) => link.textContent);
+      if (links.join() !== "src-tauri/src/web.rs↗,src-tauri/src/api.rs↗,src-tauri/src/read_loop.rs↗") log("snap:fail the held files' links are " + links.join());
+      if (rows[1].querySelector(".sheet-held-files > code")?.textContent !== "src-tauri/src/events/") log("snap:fail the folder is not plain text");
+      if (getComputedStyle(list.querySelector(".path-link")).textDecorationLine !== "underline") log("snap:fail a file link is not underlined");
       const notes = rows.map((row) => row.classList.contains("sheet-held-note"));
       if (notes.join() !== "false,false,true") log("snap:fail only the item without paths is a note: " + notes.join());
       if (rows[2].querySelector(".sheet-held-head")?.textContent !== "The quiet log · note") log("snap:fail the note's head is " + rows[2].querySelector(".sheet-held-head")?.textContent);

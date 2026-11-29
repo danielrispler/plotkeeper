@@ -10,6 +10,7 @@
 // the focus to the next toast, else back to where it was before it entered the toasts.
 
 import { cut, element, hint, pressable, text } from "./dom.js";
+import { jump, jumpLabel } from "./jump.js";
 import type { LayoutMode } from "./layout.js";
 import { sessionName } from "./list-model.js";
 import { setFocus, studio } from "./state.js";
@@ -170,8 +171,34 @@ export function showToast() {
     main.replaceChildren(cut(text("strong", name, "name")), ...(more ? [text("span", more, "count")] : []), cut(text("span", line, "line")));
     toast.dataset.say = toastSays([name, more, line]);
     hint(main, titled(studio.files.keymap, HOVERS.goToSession, "studio::NextNeedsYou"));
+    showJump(toast, main, shown.session);
   }
   stackToasts();
+}
+
+// Jump (spec #873, ticket #881): the session's "Open in <app>" beside the main button, made when the session has one and dropped when it
+// has none, so it follows the terminal while the toast is open. One button, kept so a redraw keeps the focus on it. It shows no key: the
+// jump key jumps the selected session, which never has the toast.
+let jumpButton: HTMLElement | null = null;
+let jumpTo = "";
+function showJump(toast: HTMLElement, main: HTMLElement, session: Session) {
+  const label = jumpLabel(session.terminal);
+  if (label === null) {
+    // A button that goes with the focus on it hands the focus to the toast's main button, not to the page.
+    const lost = jumpButton !== null && document.activeElement === jumpButton;
+    jumpButton?.remove();
+    if (lost) main.focus();
+    return;
+  }
+  jumpTo = session.id;
+  if (!jumpButton) {
+    jumpButton = pressable(text("button", "", "btn quiet small toast-jump"), null);
+    jumpButton.dataset.key = "toast-jump";
+    hint(jumpButton, "Bring this session's terminal to the front");
+    jumpButton.addEventListener("click", () => jump(jumpTo));
+  }
+  jumpButton.textContent = label;
+  if (jumpButton.parentNode !== toast) toast.insertBefore(jumpButton, toast.querySelector('[aria-label="Dismiss"]'));
 }
 
 // The ×: every block shown is dismissed, so the toast comes back only for a new one.

@@ -225,7 +225,7 @@ test("the Partial facts lines come from the stored facts, one per input, and non
   assert.deepEqual(partialFactsLines({ claim_error: "no answer" }, false), [{ line: "The claim check failed: no answer", files: [] }]);
 });
 
-test("See the code opens what the step quoted, with its source and no jump, as the page has no editor", async () => {
+test("See the code opens what the step quoted, with its source and no jump, as a quote has no file position", async () => {
   const { citeDrawer } = await import("../../dist/map-brief-model.js");
   const drawer = citeDrawer(step("Now", { h: "Delete keeps a live terminal", cites: [{ from: "ui/map.ts", quote: "const a = 1;" }, { from: "the PR body", quote: "Closes #5" }] }));
   assert.equal(drawer.title, "Delete keeps a live terminal");

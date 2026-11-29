@@ -22,6 +22,8 @@ import { decisionElement, questionElement } from "./questions.js";
 import { shortPaths } from "./paths.js";
 import { checkTime, counts, estimateText, times } from "./times.js";
 import { setCards, studio } from "./state.js";
+import { jump, jumpLabel } from "./jump.js";
+import { keysOf, titled } from "./keys.js";
 import { currentMap } from "./map.js";
 import { lightTurn, revealTurn, turnLit } from "./map-agents.js";
 import { OLD_TURN, oldTurn } from "./map-live.js";
@@ -52,11 +54,20 @@ export function startStory(selectSession: (id: string, agent: string | null) => 
   select = selectSession;
   // Brief and Decisions sit at the panel's foot, so each opens into view (spec #661, Q33).
   for (const id of ["brief-fold", "decisions"]) revealsOnOpen(element(id));
+  // The jump's hint, before a header shows it.
+  hintJump();
+  // A keymap read or saved after the header was drawn (on load `keymap.json` can come after the selection) moves the jump's key at once.
+  window.addEventListener("settings", () => {
+    const shown = studio.selection;
+    if (shown) showJump(shown.session);
+    else hintJump();
+  });
 }
 
 // The rail with no session selected: its header empty, its dock and its cleared decisions too.
 function clearView() {
   for (const id of ["state", "block", "mode", "mark", "session-name", "phase"]) element(id).textContent = "";
+  element("jump").hidden = true;
   showQuestions([]);
   showCleared([]);
   shownSession = null;
@@ -92,6 +103,27 @@ function showHeader(session: Session, agent: Subagent | null) {
   // (spec #582); #headline is no button, so its hint opens once #586's pointer path is in.
   const now = Date.now();
   hint(element("headline"), [estimate, ...times(session, stepSpan).map(([, draw]) => draw(now)), runsAt].filter(Boolean).join(" · "));
+  showJump(session);
+}
+
+// The jump's hint, with the key the keymap binds it to now.
+const hintJump = () => hint(element("jump"), titled(studio.files.keymap, "Bring this session's terminal to the front", "studio::JumpToTerminal"));
+
+// Jump (spec #873, ticket #880): "Open in <app>" with its key, as the keymap binds it now, drawn at each draw of the header, so it comes,
+// renames and goes as the session's terminal changes; none for a terminal whose app the core doesn't know, or off macOS.
+function showJump(session: Session) {
+  const button = element("jump");
+  const label = jumpLabel(session.terminal);
+  button.hidden = label === null;
+  if (label === null) return;
+  const keymap = studio.files.keymap;
+  const key = keysOf(keymap, "studio::JumpToTerminal")[0];
+  const kbd = key === undefined ? null : text("kbd", key);
+  // The key is in the hint too, so a screen reader hears the label alone.
+  kbd?.setAttribute("aria-hidden", "true");
+  button.replaceChildren(...(kbd ? [label, kbd] : [label]));
+  hintJump();
+  button.onclick = () => jump(session.id);
 }
 
 // The "⋯" menu's actions, for a session's own view.
@@ -596,7 +628,7 @@ function turnContent(session: Session, block: FeedTurn, now: Now | null): HTMLEl
   }
   // The evidence line, under the Headline: a running turn shows only a check that ended failed.
   if (turn && index !== null && hasEvidence(turn, session.capabilities)) {
-    const line = evidenceElement(session.id, index, turn, { only: session.state === "running" && now ? "failed" : "all" });
+    const line = evidenceElement(session, index, turn, { only: session.state === "running" && now ? "failed" : "all" });
     if (line) node.append(line);
   }
   if (turn) node.append(...turnMapNodes(session, turn, now !== null && index !== null));

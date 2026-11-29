@@ -22,7 +22,7 @@ const create = (inline: boolean) =>
       ...(inline ? { br: () => " " } : {}),
       html: ({ text, block }) => (block ? `<p>${escapeHtml(text)}</p>` : escapeHtml(text)),
       image: ({ text }) => escapeHtml(text),
-      // An `http(s)` link opens in a new tab; any other link, a file's included, is its text: the page has no editor to open it in.
+      // An `http(s)` link opens in a new tab; any other link, a file's included, is its text: an agent's Markdown names no checkout, so there is nothing to open it in (editor links are the page's own, `editor-link.ts`).
       link({ href, tokens }) {
         const inner = this.parser.parseInline(tokens);
         return !inline && /^https?:\/\//i.test(href) ? `<a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">${inner}</a>` : inner;

@@ -17,7 +17,8 @@ let modal = false;
 const timers = new Map();
 let nextTimer = 1;
 // The stand-in window: its timers alone.
-globalThis.window = /** @type {any} */ ({ setTimeout: (run) => {
+const invoked = [];
+globalThis.window = /** @type {any} */ ({ __TAURI__: { core: { invoke: async (command, args) => void invoked.push([command, args]) } }, setTimeout: (run) => {
     timers.set(nextTimer, run);
     return nextTimer++;
   }, clearTimeout: (id) => timers.delete(id) });
@@ -169,4 +170,41 @@ test("with no clipboard the copy toast holds the whole prompt to copy by hand, a
   assert.equal(button.hidden, false);
   runTimers();
   assert.equal(copy.matches(":popover-open"), true, "a prompt to copy by hand does not fade");
+});
+
+test("the needs-you toast carries the session's Open in <app> beside its main button, as the terminal comes and goes (#881)", async () => {
+  const herdr = { bundle: "dev.herdr.app", program: "ghostty", herdr: "t10y", app: "Herdr" };
+  const blocked = (terminal) => ({ ...asking("b", "Which branch?"), terminal });
+  const buttons = () => page.get("toast").find("button").map((b) => b.className.split(" ").find((c) => c.startsWith("toast-")) ?? b.getAttribute("aria-label"));
+  studio.selection = null;
+  studio.listed = [blocked(null)];
+  showToast();
+  assert.deepEqual(buttons(), ["toast-main", "Dismiss"], "no terminal, no button");
+  studio.listed = [blocked(herdr)];
+  showToast();
+  assert.deepEqual(buttons(), ["toast-main", "toast-jump", "Dismiss"]);
+  const jump = page.get("toast").find("button").find((b) => b.className.includes("toast-jump"));
+  // J jumps the selected session, which the toast never shows, so its button has no key cap and its hint names no key.
+  assert.equal(jump.textContent, "Open in Herdr");
+  assert.equal(jump.find("kbd").length, 0, "no key cap");
+  const jumpHint = page.get("hints").find("div").find((d) => d.getAttribute("id") === jump.getAttribute("interestfor"));
+  assert.equal(jumpHint?.textContent, "Bring this session's terminal to the front");
+  studio.listed = [blocked({ ...herdr, app: "Ghostty" })];
+  showToast();
+  assert.equal(jump.textContent, "Open in Ghostty", "it follows the terminal");
+  invoked.length = 0;
+  jump.listeners.click();
+  await new Promise((done) => setImmediate(done));
+  assert.deepEqual(invoked, [["jump", { session: "b" }]]);
+  assert.equal(page.get("toast").hidden, false, "the toast stays");
+  // The button goes while the keyboard's focus is on it: the focus moves to the toast's main button, never to the page.
+  const main = page.get("toast").find("button").find((b) => b.className.includes("toast-main"));
+  let focusedOn = null;
+  main.focus = () => (focusedOn = "main");
+  /** @type {any} */ (document).activeElement = jump;
+  studio.listed = [blocked({ ...herdr, app: null })];
+  showToast();
+  /** @type {any} */ (document).activeElement = null;
+  assert.equal(focusedOn, "main", "the focus was on the button that went");
+  assert.deepEqual(buttons(), ["toast-main", "Dismiss"], "the button goes with the app");
 });

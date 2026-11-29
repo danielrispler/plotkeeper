@@ -58,7 +58,7 @@ tauri([], () => null);
 /** @type {any} */ (globalThis.window).__TAURI__.event = { listen: async () => () => {} };
 const page = /** @type {any} */ (globalThis.window);
 Object.assign(page, { addEventListener() {} });
-startMap({ selectedProject: () => null, removeProject() {}, shown() {} });
+startMap({ selectedProject: () => null, removeProject() {}, shown() {}, select() {}, history() {} });
 startMapAgents({ sessions: () => liveSessions, select() {}, briefOpen: () => false, name: (s) => s.name, line: () => "editing", placed() {} });
 
 // Draws the map with the state, and settles the placement; gives the canvas.

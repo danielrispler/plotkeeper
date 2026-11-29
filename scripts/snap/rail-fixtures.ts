@@ -440,6 +440,32 @@ const hunkScript = `
   log("rail scrollTop " + at + " -> " + story.scrollTop);
   if (story.scrollTop !== at) log("snap:fail the rail's scrollTop moved from " + at + " to " + story.scrollTop);`;
 
+// #882: opens the evidence line and a file's hunk, and fails unless every file row has its own underlined "Open in editor ↗" under the
+// row's press, and pressing it leaves the hunk open.
+const editorLinksScript = `
+  const wait = () => new Promise((resolve) => setTimeout(resolve, 200));
+  const toggle = document.querySelector(".evidence-toggle");
+  if (!toggle) return log("snap:fail there is no evidence line");
+  toggle.click();
+  await wait();
+  const rows = [...toggle.parentElement.querySelectorAll(".evidence-file")];
+  if (!rows.length) return log("snap:fail the opened line has no file row");
+  for (const row of rows) {
+    const link = row.querySelector(".editor-link");
+    if (!link?.checkVisibility()) { log("snap:fail a file row has no Open in editor"); continue; }
+    if (link.textContent !== "Open in editor↗") log("snap:fail the link reads " + JSON.stringify(link.textContent));
+    if (!getComputedStyle(link).textDecorationLine.includes("underline")) log("snap:fail the link is not underlined");
+    if (link.closest(".evidence-fail")) log("snap:fail the link is inside the row's press");
+    const press = row.querySelector(".evidence-fail").getBoundingClientRect();
+    if (link.getBoundingClientRect().top < press.bottom - 0.5) log("snap:fail the link is not under the row's press");
+  }
+  rows[0].querySelector(".evidence-fail").click();
+  await wait();
+  rows[0].querySelector(".editor-link").click();
+  await wait();
+  const hunk = rows[0].querySelector(".evidence-hunk");
+  if (!hunk || hunk.hidden) log("snap:fail the link closed the file's hunk");`;
+
 // #131: opens the evidence line, then "Open full diff", and fails when the diff pane does not list a file with its hunk.
 const diffScript = `
   const wait = () => new Promise((resolve) => setTimeout(resolve, 300));
@@ -499,26 +525,6 @@ const whyNotImeScript = `
   if (asked.length !== 1) log("snap:fail a plain Enter after the composition asked " + asked.length + " time(s), not once");
   log("why-not ime ok");`;
 
-// `npm run snap:readme` (scripts/snap/readme.mjs): the README's rail crops. Each script scrolls the rail to its top, finds
-// its target (a missing one is a `snap:fail`) and logs `snap:crop x y width height`, the box in page pixels that the crop keeps.
-const cropScript = (setup: string, from: string, to: string) => `
-  const story = document.getElementById("story");
-  const wait = () => new Promise((resolve) => setTimeout(resolve, 200));
-  ${setup}
-  story.scrollTop = 0;
-  await wait();
-  const top = document.querySelector(${JSON.stringify(from)});
-  const bottom = document.querySelector(${JSON.stringify(to)});
-  if (!top || !bottom) return log("snap:fail the crop's target is missing: " + (top ? ${JSON.stringify(to)} : ${JSON.stringify(from)}));
-  const rail = story.getBoundingClientRect();
-  const start = top.getBoundingClientRect().top;
-  const end = bottom.getBoundingClientRect().bottom;
-  if (end - start < 40) return log("snap:fail the crop's target is empty");
-  log("snap:crop " + [rail.left, start - 8, story.clientWidth, end - start + 16].map(Math.round).join(" "));`;
-
-const readmeTurn = () => ({ ...build("your_turn"), snapScript: cropScript("", ".now-turn", ".now-turn .evidence-toggle") });
-const readmeWhere = () => ({ ...build("idle", { withBrief: true }), snapScript: cropScript("", "#banner", "#banner") });
-
 // #523: a Wait tip while running, the Intention box's last line under the step, set apart by a hair line, muted, one line ending in
 // "…" when cut, which scrolls in place on hover. The first tip of a fresh history teaches the palette, with its key from the keymap.
 const tipScript = `
@@ -559,15 +565,15 @@ const withLongChip = () => {
 };
 
 export const railFixtures = {
-  readmeTurn,
   railSubagentChip: withLongChip,
-  readmeWhere,
   railPlain: () => build("your_turn"),
   railDiff: () => ({ ...build("your_turn"), snapScript: diffScript }),
   railAsk: () => ({ ...build("your_turn"), snapScript: askScript([".evidence-file", ".evidence-check"]) }),
   railAskCheck: () => ({ ...build("your_turn"), snapScript: askScript([".evidence-check"]) }),
   railAskWhyNotIme: () => ({ ...build("your_turn"), snapScript: whyNotImeScript, realKeys: true, snapDone: "why-not ime ok" }),
   railHunk: () => ({ ...build("your_turn"), snapScript: hunkScript }),
+  // The session's project is saved: the server opens files only of a saved one, so only then are the links drawn.
+  railEditorLinks: () => ({ ...build("your_turn"), projects: [{ path: "/Users/danielrispler/work/plotkeeper", gone: false, temporary: false }], snapScript: editorLinksScript }),
   railMerged: () => {
     const fixture = build("your_turn");
     const files = fixture.selected.session.turns[4]?.files;

@@ -573,7 +573,18 @@ pub fn record_tree_within(folder: &Path, files: usize, bytes: u64) -> Option<(St
     let scratch = env::temp_dir().join(format!("plotkeeper-hook-{}-{call}.index", process::id()));
     // A copy of the real index keeps git's stat cache, so only changed files are hashed again.
     // Without the copy, `add` builds the index from scratch, only slower.
-    fs::copy(Path::new(&root).join(index), &scratch).ok();
+    // The copy keeps the index's mtime too, as git's racy-clean check reads it: an entry no older
+    // than the index is hashed again. With a fresh mtime, a same-size edit in the second of the last
+    // `add` would look clean and drop out of the tree (PR #926; macOS's copy keeps it, Linux's not).
+    let real = Path::new(&root).join(index);
+    if fs::copy(&real, &scratch).is_ok() {
+        let mtime = fs::metadata(&real).and_then(|m| m.modified());
+        let copy = fs::File::options().write(true).open(&scratch);
+        if let (Ok(mtime), Ok(copy)) = (mtime, copy) {
+            // Best effort: without it, `add` only trusts more of the stat cache.
+            copy.set_modified(mtime).ok();
+        }
+    }
     let added = git(Path::new(&root), &["add", "-A"], Some(&scratch));
     let tree = added.and_then(|_| git(Path::new(&root), &["write-tree"], Some(&scratch)));
     // Best effort: a file already gone is fine.
@@ -1531,6 +1542,34 @@ pub fn agent_pid(
         Some(command) if in_app(&command) || codex_daemon(&command) => None,
         _ => Some(agent),
     }
+}
+
+/// The variables `terminal` reads, by the key each goes under: the host app's bundle id, which macOS sets in every
+/// process an app starts (`dev.herdr.app` inside Herdr.app, whose `TERM_PROGRAM` is `ghostty`), the terminal's own
+/// name, the fallback where there is no app (an SSH session, Linux), and Herdr's id of the terminal (spec #873,
+/// "Recording the terminal").
+pub const TERMINAL_VARS: [(&str, &str); 3] = [
+    ("bundle", "__CFBundleIdentifier"),
+    ("program", "TERM_PROGRAM"),
+    ("herdr", "HC_TERMINAL_ID"),
+];
+
+/// The terminal the session runs in, as the hook records it in `studio_terminal`: each of `TERMINAL_VARS` that `var`
+/// gives set and non-empty, and `None` when none is. `pid` is the agent's process as the hook records it
+/// (`agent_pid`): where that is dropped, the hook runs in a process that outlives its sessions (an IDE app, Codex's
+/// shared daemon), whose environment is no session's terminal, so none is recorded either. It only reads the
+/// variables, so it adds no wait.
+pub fn terminal(
+    pid: Option<u32>,
+    var: impl Fn(&str) -> Option<String>,
+) -> Option<serde_json::Value> {
+    pid?;
+    let set = TERMINAL_VARS.iter().filter_map(|(key, name)| {
+        let value = var(name).filter(|v| !v.is_empty())?;
+        Some(((*key).to_owned(), serde_json::Value::from(value)))
+    });
+    let found: serde_json::Map<String, serde_json::Value> = set.collect();
+    (!found.is_empty()).then_some(found.into())
 }
 
 /// Whether `command` is Codex's `app-server` daemon, which runs the hooks of every Codex TUI session

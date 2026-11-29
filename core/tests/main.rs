@@ -39,6 +39,7 @@ mod sessions;
 mod subagent_log;
 mod subagents;
 mod summaries;
+mod terminal;
 mod times;
 mod turn_checks;
 mod turn_files;

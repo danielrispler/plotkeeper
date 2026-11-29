@@ -23,7 +23,12 @@ const LOG: &str = include_str!("../../core/tests/fixtures/two-sessions.jsonl");
 const NOW: u64 = 1_793_261_013_520 + 24 * 60 * 60 * 1000;
 const FIRST: &str = "c41d8e27-6a3f-4b90-8e15-2f7a9b0c3d64";
 const TOKEN: &str = "t0k3n";
-static ASSETS: &[(&str, &[u8])] = &[("index.html", b"<html>page</html>")];
+static ASSETS: &[(&str, &[u8])] = &[
+    ("index.html", b"<html>page</html>"),
+    ("app.js", b"page();"),
+    ("manifest.webmanifest", b"{}"),
+    ("icons/icon-192.png", b"png"),
+];
 
 struct NoEffects;
 impl Effects for NoEffects {
@@ -102,8 +107,9 @@ fn request(port: u16, method: &str, path: &str, host: &str, extra: &[&str], body
     }
 }
 
-fn cookie() -> String {
-    format!("Cookie: plotkeeper={TOKEN}")
+/// The page's cookie for the server on `port`: it is named by port, so another plotkeeper on another port can't overwrite it.
+fn cookie(port: u16) -> String {
+    format!("Cookie: plotkeeper-{port}={TOKEN}")
 }
 
 fn get(f: &Fixture, path: &str, extra: &[&str]) -> Reply {
@@ -113,7 +119,7 @@ fn get(f: &Fixture, path: &str, extra: &[&str]) -> Reply {
 
 fn post(f: &Fixture, command: &str, body: &str) -> Reply {
     let port = f.web.port();
-    let cookie = cookie();
+    let cookie = cookie(port);
     request(
         port,
         "POST",
@@ -124,12 +130,45 @@ fn post(f: &Fixture, command: &str, body: &str) -> Reply {
     )
 }
 
+/// Every path needs the cookie but the web app manifest and its icons, which Chrome fetches without credentials.
 #[test]
 fn a_request_without_the_cookie_is_refused() {
     let f = fixture();
-    assert_eq!(get(&f, "/", &[]).status, 403);
+    let port = f.web.port();
+    for (path, status, kind) in [
+        ("/", 403, None),
+        ("/index.html", 403, None),
+        ("/app.js", 403, None),
+        ("/events", 403, None),
+        ("/icons", 403, None),
+        (
+            "/manifest.webmanifest",
+            200,
+            Some("application/manifest+json"),
+        ),
+        ("/icons/icon-192.png", 200, Some("image/png")),
+        ("/icons/missing.png", 404, None),
+        ("/icons/../index.html", 404, None),
+    ] {
+        let reply = get(&f, path, &[]);
+        assert_eq!(reply.status, status, "{path}");
+        if let Some(kind) = kind {
+            assert!(
+                reply.head.contains(&format!("Content-Type: {kind}")),
+                "{path}: {}",
+                reply.head
+            );
+        }
+    }
     assert_eq!(post_without_cookie(&f).status, 403);
-    assert_eq!(get(&f, "/", &["Cookie: plotkeeper=wrong"]).status, 403);
+    for cookie in [
+        format!("Cookie: plotkeeper-{port}=wrong"),
+        // A cookie for another port's plotkeeper, and the name from before the cookie was named by port.
+        format!("Cookie: plotkeeper-{}={TOKEN}", port + 1),
+        format!("Cookie: plotkeeper={TOKEN}"),
+    ] {
+        assert_eq!(get(&f, "/", &[&cookie]).status, 403, "{cookie}");
+    }
 }
 
 fn post_without_cookie(f: &Fixture) -> Reply {
@@ -150,19 +189,24 @@ fn the_token_in_the_url_gives_the_cookie_and_leaves_the_url() {
     assert_eq!(get(&f, "/?token=wrong", &[]).status, 403);
     let reply = get(&f, &format!("/?token={TOKEN}"), &[]);
     assert_eq!(reply.status, 302);
-    assert!(
-        reply.head.contains(&format!("plotkeeper={TOKEN}")),
-        "{}",
-        reply.head
+    // It outlives the browser's session for 400 days, Chrome's cap, so an installed window opens after a restart.
+    let port = f.web.port();
+    let set = reply
+        .head
+        .lines()
+        .find_map(|l| l.strip_prefix("Set-Cookie: "))
+        .unwrap_or_else(|| panic!("no cookie: {}", reply.head));
+    assert_eq!(
+        set,
+        format!("plotkeeper-{port}={TOKEN}; HttpOnly; SameSite=Strict; Path=/; Max-Age=34560000")
     );
-    assert!(reply.head.contains("HttpOnly"));
     let location = reply
         .head
         .lines()
         .find(|l| l.to_lowercase().starts_with("location:"))
         .unwrap();
     assert!(!location.contains("token"), "{location}");
-    let page = get(&f, "/", &[&cookie()]);
+    let page = get(&f, "/", &[&cookie(f.web.port())]);
     assert_eq!(page.status, 200);
     assert_eq!(page.body, "<html>page</html>");
 }
@@ -171,7 +215,7 @@ fn the_token_in_the_url_gives_the_cookie_and_leaves_the_url() {
 fn a_host_other_than_the_servers_own_is_refused() {
     let f = fixture();
     let port = f.web.port();
-    let cookie = cookie();
+    let cookie = cookie(port);
     for host in [
         "evil.test",
         "127.0.0.1:1",
@@ -201,8 +245,8 @@ fn a_host_other_than_the_servers_own_is_refused() {
 #[test]
 fn a_post_from_another_origin_is_refused() {
     let f = fixture();
-    let cookie = cookie();
     let port = f.web.port();
+    let cookie = cookie(port);
     let reply = request(
         port,
         "POST",
@@ -289,7 +333,7 @@ fn an_event_reaches_a_subscriber_and_the_page_reports_its_focus() {
     write!(
         stream,
         "GET /events HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{}\r\n\r\n",
-        cookie()
+        cookie(port)
     )
     .unwrap();
     let mut lines = BufReader::new(stream).lines();
@@ -410,7 +454,7 @@ fn open_stream(port: u16) -> TcpStream {
     write!(
         stream,
         "GET /events HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{}\r\n\r\n",
-        cookie()
+        cookie(port)
     )
     .unwrap();
     let mut lines = BufReader::new(stream.try_clone().unwrap()).lines();
@@ -441,7 +485,7 @@ fn the_focus_a_closed_tab_reported_is_not_kept_while_another_tab_listens() {
 #[test]
 fn the_token_in_the_url_leaves_it_even_when_the_cookie_is_already_set() {
     let f = fixture();
-    let reply = get(&f, &format!("/?token={TOKEN}"), &[&cookie()]);
+    let reply = get(&f, &format!("/?token={TOKEN}"), &[&cookie(f.web.port())]);
     assert_eq!(reply.status, 302);
     let location = reply
         .head
@@ -467,7 +511,7 @@ fn the_page_is_served_with_a_policy_that_lets_no_frame_load_a_url() {
     // A micro-world's frame is a `srcdoc` page, which the policy allows; a frame that navigates itself to a network URL,
     // carrying what it read in the address, is refused (checked by hand in headless Chrome, 2026-11-24).
     let f = fixture();
-    let cookie = cookie();
+    let cookie = cookie(f.web.port());
     let page = get(&f, "/", &[&cookie]);
     assert_eq!(page.status, 200);
     let policy = page
@@ -656,7 +700,7 @@ fn a_start_folder_adds_its_repositorys_project() {
         "POST",
         "/api/register_folder",
         &format!("127.0.0.1:{port}"),
-        &["Cookie: plotkeeper=wrong"],
+        &[&format!("Cookie: plotkeeper-{port}=wrong")],
         &body,
     );
     assert_eq!(refused.status, 403);

@@ -126,6 +126,24 @@ export const listClearLanded = (): Fixture => ({
       log("cleared ok");`,
 });
 /**
+ * Frame mode (spec #893): \`await __snapFrame(holdMs)\` keeps the page as it is now as a frame that holds \`holdMs\` when the run has a frames
+ * folder (SNAP_FRAMES), and resolves at once, capturing nothing, when it has none. The demo draws two frames, a mark's colour changed between.
+ */
+export const snapFrames = (): Fixture => ({
+  ...base,
+  snapScript: `
+      const mark = Object.assign(document.createElement("div"), { textContent: "frame" });
+      mark.style.cssText = "position:fixed;top:0;left:0;padding:40px;background:#c33;color:#fff;font:32px sans-serif";
+      document.body.append(mark);
+      await __snapFrame(500);
+      mark.style.background = "#36c";
+      await __snapFrame(1500);
+      mark.remove();
+      log("frames ok");`,
+  snapDone: "frames ok", budget: 8000,
+});
+
+/**
  * Real keys (#454): \`await __snapKey(key)\` presses a key as Chrome's own input, so Tab moves focus and Esc closes a native popover, which a
  * synthetic KeyboardEvent does neither of. From the page's start, Tab reaches the page's first control and Shift+Tab leaves it; Enter
  * and Space press a focused button; the arrows reach the page as trusted keys; Esc closes an open popover.
@@ -191,16 +209,53 @@ export const whatsNewToast = (): Fixture => ({
   snapDone: "whats new ok",
 });
 /**
+ * The install line (#885): before Chrome says it can install (`beforeinstallprompt`) the top bar has none; after it, one quiet line with
+ * Install and ×. The screenshot is the line shown. Its presses are the page test's (`app-window.test.mjs`).
+ */
+export const installHint = (): Fixture => ({
+  ...list(),
+  contrast: true,
+  snapScript: `
+      const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+      const line = document.getElementById("install-hint");
+      if (!line.hidden) return log("snap:fail the install line shows before Chrome offers it");
+      await wait(300);
+      const first = Object.assign(new Event("beforeinstallprompt", { cancelable: true }), { prompt: async () => {} });
+      window.dispatchEvent(first);
+      await wait(50);
+      if (!first.defaultPrevented || line.hidden) return log("snap:fail the line did not show after the offer");
+      if (!line.textContent.startsWith("Install plotkeeper as an app: its own window and a Dock badge")) log("snap:fail the line says " + line.textContent);
+      const box = line.getBoundingClientRect();
+      if (box.height > 34) log("snap:fail the line is " + box.height + " px tall, over the bar's 34");
+      if (document.querySelector(".top").scrollWidth > document.querySelector(".top").clientWidth) log("snap:fail the bar overflows");
+      log("install hint ok");`,
+  snapDone: "install hint ok",
+});
+/** The port line (#885): the page is on a port other than 47800, so the top bar says an installed app window opens 47800. */
+export const portLine = (): Fixture => ({
+  ...list(),
+  portLine: true,
+  contrast: true,
+  snapScript: `
+      const line = document.getElementById("port-line");
+      if (line.hidden || line.textContent !== "plotkeeper is on port " + location.port + ": an installed app window opens 47800") return log("snap:fail the port line is " + line.hidden + " " + line.textContent);
+      log("port line ok");`,
+  snapDone: "port line ok",
+});
+/**
  * The toasts from the keyboard (#457): the needs-you, the note and the Clear toasts open at once in the Notifications region, apart.
  * A real press on Undo leaves the focus where it was. From the control before the region, a real Tab reaches each main action and
  * each ×; a real Enter on a × closes its toast and puts the focus on the next toast, and the last one hands it back. A modal dialog
  * holds the toasts back until it closes. A real Enter on the note and on the needs-you toast runs their action.
  */
 export const toastKeys = (): Fixture => {
-  const sessions = [...(list().sessions as Session[])];
+  // The needs-you toast's session has a terminal, so its toast carries "Open in Herdr" beside its main button (#881).
+  const herdr = { bundle: "dev.herdr.app", program: "ghostty", herdr: "t10y", app: "Herdr" };
+  const sessions = (list().sessions as Session[]).map((s) => (s.state === "needs_you" ? { ...s, terminal: herdr } : s));
   const blocked = { ...sessions[1], id: "s5" };
   return {
     ...list(),
+    sessions,
     select: { __by: "id", values: Object.fromEntries([...sessions, blocked].map((s) => [s.id, { session: s, agent: null }])) },
     snapScript: `
       const wait = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -220,6 +275,8 @@ export const toastKeys = (): Fixture => {
       const boxes = ["toast", "note-toast", "clear-toast"].map((id) => byId(id).getBoundingClientRect());
       const apart = (a, b) => a.bottom <= b.top || b.bottom <= a.top || a.right <= b.left || b.right <= a.left;
       if (!apart(boxes[0], boxes[1]) || !apart(boxes[0], boxes[2]) || !apart(boxes[1], boxes[2])) log("snap:fail two toasts overlap: " + boxes.map((b) => [b.left, b.top, b.right, b.bottom].map(Math.round)).join(" | "));
+      const [main, jumpBox, close] = ["toast-main", "toast-jump", "[aria-label=Dismiss]"].map((c) => byId("toast").querySelector(c[0] === "[" ? c : "." + c)?.getBoundingClientRect());
+      if (!jumpBox || !(main.right <= jumpBox.left + 0.5 && jumpBox.right <= close.left + 0.5) || jumpBox.top < boxes[0].top || jumpBox.bottom > boxes[0].bottom) log("snap:fail the toast's jump is not between its main button and its ×: " + [main.right, jumpBox?.left, jumpBox?.right, close.left].map(Math.round));
       if (boxes[1].top < boxes[0].bottom) log("snap:fail the note is not under the needs-you toast");
       const before = Object.assign(document.createElement("button"), { type: "button", textContent: "Before" });
       // The probe's own hint, as the hover rule asks of every control (spec #582).
@@ -240,7 +297,7 @@ export const toastKeys = (): Fixture => {
       before.focus();
       const buttons = [...region.querySelectorAll("button")];
       const reached = [];
-      for (let i = 0; i < 6; i++) {
+      for (let i = 0; i < buttons.length; i++) {
         await press("Tab");
         reached.push(document.activeElement);
       }
@@ -254,6 +311,9 @@ export const toastKeys = (): Fixture => {
       await press("Enter");
       if (open("clear-toast")) log("snap:fail Enter on the Clear toast's × left it open");
       if (document.activeElement !== byId("toast").querySelector("button")) log("snap:fail after the Clear toast's × the focus is on " + name(document.activeElement));
+      await press("Tab");
+      const jump = document.activeElement;
+      if (jump !== byId("toast").querySelector(".toast-jump") || jump.textContent !== "Open in Herdr") log("snap:fail the needs-you toast's second stop is " + name(jump));
       await press("Tab");
       await press("Enter");
       if (open("toast")) log("snap:fail Enter on the needs-you toast's × left it open");
@@ -956,5 +1016,38 @@ export const listHeld = (): Fixture => {
       if (!(top() > before)) log("snap:fail s4 did not move below w2 once the pointer left: " + top() + ", " + before);
       log("held ok");`,
     snapDone: "held ok",
+  };
+};
+
+/**
+ * Jump (spec #873, ticket #880): the selected session runs in Herdr.app, so its header has "Open in Herdr" with its key, between the
+ * headline and the "⋯", on the name's line, with a hint; the name gives way, the button never shrinks.
+ */
+export const railJumpHerdr = (): Fixture => {
+  const sessions = [...(list().sessions as Session[])];
+  const herdr = { ...sessions[0], terminal: { bundle: "dev.herdr.app", program: "ghostty", herdr: "t10y", app: "Herdr" } } satisfies Session;
+  sessions[0] = herdr;
+  return {
+    ...list(),
+    sessions,
+    selected: { session: herdr, agent: null },
+    snapScript: `
+      const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+      await wait(300);
+      const jump = document.getElementById("jump");
+      if (!jump.checkVisibility()) return log("snap:fail the header has no jump button");
+      // Its label, then its key cap: the label is the text beside the kbd.
+      const kbd = jump.querySelector("kbd");
+      const label = [...jump.childNodes].filter((node) => node !== kbd).map((node) => node.textContent).join("");
+      if (label !== "Open in Herdr" || kbd?.textContent !== "J") log("snap:fail the jump reads " + JSON.stringify(label) + " with the key " + JSON.stringify(kbd?.textContent));
+      const hint = document.getElementById(jump.getAttribute("interestfor"));
+      if (!hint?.textContent.startsWith("Bring this session's terminal to the front")) log("snap:fail the jump's hint is " + JSON.stringify(hint?.textContent));
+      const [head, button, more] = ["headline", "jump", "rail-more"].map((id) => document.getElementById(id).getBoundingClientRect());
+      if (!(head.right <= button.left + 0.5 && button.right <= more.left + 0.5)) log("snap:fail the jump is not between the headline and the ⋯: " + [head.right, button.left, button.right, more.left].map(Math.round));
+      const name = document.getElementById("session-name").getBoundingClientRect();
+      if (button.bottom <= name.top || button.top >= name.bottom) log("snap:fail the jump is not on the name's line");
+      if (jump.scrollWidth > jump.clientWidth) log("snap:fail the jump's label is cut");
+      log("jump ok");`,
+    snapDone: "jump ok",
   };
 };

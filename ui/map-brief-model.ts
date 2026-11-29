@@ -256,7 +256,7 @@ export function stepCode(list: Pick<BriefStep, "k" | "on">[], index: number, par
   return lit.length ? lit : "none";
 }
 
-/** What "See the code" opens in the drawer for a step: what the writer quoted, each with its source. The page has no editor to jump to. */
+/** What "See the code" opens in the drawer for a step: what the writer quoted, each with its source. A quote has no file position, so its block has no jump. */
 export function citeDrawer(step: Pick<BriefStep, "h" | "cites">): Drawer {
   return {
     title: step.h,
