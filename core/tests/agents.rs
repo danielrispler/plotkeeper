@@ -246,13 +246,13 @@ fn a_hook_agents_session_ended_by_the_process_check_or_interrupted_stays_its_age
     }
 }
 
-/// Qwen Code and Copilot record no turn trees; Codex's and Cursor's capabilities say they do.
+/// Copilot records no turn trees; Codex's, Cursor's and Qwen Code's capabilities say they do.
 #[test]
 fn a_hook_agent_without_turn_trees_records_no_files_for_its_turns() {
     for adapter in adapters() {
         let studio = Studio::replayed(adapter.run.lines());
         let session = studio.session(adapter.first).unwrap();
-        let none = ["qwen", "copilot"].contains(&adapter.agent);
+        let none = ["copilot"].contains(&adapter.agent);
         assert_eq!(!session.capabilities.turn_trees, none, "{}", adapter.agent);
         if none {
             assert!(

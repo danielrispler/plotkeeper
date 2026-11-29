@@ -782,8 +782,8 @@ pub const INTERRUPTED: &str = "StudioInterrupted";
 /// has none of, and an end of each worktree it touched at the later of that turn's end and its own
 /// stop. What it knows of the turn and its workers is kept in `turns/` in the data directory `data`,
 /// until the session ends or, if its end never comes, for 7 days.
-/// Codex's, Cursor's and OpenCode's turns are mapped by their lines in Claude Code's names (#426,
-/// #717); another agent's line records none, as its capabilities' `turn_trees: false` says, though
+/// Codex's, Cursor's, OpenCode's and Qwen Code's turns are mapped by their lines in Claude Code's names
+/// (#426, #717, #857); another agent's line records none, as its capabilities' `turn_trees: false` says, though
 /// its payload may be Claude-shaped (#359).
 /// For an OpenCode line it returns the session's record in `turns/` still locked, for the line's
 /// append to hold until it is in the log (#744): the hook takes a session's OpenCode lines in any
@@ -796,6 +796,7 @@ pub fn trees(
     let mut shaped = match agent {
         None | Some("claude") => return claude_trees(event, data).map(|_| None),
         Some("codex") => codex_shaped(event),
+        Some("qwen") => qwen_shaped(event),
         Some("cursor") => cursor_shaped(event),
         Some("opencode") => opencode_shaped(event),
         Some(_) => return Ok(None),
@@ -851,6 +852,29 @@ fn codex_shaped(event: &Line) -> Line {
         let file = file.map(|f| Path::new(cwd).join(f).to_string_lossy().into_owned());
         shaped.insert("tool_name".into(), "Edit".into());
         shaped.insert("tool_input".into(), json!({ "file_path": file }));
+    }
+    shaped
+}
+
+/// Qwen Code line `event` in the names `claude_trees` reads: its payloads are Claude-shaped, with a
+/// `prompt_id` and `cwd` on every event; `write_file` and `edit` edit their `file_path`,
+/// `run_shell_command` is a command, and a `StopFailure` ends the turn as a `Stop` does.
+// The tool names copy `kind` in core/src/qwen.rs, as the hook does not depend on core.
+fn qwen_shaped(event: &Line) -> Line {
+    use serde_json::Value;
+    let mut shaped = event.clone();
+    shaped.remove("studio_agent");
+    if event.get("hook_event_name").and_then(Value::as_str) == Some("StopFailure") {
+        shaped.insert("hook_event_name".into(), "Stop".into());
+    }
+    match event.get("tool_name").and_then(Value::as_str) {
+        Some("write_file" | "edit") => {
+            shaped.insert("tool_name".into(), "Edit".into());
+        }
+        Some("run_shell_command") => {
+            shaped.insert("tool_name".into(), "Bash".into());
+        }
+        _ => {}
     }
     shaped
 }

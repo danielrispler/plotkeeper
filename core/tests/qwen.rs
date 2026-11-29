@@ -9,6 +9,7 @@
 //! model name and the transcript path are made up, since the docs give no example of them. Two
 //! sessions run at once.
 
+use crate::common;
 use serde_json::json;
 use studio_core::{Outcome, QWEN_CAPABILITIES, State, Studio};
 
@@ -82,4 +83,73 @@ fn an_event_the_adapter_does_not_map_is_no_drift() {
     let studio = Studio::replayed(&lines);
     assert_eq!(studio.session(FIRST).unwrap().state, State::Ended);
     assert!(studio.agy_drift().is_empty(), "{:?}", studio.agy_drift());
+}
+
+/// The first turn of `FIRST` in `fixtures/qwen/run.jsonl` wrote `hello.txt`: taken live with the
+/// trees the hook records for it (#857), the turn lists the file, as a Codex turn does.
+#[test]
+fn a_qwen_turn_that_writes_a_file_lists_it() {
+    let mut turn = Vec::new();
+    for line in RUN.lines().filter(|l| l.contains(FIRST)) {
+        turn.push(line);
+        if line.contains("\"Stop\"") {
+            break;
+        }
+    }
+    let (listed, _) = common::trial_files(
+        &turn.join("\n"),
+        ("UserPromptSubmit", "Stop"),
+        ("/Users/me/work/hello", "hello.txt"),
+    );
+    assert_eq!(listed, ["hello.txt"]);
+    assert!(QWEN_CAPABILITIES.turn_trees && QWEN_CAPABILITIES.context);
+}
+
+/// A `StopFailure` ends its turn as a `Stop` does; a turn whose end never came (an aborted one sends
+/// no `Stop`) is ended by the next prompt, and each turn keeps its own trees.
+#[test]
+fn a_stop_failure_or_the_next_prompt_ends_a_turn_and_each_turn_lists_only_its_own_files() {
+    let root = "/Users/me/work/hello";
+    let at = std::cell::Cell::new(1_795_800_000_000u64);
+    let line = |name: &str, prompt: &str, fields: serde_json::Value| {
+        at.set(at.get() + 10);
+        let mut line = json!({
+            "session_id": FIRST, "cwd": root, "hook_event_name": name, "studio_agent": "qwen",
+            "prompt_id": prompt, "studio_received_ms": at.get(),
+        });
+        line.as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
+        line.to_string()
+    };
+    let lines = [
+        line(
+            "UserPromptSubmit",
+            "p_1",
+            json!({ "prompt": "a", "studio_turn_start": { root: "t0" } }),
+        ),
+        line(
+            "StopFailure",
+            "p_1",
+            json!({ "studio_turn_end": { root: "t1" } }),
+        ),
+        line(
+            "UserPromptSubmit",
+            "p_2",
+            json!({ "prompt": "b", "studio_turn_start": { root: "t1" } }),
+        ),
+        // Turn 2 is aborted: no `Stop`; the next prompt carries its end.
+        line(
+            "UserPromptSubmit",
+            "p_3",
+            json!({ "prompt": "c", "studio_turn_end": { root: "t2" }, "studio_turn_start": { root: "t2" } }),
+        ),
+    ];
+    let studio = Studio::replayed(&lines);
+    let session = studio.session(FIRST).unwrap();
+    assert!(session.turns[0].ended_at.is_some());
+    assert!(session.turns[1].ended_at.is_some());
+    let tree = |start: &str, end: &str| Some((start.into(), Some(end.into())));
+    let trees: Vec<_> = (0..2).map(|t| studio.turn_trees(FIRST, t, root)).collect();
+    assert_eq!(trees, [tree("t0", "t1"), tree("t1", "t2")]);
 }

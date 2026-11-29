@@ -11,6 +11,7 @@
     "PostToolUseFailure": [{ "hooks": [{ "type": "command", "command": "\"__PLOTKEEPER_BIN__/plotkeeper-hook\" --agent qwen", "timeout": 5, "async": true }] }],
     "PermissionRequest": [{ "hooks": [{ "type": "command", "command": "\"__PLOTKEEPER_BIN__/plotkeeper-hook\" --agent qwen", "timeout": 5, "async": true }] }],
     "Notification": [{ "hooks": [{ "type": "command", "command": "\"__PLOTKEEPER_BIN__/plotkeeper-hook\" --agent qwen", "timeout": 5, "async": true }] }],
+    "StopFailure": [{ "hooks": [{ "type": "command", "command": "\"__PLOTKEEPER_BIN__/plotkeeper-hook\" --agent qwen", "timeout": 5, "async": true }] }],
     "Stop": [{ "hooks": [{ "type": "command", "command": "\"__PLOTKEEPER_BIN__/plotkeeper-hook\" --agent qwen", "timeout": 5, "async": true }] }]
   }
 }

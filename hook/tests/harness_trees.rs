@@ -12,6 +12,7 @@ use studio_test_support::git;
 const CODEX: &str = include_str!("../../core/tests/fixtures/codex/trial.jsonl");
 const CURSOR: &str = include_str!("../../core/tests/fixtures/cursor/trial.jsonl");
 const OPENCODE: &str = include_str!("../../core/tests/fixtures/opencode/run.jsonl");
+const QWEN: &str = include_str!("../../core/tests/fixtures/qwen/run.jsonl");
 
 const BUGGY: &str = "def add(a, b):\n    return a - b\n\nprint(\"2+3 =\", add(2, 3))\n";
 const FIXED: &str = "def add(a, b):\n    return a + b\n\nprint(\"2+3 =\", add(2, 3))\n";
@@ -98,6 +99,7 @@ fn a_harness_turn_that_edits_a_file_records_its_worktrees_start_and_end_trees() 
         "ses_de5fa80f2ffeXThZwnlgn61UPk",
         "session.execution.succeeded",
     );
+    let qwen = first_turn(QWEN, "5c0e1f7a-2b3d-4e8f-9a10-b2c3d4e5f601", "\"Stop\"");
     let trial = ("/w/trial", "calc.py");
     // Each harness, its lines, their folder and the file its turn edits, the call that edits it, and
     // the names of the lines its start and end trees land on.
@@ -122,6 +124,13 @@ fn a_harness_turn_that_edits_a_file_records_its_worktrees_start_and_end_trees() 
             ("/Users/me/work/hello", "hello.txt"),
             ("tool.execute.after", "write"),
             ("session.prompt", "session.execution.succeeded"),
+        ),
+        (
+            "qwen",
+            qwen.as_str(),
+            ("/Users/me/work/hello", "hello.txt"),
+            ("PostToolUse", "write_file"),
+            ("UserPromptSubmit", "Stop"),
         ),
     ];
     for (agent, recorded, at, (call, tool), (starts, ends)) in cases {
@@ -255,37 +264,49 @@ fn a_cursor_shell_call_touches_the_folder_it_ran_in() {
     assert_eq!(ran["studio_touched_roots"], serde_json::json!([c]));
 }
 
-/// Codex's and Cursor's entries give the hook 5 seconds, and one `git` call may take 20: a turn's
-/// trees that take too long are left out, and the line is still logged in time.
+/// Codex's, Cursor's and Qwen Code's entries give the hook 5 seconds, and one `git` call may take 20:
+/// a turn's trees that take too long are left out, and the line is still logged in time.
 #[test]
-fn a_cursor_line_is_logged_in_time_when_git_hangs() {
-    let base = std::env::temp_dir().join(format!("studio-cursor-hang-{}", std::process::id()));
-    // Cleanup: a leftover temp file fails no test.
-    fs::remove_dir_all(&base).ok();
-    let (home, bin) = (base.join("home"), base.join("bin"));
-    fs::create_dir_all(&home).unwrap();
-    fs::create_dir_all(&bin).unwrap();
-    let a = repository(&base, "a");
-    // A `git` that hangs, as on a huge or locked repository.
-    let fake = bin.join("git");
-    fs::write(&fake, "#!/bin/sh\nexec sleep 30\n").unwrap();
-    fs::set_permissions(&fake, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
-    let payload = serde_json::json!({
-        "conversation_id": "c-1", "generation_id": "g-1", "hook_event_name": "beforeSubmitPrompt",
-        "cursor_version": "3.31.15", "workspace_roots": [a], "prompt": "hi",
-    });
-    let mut cmd = hook(&home);
-    cmd.args(["--agent", "cursor"]).env("PATH", path);
-    let began = std::time::Instant::now();
-    assert!(feed(cmd, &payload).wait().unwrap().success());
-    let took = began.elapsed();
-    let log = fs::read_to_string(studio_hook::event_log(&home)).unwrap_or_default();
-    // Cleanup: a leftover temp file fails no test.
-    fs::remove_dir_all(&base).ok();
+fn a_hook_agents_line_is_logged_in_time_when_git_hangs() {
+    for agent in ["cursor", "qwen"] {
+        let base = std::env::temp_dir().join(format!("studio-{agent}-hang-{}", std::process::id()));
+        // Cleanup: a leftover temp file fails no test.
+        fs::remove_dir_all(&base).ok();
+        let (home, bin) = (base.join("home"), base.join("bin"));
+        fs::create_dir_all(&home).unwrap();
+        fs::create_dir_all(&bin).unwrap();
+        let a = repository(&base, "a");
+        // A `git` that hangs, as on a huge or locked repository.
+        let fake = bin.join("git");
+        fs::write(&fake, "#!/bin/sh\nexec sleep 30\n").unwrap();
+        fs::set_permissions(&fake, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+        let payload = if agent == "cursor" {
+            serde_json::json!({
+                "conversation_id": "c-1", "generation_id": "g-1", "hook_event_name": "beforeSubmitPrompt",
+                "cursor_version": "3.31.15", "workspace_roots": [a], "prompt": "hi",
+            })
+        } else {
+            serde_json::json!({
+                "session_id": "s-1", "prompt_id": "p-1", "hook_event_name": "UserPromptSubmit",
+                "cwd": a, "prompt": "hi",
+            })
+        };
+        let mut cmd = hook(&home);
+        cmd.args(["--agent", agent]).env("PATH", path);
+        let began = std::time::Instant::now();
+        assert!(feed(cmd, &payload).wait().unwrap().success());
+        let took = began.elapsed();
+        let log = fs::read_to_string(studio_hook::event_log(&home)).unwrap_or_default();
+        // Cleanup: a leftover temp file fails no test.
+        fs::remove_dir_all(&base).ok();
 
-    assert!(took < std::time::Duration::from_secs(5), "took {took:?}");
-    assert_eq!(log.lines().count(), 1, "{log}");
+        assert!(
+            took < std::time::Duration::from_secs(5),
+            "{agent} took {took:?}"
+        );
+        assert_eq!(log.lines().count(), 1, "{agent}: {log}");
+    }
 }
 
 /// A turn's start trees that finish past the budget, while the line waits for the log's lock, are
