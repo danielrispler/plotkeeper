@@ -1311,6 +1311,10 @@ impl Bench {
     }
 
     /// plotkeeper stops, `meanwhile` is done, and it starts again once the runs of `pids` have ended.
+    ///
+    /// The stop waits until no thread still holds the runner or the drafts: a run's end told just before it (the end that
+    /// started the run `meanwhile` kills) holds them while it finishes, and a runner left alive would record a run `meanwhile`
+    /// ends, which the next start then reads as an orphan, its group lost rather than failed.
     fn restarted(self, pids: &[u64], meanwhile: impl FnOnce()) -> Bench {
         let Bench {
             runner,
@@ -1321,7 +1325,13 @@ impl Bench {
             _repo,
             work,
         } = self;
+        let stopped = (Arc::downgrade(&runner), Arc::downgrade(&drafts));
         drop((runner, drafts, changes));
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while stopped.0.strong_count() > 0 || stopped.1.strong_count() > 0 {
+            assert!(Instant::now() < deadline, "plotkeeper never stopped");
+            std::thread::sleep(Duration::from_millis(20));
+        }
         meanwhile();
         let deadline = Instant::now() + Duration::from_secs(30);
         while pids.iter().any(|pid| alive(*pid)) {
