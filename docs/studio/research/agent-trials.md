@@ -65,11 +65,16 @@ cd <repo> && TRIAL_RAW=raw.jsonl PLOTKEEPER_INTERNAL=1 agy -p "<prompt>" </dev/n
 ```
 
 - A scratch `HOME` loses the login ("Please sign in"): run under the real `HOME`.
-- Project hooks go in `<repo>/.agents/hooks.json` (`plugin-agy/hooks.json` with `__PLOTKEEPER_HOOK__` set to a wrapper, its group renamed `plotkeeper-trial`); list `.agents/` in `.git/info/exclude`. They loaded in `-p` with no trust prompt.
+- Project hooks go in `<repo>/.agents/hooks.json` (`plugin-agy/hooks.json` with `__PLOTKEEPER_HOOK__` set to a wrapper, its group renamed `plotkeeper-trial`); list `.agents/` in `.git/info/exclude`. `-p` loads them in any folder, with no trust question, and does not trust the folder.
 - The wrapper appends stdin to a raw file, then runs `env -u PLOTKEEPER_INTERNAL HOME=<scratch>/hooklog <worktree>/target/debug/plotkeeper-hook "$@"`.
 - `PLOTKEEPER_INTERNAL=1` in agy's environment silences Daniel's installed agy plugin (it still fires, but its hook drops every line), so nothing reaches his real log; the wrapper unsets it for the hook under test.
 - No mode flag: headless `-p` defaults to Auto mode. A run takes about 35 s, as `-p` waits for a subagent and its wake-up.
-- Fixture: `core/tests/fixtures/agy/trees/run.jsonl` and `version.txt`. An interactive agy session once logged no hook lines at all; its cause is its own ticket in spec #886.
+- Fixture: `core/tests/fixtures/agy/trees/run.jsonl` and `version.txt`.
+- **Interactive runs: trust the folder before the prompt.** In an interactive session a folder's `.agents/hooks.json` loads only once agy trusts the folder, and a conversation keeps the hooks it was created with. `agy -i "<prompt>"` in a folder never trusted creates its conversation behind the "Do you trust the contents of this project?" question, so the trial's hooks, loaded when that question is answered, never run for it: #862's first interactive run logged nothing this way (#889). Start bare `agy` (`-i` needs a prompt argument), answer the question, then type the prompt. Trust is kept by path, so a script that rebuilds the same folder with `rm -rf` is trusted from its second run on, which is why #862's second run captured.
+- The installed plugin's hooks load in every folder, trusted or not; each start's log, `~/.gemini/antigravity-cli/log/cli-<date>_<time>.log`, says `loaded 1 named hooks from 1 hooks.json file(s)` for the plugin alone and `loaded 2 …` once the workspace's load. Grep only those lines: the log holds the session's other activity. Answering the trust question writes the folder into agy's `settings.json`; never read that file, which can hold model keys.
+- To see the installed plugin's hooks fire without its log, put a `cat` stand-in first on agy's `PATH` that notes each payload's `hookEventName` and passes stdin on: every hook command starts with `p=$(cat)`, the trial wrapper's too (so a trial line counts twice).
+- `SessionStart` reaches the hook in `-p` and in `-i`, when the conversation is created. `agy -p /hooks` lists every loaded hook, `SessionStart` included, without a turn; the interactive `/hooks` panel left it out in #862.
+- A pty drives `agy` headless under auto mode: `python3 -I` with `pty.fork`, typing Enter for the trust question and the prompt at set times, then Ctrl+C three times.
 
 ## Scripts for Daniel
 
