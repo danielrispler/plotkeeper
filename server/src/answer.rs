@@ -4,7 +4,8 @@
 //! requests, every one of them, oldest first (#892), as an `ask` event when they change, in the same pass as the
 //! session list (danielrispler/Falinks#569). The window calls `alive` every second, and the heartbeat stops once it
 //! has been silent for `STALE_MS`, so a frozen window hands a permission to the terminal; a plan or a question waits
-//! on while the server runs. `answer` writes the reply that echoes the request's nonce.
+//! on while the server runs. `answer` writes the reply that echoes the request's nonce, and refuses once the core saw
+//! its block close (#892).
 
 use serde_json::{Value, json};
 use std::{
@@ -12,6 +13,7 @@ use std::{
     path::{Path, PathBuf},
     sync::Mutex,
 };
+use studio_core::{AskState, Source};
 use studio_hook::answer;
 
 pub fn data() -> Result<PathBuf, String> {
@@ -101,21 +103,53 @@ pub fn alive(watching: &Mutex<Watching>) {
     watching.lock().unwrap().alive(answer::now_ms());
 }
 
-/// Daniel answered `session`'s request `nonce` from its card: for a question, `answers` maps each
-/// question to a label, or a multi-select's to its labels; for a plan or a permission, `decision` is
-/// `allow` or `deny` (danielrispler/Falinks#478). Neither answers in the terminal.
-pub fn answer(
+/// Daniel's answer from the card to `session`'s request `nonce`: for a question, `answers` maps each question to a
+/// label, or a multi-select's to its labels; for a permission, `decision` is `allow` or `deny`
+/// (danielrispler/Falinks#478); for a plan (#892), `allow` with its `mode` or `deny` with Daniel's `message`.
+#[derive(Debug, serde::Deserialize)]
+pub struct Reply {
     session: String,
     nonce: String,
+    #[serde(default)]
     answers: Option<Value>,
+    #[serde(default)]
     decision: Option<answer::Verdict>,
-) -> Result<(), String> {
+    #[serde(default)]
+    mode: Option<answer::PlanMode>,
+    #[serde(default)]
+    message: Option<String>,
+}
+
+/// Writes Daniel's `reply` for the answer hook.
+pub fn answer(studio: &studio_core::Studio, reply: Reply) -> Result<(), String> {
+    answer_in(&data()?, studio, reply)
+}
+
+/// `answer` in the data folder `data`. It refuses once the core saw the ask's block close (#892), so a late page
+/// answer neither lands nor overwrites what was chosen: "Answered in the terminal". An answer in the sub-second gap
+/// before the block closes is still written, and may be recorded as the card's.
+fn answer_in(data: &Path, studio: &studio_core::Studio, reply: Reply) -> Result<(), String> {
+    let Reply {
+        session,
+        nonce,
+        answers,
+        decision,
+        mode,
+        message,
+    } = reply;
     if !answer::is_file_safe(&session) {
         return Err("not a session id".into());
     }
     // The nonce names the answer's file (#892).
     if !answer::is_file_safe(&nonce) {
         return Err("not a request's nonce".into());
+    }
+    if let Some(closed) = closed(data, studio, &session, &nonce) {
+        return Err(match closed {
+            Source::Terminal => "Answered in the terminal",
+            Source::Card => "Answered on the card",
+        }
+        .into());
     }
     let mut reply = json!({ "nonce": nonce });
     if let Some(answers) = answers {
@@ -124,8 +158,27 @@ pub fn answer(
     if let Some(decision) = decision {
         reply["decision"] = json!(decision);
     }
-    answer::write_private(&answer::answer_file(&data()?, &session, &nonce), &reply)
+    if let Some(mode) = mode {
+        reply["mode"] = json!(mode);
+    }
+    if let Some(message) = message {
+        reply["message"] = message.into();
+    }
+    answer::write_private(&answer::answer_file(data, &session, &nonce), &reply)
         .map_err(|e| e.to_string())
+}
+
+/// Where the block of `session`'s ask `nonce` closed, `None` while it is open, not seen yet or the ask is gone.
+fn closed(data: &Path, studio: &studio_core::Studio, session: &str, nonce: &str) -> Option<Source> {
+    let text = fs::read_to_string(answer::ask_file(data, session, nonce)).ok()?;
+    let ask: Value = serde_json::from_str(&text).ok()?;
+    let tool = ask["tool_name"].as_str().unwrap_or_default();
+    let state =
+        (studio.session(session)?).ask_state(tool, &ask["tool_input"], ask["agent_id"].as_str());
+    match state {
+        AskState::Closed(source) => Some(source),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -233,6 +286,76 @@ mod tests {
         watching.alive(now + answer::STALE_MS + 1_000);
         watching.pass(data.path(), now + answer::STALE_MS + 1_000);
         assert!(answer::watched(data.path(), "s1"));
+    }
+
+    /// #892: the page's answer to a plan carries how: approved with its `mode`, or sent back with Daniel's `message`;
+    /// once the plan's block closed in the terminal, a late answer is refused and writes nothing.
+    #[test]
+    fn an_answer_writes_a_plans_mode_or_message_and_is_refused_once_its_block_closed() {
+        let data = tempfile::tempdir().unwrap();
+        let mut studio = studio_core::Studio::default();
+        let line = |name: &str, at: u64, extra: Value| {
+            let mut line = json!({ "session_id": "s1", "hook_event_name": name, "cwd": "/",
+                "studio_received_ms": at });
+            line.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            line.to_string()
+        };
+        studio.apply(&line("SessionStart", 1_000, json!({ "source": "startup" })));
+        studio.apply(&line(
+            "UserPromptSubmit",
+            2_000,
+            json!({ "prompt": "Plan it.", "prompt_id": "p-1" }),
+        ));
+        let input = json!({ "plan": "# Plan\n\n## Step\nDo it." });
+        let call = json!({ "tool_name": "ExitPlanMode", "tool_use_id": "toolu_plan",
+            "tool_input": input.clone(), "prompt_id": "p-1" });
+        studio.apply(&line("PreToolUse", 3_000, call.clone()));
+        let ask = json!({ "nonce": "n1", "tool_name": "ExitPlanMode", "tool_input": input });
+        answer::write_private(&answer::ask_file(data.path(), "s1", "n1"), &ask).unwrap();
+        let reply = |reply: Value| -> super::Reply {
+            let mut reply = reply;
+            reply["session"] = "s1".into();
+            reply["nonce"] = "n1".into();
+            serde_json::from_value(reply).unwrap()
+        };
+        let written = || {
+            let path = answer::answer_file(data.path(), "s1", "n1");
+            let text = std::fs::read_to_string(&path).ok()?;
+            std::fs::remove_file(&path).unwrap();
+            serde_json::from_str::<Value>(&text).ok()
+        };
+
+        // Each answer the page sends, and the file it writes.
+        let cases = [
+            (
+                json!({ "decision": "allow", "mode": "auto" }),
+                json!({ "nonce": "n1", "decision": "allow", "mode": "auto" }),
+            ),
+            (
+                json!({ "decision": "allow", "mode": "review" }),
+                json!({ "nonce": "n1", "decision": "allow", "mode": "review" }),
+            ),
+            (
+                json!({ "decision": "deny", "message": "Fix the tests first." }),
+                json!({ "nonce": "n1", "decision": "deny", "message": "Fix the tests first." }),
+            ),
+        ];
+        for (sent, file) in cases {
+            super::answer_in(data.path(), &studio, reply(sent.clone())).unwrap();
+            assert_eq!(written(), Some(file), "{sent}");
+        }
+
+        // Answered in the terminal: its result lands with no card answer.
+        studio.apply(&line("PostToolUse", 4_000, call));
+        let late = super::answer_in(
+            data.path(),
+            &studio,
+            reply(json!({ "decision": "allow", "mode": "auto" })),
+        );
+        assert_eq!(late, Err("Answered in the terminal".into()));
+        assert_eq!(written(), None);
     }
 
     #[test]

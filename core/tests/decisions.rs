@@ -3,7 +3,7 @@
 //! asked, the answer, when, and whether the plotkeeper card or the terminal answered it.
 
 use serde_json::{Value, json};
-use studio_core::{Answer, Decision, Source, Studio};
+use studio_core::{Answer, Decision, PlanMode, Source, Studio};
 
 const ASKER: &str = "2d8a6f41-c95e-4b37-a1d0-7e3f8b2c6a95";
 const PROBE: &str = "7f3c2a9e-4b1d-4c8e-9a2f-1d6b5e8c0a31";
@@ -210,4 +210,62 @@ fn a_call_with_no_permission_asked_leaves_no_history() {
     let lines: Vec<&str> = include_str!("fixtures/bash-steps.jsonl").lines().collect();
     let studio = replayed(&lines);
     assert!(studio.sessions().iter().all(|s| s.decisions.is_empty()));
+}
+
+/// A plan answered on the card keeps how (#892): approved with its `mode`, `auto` or `review`, or sent back with
+/// Daniel's `message`; a plan answered in the terminal, and a permission, have neither.
+#[test]
+fn a_plan_answered_on_the_card_keeps_its_mode_or_message() {
+    let lines: Vec<&str> = include_str!("fixtures/ask-then-plan.jsonl")
+        .lines()
+        .collect();
+    let plan_request = with_plan_file(lines[12]);
+    // Each case: the card's answer, and the decision's mode and message.
+    type Case = (&'static str, Value, Option<PlanMode>, Option<&'static str>);
+    let cases: [Case; 3] = [
+        (
+            "approved in auto mode",
+            json!({"decision": "allow", "mode": "auto"}),
+            Some(PlanMode::Auto),
+            None,
+        ),
+        (
+            "approved, reviewing edits",
+            json!({"decision": "allow", "mode": "review"}),
+            Some(PlanMode::Review),
+            None,
+        ),
+        (
+            "sent back",
+            json!({"decision": "deny", "message": "Fix Usage too."}),
+            None,
+            Some("Fix Usage too."),
+        ),
+    ];
+    for (case, answer, mode, message) in cases {
+        let answered = card_answer(&plan_request, answer);
+        let mut log = lines[..12].to_vec();
+        log.push(&answered);
+        let studio = replayed(&log);
+        let decisions = &studio.session(ASKER).unwrap().decisions;
+        let plan = decisions.last().unwrap();
+        assert_eq!(plan.tool, "ExitPlanMode", "{case}");
+        assert_eq!(
+            (plan.mode, plan.message.as_deref()),
+            (mode, message),
+            "{case}"
+        );
+    }
+
+    let studio = replayed(&lines);
+    for decision in &studio.session(ASKER).unwrap().decisions {
+        assert_eq!((&decision.mode, &decision.message), (&None, &None));
+    }
+    let lines: Vec<&str> = include_str!("fixtures/permission-write.jsonl")
+        .lines()
+        .collect();
+    let allowed = card_answer(lines[2], json!({"decision": "allow"}));
+    let studio = replayed(&[lines[0], lines[1], lines[2], lines[3], &allowed, lines[4]]);
+    let decision = &studio.session(PROBE).unwrap().decisions[0];
+    assert_eq!((&decision.mode, &decision.message), (&None, &None));
 }

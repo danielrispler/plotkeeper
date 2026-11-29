@@ -240,6 +240,10 @@ class StandIn {
     this.scrolledIntoView = options ?? {};
   }
   focus() {}
+  // A click, as `element.click()` dispatches it to the click listeners.
+  click() {
+    this.listeners.click?.();
+  }
   // Compound selectors only (`fits`), as the views under test ask for.
   querySelectorAll(selector) {
     const out = [];

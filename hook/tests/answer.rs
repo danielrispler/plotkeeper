@@ -106,7 +106,11 @@ fn kinds() -> [(&'static str, Value, Value); 3] {
             asked(),
             json!({ "answers": { "Which framework?": "Vue" } }),
         ),
-        ("a plan", planned(), json!({ "decision": "allow" })),
+        (
+            "a plan",
+            planned(),
+            json!({ "decision": "allow", "mode": "auto" }),
+        ),
         ("a permission", permission(), json!({ "decision": "allow" })),
     ]
 }
@@ -254,12 +258,15 @@ type PlanCase = (&'static str, Option<u32>, Then, Value, Option<&'static str>);
 fn a_plan_at_its_permission_request_waits_in_the_background() {
     let me = std::process::id();
     let input = planned()["tool_input"].clone();
-    let allowed = json!({ "hookSpecificOutput": { "hookEventName": "PermissionRequest",
-        "decision": { "behavior": "allow", "updatedInput": input } } });
-    let denied = json!({ "hookSpecificOutput": { "hookEventName": "PermissionRequest",
-        "decision": { "behavior": "deny",
-            "message": "Daniel rejected this plan from the plotkeeper card. Ask him what to change." } } });
-    let cases: [PlanCase; 8] = [
+    // Approved, it sets the session's mode, explicitly even for "review edits" (#892, critic #11).
+    let approved = |mode: &str| {
+        json!({ "hookSpecificOutput": { "hookEventName": "PermissionRequest",
+            "decision": { "behavior": "allow", "updatedInput": input,
+                "updatedPermissions": [{ "type": "setMode", "mode": mode, "destination": "session" }] } } })
+    };
+    let changed = json!({ "hookSpecificOutput": { "hookEventName": "PermissionRequest",
+        "decision": { "behavior": "deny", "message": "Split the token check into its own step." } } });
+    let cases: [PlanCase; 9] = [
         ("no running file", None, Then::Nothing, Value::Null, None),
         (
             "a dead server pid",
@@ -269,24 +276,33 @@ fn a_plan_at_its_permission_request_waits_in_the_background() {
             None,
         ),
         (
-            "allowed with no page watching",
+            "approved in auto mode with no page watching",
             Some(me),
-            Then::Answer(json!({ "decision": "allow" })),
-            allowed.clone(),
+            Then::Answer(json!({ "decision": "allow", "mode": "auto" })),
+            approved("auto"),
             None,
         ),
         (
-            "rejected",
+            "approved, reviewing edits",
             Some(me),
-            Then::Answer(json!({ "decision": "deny" })),
-            denied,
+            Then::Answer(json!({ "decision": "allow", "mode": "review" })),
+            approved("default"),
+            None,
+        ),
+        (
+            "sent back with a change",
+            Some(me),
+            Then::Answer(
+                json!({ "decision": "deny", "message": "Split the token check into its own step." }),
+            ),
+            changed,
             None,
         ),
         (
             "a second ask meanwhile",
             Some(me),
             Then::SecondAsk,
-            allowed,
+            approved("auto"),
             None,
         ),
         (
@@ -377,7 +393,7 @@ fn plan_waits(home: &Path, case: &str, then: Then) -> (Value, Duration) {
             // The plan still waits, its ask in place.
             let left: Vec<Value> = asks(home).iter().map(|a| a["nonce"].clone()).collect();
             assert_eq!(left, std::slice::from_ref(&nonce), "{case}");
-            answer(json!({ "decision": "allow" }));
+            answer(json!({ "decision": "allow", "mode": "auto" }));
         }
         Then::AskRemoved => {
             let path = answer::ask_file(&data(home), SESSION, nonce.as_str().unwrap());
@@ -413,7 +429,7 @@ fn an_allowed_and_a_denied_permission_each_give_their_decision() {
 }
 
 #[test]
-fn a_question_takes_no_decision_and_a_plan_or_permission_no_answers() {
+fn an_answer_that_does_not_fit_its_call_gives_no_decision() {
     let cases = [
         (
             "plan answers",
@@ -421,6 +437,27 @@ fn a_question_takes_no_decision_and_a_plan_or_permission_no_answers() {
             json!({ "answers": { "Which framework?": "Vue" } }),
         ),
         ("question decision", asked(), json!({ "decision": "allow" })),
+        // A plan's approval names its mode, and sending it back its message (#892).
+        (
+            "plan approval with no mode",
+            planned(),
+            json!({ "decision": "allow" }),
+        ),
+        (
+            "plan approval with another mode",
+            planned(),
+            json!({ "decision": "allow", "mode": "bypassPermissions" }),
+        ),
+        (
+            "plan sent back with no message",
+            planned(),
+            json!({ "decision": "deny" }),
+        ),
+        (
+            "plan sent back with an empty message",
+            planned(),
+            json!({ "decision": "deny", "message": " " }),
+        ),
         ("odd decision", permission(), json!({ "decision": "yes" })),
     ];
     for (case, payload, answer) in cases {
