@@ -2,6 +2,35 @@
 
 All notable changes to plotkeeper's npm package. Newest first; each version's section is the notes of its GitHub Release.
 
+## 0.7.0
+
+### Added
+
+- Claude Code's plans and questions can be answered from plotkeeper while the terminal dialog stays open, and the first answer wins. A waiting plan opens as a plan view, with its steps and the parts it plans to touch lit on the map. Approve it into auto or default mode, or send it back with a note. (#928)
+- plotkeeper is a switchboard. "Open in <app>" and `J` jump to a session's terminal (Herdr). Open in editor opens a turn's files, a brief's files and a part's files in Zed, Cursor, VS Code or a JetBrains IDE. plotkeeper installs as an app window with a Dock badge counting who needs you. `plotkeeper statusline` puts a link to the session's page in Claude Code's status line. (#890)
+- Zones: a map can group parts into a named zone, drawn closed as one plate or opened in place with its parts. `plotkeeper map check` checks zones, and briefs, Ratify and Map diff show them. (#848)
+- First map: Split by subfolders on the scan screen makes a zone, and the draft writes each zone's caption and purpose. (#871)
+- Codex, Antigravity, Qwen Code and Cline sessions show their context size, and Antigravity, Qwen Code, Copilot and Cline turns list the files they changed. Copilot CLI, Antigravity and Cline sessions show "needs you" when the agent asks you something. (#864)
+
+### Changed
+
+- A link to plotkeeper now stays valid across restarts, and its cookie lasts 400 days. A tab opened before this version needs to be reopened from plotkeeper's link once. (#890)
+- A session with no agent process to watch, such as an OpenCode or Antigravity session, ends after 24 hours with no events instead of staying in the list forever. (#870)
+- `plotkeeper install` goes on past an agent it can't wire, names it, and exits non-zero. (#920)
+- A tab left open across a restart says "plotkeeper restarted — this tab is out of date", with Reload, and a lost connection says it is retrying. (#920)
+- The npm page's pictures show today's plotkeeper, including a PR brief playing on the map, and its homepage is plotkeeper.dev. (#921, #927)
+
+### Fixed
+
+- On Linux, a turn's files no longer miss an edit that kept the file's size. (#926)
+- Folders an older plotkeeper saved as projects of their own are folded into their repository at start. (#872)
+- A cancelled or orphaned background run no longer leaves its harness running. (#920)
+- A corrupt saved file is set aside, and plotkeeper starts without it instead of refusing to start. (#920)
+- Turn records are written whole, so two hooks at once no longer break one. (#920)
+- An OpenCode session survives a bad event and reconnects when its stream ends. (#920)
+- `gh`, Keychain and `cargo metadata` lookups time out instead of hanging. (#920)
+- First map: a zone whose text failed to write shows Retry instead of being accepted blank. (#920)
+
 ## 0.6.0
 
 ### Added
