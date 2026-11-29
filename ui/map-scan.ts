@@ -10,7 +10,7 @@
 
 import { availability, hint, isUnavailable, patch, pressable, svg, text } from "./dom.js";
 import { fitCamera } from "./map-camera.js";
-import { counted, draftTime, frameSize, ignoredFolders, languagesLine, looseAreas, type LooseArea, type MapDoc, openAt, own, parseMap, placement, plateSize, rimPoint, rolledLines, scanPrompt, zoneGrid, zoneOf } from "./map-model.js";
+import { counted, draftTime, frameSize, ignoredFolders, languagesLine, looseAreas, type LooseArea, type MapDoc, openAt, own, parseMap, placement, type Point, type Size, plateSize, rimPoint, rolledLines, scanPrompt, zoneGrid, zoneOf } from "./map-model.js";
 import { copyButton } from "./copy-button.js";
 import type { MapScan, MapState, ScanEdit } from "./types.js";
 
@@ -154,6 +154,31 @@ function layout(doc: Doc) {
   return { at, size, zones, of };
 }
 
+// Fits `world`'s `boxes` to `canvas` in the task that drew it, once the caller has put it in the page, before any frame or press, and
+// again whenever the canvas changes size, closing `menu`; a resize observer's call for the size it was fitted to does nothing.
+function fitOnDraw(canvas: HTMLElement, world: HTMLElement, boxes: (Point & Size)[], menu: HTMLElement | null) {
+  let fitted = "";
+  const fit = () => {
+    const now = `${canvas.clientWidth}x${canvas.clientHeight}`;
+    if (now === fitted) return;
+    fitted = now;
+    if (menu?.matches(":popover-open")) menu.hidePopover();
+    if (!boxes.length) return;
+    const box = {
+      x0: Math.min(...boxes.map((b) => b.x - b.w / 2)), y0: Math.min(...boxes.map((b) => b.y - b.h / 2)),
+      x1: Math.max(...boxes.map((b) => b.x + b.w / 2)), y1: Math.max(...boxes.map((b) => b.y + b.h / 2)),
+    };
+    const { scale, x, y } = fitCamera(box, { w: canvas.clientWidth, h: canvas.clientHeight }, gutter);
+    world.style.transformOrigin = "0 0";
+    world.style.transform = `translate(${x}px, ${y}px) scale(${scale})`;
+  };
+  const resized = new ResizeObserver(() => (canvas.isConnected ? fit() : resized.disconnect()));
+  resized.observe(canvas);
+  queueMicrotask(() => {
+    if (canvas.isConnected) fit();
+  });
+}
+
 /**
  * `doc`'s plates, each made by `plateOf`, each zone's open frame round its parts' plates (spec #855), its header made by `frameOf`, and the
  * lines, fitted to a canvas as soon as the caller has put it in the page, in the same task, and again whenever the canvas changes size;
@@ -204,28 +229,7 @@ export function plateCanvas(doc: Doc, plateOf: (part: Part) => HTMLElement, fram
     const spot = at[id];
     return spot ? [{ ...spot, ...size(id) }] : [];
   });
-  let fitted = "";
-  const fit = () => {
-    // A resize observer's first call, for the size the canvas was fitted to as it was drawn, moves nothing.
-    const now = `${canvas.clientWidth}x${canvas.clientHeight}`;
-    if (now === fitted) return;
-    fitted = now;
-    if (menu?.matches(":popover-open")) menu.hidePopover();
-    if (!boxes.length) return;
-    const box = {
-      x0: Math.min(...boxes.map((b) => b.x - b.w / 2)), y0: Math.min(...boxes.map((b) => b.y - b.h / 2)),
-      x1: Math.max(...boxes.map((b) => b.x + b.w / 2)), y1: Math.max(...boxes.map((b) => b.y + b.h / 2)),
-    };
-    const { scale, x, y } = fitCamera(box, { w: canvas.clientWidth, h: canvas.clientHeight }, gutter);
-    world.style.transformOrigin = "0 0";
-    world.style.transform = `translate(${x}px, ${y}px) scale(${scale})`;
-  };
-  const resized = new ResizeObserver(() => (canvas.isConnected ? fit() : resized.disconnect()));
-  resized.observe(canvas);
-  // The caller puts the canvas in the page in the task that drew it: fitted then, before any frame or press.
-  queueMicrotask(() => {
-    if (canvas.isConnected) fit();
-  });
+  fitOnDraw(canvas, world, boxes, menu);
   return canvas;
 }
 
