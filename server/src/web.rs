@@ -1,9 +1,10 @@
 //! The local page's transport (danielrispler/plotkeeper#325, spec #319 "Security and lifecycle"): the built page, `POST
 //! /api/<command>` for the commands ([`api`](crate::api)) and `GET /events`, one server-sent event stream.
 //!
-//! The server listens on 127.0.0.1 only. A start has a random token; the browser opens `/?token=<t>`, the server answers with a
-//! cookie and sends it on to `/` without the token. Every other request needs the cookie, a Host of `127.0.0.1:<port>` or
-//! `localhost:<port>`, and, when it has an Origin, one of those too.
+//! The server listens on 127.0.0.1 only. The token is kept across starts (spec #873); the browser opens `/?token=<t>`, the
+//! server answers with a 400-day cookie named by its port and sends it on to `/` without the token. Every other request needs
+//! a Host of `127.0.0.1:<port>` or `localhost:<port>`, and, when it has an Origin, one of those too; every one but the web app
+//! manifest's and its icons' also needs the cookie.
 //!
 //! A second `plotkeeper` calls the running one's `register_folder` as the page does, with the token as the cookie ([`register_with`]).
 
@@ -30,10 +31,17 @@ pub type Assets = &'static [(&'static str, &'static [u8])];
 
 /// The port tried first, then the ones after it.
 pub const DEFAULT_PORT: u16 = 47800;
-const COOKIE: &str = "plotkeeper";
+/// 400 days, Chrome's cap on a cookie's life.
+const COOKIE_AGE: u32 = 34_560_000;
 /// A request body past this is refused.
 const BODY_LIMIT: u64 = 8 << 20;
 const KEEPALIVE: Duration = Duration::from_secs(15);
+
+/// The cookie's name for the server on `port`: cookies ignore the port, so another plotkeeper on another port (a test run with
+/// another data folder) would otherwise overwrite it.
+fn cookie_name(port: u16) -> String {
+    format!("plotkeeper-{port}")
+}
 
 /// The event stream's subscribers, and what the page last said of its focus.
 #[derive(Default)]
@@ -158,7 +166,8 @@ const REGISTER_WAIT: Duration = Duration::from_secs(40);
 pub fn register_with(port: u16, token: &str, folder: &str) -> Result<Option<String>, String> {
     let body = serde_json::json!({ "folder": folder }).to_string();
     let request = format!(
-        "POST /api/register_folder HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nCookie: {COOKIE}={token}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        "POST /api/register_folder HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nCookie: {}={token}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        cookie_name(port),
         body.len()
     );
     let mut raw = String::new();
@@ -208,6 +217,7 @@ fn content_type(path: &str) -> &'static str {
         Some("js") => "text/javascript; charset=utf-8",
         Some("css") => "text/css; charset=utf-8",
         Some("json") => "application/json",
+        Some("webmanifest") => "application/manifest+json",
         Some("svg") => "image/svg+xml",
         Some("png") => "image/png",
         Some("woff2") => "font/woff2",
@@ -228,13 +238,10 @@ fn handle(context: &Context, mut request: Request) {
     }
     let url = request.url().to_string();
     let (path, query) = url.split_once('?').unwrap_or((&url, ""));
+    let name = format!("{}=", cookie_name(port));
     let has_cookie = header(&request, "Cookie").is_some_and(|cookies| {
         (cookies.split(';'))
-            .filter_map(|c| {
-                c.trim()
-                    .strip_prefix(&format!("{COOKIE}="))
-                    .map(str::to_string)
-            })
+            .filter_map(|c| c.trim().strip_prefix(&name).map(str::to_string))
             .any(|value| same(&value, &context.token))
     });
     let given = query
@@ -251,7 +258,7 @@ fn handle(context: &Context, mut request: Request) {
                 Header::from_bytes(
                     "Set-Cookie",
                     format!(
-                        "{COOKIE}={}; HttpOnly; SameSite=Strict; Path=/",
+                        "{name}{}; HttpOnly; SameSite=Strict; Path=/; Max-Age={COOKIE_AGE}",
                         context.token
                     ),
                 )
@@ -261,7 +268,10 @@ fn handle(context: &Context, mut request: Request) {
         request.respond(response).ok();
         return;
     }
-    if !has_cookie {
+    // The web app manifest and its icons, which Chrome fetches without credentials, are the only files served without it.
+    let open = *request.method() == Method::Get
+        && (path == "/manifest.webmanifest" || path.starts_with("/icons/"));
+    if !has_cookie && !open {
         return refuse(request, 403, "Open plotkeeper from its own link");
     }
     match (request.method().clone(), path) {

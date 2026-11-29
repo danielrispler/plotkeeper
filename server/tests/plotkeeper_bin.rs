@@ -192,7 +192,7 @@ fn saved_projects(url: &str) -> Vec<String> {
     let token = token.split('#').next().unwrap();
     let mut stream = std::net::TcpStream::connect(format!("127.0.0.1:{port}")).unwrap();
     let request = format!(
-        "POST /api/projects HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nCookie: plotkeeper={token}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+        "POST /api/projects HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nCookie: plotkeeper-{port}={token}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
     );
     stream.write_all(request.as_bytes()).unwrap();
     let mut raw = String::new();
@@ -252,6 +252,42 @@ fn a_start_in_a_repository_adds_it_and_opens_the_page_on_its_map() {
             second_repo.display().to_string()
         ]
     );
+}
+
+/// The token is kept in the data folder's `token` file across starts (spec #873), so an installed window's cookie still opens
+/// the page after a restart; the file is for its owner only, and deleting it gives a new token at the next start.
+#[test]
+fn the_token_is_kept_across_starts_until_its_file_is_deleted() {
+    use std::os::unix::fs::PermissionsExt;
+    isolated_home::set();
+    let home = tempfile::tempdir().unwrap();
+    let token_of_a_start = || {
+        let mut running = Stopped(plotkeeper(home.path()));
+        let url = address(&mut running.0);
+        let (_, token) = url
+            .split_once("/?token=")
+            .unwrap_or_else(|| panic!("{url}"));
+        token.to_string()
+    };
+    let file = studio_hook::data_dir(home.path()).join("token");
+
+    let first = token_of_a_start();
+    assert_eq!(token_of_a_start(), first, "a restart keeps the token");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), first);
+    let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600, "{mode:o}");
+
+    std::fs::remove_file(&file).unwrap();
+    let renewed = token_of_a_start();
+    assert_ne!(renewed, first, "a deleted file gives a new token");
+    assert_eq!(renewed.len(), 64, "{renewed}");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), renewed);
+
+    // An empty file is no token, which an empty cookie would match.
+    std::fs::write(&file, "").unwrap();
+    let after_empty = token_of_a_start();
+    assert_eq!(after_empty.len(), 64, "{after_empty}");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), after_empty);
 }
 
 /// A running plotkeeper, stopped by Ctrl+C when the test ends, passed or failed.

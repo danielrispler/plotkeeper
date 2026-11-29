@@ -1886,13 +1886,14 @@ fn install_then_a_rewire_on_start_then_uninstall_leaves_every_file_outside_the_d
 fn wired(url: &str) -> bool {
     let rest = url.strip_prefix("http://").unwrap();
     let (host, query) = rest.split_once("/?token=").unwrap();
+    let port = host.split_once(':').unwrap().1;
     let mut stream = std::net::TcpStream::connect(host).unwrap();
     stream
         .set_read_timeout(Some(Duration::from_secs(10)))
         .unwrap();
     write!(
         stream,
-        "POST /api/wired HTTP/1.1\r\nHost: {host}\r\nCookie: plotkeeper={query}\r\nConnection: close\r\nContent-Length: 2\r\n\r\n{{}}"
+        "POST /api/wired HTTP/1.1\r\nHost: {host}\r\nCookie: plotkeeper-{port}={query}\r\nConnection: close\r\nContent-Length: 2\r\n\r\n{{}}"
     )
     .unwrap();
     let mut raw = String::new();
