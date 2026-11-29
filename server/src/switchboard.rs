@@ -306,8 +306,9 @@ const fn jetbrains(app: &'static str, bundled: &'static str, named: &'static str
     }
 }
 
-/// The editors, in `auto`'s order: Zed, Cursor, VS Code, then the JetBrains IDEs.
-static TOOLS: [Tool; 15] = [
+/// The editors, in `auto`'s order: Zed, Cursor, VS Code, then the JetBrains IDEs: each IDE `core`'s `terminal.rs` names as
+/// a terminal (its `JETBRAINS`), so every IDE a session can run in can open its files, and no other.
+static TOOLS: [Tool; 17] = [
     Tool {
         editor: OpenFilesIn::Zed,
         app: "Zed",
@@ -339,6 +340,7 @@ static TOOLS: [Tool; 15] = [
         args: Args::Code,
     },
     jetbrains("IntelliJ IDEA", "Contents/MacOS/idea", "idea"),
+    // The same IDE as IntelliJ IDEA (one bundle id), under the app's older name.
     jetbrains("IntelliJ IDEA Ultimate", "Contents/MacOS/idea", "idea"),
     jetbrains("IntelliJ IDEA CE", "Contents/MacOS/idea", "idea"),
     jetbrains("PyCharm", "Contents/MacOS/pycharm", "pycharm"),
@@ -350,6 +352,8 @@ static TOOLS: [Tool; 15] = [
     jetbrains("PhpStorm", "Contents/MacOS/phpstorm", "phpstorm"),
     jetbrains("Rider", "Contents/MacOS/rider", "rider"),
     jetbrains("RubyMine", "Contents/MacOS/rubymine", "rubymine"),
+    jetbrains("DataGrip", "Contents/MacOS/datagrip", "datagrip"),
+    jetbrains("DataSpell", "Contents/MacOS/dataspell", "dataspell"),
 ];
 
 impl Tool {
@@ -494,18 +498,21 @@ fn checkouts(main: &Path) -> Result<Vec<Checkout>, String> {
         .collect())
 }
 
-/// Which copy of the file Open in editor opened: a worktree's or the main checkout's.
+/// Which copy of the file Open in editor opened: a worktree's, the main checkout's, or the main checkout's because it is
+/// the one on the PR's head.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Opened {
     Worktree,
     Main,
+    Head,
 }
 
 /// Open in editor (spec #873, "Open in editor"): `path` in a checkout of the saved project `project`, at `line`, in the
 /// editor `openFilesIn` picks. The checkout is `root`, which must be the project's main checkout or one of its
 /// worktrees; else the worktree checked out on `head`'s branch or at its commit; else the main checkout. The file,
-/// symlinks resolved, must lie inside the checkout, and be a file. Replies which copy it opened.
+/// symlinks resolved, must lie inside the checkout, and be a file. Replies which copy it opened: `Head` when the
+/// checkout on `head` is the main checkout itself, so only a fallback to it replies `Main`.
 pub fn open_in_editor(
     app: &App,
     project: &str,
@@ -525,6 +532,7 @@ pub fn open_in_editor(
     let main = Path::new(project)
         .canonicalize()
         .map_err(|_gone| "The project's folder isn't there")?;
+    let mut at_head = false;
     let root = match (root, head) {
         (Some(root), _) => {
             let root = Path::new(&root).canonicalize().ok();
@@ -540,7 +548,9 @@ pub fn open_in_editor(
             let branch = format!("refs/heads/{}", head.branch);
             let on = list.iter().find(|c| c.branch.as_ref() == Some(&branch));
             let at = || list.iter().find(|c| c.commit == head.commit);
-            on.or_else(at).map_or(main.clone(), |c| c.root.clone())
+            let found = on.or_else(at).map(|c| c.root.clone());
+            at_head = found.is_some();
+            found.unwrap_or_else(|| main.clone())
         }
         (None, None) => main.clone(),
     };
@@ -556,9 +566,11 @@ pub fn open_in_editor(
     }
     app.switchboard
         .open_file(crate::settings::open_files_in(), &file, line)?;
-    Ok(if root == main {
-        Opened::Main
-    } else {
+    Ok(if root != main {
         Opened::Worktree
+    } else if at_head {
+        Opened::Head
+    } else {
+        Opened::Main
     })
 }

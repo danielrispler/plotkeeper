@@ -11,7 +11,6 @@
 
 import { cut, element, hint, pressable, text } from "./dom.js";
 import { jump, jumpLabel } from "./jump.js";
-import { keysOf } from "./keys.js";
 import type { LayoutMode } from "./layout.js";
 import { sessionName } from "./list-model.js";
 import { setFocus, studio } from "./state.js";
@@ -178,7 +177,8 @@ export function showToast() {
 }
 
 // Jump (spec #873, ticket #881): the session's "Open in <app>" beside the main button, made when the session has one and dropped when it
-// has none, so it follows the terminal while the toast is open. One button, kept so a redraw keeps the focus on it.
+// has none, so it follows the terminal while the toast is open. One button, kept so a redraw keeps the focus on it. It shows no key: the
+// jump key jumps the selected session, which never has the toast.
 let jumpButton: HTMLElement | null = null;
 let jumpTo = "";
 function showJump(toast: HTMLElement, main: HTMLElement, session: Session) {
@@ -194,13 +194,10 @@ function showJump(toast: HTMLElement, main: HTMLElement, session: Session) {
   if (!jumpButton) {
     jumpButton = pressable(text("button", "", "btn quiet small toast-jump"), null);
     jumpButton.dataset.key = "toast-jump";
-    hint(jumpButton, titled(studio.files.keymap, "Bring this session's terminal to the front", "studio::JumpToTerminal"));
+    hint(jumpButton, "Bring this session's terminal to the front");
     jumpButton.addEventListener("click", () => jump(jumpTo));
   }
-  const key = keysOf(studio.files.keymap, "studio::JumpToTerminal")[0];
-  const kbd = key === undefined ? null : text("kbd", key);
-  kbd?.setAttribute("aria-hidden", "true");
-  jumpButton.replaceChildren(...(kbd ? [label, kbd] : [label]));
+  jumpButton.textContent = label;
   if (jumpButton.parentNode !== toast) toast.insertBefore(jumpButton, toast.querySelector('[aria-label="Dismiss"]'));
 }
 

@@ -216,7 +216,9 @@ export function openMap(path: string | null) {
     // A PR brief and the pre-flight belong to the project they opened on; the next may have no map to draw, so they close here, not by a draw.
     switchProject(layers);
     [scrub, rig, revealed, diff, lit, hovered] = [null, null, null, null, null, null];
-    showEnded(false);
+    // The ended line goes with a move from a shown project to another, not with the load's first project, which the saved list can
+    // open after the address's session was read.
+    if (project !== null) showEnded(false);
   }
   project = path;
   loaded = null;

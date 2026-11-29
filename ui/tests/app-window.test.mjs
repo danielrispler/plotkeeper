@@ -35,46 +35,32 @@ const start = ({ stand = false, stored = null } = {}) => {
 };
 const press = (line, label) => line.querySelectorAll("button").find((b) => b.getAttribute("aria-label") === label || b.textContent === label).listeners.click({ stopPropagation() {}, detail: 1 });
 
-test("the install line shows only after beforeinstallprompt, with its words and two buttons", () => {
-  const line = start();
-  assert.equal(line.hidden, true, "nothing before the event");
-  const event = promptEvent();
-  listeners.beforeinstallprompt(event);
-  assert.equal(event.prevented, 1, "Chrome's own mini-bar is held back");
-  assert.equal(line.hidden, false);
-  assert.match(line.textContent, /Install plotkeeper as an app: its own window and a Dock badge/);
-  assert.deepEqual(line.querySelectorAll("button").map((b) => b.textContent), ["Install", "×"]);
-});
-
-test("the install line never shows in a standalone window", () => {
-  const line = start({ stand: true });
-  listeners.beforeinstallprompt?.(promptEvent());
-  assert.equal(line.hidden, true);
-});
-
-test("Install prompts and is gone for good; so is ×; appinstalled hides it", () => {
-  let line = start();
-  const event = promptEvent();
-  listeners.beforeinstallprompt(event);
-  press(line, "Install");
-  assert.equal(event.prompted, 1);
-  assert.equal(line.hidden, true);
-  assert.equal(store.get("install-hint"), "1");
-  // A later load: the stored press keeps it hidden even after the event.
-  line = start({ stored: "1" });
-  listeners.beforeinstallprompt?.(promptEvent());
-  assert.equal(line.hidden, true, "Install was pressed before");
-
-  line = start();
-  listeners.beforeinstallprompt(promptEvent());
-  press(line, "Dismiss");
-  assert.deepEqual([line.hidden, store.get("install-hint")], [true, "1"]);
-
-  line = start();
-  listeners.beforeinstallprompt(promptEvent());
-  assert.equal(line.hidden, false);
-  listeners.appinstalled();
-  assert.equal(line.hidden, true);
+test("the install line shows after beforeinstallprompt with its words and two buttons, never in a standalone window, and Install, × and appinstalled hide it for good", () => {
+  // `shows`: after the event; `hidden`: after the row's press; `kept`: the stored press.
+  const rows = [
+    { name: "the event shows it", shows: true, hidden: false },
+    { name: "a standalone window never shows it", stand: true, shows: false, hidden: true },
+    { name: "Install prompts and hides it for good", act: (line) => press(line, "Install"), shows: true, hidden: true, prompted: 1, kept: "1" },
+    { name: "a later load after a press keeps it hidden", stored: "1", shows: false, hidden: true, kept: "1" },
+    { name: "× hides it for good", act: (line) => press(line, "Dismiss"), shows: true, hidden: true, kept: "1" },
+    { name: "appinstalled hides it", act: () => listeners.appinstalled(), shows: true, hidden: true },
+  ];
+  for (const { name, stand = false, stored = null, act = () => {}, shows, hidden, prompted = 0, kept = null } of rows) {
+    const line = start({ stand, stored });
+    assert.equal(line.hidden, true, `${name}: nothing before the event`);
+    const event = promptEvent();
+    listeners.beforeinstallprompt?.(event);
+    assert.equal(line.hidden, !shows, name);
+    if (shows) {
+      assert.equal(event.prevented, 1, `${name}: Chrome's own mini-bar is held back`);
+      assert.match(line.textContent, /Install plotkeeper as an app: its own window and a Dock badge/);
+      assert.deepEqual(line.querySelectorAll("button").map((b) => b.textContent), ["Install", "×"]);
+    }
+    act(line);
+    assert.equal(line.hidden, hidden, name);
+    assert.equal(event.prompted, prompted, name);
+    assert.equal(store.get("install-hint") ?? null, kept, name);
+  }
 });
 
 test("the Dock badge follows the needs-you count and clears at 0", () => {

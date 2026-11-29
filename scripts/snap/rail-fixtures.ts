@@ -594,7 +594,8 @@ export const railFixtures = {
   railAskCheck: () => ({ ...build("your_turn"), snapScript: askScript([".evidence-check"]) }),
   railAskWhyNotIme: () => ({ ...build("your_turn"), snapScript: whyNotImeScript, realKeys: true, snapDone: "why-not ime ok" }),
   railHunk: () => ({ ...build("your_turn"), snapScript: hunkScript }),
-  railEditorLinks: () => ({ ...build("your_turn"), snapScript: editorLinksScript }),
+  // The session's project is saved: the server opens files only of a saved one, so only then are the links drawn.
+  railEditorLinks: () => ({ ...build("your_turn"), projects: [{ path: "/Users/danielrispler/work/plotkeeper", gone: false, temporary: false }], snapScript: editorLinksScript }),
   railMerged: () => {
     const fixture = build("your_turn");
     const files = fixture.selected.session.turns[4]?.files;

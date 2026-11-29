@@ -346,6 +346,8 @@ const showProjects = (projects: SavedProject[]) => {
   staleDots();
   drawSidebar();
   projectsChanged();
+  // A turn file's Open in editor shows only for a saved project.
+  if (!studio.pending) showView(studio.selection);
 };
 function removeProject(path: string) {
   invoke("remove_project", { path }).then(showProjects).catch(failure("remove_project"));

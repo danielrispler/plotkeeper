@@ -22,7 +22,8 @@ impl Terminal {
     }
 }
 
-/// The JetBrains IDEs by the name after `com.jetbrains.` in their bundle id, an EAP build's `-EAP` left off.
+/// The JetBrains IDEs by the name after `com.jetbrains.` in their bundle id, an EAP build's `-EAP` left off. The same IDEs
+/// as the server's editors (`switchboard.rs`, `TOOLS`), so a session's IDE can open its files.
 // shortcut: the ids are JetBrains' published ones, none seen on Daniel's machine; an IDE not listed names no app.
 const JETBRAINS: [(&str, &str); 13] = [
     ("intellij", "IntelliJ IDEA"),

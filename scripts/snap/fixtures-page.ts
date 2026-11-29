@@ -295,7 +295,7 @@ export const toastKeys = (): Fixture => {
       if (document.activeElement !== byId("toast").querySelector("button")) log("snap:fail after the Clear toast's × the focus is on " + name(document.activeElement));
       await press("Tab");
       const jump = document.activeElement;
-      if (jump !== byId("toast").querySelector(".toast-jump") || jump.textContent !== "Open in HerdrJ") log("snap:fail the needs-you toast's second stop is " + name(jump));
+      if (jump !== byId("toast").querySelector(".toast-jump") || jump.textContent !== "Open in Herdr") log("snap:fail the needs-you toast's second stop is " + name(jump));
       await press("Tab");
       await press("Enter");
       if (open("toast")) log("snap:fail Enter on the needs-you toast's × left it open");
@@ -1019,7 +1019,7 @@ export const railJumpHerdr = (): Fixture => {
       const jump = document.getElementById("jump");
       if (!jump.checkVisibility()) return log("snap:fail the header has no jump button");
       const kbd = jump.querySelector("kbd");
-      if (jump.textContent !== "Open in HerdrJ" || kbd?.textContent !== "J") log("snap:fail the jump reads " + JSON.stringify(jump.textContent));
+      if (jump.textContent !== "Open in Herdr" || kbd?.textContent !== "J") log("snap:fail the jump reads " + JSON.stringify(jump.textContent));
       const hint = document.getElementById(jump.getAttribute("interestfor"));
       if (!hint?.textContent.startsWith("Bring this session's terminal to the front")) log("snap:fail the jump's hint is " + JSON.stringify(hint?.textContent));
       const [head, button, more] = ["headline", "jump", "rail-more"].map((id) => document.getElementById(id).getBoundingClientRect());

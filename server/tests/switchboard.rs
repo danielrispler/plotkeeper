@@ -536,6 +536,18 @@ fn editor_rows() -> Vec<EditorRow> {
             )
         },
         EditorRow {
+            setting: "jetbrains",
+            ..row(
+                "JetBrains: every IDE a terminal can be in, DataGrip and DataSpell too",
+                vec![At::Bundle("DataSpell.app/Contents/MacOS/dataspell")],
+                Ok("main"),
+                vec![(
+                    "Applications/DataSpell.app/Contents/MacOS/dataspell",
+                    vec!["--line", "3", "{main}/src/a.rs"],
+                )],
+            )
+        },
+        EditorRow {
             ask: with(json!({ "root": "{wt}" })),
             ..row(
                 "a worktree root is accepted",
@@ -578,6 +590,15 @@ fn editor_rows() -> Vec<EditorRow> {
                 vec![At::Bundle(ZED)],
                 Ok("worktree"),
                 zed("{wt}/src/a.rs:3"),
+            )
+        },
+        EditorRow {
+            ask: with(json!({ "head": { "branch": "main", "commit": "0000000" } })),
+            ..row(
+                "head on the main checkout's branch: the main checkout, at the PR's head",
+                vec![At::Bundle(ZED)],
+                Ok("head"),
+                zed("{main}/src/a.rs:3"),
             )
         },
         EditorRow {

@@ -14,6 +14,9 @@ const EDITORS: readonly { value: OpenFilesIn; label: string }[] = [
   { value: "jetbrains", label: "JetBrains IDE" },
 ];
 export const isOpenFilesIn = (value: unknown): value is OpenFilesIn => EDITORS.some((editor) => editor.value === value);
+const quoted = EDITORS.map((editor) => `"${editor.value}"`);
+/** The values `openFilesIn` takes, as a bad one's report lists them: `"auto", "zed", … or "jetbrains"`. */
+export const OPEN_FILES_IN_VALUES = `${quoted.slice(0, -1).join(", ")} or ${quoted.at(-1)}`;
 
 const STATUS_LINE = '"statusLine": { "type": "command", "command": "plotkeeper statusline" }';
 
@@ -83,9 +86,10 @@ function snippetRow(): HTMLElement {
   let last = "";
   const say = (words: string) => {
     clearTimeout(clear);
-    // VoiceOver skips a message equal to the last one from the same region: a no-break space makes a repeat differ.
+    // VoiceOver skips a message equal to the last one from the same region: a no-break space makes a repeat differ. The last is what
+    // was announced, so a third press drops the space again.
     const message = words === last ? `${words}\u00A0` : words;
-    last = words;
+    last = message;
     said.textContent = message;
     clear = setTimeout(() => {
       said.textContent = "";

@@ -183,6 +183,7 @@ test("openFilesIn is auto by default, the file's value when it is one of the edi
     const loaded = read(given);
     assert.equal(loaded.settings.openFilesIn, want, `${given}`);
     assert.equal(loaded.errors.length, errors, `${given}`);
+    if (errors) assert.match(loaded.errors[0], /openFilesIn: expected "auto", "zed", "cursor", "vscode" or "jetbrains"/, `${given}`);
   }
 });
 
@@ -207,24 +208,16 @@ test("the Switchboard section's select shows the saved editor and saves a pick t
   assert.deepEqual(saved, ['{ "openFilesIn": "zed" }']);
 });
 
-test("the status-line snippet is shown and its Copy copies it", async () => {
+test("the status-line snippet is shown; its Copy copies it and says Copied or Copy failed in a status region beside the button, each repeat told apart, and clears it after a moment", async () => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  let refuse = false;
   const written = [];
-  Object.defineProperty(globalThis, "navigator", { value: { clipboard: { writeText: async (words) => void written.push(words) } }, configurable: true });
+  const writeText = (words) => (refuse ? Promise.reject(new Error("denied")) : Promise.resolve(void written.push(words)));
+  Object.defineProperty(globalThis, "navigator", { value: { clipboard: { writeText } }, configurable: true });
   const section = switchboardSection({ openFilesIn: () => "auto", texts: () => ({ settings: null, keymap: null }), saved: () => {} });
   const snippet = '"statusLine": { "type": "command", "command": "plotkeeper statusline" }';
   assert.ok(descend(section).some((n) => n.textContent === snippet), "the snippet is on show");
   assert.match(section.textContent, /Claude Code only\. It replaces a status line you already have; to keep yours, call both from one script\./);
-  const copy = within(section, "button").find((b) => b.textContent === "Copy");
-  copy.listeners.click();
-  await new Promise((done) => setImmediate(done));
-  assert.deepEqual(written, [snippet]);
-});
-
-test("Copy says Copied or Copy failed in a status region beside the button, and clears it after a moment", async () => {
-  mock.timers.enable({ apis: ["setTimeout"] });
-  let refuse = false;
-  Object.defineProperty(globalThis, "navigator", { value: { clipboard: { writeText: () => (refuse ? Promise.reject(new Error("denied")) : Promise.resolve()) } }, configurable: true });
-  const section = switchboardSection({ openFilesIn: () => "auto", texts: () => ({ settings: null, keymap: null }), saved: () => {} });
   const copy = within(section, "button").find((b) => b.textContent === "Copy");
   const status = descend(section).find((n) => n.getAttribute?.("role") === "status");
   assert.ok(status, "a role=status region is in the section");
@@ -234,8 +227,16 @@ test("Copy says Copied or Copy failed in a status region beside the button, and 
   copy.listeners.click();
   await settle();
   assert.equal(status.textContent, "Copied");
+  assert.deepEqual(written, [snippet]);
   mock.timers.tick(2000);
   assert.equal(status.textContent, "");
+  // VoiceOver skips a message equal to the region's last one, so repeats alternate with a no-break space.
+  for (const want of ["Copied\u00A0", "Copied"]) {
+    copy.listeners.click();
+    await settle();
+    assert.equal(status.textContent, want);
+  }
+  mock.timers.tick(2000);
   refuse = true;
   copy.listeners.click();
   await settle();

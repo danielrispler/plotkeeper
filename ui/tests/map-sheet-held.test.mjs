@@ -42,9 +42,14 @@ test("a part sheet's held file is a link that opens the main checkout's copy (pr
   assert.equal(file.getAttribute("aria-label"), "Open in editor: agents/claude/plugin.json");
   assert.equal(folder.tag, "code", "a folder is plain text");
   assert.equal(words(folder), "ui/tests/");
+  reply = "main";
   file.listeners.click();
   await later();
   assert.deepEqual(calls, [["open_in_editor", { project: "/p", path: "agents/claude/plugin.json" }]]);
+  // A part's file always opens the main checkout's copy, and has no PR whose branch could be missing: nothing is said.
+  await new Promise((done) => setTimeout(done, 150));
+  const region = [.../** @type {any} */ (globalThis.document.body).childNodes].find((child) => child instanceof El && child.getAttribute("role") === "status");
+  assert.equal(region?.text ?? "", "", "a part's file says nothing of a PR's branch");
 });
 
 test("a brief's file link sends the PR's branch and commit as head, and says the main checkout was used only when the reply says so", async () => {
@@ -61,6 +66,10 @@ test("a brief's file link sends the PR's branch and commit as head, and says the
   link.listeners.click();
   await later();
   assert.deepEqual(said, [null, MAIN_CHECKOUT]);
+  reply = "head";
+  link.listeners.click();
+  await later();
+  assert.deepEqual(said, [null, MAIN_CHECKOUT, null], "the main checkout on the PR's head says nothing");
   // The line itself is redrawn with the brief, so it is not live: the click says it once in the page's status region.
   await new Promise((done) => setTimeout(done, 150));
   const region = [.../** @type {any} */ (globalThis.document.body).childNodes].find((child) => child instanceof El && child.getAttribute("role") === "status");

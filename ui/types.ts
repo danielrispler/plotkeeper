@@ -814,7 +814,8 @@ type Expecting = { expected?: string | null };
 // The editor Open in editor uses, `openFilesIn` in `settings.json` (spec #873, "Settings"): `auto` picks the one that runs.
 export type OpenFilesIn = "auto" | "zed" | "cursor" | "vscode" | "jetbrains";
 // Open in editor's checkout (`server/src/switchboard.rs`): `root`, the project's main checkout or one of its worktrees; else the
-// worktree on `head`'s branch or at its commit (a PR brief's); else the main checkout. It replies which copy it opened.
+// worktree on `head`'s branch or at its commit (a PR brief's); else the main checkout. It replies which copy it opened: `head` when the
+// main checkout is the one on `head`, so only a fallback to it replies `main`.
 type EditorArgs = Project & { root?: string | null; head?: { branch: string; commit: string } | null; path: string; line?: number | null };
 export interface Commands {
   agent_summary: { args: { agentId: string }; reply: string | null };
@@ -893,7 +894,7 @@ export interface Commands {
   remove_project: { args: { path: string }; reply: SavedProject[] };
   ratify_set: { args: Project & { pr: number; kind: string; id: string; state: "accepted" | "overturned" | "pending"; text: string }; reply: void };
   jump: { args: { session: string }; reply: void };
-  open_in_editor: { args: EditorArgs; reply: "worktree" | "main" };
+  open_in_editor: { args: EditorArgs; reply: "worktree" | "main" | "head" };
   mark_unseen: { args: { id: string }; reply: void };
   open: { args: { agentId: string }; reply: Selection | null };
   rail_shown: { args: { shown: boolean }; reply: void };

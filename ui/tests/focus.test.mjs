@@ -184,10 +184,14 @@ test("the needs-you toast carries the session's Open in <app> beside its main bu
   showToast();
   assert.deepEqual(buttons(), ["toast-main", "toast-jump", "Dismiss"]);
   const jump = page.get("toast").find("button").find((b) => b.className.includes("toast-jump"));
-  assert.equal(jump.textContent, "Open in HerdrJ");
+  // J jumps the selected session, which the toast never shows, so its button has no key cap and its hint names no key.
+  assert.equal(jump.textContent, "Open in Herdr");
+  assert.equal(jump.find("kbd").length, 0, "no key cap");
+  const jumpHint = page.get("hints").find("div").find((d) => d.getAttribute("id") === jump.getAttribute("interestfor"));
+  assert.equal(jumpHint?.textContent, "Bring this session's terminal to the front");
   studio.listed = [blocked({ ...herdr, app: "Ghostty" })];
   showToast();
-  assert.equal(jump.textContent, "Open in GhosttyJ", "it follows the terminal");
+  assert.equal(jump.textContent, "Open in Ghostty", "it follows the terminal");
   invoked.length = 0;
   jump.listeners.click();
   await new Promise((done) => setImmediate(done));

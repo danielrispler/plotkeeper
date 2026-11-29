@@ -83,24 +83,25 @@ test("the header's button appears, renames and goes as the session's terminal ch
   assert.equal(button.hidden, true, "no session selected, no button");
 });
 
-test("a jump that fails says why in the notice line", async () => {
-  draw(sessionOf({ terminal: terminal({ bundle: "dev.herdr.app", herdr: "t10y", app: "Herdr" }) }));
-  refusal = "Herdr isn't running";
-  calls.length = 0;
-  jumpToTerminal();
-  await later();
-  refusal = null;
-  assert.deepEqual(calls, [["jump", { session: "s1" }]]);
-  assert.match(page.get("notice").textContent, /Herdr isn't running/);
-  assert.equal(page.get("notice").hidden, false);
-});
-
-test("with no jump for the selected session, the key does nothing", async () => {
-  draw(sessionOf({ terminal: terminal({ program: "vscode" }) }));
-  calls.length = 0;
-  jumpToTerminal();
-  setSelection(null);
-  jumpToTerminal();
-  await later();
-  assert.deepEqual(calls.filter(([command]) => command === "jump"), []);
+test("the jump key asks for the selected session's jump and says a refusal in the notice line; with no jump it does nothing", async () => {
+  const herdr = terminal({ bundle: "dev.herdr.app", herdr: "t10y", app: "Herdr" });
+  const rows = [
+    { name: "a jump that fails says why", session: sessionOf({ terminal: herdr }), fails: "Herdr isn't running", want: [["jump", { session: "s1" }]] },
+    { name: "a terminal with no app has no jump", session: sessionOf({ terminal: terminal({ program: "vscode" }) }), want: [] },
+    { name: "no session selected", session: null, want: [] },
+  ];
+  for (const { name, session, fails = null, want } of rows) {
+    if (session) draw(session);
+    else setSelection(null);
+    refusal = fails;
+    calls.length = 0;
+    jumpToTerminal();
+    await later();
+    refusal = null;
+    assert.deepEqual(calls.filter(([command]) => command === "jump"), want, name);
+    if (fails) {
+      assert.match(page.get("notice").textContent, new RegExp(fails), name);
+      assert.equal(page.get("notice").hidden, false, name);
+    }
+  }
 });

@@ -8,6 +8,7 @@ const { diffRequest } = await import("../../dist/diff.js");
 const diffOpens = [];
 diffRequest.open = (session, turn) => diffOpens.push([session, turn]);
 const { evidenceLine, evidenceRows, evidenceElement: drawEvidence, fileRow: drawFileRow, hasEvidence } = await import("../../dist/evidence.js");
+const { setProjects } = await import("../../dist/state.js");
 // The page's nodes here are the stand-in DOM's, which the tests read as such.
 /** @param {Parameters<typeof drawEvidence>} args @returns {any} */
 const evidenceElement = (...args) => drawEvidence(...args);
@@ -267,8 +268,9 @@ test("a redraw of an open turn's open hunk reads it again when the file's counts
   assert.match(grown.find("pre")[0].text, /read 2/);
 });
 
-test("a file row's Open in editor sends the project, its root and its first changed line once known; the row's press still toggles the hunk", async () => {
+test("a file row's Open in editor sends the project, its root and its first changed line once known, and shows only for a saved project; the row's press still toggles the hunk", async () => {
   const calls = [];
+  setProjects([{ path: "/repo", gone: false, temporary: false }]);
   const hunk = { text: "@@ -9 +9,2 @@\n a\n+b\n", left_out: 0, binary: false, first_line: 10 };
   tauri(calls, (command) => (command === "turn_file_hunk" ? hunk : command === "open_in_editor" ? "worktree" : null));
   const settle = () => new Promise((resolve) => setTimeout(resolve));
@@ -289,6 +291,10 @@ test("a file row's Open in editor sends the project, its root and its first chan
   assert.ok(!hidden(), "the link leaves the hunk open");
   row.find("button")[0].listeners.click();
   assert.ok(hidden());
+  // The server opens files only of a saved project, so a session of another has no link.
+  const unsaved = fileRow(at("s7", "/elsewhere"), 2, { kind: "file", label: "w.rs", file: file("w.rs", 1, 0) }, "", true);
+  assert.equal(unsaved.find("button").filter((b) => b.classList.contains("editor-link")).length, 0, "no link for a project that isn't saved");
+  setProjects([]);
 });
 
 test("merged files are counted apart: the line's file count leaves them out, and the rows show \"+2 merged\"", () => {

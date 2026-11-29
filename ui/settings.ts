@@ -4,7 +4,7 @@
 // one stays in effect.
 
 import { messageOf } from "./dom.js";
-import { isOpenFilesIn } from "./switchboard.js";
+import { isOpenFilesIn, OPEN_FILES_IN_VALUES } from "./switchboard.js";
 import type { OpenFilesIn, SettingsFiles, WriterKind } from "./types.js";
 
 /** An action, or an action with its argument, as Zed writes `["terminal::SendText", "\u0001"]`. */
@@ -58,7 +58,7 @@ function writerKind(value: unknown, report: (line: string) => void): WriterKind 
 function openFilesIn(value: unknown, report: (line: string) => void): OpenFilesIn | undefined {
   if (value === undefined) return undefined;
   if (isOpenFilesIn(value)) return value;
-  report('openFilesIn: expected "auto", "zed", "cursor", "vscode" or "jetbrains"');
+  report(`openFilesIn: expected ${OPEN_FILES_IN_VALUES}`);
   return undefined;
 }
 
