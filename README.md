@@ -16,17 +16,20 @@ plotkeeper sits beside the sessions you run in your own terminals and editors. I
 
 ## What you get
 
-- **Know what your prompt changed.** Every turn ends with a one-sentence Headline, and ready PRs get a stepped brief on your [system map](docs/studio/behaviour/map.md). [The story rail](docs/studio/behaviour/rail.md) and [PR briefs](docs/studio/behaviour/pr-briefs.md) hold both.
+- **Know what your prompt changed.** Every turn ends with a one-sentence Headline, and the [system map](docs/studio/behaviour/map.md) lights the parts it touched.
 
-  ![A finished turn: its Headline and its evidence line](docs/studio/assets/readme/turn.png)
+  ![A turn and the parts it touched](docs/studio/assets/readme/spotlit.png)
+
+- **Read a PR on your map.** Ready PRs get a stepped [brief](docs/studio/behaviour/pr-briefs.md) told on the map.
+
+  ![A PR brief playing on the map](docs/studio/assets/readme/brief.gif)
 
 - **Facts apart from model words.** Files, line counts and check results come from hooks and git; brief code is quoted from the diff, never retyped. On [the rail](docs/studio/behaviour/rail.md), an unverified fix is marked "Agent says:".
-- **Pick up where you left off.** "Where we were" and [the Brief](docs/studio/behaviour/brief.md) sum up an idle session: the last Headline, what changed since you looked, and what is open.
-
-  ![Where we were](docs/studio/assets/readme/where-we-were.png)
-
+- **Pick up where you left off.** "Where we were" and [the Brief](docs/studio/behaviour/brief.md) sum up an idle session: the last Headline, what changed and what is open.
 - **See who needs you.** [Every session sits in one list](docs/studio/behaviour/sessions.md); only "needs you" is in colour, and you can answer Claude Code's questions, plans and permissions from the page.
 - **A map that stays true.** **First map** drafts it, and `plotkeeper map check` fails CI when code and map disagree. [Back a law](docs/studio/behaviour/background-runs.md#back-a-law) has a sandboxed run write a test for a rule, proven to fail when the rule breaks.
+
+  ![First map's draft](docs/studio/assets/readme/first-map.png)
 
 ## Supported agents
 
