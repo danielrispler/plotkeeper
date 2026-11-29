@@ -22,7 +22,7 @@ use std::{
 /// (plugin-codex/hooks.json, plugin-cursor/hooks.json), and one `git` call may take 20: the three
 /// add up to 2.4 seconds, so past the budget the line is logged without its trees rather than killed
 /// with them.
-// shortcut: the budget counts from the thread's start, its wait for the turns file's lock included,
+// shortcut: the budget counts from the thread's start, its wait for the turn record's lock included,
 // so a second hook of one session that overlaps the first (Codex runs them async) can run out
 // waiting; a `Stop` given up so leaves its end trees to the next prompt (`Turn::take`), which then
 // also see the edits made between the turns.
@@ -132,7 +132,7 @@ fn append() -> Result<(), Box<dyn Error>> {
     if !studio_hook::append(&path, &event, patience)? {
         studio_hook::drop_event(&path, received_ms, name.as_deref().unwrap_or("-"))?;
     }
-    // An OpenCode or agy line's session record stays locked until the line is in the log, so the log
+    // An OpenCode or agy line's session record lock stays held until the line is in the log, so the log
     // holds a session's lines in the order the hook took them (#744, #861). OpenCode's plugin never
     // waits for its hooks and agy's wrapper backgrounds them, so the wait for the log's lock holds no
     // agent, only the session's next hooks.
@@ -164,8 +164,8 @@ type Recorded = (Map<String, Value>, Result<(), String>);
 
 /// `studio_hook::trees` on `event`, given `budget` when there is one; past it the line keeps none
 /// of the trees, which are given up (`studio_hook::abandon_trees`), and `given_up` gets what says
-/// their work has stopped. Without a budget it returns the session record `studio_hook::trees`
-/// still holds locked.
+/// their work has stopped. Without a budget it returns the session record's lock `studio_hook::trees`
+/// still holds.
 fn trees(
     event: &mut Map<String, Value>,
     data: &Path,
