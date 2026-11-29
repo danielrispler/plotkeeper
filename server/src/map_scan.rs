@@ -120,7 +120,9 @@ fn dissolve(map: &mut Value) -> Vec<Dissolved> {
             .filter(|part| &part["zone"] == id)
             .count()
     };
-    let (kept, gone): (Vec<(Value, usize)>, Vec<(Value, usize)>) = zones_of(map)
+    // Each zone with how many parts name it.
+    type Held = Vec<(Value, usize)>;
+    let (kept, gone): (Held, Held) = zones_of(map)
         .iter()
         .map(|zone| (zone.clone(), held(&zone["id"])))
         .partition(|(_, left)| *left >= 2);
