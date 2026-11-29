@@ -17,21 +17,38 @@ const HEALTHY_SILENCE_MS = "2000";
 
 const models = (calls) => calls.map((call) => call.argv[call.argv.indexOf("-m") + 1].split("#")[0]);
 
-test("run: a silent worker is killed and marked out, and the next candidate runs in the reset worktree", () => {
-  const { repo, run, worktree } = scratchRun({ cheap: two });
-  const ran = run({ FAKE_OPENCODE: "edit", FAKE_SILENT_MODELS: "opencode/a-free", DELEGATE_SILENCE_MS: HEALTHY_SILENCE_MS });
-  assert.equal(ran.status, 0, ran.stderr);
-  const lines = ran.stdout.trimEnd().split("\n");
-  assert.equal(lines[0], "pass");
-  assert.match(lines.at(-1), /^Route outcome: cheap·medium opencode\/a-free → silent → opencode\/b-free → pass \| \d+m; \d+m$/);
-  assert.deepEqual(models(ran.calls("opencode")), ["opencode/a-free", "opencode/b-free"]);
-  assert.equal(existsSync(join(worktree, "stray.txt")), false, "the silent worker's file is cleaned away");
-  assert.equal(readFileSync(join(worktree, "shared.txt"), "utf8"), "the worker's line\n");
-  const out = JSON.parse(readFileSync(join(repo, ".git/delegate-silent.json"), "utf8"));
+const nextMidnight = () => {
   const midnight = new Date();
   midnight.setUTCHours(24, 0, 0, 0);
-  assert.deepEqual(out, { "opencode/a-free": midnight.toISOString() });
-});
+  return midnight.getTime();
+};
+
+// Each row: how the first candidate ends, its result in the Route outcome, and the earliest and latest time its mark
+// may hold, from the run's start and end.
+for (const [what, fake, result, until] of /** @type {[string, Record<string, string>, string, (start: number, end: number) => [number, number]][]} */ ([
+  ["a silent worker is killed", { FAKE_SILENT_MODELS: "opencode/a-free" }, "silent", () => [nextMidnight(), nextMidnight()]],
+  ["a worker at its free-usage limit", { FAKE_LIMIT_MODELS: "opencode/a-free", FAKE_RETRY_AFTER_MS: "36503000" }, "limit", (start, end) => [start + 36503000, end + 36503000]],
+  ["a worker at a 429 that gives no retry time", { FAKE_LIMIT_MODELS: "opencode/a-free", FAKE_LIMIT_KIND: "rate" }, "limit", () => [nextMidnight(), nextMidnight()]],
+])) {
+  test(`run: ${what}, marked out, and the next candidate runs in the reset worktree`, () => {
+    const { repo, run, worktree } = scratchRun({ cheap: two });
+    const start = Date.now();
+    const ran = run({ FAKE_OPENCODE: "edit", DELEGATE_SILENCE_MS: HEALTHY_SILENCE_MS, ...fake });
+    const end = Date.now();
+    assert.equal(ran.status, 0, ran.stderr);
+    const lines = ran.stdout.trimEnd().split("\n");
+    assert.equal(lines[0], "pass");
+    assert.match(lines.at(-1), new RegExp(`^Route outcome: cheap·medium opencode/a-free → ${result} → opencode/b-free → pass \\| \\d+m; \\d+m$`));
+    assert.deepEqual(models(ran.calls("opencode")), ["opencode/a-free", "opencode/b-free"]);
+    assert.equal(existsSync(join(worktree, "stray.txt")), false, "the first worker's file is cleaned away");
+    assert.equal(readFileSync(join(worktree, "shared.txt"), "utf8"), "the worker's line\n");
+    const marks = JSON.parse(readFileSync(join(repo, ".git/delegate-marks.json"), "utf8"));
+    assert.deepEqual(Object.keys(marks), ["opencode/a-free"]);
+    const [earliest, latest] = until(start, end);
+    const marked = Date.parse(marks["opencode/a-free"]);
+    assert.ok(marked >= earliest && marked <= latest, `marked out until ${marks["opencode/a-free"]}`);
+  });
+}
 
 test("run: a model marked out today is skipped by the next run, and with none left the run escalates as silent", () => {
   const scratch = scratchRun({ cheap: two });
@@ -44,7 +61,7 @@ test("run: a model marked out today is skipped by the next run, and with none le
   assert.match(lines.at(-1), /^Route outcome: cheap·medium opencode\/b-free → silent \| \d+m$/);
   gone(scratch);
   const third = scratch.run({ FAKE_OPENCODE: "edit" });
-  assert.equal(third.stdout, "escalate medium (silent)\n");
+  assert.equal(third.stdout, `escalate medium (marked out until ${new Date(nextMidnight()).toISOString()})\n`);
   assert.equal(third.calls("opencode").length, 3, "no worker starts when every model is marked out");
   assert.equal(third.calls("npm").filter((call) => call.argv[0] === "ci").length, 2, "nor npm ci");
 });
@@ -90,12 +107,13 @@ test("run: with one cheap candidate left in opencode's models, the run goes on w
   assert.deepEqual(models(ran.calls("opencode")), ["opencode/b-free"], "the unserved a-free never runs");
 });
 
-test("run: with the served candidates all marked out, it escalates as silent without starting a worker", () => {
+// The mark is in the file's name before #919, which is still read.
+test("run: with the served candidates all marked out, it escalates naming the earliest mark, without starting a worker", () => {
   const scratch = scratchRun({ cheap: two });
   writeFileSync(join(scratch.repo, ".git/delegate-silent.json"), JSON.stringify({ "opencode/b-free": "2999-01-01T00:00:00.000Z" }));
   const ran = scratch.run({ FAKE_OPENCODE: "edit", FAKE_MODELS: "opencode/b-free" });
   assert.equal(ran.status, 0, ran.stderr);
-  assert.equal(ran.stdout, "escalate medium (silent)\n");
+  assert.equal(ran.stdout, "escalate medium (marked out until 2999-01-01T00:00:00.000Z)\n");
   assert.deepEqual(ran.calls("opencode"), []);
 });
 
