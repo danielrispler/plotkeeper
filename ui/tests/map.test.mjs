@@ -415,9 +415,10 @@ test("Draft the map's time hint grows with the scan's part count", () => {
 });
 
 test("a Map draft's part stands where its latest group does, and the progress line counts the parts", () => {
-  const group = (parts, state, redraft = false) => ({ parts, state, why: null, redraft });
+  const group = (parts, state, redraft = false, zones = []) => ({ parts, zones, state, why: null, redraft });
   const verdict = (id, flag) => ({ id: `part:${id}/purpose`, verdict: flag, why: "", cites: [], flagged: flag !== "supported" });
-  // (groups, verdicts, each part's stage, the progress line): a redraft is the part's latest group, so it stands as that group does.
+  // (groups, verdicts, each part's stage, the progress line): a redraft is the part's latest group, so it stands as that group does; the
+  // zone group (#855) holds no part, so a part never stands as it does.
   /** @type {[ReturnType<typeof group>[], Record<string, ReturnType<typeof verdict>>, string[], string][]} */
   const cases = [
     [[group(["a", "b"], "writing"), group(["c"], "writing")], {}, ["writing", "writing", "writing"], "0 of 3 parts checked · 3 being written"],
@@ -425,6 +426,7 @@ test("a Map draft's part stands where its latest group does, and the progress li
     [[group(["a", "b"], "done"), group(["c"], "reviewer-failed")], { a: verdict("a", "overreach"), b: verdict("b", "supported") }, ["flagged", "checked", "reviewer-failed"], "2 of 3 parts checked · 1 failed"],
     [[group(["a", "b", "c"], "done"), group(["b"], "writing", true)], { a: verdict("a", "supported"), c: verdict("c", "supported") }, ["checked", "redrafting", "checked"], "2 of 3 parts checked · 1 being written"],
     [[group(["a", "b", "c"], "done")], { a: verdict("a", "supported"), b: verdict("b", "supported"), c: verdict("c", "contradicted") }, ["checked", "checked", "flagged"], "3 of 3 parts checked"],
+    [[group(["a", "b"], "done"), group(["c"], "writing"), group([], "waiting", false, ["web"])], { a: verdict("a", "supported"), b: verdict("b", "supported") }, ["checked", "checked", "writing"], "2 of 3 parts checked · 1 being written"],
   ];
   for (const [groups, verdicts, stages, line] of cases) {
     const draft = { map: "", groups, verdicts, not_written: [], ready: false, path: "/w/app/system-map.json", pr_muted: null };

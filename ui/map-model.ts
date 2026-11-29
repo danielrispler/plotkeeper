@@ -770,7 +770,7 @@ export const tagWord = (tag: MapTag): string => ({ added: "New", removed: "Gone"
 export type DraftStage = "writing" | "redrafting" | "checking" | "checked" | "flagged" | "writer-failed" | "reviewer-failed";
 export function partStage(draft: MapDraft, id: string): DraftStage {
   const group = draft.groups.filter((each) => each.parts.includes(id)).at(-1);
-  if (!group || group.state === "writing") return group?.redraft ? "redrafting" : "writing";
+  if (!group || group.state === "writing" || group.state === "waiting") return group?.redraft ? "redrafting" : "writing";
   if (group.state === "done") return draft.verdicts[id]?.flagged ? "flagged" : "checked";
   return group.state;
 }

@@ -63,6 +63,8 @@ pub struct Config {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum GroupState {
+    /// The zone group before its run starts: it waits for every writer group's text to land (#855).
+    Waiting,
     /// Its writer is queued or running.
     Writing,
     /// Its writer landed and its reviewer is queued or running: "being checked".
@@ -119,11 +121,14 @@ pub struct Edit {
     pub tier: Option<String>,
 }
 
-/// One writer group as the Map draft keeps it.
+/// One group as the Map draft keeps it: a writer group, or the zone group (#855).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Group {
-    /// Its parts' ids, in the skeleton's order.
+    /// Its parts' ids, in the skeleton's order; none for the zone group.
     parts: Vec<String>,
+    /// The zone group's zone ids, in the skeleton's order; none for a writer group, and none in a file written before zones.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    zones: Vec<String>,
     state: GroupState,
     /// The run of its writer or reviewer while one is queued or running.
     #[serde(default)]
@@ -183,6 +188,8 @@ struct Draft {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct GroupView {
     pub parts: Vec<String>,
+    /// The zone group's zone ids; none for a writer group.
+    pub zones: Vec<String>,
     pub state: GroupState,
     pub why: Option<String>,
     pub redraft: bool,
@@ -422,6 +429,7 @@ impl MapDrafts {
                 .zip(&ids)
                 .map(|(parts, id)| Group {
                     parts,
+                    zones: Vec::new(),
                     state: GroupState::Writing,
                     run: Some(id.clone()),
                     why: None,
@@ -491,6 +499,7 @@ impl MapDrafts {
                 .iter()
                 .map(|group| GroupView {
                     parts: group.parts.clone(),
+                    zones: group.zones.clone(),
                     state: group.state,
                     why: group.why.clone(),
                     redraft: group.redraft,
@@ -550,7 +559,10 @@ impl MapDrafts {
         match draft.groups[at].state {
             GroupState::Writing => self.wrote(&runner, &mut draft, at, &outcome),
             GroupState::Checking => reviewed(&mut draft.groups[at], &outcome),
-            GroupState::Done | GroupState::WriterFailed | GroupState::ReviewerFailed => {}
+            GroupState::Waiting
+            | GroupState::Done
+            | GroupState::WriterFailed
+            | GroupState::ReviewerFailed => {}
         }
         // A draft that cannot be saved is logged; the run is kept, for its prompt to copy.
         let saved = self.write(&draft);
@@ -730,6 +742,7 @@ impl MapDrafts {
             });
         draft.groups.push(Group {
             parts: vec![part.to_string()],
+            zones: Vec::new(),
             state: GroupState::Writing,
             run: None,
             why: None,
@@ -1935,5 +1948,47 @@ mod tests {
         );
         assert!(plain.contains("Open no `.env` file.\n"), "{plain}");
         assert!(!plain.contains("redraft"), "{plain}");
+    }
+
+    /// A Map draft file keeps a group's zones and the waiting state (#855), still at version 1, and a file written before them, with no
+    /// `zones`, still reads, its groups holding none.
+    #[test]
+    fn a_stored_group_keeps_its_zones_and_the_waiting_state_and_a_file_from_before_still_reads() {
+        let file = |groups: serde_json::Value| {
+            serde_json::json!({
+                "version": 1,
+                "project": "/w/app",
+                "head": "abc",
+                "skeleton": "{}",
+                "batch": null,
+                "groups": groups,
+            })
+        };
+        let group = |state: &str| {
+            serde_json::json!({
+                "parts": [],
+                "state": state,
+                "run": null,
+                "why": null,
+                "redraft": false,
+                "flag": null,
+                "text": {},
+                "not_written": [],
+                "verdicts": [],
+            })
+        };
+        let mut zoned = group("waiting");
+        zoned["zones"] = serde_json::json!(["web", "core"]);
+        let written = file(serde_json::json!([group("done"), zoned]));
+        let read = serde_json::from_value::<Draft>(written.clone())
+            .ok()
+            .map(|draft| serde_json::to_value(draft).unwrap());
+        let mut back = written;
+        back["edits"] = serde_json::json!({});
+        assert_eq!(read, Some(back), "written and read back");
+        let before = serde_json::from_value::<Draft>(file(serde_json::json!([group("writing")])))
+            .ok()
+            .map(|draft| draft.groups.iter().map(|g| g.zones.len()).sum::<usize>());
+        assert_eq!(before, Some(0), "a file from before");
     }
 }

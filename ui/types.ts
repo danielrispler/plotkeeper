@@ -712,8 +712,8 @@ export type SavedProject = { path: string; gone: boolean; temporary: boolean };
 /**
  * The free scan of a git repository with no map (`server/src/map_scan.rs`, #753): the skeleton map with the computed edges as `import` links, as
  * text; each part's tracked file count; the languages a reader reads and those none reads yet; whether `claude` was found; the folders that
- * look like copies, each ticked while the skeleton ignores it; the code files and tests no part owns; and the subfolders each part that can
- * split would split into (#761).
+ * look like copies, each ticked while the skeleton ignores it; the code files and tests no part owns; the subfolders each part that can
+ * split would split into (#761); and the names of the zones the edit removed, each left with fewer than two parts (#855).
  */
 export type MapScan = {
   map: string;
@@ -725,27 +725,34 @@ export type MapScan = {
   loose_files: string[];
   loose_tests: string[];
   splits: Record<string, string[]>;
+  dissolved: string[];
 };
 
-/** One change of the skeleton on the scan screen (`Edit` in `server/src/map_scan.rs`, #761); `part: null` gives the files a new part. */
+/**
+ * One change of the skeleton on the scan screen (`Edit` in `server/src/map_scan.rs`, #761); `part: null` gives the files a new part. Split
+ * of a part in no zone makes a zone of the parts that result, one in a zone adds them to it; `fold`, Back to one part, merges a zone's
+ * parts into its first and removes the zone (#855).
+ */
 export type ScanEdit =
   | { kind: "ignore"; folder: string; ignored: boolean }
   | { kind: "ignore-folder"; folder: string; ignored: boolean }
   | { kind: "home"; files: string[]; part: string | null }
   | { kind: "merge"; part: string; into: string }
-  | { kind: "split"; part: string };
+  | { kind: "split"; part: string }
+  | { kind: "fold"; zone: string };
 
 /**
  * First map's Map draft (`server/src/map_draft.rs`, #762): `map`, the skeleton with each part's latest written text and the person's
  * edits, as text; each writer group (and each Redraft this part) by index, which `map_draft_retry` takes, with its state and why it
- * failed; the reviewer's verdict on each part's purpose as `map` shows it, by part id; what the writers left out; and `ready`, true once
- * every group is done, for Accept; `path`, the `system-map.json` Accept writes; and `pr_muted`, why Open a draft PR is muted once Accept
+ * failed, and the zone group, whose `zones` are its zone ids (empty for a writer group) and which is `waiting` until it starts (#855);
+ * the reviewer's verdict on each part's purpose as `map` shows it, by part id; what the writers left out; and `ready`, true once every
+ * group is done, for Accept; `path`, the `system-map.json` Accept writes; and `pr_muted`, why Open a draft PR is muted once Accept
  * unlocks (`gh` missing or not logged in, #765), null when it is not.
  */
-export type MapDraftState = "writing" | "checking" | "done" | "writer-failed" | "reviewer-failed";
+export type MapDraftState = "waiting" | "writing" | "checking" | "done" | "writer-failed" | "reviewer-failed";
 export type MapDraft = {
   map: string;
-  groups: { parts: string[]; state: MapDraftState; why: string | null; redraft: boolean }[];
+  groups: { parts: string[]; zones: string[]; state: MapDraftState; why: string | null; redraft: boolean }[];
   verdicts: Record<string, MapReviewItem>;
   not_written: { what: string; why: string }[];
   ready: boolean;
