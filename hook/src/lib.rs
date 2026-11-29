@@ -936,8 +936,17 @@ fn cline_shaped(event: &Line) -> Line {
             let patch = input.and_then(|i| i["input"].as_str().or(i.as_str()));
             edit_of(&mut shaped, cwd, patch.and_then(patched_file));
         }
+        // Its commands are a list, read as one command a line.
         Some("run_commands") => {
+            let commands = input.and_then(|i| i["commands"].as_array());
+            let lines: Vec<&str> = (commands.into_iter().flatten())
+                .filter_map(Value::as_str)
+                .collect();
             shaped.insert("tool_name".into(), "Bash".into());
+            shaped.insert(
+                "tool_input".into(),
+                serde_json::json!({ "command": lines.join("\n") }),
+            );
         }
         _ => {}
     }
