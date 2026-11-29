@@ -49,7 +49,8 @@ function send(line) {
  * whose hook never started is lost. */
 async function flushed() {
   await Promise.race([queue, new Promise((done) => setTimeout(done, 2500).unref?.())]);
-  for (const line of waiting) append(line);
+  // Not awaited: `append` never fails, and the run's end must not wait for them.
+  for (const line of waiting) void append(line);
   waiting.clear();
 }
 
