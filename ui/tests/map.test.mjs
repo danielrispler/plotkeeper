@@ -512,7 +512,9 @@ test("the zone lookups hold only part ids, so a part named like an Object member
   const layout = placement(ids.map((id) => ({ id })), [], {}, [], [{ id: "srv", parts: ["server"] }]);
   const spot = (at, id) => Object.hasOwn(at, id) && Number.isFinite(at[id].x) && Number.isFinite(at[id].y);
   const running = { id: "s", state: "running", project: "/w/p", cwd: "/w/p", unseen: false, agents: [], last_step: null };
-  const badges = (id) => sessionBadges([{ ...running, turns: [{ started_at: 0, ended_at: 1, files: { files: [{ path: "x.rs", agent: null }], merged: 0 } }] }], { "x.rs": [id] }, 2, () => true).byPart;
+  /** @type {any} A session with only the fields the badges read. */
+  const touching = { ...running, turns: [{ started_at: 0, ended_at: 1, files: { files: [{ path: "x.rs", agent: null }], merged: 0 } }] };
+  const badges = (id) => sessionBadges([touching], { "x.rs": [id] }, 2, () => true).byPart;
   /** @type {[string, (id: string) => boolean][]} (case, whether the part `id` is misread through `Object.prototype`) */
   const cases = [
     ["zoneOf's lookup", (id) => id in zoneOf(map)],

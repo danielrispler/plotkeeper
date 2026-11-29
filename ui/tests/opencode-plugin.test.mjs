@@ -205,11 +205,11 @@ test("a stream that ends unaborted is subscribed again, an aborted one is not", 
   const real = globalThis.setTimeout;
   /** @type {number[]} */
   const pauses = [];
-  // @ts-ignore: a recording stand-in for the plugin's timer.
-  globalThis.setTimeout = (fn, ms, ...rest) => {
+  // A recording stand-in for the plugin's timer.
+  globalThis.setTimeout = /** @type {any} */ ((/** @type {any} */ fn, /** @type {number} */ ms, /** @type {any[]} */ ...rest) => {
     if (ms === 1000) pauses.push(ms);
     return real(fn, ms, ...rest);
-  };
+  });
   try {
     stop();
     await new Promise((r) => real(r, 1500));

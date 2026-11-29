@@ -1324,22 +1324,16 @@ mod tests {
                     ignored: false,
                 },
             ),
-            // A part that is not an object, and a zone with no id: refused, not a panic in `dissolve`.
-            (
-                not_an_object.into(),
-                Edit::Merge {
-                    part: "app".into(),
-                    into: "lib".into(),
-                },
-            ),
-            (
-                no_zone_id.into(),
-                Edit::Merge {
-                    part: "app".into(),
-                    into: "lib".into(),
-                },
-            ),
-        ] {
+        ]
+        .into_iter()
+        // A part that is not an object, and a zone with no id: refused, not a panic in `dissolve`.
+        .chain([not_an_object, no_zone_id].map(|map| {
+            let edit = Edit::Merge {
+                part: "app".into(),
+                into: "lib".into(),
+            };
+            (map.to_string(), edit)
+        })) {
             let name = format!("{edit:?}");
             assert!(edit_of(dir.path(), &map, edit, true).is_err(), "{name}");
         }
