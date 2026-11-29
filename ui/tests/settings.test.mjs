@@ -1,5 +1,5 @@
 // Settings and keymap (danielrispler/Falinks#524), run on the `tsc` output. Run: `npm test`.
-import { test } from "node:test";
+import { test, mock } from "node:test";
 import assert from "node:assert/strict";
 import { fakeDocument, tauri } from "./dom.mjs";
 import { initial, reload } from "../../dist/settings.js";
@@ -218,4 +218,28 @@ test("the status-line snippet is shown and its Copy copies it", async () => {
   copy.listeners.click();
   await new Promise((done) => setImmediate(done));
   assert.deepEqual(written, [snippet]);
+});
+
+test("Copy says Copied or Copy failed in a status region beside the button, and clears it after a moment", async () => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  let refuse = false;
+  Object.defineProperty(globalThis, "navigator", { value: { clipboard: { writeText: async () => { if (refuse) throw new Error("denied"); } } }, configurable: true });
+  const section = switchboardSection({ openFilesIn: () => "auto", texts: () => ({ settings: null, keymap: null }), saved: () => {} });
+  const copy = within(section, "button").find((b) => b.textContent === "Copy");
+  const status = descend(section).find((n) => n.getAttribute?.("role") === "status");
+  assert.ok(status, "a role=status region is in the section");
+  assert.ok(!descend(copy).includes(status), "the region is outside the button");
+  assert.equal(status.textContent, "");
+  const settle = () => new Promise((done) => setImmediate(done));
+  copy.listeners.click();
+  await settle();
+  assert.equal(status.textContent, "Copied");
+  mock.timers.tick(2000);
+  assert.equal(status.textContent, "");
+  refuse = true;
+  copy.listeners.click();
+  await settle();
+  assert.equal(status.textContent, "Copy failed");
+  assert.equal(copy.disabled ?? false, false, "the button stays enabled");
+  mock.timers.reset();
 });

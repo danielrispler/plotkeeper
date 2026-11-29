@@ -59,19 +59,30 @@ export function switchboardSection(hooks: SwitchboardHooks): HTMLElement {
   const snippet = text("code", STATUS_LINE, "switchboard-snippet");
   const copy = pressable(text("button", "Copy", "btn small"), null);
   hint(copy, "Copy the status-line setting; paste it into Claude Code's settings.json");
+  // The confirmation is a status region beside the button, empty until a copy (a button's children are presentational, so a live
+  // region inside it is not reliably announced).
+  const said = text("span", "", "switchboard-said");
+  said.setAttribute("role", "status");
+  let clear: ReturnType<typeof setTimeout> | undefined;
+  let last = "";
+  const say = (words: string) => {
+    clearTimeout(clear);
+    // VoiceOver skips a message equal to the last one from the same region: a no-break space makes a repeat differ.
+    const message = words === last ? `${words}\u00A0` : words;
+    last = words;
+    said.textContent = message;
+    clear = setTimeout(() => {
+      said.textContent = "";
+    }, 2000);
+  };
   copy.addEventListener("click", () => {
     navigator.clipboard
       .writeText(STATUS_LINE)
-      .then(() => {
-        copy.textContent = "Copied";
-        setTimeout(() => {
-          copy.textContent = "Copy";
-        }, 1500);
-      })
-      .catch(failure("copy the status line"));
+      .then(() => say("Copied"))
+      .catch(() => say("Copy failed"));
   });
   const row = text("div", "", "writer-key");
-  row.append(snippet, copy);
+  row.append(snippet, copy, said);
 
   section.append(
     text("h3", "Switchboard", "side-title"),
