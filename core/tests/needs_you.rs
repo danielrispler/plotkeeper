@@ -625,11 +625,11 @@ fn an_asks_call_is_unseen_then_open_then_stopped_waiting_or_closed_by_the_card_o
     let seq = |range: std::ops::Range<usize>| {
         lines[range]
             .iter()
-            .map(|l| l.to_string())
+            .map(ToString::to_string)
             .collect::<Vec<_>>()
     };
     let then = |mut log: Vec<String>, more: &[&str]| {
-        log.extend(more.iter().map(|l| l.to_string()));
+        log.extend(more.iter().map(ToString::to_string));
         log
     };
     // Each case: the ask's line, the log replayed, and where its call stands.

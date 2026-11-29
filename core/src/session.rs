@@ -1565,9 +1565,10 @@ impl Session {
             .rev()
             .find(|w| w.asks(tool, input, agent));
         if let Some(block) = open {
-            return match block.stopped {
-                true => AskState::StoppedWaiting,
-                false => AskState::Open,
+            return if block.stopped {
+                AskState::StoppedWaiting
+            } else {
+                AskState::Open
             };
         }
         let mut closed = self.closed.iter().rev();

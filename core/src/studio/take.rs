@@ -1221,9 +1221,9 @@ impl Take<'_> {
         if session.in_turn() {
             session.touched.extend(touches);
         }
+        session.note_closed(&before.blocks, before.decisions);
         // An open question whose block cleared with no answer was not answered: its call failed, or
         // its turn or its agent ended first.
-        session.note_closed(&before.blocks, before.decisions);
         let blocks = &session.blocks;
         // A blocked command whose block cleared was moved on from: Daniel handled it in his agent (#572).
         for card in &mut session.blocked_commands {

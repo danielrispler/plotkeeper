@@ -244,6 +244,10 @@ enum Then {
     ServerGone,
 }
 
+/// One case of `a_plan_at_its_permission_request_waits_in_the_background`: its name, the server's pid in its running
+/// file, if any, what happens, the hook's output and the reason of the `StudioWaitEnded` line it appends, if any.
+type PlanCase = (&'static str, Option<u32>, Then, Value, Option<&'static str>);
+
 /// #892: a plan waits at its permission request whenever plotkeeper's server runs, whether or not the page shows its
 /// session, until the card answers it, its ask goes, its deadline passes or the server stops.
 #[test]
@@ -255,10 +259,7 @@ fn a_plan_at_its_permission_request_waits_in_the_background() {
     let denied = json!({ "hookSpecificOutput": { "hookEventName": "PermissionRequest",
         "decision": { "behavior": "deny",
             "message": "Daniel rejected this plan from the plotkeeper card. Ask him what to change." } } });
-    let allow = json!({ "decision": "allow" });
-    // Each case: the server's pid in its running file, if any; what happens; the output; the reason of the
-    // `StudioWaitEnded` line it appends, if any.
-    let cases: [(&str, Option<u32>, Then, Value, Option<&str>); 8] = [
+    let cases: [PlanCase; 8] = [
         ("no running file", None, Then::Nothing, Value::Null, None),
         (
             "a dead server pid",
@@ -270,7 +271,7 @@ fn a_plan_at_its_permission_request_waits_in_the_background() {
         (
             "allowed with no page watching",
             Some(me),
-            Then::Answer(allow.clone()),
+            Then::Answer(json!({ "decision": "allow" })),
             allowed.clone(),
             None,
         ),
@@ -315,80 +316,81 @@ fn a_plan_at_its_permission_request_waits_in_the_background() {
         if let Some(pid) = server {
             serve(&home, pid);
         }
-        let other = data(&home).join("asks").join(SESSION).join("0123.json");
-        let timeout = match then {
-            Then::Deadline => {
-                answer::write_private(&other, &json!({ "nonce": "0123" })).unwrap();
-                300
-            }
-            _ => WAIT_MS,
-        };
-        let since = Instant::now();
-        let child = start(&home, timeout, &planned());
-        let nonce = match then {
-            Then::Nothing => None,
-            _ => Some(request(&home)["nonce"].clone()),
-        };
-        match then {
-            Then::Nothing | Then::Deadline => {}
-            Then::Answer(mut answer) => {
-                answer["nonce"] = nonce.clone().unwrap();
-                reply(&home, answer);
-            }
-            Then::SecondAsk => {
-                let second = start(&home, WAIT_MS, &asked());
-                let both = requests(&home, 2);
-                let question = both.iter().find(|a| a["tool_name"] == "AskUserQuestion");
-                reply(&home, json!({ "nonce": question.unwrap()["nonce"] }));
-                assert_eq!(finish(second, since).0, "", "{case}");
-                // The plan still waits, its ask in place.
-                let left = asks(&home);
-                assert_eq!(left.len(), 1, "{case}");
-                assert_eq!(left[0]["nonce"], nonce.clone().unwrap(), "{case}");
-                let mut answer = allow.clone();
-                answer["nonce"] = nonce.clone().unwrap();
-                reply(&home, answer);
-            }
-            Then::AskRemoved => {
-                let name = format!("{}.json", nonce.clone().unwrap().as_str().unwrap());
-                fs::remove_file(answer::asks_dir(&data(&home), SESSION).join(name)).unwrap();
-            }
-            Then::ServerGone => serve(&home, dead_pid()),
+        // Another call's ask, which the deadline leaves in place.
+        let other = matches!(then, Then::Deadline).then(|| json!({ "nonce": "0123" }));
+        if let Some(other) = &other {
+            let path = answer::ask_file(&data(&home), SESSION, "0123");
+            answer::write_private(&path, other).unwrap();
         }
-        let (printed, took) = finish(child, since);
-        let printed = match printed.as_str() {
-            "" => Value::Null,
-            text => serde_json::from_str(text).unwrap(),
-        };
+        let (printed, took) = plan_waits(&home, case, then);
         assert_eq!(printed, out, "{case}");
         assert!(took < PROMPTLY, "{case}: took {took:?}");
         // It leaves no ask of its own, and only its own goes.
-        let left: Vec<Value> = asks(&home);
-        let others: Vec<Value> = match timeout {
-            300 => vec![json!({ "nonce": "0123" })],
-            _ => Vec::new(),
-        };
-        assert_eq!(left, others, "{case}");
+        assert_eq!(asks(&home), Vec::from_iter(other), "{case}");
         let lines = logged(&home);
         let waits: Vec<&Value> = (lines.iter())
             .filter(|l| l["hook_event_name"] == "StudioWaitEnded")
             .collect();
-        match ended {
-            None => assert_eq!(waits, Vec::<&Value>::new(), "{case}"),
-            Some(reason) => {
-                assert_eq!(waits.len(), 1, "{case}");
-                let line = waits[0];
-                assert_eq!(line["session_id"], SESSION, "{case}");
-                assert_eq!(line["tool_name"], "ExitPlanMode", "{case}");
-                assert_eq!(line["tool_input"], input, "{case}");
-                assert_eq!(line["studio_asked_by"], "PermissionRequest", "{case}");
-                assert_eq!(line["studio_wait_ended"], reason, "{case}");
-                assert!(line["studio_received_ms"].as_u64().unwrap() > 0, "{case}");
-            }
+        let reasons: Vec<&str> = (waits.iter())
+            .map(|l| l["studio_wait_ended"].as_str().unwrap())
+            .collect();
+        assert_eq!(reasons, Vec::from_iter(ended), "{case}");
+        for line in waits {
+            assert_eq!(line["session_id"], SESSION, "{case}");
+            assert_eq!(line["tool_name"], "ExitPlanMode", "{case}");
+            assert_eq!(line["tool_input"], input, "{case}");
+            assert_eq!(line["studio_asked_by"], "PermissionRequest", "{case}");
+            assert!(line["studio_received_ms"].as_u64().unwrap() > 0, "{case}");
         }
         // Cleanup: a leftover temp file fails no test.
         fs::remove_dir_all(&home).ok();
     }
+}
+
+/// Runs the hook on `planned()` in `home` while `then` happens: what it printed (`null` for nothing) and how long it
+/// took.
+fn plan_waits(home: &Path, case: &str, then: Then) -> (Value, Duration) {
+    let timeout = if matches!(then, Then::Deadline) {
+        300
+    } else {
+        WAIT_MS
+    };
+    let since = Instant::now();
+    let child = start(home, timeout, &planned());
+    let nonce = match then {
+        Then::Nothing => Value::Null,
+        _ => request(home)["nonce"].clone(),
+    };
+    let answer = |mut answer: Value| {
+        answer["nonce"] = nonce.clone();
+        reply(home, answer);
+    };
+    match then {
+        Then::Nothing | Then::Deadline => {}
+        Then::Answer(decision) => answer(decision),
+        Then::SecondAsk => {
+            let second = start(home, WAIT_MS, &asked());
+            let both = requests(home, 2);
+            let question = both.iter().find(|a| a["tool_name"] == "AskUserQuestion");
+            reply(home, json!({ "nonce": question.unwrap()["nonce"] }));
+            assert_eq!(finish(second, since).0, "", "{case}");
+            // The plan still waits, its ask in place.
+            let left: Vec<Value> = asks(home).iter().map(|a| a["nonce"].clone()).collect();
+            assert_eq!(left, std::slice::from_ref(&nonce), "{case}");
+            answer(json!({ "decision": "allow" }));
+        }
+        Then::AskRemoved => {
+            let path = answer::ask_file(&data(home), SESSION, nonce.as_str().unwrap());
+            fs::remove_file(path).unwrap();
+        }
+        Then::ServerGone => serve(home, dead_pid()),
+    }
+    let (printed, took) = finish(child, since);
+    let printed = match printed.as_str() {
+        "" => Value::Null,
+        text => serde_json::from_str(text).unwrap(),
+    };
+    (printed, took)
 }
 
 #[test]
