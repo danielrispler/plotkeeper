@@ -197,3 +197,131 @@ fn the_saved_list_in_the_data_folder_marks_the_system_s_temporary_folders() {
         .collect();
     assert_eq!(temporary, [true, true, true, true, false, false]);
 }
+
+fn git_init(folder: &Path) {
+    std::fs::create_dir_all(folder).unwrap();
+    studio_test_support::git(folder, &["init", "-q"]);
+}
+
+// @law: projects-leave-only-by-remove
+// A build before #692 saved the folder a session started in, so a subfolder of a repository was a project of its own.
+#[test]
+fn start_up_replaces_a_saved_folder_inside_a_repository_by_its_project() {
+    let data = tempfile::tempdir().unwrap();
+    let base = data.path().canonicalize().unwrap();
+    let path = |p: &str| base.join(p).display().to_string();
+    git_init(&base.join("repo"));
+    std::fs::create_dir_all(base.join("repo/ui/deep")).unwrap();
+    git_init(&base.join("repo/vendor/inner"));
+    git_init(&base.join("other"));
+    std::fs::create_dir_all(base.join("other/sub")).unwrap();
+    std::fs::create_dir_all(base.join("plain/with-repo")).unwrap();
+    git_init(&base.join("plain/with-repo"));
+    std::fs::create_dir_all(base.join("repo/.claude/worktrees/task")).unwrap();
+    git_init(&base.join("scratch/trial"));
+    std::fs::create_dir_all(base.join("scratch/trial/ui")).unwrap();
+
+    // (case, saved, kept in order)
+    let rows = [
+        (
+            "a subfolder goes, its repository stays where it joined",
+            vec![path("repo"), path("repo/ui")],
+            vec![path("repo")],
+        ),
+        (
+            "a subfolder saved before its repository takes the repository's place",
+            vec![path("repo/ui/deep"), path("other")],
+            vec![path("repo"), path("other")],
+        ),
+        (
+            "two subfolders of one repository are one project",
+            vec![path("other/sub"), path("other"), path("other/sub")],
+            vec![path("other")],
+        ),
+        (
+            "a repository inside another is its own project",
+            vec![path("repo"), path("repo/vendor/inner")],
+            vec![path("repo"), path("repo/vendor/inner")],
+        ),
+        (
+            "a folder in no repository stays, with the repositories under it",
+            vec![path("plain"), path("plain/with-repo")],
+            vec![path("plain"), path("plain/with-repo")],
+        ),
+        (
+            "a task's worktree folder is its main checkout's",
+            vec![path("repo/.claude/worktrees/task")],
+            vec![path("repo")],
+        ),
+        (
+            "a subfolder of a temporary repository stays as it was saved",
+            vec![path("scratch/trial/ui")],
+            vec![path("scratch/trial/ui")],
+        ),
+        (
+            "a deleted subfolder of a repository goes too",
+            vec![path("repo/deleted/x")],
+            vec![path("repo")],
+        ),
+        (
+            "a folder that is gone from a place with no repository stays",
+            vec!["/w/falinks/apps/studio".to_string()],
+            vec!["/w/falinks/apps/studio".to_string()],
+        ),
+    ];
+    for (case, saved, kept) in rows {
+        let file = data.path().join(FILE);
+        std::fs::write(&file, serde_json::to_string(&saved).unwrap()).unwrap();
+        let projects = Projects {
+            temporary: vec![base.join("scratch")],
+            ..Projects::at(file.clone())
+        };
+        let changed = projects.tidy().unwrap();
+        let listed = |p: &Projects| p.list().into_iter().map(|p| p.path).collect::<Vec<_>>();
+        assert_eq!(listed(&projects), kept, "{case}");
+        assert_eq!(changed, saved != kept, "{case}");
+        // The file holds the tidied list, so a restart reads it back and tidies nothing.
+        let again = Projects {
+            temporary: vec![base.join("scratch")],
+            ..Projects::at(file)
+        };
+        assert_eq!(listed(&again), kept, "{case}");
+        assert!(!again.tidy().unwrap(), "{case}");
+    }
+}
+
+// @law: projects-leave-only-by-remove
+#[test]
+fn a_subfolder_never_brings_back_a_removed_repository_and_a_session_in_one_joins_as_the_repository()
+{
+    let data = tempfile::tempdir().unwrap();
+    let base = data.path().canonicalize().unwrap();
+    let repo = base.join("repo");
+    git_init(&repo);
+    std::fs::create_dir_all(repo.join("ui")).unwrap();
+    let (repo, ui) = (
+        repo.display().to_string(),
+        repo.join("ui").display().to_string(),
+    );
+    let projects = Projects::at(base.join(FILE));
+    let paths = |p: &Projects| p.list().into_iter().map(|p| p.path).collect::<Vec<_>>();
+
+    // Daniel removed the repository; its subfolder, saved by an earlier build, goes with it.
+    std::fs::write(
+        base.join(FILE),
+        serde_json::json!({ "projects": [ui], "removed": { repo.clone(): T } }).to_string(),
+    )
+    .unwrap();
+    assert!(projects.tidy().unwrap());
+    assert_eq!(paths(&projects), Vec::<String>::new());
+
+    // A session whose git lookup failed has the subfolder for its project (as `Studio::replayed` has, with no lookup): it joins as
+    // the repository, once a session is active after the removal.
+    let studio = Studio::replayed(&[line("s1", "SessionStart", &ui, T + 1)]);
+    see(&projects, &studio);
+    assert_eq!(paths(&projects), std::slice::from_ref(&repo));
+    // The next refresh adds nothing, and the next start tidies nothing.
+    see(&projects, &studio);
+    assert_eq!(paths(&projects), std::slice::from_ref(&repo));
+    assert!(!projects.tidy().unwrap());
+}

@@ -342,6 +342,11 @@ impl App {
         let catch_ups = part_catch_ups::CatchUps::telling(move |project| {
             told.emit("map-landed", project.into());
         });
+        let projects = projects::Projects::beside(log);
+        // A list an earlier build saved holds the folders its sessions started in (#659); a failed write leaves it as it was.
+        if let Err(error) = projects.tidy() {
+            log::warn!("the saved project list was not tidied: {error}");
+        }
         Ok(App {
             core,
             cards,
@@ -354,7 +359,7 @@ impl App {
             prs: prs::Prs::default(),
             briefs,
             catch_ups,
-            projects: projects::Projects::beside(log),
+            projects,
             watching: Mutex::default(),
             events,
             writer_notice: Mutex::new(None),
