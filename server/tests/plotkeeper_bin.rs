@@ -71,6 +71,9 @@ fn a_second_start_opens_the_first_and_ctrl_c_stops_it() {
         serde_json::from_slice(&std::fs::read(data.join("plotkeeper.running.json")).unwrap())
             .unwrap();
     assert_eq!(running["version"], env!("CARGO_PKG_VERSION"));
+    // And its pid, which the answer hook waits on (#892).
+    assert_eq!(running["pid"], first.id());
+    assert!(studio_hook::answer::server_runs(&data));
 
     let mut second = plotkeeper(home.path());
     assert_eq!(address(&mut second), url);
@@ -83,6 +86,7 @@ fn a_second_start_opens_the_first_and_ctrl_c_stops_it() {
     assert!(kill.success());
     assert!(wait(&mut first).success(), "Ctrl+C is a clean stop");
     assert!(!data.join("plotkeeper.running.json").exists());
+    assert!(!studio_hook::answer::server_runs(&data));
 }
 
 /// `plotkeeper --version` says the npm package's version (#368), the one `npm i -g plotkeeper` installed, and touches

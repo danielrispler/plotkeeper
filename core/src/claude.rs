@@ -30,13 +30,13 @@ pub const CAPABILITIES: Capabilities = Capabilities {
 };
 
 /// Tools that ask Daniel in any permission mode, before any `PermissionRequest`.
-const QUESTION_TOOL: &str = "AskUserQuestion";
-const PLAN_TOOL: &str = "ExitPlanMode";
+pub(crate) const QUESTION_TOOL: &str = "AskUserQuestion";
+pub(crate) const PLAN_TOOL: &str = "ExitPlanMode";
 
 /// The line the shell appends when Daniel renames a session (`crate::RENAME`), deletes one
-/// (`crate::DELETE`), answers from a card (`crate::STUDIO_ANSWER`), or interrupted a turn
-/// (`crate::INTERRUPTED`).
-use crate::{DELETE, INTERRUPTED, PROMPT_NAME, RENAME, STUDIO_ANSWER};
+/// (`crate::DELETE`), answers from a card (`crate::STUDIO_ANSWER`), stops waiting for one
+/// (`crate::STUDIO_WAIT_ENDED`), or interrupted a turn (`crate::INTERRUPTED`).
+use crate::{DELETE, INTERRUPTED, PROMPT_NAME, RENAME, STUDIO_ANSWER, STUDIO_WAIT_ENDED};
 
 /// The four fields of a tool response the core reads (danielrispler/Falinks#410, decision 20). The rest, file contents
 /// included, is skipped without building a JSON tree.
@@ -310,9 +310,13 @@ fn adapt(raw: Raw) -> Event {
             id: id.clone(),
             answer: raw.studio_answer.clone(),
         }),
+        STUDIO_WAIT_ENDED => happened.push(Happened::WaitEnded { tool: tool(&raw) }),
         _ => {}
     }
-    if matches!(raw.hook_event_name.as_str(), INTERRUPTED | STUDIO_ANSWER) {
+    if matches!(
+        raw.hook_event_name.as_str(),
+        INTERRUPTED | STUDIO_ANSWER | STUDIO_WAIT_ENDED
+    ) {
         happened.push(Happened::WrittenByStudio);
     }
     if let Some(task) = raw.tool_response.background_task_id.clone() {

@@ -151,6 +151,10 @@ pub(crate) enum Happened {
         id: String,
         answer: Value,
     },
+    /// The answer hook stopped waiting for the card on a plan or a question (#892).
+    WaitEnded {
+        tool: Tool,
+    },
 }
 
 /// Where a turn came from, where an adapter can tell.

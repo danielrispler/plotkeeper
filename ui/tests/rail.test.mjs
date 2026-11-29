@@ -141,11 +141,13 @@ test("what now holds in each state", () => {
 });
 
 test("the block a session needs Daniel for is named by its kind", () => {
-  assert.equal(blockKind([], null), null);
-  assert.equal(blockKind([{ answer: "open" }], null), "question");
-  assert.equal(blockKind([{ answer: "not_answered" }], null), null);
-  assert.equal(blockKind([], { tool_name: "ExitPlanMode" }), "plan");
-  assert.equal(blockKind([], { tool_name: "Bash" }), "permission");
+  assert.equal(blockKind([], []), null);
+  assert.equal(blockKind([{ answer: "open" }], []), "question");
+  assert.equal(blockKind([{ answer: "not_answered" }], []), null);
+  assert.equal(blockKind([], [{ tool_name: "ExitPlanMode" }]), "plan");
+  assert.equal(blockKind([], [{ tool_name: "Bash" }]), "permission");
+  // A session's every request is open (#892): the first one's kind names the block.
+  assert.equal(blockKind([{ answer: "open" }], [{ tool_name: "ExitPlanMode" }, { tool_name: "Bash" }]), "plan");
 });
 
 // A folded turn's line (danielrispler/plotkeeper#117, #820 item E): the prompt's first line and the Headline, its Markdown drawn inline,

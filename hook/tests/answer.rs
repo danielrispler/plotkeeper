@@ -1,6 +1,6 @@
 // Seam 4 (danielrispler/Falinks#461): the answer hook's contract. The binary gets a hook payload on stdin, a scratch `HOME`
-// in which the test plays the studio (its watching file and its answer file), and is checked on
-// stdout.
+// in which the test plays the studio (its running file, its watching file and its answer files), and is checked on
+// stdout, the asks it leaves and the event log.
 use crate::common::{feed, scratch as scratch_home};
 use serde_json::{Value, json};
 use std::{
@@ -48,12 +48,26 @@ fn watch(home: &Path, session: &str, pid: u32, age_ms: u64) {
     answer::write_private(&answer::watching_file(&data(home)), &watching).unwrap();
 }
 
+/// plotkeeper's server runs as `pid`: its running file names it, as the server publishes it (#892).
+fn serve(home: &Path, pid: u32) {
+    let running = json!({ "port": 47911, "token": "t", "version": "0", "pid": pid });
+    answer::write_private(&answer::running_file(&data(home)), &running).unwrap();
+}
+
+/// A pid no process has any more.
+fn dead_pid() -> u32 {
+    let gone = Command::new("true").spawn().unwrap();
+    let dead = gone.id();
+    gone.wait_with_output().unwrap();
+    dead
+}
+
+/// A question at its permission request, which names no call id (#892).
 fn asked() -> Value {
     json!({
         "session_id": SESSION,
-        "hook_event_name": "PreToolUse",
+        "hook_event_name": "PermissionRequest",
         "tool_name": "AskUserQuestion",
-        "tool_use_id": "toolu_1",
         "tool_input": { "questions": [
             { "question": "Which framework?", "header": "Framework", "multiSelect": false,
               "options": [{ "label": "React", "description": "Component library" }, { "label": "Vue" }] },
@@ -63,12 +77,12 @@ fn asked() -> Value {
     })
 }
 
+/// A plan at its permission request, with the `planFilePath` Claude Code 2.1.326 adds there.
 fn planned() -> Value {
     json!({
         "session_id": SESSION,
-        "hook_event_name": "PreToolUse",
+        "hook_event_name": "PermissionRequest",
         "tool_name": "ExitPlanMode",
-        "tool_use_id": "toolu_2",
         "tool_input": { "plan": "## Refactor auth\n1. Extract the token check", "planFilePath": "/tmp/plans/auth.md" }
     })
 }
@@ -101,6 +115,7 @@ fn kinds() -> [(&'static str, Value, Value); 3] {
 fn answered(name: &str, payload: &Value, answer: Value) -> String {
     let home = scratch(name);
     watch(&home, SESSION, std::process::id(), 0);
+    serve(&home, std::process::id());
     let since = Instant::now();
     let child = start(&home, WAIT_MS, payload);
     let mut answer = answer;
@@ -132,31 +147,66 @@ fn finish(child: Child, since: Instant) -> (String, Duration) {
     (String::from_utf8(out.stdout).unwrap(), since.elapsed())
 }
 
-/// The request the hook leaves for the studio, once it appears.
-fn request(home: &Path) -> Value {
-    let path = answer::ask_file(&data(home), SESSION);
-    let until = Instant::now() + PROMPTLY;
-    while Instant::now() < until {
-        if let Ok(text) = fs::read_to_string(&path) {
+/// The session's asks on disk now, oldest first: every `<nonce>.json` in its folder, none of the answers or temp files.
+fn asks(home: &Path) -> Vec<Value> {
+    let Ok(entries) = fs::read_dir(answer::asks_dir(&data(home), SESSION)) else {
+        return Vec::new();
+    };
+    let mut asks: Vec<Value> = entries
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| {
+            let name = path.file_name().unwrap().to_string_lossy();
+            name.ends_with(".json") && !name.ends_with(".answer.json") && !name.starts_with('.')
+        })
+        .filter_map(|path| {
+            let text = fs::read_to_string(&path).ok()?;
             assert_eq!(
                 fs::metadata(&path).unwrap().permissions().mode() & 0o777,
                 0o600
             );
-            return serde_json::from_str(&text).unwrap();
+            serde_json::from_str(&text).ok()
+        })
+        .collect();
+    asks.sort_by_key(|ask| ask["asked_ms"].as_u64());
+    asks
+}
+
+/// The session's first `n` requests the hook leaves for the studio, once they appear.
+fn requests(home: &Path, n: usize) -> Vec<Value> {
+    let until = Instant::now() + PROMPTLY;
+    while Instant::now() < until {
+        let asks = asks(home);
+        if asks.len() >= n {
+            return asks;
         }
         std::thread::sleep(Duration::from_millis(20));
     }
-    panic!("no request appeared");
+    panic!("no {n} requests appeared");
 }
 
+/// The request the hook leaves for the studio, once it appears.
+fn request(home: &Path) -> Value {
+    requests(home, 1).remove(0)
+}
+
+/// The studio's answer, to the request whose nonce it echoes.
 fn reply(home: &Path, answer: Value) {
-    answer::write_private(&answer::answer_file(&data(home), SESSION), &answer).unwrap();
+    let nonce = answer["nonce"].as_str().unwrap();
+    answer::write_private(&answer::answer_file(&data(home), SESSION, nonce), &answer).unwrap();
+}
+
+/// The event log's lines.
+fn logged(home: &Path) -> Vec<Value> {
+    let text = fs::read_to_string(studio_hook::event_log(home)).unwrap_or_default();
+    text.lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect()
 }
 
 #[test]
 fn an_answer_allows_the_call_with_the_questions_and_each_chosen_label() {
     let home = scratch("answer");
-    watch(&home, SESSION, std::process::id(), 0);
+    serve(&home, std::process::id());
     let since = Instant::now();
     let child = start(&home, WAIT_MS, &asked());
     let ask = request(&home);
@@ -169,30 +219,176 @@ fn an_answer_allows_the_call_with_the_questions_and_each_chosen_label() {
     input["answers"] = json!({ "Which framework?": "React", "Which checks?": "Lint, Tests" });
     assert_eq!(
         out,
-        json!({ "hookSpecificOutput": {
-            "hookEventName": "PreToolUse", "permissionDecision": "allow", "updatedInput": input } })
+        json!({ "hookSpecificOutput": { "hookEventName": "PermissionRequest",
+            "decision": { "behavior": "allow", "updatedInput": input } } })
     );
     // The request is gone once answered.
-    assert!(!answer::ask_file(&data(&home), SESSION).exists());
+    assert_eq!(asks(&home), Vec::<Value>::new());
     // Cleanup: a leftover temp file fails no test.
     fs::remove_dir_all(&home).ok();
 }
 
+/// What happens while a plan waits, in `a_plan_at_its_permission_request_waits_in_the_background`.
+enum Then {
+    /// Nothing: the hook is expected not to wait at all.
+    Nothing,
+    /// The card answers it.
+    Answer(Value),
+    /// A question in the same session asks and is answered in the terminal; then the card allows the plan.
+    SecondAsk,
+    /// Its own ask file is removed, as the server does once the terminal answered.
+    AskRemoved,
+    /// Nothing until its deadline, with another call's ask beside it.
+    Deadline,
+    /// The server stops: its running file names a dead pid.
+    ServerGone,
+}
+
+/// #892: a plan waits at its permission request whenever plotkeeper's server runs, whether or not the page shows its
+/// session, until the card answers it, its ask goes, its deadline passes or the server stops.
 #[test]
-fn an_approved_plan_allows_it_with_its_input_and_a_rejected_one_denies_it() {
-    let approved = decided("plan-allow", &planned(), json!({ "decision": "allow" }));
-    assert_eq!(
-        approved,
-        json!({ "hookSpecificOutput": { "hookEventName": "PreToolUse",
-            "permissionDecision": "allow", "updatedInput": planned()["tool_input"] } })
-    );
-    let rejected = decided("plan-deny", &planned(), json!({ "decision": "deny" }));
-    let out = &rejected["hookSpecificOutput"];
-    assert_eq!(out["hookEventName"], "PreToolUse");
-    assert_eq!(out["permissionDecision"], "deny");
-    let reason = out["permissionDecisionReason"].as_str().unwrap();
-    assert!(reason.contains("plotkeeper card"), "{reason}");
-    assert_eq!(out.get("updatedInput"), None);
+fn a_plan_at_its_permission_request_waits_in_the_background() {
+    let me = std::process::id();
+    let input = planned()["tool_input"].clone();
+    let allowed = json!({ "hookSpecificOutput": { "hookEventName": "PermissionRequest",
+        "decision": { "behavior": "allow", "updatedInput": input } } });
+    let denied = json!({ "hookSpecificOutput": { "hookEventName": "PermissionRequest",
+        "decision": { "behavior": "deny",
+            "message": "Daniel rejected this plan from the plotkeeper card. Ask him what to change." } } });
+    let allow = json!({ "decision": "allow" });
+    // Each case: the server's pid in its running file, if any; what happens; the output; the reason of the
+    // `StudioWaitEnded` line it appends, if any.
+    let cases: [(&str, Option<u32>, Then, Value, Option<&str>); 8] = [
+        ("no running file", None, Then::Nothing, Value::Null, None),
+        (
+            "a dead server pid",
+            Some(dead_pid()),
+            Then::Nothing,
+            Value::Null,
+            None,
+        ),
+        (
+            "allowed with no page watching",
+            Some(me),
+            Then::Answer(allow.clone()),
+            allowed.clone(),
+            None,
+        ),
+        (
+            "rejected",
+            Some(me),
+            Then::Answer(json!({ "decision": "deny" })),
+            denied,
+            None,
+        ),
+        (
+            "a second ask meanwhile",
+            Some(me),
+            Then::SecondAsk,
+            allowed,
+            None,
+        ),
+        (
+            "its ask removed",
+            Some(me),
+            Then::AskRemoved,
+            Value::Null,
+            None,
+        ),
+        (
+            "its deadline",
+            Some(me),
+            Then::Deadline,
+            Value::Null,
+            Some("deadline"),
+        ),
+        (
+            "the server gone",
+            Some(me),
+            Then::ServerGone,
+            Value::Null,
+            Some("server_gone"),
+        ),
+    ];
+    for (case, server, then, out, ended) in cases {
+        let home = scratch(&format!("plan-{}", case.replace(' ', "-")));
+        if let Some(pid) = server {
+            serve(&home, pid);
+        }
+        let other = data(&home).join("asks").join(SESSION).join("0123.json");
+        let timeout = match then {
+            Then::Deadline => {
+                answer::write_private(&other, &json!({ "nonce": "0123" })).unwrap();
+                300
+            }
+            _ => WAIT_MS,
+        };
+        let since = Instant::now();
+        let child = start(&home, timeout, &planned());
+        let nonce = match then {
+            Then::Nothing => None,
+            _ => Some(request(&home)["nonce"].clone()),
+        };
+        match then {
+            Then::Nothing | Then::Deadline => {}
+            Then::Answer(mut answer) => {
+                answer["nonce"] = nonce.clone().unwrap();
+                reply(&home, answer);
+            }
+            Then::SecondAsk => {
+                let second = start(&home, WAIT_MS, &asked());
+                let both = requests(&home, 2);
+                let question = both.iter().find(|a| a["tool_name"] == "AskUserQuestion");
+                reply(&home, json!({ "nonce": question.unwrap()["nonce"] }));
+                assert_eq!(finish(second, since).0, "", "{case}");
+                // The plan still waits, its ask in place.
+                let left = asks(&home);
+                assert_eq!(left.len(), 1, "{case}");
+                assert_eq!(left[0]["nonce"], nonce.clone().unwrap(), "{case}");
+                let mut answer = allow.clone();
+                answer["nonce"] = nonce.clone().unwrap();
+                reply(&home, answer);
+            }
+            Then::AskRemoved => {
+                let name = format!("{}.json", nonce.clone().unwrap().as_str().unwrap());
+                fs::remove_file(answer::asks_dir(&data(&home), SESSION).join(name)).unwrap();
+            }
+            Then::ServerGone => serve(&home, dead_pid()),
+        }
+        let (printed, took) = finish(child, since);
+        let printed = match printed.as_str() {
+            "" => Value::Null,
+            text => serde_json::from_str(text).unwrap(),
+        };
+        assert_eq!(printed, out, "{case}");
+        assert!(took < PROMPTLY, "{case}: took {took:?}");
+        // It leaves no ask of its own, and only its own goes.
+        let left: Vec<Value> = asks(&home);
+        let others: Vec<Value> = match timeout {
+            300 => vec![json!({ "nonce": "0123" })],
+            _ => Vec::new(),
+        };
+        assert_eq!(left, others, "{case}");
+        let lines = logged(&home);
+        let waits: Vec<&Value> = (lines.iter())
+            .filter(|l| l["hook_event_name"] == "StudioWaitEnded")
+            .collect();
+        match ended {
+            None => assert_eq!(waits, Vec::<&Value>::new(), "{case}"),
+            Some(reason) => {
+                assert_eq!(waits.len(), 1, "{case}");
+                let line = waits[0];
+                assert_eq!(line["session_id"], SESSION, "{case}");
+                assert_eq!(line["tool_name"], "ExitPlanMode", "{case}");
+                assert_eq!(line["tool_input"], input, "{case}");
+                assert_eq!(line["studio_asked_by"], "PermissionRequest", "{case}");
+                assert_eq!(line["studio_wait_ended"], reason, "{case}");
+                assert!(line["studio_received_ms"].as_u64().unwrap() > 0, "{case}");
+            }
+        }
+        // Cleanup: a leftover temp file fails no test.
+        fs::remove_dir_all(&home).ok();
+    }
 }
 
 #[test]
@@ -234,6 +430,7 @@ fn a_question_takes_no_decision_and_a_plan_or_permission_no_answers() {
 fn a_card_answer_goes_in_the_event_log_and_a_terminal_one_does_not() {
     let home = scratch("logged");
     watch(&home, SESSION, std::process::id(), 0);
+    serve(&home, std::process::id());
     let log = studio_hook::event_log(&home);
     for payload in [permission(), planned(), asked()] {
         let since = Instant::now();
@@ -248,11 +445,7 @@ fn a_card_answer_goes_in_the_event_log_and_a_terminal_one_does_not() {
     let nonce = request(&home)["nonce"].clone();
     reply(&home, json!({ "nonce": nonce, "decision": "deny" }));
     finish(child, since);
-    let text = fs::read_to_string(&log).unwrap();
-    let lines: Vec<Value> = text
-        .lines()
-        .map(|l| serde_json::from_str(l).unwrap())
-        .collect();
+    let lines = logged(&home);
     assert_eq!(lines.len(), 1);
     let line = &lines[0];
     assert_eq!(line["hook_event_name"], "StudioAnswer");
@@ -266,17 +459,18 @@ fn a_card_answer_goes_in_the_event_log_and_a_terminal_one_does_not() {
     fs::remove_dir_all(&home).ok();
 }
 
+/// Other tools keep today's rule (#892, D5): a permission waits only while the page shows its session, even while the
+/// server runs.
 #[test]
-fn nobody_watching_or_a_stale_watching_file_returns_at_once_with_no_decision() {
+fn a_permission_with_nobody_watching_or_a_stale_watching_file_returns_at_once() {
     let home = scratch("stale");
-    let gone = Command::new("true").spawn().unwrap();
-    let dead = gone.id();
-    gone.wait_with_output().unwrap();
+    let dead = dead_pid();
     let me = std::process::id();
+    serve(&home, me);
     // Each case's watching file: the session watched, the pid and the heartbeat's age.
     type Watching<'a> = Option<(&'a str, u32, u64)>;
     let cases: [(&str, Watching); 4] = [
-        ("no watching file", None),
+        ("no watching file, the server running", None),
         ("another session watched", Some(("s-2", me, 0))),
         ("a dead pid", Some((SESSION, dead, 0))),
         ("an old heartbeat", Some((SESSION, me, 6_000))),
@@ -287,14 +481,11 @@ fn nobody_watching_or_a_stale_watching_file_returns_at_once_with_no_decision() {
         if let Some((session, pid, age)) = watching {
             watch(&home, session, pid, age);
         }
-        for (kind, payload, _) in kinds() {
-            let since = Instant::now();
-            let (out, took) = finish(start(&home, WAIT_MS, &payload), since);
-            assert_eq!(out, "", "{kind}, {case}");
-            assert!(took < PROMPTLY, "{kind}, {case}: took {took:?}");
-            let ask = answer::ask_file(&data(&home), SESSION);
-            assert!(!ask.exists(), "{kind}, {case}");
-        }
+        let since = Instant::now();
+        let (out, took) = finish(start(&home, WAIT_MS, &permission()), since);
+        assert_eq!(out, "", "{case}");
+        assert!(took < PROMPTLY, "{case}: took {took:?}");
+        assert_eq!(asks(&home), Vec::<Value>::new(), "{case}");
     }
     // Cleanup: a leftover temp file fails no test.
     fs::remove_dir_all(&home).ok();
@@ -303,6 +494,7 @@ fn nobody_watching_or_a_stale_watching_file_returns_at_once_with_no_decision() {
 #[test]
 fn a_timeout_or_answer_in_the_terminal_returns_no_decision() {
     let home = scratch("terminal");
+    serve(&home, std::process::id());
     for (kind, payload, _) in kinds() {
         watch(&home, SESSION, std::process::id(), 0);
         let since = Instant::now();
@@ -330,7 +522,7 @@ fn a_timeout_or_answer_in_the_terminal_returns_no_decision() {
 #[test]
 fn an_answer_with_a_wrong_nonce_or_open_to_others_is_refused() {
     let home = scratch("nonce");
-    let path = answer::answer_file(&data(&home), SESSION);
+    serve(&home, std::process::id());
     for (kind, payload, answer) in kinds() {
         // A fresh heartbeat, as the studio's every second.
         watch(&home, SESSION, std::process::id(), 0);
@@ -338,9 +530,10 @@ fn an_answer_with_a_wrong_nonce_or_open_to_others_is_refused() {
         let child = start(&home, WAIT_MS, &payload);
         let ask = request(&home);
         assert_ne!(ask["nonce"], "", "{kind}");
+        let path = answer::answer_file(&data(&home), SESSION, ask["nonce"].as_str().unwrap());
         let mut wrong = answer.clone();
         wrong["nonce"] = "0123456789abcdef0123456789abcdef".into();
-        reply(&home, wrong);
+        answer::write_private(&path, &wrong).unwrap();
         // The hook removes each answer it reads, accepted or not, so a refused one is gone while the
         // hook still waits; a wrongly accepted one would end the wait with a decision.
         removed(&path, kind);
@@ -388,10 +581,10 @@ fn answer_with(payload: &Value) -> Value {
 #[test]
 fn a_request_names_the_agent_that_asks_so_the_studio_can_tell_whose_card_it_is() {
     let home = scratch("agent");
+    serve(&home, std::process::id());
     let mut subagent = asked();
     subagent["agent_id"] = "a-7".into();
     for (payload, agent) in [(subagent, json!("a-7")), (asked(), Value::Null)] {
-        watch(&home, SESSION, std::process::id(), 0);
         let since = Instant::now();
         let child = start(&home, WAIT_MS, &payload);
         let ask = request(&home);
@@ -403,22 +596,28 @@ fn a_request_names_the_agent_that_asks_so_the_studio_can_tell_whose_card_it_is()
     fs::remove_dir_all(&home).ok();
 }
 
+/// A call that is no permission request passes at once: a plan or a question waits at its permission request
+/// now, so its `PreToolUse` no longer waits (#892), with the server running and the page watching.
 #[test]
 fn other_calls_pass_through_at_once() {
     let home = scratch("other");
     watch(&home, SESSION, std::process::id(), 0);
-    let mut bash = asked();
+    serve(&home, std::process::id());
+    let at_start = |mut payload: Value| {
+        payload["hook_event_name"] = "PreToolUse".into();
+        payload["tool_use_id"] = "toolu_2".into();
+        payload
+    };
+    let mut bash = at_start(asked());
     bash["tool_name"] = "Bash".into();
-    // A question or a plan asks at its PreToolUse, so its permission request needs no second wait.
-    let mut planning = permission();
-    planning["tool_name"] = "ExitPlanMode".into();
     let mut notice = permission();
     notice["hook_event_name"] = "Notification".into();
-    for payload in [bash, planning, notice] {
+    for payload in [bash, at_start(planned()), at_start(asked()), notice] {
         let since = Instant::now();
         let (out, took) = finish(start(&home, WAIT_MS, &payload), since);
         assert_eq!(out, "", "{payload}");
         assert!(took < PROMPTLY, "{payload}");
+        assert_eq!(asks(&home), Vec::<Value>::new(), "{payload}");
     }
     // Cleanup: a leftover temp file fails no test.
     fs::remove_dir_all(&home).ok();
@@ -467,7 +666,7 @@ fn a_payload_with_another_harness_marker_raises_no_card_on_the_claude_entry() {
     let (out, took) = finish(feed(cmd, &payload), since);
     assert_eq!(out, "");
     assert!(took < PROMPTLY, "it waited {took:?} for a card");
-    assert!(!answer::ask_file(&data(&home), SESSION).exists());
+    assert_eq!(asks(&home), Vec::<Value>::new());
     // Cleanup: a leftover temp file fails no test.
     fs::remove_dir_all(&home).ok();
 }

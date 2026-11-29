@@ -310,6 +310,11 @@ pub const DELETE: &str = "StudioDelete";
 /// answer in the terminal leaves none.
 pub const STUDIO_ANSWER: &str = "StudioAnswer";
 
+/// The line the answer hook appends when it stops waiting for the card on a plan or a question (#892), at its deadline
+/// or when the server stops: the call's hook payload under this name, with `studio_asked_by` and `studio_wait_ended`
+/// (the reason). Its block is marked "stopped waiting", so the page says "Timed out".
+pub const STUDIO_WAIT_ENDED: &str = "StudioWaitEnded";
+
 /// The tool input that says what a step works on: a command's `description`, which the agent sets
 /// on every Bash call (danielrispler/Falinks#461, decision 12), else its first line; a path relative to the session's
 /// folder, the first question asked, or a search pattern, URL, query or task description.

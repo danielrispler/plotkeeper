@@ -211,7 +211,7 @@ Retired with the context share (#416); its code is in `archive/ui/`. A neutral n
 An agent session that is selected in a focused window. A finished turn on screen raises no note or sound. It is not the same as seen: a turn is seen only when the story rail shows it.
 
 **Needs you**:
-The state of an agent session that is blocked on Daniel: waiting for his permission, on a command auto mode blocked until the session moves on, his answer to a question tool, his approval of a plan, or an MCP request for input. A reply that ends with a question in its text blocks nothing, so it is your turn. It is known only from the agent saying it asks, never guessed from a pause.
+The state of an agent session that is blocked on Daniel: waiting for his permission, on a command auto mode blocked until the session moves on, his answer to a question tool, his approval of a plan, or an MCP request for input. A reply that ends with a question in its text blocks nothing, so it is your turn. It is known only from the agent saying it asks, never guessed from a pause. A Claude Code plan or question can be answered from the page whenever plotkeeper runs, while the terminal's own dialog stays open; another tool's permission only while the page shows its session.
 _Avoid_: Stuck (a session that is not progressing, which is a different state)
 
 **Running**:

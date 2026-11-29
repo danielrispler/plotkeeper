@@ -133,7 +133,7 @@ const session = (state: SessionState, { running = false, question = false } = {}
       helper("a1", "Review the diff", "Review the diff on this branch and list anything that breaks the token rules.", "Explore", "No raw colours; two spacing values bypass the tokens.", 4, 30 * MIN, running),
     ]), asker: state === "needs_you" ? { agent: null, since: now - 3 * MIN } : null,
     prompts: [], turns, blocked_commands: [], returned: null, seen: 3, since_looked: { turns: 2, files: 3, passed: 1, failed: 1, ran: 0 },
-    questions: questionsOf(question),
+    questions: questionsOf(question), stopped_waiting: [],
     transcript,
     identity: { issue: 56, branch: "issue-56-row-controls", pr: 61, worktree: cwd, name: "#56 Row controls" },
     work: {
@@ -184,7 +184,8 @@ const decisions: Decision[] = [
   { call: "c3", agent: null, tool: "Bash", input: { command: "git push -u origin issue-56-row-controls" }, answer: "allow", at: Date.now() - 90 * MIN, source: "terminal" },
 ];
 
-const questionAsk: Ask = { nonce: "n1", hook_event_name: "PreToolUse", tool_name: "AskUserQuestion", tool_use_id: "toolu_q1", agent_id: null, tool_input: {} };
+// The answer hook's request for the open question, matched to it by its questions (#892).
+const questionAsk: Ask = { nonce: "n1", hook_event_name: "PermissionRequest", tool_name: "AskUserQuestion", agent_id: null, tool_input: { questions: questionsOf(true)[0]?.questions }, asked_ms: Date.now() - 2 * MIN };
 
 // The fixture for a state: its session, the list around it and its brief.
 const build = (state: SessionState, { ask = null as Ask | null, withBrief = false } = {}) => {
@@ -198,7 +199,7 @@ const build = (state: SessionState, { ask = null as Ask | null, withBrief = fals
     sessions,
     selected: { session: s, agent: null },
     cards: { brief: null, goal: withBrief ? goal : null, answers: withBrief ? answers : [], open: withBrief ? open : [], design: withBrief ? design.map((line) => ({ ...line, cite: "t1" })) : [], decisions: withBrief ? decisions : [], risk_notes: [], decision_notes: [] },
-    watch: ask,
+    watch: ask === null ? [] : [ask],
     ask_facts: {
       sections: [
         { label: "Daniel asked", facts: [{ at: null, text: "Implement the plan, starting with the fold toggle" }] },

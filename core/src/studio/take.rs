@@ -151,6 +151,10 @@ struct Before {
     phases: usize,
     needs_you: bool,
     state: State,
+    /// Its blocks, which the event may close (#892).
+    blocks: Vec<Block>,
+    /// How many decisions it had.
+    decisions: usize,
 }
 
 /// One event being taken into its session: the session, the studio's state its handlers read, and
@@ -271,6 +275,8 @@ impl Take<'_> {
             phases,
             needs_you: session.needs_you(),
             state: session.state,
+            blocks: session.blocks.clone(),
+            decisions: session.decisions.len(),
         }
     }
 
@@ -602,9 +608,14 @@ impl Take<'_> {
                 id: call_id,
                 answer,
             } if answer.get("decision").is_some() => self.decided_on_card(tool, call_id, answer),
-            // A question answered on the card: its result, which carries the answer, is the card's.
-            Happened::Answered { id: call_id, .. } => {
-                self.session.carded.insert(call_id.clone());
+            Happened::Answered {
+                tool, id: call_id, ..
+            } => self.question_on_card(tool, call_id),
+            Happened::WaitEnded { tool } => {
+                let agent = event.agent_id.as_deref();
+                let blocks = self.session.blocks.iter_mut();
+                let waited = blocks.filter(|w| w.asks(&tool.name, &tool.input, agent));
+                waited.for_each(|w| w.stopped = true);
             }
             Happened::ToolEnd { tool, failed, .. } => self.tool_end(tool, *failed),
             _ => {}
@@ -1064,9 +1075,8 @@ impl Take<'_> {
     /// never. A question's result carries its answer, so its block waits for it.
     fn decided_on_card(&mut self, tool: &Tool, call_id: &str, answer: &Value) {
         let session = &mut *self.session;
-        let input = &tool.input;
-        let agent = &self.event.agent_id;
-        let decided = |w: &Block| w.tool == tool.name && w.input == *input && w.agent == *agent;
+        let agent = self.event.agent_id.as_deref();
+        let decided = |w: &Block| w.asks(&tool.name, &tool.input, agent);
         if let Some(block) = session.blocks.iter().find(|w| decided(w)) {
             let call = block.calls.first().map(|(call, _)| call.clone());
             session.decisions.push(Decision {
@@ -1080,6 +1090,21 @@ impl Take<'_> {
             });
         }
         session.blocks.retain(|w| !decided(w));
+    }
+
+    /// A question answered on the card: its result, which carries the answer, is the card's. An answer asked at the
+    /// permission request names no call (#892), so its call is its open block's, matched by its questions and agent.
+    fn question_on_card(&mut self, tool: &Tool, call_id: &str) {
+        let session = &mut *self.session;
+        let agent = self.event.agent_id.as_deref();
+        let mut blocks = session.blocks.iter();
+        let block = blocks.find(|w| w.asks(&tool.name, &tool.input, agent));
+        let call = block
+            .and_then(|w| w.calls.first())
+            .map(|(call, _)| call.as_str());
+        if let Some(call) = call.or(Some(call_id).filter(|id| !id.is_empty())) {
+            session.carded.insert(call.to_owned());
+        }
     }
 
     /// A tool call ends: its ledger row, a decision made in the terminal, its question's answer,
@@ -1198,6 +1223,7 @@ impl Take<'_> {
         }
         // An open question whose block cleared with no answer was not answered: its call failed, or
         // its turn or its agent ended first.
+        session.note_closed(&before.blocks, before.decisions);
         let blocks = &session.blocks;
         // A blocked command whose block cleared was moved on from: Daniel handled it in his agent (#572).
         for card in &mut session.blocked_commands {
