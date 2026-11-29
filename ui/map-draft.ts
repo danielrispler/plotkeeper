@@ -209,7 +209,8 @@ function failedOf(draft: MapDraft, doc: Doc, acts: DraftActs): HTMLElement[] {
     const line = text("p", `${what} ${zones ?? listed(group.parts.map(nameOf))} failed: ${group.why ?? "no reason was given"}`, "map-scan-why");
     const retry = pressable(text("button", "Retry", "btn small"), null, () => acts.retry(at));
     retry.dataset.key = `draft retry ${at}`;
-    hint(retry, zones ? "Run the zones' writer again; the parts stay as they are" : "Run this group again; the other parts stay as they are");
+    const again = group.state === "writer-failed" ? "Run the zones' writer again; the parts stay as they are" : "Check the zones again; their text stays as it is";
+    hint(retry, zones ? again : "Run this group again; the other parts stay as they are");
     row.append(line, retry);
     return [row];
   });

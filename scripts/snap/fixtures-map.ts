@@ -1866,6 +1866,7 @@ export const mapDraftZoneFailed = (): Fixture =>
     await land(${JSON.stringify(zonedDraftOf([...zonedParts, "src-lib"], { groups: zoneGroups("done", "reviewer-failed", "The reviewer's process went away before it finished"), verdicts: partsChecked }))});
     if (line() !== "Checking the zone Lib failed: The reviewer's process went away before it finished") log("snap:fail the failed groups say " + JSON.stringify(failed().map((row) => row.textContent)));
     if (JSON.stringify(stages()) !== JSON.stringify(["Checking failed", "Checking failed"])) log("snap:fail a zone whose checking failed says " + JSON.stringify(stages()));
+    if (hintText(button(failed()[0], "Retry")) !== "Check the zones again; their text stays as it is") log("snap:fail Retry's hint after a reviewer failure says " + JSON.stringify(hintText(button(failed()[0], "Retry"))));
     checkColours("with a zone group whose checking failed");
     log("base ok");
     }`, {
