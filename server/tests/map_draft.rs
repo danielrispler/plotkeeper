@@ -949,7 +949,8 @@ fn a_zone_run_that_leaves_a_zone_unwritten_fails_its_group_and_keeps_accept_lock
         [zone("y", "Y", "Serves b and c", "Y holds b and c.")]
     );
 
-    // A Map draft saved before this check, its zone group done with the zone not written, reads back locked.
+    // A Map draft saved before this check, its zone group done with the zone not written, reads back as that group's writer
+    // failed, with the same why, so Accept stays locked and a Retry writes it.
     let mut saved: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(bench.file()).unwrap()).unwrap();
     assert_eq!(saved["groups"][2]["state"], "done");
@@ -959,8 +960,20 @@ fn a_zone_run_that_leaves_a_zone_unwritten_fails_its_group_and_keeps_accept_lock
         serde_json::json!([{ "what": "y", "why": "Its parts' text says too little." }]);
     fs::write(bench.file(), saved.to_string()).unwrap();
     let view = bench.view().unwrap();
-    assert_eq!(view.groups[2].state, GroupState::Done);
+    assert_eq!(
+        (view.groups[2].state, view.groups[2].why.as_deref()),
+        (
+            GroupState::WriterFailed,
+            Some("The writer left zone y unwritten: retry it")
+        )
+    );
     assert!(!view.ready, "{view:?}");
+    bench.drafts.retry(&bench.project(), 2).unwrap();
+    let view = bench.until(|view| view.ready);
+    assert_eq!(
+        zones(&view.map),
+        [zone("y", "Y", "Serves b and c", "Y holds b and c.")]
+    );
 }
 
 #[test]

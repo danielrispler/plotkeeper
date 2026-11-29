@@ -150,7 +150,8 @@ export function latestParts(session: Session, placed: Placement, now: number): s
 // The badges of the parts, from the sessions in the session list's order: each marked session (`marked`) counted once on every part of its
 // latest turn, with its running Workers whose files are there; the marked sessions whose latest turn touches no part are `notPlaced` (the map says only which of them need you, `notPlacedLine`).
 export function sessionBadges(sessions: Session[], placed: Placement, now: number, inProject: (project: string) => boolean): { byPart: Record<string, Badge>; notPlaced: Session[] } {
-  const byPart: Record<string, Badge> = {};
+  // No prototype, so a part id such as `constructor` is never found through `Object.prototype` by a reader's `[]`.
+  const byPart: Record<string, Badge> = Object.create(null);
   const notPlaced: Session[] = [];
   const first = [...sessions.filter((one) => one.state === "needs_you"), ...sessions.filter((one) => one.state !== "needs_you")];
   for (const session of first.filter((one) => marked(one, inProject))) {

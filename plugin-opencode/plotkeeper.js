@@ -157,16 +157,17 @@ async function recordEvents(ctx, r, signal) {
     } catch {
       // A subscription that fails is subscribed again, as one that ends is.
     }
+    // A listener added to a signal already raised never runs, so a stream that ended by the abort has no pause.
+    if (signal.aborted) break;
     await new Promise((resolve) => {
-      const timer = setTimeout(resolve, RESUBSCRIBE_MS);
-      signal.addEventListener(
-        "abort",
-        () => {
-          clearTimeout(timer);
-          resolve(undefined);
-        },
-        { once: true },
-      );
+      // The pause ends at its timer or the signal, whichever comes first, and takes its listener off either way.
+      const done = () => {
+        clearTimeout(timer);
+        signal.removeEventListener("abort", done);
+        resolve(undefined);
+      };
+      const timer = setTimeout(done, RESUBSCRIBE_MS);
+      signal.addEventListener("abort", done, { once: true });
     });
   }
 }

@@ -1227,9 +1227,7 @@ fn claude_trees(
     let lock = turn_lock(&state);
     // A session's record and its lock go with it; a start, which is rare, prunes those whose end never came.
     if name == "SessionEnd" && plain {
-        // Best effort: a file already gone is fine.
-        fs::remove_file(&state).ok();
-        fs::remove_file(&lock).ok();
+        remove_record(&state, true);
     }
     if name == "SessionStart" {
         prune_turns(&turns);
@@ -1431,13 +1429,37 @@ fn prune_turns(turns: &Path) {
         let modified = fs::metadata(judged).and_then(|m| m.modified());
         let age = modified.ok().and_then(|t| t.elapsed().ok());
         if age.is_some_and(|age| age > week) {
-            // Best effort: a file already gone is fine.
-            fs::remove_file(&path).ok();
             if path == record {
-                fs::remove_file(turn_lock(&record)).ok();
+                remove_record(&record, false);
+            } else if !record.exists() {
+                // A lock with no record: best effort, a file already gone is fine. One with its record goes with it.
+                fs::remove_file(&path).ok();
             }
         }
     }
+}
+
+/// Removes a session's `record` and its lock while it holds that lock (#913), so a hook that holds it while it puts
+/// its record in place finishes first and never brings the record back. With `wait` it waits for the lock; without,
+/// a lock another hook holds keeps both. Best effort: a file already gone is fine.
+fn remove_record(record: &Path, wait: bool) {
+    let lock = turn_lock(record);
+    let options = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&lock);
+    // No `turns` folder: no record and no lock to remove.
+    let Ok(file) = options else {
+        return;
+    };
+    if wait {
+        file.lock().ok();
+    } else if file.try_lock().is_err() {
+        return;
+    }
+    fs::remove_file(record).ok();
+    fs::remove_file(&lock).ok();
 }
 
 /// Worktree `root`'s tree now, as a JSON pair.

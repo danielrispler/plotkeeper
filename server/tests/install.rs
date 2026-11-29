@@ -1298,8 +1298,8 @@ fn failing_claude(machine: &Machine) {
     );
 }
 
-// Repro of a review finding (2026-11-29): install stops at the first harness that fails (`install.rs:524`), so the
-// harnesses after it are never wired, while uninstall and a start's rewire go on past a failure.
+// #911: install goes on past a harness that fails, as uninstall and a start's rewire do, so the harnesses after it are
+// still wired.
 #[test]
 fn install_runs_every_step_past_a_failed_one() {
     let machine = Machine::new(false, false).with_codex();

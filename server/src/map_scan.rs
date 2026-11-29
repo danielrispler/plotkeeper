@@ -1243,8 +1243,10 @@ mod tests {
         git(dir.path(), &["add", "-A"]);
         git(dir.path(), &["commit", "-q", "-m", "Code"]);
         let scan = scan_of(dir.path(), true).unwrap();
-        // (the skeleton the page holds, the edit): the scan's own skeleton, then malformed ones.
-        let malformed = r#"{"parts": [{"id": "app", "paths": ["src/app/"]}, {"id": "lib", "paths": ["src/lib/"]}, 5], "zones": [{"name": "No id"}]}"#;
+        // (the skeleton the page holds, the edit): the scan's own skeleton, then malformed ones, each with one flaw, so each guard is held
+        // by its own row.
+        let not_an_object = r#"{"parts": [{"id": "app", "paths": ["src/app/"]}, {"id": "lib", "paths": ["src/lib/"]}, 5], "zones": []}"#;
+        let no_zone_id = r#"{"parts": [{"id": "app", "paths": ["src/app/"]}, {"id": "lib", "paths": ["src/lib/"]}], "zones": [{"name": "No id"}]}"#;
         for (map, edit) in [
             (
                 scan.map.clone(),
@@ -1322,15 +1324,16 @@ mod tests {
                     ignored: false,
                 },
             ),
-            // A zone with no id beside a part that is not an object: refused, not a panic in `dissolve`.
-            (
-                malformed.into(),
-                Edit::Merge {
-                    part: "app".into(),
-                    into: "lib".into(),
-                },
-            ),
-        ] {
+        ]
+        .into_iter()
+        // A part that is not an object, and a zone with no id: refused, not a panic in `dissolve`.
+        .chain([not_an_object, no_zone_id].map(|map| {
+            let edit = Edit::Merge {
+                part: "app".into(),
+                into: "lib".into(),
+            };
+            (map.to_string(), edit)
+        })) {
             let name = format!("{edit:?}");
             assert!(edit_of(dir.path(), &map, edit, true).is_err(), "{name}");
         }

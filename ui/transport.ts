@@ -11,17 +11,18 @@ type Seam = {
   log: { warn(message: string): Promise<void>; error(message: string): Promise<void> };
   event: {
     listen<T>(event: string, handler: (event: { payload: T }) => void): Promise<() => void>;
-    /** Hears the stream reopen after its first open, fail while the browser retries it, and close for good (#909). */
+    /** Hears the stream open, reopen after its first open, fail while the browser retries it, and close for good (#909). */
     connection(handler: (state: Connection) => void): void;
     /** Closes the stream for good: no event of it reaches a listener after. */
     stop(): void;
   };
 };
 /**
- * The stream's state for a tab across a restart or a drop (#909): `reopened` on each open after the first, the load's, `retrying` on an error
- * the browser retries (plotkeeper stopped, or the network dropped), `closed` when the browser gave up on it, as it does when a refusal answers.
+ * The stream's state for a tab across a restart or a drop (#909): `opened` on its first open, the load's, `reopened` on each open after it,
+ * `retrying` on an error the browser retries (plotkeeper stopped, or the network dropped), `closed` when the browser gave up on it, as it does
+ * when a refusal answers.
  */
-export type Connection = "reopened" | "retrying" | "closed";
+export type Connection = "opened" | "reopened" | "retrying" | "closed";
 // `EventSource.CLOSED`, by its value, so a stand-in `EventSource` need not define it.
 const CLOSED = 2;
 declare global {
@@ -57,7 +58,7 @@ export function transport(): Seam {
     if (!source) {
       source = new EventSource("/events");
       source.addEventListener("open", reportFocus);
-      source.addEventListener("open", () => void (opens++ > 0 && tell("reopened")));
+      source.addEventListener("open", () => tell(opens++ > 0 ? "reopened" : "opened"));
       const opened = source;
       opened.addEventListener("error", () => tell(opened.readyState === CLOSED ? "closed" : "retrying"));
       addEventListener("focus", reportFocus);

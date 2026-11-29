@@ -32,7 +32,7 @@ use std::{
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     thread,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 use studio_understanding::{FailureKind, login_or_quota, millis};
 use studio_workbench::run::RunError;
@@ -950,21 +950,68 @@ fn kill_own_group() {
 /// Kills the harness's process group that the launcher in `dir` wrote down, for a launcher that died, or was killed, before
 /// it could. While the group's leader lives, only when it has the start time written down, so a reused id is never
 /// signalled; once the leader is gone, the group is signalled anyway: a group's id is not reused while any member of it
-/// lives, and an empty group answers `ESRCH`. A run with no record, from a build before it or a launcher that died between
-/// the harness's start and the write, kills nothing.
+/// lives, and an empty group answers `ESRCH`. That holds within one boot only, so a record written before the machine's
+/// boot, whose id may name another group now, kills nothing; nor is plotkeeper's own group ever signalled. A run with no
+/// record, from a build before it or a launcher that died between the harness's start and the write, kills nothing.
 fn kill_harness(dir: &Path) {
-    let Some(group) = read_json::<Group>(&dir.join(HARNESS)) else {
+    let file = dir.join(HARNESS);
+    let Some(group) = read_json::<Group>(&file) else {
         return;
     };
+    // The record's write, the harness's start, against the boot: Linux's start time counts from the boot it was read in,
+    // so it cannot tell one boot from another, and the file's time can.
+    let written = fs::metadata(&file).and_then(|meta| meta.modified()).ok();
+    if let (Some(written), Some(boot)) = (written, booted())
+        && written < boot
+    {
+        return;
+    }
     let ours = match started(group.pid) {
         Some(now) => group.start.as_ref() == Some(&now),
         None => true,
     };
+    // SAFETY: a plain system call on this process's own ids.
+    let own = unsafe { libc::getpgrp() };
     // Never 0 or 1, which would name this process's own group or every process.
-    if let (true, Ok(id @ 2..)) = (ours, libc::pid_t::try_from(group.pid)) {
+    if let (true, Ok(id @ 2..)) = (ours, libc::pid_t::try_from(group.pid))
+        && id != own
+    {
         // SAFETY: `killpg` takes plain integers; the group is the harness's, checked above.
         unsafe { libc::killpg(id, libc::SIGKILL) };
     }
+}
+
+/// When the machine booted, from `kern.boottime`; none when it does not read.
+#[cfg(target_os = "macos")]
+fn booted() -> Option<SystemTime> {
+    let mut boot = libc::timeval {
+        tv_sec: 0,
+        tv_usec: 0,
+    };
+    let mut size = std::mem::size_of::<libc::timeval>();
+    let mut name = [libc::CTL_KERN, libc::KERN_BOOTTIME];
+    // SAFETY: `name` names `kern.boottime`, a `timeval`, which `sysctl` writes into `boot`, `size` bytes that outlive the call.
+    let read = unsafe {
+        libc::sysctl(
+            name.as_mut_ptr(),
+            2,
+            (&raw mut boot).cast(),
+            &raw mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    let secs = u64::try_from(boot.tv_sec).ok()?;
+    (read == 0 && secs > 0).then(|| SystemTime::UNIX_EPOCH + Duration::from_secs(secs))
+}
+
+/// When the machine booted, from `/proc/stat`'s `btime`; none when it does not read.
+#[cfg(not(target_os = "macos"))]
+fn booted() -> Option<SystemTime> {
+    let stat = fs::read_to_string("/proc/stat").ok()?;
+    let secs = stat.lines().find_map(|line| line.strip_prefix("btime "))?;
+    let secs: u64 = secs.trim().parse().ok()?;
+    Some(SystemTime::UNIX_EPOCH + Duration::from_secs(secs))
 }
 
 // Reading a run's end.

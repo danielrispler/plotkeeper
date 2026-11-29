@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { actorSize, autoPlace, draftPrompt, draftProgress, draftTime, partStage, languagesLine, looseAreas, ignoredFolders, scanPrompt, dragMove, dragStart, dragThreshold, effectiveTier, escapeMap, layerOrder, parseMap, plateSize, plateTitle, rimPoint, scrubTickets, sheetOf, sheetMarks, narrowBelow, withPanel, withSheet, pressRow, panelSession, switchProject, talksTo, linkLines, readingOrder, markPoints, placement, lineTag, tagWord, zoneOf, rolledLines, focusLines, zoneGrid, frameSize, insideSpots, openSpots, flights, arrangeInside } from "../../dist/map-model.js";
 import { cameraRig, revealPan } from "../../dist/map-camera.js";
+import { sessionBadges } from "../../dist/map-live.js";
 import { El, fakeDocument } from "./dom.mjs";
 
 // The map's lines are drawn on the tests' small DOM (`dom.mjs`).
@@ -504,11 +505,25 @@ test("a part is in a zone only when the map's zones list holds it, so a free-tex
   }
 });
 
-test("the zone lookup holds only part ids, so a part named like an Object member is never read as zoned", () => {
-  const map = parseMap(JSON.stringify({ version: 2, parts: [part("constructor"), part("toString")], actors: [], links: [], laws: [], zones: [] }));
+test("the zone lookups hold only part ids, so a part named like an Object member is never read as zoned", () => {
+  const ids = ["constructor", "toString", "__proto__"];
+  const map = parseMap(JSON.stringify({ version: 2, parts: ids.map((id) => part(id)), actors: [], links: [], laws: [], zones: [] }));
   assert.equal(map.ok, true);
-  const lookup = zoneOf(map);
-  for (const id of ["constructor", "toString", "__proto__"]) assert.equal(id in lookup, false, id);
+  const layout = placement(ids.map((id) => ({ id })), [], {}, [], [{ id: "srv", parts: ["server"] }]);
+  const spot = (at, id) => Object.hasOwn(at, id) && Number.isFinite(at[id].x) && Number.isFinite(at[id].y);
+  const running = { id: "s", state: "running", project: "/w/p", cwd: "/w/p", unseen: false, agents: [], last_step: null };
+  /** @type {any} A session with only the fields the badges read. */
+  const touching = { ...running, turns: [{ started_at: 0, ended_at: 1, files: { files: [{ path: "x.rs", agent: null }], merged: 0 } }] };
+  const badges = (id) => sessionBadges([touching], { "x.rs": [id] }, 2, () => true).byPart;
+  /** @type {[string, (id: string) => boolean][]} (case, whether the part `id` is misread through `Object.prototype`) */
+  const cases = [
+    ["zoneOf's lookup", (id) => id in zoneOf(map)],
+    // A zoned part is drawn in its zone's place, so an unzoned one is placed on a spot of its own.
+    ["placement's layout", (id) => !spot(layout.at, id)],
+    ["a zone's grid", (id) => !spot(insideSpots([id]).added, id)],
+    ["the session badges", (id) => { try { return badges(id)[id]?.rows.length !== 1; } catch { return true; } }],
+  ];
+  for (const [name, misread] of cases) for (const id of ids) assert.equal(misread(id), false, `${name}: ${id}`);
 });
 
 // Two zones: srv holds server and install, win holds page and sheet; hook stands alone, and agents is an actor.

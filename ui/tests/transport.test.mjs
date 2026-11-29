@@ -90,15 +90,16 @@ test("the transport hears its event stream fail, so a tab can say it is no longe
   assert.ok((sources[0].handlers.error ?? []).length > 0, "no listener for the stream's error event");
 });
 
-// A tab across a restart or a drop (#909): the page hears each open after the first, an error the browser retries, and a stream closed for
-// good; the first open is the load's, so it hears nothing of it.
-test("the page hears its stream reopen, retry and close for good, and not its first open", async () => {
+// A tab across a restart or a drop (#909): the page hears its first open, the load's, as `opened`, each open after it as `reopened`, an error the
+// browser retries, and a stream closed for good. An error before the first open is retried too, and its open clears the line.
+test("the page hears its stream open, reopen, retry and close for good", async () => {
   const { transport } = await import("../../dist/transport.js");
   for (const [fired, heard] of [
-    [["open"], []],
-    [["open", "open"], ["reopened"]],
-    [["open", "error", "open", "error", "open"], ["retrying", "reopened", "retrying", "reopened"]],
-    [["open", "closed"], ["closed"]],
+    [["open"], ["opened"]],
+    [["open", "open"], ["opened", "reopened"]],
+    [["open", "error", "open", "error", "open"], ["opened", "retrying", "reopened", "retrying", "reopened"]],
+    [["open", "closed"], ["opened", "closed"]],
+    [["error", "open", "open"], ["retrying", "opened", "reopened"]],
   ]) {
     const seam = transport();
     const states = [];
