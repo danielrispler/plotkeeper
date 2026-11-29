@@ -14,6 +14,8 @@
 //   and say which are open; a part in an open zone is a plate like any other.
 // - `onDraw(fn)`: runs after each draw with the whole `MapView`, for what is not on a plate: the side area (`slots.notPlaced`,
 //   `slots.sheet`, `slots.drawer`, `slots.runs`, shown by `syncSide`), the tray (`slots.tray`) and the banner (`slots.banner`).
+// - `onLinks(fn)`: runs each time the links' lines are drawn or the focus redraws its own (a draw, a drag, a plate pointed at), with
+//   their layer, so a light on lines (the plan's, #900) is put back on the new ones.
 // - `registerLayer(name, layer)`: Esc's layers, `badges` (#562), `drawer`, `popover` (#491), `brief`, `scrubbed`, `sheet` and `panel` (#385), peeled in that order; on the bare map Esc does nothing.
 // - `onCamera(fn)`: runs when the camera moves (a pan, a zoom, a reveal, or a brief borrowing it), so what floats over the map can close.
 // - The left panel (`panel.ts`, #385) floats over the map's left; `revealParts` pans the camera so the parts in focus clear it and the sheet.
@@ -71,6 +73,8 @@ const zoneClickHooks: ((press: ZonePress) => void)[] = [];
 export const onZone = (hook: (context: ZoneContext) => void) => void zoneHooks.push(hook);
 export const onZoneClick = (hook: (press: ZonePress) => void) => void zoneClickHooks.push(hook);
 export const onDraw = (hook: (view: MapView) => void) => void drawHooks.push(hook);
+const linkHooks: ((layer: Element, view: MapView) => void)[] = [];
+export const onLinks = (hook: (layer: Element, view: MapView) => void) => void linkHooks.push(hook);
 // Runs when a draw has no map to show (none yet, or a past commit's cannot be read), with the banner and the scrub still set.
 const unreadHooks: ((banner: HTMLElement, scrub: Scrub | null) => void)[] = [];
 export const onUnread = (hook: (banner: HTMLElement, scrub: Scrub | null) => void) => void unreadHooks.push(hook);
@@ -786,6 +790,7 @@ export function drawLinks(layer: Element, view: MapView, focus: string | null = 
   const [exact, focused] = [exactNodes(view), focusNodes(view, focus)];
   layer.setAttribute("data-focus", focus ?? "");
   layer.replaceChildren(...lines, ...exact.lines, ...focused.lines, ...marks, ...exact.marks, ...focused.marks);
+  linkHooks.forEach((hook) => hook(layer, view));
 }
 
 // The diamonds of `laws` about the middle of the line `at` holding links `ids`, 10px apart, each with an added law's ring under it, in
@@ -861,6 +866,7 @@ function refocus(layer: Element, view: MapView) {
   for (const line of focused.lines) layer.insertBefore(line, marks);
   layer.append(...focused.marks);
   layer.setAttribute("data-focus", focus ?? "");
+  linkHooks.forEach((hook) => hook(layer, view));
 }
 
 // Pointing at a plate, or the keyboard on it, draws its own links exactly (spec #834, "Focus"); leaving it draws the lines at rest.
