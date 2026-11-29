@@ -21,7 +21,7 @@ HOME=<scratch>/home CODEX_HOME=<real home>/.codex codex exec --skip-git-repo-che
 - A run takes 40 to 150 s: run it in the background.
 - A project `.codex/hooks.json` does not fire (the folder is untrusted).
 - Auto mode blocks `--dangerously-bypass-hook-trust`; do not use it.
-- `codex exec` can exit before its async hooks run: four `exec` runs logged no `Stop`, and the last `PreToolUse` or `PostToolUse` was sometimes lost. A trial that needs `Stop` runs interactively (`core/tests/fixtures/codex/context/README.md`).
+- `codex exec` can exit before its async hooks run: four `exec` runs logged no `Stop`, and the last `PreToolUse` or `PostToolUse` was sometimes lost. A trial that needs `Stop` runs interactively (the `codex/context/` rows of `core/tests/fixtures/PROVENANCE.md`).
 - The rollout (`~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`) holds `event_msg` records of type `token_count` with `info.last_token_usage.input_tokens`. A fixture keeps only those records: the rest holds the user's own instructions.
 
 ## Qwen Code (0.29.0)
@@ -43,6 +43,7 @@ HOME=<scratch>/home cline --json --config <real home>/.cline --cwd <repo> "<prom
 
 - Install the plugin under test into the throwaway repo only: `cline plugin install --cwd <repo> <plugin folder>` (project-local, `~/.cline` untouched). Rename its `name` (in `plugin.js` and `package.json`) to `plotkeeper-trial`: Daniel's installed `plotkeeper` plugin wins a name clash.
 - Point the plugin's hook command at a wrapper that copies stdin to a file, then runs `HOME=<scratch>/home2 exec <worktree>/target/debug/plotkeeper-hook "$@"`. The new plugin's lines land under `home2`; Daniel's installed plugin also loads and writes under `home` (the scratch `HOME`): ignore that log.
+- Auto mode: no block recorded; the run needs no approval flag.
 - A prompt run is auto-approving; `--auto-approve false` makes `editor` ask and the edit fail. A run takes about 20 s.
 - `afterModel`'s `metrics` are per request, and `inputTokens` already holds the cached tokens (16203 with `cacheWriteTokens` 16199): the context size is `inputTokens` alone. A batch of two `editor` calls runs one after the other. Fixture: `core/tests/fixtures/cline/batch.jsonl`.
 
@@ -54,7 +55,7 @@ COPILOT_HOME=<scratch>/chome copilot -p "<prompt>" --allow-tool write --allow-to
 
 - Auth comes from the keychain and survives a scratch `COPILOT_HOME`; a scratch `HOME` loses it ("No authentication information found").
 - Hooks load only from a `hooks` key in `COPILOT_HOME/settings.json` (the event arrays of `plugin-copilot/hooks.json`, the command a wrapper that copies stdin to a file and runs the hook under a scratch `HOME`). Repo-local `.github/hooks/*.json` did not fire (untrusted folder), nor did a plugin installed into the scratch `COPILOT_HOME`.
-- Auto mode passes `--allow-tool write`; no allow-all flag is needed. A run takes about 15 s.
+- Auto mode: no block recorded; it passes `--allow-tool write`, and no allow-all flag is needed. A run takes about 15 s.
 - Copilot auto-approves a read-only command (`sleep 1; cat a.txt`: `postToolUse` 1.1 s after `preToolUse`, no `notification`). To see a permission prompt, ask for a command that writes.
 - The run's 12 lines are in `core/tests/fixtures/copilot/trial.jsonl`; `toolArgs` was an object for `bash` and `view`, not a JSON string.
 
@@ -68,7 +69,7 @@ cd <repo> && TRIAL_RAW=raw.jsonl PLOTKEEPER_INTERNAL=1 agy -p "<prompt>" </dev/n
 - Project hooks go in `<repo>/.agents/hooks.json` (`plugin-agy/hooks.json` with `__PLOTKEEPER_HOOK__` set to a wrapper, its group renamed `plotkeeper-trial`); list `.agents/` in `.git/info/exclude`. `-p` loads them in any folder, with no trust question, and does not trust the folder.
 - The wrapper appends stdin to a raw file, then runs `env -u PLOTKEEPER_INTERNAL HOME=<scratch>/hooklog <worktree>/target/debug/plotkeeper-hook "$@"`.
 - `PLOTKEEPER_INTERNAL=1` in agy's environment silences Daniel's installed agy plugin (it still fires, but its hook drops every line), so nothing reaches his real log; the wrapper unsets it for the hook under test.
-- No mode flag: headless `-p` defaults to Auto mode. A run takes about 35 s, as `-p` waits for a subagent and its wake-up.
+- Auto mode (Claude Code's): no block recorded, for `-p` or for the pty-driven interactive runs. No mode flag: headless `-p` defaults to agy's own Auto mode, and the trial used no `--dangerously-skip-permissions`. A run takes about 35 s, as `-p` waits for a subagent and its wake-up.
 - Fixture: `core/tests/fixtures/agy/trees/run.jsonl` and `version.txt`.
 - **Interactive runs: trust the folder before the prompt.** In an interactive session a folder's `.agents/hooks.json` loads only once agy trusts the folder, and a conversation keeps the hooks it was created with. `agy -i "<prompt>"` in a folder never trusted creates its conversation behind the "Do you trust the contents of this project?" question, so the trial's hooks, loaded when that question is answered, never run for it: #862's first interactive run logged nothing this way (#889). Start bare `agy` (`-i` needs a prompt argument), answer the question, then type the prompt. Trust is kept by path, so a script that rebuilds the same folder with `rm -rf` is trusted from its second run on, which is why #862's second run captured.
 - The installed plugin's hooks load in every folder, trusted or not; each start's log, `~/.gemini/antigravity-cli/log/cli-<date>_<time>.log`, says `loaded 1 named hooks from 1 hooks.json file(s)` for the plugin alone and `loaded 2 …` once the workspace's load. Grep only those lines: the log holds the session's other activity. Answering the trust question writes the folder into agy's `settings.json`; never read that file, which can hold model keys.

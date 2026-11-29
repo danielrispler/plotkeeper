@@ -16,14 +16,14 @@ Rows were checked against the headers of `core/tests/*.rs`, `git log --follow` a
 | `agy/trees/run.jsonl` | real agy 1.5.20, by 2026-11-29, #861 | The hook's own log of one `agy -p` turn that edited `a.txt` and started a background subagent; folder written `/Users/me/work/agy`. |
 | `agy/trees/version.txt` | real agy 1.5.20, by 2026-11-29, #861 | Holds the version of the run above. |
 | `agy/needs-you.jsonl` | real agy 1.5.20, by 2026-11-29, #862 | An interactive `agy -i` told to use `ask_question`, which Daniel answered "alpha"; folder written `/Users/me/work/ask`. |
-| `ask-then-plan.jsonl` | hand-built: written to follow the real v0 payload sequences (headers of `replay.rs` and `needs_you.rs`); added with #340's first hook events | None to record: no run behind it. |
-| `background-agent.jsonl` | hand-built: written to follow the real v0 payload sequences (header of `needs_you.rs`); added with #328's cards | None to record. |
-| `bash-steps.jsonl` | unknown: no test header or commit message (ded400356, #361) says; its ids and times are patterned (like the hand-built v0 files) | None known. |
+| `ask-then-plan.jsonl` | hand-built: written to follow the real v0 payload sequences (headers of `replay.rs` and `needs_you.rs`); added with danielrispler/Falinks#340's first hook events | None to record: no run behind it. |
+| `background-agent.jsonl` | hand-built: written to follow the real v0 payload sequences (header of `needs_you.rs`); added with danielrispler/Falinks#328's cards | None to record. |
+| `bash-steps.jsonl` | unknown: no test header or commit message (ded400356, danielrispler/Falinks#361) says; its ids and times are patterned (like the hand-built v0 files) | None known. |
 | `blocked-run.jsonl` | real Claude Code (version not kept), 2026-11-17, #170 (`docs/studio/development.md`, "Recorded logs") | Scrubbed by `scrub`; recorded before the blocked-command card and its Allow went (#572), so it is not re-recorded. |
-| `checkpoint-day.jsonl` | real Claude Code (version not kept), 2026-10-30, #347 (`docs/studio/development.md`, "Recorded logs") | Scrubbed by `scrub`: the 1788 events of the day, 3 of its 8 sessions with no `SessionEnd`, as the live log had. |
-| `checks.jsonl` | unknown: no test header or commit message (ded400356, #361) says; its ids and times are patterned (like the hand-built v0 files) | None known. |
-| `child-question.jsonl` | hand-built: a helper asks a question across its session's `Stop`; `notices.rs` and `questions.rs` call their logs of it hand-written (#379) | None to record. |
-| `closed-at-plan.jsonl` | hand-built: written to follow the real v0 payload sequences (header of `needs_you.rs`); added with #328's cards | None to record. |
+| `checkpoint-day.jsonl` | real Claude Code (version not kept), 2026-10-30, danielrispler/Falinks#347 (`docs/studio/development.md`, "Recorded logs") | Scrubbed by `scrub`: the 1788 events of the day, 3 of its 8 sessions with no `SessionEnd`, as the live log had. |
+| `checks.jsonl` | unknown: no test header or commit message (ded400356, danielrispler/Falinks#361) says; its ids and times are patterned (like the hand-built v0 files) | None known. |
+| `child-question.jsonl` | hand-built: a helper asks a question across its session's `Stop`; `notices.rs` and `questions.rs` call their logs of it hand-written (danielrispler/Falinks#379) | None to record. |
+| `closed-at-plan.jsonl` | hand-built: written to follow the real v0 payload sequences (header of `needs_you.rs`); added with danielrispler/Falinks#328's cards | None to record. |
 | `cline/run.jsonl` | real Cline CLI 3.0.76, 2026-11-27, #371 | One headless `cline --json` run through the Cline plugin; the scratch folder's path is replaced by `/Users/me/work`. |
 | `cline/question.jsonl` | real Cline CLI 3.0.76, by 2026-11-29, #862 | An interactive `cline -i` told to ask which word to put in `a.txt`, answered after 13 s; folder written `/Users/me/work/ask`. |
 | `cline/batch.jsonl` | real Cline CLI 3.0.76, by 2026-11-29, #859 | One run that edited `a.txt` and `b.txt`, each in a batch of two `editor` calls, with the plugin's `toolStarted` and `afterModel` lines; folder written `/Users/me/work/edits`. |
@@ -37,25 +37,25 @@ Rows were checked against the headers of `core/tests/*.rs`, `git log --follow` a
 | `copilot/needs-you.jsonl` | real Copilot CLI 1.0.117, by 2026-11-29, #862 | An interactive `copilot -i` told to run `echo hi > b.txt`, which Daniel approved after 7 s; folder written `/Users/me/work/ask`. |
 | `copilot/vscode.jsonl` | hand-built: one VS Code agent turn that edits `hello.txt`, shaped as #423's trial lines are; the agent was not trialled for #860 (header of `copilot.rs`) | None to record. |
 | `cursor/run.jsonl` | hand-built: from Cursor's hook docs (https://cursor.com/docs/hooks, read 2026-11-23), not a real run (header of `cursor.rs`) | Ids, values and the transcript path are made up. Two sessions run at once, the first from the CLI, the second from the IDE. |
-| `cursor/trial.jsonl` | real Cursor 2026.11.22 (`cursor_version` in its lines), by 2026-11-24, #369 | A Cursor CLI turn that ran `calc.py`, rewrote it and ran it again, its `stop` landing before its reply; folder written `/w/trial`. |
-| `elicitation.jsonl` | hand-built: written to follow the real v0 payload sequences (header of `needs_you.rs`); added with #328's cards | None to record. |
-| `failing-bash.jsonl` | hand-built: written to follow the real v0 payload sequences (headers of `replay.rs` and `needs_you.rs`); added with #340 | None to record. |
-| `interrupt-by-esc.jsonl` | real Claude Code (version not kept), 2026-10-30, session `5bb84a4a`, #459 ("New fixtures from the day log") | Scrubbed by `scrub`. |
-| `interrupt-then-prompt.jsonl` | unknown: no test header or commit message (ded400356, #361) says; its ids and times are patterned (like the hand-built v0 files) | None known. |
+| `cursor/trial.jsonl` | real Cursor 2026.11.22-e9042b2 (`cursor_version` in its lines), by 2026-11-24, #369 | A Cursor CLI turn that ran `calc.py`, rewrote it and ran it again, its `stop` landing before its reply; folder written `/w/trial`. |
+| `elicitation.jsonl` | hand-built: written to follow the real v0 payload sequences (header of `needs_you.rs`); added with danielrispler/Falinks#340 | None to record. |
+| `failing-bash.jsonl` | hand-built: written to follow the real v0 payload sequences (headers of `replay.rs` and `needs_you.rs`); added with danielrispler/Falinks#340 | None to record. |
+| `interrupt-by-esc.jsonl` | real Claude Code (version not kept), 2026-10-30, session `5bb84a4a`, danielrispler/Falinks#459 ("New fixtures from the day log") | Scrubbed by `scrub`. |
+| `interrupt-then-prompt.jsonl` | unknown: no test header or commit message (ded400356, danielrispler/Falinks#361) says; its ids and times are patterned (like the hand-built v0 files) | None known. |
 | `opencode/run.jsonl` | real OpenCode 2.4.1, 2026-11-27, #370 | Two sessions in two folders; the scratch folders' path is replaced by `/Users/me/work`. Recorded before #718, so its spawn's end names no child. |
 | `opencode/asks.jsonl` | real OpenCode 2.4.1, 2026-11-27, #370 | A second run where rules asked before every edit and shell command. |
 | `opencode/subagent.jsonl` | real OpenCode 2.4.1, 2026-11-27, #718 | One turn started a background subagent that read a file; its result woke the session. |
 | `opencode/context.jsonl` | real OpenCode 2.4.2, 2026-11-28, #719 | A first turn read, wrote and ran a command; a second, by `opencode run -s`, started a background subagent. |
-| `ordinary-tickets.jsonl` | real Claude Code (version not kept), by 2026-11-05, #338's sessions (`phases.rs`: seven `/implement` sessions and one `/wayfinder`) | Scrubbed by `scrub`, every text replaced by "…", commands kept only as phase signals; its folders read `/Users/dev/work/Falinks`. |
-| `permission-denied.jsonl` | hand-built: written to follow the real v0 payload sequences (header of `needs_you.rs`); added with #328's cards | None to record. |
-| `permission-write.jsonl` | hand-built: written to follow the real v0 payload sequences (headers of `replay.rs` and `needs_you.rs`); added with #340 | None to record. |
-| `queued-prompt.jsonl` | real Claude Code (version not kept), 2026-10-30, session `2afc85f5`, #459 ("New fixtures from the day log") | Scrubbed by `scrub`. |
+| `ordinary-tickets.jsonl` | real Claude Code (version not kept), by 2026-11-05, danielrispler/Falinks#338's sessions (`phases.rs`: seven `/implement` sessions and one `/wayfinder`) | Scrubbed by `scrub`, every text replaced by "…", commands kept only as phase signals; its folders read `/Users/dev/work/Falinks`. |
+| `permission-denied.jsonl` | hand-built: written to follow the real v0 payload sequences (header of `needs_you.rs`); added with danielrispler/Falinks#340 | None to record. |
+| `permission-write.jsonl` | hand-built: written to follow the real v0 payload sequences (headers of `replay.rs` and `needs_you.rs`); added with danielrispler/Falinks#340 | None to record. |
+| `queued-prompt.jsonl` | real Claude Code (version not kept), 2026-10-30, session `2afc85f5`, danielrispler/Falinks#459 ("New fixtures from the day log") | Scrubbed by `scrub`. |
 | `qwen/run.jsonl` | hand-built: from Qwen Code's hook docs (https://qwenlm.github.io/qwen-code-docs/en/users/features/hooks/, read 2026-11-23), not a real run (header of `qwen.rs`) | The ids, the `tool_response` values, the model name and the transcript path are made up. Two sessions run at once. |
 | `qwen/trial.jsonl` | real Qwen Code 0.29.0, 2026-11-29, #857 | A headless `qwen --approval-mode auto-edit` run (model `claude-haiku-5-5` through a custom Anthropic provider) that read `calc.py` (`return a - b`) and edited it to `a + b`; the lines of plotkeeper's installed Qwen extension, which had no `StopFailure` entry yet. Throwaway repo written `/w/trial`, scratch home `/w/home`. Its `Stop` carries `input_tokens` 16223. |
-| `sandbox-network.jsonl` | hand-built: written to follow the real v0 payload sequences (header of `needs_you.rs`); added with #328's cards | None to record. |
-| `subagent-run.jsonl` | real Claude Code 2.1.309, 2026-10-31, #370 (`core/tests/record-subagent-run.sh`) | Scrubbed by `scrub`: a scripted session that spawns a worktree worker and a read-only helper in the background and stops the helper. |
-| `subagent-tree.jsonl` | hand-built: `subagents.rs` calls its worker-and-helper session hand-written; added with #372 | None to record. |
+| `sandbox-network.jsonl` | hand-built: written to follow the real v0 payload sequences (header of `needs_you.rs`); added with danielrispler/Falinks#340 | None to record. |
+| `subagent-run.jsonl` | real Claude Code 2.1.309, 2026-10-31, danielrispler/Falinks#370 (`core/tests/record-subagent-run.sh`) | Scrubbed by `scrub`: a scripted session that spawns a worktree worker and a read-only helper in the background and stops the helper. |
+| `subagent-tree.jsonl` | hand-built: `subagents.rs` calls its worker-and-helper session hand-written; added with danielrispler/Falinks#372 | None to record. |
 | `times.jsonl` | hand-built: sequential ids (`0b1c2d3e-0000-4a00-8000-00000000a001`), round times and plain prompt text, which `scrub` would not keep; the header of `times.rs` calls it a "scrubbed fixture" | None to record. |
 | `transcripts/chain.jsonl` | hand-built: a made-up session (header of `intention.rs`) | None to record. |
 | `transcripts/naming.jsonl` | hand-built: a made-up transcript (header of `naming.rs`) | None to record. |
-| `two-sessions.jsonl` | hand-built: written to follow the real v0 payload sequences (header of `replay.rs`); added with #340 | None to record. |
+| `two-sessions.jsonl` | hand-built: written to follow the real v0 payload sequences (header of `replay.rs`); added with danielrispler/Falinks#340 | None to record. |

@@ -620,7 +620,7 @@ const runTicket = async ({ ticket, integration, effort, routing }) => {
       return 0;
     }
     git(root, "fetch", "--quiet", "origin");
-    if (spawnSync("git", ["show-ref", "--verify", "--quiet", `refs/remotes/origin/${integration}`], { cwd: root }).status !== 0) {
+    if (exec(root, "git", ["show-ref", "--verify", "--quiet", `refs/remotes/origin/${integration}`]).status !== 0) {
       throw new CouldNotStart(`the integration branch ${integration} is not on origin: git push -u origin ${integration}`);
     }
     const base = git(root, "rev-parse", `origin/${integration}^{commit}`);
