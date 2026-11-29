@@ -782,11 +782,11 @@ pub const INTERRUPTED: &str = "StudioInterrupted";
 /// has none of, and an end of each worktree it touched at the later of that turn's end and its own
 /// stop. What it knows of the turn and its workers is kept in `turns/` in the data directory `data`,
 /// until the session ends or, if its end never comes, for 7 days.
-/// Codex's, Cursor's, OpenCode's, Qwen Code's, Cline's and Copilot's turns are mapped by their lines in Claude Code's names
-/// (#426, #717, #857, #859, #860); another agent's line records none, as its capabilities' `turn_trees: false` says, though
-/// its payload may be Claude-shaped (#359).
-/// For an OpenCode line it returns the session's record in `turns/` still locked, for the line's
-/// append to hold until it is in the log (#744): the hook takes a session's OpenCode lines in any
+/// Codex's, Cursor's, OpenCode's, Qwen Code's, Cline's, Copilot's and agy's turns are mapped by their lines in Claude
+/// Code's names (#426, #717, #857, #859, #860, #861); another agent's line records none, though its payload may be
+/// Claude-shaped (#359).
+/// For an OpenCode or agy line it returns the session's record in `turns/` still locked, for the line's
+/// append to hold until it is in the log (#744): the hook takes a session's OpenCode or agy lines in any
 /// order, and the core must read them in the order the hook took them.
 pub fn trees(
     event: &mut serde_json::Map<String, serde_json::Value>,
@@ -801,13 +801,15 @@ pub fn trees(
         Some("copilot") => copilot_shaped(event),
         Some("cursor") => cursor_shaped(event),
         Some("opencode") => opencode_shaped(event),
+        Some("agy") => agy_shaped(event),
         Some(_) => return Ok(None),
     };
     // A line that is no event of a turn takes no trees.
     if shaped.get("hook_event_name").and_then(|n| n.as_str()) == Some("StudioIgnored") {
         return Ok(None);
     }
-    let held = claude_trees(&mut shaped, data)?.filter(|_| agent == Some("opencode"));
+    let late_lines = matches!(agent, Some("opencode" | "agy"));
+    let held = claude_trees(&mut shaped, data)?.filter(|_| late_lines);
     for key in [
         "studio_touched_roots",
         "studio_turn_end",
@@ -1144,6 +1146,65 @@ fn opencode_shaped(event: &Line) -> Line {
         }
         Some("shell") => {
             shaped.insert("tool_name".into(), "Bash".into());
+        }
+        _ => {}
+    }
+    shaped
+}
+
+/// agy line `event` in the names `claude_trees` reads (#861): its `conversationId` is the session. agy
+/// has no prompt event and no turn id, so a turn starts at a `PreInvocation` whose `invocationNum` is
+/// 0, a wake-up's as a prompt's, and its prompt id is that event's `initialNumSteps`; `Stop` ends it,
+/// and the other invocations are no turn's events. agy's wrapper backgrounds each hook, so its lines
+/// reach the hook in any order: each is sent at the hook's own start (`studio_received_ms`).
+/// `write_file`, `replace_file_content`, `multi_replace_file_content` and `edit_file` edit the file
+/// they name, and `run_command` runs its command.
+// The tool names and arguments copy `kind` and `tool_of` in core/src/agy.rs, as the hook does not depend on core.
+fn agy_shaped(event: &Line) -> Line {
+    use serde_json::{Value, json};
+    let text = |key: &str| event.get(key).and_then(Value::as_str);
+    let mut shaped = event.clone();
+    shaped.remove("studio_agent");
+    if let Some(conversation) = text("conversationId") {
+        shaped.insert("session_id".into(), conversation.into());
+    }
+    if let Some(at) = event.get("studio_received_ms") {
+        shaped.insert("studio_sent_ms".into(), at.clone());
+    }
+    let first = event.get("invocationNum").and_then(Value::as_u64) == Some(0);
+    let name = match text("hookEventName").unwrap_or_default() {
+        "SessionStart" => "SessionStart",
+        "PreInvocation" if first => {
+            let steps = event.get("initialNumSteps").and_then(Value::as_u64);
+            shaped.insert(
+                "prompt_id".into(),
+                steps.unwrap_or_default().to_string().into(),
+            );
+            "UserPromptSubmit"
+        }
+        "PreToolUse" => "PreToolUse",
+        "PostToolUse" => "PostToolUse",
+        "Stop" => "Stop",
+        _ => "StudioIgnored",
+    };
+    shaped.insert("hook_event_name".into(), name.into());
+    let call = event.get("toolCall");
+    let args = call.and_then(|c| c.get("args"));
+    let arg = |keys: &[&str]| keys.iter().find_map(|k| args?.get(*k)?.as_str());
+    match call.and_then(|c| c.get("name")).and_then(Value::as_str) {
+        Some(
+            "write_file" | "replace_file_content" | "multi_replace_file_content" | "edit_file",
+        ) => {
+            let file = arg(&["Path", "TargetFile", "AbsolutePath"]);
+            shaped.insert("tool_name".into(), "Edit".into());
+            shaped.insert("tool_input".into(), json!({ "file_path": file }));
+        }
+        Some("run_command") => {
+            shaped.insert("tool_name".into(), "Bash".into());
+            shaped.insert(
+                "tool_input".into(),
+                json!({ "command": arg(&["CommandLine"]) }),
+            );
         }
         _ => {}
     }

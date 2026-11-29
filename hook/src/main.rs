@@ -132,9 +132,10 @@ fn append() -> Result<(), Box<dyn Error>> {
     if !studio_hook::append(&path, &event, patience)? {
         studio_hook::drop_event(&path, received_ms, name.as_deref().unwrap_or("-"))?;
     }
-    // An OpenCode line's session record stays locked until the line is in the log, so the log holds
-    // a session's lines in the order the hook took them (#744). The plugin never waits for its
-    // hooks, so the wait for the log's lock holds no agent, only the session's next hooks.
+    // An OpenCode or agy line's session record stays locked until the line is in the log, so the log
+    // holds a session's lines in the order the hook took them (#744, #861). OpenCode's plugin never
+    // waits for its hooks and agy's wrapper backgrounds them, so the wait for the log's lock holds no
+    // agent, only the session's next hooks.
     drop(held);
     // Trees given up stop their `git` and remove its scratch index in a moment.
     if let Some(stopped) = given_up {

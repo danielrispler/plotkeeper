@@ -86,6 +86,74 @@ fn the_intention_comes_from_the_transcript() {
     assert!(session.transcript.intention.is_some());
 }
 
+/// `fixtures/agy/trees/run.jsonl` is the hook's own log of a real run (agy 1.5.20, #861), its folder
+/// written `/Users/me/work/agy`: one `agy -p` turn that edited `a.txt` and started a subagent in the
+/// background, whose return woke the conversation for a turn that created `c.txt`. Its trees are the
+/// ones the hook recorded; `git diff --numstat` of each pair in the trial's repository gave the files
+/// below. The prompt's turn lists `a.txt` and the wake-up's only its own `c.txt`; it replaces
+/// `an_agy_session_reports_no_turn_files_and_its_capability_says_so` (`turn_files.rs`).
+#[test]
+fn an_agy_turn_lists_the_files_it_changed_and_a_wake_ups_turn_only_its_own() {
+    use studio_core::{Numstat, RootDiff};
+    const TREES: &str = include_str!("fixtures/agy/trees/run.jsonl");
+    const ROOT: &str = "/Users/me/work/agy";
+    let diffs = [
+        (
+            "2e81171448eb9f2ee3821e3d447aa6b2fe3ddba1",
+            "84b96548bb025a5a2268359142acbc80bc5511e1",
+            ("a.txt", 1, 1),
+        ),
+        (
+            "84b96548bb025a5a2268359142acbc80bc5511e1",
+            "2316ffd743a8258cb91e1fc5473a2019c0a70f77",
+            ("c.txt", 1, 0),
+        ),
+    ];
+    let mut studio = Studio::replayed(TREES.lines());
+    let now = (TREES.lines())
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok()?["studio_received_ms"].as_u64())
+        .max()
+        .unwrap();
+    for ask in studio.turn_diffs(now + 20_000, 10) {
+        let files = (ask.trees.iter())
+            .filter(|t| t.end.as_ref() != Some(&t.start))
+            .map(|t| {
+                let found = diffs
+                    .iter()
+                    .find(|(start, end, _)| t.start == *start && t.end.as_deref() == Some(*end));
+                let (_, _, (path, added, removed)) = found.unwrap_or_else(|| panic!("{t:?}"));
+                Numstat {
+                    path: (*path).into(),
+                    from: None,
+                    added: Some(*added),
+                    removed: Some(*removed),
+                }
+            })
+            .collect();
+        let diff = RootDiff {
+            root: ROOT.into(),
+            moved: vec![],
+            files,
+        };
+        studio.set_turn_files(&ask, Some(vec![diff]));
+    }
+    let session = studio
+        .session("680280b7-5091-4e3b-a138-11a3435f86e5")
+        .unwrap();
+    assert!(session.capabilities.turn_trees);
+    let senders: Vec<bool> = (session.prompts.iter())
+        .map(|p| p.sender.is_daniels())
+        .collect();
+    assert_eq!(senders, [true, false]);
+    let listed: Vec<Vec<String>> = (session.turns.iter())
+        .map(|turn| {
+            let files = turn.files.iter().flat_map(|f| f.files.iter());
+            files.map(|f| f.path.clone()).collect()
+        })
+        .collect();
+    assert_eq!(listed, [["a.txt"], ["c.txt"]]);
+}
+
 #[test]
 fn the_adapter_declares_what_it_reports_and_emits_no_claude_only_variant() {
     let studio = Studio::replayed(fixture());
