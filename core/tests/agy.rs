@@ -318,7 +318,7 @@ fn an_agy_session_ended_stale_stays_agy_live_and_after_a_restart() {
     let end = server_line(
         PARENT,
         "SessionEnd",
-        1_794_738_300_000 + 24 * 60 * 60 * 1000,
+        1_794_738_300_000 + 25 * 60 * 60 * 1000,
         json!({ "reason": "stale" }),
     );
 

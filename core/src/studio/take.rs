@@ -11,7 +11,7 @@ use crate::{
     claude,
     event::{Event, Happened, Origin, Start, Tool, ToolKind},
     output::{Call, is_bare_command},
-    session::{Block, Cause, card_id, claimed},
+    session::{Block, Cause, STALE_AFTER_MS, card_id, claimed},
     transcript, wants_summary,
 };
 use serde_json::Value;
@@ -39,6 +39,18 @@ impl Studio {
             self.rows.insert(own_id.clone(), event.session_id.clone());
         }
         if self.take_mark(&event) {
+            return Vec::new();
+        }
+        // A stale end the sweep wrote before the session's last event reached it: the session spoke
+        // less than a day before the line, so it is not stale (#854).
+        if event.has(|h| matches!(h, Happened::EndedStale))
+            && self.sessions.get(&event.session_id).is_some_and(|s| {
+                event
+                    .studio_received_ms
+                    .saturating_sub(s.agent.last_event_at)
+                    < STALE_AFTER_MS
+            })
+        {
             return Vec::new();
         }
         let looks = self.looks(&event);
@@ -933,15 +945,20 @@ impl Take<'_> {
         session.unblock();
         session.blocks.clear();
         session.running.clear();
-        if session.in_turn() {
-            session.close_spans(at);
-            if let Some(turn) = session.turns.last_mut().filter(|t| t.ended_at.is_none()) {
-                turn.ended_at = Some(at);
+        // A session that ended stale may be mid-turn: its turn stays as it was, so the event that
+        // revives it finds it running or at your turn (#854).
+        let stale = self.event.has(|h| matches!(h, Happened::EndedStale));
+        if !stale {
+            if session.in_turn() {
+                session.close_spans(at);
+                if let Some(turn) = session.turns.last_mut().filter(|t| t.ended_at.is_none()) {
+                    turn.ended_at = Some(at);
+                }
             }
+            session.turn_ended = true;
         }
-        session.turn_ended = true;
         session.ended = true;
-        session.ended_stale = self.event.has(|h| matches!(h, Happened::EndedStale));
+        session.ended_stale = stale;
         session.clearing = self.event.has(|h| matches!(h, Happened::EndedByClear));
     }
 

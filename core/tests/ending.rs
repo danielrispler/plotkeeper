@@ -182,7 +182,7 @@ fn an_ended_session_is_not_stale() {
     let end = event(
         SESSION,
         "SessionEnd",
-        START + 2,
+        START + 1 + DAY,
         json!({ "reason": "stale" }),
     );
     let studio = Studio::replayed(&[started(SESSION, None), end]);
@@ -194,7 +194,7 @@ fn a_stale_end_ends_the_session_and_its_next_event_revives_it_live_and_after_a_r
     let end = event(
         SESSION,
         "SessionEnd",
-        START + DAY,
+        START + 1 + DAY,
         json!({ "reason": "stale" }),
     );
     let again = prompt(SESSION, START + 2 * DAY, None);
@@ -213,4 +213,53 @@ fn a_stale_end_ends_the_session_and_its_next_event_revives_it_live_and_after_a_r
     for studio in [&live, &restarted] {
         assert_eq!(studio.session(SESSION).unwrap().state, State::Running);
     }
+}
+
+#[test]
+fn a_session_that_ended_stale_mid_turn_is_running_again_at_its_next_tool_call() {
+    let mut studio = Studio::replayed(&[started(SESSION, None), prompt(SESSION, START + 1, None)]);
+    let end = event(
+        SESSION,
+        "SessionEnd",
+        START + 1 + DAY,
+        json!({ "reason": "stale" }),
+    );
+    studio.apply(&end);
+    assert_eq!(studio.session(SESSION).unwrap().state, State::Ended);
+    let tool = event(
+        SESSION,
+        "PreToolUse",
+        START + 2 * DAY,
+        json!({
+            "tool_name": "Bash", "tool_use_id": "t1", "prompt_id": "p-1", "tool_input": { "command": "ls" },
+        }),
+    );
+    studio.apply(&tool);
+    assert_eq!(studio.session(SESSION).unwrap().state, State::Running);
+    let stop = event(
+        SESSION,
+        "Stop",
+        START + 2 * DAY + 1,
+        json!({ "prompt_id": "p-1" }),
+    );
+    studio.apply(&stop);
+    assert_eq!(studio.session(SESSION).unwrap().state, State::YourTurn);
+}
+
+#[test]
+fn a_stale_end_written_before_the_session_had_been_quiet_a_day_is_ignored() {
+    // The sweep read the log just before the session's last event landed: the line's own time
+    // says the session spoke less than a day before it.
+    let lines = [
+        started(SESSION, None),
+        prompt(SESSION, START + 1, None),
+        event(
+            SESSION,
+            "SessionEnd",
+            START + DAY,
+            json!({ "reason": "stale" }),
+        ),
+    ];
+    let studio = Studio::replayed(&lines);
+    assert_eq!(studio.session(SESSION).unwrap().state, State::Running);
 }

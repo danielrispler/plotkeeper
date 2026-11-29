@@ -193,14 +193,14 @@ fn an_opencode_session_ended_stale_stays_opencode_and_its_next_prompt_revives_it
     let end = server_line(
         HELLO,
         "SessionEnd",
-        1_795_732_721_000 + 24 * 60 * 60 * 1000,
+        1_795_732_721_000 + 25 * 60 * 60 * 1000,
         json!({ "reason": "stale" }),
     );
     // OpenCode sends no `SessionStart`: its next `session.prompt` is all that revives the session.
     let prompt = server_line(
         HELLO,
         "session.prompt",
-        1_795_732_721_000 + 25 * 60 * 60 * 1000,
+        1_795_732_721_000 + 26 * 60 * 60 * 1000,
         json!({ "cwd": "/Users/me/work/hello", "prompt": "Again.", "prompt_id": "msg_next", "studio_agent": "opencode" }),
     );
     let mut live = Studio::replayed(&lines);
