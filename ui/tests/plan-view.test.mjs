@@ -1,0 +1,385 @@
+// The plan view (spec #892, ticket #899): a waiting plan opens in the left panel in place of the story, one step at a time beside a rail
+// of step numbers, with the decision bar at its foot; "Back to the story" leaves it for the story, whose dock keeps a row that opens it
+// again. Drawn through the story's own redraw (`showView`) on the tests' small DOM (`dom.mjs`). Run: `npm test`.
+import { test, mock } from "node:test";
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { connect, fakeDocument, Live } from "./dom.mjs";
+
+mock.timers.enable({ apis: ["setInterval", "Date"], now: 1_800_000_000_000 });
+const page = new Map();
+const byId = (id) => page.get(id) ?? page.set(id, connect(document.createElement("div"))).get(id);
+globalThis.document = fakeDocument(
+  {
+    getElementById: byId,
+    body: { dataset: {}, classList: { contains: () => true, add() {}, remove() {}, toggle() {} } },
+    visibilityState: "visible",
+    addEventListener() {},
+  },
+  Live,
+);
+globalThis.marked = createRequire(import.meta.url)("marked");
+
+// The server as these tests play it: every `invoke` recorded, `replies[command]` answering, and the `ask` event sent by `asks(...)`.
+/** @type {unknown[][]} */
+const calls = [];
+/** @type {Record<string, (args: any) => unknown>} */
+const replies = {};
+/** @type {(asks: unknown[]) => void} */
+let sendAsks = () => {};
+// The window's events the page sent, by name.
+/** @type {string[]} */
+const sentEvents = [];
+globalThis.window = /** @type {any} */ ({
+  addEventListener() {},
+  dispatchEvent: (event) => sentEvents.push(event.type),
+  __TAURI__: {
+    core: {
+      // biome-ignore lint/suspicious/useAwait: a stand-in for an async API
+      invoke: async (command, args) => {
+        calls.push([command, args]);
+        return replies[command]?.(args) ?? null;
+      },
+    },
+    event: {
+      listen: (name, run) => {
+        if (name === "ask") sendAsks = (asks) => run({ payload: asks });
+        return Promise.resolve(() => {});
+      },
+    },
+  },
+});
+
+const { showView, startStory } = await import("../../dist/story.js");
+const { startWatching } = await import("../../dist/answer.js");
+const { answerPlace, startPlanView } = await import("../../dist/plan-view.js");
+const { answerKey } = await import("../../dist/questions.js");
+const { setSelection, studio } = await import("../../dist/state.js");
+startStory(() => {});
+startWatching(() => showView(studio.selection));
+// The project's map as the plan view reads it: two parts, and laws on one of them.
+const part = (id, name) => ({ id, name, caption: "", purpose: "", holds: [], tier: "core", paths: [] });
+const law = (id, on, text, backing = "check") => ({ id, on, text, backing });
+/** @type {any} */
+const doc = {
+  parts: [part("page", "The page"), part("server", "The server")],
+  laws: [
+    law("row-height", "page", "Every row keeps the same height when folded or open."),
+    law("no-sideways", "page", "The list never scrolls sideways.", "trust"),
+    law("server-law", "server", "The server answers on 127.0.0.1 only."),
+  ],
+};
+startPlanView({ mapOf: (project) => (project === "/w/p" ? doc : null) });
+const later = () => new Promise((done) => setImmediate(done));
+
+const NOW = 1_800_000_000_000;
+/** @returns {any} */
+const sessionOf = (fields = {}) => ({
+  id: "s1", capabilities: { agent: "claude", asks: true, replies: true, turn_trees: true, permission_mode: true }, model: null, cwd: "/w/p", folder_name: "p",
+  project: "/w/p", name: "Plan", prompt_name: null, resume_id: "s1", permission_mode: "plan", cleared: [],
+  landed: false, last_step: null, started_at: NOW - 3600e3, last_event_at: NOW, turn_span: null, step_span: null, state: "needs_you",
+  agents: [], asker: null, prompts: [], turns: [], questions: [], blocked_commands: [], returned: null,
+  transcript: { intention: null, steps_ago: 0, unavailable: null, responses: [], effort: null, context: null },
+  identity: { issue: null, pr: null, name: "p" }, work: { kind: null, phases: [], agent_ms: 0, estimate: { range: null, depends_on_you: false } }, seen: 0, since_looked: { turns: 0 },
+  terminal: null, stopped_waiting: [],
+  ...fields,
+});
+const plan = [
+  "# Row controls",
+  "",
+  "## Fold toggle",
+  "Add a fold toggle to each row that has subagents.",
+  "",
+  "## Delete column",
+  "Move the delete into its own column.",
+].join("\n");
+const planAsk = (nonce = "p1", text = plan) => ({ nonce, hook_event_name: "PermissionRequest", tool_name: "ExitPlanMode", tool_input: { plan: text }, agent_id: null, asked_ms: 1 });
+// Selects `session` and draws the story, as the page does on a selection.
+const draw = (session) => {
+  const selected = { session, agent: null };
+  setSelection(selected);
+  showView(selected);
+};
+const buttons = (node) => node.find("button");
+const named = (node, label) => buttons(node).find((button) => button.text === label || button.getAttribute("aria-label") === label);
+
+test("a waiting plan opens the plan view in place of the story; Back to the story leaves it, and the dock's row opens it again", async () => {
+  draw(sessionOf());
+  sendAsks([planAsk()]);
+  await later();
+  const view = byId("plan-view");
+  assert.equal(view.hidden, false, "the plan view shows");
+  assert.match(view.text, /Fold toggle/);
+  // The story's redraw, as each session update brings, keeps the view open and its nodes.
+  const bar = view.querySelector(".plan-bar");
+  draw(sessionOf());
+  assert.equal(view.hidden, false, "a redraw keeps it open");
+  assert.equal(view.querySelector(".plan-bar"), bar, "the same bar");
+
+  named(view, "Back to the story").click();
+  assert.equal(view.hidden, true, "back to the story");
+  assert.equal(studio.plan, null, "no plan step for the map while the story shows");
+  draw(sessionOf());
+  assert.equal(view.hidden, true, "a redraw leaves the story shown");
+  const dock = byId("dock");
+  assert.equal(dock.hidden, false);
+  assert.equal(dock.querySelector(".decision"), null, "the dock holds no plan card");
+  const row = named(dock, "Plan waiting: open the plan view");
+  assert.ok(row, "the dock's plan row");
+  row.click();
+  assert.equal(view.hidden, false, "the row opens the plan view");
+
+  // Answered: the plan no longer waits, and the view goes.
+  sendAsks([]);
+  await later();
+  assert.equal(view.hidden, true);
+});
+
+// The hint a button names (`dom.ts`, `hint`): the stand-in is a div, so it is named by data-hint or interestfor.
+const hintOf = (button) => {
+  const id = button.getAttribute("interestfor") ?? button.getAttribute("data-hint");
+  return [...byId("hints").childNodes].find((node) => node.getAttribute?.("id") === id)?.textContent;
+};
+const threeSteps = ["# Rows", "", "## Fold toggle", "Add a fold toggle.", "", "## Delete column", "Move the delete.", "", "## Verification", "- Rows fold."].join("\n");
+
+test("the step rail numbers the steps, titles each on hover, marks the current and the seen ones; Back and Next move through them", async () => {
+  draw(sessionOf());
+  sendAsks([planAsk("p2", threeSteps)]);
+  await later();
+  const view = byId("plan-view");
+  const rail = () => view.querySelector(".plan-steps");
+  const numbers = () => buttons(rail());
+  const current = () => view.querySelector(".plan-title")?.text;
+  assert.ok(rail(), "the step rail");
+  assert.deepEqual(numbers().map((b) => b.text), ["1", "2", "3"]);
+  assert.deepEqual(numbers().map((b) => b.getAttribute("aria-label")), ["Step 1: Fold toggle", "Step 2: Delete column", "Step 3: Verification"]);
+  assert.deepEqual(numbers().map(hintOf), ["1. Fold toggle", "2. Delete column", "3. Verification"]);
+  const marks = () => numbers().map((b) => [b.getAttribute("aria-current"), b.classList.contains("seen")]);
+  assert.deepEqual(marks(), [["step", true], [null, false], [null, false]]);
+  assert.equal(current(), "Fold toggle");
+  assert.equal(named(view, "Back"), undefined, "no Back on the first step");
+
+  named(view, "Next: Delete column").click();
+  assert.equal(current(), "Delete column");
+  assert.deepEqual(marks(), [[null, true], ["step", true], [null, false]]);
+  // A redraw keeps the step.
+  draw(sessionOf());
+  assert.equal(current(), "Delete column");
+  named(view, "Back").click();
+  assert.equal(current(), "Fold toggle");
+  numbers()[2].click();
+  assert.equal(current(), "Verification");
+  assert.equal(buttons(view).find((b) => b.text.startsWith("Next")), undefined, "no Next on the last step");
+  assert.deepEqual(marks(), [[null, true], [null, true], ["step", true]]);
+});
+
+// The fixture plan of the sections: a step with points, a change of how it works, a new file and a law it names; one that runs commands
+// and holds another code block; a checks step; and a "Files to modify" file no step names.
+const sectioned = [
+  "# Rows",
+  "",
+  "## Fold toggle",
+  "Add a fold toggle to each row in `ui/list.ts`. Draw it in `ui/fold.ts` with CSS instead of a canvas. Every row keeps the same height when folded.",
+  "- Keep the toggle beside the name.",
+  "",
+  "## Run it",
+  "Run `npm run check` first.",
+  "```bash",
+  "cargo test -p studio-core",
+  "```",
+  "```json",
+  '{ "fold": true }',
+  "```",
+  "",
+  "## Verification",
+  "- The toggle folds the row.",
+  "",
+  "## Files to modify",
+  "- `docs/rows.md`",
+].join("\n");
+const placed = (path, fields) => ({ path, relative: path, place: "part", part: "page", exists: true, file: true, ...fields });
+replies.plan_files = ({ paths }) => ({
+  root: "/w/p",
+  files: paths.map((path) =>
+    path === "ui/fold.ts" ? placed(path, { exists: false }) : path === "docs/rows.md" ? placed(path, { place: "unowned", part: null }) : placed(path),
+  ),
+});
+// Each section of the step shown: its label and its text, in order.
+const sectionsOf = (view) => view.querySelectorAll(".plan-section").map((section) => [section.querySelector(".label")?.text, section.text]);
+
+test("each section of a step, from a fixture plan: what changes, how it works, runs, checks, files by part and the laws on them", async () => {
+  draw(sessionOf());
+  calls.length = 0;
+  sendAsks([planAsk("p3", sectioned)]);
+  await later();
+  const view = byId("plan-view");
+  assert.deepEqual(calls.filter(([command]) => command === "plan_files"), [ ["plan_files", { session: "s1", paths: ["ui/list.ts", "ui/fold.ts", "docs/rows.md"] }]]);
+  assert.equal(view.querySelector(".plan-tags")?.text, "Step 1 of 3The page");
+  assert.equal(view.querySelector(".plan-title")?.text, "Fold toggle");
+  assert.equal(view.querySelector(".plan-lead")?.text, "Add a fold toggle to each row in ui/list.ts.");
+  const first = sectionsOf(view);
+  assert.deepEqual(first.map(([label]) => label), ["What changes", "Files", "Laws on these parts"]);
+  assert.equal(first[0][1], "What changesEvery row keeps the same height when folded.Keep the toggle beside the name.Changes how it worksDraw it in ui/fold.ts with CSS instead of a canvas.");
+  assert.equal(first[1][1], "FilesThe pageui/list.ts↗ui/fold.tsnew");
+  const laws = view.querySelectorAll(".plan-law");
+  assert.deepEqual(laws.map((node) => [node.text, node.classList.contains("named")]), [
+    ["Law on The page · checked · named in the planEvery row keeps the same height when folded or open.", true],
+    ["Law on The page · trustedThe list never scrolls sideways.", false],
+  ]);
+
+  // The map's light reads which step is current and the parts of each, with the new files on each part (#900).
+  const light = (step) => ({
+    session: "s1",
+    step,
+    steps: [{ title: "Fold toggle", parts: [{ id: "page", fresh: 1 }] }, { title: "Run it", parts: [] }, { title: "Verification", parts: [] }],
+  });
+  assert.deepEqual(studio.plan, light(0));
+  sentEvents.length = 0;
+  named(view, "Next: Run it").click();
+  assert.deepEqual(studio.plan, light(1));
+  assert.deepEqual(sentEvents, ["plan"], "the map is told");
+  assert.deepEqual(sectionsOf(view), [
+    ["What changes", 'What changes{ "fold": true }'],
+    ["Runs", "Runs$ npm run check\n$ cargo test -p studio-core"],
+  ]);
+  named(view, "Next: Verification").click();
+  assert.equal(view.querySelector(".plan-lead"), null, "a checks step has no lead");
+  assert.deepEqual(sectionsOf(view), [
+    ["Checks", "ChecksThe toggle folds the row."],
+    ["Files", "FilesAlso nameddocs/rows.md↗"],
+  ]);
+});
+
+// #882's Open in editor, in the session's checkout: the git top level the server names, which may hold the session's folder. A plan's
+// absolute path inside it is read against it, so the server is asked again once it named a checkout other than the folder.
+test("a file that is there opens in the editor in the session's checkout; a new one is text tagged new", async () => {
+  const session = sessionOf({ id: "s2", resume_id: "s2", cwd: "/w/p/core" });
+  const text = ["# Core", "", "## Edit", "Change `/w/p/core/src/a.rs` and add `ui/fold.ts`."].join("\n");
+  const was = replies.plan_files;
+  replies.plan_files = ({ paths }) => ({ root: "/w/p", files: paths.map((path) => placed(path, path === "ui/fold.ts" ? { exists: false } : {})) });
+  sendAsks([]);
+  draw(session);
+  calls.length = 0;
+  sendAsks([planAsk("p4", text)]);
+  await later();
+  await later();
+  replies.plan_files = was;
+  const asked = calls.filter(([command]) => command === "plan_files").map(([, args]) => /** @type {any} */ (args).paths);
+  assert.deepEqual(asked, [["src/a.rs", "ui/fold.ts"], ["core/src/a.rs", "ui/fold.ts"]], "read against the folder, then asked again against the checkout");
+  const view = byId("plan-view");
+  const link = named(view, "Open in editor: core/src/a.rs");
+  assert.ok(link, "the file that is there is a link");
+  calls.length = 0;
+  link.click();
+  await later();
+  assert.deepEqual(calls, [["open_in_editor", { project: "/w/p", path: "core/src/a.rs", root: "/w/p" }]]);
+  const fresh = view.querySelector(".plan-new");
+  assert.equal(fresh?.text, "ui/fold.tsnew");
+  assert.deepEqual(buttons(fresh), [], "a new file is not pressable");
+});
+
+// #892: keys 1-3 answer the plan view's bar as the terminal's three answers do: approve in auto mode, approve and review each edit, or
+// tell Claude what to change in a box. They act on the bar, not the dock under it, and still do after a redraw while the view is open.
+const answers = () => calls.filter(([command]) => command === "answer").map(([, args]) => args);
+test("keys 1-3 send the bar's three answers, with the mode or the typed change, across a redraw", async () => {
+  const sent = (nonce, rest) => ({ session: "s1", nonce, answers: null, decision: null, mode: null, message: null, ...rest });
+  // Each case: the key pressed, what is typed in the Change box, if anything, and the answer sent.
+  const rows = [
+    { key: 1, typed: null, want: { decision: "allow", mode: "auto" } },
+    { key: 2, typed: null, want: { decision: "allow", mode: "review" } },
+    { key: 3, typed: "Split the step in two.", want: { decision: "deny", message: "Split the step in two." } },
+  ];
+  sendAsks([]);
+  draw(sessionOf());
+  for (const [n, { key, typed, want }] of rows.entries()) {
+    const nonce = `k${n}`;
+    sendAsks([planAsk(nonce, `${plan}\n${n}`)]);
+    await later();
+    draw(sessionOf());
+    const view = byId("plan-view");
+    assert.equal(answerPlace?.(), view, `key ${key}: the keys answer the plan view`);
+    const bar = view.querySelector(".plan-bar");
+    assert.equal(bar.querySelector(".plan-status")?.text, "Waiting");
+    assert.deepEqual(buttons(bar.querySelector(".answer-buttons")).map((b) => b.text), ["Approve · auto mode", "Approve · I review edits", "Change…"]);
+    calls.length = 0;
+    answerKey(answerPlace(), key);
+    if (typed !== null) {
+      const box = bar.querySelector(".change");
+      assert.equal(box.hidden, false, "Change… opens its box");
+      const send = box.querySelector(".send-change");
+      assert.equal(send.getAttribute("aria-disabled"), "true", "nothing to send yet");
+      send.listeners.click();
+      assert.deepEqual(answers(), [], "an empty change is not sent");
+      const field = box.querySelector("textarea");
+      field.value = typed;
+      field.listeners.input();
+      // A redraw while the box is open keeps it, and what was typed.
+      draw(sessionOf());
+      assert.equal(view.querySelector(".plan-bar"), bar, "the same bar");
+      send.listeners.click();
+    }
+    await later();
+    assert.deepEqual(answers(), [sent(nonce, want)], `key ${key}`);
+  }
+});
+
+test("Cancel closes the bar's Change box and sends nothing; back to the story, the keys act on the dock", async () => {
+  sendAsks([planAsk("k9")]);
+  await later();
+  const bar = byId("plan-view").querySelector(".plan-bar");
+  calls.length = 0;
+  const change = named(bar, "Change…");
+  assert.equal(change.getAttribute("aria-expanded"), "false");
+  change.click();
+  assert.equal(change.getAttribute("aria-expanded"), "true");
+  named(bar, "Cancel").click();
+  assert.equal(bar.querySelector(".change").hidden, true);
+  assert.equal(change.getAttribute("aria-expanded"), "false");
+  await later();
+  assert.deepEqual(answers(), []);
+  // Back to the story, the keys answer the dock again, where a plan has no answers.
+  named(byId("plan-view"), "Back to the story").click();
+  assert.equal(answerPlace(), byId("dock"));
+});
+
+// #892's states in the bar: "Waiting" with the three answers while the hook waits; "Timed out" with the Jump once it stopped waiting,
+// and no answers for the keys. Answered, here or in the terminal, the plan no longer waits and the view goes (the first test).
+test("each state's line in the bar: waiting with its answers, timed out with the Jump and no answers", async () => {
+  const herdr = { bundle: "dev.herdr.app", program: null, herdr: "t1", app: "Herdr" };
+  const text = `${plan}\nIn states.`;
+  const rows = [
+    { name: "waiting", asks: [planAsk("w1", text)], stopped: [], line: "Waiting", answers: ["Approve · auto mode", "Approve · I review edits", "Change…"], jump: false },
+    { name: "timed out", asks: [], stopped: [{ tool: "ExitPlanMode", input: { plan: text }, agent: null }], line: "Timed out: plotkeeper stopped waiting. Answer in the terminal.", answers: [], jump: true },
+  ];
+  for (const { name, asks, stopped, line, answers, jump } of rows) {
+    sendAsks([]);
+    draw(sessionOf({ terminal: herdr, stopped_waiting: stopped }));
+    sendAsks(asks);
+    await later();
+    const view = byId("plan-view");
+    assert.equal(view.hidden, false, `${name}: the plan view shows`);
+    const bar = view.querySelector(".plan-bar");
+    const said = bar.querySelector(".plan-status") ?? bar.querySelector(".timed-out")?.querySelector("span");
+    assert.equal(said?.text, line, name);
+    assert.deepEqual(buttons(bar.querySelector(".answer-buttons") ?? bar).filter((b) => !b.text.startsWith("Open in")).map((b) => b.text).slice(0, 3), answers, name);
+    assert.equal(Boolean(named(bar, "Open in Herdr")), jump, `${name}: the Jump`);
+  }
+  // The timed-out bar's Jump brings the terminal to the front.
+  calls.length = 0;
+  named(byId("plan-view").querySelector(".plan-bar"), "Open in Herdr").click();
+  await later();
+  assert.deepEqual(calls.filter(([command]) => command === "jump"), [["jump", { session: "s1" }]]);
+});
+
+// D24: only Claude Code's answer hook waits for the page, so another agent's session has no plan view and no plan row, whatever asks or
+// marks it seems to hold.
+test("a non-Claude session has no plan view and no plan row", async () => {
+  const text = `${plan}\nFor codex.`;
+  sendAsks([]);
+  draw(sessionOf({ capabilities: { agent: "codex", asks: true }, stopped_waiting: [{ tool: "ExitPlanMode", input: { plan: text }, agent: null }] }));
+  sendAsks([planAsk("c1", text)]);
+  await later();
+  assert.equal(byId("plan-view").hidden, true);
+  assert.equal(named(byId("dock"), "Plan waiting: open the plan view"), undefined);
+  assert.equal(answerPlace(), byId("dock"));
+});

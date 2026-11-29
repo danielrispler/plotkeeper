@@ -6,6 +6,7 @@
 
 import type { Ask, ListedCheck, CheckStatus, Decision, OpenItem, Session, SessionState, Subagent, Turn, TurnFile, TurnSummary } from "../../ui/types.ts";
 import { base, type Fixture } from "./base.ts";
+import { mapState } from "./fixtures-shared.ts";
 
 const MIN = 60e3;
 
@@ -230,29 +231,76 @@ const barScript = `
   if (document.getElementById("bar-project").hidden) log("snap:fail the project's name is missing");
   log("bar at " + innerWidth + ": " + [...top.children].filter((i) => !i.hidden && i.id).map((i) => i.id).join(" "));`;
 
-// #892: a plan the answer hook waits on, docked with the terminal's three answers, and one whose wait ended, which says it timed
-// out and offers the Jump to the session's terminal (on macOS, where the Jump is).
-const plan = "# Row controls\n\n## Fold toggle\nAdd a fold toggle to each row that has subagents.\n\n## Delete column\nMove the delete into its own column, so the names line up.";
+// #892, #899: a plan the answer hook waits on, shown in the plan view in place of the story (B3, D21): the step rail, the first step's
+// sections, its files by part (a link and a `new` file), the laws on its part (one named in the plan) and the decision bar. One whose
+// wait ended has the timed-out line and the Jump in the bar. Back to the story, the dock holds one row that opens the view again (D34).
+const plan = [
+  "# Row controls",
+  "",
+  "## Fold toggle",
+  "Add a fold toggle to each row that has subagents, in `ui/list.ts`. Draw the toggle in `ui/fold.ts` with CSS instead of a canvas, so it follows the tokens. Only needs-you has colour, so the toggle stays grey.",
+  "- Keep the row's height when it folds.",
+  "- Keep the fold state in the core: `core/src/rows.rs`.",
+  "",
+  "## Delete column",
+  "Move the delete into its own column, so the names line up.",
+  "",
+  "## Verification",
+  "- Run `npm run check`.",
+  "- Fold a row with two subagents and check its height.",
+  "",
+  "## Files to modify",
+  "- `docs/studio/behaviour/rail.md`",
+].join("\n");
 const planAsk: Ask = { nonce: "n2", hook_event_name: "PermissionRequest", tool_name: "ExitPlanMode", agent_id: null, tool_input: { plan }, asked_ms: Date.now() - 2 * MIN };
-const planScript = `
-  const card = document.querySelector("#dock .decision");
-  if (!card) throw new Error("no plan card docked");
-  const labels = [...card.querySelectorAll(".answer-buttons button")].map((b) => b.textContent);
+const placed = (path: string, part: string | null, exists = true) => ({ path, relative: path, place: part ? ("part" as const) : ("unowned" as const), part, exists, file: true });
+// The plan's files as the server places them, and the map its parts and laws come from.
+const planned = (fixture: ReturnType<typeof build>) => ({
+  ...fixture,
+  plan_files: { root: cwd, files: [placed("ui/list.ts", "window"), placed("ui/fold.ts", "window", false), placed("core/src/rows.rs", "core"), placed("docs/studio/behaviour/rail.md", null)] },
+  map_state: mapState({ project: fixture.selected.session.project }),
+});
+// The plan view shows in place of the dock and the story, and nothing in it is cut sideways.
+const planViewChecks = `
+  const view = document.getElementById("plan-view");
+  if (!view.checkVisibility()) throw new Error("no plan view");
+  for (const id of ["story", "dock"]) if (document.getElementById(id).checkVisibility()) log("snap:fail #" + id + " shows beside the plan view");
+  if (view.scrollWidth > view.clientWidth + 1) log("snap:fail the plan view scrolls sideways: " + view.scrollWidth + " > " + view.clientWidth);
+  const numbers = [...view.querySelectorAll(".plan-steps button")].map((b) => b.textContent);
+  if (numbers.join() !== "1,2,3") log("snap:fail the step rail holds " + numbers.join());
+  const bar = view.querySelector(".plan-bar").getBoundingClientRect();
+  if (bar.bottom > view.getBoundingClientRect().bottom + 0.5) log("snap:fail the decision bar is below the panel's foot");`;
+const planScript = `${planViewChecks}
+  const labels = [...view.querySelectorAll(".plan-bar .answer-buttons button")].map((b) => b.textContent);
   if (labels.join("|") !== "Approve · auto mode|Approve · I review edits|Change…") log("snap:fail the plan's answers are " + labels.join(", "));
-  if (card.textContent.includes("Answer in the terminal")) log("snap:fail the card still hands the answer to the terminal");
-  if (!card.querySelector(".change")?.hidden) log("snap:fail the Change box is open before Change…");`;
+  if (view.querySelector(".plan-bar .change")?.checkVisibility()) log("snap:fail the Change box is open before Change…");
+  if (!view.querySelector(".plan-files .editor-link")) log("snap:fail no file opens in the editor");
+  if (!view.querySelector(".plan-new")?.textContent.endsWith("new")) log("snap:fail no new file tagged new");
+  if (!view.querySelector(".plan-law.named .named-badge")) log("snap:fail no law named in the plan");
+  log("plan view: " + [...view.querySelectorAll(".plan-section > .label")].map((l) => l.textContent).join(" | "));`;
 const timedOut = () => {
   const fixture = build("needs_you");
   const herdr = { bundle: "dev.herdr.app", program: null, herdr: "t1", app: "Herdr" };
   const s: Session = { ...fixture.selected.session, terminal: herdr, stopped_waiting: [{ tool: "ExitPlanMode", input: { plan }, agent: null }] };
-  return { ...fixture, sessions: fixture.sessions.map((other) => (other.id === s.id ? s : other)), selected: { session: s, agent: null } };
+  return planned({ ...fixture, sessions: fixture.sessions.map((other) => (other.id === s.id ? s : other)), selected: { session: s, agent: null } });
 };
-const timedOutScript = `
-  const line = document.querySelector("#dock .timed-out");
-  if (!line) throw new Error("no timed-out line docked");
+const timedOutScript = `${planViewChecks}
+  const line = view.querySelector(".plan-bar .timed-out");
+  if (!line) throw new Error("no timed-out line in the bar");
   if (!line.textContent.startsWith("Timed out: plotkeeper stopped waiting. Answer in the terminal.")) log("snap:fail the line reads " + line.textContent);
   if (/^Mac/.test(navigator.platform) && line.querySelector("button")?.textContent !== "Open in Herdr") log("snap:fail no Jump beside the line");
-  if (document.querySelector("#dock .answer-buttons")) log("snap:fail a timed-out plan has answers");`;
+  if (view.querySelector(".answer-buttons")) log("snap:fail a timed-out plan has answers");`;
+// Back to the story: the dock's one row for the plan, which opens the plan view again.
+const rowScript = `
+  const view = document.getElementById("plan-view");
+  [...view.querySelectorAll("button")].find((b) => b.textContent === "Back to the story")?.click();
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  await Promise.all(document.getAnimations().map((a) => a.finished.catch(() => {})));
+  if (view.checkVisibility()) log("snap:fail the plan view still shows");
+  if (!document.getElementById("story").checkVisibility()) log("snap:fail the story does not show");
+  const row = document.querySelector("#dock .plan-row");
+  if (!row?.checkVisibility() || row.textContent !== "Plan waiting: open the plan view") log("snap:fail no plan row in the dock");
+  if (document.querySelector("#dock .decision")) log("snap:fail the dock still holds a plan card");`;
 
 // One fixture per state of the rail. `railStates` is what `npm run snap:rail` renders.
 export const railStates = {
@@ -261,8 +309,9 @@ export const railStates = {
   // The contrast pass (#455) runs here too.
   railNeeds: () => ({ ...build("needs_you", { ask: questionAsk }), snapScript: barScript, contrast: true }),
   railIdle: () => build("idle", { withBrief: true }),
-  railPlanAsk: () => ({ ...build("needs_you", { ask: planAsk }), snapScript: planScript }),
+  railPlanAsk: () => ({ ...planned(build("needs_you", { ask: planAsk })), snapScript: planScript }),
   railPlanTimedOut: () => ({ ...timedOut(), snapScript: timedOutScript }),
+  railPlanRow: () => ({ ...planned(build("needs_you", { ask: planAsk })), snapScript: rowScript }),
 };
 
 // #444: the rail's header in two lines, at a narrow rail. Line 1 the logo, then the name on one line with an ellipsis, its full text

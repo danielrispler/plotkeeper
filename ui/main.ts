@@ -14,7 +14,7 @@ import { element, failure, hint, invoke, listen, logUncaught, stopEvents, watchC
 import { type Actions, newestUnseen, nextNeedsYou, paletteEntries, run, stepLine, stepSession, titled, windowBinding } from "./keys.js";
 import { hover, realClock, shownGate } from "./hover.js";
 import { arrange } from "./layout.js";
-import { fitMap, listRead, mapEscape, openMap, projectsChanged, startMap } from "./map.js";
+import { currentMap, fitMap, listRead, mapEscape, onDraw, openMap, projectsChanged, startMap } from "./map.js";
 import { startMapHistory } from "./map-history.js";
 import { startMapSheet } from "./map-sheet.js";
 import { startMapTray } from "./map-tray.js";
@@ -33,6 +33,7 @@ import { showPalette } from "./palette.js";
 import { selectedProject } from "./projects.js";
 import { narrowBelow, selectedView } from "./map-model.js";
 import { answerKey } from "./questions.js";
+import { answerPlace, drawPlanView, startPlanView } from "./plan-view.js";
 import { reload } from "./settings.js";
 import { setFocus, setMissed, setProjects, setSettings, studio } from "./state.js";
 import { askDelete, drawFeed, forgetStories, lastHeadline, showCards, showTurn, showView, startStory, turnHeadline } from "./story.js";
@@ -127,15 +128,16 @@ function moveInList(by: 1 | -1) {
   next?.click(); // a click without a pointer selects (`list.ts`)
 }
 
-// The docked card's open request, if any, on screen: only then are its answers drawn (a question's choices, a plan's or a
-// permission's buttons), and focus mode (`visibility`) or a closed overlay (`display`) hides the rail.
+// The open request the keys answer, if any, on screen: the plan view's bar while it shows, else the docked card (`answerPlace`). Only then
+// are its answers drawn (a question's choices, a plan's or a permission's buttons), and focus mode (`visibility`) or a closed overlay
+// (`display`) hides the rail.
 const answerable = () => {
-  const dock = element("dock");
+  const place = answerPlace();
   return (
-    !dock.hidden &&
-    dock.offsetParent !== null &&
-    getComputedStyle(dock).visibility === "visible" &&
-    dock.querySelector(".answer-buttons, .choices button") !== null
+    !place.hidden &&
+    place.offsetParent !== null &&
+    getComputedStyle(place).visibility === "visible" &&
+    place.querySelector(".answer-buttons, .choices button") !== null
   );
 };
 
@@ -183,7 +185,7 @@ const named: Record<string, (arg?: string) => void> = {
   "studio::NextNeedsYou": () => void (jumpToNeedsYou() || go(nextNeedsYou(inSidebar(), selectedId()))),
   "studio::SelectNext": () => moveInList(1),
   "studio::SelectPrevious": () => moveInList(-1),
-  "studio::Answer": (n) => answerKey(element("dock"), Number(n)),
+  "studio::Answer": (n) => answerKey(answerPlace(), Number(n)),
   // The selected session's newest turn's whole diff (danielrispler/plotkeeper#131); none for an agent without trees.
   "studio::OpenFullDiff": () => {
     const session = studio.selection?.session;
@@ -268,6 +270,15 @@ startMapTray();
 startMapRuns();
 startPanes(select);
 startStory((id, agent) => void select(id, agent));
+// The plan view (#899) reads the shown map's parts and laws, for the session's project only.
+startPlanView({
+  mapOf: (project) => {
+    const view = currentMap();
+    return view?.project === project ? view.doc : null;
+  },
+});
+// A map that loaded after the plan view drew names its parts and laws: the view draws again, only when they changed.
+onDraw(() => drawPlanView(studio.selection));
 startList({
   pressSession,
   askDelete,
