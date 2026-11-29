@@ -13,17 +13,19 @@ const CODEX: &str = include_str!("../../core/tests/fixtures/codex/trial.jsonl");
 const CURSOR: &str = include_str!("../../core/tests/fixtures/cursor/trial.jsonl");
 const OPENCODE: &str = include_str!("../../core/tests/fixtures/opencode/run.jsonl");
 const QWEN: &str = include_str!("../../core/tests/fixtures/qwen/run.jsonl");
+const CLINE: &str = include_str!("../../core/tests/fixtures/cline/batch.jsonl");
 
 const BUGGY: &str = "def add(a, b):\n    return a - b\n\nprint(\"2+3 =\", add(2, 3))\n";
 const FIXED: &str = "def add(a, b):\n    return a + b\n\nprint(\"2+3 =\", add(2, 3))\n";
 
 /// Feeds the hook entry of `agent` each of the lines its hooks sent in `recorded`, with their
-/// `folder` a fresh repository holding the buggy `file`, which is fixed before the call that edits it
-/// reports. Returns the repository's root and the lines the hook logged.
+/// `folder` a fresh repository holding the buggy `files`, each fixed before the call that edits it
+/// reports: a line `edited` accepts fixes the files its tool input names. Returns the repository's
+/// root and the lines the hook logged.
 fn replay(
     agent: &str,
     recorded: &str,
-    (folder, file): (&str, &str),
+    (folder, files): (&str, &[&str]),
     edited: impl Fn(&Value) -> bool,
 ) -> (String, Vec<Value>) {
     let base = std::env::temp_dir().join(format!("studio-harness-{agent}-{}", std::process::id()));
@@ -35,7 +37,9 @@ fn replay(
     // `git` spells a temp dir through its symlinks.
     let trial = trial.canonicalize().unwrap();
     git(&trial, &["init", "-q"]);
-    fs::write(trial.join(file), BUGGY).unwrap();
+    for file in files {
+        fs::write(trial.join(file), BUGGY).unwrap();
+    }
     git(&trial, &["add", "."]);
     git(&trial, &["commit", "-qm", "init"]);
     let root = trial.to_str().unwrap().to_string();
@@ -49,7 +53,10 @@ fn replay(
         let fields = payload.as_object_mut().unwrap();
         fields.retain(|key, _| !key.starts_with("studio_"));
         if edited(&line) {
-            fs::write(trial.join(file), FIXED).unwrap();
+            let input = line["tool_input"].to_string();
+            for file in files.iter().filter(|f| input.contains(**f)) {
+                fs::write(trial.join(file), FIXED).unwrap();
+            }
         }
         let mut cmd = untimed(hook(&home));
         cmd.args(["--agent", agent]);
@@ -100,7 +107,7 @@ fn a_harness_turn_that_edits_a_file_records_its_worktrees_start_and_end_trees() 
         "session.execution.succeeded",
     );
     let qwen = first_turn(QWEN, "5c0e1f7a-2b3d-4e8f-9a10-b2c3d4e5f601", "\"Stop\"");
-    let trial = ("/w/trial", "calc.py");
+    let trial = ("/w/trial", &["calc.py"][..]);
     // Each harness, its lines, their folder and the file its turn edits, the call that edits it, and
     // the names of the lines its start and end trees land on.
     let cases = [
@@ -121,16 +128,25 @@ fn a_harness_turn_that_edits_a_file_records_its_worktrees_start_and_end_trees() 
         (
             "opencode",
             opencode.as_str(),
-            ("/Users/me/work/hello", "hello.txt"),
+            ("/Users/me/work/hello", &["hello.txt"][..]),
             ("tool.execute.after", "write"),
             ("session.prompt", "session.execution.succeeded"),
         ),
         (
             "qwen",
             qwen.as_str(),
-            ("/Users/me/work/hello", "hello.txt"),
+            ("/Users/me/work/hello", &["hello.txt"][..]),
             ("PostToolUse", "write_file"),
             ("UserPromptSubmit", "Stop"),
+        ),
+        // One batch of two edits: Cline runs both `beforeTool`s before either tool, so the start
+        // tree is taken at the first `toolStarted`.
+        (
+            "cline",
+            CLINE,
+            ("/Users/me/work/edits", &["a.txt", "b.txt"][..]),
+            ("afterTool", "editor"),
+            ("beforeRun", "afterRun"),
         ),
     ];
     for (agent, recorded, at, (call, tool), (starts, ends)) in cases {
@@ -138,7 +154,7 @@ fn a_harness_turn_that_edits_a_file_records_its_worktrees_start_and_end_trees() 
         let (root, lines) = replay(agent, recorded, at, edits);
         let start = tree(&lines, starts, "studio_turn_start", &root);
         let end = tree(&lines, ends, "studio_turn_end", &root);
-        assert_eq!(changed(&root, &start, &end), at.1, "{agent}");
+        assert_eq!(changed(&root, &start, &end), at.1.join("\n"), "{agent}");
     }
 }
 
@@ -264,11 +280,11 @@ fn a_cursor_shell_call_touches_the_folder_it_ran_in() {
     assert_eq!(ran["studio_touched_roots"], serde_json::json!([c]));
 }
 
-/// Codex's, Cursor's and Qwen Code's entries give the hook 5 seconds, and one `git` call may take 20:
+/// Codex's, Cursor's, Qwen Code's and Cline's entries give the hook 5 seconds, and one `git` call may take 20:
 /// a turn's trees that take too long are left out, and the line is still logged in time.
 #[test]
 fn a_hook_agents_line_is_logged_in_time_when_git_hangs() {
-    for agent in ["cursor", "qwen"] {
+    for agent in ["cursor", "qwen", "cline"] {
         let base = std::env::temp_dir().join(format!("studio-{agent}-hang-{}", std::process::id()));
         // Cleanup: a leftover temp file fails no test.
         fs::remove_dir_all(&base).ok();
@@ -285,6 +301,11 @@ fn a_hook_agents_line_is_logged_in_time_when_git_hangs() {
             serde_json::json!({
                 "conversation_id": "c-1", "generation_id": "g-1", "hook_event_name": "beforeSubmitPrompt",
                 "cursor_version": "3.31.15", "workspace_roots": [a], "prompt": "hi",
+            })
+        } else if agent == "cline" {
+            serde_json::json!({
+                "session_id": "s-1", "run_id": "r-1", "hook_event_name": "beforeRun",
+                "cwd": a, "prompt": "hi", "agent_id": "agent_1", "parent_agent_id": null,
             })
         } else {
             serde_json::json!({

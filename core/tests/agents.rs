@@ -344,18 +344,28 @@ fn an_ide_session_with_no_pid_goes_idle_and_is_never_ended_by_the_process_check(
 
 /// What each agent whose hook line carries a context size (`context_tokens`) does with it, replayed
 /// from a real run's lines: the session's context size is the count its last turn end carried, and a
-/// turn end without one keeps the last count. A row is an agent, its run's lines, the name of the
-/// line that carries the count, and that count. Codex's hook adds it from the rollout's last
-/// `token_count` (#856); the other agents' rows come with their tickets (spec #853).
+/// turn end without one keeps the last count. A row is an agent, its run's lines, the names of the
+/// lines that start and end a turn, the field that names the turn, and the count. Codex's hook adds
+/// it to its turn end from the rollout's last `token_count` (#856); Cline's plugin sends each
+/// request's on a line of its own, and the last top-level one counts (#859); the other agents' rows
+/// come with their tickets (spec #853).
 #[test]
 fn a_turn_ends_count_is_the_sessions_context_size_and_an_end_without_one_keeps_it() {
-    let rows = [(
-        "codex",
-        include_str!("fixtures/codex/context/logged.jsonl"),
-        "Stop",
-        19_858,
-    )];
-    for (agent, run, ends, tokens) in rows {
+    let rows = [
+        (
+            "codex",
+            include_str!("fixtures/codex/context/logged.jsonl"),
+            ("UserPromptSubmit", "Stop", "turn_id"),
+            19_858,
+        ),
+        (
+            "cline",
+            include_str!("fixtures/cline/batch.jsonl"),
+            ("beforeRun", "afterRun", "run_id"),
+            12_498,
+        ),
+    ];
+    for (agent, run, (starts, ends, id), tokens) in rows {
         let lines: Vec<Value> = run
             .lines()
             .map(|l| serde_json::from_str(l).unwrap())
@@ -372,16 +382,18 @@ fn a_turn_ends_count_is_the_sessions_context_size_and_an_end_without_one_keeps_i
         let turn_end = lines.iter().find(|l| l["hook_event_name"] == ends).unwrap();
         let at = turn_end["studio_received_ms"].as_u64().unwrap();
         let mut second = lines.clone();
-        for (offset, name) in [(1, "UserPromptSubmit"), (2, ends)] {
+        // Before the run's last line, unless that is the turn's end.
+        let last = lines.last().unwrap()["hook_event_name"] == ends;
+        for (offset, name) in [(1, starts), (2, ends)] {
             let mut line = lines
                 .iter()
                 .find(|l| l["hook_event_name"] == name)
                 .unwrap()
                 .clone();
             line["studio_received_ms"] = (at + offset).into();
-            line["turn_id"] = "second-turn".into();
+            line[id] = "second-turn".into();
             line.as_object_mut().unwrap().remove("context_tokens");
-            second.insert(second.len() - 1, line);
+            second.insert(second.len() - usize::from(!last), line);
         }
         assert_eq!(
             count(&second),

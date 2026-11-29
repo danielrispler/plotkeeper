@@ -91,7 +91,7 @@ pub(crate) fn temp_file(contents: &str) -> tempfile::NamedTempFile {
     file
 }
 
-/// What a recorded turn that changed `file` in worktree `root` shows, taken live with the trees the
+/// What a recorded turn that changed `files` in worktree `root` shows, taken live with the trees the
 /// hook records for it (#426): wave 1's trial fixed `calc.py` in `/w/trial` (#369;
 /// `fixtures/{codex,cursor}/trial.jsonl`). `start` names the line its start tree lands on, `stop` the
 /// one its end tree does. Returns the path of each file the page lists for the turn, and of each file
@@ -99,7 +99,7 @@ pub(crate) fn temp_file(contents: &str) -> tempfile::NamedTempFile {
 pub(crate) fn trial_files(
     recorded: &str,
     (start, stop): (&str, &str),
-    (root, file): (&str, &str),
+    (root, files): (&str, &[&str]),
 ) -> (Vec<String>, Option<Vec<String>>) {
     use studio_core::{Numstat, Output, RootDiff, compute_turn_files};
     let mut studio = Studio::default();
@@ -125,12 +125,14 @@ pub(crate) fn trial_files(
         vec![RootDiff {
             root: root.into(),
             moved: vec![],
-            files: vec![Numstat {
-                path: file.into(),
-                from: None,
-                added: Some(1),
-                removed: Some(1),
-            }],
+            files: (files.iter())
+                .map(|file| Numstat {
+                    path: (*file).into(),
+                    from: None,
+                    added: Some(1),
+                    removed: Some(1),
+                })
+                .collect(),
         }]
     };
     let asks = studio.turn_diffs(now + 20_000, 10);

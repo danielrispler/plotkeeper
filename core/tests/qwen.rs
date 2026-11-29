@@ -99,7 +99,7 @@ fn a_qwen_turn_that_writes_a_file_lists_it() {
     let (listed, _) = common::trial_files(
         &turn.join("\n"),
         ("UserPromptSubmit", "Stop"),
-        ("/Users/me/work/hello", "hello.txt"),
+        ("/Users/me/work/hello", &["hello.txt"]),
     );
     assert_eq!(listed, ["hello.txt"]);
     let studio = Studio::replayed(RUN.lines());

@@ -782,8 +782,8 @@ pub const INTERRUPTED: &str = "StudioInterrupted";
 /// has none of, and an end of each worktree it touched at the later of that turn's end and its own
 /// stop. What it knows of the turn and its workers is kept in `turns/` in the data directory `data`,
 /// until the session ends or, if its end never comes, for 7 days.
-/// Codex's, Cursor's, OpenCode's and Qwen Code's turns are mapped by their lines in Claude Code's names
-/// (#426, #717, #857); another agent's line records none, as its capabilities' `turn_trees: false` says, though
+/// Codex's, Cursor's, OpenCode's, Qwen Code's and Cline's turns are mapped by their lines in Claude Code's names
+/// (#426, #717, #857, #859); another agent's line records none, as its capabilities' `turn_trees: false` says, though
 /// its payload may be Claude-shaped (#359).
 /// For an OpenCode line it returns the session's record in `turns/` still locked, for the line's
 /// append to hold until it is in the log (#744): the hook takes a session's OpenCode lines in any
@@ -797,6 +797,7 @@ pub fn trees(
         None | Some("claude") => return claude_trees(event, data).map(|_| None),
         Some("codex") => codex_shaped(event),
         Some("qwen") => qwen_shaped(event),
+        Some("cline") => cline_shaped(event),
         Some("cursor") => cursor_shaped(event),
         Some("opencode") => opencode_shaped(event),
         Some(_) => return Ok(None),
@@ -872,6 +873,68 @@ fn qwen_shaped(event: &Line) -> Line {
             shaped.insert("tool_name".into(), "Edit".into());
         }
         Some("run_shell_command") => {
+            shaped.insert("tool_name".into(), "Bash".into());
+        }
+        _ => {}
+    }
+    shaped
+}
+
+/// Cline line `event` in the names `claude_trees` reads: a run is a turn, its `run_id` the prompt id, and its
+/// plugin's `toolStarted` is a call's start (Cline runs every `beforeTool` of a batch before any of its tools, so
+/// that is no start), `afterTool` its end; `editor` and `apply_patch` edit the file they name and `run_commands`
+/// runs commands. A subagent's run, one with a `parent_agent_id`, is a worker of the turn, whose end ends it.
+// The tool names copy `kind` in core/src/cline.rs, as the hook does not depend on core.
+// shortcut: `apply_patch` is taken as editing the first file its patch names, and Cline's relative paths as from the
+// run's folder.
+// shortcut: no real run of Cline's subagents was recorded, so their mapping is unchecked.
+fn cline_shaped(event: &Line) -> Line {
+    use serde_json::{Value, json};
+    let text = |key: &str| event.get(key).and_then(Value::as_str);
+    let mut shaped = event.clone();
+    shaped.remove("studio_agent");
+    let subagent = text("parent_agent_id").is_some();
+    // Every Cline line names its agent, but only a subagent is a worker.
+    if !subagent {
+        shaped.remove("agent_id");
+    }
+    if let Some(run) = text("run_id") {
+        shaped.insert("prompt_id".into(), run.into());
+    }
+    let name = match text("hook_event_name").unwrap_or_default() {
+        // The subagent's run starts no turn of the session's.
+        "beforeRun" if !subagent => "UserPromptSubmit",
+        "afterRun" if subagent => "SubagentStop",
+        "afterRun" => "Stop",
+        "toolStarted" => "PreToolUse",
+        "afterTool" => "PostToolUse",
+        // `beforeTool` is no call's start; the rest are no turn's events.
+        _ => "StudioIgnored",
+    };
+    shaped.insert("hook_event_name".into(), name.into());
+    let input = event.get("tool_input");
+    match text("tool_name") {
+        Some("editor") => {
+            let path = input.and_then(|i| i["path"].as_str());
+            let cwd = text("cwd").unwrap_or_default();
+            let file = path.map(|p| Path::new(cwd).join(p).to_string_lossy().into_owned());
+            shaped.insert("tool_name".into(), "Edit".into());
+            shaped.insert("tool_input".into(), json!({ "file_path": file }));
+        }
+        Some("apply_patch") => {
+            let patch = input.and_then(|i| i["input"].as_str().or(i.as_str()));
+            let file = patch.and_then(|patch| {
+                patch.lines().find_map(|line| {
+                    let line = line.trim_start().strip_prefix("*** ")?;
+                    Some(line.split_once(" File: ")?.1.trim())
+                })
+            });
+            let cwd = text("cwd").unwrap_or_default();
+            let file = file.map(|f| Path::new(cwd).join(f).to_string_lossy().into_owned());
+            shaped.insert("tool_name".into(), "Edit".into());
+            shaped.insert("tool_input".into(), json!({ "file_path": file }));
+        }
+        Some("run_commands") => {
             shaped.insert("tool_name".into(), "Bash".into());
         }
         _ => {}

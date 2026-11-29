@@ -105,6 +105,26 @@ export default {
         }),
       );
     },
+    // A call's real start: Cline runs every `beforeTool` of a batch before any of its tools, so a worktree's start tree
+    // taken at `beforeTool` would miss the changes the batch's earlier tools made (#859).
+    onEvent(event) {
+      if (event?.type !== "tool-started") return;
+      const { toolCall, snapshot } = event;
+      send(line("toolStarted", snapshot, { tool_name: toolCall.toolName, tool_use_id: toolCall.toolCallId, tool_input: toolCall.input ?? {} }));
+    },
+    // The request's token counts, on a line of their own; the core reads the latest top-level request's as the session's
+    // context size (#859). A request that reports none sends no line.
+    afterModel({ snapshot, assistantMessage }) {
+      const metrics = assistantMessage?.metrics;
+      if (!metrics) return;
+      send(
+        line("afterModel", snapshot, {
+          input_tokens: metrics.inputTokens ?? 0,
+          cache_read_tokens: metrics.cacheReadTokens ?? 0,
+          cache_write_tokens: metrics.cacheWriteTokens ?? 0,
+        }),
+      );
+    },
     // `completed`, `aborted` or `failed`, with the run's final text and the text of its last message that has any: a
     // run that ends with `submit_and_exit` has Cline's `Submission recorded (…)` line as its final text, and the answer
     // it showed in that message (#372).
