@@ -86,9 +86,8 @@ function shownPlan(selected: Selection | null): Shown | null {
 
 const redraw = () => drawPlanView(studio.selection);
 
-// The home folder a checkout under it names, for a plan's `~/` paths: the page is told no other.
-const homeOf = (root: string) => /^\/(?:Users|home)\/[^/]+/.exec(root)?.[0] ?? "";
-const rulesOf = (plan: string, root: string) => planRules(plan, { root, home: homeOf(root) });
+// The plan's rules, its absolute paths read against `root`; its `~/` paths go to the server as written (`plan_files`).
+const rulesOf = (plan: string, root: string) => planRules(plan, { root });
 const candidates = (rules: ReturnType<typeof planRules>) => [...new Set([...rules.steps.flatMap((step) => step.files), ...rules.alsoNamed])];
 
 // Asks the server where the plan's files are. The rules read absolute paths against the session's folder first; when its checkout's

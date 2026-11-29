@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { namedInStep, planRules } from "../../dist/plan-rules.js";
 
-const where = { root: "/Users/d/work/repo", home: "/Users/d" };
+const where = { root: "/Users/d/work/repo" };
 const plan = (name) => planRules(readFileSync(new URL(`./fixtures/plans/${name}.md`, import.meta.url), "utf8"), where);
 /** A step without its raw text, for comparing the rest. */
 const view = ({ text, ...rest }) => rest;
@@ -109,9 +109,9 @@ test("fenced shell lines are runs, unmarked too; another language is a code bloc
   ]);
 });
 
-test("file candidates drop :line suffixes, become relative to the checkout, and drop when outside it", () => {
+test("file candidates drop :line suffixes, become relative to the checkout, and drop when outside it; `~/` ones are kept for the server, which knows the home", () => {
   const { steps } = plan("paths");
-  assert.deepEqual(steps[0].files, ["ui/main.ts", "ui/list.ts", "server/src/web.rs", "docs/"]);
+  assert.deepEqual(steps[0].files, ["ui/main.ts", "~/work/repo/ui/list.ts", "~/notes/a.md", "server/src/web.rs", "docs/"]);
   assert.equal(steps[0].lead, "Change `/Users/d/work/repo/ui/main.ts:120` and `~/work/repo/ui/list.ts:10-20`.");
 });
 

@@ -35,19 +35,20 @@ const MAP: &str = r#"{"version":1,"parts":[
     {"id":"window","name":"Window","caption":"","description":"","tier":"core","paths":["ui/"]}],
     "actors":[],"links":[],"ignored":["docs/"],"laws":[]}"#;
 
-/// The world: a repository at `main` with the map committed, and a worktree `wt` on `feature` holding one file the main
-/// checkout lacks. Session `s1` works in the worktree's `core/` folder, `s2` in a folder in no repository. Beside the
+/// The world, in a folder under the home: a repository at `main` with the map committed, and a worktree `wt` on
+/// `feature` holding one file the main checkout lacks. Session `s1` works in the worktree's `core/` folder, `s2` in a folder in no repository. Beside the
 /// checkouts lie `outside.rs`, and links in the worktree to it, to the world's folder and to a file that is gone.
 struct World {
     _dir: tempfile::TempDir,
-    /// What `{main}`, `{wt}` and `{dir}` stand for.
+    /// What `{main}`, `{wt}`, `{dir}` and `{home-dir}`, the world's folder from the home, stand for.
     names: Vec<(&'static str, String)>,
     app: Arc<App>,
 }
 
 fn world() -> World {
     isolated_home::set();
-    let dir = tempfile::tempdir().unwrap();
+    let home = std::env::home_dir().unwrap().canonicalize().unwrap();
+    let dir = tempfile::tempdir_in(&home).unwrap();
     let real = dir.path().canonicalize().unwrap();
     let main = studio_test_support::repo_in(&real, "main");
     for (file, text) in [
@@ -96,6 +97,10 @@ fn world() -> World {
         ("{main}", main.display().to_string()),
         ("{wt}", wt.display().to_string()),
         ("{dir}", real.display().to_string()),
+        (
+            "{home-dir}",
+            real.strip_prefix(&home).unwrap().display().to_string(),
+        ),
     ];
     World {
         _dir: dir,
@@ -203,6 +208,14 @@ fn rows() -> Vec<Row> {
             true,
             true,
         ),
+        row(
+            "a ~/ path inside the checkout, read from the home",
+            "~/{home-dir}/wt/core/a.rs",
+            "core/a.rs",
+            "core",
+            true,
+            true,
+        ),
         row("a leading ./", "./ui/b.ts", "ui/b.ts", "window", true, true),
         row(
             "a link inside the checkout to a file inside it, placed as named",
@@ -258,6 +271,7 @@ fn rows() -> Vec<Row> {
             "core/../core/a.rs",
         ),
         outside("an absolute path outside the checkout", "{dir}/outside.rs"),
+        outside("a ~/ path outside the checkout", "~/{home-dir}/outside.rs"),
         outside(
             "the main checkout is not the session's checkout",
             "{main}/core/a.rs",

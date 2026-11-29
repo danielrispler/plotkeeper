@@ -889,7 +889,8 @@ pub enum PlanPlace {
 
 /// Places a plan's candidate `paths` (spec #892, "Placing the files"): for each, whether it lies inside session
 /// `session`'s checkout (`switchboard::within`), whether a file is there, and its part by the project's map, by pattern
-/// alone, as `map_place` places a turn's paths.
+/// alone, as `map_place` places a turn's paths. A path starting with `~/` is read from the home folder, which the page
+/// does not know.
 pub fn plan_files(
     app: &crate::App,
     session: &str,
@@ -901,8 +902,12 @@ pub fn plan_files(
         .clone();
     let root = crate::switchboard::checkout_of(Path::new(&cwd))
         .ok_or("That session's folder isn't in a git repository")?;
+    let home = std::env::home_dir();
     let inside: Vec<_> = (paths.iter())
-        .map(|path| crate::switchboard::within(&root, path))
+        .map(|path| match path.strip_prefix("~/") {
+            Some(rest) => crate::switchboard::within(&root, home.as_ref()?.join(rest).to_str()?),
+            None => crate::switchboard::within(&root, path),
+        })
         .map(|found| {
             let found = found?;
             let relative = found.named.strip_prefix(&root).ok()?.to_str()?.to_string();

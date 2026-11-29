@@ -829,7 +829,7 @@ export type OpenFilesIn = "auto" | "zed" | "cursor" | "vscode" | "jetbrains";
 // main checkout is the one on `head`, so only a fallback to it replies `main`.
 type EditorArgs = Project & { root?: string | null; head?: { branch: string; commit: string } | null; path: string; line?: number | null };
 // A plan's candidate paths, placed (spec #892, "Placing the files"; `plan_files` in `server/src/map.rs`). `root` is the session's
-// checkout. Each path, in the order sent: `relative` to `root` (null outside it); `place`, by the project's map, or `outside` when it
+// checkout. A path starting with `~/` is read from the home folder. Each path, in the order sent: `relative` to `root` (null outside it); `place`, by the project's map, or `outside` when it
 // leaves the checkout by `..`, an absolute path or a link; `part` when `place` is `part`; `exists`, a file is there; `file`, it is one
 // of the plan's files: inside, and there or owned by a part, so a new file lands on its part.
 export type PlanFiles = {

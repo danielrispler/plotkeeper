@@ -97,28 +97,30 @@ function blocks(lines: string[]): { items: Item[]; fenced: { lang: string; lines
   return { items, fenced, outside: outside.join("\n") };
 }
 
-/** A path candidate from inline code, relative to the checkout; null when it is not one or lies outside it. */
-function fileOf(code: string, root: string, home: string): string | null {
+/**
+ * A path candidate from inline code, relative to the checkout; null when it is not one or lies outside it. A `~/` path is kept as written:
+ * the server reads it from the home folder, which the page does not know (`plan_files`).
+ */
+function fileOf(code: string, root: string): string | null {
   if (/\s/.test(code) || !code.includes("/") || code.includes("://")) return null;
   const path = code.replace(/:\d+(?:-\d+)?$/, "");
   if (!path.endsWith("/") && !/\.[A-Za-z0-9]+$/.test(path.slice(path.lastIndexOf("/") + 1))) return null;
-  const abs = path.startsWith("~/") ? `${home.replace(/\/$/, "")}/${path.slice(2)}` : path;
-  if (!abs.startsWith("/")) return abs;
+  if (!path.startsWith("/")) return path;
   const base = `${root.replace(/\/$/, "")}/`;
-  return abs.startsWith(base) ? abs.slice(base.length) : null;
+  return path.startsWith(base) ? path.slice(base.length) : null;
 }
 
 const inlineCode = (text: string): string[] => [...text.matchAll(/`([^`]+)`/g)].map((m) => m[1] ?? "");
 const unique = (xs: string[]): string[] => [...new Set(xs)];
 
-function stepOf(title: string, lines: string[], root: string, home: string): PlanStep {
+function stepOf(title: string, lines: string[], root: string): PlanStep {
   const { items, fenced, outside } = blocks(lines);
   const codes = inlineCode(outside);
   const runs = unique([
     ...codes.filter((c) => PROGRAMS.test(c)),
     ...fenced.filter((b) => SHELLS.has(b.lang)).flatMap((b) => b.lines.map((l) => l.trim()).filter(Boolean)),
   ]);
-  const files = unique(codes.map((c) => fileOf(c, root, home)).filter((f): f is string => f !== null));
+  const files = unique(codes.map((c) => fileOf(c, root)).filter((f): f is string => f !== null));
   const code = fenced.filter((b) => !SHELLS.has(b.lang)).map((b) => ({ lang: b.lang, text: b.lines.join("\n").trim() }));
   const text = lines.join("\n").trim();
   const base = { runs, files, code, text };
@@ -136,19 +138,19 @@ function stepOf(title: string, lines: string[], root: string, home: string): Pla
 }
 
 /**
- * The plan's steps and its "Also named" files. `root` is the session's checkout and `home` the home folder; absolute
- * and `~/` paths become relative to `root`.
+ * The plan's steps and its "Also named" files. `root` is the session's checkout; absolute paths become relative to it, and `~/` paths
+ * stay for the server to read.
  */
-export function planRules(markdown: string, where: { root: string; home: string }): PlanRules {
-  const { root, home } = where;
+export function planRules(markdown: string, where: { root: string }): PlanRules {
+  const { root } = where;
   const found = sections(markdown);
   const hasText = (lines: string[]) => lines.some((l) => l.trim());
   const steps: PlanStep[] = [];
-  if (hasText(found.preamble)) steps.push(stepOf("Overview", found.preamble, root, home));
+  if (hasText(found.preamble)) steps.push(stepOf("Overview", found.preamble, root));
   let listed: string[] = [];
   for (const s of found.sections) {
-    if (/^files to modify$/i.test(s.title)) listed = stepOf(s.title, s.lines, root, home).files;
-    else if (hasText(s.lines)) steps.push(stepOf(s.title.replace(/^\d+\.\s*/, ""), s.lines, root, home));
+    if (/^files to modify$/i.test(s.title)) listed = stepOf(s.title, s.lines, root).files;
+    else if (hasText(s.lines)) steps.push(stepOf(s.title.replace(/^\d+\.\s*/, ""), s.lines, root));
   }
   const named = new Set(steps.flatMap((s) => s.files));
   return { steps, alsoNamed: listed.filter((f) => !named.has(f)) };
