@@ -1286,6 +1286,44 @@ fn uninstall_runs_every_step_and_a_rerun_retries_only_the_failed_one() {
     assert_eq!(files(&machine.home), before);
 }
 
+/// A `claude` on the machine's PATH whose every call fails.
+fn failing_claude(machine: &Machine) {
+    studio_test_support::fake(
+        &machine.tools,
+        "claude",
+        &studio_test_support::Behaviour {
+            code: 1,
+            ..Default::default()
+        },
+    );
+}
+
+// Repro of a review finding (2026-11-29): install stops at the first harness that fails (`install.rs:524`), so the
+// harnesses after it are never wired, while uninstall and a start's rewire go on past a failure.
+#[test]
+fn install_runs_every_step_past_a_failed_one() {
+    let machine = Machine::new(false, false).with_codex();
+    machine.write(".codex/hooks.json", CODEX_OWN);
+    // Claude Code comes first, and its every call fails.
+    failing_claude(&machine);
+
+    let out = machine.run_any("install");
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        !out.status.success(),
+        "a failed step fails the install: {text}"
+    );
+    let (ours, _) = codex_commands(&machine);
+    assert!(
+        !ours.is_empty(),
+        "Codex, after the failed Claude Code, was never wired: {text}"
+    );
+}
+
 #[test]
 fn no_line_of_zshrc_but_the_removed_ones_is_kept_in_the_data_folder() {
     const TOKEN: &str = "export OPENAI_API_KEY=sk-planted-token-0123456789";
@@ -1450,6 +1488,20 @@ fn a_first_start_answered_yes_wires_every_harness_found_and_serves() {
     assert!(!text.contains(ASK), "{text}");
     assert!(text.contains("plotkeeper: http"), "{text}");
     assert_eq!(machine.calls("claude").len(), calls);
+}
+
+#[test]
+fn a_yes_past_a_failed_harness_names_it_wires_the_rest_and_serves() {
+    let machine = Machine::new(false, false).with_codex();
+    failing_claude(&machine);
+    let text = machine.start(&["y"]);
+    assert!(
+        text.contains("plotkeeper: could not wire Claude Code"),
+        "{text}"
+    );
+    assert!(!text.contains("wiring stopped"), "{text}");
+    assert!(!codex_commands(&machine).0.is_empty(), "{text}");
+    assert!(text.contains("plotkeeper: http"), "{text}");
 }
 
 #[test]

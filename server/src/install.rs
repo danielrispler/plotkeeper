@@ -450,26 +450,38 @@ fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
 }
 
 /// `plotkeeper install` for `home`, with the hook binaries taken from `beside` and the harnesses found on `path`.
-/// Prints each step to `out`. A harness not found is skipped with one line; an error stops at that step, with what
-/// was done before it recorded for uninstall.
+/// Prints each step to `out`. A harness not found is skipped with one line; a harness that fails is said on its line
+/// and the others are still wired, each recorded for uninstall as it succeeds, and the error names the failed ones.
 pub fn install(
     home: &Path,
     beside: &Path,
     path: Option<&OsStr>,
     out: &mut dyn Write,
 ) -> Result<(), String> {
-    wire(home, beside, path, None, out)
+    let failed = wire(home, beside, path, None, out)?;
+    if failed.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "could not wire {}; run plotkeeper install again to retry them",
+        failed
+            .iter()
+            .map(|(harness, _)| harness.label())
+            .collect::<Vec<_>>()
+            .join(", ")
+    ))
 }
 
 /// Wires the harnesses found on `path`, or of those only the ones in `only`, and records each as wired. With `only`,
-/// the harnesses not found are not said.
+/// the harnesses not found are not said. A harness that fails is said to `out` and goes on to the next; the failed
+/// ones come back with their errors. An error before the harnesses (the hook copies, the record) stops it all.
 fn wire(
     home: &Path,
     beside: &Path,
     path: Option<&OsStr>,
     only: Option<&[Harness]>,
     out: &mut dyn Write,
-) -> Result<(), String> {
+) -> Result<Vec<(Harness, String)>, String> {
     let bin = studio_hook::bin_dir(home);
     match hook_copies::refresh(beside, &bin)
         .map_err(|e| format!("could not copy the hook binaries: {e}"))?
@@ -511,6 +523,7 @@ fn wire(
     }
     save(home, &state)?;
 
+    let mut failed = Vec::new();
     for harness in HARNESSES {
         if !harness.found(home, path) {
             if only.is_none() {
@@ -521,14 +534,19 @@ fn wire(
         if only.is_some_and(|only| !only.contains(&harness)) {
             continue;
         }
-        wire_one(harness, home, &bin, path, &backups, &mut state, out)?;
-        state.harnesses.insert(
-            harness.id().to_owned(),
-            HarnessRecord::wired(harness, home, &bin)?,
-        );
-        save(home, &state)?;
+        let wired = wire_one(harness, home, &bin, path, &backups, &mut state, out).and_then(|()| {
+            state.harnesses.insert(
+                harness.id().to_owned(),
+                HarnessRecord::wired(harness, home, &bin)?,
+            );
+            save(home, &state)
+        });
+        if let Err(e) = wired {
+            say(out, format!("{}: failed: {e}", harness.label()));
+            failed.push((harness, e));
+        }
     }
-    Ok(())
+    Ok(failed)
 }
 
 /// Wires one harness found on `path` to the hook binaries in `bin`, recording each step in `state` for uninstall.
@@ -889,9 +907,25 @@ pub fn wire_on_start(
     }
     if matches!(answer.trim().to_lowercase().as_str(), "" | "y" | "yes") {
         // The summary above already said each step, so they are not said again as they run.
-        wire(home, beside, path, Some(&unasked), &mut std::io::sink())?;
+        let failed = wire(home, beside, path, Some(&unasked), &mut std::io::sink())?;
+        let wired: Vec<_> = unasked
+            .iter()
+            .filter(|h| !failed.iter().any(|(f, _)| f == *h))
+            .map(|h| h.label())
+            .collect();
         // Output only: a closed terminal is no error.
-        writeln!(out, "plotkeeper: wired {}", names.join(", ")).ok();
+        if !wired.is_empty() {
+            writeln!(out, "plotkeeper: wired {}", wired.join(", ")).ok();
+        }
+        for (harness, e) in &failed {
+            // Output only: a closed terminal is no error.
+            writeln!(
+                out,
+                "plotkeeper: could not wire {}: {e}; run plotkeeper install to retry",
+                harness.label()
+            )
+            .ok();
+        }
         return Ok(());
     }
     for harness in &unasked {
