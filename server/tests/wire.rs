@@ -674,6 +674,7 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
         back_a_law::{NewLaw, Opened as LawOpened, Started},
         ci_laws::Proof as TaggedTest,
         history::{At, Commit, Entry as HistoryEntry, File},
+        map::{PlanFile, PlanFiles, PlanPlace},
         map_diff::Tag as MapTag,
         map_review::{Judged, ReviewState, ReviewView, StillTrueFlag},
         micro_worlds::Explored,
@@ -1051,6 +1052,30 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
             }),
         ),
         (
+            "PlanFiles",
+            json(PlanFiles {
+                root: "/w/plotkeeper".into(),
+                files: vec![
+                    PlanFile {
+                        path: "server/src/map.rs".into(),
+                        relative: Some("server/src/map.rs".into()),
+                        place: PlanPlace::Part,
+                        part: Some("server".into()),
+                        exists: true,
+                        file: true,
+                    },
+                    PlanFile {
+                        path: "../elsewhere.rs".into(),
+                        relative: None,
+                        place: PlanPlace::Outside,
+                        part: None,
+                        exists: false,
+                        file: false,
+                    },
+                ],
+            }),
+        ),
+        (
             "SiteSnippet",
             json(SiteSnippet {
                 file: "Cargo.toml".into(),
@@ -1252,6 +1277,7 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
             "RatifyRow",
             "MapReview",
             "SiteSnippet",
+            "PlanFiles",
             "StopFacts",
             "BriefOpened",
             "CatchUpOpened",

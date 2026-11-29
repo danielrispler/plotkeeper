@@ -11,7 +11,7 @@ use crate::App;
 use std::{
     ffi::OsStr,
     os::unix::{fs::PermissionsExt, process::CommandExt},
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     process::{Command, Stdio},
     thread,
     time::Duration,
@@ -498,6 +498,67 @@ fn checkouts(main: &Path) -> Result<Vec<Checkout>, String> {
         .collect())
 }
 
+/// The checkout `cwd` lies in: git's top level of it, as `canonicalize` spells it; none outside a repository.
+pub(crate) fn checkout_of(cwd: &Path) -> Option<PathBuf> {
+    let mut top = git(cwd);
+    top.args(["rev-parse", "--show-toplevel"]);
+    let found = run_until(&mut top, DEADLINE).ok()?;
+    Path::new(String::from_utf8_lossy(&found.stdout).trim())
+        .canonicalize()
+        .ok()
+}
+
+/// Where `path` lies in the checkout `root` (as `canonicalize` spells it), whether or not anything is there: the path as
+/// named, its folders' links resolved, beside its target, every link resolved. Relative paths start at `root`. None when
+/// it leaves the checkout: by any `..`, as an absolute path elsewhere, or through a link, even one that is gone. Only
+/// paths are looked at, never a file's contents.
+pub(crate) fn within(root: &Path, path: &str) -> Option<Inside> {
+    let path = Path::new(path);
+    if path.components().any(|c| c == Component::ParentDir) {
+        return None;
+    }
+    let joined = root.join(
+        path.components()
+            .filter(|c| *c != Component::CurDir)
+            .collect::<PathBuf>(),
+    );
+    let target = resolved(&joined)?;
+    let named = match (joined.parent(), joined.file_name()) {
+        (Some(folder), Some(name)) => resolved(folder)?.join(name),
+        _ => target.clone(),
+    };
+    (target.starts_with(root) && named.starts_with(root)).then_some(Inside { named, target })
+}
+
+/// A path inside a checkout, as [`within`] found it.
+pub(crate) struct Inside {
+    /// The path as named, its folders' links resolved.
+    pub named: PathBuf,
+    /// What it points to, every link resolved.
+    pub target: PathBuf,
+}
+
+/// `path` with every link resolved, its part that is not there yet kept as named; none when a link on the way is gone or
+/// the path can't be looked at.
+fn resolved(path: &Path) -> Option<PathBuf> {
+    let mut there = path;
+    let mut rest = Vec::new();
+    let real = loop {
+        match there.canonicalize() {
+            Ok(real) => break real,
+            Err(e)
+                if e.kind() == std::io::ErrorKind::NotFound
+                    && there.symlink_metadata().is_err() =>
+            {
+                rest.push(there.file_name()?);
+                there = there.parent()?;
+            }
+            Err(_) => return None,
+        }
+    };
+    Some(rest.iter().rev().fold(real, |path, name| path.join(name)))
+}
+
 /// Which copy of the file Open in editor opened: a worktree's, the main checkout's, or the main checkout's because it is
 /// the one on the PR's head.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
@@ -510,8 +571,8 @@ pub enum Opened {
 
 /// Open in editor (spec #873, "Open in editor"): `path` in a checkout of the saved project `project`, at `line`, in the
 /// editor `openFilesIn` picks. The checkout is `root`, which must be the project's main checkout or one of its
-/// worktrees; else the worktree checked out on `head`'s branch or at its commit; else the main checkout. The file,
-/// symlinks resolved, must lie inside the checkout, and be a file. Replies which copy it opened: `Head` when the
+/// worktrees; else the worktree checked out on `head`'s branch or at its commit; else the main checkout. The file must
+/// lie inside the checkout, as [`within`] judges it, and be a file. Replies which copy it opened: `Head` when the
 /// checkout on `head` is the main checkout itself, so only a fallback to it replies `Main`.
 pub fn open_in_editor(
     app: &App,
@@ -554,12 +615,11 @@ pub fn open_in_editor(
         }
         (None, None) => main.clone(),
     };
-    let file = root
-        .join(path)
-        .canonicalize()
-        .map_err(|_missing| "That file isn't there")?;
-    if !file.starts_with(&root) {
-        return Err("That file is outside its checkout".into());
+    let file = within(&root, path)
+        .ok_or("That file is outside its checkout")?
+        .target;
+    if !file.exists() {
+        return Err("That file isn't there".into());
     }
     if !file.is_file() {
         return Err("That is a folder, not a file".into());
