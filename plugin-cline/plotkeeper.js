@@ -33,16 +33,25 @@ function append(line) {
 // out of order, as a run's end did before its last call's end in a real run.
 let queue = Promise.resolve();
 
+// The lines sent whose hook has not started yet.
+const waiting = new Set();
+
 /** Appends `line` to the event log after the lines before it, without making Cline wait: Cline gives a plugin's hook 3
  * seconds, and stops calling a plugin whose hooks fail 5 times in a row (Cline CLI 3.0.76, `@cline/core`'s plugin
- * registry), while the hook may wait 5 for the log's lock. */
+ * registry), while the hook may take 1.2 s for the turn's trees and wait 1 for the log's lock. */
 function send(line) {
-  queue = queue.then(() => append(line));
+  waiting.add(line);
+  queue = queue.then(() => waiting.delete(line) && append(line));
 }
 
 /** Waits for the lines sent so far, up to 2.5 seconds, so a one-shot `cline` writes its run's last line before it
- * exits. */
-const flushed = () => Promise.race([queue, new Promise((done) => setTimeout(done, 2500).unref?.())]);
+ * exits. The lines still waiting then start at once, out of turn: a hook already started outlives `cline`, while a line
+ * whose hook never started is lost. */
+async function flushed() {
+  await Promise.race([queue, new Promise((done) => setTimeout(done, 2500).unref?.())]);
+  for (const line of waiting) append(line);
+  waiting.clear();
+}
 
 /** The text of message `message`, its text parts joined. */
 const text = (message) =>

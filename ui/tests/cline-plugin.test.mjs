@@ -9,19 +9,23 @@ import { pathToFileURL } from "node:url";
 
 const source = join(import.meta.dirname, "../../plugin-cline/plotkeeper.js");
 
-/** The plugin rendered as install renders it, its hook a script that appends each line to `lines.jsonl` after
- * `delay` seconds, so that a slow hook shows whether Cline waits for it. */
+/** The plugin rendered as install renders it, its hook a script that appends each line to `started.jsonl` as it
+ * starts and to `lines.jsonl` after `delay` seconds, so that a slow hook shows whether Cline waits for it. */
 async function loadPlugin(delay = 0) {
   const bin = realpathSync(mkdtempSync(join(tmpdir(), "cline-plugin-test-")));
   const out = join(bin, "lines.jsonl");
-  writeFileSync(join(bin, "plotkeeper-hook"), `#!/bin/sh\nline=$(cat)\nsleep ${delay}\nprintf '%s\\n' "$line" >> "${out}"\n`);
+  const begun = join(bin, "started.jsonl");
+  writeFileSync(
+    join(bin, "plotkeeper-hook"),
+    `#!/bin/sh\nline=$(cat)\nprintf '%s\\n' "$line" >> "${begun}"\nsleep ${delay}\nprintf '%s\\n' "$line" >> "${out}"\n`,
+  );
   chmodSync(join(bin, "plotkeeper-hook"), 0o755);
   const rendered = join(bin, "plotkeeper.js");
   writeFileSync(rendered, readFileSync(source, "utf8").replaceAll("__PLOTKEEPER_BIN__", bin));
   const plugin = (await import(pathToFileURL(rendered).href)).default;
   plugin.setup({}, { session: { sessionId: "ses_1" }, workspaceInfo: { rootPath: "/Users/me/work/hello" } });
-  const lines = () => (existsSync(out) ? readFileSync(out, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
-  return { plugin, lines };
+  const read = (file) => (existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
+  return { plugin, lines: () => read(out), started: () => read(begun) };
 }
 
 const snapshot = { runId: "run_1", agentId: "agent_1", parentAgentId: null, conversationId: "ses_1", messages: [] };
@@ -76,4 +80,24 @@ test("an afterModel without request metrics sends no line", async () => {
   await plugin.hooks.afterModel?.({ snapshot, assistantMessage: {}, finishReason: "stop" });
   await plugin.hooks.afterRun({ snapshot, result: { status: "completed", messages: [] } });
   assert.deepEqual(lines().map((l) => l.hook_event_name), ["afterRun"]);
+});
+
+// A hook whose trees take their whole budget (1.2 s, #859) holds the lines behind it, and Cline gives `afterRun` 3 s:
+// the lines still waiting when the run's end has waited 2.5 s start then, all at once, so a one-shot `cline` that
+// exits keeps them, though they may land out of order.
+test("a run's end that has waited 2.5 s starts every line still waiting", async () => {
+  const { plugin, lines, started } = await loadPlugin(2);
+  const { hooks } = plugin;
+  await hooks.onEvent?.({ type: "tool-started", snapshot, iteration: 1, toolCall: call(1) });
+  hooks.afterTool({ snapshot, toolCall: call(1), input: call(1).input, result: {} });
+  const began = Date.now();
+  await hooks.afterRun({ snapshot, result: { status: "completed", outputText: "done", messages: [] } });
+  assert.ok(Date.now() - began < 2900, `afterRun took ${Date.now() - began} ms`);
+  // A moment for the hooks just started to take their line, still well before the second line's hook ends (at 4 s):
+  // the first line's hook ran, the second's runs, and the run's end was not left waiting.
+  await new Promise((done) => setTimeout(done, 300));
+  const names = (got) => got.map((l) => l.hook_event_name).sort();
+  assert.deepEqual(names(started()), ["afterRun", "afterTool", "toolStarted"]);
+  await new Promise((done) => setTimeout(done, 2200));
+  assert.deepEqual(names(lines()), ["afterRun", "afterTool", "toolStarted"]);
 });
