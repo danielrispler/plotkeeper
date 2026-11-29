@@ -159,7 +159,14 @@ async function recordEvents(ctx, r, signal) {
     }
     await new Promise((resolve) => {
       const timer = setTimeout(resolve, RESUBSCRIBE_MS);
-      signal.addEventListener("abort", () => (clearTimeout(timer), resolve(undefined)), { once: true });
+      signal.addEventListener(
+        "abort",
+        () => {
+          clearTimeout(timer);
+          resolve(undefined);
+        },
+        { once: true },
+      );
     });
   }
 }
