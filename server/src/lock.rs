@@ -1,6 +1,7 @@
 //! One plotkeeper per data folder (danielrispler/plotkeeper#325): a lock file the running one holds, and a file beside it with
 //! the port and token it serves on, so a second start can open the browser on the first, and its version, so a second
-//! start of another version can say so (#439).
+//! start of another version can say so (#439). The holder also keeps the page's token in a `token` file there, across starts
+//! (spec #873).
 
 use std::{
     fs::{self, File, OpenOptions, TryLockError},
@@ -13,11 +14,13 @@ use std::{
 
 const LOCK: &str = "plotkeeper.lock";
 const RUNNING: &str = "plotkeeper.running.json";
+const TOKEN: &str = "token";
 
 /// The lock of the data folder, held while this value lives.
 pub struct Held {
     _lock: File,
     running: PathBuf,
+    token: PathBuf,
 }
 
 /// Where the one that holds the lock serves.
@@ -63,6 +66,7 @@ pub fn acquire(dir: &Path) -> io::Result<Instance> {
             Ok(Instance::First(Held {
                 _lock: lock,
                 running,
+                token: dir.join(TOKEN),
             }))
         }
         Err(TryLockError::WouldBlock) => {
@@ -91,22 +95,41 @@ fn read_running(file: &Path) -> Option<Running> {
     })
 }
 
+/// Writes `text` to `path` whole, by a temp file and rename, for its owner only (mode 0600).
+fn write_private(path: &Path, text: &str) -> io::Result<()> {
+    let temp = path.with_extension("tmp");
+    let mut file = OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&temp)?;
+    io::Write::write_all(&mut file, text.as_bytes())?;
+    fs::rename(&temp, path)
+}
+
 impl Held {
+    /// The page's token: the one kept in the data folder's `token` file, so an installed window's cookie still opens the page
+    /// after a restart, or, when the file is missing or empty, a new one, written there for its owner only.
+    pub fn token(&self) -> io::Result<String> {
+        match fs::read_to_string(&self.token) {
+            Ok(kept) if !kept.trim().is_empty() => return Ok(kept.trim().to_string()),
+            Ok(_) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+        let token = crate::web::new_token();
+        write_private(&self.token, &token)?;
+        Ok(token)
+    }
+
     /// Says where this plotkeeper serves and its version, for a second start. The file is for its owner only: it holds
     /// the token.
     pub fn publish(&self, port: u16, token: &str) -> io::Result<()> {
         let version = env!("CARGO_PKG_VERSION");
         let text =
             serde_json::json!({ "port": port, "token": token, "version": version }).to_string();
-        let temp = self.running.with_extension("tmp");
-        let mut file = OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(&temp)?;
-        io::Write::write_all(&mut file, text.as_bytes())?;
-        fs::rename(&temp, &self.running)
+        write_private(&self.running, &text)
     }
 }
 
