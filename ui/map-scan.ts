@@ -10,7 +10,7 @@
 
 import { availability, hint, isUnavailable, patch, pressable, svg, text } from "./dom.js";
 import { fitCamera } from "./map-camera.js";
-import { counted, draftTime, frameSize, ignoredFolders, languagesLine, looseAreas, type LooseArea, type MapDoc, openSpots, parseMap, placement, plateSize, rimPoint, rolledLines, scanPrompt, zoneGrid, zoneOf } from "./map-model.js";
+import { counted, draftTime, frameSize, ignoredFolders, languagesLine, looseAreas, type LooseArea, type MapDoc, openAt, own, parseMap, placement, plateSize, rimPoint, rolledLines, scanPrompt, zoneGrid, zoneOf } from "./map-model.js";
 import { copyButton } from "./copy-button.js";
 import type { MapScan, MapState, ScanEdit } from "./types.js";
 
@@ -68,7 +68,7 @@ function plateActions(menu: HTMLElement, doc: Doc, scan: MapScan, id: string, ac
     });
     nodes.push(merge);
   }
-  const into = scan.splits[id];
+  const into = own(scan.splits, id);
   const split = pressable(text("button", "Split by subfolders", "btn small"), null, () => {
     if (isUnavailable(split)) return;
     focusAfter = `scan ${id}`;
@@ -146,12 +146,9 @@ function layout(doc: Doc) {
   const grids = zones.map(({ zone, parts }) => ({ id: zone.id, parts: parts.map((part) => part.id), inside: zoneGrid(parts.map((part) => part.id)) }));
   const inside = Object.fromEntries(grids.map((grid) => [grid.id, grid.inside]));
   const { at } = placement(doc.parts, doc.links, {}, [], grids);
-  for (const grid of grids) {
-    const spot = at[grid.id];
-    if (spot) Object.assign(at, openSpots(spot, grid.inside));
-  }
+  openAt(at, grids.map((grid) => grid.id), inside);
   const size = (id: string) => {
-    const grid = Object.hasOwn(inside, id) ? inside[id] : undefined;
+    const grid = own(inside, id);
     return grid ? frameSize(grid) : plateSize;
   };
   return { at, size, zones, of };
@@ -243,7 +240,7 @@ function drawCanvas(doc: Doc, scan: MapScan, acts: ScanActs): HTMLElement {
   };
   return plateCanvas(
     doc,
-    (part) => plateOf(part, scan.files[part.id] ?? 0, press(() => plateActions(menu, doc, scan, part.id, acts))),
+    (part) => plateOf(part, own(scan.files, part.id) ?? 0, press(() => plateActions(menu, doc, scan, part.id, acts))),
     (zone, parts) => frameHead(zone, parts, press(() => zoneActions(menu, zone, parts, acts))),
     menu,
   );

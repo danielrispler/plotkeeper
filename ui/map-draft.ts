@@ -12,7 +12,7 @@
 // and its zones' frames on the canvas, each saying where the zone group stands; a frame is patched by its zone's id, as a plate is by its part's.
 
 import { availability, confirmed, hint, isUnavailable, patch, pressable, text } from "./dom.js";
-import { draftProgress, type DraftStage, type MapDoc, parseMap, partStage, type Tier, type Zone, zoneOf } from "./map-model.js";
+import { draftProgress, type DraftStage, type MapDoc, own, parseMap, partStage, type Tier, type Zone, zoneOf } from "./map-model.js";
 import { plateCanvas } from "./map-scan.js";
 import type { MapDraft, MapState } from "./types.js";
 
@@ -57,7 +57,7 @@ function stageWords(stage: DraftStage, draft: MapDraft, id: string): string {
     redrafting: "Being redrafted…",
     checking: "Being checked",
     checked: "Checked",
-    flagged: `Flagged: ${draft.verdicts[id]?.verdict ?? "flagged"}`,
+    flagged: `Flagged: ${own(draft.verdicts, id)?.verdict ?? "flagged"}`,
     "writer-failed": "Writing failed",
     "reviewer-failed": "Checking failed",
   };
@@ -123,7 +123,7 @@ function fieldOf(part: Texts, field: Exclude<DraftField, "tier">, words: string,
 
 // The reviewer's flag on a part's purpose: the verdict, its reason and the lines it cites. It never locks Accept.
 function flagOf(draft: MapDraft, id: string): HTMLElement | null {
-  const item = draft.verdicts[id];
+  const item = own(draft.verdicts, id);
   if (!item?.flagged) return null;
   const flag = text("div", "", "map-drafting-flag");
   flag.append(text("p", `The reviewer says ${item.verdict}: ${item.why}`, "map-drafting-why"));

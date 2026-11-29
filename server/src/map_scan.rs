@@ -1247,7 +1247,7 @@ mod tests {
         // by its own row.
         let not_an_object = r#"{"parts": [{"id": "app", "paths": ["src/app/"]}, {"id": "lib", "paths": ["src/lib/"]}, 5], "zones": []}"#;
         let no_zone_id = r#"{"parts": [{"id": "app", "paths": ["src/app/"]}, {"id": "lib", "paths": ["src/lib/"]}], "zones": [{"name": "No id"}]}"#;
-        for (map, edit) in [
+        for (name, map, edit) in [
             (
                 scan.map.clone(),
                 Edit::Merge {
@@ -1326,15 +1326,21 @@ mod tests {
             ),
         ]
         .into_iter()
+        .map(|(map, edit)| (format!("{edit:?}"), map, edit))
         // A part that is not an object, and a zone with no id: refused, not a panic in `dissolve`.
-        .chain([not_an_object, no_zone_id].map(|map| {
-            let edit = Edit::Merge {
-                part: "app".into(),
-                into: "lib".into(),
-            };
-            (map.to_string(), edit)
-        })) {
-            let name = format!("{edit:?}");
+        .chain(
+            [
+                ("a part that is not an object", not_an_object),
+                ("a zone with no id", no_zone_id),
+            ]
+            .map(|(name, map)| {
+                let edit = Edit::Merge {
+                    part: "app".into(),
+                    into: "lib".into(),
+                };
+                (name.to_string(), map.to_string(), edit)
+            }),
+        ) {
             assert!(edit_of(dir.path(), &map, edit, true).is_err(), "{name}");
         }
     }

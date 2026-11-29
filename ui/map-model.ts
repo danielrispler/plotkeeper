@@ -80,16 +80,24 @@ export const zoneOf = (doc: { parts: Pick<Part, "id" | "zone">[]; zones: Pick<Zo
   return lookup;
 };
 
-/** The value `record` holds under its own `key`: never one of `Object.prototype`'s members, for a key such as `constructor`. */
-const own = <T>(record: Record<string, T>, key: string): T | undefined => (Object.hasOwn(record, key) ? record[key] : undefined);
+/**
+ * The value `record` holds under its own `key`, none for no record: never one of `Object.prototype`'s members, for a key such as
+ * `constructor`. Every read keyed by a part or zone id from the server's JSON goes through it (#917).
+ */
+export const own = <T>(record: Readonly<Record<string, T>> | null | undefined, key: string): T | undefined => (record && Object.hasOwn(record, key) ? record[key] : undefined);
 
 /** Sets `record`'s own `key` to `value`: never `Object.prototype`'s setter, for a key such as `__proto__`. */
-const put = <T>(record: Record<string, T>, key: string, value: T) => Object.defineProperty(record, key, { value, enumerable: true, writable: true, configurable: true });
+export const put = <T>(record: Record<string, T>, key: string, value: T) => Object.defineProperty(record, key, { value, enumerable: true, writable: true, configurable: true });
+
+/** Sets each of `spots` on `record` as its own key, as `put` does: `Object.assign` would set `record`'s prototype for a `__proto__` key. */
+const putAll = <T>(record: Record<string, T>, spots: Record<string, T>) => {
+  for (const [key, value] of Object.entries(spots)) put(record, key, value);
+};
 
 /** Daniel's tier for a part beats the map's own; a choice that is no tier is ignored. */
 export const effectiveTier = (part: Part, chosen: Record<string, string>): Tier => {
-  const own = chosen[part.id] as Tier | undefined;
-  return own && tiers.includes(own) ? own : part.tier;
+  const mine = own(chosen, part.id) as Tier | undefined;
+  return mine && tiers.includes(mine) ? mine : part.tier;
 };
 
 // The gap kept between top-level items (spec #834, "Geometry": 52 px, tuned on the prototype), and where the world starts placing.
@@ -196,6 +204,17 @@ function frameCorner(spot: Point, inside: Record<string, Point>): Point {
 export function openSpots(spot: Point, inside: Record<string, Point>): Record<string, Point> {
   const corner = frameCorner(spot, inside);
   return Object.fromEntries(Object.entries(inside).map(([id, at]) => [id, { x: corner.x + at.x, y: corner.y + at.y }]));
+}
+
+/**
+ * Each of `zones` that has a spot in `at` opened there: its parts, from `inside`, set at their spots in its frame, each its own key, so a
+ * part id such as `__proto__` never sets `at`'s prototype (#917).
+ */
+export function openAt(at: Record<string, Point>, zones: Iterable<string>, inside: Record<string, Record<string, Point>>) {
+  for (const zone of zones) {
+    const spot = own(at, zone);
+    if (spot) putAll(at, openSpots(spot, own(inside, zone) ?? {}));
+  }
 }
 
 /**
@@ -746,7 +765,7 @@ export function placement(
   // A part in a closed zone is drawn as its zone.
   for (const [part, zone] of Object.entries(of)) {
     const spot = own(at, zone);
-    if (spot) at[part] = spot;
+    if (spot) put(at, part, spot);
   }
   return { at, save };
 }
@@ -797,7 +816,7 @@ export type DraftStage = "waiting" | "writing" | "redrafting" | "checking" | "ch
 export function partStage(draft: MapDraft, id: string): DraftStage {
   const group = draft.groups.filter((each) => each.parts.includes(id) || each.zones.includes(id)).at(-1);
   if (!group || group.state === "writing") return group?.redraft ? "redrafting" : "writing";
-  if (group.state === "done") return draft.verdicts[id]?.flagged ? "flagged" : "checked";
+  if (group.state === "done") return own(draft.verdicts, id)?.flagged ? "flagged" : "checked";
   return group.state;
 }
 
