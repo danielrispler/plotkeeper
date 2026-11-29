@@ -8,7 +8,7 @@ use std::{
     env,
     ffi::OsStr,
     fs,
-    io::{BufRead, BufReader, Read},
+    io::{self, BufRead, BufReader},
     os::unix::ffi::OsStrExt,
     path::{Path, PathBuf},
     process::{self, Command, Stdio},
@@ -785,7 +785,7 @@ pub const INTERRUPTED: &str = "StudioInterrupted";
 /// Codex's, Cursor's, OpenCode's, Qwen Code's, Cline's, Copilot's and agy's turns are mapped by their lines in Claude
 /// Code's names (#426, #717, #857, #859, #860, #861); another agent's line records none, though its payload may be
 /// Claude-shaped (#359).
-/// For an OpenCode or agy line it returns the session's record in `turns/` still locked, for the line's
+/// For an OpenCode or agy line it returns the lock of the session's record in `turns/`, still held, for the line's
 /// append to hold until it is in the log (#744): the hook takes a session's OpenCode or agy lines in any
 /// order, and the core must read them in the order the hook took them.
 pub fn trees(
@@ -1204,7 +1204,7 @@ fn agy_shaped(event: &Line) -> Line {
     shaped
 }
 
-/// Returns the session's record, still locked, once it has read it.
+/// Returns the lock of the session's record, still held, once it has read the record.
 #[allow(
     clippy::too_many_lines,
     reason = "left whole when the lint came in (#555); spec #548 names no split of it"
@@ -1214,7 +1214,6 @@ fn claude_trees(
     data: &Path,
 ) -> Result<Option<fs::File>, Box<dyn std::error::Error>> {
     use serde_json::{Map, Value, json};
-    use std::io::{Seek, Write};
     let text = |key: &str| event.get(key).and_then(Value::as_str);
     let name = text("hook_event_name").unwrap_or_default();
     let idle = name == "Notification" && text("notification_type") == Some("idle_prompt")
@@ -1225,10 +1224,12 @@ fn claude_trees(
     let plain = answer::is_file_safe(session);
     let turns = data.join("turns");
     let state = turns.join(format!("{session}.json"));
-    // A session's record goes with it; a start, which is rare, prunes those whose end never came.
+    let lock = turn_lock(&state);
+    // A session's record and its lock go with it; a start, which is rare, prunes those whose end never came.
     if name == "SessionEnd" && plain {
         // Best effort: a file already gone is fine.
         fs::remove_file(&state).ok();
+        fs::remove_file(&lock).ok();
     }
     if name == "SessionStart" {
         prune_turns(&turns);
@@ -1237,16 +1238,17 @@ fn claude_trees(
         return Ok(None);
     }
     fs::create_dir_all(&turns)?;
-    let mut file = fs::OpenOptions::new()
+    let file = fs::OpenOptions::new()
         .create(true)
         .truncate(false)
-        .read(true)
         .write(true)
-        .open(&state)?;
+        .open(&lock)?;
     // Hooks of one session that fire together take turns, so each sees the last one's record.
     file.lock()?;
-    let mut kept = String::new();
-    file.read_to_string(&mut kept)?;
+    let kept = match fs::read_to_string(&state) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => String::new(),
+        kept => kept?,
+    };
     let kept: Value = serde_json::from_str(&kept).unwrap_or_default();
     let strings = |value: &Value| -> Vec<String> {
         let values = value.as_array().into_iter().flatten();
@@ -1390,9 +1392,8 @@ fn claude_trees(
         "workers": workers,
         "worktrees": known,
     });
-    file.set_len(0)?;
-    file.rewind()?;
-    file.write_all(kept.to_string().as_bytes())?;
+    // Whole, through a temporary file and a rename, so a hook killed mid-write leaves the old record or the new one.
+    answer::write_private(&state, &kept)?;
     // The roots the call touched, which the core reads for the session's own touches.
     if !touches.is_empty() {
         event.insert("studio_touched_roots".into(), touches.into());
@@ -1405,18 +1406,36 @@ fn claude_trees(
     Ok(Some(file))
 }
 
-/// Deletes the records in `turns` unchanged for 7 days.
+/// The lock beside the turn record `record`, `<session>.lock`, which the hooks of the record's session hold in
+/// turn while they read and replace the record. The record itself is never locked, since its write puts a new file
+/// in its place. The lock's bytes mean nothing: it is never written or read.
+fn turn_lock(record: &Path) -> PathBuf {
+    record.with_extension("lock")
+}
+
+/// Deletes the files in `turns` whose record is unchanged for 7 days, each record with its lock. A lock, never
+/// written, is judged by its record's mtime, or by its own when it has none.
 fn prune_turns(turns: &Path) {
     let week = Duration::from_secs(7 * 24 * 3600);
     let Ok(entries) = fs::read_dir(turns) else {
         return;
     };
     for entry in entries.flatten() {
-        let modified = entry.metadata().and_then(|m| m.modified());
+        let path = entry.path();
+        let record = path.with_extension("json");
+        let judged = if path.extension().is_some_and(|e| e == "lock") && record.exists() {
+            &record
+        } else {
+            &path
+        };
+        let modified = fs::metadata(judged).and_then(|m| m.modified());
         let age = modified.ok().and_then(|t| t.elapsed().ok());
         if age.is_some_and(|age| age > week) {
             // Best effort: a file already gone is fine.
-            fs::remove_file(entry.path()).ok();
+            fs::remove_file(&path).ok();
+            if path == record {
+                fs::remove_file(turn_lock(&record)).ok();
+            }
         }
     }
 }
