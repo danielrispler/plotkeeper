@@ -197,10 +197,10 @@ test("the needs-you toast carries the session's Open in <app> beside its main bu
   const main = page.get("toast").find("button").find((b) => b.className.includes("toast-main"));
   let focusedOn = null;
   main.focus = () => (focusedOn = "main");
-  document.activeElement = jump;
+  /** @type {any} */ (document).activeElement = jump;
   studio.listed = [blocked({ ...herdr, app: null })];
   showToast();
-  document.activeElement = null;
+  /** @type {any} */ (document).activeElement = null;
   assert.equal(focusedOn, "main", "the focus was on the button that went");
   assert.deepEqual(buttons(), ["toast-main", "Dismiss"], "the button goes with the app");
 });
