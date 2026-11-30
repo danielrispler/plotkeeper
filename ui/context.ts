@@ -3,10 +3,13 @@
 // back, "since you looked"; then one fold, "N decided · N facts · #issue", with the issue's title, Decisions, Open, Design so far and the
 // facts, each checked (the evidence line's) or the agent's claim (a `reported` Body line). The header's chip is here too.
 
-import { age } from "./dom.js";
+import { sinceText } from "./banner.js";
+import { briefNodes } from "./cards.js";
+import { copyButton } from "./copy-button.js";
+import { age, failure, hint, invoke, keyed, prose, text } from "./dom.js";
 import { answerText, planLine, sourceText } from "./decisions.js";
 import { evidenceLine, hasEvidence } from "./evidence.js";
-import { askKind, type Round, type RoundPick, type Session, type SessionCards, type SummaryLine, type Turn, type Work } from "./types.js";
+import { askKind, type IssueTitle, type Round, type RoundPick, type Session, type SessionCards, type Since, type SummaryLine, type Turn, type Work } from "./types.js";
 
 // Kinds of work named by more than one command or skill, by the start of the name past any plugin's prefix (Q41).
 const kinds: [string, string][] = [
@@ -101,7 +104,8 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 export function contextOf({ session, cards, rounds, read, now }: Input): ContextFacts {
   const last = session.turns.at(-1);
   const intention = session.state === "running" ? session.transcript.intention : null;
-  const headline = last ? read(last).headline : null;
+  // The Headline as one line: a turn's message, before its summary, may hold more.
+  const headline = last ? (read(last).headline?.split("\n")[0] ?? null) : null;
   const nowLine = intention ? { text: intention, age: null } : headline && last ? { text: headline, age: last.ended_at === null ? null : age(last.ended_at, now) } : null;
   const decisions = [...fromHistory(cards), ...fromRounds(rounds)].sort((a, b) => a.at - b.at);
   const facts = factsOf(session, read);
@@ -120,3 +124,107 @@ export function contextOf({ session, cards, rounds, read, now }: Input): Context
 /** The decisions as Markdown, for "Copy as Markdown": a heading, then one line per decision with its answer and where it was given. */
 export const decisionsMarkdown = (decisions: Decided[]): string =>
   `## Decisions\n\n${decisions.map(({ question, answer, where }) => `- ${question}: **${answer.replace(/\n+/g, " ")}** (${where})\n`).join("")}`;
+
+// The issue titles the server gave, by project and issue; null for one it could not give, so it is asked once a page.
+const titles = new Map<string, IssueTitle | null>();
+
+/** Issue `issue`'s title and page in `project`, null until the server answers; the answer runs `arrived`. */
+export function issueTitle(project: string, issue: number, arrived: () => void): IssueTitle | null {
+  const key = `${project}#${issue}`;
+  if (titles.has(key)) return titles.get(key) ?? null;
+  titles.set(key, null);
+  invoke("issue_title", { project, issue })
+    .then((title) => {
+      titles.set(key, title.url ? title : null);
+      arrived();
+    })
+    .catch(failure("issue_title"));
+  return null;
+}
+
+// Each session's rounds the server last gave, oldest first; asked again whenever the store changed.
+const rounds = new Map<string, Round[]>();
+
+/** Asks for `session`'s rounds again (the store changed); the answer runs `arrived`. */
+export function askRounds(session: string, arrived: () => void) {
+  invoke("rounds", { session })
+    .then((given) => {
+      if (JSON.stringify(given) === JSON.stringify(rounds.get(session))) return;
+      rounds.set(session, given);
+      arrived();
+    })
+    .catch(failure("rounds"));
+}
+/** `session`'s rounds as last given, none before the first answer. */
+export const roundsOf = (session: string): Round[] => rounds.get(session) ?? [];
+
+// The sessions whose fold Daniel left open, so each draw of the rail draws it open again (spec #661).
+const foldOpen = new Set<string>();
+
+const line = (cls: string, label: string, ...content: (HTMLElement | string)[]) => {
+  const node = text("p", "", cls);
+  node.append(text("span", label, "label"), " ", ...content);
+  return node;
+};
+
+type Shown = { session: string; facts: ContextFacts; since: Since | null; issue: { number: number; title: IssueTitle | null } | null; cards: SessionCards; cite: (id: string) => void };
+
+/** Context mode's block for `session`, keyed by it, so the rail's `patch` keeps it, and its fold's state, across draws. */
+export function contextElement({ session, facts, since, issue, cards, cite }: Shown): HTMLElement {
+  const node = keyed(document.createElement("section"), `context ${session}`);
+  node.id = "context";
+  node.className = "context";
+  node.setAttribute("aria-label", "Where the session stands");
+  const { goal, now, last } = facts;
+  if (goal) node.append(line("context-goal", "Goal", prose("span", goal)));
+  if (now) node.append(line("context-now", "Now:", prose("span", now.text), ...(now.age === null ? [] : [text("span", ` · ${now.age} ago`, "age")])));
+  if (last) node.append(line("context-decided", "You decided:", text("span", last.answer, "answer"), text("span", ` · ${last.question}`, "asked")));
+  if (since) node.append(line("context-since", "Since you looked", sinceText(since)));
+  const body = foldBody(facts, issue, cards, cite);
+  if (body.length) {
+    const fold = keyed(document.createElement("details"), `context-fold ${session}`);
+    fold.className = "context-fold";
+    fold.open = foldOpen.has(session);
+    fold.addEventListener("toggle", () => (fold.open ? foldOpen.add(session) : foldOpen.delete(session)));
+    const content = document.createElement("div");
+    content.append(...body);
+    fold.append(hint(text("summary", facts.fold), "Show or hide the issue, the decisions, what is open and the facts"), content);
+    node.append(fold);
+  }
+  return node;
+}
+
+const slotTitle = (title: string, ...after: HTMLElement[]) => {
+  const node = text("p", title, "slot-title");
+  node.append(...after);
+  return node;
+};
+
+// The fold: the issue's title, Decisions with "Copy as Markdown", the Brief's Open and Design so far, then the facts.
+function foldBody(facts: ContextFacts, issue: Shown["issue"], cards: SessionCards, cite: (id: string) => void): HTMLElement[] {
+  const nodes: HTMLElement[] = [];
+  if (issue?.title) nodes.push(slotTitle(`#${issue.number}`), prose("p", issue.title.title));
+  if (facts.decisions.length) {
+    const copy = copyButton("Copy the decisions as Markdown", "Copy as Markdown: every decision, with its answer and where it was given", () => decisionsMarkdown(facts.decisions));
+    const list = text("ol", "", "context-decisions");
+    list.append(...facts.decisions.map(({ question, answer, where }) => {
+      const item = document.createElement("li");
+      const asked = prose("span", question);
+      asked.className = "asked";
+      item.append(asked, " ", text("span", answer, "answer"), text("span", ` · ${where}`, "where"));
+      return item;
+    }));
+    nodes.push(slotTitle("Decisions", copy), list);
+  }
+  nodes.push(...briefNodes(cards, cite));
+  if (facts.facts.length) {
+    const list = text("ul", "", "context-facts");
+    list.append(...facts.facts.map(({ kind, text: said, source }) => {
+      const item = text("li", "", `fact ${kind}`);
+      item.append(text("span", kind === "checked" ? "Checked" : "Agent's claim", "fact-kind"), " ", prose("span", said), text("span", ` · ${source}`, "where"));
+      return item;
+    }));
+    nodes.push(slotTitle("Facts"), list);
+  }
+  return nodes;
+}

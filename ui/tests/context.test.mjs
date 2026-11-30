@@ -89,6 +89,8 @@ test("the fold's title counts the decisions and facts and names the issue; the G
   const none = contextOf({ session: session({ identity: { issue: null }, turns: [] }), cards: cards({ goal: null, brief: "A brief stored as prose." }), rounds: [], read, now: NOW });
   assert.equal(none.fold, "0 decided · 0 facts");
   assert.equal(none.goal, "A brief stored as prose.");
+  // A brief stored as prose shows until the session has a Goal.
+  assert.equal(contextOf({ session: session(), cards: cards({ brief: "A brief stored as prose." }), rounds: [], read, now: NOW }).goal, "Decide #935's depth fill.");
 });
 
 test("Copy as Markdown writes one line per decision, with its answer and where it was given", () => {
