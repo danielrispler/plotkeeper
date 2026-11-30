@@ -620,8 +620,9 @@ export type RatifyDetail =
 // A PR head's Map text review (`map_review.rs`, #642), null when the head has no item to review. `idle`: not started (a PR not by Daniel's
 // login waits for "Review map text", `map_review_start`); `failed` has `line` and offers "Run again", the same command. `items` holds
 // the head's items that have a verdict, by id: `part:<id>/name|purpose|caption`, `held:<part>/<n>` (n from 1, its place in `holds`),
-// `zone:<id>/purpose|caption`, `link:<id>/reason`, `law:<id>/text`. Any verdict but `supported` is `flagged`.
-export type MapReviewItem = { id: string; verdict: "supported" | "overreach" | "contradicted" | "unreadable"; why: string; cites: string[]; flagged: boolean };
+// `zone:<id>/purpose|caption`, `link:<id>/reason`, `law:<id>/text`. Any verdict but `supported` is `flagged`. `summary`: `why` in at most
+// 12 words, null when the reviewer gave none or the verdict is older than it.
+export type MapReviewItem = { id: string; verdict: "supported" | "overreach" | "contradicted" | "unreadable"; why: string; summary: string | null; cites: string[]; flagged: boolean };
 // A flagged still-true item (#687): unchanged text of a part whose files the PR changed, judged false at the head. `name` and `text` are
 // the head's map's (the part's name and "purpose" or "caption", the held item's name, the link's ends, the law's id), read by the
 // server. Ratify decides it as an item of kind "still-true" whose id is `ratify_id`; `decided`: Daniel accepted or overturned it.
@@ -785,17 +786,21 @@ export type ScanEdit =
 
 /**
  * First map's Map draft (`server/src/map_draft.rs`, #762): `map`, the skeleton with each part's latest written text and the person's
- * edits, as text; each writer group (and each Redraft this part) by index, which `map_draft_retry` takes, with its state and why it
+ * edits, as text; each writer group (and each redraft of the redraft round) by index, which `map_draft_retry` takes, with its state and why it
  * failed, and the zone group, whose `zones` are its zone ids (empty for a writer group) and which is `waiting` until it starts (#855);
- * the reviewer's verdict on each part's purpose as `map` shows it, by part id; what the writers left out; and `ready`, true once every
- * group is done, for Accept; `path`, the `system-map.json` Accept writes; and `pr_muted`, why Open a draft PR is muted once Accept
+ * a redraft that failed or that the person undid is `undone`, set aside: the map shows the text from before it. The reviewer's verdict on
+ * each part's purpose as `map` shows it, by part id; `rewritten`, the parts whose redraft its reviewer supported, with the purpose before
+ * and why it was flagged, for Undo (`map_draft_undo`); `settled`, the parts and zones whose flag the person kept (`map_draft_keep`) or
+ * whose purpose they edited; what the writers left out; and `ready`, true once every group is done or set aside, for Accept; `path`, the `system-map.json` Accept writes; and `pr_muted`, why Open a draft PR is muted once Accept
  * unlocks (`gh` missing or not logged in, #765), null when it is not.
  */
 export type MapDraftState = "waiting" | "writing" | "checking" | "done" | "writer-failed" | "reviewer-failed";
 export type MapDraft = {
   map: string;
-  groups: { parts: string[]; zones: string[]; state: MapDraftState; why: string | null; redraft: boolean }[];
+  groups: { parts: string[]; zones: string[]; state: MapDraftState; why: string | null; redraft: boolean; undone: boolean }[];
   verdicts: Record<string, MapReviewItem>;
+  rewritten: Record<string, { before: string; why: string; summary: string | null }>;
+  settled: string[];
   not_written: { what: string; why: string }[];
   ready: boolean;
   path: string;
@@ -950,7 +955,8 @@ export interface Commands {
   map_draft: { args: Project; reply: MapDraft | null };
   map_draft_start: { args: Project & { skeleton?: string | null }; reply: MapDraft };
   map_draft_retry: { args: Project & { group: number }; reply: MapDraft };
-  map_draft_redraft: { args: InPart; reply: MapDraft };
+  map_draft_undo: { args: InPart; reply: MapDraft };
+  map_draft_keep: { args: InPart; reply: MapDraft };
   map_draft_edit: { args: InPart & { name?: string | null; caption?: string | null; purpose?: string | null; tier?: string | null }; reply: MapDraft };
   map_draft_discard: { args: Project; reply: void };
   map_draft_accept: { args: Project & { replace?: string | null }; reply: MapAccepted };

@@ -525,8 +525,8 @@ export const mapBriefReview = (at: "flag" | "running"): Fixture => ({
   pr_ratify: at === "flag" ? ratifyRows : [],
   pr_map_review: at === "flag"
     ? { head: "cafe", state: "done", checked: 2, flagged: 1, line: null, left_out: 0, still_true: [], changed: true, items: [
-      { id: "law:window-quiet/text", verdict: "contradicted", why: reviewWhy, cites: ["server/src/runner.rs:83", "server/src/pr_briefs/queue.rs:12"], flagged: true },
-      { id: "link:shell-understanding/reason", verdict: "supported", why: "The shell imports it.", cites: [], flagged: false },
+      { id: "law:window-quiet/text", verdict: "contradicted", why: reviewWhy, summary: null, cites: ["server/src/runner.rs:83", "server/src/pr_briefs/queue.rs:12"], flagged: true },
+      { id: "link:shell-understanding/reason", verdict: "supported", why: "The shell imports it.", summary: null, cites: [], flagged: false },
     ] }
     : { head: "cafe", state: "reviewing", checked: 0, flagged: 0, line: null, left_out: 0, still_true: [], changed: true, items: [] },
 });

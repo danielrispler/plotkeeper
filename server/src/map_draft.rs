@@ -11,7 +11,12 @@
 //!   why; the other groups stand.
 //!   Retry runs the failed step again, joining the batch. A login or limit failure pauses the runner's queues, so a retry then
 //!   waits for Resume.
-//! - **Redraft this part** adds a group of one part, whose writer is given the part's flag, then its reviewer.
+//! - **The redraft round.** A writer group's reviewer that flags a part's purpose starts, at once, one redraft of that part: a group
+//!   of the one part whose writer is given the flag, then its reviewer, so Accept unlocks once every redraft answered. A part is
+//!   redrafted once, never again, and a draft redrafts at most [`MAX_REDRAFTS`] parts; a part the person edited is not. A redraft
+//!   that fails is set aside (`undone`) and the part's text stands as it was; one the person undoes is set aside the same way.
+//! - **Settled.** A flag the person kept (`map_draft_keep`), or a purpose they edited, is settled: the page no longer asks about it,
+//!   and no reviewer checks the person's own words.
 //! - **The zone run** (#855). A skeleton with zones gets one more group after the writer groups, the zone group, waiting until
 //!   every other group's text has landed. Its run then writes each zone's caption and purpose from its parts' text as the map
 //!   stands, in an empty folder, joining the batch; its reviewer checks each zone's purpose. A redraft never rewrites it.
@@ -26,7 +31,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     cmp::Reverse,
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fmt::Write as _,
     fs, io,
     path::{Path, PathBuf},
@@ -40,6 +45,8 @@ use studio_workbench::run::{self, RunError, run_until};
 const MAX_GROUPS: usize = 4;
 /// A group with more parts than this splits by size while there are fewer than [`MAX_GROUPS`].
 const GROUP_PARTS: usize = 5;
+/// The most parts a draft's redraft round rewrites, so a draft with many flags does not spend a writer and a reviewer on each.
+const MAX_REDRAFTS: usize = 8;
 /// The Map draft's format.
 const VERSION: u32 = 1;
 /// Why a Map draft cannot be started or accepted once the repository has a map.
@@ -107,6 +114,9 @@ pub struct NotWritten {
 pub struct Flag {
     pub verdict: String,
     pub why: String,
+    /// `why` in at most 12 words, when the reviewer gave it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
     #[serde(default)]
     pub cites: Vec<String>,
 }
@@ -140,9 +150,13 @@ struct Group {
     /// Why it failed.
     #[serde(default)]
     why: Option<String>,
-    /// A Redraft this part, of its one part.
+    /// A redraft of its one part.
     #[serde(default)]
     redraft: bool,
+    /// A redraft set aside: it failed, or the person undid it. The map shows the part's text from before it, and Accept does not
+    /// wait for it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    undone: bool,
     /// The flag its redraft's writer is given.
     #[serde(default)]
     flag: Option<Flag>,
@@ -184,6 +198,9 @@ struct Draft {
     /// The person's edits, by part or zone id.
     #[serde(default)]
     edits: BTreeMap<String, Edit>,
+    /// The parts and zones whose flag the person settled: kept as it is, or its purpose edited.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    settled: BTreeSet<String>,
     /// The Open a draft PR from it that pushed and stopped short.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     opening: Option<Opening>,
@@ -198,6 +215,16 @@ pub struct GroupView {
     pub state: GroupState,
     pub why: Option<String>,
     pub redraft: bool,
+    /// A redraft set aside: it failed, or the person undid it.
+    pub undone: bool,
+}
+
+/// A part whose redraft its reviewer supported: its purpose before, and why it was flagged.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Rewritten {
+    pub before: String,
+    pub why: String,
+    pub summary: Option<String>,
 }
 
 /// A project's Map draft as the page shows it (`map_draft`).
@@ -211,6 +238,11 @@ pub struct MapDraftView {
     /// The reviewer's verdict on each part's and zone's purpose as `map` shows it, by part or zone id; none while it is being
     /// checked.
     pub verdicts: BTreeMap<String, Judged>,
+    /// The parts the redraft round rewrote and their reviewer then supported, by part id: Undo restores the text before. None for a
+    /// part whose purpose the person edited since.
+    pub rewritten: BTreeMap<String, Rewritten>,
+    /// The parts and zones whose flag the person settled, kept or edited: the page no longer asks about them.
+    pub settled: Vec<String>,
     /// What the writers left out as ungrounded.
     pub not_written: Vec<NotWritten>,
     /// Whether every group is done with each zone written, so Accept may unlock.
@@ -452,6 +484,7 @@ impl MapDrafts {
                     run: Some(id.clone()),
                     why: None,
                     redraft: false,
+                    undone: false,
                     flag: None,
                     text: BTreeMap::new(),
                     not_written: Vec::new(),
@@ -460,6 +493,7 @@ impl MapDrafts {
                 .chain(zone_group(&map))
                 .collect(),
             edits: BTreeMap::new(),
+            settled: BTreeSet::new(),
             opening: None,
         };
         if let Err(e) = self.write(&draft) {
@@ -506,9 +540,12 @@ impl MapDrafts {
                     state: group.state,
                     why: group.why.clone(),
                     redraft: group.redraft,
+                    undone: group.undone,
                 })
                 .collect(),
             verdicts,
+            rewritten: rewritten_of(&draft),
+            settled: draft.settled.iter().cloned().collect(),
             not_written: draft
                 .groups
                 .iter()
@@ -517,7 +554,7 @@ impl MapDrafts {
             ready: draft
                 .groups
                 .iter()
-                .all(|group| group.state == GroupState::Done),
+                .all(|group| group.undone || group.state == GroupState::Done),
             path: Path::new(main)
                 .join(system_map::MAP_FILE)
                 .display()
@@ -561,7 +598,10 @@ impl MapDrafts {
         draft.groups[at].run = None;
         match draft.groups[at].state {
             GroupState::Writing => self.wrote(&runner, &mut draft, at, &outcome),
-            GroupState::Checking => reviewed(&mut draft.groups[at], &outcome),
+            GroupState::Checking => {
+                reviewed(&mut draft.groups[at], &outcome);
+                self.redraft_round(&runner, &mut draft, at);
+            }
             GroupState::Waiting
             | GroupState::Done
             | GroupState::WriterFailed
@@ -606,18 +646,6 @@ impl MapDrafts {
             );
             return;
         };
-        if group.redraft {
-            // The redrafted text replaces the person's edits of it; a tier stays theirs.
-            for id in &group.parts {
-                if let Some(edit) = draft.edits.get_mut(id) {
-                    *edit = Edit {
-                        tier: edit.tier.take(),
-                        ..Edit::default()
-                    };
-                }
-            }
-        }
-        let group = &mut draft.groups[at];
         group.text = text;
         group.not_written = not_written;
         group.verdicts.clear();
@@ -688,6 +716,7 @@ impl MapDrafts {
         };
         let landed = draft.groups.iter().all(|group| {
             !group.zones.is_empty()
+                || group.undone
                 || matches!(
                     group.state,
                     GroupState::Checking | GroupState::Done | GroupState::ReviewerFailed
@@ -769,48 +798,76 @@ impl MapDrafts {
             .ok_or_else(|| "The Map draft is gone".into())
     }
 
-    /// Redraft this part: one writer over `part`, given its flag when its purpose has one, then that part's reviewer. Accept is
-    /// locked until it answers. Refused while the part is being written or checked.
-    pub fn redraft(&self, project: &str, part: &str) -> Result<MapDraftView, String> {
+    /// The redraft round of writer group `at`, once its reviewer answered: each part it flagged is redrafted, a group of the one
+    /// part joining the batch, its writer given the flag. Not for a redraft's or the zone group's review, a part redrafted already,
+    /// a part whose purpose the person edited or whose flag they settled, nor past [`MAX_REDRAFTS`]. A redraft that cannot start is
+    /// set aside.
+    fn redraft_round(&self, runner: &Runner, draft: &mut Draft, at: usize) {
+        let group = &draft.groups[at];
+        if group.redraft || !group.zones.is_empty() || group.state != GroupState::Done {
+            return;
+        }
+        let flagged: Vec<(String, Flag)> = group
+            .verdicts
+            .iter()
+            .filter(|verdict| verdict.verdict != VERDICTS[0])
+            .filter_map(|verdict| {
+                let part = verdict.id.strip_prefix("part:")?.strip_suffix("/purpose")?;
+                let flag = Flag {
+                    verdict: verdict.verdict.clone(),
+                    why: verdict.why.clone(),
+                    summary: verdict.summary.clone(),
+                    cites: verdict.cites.clone(),
+                };
+                Some((part.to_string(), flag))
+            })
+            .collect();
+        for (part, flag) in flagged {
+            let redrafts = draft.groups.iter().filter(|group| group.redraft);
+            if redrafts.clone().count() >= MAX_REDRAFTS
+                || redrafts.clone().any(|group| group.parts == [part.as_str()])
+                || draft.settled.contains(&part)
+                || draft
+                    .edits
+                    .get(&part)
+                    .is_some_and(|edit| edit.purpose.is_some())
+            {
+                continue;
+            }
+            draft.groups.push(Group {
+                parts: vec![part],
+                zones: Vec::new(),
+                state: GroupState::Writing,
+                run: None,
+                why: None,
+                redraft: true,
+                undone: false,
+                flag: Some(flag),
+                text: BTreeMap::new(),
+                not_written: Vec::new(),
+                verdicts: Vec::new(),
+            });
+            let at = draft.groups.len() - 1;
+            match self.write_group(runner, draft, at) {
+                Ok(id) => draft.groups[at].run = Some(id),
+                Err(why) => fail(&mut draft.groups[at], GroupState::WriterFailed, why),
+            }
+        }
+    }
+
+    /// Undo of `part`'s redraft: it is set aside, and the map shows the part's text from before it, with that text's flag. Refused
+    /// unless the text the map shows is a finished redraft's.
+    pub fn undo(&self, project: &str, part: &str) -> Result<MapDraftView, String> {
         let main = studio_workbench::main_checkout(Path::new(project))?;
-        let runner = self.runner()?;
         let guard = self.lock();
         let mut draft = self.read(&main).ok_or("There is no Map draft")?;
-        let map = skeleton_of(&draft.skeleton)?;
-        if !parts_of(&map).any(|each| str_of(each, "id") == part) {
-            return Err(format!("The skeleton has no part {part}"));
-        }
-        let busy = draft.groups.iter().any(|group| {
-            group.parts.iter().any(|id| id == part)
-                && matches!(group.state, GroupState::Writing | GroupState::Checking)
-        });
-        if busy {
-            return Err("This part is being written or checked".into());
-        }
-        let item = format!("part:{part}/purpose");
-        let flag = shown(&draft, part)
-            .and_then(|group| group.verdicts.iter().find(|v| v.id == item))
-            .filter(|verdict| verdict.verdict != VERDICTS[0])
-            .map(|verdict| Flag {
-                verdict: verdict.verdict.clone(),
-                why: verdict.why.clone(),
-                cites: verdict.cites.clone(),
-            });
-        draft.groups.push(Group {
-            parts: vec![part.to_string()],
-            zones: Vec::new(),
-            state: GroupState::Writing,
-            run: None,
-            why: None,
-            redraft: true,
-            flag,
-            text: BTreeMap::new(),
-            not_written: Vec::new(),
-            verdicts: Vec::new(),
-        });
-        let at = draft.groups.len() - 1;
-        let id = self.write_group(&runner, &mut draft, at)?;
-        draft.groups[at].run = Some(id);
+        let at = draft
+            .groups
+            .iter()
+            .rposition(|group| !group.undone && group.text.contains_key(part))
+            .filter(|at| draft.groups[*at].redraft && draft.groups[*at].state == GroupState::Done)
+            .ok_or("This part's text is not a redraft's")?;
+        draft.groups[at].undone = true;
         self.write(&draft)?;
         drop(guard);
         self.changed.tell(&main);
@@ -818,8 +875,28 @@ impl MapDrafts {
             .ok_or_else(|| "The Map draft is gone".into())
     }
 
-    /// The person's edit of `id`, a part's id or a zone's: each field given replaces what the map shows, and a redraft of the
-    /// part replaces it again. A zone has no tier.
+    /// Keep of `id`, a part's or a zone's: its flag is settled, and the page no longer asks about it.
+    pub fn keep(&self, project: &str, id: &str) -> Result<MapDraftView, String> {
+        let main = studio_workbench::main_checkout(Path::new(project))?;
+        let guard = self.lock();
+        let mut draft = self.read(&main).ok_or("There is no Map draft")?;
+        let map = skeleton_of(&draft.skeleton)?;
+        if !parts_of(&map)
+            .chain(zones_of(&map))
+            .any(|each| str_of(each, "id") == id)
+        {
+            return Err(format!("The skeleton has no part {id}"));
+        }
+        draft.settled.insert(id.to_string());
+        self.write(&draft)?;
+        drop(guard);
+        self.changed.tell(&main);
+        self.view_of(&main)
+            .ok_or_else(|| "The Map draft is gone".into())
+    }
+
+    /// The person's edit of `id`, a part's id or a zone's: each field given replaces what the map shows, the redraft round's text
+    /// included. An edited purpose settles its flag: no reviewer checks the person's own words. A zone has no tier.
     pub fn edit(&self, project: &str, id: &str, edit: Edit) -> Result<MapDraftView, String> {
         let main = studio_workbench::main_checkout(Path::new(project))?;
         let guard = self.lock();
@@ -836,6 +913,9 @@ impl MapDrafts {
             && !TIERS.contains(&tier.as_str())
         {
             return Err(format!("{tier} is not a tier"));
+        }
+        if edit.purpose.is_some() {
+            draft.settled.insert(id.to_string());
         }
         let kept = draft.edits.entry(id.to_string()).or_default();
         for (field, given) in [
@@ -1321,8 +1401,10 @@ fn unwritten_why(group: &Group) -> Option<String> {
     Some(format!("The writer left {named} unwritten: retry it"))
 }
 
-/// Fails `group` at `state` with `why`.
+/// Fails `group` at `state` with `why`. A redraft that fails is set aside: the part's text stands as it was, and Accept does not
+/// wait for it.
 fn fail(group: &mut Group, state: GroupState, why: String) {
+    group.undone |= group.redraft;
     group.state = state;
     group.run = None;
     group.why = Some(why);
@@ -1384,13 +1466,51 @@ fn reviewed(group: &mut Group, outcome: &Outcome) {
     }
 }
 
-/// The group whose text the map shows for part `id`: the latest that wrote some.
+/// The group whose text the map shows for part `id`: the latest that wrote some and was not set aside.
 fn shown<'a>(draft: &'a Draft, id: &str) -> Option<&'a Group> {
     draft
         .groups
         .iter()
         .rev()
-        .find(|group| group.text.contains_key(id))
+        .find(|group| !group.undone && group.text.contains_key(id))
+}
+
+/// The parts whose shown text is a finished redraft its reviewer supported, with the purpose before it and its flag; not one whose
+/// purpose the person edited since.
+fn rewritten_of(draft: &Draft) -> BTreeMap<String, Rewritten> {
+    let mut rewritten = BTreeMap::new();
+    for (at, group) in draft.groups.iter().enumerate() {
+        let (Some(flag), [part]) = (&group.flag, group.parts.as_slice()) else {
+            continue;
+        };
+        let supported = group.verdicts.iter().any(|v| v.verdict == VERDICTS[0]);
+        let edited = draft
+            .edits
+            .get(part)
+            .is_some_and(|edit| edit.purpose.is_some());
+        if !group.redraft || group.state != GroupState::Done || !supported || edited {
+            continue;
+        }
+        if !shown(draft, part).is_some_and(|shown| std::ptr::eq(shown, group)) {
+            continue;
+        }
+        let before = draft.groups[..at]
+            .iter()
+            .rev()
+            .filter(|group| !group.undone)
+            .find_map(|group| group.text.get(part)?.purpose.clone());
+        if let Some(before) = before {
+            rewritten.insert(
+                part.clone(),
+                Rewritten {
+                    before,
+                    why: flag.why.clone(),
+                    summary: flag.summary.clone(),
+                },
+            );
+        }
+    }
+    rewritten
 }
 
 fn judged(verdict: &Verdict) -> Judged {
@@ -1398,6 +1518,7 @@ fn judged(verdict: &Verdict) -> Judged {
         id: verdict.id.clone(),
         verdict: verdict.verdict.clone(),
         why: verdict.why.clone(),
+        summary: verdict.summary.clone(),
         cites: verdict.cites.clone(),
         flagged: verdict.verdict != VERDICTS[0],
     }
@@ -1464,6 +1585,7 @@ fn zone_group(map: &Value) -> Option<Group> {
         run: None,
         why: None,
         redraft: false,
+        undone: false,
         flag: None,
         text: BTreeMap::new(),
         not_written: Vec::new(),
@@ -2156,6 +2278,7 @@ mod tests {
         let flag = Flag {
             verdict: "contradicted".into(),
             why: "It writes to stdout.".into(),
+            summary: None,
             cites: vec!["src/logger.ts:37".into()],
         };
         let prompt = writer_prompt(&["logger".into()], &["vendor/".into()], Some(&flag));

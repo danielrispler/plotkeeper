@@ -656,7 +656,8 @@ function draftActs(asked: Scanned) {
       settleDraft(asked, "map_draft_edit", invoke("map_draft_edit", { project, part, ...fields }));
     },
     retry: (group: number) => settleDraft(asked, "map_draft_retry", invoke("map_draft_retry", { project, group })),
-    redraft: (part: string) => settleDraft(asked, "map_draft_redraft", invoke("map_draft_redraft", { project, part })),
+    undo: (part: string) => settleDraft(asked, "map_draft_undo", invoke("map_draft_undo", { project, part })),
+    keep: (part: string) => settleDraft(asked, "map_draft_keep", invoke("map_draft_keep", { project, part })),
     accept: () => {
       // One Write at a time: a second press while the first is on its way, or its question is open, does nothing.
       if (writing) return;

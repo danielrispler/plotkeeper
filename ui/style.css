@@ -1062,16 +1062,44 @@ body.panel-open .map-empty { inset-inline-start: calc(var(--inset) + var(--panel
 @keyframes seg-shimmer { to { background-position: -200% 0; } }
 .map-drafting-failed { display: flex; align-items: start; justify-content: space-between; gap: var(--sp-3); padding: var(--sp-3) var(--sp-4); border-radius: var(--radius-small); background: var(--needs-you-bg); }
 .map-drafting-part { display: flex; flex-direction: column; }
-.map-drafting-part .btn.pr-row { align-items: center; }
-.pr-mark { display: inline-flex; align-items: center; justify-content: center; }
-.pr-mark:is(.st-flagged, .st-writer-failed, .st-reviewer-failed) { color: var(--needs-you); font-weight: 600; }
-.pr-mark.st-checked { color: var(--muted); }
-.pr-mark.st-waiting::before { content: ""; inline-size: var(--dot); block-size: var(--dot); border-radius: 50%; background: var(--line); }
-.pr-mark:is(.st-writing, .st-redrafting, .st-checking)::before { content: ""; box-sizing: border-box; inline-size: var(--glyph); block-size: var(--glyph); border-radius: 50%;
-                                                                 border: var(--hair) solid var(--line); border-top-color: var(--fg); animation: spin var(--spin) linear infinite; }
-.pr-mark.st-checking::before { border-style: dotted; border-top-color: var(--muted); }
-@media (prefers-reduced-motion: reduce) { .pr-mark::before, .map-drafting-seg { animation: none; } }
-.map-drafting-editor { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-2) var(--sp-4) var(--sp-4) calc(var(--sp-6) + var(--sp-4) * 2); }
+@media (prefers-reduced-motion: reduce) { .map-drafting-seg { animation: none; } }
+/* A part opens and closes from its header, its marker right before its name (the accordion guide). */
+.map-drafting-head { list-style: none; display: grid; grid-template-columns: var(--sp-6) minmax(0, 1fr); column-gap: var(--sp-3); padding: var(--sp-3) var(--sp-4);
+                     border-radius: var(--radius-small); cursor: pointer; touch-action: manipulation; }
+.map-drafting-head::-webkit-details-marker { display: none; }
+/* A chevron drawn from two borders: toward the inline end while closed, down while open. */
+.map-drafting-head::before { content: ""; grid-row: 1; align-self: center; justify-self: center; inline-size: 0.4em; block-size: 0.4em;
+                             border-inline-end: var(--mark) solid var(--muted); border-block-end: var(--mark) solid var(--muted); rotate: -45deg; }
+.map-drafting-head:dir(rtl)::before { rotate: 45deg; }
+.map-drafting-item[open] > .map-drafting-head::before { rotate: 45deg; }
+.map-drafting-item[open] > .map-drafting-head:dir(rtl)::before { rotate: -45deg; }
+@media (prefers-reduced-motion: no-preference) { .map-drafting-head::before { transition: rotate var(--motion); } }
+.map-drafting-head:hover { background: var(--hover); }
+.map-drafting-head:focus-visible { outline: var(--hair) solid var(--field-edge); }
+.map-drafting-line, .map-drafting-caption { grid-column: 2; min-width: 0; }
+.map-drafting-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-3); }
+.map-drafting-name { font-weight: 600; overflow-wrap: anywhere; }
+code.map-drafting-name { font-family: var(--mono); font-weight: 400; }
+.map-drafting-caption { font-size: var(--size-small); color: var(--muted); }
+.map-drafting-dot { display: inline-flex; gap: var(--sp-2); font-size: var(--size-xs); color: var(--needs-you); }
+.map-drafting-item:not([open]) .map-drafting-dot-words { display: none; }
+.map-drafting-tag { font-size: var(--size-xs); color: var(--faint); }
+.map-drafting-body { display: flex; flex-direction: column; gap: var(--sp-4); padding: var(--sp-2) var(--sp-4) var(--sp-4) calc(var(--sp-6) + var(--sp-4) + var(--sp-3)); }
+.map-drafting-body > .btn { align-self: flex-start; }
+.map-drafting-purpose { margin: 0; font-size: var(--size-small); text-wrap: pretty; overflow-wrap: anywhere; }
+.map-drafting-edit { font: inherit; font-size: var(--size-xs); color: var(--muted); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; text-underline-offset: .2em; }
+.map-drafting-edit:hover { color: var(--fg); }
+.map-drafting-edit:focus-visible { outline: var(--hair) solid var(--field-edge); border-radius: var(--radius-small); }
+/* A flag that needs the person is amber; a rewrite already checked is quiet. */
+.map-drafting-box { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-3); padding: var(--sp-4); border: var(--hair) solid var(--line); border-radius: var(--radius-small); }
+.map-drafting-box.review { border-inline-start: var(--mark) solid var(--needs-you); background: var(--chrome); }
+.map-drafting-box.rewritten :is(.map-drafting-why, .map-drafting-before) { color: var(--muted); }
+.map-drafting-why.clamp { display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
+.map-drafting-before { margin: 0; font-size: var(--size-small); text-wrap: pretty; overflow-wrap: anywhere; }
+.map-drafting-before s { text-decoration-color: var(--faint); }
+.map-drafting-choices { display: flex; flex-wrap: wrap; gap: var(--sp-3); }
+.map-drafting-choices .btn.primary { background: var(--selected); color: var(--fg); font-weight: 600; }
+.map-drafting-choices .btn.primary:hover:not(:disabled, [aria-disabled="true"]) { background: var(--pressed); }
 .map-drafting-field { display: grid; }
 .map-drafting-in { box-sizing: border-box; inline-size: 100%; min-width: 0; font: inherit; color: var(--muted); background: transparent; border: var(--hair) solid transparent;
                    border-radius: var(--radius-small); padding: var(--sp-2) var(--sp-3); margin-inline: calc(var(--sp-3) * -1); }
@@ -1081,13 +1109,10 @@ body.panel-open .map-empty { inset-inline-start: calc(var(--inset) + var(--panel
 .map-drafting-in[readonly] { cursor: default; }
 /* The purpose grows with its words, between three lines and twelve. */
 textarea.map-drafting-in { field-sizing: content; height: auto; min-block-size: 3lh; max-block-size: 12lh; resize: vertical; font-size: var(--size-small); }
-.map-drafting-flag { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-3) var(--sp-4); border-inline-start: var(--mark) solid var(--needs-you); background: var(--chrome); border-radius: var(--radius-small); }
 .map-drafting-why { margin: 0; font-size: var(--size-small); }
 .map-drafting-cites { margin: 0; padding-inline-start: var(--sp-6); font-size: var(--size-small); color: var(--muted); }
-.map-drafting-cites code { font-family: var(--mono); overflow-wrap: anywhere; }
 .map-drafting-left { display: flex; flex-direction: column; gap: var(--sp-2); }
-.map-drafting-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-3); }
-.map-drafting-tiers { display: flex; gap: var(--sp-1); padding: var(--sp-1); border-radius: var(--radius); background: var(--chrome); }
+.map-drafting-tiers { align-self: flex-start; display: flex; gap: var(--sp-1); padding: var(--sp-1); border-radius: var(--radius); background: var(--chrome); }
 .map-drafting-tiers .btn[aria-pressed="true"] { background: var(--selected); color: var(--fg); }
 /* Write, Open a draft PR and Discard stay in reach at the panel's foot while the rows scroll; a field focused by Tab scrolls clear of them. */
 .map-drafting-panel { scroll-padding-block-end: calc(6 * var(--sp-7)); }

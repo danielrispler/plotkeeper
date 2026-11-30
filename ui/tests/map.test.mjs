@@ -435,9 +435,9 @@ test("Draft the map's time hint grows with the scan's part count", () => {
   for (const [parts, hint] of cases) assert.equal(draftTime(parts), hint, String(parts));
 });
 
-test("a Map draft's part stands where its latest group does, a zone where the zone group does, and the progress line counts the parts and adds the zones' item", () => {
-  const group = (parts, state, redraft = false, zones = []) => ({ parts, zones, state, why: null, redraft });
-  const verdict = (id, flag) => ({ id: `part:${id}/purpose`, verdict: flag, why: "", cites: [], flagged: flag !== "supported" });
+test("a Map draft's part stands where its latest group not set aside does, a zone where the zone group does, and the progress line counts the parts and adds the zones' item", () => {
+  const group = (parts, state, redraft = false, zones = [], undone = false) => ({ parts, zones, state, why: null, redraft, undone });
+  const verdict = (id, flag) => ({ id: `part:${id}/purpose`, verdict: flag, why: "", summary: null, cites: [], flagged: flag !== "supported" });
   // (groups, verdicts, each part's stage, the progress line, zone web's stage): a redraft is the part's latest group, so it stands as that
   // group does; the zone group (#855) holds no part, so a part never stands as it does, and while it is not done the line adds its item.
   /** @type {[ReturnType<typeof group>[], Record<string, ReturnType<typeof verdict>>, string[], string, string?][]} */
@@ -447,6 +447,8 @@ test("a Map draft's part stands where its latest group does, a zone where the zo
     [[group(["a", "b"], "done"), group(["c"], "reviewer-failed")], { a: verdict("a", "overreach"), b: verdict("b", "supported") }, ["flagged", "checked", "reviewer-failed"], "2 of 3 parts checked · 1 failed"],
     [[group(["a", "b", "c"], "done"), group(["b"], "writing", true)], { a: verdict("a", "supported"), c: verdict("c", "supported") }, ["checked", "redrafting", "checked"], "2 of 3 parts checked · 1 being written"],
     [[group(["a", "b", "c"], "done")], { a: verdict("a", "supported"), b: verdict("b", "supported"), c: verdict("c", "contradicted") }, ["checked", "checked", "flagged"], "3 of 3 parts checked"],
+    // A redraft that failed is set aside: c stands as its first group does, flagged.
+    [[group(["a", "b", "c"], "done"), group(["c"], "writer-failed", true, [], true)], { a: verdict("a", "supported"), b: verdict("b", "supported"), c: verdict("c", "contradicted") }, ["checked", "checked", "flagged"], "3 of 3 parts checked"],
     [[group(["a", "b"], "done"), group(["c"], "writing"), group([], "waiting", false, ["web"])], { a: verdict("a", "supported"), b: verdict("b", "supported") }, ["checked", "checked", "writing"], "2 of 3 parts checked · 1 being written · zones wait for their parts", "waiting"],
     [[group(["a", "b"], "done"), group(["c"], "writer-failed"), group([], "waiting", false, ["web"])], { a: verdict("a", "supported"), b: verdict("b", "supported") }, ["checked", "checked", "writer-failed"], "2 of 3 parts checked · 1 failed · zones wait for their parts", "waiting"],
     [[group(["a", "b", "c"], "checking"), group([], "writing", false, ["web"])], {}, ["checking", "checking", "checking"], "0 of 3 parts checked · 3 being checked · zones being written", "writing"],
@@ -457,7 +459,7 @@ test("a Map draft's part stands where its latest group does, a zone where the zo
     [[group(["a", "b", "c"], "done"), group([], "done", false, ["web"])], { a: verdict("a", "supported"), b: verdict("b", "supported"), c: verdict("c", "supported"), web: { ...verdict("web", "overreach"), id: "zone:web/purpose" } }, ["checked", "checked", "checked"], "3 of 3 parts checked", "flagged"],
   ];
   for (const [groups, verdicts, stages, line, zone] of cases) {
-    const draft = { map: "", groups, verdicts, not_written: [], ready: false, path: "/w/app/system-map.json", pr_muted: null };
+    const draft = { map: "", groups, verdicts, rewritten: {}, settled: [], not_written: [], ready: false, path: "/w/app/system-map.json", pr_muted: null };
     assert.deepEqual(["a", "b", "c"].map((id) => partStage(draft, id)), stages, JSON.stringify(groups));
     assert.equal(draftProgress(draft, ["a", "b", "c"]), line, JSON.stringify(groups));
     if (zone) assert.equal(partStage(draft, "web"), zone, JSON.stringify(groups));

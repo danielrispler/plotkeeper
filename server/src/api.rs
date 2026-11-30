@@ -182,9 +182,12 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
         "map_draft_retry" => res(app
             .drafts
             .retry(&arg::<String>(a, "project")?, arg(a, "group")?)),
-        "map_draft_redraft" => res(app
+        "map_draft_undo" => res(app
             .drafts
-            .redraft(&arg::<String>(a, "project")?, &arg::<String>(a, "part")?)),
+            .undo(&arg::<String>(a, "project")?, &arg::<String>(a, "part")?)),
+        "map_draft_keep" => res(app
+            .drafts
+            .keep(&arg::<String>(a, "project")?, &arg::<String>(a, "part")?)),
         "map_draft_edit" => res(app.drafts.edit(
             &arg::<String>(a, "project")?,
             &arg::<String>(a, "part")?,

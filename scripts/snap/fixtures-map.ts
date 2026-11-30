@@ -1505,10 +1505,10 @@ const written: Record<string, { name: string; caption: string; purpose: string }
 const draftOf = (landed: string[], extra: Partial<MapDraft> = {}, edits: Record<string, Record<string, string>> = {}): MapDraft => {
   const map = JSON.parse(mapScanOf().map);
   for (const part of map.parts) Object.assign(part, landed.includes(part.id) ? written[part.id] : {}, edits[part.id] ?? {});
-  return { map: JSON.stringify(map), groups: [], verdicts: {}, not_written: [], ready: false, path: "/w/plotkeeper/system-map.json", pr_muted: null, ...extra };
+  return { map: JSON.stringify(map), groups: [], verdicts: {}, rewritten: {}, settled: [], not_written: [], ready: false, path: "/w/plotkeeper/system-map.json", pr_muted: null, ...extra };
 };
-export const group = (parts: string[], state: MapDraftState, why: string | null = null, redraft = false) => ({ parts, zones: [], state, why, redraft });
-export const verdict = (id: string, flag: MapReviewItem["verdict"] = "supported", why = "", cites: string[] = []): MapReviewItem => ({ id: `part:${id}/purpose`, verdict: flag, why, cites, flagged: flag !== "supported" });
+export const group = (parts: string[], state: MapDraftState, why: string | null = null, redraft = false, undone = false) => ({ parts, zones: [], state, why, redraft, undone });
+export const verdict = (id: string, flag: MapReviewItem["verdict"] = "supported", why = "", cites: string[] = [], summary: string | null = null): MapReviewItem => ({ id: `part:${id}/purpose`, verdict: flag, why, summary, cites, flagged: flag !== "supported" });
 const checked = { app: verdict("app"), lib: verdict("lib") };
 const flagged = { ...checked, cli: verdict("cli", "overreach", "It parses the flags, but the app is started by src/app/main.ts, not here.", ["src/cli/args.ts:12-30", "src/app/main.ts:4-9"]) };
 // The review screen: every reviewer answered, Cli's purpose flagged.
@@ -1529,12 +1529,17 @@ const draftHarness = `
     };
     const sentOf = (command) => sent.filter(([c]) => c === command).map(([, args]) => args);
     const card = (id) => document.querySelector('#map .map-drafting-part[data-id="' + id + '"]');
-    // A part's editor opens on a press of its row, as a person opens it.
+    // A part opens on a press of its header, and its fields on a press of its Edit, as a person opens them; a part being written offers no Edit.
+    const openCard = (id) => {
+      const item = card(id)?.querySelector("details");
+      if (item && !item.open) item.querySelector("summary").click();
+    };
     const field = (id, name) => {
-      if (!card(id)?.querySelector(".map-drafting-editor")) card(id)?.querySelector(".pr-row")?.click();
+      openCard(id);
+      if (!card(id)?.querySelector("[name]")) card(id)?.querySelector('[data-key="draft edit ' + id + '"], [data-key="draft fix ' + id + '"]')?.click();
       return card(id)?.querySelector('[name="' + name + '"]');
     };
-    const tierOf = (id) => (field(id, "name"), card(id)?.querySelector('[aria-pressed="true"][data-tier]')?.dataset.tier);
+    const tierOf = (id) => (openCard(id), card(id)?.querySelector('[aria-pressed="true"][data-tier]')?.dataset.tier);
     const plate = (id) => document.querySelector('#map .map-drafting .plate[data-id="' + id + '"]');
     const button = (root, words) => [...(root?.querySelectorAll("button") ?? [])].find((b) => b.textContent === words);
     const accept = () => document.querySelector('#map .map-drafting-panel [data-key="draft accept"]');
@@ -1570,7 +1575,7 @@ export const mapDraftSteps = (): Fixture =>
     if (!document.getElementById("map-legend").hidden) log("snap:fail the map's legend shows on the Map draft");
     const states = () => ["app", "cli", "lib"].map((id) => plate(id)?.querySelector(".plate-state")?.textContent ?? "none");
     if (JSON.stringify(states()) !== JSON.stringify(["Being written…", "Being written…", "Being written…"])) log("snap:fail the plates being written say " + JSON.stringify(states()));
-    if (!field("app", "name")?.readOnly) log("snap:fail a part being written can be edited");
+    if (field("app", "name")) log("snap:fail a part being written can be edited");
     if (accept()?.getAttribute("aria-disabled") !== "true") log("snap:fail Accept is not locked while the parts are written");
     const appPlate = plate("app");
     // App's group lands, being checked; Lib's writer failed.
@@ -1634,62 +1639,89 @@ export const mapDrafting = (): Fixture =>
     map_draft: draftOf(["app", "cli"], { groups: [group(["app"], "done"), group(["cli"], "checking"), group(["lib"], "writer-failed", "The writer hit the rate limit; it will retry after Resume.")], verdicts: { app: verdict("app") } }),
   });
 /**
- * The review screen (#753, stories 19 and 21): Cli's flagged purpose shows its verdict, its reason and the lines it cites, without locking
- * Accept; every part starts Interface, with the Core line and a tier picker on each part.
+ * The review screen (#753, stories 19 and 21) after the redraft round: Cli's purpose, still flagged, opens by itself with "Needs review", why
+ * in a line and Edit before Keep Current, without locking Accept; a supported purpose has no box. Every part starts Interface, with a tier
+ * picker in each part.
  */
 export const mapDraftReview = (): Fixture =>
   mapBaseOf(`
     const screen = document.querySelector("#map .map-scan.map-drafting");
     if (!screen) return log("snap:fail no Map draft: " + document.getElementById("map-body").textContent.replace(/\\s+/g, " ").slice(0, 200));
-    screen.querySelector('.map-drafting-part[data-id="cli"] .pr-row').click();
-    const flag = screen.querySelector('.map-drafting-part[data-id="cli"] .map-drafting-flag');
-    if (!flag?.textContent.includes("overreach") || !flag.textContent.includes("not here") || !flag.textContent.includes("src/cli/args.ts:12-30") || !flag.textContent.includes("src/app/main.ts:4-9")) log("snap:fail Cli's flag says " + flag?.textContent);
-    if (screen.querySelector('.map-drafting-part[data-id="app"] .map-drafting-flag')) log("snap:fail a supported purpose shows a flag");
+    const item = (id) => screen.querySelector('.map-drafting-part[data-id="' + id + '"] details');
+    const open = ["app", "cli", "lib"].map((id) => item(id)?.open);
+    if (JSON.stringify(open) !== "[false,true,false]") log("snap:fail the part needing review does not open alone: " + JSON.stringify(open));
+    if (!item("cli")?.querySelector("summary")?.textContent.includes("Needs review")) log("snap:fail Cli's header does not say it needs review");
+    const box = item("cli")?.querySelector(".map-drafting-box.review");
+    if (!box?.textContent.includes("Why: It parses the flags") || !box.querySelector(".map-drafting-why.clamp")) log("snap:fail Cli's box says " + box?.textContent);
+    const choices = [...(box?.querySelectorAll(".map-drafting-choices button") ?? [])].map((b) => b.textContent);
+    if (JSON.stringify(choices) !== JSON.stringify(["Edit", "Keep Current"])) log("snap:fail Cli's box offers " + JSON.stringify(choices));
+    if (item("app")?.querySelector(".map-drafting-box")) log("snap:fail a supported purpose shows a box");
     if (!screen.querySelector('.plate[data-id="cli"]')?.classList.contains("flagged")) log("snap:fail Cli's plate is not marked flagged");
-    for (const row of screen.querySelectorAll(".map-drafting-part .pr-row")) row.click();
+    for (const each of screen.querySelectorAll(".map-drafting-part details:not([open]) > summary")) each.click();
     const tiers = [...screen.querySelectorAll('[role="group"] [aria-pressed="true"][data-tier]')].map((pick) => pick.dataset.tier);
     if (JSON.stringify(tiers) !== JSON.stringify(["interface", "interface", "interface"])) log("snap:fail the tiers start as " + JSON.stringify(tiers));
     const offered = [...screen.querySelector('.map-drafting-tiers').querySelectorAll("[data-tier]")].map((o) => o.textContent);
     if (JSON.stringify(offered) !== JSON.stringify(["Core", "Interface", "Black box"])) log("snap:fail a tier picker offers " + JSON.stringify(offered));
     const accept = screen.querySelector('[data-key="draft accept"]');
     if (!accept || accept.hasAttribute("aria-disabled")) log("snap:fail a flag locks Accept");
-    for (const pick of screen.querySelectorAll("input, textarea, select")) if (!pick.labels?.length) log("snap:fail a field has no label: " + pick.name);
-    // The picture shows the flag: the panel scrolls to it.
-    flag.scrollIntoView({ block: "center" });
+    // The picture shows Cli's box: the other parts close again, and the panel scrolls to it.
+    for (const id of ["app", "lib"]) item(id).querySelector("summary").click();
+    box?.scrollIntoView({ block: "center" });
     frame("on the review screen");
     checkColours("on the review screen");
     log("base ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_draft: reviewDraft });
+// After the redraft round: Cli's redraft was supported, Lib's flag stands with its one-line summary.
+const roundDraft = draftOf(["app", "cli", "lib"], {
+  groups: [group(["app"], "done"), group(["cli"], "done"), group(["lib"], "done"), group(["cli"], "done", null, true), group(["lib"], "done", null, true)],
+  verdicts: { app: verdict("app"), cli: verdict("cli"), lib: verdict("lib", "overreach", "It says one file a record, but src/store/day.ts groups the records by day.", ["src/store/day.ts:20-44"], "Records are grouped by day, not one file each.") },
+  rewritten: { cli: { before: "Parses the flags and starts the app.", why: "It parses the flags, but src/app/main.ts starts the app.", summary: "The app is started elsewhere." } },
+  ready: true,
+});
 /**
- * Redraft this part and Discard (#753, stories 20 and 22), from a Map draft kept across a restart: Redraft relocks Accept until that part's
- * reviewer answers, its plate being redrafted and its Redraft muted meanwhile; Discard asks first, then returns to the scan.
+ * The redraft round's two outcomes and Discard (#753, story 22), from a Map draft kept across a restart: Cli, rewritten after check, says so
+ * quietly, and opened shows why, the text before and Undo, which sends its part; Lib, still flagged, opens by itself, and Keep Current settles
+ * it, its plate then saying the person reviewed it. Edit on a flag opens the part's fields, its purpose focused. Discard asks first, then
+ * returns to the scan.
  */
-export const mapDraftRedraft = (): Fixture =>
+export const mapDraftRound = (): Fixture =>
   mapOpened(`
     ${draftHarness}
     if (!document.querySelector("#map .map-drafting")) return log("snap:fail a kept Map draft does not show on open: " + document.getElementById("map-body").textContent.replace(/\\s+/g, " ").slice(0, 200));
-    if (accept()?.hasAttribute("aria-disabled")) log("snap:fail Accept is locked on a checked draft");
-    field("cli", "name");
-    button(card("cli"), "Redraft")?.click();
+    const item = (id) => card(id)?.querySelector("details");
+    if (!item("lib")?.open || item("cli")?.open) log("snap:fail Lib, needing review, does not open alone");
+    const heads = ["cli", "lib"].map((id) => item(id)?.querySelector(".map-drafting-line")?.textContent);
+    if (!heads[0]?.endsWith("Rewritten after check") || !heads[1]?.endsWith("Needs review")) log("snap:fail the headers say " + JSON.stringify(heads));
+    const count = document.querySelector("#map .map-drafting-panel .pr-section .pr-count")?.textContent;
+    if (count !== "1 rewritten · 1 to review") log("snap:fail the Parts count says " + JSON.stringify(count));
+    if (!item("lib")?.querySelector(".map-drafting-box.review")?.textContent.includes("Why: Records are grouped by day, not one file each.")) log("snap:fail Lib's box does not give its summary");
+    openCard("cli");
+    const rewrite = item("cli")?.querySelector(".map-drafting-box.rewritten");
+    if (!rewrite?.textContent.includes("Why: The app is started elsewhere.") || rewrite.querySelector("s")?.textContent !== "Parses the flags and starts the app.") log("snap:fail Cli's rewrite says " + rewrite?.textContent);
+    answer("map_draft_undo", ${JSON.stringify({ ...roundDraft, rewritten: {}, groups: roundDraft.groups.map((each, at) => (at === 3 ? { ...each, undone: true } : each)) })});
+    button(rewrite, "Undo")?.click();
     await wait(300);
-    if (JSON.stringify(sentOf("map_draft_redraft")) !== JSON.stringify([{ project: "/w/plotkeeper", part: "cli" }])) log("snap:fail Redraft sent " + JSON.stringify(sentOf("map_draft_redraft")));
-    if (accept()?.getAttribute("aria-disabled") !== "true") log("snap:fail Accept stays unlocked after Redraft this part");
-    if (plate("cli")?.querySelector(".plate-state")?.textContent !== "Being redrafted…") log("snap:fail Cli's plate says " + plate("cli")?.textContent);
-    if (button(card("cli"), "Redraft")?.getAttribute("aria-disabled") !== "true") log("snap:fail Redraft is not muted while the part is redrafted");
-    await land(${JSON.stringify(draftOf(["app", "cli", "lib"], { groups: [group(["app"], "done"), group(["cli"], "done"), group(["lib"], "done"), group(["cli"], "checking", null, true)], verdicts: checked }))});
-    if (accept()?.getAttribute("aria-disabled") !== "true") log("snap:fail Accept unlocked before the redrafted part was checked");
-    await land(${JSON.stringify(draftOf(["app", "cli", "lib"], { groups: [group(["app"], "done"), group(["cli"], "done"), group(["lib"], "done"), group(["cli"], "done", null, true)], verdicts: { ...checked, cli: verdict("cli") }, ready: true }))});
-    if (accept()?.hasAttribute("aria-disabled")) log("snap:fail Accept stays locked once the redrafted part was checked");
+    if (JSON.stringify(sentOf("map_draft_undo")) !== JSON.stringify([{ project: "/w/plotkeeper", part: "cli" }])) log("snap:fail Undo sent " + JSON.stringify(sentOf("map_draft_undo")));
+    answer("map_draft_keep", ${JSON.stringify({ ...roundDraft, settled: ["lib"] })});
+    button(item("lib")?.querySelector(".map-drafting-box"), "Keep Current")?.click();
+    await wait(300);
+    if (JSON.stringify(sentOf("map_draft_keep")) !== JSON.stringify([{ project: "/w/plotkeeper", part: "lib" }])) log("snap:fail Keep Current sent " + JSON.stringify(sentOf("map_draft_keep")));
+    if (item("lib")?.querySelector(".map-drafting-box.review") || item("lib")?.textContent.includes("Needs review")) log("snap:fail Lib still asks after Keep Current");
+    if (plate("lib")?.querySelector(".plate-state")?.textContent !== "Reviewed by you") log("snap:fail Lib's plate says " + plate("lib")?.textContent);
+    await land(${JSON.stringify(roundDraft)});
+    button(item("lib")?.querySelector(".map-drafting-box"), "Edit")?.click();
+    if (document.activeElement !== card("lib")?.querySelector('[name="purpose"]')) log("snap:fail Edit did not open Lib's purpose");
+    if (!card("lib")?.querySelector('[name="name"]') || !card("lib")?.querySelector('[name="caption"]')) log("snap:fail Edit did not open Lib's name and caption");
+    for (const pick of document.querySelectorAll("#map .map-drafting input, #map .map-drafting textarea")) if (!pick.labels?.length) log("snap:fail a field has no label: " + pick.name);
     answer("map_draft", null);
     ${confirmFirst(`button(document.querySelector("#map .map-drafting-panel"), "Discard")?.click()`, "map_draft_discard", "Discard draft", ["Map draft"])}
     await wait(300);
     const back = document.querySelector("#map .map-scan");
     if (!back || back.classList.contains("map-drafting") || !back.querySelector(".plate.draft")) log("snap:fail Discard did not return to the scan: " + document.getElementById("map-body").textContent.replace(/\\s+/g, " ").slice(0, 200));
-    log("draft redraft ok");`, {
+    log("draft round ok");`, {
     map_state: mapState({ status: "none", source: null, from: null }),
-    map_draft: reviewDraft,
-    map_draft_redraft: draftOf(["app", "cli", "lib"], { groups: [group(["app"], "done"), group(["cli"], "done"), group(["lib"], "done"), group(["cli"], "writing", null, true)], verdicts: checked }),
+    map_draft: roundDraft,
     budget: 9000,
-    snapDone: "draft redraft ok",
+    snapDone: "draft round ok",
   });
 // The Map draft of the scan with Lib split (spec #855, "The Map draft's panel and canvas"): App and Cli at the top level, the zone Lib of Lib,
 // Core and Net. Its two writer groups come first, then the zone group, at index 2. `zonedDraftOf` is a draft whose map shows the texts of
@@ -1703,9 +1735,9 @@ const zonedWritten: Record<string, { name?: string; caption: string; purpose: st
 const zonedDraftOf = (landed: string[], extra: Partial<MapDraft> = {}, edits: Record<string, Record<string, string>> = {}): MapDraft => {
   const map = structuredClone(zonedSkeleton);
   for (const item of [...map.parts, ...map.zones]) Object.assign(item, landed.includes(item.id) ? zonedWritten[item.id] : {}, edits[item.id] ?? {});
-  return { map: JSON.stringify(map), groups: [], verdicts: {}, not_written: [], ready: false, path: "/w/plotkeeper/system-map.json", pr_muted: null, ...extra };
+  return { map: JSON.stringify(map), groups: [], verdicts: {}, rewritten: {}, settled: [], not_written: [], ready: false, path: "/w/plotkeeper/system-map.json", pr_muted: null, ...extra };
 };
-const zoneGroups = (writers: MapDraftState, zone: MapDraftState, why: string | null = null) => [group(["app", "cli"], writers), group(["lib", "core", "net"], writers), { parts: [], zones: ["src-lib"], state: zone, why, redraft: false }];
+const zoneGroups = (writers: MapDraftState, zone: MapDraftState, why: string | null = null) => [group(["app", "cli"], writers), group(["lib", "core", "net"], writers), { parts: [], zones: ["src-lib"], state: zone, why, redraft: false, undone: false }];
 const zonedParts = ["app", "cli", "lib", "core", "net"];
 const partsChecked = Object.fromEntries(zonedParts.map((id) => [id, verdict(id)]));
 const zoneVerdict = (flag: MapReviewItem["verdict"] = "supported", why = "", cites: string[] = []) => ({ ...verdict("src-lib", flag, why, cites), id: "zone:src-lib/purpose" });
@@ -1730,10 +1762,10 @@ export const mapDraftZoneSteps = (): Fixture =>
     if (!zoneCard()) return log("snap:fail no zone card: " + document.getElementById("map-body").textContent.replace(/\\s+/g, " ").slice(0, 200));
     const order = [...document.querySelectorAll("#map .map-drafting-part")].map((each) => each.dataset.id);
     if (JSON.stringify(order) !== JSON.stringify(["app", "cli", "src-lib", "lib", "core", "net"])) log("snap:fail the cards come in the order " + JSON.stringify(order));
-    if (zoneCard().querySelector("select") || button(zoneCard(), "Redraft")) log("snap:fail the zone's card offers a tier or Redraft");
-    const readOnly = () => ["name", "caption", "purpose"].map((name) => field("src-lib", name)?.readOnly);
+    if (zoneCard().querySelector(".map-drafting-tiers") || button(zoneCard(), "Undo")) log("snap:fail the zone's card offers a tier or Undo");
+    const readOnly = () => ["name", "caption", "purpose"].map((name) => field("src-lib", name)?.readOnly ?? "no field");
     if (JSON.stringify(stages()) !== JSON.stringify(["Waits for its parts", "Waits for its parts"])) log("snap:fail a waiting zone says " + JSON.stringify(stages()));
-    if (JSON.stringify(readOnly()) !== "[true,true,true]") log("snap:fail a waiting zone's fields can be edited: " + JSON.stringify(readOnly()));
+    if (JSON.stringify(readOnly()) !== '["no field","no field","no field"]') log("snap:fail a waiting zone's fields can be edited: " + JSON.stringify(readOnly()));
     if (progress() !== "0 of 5 parts checked · 5 being written · zones wait for their parts") log("snap:fail the progress line says " + JSON.stringify(progress()));
     if (hintText(accept()) !== "Accept unlocks once a reviewer has checked every part and zone") log("snap:fail locked Accept says " + JSON.stringify(hintText(accept())));
     const [cardNode, frameNode] = [zoneCard(), zoneFrame()];
@@ -1744,7 +1776,7 @@ export const mapDraftZoneSteps = (): Fixture =>
     await land(${JSON.stringify(zonedDraftOf(zonedParts, { groups: zoneGroups("checking", "writing") }))});
     kept("when its writer started");
     if (JSON.stringify(stages()) !== JSON.stringify(["Being written…", "Being written…"])) log("snap:fail a zone being written says " + JSON.stringify(stages()));
-    if (JSON.stringify(readOnly()) !== "[true,true,true]") log("snap:fail a zone being written can be edited: " + JSON.stringify(readOnly()));
+    if (JSON.stringify(readOnly()) !== '["no field","no field","no field"]') log("snap:fail a zone being written can be edited: " + JSON.stringify(readOnly()));
     if (progress() !== "0 of 5 parts checked · 5 being checked · zones being written") log("snap:fail the progress line says " + JSON.stringify(progress()));
     await land(${JSON.stringify(zonedDraftOf([...zonedParts, "src-lib"], { groups: zoneGroups("done", "checking"), verdicts: partsChecked }))});
     kept("when its text landed");
@@ -1772,13 +1804,15 @@ export const mapDraftZoneSteps = (): Fixture =>
     // The frame's header goes to the zone's card.
     caption.blur();
     zoneFrame()?.querySelector(".zone-head .plate-open")?.click();
-    if (document.activeElement !== field("src-lib", "name")) log("snap:fail the frame's header did not go to the zone's name");
+    if (document.activeElement !== zoneCard()?.querySelector("summary")) log("snap:fail the frame's header did not go to the zone's card");
+    // Done closes the zone's fields, so its flag's box shows.
+    button(zoneCard(), "Done")?.click();
     await land(${JSON.stringify(zonedDraftOf([...zonedParts, "src-lib"], { groups: zoneGroups("done", "done"), verdicts: { ...partsChecked, "src-lib": zoneVerdict("overreach", "Its parts keep and sync records; nothing in them talks to the server's accounts.", ["src/lib/net/sync.ts:4-20"]) }, ready: true }, { "src-lib": { caption: "The records and their sync" } }))});
     kept("when its flag came");
     if (JSON.stringify(stages()) !== JSON.stringify(["Flagged: overreach", "Flagged: overreach"])) log("snap:fail a flagged zone says " + JSON.stringify(stages()));
     if (!zoneFrame()?.querySelector(".zone-head")?.classList.contains("flagged")) log("snap:fail the flagged zone's header is not marked");
-    const flag = zoneCard()?.querySelector(".map-drafting-flag");
-    if (!flag?.textContent.includes("overreach") || !flag.textContent.includes("accounts") || !flag.textContent.includes("src/lib/net/sync.ts:4-20")) log("snap:fail the zone's flag says " + flag?.textContent);
+    const flag = zoneCard()?.querySelector(".map-drafting-box.review");
+    if (!flag?.textContent.includes("accounts") || !zoneCard()?.querySelector("summary")?.textContent.includes("Needs review")) log("snap:fail the zone's flag says " + flag?.textContent);
     if (accept()?.hasAttribute("aria-disabled")) log("snap:fail a zone's flag locks Accept");
     for (const pick of document.querySelectorAll("#map .map-drafting input, #map .map-drafting textarea, #map .map-drafting select")) if (!pick.labels?.length) log("snap:fail a field has no label: " + pick.name);
     // The picture shows the zone's card with its flag.
