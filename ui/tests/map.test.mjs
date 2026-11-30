@@ -803,6 +803,6 @@ test("a press closes the open panel unless it lands in the panel or in what work
   const press = (panel, ...inside) => pressClosesPanel(panel, (selector) => inside.includes(selector));
   assert.equal(press(story("s1")), true); // the map's background, or any other place
   assert.equal(press(null), false); // nothing to close
-  for (const kept of ["#map-panel", "#map-sheet", "#map-drawer", ".list", "#hints", "[popover]", "dialog", "header"])
+  for (const kept of ["#map-panel", "#map-side", "#map-tray", "#map-brief", "#map-pre-flight", "#map-micro-world", "#map-patch-review", ".toasts", ".list", "#hints", "[popover]", "dialog", "header"])
     assert.equal(press(story("s1"), kept), false, kept);
 });
