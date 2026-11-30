@@ -36,7 +36,9 @@ pub(crate) fn scratch(label: &str) -> PathBuf {
 pub(crate) fn hook(home: &Path) -> Command {
     no_xdg();
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_plotkeeper-hook"));
-    cmd.env("HOME", home).env_remove("XDG_DATA_HOME");
+    cmd.env("HOME", home)
+        .env("USERPROFILE", home)
+        .env_remove("XDG_DATA_HOME");
     for (_, name) in studio_hook::TERMINAL_VARS {
         cmd.env_remove(name);
     }

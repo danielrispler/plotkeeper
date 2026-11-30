@@ -9,8 +9,6 @@ autotests = false
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-# The API-key writers' HTTP path: a blocking client, so the server pulls in no async runtime.
-ureq = { version = "2.12", default-features = false, features = ["tls"] }
 similar = "3"
 studio-core = { path = "../core" }
 # The one runner of `git` and `gh`.
@@ -19,6 +17,14 @@ studio-workbench = { path = "../workbench" }
 studio-hook = { path = "../hook" }
 # The brief's facts place a PR's files by the map.
 studio-system-map = { path = "../system-map" }
+
+# The API-key writers' HTTP path: a blocking client, so the server pulls in no async runtime.
+# Windows builds it without `tls`, which pulls in `ring` (spec #936): the writers' `https` calls are refused there.
+[target.'cfg(not(windows))'.dependencies]
+ureq = { version = "2.12", default-features = false, features = ["tls"] }
+
+[target.'cfg(windows)'.dependencies]
+ureq = { version = "2.12", default-features = false }
 
 [dev-dependencies]
 studio-test-support = { path = "../test-support" }

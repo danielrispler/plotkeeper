@@ -142,6 +142,7 @@ esac"#,
         let mut child = Command::new(self.tools.join("plotkeeper"))
             .args(args)
             .env("HOME", &self.home)
+            .env("USERPROFILE", &self.home)
             .env_remove("XDG_DATA_HOME")
             .env("PATH", format!("{}:/usr/bin:/bin", self.tools.display()))
             .env("PLOTKEEPER_NO_BROWSER", "1")
@@ -172,6 +173,7 @@ esac"#,
         command
             .current_dir(&self.home)
             .env("HOME", &self.home)
+            .env("USERPROFILE", &self.home)
             .env_remove("XDG_DATA_HOME")
             .env("PATH", format!("{}:/usr/bin:/bin", self.tools.display()))
             .env("PLOTKEEPER_NO_BROWSER", "1")
@@ -1347,7 +1349,7 @@ fn no_line_of_zshrc_but_the_removed_ones_is_kept_in_the_data_folder() {
 /// Off macOS the archived app cannot have left a `~/.zshrc` line: install and uninstall neither read nor rewrite the
 /// file, and keep no backup of it (#701).
 #[test]
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
 fn off_macos_install_and_uninstall_leave_zshrc_alone_and_back_nothing_up() {
     let machine = Machine::new(true, true);
     legacy(&machine, FALINKS_LINE);

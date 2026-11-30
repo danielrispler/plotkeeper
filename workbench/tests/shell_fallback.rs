@@ -21,6 +21,7 @@ fn with_shell_unset_gh_is_found_through_bin_sh() {
     unsafe {
         std::env::remove_var("SHELL");
         std::env::set_var("HOME", home.path());
+        std::env::set_var("USERPROFILE", home.path());
     }
     assert_eq!(gh_path(), gh.to_str().unwrap());
 }

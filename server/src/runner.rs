@@ -172,7 +172,7 @@ exec bwrap --new-session --die-with-parent --unshare-net --ro-bind / / --dev /de
 fn sandbox_check() -> Vec<String> {
     #[cfg(target_os = "macos")]
     let check = SANDBOX_CHECK.as_slice();
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
     let check = BWRAP_CHECK.as_slice();
     check.iter().map(|word| (*word).to_string()).collect()
 }
@@ -711,7 +711,7 @@ fn started(pid: u32) -> Option<String> {
     (read == size).then(|| format!("{}.{:06}", info.pbi_start_tvsec, info.pbi_start_tvusec))
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
 fn started(pid: u32) -> Option<String> {
     let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
     // The name, in parentheses, may hold spaces and parentheses: the fields are read after its last `)`. The start time is
@@ -1006,7 +1006,7 @@ fn booted() -> Option<SystemTime> {
 }
 
 /// When the machine booted, from `/proc/stat`'s `btime`; none when it does not read.
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
 fn booted() -> Option<SystemTime> {
     let stat = fs::read_to_string("/proc/stat").ok()?;
     let secs = stat.lines().find_map(|line| line.strip_prefix("btime "))?;

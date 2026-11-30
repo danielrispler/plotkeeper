@@ -66,19 +66,24 @@ fn write_whole(file: &Path, text: &str) {
 /// filesystems. Never a symbolic link: on Linux the process's own path would read as the test
 /// binary's.
 fn place(file: &Path) {
+    place_with(file, |exe, file| fs::hard_link(exe, file));
+}
+
+/// [`place`] with `link` as the way to link: any error of it but "already there" falls back to a copy, since a
+/// hard link fails in more ways than crossing devices (the runners' `D:` drive on Windows is ReFS).
+fn place_with(file: &Path, link: impl Fn(&Path, &Path) -> std::io::Result<()>) {
     let exe = std::env::current_exe().unwrap();
-    match fs::hard_link(&exe, file) {
+    match link(&exe, file) {
         Ok(()) => {}
         // Another call made it first. Copying onto it would write onto the test binary itself.
         Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
-        Err(e) if e.kind() == ErrorKind::CrossesDevices => {
+        Err(_) => {
             // Copy under a temporary name, close it, and rename it into place: a file still open
             // for writing makes starting it fail with "Text file busy" on Linux.
             let temp = temp_beside(file);
             fs::copy(&exe, &temp).unwrap();
             fs::rename(&temp, file).unwrap();
         }
-        Err(e) => panic!("cannot place the fake at {}: {e}", file.display()),
     }
 }
 
@@ -167,4 +172,40 @@ fn act_as_a_fake_when_started_as_one() {
         .ok();
     std::thread::sleep(Duration::from_millis(spec["wait_ms"].as_u64().unwrap()));
     std::process::exit(spec["code"].as_i64().unwrap() as i32);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::place_with;
+    use std::io::{Error, ErrorKind};
+
+    /// A hard link that fails for any reason but "already there" leaves a copy of the test binary.
+    #[test]
+    fn a_failed_link_of_any_kind_falls_back_to_a_copy() {
+        for kind in [
+            ErrorKind::CrossesDevices,
+            ErrorKind::PermissionDenied,
+            ErrorKind::Unsupported,
+            ErrorKind::Other,
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let file = dir.path().join("fake");
+            place_with(&file, |_, _| Err(Error::from(kind)));
+            let exe = std::env::current_exe().unwrap();
+            assert_eq!(
+                std::fs::metadata(&file).unwrap().len(),
+                std::fs::metadata(exe).unwrap().len(),
+                "{kind:?}"
+            );
+        }
+    }
+
+    /// A file another call placed first is left as it is.
+    #[test]
+    fn a_link_that_finds_the_file_there_copies_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("fake");
+        place_with(&file, |_, _| Err(Error::from(ErrorKind::AlreadyExists)));
+        assert!(!file.exists());
+    }
 }

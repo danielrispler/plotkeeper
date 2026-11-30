@@ -778,7 +778,7 @@ impl ApiKeys for SecretTool {
 pub fn os_keys() -> std::sync::Arc<dyn ApiKeys> {
     #[cfg(target_os = "macos")]
     let keys = std::sync::Arc::new(Keychain::default());
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
     let keys = std::sync::Arc::new(SecretTool::default());
     keys
 }
