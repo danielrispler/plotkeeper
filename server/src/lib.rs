@@ -173,6 +173,8 @@ pub struct App {
     births: staleness::Births,
     /// Where the switchboard finds the programs it starts, and the platform it runs on (`switchboard.rs`).
     pub switchboard: switchboard::Switchboard,
+    /// The issue titles asked of `gh` (`pre_flight::issue_title`), for Context mode and the rail's issue link.
+    pub issue_titles: pre_flight::IssueTitles,
 }
 
 impl App {
@@ -393,6 +395,7 @@ impl App {
             changes: Mutex::default(),
             births: Mutex::default(),
             switchboard: switchboard::Switchboard::here(),
+            issue_titles: pre_flight::IssueTitles::default(),
         })
     }
 

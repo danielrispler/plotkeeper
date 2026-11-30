@@ -108,6 +108,7 @@ export const base = {
   set_open_files_in: '{ "openFilesIn": "auto" }',
   open_in_editor: "main",
   send_guard: { passes: true, reason: null },
+  issue_title: { title: "", url: "" },
   rounds: [],
   round_reply: "",
   round_copied: "",

@@ -170,6 +170,54 @@ pub fn pre_flight_issues(project: String) -> Result<Vec<OpenIssue>, String> {
     serde_json::from_str(&text).map_err(|e| format!("gh printed no issue list: {e}"))
 }
 
+/// An issue's title and its page on GitHub, as `gh issue view` gives them: Context mode's fold and the rail's issue link (spec #967,
+/// Q29). No model summarises its body.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct IssueTitle {
+    pub title: String,
+    pub url: String,
+}
+
+/// The issue titles asked of `gh` since the start, by project and issue: each is asked once, and a failed ask is not kept.
+#[derive(Default)]
+pub struct IssueTitles(Mutex<BTreeMap<(String, u64), IssueTitle>>);
+
+impl IssueTitles {
+    /// Issue `issue`'s title in `project`: the one kept, else what `fetch` gives, kept when it gives one. No lock is held while `fetch`
+    /// runs, so two first asks may both run it.
+    pub fn get(
+        &self,
+        project: &str,
+        issue: u64,
+        fetch: impl FnOnce() -> Result<IssueTitle, String>,
+    ) -> Result<IssueTitle, String> {
+        let key = (project.to_owned(), issue);
+        if let Some(kept) = self.0.lock().unwrap().get(&key) {
+            return Ok(kept.clone());
+        }
+        let title = fetch()?;
+        self.0.lock().unwrap().insert(key, title.clone());
+        Ok(title)
+    }
+}
+
+/// `gh issue view <number> --json <fields>` in `project`, read as JSON: pre-flight's issue and Context mode's title.
+fn view_issue(project: &str, number: u64, fields: &str) -> Result<serde_json::Value, String> {
+    let text = crate::ci_laws::gh(
+        Path::new(project),
+        &["issue", "view", &number.to_string(), "--json", fields],
+    )?;
+    serde_json::from_str(&text).map_err(|e| format!("gh printed no issue: {e}"))
+}
+
+/// Issue `issue`'s title and page in `project`, asked of `gh` once and kept for the start's life (spec #967, Q29).
+pub fn issue_title(app: &App, project: String, issue: u64) -> Result<IssueTitle, String> {
+    app.issue_titles.get(&project, issue, || {
+        serde_json::from_value(view_issue(&project, issue, "title,url")?)
+            .map_err(|e| format!("gh printed no issue title: {e}"))
+    })
+}
+
 /// Runs a pre-flight of open issue `issue` or of `text`, with the PR briefs' writer and model, on the map of the default branch. The
 /// map view is told it changed. An error means Daniel picks the parts by hand.
 pub fn pre_flight_predict(
@@ -190,11 +238,7 @@ pub fn pre_flight_predict(
     let now = studio_understanding::millis();
     let pre = match (issue, text) {
         (Some(number), _) => {
-            let found: serde_json::Value = serde_json::from_str(&crate::ci_laws::gh(
-                Path::new(&project),
-                &["issue", "view", &number.to_string(), "--json", "title,body"],
-            )?)
-            .map_err(|e| format!("gh printed no issue: {e}"))?;
+            let found = view_issue(&project, number, "title,body")?;
             let input = Input::Issue {
                 number,
                 title: found["title"].as_str().unwrap_or(""),
@@ -291,6 +335,29 @@ mod tests {
                     usage: Default::default(),
                 })
         }
+    }
+
+    #[test]
+    fn an_issue_s_title_is_asked_of_gh_once_per_project_and_issue_and_a_failed_ask_is_not_kept() {
+        let titles = IssueTitles::default();
+        let asked = std::cell::Cell::new(0);
+        let title = |name: &str| IssueTitle {
+            title: name.into(),
+            url: format!("https://github.com/o/r/issues/{name}"),
+        };
+        let ask = |project: &str, issue: u64, reply: Result<IssueTitle, String>| {
+            titles.get(project, issue, || {
+                asked.set(asked.get() + 1);
+                reply
+            })
+        };
+        assert_eq!(ask("/p", 935, Ok(title("935"))), Ok(title("935")));
+        assert_eq!(ask("/p", 935, Ok(title("other"))), Ok(title("935")));
+        assert_eq!(asked.get(), 1, "the second ask is the kept title's");
+        assert_eq!(ask("/q", 935, Ok(title("q"))), Ok(title("q")));
+        assert_eq!(ask("/p", 7, Err("gh: no such issue".into())), Err("gh: no such issue".into()));
+        assert_eq!(ask("/p", 7, Ok(title("7"))), Ok(title("7")));
+        assert_eq!(asked.get(), 4);
     }
 
     #[test]

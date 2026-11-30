@@ -1185,6 +1185,13 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
             json(CatchUpOpened::Writing { writing: true }),
         ),
         (
+            "IssueTitle",
+            json(studio_server::pre_flight::IssueTitle {
+                title: "Studio: answer planning questions from the page".into(),
+                url: "https://github.com/danielrispler/plotkeeper/issues/967".into(),
+            }),
+        ),
+        (
             "OpenIssue",
             json(OpenIssue {
                 number: 374,
@@ -1347,6 +1354,7 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
             "BriefOpened",
             "CatchUpOpened",
             "OpenIssue",
+            "IssueTitle",
             "PreFlight",
             "Explored",
             "SavedProject",
