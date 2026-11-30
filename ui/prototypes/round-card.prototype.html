@@ -1,0 +1,319 @@
+<!doctype html>
+<!-- PROTOTYPE, throwaway (branch prototype/round-card): three round cards (?card=A|B|C) x three ways to give the panel
+     more room (?panel=1|2|3), on a fake map, with #989's grilling round after fix (A): Q4, asked after a subagent's
+     wake-up, joins Q1-Q3 in one round. Open the file directly; it reads ../tokens.css and nothing else. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Round card prototype</title>
+<link rel="stylesheet" href="../tokens.css">
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body { background: var(--map-bg); color: var(--fg); font: var(--size)/1.45 var(--font); overflow: hidden; }
+  button { font: inherit; color: inherit; }
+  code { font: var(--size-small) var(--mono); background: var(--raised); padding: 0 4px; border-radius: var(--radius-small); }
+
+  /* The fake map */
+  .map { position: fixed; inset: 0; background-image: radial-gradient(var(--map-dot) 1px, transparent 1px); background-size: var(--map-grid) var(--map-grid); }
+  .plate { position: absolute; width: var(--plate-w); height: var(--plate-h); background: var(--plate); border: 1px solid var(--plate-edge); border-radius: var(--radius); padding: 12px 14px; color: var(--muted); font-size: var(--size-small); }
+  .plate b { display: block; color: var(--fg); font-size: var(--size); font-weight: 500; }
+
+  /* The panel and its three ways to grow */
+  .panel { position: fixed; top: var(--inset); left: var(--inset); bottom: var(--inset); width: var(--plan-panel); display: flex; flex-direction: column;
+    background: var(--glass); backdrop-filter: blur(var(--glass-blur)); box-shadow: var(--glass-shadow); border-radius: var(--glass-radius); overflow: hidden; }
+  .panel.wide { width: var(--panel-wide); }
+  @media (prefers-reduced-motion: no-preference) { .panel { transition: width var(--glass-in) var(--glass-ease); } .panel.dragging { transition: none; } }
+  .grip { position: absolute; top: 0; right: 0; bottom: 0; width: 8px; cursor: ew-resize; touch-action: none; }
+  .grip::after { content: ""; position: absolute; top: 50%; right: 2px; width: 3px; height: 40px; translate: 0 -50%; border-radius: 2px; background: var(--edge); }
+  .grip:hover::after, .panel.dragging .grip::after { background: var(--focus); }
+  dialog.focus { width: min(960px, calc(100vw - 64px)); height: min(820px, calc(100vh - 64px)); padding: 0; border: 0; border-radius: var(--glass-radius);
+    background: var(--surface); color: var(--fg); box-shadow: var(--glass-shadow); }
+  dialog.focus[open] { display: flex; flex-direction: column; }
+  dialog.focus:modal { overscroll-behavior: contain; }
+  dialog.focus::backdrop { background: var(--backdrop); overflow: hidden; overscroll-behavior: contain; }
+
+  /* The header, cleaned: one line of title, one of state; the fixture notice lives in the ... menu */
+  .head { padding: 14px 16px 10px; border-bottom: 1px solid var(--line); }
+  .head-row { display: flex; align-items: center; gap: 8px; }
+  .head h1 { flex: 1; margin: 0; font-size: var(--size-large); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .head .meta { margin-top: 4px; display: flex; gap: 8px; align-items: center; color: var(--muted); font-size: var(--size-small); }
+  .needs { color: var(--needs-you); font-weight: 600; }
+  .icon-btn { height: var(--control); min-width: var(--control); padding: 0 8px; border: 0; border-radius: var(--radius); background: transparent; color: var(--muted); cursor: pointer; }
+  .icon-btn:hover { background: var(--hover); color: var(--fg); }
+  .icon-btn[aria-pressed="true"] { background: var(--selected); color: var(--fg); }
+  .body { flex: 1; overflow: auto; padding: 16px; scrollbar-gutter: stable; }
+  .foot { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-top: 1px solid var(--line); }
+  .foot .why-off { flex: 1; color: var(--faint); font-size: var(--size-small); }
+
+  /* Shared bits */
+  .chip { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: var(--size-xs); border: 1px solid var(--edge); color: var(--muted); }
+  .chip.product { border-color: #8fb3ff55; color: #a9c3ff; }
+  .chip.ux { border-color: #c79bff55; color: #d2b3ff; }
+  .chip.workflow { border-color: #7fd6a855; color: #9fe0bd; }
+  .chip.technical { border-color: #e0c08c55; color: #e8cc9c; }
+  .chip.new { border-color: var(--needs-you-line); color: var(--needs-you); }
+  .btn { padding: 7px 14px; border-radius: var(--radius); border: 1px solid var(--edge); background: var(--raised); cursor: pointer; font-weight: 500; }
+  .btn:hover { background: var(--pressed); }
+  .btn.primary { background: var(--fg); color: var(--bg); border-color: var(--fg); }
+  .btn.primary:hover { opacity: .9; }
+  .btn.on { outline: 2px solid var(--fg); outline-offset: 1px; }
+  .btn:disabled { opacity: .45; cursor: not-allowed; }
+  .muted { color: var(--muted); }
+  .small { font-size: var(--size-small); }
+  .ex { border-left: 2px solid var(--edge); padding: 2px 0 2px 10px; color: var(--muted); font-size: var(--size-small); }
+  .ex b { color: var(--fg); font-weight: 500; }
+  .steps { display: flex; gap: 6px; margin-bottom: 14px; }
+  .steps button { width: 26px; height: 26px; border-radius: 50%; border: 1.5px solid var(--edge); background: none; cursor: pointer; font-size: var(--size-small); }
+  .steps button.cur { border-color: var(--fg); }
+  .steps button.done { background: var(--fg); color: var(--bg); border-color: var(--fg); }
+  .lbl { font-size: var(--size-xs); letter-spacing: .06em; text-transform: uppercase; color: var(--faint); }
+  textarea { width: 100%; min-height: 64px; margin-top: 8px; padding: 8px; background: var(--bg); color: var(--fg); border: 1px solid var(--field-edge); border-radius: var(--radius); font: inherit; resize: vertical; }
+
+  /* A: the brief's card, one question at a time */
+  .a-card { display: grid; gap: 10px; }
+  .a-card h2 { margin: 0; font-size: var(--plan-title); font-weight: 600; }
+  .a-card p { margin: 0; }
+  .a-btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+  .a-rec { font-size: var(--size-small); color: var(--muted); }
+
+  /* B: options side by side, each with what happens in the example */
+  .b-q h2 { margin: 6px 0 4px; font-size: var(--plan-title); font-weight: 600; }
+  .b-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; margin-top: 14px; }
+  .b-col { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--edge); border-radius: var(--radius); background: var(--surface); }
+  .b-col.rec { border-color: var(--fg); }
+  .b-col.on { background: var(--selected); }
+  .b-col h3 { margin: 0; font-size: var(--size); font-weight: 600; display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
+  .b-col .then { font-size: var(--size-small); color: var(--muted); flex: 1; }
+  .b-col .then b { color: var(--fg); font-weight: 500; }
+  .b-col .btn { align-self: start; }
+
+  /* C: the whole round as one checklist */
+  .c-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+  .c-item { border: 1px solid var(--edge); border-radius: var(--radius); background: var(--surface); }
+  .c-row { display: grid; grid-template-columns: 22px 1fr auto; gap: 10px; align-items: center; padding: 10px 12px; }
+  .c-num { color: var(--faint); font-size: var(--size-small); }
+  .c-title { font-weight: 600; }
+  .c-title .chip { margin-left: 6px; font-weight: 400; }
+  .seg { display: inline-flex; border: 1px solid var(--edge); border-radius: var(--radius); overflow: hidden; }
+  .seg button { border: 0; background: none; padding: 5px 10px; cursor: pointer; font-size: var(--size-small); white-space: nowrap; }
+  .seg button + button { border-left: 1px solid var(--edge); }
+  .seg button[aria-pressed="true"] { background: var(--fg); color: var(--bg); }
+  .c-item details { padding: 0 12px 10px 44px; }
+  .c-item summary { cursor: pointer; color: var(--muted); font-size: var(--size-small); list-style: none; }
+  .c-item summary::before { content: "▸ "; }
+  .c-item details[open] summary::before { content: "▾ "; }
+  .c-item .c-more { display: grid; gap: 8px; margin-top: 8px; font-size: var(--size-small); }
+  @container (width < 520px) { .c-row { grid-template-columns: 22px 1fr; } .c-row .seg { grid-column: 2; } }
+  .body { container-type: inline-size; }
+
+  /* The prototype's own switcher: not part of the design */
+  .switcher { position: fixed; bottom: 14px; right: 14px; z-index: 10; display: flex; gap: 14px; align-items: center; padding: 6px 10px;
+    background: #fff; color: #111; border-radius: 999px; box-shadow: 0 6px 24px #000a; font: 12.5px/1 var(--font); }
+  .switcher button { border: 0; background: #eee; border-radius: 999px; width: 26px; height: 26px; cursor: pointer; color: #111; }
+  .switcher span { min-width: 170px; text-align: center; }
+  .switcher .state { min-width: 0; color: #555; }
+</style>
+</head>
+<body>
+<div class="map" aria-hidden="true">
+  <div class="plate" style="left:58%;top:18%"><b>ui/map-live</b>badges · lighting</div>
+  <div class="plate" style="left:62%;top:42%"><b>core/session</b>turns · helpers · workers</div>
+  <div class="plate" style="left:70%;top:66%"><b>core/studio/turn_files</b>who changed what</div>
+</div>
+<div id="host"></div>
+<div class="switcher" role="toolbar" aria-label="Prototype switcher">
+  <button type="button" data-cycle="card" data-step="-1" aria-label="Previous card">←</button>
+  <span id="card-label"></span>
+  <button type="button" data-cycle="card" data-step="1" aria-label="Next card">→</button>
+  <button type="button" data-cycle="panel" data-step="-1" aria-label="Previous panel">⇠</button>
+  <span id="panel-label"></span>
+  <button type="button" data-cycle="panel" data-step="1" aria-label="Next panel">⇢</button>
+  <span class="state" id="state"></span>
+</div>
+<script>
+// #989's round after fix (A): Q4 came in the wake-up turn and joined the open round, marked new.
+const ROUND = [
+  { title: "Do subagents light the map?", kind: ["product", "Product"],
+    dilemma: "Should “now” follow the session's own state, or any work running under it?",
+    example: "You start spec #967. Five implementers edit for an hour while you work elsewhere.",
+    rec: 0, why: "The map's job is where work happens now; (c) fails the very case behind #989.",
+    options: [
+      { name: "Subagents count", does: "A running subagent's edits badge their parts, in normal colours.", then: "<b>ui/map-live</b> and <b>core/session</b> light up, and go out as each implementer ends." },
+      { name: "Mark whole session", does: "The session counts as Running while subagents run.", then: "Lights nothing on its own (still needs (a)), and blurs “waiting on you” with “busy”." },
+      { name: "No change", does: "Hover the row to see the footprint.", then: "The map looks <b>idle the whole hour</b> while five agents change code." },
+    ] },
+  { title: "Keep the session list as is?", kind: ["ux", "UX/UI"],
+    dilemma: "Should the orchestrator's own row say it is busy, or only its nested children?",
+    example: "The row reads Your turn while its five children spin beneath it.",
+    rec: 0, why: "Accurate, and the same parent/child shape herdr and Cursor use.",
+    options: [
+      { name: "Keep it", does: "This issue changes the map only.", then: "Row says <b>Your turn</b>; the children show the work." },
+      { name: "Show as Running", does: "The orchestrator's row joins the Running group.", then: "The row claims <b>Running</b> while it waits on wake-ups; order and unseen cue drift from Claude Code." },
+    ] },
+  { title: "Footprint only when spotlit?", kind: ["ux", "UX/UI"],
+    dilemma: "Show every busy session's 7-day footprint, or only the hovered one's?",
+    example: "Three busy sessions would stack corner brackets on the same plates.",
+    rec: 0, why: "If Q1 passes, its badges already say where work happens now.",
+    options: [
+      { name: "Spotlit only", does: "Footprint stays on hover or open.", then: "Q1's badges are the signal; <b>no extra brackets</b>." },
+      { name: "Show all busy", does: "Every busy session's footprint, always.", then: "Brings back the <b>clutter #562 removed</b>." },
+    ] },
+  { title: "Own-files bug: separate ticket?", kind: ["workflow", "Workflow"], isNew: true,
+    dilemma: "Fix badges for every session now, or inside #989's spec?",
+    example: "A session's own Edit/Write files may never light a badge: they are credited to “claude”, not null.",
+    rec: 0, why: "It breaks every session's badges and needs no product choice here.",
+    options: [
+      { name: "File it now", does: "Its own bug, confirmed live first.", then: "A <b>small fix ships first</b>; #989 builds on it." },
+      { name: "Fold into #989", does: "The spec rewrites latestPaths anyway.", then: "Badges stay broken <b>until the spec ships</b>." },
+    ] },
+];
+const CARDS = { A: "Brief card", B: "Side by side", C: "Checklist" };
+const PANELS = { 1: "Drag to resize", 2: "Wide toggle", 3: "Focus dialog" };
+const picks = ROUND.map(() => null); // null: the recommendation, untouched
+const own = ROUND.map(() => "");
+let cur = 0, writing = -1, wide = false, width = null, busy = true;
+
+const params = () => new URLSearchParams(location.search);
+const card = () => (params().get("card") in CARDS ? params().get("card") : "A");
+const panel = () => (params().get("panel") in PANELS ? params().get("panel") : "1");
+function go(key, step) {
+  const keys = Object.keys(key === "card" ? CARDS : PANELS);
+  const now = key === "card" ? card() : panel();
+  const p = params(); p.set(key, keys[(keys.indexOf(now) + step + keys.length) % keys.length]);
+  history.replaceState(null, "", "?" + p); draw();
+}
+const pickOf = (i) => picks[i] ?? { option: ROUND[i].rec, default: true };
+const answered = () => picks.filter((p) => p !== null).length;
+const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+
+function choose(i, option) {
+  picks[i] = { option }; writing = -1;
+  if (card() !== "C" && i === cur && cur < ROUND.length - 1) cur++;
+  draw();
+}
+
+function header(inDialog) {
+  const p = panel();
+  const grow = p === "2" ? `<button type="button" class="icon-btn" data-act="wide" aria-pressed="${wide}" aria-label="${wide ? "Narrow" : "Widen"} the panel">${wide ? "⇤" : "⇥"}</button>`
+    : p === "3" ? `<button type="button" class="icon-btn" data-act="focus" aria-label="${inDialog ? "Back to the panel" : "Open in focus view"}">${inDialog ? "⤡" : "⤢"}</button>` : "";
+  return `<header class="head"><div class="head-row">
+      <h1 id="title">#989 · Triage issue 989</h1>${grow}
+      <button type="button" class="icon-btn" title="Open in Herdr (J)">Herdr</button>
+      <button type="button" class="icon-btn" aria-label="More: fixture notice, copy reply" title="1 developer notice: re-record the agy fixture">⋯ <span class="needs">•</span></button>
+      ${inDialog ? "" : `<button type="button" class="icon-btn" aria-label="Close">✕</button>`}
+    </div>
+    <div class="meta"><span class="chip">grilling</span><span class="needs">Needs you</span><span>· ${ROUND.length} questions · auto mode</span></div></header>`;
+}
+
+function footer() {
+  const n = ROUND.length;
+  return `<footer class="foot"><span class="why-off">${busy ? "Sends when the agent stops (busy now)" : `${answered()} of ${n} picked, the rest take the recommendation`}</span>
+    <button type="button" class="btn" data-act="copy">Copy</button>
+    <button type="button" class="btn primary" data-act="send" ${busy ? "disabled" : ""}>Send ${n} answers</button></footer>`;
+}
+
+function ownBox(i) {
+  return writing === i ? `<textarea data-own="${i}" aria-label="Your own answer to question ${i + 1}" placeholder="Your answer…">${esc(own[i])}</textarea>` : "";
+}
+
+function steps() {
+  return `<nav class="steps" aria-label="Questions">${ROUND.map((q, i) => `<button type="button" data-step-to="${i}" class="${i === cur ? "cur" : ""} ${picks[i] ? "done" : ""}" aria-current="${i === cur ? "step" : "false"}" aria-label="Question ${i + 1}${picks[i] ? ", answered" : ""}">${i + 1}</button>`).join("")}</nav>`;
+}
+
+function qHead(q, i) {
+  return `<div class="small muted"><span class="lbl">Question ${i + 1} of ${ROUND.length}</span> <span class="chip ${q.kind[0]}">${q.kind[1]}</span>${q.isNew ? ` <span class="chip new" title="Asked after a subagent finished; joined this round">new · after wake-up</span>` : ""}</div>`;
+}
+
+// A: title, one sentence, one example line, 2-3 buttons; the agent's pick is the primary.
+function cardA() {
+  const q = ROUND[cur], pick = pickOf(cur);
+  const btns = q.options.map((o, n) => `<button type="button" class="btn ${n === q.rec ? "primary" : ""} ${picks[cur]?.option === n ? "on" : ""}" data-pick="${cur}:${n}">${o.name}</button>`).join("");
+  return steps() + `<section class="a-card" aria-labelledby="qa">${qHead(q, cur)}
+    <h2 id="qa">${q.title}</h2><p>${q.dilemma}</p><p class="ex"><b>Example:</b> ${q.example}</p>
+    <div class="a-btns">${btns}<button type="button" class="btn" data-own-open="${cur}">Other…</button></div>
+    <p class="a-rec">Recommended: <b>${q.options[q.rec].name}</b>. ${q.why}${pick.default ? "" : ` · You picked <b>${q.options[pick.option].name}</b>.`}</p>
+    ${ownBox(cur)}</section>`;
+}
+
+// B: the dilemma and example on top, then each option as a column saying what happens in the example.
+function cardB() {
+  const q = ROUND[cur], pick = pickOf(cur);
+  const cols = q.options.map((o, n) => `<article class="b-col ${n === q.rec ? "rec" : ""} ${pick.option === n && !pick.default ? "on" : ""}">
+      <h3>${o.name}${n === q.rec ? ` <span class="chip">recommended</span>` : ""}</h3>
+      <div class="small">${o.does}</div><div class="then"><span class="lbl">In the example</span><br>${o.then}</div>
+      <button type="button" class="btn ${n === q.rec ? "primary" : ""}" data-pick="${cur}:${n}">${pick.option === n && !pick.default ? "Picked" : "Pick"}</button></article>`).join("");
+  return steps() + `<section class="b-q" aria-labelledby="qb">${qHead(q, cur)}<h2 id="qb">${q.title}</h2>
+    <p style="margin:0 0 10px">${q.dilemma}</p><p class="ex"><b>Example:</b> ${q.example}</p>
+    <div class="b-cols">${cols}</div>
+    <p class="small muted" style="margin-top:12px">Why ${q.options[q.rec].name}: ${q.why} <button type="button" class="icon-btn" data-own-open="${cur}">Write my own</button></p>${ownBox(cur)}</section>`;
+}
+
+// C: every question as one row with its options as a segmented control, the recommendation pre-set; the example and
+// trade-offs fold under each row.
+function cardC() {
+  const rows = ROUND.map((q, i) => {
+    const pick = pickOf(i);
+    const seg = q.options.map((o, n) => `<button type="button" aria-pressed="${pick.option === n}" data-pick="${i}:${n}">${o.name}${n === q.rec ? " ★" : ""}</button>`).join("");
+    const more = q.options.map((o) => `<div><b>${o.name}:</b> <span class="muted">${o.then}</span></div>`).join("");
+    return `<li class="c-item"><div class="c-row"><span class="c-num">${i + 1}</span>
+        <div><div class="c-title">${q.title}<span class="chip ${q.kind[0]}">${q.kind[1]}</span>${q.isNew ? `<span class="chip new">new</span>` : ""}</div><div class="small muted">${q.dilemma}</div></div>
+        <div class="seg" role="group" aria-label="Answer to question ${i + 1}">${seg}</div></div>
+        <details><summary>Example and trade-offs</summary><div class="c-more"><p class="ex" style="margin:0"><b>Example:</b> ${q.example}</p>${more}<div class="muted">★ ${q.why}</div></div></details></li>`;
+  }).join("");
+  return `<p class="small muted" style="margin:0 0 12px">★ is the agent's pick, already set. Change only what you disagree with.</p><ol class="c-list">${rows}</ol>`;
+}
+
+function inner(inDialog) {
+  const c = card();
+  return header(inDialog) + `<div class="body">${c === "A" ? cardA() : c === "B" ? cardB() : cardC()}</div>` + footer();
+}
+
+function draw() {
+  const p = panel(), focused = document.querySelector("dialog.focus")?.open;
+  const host = document.getElementById("host");
+  host.innerHTML = `<aside class="panel ${p === "2" && wide ? "wide" : ""}" aria-labelledby="title" ${p === "1" && width ? `style="width:${width}px"` : ""}>${focused ? "" : inner(false)}${p === "1" ? `<div class="grip" role="separator" aria-orientation="vertical" aria-label="Resize the panel" tabindex="0"></div>` : ""}</aside>
+    <dialog class="focus" aria-label="Round, focus view">${focused ? inner(true) : ""}</dialog>`;
+  if (focused) host.querySelector("dialog").showModal();
+  document.getElementById("card-label").textContent = `Card ${card()}: ${CARDS[card()]}`;
+  document.getElementById("panel-label").textContent = `Panel ${p}: ${PANELS[p]}`;
+  document.getElementById("state").textContent = `answers: ${ROUND.map((q, i) => (picks[i] ? q.options[picks[i].option].name : "rec")).join(" | ")}`;
+}
+
+document.addEventListener("click", (e) => {
+  const t = e.target.closest("button"); if (!t) return;
+  if (t.dataset.cycle) return go(t.dataset.cycle, Number(t.dataset.step));
+  if (t.dataset.pick) { const [i, n] = t.dataset.pick.split(":").map(Number); return choose(i, n); }
+  if (t.dataset.stepTo) { cur = Number(t.dataset.stepTo); writing = -1; return draw(); }
+  if (t.dataset.ownOpen) { writing = Number(t.dataset.ownOpen); draw(); return document.querySelector("textarea")?.focus(); }
+  if (t.dataset.act === "wide") { wide = !wide; return draw(); }
+  if (t.dataset.act === "focus") {
+    const d = document.querySelector("dialog.focus");
+    if (d.open) { d.close(); return; }
+    d.innerHTML = inner(true); d.showModal(); document.querySelector("aside.panel").innerHTML = ""; return;
+  }
+  if (t.dataset.act === "copy") { busy = !busy; return draw(); } // stub: toggles busy so Send can be tried
+});
+document.addEventListener("input", (e) => { if (e.target.dataset.own) own[Number(e.target.dataset.own)] = e.target.value; });
+document.addEventListener("close", (e) => { if (e.target.matches("dialog.focus")) { e.target.innerHTML = ""; draw(); } }, true);
+
+// Panel 1: drag the right edge; arrow keys on the grip too.
+document.addEventListener("pointerdown", (e) => {
+  if (!e.target.matches(".grip")) return;
+  const aside = e.target.parentElement; aside.classList.add("dragging"); e.target.setPointerCapture(e.pointerId);
+  const move = (m) => { width = Math.max(380, Math.min(innerWidth - 120, m.clientX - aside.getBoundingClientRect().left)); aside.style.width = width + "px"; };
+  const up = () => { aside.classList.remove("dragging"); e.target.removeEventListener("pointermove", move); e.target.removeEventListener("pointerup", up); };
+  e.target.addEventListener("pointermove", move); e.target.addEventListener("pointerup", up);
+});
+document.addEventListener("keydown", (e) => {
+  if (e.target.matches?.(".grip") && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+    const aside = e.target.parentElement; width = Math.max(380, aside.offsetWidth + (e.key === "ArrowRight" ? 40 : -40)); aside.style.width = width + "px"; return e.preventDefault();
+  }
+  if (e.target.closest?.("input, textarea, [contenteditable]")) return;
+  if (e.key === "ArrowLeft" || e.key === "ArrowRight") go(e.shiftKey ? "panel" : "card", e.key === "ArrowRight" ? 1 : -1);
+});
+draw();
+</script>
+</body>
+</html>
