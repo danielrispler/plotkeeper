@@ -1161,6 +1161,10 @@ impl CardWriter for ClaudeWriter {
         self.text(self.name_request(setup, prompt, response, folder))
     }
 
+    fn round(&self, setup: &SummarySetup, request: &RoundRequest) -> Result<String, String> {
+        self.round_reply(setup, request)
+    }
+
     fn risk(&self, command: &str, folder: &str) -> Result<Risk, String> {
         ClaudeWriter::risk(self, command, folder)
     }

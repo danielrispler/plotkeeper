@@ -3,10 +3,13 @@
 //! session, with how each round was answered.
 
 use crate::grounding::{bare, quoted};
-use crate::{CardStore, CardWriter, SummarySetup};
+use crate::{
+    CardStore, CardWriter, ClaudeWriter, MAX_CHANGE, SummarySetup, WriterRequest,
+    explanation_language,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::sync::Mutex;
+use std::{process::Command, sync::Mutex};
 use studio_core::RoundRequest;
 
 /// One turn's questions, as the store keeps them.
@@ -213,3 +216,75 @@ fn questions(reply: &str, message: &str) -> Result<Vec<RoundQuestion>, String> {
     });
     Ok(questions.collect())
 }
+
+impl ClaudeWriter {
+    /// `round_request` as the process path runs it with the program that writes now.
+    pub fn round_command(&self, setup: &SummarySetup, request: &RoundRequest) -> (Command, String) {
+        self.build(&self.round_request(setup, request))
+    }
+
+    /// The writer's call for `request`'s round, at `setup`'s model and effort with the studio's own system prompt, on
+    /// the turn's reply cut at `MAX_CHANGE`, its reply held to `ROUND_SCHEMA` by a writer that takes one.
+    pub fn round_request(&self, setup: &SummarySetup, request: &RoundRequest) -> WriterRequest {
+        let reply = &request.reply[..request.reply.floor_char_boundary(MAX_CHANGE)];
+        WriterRequest {
+            schema: serde_json::from_str(ROUND_SCHEMA).ok(),
+            ..self.request_with(
+                Some(setup),
+                Some(ROUND),
+                &format!("The message:\n\n{reply}"),
+            )
+        }
+    }
+
+    /// What the writer that writes now answered `request`'s round, or one line for the log when the call failed: the
+    /// object a writer held to the schema gave, else its text.
+    pub(crate) fn round_reply(
+        &self,
+        setup: &SummarySetup,
+        request: &RoundRequest,
+    ) -> Result<String, String> {
+        let reply = self
+            .complete(&self.round_request(setup, request))
+            .map_err(|e| e.to_string())?;
+        Ok(reply.json.map_or(reply.text, |json| json.to_string()))
+    }
+}
+
+/// The round writer's system prompt (spec #967, "Extraction"), which replaces Claude Code's own: quotes output, tuned
+/// on the 44 turn ends of #931, where a recommendation read as a decision lost whole rounds.
+const ROUND: &str = concat!(
+    r#"You read the last message a coding agent wrote to its user during a planning or triage conversation, and list the questions in it that the agent is now waiting for the user to answer.
+
+Rules:
+- A question counts only if the agent asks the user to answer it now. Not: rhetorical questions, questions the agent will ask later, questions it answers itself, or a status report.
+- A recommendation is the agent's proposal for an open question (often marked ➡️, "Recommended:" or "I recommend", and often worded as "Yes, (b)"). It is not a decision: the question stays open until the user answers it.
+- What the user already settled in earlier messages, which this message only reports back (often under "Settled", "Decided" or "You chose"), is not a question.
+- Copy every quote verbatim from the message: the exact characters, including markdown such as ** or backticks. Never paraphrase, shorten or fix wording. If you cannot quote it, leave it empty.
+- label: the agent's own label for the question exactly as written (such as "Q6" or "1."), or null if it has none.
+- question: the question's sentence or sentences, quoted.
+- recommendation: the agent's recommended answer, quoted, or null if it gives none.
+- options: each answer option the agent lists for the question, or [] if it lists none. quote: the option's text, quoted. name: a short name for it in your own words, at most 4 words. hint: what picking it means, in your own words, at most 5 words.
+- When the message asks the user nothing, the list is empty.
+
+"#,
+    explanation_language!(),
+    r#"
+
+Reply with one JSON object and nothing else:
+{"questions": [{"label": string | null, "question": string, "recommendation": string | null, "options": [{"name": string, "hint": string, "quote": string}]}]}
+"#
+);
+
+/// The schema of the round writer's reply, for a writer that takes one: `ROUND`'s object, every field required and none
+/// added, as strict structured outputs need.
+const ROUND_SCHEMA: &str = r#"{"type": "object", "additionalProperties": false, "required": ["questions"],
+"properties": {"questions": {"type": "array", "items": {"type": "object", "additionalProperties": false,
+  "required": ["label", "question", "recommendation", "options"],
+  "properties": {
+    "label": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+    "question": {"type": "string"},
+    "recommendation": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+    "options": {"type": "array", "items": {"type": "object", "additionalProperties": false,
+      "required": ["name", "hint", "quote"],
+      "properties": {"name": {"type": "string"}, "hint": {"type": "string"}, "quote": {"type": "string"}}}}}}}}}"#;
