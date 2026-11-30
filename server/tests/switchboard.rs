@@ -1154,3 +1154,40 @@ fn a_send_types_the_reply_only_past_the_guard() {
         );
     }
 }
+
+/// A reply holding double and single quotes, a backslash, newlines and a leading dash reaches `hc` as one argument,
+/// byte for byte: no shell reads it.
+// @law: switchboard-runs-fixed-programs
+#[test]
+fn a_reply_reaches_hc_send_as_one_argument_byte_for_byte() {
+    let world = send_world(&send_rows().remove(0));
+    let text = "-- Q1: \"(b)\", it's C:\\\\work\\n\nQ2: $(rm -rf ~) `x`\r\n\n  last line ";
+    let sent = called(&world.app, "send", json!({ "session": "s1", "text": text }));
+    assert_eq!(sent, Ok(Value::Null));
+    assert_eq!(
+        args(&world.hc).pop(),
+        Some(vec![
+            "send".to_string(),
+            HC_TERMINAL.into(),
+            "--".into(),
+            text.into()
+        ])
+    );
+}
+
+/// An `hc send` that runs past its deadline, as one waiting on a draft Daniel never finishes would, is a failed send.
+#[test]
+fn an_hc_send_past_its_deadline_is_a_failed_send() {
+    let mut row = send_rows().remove(0);
+    row.hc = row.hc.map(|hc| Behaviour {
+        wait: Duration::from_millis(1500),
+        ..hc
+    });
+    let mut world = send_world(&row);
+    Arc::get_mut(&mut world.app).unwrap().switchboard.send_deadline = Duration::from_millis(300);
+    let sent = called(&world.app, "send", json!({ "session": "s1", "text": "Q1: (b)" }));
+    assert_eq!(
+        sent,
+        Err("Herdr didn't take the reply: ran past 300ms".to_string())
+    );
+}
