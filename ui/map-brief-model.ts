@@ -165,12 +165,15 @@ export function latestReplies() {
 export type { Camera };
 /**
  * Where the world sits so `box` fills the visible area `area` at the largest scale up to `max`, centred in the room the panel leaves above it
- * (`room.top` clear at the top, `room.bottom` taken by the panel). A point `p` of the world lands at `p * scale + (x, y)`.
+ * (`room.top` clear at the top, `room.bottom` taken by the panel) and right of the PR panel (`room.left`, #961). A point `p` of the world
+ * lands at `p * scale + (x, y)`.
  */
-export function briefCamera(box: Rect, area: { w: number; h: number }, room: { top: number; bottom: number }, max: number): Camera {
+export function briefCamera(box: Rect, area: { w: number; h: number }, room: { top: number; bottom: number; left?: number }, max: number): Camera {
+  const left = room.left ?? 0;
+  const width = Math.max(1, area.w - left);
   const height = Math.max(1, area.h - room.top - room.bottom);
-  const scale = Math.min(area.w / Math.max(1, box.x1 - box.x0), height / Math.max(1, box.y1 - box.y0), max);
-  return { scale, x: area.w / 2 - ((box.x0 + box.x1) / 2) * scale, y: room.top + height / 2 - ((box.y0 + box.y1) / 2) * scale };
+  const scale = Math.min(width / Math.max(1, box.x1 - box.x0), height / Math.max(1, box.y1 - box.y0), max);
+  return { scale, x: left + width / 2 - ((box.x0 + box.x1) / 2) * scale, y: room.top + height / 2 - ((box.y0 + box.y1) / 2) * scale };
 }
 
 export type Shape = { kind: "frame" | "chip" | "arrow" | "text"; x: number; y: number; w: number; h: number; text: string; tone: "live" | "lost" | "plain" };
