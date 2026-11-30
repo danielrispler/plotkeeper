@@ -731,10 +731,27 @@ fn the_groups_land_in_order_and_each_reviewer_checks_its_groups_purposes_alone()
     let view = bench.until(|view| view.groups[0].state == GroupState::Done);
     assert_eq!(view.groups[1].state, GroupState::Checking);
     assert!(!view.ready);
-    // c's flag starts its redraft, which answers no JSON here: it is set aside, c's text stands with its flag, and it is not
-    // redrafted again.
+    // c's flag starts its redraft, and the zone run waits for it. Its writer gives c no purpose: it is set aside, c's text stands
+    // with its flag, it is not redrafted again, and Retry refuses it.
+    let mut no_purpose = wrote(&["c"]);
+    no_purpose["parts"]["c"]
+        .as_object_mut()
+        .unwrap()
+        .remove("purpose");
+    bench.answer("redraft-c", &no_purpose);
+    bench.hold("redraft-c");
     bench.release("reviewer-b");
+    let view = bench.until(|view| view.groups.len() == 4);
+    assert_eq!(view.groups[2].state, GroupState::Waiting);
+    assert_eq!(bench.asked_of("zones"), Vec::<serde_json::Value>::new());
+    bench.release("redraft-c");
     let view = bench.until(|view| view.ready);
+    assert_eq!(
+        view.groups[3].why.as_deref(),
+        Some("The redraft gave c no purpose")
+    );
+    let refused = bench.drafts.retry(&bench.project(), 3);
+    assert_eq!(refused.unwrap_err(), "That redraft was set aside");
     assert_eq!(
         states(&view),
         [
@@ -1324,13 +1341,32 @@ fn a_restart_mid_batch_reads_the_draft_back_and_a_dead_runs_group_is_retryable()
     );
     // No run is left holding the slot.
     assert!(bench.runner.runs(&main).runs.is_empty());
+    // The retried writer's purpose is flagged: its redraft starts, and the zone run waits for it.
     bench.answer("writer-a", &wrote(&["a"]));
-    bench.answer("reviewer-a", &judged(&[("a", "supported")]));
+    bench.answer("reviewer-a", &judged(&[("a", "overreach")]));
     bench.release("writer-a");
-    // The retried writer's text landing starts the zone run.
+    bench.hold("redraft-a");
     bench.hold("zones");
     bench.drafts.retry(&bench.project(), 0).unwrap();
-    bench.until(|view| view.groups[2].state == GroupState::Writing);
+    let view = bench.until(|view| view.groups.len() == 4);
+    assert_eq!(view.groups[2].state, GroupState::Waiting);
+
+    // plotkeeper stops, and the redraft's run is lost meanwhile, its folder gone, so the runner no longer knows it: the redraft
+    // is set aside, a's text stands, and the zone run it held back starts.
+    let written: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(bench.file()).unwrap()).unwrap();
+    let pids = [bench.pid_of(3, &written)];
+    let folder = bench
+        .root()
+        .join("runs")
+        .join(written["groups"][3]["run"].as_str().unwrap());
+    let bench = bench.restarted(&pids, || {
+        kill_group(pids[0]);
+        fs::remove_dir_all(&folder).unwrap();
+    });
+    let view = bench.until(|view| view.groups[2].state == GroupState::Writing);
+    assert!(view.groups[3].undone, "{view:?}");
+    assert_eq!(purpose_of(&view, "a"), "a does its job.");
 
     // plotkeeper stops again, and the zone run dies meanwhile: its group fails, retryable by its index.
     let written: serde_json::Value =

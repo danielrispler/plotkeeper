@@ -14,11 +14,11 @@
 //! - **The redraft round.** A writer group's reviewer that flags a part's purpose starts, at once, one redraft of that part: a group
 //!   of the one part whose writer is given the flag, then its reviewer, so Accept unlocks once every redraft answered. A part is
 //!   redrafted once, never again, and a draft redrafts at most [`MAX_REDRAFTS`] parts; a part the person edited is not. A redraft
-//!   that fails is set aside (`undone`) and the part's text stands as it was; one the person undoes is set aside the same way.
+//!   that fails, or gives its part no purpose, is set aside (`undone`), with no Retry, and the part's text stands as it was; one the person undoes is set aside the same way.
 //! - **Settled.** A flag the person kept (`map_draft_keep`), or a purpose they edited, is settled: the page no longer asks about it,
 //!   and no reviewer checks the person's own words.
 //! - **The zone run** (#855). A skeleton with zones gets one more group after the writer groups, the zone group, waiting until
-//!   every other group's text has landed. Its run then writes each zone's caption and purpose from its parts' text as the map
+//!   every other group's text has landed and the redraft round has run. Its run then writes each zone's caption and purpose from its parts' text as the map
 //!   stands, in an empty folder, joining the batch; its reviewer checks each zone's purpose. A redraft never rewrites it.
 //! - **The lock.** One lock serialises every read, change and write of a Map draft, and is held across a submission, so an end
 //!   told meanwhile waits until the run is written down. The runner never calls in here with its own lock held.
@@ -646,6 +646,16 @@ impl MapDrafts {
             );
             return;
         };
+        // A redraft that gives its part no purpose would show the skeleton's placeholder in place of the text it was to fix: it is
+        // set aside, and the part's text stands as it was.
+        if group.redraft
+            && let Some(part) = group.parts.first()
+            && text.get(part).is_none_or(|text| text.purpose.is_none())
+        {
+            let why = format!("The redraft gave {part} no purpose");
+            fail(group, GroupState::WriterFailed, why);
+            return;
+        }
         group.text = text;
         group.not_written = not_written;
         group.verdicts.clear();
@@ -704,8 +714,8 @@ impl MapDrafts {
         .map_err(|refusal| refusal.line)
     }
 
-    /// The zone group's run starts once every other group's text has landed (#855): each is being checked, done, or its
-    /// reviewer failed. It joins the batch; a run that cannot start fails the group, retryable.
+    /// The zone group's run starts once every other group's text has landed and the redraft round has run (#855): each writer
+    /// group is done or its reviewer failed, and each redraft is done or set aside. It joins the batch; a run that cannot start fails the group, retryable.
     fn start_zones(&self, runner: &Runner, draft: &mut Draft) {
         let Some(at) = draft
             .groups
@@ -714,13 +724,13 @@ impl MapDrafts {
         else {
             return;
         };
+        // A writer group lands once its reviewer answered, so the redraft round has started; a redraft once it is done or set
+        // aside: the zones are written from the parts' text as it stands after the round.
         let landed = draft.groups.iter().all(|group| {
             !group.zones.is_empty()
                 || group.undone
-                || matches!(
-                    group.state,
-                    GroupState::Checking | GroupState::Done | GroupState::ReviewerFailed
-                )
+                || group.state == GroupState::Done
+                || (!group.redraft && group.state == GroupState::ReviewerFailed)
         });
         if !landed {
             return;
@@ -775,6 +785,9 @@ impl MapDrafts {
             .get(group)
             .map(|group| group.state)
             .ok_or("There is no such group")?;
+        if draft.groups[group].undone {
+            return Err("That redraft was set aside".into());
+        }
         match state {
             GroupState::WriterFailed => {
                 let id = self.write_group(&runner, &mut draft, group)?;
@@ -1349,6 +1362,8 @@ impl MapDrafts {
                 }
             }
             if lost {
+                // A redraft lost is set aside, which may be what the zone run waited for.
+                self.start_zones(&runner, &mut draft);
                 // Logged when it fails.
                 self.write(&draft).ok();
             }
