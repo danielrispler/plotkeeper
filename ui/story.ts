@@ -20,6 +20,7 @@ import { railBriefRow } from "./rail-brief.js";
 import { showCleared, showDecisions, startDecisions } from "./decisions.js";
 import { decisionElement, questionElement } from "./questions.js";
 import { drawPlanView, openAnswered, planRow } from "./plan-view.js";
+import { roundRows, roundRowState, startRounds } from "./rounds.js";
 import { shortPaths } from "./paths.js";
 import { checkTime, counts, estimateText, times } from "./times.js";
 import { setCards, studio } from "./state.js";
@@ -54,6 +55,8 @@ let select: (id: string, agent: string | null) => unknown = () => {};
 /** Wires the story to the selection, which it may not import. */
 export function startStory(selectSession: (id: string, agent: string | null) => unknown) {
   select = selectSession;
+  // The planning view draws the selected session again when its form or the server's answers change (ticket #978).
+  startRounds(() => redrawSelected());
   // Decisions sits at the panel's foot, so it opens into view (spec #661, Q33).
   revealsOnOpen(element("decisions"));
   // An earlier plan in the history opens in the plan view, read-only (#901).
@@ -213,7 +216,7 @@ export function showView(selected: Selection | null) {
   if (session.id !== shownSession) {
     shownSession = session.id;
     failedTurns.clear();
-    askRounds(session.id, drawFeed);
+    askRounds(session.id, redrawSelected);
   }
   if (agent !== null) {
     element("intention-text").textContent = agentSummaries.get(agent.id) ?? "";
@@ -913,11 +916,13 @@ function showQuestions(questions: Question[]) {
   const decisions = openDecisions();
   const stopped = timedOutPlans();
   const session = studio.selection?.session.id ?? "";
-  const shown = JSON.stringify([session, decisions, stopped, open.map((question) => [question, askFor(question), timedOut(question)])]);
+  const selected = studio.selection;
+  const own = selected && selected.agent === null ? selected.session : null;
+  const shown = JSON.stringify([session, decisions, stopped, open.map((question) => [question, askFor(question), timedOut(question)]), own && roundRowState(own)]);
   if (shown === docked) return;
   const plans = [...decisions.filter((ask) => askKind(ask.tool_name) === "plan").map((ask) => ask.tool_input.plan), ...stopped.map((call) => call.input.plan)];
   const permissions = decisions.filter((ask) => askKind(ask.tool_name) !== "plan");
-  const nodes = [...plans.map((plan) => planRow(session, String(plan ?? ""))), ...permissions.map(decisionElement), ...open.map(questionElement)];
+  const nodes = [...plans.map((plan) => planRow(session, String(plan ?? ""))), ...(own ? roundRows(own) : []), ...permissions.map(decisionElement), ...open.map(questionElement)];
   element("dock").replaceChildren(...nodes);
   element("dock").hidden = nodes.length === 0;
   docked = shown;
@@ -928,7 +933,7 @@ export function showCards(cards: SessionCards) {
   setCards(cards);
   // The store changed: the selected session's rounds may have too.
   const shown = studio.selection;
-  if (shown?.agent === null) askRounds(shown.session.id, drawFeed);
+  if (shown?.agent === null) askRounds(shown.session.id, redrawSelected);
   showDecisions(cards.decisions, cards.decision_notes);
   // A plan decision came or went: the Plan link, and an answered plan the view shows.
   drawPlanView(studio.selection);

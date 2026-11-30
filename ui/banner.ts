@@ -59,6 +59,8 @@ export function railMode(session: Held, now: number): Hold {
   held = heldMode(held, session, now);
   return held;
 }
+/** The hold on screen, null before a session is selected; a new decision is a new object (the planning view reads which round it saw). */
+export const shownHold = (): Hold | null => held;
 /** The mode on screen for session `id`, null while another session's (or none) is. */
 export const shownMode = (id: string): Mode | null => (held?.session === id ? held.mode : null);
 /** Daniel acted in the view (an answer, Send, Copy & Jump, Accept all, opening a waiting plan): the next draw decides the mode again. */

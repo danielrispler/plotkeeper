@@ -13,6 +13,7 @@ import { pathLink } from "./editor-link.js";
 import type { Law, Part } from "./map-model.js";
 import { namedInStep, planRules } from "./plan-rules.js";
 import { planAnswers, timedOutLine } from "./questions.js";
+import { drawRoundView, leaveRoundView } from "./rounds.js";
 import { setPlan, setPlanPreview, studio } from "./state.js";
 import { type Ask, askKind, type Decision, type PlanFiles, type PlanMode, type Selection, type Session } from "./types.js";
 
@@ -147,16 +148,20 @@ async function place(key: string, session: Session, plan: string) {
 export function drawPlanView(selected: Selection | null) {
   const view = element("plan-view");
   const shown = shownPlan(selected);
-  view.hidden = shown === null;
-  syncDock(shown && keyOf(shown.session.id, shown.plan));
+  // With no plan to show, the view is the planning view's when a round of questions waits (ticket #978).
+  const round = shown === null ? drawRoundView(selected) : null;
+  if (shown !== null) leaveRoundView();
+  view.hidden = shown === null && round === null;
+  syncDock(shown ? keyOf(shown.session.id, shown.plan) : round);
   // The Plan link, while the story shows and its session has answered a plan.
-  element("plan-link").hidden = shown !== null || selected === null || planDecisions().length === 0;
+  element("plan-link").hidden = !view.hidden || selected === null || planDecisions().length === 0;
   if (shown === null) {
     open = null;
     drawn = "";
     setPlan(null);
     return;
   }
+  view.setAttribute("aria-label", "Plan");
   const { session, plan } = shown;
   const key = keyOf(session.id, plan);
   if (open?.key !== key) open = { key, step: 0, seen: new Set([0]) };
