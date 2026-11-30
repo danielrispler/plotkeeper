@@ -88,8 +88,8 @@ pub fn bin_dir(home: &Path) -> PathBuf {
     data_dir(home).join("bin")
 }
 
-/// The binaries the hooks run, which ship beside `plotkeeper` and are copied into [`bin_dir`], as file names: each with
-/// [`std::env::consts::EXE_SUFFIX`], `.exe` on Windows (#936).
+/// The binaries the hooks run, which ship beside `plotkeeper` and are copied into [`bin_dir`], as file names: with
+/// `.exe` on Windows, the [`std::env::consts::EXE_SUFFIX`] there, which a const cannot append (#936).
 pub const HOOK_BINARIES: [&str; 2] = if cfg!(windows) {
     ["plotkeeper-hook.exe", "plotkeeper-answer.exe"]
 } else {

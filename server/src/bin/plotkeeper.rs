@@ -88,13 +88,17 @@ fn open_browser(url: &str) -> std::io::Result<()> {
         .map(drop)
 }
 
-/// Opens the default browser on `url` through `ShellExecuteW`, never `cmd /c start`, whose `%` expansion would meet the
-/// percent-encoded project fragment (#936, "Browser opener").
+/// Opens the default browser on `url` through `ShellExecuteExW`, never `cmd /c start`, whose `%` expansion would meet the
+/// percent-encoded project fragment (#936, "Browser opener"). `SEE_MASK_NOASYNC` makes it finish before it returns, as
+/// its docs ask of a caller that may exit next, which a second start does.
 #[cfg(windows)]
 fn open_browser(url: &str) -> std::io::Result<()> {
     use windows_sys::Win32::{
         System::Com::{COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx},
-        UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
+        UI::{
+            Shell::{SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW},
+            WindowsAndMessaging::SW_SHOWNORMAL,
+        },
     };
     let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<u16>>();
     let (verb, file) = (wide("open"), wide(url));
@@ -106,25 +110,20 @@ fn open_browser(url: &str) -> std::io::Result<()> {
             (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32,
         )
     };
-    // SAFETY: `verb` and `file` are NUL-terminated UTF-16 that outlive the call; the window, parameters and folder are
-    // null, which the call accepts.
-    let done = unsafe {
-        ShellExecuteW(
-            std::ptr::null_mut(),
-            verb.as_ptr(),
-            file.as_ptr(),
-            std::ptr::null(),
-            std::ptr::null(),
-            SW_SHOWNORMAL,
-        )
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOASYNC,
+        lpVerb: verb.as_ptr(),
+        lpFile: file.as_ptr(),
+        nShow: SW_SHOWNORMAL,
+        ..Default::default()
     };
-    // A value above 32 is success; one at or below it is the error.
-    match done as isize {
-        code @ ..=32 => Err(std::io::Error::other(format!(
-            "ShellExecuteW failed with {code}"
-        ))),
-        _ => Ok(()),
+    // SAFETY: `info` is a whole `SHELLEXECUTEINFOW` with its size set; `verb` and `file` are NUL-terminated UTF-16 that
+    // outlive the call; every other pointer is null, which the call accepts.
+    if unsafe { ShellExecuteExW(&mut info) } == 0 {
+        return Err(std::io::Error::last_os_error());
     }
+    Ok(())
 }
 
 fn main() -> ExitCode {
