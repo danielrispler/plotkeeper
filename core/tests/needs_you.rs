@@ -755,15 +755,23 @@ fn a_rounds_line_makes_its_session_need_you_live_and_after_a_replay() {
     assert_eq!(replayed.session("s1").unwrap().state, NeedsYou);
 }
 
-/// A round's block closes on Daniel's next prompt, and a newer round's line replaces it; a line that lands after the
-/// turn it names was followed by a prompt opens none. A row is the lines after a first turn's `Stop` at 10, and `s1`'s
-/// state and since when it is asked, live and replayed.
+/// A round's block closes on the session's next prompt, a wake-up's too (spec #967, Q18), and a newer round's line
+/// replaces it; a line that lands after the turn it names was followed by a prompt opens none. A row is the lines after
+/// a first turn, which spawned worker `a1`, ended at 10, and `s1`'s state and since when it is asked, live and replayed.
 #[test]
 fn a_rounds_block_closes_on_the_next_prompt_and_a_newer_round_replaces_it() {
-    let rows: [(&str, Vec<String>, State, Option<u64>); 4] = [
+    let woken =
+        serde_json::json!({ "prompt": crate::common::task_notification("a1", "completed") });
+    let rows: [(&str, Vec<String>, State, Option<u64>); 5] = [
         (
             "the next prompt",
             vec![round(12, 10), prompt(20)],
+            Running,
+            None,
+        ),
+        (
+            "a wake-up",
+            vec![round(12, 10), ev("UserPromptSubmit", 20, None, woken)],
             Running,
             None,
         ),
@@ -787,7 +795,13 @@ fn a_rounds_block_closes_on_the_next_prompt_and_a_newer_round_replaces_it() {
         ),
     ];
     for (case, after, state, since) in rows {
-        let mut lines = vec![prompt(1), stop_asking(10)];
+        let spawned = serde_json::json!({"tool_name": "Agent", "tool_input": {},
+            "tool_use_id": "toolu_a1", "tool_response": {"agentId": "a1"}});
+        let mut lines = vec![
+            prompt(1),
+            ev("PostToolUse", 5, None, spawned),
+            stop_asking(10),
+        ];
         lines.extend(after);
         let mut studio = Studio::default();
         lines.iter().for_each(|line| drop(studio.apply(line)));

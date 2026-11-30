@@ -811,6 +811,8 @@ impl Take<'_> {
                 session.returned = None;
                 session.unblock();
             }
+            // A round's questions close on any next prompt, as its form does (spec #967, Q18).
+            session.blocks.retain(|b| b.cause != Cause::Round);
             session.reopen_turn();
             // Named after every task it took; Claude Code's wake-ups keep the name their markup gives.
             if told {
