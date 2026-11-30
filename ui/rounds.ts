@@ -74,13 +74,15 @@ export function startRounds(again: () => void) {
   redraw = again;
 }
 
+// The round's form, made when the view first draws the round; a round drawn while it was read gains its questions' answers once they come.
 const formOf = (round: Round): Form => {
   const key = keyOf(round);
   let form = forms.get(key);
   if (!form) {
-    form = { answers: round.questions.map(() => ({ pick: null, open: null, writing: false, text: "" })), step: 0, why: false, reply: null, asked: "", sending: false, copied: false, guard: null };
+    form = { answers: [], step: 0, why: false, reply: null, asked: "", sending: false, copied: false, guard: null };
     forms.set(key, form);
   }
+  while (form.answers.length < round.questions.length) form.answers.push({ pick: null, open: null, writing: false, text: "" });
   return form;
 };
 

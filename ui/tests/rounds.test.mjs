@@ -287,3 +287,22 @@ test("a round the view shows that is answered in the terminal or closed stays re
   await later();
   assert.ok(answered().includes("On disk"), "the recommendation by the name of the option it names");
 });
+
+// The store changed: the page asks for the rounds again, which the server now answers with `rounds`.
+const storeChanged = async (rounds) => {
+  const { showCards } = await import("../../dist/story.js");
+  replies.rounds = () => rounds;
+  showCards({ brief: null, goal: null, answers: [], open: [], design: [], decisions: [], risk_notes: [], decision_notes: [] });
+  await later();
+  await later();
+};
+
+test("a round the view showed while it was read draws its questions once they come", async () => {
+  const session = sessionOf({ id: "r1", resume_id: "r1", state: "your_turn", terminal: ghostty });
+  await draw(session, [roundOf({ session_id: "r1", status: "extracting", questions: [] })]);
+  assert.equal(view().querySelector(".plan-status")?.text, "Reading the questions…");
+  await storeChanged([roundOf({ session_id: "r1" })]);
+  assert.deepEqual(rows().map((row) => row[0]), ["In memory", "On disk"], "the first question's rows");
+  named(view(), "Next: Q7").click();
+  assert.match(view().querySelector(".plan-title")?.text ?? "", /What name\?/);
+});
