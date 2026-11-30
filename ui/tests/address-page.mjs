@@ -37,7 +37,7 @@ export async function openPage(hash) {
   const { panelShown, startPanel } = await import("../../dist/panel.js");
   const pressed = { history: 0 };
   map.startMap({ selectedProject: () => null, removeProject() {}, shown() {}, select, history: () => void pressed.history++ });
-  startPanel({ history() {}, diff() {}, log: async () => {}, deselect: () => void deselect() });
+  startPanel({ history() {}, diff() {}, log: async () => {}, pr() {}, deselect: () => void deselect() });
   setProjects([{ path: "/w/a", gone: false, temporary: false }, { path: "/w/b", gone: false, temporary: false }]);
   setListed(sessions);
   const settle = () => new Promise((done) => setTimeout(done, 10));

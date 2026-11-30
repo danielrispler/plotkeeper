@@ -179,6 +179,11 @@ test("the camera fits the lit parts into the room the panel leaves, never past t
   const cy = ((300 + 340) / 2) * small.scale + small.y;
   assert.ok(Math.abs(cx - 500) < 1, `cx ${cx}`);
   assert.ok(Math.abs(cy - (20 + (800 - 20 - 300) / 2)) < 1, `cy ${cy}`);
+  // Beside the PR panel (#961) the box centres in the band right of the panel, and fits its width.
+  const beside = briefCamera({ x0: 400, y0: 300, x1: 500, y1: 340 }, area, { top: 20, bottom: 300, left: 400 }, 1.35);
+  assert.ok(Math.abs(((400 + 500) / 2) * beside.scale + beside.x - 700) < 1, `beside the panel: cx ${((400 + 500) / 2) * beside.scale + beside.x}`);
+  const wideBox = briefCamera({ x0: 0, y0: 0, x1: 1200, y1: 100 }, area, { top: 20, bottom: 300, left: 400 }, 1.35);
+  assert.ok(Math.abs(wideBox.scale - 600 / 1200) < 0.001, `fits the band's 600 px: scale ${wideBox.scale}`);
 });
 
 test("each figure kind is drawn from the writer's labels, inside its frame", () => {

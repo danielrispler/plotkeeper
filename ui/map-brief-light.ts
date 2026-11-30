@@ -1,7 +1,7 @@
 // The PR brief's light on the map (spec #548, Group 4): the parts a step lights, the camera framing them above the panel, and the light
 // that runs along the step's links. `map-brief.ts` calls it for each step it shows.
 
-import { svg } from "./dom.js";
+import { element, svg } from "./dom.js";
 import { giveCameraBack, lendCamera, type MapView } from "./map.js";
 import { briefCamera } from "./map-brief-model.js";
 import { type Rect, sizeOf } from "./map-model.js";
@@ -54,7 +54,9 @@ export function aim(view: MapView, step: BriefStep) {
   if (!root) return;
   const canvas = view.slots.canvas;
   const area = { w: canvas.clientWidth, h: canvas.clientHeight };
-  const room = { top: 26, bottom: panel().offsetHeight + 40 };
+  // Beside the PR panel (#961), whose chapter plays here, the parts are framed right of it, in at most the area's right half.
+  const left = document.body?.dataset?.panel === "pr" ? Math.max(0, element("map-panel").getBoundingClientRect().right - canvas.getBoundingClientRect().left) : 0;
+  const room = { top: 26, bottom: panel().offsetHeight + 40, left: Math.min(left, area.w / 2) };
   const all = frameOf(view, steps());
   // One framing for every step; a window too low for that frames each step's own parts.
   let box = all;

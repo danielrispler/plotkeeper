@@ -9,22 +9,26 @@ test("selecting a session shows its project's map and opens it in the panel", as
   assert.deepEqual(selectedView("s1", "/w/plotkeeper", "w1"), { project: "/w/plotkeeper", panel: { kind: "log", session: "s1", agent: "w1" } });
 });
 
-test("a press on a project's name always shows its map, the shown project's included (#386, #674)", async () => {
-  const { pressHeader } = await import("../../dist/map-model.js");
-  const projectOf = (id) => ({ s1: "/w/plotkeeper", s2: "/w/falinks" })[id] ?? null;
-  const bare = { project: "/w/plotkeeper", panel: null };
-  assert.deepEqual(pressHeader(bare, "/w/falinks", projectOf), { project: "/w/falinks", panel: null });
-  assert.deepEqual(pressHeader(bare, "/w/plotkeeper", projectOf), { project: "/w/plotkeeper", panel: null });
-  // The shown project's name closes no panel of its own project.
-  assert.deepEqual(pressHeader({ project: "/w/plotkeeper", panel: { kind: "story", session: "s1" } }, "/w/plotkeeper", projectOf), { project: "/w/plotkeeper", panel: { kind: "story", session: "s1" } });
-  // A story of another project closes with the switch; History and Settings, which belong to no project, stay.
-  assert.deepEqual(pressHeader({ project: "/w/plotkeeper", panel: { kind: "story", session: "s1" } }, "/w/falinks", projectOf), { project: "/w/falinks", panel: null });
-  assert.deepEqual(pressHeader({ project: "/w/plotkeeper", panel: { kind: "history" } }, "/w/falinks", projectOf), { project: "/w/falinks", panel: { kind: "history" } });
-  // A story of the project switched to stays open.
-  assert.deepEqual(pressHeader({ project: "/w/plotkeeper", panel: { kind: "story", session: "s2" } }, "/w/falinks", projectOf), { project: "/w/falinks", panel: { kind: "story", session: "s2" } });
-  // A fresh page has no project shown yet: the header shows its map.
-  assert.deepEqual(pressHeader({ project: null, panel: null }, "/w/falinks", projectOf), { project: "/w/falinks", panel: null });
-});
+// A press on a project's name (#386, #674): its map shows, the shown project's included; a panel of another project closes with the switch.
+/** @type {[string, import("../../dist/map-model.js").PageView, string, import("../../dist/map-model.js").PageView][]} */
+const headerPresses = [
+  ["the bare map of another project", { project: "/w/plotkeeper", panel: null }, "/w/falinks", { project: "/w/falinks", panel: null }],
+  ["the bare map of the shown project", { project: "/w/plotkeeper", panel: null }, "/w/plotkeeper", { project: "/w/plotkeeper", panel: null }],
+  ["the shown project's name keeps a story of its own", { project: "/w/plotkeeper", panel: { kind: "story", session: "s1" } }, "/w/plotkeeper", { project: "/w/plotkeeper", panel: { kind: "story", session: "s1" } }],
+  ["a story of another project closes", { project: "/w/plotkeeper", panel: { kind: "story", session: "s1" } }, "/w/falinks", { project: "/w/falinks", panel: null }],
+  ["History, which belongs to no project, stays", { project: "/w/plotkeeper", panel: { kind: "history" } }, "/w/falinks", { project: "/w/falinks", panel: { kind: "history" } }],
+  ["a story of the project switched to stays", { project: "/w/plotkeeper", panel: { kind: "story", session: "s2" } }, "/w/falinks", { project: "/w/falinks", panel: { kind: "story", session: "s2" } }],
+  ["a fresh page with no project shown", { project: null, panel: null }, "/w/falinks", { project: "/w/falinks", panel: null }],
+  ["a PR panel of another project closes (#961)", { project: "/w/plotkeeper", panel: { kind: "pr", project: "/w/plotkeeper", number: 7 } }, "/w/falinks", { project: "/w/falinks", panel: null }],
+  ["the shown project's name keeps its PR panel (#961)", { project: "/w/plotkeeper", panel: { kind: "pr", project: "/w/plotkeeper", number: 7 } }, "/w/plotkeeper", { project: "/w/plotkeeper", panel: { kind: "pr", project: "/w/plotkeeper", number: 7 } }],
+];
+for (const [name, page, pressed, want] of headerPresses) {
+  test(`a press on a project's name: ${name}`, async () => {
+    const { pressHeader } = await import("../../dist/map-model.js");
+    const projectOf = (id) => ({ s1: "/w/plotkeeper", s2: "/w/falinks" })[id] ?? null;
+    assert.deepEqual(pressHeader(page, pressed, projectOf), want);
+  });
+}
 
 // #548: an event that came while a press waited is drawn by a read after the press settles. When that read fails, the event is still
 // missed, so the next press reads again; and the failure is logged, not left as an unhandled rejection of the press.

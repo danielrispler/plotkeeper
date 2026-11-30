@@ -704,6 +704,43 @@ body.resizing { -webkit-user-select: none; user-select: none; cursor: col-resize
 /* A worker's log in the left panel (#386): its header clears the panel's ×. */
 .map-panel .pane.subagent-log { position: static; overflow: visible; }
 .map-panel .subagent-log header { background: transparent; border-bottom: 0; padding-right: calc(var(--sp-7) * 2); }
+/* The PR panel (spec #957, #961): the whole PR in one column, variant B of the prototype. Its sections sit under hairlines, each heading
+   with its note at the end of its line; a chapter row shows its read mark, and the one playing on the map has the selected row's fill
+   and edge bar. Its `?` sits beside the panel's ×, outside the scroll. Monochrome, as the rest of the page. */
+.panel-view.pr-panel { padding: 0 var(--sp-6) var(--sp-6); display: flex; flex-direction: column; }
+.pr-head { padding: var(--sp-4) 0 var(--sp-4); padding-right: calc(var(--sp-7) * 2 + var(--sp-5)); }
+.pr-panel .explain-toggle { position: absolute; top: calc(var(--sp-3) + var(--sp-2)); right: calc(var(--sp-5) + var(--control) + var(--sp-3)); z-index: 2; }
+.pr-eyebrow { margin: 0; font-size: var(--size-xs); letter-spacing: .12em; text-transform: uppercase; color: var(--faint); }
+.pr-title { margin: var(--sp-2) 0 var(--sp-2); font-size: var(--size-large); font-weight: 650; text-wrap: balance; }
+.pr-meta { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-4); font-size: var(--size-small); color: var(--faint); overflow-wrap: anywhere; }
+.pr-section { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-5) 0 var(--sp-3); border-top: var(--hair) solid var(--line); }
+.pr-section-head, .pr-group-head { display: flex; align-items: baseline; gap: var(--sp-4); }
+.pr-section-title { margin: 0; font-size: var(--size-small); font-weight: 500; color: var(--muted); }
+.pr-group-name { margin: 0; font-size: var(--size-small); font-weight: 500; }
+.pr-count { margin-inline-start: auto; font-size: var(--size-small); color: var(--faint); font-variant-numeric: tabular-nums; }
+.pr-section-head .pr-count + .pr-code { margin-inline-start: 0; }
+.btn.pr-code { margin-inline-start: auto; font-size: var(--size-small); color: var(--muted); }
+.pr-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-1); }
+.btn.pr-row { display: flex; gap: var(--sp-4); align-items: flex-start; width: 100%; padding: var(--sp-3) var(--sp-4); min-block-size: var(--control); }
+.btn.pr-row[aria-current="true"] { background: var(--selected); box-shadow: inset var(--mark) 0 0 var(--fg); }
+.pr-mark { flex: none; inline-size: var(--sp-6); color: var(--faint); }
+.pr-row-words { display: flex; flex-direction: column; min-width: 0; }
+.pr-row-title { font-weight: 600; overflow-wrap: anywhere; }
+.pr-row-note { font-size: var(--size-small); color: var(--muted); }
+.btn.primary.pr-continue { align-self: flex-start; margin-top: var(--sp-2); background: var(--brief-light); color: var(--bg); font-weight: 600; }
+.btn.primary.pr-continue:hover:not(:disabled, [aria-disabled="true"]) { background: var(--fg); }
+.pr-line, .pr-quiet { margin: 0; font-size: var(--size-small); }
+.pr-line { color: var(--muted); }
+.pr-quiet { color: var(--faint); }
+.pr-decision-text { margin: 0; }
+.pr-decision-text .brief-tag, .pr-meta .brief-tag { white-space: nowrap; }
+.pr-why { margin: var(--sp-1) 0 0; padding-inline-start: var(--sp-6); font-size: var(--size-small); color: var(--faint); }
+.pr-file { display: flex; align-items: baseline; gap: var(--sp-4); }
+/* All files is uncapped: a long list draws only the rows in view. */
+.pr-files > .pr-file { content-visibility: auto; contain-intrinsic-size: auto 1.5lh; }
+.pr-file .path-link { min-width: 0; }
+.pr-lines { margin-inline-start: auto; flex: none; font-size: var(--size-xs); color: var(--faint); font-variant-numeric: tabular-nums; }
+.pr-said:empty { display: none; }
 /* The pre-flight (#394): an overlay over the map in the glass, centred near its top, above the panels, with no rise so it shows at once; the
    plates it frames carry a quiet "predicted" word and an outline. */
 .map-pre-flight { position: absolute; top: var(--inset); left: 0; right: 0; margin-inline: auto; width: min(var(--rail), calc(100% - 2 * var(--inset))); max-height: calc(100% - 2 * var(--inset));
@@ -1273,6 +1310,9 @@ mark.drawer-line .drawer-n::before { content: "→ " / ""; color: var(--fg); }
              opacity: 0; transform: translateY(var(--sp-7)); transition: opacity var(--motion), transform var(--brief-camera); }
 .map-brief[hidden] { display: none; }
 .map-brief.open { opacity: 1; transform: none; }
+/* Beside the PR panel (#961) the card centres in the map's band right of the panel; where the band is narrower than the card, the card sits
+   as far right as the map allows, over the panel's edge. */
+body[data-panel="pr"] .map-brief { margin-inline-start: max(0%, min(var(--inset) + var(--panel-w), 100% - min(var(--brief-width), 100% - var(--sp-7) * 2) - var(--sp-7) * 2)); }
 .brief-open #map-tray { opacity: .35; }
 .brief-cols { flex: 0 1 auto; min-block-size: 0; overflow-y: auto; overscroll-behavior: contain; transition: opacity var(--motion), transform var(--motion); }
 .brief-cols.swap { opacity: 0; transform: translateY(var(--sp-2)); }

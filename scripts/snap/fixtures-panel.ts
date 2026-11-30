@@ -1,7 +1,8 @@
 // The map's left panel and a part's sheet beside it.
 
 import type { Fixture } from "./base.ts";
-import { briefOf, busyPlace, busySessions, mapFile, mapOpened, mapState, openBrief, pairFile, panelChecks, session, storySteps } from "./fixtures-shared.ts";
+import { briefOf, busyPlace, busySessions, mapFile, mapOpened, mapState, openBrief, pairFile, panelChecks, session, step, storySteps } from "./fixtures-shared.ts";
+import type { BriefChapter, BriefView, PrPanel, RatifyRow } from "../../ui/types.ts";
 
 /** The part sheet with one law not yet ratified (#343): it says so, with Accept and Overturn. */
 export const mapSheetUnratified = (): Fixture =>
@@ -1166,3 +1167,111 @@ export const mapPanelLine2 = (): Fixture => {
       }
       log("panel ok");`, { sessions, select: { __by: "id", values: Object.fromEntries(sessions.map((s) => [s.id, { session: s, agent: null }])) } });
 };
+
+// The PR panel (spec #957, ticket #961), variant B of the prototype: #955's three-chapter brief, its first and second chapters read, a
+// push since the read with a one-chapter "Since you read" story, its Map changes, two decisions (one ratified, one flagged), Also touched
+// and All files, opened through its one open, `openPrPanel`.
+const prChapter = (title: string, parts: string[], kinds: string[]): BriefChapter => ({
+  behaviour: title, parts, title, flags: [],
+  steps: kinds.map((kind, i) => step(kind, `${title}: ${kind.toLowerCase()}`, "The Shell works it out and the Window shows it, with a light along the link.", i === 0 ? [parts[0] ?? "shell"] : parts, i === 1 ? { hops: [["shell-window", false]] } : {})),
+});
+const prHead = "c0ffee5".padEnd(40, "1");
+const prStored = (): BriefView => ({
+  partial: false,
+  brief: {
+    version: 1, pr: 955, head: prHead, written_at: 1, stale: false, model: "opus",
+    brief: {
+      title: "Windows prep, platform-neutral pieces", overview: [],
+      chapters: [prChapter("Hook reads untracked names as text", ["hook", "shell"], ["Where", "Now", "Could break"]), prChapter("Non-Mac code now marked Linux", ["daemon"], ["Before", "Must stay true"]), prChapter("API-key writer loses HTTPS on Windows", ["shell", "window", "writer"], ["Where", "Could break", "Your turn"])],
+      also: [], also_groups: [{ kind: "docs", files: [{ path: "docs/studio/research/windows.md", lines: 48 }], lines: 48 }, { kind: "config", files: [{ path: ".github/workflows/windows.yml", lines: 22 }], lines: 22 }],
+      unseen: [], flags: [],
+      decisions: [{ id: "lossy-names", text: "Read untracked names lossily rather than reject them.", flags: [] }, { id: "rustls-everywhere", text: "Use rustls everywhere, not only on Windows.", flags: ["claim check: the diff switches the TLS backend only under cfg(windows)", "not confirmed from the facts"] }],
+    },
+  },
+});
+const prAnswer = (): PrPanel => ({
+  number: 955, title: "Studio: Windows prep, platform-neutral pieces (#937)", branch: "issue-937-windows-prep", head: prHead, merged: false, brief_head: prHead, chapters_read: [0, 1],
+  since_chapters: ["The key writer keeps native TLS on macOS"],
+  map_counts: { parts_added: 0, parts_removed: 0, parts_edited: 3, zones_added: 0, zones_removed: 0, zones_edited: 0, actors_added: 0, actors_removed: 0, links_added: 1, links_removed: 0, laws_added: 0, laws_removed: 0, unmarked: 0, lit: ["hook", "daemon", "writer"] },
+  files: [
+    { path: "hook/src/main.rs", added: 18, removed: 6 }, { path: "daemon/src/platform.rs", added: 44, removed: 30 }, { path: "writer/src/keys.rs", added: 12, removed: 4 },
+    { path: "shell/src/api.rs", added: 6, removed: 2 }, { path: ".github/workflows/windows.yml", added: 22, removed: 0 }, { path: "docs/studio/research/windows.md", added: 40, removed: 8 }, { path: "ui/icons/windows.png", added: null, removed: null },
+  ],
+});
+const prRows = (): RatifyRow[] => [
+  { pr: 955, kind: "decision", id: "lossy-names", text: "Read untracked names lossily rather than reject them.", change: "added", status: "ratified", detail: null },
+  { pr: 955, kind: "decision", id: "rustls-everywhere", text: "Use rustls everywhere, not only on Windows.", change: "added", status: "not-yet", detail: null },
+];
+const mapPrPanelOf = (check: string, budget?: number): Fixture =>
+  mapOpened(`
+      const media = window.matchMedia.bind(window);
+      window.matchMedia = (query) => (query.includes("prefers-reduced-motion") ? { ...media(query), matches: true } : media(query));
+      const calm = document.createElement("style");
+      calm.textContent = "*, *::before, *::after { transition: none !important; animation: none !important; }";
+      document.head.append(calm);
+      await (await import("./pr-panel.js")).openPrPanel("/w/plotkeeper", 955);
+      await wait(400);
+      const panel = document.getElementById("map-panel");
+      if (panel.hidden || document.body.dataset.panel !== "pr") return log("snap:fail the PR panel did not open");
+      if (!document.querySelector(".pr-title")?.textContent.includes("Windows prep")) return log("snap:fail the PR panel's title: " + document.querySelector(".pr-title")?.textContent);
+      if (getComputedStyle(document.getElementById("map-tray")).display !== "none") log("snap:fail the tray shows beside the PR panel");
+      const chapters = [...document.querySelectorAll(".pr-chapters .pr-row")];
+      if (chapters.length !== 3) return log("snap:fail expected 3 chapter rows, saw " + chapters.length);
+      if (document.querySelector(".pr-chapters .pr-count")?.textContent !== "2 of 3 read") log("snap:fail the read count: " + document.querySelector(".pr-chapters .pr-count")?.textContent);
+      const marks = chapters.map((row) => row.querySelector(".pr-mark").textContent).join("");
+      if (marks !== "✓✓○") log("snap:fail the read marks: " + marks);
+      const go = document.querySelector(".pr-continue");
+      if (go?.textContent !== "Continue reading" || go.getAttribute("aria-label") !== "Continue reading: API-key writer loses HTTPS on Windows") log("snap:fail Continue reading: " + go?.getAttribute("aria-label"));
+      if (document.querySelectorAll(".pr-new .pr-row").length !== 1) log("snap:fail one What's new entry");
+      if (document.querySelector(".pr-map .pr-line")?.textContent !== "3 parts edited, 1 link added") log("snap:fail the Map changes line: " + document.querySelector(".pr-map .pr-line")?.textContent);
+      if (document.querySelectorAll(".pr-decisions li.pr-decision").length !== 2 || !document.querySelector(".pr-decisions .pr-unconfirmed")) log("snap:fail the decisions");
+      if (document.querySelectorAll(".pr-files .pr-file .path-link").length !== 7) log("snap:fail All files lists every file");
+      if (document.querySelector(".pr-files .pr-file:last-child .pr-lines")?.textContent !== "binary") log("snap:fail a binary file says so");
+      if (document.querySelectorAll(".pr-panel .explain").length !== 6) log("snap:fail each section has its line: " + document.querySelectorAll(".pr-panel .explain").length);
+      ${check}
+      log("pr panel ok");`, {
+    map_state: mapState({ fog: { shell: "thick", window: "thin" }, ready: [{ number: 955, title: "Studio: Windows prep, platform-neutral pieces (#937)", head: prHead, branch: "issue-937-windows-prep", brief: { stale: false, writing: false, chapters: prStored().brief.brief.chapters.map((c) => c.title), chapters_read: [0, 1], quiet: false, since: "The key writer keeps native TLS on macOS" } }] }),
+    pr_panel: prAnswer(),
+    pr_brief_stored: prStored(),
+    pr_brief: prStored(),
+    pr_ratify: prRows(),
+    snapDone: "pr panel ok",
+    ...(budget ? { budget } : {}),
+  });
+/** The PR panel of a chaptered PR, partly read. */
+export const mapPrPanel = (): Fixture => mapPrPanelOf("");
+/**
+ * A chapter playing beside the PR panel: Continue reading plays the third chapter on the map, its step card centred in the band right of the
+ * panel; the panel stays open, dimmed with the map, the chapter marked. Esc closes the brief and leaves the panel; the next Esc closes it.
+ * `mapPrPanelPlayingNarrow` draws it at 1000x800, where the card sits as far right as the map allows, over the panel's edge.
+ */
+export const mapPrPanelPlaying = (): Fixture =>
+  mapPrPanelOf(`
+      document.querySelector(".pr-continue").click();
+      await wait(800);
+      const card = document.getElementById("map-brief");
+      if (card.hidden || !card.classList.contains("open")) return log("snap:fail Continue reading did not play the chapter");
+      if (panel.hidden) return log("snap:fail the chapter closed the PR panel");
+      const playing = [...document.querySelectorAll(".pr-chapters .pr-row")].findIndex((row) => row.getAttribute("aria-current") === "true");
+      if (playing !== 2) log("snap:fail the chapter playing is not marked: " + playing);
+      // Below 1007 px the card is wider than the band right of the panel: it sits as far right as the map allows.
+      const wide = innerWidth >= 1007;
+      if (wide && card.getBoundingClientRect().left < panel.getBoundingClientRect().right) log("snap:fail the step card is under the panel: " + Math.round(card.getBoundingClientRect().left) + " < " + Math.round(panel.getBoundingClientRect().right));
+      const dim = Number(getComputedStyle(document.documentElement).getPropertyValue("--brief-dim"));
+      if (Number(getComputedStyle(document.getElementById("panel-body")).opacity) !== dim) log("snap:fail the PR panel is not dimmed with the map");
+      const lit = [...document.querySelectorAll(".plate.lit")].map((plate) => plate.getBoundingClientRect());
+      if (!lit.length) log("snap:fail no part is lit");
+      for (const box of lit) if (wide && box.left < panel.getBoundingClientRect().right) log("snap:fail a lit part sits under the PR panel");
+      const esc = () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true }));
+      esc();
+      await wait(200);
+      if (!card.hidden) log("snap:fail Esc did not close the brief");
+      if (panel.hidden) log("snap:fail Esc from the chapter closed the PR panel");
+      if ([...document.querySelectorAll(".pr-chapters .pr-row")].some((row) => row.hasAttribute("aria-current"))) log("snap:fail a chapter stays marked after the brief closed");
+      esc();
+      await wait(200);
+      if (!panel.hidden) log("snap:fail the second Esc did not close the PR panel");
+      // Played again for the screenshot.
+      await (await import("./pr-panel.js")).openPrPanel("/w/plotkeeper", 955, 2);
+      await wait(800);
+      if (card.hidden) log("snap:fail openPrPanel with a chapter did not play it");`, 9000);
