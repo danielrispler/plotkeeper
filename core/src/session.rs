@@ -1899,33 +1899,53 @@ pub(crate) fn short(id: &str, n: usize) -> &str {
     id.get(..n).unwrap_or(id)
 }
 
-/// A prompt's line in the feed: its first non-empty line once every `<pasted_content id="N">` and
-/// `</pasted_content id="N">` tag is removed, wherever it sits (#824), and `Pasted text` for a
-/// prompt whose paste holds no text.
-fn prompt_line(text: &str) -> String {
+/// A prompt's text with every tag a paste or Herdr wraps it in removed, wherever it sits: `<pasted_content id="N">`
+/// and `</pasted_content id="N">` (#824), `<hc from=…>` and `</hc>` (spec #967). The Goal is written from it.
+pub fn prompt_text(text: &str) -> String {
+    untagged(text).0
+}
+
+/// `text` with its paste and Herdr tags removed, and whether it held a paste.
+fn untagged(text: &str) -> (String, bool) {
     let mut kept = String::with_capacity(text.len());
     let mut pasted = false;
     let mut rest = text;
     while let Some(at) = rest.find("<") {
         kept.push_str(&rest[..at]);
         let tag = &rest[at..];
-        match pasted_tag_len(tag) {
-            Some(len) => {
-                pasted = true;
-                rest = &tag[len..];
-            }
-            None => {
-                kept.push('<');
-                rest = &tag[1..];
-            }
+        if let Some(len) = pasted_tag_len(tag) {
+            pasted = true;
+            rest = &tag[len..];
+        } else if let Some(len) = hc_tag_len(tag) {
+            rest = &tag[len..];
+        } else {
+            kept.push('<');
+            rest = &tag[1..];
         }
     }
     kept.push_str(rest);
+    (kept, pasted)
+}
+
+/// A prompt's line in the feed: its first non-empty line once its paste and Herdr tags are removed (`prompt_text`),
+/// and `Pasted text` for a prompt whose paste holds no text.
+fn prompt_line(text: &str) -> String {
+    let (kept, pasted) = untagged(text);
     match kept.lines().map(str::trim).find(|l| !l.is_empty()) {
         Some(line) => line.into(),
         None if pasted => "Pasted text".into(),
         None => String::new(),
     }
+}
+
+/// The length of the Herdr tag `text` starts with, `<hc from=…>` or `</hc>`, if it starts with one.
+fn hc_tag_len(text: &str) -> Option<usize> {
+    if text.starts_with("</hc>") {
+        return Some("</hc>".len());
+    }
+    let rest = text.strip_prefix("<hc from=")?;
+    let end = rest.find(['>', '<', '\n'])?;
+    (rest.as_bytes()[end] == b'>').then(|| text.len() - rest.len() + end + 1)
 }
 
 /// The length of the pasted-content tag `text` starts with, opening or closing, if it starts with one.

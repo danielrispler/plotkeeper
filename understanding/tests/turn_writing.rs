@@ -866,16 +866,21 @@ fn a_prompt_that_changes_nothing_makes_no_writer_call_and_one_that_commits_gets_
     assert_eq!(day.card_ids(), Vec::<String>::new());
 }
 
+/// A paste's tags and Herdr's (spec #967) are left out of the prompts the Goal reads, as they are of the prompt line.
 #[test]
-fn the_goal_is_written_again_only_when_a_prompt_of_daniels_came_and_reads_his_prompts_alone() {
+fn the_goal_is_written_again_only_when_a_prompt_of_daniels_came_and_reads_his_prompts_alone_untagged()
+ {
     let (mut day, reading) = reading_day();
     day.take("SessionStart", json!({ "source": "startup" }));
     day.take("PostToolUse", spawn_child("a1", "Implement #377", false));
     for (prompt, files) in [
         ("Add a", [("a.rs", 3), ("b.rs", 3)]),
-        ("Add b", [("c.rs", 3), ("d.rs", 3)]),
+        (
+            r#"Add <pasted_content id="7">b</pasted_content id="7">"#,
+            [("c.rs", 3), ("d.rs", 3)],
+        ),
         (WAKE_UP, [("e.rs", 3), ("f.rs", 3)]),
-        ("Add d", [("g.rs", 3), ("h.rs", 3)]),
+        (r#"<hc from="t12">Q6: yes</hc>"#, [("g.rs", 3), ("h.rs", 3)]),
     ] {
         day.turn(prompt, &files, "Done.");
     }
@@ -886,9 +891,13 @@ fn the_goal_is_written_again_only_when_a_prompt_of_daniels_came_and_reads_his_pr
         [
             vec!["Add a"],
             vec!["Add a", "Add b"],
-            vec!["Add a", "Add b", "Add d"]
+            vec!["Add a", "Add b", "Q6: yes"]
         ]
     );
+    let core = day.core.lock().unwrap();
+    let turns = &core.session("s1").unwrap().turns;
+    assert_eq!(turns.last().unwrap().prompt, "Q6: yes");
+    drop(core);
     let brief = day.store.lock().unwrap().brief("s1").unwrap().clone();
     assert_eq!((brief.goal_prompts, brief.text.as_str()), (3, ""));
 }
