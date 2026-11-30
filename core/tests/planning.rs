@@ -42,6 +42,9 @@ fn lines(n: u64, did: Did) -> Vec<String> {
     }
 }
 
+/// The planning state after each step of a row.
+type States = &'static [Option<Planning>];
+
 fn planning(studio: &Studio) -> Option<Planning> {
     studio.session(SESSION).unwrap().work.planning
 }
@@ -63,7 +66,7 @@ fn states(steps: &[Did]) -> Vec<Option<Planning>> {
 fn a_planning_or_triage_command_or_skill_call_enters_and_another_skill_leaves() {
     use Did::{Skill, Typed};
     use Planning::{Planning as P, Triage as T};
-    let rows: [(&str, &[Did], &[Option<Planning>]); 14] = [
+    let rows: [(&str, &[Did], States); 14] = [
         ("a typed grilling", &[Typed("/grilling")], &[Some(P)]),
         ("a grill-me", &[Typed("/grill-me now")], &[Some(P)]),
         ("a brainstorming", &[Typed("/brainstorming")], &[Some(P)]),
@@ -184,10 +187,13 @@ fn after_files(prompts: &[&str], files: &[&[&str]]) -> Vec<Option<Planning>> {
     states
 }
 
+/// The paths of each turn's numstat.
+type Files = &'static [&'static [&'static str]];
+
 #[test]
 fn a_turns_files_leave_planning_when_one_is_not_markdown() {
     use Planning::{Planning as P, Triage as T};
-    let rows: [(&str, &[&str], &[&[&str]], &[Option<Planning>]); 6] = [
+    let rows: [(&str, &[&str], Files, States); 6] = [
         ("a code file", &["/triage 935"], &[&["src/a.rs"]], &[None]),
         (
             "Markdown only",
