@@ -34,7 +34,6 @@ use serde_json::{Map, Value, json};
 use std::{
     fs::{self, File, OpenOptions},
     io::{self, Read, Write},
-    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
     thread,
     time::{Duration, Instant},
@@ -124,19 +123,22 @@ pub use studio_workbench::clock::now_ms;
 /// Writes `value` to `path` whole, readable by its user only, so a reader never sees half a file.
 pub fn write_private(path: &Path, value: &Value) -> io::Result<()> {
     let folder = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(folder)?;
+    let mut folders = fs::DirBuilder::new();
+    folders.recursive(true);
+    // On Windows the folder and the file inherit the profile's ACL, which grants only SYSTEM, Administrators and the
+    // user (#936, "Private files").
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut folders, 0o700);
+    folders.create(folder)?;
     let name = path.file_name().ok_or(io::ErrorKind::InvalidInput)?;
     let temp = folder.join(format!(".{}.{}.tmp", name.display(), std::process::id()));
     // A new file, so the mode holds even if a crashed writer left its temp file.
     fs::remove_file(&temp).ok();
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&temp)?;
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options.open(&temp)?;
     file.write_all(value.to_string().as_bytes())?;
     fs::rename(&temp, path)
 }
@@ -329,7 +331,13 @@ pub fn log_line(data: &Path, line: &Value, what: &str) -> bool {
 
 /// Runs the hook for `payload` with the studio's data directory `data`: the output to print, if any. `timeout`
 /// replaces the wait's own (`Wait::timeout`), as tests do.
+///
+/// On Windows it answers nothing, so Claude Code asks in its terminal: the answer file's checks there (#946) are not
+/// built yet, and without them no answer file may be trusted.
 pub fn run(payload: &Value, data: &Path, timeout: Option<Duration>) -> io::Result<Option<Value>> {
+    if cfg!(windows) {
+        return Ok(None);
+    }
     let session = payload["session_id"].as_str().unwrap_or_default();
     let Some(how) = Wait::of(payload) else {
         return Ok(None);
@@ -414,7 +422,9 @@ fn wait(data: &Path, session: &str, nonce: &str, how: Wait, timeout: Duration) -
 /// The answer file's content, removed as it is read; `None` when there is none, or when it is not a
 /// regular file of the user's own with mode 0600, which is refused. The checks and the read use one
 /// handle, opened without following a link, so the file cannot be swapped between them.
+#[cfg(unix)]
 fn take_private_answer(path: &Path) -> Option<Value> {
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
     // O_NONBLOCK: opening a planted FIFO must not hang the hook.
     let opened = OpenOptions::new()
         .read(true)
@@ -445,6 +455,13 @@ fn take_private_answer(path: &Path) -> Option<Value> {
     let mut text = String::new();
     file.read_to_string(&mut text).ok()?;
     serde_json::from_str(&text).ok()
+}
+
+/// On Windows every answer file is refused until #946 builds its owner, reparse-point and nonce checks; [`run`] does
+/// not reach here there.
+#[cfg(windows)]
+fn take_private_answer(_path: &Path) -> Option<Value> {
+    None
 }
 
 /// A one-time nonce: 16 random bytes in hex.

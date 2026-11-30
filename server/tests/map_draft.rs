@@ -4,6 +4,10 @@
 //! first part (`writer-a`, `reviewer-b`, `redraft-b`), or `zones` and `reviewer-zones` for the zone run (#855) and its reviewer.
 //! No test runs `claude`.
 
+// Unix only: background runs are refused on native Windows (#936); its harness is a shell script and its launcher
+// signals process groups. #941's refusal rows run on every CI.
+#![cfg(unix)]
+
 mod isolated_home;
 use std::io::Write as _;
 use std::{

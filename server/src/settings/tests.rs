@@ -379,6 +379,8 @@ fn a_text_that_is_more_than_jsonc_is_refused_and_the_file_left_as_it_was() {
     }
 }
 
+// Unix only: it tells the renamed file from the old by its inode, which std reads on Unix only.
+#[cfg(unix)]
 #[test]
 fn a_write_replaces_the_file_whole_and_leaves_nothing_beside_it() {
     use std::os::unix::fs::MetadataExt;
@@ -402,6 +404,8 @@ fn a_write_replaces_the_file_whole_and_leaves_nothing_beside_it() {
     assert_eq!(names, ["settings.json"]);
 }
 
+// Unix only: it makes symlinks, which on Windows need a privilege.
+#[cfg(unix)]
 #[test]
 fn a_settings_file_that_is_a_symlink_is_written_through_and_stays_a_link() {
     let dir = tempfile::tempdir().unwrap();
@@ -481,6 +485,8 @@ fn the_base_url_is_read_from_summaries() {
 /// does (`split_line` in Apple's `SecurityTool/macOS/security.c`): whitespace between words, a word that starts with
 /// `"` or `'` runs to the same quote, and a backslash takes the next character as it is. The real Keychain is never
 /// touched.
+// Unix only: the Keychain is macOS's, and its stand-in `security` is a `#!/bin/sh` script.
+#[cfg(unix)]
 #[test]
 fn the_key_is_saved_replaced_and_removed_in_plotkeepers_own_keychain_entry() {
     use super::{ApiKeys, Keychain};
@@ -570,6 +576,8 @@ esac
 /// A `secret-tool` that exits on a missing store without reading its standard input closes the pipe the input is
 /// written to; its error is still what it said. An input that fills the pipe makes the write fail every time; a key,
 /// at most 512 characters, only when the program wins the race to exit, which is why this calls `run` itself.
+// Unix only: the Secret Service is Linux's, and its stand-in `secret-tool` is a `#!/bin/sh` script.
+#[cfg(unix)]
 #[test]
 fn a_secret_tool_that_exits_before_reading_its_input_is_still_heard() {
     use std::os::unix::fs::PermissionsExt;

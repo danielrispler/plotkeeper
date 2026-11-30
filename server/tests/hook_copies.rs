@@ -1,5 +1,8 @@
 //! The hook binaries' copies in the data folder's `bin/` (#356), on a temporary home.
 
+// Unix only: it tells copies apart by inode, mtime and mode; #944 twins rename-aside for Windows.
+#![cfg(unix)]
+
 use std::{fs, os::unix::fs::MetadataExt, os::unix::fs::PermissionsExt, path::Path};
 use studio_server::hook_copies::{Refresh, notice, refresh};
 

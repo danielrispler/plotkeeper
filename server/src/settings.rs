@@ -774,13 +774,44 @@ impl ApiKeys for SecretTool {
     }
 }
 
-/// The OS's own key store, which the server is given at start: the Keychain on macOS, the Secret Service on Linux.
+/// The OS's own key store, which the server is given at start: the Keychain on macOS, the Secret Service on Linux, and
+/// on Windows none ([`NoKeys`]).
 pub fn os_keys() -> std::sync::Arc<dyn ApiKeys> {
     #[cfg(target_os = "macos")]
     let keys = std::sync::Arc::new(Keychain::default());
     #[cfg(target_os = "linux")]
     let keys = std::sync::Arc::new(SecretTool::default());
+    #[cfg(windows)]
+    let keys = std::sync::Arc::new(NoKeys);
     keys
+}
+
+/// Native Windows' store until a later phase brings API keys there (#936, "Refusals"): it holds no key and refuses a
+/// save.
+#[cfg(windows)]
+pub struct NoKeys;
+
+#[cfg(windows)]
+const NO_KEYS_ON_WINDOWS: &str =
+    "API keys can't be saved on native Windows yet; use Claude Code's writer.";
+
+#[cfg(windows)]
+impl ApiKeys for NoKeys {
+    fn get(&self, _kind: WriterKind) -> Option<String> {
+        None
+    }
+
+    fn set(&self, _kind: WriterKind, _key: &str) -> Result<(), String> {
+        Err(NO_KEYS_ON_WINDOWS.into())
+    }
+
+    fn remove(&self, _kind: WriterKind) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn store(&self) -> &'static str {
+        "no key store on native Windows"
+    }
 }
 
 /// Keys kept in memory: a test's, and the server's until it is given the OS's store at start (`os_keys`).

@@ -6,7 +6,6 @@ use serde_json::{Value, json};
 use std::path::PathBuf;
 use studio_core::{AgyDriftKind, State, Studio};
 
-const RUN: &str = include_str!("fixtures/agy/run.jsonl");
 const PARENT: &str = "145c3c4a-3fac-4c6c-8ffc-b1bd95c0f78a";
 const CHILD: &str = "c267ee38-db35-4a6f-a334-e63925cb0847";
 
@@ -19,9 +18,9 @@ fn fixture() -> Vec<String> {
     fixture_from(&brain())
 }
 
-/// `RUN` with `@BRAIN@` read from `brain`, which may be a copy holding a cut transcript.
+/// agy's recorded run with `@BRAIN@` read from `brain`, which may be a copy holding a cut transcript.
 fn fixture_from(brain: &str) -> Vec<String> {
-    RUN.replace("@BRAIN@", brain)
+    crate::common::agy_run_in(brain)
         .lines()
         .map(Into::into)
         .collect()

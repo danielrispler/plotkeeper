@@ -27,9 +27,7 @@ fn logs() -> Vec<String> {
 
 /// The recorded agy run, read from its brain folder.
 fn agy() -> Studio {
-    let brain = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/agy/brain");
-    let run =
-        include_str!("fixtures/agy/run.jsonl").replace("@BRAIN@", &brain.display().to_string());
+    let run = crate::common::agy_run();
     Studio::replayed(run.lines())
 }
 

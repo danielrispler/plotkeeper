@@ -2,6 +2,10 @@
 //! `claude`, a fake `agy` and a fake `codex` on the PATH. The real ones are never on it, so nothing here touches
 //! Daniel's setup.
 
+// Unix only: its fakes (`claude`, `agy`, the hook binaries) are `#!/bin/sh` scripts, and the settings-file laws make
+// FIFOs; #943 twins `install-never-opens-claude-settings` for Windows.
+#![cfg(unix)]
+
 use std::{
     collections::BTreeMap,
     ffi::OsStr,

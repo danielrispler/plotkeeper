@@ -277,10 +277,7 @@ fn claude_edit(tool: &str, input: Value) -> Vec<String> {
 /// (#723): every agent's edit is a step that edited the file.
 #[test]
 fn a_files_facts_list_every_agents_edit_as_a_step_that_edited_it() {
-    let agy_brain =
-        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/agy/brain");
-    let agy =
-        include_str!("fixtures/agy/run.jsonl").replace("@BRAIN@", &agy_brain.display().to_string());
+    let agy = crate::common::agy_run();
     let fixture = |text: &str| text.lines().map(String::from).collect::<Vec<_>>();
     let notebook = json!({ "notebook_path": "/w/repo/src/parse.ipynb", "new_source": "x" });
     let cases = [

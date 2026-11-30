@@ -415,6 +415,10 @@ fn files_under(dir: &std::path::Path) -> Vec<String> {
     found
 }
 
+#[cfg_attr(
+    windows,
+    ignore = "the system map's extractors spell paths with backslashes on Windows (no Phase 1 ticket yet)"
+)]
 #[test]
 fn an_untrusted_commit_s_cargo_folder_holds_no_toolchain_file() {
     let (dir, _) = studio_test_support::repo();

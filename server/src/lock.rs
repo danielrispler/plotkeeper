@@ -6,7 +6,6 @@
 use std::{
     fs::{self, File, OpenOptions, TryLockError},
     io,
-    os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     thread,
     time::Duration,
@@ -100,15 +99,15 @@ fn read_running(file: &Path) -> Option<Running> {
     })
 }
 
-/// Writes `text` to `path` whole, by a temp file and rename, for its owner only (mode 0600).
+/// Writes `text` to `path` whole, by a temp file and rename, for its owner only: mode 0600, and on Windows the profile's
+/// ACL, which the file inherits (#936, "Private files").
 fn write_private(path: &Path, text: &str) -> io::Result<()> {
     let temp = path.with_extension("tmp");
-    let mut file = OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(&temp)?;
+    let mut options = OpenOptions::new();
+    options.create(true).write(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options.open(&temp)?;
     io::Write::write_all(&mut file, text.as_bytes())?;
     fs::rename(&temp, path)
 }

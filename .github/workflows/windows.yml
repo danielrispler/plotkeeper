@@ -1,0 +1,75 @@
+name: Windows
+
+# plotkeeper on native Windows, x64 and arm64 (spec #936, "CI and the local check"): the Rust tests and clippy for the
+# Windows target, and on `main` the binaries Daniel's VM downloads. It runs on pull requests that are not drafts, on
+# pushes to `main`, and on pushes to `issue-*` branches, drafts' included, so an integration branch gets a Windows run
+# after every merge. A ticket branch is an `issue-*` branch too, so its pull request's own event is skipped: one run per
+# push. A change to Markdown files alone, or to `archive/` alone, runs nothing, as in `studio.yml`.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths: ["**", "!**.md", "README.md", "!archive/**"]
+  push:
+    branches: [main, "issue-*"]
+    paths: ["**", "!**.md", "README.md", "!archive/**"]
+
+# A new push cancels the older run on its branch or pull request; every main commit runs to completion. A push and a
+# pull request event of one branch are in different groups, so the skipped one never cancels the other.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    if: >-
+      github.event_name != 'pull_request'
+      || (!github.event.pull_request.draft && !startsWith(github.head_ref, 'issue-'))
+    name: windows ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            arch: x64
+          - os: windows-11-arm
+            arch: arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: package-lock.json
+      # Reads rust-toolchain.toml; caches cargo's registry and target.
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          rustflags: ""
+          cache-workspaces: . -> target
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+      # npm's scripts run in Git Bash, by its full path: a bare `bash` is WSL's launcher (`docs/studio/research/windows.md`,
+      # "CI spike results").
+      - run: npm config set script-shell "C:\Program Files\Git\bin\bash.exe"
+      - run: npm ci
+      # The page first, which the server embeds; then the Rust tests and the wire samples' type-check. No check slot: the
+      # runner runs one check.
+      - run: npm run build && npm run check:rust
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: cargo build --locked --release -p studio-server -p studio-hook
+      - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v7
+        with:
+          name: plotkeeper-windows-${{ matrix.arch }}
+          path: |
+            target/release/plotkeeper.exe
+            target/release/plotkeeper-run.exe
+            target/release/plotkeeper-hook.exe
+            target/release/plotkeeper-answer.exe
+          if-no-files-found: error

@@ -1,6 +1,9 @@
 //! The `plotkeeper` binary as Daniel runs it (danielrispler/plotkeeper#325): it serves on a free port, a second start for the
 //! same data folder finds the first and exits, and Ctrl+C stops the first cleanly. The browser stays closed.
 
+// Unix only: a start reads `/dev/urandom` for the page token until #939, and Ctrl+C is sent with `kill -INT`.
+#![cfg(unix)]
+
 mod isolated_home;
 
 use studio_test_support::{git, repo_in};

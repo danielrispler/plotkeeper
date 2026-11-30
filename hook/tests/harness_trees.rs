@@ -119,6 +119,10 @@ fn first_turn(recorded: &str, session: &str, ends: &str) -> String {
     turn.join("\n")
 }
 
+#[cfg_attr(
+    windows,
+    ignore = "Cursor, OpenCode and the timed harnesses are Phase 2 on Windows, and their roots need #947's path rule"
+)]
 #[test]
 fn a_harness_turn_that_edits_a_file_records_its_worktrees_start_and_end_trees() {
     let opencode = first_turn(
@@ -245,6 +249,10 @@ fn cursor(home: &Path, payload: Value) -> Value {
 /// Cursor sends no event before a call, only `postToolUse` after it: a turn's start trees are taken
 /// at its prompt for every workspace root, so a file written in a root other than the first is
 /// still the turn's (#426 review).
+#[cfg_attr(
+    windows,
+    ignore = "Cursor, OpenCode and the timed harnesses are Phase 2 on Windows, and their roots need #947's path rule"
+)]
 #[test]
 fn a_cursor_turn_that_writes_in_its_second_workspace_root_lists_the_file() {
     let base = std::env::temp_dir().join(format!("studio-cursor-roots-{}", std::process::id()));
@@ -282,6 +290,10 @@ fn a_cursor_turn_that_writes_in_its_second_workspace_root_lists_the_file() {
 /// The prompt's start trees of every workspace root are no touch of the roots it did not work in:
 /// it touches only its folder's, so another session's change in a root this turn never touched is
 /// not fingerprinted as this turn's (#426 review).
+#[cfg_attr(
+    windows,
+    ignore = "Cursor, OpenCode and the timed harnesses are Phase 2 on Windows, and their roots need #947's path rule"
+)]
 #[test]
 fn a_cursor_prompt_starts_every_workspace_root_but_touches_only_its_folders() {
     let base = std::env::temp_dir().join(format!("studio-cursor-touch-{}", std::process::id()));
@@ -310,6 +322,10 @@ fn a_cursor_prompt_starts_every_workspace_root_but_touches_only_its_folders() {
 
 /// A `Shell` call names the folder it ran in, which it touches, though it lies outside every
 /// workspace root.
+#[cfg_attr(
+    windows,
+    ignore = "Cursor, OpenCode and the timed harnesses are Phase 2 on Windows, and their roots need #947's path rule"
+)]
 #[test]
 fn a_cursor_shell_call_touches_the_folder_it_ran_in() {
     let base = std::env::temp_dir().join(format!("studio-cursor-shell-{}", std::process::id()));
@@ -337,6 +353,8 @@ fn a_cursor_shell_call_touches_the_folder_it_ran_in() {
 
 /// Codex's, Cursor's, Qwen Code's and Cline's entries give the hook 5 seconds, and one `git` call may take 20:
 /// a turn's trees that take too long are left out, and the line is still logged in time.
+// Unix only: its hanging `git` is a `#!/bin/sh` fake on a `:`-joined PATH, and these agents are Phase 2's on Windows.
+#[cfg(unix)]
 #[test]
 fn a_hook_agents_line_is_logged_in_time_when_git_hangs() {
     for agent in ["cursor", "qwen", "cline", "copilot"] {
@@ -395,6 +413,8 @@ fn a_hook_agents_line_is_logged_in_time_when_git_hangs() {
 /// A turn's start trees that finish past the budget, while the line waits for the log's lock, are
 /// not kept for a line logged without them: the turn's next touch of the worktree records its start
 /// tree, so its end tree has a start to go with (#426 review).
+// Unix only: its hanging `git` is a `#!/bin/sh` fake on a `:`-joined PATH, and these agents are Phase 2's on Windows.
+#[cfg(unix)]
 #[test]
 fn a_cursor_prompts_late_trees_leave_the_worktrees_start_to_its_next_touch() {
     let base = std::env::temp_dir().join(format!("studio-cursor-late-{}", std::process::id()));
@@ -514,6 +534,10 @@ fn turn(agent: &str, root: &str, k: u64) -> [Value; 4] {
 /// payload. The log they wrote, replayed through the core, still has each turn list its own edit
 /// (#744): the log holds a session's lines in the order the hook took them, and the core takes no
 /// turn end from a line of a turn already past, and puts its call in the turn before.
+#[cfg_attr(
+    windows,
+    ignore = "Cursor, OpenCode and the timed harnesses are Phase 2 on Windows, and their roots need #947's path rule"
+)]
 #[test]
 fn turns_whose_hooks_run_at_once_out_of_order_each_list_their_own_edit() {
     use std::io::Write;

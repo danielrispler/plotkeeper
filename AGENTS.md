@@ -32,6 +32,8 @@ plotkeeper is a Rust server (`server/`) that serves the TypeScript page (`ui/`) 
 
 Before handing off a change, run `npm ci` once, then `npm run check` from the repository's root; it needs `cargo nextest` (`brew install cargo-nextest`) and `cargo machete` (`cargo install --locked cargo-machete`). It builds the UI first, which the server embeds, then runs the checks that `.github/workflows/studio.yml` splits between its `rust` and `static` jobs. It leaves out the snap fixtures, which `.github/workflows/snap.yml` renders in Chrome in two shard jobs (`npm run snap:all -- --shard=<i>/2`), only when `ui/`, `scripts/snap/`, `system-map.json` or the build's inputs change.
 
+A change to Rust also runs `npm run check:windows` when the Windows target is installed (`rustup target list --installed` shows `x86_64-pc-windows-msvc`): it type-checks the workspace for Windows, about 9 s cold, and fails on a Unix-only item with no Windows arm or gate. `.github/workflows/windows.yml` runs the tests on Windows (`docs/studio/development.md`).
+
 A PR that changes what a README picture shows runs `npm run snap:readme` (Chrome and `ffmpeg`) and commits the pictures it writes into `docs/studio/assets/readme/`. That includes a map edit that adds, removes or renames a top-level part, zone or actor, or changes its caption.
 
 plotkeeper embeds `dist/` when it is built, so a merged change reaches Daniel's running plotkeeper only after a rebuild. After merging a change to it, tell him to stop plotkeeper (Ctrl+C) and run `npm run start` from the main checkout: it builds the page, the hook and the server, installs `plotkeeper` and starts it.
@@ -65,6 +67,7 @@ Every UI change (HTML, CSS or client-side JS, in `ui/` or elsewhere) uses two sk
 - **Extend before adding.** Another case of a behaviour that already has a test is a new row in that test's table (turn the test into a table if it is not one yet). A new test function is for a new behaviour.
 - **Replace narrower tests in the slice.** When the slice's test covers what older, narrower tests check, merge or delete those in the same slice, provided each one passes before and after the change and is not protected. Protected: a test tagged `@law:`, a test of the frozen samples in `understanding/tests/fixtures/stored/`, and a bug-regression case unless its exact input survives as a case of the test that replaces it. List every removed or merged test in the PR body, with the test that now covers it.
 - **Fake programs are Rust.** A new test that needs a fake program uses `test-support`'s fake (`studio_test_support::fake`), never a `#!/bin/sh` script, and new code and tests never start `sh` or `bash` by bare name (on Windows a bare `bash` from Rust is WSL's launcher: `docs/studio/research/windows.md`, "CI spike results"). The existing shell fakes and bare `sh` starts stay until the Windows port moves them.
+- **Windows has an arm or a gate.** New code that uses a Unix-only item (`std::os::unix`, `libc`, a mode, a signal) gives Windows its own `cfg(windows)` arm, or sits behind `cfg(unix)` with a one-line comment saying why; a Unix-only test does the same (`// Unix only: <reason>` above `#[cfg(unix)]`). A test helper that sets `HOME` also sets `USERPROFILE`, which Windows' `home_dir` reads.
 
 ### Learning
 

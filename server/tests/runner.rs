@@ -2,6 +2,10 @@
 //! run's prompt is the shell script the launcher runs, so a run sleeps, prints a result or dies as the test says. No test
 //! runs `claude`: its command is built and read, never started.
 
+// Unix only: background runs are refused on native Windows (#936); its harness is a shell script and its launcher
+// signals process groups. #941's refusal rows run on every CI.
+#![cfg(unix)]
+
 mod isolated_home;
 use std::{
     fs,

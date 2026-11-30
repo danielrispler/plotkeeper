@@ -1,6 +1,10 @@
 //! Micro-worlds (spec danielrispler/plotkeeper#378, ticket #399) with the runner's real launcher, a fake harness that writes the
 //! page a run would, and the fake dsh-visual (`fake-dsh-visual/`) as the host check's scripts. No test runs `claude` or Chrome.
 
+// Unix only: background runs are refused on native Windows (#936); its harness is a shell script and its launcher
+// signals process groups. #941's refusal rows run on every CI.
+#![cfg(unix)]
+
 use std::{
     fs,
     path::{Path, PathBuf},

@@ -205,6 +205,10 @@ fn git_init(folder: &Path) {
 
 // @law: projects-leave-only-by-remove
 // A build before #692 saved the folder a session started in, so a subfolder of a repository was a project of its own.
+#[cfg_attr(
+    windows,
+    ignore = "Windows path spellings (verbatim folders, backslash joins) until #947 reads paths in one form"
+)]
 #[test]
 fn start_up_replaces_a_saved_folder_inside_a_repository_by_its_project() {
     let data = tempfile::tempdir().unwrap();
@@ -291,6 +295,10 @@ fn start_up_replaces_a_saved_folder_inside_a_repository_by_its_project() {
 }
 
 // @law: projects-leave-only-by-remove
+#[cfg_attr(
+    windows,
+    ignore = "Windows path spellings (verbatim folders, backslash joins) until #947 reads paths in one form"
+)]
 #[test]
 fn a_subfolder_never_brings_back_a_removed_repository_and_a_session_in_one_joins_as_the_repository()
 {

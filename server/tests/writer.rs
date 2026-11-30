@@ -11,7 +11,9 @@ use std::{
 };
 use studio_server::{App, Follower, Sink};
 use studio_test_support::git;
-use studio_understanding::{CardStore, ClaudeWriter, Effects, FakeWriter, RiskNotes};
+#[cfg(unix)]
+use studio_understanding::ClaudeWriter;
+use studio_understanding::{CardStore, Effects, FakeWriter, RiskNotes};
 
 struct NoEffects;
 
@@ -125,6 +127,8 @@ fn replaying_a_log_twice_over_a_store_changes_no_summary_and_writes_no_card() {
     );
 }
 
+// Unix only: its stand-in `claude` is a `#!/bin/sh` script (Phase 2 moves it to the Rust fake).
+#[cfg(unix)]
 #[test]
 fn a_writer_that_is_not_logged_in_shows_what_to_do_on_the_page_and_clears_when_it_works() {
     let dir = tempfile::tempdir().unwrap();
@@ -208,6 +212,8 @@ fn a_page_opened_after_the_notice_asks_for_it() {
 
 // Picking and testing the writer on the page (spec #320, "Writer settings on the page" and "The Test gate").
 
+// Unix only: its stand-in `claude` is a `#!/bin/sh` script (Phase 2 moves it to the Rust fake).
+#[cfg(unix)]
 #[test]
 fn a_passed_test_saves_the_choice_and_turns_summaries_on_and_a_failed_one_changes_nothing() {
     let dir = tempfile::tempdir().unwrap();

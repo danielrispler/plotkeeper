@@ -18,24 +18,29 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// The data folder, the one place that names it: `~/Library/Application Support/plotkeeper/` on macOS, and on Linux
-/// `$XDG_DATA_HOME/plotkeeper/`, else `~/.local/share/plotkeeper/` (#510, "Folders").
+/// The data folder, the one place that names it: `~/Library/Application Support/plotkeeper/` on macOS, on Linux
+/// `$XDG_DATA_HOME/plotkeeper/`, else `~/.local/share/plotkeeper/` (#510, "Folders"), and on Windows
+/// `%USERPROFILE%\AppData\Local\plotkeeper\` (#936).
 pub fn data_dir(home: &Path) -> PathBuf {
     #[cfg(target_os = "macos")]
     let base = home.join("Library/Application Support");
     #[cfg(target_os = "linux")]
     let base = xdg_base(home, "XDG_DATA_HOME", ".local/share");
+    #[cfg(windows)]
+    let base = home.join("AppData").join("Local");
     base.join(DATA_FOLDER)
 }
 
 /// The runs folder, outside the data folder and with no space in its path: `~/Library/Caches/plotkeeper/runs/` on
 /// macOS, and on Linux `$XDG_CACHE_HOME/plotkeeper/runs/`, else `~/.cache/plotkeeper/runs/`, so a cache cleaner treats
-/// the runs as cache.
+/// the runs as cache. On Windows, where background runs are refused (#936), it is `runs` in the data folder.
 pub fn runs_dir(home: &Path) -> PathBuf {
     #[cfg(target_os = "macos")]
     let base = home.join("Library/Caches");
     #[cfg(target_os = "linux")]
     let base = xdg_base(home, "XDG_CACHE_HOME", ".cache");
+    #[cfg(windows)]
+    let base = home.join("AppData").join("Local");
     base.join(DATA_FOLDER).join("runs")
 }
 
@@ -1667,7 +1672,7 @@ fn copilot_payload(payload: &serde_json::Map<String, serde_json::Value>) -> bool
 /// The command and parent pid of process `pid`, from `ps`; `None` when it has gone or `ps` fails.
 /// `ps -o comm=` is the executable's full path on macOS, which `in_app` and `codex_daemon` read; on
 /// Linux it is the bare name, so the lookup reads `/proc` instead (#702).
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
 pub fn inspect(pid: u32) -> Option<(String, u32)> {
     let out = Command::new("ps")
         .args(["-o", "ppid=", "-o", "comm=", "-p", &pid.to_string()])
@@ -1696,6 +1701,12 @@ pub fn inspect(pid: u32) -> Option<(String, u32)> {
         Err(_) => name,
     };
     Some((command, parent))
+}
+
+/// Nothing on Windows until #945 reads the process through `QueryFullProcessImageNameW`.
+#[cfg(windows)]
+pub fn inspect(_pid: u32) -> Option<(String, u32)> {
+    None
 }
 
 /// The process name and parent pid of a `/proc/<pid>/stat` line, `pid (name) state ppid ...`. The

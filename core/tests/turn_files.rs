@@ -1206,6 +1206,10 @@ fn harness_files(id: &str, lines: Vec<String>) -> Vec<(String, Option<String>)> 
 
 /// A Codex `apply_patch` is the turn's own edit of the file it patches, named from the folder it
 /// ran in, though another session's call names that file too (#426 review).
+#[cfg_attr(
+    windows,
+    ignore = "Windows path spellings (verbatim folders, backslash joins) until #947 reads paths in one form"
+)]
 #[test]
 fn a_codex_turns_patch_keeps_its_file_from_another_sessions_edit() {
     let codex = |name: &str, ms: u64, extra: Value| {

@@ -91,6 +91,10 @@ fn recorded(wrapper: Option<&str>, name: &str) -> serde_json::Value {
     serde_json::from_str(log.lines().next().unwrap()).unwrap()
 }
 
+#[cfg_attr(
+    windows,
+    ignore = "the hook records no parent pid on Windows until #945"
+)]
 #[test]
 fn the_logged_line_carries_the_parent_pid_or_the_wrappers() {
     // The test binary is the hook's parent here, and it is no shell.

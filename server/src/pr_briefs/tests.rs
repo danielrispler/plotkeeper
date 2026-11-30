@@ -2,8 +2,10 @@ use super::*;
 use crate::prs::Ready;
 use std::cell::{Cell, RefCell};
 use std::{collections::BTreeSet, path::Path, sync::Mutex};
-use studio_understanding::pr_brief::{BriefReply, CallUsage, ImportSite, LinkEvidence, PrMeta};
+use studio_understanding::pr_brief::{BriefReply, CallUsage, PrMeta};
 use studio_understanding::pr_brief::{BriefStore, BriefWriter, PrSource, StoredBrief};
+#[cfg(unix)]
+use studio_understanding::pr_brief::{ImportSite, LinkEvidence};
 
 const MAP: &str = r#"{ "version": 1,
   "parts": [{ "id": "alpha", "name": "Alpha", "caption": "c", "description": "d", "tier": "core", "paths": ["alpha/"] }],
@@ -457,6 +459,8 @@ fn a_brief_is_waiting_for_a_ready_pr_that_has_one_stored() {
     assert!(waiting_numbers(&store, &[], None).is_empty());
 }
 
+// Unix only: a read-only folder is a mode.
+#[cfg(unix)]
 #[test]
 fn a_stale_mark_that_fails_is_told_and_not_reported_as_staled() {
     use std::os::unix::fs::PermissionsExt;
@@ -1160,6 +1164,7 @@ fn a_partial_read_rewrites_the_brief_and_says_how_much_was_read() {
 
 /// A fake `gh` in `dir`, which says the PR is by someone other than Daniel and writes each call to `dir/gh.calls`: no test runs
 /// the real one.
+#[cfg(unix)]
 fn fake_gh(dir: &Path) -> String {
     let gh = dir.join("gh");
     std::fs::write(
@@ -1175,11 +1180,13 @@ fn fake_gh(dir: &Path) -> String {
 }
 
 /// Daniel's read kept in a state file, as the server's `Reading`.
+#[cfg(unix)]
 struct Rig {
     repo: Repo,
     state: tempfile::TempDir,
     store_dir: tempfile::TempDir,
 }
+#[cfg(unix)]
 impl Rig {
     fn new() -> Rig {
         Rig {
@@ -1188,6 +1195,7 @@ impl Rig {
             store_dir: tempfile::tempdir().unwrap(),
         }
     }
+    #[cfg(unix)]
     fn reading(&self) -> GitReading {
         GitReading {
             project: self.repo.path.clone(),
@@ -1196,11 +1204,14 @@ impl Rig {
             gh: fake_gh(self.state.path()),
         }
     }
+    #[cfg(unix)]
     fn user(&self) -> crate::map::UserState {
         crate::map::read_user(&self.reading().file, &self.repo.path)
     }
 }
 
+// Unix only: its stand-in `gh` is a `#!/bin/sh` script (Phase 2 moves it to the Rust fake).
+#[cfg(unix)]
 #[test]
 fn after_a_carry_over_the_pr_stops_waiting_and_the_next_lookup_keeps_the_copied_brief() {
     let rig = Rig::new();
@@ -1244,6 +1255,8 @@ fn after_a_carry_over_the_pr_stops_waiting_and_the_next_lookup_keeps_the_copied_
     assert!(info.read && !info.stale);
 }
 
+// Unix only: its stand-in `gh` is a `#!/bin/sh` script (Phase 2 moves it to the Rust fake).
+#[cfg(unix)]
 #[test]
 fn a_carried_brief_holds_the_link_evidence_and_map_problems_of_the_new_head() {
     let rig = Rig::new();
@@ -1321,6 +1334,8 @@ fn a_carried_brief_holds_the_link_evidence_and_map_problems_of_the_new_head() {
     assert!(calls.contains("pr view 7"), "{calls}");
 }
 
+// Unix only: its stand-in `gh` is a `#!/bin/sh` script (Phase 2 moves it to the Rust fake).
+#[cfg(unix)]
 #[test]
 fn a_push_that_does_not_carry_stales_the_brief_as_before_and_the_tray_says_why() {
     let rig = Rig::new();
@@ -1362,6 +1377,8 @@ fn a_push_that_does_not_carry_stales_the_brief_as_before_and_the_tray_says_why()
     );
 }
 
+// Unix only: its stand-in `gh` is a `#!/bin/sh` script (Phase 2 moves it to the Rust fake).
+#[cfg(unix)]
 #[test]
 fn a_read_finished_at_the_old_head_after_a_push_was_judged_still_carries_over() {
     let rig = Rig::new();
@@ -1406,6 +1423,8 @@ fn a_read_finished_at_the_old_head_after_a_push_was_judged_still_carries_over() 
 
 // ---- The since story (#497).
 
+// Unix only: its stand-in `gh` is a `#!/bin/sh` script (Phase 2 moves it to the Rust fake).
+#[cfg(unix)]
 #[test]
 fn a_push_that_fogs_something_after_a_full_read_writes_a_since_story_apart_and_the_full_brief_as_before()
  {
@@ -1467,6 +1486,8 @@ fn a_push_that_fogs_something_after_a_full_read_writes_a_since_story_apart_and_t
     );
 }
 
+// Unix only: its stand-in `gh` is a `#!/bin/sh` script (Phase 2 moves it to the Rust fake).
+#[cfg(unix)]
 #[test]
 fn opening_the_since_case_writes_the_story_first_and_reading_it_to_the_end_carries_every_chapters_read_over()
  {
@@ -1747,6 +1768,8 @@ fn a_pr_that_only_reformats_the_map_and_fogs_nothing_stores_no_brief() {
     assert!(store.latest(7).is_none());
 }
 
+// Unix only: its stand-in `gh` is a `#!/bin/sh` script (Phase 2 moves it to the Rust fake).
+#[cfg(unix)]
 #[test]
 fn a_short_brief_read_in_full_is_carried_over_a_quiet_push_and_counts_the_new_heads_map() {
     let beta = |m: &mut serde_json::Value| {
@@ -1816,6 +1839,7 @@ fn a_short_brief_read_in_full_is_carried_over_a_quiet_push_and_counts_the_new_he
 }
 
 /// The map in `repo`'s working tree.
+#[cfg(unix)]
 fn store_map(repo: &Path) -> String {
     std::fs::read_to_string(repo.join("system-map.json")).unwrap()
 }

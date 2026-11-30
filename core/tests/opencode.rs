@@ -30,6 +30,10 @@ fn calls(studio: &Studio, id: &str) -> Vec<(String, String, Option<usize>)> {
         .collect()
 }
 
+#[cfg_attr(
+    windows,
+    ignore = "Windows path spellings (verbatim folders, backslash joins) until #947 reads paths in one form"
+)]
 #[test]
 fn the_recorded_run_replays_into_its_sessions_turns_and_tools() {
     let studio = Studio::replayed(fixture());

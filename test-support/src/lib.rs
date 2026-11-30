@@ -6,11 +6,12 @@
 pub mod fake;
 pub use fake::{Behaviour, Call, calls, fake};
 
+#[cfg(unix)]
+use std::time::{Duration, Instant};
 use std::{
     fs,
     path::{Path, PathBuf},
     process::Command,
-    time::{Duration, Instant},
 };
 
 /// Runs `git` in `dir` as the studio's own identity, away from the developer's git config, and
@@ -112,6 +113,13 @@ pub fn origin() -> Origin {
 /// the folder, and anything that holds one, so it drops once no runner is left to start a queued run as it stops a
 /// running one; and before the folder it watches, so it drops while the folder is still there.
 pub struct LauncherGuard {
+    #[cfg_attr(
+        windows,
+        allow(
+            dead_code,
+            reason = "no launcher starts on Windows, so the guard reads nothing"
+        )
+    )]
     runs: PathBuf,
 }
 
@@ -121,6 +129,8 @@ impl LauncherGuard {
     }
 }
 
+/// On Windows no launcher starts (background runs refuse there, #936), so there is none to stop.
+#[cfg(unix)]
 impl Drop for LauncherGuard {
     fn drop(&mut self) {
         let Ok(entries) = fs::read_dir(&self.runs) else {
@@ -146,12 +156,14 @@ impl Drop for LauncherGuard {
     }
 }
 
+#[cfg(unix)]
 fn alive(pid: i32) -> bool {
     // SAFETY: signal 0 only checks.
     unsafe { libc::kill(pid, 0) == 0 }
 }
 
 /// The pid `launch` names, when a process with that pid started at the time `launch` records.
+#[cfg(unix)]
 fn confirmed_launcher(launch: &Path) -> Option<i32> {
     let launch: serde_json::Value = serde_json::from_str(&fs::read_to_string(launch).ok()?).ok()?;
     let pid = i32::try_from(launch["pid"].as_u64()?)
@@ -161,6 +173,7 @@ fn confirmed_launcher(launch: &Path) -> Option<i32> {
 }
 
 /// When process `pid` started, as `ps` gives it in the C locale; none when no such process runs.
+#[cfg(unix)]
 fn start_of(pid: i32) -> Option<String> {
     let out = Command::new("ps")
         .args(["-o", "lstart=", "-p", &pid.to_string()])
@@ -171,7 +184,8 @@ fn start_of(pid: i32) -> Option<String> {
     (!start.is_empty()).then_some(start)
 }
 
-#[cfg(test)]
+// Unix only: they start `sleep` in a process group and read `ps`, and the guard stops nothing on Windows.
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::os::unix::process::CommandExt;
