@@ -313,6 +313,44 @@ fn opening_a_stale_brief_rewrites_it_and_a_fresh_one_is_read_as_it_is() {
     assert!(store.get(7, "bbb").is_some());
 }
 
+#[test]
+fn the_stored_brief_read_returns_a_stale_brief_as_stored_and_writes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = BriefStore::open(dir.path()).unwrap();
+    let (seen, fake) = (Mutex::new(Seen::default()), Fake::new());
+    assert_eq!(lookup(&store, &seen, &fake, "aaa"), Did::Wrote);
+    assert_eq!(lookup(&store, &seen, &fake, "bbb"), Did::Staled);
+    // A "Since you read" story at the new head is not the stored brief.
+    let story = StoredBrief {
+        pr: 7,
+        head: "bbb".into(),
+        written_at: u64::MAX,
+        ..StoredBrief::default()
+    };
+    store.put_since("aaa", &story).unwrap();
+    let calls = fake.0.get();
+    let view = stored_view("/p", &store, 7, false).expect("the stale brief is read");
+    assert_eq!(
+        (
+            view.brief.head.as_str(),
+            view.brief.stale,
+            view.brief.brief.title.as_str()
+        ),
+        ("aaa", true, "Alpha")
+    );
+    assert_eq!(view.since, None);
+    assert_eq!(fake.0.get(), calls, "no write");
+    assert!(
+        store.get(7, "bbb").is_none(),
+        "nothing is written at the new head"
+    );
+    assert_eq!(
+        stored_view("/p", &store, 8, false).map(|v| v.brief.pr),
+        None,
+        "a PR with none"
+    );
+}
+
 fn quiet_source(map: &str, tiers: &[(&str, &str)], map_diff: &str) -> PrSource {
     let mut source = source("aaa");
     source.map_text = map.into();
@@ -589,7 +627,7 @@ fn the_tray_is_annotated_while_a_brief_is_being_written() {
     let (done_tx, done_rx) = channel();
     std::thread::scope(|scope| {
         scope.spawn(|| {
-            assert!(briefs.busy("/p", 7, true));
+            let claim = briefs.claim("/p", 7).expect("free at first");
             let with = Writing {
                 writer: Some(&blocking),
                 model: "opus",
@@ -597,7 +635,7 @@ fn the_tray_is_annotated_while_a_brief_is_being_written() {
                 reading: None,
             };
             on_lookup(&with, &seen, 7, "aaa", || Ok(source("aaa")), |_| {});
-            briefs.busy("/p", 7, false);
+            drop(claim);
         });
         started_rx.recv_timeout(Duration::from_secs(10)).unwrap();
         // The write is running: the Map view's read of the tray must not wait for it.
@@ -656,6 +694,40 @@ fn opening_a_pr_to_write_returns_at_once_and_the_pr_stays_claimed_until_the_writ
     assert!(briefs.claim("/p", 7).is_some());
 }
 
+/// An open's write is asked until it ends (it lands or fails, and the claim drops either way); an open while a write ahead runs asks for
+/// that write, which it leaves to run (spec #957).
+#[test]
+fn an_open_marks_its_write_asked_until_it_ends_and_asks_for_a_write_ahead_it_meets() {
+    use std::sync::mpsc::channel;
+    use std::time::Duration;
+    let dir = tempfile::tempdir().unwrap();
+    let store = BriefStore::open(dir.path()).unwrap();
+    let briefs = PrBriefs::new(None);
+    let tray = |pr: u64| {
+        let mut tray = [ready_pr(pr, "aaa")];
+        briefs.annotate_with("/p", &store, None, &mut tray);
+        tray[0].brief.clone().map(|b| (b.writing, b.asked))
+    };
+    let (release_tx, release_rx) = channel::<()>();
+    let (done_tx, done_rx) = channel();
+    briefs.open_in_background("/p", 7, move |claim| {
+        release_rx.recv_timeout(Duration::from_secs(10)).ok();
+        drop(claim);
+        done_tx.send(()).unwrap();
+    });
+    assert_eq!(tray(7), Some((true, true)), "written, asked");
+    release_tx.send(()).unwrap();
+    done_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert_eq!(tray(7), None, "the write ended: no row info is left");
+    // A write ahead, then Daniel opens the PR: the write is his now.
+    let ahead = briefs.claim("/p", 8).unwrap();
+    assert_eq!(tray(8), Some((true, false)));
+    briefs.open_in_background("/p", 8, |_| panic!("a second write"));
+    assert_eq!(tray(8), Some((true, true)));
+    drop(ahead);
+    assert_eq!(tray(8), None);
+}
+
 #[test]
 fn the_tray_says_when_the_write_at_the_head_failed() {
     let dir = tempfile::tempdir().unwrap();
@@ -684,6 +756,135 @@ fn the_tray_says_when_the_write_at_the_head_failed() {
     assert!(on_open(&with, &seen, 8, "bbb", || Err("no gh".into()), |_| {}).is_err());
     assert_eq!(failed(8, "bbb"), Some(true));
     assert_eq!(failed(8, "aaa"), Some(false));
+}
+
+/// The write running for a PR as the tray is annotated.
+#[derive(Clone, Copy, Debug)]
+enum Running {
+    Nothing,
+    Ahead,
+    Asked,
+}
+
+/// The tray's brief info of #7 (spec #957): the chapters read and `read` are counted at the stored brief's head, the brief Daniel can
+/// see, and a write is marked asked only when an open of Daniel's started it.
+#[test]
+fn the_tray_counts_chapter_reads_at_the_stored_briefs_head_and_marks_an_asked_write() {
+    use Running::{Ahead, Asked, Nothing};
+    // Each row: the heads stored, oldest first, the newest stale or not; the PR's head; each chapter read at a head; the write running.
+    // Then the chapters read, read, and asked.
+    #[allow(clippy::type_complexity, reason = "a table's row")]
+    let rows: [(&str, BriefInfo, (&[usize], bool, bool)); 9] = [
+        (
+            "none read",
+            tray_of(&["aaa"], false, "aaa", &[], Nothing),
+            (&[], false, false),
+        ),
+        (
+            "one of two read at the stored head",
+            tray_of(&["aaa"], false, "aaa", &[(0, "aaa")], Nothing),
+            (&[0], false, false),
+        ),
+        (
+            "both read at the stored head",
+            tray_of(&["aaa"], false, "aaa", &[(0, "aaa"), (1, "aaa")], Nothing),
+            (&[0, 1], true, false),
+        ),
+        (
+            "reads at an older head do not count for a newer brief",
+            tray_of(
+                &["aaa", "bbb"],
+                false,
+                "bbb",
+                &[(0, "aaa"), (1, "aaa")],
+                Nothing,
+            ),
+            (&[], false, false),
+        ),
+        (
+            "only the read at the newer brief's head counts",
+            tray_of(
+                &["aaa", "bbb"],
+                false,
+                "bbb",
+                &[(0, "aaa"), (1, "bbb")],
+                Nothing,
+            ),
+            (&[1], false, false),
+        ),
+        (
+            "reads at the stored head count when the PR moved on",
+            tray_of(&["aaa"], true, "bbb", &[(0, "aaa"), (1, "aaa")], Nothing),
+            (&[0, 1], true, false),
+        ),
+        (
+            "a write ahead is not asked",
+            tray_of(&["aaa"], true, "bbb", &[], Ahead),
+            (&[], false, false),
+        ),
+        (
+            "a write Daniel opened is asked",
+            tray_of(&["aaa"], true, "bbb", &[], Asked),
+            (&[], false, true),
+        ),
+        (
+            "an asked write with no brief stored",
+            tray_of(&[], false, "aaa", &[], Asked),
+            (&[], false, true),
+        ),
+    ];
+    for (case, info, (chapters_read, read, asked)) in rows {
+        assert_eq!(
+            (info.chapters_read.as_slice(), info.read, info.asked),
+            (chapters_read, read, asked),
+            "{case}"
+        );
+    }
+}
+
+/// The tray's brief info of #7 at PR head `head`, with a two-chapter brief stored at each of `stored` (oldest first, the newest marked
+/// `stale`), each of `reads` a chapter read at a head, and the write `running`.
+fn tray_of(
+    stored: &[&str],
+    stale: bool,
+    head: &str,
+    reads: &[(usize, &str)],
+    running: Running,
+) -> BriefInfo {
+    let dir = tempfile::tempdir().unwrap();
+    let store = BriefStore::open(dir.path()).unwrap();
+    for (i, at) in stored.iter().enumerate() {
+        let mut brief = StoredBrief {
+            pr: 7,
+            head: at.to_string(),
+            written_at: 1 + i as u64,
+            stale: stale && i + 1 == stored.len(),
+            ..StoredBrief::default()
+        };
+        brief.brief.chapters = vec![Default::default(), Default::default()];
+        store.put(&brief).unwrap();
+    }
+    let mut user = crate::map::UserState::default();
+    let read = user.fog.reads.entry(7).or_default();
+    read.lit = vec![vec!["alpha".into()], vec!["alpha".into()]];
+    for (chapter, at) in reads {
+        read.chapters.insert(
+            *chapter,
+            crate::fog::ChapterRead {
+                head: at.to_string(),
+                at: 1,
+            },
+        );
+    }
+    let briefs = PrBriefs::new(None);
+    let _claim = match running {
+        Running::Nothing => None,
+        Running::Ahead => briefs.claim("/p", 7),
+        Running::Asked => briefs.claim_asked("/p", 7),
+    };
+    let mut tray = [ready_pr(7, head)];
+    briefs.annotate_with("/p", &store, Some(&user), &mut tray);
+    tray[0].brief.clone().expect("the PR has brief info")
 }
 
 #[test]
@@ -1577,6 +1778,116 @@ fn map_only_pr(
     };
     let source = commands::gathered(&path, meta, true).unwrap();
     (dir, source)
+}
+
+/// The PR panel (spec #957) of a PR that adds part beta and 81 files to it and edits alpha's file: open, then squash-merged. Its brief is
+/// stored at the head with two chapters, the first read at the head and the second at an older one, and a two-chapter story is stored
+/// for the head.
+#[test]
+fn the_pr_panel_answers_for_an_open_and_a_merged_pr_with_every_file_and_its_lines() {
+    use studio_test_support::git;
+    let mut files: Vec<(String, &str)> = (0..81)
+        .map(|i| (format!("beta/f{i:02}.rs"), "1\n2\n"))
+        .collect();
+    files.push(("alpha/a.rs".into(), "x\n"));
+    let files: Vec<(&str, &str)> = files.iter().map(|(p, t)| (p.as_str(), *t)).collect();
+    let (dir, source) = map_only_pr(
+        |m| {
+            m["parts"].as_array_mut().unwrap().push(serde_json::json!(
+                { "id": "beta", "name": "Beta", "caption": "c", "purpose": "p", "holds": [], "tier": "black-box", "paths": ["beta/"] }
+            ));
+        },
+        &files,
+    );
+    let (repo, head) = (dir.path(), source.meta.head.clone());
+    let data = tempfile::tempdir().unwrap();
+    let store = BriefStore::open(data.path()).unwrap();
+    let chapter = |title: &str| studio_understanding::pr_brief::Chapter {
+        title: title.into(),
+        ..Default::default()
+    };
+    let mut brief = StoredBrief {
+        pr: 7,
+        head: head.clone(),
+        ..StoredBrief::default()
+    };
+    brief.brief.chapters = vec![chapter("One"), chapter("Two")];
+    store.put(&brief).unwrap();
+    let mut story = brief.clone();
+    story.brief.chapters = vec![chapter("New one"), chapter("New two")];
+    store.put_since("old", &story).unwrap();
+    let mut user = read_at(2, &head);
+    user.fog
+        .reads
+        .get_mut(&7)
+        .unwrap()
+        .chapters
+        .get_mut(&1)
+        .unwrap()
+        .head = "old".into();
+    let lines = |panel: &PrPanel, path: &str| {
+        panel
+            .files
+            .iter()
+            .find(|f| f.path == path)
+            .map(|f| (f.added, f.removed))
+    };
+
+    let mut ready = ready_pr(7, &head);
+    ready.title = "Add beta".into();
+    ready.branch = "pr".into();
+    let open = panel_of(repo, &store, Some(&user), Some(&ready), 7).unwrap();
+    assert_eq!(
+        (
+            open.title.as_str(),
+            open.branch.as_deref(),
+            open.head.as_str(),
+            open.merged
+        ),
+        ("Add beta", Some("pr"), head.as_str(), false)
+    );
+    assert_eq!(
+        (open.brief_head.as_deref(), open.chapters_read.as_slice()),
+        (Some(head.as_str()), [0].as_slice())
+    );
+    assert_eq!(open.since_chapters, ["New one", "New two"]);
+    assert_eq!(open.map_counts.as_ref().map(|c| c.parts_added), Some(1));
+    assert_eq!(
+        open.files.len(),
+        83,
+        "past the drawer's 80: the map, alpha's file and 81 of beta's"
+    );
+    assert_eq!(lines(&open, "alpha/a.rs"), Some((Some(1), Some(1))));
+    assert_eq!(lines(&open, "beta/f80.rs"), Some((Some(2), Some(0))));
+
+    git(repo, &["checkout", "-q", "main"]);
+    git(repo, &["merge", "-q", "--squash", "pr"]);
+    git(repo, &["commit", "-q", "-m", "Add beta (#7)"]);
+    let squash = git(repo, &["rev-parse", "HEAD"]);
+    let merged = panel_of(repo, &store, Some(&user), None, 7).unwrap();
+    assert_eq!(
+        (
+            merged.title.as_str(),
+            merged.branch.as_deref(),
+            merged.head.as_str(),
+            merged.merged
+        ),
+        ("Add beta", None, squash.as_str(), true)
+    );
+    assert_eq!(
+        (
+            merged.brief_head.as_deref(),
+            merged.chapters_read.as_slice()
+        ),
+        (Some(head.as_str()), [0].as_slice())
+    );
+    assert!(merged.since_chapters.is_empty());
+    assert_eq!(merged.map_counts.as_ref().map(|c| c.parts_added), Some(1));
+    assert_eq!(merged.files.len(), 83);
+    assert_eq!(lines(&merged, "alpha/a.rs"), Some((Some(1), Some(1))));
+
+    // Neither open nor landed.
+    assert!(panel_of(repo, &store, Some(&user), None, 9).is_err());
 }
 
 #[test]
