@@ -986,33 +986,53 @@ body.panel-open .map-empty { inset-inline-start: calc(var(--inset) + var(--panel
 .map-drafting .zone-head .plate-state { flex: none; font-size: var(--size-xs); color: var(--faint); }
 .map-drafting .zone-head:is(.flagged, .writer-failed, .reviewer-failed) .plate-state { color: var(--fg); font-weight: 600; }
 .map-drafting .zone-frame:has(.zone-head.flagged) { box-shadow: inset 0 0 0 var(--link-width) var(--muted); }
-.map-drafting-progress, .map-drafting-core { margin: 0; font-size: var(--size-small); color: var(--muted); }
-.map-drafting-failed { display: flex; align-items: start; justify-content: space-between; gap: var(--sp-3); }
-.map-drafting-part { display: flex; flex-direction: column; gap: var(--sp-3); padding-block-start: var(--sp-5); border-block-start: var(--hair) solid var(--edge); }
-.map-drafting-head { display: flex; justify-content: space-between; gap: var(--sp-3); margin: 0; font-size: var(--size-small); }
-.map-drafting-head code, .map-drafting-cites code { font-family: var(--mono); font-size: var(--size-small); overflow-wrap: anywhere; }
-.map-drafting-state { flex: none; color: var(--muted); }
-.map-drafting-state.flagged, .map-drafting-state.writer-failed, .map-drafting-state.reviewer-failed { color: var(--fg); font-weight: 600; }
-.map-drafting-field { display: grid; gap: var(--sp-1); }
-.map-drafting-field :is(input, textarea) { box-sizing: border-box; width: 100%; min-width: 0; font: inherit; color: var(--fg); background: var(--raised);
-                                         border: var(--hair) solid var(--field-edge); border-radius: var(--radius-small); padding: var(--sp-2) var(--sp-3); }
+/* The Map draft's panel wears the PR panel's head, sections and rows; a segment a part says how far the draft is, and the rows open their editors. */
+.map-drafting-panel .pr-head { padding-inline-end: 0; }
+.map-drafting-eta::before { content: "·"; margin-inline-end: var(--sp-4); }
+.map-drafting-bar { display: flex; gap: var(--sp-2); }
+.map-drafting-seg { flex: 1; block-size: var(--sp-2); border-radius: var(--radius-pane); background: var(--selected); transition: background var(--sp-1); }
+.map-drafting-seg:is(.writing, .redrafting) { background: linear-gradient(90deg, var(--selected), var(--muted), var(--selected)) 0 0 / 200% 100%; animation: seg-shimmer 1.6s linear infinite; }
+.map-drafting-seg.checking { background: var(--muted); }
+.map-drafting-seg:is(.checked) { background: var(--fg); }
+.map-drafting-seg:is(.flagged, .writer-failed, .reviewer-failed) { background: var(--needs-you); }
+@keyframes seg-shimmer { to { background-position: -200% 0; } }
+.map-drafting-failed { display: flex; align-items: start; justify-content: space-between; gap: var(--sp-3); padding: var(--sp-3) var(--sp-4); border-radius: var(--radius-small); background: var(--needs-you-bg); }
+.map-drafting-part { display: flex; flex-direction: column; }
+.map-drafting-part .btn.pr-row { align-items: center; }
+.pr-mark { display: inline-flex; align-items: center; justify-content: center; }
+.pr-mark:is(.st-flagged, .st-writer-failed, .st-reviewer-failed) { color: var(--needs-you); font-weight: 600; }
+.pr-mark.st-checked { color: var(--muted); }
+.pr-mark.st-waiting::before { content: ""; inline-size: var(--dot); block-size: var(--dot); border-radius: 50%; background: var(--line); }
+.pr-mark:is(.st-writing, .st-redrafting, .st-checking)::before { content: ""; box-sizing: border-box; inline-size: var(--glyph); block-size: var(--glyph); border-radius: 50%;
+                                                                 border: var(--hair) solid var(--line); border-top-color: var(--fg); animation: spin var(--spin) linear infinite; }
+.pr-mark.st-checking::before { border-style: dotted; border-top-color: var(--muted); }
+@media (prefers-reduced-motion: reduce) { .pr-mark::before, .map-drafting-seg { animation: none; } }
+.map-drafting-editor { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-2) var(--sp-4) var(--sp-4) calc(var(--sp-6) + var(--sp-4) * 2); }
+.map-drafting-field { display: grid; }
+.map-drafting-in { box-sizing: border-box; inline-size: 100%; min-width: 0; font: inherit; color: var(--muted); background: transparent; border: var(--hair) solid transparent;
+                   border-radius: var(--radius-small); padding: var(--sp-2) var(--sp-3); margin-inline: calc(var(--sp-3) * -1); }
+.map-drafting-in.name { font-size: var(--size-read); font-weight: 600; color: var(--fg); }
+.map-drafting-in:hover { border-color: var(--edge); }
+.map-drafting-in:focus-visible { border-color: var(--field-edge); background: var(--chrome); outline: none; }
+.map-drafting-in[readonly] { cursor: default; }
 /* The purpose grows with its words, between three lines and twelve. */
-.map-drafting-field textarea { field-sizing: content; height: auto; min-block-size: 3lh; max-block-size: 12lh; resize: vertical; }
-.map-drafting-field :is(input, textarea)[readonly] { color: var(--muted); border-style: dashed; }
-.map-drafting-flag { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-3) var(--sp-4); border-inline-start: var(--link-width) solid var(--fg); background: var(--chrome); border-radius: var(--radius-small); }
+textarea.map-drafting-in { field-sizing: content; height: auto; min-block-size: 3lh; max-block-size: 12lh; resize: vertical; font-size: var(--size-small); }
+.map-drafting-flag { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-3) var(--sp-4); border-inline-start: var(--mark) solid var(--needs-you); background: var(--chrome); border-radius: var(--radius-small); }
 .map-drafting-why { margin: 0; font-size: var(--size-small); }
 .map-drafting-cites { margin: 0; padding-inline-start: var(--sp-6); font-size: var(--size-small); color: var(--muted); }
+.map-drafting-cites code { font-family: var(--mono); overflow-wrap: anywhere; }
 .map-drafting-left { display: flex; flex-direction: column; gap: var(--sp-2); }
-.map-drafting-foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
-.map-drafting-foot .btn { margin-inline-start: auto; }
-/* Accept's two ways out and Discard stay in reach at the panel's foot while the cards scroll; a field focused by Tab scrolls clear of them.
-   Write takes the whole row, its checkout's path wrapping, with the line on what it adds under it (#764). */
+.map-drafting-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-3); }
+.map-drafting-tiers { display: flex; gap: var(--sp-1); padding: var(--sp-1); border-radius: var(--radius); background: var(--chrome); }
+.map-drafting-tiers .btn[aria-checked="true"] { background: var(--selected); color: var(--fg); }
+/* Write, Open a draft PR and Discard stay in reach at the panel's foot while the rows scroll; a field focused by Tab scrolls clear of them. */
 .map-drafting-panel { scroll-padding-block-end: calc(6 * var(--sp-7)); }
-.map-drafting-actions { position: sticky; bottom: calc(-1 * var(--sp-6)); display: flex; flex-wrap: wrap; gap: var(--sp-3); padding-block: var(--sp-4) var(--sp-6); background: var(--bg); }
-.map-drafting-actions .primary:not([aria-disabled="true"]) { background: var(--selected); }
+.map-drafting-actions { position: sticky; bottom: calc(-1 * var(--sp-6)); display: flex; flex-wrap: wrap; gap: var(--sp-3); margin-block-start: auto; padding-block: var(--sp-4) var(--sp-6);
+                        border-block-start: var(--hair) solid var(--line); background: var(--bg); }
 .map-drafting-write { flex: 1 1 100%; text-align: start; }
+.map-drafting-write:not([aria-disabled="true"]) { background: var(--brief-light); color: var(--bg); font-weight: 600; }
+.map-drafting-write[aria-disabled="true"] { background: var(--selected); color: var(--muted); opacity: 1; }
 .map-drafting-path { font-family: var(--mono); overflow-wrap: anywhere; }
-.map-drafting-uncommitted { flex: 1 1 100%; margin: 0; font-size: var(--size-small); color: var(--muted); }
 /* With the left panel open, the scan takes the room the panel leaves, as the empty map does (#462). */
 body.panel-open .map-scan { inset-inline-start: calc(var(--inset) + var(--panel-w)); }
 body.narrow .map-scan { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }

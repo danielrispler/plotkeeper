@@ -1529,7 +1529,12 @@ const draftHarness = `
     };
     const sentOf = (command) => sent.filter(([c]) => c === command).map(([, args]) => args);
     const card = (id) => document.querySelector('#map .map-drafting-part[data-id="' + id + '"]');
-    const field = (id, name) => card(id)?.querySelector('[name="' + name + '"]');
+    // A part's editor opens on a press of its row, as a person opens it.
+    const field = (id, name) => {
+      if (!card(id)?.querySelector(".map-drafting-editor")) card(id)?.querySelector(".pr-row")?.click();
+      return card(id)?.querySelector('[name="' + name + '"]');
+    };
+    const tierOf = (id) => (field(id, "name"), card(id)?.querySelector('[role="radio"][aria-checked="true"]')?.dataset.tier);
     const plate = (id) => document.querySelector('#map .map-drafting .plate[data-id="' + id + '"]');
     const button = (root, words) => [...(root?.querySelectorAll("button") ?? [])].find((b) => b.textContent === words);
     const accept = () => document.querySelector('#map .map-drafting-panel [data-key="draft accept"]');
@@ -1595,10 +1600,8 @@ export const mapDraftSteps = (): Fixture =>
     await wait(300);
     if (JSON.stringify(sentOf("map_draft_edit")) !== JSON.stringify([{ project: "/w/plotkeeper", part: "app", caption: "Draws the whole window" }])) log("snap:fail the caption's edit sent " + JSON.stringify(sentOf("map_draft_edit")));
     if (plate("app")?.querySelector(".plate-caption")?.textContent !== "Draws the whole window") log("snap:fail App's plate does not show the edited caption");
-    const tier = field("app", "tier");
-    if (tier?.value !== "interface") log("snap:fail App does not start as Interface: " + tier?.value);
-    tier.value = "core";
-    tier.dispatchEvent(new Event("change", { bubbles: true }));
+    if (tierOf("app") !== "interface") log("snap:fail App does not start as Interface: " + tierOf("app"));
+    card("app").querySelector('[data-tier="core"]').click();
     await wait(300);
     if (JSON.stringify(sentOf("map_draft_edit")[1]) !== JSON.stringify({ project: "/w/plotkeeper", part: "app", tier: "core" })) log("snap:fail the tier's edit sent " + JSON.stringify(sentOf("map_draft_edit")[1]));
     if (accept()?.getAttribute("aria-disabled") !== "true") log("snap:fail Accept unlocked before every reviewer answered");
@@ -1638,15 +1641,15 @@ export const mapDraftReview = (): Fixture =>
   mapBaseOf(`
     const screen = document.querySelector("#map .map-scan.map-drafting");
     if (!screen) return log("snap:fail no Map draft: " + document.getElementById("map-body").textContent.replace(/\\s+/g, " ").slice(0, 200));
+    screen.querySelector('.map-drafting-part[data-id="cli"] .pr-row').click();
     const flag = screen.querySelector('.map-drafting-part[data-id="cli"] .map-drafting-flag');
     if (!flag?.textContent.includes("overreach") || !flag.textContent.includes("not here") || !flag.textContent.includes("src/cli/args.ts:12-30") || !flag.textContent.includes("src/app/main.ts:4-9")) log("snap:fail Cli's flag says " + flag?.textContent);
     if (screen.querySelector('.map-drafting-part[data-id="app"] .map-drafting-flag')) log("snap:fail a supported purpose shows a flag");
     if (!screen.querySelector('.plate[data-id="cli"]')?.classList.contains("flagged")) log("snap:fail Cli's plate is not marked flagged");
-    const core = screen.querySelector(".map-drafting-core")?.textContent;
-    if (core !== "Mark the parts you work in as Core: they'll tell you when they change.") log("snap:fail the Core line says " + JSON.stringify(core));
-    const tiers = [...screen.querySelectorAll('select[name="tier"]')].map((pick) => pick.value);
+    for (const row of screen.querySelectorAll(".map-drafting-part .pr-row")) row.click();
+    const tiers = [...screen.querySelectorAll('[role="radiogroup"] [aria-checked="true"]')].map((pick) => pick.dataset.tier);
     if (JSON.stringify(tiers) !== JSON.stringify(["interface", "interface", "interface"])) log("snap:fail the tiers start as " + JSON.stringify(tiers));
-    const offered = [...(screen.querySelector('select[name="tier"]')?.options ?? [])].map((o) => o.textContent);
+    const offered = [...screen.querySelectorAll('[role="radiogroup"]')[0].querySelectorAll('[role="radio"]')].map((o) => o.textContent);
     if (JSON.stringify(offered) !== JSON.stringify(["Core", "Interface", "Black box"])) log("snap:fail a tier picker offers " + JSON.stringify(offered));
     const accept = screen.querySelector('[data-key="draft accept"]');
     if (!accept || accept.hasAttribute("aria-disabled")) log("snap:fail a flag locks Accept");
@@ -1665,12 +1668,13 @@ export const mapDraftRedraft = (): Fixture =>
     ${draftHarness}
     if (!document.querySelector("#map .map-drafting")) return log("snap:fail a kept Map draft does not show on open: " + document.getElementById("map-body").textContent.replace(/\\s+/g, " ").slice(0, 200));
     if (accept()?.hasAttribute("aria-disabled")) log("snap:fail Accept is locked on a checked draft");
-    button(card("cli"), "Redraft this part")?.click();
+    field("cli", "name");
+    button(card("cli"), "Redraft")?.click();
     await wait(300);
     if (JSON.stringify(sentOf("map_draft_redraft")) !== JSON.stringify([{ project: "/w/plotkeeper", part: "cli" }])) log("snap:fail Redraft sent " + JSON.stringify(sentOf("map_draft_redraft")));
     if (accept()?.getAttribute("aria-disabled") !== "true") log("snap:fail Accept stays unlocked after Redraft this part");
     if (plate("cli")?.querySelector(".plate-state")?.textContent !== "Being redrafted…") log("snap:fail Cli's plate says " + plate("cli")?.textContent);
-    if (button(card("cli"), "Redraft this part")?.getAttribute("aria-disabled") !== "true") log("snap:fail Redraft is not muted while the part is redrafted");
+    if (button(card("cli"), "Redraft")?.getAttribute("aria-disabled") !== "true") log("snap:fail Redraft is not muted while the part is redrafted");
     await land(${JSON.stringify(draftOf(["app", "cli", "lib"], { groups: [group(["app"], "done"), group(["cli"], "done"), group(["lib"], "done"), group(["cli"], "checking", null, true)], verdicts: checked }))});
     if (accept()?.getAttribute("aria-disabled") !== "true") log("snap:fail Accept unlocked before the redrafted part was checked");
     await land(${JSON.stringify(draftOf(["app", "cli", "lib"], { groups: [group(["app"], "done"), group(["cli"], "done"), group(["lib"], "done"), group(["cli"], "done", null, true)], verdicts: { ...checked, cli: verdict("cli") }, ready: true }))});
@@ -1726,8 +1730,7 @@ export const mapDraftZoneSteps = (): Fixture =>
     if (!zoneCard()) return log("snap:fail no zone card: " + document.getElementById("map-body").textContent.replace(/\\s+/g, " ").slice(0, 200));
     const order = [...document.querySelectorAll("#map .map-drafting-part")].map((each) => each.dataset.id);
     if (JSON.stringify(order) !== JSON.stringify(["app", "cli", "src-lib", "lib", "core", "net"])) log("snap:fail the cards come in the order " + JSON.stringify(order));
-    if (zoneCard().querySelector("select") || button(zoneCard(), "Redraft this part")) log("snap:fail the zone's card offers a tier or Redraft");
-    if (zoneCard().getAttribute("aria-label") !== "A zone of Lib, Core and Net") log("snap:fail the zone's card is named " + zoneCard().getAttribute("aria-label"));
+    if (zoneCard().querySelector("select") || button(zoneCard(), "Redraft")) log("snap:fail the zone's card offers a tier or Redraft");
     const readOnly = () => ["name", "caption", "purpose"].map((name) => field("src-lib", name)?.readOnly);
     if (JSON.stringify(stages()) !== JSON.stringify(["Waits for its parts", "Waits for its parts"])) log("snap:fail a waiting zone says " + JSON.stringify(stages()));
     if (JSON.stringify(readOnly()) !== "[true,true,true]") log("snap:fail a waiting zone's fields can be edited: " + JSON.stringify(readOnly()));
@@ -1835,7 +1838,7 @@ export const mapDraftAccept = (): Fixture =>
     const write = actions?.querySelector('[data-key="draft accept"]');
     if (write?.textContent !== "Write system-map.json to /w/plotkeeper") log("snap:fail Write says " + JSON.stringify(write?.textContent));
     if (!write || write.hasAttribute("aria-disabled")) log("snap:fail Write is muted on a checked draft");
-    const line = actions?.querySelector(".map-drafting-uncommitted")?.textContent ?? "";
+    const line = document.getElementById(write?.getAttribute("interestfor") ?? write?.getAttribute("data-hint") ?? "")?.textContent ?? "";
     if (!line.includes("uncommitted") || !line.includes("CLAUDE.md")) log("snap:fail the line under Write says " + JSON.stringify(line));
     const pr = [...actions.querySelectorAll("button")].find((b) => b.textContent === "Open a draft PR");
     if (!pr || pr.hasAttribute("aria-disabled")) log("snap:fail Open a draft PR is muted with gh logged in");
