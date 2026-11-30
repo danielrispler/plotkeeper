@@ -122,6 +122,9 @@ struct Raw {
     /// On the studio's own `StudioRename` line, the session's new name; empty for none.
     #[serde(default)]
     studio_name: String,
+    /// On the studio's `StudioRound` line, the turn whose reply asks Daniel (`RoundRequest::id`).
+    #[serde(default)]
+    studio_turn: String,
     /// On the answer hook's `StudioAnswer` line, Daniel's answer from the card: `answers` for a
     /// question, `decision` for a plan or a permission.
     #[serde(default)]
@@ -290,7 +293,7 @@ fn adapt(raw: Raw) -> Event {
         "Elicitation" => happened.push(Happened::ElicitationAsked),
         RENAME => happened.push(Happened::Renamed(raw.studio_name.clone())),
         PROMPT_NAME => happened.push(Happened::PromptNamed(raw.studio_name.clone())),
-        ROUND => happened.push(Happened::RoundExtracted),
+        ROUND => happened.push(Happened::RoundExtracted(raw.studio_turn.clone())),
         DELETE => happened.push(Happened::Deleted),
         INTERRUPTED => happened.push(Happened::Interrupted),
         "PermissionDenied" if tool(&raw).kind == ToolKind::Command => {

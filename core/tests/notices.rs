@@ -307,3 +307,99 @@ fn two_sessions_reaching_your_turn_together_give_one_notification() {
         ))
     );
 }
+
+/// Takes `line` live at `ms`, queueing its your-turn and round notices as the shell queues them.
+fn take_live(studio: &mut Studio, notifications: &mut Notifications, line: &str, ms: u64) {
+    for output in studio.apply(line) {
+        match output {
+            Output::YourTurn { session_id } => {
+                notifications.push_your_turn(&session_id, String::new(), at(ms));
+            }
+            Output::QuestionsInReply { session_id } => {
+                notifications.push_round(&session_id, String::new(), at(ms));
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Spec #967, Q39: a round's line turns its session's your-turn alert into a needs-you one, with no second sound. A row
+/// is when the round's line lands after the `Stop` at 1 s, whether Daniel prompted half a second later, and what is due
+/// at 4 s and 3 seconds after the line, unfocused: the notification's title and the sound.
+#[test]
+fn a_rounds_line_retitles_its_turns_alert_needs_you_with_no_second_sound() {
+    use studio_core::Sound::{self, YourTurn};
+    let shown = |title: &str, sound| (Some(title.to_owned()), sound);
+    /// What is due: the notification's title and the sound.
+    type Due = (Option<String>, Option<Sound>);
+    let rows: [(&str, u64, bool, [Due; 2]); 3] = [
+        (
+            "before the your-turn shows",
+            2_000,
+            false,
+            [shown("Needs you", Some(YourTurn)), (None, None)],
+        ),
+        (
+            "after it showed",
+            5_000,
+            false,
+            [shown("Your turn", Some(YourTurn)), shown("Needs you", None)],
+        ),
+        (
+            "after it showed, and Daniel prompted",
+            5_000,
+            true,
+            [shown("Your turn", Some(YourTurn)), (None, None)],
+        ),
+    ];
+    let line = |name: &str, ms: u64, extra: serde_json::Value| {
+        crate::common::event("s1", name, "/w/plotkeeper", 1_800_000_000_000 + ms, extra)
+    };
+    for (case, round_at, prompted, expected) in rows {
+        let round = serde_json::json!({ "session_id": "s1", "hook_event_name": studio_core::ROUND,
+            "studio_turn": "s1@1800000001000", "studio_questions": 1,
+            "studio_received_ms": 1_800_000_000_000 + round_at })
+        .to_string();
+        let (mut studio, mut notifications) = (Studio::default(), Notifications::default());
+        let grill = line(
+            "UserPromptSubmit",
+            0,
+            serde_json::json!({ "prompt": "Grill me", "prompt_id": "p1" }),
+        );
+        take_live(&mut studio, &mut notifications, &grill, 0);
+        let reply =
+            serde_json::json!({ "last_assistant_message": "Q1: which store?", "prompt_id": "p1" });
+        take_live(
+            &mut studio,
+            &mut notifications,
+            &line("Stop", 1_000, reply),
+            1_000,
+        );
+        let due = |studio: &Studio, notifications: &mut Notifications, ms: u64| {
+            let needs_you = |id: &str| {
+                studio
+                    .session(id)
+                    .is_some_and(|s| s.state == State::NeedsYou)
+            };
+            let due = notifications.due(at(ms), || false, needs_you, Vec::new);
+            (due.notification.map(|n| n.title), due.sound)
+        };
+        if round_at < 4_000 {
+            take_live(&mut studio, &mut notifications, &round, round_at);
+        }
+        let first = due(&studio, &mut notifications, 4_000);
+        if round_at >= 4_000 {
+            take_live(&mut studio, &mut notifications, &round, round_at);
+        }
+        if prompted {
+            let answer = line(
+                "UserPromptSubmit",
+                round_at + 500,
+                serde_json::json!({ "prompt": "Q1: the file", "prompt_id": "p2" }),
+            );
+            take_live(&mut studio, &mut notifications, &answer, round_at + 500);
+        }
+        let second = due(&studio, &mut notifications, round_at + 3_000);
+        assert_eq!([first, second], expected, "{case}");
+    }
+}

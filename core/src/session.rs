@@ -1725,6 +1725,50 @@ impl Session {
         self.blocks.push(block);
     }
 
+    /// Opens the block of the round its `StudioRound` line at `at` names (spec #967), in place of an older round's: only
+    /// while turn `turn` (`RoundRequest::id`) is its latest and has ended, so a line that lands after Daniel's next prompt
+    /// opens none. Returns whether it opened one.
+    pub(crate) fn ask_round(&mut self, turn: &str, at: u64) -> bool {
+        let ended = self.turns.last().and_then(|t| t.ended_at);
+        if self.ended || !self.turn_ended || ended != Some(card_time(turn)) {
+            return false;
+        }
+        self.blocks.retain(|b| b.cause != Cause::Round);
+        self.blocks.push(Block {
+            cause: Cause::Round,
+            tool: String::new(),
+            input: Value::Null,
+            agent: None,
+            named: false,
+            calls: Vec::new(),
+            at,
+            noticed: false,
+            denied: None,
+            stopped: false,
+        });
+        true
+    }
+
+    /// Its state from its blocks and its turn, and what follows from it: unseen, whether its estimate waits on Daniel,
+    /// and who asks.
+    pub(crate) fn settle_state(&mut self) {
+        self.state = if self.ended {
+            State::Ended
+        } else if self.needs_you() {
+            State::NeedsYou
+        } else if self.turn_ended {
+            State::YourTurn
+        } else {
+            State::Running
+        };
+        self.update_unseen();
+        self.work.estimate.depends_on_you = self.state == State::NeedsYou;
+        self.asker = self.blocks.first().map(|block| Asker {
+            agent: block.asker(),
+            since: block.at,
+        });
+    }
+
     /// Takes the calls that `gone` names off every block; a block whose last call went clears.
     pub(crate) fn resolve(&mut self, gone: impl Fn(&(String, Option<String>)) -> bool) {
         self.blocks.retain_mut(|w| {
@@ -1782,6 +1826,9 @@ pub(crate) enum Cause {
     Elicitation,
     /// A blocked command, which waits on Daniel until its agent moves on (#572).
     Denied,
+    /// Questions in the reply: a turn's reply whose questions plotkeeper extracted as a round (spec #967, "Needs you
+    /// for an extracted round"). It waits until Daniel's next prompt, or a newer round replaces it.
+    Round,
 }
 
 impl Block {
@@ -1793,8 +1840,8 @@ impl Block {
             Cause::Elicitation => call.kind == ToolKind::External,
             Cause::Notice => call.kind != ToolKind::Spawn,
             Cause::Call => self.tool == call.tool && self.input == call.input,
-            // The denied call never ran, so no call is its.
-            Cause::Denied => false,
+            // The denied call never ran, and a round asks in a reply, so no call is theirs.
+            Cause::Denied | Cause::Round => false,
         };
         tool && (!self.named || self.agent == call.agent)
     }
