@@ -443,3 +443,38 @@ fn an_empty_openai_reply_is_empty_and_a_refusal_fails() {
     seen.join().unwrap();
     assert_eq!(error.kind, FailureKind::Other);
 }
+
+/// Each quoted key, `"key":`, of `text` in order of its first appearance, kept when `keep` holds.
+fn keys_in_order(text: &str, keep: impl Fn(&str) -> bool) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    for (at, _) in text.match_indices("\":") {
+        let key = text[..at].rsplit('"').next().unwrap_or_default();
+        if keep(key) && !found.iter().any(|k| k == key) {
+            found.push(key.to_owned());
+        }
+    }
+    found
+}
+
+/// Structured outputs writes an object's properties in the schema's order (#973): a round's schema reaches the API with
+/// them in the order its prompt asks for, or Haiku, held to another, closes a question early and writes the rest of the
+/// round inside its recommendation's string.
+#[test]
+fn a_rounds_schema_reaches_the_api_with_its_properties_in_the_order_its_prompt_asks_for() {
+    let writer = studio_understanding::ClaudeWriter::new("/claude".into(), "/f".into());
+    let round = studio_core::RoundRequest {
+        session_id: "s".into(),
+        id: "s@1".into(),
+        reply: "Q6 - Which?".into(),
+    };
+    let request = writer.round_request(&studio_understanding::SummarySetup::default(), &round);
+    let system = request.system.clone().unwrap();
+    let shape = &system[system.rfind("{\"questions\"").expect("the reply's shape")..];
+    let asked = keys_in_order(shape, |_| true);
+
+    let body = http_writer::request_body(WriterKind::Anthropic, &request).to_string();
+    let schema = &body[body.find("\"schema\"").unwrap()..];
+    let sent = keys_in_order(schema, |key| asked.iter().any(|k| k == key));
+
+    assert_eq!(sent, asked);
+}

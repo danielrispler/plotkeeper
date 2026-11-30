@@ -192,7 +192,7 @@ fn questions(reply: &str, message: &str) -> Result<Vec<RoundQuestion>, String> {
         (!text.is_empty()).then(|| text.to_owned())
     };
     let questions = list.iter().filter_map(|item| {
-        let question = text(&item["question"])?;
+        let question = text(&item["ask"])?;
         let recommendation = text(&item["recommendation"]);
         let all = item["options"].as_array().into_iter().flatten();
         let (options, failed): (Vec<_>, Vec<_>) = all
@@ -262,10 +262,8 @@ Rules:
 - A recommendation is the agent's proposal for an open question (often marked ➡️, "Recommended:" or "I recommend", and often worded as "Yes, (b)"). It is not a decision: the question stays open until the user answers it.
 - What the user already settled in earlier messages, which this message only reports back (often under "Settled", "Decided" or "You chose"), is not a question.
 - Copy every quote verbatim from the message: the exact characters, including markdown such as ** or backticks. Never paraphrase, shorten or fix wording. If you cannot quote it, leave it empty.
-- label: the agent's own label for the question exactly as written (such as "Q6" or "1."), or null if it has none.
-- question: the question's sentence or sentences, quoted.
-- recommendation: the agent's recommended answer, quoted, or null if it gives none.
-- options: each answer option the agent lists for the question, or [] if it lists none. quote: the option's text, quoted. name: a short name for it in your own words, at most 4 words. hint: what picking it means, in your own words, at most 5 words.
+- Write each question's fields in this order. ask: the question's sentence or sentences, quoted. label: the agent's own label for the question exactly as written (such as "Q6" or "1."), or null if it has none. options: each answer option the agent lists for the question, or [] if it lists none. recommendation: the agent's recommended answer, quoted, or null if it gives none.
+- Write each option's fields in this order. hint: what picking it means, in your own words, at most 5 words. name: a short name for it in your own words, at most 4 words. quote: the option's text, quoted.
 - When the message asks the user nothing, the list is empty.
 
 "#,
@@ -273,19 +271,21 @@ Rules:
     r#"
 
 Reply with one JSON object and nothing else:
-{"questions": [{"label": string | null, "question": string, "recommendation": string | null, "options": [{"name": string, "hint": string, "quote": string}]}]}
+{"questions": [{"ask": string, "label": string | null, "options": [{"hint": string, "name": string, "quote": string}], "recommendation": string | null}]}
 "#
 );
 
 /// The schema of the round writer's reply, for a writer that takes one: `ROUND`'s object, every field required and none
-/// added, as strict structured outputs need.
+/// added, as strict structured outputs need. Structured outputs writes an object's properties in the schema's order, and
+/// a `serde_json::Value` sorts its keys, so the keys are named to sort in the order `ROUND` asks for them, and written in
+/// it: held to another, Haiku closed a question early and wrote the rest of the round inside a string (#973's API run).
 const ROUND_SCHEMA: &str = r#"{"type": "object", "additionalProperties": false, "required": ["questions"],
 "properties": {"questions": {"type": "array", "items": {"type": "object", "additionalProperties": false,
-  "required": ["label", "question", "recommendation", "options"],
+  "required": ["ask", "label", "options", "recommendation"],
   "properties": {
+    "ask": {"type": "string"},
     "label": {"anyOf": [{"type": "string"}, {"type": "null"}]},
-    "question": {"type": "string"},
-    "recommendation": {"anyOf": [{"type": "string"}, {"type": "null"}]},
     "options": {"type": "array", "items": {"type": "object", "additionalProperties": false,
-      "required": ["name", "hint", "quote"],
-      "properties": {"name": {"type": "string"}, "hint": {"type": "string"}, "quote": {"type": "string"}}}}}}}}}"#;
+      "required": ["hint", "name", "quote"],
+      "properties": {"hint": {"type": "string"}, "name": {"type": "string"}, "quote": {"type": "string"}}}},
+    "recommendation": {"anyOf": [{"type": "string"}, {"type": "null"}]}}}}}}"#;
