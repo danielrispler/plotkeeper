@@ -274,7 +274,7 @@ function draw() {
   const p = panel(), focused = document.querySelector("dialog.focus")?.open;
   const host = document.getElementById("host");
   host.innerHTML = `<aside class="panel ${p === "2" && wide ? "wide" : ""}" aria-labelledby="title" ${p === "1" && width ? `style="width:${width}px"` : ""}>${focused ? "" : inner(false)}${p === "1" ? `<div class="grip" role="separator" aria-orientation="vertical" aria-label="Resize the panel" tabindex="0"></div>` : ""}</aside>
-    <dialog class="focus" aria-label="Round, focus view">${focused ? inner(true) : ""}</dialog>`;
+    <dialog class="focus" closedby="any" aria-label="Round, focus view">${focused ? inner(true) : ""}</dialog>`;
   if (focused) host.querySelector("dialog").showModal();
   document.getElementById("card-label").textContent = `Card ${card()}: ${CARDS[card()]}`;
   document.getElementById("panel-label").textContent = `Panel ${p}: ${PANELS[p]}`;
@@ -296,6 +296,14 @@ document.addEventListener("click", (e) => {
   if (t.dataset.act === "copy") { busy = !busy; return draw(); } // stub: toggles busy so Send can be tried
 });
 document.addEventListener("input", (e) => { if (e.target.dataset.own) own[Number(e.target.dataset.own)] = e.target.value; });
+// A press and release both outside the focus dialog shrinks it back to the panel; closedby="any" does it natively, this
+// covers Safari, which lacks closedby.
+if (!("closedBy" in HTMLDialogElement.prototype)) {
+  const outside = (e, d) => { const r = d.getBoundingClientRect(); return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom; };
+  let pressedOutside = false;
+  document.addEventListener("pointerdown", (e) => { const d = e.target.closest?.("dialog.focus"); pressedOutside = !!d && outside(e, d); });
+  document.addEventListener("pointerup", (e) => { const d = e.target.closest?.("dialog.focus"); if (d && pressedOutside && outside(e, d)) d.close(); });
+}
 document.addEventListener("close", (e) => { if (e.target.matches("dialog.focus")) { e.target.innerHTML = ""; draw(); } }, true);
 
 // Panel 1: drag the right edge; arrow keys on the grip too.
