@@ -411,6 +411,12 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
             arg(a, "on")?,
         )),
         "jump" => res(crate::switchboard::jump(app, arg(a, "session")?)),
+        "send_guard" => res(crate::switchboard::send_guard(app, arg(a, "session")?)),
+        "send" => res(crate::switchboard::send(
+            app,
+            arg(a, "session")?,
+            &arg::<String>(a, "text")?,
+        )),
         "open_in_editor" => res(crate::switchboard::open_in_editor(
             app,
             &arg::<String>(a, "project")?,

@@ -1,5 +1,6 @@
 //! The switchboard through the page's commands (spec #873, "The switchboard (server)"; ticket #880): `jump` brings a
-//! session's terminal to the front with fixed programs only. `open`, `ps` and Herdr's `herdr-app` are Rust fakes from
+//! session's terminal to the front with fixed programs only, and `send_guard` and `send` (spec #967, ticket #975) type a
+//! reply into a Herdr.app session behind the guard. `open`, `ps`, Herdr's `herdr-app` and `hc` are Rust fakes from
 //! `test-support`, on the switchboard's own `PATH`, so no test starts the real ones.
 
 // Unix only: its fakes are named without `.exe`, and on Windows the switchboard's two commands refuse before
@@ -237,6 +238,7 @@ fn world(row: &Row) -> World {
         platform: row.platform,
         path: vec![bin.clone()],
         applications: vec![dir.path().join("Applications"), applications],
+        send_deadline: Duration::from_secs(65),
     };
     let mut line = json!({
         "session_id": "s1", "prompt_id": "p", "cwd": "/nowhere", "hook_event_name": "UserPromptSubmit",
@@ -310,9 +312,10 @@ fn a_jump_for_a_session_it_does_not_know_is_refused() {
     assert_eq!(args(&world.ps), Vec::<Vec<String>>::new());
 }
 
-/// Every program the switchboard starts, in every case of the jump and of Open in editor, is on its list (`open`,
-/// `xdg-open`, `ps`, Herdr's command and the editors' tools), and none is a shell: the fakes on its `PATH` and in its
-/// app bundles record each start. In its source, every program is built in one place, and no shell is named.
+/// Every program the switchboard starts, in every case of the jump, of Open in editor and of Send's guard and send, is
+/// on its list (`open`, `xdg-open`, `ps`, Herdr's command, `hc` and the editors' tools), and none is a shell: the fakes
+/// on its `PATH` and in its app bundles record each start. In its source, every program is built in one place, and no
+/// shell is named.
 // @law: switchboard-runs-fixed-programs
 #[test]
 fn the_switchboard_starts_only_its_listed_programs_and_never_a_shell() {
@@ -360,6 +363,28 @@ fn the_switchboard_starts_only_its_listed_programs_and_never_a_shell() {
             let name = path.file_name().unwrap().to_str().unwrap();
             if path.extension().is_none() && !editors.contains(&name) {
                 assert!(calls(&path).is_empty(), "{}: {name} was started", row.name);
+            }
+        }
+    }
+
+    for row in send_rows() {
+        let world = send_world(&row);
+        called(&world.app, "send_guard", json!({ "session": "s1" })).ok();
+        called(
+            &world.app,
+            "send",
+            json!({ "session": "s1", "text": "Q1: (b)" }),
+        )
+        .ok();
+        for entry in fs::read_dir(&world.bin).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_none() && path != world.hc {
+                assert!(
+                    calls(&path).is_empty(),
+                    "{}: {} was started",
+                    row.name,
+                    path.display()
+                );
             }
         }
     }
@@ -757,6 +782,7 @@ fn editor_world(row: &EditorRow) -> EditorWorld {
         platform: row.platform,
         path: vec![bin.clone()],
         applications: vec![applications],
+        send_deadline: Duration::from_secs(65),
     };
     let app = Arc::new(app);
     set_open_files_in(&app, row.setting).unwrap();
@@ -915,4 +941,286 @@ fn set_open_files_in_saves_the_setting_the_switchboard_reads_and_refuses_a_stale
         json!({ "value": "emacs", "expected": saved }),
     );
     assert!(matches!(bad, Err(Failure::Bad(_))), "{bad:?}");
+}
+
+// Send (spec #967, "Delivery (the switchboard)"; ticket #975): a reply typed into a session that runs directly in
+// Herdr.app with herdr-core's `hc`, behind the guard. `hc` is a fake on the switchboard's `PATH` that answers every call
+// with the row's `hc get --json`, so each row's calls show whether a send was started.
+
+/// The session's Herdr terminal and its agent's pid, as the hook records them, in every Send row that has them.
+const HC_TERMINAL: &str = "t12p";
+const AGENT_PID: u32 = 54_340;
+
+/// What `hc get <t> --json` prints: the terminal's foreground process, and its status, `null` when hc recognises no
+/// agent there.
+fn hc_get(foreground: u32, status: Option<(&str, &str)>) -> Behaviour {
+    let status = status.map(|(app, state)| json!({ "app": app, "state": state }));
+    says(
+        &json!({
+            "address": HC_TERMINAL,
+            "foreground": { "name": "claude", "pid": foreground, "argv": ["claude"] },
+            "status": status,
+        })
+        .to_string(),
+        0,
+    )
+}
+
+/// One case of the guard: the session as the hook recorded it, what `hc` does (none: it isn't installed), whether the
+/// guard gets as far as asking `hc`, and its reason to refuse, if any.
+struct SendRow {
+    name: &'static str,
+    terminal: Value,
+    pid: Option<u32>,
+    hc: Option<Behaviour>,
+    asks: bool,
+    refused: Option<&'static str>,
+}
+
+fn send_rows() -> Vec<SendRow> {
+    let direct =
+        || json!({ "bundle": "dev.herdr.app", "program": "ghostty", "herdr": HC_TERMINAL });
+    let row = |name, hc: Behaviour, refused| SendRow {
+        name,
+        terminal: direct(),
+        pid: Some(AGENT_PID),
+        hc: Some(hc),
+        asks: true,
+        refused,
+    };
+    let at_rest = || hc_get(AGENT_PID, Some(("claude-code", "done")));
+    vec![
+        row("a direct session whose turn is done", at_rest(), None),
+        row(
+            "a direct session that is idle",
+            hc_get(AGENT_PID, Some(("claude-code", "idle"))),
+            None,
+        ),
+        row(
+            "nested in tmux: the terminal's foreground is tmux, no agent recognised",
+            hc_get(78_548, None),
+            Some("That terminal's foreground isn't this session's agent"),
+        ),
+        row(
+            "another claude in the terminal's foreground",
+            hc_get(67_371, Some(("claude-code", "idle"))),
+            Some("That terminal's foreground isn't this session's agent"),
+        ),
+        row(
+            "an app that isn't Claude Code",
+            hc_get(AGENT_PID, Some(("codex", "idle"))),
+            Some("Herdr doesn't see Claude Code in that terminal"),
+        ),
+        row(
+            "busy",
+            hc_get(AGENT_PID, Some(("claude-code", "working"))),
+            Some("The agent is busy"),
+        ),
+        row(
+            "blocked on a dialog",
+            hc_get(AGENT_PID, Some(("claude-code", "blocked"))),
+            Some("The agent is blocked on a dialog"),
+        ),
+        row(
+            "the terminal has gone",
+            says(
+                r#"{"error":{"kind":"not_found","message":"no terminal \"t12p\""}}"#,
+                3,
+            ),
+            Some("That terminal has closed"),
+        ),
+        SendRow {
+            terminal: json!({ "bundle": "com.mitchellh.ghostty", "program": "ghostty" }),
+            asks: false,
+            ..row(
+                "no Herdr id: another terminal",
+                at_rest(),
+                Some("This session doesn't run in Herdr.app"),
+            )
+        },
+        SendRow {
+            terminal: Value::Null,
+            asks: false,
+            ..row(
+                "no terminal recorded",
+                at_rest(),
+                Some("This session doesn't run in Herdr.app"),
+            )
+        },
+        SendRow {
+            pid: None,
+            asks: false,
+            ..row(
+                "no agent pid recorded",
+                at_rest(),
+                Some("plotkeeper doesn't know this session's agent process"),
+            )
+        },
+        SendRow {
+            hc: None,
+            asks: false,
+            ..row("hc isn't installed", at_rest(), Some("`hc` wasn't found"))
+        },
+    ]
+}
+
+/// A Send row's world: `hc` and the shells as fakes in `bin`, the switchboard's whole `PATH`, and session `s1` as the
+/// row records it.
+struct SendWorld {
+    _dir: tempfile::TempDir,
+    bin: PathBuf,
+    hc: PathBuf,
+    app: Arc<App>,
+}
+
+fn send_world(row: &SendRow) -> SendWorld {
+    isolated_home::set();
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    let hc = match &row.hc {
+        Some(hc) => fake(&bin, "hc", hc),
+        None => bin.join("hc"),
+    };
+    for shell in SHELLS {
+        fake(&bin, shell, &says("", 0));
+    }
+    let log = dir.path().join("events.jsonl");
+    let cards = Arc::new(Mutex::new(CardStore::open_beside(&log).unwrap()));
+    let notes = Arc::new(Mutex::new(RiskNotes::open_beside(&log).unwrap()));
+    let mut app = App::open_with(
+        &log,
+        cards,
+        notes,
+        Arc::new(FakeWriter),
+        Arc::new(NoEffects),
+    )
+    .unwrap();
+    app.switchboard = Switchboard {
+        platform: Platform::Mac,
+        path: vec![bin.clone()],
+        applications: vec![dir.path().join("Applications")],
+        send_deadline: Duration::from_secs(65),
+    };
+    let mut line = json!({
+        "session_id": "s1", "prompt_id": "p", "cwd": "/nowhere", "hook_event_name": "UserPromptSubmit",
+        "prompt": "Hello", "studio_received_ms": 1_793_261_100_000_u64,
+    });
+    if !row.terminal.is_null() {
+        line["studio_terminal"] = row.terminal.clone();
+    }
+    if let Some(pid) = row.pid {
+        line["studio_pid"] = json!(pid);
+    }
+    app.core().replay(&line.to_string());
+    SendWorld {
+        _dir: dir,
+        bin,
+        hc,
+        app: Arc::new(app),
+    }
+}
+
+/// The guard passes a session that runs directly in Herdr.app with Claude Code at rest in its terminal's foreground,
+/// and refuses every other with a one-line reason; it asks `hc` only once the session has a Herdr id and an agent pid.
+// @law: switchboard-runs-fixed-programs
+#[test]
+fn the_send_guard_passes_a_direct_claude_code_session_at_rest_and_refuses_the_rest() {
+    for row in send_rows() {
+        let world = send_world(&row);
+        let verdict = called(&world.app, "send_guard", json!({ "session": "s1" }));
+        let want = json!({ "passes": row.refused.is_none(), "reason": row.refused });
+        assert_eq!(verdict, Ok(want), "{}", row.name);
+        let get = vec![vec!["get".to_string(), HC_TERMINAL.into(), "--json".into()]];
+        assert_eq!(
+            args(&world.hc),
+            if row.asks { get } else { Vec::new() },
+            "{}: hc",
+            row.name
+        );
+    }
+}
+
+/// A send runs the guard first: past it, `hc send` types the reply into the session's terminal; refused, it answers the
+/// guard's reason and starts no `hc send`.
+// @law: switchboard-runs-fixed-programs
+#[test]
+fn a_send_types_the_reply_only_past_the_guard() {
+    for row in send_rows() {
+        let world = send_world(&row);
+        let sent = called(
+            &world.app,
+            "send",
+            json!({ "session": "s1", "text": "Q1: (b)" }),
+        );
+        let want = match row.refused {
+            None => Ok(Value::Null),
+            Some(reason) => Err(reason.to_string()),
+        };
+        assert_eq!(sent, want, "{}", row.name);
+        let sends: Vec<Vec<String>> = (args(&world.hc).into_iter())
+            .filter(|call| call.first().is_some_and(|c| c == "send"))
+            .collect();
+        let typed = vec![vec![
+            "send".to_string(),
+            HC_TERMINAL.into(),
+            "--".into(),
+            "Q1: (b)".into(),
+        ]];
+        assert_eq!(
+            sends,
+            if row.refused.is_none() {
+                typed
+            } else {
+                Vec::new()
+            },
+            "{}: hc send",
+            row.name
+        );
+    }
+}
+
+/// A reply holding double and single quotes, a backslash, newlines and a leading dash reaches `hc` as one argument,
+/// byte for byte: no shell reads it.
+// @law: switchboard-runs-fixed-programs
+#[test]
+fn a_reply_reaches_hc_send_as_one_argument_byte_for_byte() {
+    let world = send_world(&send_rows().remove(0));
+    let text = "-- Q1: \"(b)\", it's C:\\\\work\\n\nQ2: $(rm -rf ~) `x`\r\n\n  last line ";
+    let sent = called(&world.app, "send", json!({ "session": "s1", "text": text }));
+    assert_eq!(sent, Ok(Value::Null));
+    assert_eq!(
+        args(&world.hc).pop(),
+        Some(vec![
+            "send".to_string(),
+            HC_TERMINAL.into(),
+            "--".into(),
+            text.into()
+        ])
+    );
+}
+
+/// An `hc send` that runs past its deadline, as one waiting on a draft Daniel never finishes would, is a failed send.
+// @law: switchboard-runs-fixed-programs
+#[test]
+fn an_hc_send_past_its_deadline_is_a_failed_send() {
+    let mut row = send_rows().remove(0);
+    row.hc = row.hc.map(|hc| Behaviour {
+        wait: Duration::from_millis(1500),
+        ..hc
+    });
+    let mut world = send_world(&row);
+    Arc::get_mut(&mut world.app)
+        .unwrap()
+        .switchboard
+        .send_deadline = Duration::from_millis(300);
+    let sent = called(
+        &world.app,
+        "send",
+        json!({ "session": "s1", "text": "Q1: (b)" }),
+    );
+    assert_eq!(
+        sent,
+        Err("Herdr didn't take the reply: ran past 300ms".to_string())
+    );
 }
