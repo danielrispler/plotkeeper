@@ -1052,6 +1052,20 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
             }),
         ),
         (
+            "SendGuard",
+            json(studio_server::switchboard::SendGuard {
+                passes: true,
+                reason: None,
+            }),
+        ),
+        (
+            "SendGuard",
+            json(studio_server::switchboard::SendGuard {
+                passes: false,
+                reason: Some("The agent is busy".into()),
+            }),
+        ),
+        (
             "PlanFiles",
             json(PlanFiles {
                 root: "/w/plotkeeper".into(),
@@ -1278,6 +1292,7 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
             "MapReview",
             "SiteSnippet",
             "PlanFiles",
+            "SendGuard",
             "StopFacts",
             "BriefOpened",
             "CatchUpOpened",

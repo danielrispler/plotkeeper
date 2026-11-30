@@ -1,11 +1,14 @@
 //! The switchboard (spec #873, "The switchboard (server)"): from the page to the session's terminal and to the editor. A
 //! Jump (ticket #880) brings the terminal a session runs in to the front: in Herdr.app it first shows that session's
 //! agent. Open in editor (ticket #882) opens a file of a saved project's checkout in the editor `openFilesIn` picks.
+//! Send (spec #967, ticket #975) types a reply into a session that runs directly in Herdr.app, with herdr-core's `hc`,
+//! behind a guard.
 //!
 //! It starts only fixed programs, each found by [`Switchboard::find`] and built by [`Switchboard::command`], with
 //! arguments it builds, never through a shell (law `switchboard-runs-fixed-programs`); its `git` is the runner's. A
-//! program that answers (`ps`, Herdr's `agent.focus`, `git`) runs through the workbench's runner with a deadline; one
-//! that raises an app (`open`, `xdg-open`, an editor's tool) starts detached, so no deadline can kill the app it starts.
+//! program that answers (`ps`, Herdr's `agent.focus`, `hc`, `git`) runs through the workbench's runner with a deadline;
+//! one that raises an app (`open`, `xdg-open`, an editor's tool) starts detached, so no deadline can kill the app it
+//! starts.
 
 use crate::App;
 use std::{
@@ -226,7 +229,11 @@ impl Switchboard {
     /// foreground as the session's agent, `pid`, recognised as Claude Code, at rest (`idle`, or `done` for a turn that
     /// has ended). A session nested in tmux inside a Herdr terminal fails the pid, as its terminal's foreground is tmux.
     /// Its Herdr terminal id, or why it refuses.
-    fn guard<'t>(&self, terminal: Option<&'t Terminal>, pid: Option<u32>) -> Result<&'t str, String> {
+    fn guard<'t>(
+        &self,
+        terminal: Option<&'t Terminal>,
+        pid: Option<u32>,
+    ) -> Result<&'t str, String> {
         let Some(id) = terminal.and_then(|t| t.herdr.as_deref()) else {
             return Err("This session doesn't run in Herdr.app".into());
         };
@@ -259,7 +266,12 @@ impl Switchboard {
     /// Types `text` into `terminal` with `hc send`, once [`Switchboard::guard`] passes it: one argument after `--`, so
     /// quotes, newlines and a leading dash arrive as written. hc waits for a person's unfinished draft, so it gets
     /// [`Switchboard::send_deadline`].
-    fn send(&self, terminal: Option<&Terminal>, pid: Option<u32>, text: &str) -> Result<(), String> {
+    fn send(
+        &self,
+        terminal: Option<&Terminal>,
+        pid: Option<u32>,
+        text: &str,
+    ) -> Result<(), String> {
         let id = self.guard(terminal, pid)?;
         let mut hc = self.command(Program::Hc)?;
         hc.args(["send", id, "--", text]);

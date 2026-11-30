@@ -105,6 +105,7 @@ export const base = {
   set_explanations: "{}",
   set_open_files_in: '{ "openFilesIn": "auto" }',
   open_in_editor: "main",
+  send_guard: { passes: true, reason: null },
   plan_files: { root: "/w/plotkeeper", files: [] },
   settings_files: { settings: null, keymap: null },
   subagent_log: null,

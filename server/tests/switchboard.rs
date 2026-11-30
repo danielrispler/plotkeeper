@@ -1,5 +1,6 @@
 //! The switchboard through the page's commands (spec #873, "The switchboard (server)"; ticket #880): `jump` brings a
-//! session's terminal to the front with fixed programs only. `open`, `ps` and Herdr's `herdr-app` are Rust fakes from
+//! session's terminal to the front with fixed programs only, and `send_guard` and `send` (spec #967, ticket #975) type a
+//! reply into a Herdr.app session behind the guard. `open`, `ps`, Herdr's `herdr-app` and `hc` are Rust fakes from
 //! `test-support`, on the switchboard's own `PATH`, so no test starts the real ones.
 
 // Unix only: its fakes are named without `.exe`, and on Windows the switchboard's two commands refuse before
@@ -311,9 +312,10 @@ fn a_jump_for_a_session_it_does_not_know_is_refused() {
     assert_eq!(args(&world.ps), Vec::<Vec<String>>::new());
 }
 
-/// Every program the switchboard starts, in every case of the jump and of Open in editor, is on its list (`open`,
-/// `xdg-open`, `ps`, Herdr's command and the editors' tools), and none is a shell: the fakes on its `PATH` and in its
-/// app bundles record each start. In its source, every program is built in one place, and no shell is named.
+/// Every program the switchboard starts, in every case of the jump, of Open in editor and of Send's guard and send, is
+/// on its list (`open`, `xdg-open`, `ps`, Herdr's command, `hc` and the editors' tools), and none is a shell: the fakes
+/// on its `PATH` and in its app bundles record each start. In its source, every program is built in one place, and no
+/// shell is named.
 // @law: switchboard-runs-fixed-programs
 #[test]
 fn the_switchboard_starts_only_its_listed_programs_and_never_a_shell() {
@@ -361,6 +363,28 @@ fn the_switchboard_starts_only_its_listed_programs_and_never_a_shell() {
             let name = path.file_name().unwrap().to_str().unwrap();
             if path.extension().is_none() && !editors.contains(&name) {
                 assert!(calls(&path).is_empty(), "{}: {name} was started", row.name);
+            }
+        }
+    }
+
+    for row in send_rows() {
+        let world = send_world(&row);
+        called(&world.app, "send_guard", json!({ "session": "s1" })).ok();
+        called(
+            &world.app,
+            "send",
+            json!({ "session": "s1", "text": "Q1: (b)" }),
+        )
+        .ok();
+        for entry in fs::read_dir(&world.bin).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_none() && path != world.hc {
+                assert!(
+                    calls(&path).is_empty(),
+                    "{}: {} was started",
+                    row.name,
+                    path.display()
+                );
             }
         }
     }
@@ -954,7 +978,8 @@ struct SendRow {
 }
 
 fn send_rows() -> Vec<SendRow> {
-    let direct = || json!({ "bundle": "dev.herdr.app", "program": "ghostty", "herdr": HC_TERMINAL });
+    let direct =
+        || json!({ "bundle": "dev.herdr.app", "program": "ghostty", "herdr": HC_TERMINAL });
     let row = |name, hc: Behaviour, refused| SendRow {
         name,
         terminal: direct(),
@@ -1034,11 +1059,7 @@ fn send_rows() -> Vec<SendRow> {
         SendRow {
             hc: None,
             asks: false,
-            ..row(
-                "hc isn't installed",
-                at_rest(),
-                Some("`hc` wasn't found"),
-            )
+            ..row("hc isn't installed", at_rest(), Some("`hc` wasn't found"))
         },
     ]
 }
@@ -1148,7 +1169,11 @@ fn a_send_types_the_reply_only_past_the_guard() {
         ]];
         assert_eq!(
             sends,
-            if row.refused.is_none() { typed } else { Vec::new() },
+            if row.refused.is_none() {
+                typed
+            } else {
+                Vec::new()
+            },
             "{}: hc send",
             row.name
         );
@@ -1176,6 +1201,7 @@ fn a_reply_reaches_hc_send_as_one_argument_byte_for_byte() {
 }
 
 /// An `hc send` that runs past its deadline, as one waiting on a draft Daniel never finishes would, is a failed send.
+// @law: switchboard-runs-fixed-programs
 #[test]
 fn an_hc_send_past_its_deadline_is_a_failed_send() {
     let mut row = send_rows().remove(0);
@@ -1184,8 +1210,15 @@ fn an_hc_send_past_its_deadline_is_a_failed_send() {
         ..hc
     });
     let mut world = send_world(&row);
-    Arc::get_mut(&mut world.app).unwrap().switchboard.send_deadline = Duration::from_millis(300);
-    let sent = called(&world.app, "send", json!({ "session": "s1", "text": "Q1: (b)" }));
+    Arc::get_mut(&mut world.app)
+        .unwrap()
+        .switchboard
+        .send_deadline = Duration::from_millis(300);
+    let sent = called(
+        &world.app,
+        "send",
+        json!({ "session": "s1", "text": "Q1: (b)" }),
+    );
     assert_eq!(
         sent,
         Err("Herdr didn't take the reply: ran past 300ms".to_string())

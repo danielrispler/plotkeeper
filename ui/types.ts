@@ -830,6 +830,9 @@ export type OpenFilesIn = "auto" | "zed" | "cursor" | "vscode" | "jetbrains";
 // worktree on `head`'s branch or at its commit (a PR brief's); else the main checkout. It replies which copy it opened: `head` when the
 // main checkout is the one on `head`, so only a fallback to it replies `main`.
 type EditorArgs = Project & { root?: string | null; head?: { branch: string; commit: string } | null; path: string; line?: number | null };
+// Send's guard (spec #967, Q10; `send_guard` in `server/src/switchboard.rs`): whether a reply may be typed into the session's
+// terminal, which must be a Herdr.app terminal whose foreground is the session's Claude Code, idle or done; `reason` is why not, in one line.
+export type SendGuard = { passes: boolean; reason: string | null };
 // A plan's candidate paths, placed (spec #892, "Placing the files"; `plan_files` in `server/src/map.rs`). `root` is the session's
 // checkout. A path starting with `~/` is read from the home folder. Each path, in the order sent: `relative` to `root` (null outside it); `place`, by the project's map, or `outside` when it
 // leaves the checkout by `..`, an absolute path or a link; `part` when `place` is `part`; `exists`, a file is there; `file`, it is one
@@ -926,6 +929,10 @@ export interface Commands {
   remove_project: { args: { path: string }; reply: SavedProject[] };
   ratify_set: { args: Project & { pr: number; kind: string; id: string; state: "accepted" | "overturned" | "pending"; text: string }; reply: void };
   jump: { args: { session: string }; reply: void };
+  send_guard: { args: { session: string }; reply: SendGuard };
+  // Types `text` into the session's Herdr.app terminal with `hc send`, past the guard; it may wait up to 65 s on Daniel's draft there.
+  // A refusal or a failed send rejects with its reason.
+  send: { args: { session: string; text: string }; reply: void };
   open_in_editor: { args: EditorArgs; reply: "worktree" | "main" | "head" };
   plan_files: { args: { session: string; paths: string[] }; reply: PlanFiles };
   mark_unseen: { args: { id: string }; reply: void };
