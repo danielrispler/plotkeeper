@@ -32,8 +32,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::{
-    fs::{self, File, OpenOptions},
-    io::{self, Read, Write},
+    fs::{self, OpenOptions},
+    io::{self, Write},
     path::{Path, PathBuf},
     thread,
     time::{Duration, Instant},
@@ -424,7 +424,10 @@ fn wait(data: &Path, session: &str, nonce: &str, how: Wait, timeout: Duration) -
 /// handle, opened without following a link, so the file cannot be swapped between them.
 #[cfg(unix)]
 fn take_private_answer(path: &Path) -> Option<Value> {
-    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    use std::{
+        io::Read,
+        os::unix::fs::{MetadataExt, OpenOptionsExt},
+    };
     // O_NONBLOCK: opening a planted FIFO must not hang the hook.
     let opened = OpenOptions::new()
         .read(true)
@@ -464,9 +467,9 @@ fn take_private_answer(_path: &Path) -> Option<Value> {
     None
 }
 
-/// A one-time nonce: 16 random bytes in hex.
+/// A one-time nonce: 16 random bytes from the OS, in hex.
 fn nonce() -> io::Result<String> {
     let mut bytes = [0u8; 16];
-    File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+    getrandom::fill(&mut bytes).map_err(io::Error::other)?;
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }

@@ -9,7 +9,6 @@ use std::{
     sync::{Arc, Mutex, mpsc},
     time::Duration,
 };
-#[cfg(unix)]
 use studio_server::web::new_token;
 use studio_server::{
     App, Follower,
@@ -363,8 +362,6 @@ fn an_event_reaches_a_subscriber_and_the_page_reports_its_focus() {
     assert!(seen.contains(&r#"data: {"n":1}"#.to_string()), "{seen:?}");
 }
 
-// Unix only: the page token reads `/dev/urandom` until #939 takes the OS's random bytes.
-#[cfg(unix)]
 #[test]
 fn a_taken_port_gives_the_next_free_one() {
     let f = fixture();

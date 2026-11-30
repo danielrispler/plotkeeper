@@ -585,12 +585,14 @@ dependencies = [
 name = "studio-hook"
 version = "0.0.0"
 dependencies = [
+ "getrandom 0.4.3",
  "libc",
  "serde",
  "serde_json",
  "studio-core",
  "studio-test-support",
  "studio-workbench",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -598,6 +600,7 @@ name = "studio-server"
 version = "0.7.0"
 dependencies = [
  "ctrlc",
+ "getrandom 0.4.3",
  "jsonc-parser",
  "libc",
  "log",
@@ -611,6 +614,7 @@ dependencies = [
  "studio-workbench",
  "tempfile",
  "tiny_http",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
