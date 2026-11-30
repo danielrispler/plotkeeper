@@ -20,22 +20,27 @@ test("the chip is the planning or triage state while there is one, else the kind
     ["implement", "triage", "triage"],
     [null, "planning", "planning"],
     [null, null, null],
-  ]) assert.equal(chipOf({ kind, planning }), chip, `${kind} ${planning}`);
+  ]) assert.equal(chipOf(/** @type {any} */ ({ kind, planning })), chip, `${kind} ${planning}`);
 });
 
+/** @returns {any} */
 const turn = (n, fields = {}) => ({ started_at: NOW - (60 - n) * MIN, ended_at: NOW - (50 - n) * MIN, prompt: `Prompt ${n}\nmore`, id: `t${n}`, message: `Reply ${n}`, checks: [], listed: [], files: null, ...fields });
 const check = (suite, status) => ({ suite, worktree: "/w", foreign: false, status, retries: 0, runs: [] });
 const file = (path) => ({ root: "/w", path, from: null, added: 1, removed: 0, agent: null });
+/** @returns {any} */
 const session = (fields = {}) => ({
   state: "idle", capabilities: { turn_trees: true }, transcript: { intention: "Reading the parser" },
   turns: [turn(1, { files: { files: [file("a.rs"), file("b.rs")], merged: 0 }, checks: [check("cargo test", "passed")] }), turn(2)],
   identity: { issue: 935 },
   ...fields,
 });
+/** @returns {any} */
 const cards = (fields = {}) => ({ brief: null, goal: "Decide #935's depth fill.", answers: [], open: [{ kind: "open", text: "Nobody looked." }], design: [], decisions: [], risk_notes: [], decision_notes: [], ...fields });
 const summaries = { t1: { headline: "Fixed the parser.", body: [{ kind: "reported", text: "The lexer reads tabs." }, { kind: "why", text: "Tabs broke it." }] }, t2: { headline: "Waiting on CI.", body: [] } };
 const read = (t) => summaries[t.id] ?? { headline: t.message, body: [] };
+/** @returns {any} */
 const question = (at, q, a, source = "card") => ({ call: `c${at}`, agent: null, tool: "AskUserQuestion", input: { questions: [{ question: q, options: [] }] }, answer: { [q]: a }, at, source, mode: null, message: null });
+/** @returns {any} */
 const round = (added_at, fields = {}) => ({
   session_id: "s", turn: `s@${added_at}`, added_at, accept_all: true, copied: null, copied_form: null, status: "answered",
   questions: [

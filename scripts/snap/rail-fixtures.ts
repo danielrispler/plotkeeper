@@ -838,9 +838,13 @@ export const railFixtures = {
   railMenu: () => ({ ...seen(build("your_turn")), snapScript: menuScript(["Rename", "Mark unseen", "Delete"], false) }),
   railMenuRunning: () => ({ ...build("running"), snapScript: menuScript(["Rename", "Delete"], false) }),
   railMenuFlip: () => ({ ...seen(build("your_turn")), snapScript: menuScript(["Rename", "Mark unseen", "Delete"], true) }),
-  railContextIdle: () => ({ ...withContext(build("idle", { withBrief: true }), (s) => void (s.work.planning = "triage")), snapScript: contextIdleScript }),
+  railContextIdle: () => ({ ...withContext(build("idle", { withBrief: true }), (s) => {
+    s.work.planning = "triage";
+  }), snapScript: contextIdleScript }),
   railContextRunning: () => ({ ...withContext(build("running", { withBrief: true })), snapScript: contextRunningScript }),
-  railContextNoIssue: () => ({ ...withContext(build("your_turn", { withBrief: true }), (s) => void (s.identity = { ...s.identity, issue: null })), snapScript: contextNoIssueScript }),
+  railContextNoIssue: () => ({ ...withContext(build("your_turn", { withBrief: true }), (s) => {
+    s.identity = { ...s.identity, issue: null };
+  }), snapScript: contextNoIssueScript }),
   railHoldToNeeds: holdToNeeds,
   railHoldToRunning: holdToRunning,
   railIdleScroll: () => ({ ...build("idle", { withBrief: true }), snapScript: scrollScript }),

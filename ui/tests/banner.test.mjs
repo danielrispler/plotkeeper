@@ -32,7 +32,7 @@ test("the since line reads as facts", () => {
 });
 
 test("the mode follows the state: Decision mode when the session needs Daniel, Context mode otherwise", () => {
-  for (const [state, mode] of [["needs_you", "decision"], ["running", "context"], ["your_turn", "context"], ["idle", "context"], ["ended", "context"]]) {
+  for (const [state, mode] of /** @type {const} */ ([["needs_you", "decision"], ["running", "context"], ["your_turn", "context"], ["idle", "context"], ["ended", "context"]])) {
     assert.equal(modeOf(state), mode, state);
   }
 });

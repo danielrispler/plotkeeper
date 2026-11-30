@@ -28,7 +28,7 @@ export function chipOf({ kind, planning }: Pick<Work, "kind" | "planning">): str
 
 /** A decision as Context mode lists it: what was asked, what Daniel answered, where, and when (the round's, for a round). */
 export type Decided = { question: string; answer: string; where: string; at: number };
-export type Fact = { kind: "checked" | "claim"; text: string; source: string };
+type Fact = { kind: "checked" | "claim"; text: string; source: string };
 /** What Context mode shows; `now` is null for a session with no turn and no Intention. */
 export type ContextFacts = {
   goal: string | null;

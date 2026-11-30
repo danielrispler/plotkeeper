@@ -619,7 +619,7 @@ h1 { margin: 0 0 var(--sp-4); }
 .context-facts .claim .fact-kind { font-weight: 400; font-style: italic; }
 /* The header's chip and issue (Q23): a small pill and a link on the muted second line; neither shrinks, the block's kind and the phase do. */
 .line-2 > .chip { padding: 0 var(--sp-3); border: var(--hair) solid var(--line); border-radius: var(--radius-pane); color: var(--fg); font-size: var(--size-xs); }
-.line-2 > .issue a { color: inherit; text-underline-offset: 2px; }
+.line-2 > .issue a { color: inherit; text-underline-offset: .2em; }
 .line-2 > .issue a:hover { color: var(--fg); }
 .ask-why { margin-top: var(--sp-4); }
 .ask-why input { font: inherit; font-size: var(--size-small); margin-right: var(--sp-3); }

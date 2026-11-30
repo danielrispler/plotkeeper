@@ -846,7 +846,7 @@ export function drawFeed() {
  * The state the feed tells in `mode`: Decision mode tells a session that needs Daniel, though it has moved on while the mode is held;
  * Context mode tells one that has come to need him as still running, its ask in the dock.
  */
-export function stateShown(state: SessionState, mode: Mode): SessionState {
+function stateShown(state: SessionState, mode: Mode): SessionState {
   if (mode === "decision") return "needs_you";
   return state === "needs_you" ? "running" : state;
 }
