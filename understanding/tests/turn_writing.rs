@@ -43,7 +43,12 @@ struct Recorded {
     why: Arc<AtomicBool>,
     /// What the round writer replies; `None`: the fake writer's.
     round: Arc<Mutex<Option<Result<String, String>>>>,
+    /// What the page does while the round writer runs, once.
+    meanwhile: Meanwhile,
 }
+
+/// A step taken once, while the round writer runs.
+type Meanwhile = Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>;
 
 impl CardWriter for Recorded {
     fn goal(&self, prompts: &[&str]) -> Result<String, String> {
@@ -89,6 +94,10 @@ impl CardWriter for Recorded {
 
     fn round(&self, setup: &SummarySetup, request: &RoundRequest) -> Result<String, String> {
         self.events.lock().unwrap().push("round written".into());
+        let meanwhile = self.meanwhile.lock().unwrap().take();
+        if let Some(step) = meanwhile {
+            step();
+        }
         let scripted = self.round.lock().unwrap().clone();
         match scripted {
             Some(reply) => reply,
@@ -155,6 +164,7 @@ struct Day {
     summaries: Arc<AtomicUsize>,
     why: Arc<AtomicBool>,
     round: Arc<Mutex<Option<Result<String, String>>>>,
+    meanwhile: Meanwhile,
     writing: TurnWriting,
     /// The lines taken so far, the event log a restart replays.
     lines: Vec<String>,
@@ -191,12 +201,14 @@ impl Day {
         let (failing, summaries) = (Arc::new(AtomicBool::new(false)), Arc::default());
         let why = Arc::new(AtomicBool::new(false));
         let round = Arc::<Mutex<_>>::default();
+        let meanwhile = Meanwhile::default();
         let writer = wrap(Recorded {
             events: events.clone(),
             failing: failing.clone(),
             summaries: Arc::clone(&summaries),
             why: why.clone(),
             round: Arc::clone(&round),
+            meanwhile: Arc::clone(&meanwhile),
         });
         let writing = TurnWriting::stepped(core.clone(), store.clone(), writer, recorder.clone());
         Day {
@@ -213,6 +225,7 @@ impl Day {
             summaries,
             why,
             round,
+            meanwhile,
             writing,
             lines: Vec::new(),
             agent: None,
@@ -496,6 +509,7 @@ fn on_an_empty_core() -> (Arc<TurnWriting>, tempfile::TempDir) {
         summaries: Arc::default(),
         why: Arc::default(),
         round: Arc::default(),
+        meanwhile: Arc::default(),
     });
     let core: Core = Arc::new(Mutex::new(Studio::default()));
     let writing = TurnWriting::stepped(core, store, writer, recorder);
@@ -566,6 +580,7 @@ fn the_threaded_module_writes_the_goal_on_its_sessions_queue_and_its_queue_ends(
             summaries: Arc::default(),
             why: Arc::default(),
             round: Arc::default(),
+            meanwhile: Arc::default(),
         }),
         day.recorder.clone(),
     );
@@ -603,6 +618,7 @@ fn a_turn_opened_in_an_ended_session_gets_its_summary_and_design_and_its_queue_e
             summaries: Arc::default(),
             why: Arc::new(AtomicBool::new(true)),
             round: Arc::default(),
+            meanwhile: Arc::default(),
         }),
         day.recorder.clone(),
     );
@@ -1332,7 +1348,8 @@ fn a_planning_turn_gets_a_round_stored_and_its_line_logged_and_other_turns_ask_f
     }
 }
 
-/// The writer's round on `ASKING` with its own words (spec #998, "Extraction"): `recommends` is the second question's.
+/// The writer's round on `ASKING` with its own words (spec #998, "Extraction"): `recommends` is the second question's,
+/// whose second option of three is not in the reply, so the check drops it.
 fn worded_round(recommends: Value) -> String {
     json!({"questions": [
         {"label": "Q6", "ask": "Where do rounds live?", "recommendation": null, "options": [],
@@ -1346,6 +1363,8 @@ fn worded_round(recommends: Value) -> String {
          "options": [
             {"name": "Summaries writer", "hint": "one switch", "outcome": "Both stop together.",
              "quote": "(a) the summaries writer"},
+            {"name": "No writer", "hint": "never extracted", "outcome": "No round.",
+             "quote": "(c) no writer at all"},
             {"name": "Own writer", "hint": "a second setting", "outcome": "Each has a switch.",
              "quote": "(b) a writer of their own"}]}
     ]})
@@ -1355,16 +1374,22 @@ fn worded_round(recommends: Value) -> String {
 #[test]
 fn the_writers_own_words_reach_the_stored_round_and_recommends_sets_recommended_with_the_word_match_as_fallback()
  {
-    // The reply's recommendation names (a), so the word match gives 0.
+    // The reply's recommendation names (a), so the word match gives 0. `recommends` counts the writer's three options,
+    // and `recommended` the two kept.
     let rows = [
         (
             "a valid index the word match disagrees with",
-            json!(1),
+            json!(2),
             Some(1),
         ),
         ("a valid index that is the word match", json!(0), Some(0)),
         ("null", json!(null), Some(0)),
-        ("an index past the options", json!(2), Some(0)),
+        ("an index past the options", json!(3), Some(0)),
+        (
+            "the index of the option the check dropped",
+            json!(1),
+            Some(0),
+        ),
         ("a negative index", json!(-1), Some(0)),
         ("not a number", json!("b"), Some(0)),
     ];
@@ -1677,6 +1702,33 @@ fn a_mixed_rounds_reply_is_one_labelled_line_per_answered_question_with_the_free
 }
 
 impl Day {
+    /// A turn opened by `wake_up` that asks `WOKEN`, Daniel's `text` queued during it, and the next turn's first step,
+    /// which takes `text`: before the round job of the wake-up's turn runs when `next_first`, else after.
+    fn queued_in_wake_up(&mut self, wake_up: &str, text: &str, next_first: bool) {
+        *self.round.lock().unwrap() = Some(Ok(woken_round()));
+        self.turns += 1;
+        let id = format!("p{}", self.turns);
+        let start = self.trees();
+        let woken = json!({ "prompt": wake_up, "prompt_id": id, "studio_turn_start": start });
+        let mut outputs = self.event("UserPromptSubmit", woken);
+        let queued = json!({ "prompt": text, "prompt_id": id });
+        outputs.extend(self.event("UserPromptSubmit", queued));
+        let stop = json!({ "last_assistant_message": WOKEN, "prompt_id": id, "studio_turn_end": self.trees() });
+        outputs.extend(self.event("Stop", stop));
+        outputs.extend(self.files_pass());
+        self.turns += 1;
+        let next = json!({ "tool_name": "Read", "tool_input": {}, "tool_use_id": "r1",
+            "prompt_id": format!("p{}", self.turns) });
+        if next_first {
+            outputs.extend(self.event("PreToolUse", next));
+            self.pass(outputs);
+        } else {
+            self.pass(outputs);
+            let outputs = self.event("PreToolUse", next);
+            self.pass(outputs);
+        }
+    }
+
     /// Daniel's prompt `text`, passed to Turn writing.
     fn prompt(&mut self, text: &str) {
         self.turns += 1;
@@ -1693,6 +1745,9 @@ struct PromptCase {
     copied: bool,
     /// Whether the round's turn started worker `w1`, whose wake-up comes before `prompt`.
     woken: bool,
+    /// Whether `prompt` is queued during the turn the wake-up opened, which asks a question more: `Some(true)` when the
+    /// next turn takes it before that turn's round job runs, `Some(false)` after.
+    queued: Option<bool>,
     /// Daniel's prompt; empty for none.
     prompt: String,
     status: RoundStatus,
@@ -1708,6 +1763,7 @@ fn prompt_cases() -> Vec<PromptCase> {
         case,
         copied,
         woken: false,
+        queued: None,
         prompt: prompt.into(),
         status: RoundStatus::Answered,
         source: AnswerSource::TerminalRules,
@@ -1782,6 +1838,28 @@ fn prompt_cases() -> Vec<PromptCase> {
                 vec![Pick::Recommended; 4],
             )
         },
+        // A prompt queued during the wake-up's turn is read by the next turn, so it answers the round, and the questions
+        // the wake-up's turn added, whichever comes first: that turn or the wake-up's turn's round job.
+        PromptCase {
+            woken: true,
+            queued: Some(false),
+            ..rules(
+                "go with your recommendations, queued in the wake-up's turn, before the next turn",
+                false,
+                "Go with your recommendations.",
+                vec![Pick::Recommended; 4],
+            )
+        },
+        PromptCase {
+            woken: true,
+            queued: Some(true),
+            ..rules(
+                "go with your recommendations, queued in the wake-up's turn, after the next turn",
+                false,
+                "Go with your recommendations.",
+                vec![Pick::Recommended; 4],
+            )
+        },
     ]
 }
 
@@ -1807,16 +1885,23 @@ fn the_next_prompt_records_how_the_open_round_was_answered() {
             );
             assert_eq!(copied.as_deref(), Ok(MIXED_REPLY), "{case}");
         }
-        if row.woken {
-            day.prompt(
-                "<task-notification><task-id>w1</task-id><status>completed</status></task-notification>",
-            );
-        }
-        if !row.prompt.is_empty() {
-            day.prompt(&row.prompt);
+        let wake_up = "<task-notification><task-id>w1</task-id><status>completed</status></task-notification>";
+        if let Some(next_first) = row.queued {
+            day.queued_in_wake_up(wake_up, &row.prompt, next_first);
+        } else {
+            if row.woken {
+                day.prompt(wake_up);
+            }
+            if !row.prompt.is_empty() {
+                day.prompt(&row.prompt);
+            }
         }
 
-        let round = day.rounds().pop().unwrap();
+        let rounds = day.rounds();
+        let others = rounds.iter().filter(|r| r.turn != round.turn);
+        let open: Vec<_> = others.filter(|r| r.status == RoundStatus::Open).collect();
+        assert_eq!(open, Vec::<&Round>::new(), "{case}: no other round is open");
+        let round = rounds.into_iter().find(|r| r.turn == round.turn).unwrap();
         assert_eq!(round.status, row.status, "{case}");
         let note = (row.source == AnswerSource::Form).then(|| "Thanks.".to_string());
         let answer = RoundAnswer {
@@ -2123,5 +2208,88 @@ fn the_turn_a_wake_up_opened_joins_the_open_rounds_questions_on_the_newest_turn(
             ],
             "{case}"
         );
+    }
+}
+
+/// The form's answers on `THREE`: an option picked, Daniel's own words, a question skipped.
+fn three_form() -> FormAnswers {
+    FormAnswers {
+        picks: vec![
+            Pick::Option { option: 1 },
+            Pick::Own { text: "You".into() },
+            Pick::Skipped,
+        ],
+        note: None,
+    }
+}
+
+/// Spec #998: what the page does to the open round while the wake-up turn's round is written is kept. A Copy goes with
+/// the questions to the joined round; a Send answers the open round, which then is not joined, so the wake-up turn's
+/// round holds its own questions alone. A row is the page's step, the open round's status after the join and whether it
+/// was joined, and the newest round's labels and whether it keeps the copied reply.
+#[test]
+fn a_copy_or_send_while_the_wake_up_turns_round_is_written_is_kept() {
+    type Step = fn(&mut CardStore, &str) -> Result<(), String>;
+    type Row = (
+        &'static str,
+        Step,
+        RoundStatus,
+        bool,
+        &'static [&'static str],
+        bool,
+    );
+    let copy: Step = |store, turn| copy_reply(store, "s1", turn, &three_form()).map(drop);
+    let send: Step = |store, turn| answer_by_form(store, "s1", turn, &three_form());
+    let rows: [Row; 2] = [
+        (
+            "Copy",
+            copy,
+            RoundStatus::Closed,
+            true,
+            &["Q1", "Q2", "Q3", "Q4"],
+            true,
+        ),
+        (
+            "Send",
+            send,
+            RoundStatus::Answered,
+            false,
+            &["Q2", "Q4"],
+            false,
+        ),
+    ];
+    for (case, step, status, joined, labels, copied) in rows {
+        let mut day = Day::new();
+        *day.round.lock().unwrap() = Some(Ok(three_round()));
+        let spawn = [("PostToolUse", spawn_child("w1", "Look into it", false))];
+        let outputs = day.turn_with_files("/grilling", &spawn, &[], THREE);
+        day.pass(outputs);
+        let open = day.rounds().pop().expect("a round").turn;
+        let store = day.store.clone();
+        let turn = open.clone();
+        *day.meanwhile.lock().unwrap() = Some(Box::new(move || {
+            step(&mut store.lock().unwrap(), &turn).expect("the page's step");
+        }));
+
+        *day.round.lock().unwrap() = Some(Ok(woken_round()));
+        let wake_up = "<task-notification><task-id>w1</task-id><status>completed</status></task-notification>";
+        let outputs = day.turn_with_files(wake_up, &[], &[], WOKEN);
+        day.pass(outputs);
+
+        let [older, newest] = &day.rounds()[..] else {
+            panic!("{case}: two rounds: {:?}", day.rounds())
+        };
+        assert_eq!(older.turn, open, "{case}");
+        assert_eq!((&older.status, older.joined), (&status, joined), "{case}");
+        let by_form = older.answer.as_ref().map(|a| a.source);
+        assert_eq!(by_form, (!joined).then_some(AnswerSource::Form), "{case}");
+        assert_eq!(newest.status, RoundStatus::Open, "{case}");
+        let got: Vec<_> = (newest.questions.iter())
+            .map(|q| q.label.as_deref().unwrap_or(""))
+            .collect();
+        assert_eq!(got, labels, "{case}");
+        let reply = copied.then(|| "Q1: Drop\nQ2: You".to_string());
+        assert_eq!(newest.copied, reply, "{case}");
+        assert_eq!(newest.copied_form, copied.then(three_form), "{case}");
     }
 }

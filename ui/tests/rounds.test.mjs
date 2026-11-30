@@ -205,18 +205,33 @@ test("card B: the label line, the title, the dilemma and the example, one column
   assert.match(text(".round-example") ?? "", /Daniel restarts plotkeeper mid-round\./);
   assert.deepEqual(dialog().querySelectorAll(".round-option").map((col) => col.querySelector(".round-outcome")?.text.replace("In the example", "")), ["The picks are gone.", "The picks are still there."]);
   assert.deepEqual(dialog().querySelectorAll(".round-pick").map((pick) => pick.text), ["Pick", "Pick"]);
-  assert.equal(text(".round-why-line"), "Why On disk: A restart keeps the picks.");
   assert.equal(dialog().querySelector(".round-hover"), null, "no Pre-selected hint element");
-  // The issue number shows once in the header: on its second line, not in the name too.
+  // The issue number shows once in the header: in the title, which leads with it, not on its second line too.
   await draw(sessionOf({ id: "b3", resume_id: "b3", name: null, prompt_name: "Grill", identity: { issue: 989, pr: null, name: "p" } }), [roundOf({ session_id: "b3", questions: [full, name] })]);
   openFull();
-  assert.equal(byId("session-name").text, "Grill");
+  assert.equal(byId("session-name").text, "#989 · Grill");
+  assert.equal(byId("issue").text, "", "line 2 leaves the number to the title");
   // A round stored before the fields: the question text for the title, the hints for the options, and nothing empty.
   await draw(sessionOf({ id: "b2", resume_id: "b2" }), [roundOf({ session_id: "b2" })]);
   openFull();
   assert.equal(text(".plan-title"), "Keep it in memory or on disk?");
   for (const empty of [".round-dilemma", ".round-example", ".round-outcome", ".round-why-line"]) assert.equal(dialog().querySelector(empty), null, empty);
   assert.deepEqual(dialog().querySelectorAll(".tag").map((tag) => tag.text), ["planning", "Q6"]);
+  // Why shows only beside a recommendation: the recommended option's, else the agent's recommendation no option holds; none when the
+  // question recommends nothing, though the writer gave a why.
+  /** @type {[string, any, string | null][]} */
+  const whys = [
+    ["a recommended option", full, "Why On disk: A restart keeps the picks."],
+    ["a recommendation no option holds", { ...full, recommended: null, recommendation: "Both: keep it on disk and cache it." }, "Why: A restart keeps the picks."],
+    ["nothing recommended", { ...full, recommended: null, recommendation: null }, null],
+  ];
+  for (const [what, question, why] of whys) {
+    const id = `why-${what}`;
+    await draw(sessionOf({ id, resume_id: id }), [roundOf({ session_id: id, questions: [question, name] })]);
+    openFull();
+    assert.equal(text(".round-why-line"), why, what);
+    dialog().close();
+  }
 });
 
 test("a recommendation no option holds is one line with its own Pick; that Pick and an untouched question both answer 'recommended'", async () => {
@@ -497,6 +512,7 @@ test("a pick survives the join, matched by label or text; an option pick on a re
     ["carried as it was", memory, ["on mine", ""]],
     ["replaced by its label, its option kept", { ...memory, question: "Memory or disk, for the round store?" }, ["on mine", ""]],
     ["matched by its text", { ...memory, label: null }, ["on mine", ""]],
+    ["matched by its text, its markdown set aside as the server does", { ...memory, label: null, question: "**Keep it in `memory`** or on disk?" }, ["on mine", ""]],
     ["replaced, its option renamed", renamed, ["", "on default"]],
   ];
   for (const [what, q6, picked] of cases) {
@@ -525,4 +541,70 @@ test("a pick survives the join, matched by label or text; an option pick on a re
     named(dialog(), "Next: Q7").click();
     assert.equal(dialog().querySelector(".round-own")?.value, "plotkeeper", `${what}: own words carried`);
   }
+});
+
+// Daniel's press asks for a session's round full size (spec #998, user story 16, decision 4): it opens that session's open round once its
+// rounds are known, under the rail's Context mode too, as the dock's row does; a press that finds no open round, or a session left before
+// it was settled, asks nothing more, so no round opens full size later by itself.
+test("a press asking for the round full size opens the session's open round, even under Context mode, and otherwise leaves no wish behind", async () => {
+  const { wantRoundFull } = await import("../../dist/rounds.js");
+  // Needs you for something else: no round, and the planning turn's round that comes later shows minimized.
+  wantRoundFull("p-none");
+  await draw(sessionOf({ id: "p-none", resume_id: "p-none" }), []);
+  assert.equal(view().hidden, true, "no round: the story");
+  await storeChanged([roundOf({ session_id: "p-none" })]);
+  assert.equal(view().hidden, false, "the later round shows, minimized");
+  assert.equal(dialog().open, false, "no round: nothing opens full size later by itself");
+  // Another session shows before the press's session is drawn: the wish is dropped.
+  wantRoundFull("p-left");
+  await draw(sessionOf({ id: "p-other", resume_id: "p-other", state: "idle" }), []);
+  await draw(sessionOf({ id: "p-left", resume_id: "p-left" }), [roundOf({ session_id: "p-left" })]);
+  assert.equal(view().hidden, false, "its round shows, minimized");
+  assert.equal(dialog().open, false, "another session showed first: nothing opens full size by itself");
+  // The round is held in the dock under Context mode: the press opens it full size all the same.
+  const id = "p-held";
+  sendAsks([]);
+  await draw(sessionOf({ id, resume_id: id, state: "running", turns: [turn("s1@4")] }), []);
+  assert.ok(context(), "Context mode, held");
+  setSelection({ session: sessionOf({ id, resume_id: id }), agent: null });
+  await storeChanged([roundOf({ session_id: id })]);
+  assert.equal(view().hidden, true, "the round waits in the dock");
+  wantRoundFull(id);
+  await draw(sessionOf({ id, resume_id: id }), [roundOf({ session_id: id })]);
+  assert.equal(view().hidden, false, "the press shows the round");
+  assert.equal(dialog().open, true, "full size");
+  dialog().close();
+});
+
+test("a press on a session's row opens its open round full size; a redraw after does not open it again", async () => {
+  // The page's map and panel, which a press opens, on stand-ins for the browser's address and frames.
+  globalThis.location = /** @type {any} */ ({ hash: "", pathname: "/", search: "" });
+  globalThis.history = /** @type {any} */ ({ replaceState() {} });
+  globalThis.matchMedia = /** @type {any} */ (() => ({ matches: false, addEventListener() {} }));
+  globalThis.requestAnimationFrame = /** @type {any} */ (() => 0);
+  const lookUp = document.querySelector;
+  document.querySelector = /** @type {any} */ ((selector) => byId(selector));
+  const { deselect, pressSession, select } = await import("../../dist/selection.js");
+  const { setListed } = await import("../../dist/state.js");
+  const map = await import("../../dist/map.js");
+  const { startPanel } = await import("../../dist/panel.js");
+  map.startMap({ selectedProject: () => null, removeProject() {}, shown() {}, select, history() {} });
+  startPanel({ history() {}, diff() {}, log: async () => {}, pr() {}, deselect: () => void deselect() });
+  const id = "r-press";
+  const session = sessionOf({ id, resume_id: id });
+  await draw(sessionOf({ id: "r-before", resume_id: "r-before", state: "idle" }), []);
+  setListed([session]);
+  replies.select = () => ({ session, agent: null });
+  replies.cards = () => ({ brief: null, goal: null, answers: [], open: [], design: [], decisions: [], risk_notes: [], decision_notes: [] });
+  replies.rounds = () => [roundOf({ session_id: id })];
+  await pressSession(id);
+  await later();
+  await later();
+  assert.equal(view().hidden, false, "the round shows");
+  assert.equal(dialog().open, true, "the press opens it full size");
+  dialog().close();
+  await storeChanged([roundOf({ session_id: id })]);
+  assert.equal(dialog().open, false, "closed, it stays minimized");
+  setListed([]);
+  document.querySelector = lookUp;
 });

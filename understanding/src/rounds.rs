@@ -359,8 +359,9 @@ fn turn_time(turn: &str) -> u64 {
     at.unwrap_or_default()
 }
 
-/// Reads each open round of `session` in `store` against Daniel's first prompt after its turn, when one has come. A
-/// wake-up is not his answer and leaves the round open (spec #998): the turn it opens joins its questions to it.
+/// Reads each open round of `session` in `store` against Daniel's first prompt after its turn, when one has come, one
+/// queued for the next turn included. A wake-up is not his answer and leaves the round open (spec #998): the turn it
+/// opens joins its questions to it.
 pub(crate) fn read_prompts(store: &mut CardStore, session: &Session) -> Result<(), String> {
     let rounds = store.rounds(&session.agent.id).iter();
     let open: Vec<Round> = rounds
@@ -368,9 +369,7 @@ pub(crate) fn read_prompts(store: &mut CardStore, session: &Session) -> Result<(
         .cloned()
         .collect();
     for mut round in open {
-        let after = turn_time(&round.turn);
-        let mut prompts = session.prompts.iter();
-        let Some(prompt) = prompts.find(|p| p.at > after && p.sender.is_daniels()) else {
+        let Some(prompt) = session.daniels_prompt_after(turn_time(&round.turn)) else {
             continue;
         };
         round.read(&prompt.text);
@@ -384,10 +383,7 @@ pub(crate) fn read_prompts(store: &mut CardStore, session: &Session) -> Result<(
 /// Daniel's after it, so only wake-ups came since.
 pub(crate) fn joining(store: &CardStore, session: &Session, turn: &str) -> Option<Round> {
     let before = turn_time(turn);
-    let answered = |round: &Round| {
-        let after = turn_time(&round.turn);
-        (session.prompts.iter()).any(|p| p.at > after && p.sender.is_daniels())
-    };
+    let answered = |round: &Round| (session.daniels_prompt_after(turn_time(&round.turn))).is_some();
     (store.rounds(&session.agent.id).iter().rev())
         .filter(|r| r.status == RoundStatus::Open && turn_time(&r.turn) < before)
         .find(|r| !answered(r))
@@ -527,7 +523,9 @@ fn label(label: &str) -> &str {
 ///
 /// A wake-up's turn joins the open round `joining` (spec #998): its round holds that round's questions and its own new
 /// ones, and `joining` is kept closed as joined. With no new question, an empty reply (which asks for no round, so the
-/// writer is not called) or a failed writer, it holds that round's questions alone.
+/// writer is not called) or a failed writer, it holds that round's questions alone. `joining` is read again once the
+/// writer is done, so a Copy on it meanwhile goes with its questions, and a Send or prompt that answered it meanwhile
+/// leaves it as it is, unjoined.
 pub fn write_round(
     store: &Mutex<CardStore>,
     writer: &(impl CardWriter + ?Sized),
@@ -542,7 +540,13 @@ pub fn write_round(
     } else {
         (writer.round(setup, request)).and_then(|reply| questions(&reply, &request.reply))
     };
-    let read = match (read, joining) {
+    let mut store = store.lock().unwrap();
+    let joining = joining.and_then(|older| {
+        (store.rounds(&older.session_id).iter())
+            .find(|r| r.turn == older.turn && r.status == RoundStatus::Open)
+            .cloned()
+    });
+    let read = match (read, &joining) {
         (read, None) => read,
         (Ok(questions), Some(older)) => Ok(joined(older, questions)),
         (Err(reason), Some(older)) => {
@@ -550,7 +554,7 @@ pub fn write_round(
             Ok(older.questions.clone())
         }
     };
-    if let Some(older) = joining {
+    if let Some(older) = &joining {
         round.copied.clone_from(&older.copied);
         round.copied_form.clone_from(&older.copied_form);
     }
@@ -570,11 +574,10 @@ pub fn write_round(
             RoundStatus::Failed { reason }
         }
     };
-    let mut store = store.lock().unwrap();
     let older = joining.map(|older| Round {
         status: RoundStatus::Closed,
         joined: true,
-        ..older.clone()
+        ..older
     });
     let kept = (older.into_iter().chain([round.clone()])).try_for_each(|r| store.put_round(r));
     if let Err(e) = kept {
