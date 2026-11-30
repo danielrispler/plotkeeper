@@ -158,6 +158,8 @@ struct Day {
     writing: TurnWriting,
     /// The lines taken so far, the event log a restart replays.
     lines: Vec<String>,
+    /// The agent whose hook entry wrote the lines, `None` for Claude Code's lines from before entries named one.
+    agent: Option<&'static str>,
     /// Whether a turn's `Stop` carries the hook's end trees.
     end_trees: bool,
     _dirs: [tempfile::TempDir; 2],
@@ -213,6 +215,7 @@ impl Day {
             round,
             writing,
             lines: Vec::new(),
+            agent: None,
             end_trees: true,
             _dirs: [code, data],
         }
@@ -228,6 +231,11 @@ impl Day {
             .as_object_mut()
             .unwrap()
             .extend(fields.as_object().unwrap().clone());
+        if let Some(agent) = self.agent {
+            event["studio_agent"] = json!(agent);
+            // Codex names a turn by its `turn_id`.
+            event["turn_id"] = event["prompt_id"].clone();
+        }
         let line = event.to_string();
         self.lines.push(line.clone());
         let looks = self.core.lock().unwrap().fingerprint_folders(&line);
@@ -1200,7 +1208,8 @@ struct Case {
     /// What the writer replies with, `None` for the fake writer's round (each line that ends in a question mark).
     round: Option<String>,
     summaries_off: bool,
-    /// Whether the `Stop` carries the hook's end trees.
+    /// The agent whose hook entry wrote the lines (`Day::agent`), and whether the `Stop` carries end trees.
+    agent: Option<&'static str>,
     end_trees: bool,
     /// Whether the core asks for a round, and how many questions the stored round has (`None`: none is stored).
     asked: bool,
@@ -1217,6 +1226,7 @@ impl Default for Case {
             reply: ASKING,
             round: Some(asking_round()),
             summaries_off: false,
+            agent: None,
             end_trees: true,
             asked: true,
             questions: Some(2),
@@ -1283,13 +1293,20 @@ fn a_planning_turn_gets_a_round_stored_and_its_line_logged_and_other_turns_ask_f
             end_trees: false,
             ..Case::default()
         },
+        Case {
+            case: "a Codex session's grilling",
+            agent: Some("codex"),
+            asked: false,
+            questions: None,
+            ..Case::default()
+        },
     ];
     for row in rows {
         let case = row.case;
         let mut day = Day::new();
         *day.round.lock().unwrap() = row.round.map(Ok);
         day.writing.summaries_on(!row.summaries_off);
-        day.end_trees = row.end_trees;
+        (day.agent, day.end_trees) = (row.agent, row.end_trees);
         let outputs = day.turn_with_files(row.prompt, &row.steps, row.files, row.reply);
         assert_eq!(asks_round(&outputs), row.asked, "{case}");
         // A summary the `Stop` held behind its round comes all the same, after it.
