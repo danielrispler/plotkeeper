@@ -106,7 +106,11 @@ function showHeader(session: Session, agent: Subagent | null) {
   // its page once the server has it.
   element("chip").textContent = agent === null ? (chipOf(session.work) ?? "") : "";
   showIssue(session, agent);
-  const name = sessionName(session);
+  // The issue shows once: line 2 has it, so the name drops its own "#N · " lead.
+  const issue = agent === null ? session.identity.issue : null;
+  const lead = `#${issue} · `;
+  const whole = sessionName(session);
+  const name = issue !== null && whole.startsWith(lead) ? whole.slice(lead.length) : whole;
   // The name, the block's kind and the estimate may be cut at a narrow rail: each scrolls in place on hover.
   cut(element("session-name"), name);
   const estimate = agent === null && state === "running" ? estimateText(session.work) : "";

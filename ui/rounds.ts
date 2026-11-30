@@ -10,7 +10,7 @@ import { releaseMode, shownHold } from "./banner.js";
 import { copyText } from "./copy-button.js";
 import { availability, element, failure, glyphOnly, hint, invoke, isUnavailable, keyed, pressable, prose, text } from "./dom.js";
 import { jump, jumpLabel, jumpReason } from "./jump.js";
-import { rendered } from "./markdown.js";
+import { rendered, renderedInline } from "./markdown.js";
 import { studio } from "./state.js";
 import type { Hold } from "./banner.js";
 import type { Round, RoundPick, RoundQuestion, SendGuard, Selection, Session } from "./types.js";
@@ -209,20 +209,18 @@ function numberOf(question: RoundQuestion, i: number): string {
   return label && label.length <= 3 ? label : String(i + 1);
 }
 
-/** An option row: its name and hint, the agent's words it quotes, the pick it makes, and whether it is the agent's recommendation. */
-type Row = { name: string; hint: string; quote: string; pick: RoundPick; recommended: boolean };
-const cut = (words: string[], n: number) => words.slice(0, n).join(" ") + (words.length > n ? "…" : "");
-/** The question's rows: its options, the recommended one marked; a recommendation no option holds is a row of its own, first. */
+/** An option column: its name, what it does, what happens in the example, the agent's words it quotes, the pick it makes, and whether it is
+ * the agent's recommendation. */
+type Row = { name: string; hint: string; outcome: string; quote: string; pick: RoundPick; recommended: boolean };
+/** The question's rows: one per option, the recommended one marked. A recommendation no option holds is no row (see `unmatched`). */
 function rowsOf(question: RoundQuestion): Row[] {
   const recommended = question.recommended ?? -1;
-  const rows = question.options.map(
-    (option, i): Row => ({ ...option, pick: i === recommended ? { kind: "recommended" } : { kind: "option", option: i }, recommended: i === recommended }),
+  return question.options.map(
+    (option, i): Row => ({ ...option, outcome: option.outcome ?? "", pick: i === recommended ? { kind: "recommended" } : { kind: "option", option: i }, recommended: i === recommended }),
   );
-  const said = question.recommendation;
-  if (said === null || recommended >= 0) return rows;
-  const words = said.replace(/[*_`]/g, "").split(/\s+/).filter(Boolean);
-  return [{ name: cut(words, 4), hint: words.length > 4 ? cut(words.slice(4), 5) : "", quote: said, pick: { kind: "recommended" }, recommended: true }, ...rows];
 }
+/** The agent's recommendation when no option holds it: shown as one line of its own, with its own Pick. */
+const unmatched = (question: RoundQuestion): string | null => (question.recommended === null || question.recommended < 0 ? question.recommendation : null);
 
 // What question `i` answers as the form stands: the terminal's own (skipped here), Daniel's pick, else the default: the recommendation,
 // or skipped when there is none. "Write my own" with nothing written is skipped.
@@ -366,9 +364,15 @@ function stepOf(round: Round, form: Form, session: Session, message: string): HT
   const tags = text("p", "", "plan-tags");
   tags.append(text("span", `Question ${i + 1} of ${round.questions.length}`), ...(session.work.planning ? [text("span", session.work.planning, "tag")] : []));
   if (question.label) tags.append(text("span", question.label, "tag"));
-  const title = prose("h2", question.question);
-  title.className = "plan-title";
-  node.append(tags, title);
+  if (question.kind) tags.append(text("span", kinds[question.kind] ?? question.kind, "tag kind"));
+  if (question.added) tags.append(text("span", "new", "tag new"));
+  node.append(tags, renderedInline("h2", question.title?.trim() || question.question, "plan-title"));
+  if (open && question.dilemma) node.append(text("p", question.dilemma, "round-dilemma"));
+  if (open && question.example) {
+    const example = text("p", "", "round-example");
+    example.append(text("b", "Example:"), ` ${question.example}`);
+    node.append(example);
+  }
   if (round.status === "answered" || round.status === "closed") {
     node.append(answeredElement(round, i));
     node.append(movesOf(round, form));
@@ -382,6 +386,10 @@ function stepOf(round: Round, form: Form, session: Session, message: string): HT
     const pick = pickOf(question, answer);
     const rows = rowsOf(question);
     if (rows.length) node.append(rowsElement(form, i, rows, pick));
+    const said = unmatched(question);
+    if (said !== null) node.append(unmatchedElement(form, i, said, pick));
+    const reason = whyLine(question);
+    if (reason) node.append(reason);
     if (question.dropped) node.append(text("p", `${question.dropped} ${question.dropped === 1 ? "option" : "options"} couldn't be checked against the message and ${question.dropped === 1 ? "is" : "are"} left out.`, "plan-lead"));
     if (answer.writing || answer.pick?.kind === "own") node.append(ownField(form, i, labelOf(question, i)));
     if (answer.pick?.kind === "skipped") node.append(text("p", "Skipped: left out of the reply, so the agent asks again.", "plan-lead"));
@@ -407,8 +415,11 @@ function noticeOf(round: Round): HTMLElement | null {
   return text("p", `${parts.join("; ") || "Part of the round couldn't be checked"}.${off}`.replace(/^./, (c) => c.toUpperCase()), "round-notice");
 }
 
-// The option rows: each a dot, its name and the "recommended" pill, its hint, and a + that opens its trade-off, quoted from the agent.
-// The pick the form answers with is on; the untouched default reads apart from a row Daniel picked or confirmed (Q5).
+const kinds: Record<string, string> = { product: "Product", ux: "UX/UI", workflow: "Workflow", technical: "Technical", docs: "Docs", scope: "Scope" };
+
+// The options, side by side (prototype card B): each a column with its name and the "recommended" pill, what it does, "In the example" with
+// its outcome, Pick, and a + that opens its trade-off, quoted from the agent, under the column. The pick the form answers with is on; the
+// untouched default reads apart from a column Daniel picked or confirmed (Q5).
 function rowsElement(form: Form, i: number, rows: Row[], pick: RoundPick): HTMLElement {
   const answer = form.answers[i] as Answer;
   const list = text("ul", "", "round-rows");
@@ -418,14 +429,17 @@ function rowsElement(form: Form, i: number, rows: Row[], pick: RoundPick): HTMLE
       const on = samePick(row.pick, pick);
       const mine = on && answer.pick !== null;
       const item = text("li", "", ["round-option", on ? "on" : "", mine ? "mine" : on ? "default" : ""].filter(Boolean).join(" "));
-      const main = keyed(pressable(text("button", "", "round-pick"), on, () => {
-        form.answers[i] = { ...answer, pick: row.pick, writing: false, text: "" };
-        redraw();
-      }), `round-pick-${i}-${n}`);
       const name = text("span", "", "round-name");
       name.append(text("span", row.name, "nm"), ...(row.recommended ? [text("span", "recommended", "round-pill")] : []));
-      main.append(glyphOnly("", "round-dot"), name, ...(row.hint ? [text("span", row.hint, "round-hint")] : []));
-      hint(main, on && !mine ? "Pre-selected: the agent's recommendation. Pick it to confirm it" : "Answer with this option");
+      item.append(name);
+      if (row.hint) item.append(text("span", row.hint, "round-hint"));
+      if (row.outcome) {
+        const outcome = text("span", "", "round-outcome");
+        outcome.append(text("span", "In the example", "round-lead"), row.outcome);
+        item.append(outcome);
+      }
+      const foot = text("span", "", "round-foot");
+      foot.append(pickButton(form, i, `round-pick-${i}-${n}`, row.pick, on, mine, `Answer with ${row.name}`));
       const more = keyed(pressable(text("button", answer.open === n ? "−" : "+", "round-more"), null, () => {
         form.answers[i] = { ...answer, open: answer.open === n ? null : n };
         redraw();
@@ -433,15 +447,42 @@ function rowsElement(form: Form, i: number, rows: Row[], pick: RoundPick): HTMLE
       more.setAttribute("aria-expanded", String(answer.open === n));
       more.setAttribute("aria-label", `The trade-off of ${row.name}`);
       hint(more, "Read this option in the agent's words");
-      item.append(main, more);
-      if (answer.open === n) {
-        const quote = rendered("blockquote", row.quote, "round-quote");
-        item.append(quote);
-      }
+      foot.append(more);
+      item.append(foot);
+      if (answer.open === n) item.append(rendered("blockquote", row.quote, "round-quote"));
       return item;
     }),
   );
   return list;
+}
+
+// A Pick button: it answers with `pick`, and reads "Picked" once it is Daniel's own answer.
+function pickButton(form: Form, i: number, key: string, pick: RoundPick, on: boolean, mine: boolean, hover: string): HTMLElement {
+  const button = keyed(pressable(text("button", mine ? "Picked" : "Pick", "round-pick"), on, () => {
+    form.answers[i] = { ...(form.answers[i] as Answer), pick, writing: false, text: "" };
+    redraw();
+  }), key);
+  // Each Pick says whose it is to a screen reader, which hears the columns' buttons one after another.
+  button.setAttribute("aria-label", `${mine ? "Picked" : "Pick"}: ${hover.replace(/^Answer with /, "")}`);
+  return hint(button, hover);
+}
+
+// A recommendation no option holds: "Agent recommends: …" in full on one line, with its own Pick (decisions comment on #998, 3).
+function unmatchedElement(form: Form, i: number, said: string, pick: RoundPick): HTMLElement {
+  const on = pick.kind === "recommended";
+  const mine = on && (form.answers[i] as Answer).pick !== null;
+  const line = text("p", "", ["round-agent-says", on ? "on" : "", mine ? "mine" : on ? "default" : ""].filter(Boolean).join(" "));
+  const words = renderedInline("span", said, "round-said");
+  words.prepend(text("b", "Agent recommends: "));
+  line.append(words, pickButton(form, i, `round-pick-${i}-agent`, { kind: "recommended" }, on, mine, "Answer with the agent's recommendation"));
+  return line;
+}
+
+// "Why <option>: <why>", the agent's reason for its recommendation, when the writer gave one.
+function whyLine(question: RoundQuestion): HTMLElement | null {
+  if (!question.why) return null;
+  const named = question.options[question.recommended ?? -1]?.name;
+  return text("p", `${named ? `Why ${named}` : "Why"}: ${question.why}`, "round-why-line");
 }
 
 // "Write my own": a box whose text is the answer, newlines kept.
