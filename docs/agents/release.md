@@ -1,6 +1,6 @@
 # Release
 
-Read by the `release` skill from dsh (`release-next` while in trial). The full procedure and its reasons are in [development.md, "Cutting a release"](../studio/development.md#cutting-a-release).
+Read by the `release` skill from dsh. The full procedure and its reasons are in [development.md, "Cutting a release"](../studio/development.md#cutting-a-release).
 
 - **Tag:** `v*`. A repo without one has no release to start from (the tags were backfilled by #516).
 - **Who notices:** a user of the npm package: the page, the `plotkeeper` CLI and its flags, `plotkeeper install`'s output and what it wires, the data folder, and the package itself (its README and LICENSE on npm). Agent docs, skills, CI and workflows, tests, snap fixtures, refactors, the system map and the development docs get no note.
