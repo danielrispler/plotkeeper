@@ -158,6 +158,8 @@ struct Day {
     writing: TurnWriting,
     /// The lines taken so far, the event log a restart replays.
     lines: Vec<String>,
+    /// Whether a turn's `Stop` carries the hook's end trees.
+    end_trees: bool,
     _dirs: [tempfile::TempDir; 2],
 }
 
@@ -211,6 +213,7 @@ impl Day {
             round,
             writing,
             lines: Vec::new(),
+            end_trees: true,
             _dirs: [code, data],
         }
     }
@@ -1150,7 +1153,11 @@ impl Day {
             outputs.extend(self.event(name, fields));
         }
         put(&self.repo, files);
-        let end = self.trees();
+        let end = if self.end_trees {
+            self.trees()
+        } else {
+            json!({})
+        };
         let stop = json!({ "last_assistant_message": reply, "prompt_id": prompt_id,
             "studio_turn_end": end });
         outputs.extend(self.event("Stop", stop));
@@ -1160,8 +1167,10 @@ impl Day {
 
     /// The read loop's pass over the turns whose files are due: diffed, then stored; returns what the stores asked for.
     fn files_pass(&self) -> Vec<Output> {
-        let asks = self.core.lock().unwrap().turn_diffs(now_ms(), 8);
-        let mut outputs = Vec::new();
+        let (asks, mut outputs) = {
+            let mut core = self.core.lock().unwrap();
+            (core.turn_diffs(now_ms(), 8), core.released())
+        };
         for ask in &asks {
             let diffs = diff_turn(&self.core, ask, &mut drop);
             let found = found_files(&self.core, ask, diffs, compute_turn_files);
@@ -1191,6 +1200,8 @@ struct Case {
     /// What the writer replies with, `None` for the fake writer's round (each line that ends in a question mark).
     round: Option<String>,
     summaries_off: bool,
+    /// Whether the `Stop` carries the hook's end trees.
+    end_trees: bool,
     /// Whether the core asks for a round, and how many questions the stored round has (`None`: none is stored).
     asked: bool,
     questions: Option<usize>,
@@ -1206,6 +1217,7 @@ impl Default for Case {
             reply: ASKING,
             round: Some(asking_round()),
             summaries_off: false,
+            end_trees: true,
             asked: true,
             questions: Some(2),
         }
@@ -1266,12 +1278,18 @@ fn a_planning_turn_gets_a_round_stored_and_its_line_logged_and_other_turns_ask_f
             questions: None,
             ..Case::default()
         },
+        Case {
+            case: "a Stop with no end tree",
+            end_trees: false,
+            ..Case::default()
+        },
     ];
     for row in rows {
         let case = row.case;
         let mut day = Day::new();
         *day.round.lock().unwrap() = row.round.map(Ok);
         day.writing.summaries_on(!row.summaries_off);
+        day.end_trees = row.end_trees;
         let outputs = day.turn_with_files(row.prompt, &row.steps, row.files, row.reply);
         assert_eq!(asks_round(&outputs), row.asked, "{case}");
         // A summary the `Stop` held behind its round comes all the same, after it.

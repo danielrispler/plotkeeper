@@ -83,12 +83,14 @@ impl Sent {
 
 /// The turns whose files the core asks for (danielrispler/plotkeeper#111): each is diffed by `git`
 /// with the core unlocked, then handed back. Returns whether any was asked, and what the stores asked for: a turn's
-/// round and summary, which its `Stop` held until its files were stored (spec #967).
+/// round and summary, which its `Stop` held until its files were stored or given up on (spec #967).
 fn turn_files(state: &Mutex<studio_core::Studio>) -> (bool, Vec<Output>) {
     /// At most this many turns a pass, so a launch over a long log does not hold the loop.
     const PER_PASS: usize = 8;
-    let asks = state.lock().unwrap().turn_diffs(millis(), PER_PASS);
-    let mut outputs = Vec::new();
+    let (asks, mut outputs) = {
+        let mut core = state.lock().unwrap();
+        (core.turn_diffs(millis(), PER_PASS), core.released())
+    };
     for ask in &asks {
         let diffs = diff_turn(state, ask, &mut warn_log);
         let found = found_files(state, ask, diffs, compute_turn_files);
