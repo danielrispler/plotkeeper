@@ -252,7 +252,8 @@ function bodyOf(round: Round, form: Form, session: Session, message: string): HT
     const step = text("article", "", "plan-step");
     if (round.status === "failed") step.append(text("p", `The questions couldn't be read: ${round.reason}`, "round-notice"));
     step.append(...sectionsElement(message));
-    body.append(text("nav", "", "plan-steps"), step);
+    body.classList.add("solo");
+    body.append(step);
     return body;
   }
   form.step = Math.min(form.step, Math.max(0, round.questions.length - 1));

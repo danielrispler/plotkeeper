@@ -45,23 +45,27 @@ test("the since line is decided at the selection, from the core's since, whateve
 });
 
 // The hold: decided when the session is selected, kept while Daniel reads it in both directions, and re-decided with no since line when
-// he sends a prompt (a turn is added) or acts in the view (`released`). Another session is decided afresh.
+// he sends a prompt (a turn is added) or acts in the view (`released`). An act that leaves the mode as it was stays released, so the next
+// draw decides again: Send answers a round before the server moves the session on (ticket #978). Another session is decided afresh.
 test("the mode is held while Daniel reads, and re-decided by a new prompt, an act in the view or another session", () => {
   const idle = session("idle", [ended(200)]);
   const needs = session("needs_you", [ended(200)]);
   const held = heldMode(null, idle, NOW);
   assert.deepEqual(held, { session: "s", turns: 1, mode: "context", since: idle.since_looked, released: false });
-  for (const [why, before, now, mode, since] of /** @type {const} */ ([
-    ["needs you while Context mode shows: kept", held, needs, "context", idle.since_looked],
-    ["no longer needs you while Decision mode shows: kept", heldMode(null, needs, NOW), { ...needs, state: "running" }, "decision", null],
-    ["turns marked seen: kept", held, { ...idle, unseen: false }, "context", idle.since_looked],
-    ["a new prompt: re-decided, no since line", held, { ...needs, state: "running", turns: [...idle.turns, ended(0)] }, "context", null],
-    ["an act in the view: re-decided, no since line", { ...held, released: true }, needs, "decision", null],
-    ["another session: decided afresh", held, { ...needs, id: "other" }, "decision", null],
+  const decision = heldMode(null, needs, NOW);
+  for (const [why, before, now, mode, since, released] of /** @type {const} */ ([
+    ["needs you while Context mode shows: kept", held, needs, "context", idle.since_looked, false],
+    ["no longer needs you while Decision mode shows: kept", decision, { ...needs, state: "running" }, "decision", null, false],
+    ["turns marked seen: kept", held, { ...idle, unseen: false }, "context", idle.since_looked, false],
+    ["a new prompt: re-decided, no since line", held, { ...needs, state: "running", turns: [...idle.turns, ended(0)] }, "context", null, false],
+    ["an act in the view: re-decided, no since line", { ...held, released: true }, needs, "decision", null, false],
+    ["an act that leaves the mode: still released", { ...decision, released: true }, needs, "decision", null, true],
+    ["the session moves on after it: re-decided", { ...decision, released: true }, { ...needs, state: "running" }, "context", null, false],
+    ["another session: decided afresh", held, { ...needs, id: "other" }, "decision", null, false],
   ])) {
     const next = heldMode(before, /** @type {any} */ (now), NOW);
     assert.equal(next.mode, mode, why);
     assert.deepEqual(next.since, since, why);
-    assert.equal(next.released, false, why);
+    assert.equal(next.released, released, why);
   }
 });

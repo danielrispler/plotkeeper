@@ -184,3 +184,95 @@ test("write my own and skip answer a question; the reply the server makes is cop
   ]);
   assert.equal(view().querySelector(".plan-status")?.text, "Copied: paste it in the terminal");
 });
+
+const context = () => byId("context-slot").querySelector(".context");
+
+test("Send and Accept all answer the whole round and release the hold: the rail goes to Context mode with no form left", async () => {
+  for (const press of ["Send in Herdr", "Accept all"]) {
+    const id = `send-${press}`;
+    replies.send_guard = () => ({ passes: true, reason: null });
+    calls.length = 0;
+    const session = sessionOf({ id, resume_id: id, terminal: herdr });
+    await draw(session, [roundOf({ session_id: id })]);
+    assert.equal(context(), null, "Decision mode draws no Context block");
+    named(view(), press).click();
+    await later();
+    await later();
+    assert.deepEqual(calls.filter(([command]) => command === "round_send"), [["round_send", { session: id, turn: "s1@5", picks: [{ kind: "recommended" }, { kind: "skipped" }], note: null }]], press);
+    // The server moves the session on; its turns are the same until the sent prompt lands.
+    const moved = { ...session, state: "running" };
+    setSelection({ session: moved, agent: null });
+    showView(studio.selection);
+    assert.equal(view().hidden, true, `${press}: no form left`);
+    assert.ok(context(), `${press}: Context mode`);
+    assert.equal(named(byId("dock"), "2 questions waiting: open the planning view"), undefined, `${press}: no round in the dock`);
+  }
+});
+
+test("a round with a question that failed the check says what is missing and turns Accept all off", async () => {
+  const partial = roundOf({ session_id: "p1", accept_all: false, questions: [{ ...memory, dropped: 1 }, { ...name, terminal: true }] });
+  await draw(sessionOf({ id: "p1", resume_id: "p1", terminal: ghostty }), [partial]);
+  assert.equal(view().querySelector(".round-notice")?.text, "1 question couldn't be checked against the message: answer it in the terminal; 1 option was left out. Accept all is off.");
+  assert.deepEqual(barButtons(), [["Copy & Jump", true, false], ["Accept all", false, true]]);
+  named(view(), "Next: Q7").click();
+  assert.match(view().text, /answer it in the terminal/);
+  assert.equal(view().querySelector(".round-rows"), null, "a question to answer in the terminal has no rows");
+});
+
+test("while the questions are read, the message folds by its headings with the asking section open; a failed read says why", async () => {
+  await draw(sessionOf({ id: "x1", resume_id: "x1", state: "your_turn", terminal: ghostty }), [roundOf({ session_id: "x1", status: "extracting", questions: [] })]);
+  assert.equal(view().hidden, false, "the round there at the selection opens at once");
+  const folds = view().querySelectorAll(".round-section").map((fold) => [fold.querySelector("summary")?.text, fold.open]);
+  assert.deepEqual(folds, [["Where it stands", false], ["Q6: Memory", false], ["Q7: Name", true]]);
+  assert.equal(view().querySelector(".plan-status")?.text, "Reading the questions…");
+  assert.equal(view().querySelector(".plan-steps"), null, "no steps yet");
+
+  await draw(sessionOf({ id: "x2", resume_id: "x2", state: "your_turn", terminal: ghostty }), [roundOf({ session_id: "x2", status: "failed", reason: "The writer timed out", questions: [] })]);
+  assert.equal(view().querySelector(".round-notice")?.text, "The questions couldn't be read: The writer timed out");
+  assert.deepEqual(barButtons(), [["Open in Ghostty", false, false]]);
+});
+
+test("a round that comes while Context mode is held waits in the dock beside a permission; its row opens the planning view", async () => {
+  const id = "h1";
+  sendAsks([]);
+  await draw(sessionOf({ id, resume_id: id, state: "running", turns: [turn("s1@4")] }), []);
+  assert.ok(context(), "Context mode, held");
+  const bash = { nonce: "b1", hook_event_name: "PermissionRequest", tool_name: "Bash", tool_input: { command: "npm test" }, agent_id: null, asked_ms: 2 };
+  replies.rounds = () => [roundOf({ session_id: id })];
+  sendAsks([bash]);
+  setSelection({ session: sessionOf({ id, resume_id: id, state: "needs_you", turns: [turn("s1@4")] }), agent: null });
+  // The round's turn ends: the store tells the page, which asks for the rounds again.
+  const { showCards } = await import("../../dist/story.js");
+  setSelection({ session: sessionOf({ id, resume_id: id, state: "needs_you" }), agent: null });
+  showCards({ brief: null, goal: null, answers: [], open: [], design: [], decisions: [], risk_notes: [], decision_notes: [] });
+  await later();
+  await later();
+  assert.equal(view().hidden, true, "the story stays while Context mode is held");
+  const dock = byId("dock");
+  const row = named(dock, "2 questions waiting: open the planning view");
+  assert.ok(row, "the round waits in the dock");
+  assert.ok(dock.querySelector(".decision"), "beside the permission");
+  row.click();
+  assert.equal(view().hidden, false, "the row opens the planning view");
+  assert.equal(named(byId("dock"), "2 questions waiting: open the planning view")?.hidden, true, "its row hides while the view shows it");
+  sendAsks([]);
+});
+
+test("a round the view shows that is answered in the terminal or closed stays read-only, saying so", async () => {
+  await draw(sessionOf({ id: "z1", resume_id: "z1" }), [roundOf({ session_id: "z1" })]);
+  assert.equal(view().hidden, false);
+  const { showCards } = await import("../../dist/story.js");
+  replies.rounds = () => [roundOf({ session_id: "z1", status: "closed" })];
+  showCards({ brief: null, goal: null, answers: [], open: [], design: [], decisions: [], risk_notes: [], decision_notes: [] });
+  await later();
+  await later();
+  assert.equal(view().hidden, false, "the view keeps it");
+  assert.equal(view().querySelector(".plan-answered")?.text, "Closed: a later prompt or round came first");
+  assert.equal(view().querySelector(".answer-buttons"), null, "with no answers");
+  replies.rounds = () => [roundOf({ session_id: "z1", status: "answered", answer: { source: "terminal-rules", picks: [{ kind: "option", option: 0 }, { kind: "skipped" }], raw: null, note: null } })];
+  showCards({ brief: null, goal: null, answers: [], open: [], design: [], decisions: [], risk_notes: [], decision_notes: [] });
+  await later();
+  await later();
+  assert.equal(view().querySelector(".plan-answered")?.text, "Answered in the terminal");
+  assert.match(view().querySelector(".round-step")?.text ?? "", /In memory/);
+});
