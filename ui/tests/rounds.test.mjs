@@ -124,6 +124,7 @@ const barButtons = () => buttons(view().querySelector(".plan-bar")).map((b) => [
 const why = () => view().querySelector(".round-why")?.text ?? null;
 
 test("the bar's buttons follow where the session runs: Send in Herdr past the guard, disabled with its reason, Copy & Jump, or Copy reply", async () => {
+  /** @type {[string, any, any, (string | boolean)[][], string | null][]} */
   const cases = [
     ["Herdr, the guard passes", herdr, { passes: true, reason: null }, [["Send in Herdr", true, false], ["Copy & Jump", false, false], ["Accept all", false, false]], null],
     ["Herdr, the guard refuses", herdr, { passes: false, reason: "The agent is busy" }, [["Send in Herdr", false, true], ["Copy & Jump", true, false], ["Accept all", false, false]], "Send is off: The agent is busy"],
