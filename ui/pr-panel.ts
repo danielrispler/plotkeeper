@@ -5,24 +5,31 @@
 // the brief's own open (`openBriefOf`) while the panel stays open beside it, the chapter playing marked; the brief's Esc layer closes
 // it first, the panel's next. Each draw is patched in place (`patch`), keyed by what its buttons do, so a redraw keeps the focus; the map's
 // draws (a brief opening or closing) mark what plays, and `map-landed` (a chapter read to its end) reads the PR again.
+// Opening an open PR with no brief stored, a failed write or a stale brief writes it (`pr_brief`, ticket #962), when `claude` can: the
+// chapters section shows the waiting card (`waitingCard`), a stale brief's chapters readable beside it, played as stored
+// (`playStoredBrief`). When the brief lands (`map-landed`) the panel fills in and nothing plays; a failed write says so, with Try again.
 
 import { code, failure, held, hint, invoke, keyed, listen, messageOf, patch, pressable, text } from "./dom.js";
 import { pathLink } from "./editor-link.js";
 import { explained, explanationsOn, explainToggle, onExplanations, PR_PANEL, pressToggle } from "./explanations.js";
 import { currentMap, onDraw } from "./map.js";
-import { openBriefOf } from "./map-brief.js";
+import { openBriefOf, playStoredBrief, waitingCard } from "./map-brief.js";
 import { latestRequest, unconfirmedReasons } from "./map-brief-model.js";
 import { player } from "./map-brief-player.js";
 import { openDrawer } from "./map-drawer.js";
 import { commitDrawer } from "./map-model.js";
 import { panelShown, showPanel } from "./panel.js";
-import { type PrPanelView, type PrPlaying, prPanelView } from "./pr-panel-model.js";
-import type { BriefView, PrDiffArgs, PrPanel, RatifyRow } from "./types.js";
+import { briefInfoOf, type PrPanelView, type PrPlaying, prPanelView, writesOnOpen } from "./pr-panel-model.js";
+import type { BriefInfo, BriefView, PrDiffArgs, PrPanel, RatifyRow } from "./types.js";
+import { briefsWritten } from "./writers.js";
 
 type Got = { panel: PrPanel; brief: BriefView | null; rows: RatifyRow[] };
 // The panel shown: its box (made anew by each draw of the left panel), the PR, what was read of it, why a read failed, the line an editor
-// link said, and its `?`, kept across draws so a press keeps the focus.
-type Shown = { box: HTMLElement; project: string; number: number; got: Got | null; problem: string | null; said: string; toggle: HTMLElement };
+// link said, and its `?`, kept across draws so a press keeps the focus. `asking`: the write it asked for, from the ask until the map's
+// first draw after its answer, which shows that write in its state.
+type Shown = {
+  box: HTMLElement; project: string; number: number; got: Got | null; problem: string | null; said: string; toggle: HTMLElement; asking: "call" | "draw" | null;
+};
 let shown: Shown | null = null;
 const latest = latestRequest();
 
@@ -31,13 +38,36 @@ const isShown = (at: Shown) => {
   return shown === at && now?.kind === "pr" && now.project === at.project && now.number === at.number;
 };
 
-/** Draws PR `number` of `project` into `box`, the left panel's `pr` kind (`panel.ts`), and reads it. */
+/** Draws PR `number` of `project` into `box`, the left panel's `pr` kind (`panel.ts`), and reads it; opening it writes its brief when due. */
 export function prPanelIn(box: HTMLElement, project: string, number: number) {
   const same = shown?.project === project && shown.number === number ? shown : null;
-  shown = { box, project, number, got: same?.got ?? null, problem: null, said: "", toggle: same?.toggle ?? explainToggle(explanationsOn()) };
+  shown = { box, project, number, got: same?.got ?? null, problem: null, said: "", toggle: same?.toggle ?? explainToggle(explanationsOn()), asking: null };
   hear();
+  if (writesOnOpen(infoOf(shown), briefsWritten())) void write(shown);
   draw();
   void read();
+}
+
+// The PR's brief info in its map's state, null once merged or gone.
+function infoOf(at: Shown): BriefInfo | null {
+  const view = currentMap();
+  return view?.project === at.project ? briefInfoOf(view.state.ready ?? [], at.number) : null;
+}
+
+// Writes the PR's full brief in the background, as the brief's own open does, but plays nothing when it lands: the panel fills in.
+async function write(at: Shown) {
+  at.asking = "call";
+  draw();
+  try {
+    const got = await invoke("pr_brief", { project: at.project, number: at.number, full: true });
+    // A brief came at once (one stored meanwhile): it is read.
+    if (got && !("writing" in got)) void read();
+  } catch (e) {
+    failure("pr_brief")(e);
+    at.asking = null;
+    return draw();
+  }
+  if (at.asking === "call") at.asking = "draw";
 }
 
 // Reads the PR, its stored brief and its Ratify rows; only the latest read applies, and only while its panel shows.
@@ -89,7 +119,7 @@ function draw() {
     return patch(at.box, nodes);
   }
   const got = at.got;
-  const sections = prPanelView({ ...got, playing: playingOf(at), nameOf });
+  const sections = prPanelView({ ...got, playing: playingOf(at), nameOf, info: infoOf(at), briefs: briefsWritten(), asking: at.asking !== null });
   head.append(...headerNodes(sections));
   patch(at.box, [head, ...whatsNewNodes(at, sections), chaptersNode(at, sections, got), mapNode(sections), ...decisionsNodes(sections), ...alsoNodes(at, sections, got.panel), filesNode(at, sections, got.panel), saidNode(at)]);
 }
@@ -151,22 +181,51 @@ function whatsNewNodes(at: Shown, sections: PrPanelView): HTMLElement[] {
   return [box];
 }
 
+// The brief's state while there is no current brief to read (#962): the waiting card while it is written, a failure with Try again, or
+// why there is none; under the explanations setting, a line on the waiting and failed states.
+function waitNodes(at: Shown, sections: PrPanelView): HTMLElement[] {
+  const wait = sections.wait;
+  if (!wait) return [];
+  if (wait.kind === "writing") {
+    // A fresh host each draw: `patch` keeps the card on the page, its live region and bar, and changes its words in place.
+    const host = keyed(text("div", "", "pr-wait"), "wait");
+    waitingCard(host, wait.line);
+    return explained(host, PR_PANEL.writing, explanationsOn());
+  }
+  if (wait.kind === "failed") {
+    const row = keyed(text("div", "", "pr-failed"), "failed");
+    // The waiting card takes the button's place: the focus moves to the Chapters heading, not the page.
+    const retry = () => {
+      void write(at);
+      at.box.querySelector(".pr-chapters")?.querySelector<HTMLElement>(".pr-section-title")?.focus();
+    };
+    const again = keyed(pressable(text("button", "Try again", "primary pr-retry"), null, retry), `retry-${at.number}`);
+    hint(again, "Write this PR's brief again");
+    row.append(text("p", wait.line, "pr-line"), again);
+    return explained(row, PR_PANEL.failed, explanationsOn());
+  }
+  return [keyed(text("p", wait.line, "pr-quiet"), `wait-${wait.kind}`)];
+}
+
 function chaptersNode(at: Shown, sections: PrPanelView, got: Got): HTMLElement {
   const box = section("chapters", "Chapters", PR_PANEL.chapters, sections.read ?? "");
-  if (!got.brief) {
-    box.append(text("p", "No brief is stored for this PR yet.", "pr-quiet"));
-    return box;
-  }
+  // Focusable by code alone, for Try again's press.
+  box.querySelector(".pr-section-title")?.setAttribute("tabindex", "-1");
+  box.append(...waitNodes(at, sections));
+  const brief = got.brief;
+  if (!brief || !sections.chapters.length) return box;
+  // A chapter plays through the brief's own open; a stale brief plays as stored, so pressing it writes nothing.
+  const play = (chapter: number) => (sections.stored ? playStoredBrief(at.project, at.number, chapter, brief) : openBriefOf(at.project, at.number, chapter, true));
   const list = listOf();
   for (const chapter of sections.chapters) {
     const note = chapter.lights ? `${chapter.steps} · lights ${chapter.lights}` : chapter.steps;
-    list.append(playRow(`chapter-${chapter.index}`, chapter.title, note, chapter.playing, () => void openBriefOf(at.project, at.number, chapter.index, true), "Play this chapter on the map", chapter.read ? "✓" : "○", chapter.read));
+    list.append(playRow(`chapter-${chapter.index}`, chapter.title, note, chapter.playing, () => void play(chapter.index), "Play this chapter on the map", chapter.read ? "✓" : "○", chapter.read));
   }
   box.append(list);
   const next = sections.next;
   if (next) {
     const title = sections.chapters[next.chapter]?.title ?? "";
-    const button = keyed(pressable(text("button", next.label, "primary pr-continue"), null, () => void openBriefOf(at.project, at.number, next.chapter, true)), `continue-${next.chapter}`);
+    const button = keyed(pressable(text("button", next.label, "primary pr-continue"), null, () => void play(next.chapter)), `continue-${next.chapter}`);
     button.setAttribute("aria-label", `${next.label}: ${title}`);
     hint(button, next.label === "Read again" ? "Play the brief again from its first chapter" : "Play the first chapter you haven't read");
     box.append(button);
@@ -278,8 +337,12 @@ function hear() {
     if (shown?.project === landed && isShown(shown)) void read();
   });
 }
-// A draw of the map follows a brief opening or closing: the chapter playing is marked again.
-onDraw(() => draw());
+// A draw of the map follows a brief opening or closing: the chapter playing is marked again. Its state shows a write the panel asked for
+// once the answer came, so the panel stops saying it asked.
+onDraw(() => {
+  if (shown?.asking === "draw") shown.asking = null;
+  draw();
+});
 onExplanations(() => draw());
 
 // The PR asked to open once its project's map is drawn, and the chapter to play then.

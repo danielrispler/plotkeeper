@@ -31,7 +31,7 @@ import { type Bar, explainsBack, storyBar } from "./story-bar.js";
 import { agentPrompt, alsoAt, diffArgs, type AlsoRow, awaitedWrite, citeDrawer, figureMax, figureShapes, figureSize, latestReplies, latestRequest, partialFactsLines, storySteps, type Shape, stepCode, unconfirmed, unconfirmedReasons } from "./map-brief-model.js";
 import { awaitedCatchUp, fogListLines, stageLabel } from "./map-catch-up.js";
 import { effectiveTier, commitDrawer, own } from "./map-model.js";
-import type { BriefFigure, BriefStep, CatchUpOffer, CommitFiles, MapDiff, MapReview, PrBrief, RatifyRow, ReadyPr, StaleBase } from "./types.js";
+import type { BriefFigure, BriefStep, BriefView, CatchUpOffer, CommitFiles, MapDiff, MapReview, PrBrief, RatifyRow, ReadyPr, StaleBase } from "./types.js";
 import { BRIEF, explained, explainLine, explanationsOn, explainToggle, onExplanations, pressToggle, RATIFY, stepLine } from "./explanations.js";
 import { briefOpen, catchUpId, clearPlaying, decidedStillTrue, mapReview, panel, player, playingBrief, playingCatchUp, prOf, ratifyRows, setPlaying, setReview, steps, stopWatching, watchLast } from "./map-brief-player.js";
 import { aim, light, reduced, stopLight, unlight } from "./map-brief-light.js";
@@ -216,6 +216,24 @@ export async function openBriefOf(project: string, number: number, chapter: numb
     if (note && problem) note.textContent = problem;
     return;
   }
+  await playBrief(view, project, number, chapter, got, wanted);
+}
+
+/**
+ * Plays `chapter` of `got`, PR `number`'s brief as it is stored, writing nothing: the PR panel keeps a stale brief readable this way while
+ * a newer one is written, or cannot be without `claude` (#962).
+ */
+export async function playStoredBrief(project: string, number: number, chapter: number, got: BriefView) {
+  awaiting = null;
+  awaitingCatchUp = null;
+  const wanted = latest.begin();
+  const view = currentMap();
+  if (!view || view.project !== project) return;
+  await playBrief(view, project, number, chapter, got, wanted);
+}
+
+// Plays the brief read for PR `number` on `view`, with its Ratify rows, Map diff and Map text review, unless another open or a close came since.
+async function playBrief(view: MapView, project: string, number: number, chapter: number, got: BriefView, wanted: () => boolean) {
   // The PR's Map diff (#640): the brief plays on it for its whole length; none when the PR changed nothing on the map, or it cannot be read.
   // Its Map text review (#645), for Ratify's rows and head; none when its head changed no map text.
   const [rows, diff, review] = await Promise.all([
@@ -286,13 +304,14 @@ onDraw((view) => {
 const WRITING_AFTER_MS = 300;
 const CATCH_UP_WAIT = "Writing the part catch-up";
 const stageOf = (offer: CatchUpOffer | undefined) => stageLabel(offer?.kind === "catch-up" ? offer.stage : undefined);
-// The waiting card (#450): at the story card's width, a named indeterminate progress bar and what the write is doing, in a polite live
-// region so a screen reader hears each new stage. A new stage changes the words in place, so the region announces it.
-function showWriting(number: number | null, words = "Writing the brief…", name = "Writing the brief") {
-  if (briefOpen()) return;
-  const box = panel();
-  let stage = box.querySelector<HTMLElement>(".brief-writing-stage");
-  if (!stage || box.querySelector("progress")?.getAttribute("aria-label") !== name) {
+/**
+ * The waiting card (#450) in `host`, which it fills: a named indeterminate progress bar and what the write is doing, in a polite live region
+ * so a screen reader hears each new stage. A new stage changes the words in place, so the region announces it. Its host is the step card,
+ * at the story card's width, for a part catch-up and a brief opened from the map, or the PR panel's chapters section (#962).
+ */
+export function waitingCard(host: HTMLElement, words = "Writing the brief…", name = "Writing the brief") {
+  const stage = host.querySelector<HTMLElement>(".brief-writing-stage");
+  if (!stage || host.querySelector("progress")?.getAttribute("aria-label") !== name) {
     const wait = document.createElement("div");
     wait.className = "brief-writing";
     wait.setAttribute("role", "status");
@@ -300,10 +319,14 @@ function showWriting(number: number | null, words = "Writing the brief…", name
     const bar = document.createElement("progress");
     bar.className = "brief-wait";
     bar.setAttribute("aria-label", name);
-    stage = text("p", words, "brief-writing-stage");
-    wait.append(bar, stage);
-    box.replaceChildren(wait);
+    wait.append(bar, text("p", words, "brief-writing-stage"));
+    host.replaceChildren(wait);
   } else if (stage.textContent !== words) stage.textContent = words;
+}
+function showWriting(number: number | null, words = "Writing the brief…", name = "Writing the brief") {
+  if (briefOpen()) return;
+  const box = panel();
+  waitingCard(box, words, name);
   box.classList.add("open");
   box.hidden = false;
   const note = number === null ? null : document.querySelector(`#map-tray .tray-row[data-pr="${number}"] .tray-note`);

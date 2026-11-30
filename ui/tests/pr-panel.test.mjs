@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { El, fakeDocument, tauri } from "./dom.mjs";
 
-const { prPanelView } = await import("../../dist/pr-panel-model.js");
+const { prPanelView, writesOnOpen } = await import("../../dist/pr-panel-model.js");
 
 const step = (k, on = []) => ({ k, h: k, b: "", on, hops: [], law: null, covered_by: null, list: [], risks: [], fig: null, check: null, cites: [], flags: [] });
 const chapter = (title, ...steps) => ({ behaviour: title, parts: [], title, steps, flags: [] });
@@ -18,7 +18,11 @@ const names = { hook: "Hook", server: "Server", platform: "Platform", keys: "API
 const nameOf = (id) => names[id] ?? id;
 const counts = (extra = {}) => ({ parts_added: 0, parts_removed: 0, parts_edited: 0, zones_added: 0, zones_removed: 0, zones_edited: 0, actors_added: 0, actors_removed: 0, links_added: 0, links_removed: 0, laws_added: 0, laws_removed: 0, unmarked: 0, lit: [], ...extra });
 const decided = (id, status) => ({ pr: 955, kind: "decision", id, text: id, change: "added", status, detail: null });
-const view = ({ panel = answer(), brief = stored(), rows = [], playing = null } = {}) => prPanelView({ panel, brief, rows, playing, nameOf });
+// `info`: the ready PR's brief info from the map's state, null once merged; `briefs`: whether `claude` writes briefs; `asking`: the
+// panel asked for a write the map has not shown yet.
+const view = ({ panel = answer(), brief = stored(), rows = [], playing = null, info = null, briefs = true, asking = false } = {}) => prPanelView({ panel, brief, rows, playing, nameOf, info, briefs, asking });
+const info = (extra = {}) => ({ stale: false, writing: false, chapters: [], quiet: false, ...extra });
+const titles = three.map((c) => c.title);
 const chapters = (got) => got.chapters.map((c) => [c.title, c.read, c.playing]);
 
 /** @type {[string, Parameters<typeof view>[0], (got: ReturnType<typeof view>) => unknown, unknown][]} */
@@ -45,16 +49,57 @@ const cases = [
     { text: "Kept the old gate", status: null, flags: [] },
   ]],
   ["All files: each with its lines, a binary one says so, and the total", { panel: answer({ files: [{ path: "server/src/hook.rs", added: 18, removed: 6 }, { path: "docs/logo.png", added: null, removed: null }, { path: "ui/map.ts", added: 0, removed: 4 }] }) }, (got) => got.files, { total: "3 files · +18 −10", rows: [{ path: "server/src/hook.rs", lines: "+18 −6" }, { path: "docs/logo.png", lines: "binary" }, { path: "ui/map.ts", lines: "+0 −4" }] }],
+  ["a current brief has nothing to wait on, and its chapters play through the brief's own open", { info: info({ chapters: titles }) }, (got) => [got.wait, got.stored], [null, false]],
+  ["a merged PR with no brief says none is stored", { brief: null, panel: answer({ merged: true, branch: null, brief_head: null }) }, (got) => got.wait, { kind: "none", line: "No brief is stored for this PR." }],
+  ["writing, none stored: the waiting card, no chapters", { brief: null, panel: answer({ brief_head: null }), info: info({ writing: true, asked: true }) }, (got) => [got.wait, got.chapters, got.next], [{ kind: "writing", line: "Writing the brief…" }, [], null]],
+  ["a write the panel asked for waits before the map says so, past a failure", { brief: null, panel: answer({ brief_head: null }), info: info({ failed: true }), asking: true }, (got) => got.wait, { kind: "writing", line: "Writing the brief…" }],
+  ["stale, rewritten: the waiting card, the stored chapters readable beside it as stored", { panel: answer({ chapters_read: [0] }), info: info({ stale: true, writing: true, chapters: titles }) }, (got) => [got.wait, got.chapters.map((c) => [c.title, c.read]), got.next, got.stored], [{ kind: "writing", line: "Writing the brief again for the newest push…" }, [["Hook reads names as text", true], ["Linux code named Linux", false], ["Keys over rustls", false]], { chapter: 1, label: "Continue reading" }, true]],
+  ["failed, none stored: it says so, to try again", { brief: null, panel: answer({ brief_head: null }), info: info({ failed: true }) }, (got) => [got.wait, got.chapters], [{ kind: "failed", line: "The brief could not be written." }, []]],
+  ["failed for a newer push: it says so, the older brief readable as stored", { info: info({ stale: true, failed: true, chapters: titles }) }, (got) => [got.wait, got.chapters.length, got.stored], [{ kind: "failed", line: "The brief could not be written for the newest push; the one below is of an older push." }, 3, true]],
+  ["no claude, none stored: briefs need Claude, its files and Map changes still shown", { brief: null, briefs: false, panel: answer({ brief_head: null, files: [{ path: "a.rs", added: 1, removed: 0 }], map_counts: counts({ parts_edited: 1 }) }), info: info() }, (got) => [got.wait, got.files.total, got.map], [{ kind: "needs-claude", line: "PR briefs need Claude: they are written by `claude`, which was not found." }, "1 file · +1 −0", "1 part edited"]],
+  ["no claude, stale: the stored brief opens as stored, marked behind", { briefs: false, info: info({ stale: true, chapters: titles }) }, (got) => [got.wait, got.chapters.length, got.stored], [{ kind: "behind", line: "This brief is of an older push; PR briefs need Claude to write it again." }, 3, true]],
+  ["a quiet PR has no brief, and says why", { brief: null, panel: answer({ brief_head: null }), info: info({ quiet: true }) }, (got) => got.wait, { kind: "none", line: "Nothing you track changed in this PR, so it has no brief." }],
   ["no stored brief: no chapters and nothing to continue, its files and map still shown", { brief: null, panel: answer({ brief_head: null, files: [{ path: "a.rs", added: 1, removed: 0 }] }) }, (got) => [got.chapters, got.read, got.next, got.decisions, got.files.total], [[], null, null, [], "1 file · +1 −0"]],
 ];
 
 for (const [name, input, pick, want] of cases) test(`the PR panel: ${name}`, () => assert.deepEqual(pick(view(input)), want));
 
-// The one open (#961): the panel shows once the project's map is drawn, and a chapter given plays through the brief's own open. Drawn on
-// the tests' small DOM (`dom.mjs`), as `map-zone-hooks.test.mjs` draws a map.
-/** The tests' small DOM, the commands answered, the map and the panel started: once, shared by the tests below. */
-async function setup() {
-  const els = new Map();
+// Opening the panel writes the brief (#962) for an open PR with none stored, a failed write, or a stale brief, with `claude`; never a
+// merged PR, a quiet one, or one already being written.
+/** @type {[string, any, boolean, boolean][]} */
+const writes = [
+  ["none stored", info(), true, true],
+  ["a failed write", info({ failed: true }), true, true],
+  ["a stale brief", info({ stale: true, chapters: titles }), true, true],
+  ["a current brief", info({ chapters: titles }), true, false],
+  ["one being written", info({ writing: true }), true, false],
+  ["a quiet PR", info({ quiet: true }), true, false],
+  ["a merged PR", null, true, false],
+  ["without claude", info(), false, false],
+];
+for (const [name, given, briefs, want] of writes) test(`the PR panel writes on open: ${name}`, () => assert.equal(writesOnOpen(given, briefs), want));
+
+// The one open (#961), the ways in (#964) and the panel while a brief is written (#962), drawn on the tests' small DOM (`dom.mjs`), as
+// `map-zone-hooks.test.mjs` draws a map. One page for all: the modules keep their state between the tests. `reply` answers each
+// command, which a test changes (`answers` by default, its map's ready PRs `trayReady`); `heard` keeps each event's listeners, so a test
+// can send `map-landed`.
+const els = new Map();
+/** @type {any[][]} */
+const calls = [];
+/** @type {Record<string, ((event: { payload: unknown }) => void)[]>} */
+const heard = {};
+/** @type {(command: string, args: any) => unknown} */
+let reply = () => null;
+const later = () => new Promise((done) => setTimeout(done, 20));
+const asked = (command) => calls.filter(([name]) => name === command).map(([, args]) => args);
+const state = (project, ready = []) => ({ project, status: "loaded", source: JSON.stringify({ version: 2, zones: [], parts: [{ id: "hook", name: "Hook", caption: "", purpose: "", holds: [], tier: "core", paths: [] }], actors: [], links: [], laws: [] }), from: "default-branch", pending: null, problems: [], reference: null, commit: null, note: null, user: { tiers: {}, positions: { hook: [300, 200] } }, fog: {}, ci: null, ready, ratify: [], runs: { paused: null, runs: [] }, stale: {}, stale_why: {}, catch_ups: {} });
+/** The PRs the tray lists under `answers`; a test sets them. @type {any[]} */
+const trayReady = [];
+/** @type {(command: string, args: any) => unknown} */
+const answers = (command, args) =>
+  command === "map_state" ? state(args.project, trayReady) : command === "pr_panel" ? answer({ number: args.number }) : command === "pr_ratify" ? [] : command === "map_history" ? [{ commit: "2".repeat(40), short: "2222222", label: "Merge #8", fogged: false, brief: 8 }] : null;
+const find = (node) => [node, ...(node.childNodes ?? []).flatMap(find)];
+const page = (async () => {
   const get = (id) => {
     if (!els.has(id)) els.set(id, Object.assign(new El("div"), { hidden: false }));
     return els.get(id);
@@ -68,37 +113,29 @@ async function setup() {
   globalThis.matchMedia = /** @type {any} */ (() => ({ matches: false }));
   globalThis.requestAnimationFrame = /** @type {any} */ (() => 0);
   globalThis.CSS = /** @type {any} */ ({ escape: (/** @type {string} */ id) => id });
-  const source = JSON.stringify({ version: 2, zones: [], parts: [{ id: "hook", name: "Hook", caption: "", purpose: "", holds: [], tier: "core", paths: [] }], actors: [], links: [], laws: [] });
-  /** The PRs the tray lists; a test sets them. @type {any[]} */
-  const ready = [];
-  const state = (project) => ({ project, status: "loaded", source, from: "default-branch", pending: null, problems: [], reference: null, commit: null, note: null, user: { tiers: {}, positions: { hook: [300, 200] } }, fog: {}, ci: null, ready, ratify: [], runs: { paused: null, runs: [] }, stale: {}, stale_why: {}, catch_ups: {} });
-  /** @type {any[][]} */
-  const calls = [];
-  tauri(calls, (command, args) => (command === "map_state" ? state(args.project) : command === "pr_panel" ? answer({ number: args.number }) : command === "pr_ratify" ? [] : command === "map_history" ? [{ commit: "2".repeat(40), short: "2222222", label: "Merge #8", fogged: false, brief: 8 }] : null));
-  const page = /** @type {any} */ (globalThis.window);
-  Object.assign(page, { addEventListener() {}, innerWidth: 1900, setTimeout, clearTimeout });
-  page.__TAURI__.event = { listen: async () => () => {} };
-  const { startMap } = await import("../../dist/map.js");
-  const { startPanel } = await import("../../dist/panel.js");
-  const { prPanelIn } = await import("../../dist/pr-panel.js");
+  tauri(calls, (command, args) => reply(command, args));
+  const window = /** @type {any} */ (globalThis.window);
+  Object.assign(window, { addEventListener() {}, innerWidth: 1900, setTimeout, clearTimeout });
+  window.__TAURI__.event = {
+    listen: (/** @type {string} */ name, /** @type {(event: { payload: unknown }) => void} */ run) => {
+      heard[name] = [...(heard[name] ?? []), run];
+      return Promise.resolve(() => {});
+    },
+  };
+  const { openMap, startMap } = await import("../../dist/map.js");
+  const { startPanel, panelShown } = await import("../../dist/panel.js");
+  const { openPrPanel, prPanelIn } = await import("../../dist/pr-panel.js");
   startPanel({ history() {}, diff() {}, log: async () => {}, deselect() {}, pr: prPanelIn });
   startMap({ selectedProject: () => null, removeProject() {}, shown() {}, select() {}, history() {} });
-  const later = () => new Promise((done) => setTimeout(done, 20));
-  const asked = (command) => calls.filter(([name]) => name === command).map(([, args]) => args);
-
   const { startMapTray } = await import("../../dist/map-tray.js");
   startMapTray();
-  return { calls, later, asked, els, ready };
-}
-let env;
-const find = (node) => [node, ...(node.childNodes ?? []).flatMap(find)];
-const environment = () => (env ??= setup());
+  return { openMap, openPrPanel, panelShown, box: () => get("panel-body") };
+})();
 
 test("openPrPanel opens the PR panel once the project's map is drawn, and plays the chapter it is given, and none without", async () => {
-  const { calls, later, asked } = await environment();
-  const { openMap } = await import("../../dist/map.js");
-  const { panelShown } = await import("../../dist/panel.js");
-  const { openPrPanel } = await import("../../dist/pr-panel.js");
+  const { openMap, openPrPanel, panelShown } = await page;
+  reply = answers;
+  calls.length = 0;
   openMap("/p");
   await later();
   openPrPanel("/p", 7);
@@ -125,7 +162,9 @@ test("openPrPanel opens the PR panel once the project's map is drawn, and plays 
 // Every way into a PR opens its panel (#964): the rail's row and the session row's mark, after a project switch, wait for the map's draw; a
 // tray row opens it; a part sheet's chapter opens it and plays that chapter.
 test("each way into a brief opens the PR panel: the rail's after the map's draw, a tray row and a part sheet's chapter playing", async () => {
-  const { calls, later, asked, els, ready } = await environment();
+  await page;
+  reply = answers;
+  const ready = trayReady;
   const { openMap, currentMap } = await import("../../dist/map.js");
   const { panelShown, showPanel } = await import("../../dist/panel.js");
   const { openBriefOnMap } = await import("../../dist/rail-brief.js");
@@ -168,7 +207,8 @@ test("each way into a brief opens the PR panel: the rail's after the map's draw,
 });
 
 test("the history strip's Brief on a merged PR opens its PR panel, playing no chapter", async () => {
-  const { calls, later, asked } = await environment();
+  await page;
+  reply = answers;
   const { currentMap } = await import("../../dist/map.js");
   const { panelShown, showPanel } = await import("../../dist/panel.js");
   // The history strip's Brief, on a merged PR: the panel opens, and no chapter plays.
@@ -186,4 +226,75 @@ test("the history strip's Brief on a merged PR opens its PR panel, playing no ch
   await later();
   assert.deepEqual(panelShown(), { kind: "pr", project: "/r", number: 8 });
   assert.deepEqual(asked("pr_brief"), [], "the strip plays no chapter");
+});
+
+// #962: opening a PR with no brief stored writes it, and the panel's chapters section shows the waiting card; when the brief lands
+// (`map-landed`) the panel fills in with its chapters, and nothing plays.
+test("the PR panel writes an unwritten brief on open, waits, and fills in without playing when it lands", async () => {
+  const { openMap, openPrPanel, panelShown, box } = await page;
+  let landed = false;
+  const ready = () => [{ number: 12, title: "Windows prep", head: "h2", branch: "issue-937-windows", brief: landed ? info({ chapters: titles }) : info({ writing: calls.some(([name]) => name === "pr_brief"), asked: true }) }];
+  reply = (command, args) => {
+    if (command === "map_state") return state(args.project, ready());
+    if (command === "pr_panel") return answer({ number: 12, brief_head: landed ? "h2" : null });
+    if (command === "pr_brief_stored") return landed ? stored() : null;
+    if (command === "pr_brief") return { writing: true };
+    if (command === "pr_ratify") return [];
+    return null;
+  };
+  calls.length = 0;
+  openMap("/r");
+  await later();
+  openPrPanel("/r", 12);
+  await later();
+  assert.deepEqual(panelShown(), { kind: "pr", project: "/r", number: 12 });
+  assert.deepEqual(asked("pr_brief"), [{ project: "/r", number: 12, full: true }], "opening it writes the full brief");
+  const wait = box().querySelector(".brief-writing");
+  assert.ok(wait, "the chapters section shows the waiting card");
+  assert.equal(wait.querySelector(".brief-writing-stage")?.textContent, "Writing the brief…");
+  assert.equal(box().querySelectorAll(".pr-row").length, 0, "no chapter yet");
+
+  landed = true;
+  for (const run of heard["map-landed"] ?? []) run({ payload: "/r" });
+  await later();
+  assert.equal(box().querySelector(".brief-writing"), null, "the waiting card goes");
+  assert.equal(box().querySelector(".pr-chapters")?.querySelectorAll(".pr-row").length, 3, "the panel fills in with the brief's chapters");
+  assert.deepEqual(asked("pr_brief"), [{ project: "/r", number: 12, full: true }], "nothing plays: the brief is not opened again");
+  assert.deepEqual(panelShown(), { kind: "pr", project: "/r", number: 12 });
+});
+
+// #962: a write ahead fails while the panel waits on it; Try again writes it again, and the keyboard's focus, on the button the waiting
+// card replaces, moves to the Chapters heading rather than the page.
+test("Try again on a failed write writes it again and moves the focus to the Chapters heading", async () => {
+  const { openMap, openPrPanel, box } = await page;
+  let failed = false;
+  reply = (command, args) => {
+    if (command === "map_state") return state(args.project, [{ number: 14, title: "Keys", head: "h3", branch: "keys", brief: info(failed ? { failed: true } : { writing: true }) }]);
+    if (command === "pr_panel") return answer({ number: 14, brief_head: null });
+    if (command === "pr_brief") return { writing: true };
+    if (command === "pr_ratify") return [];
+    return null;
+  };
+  calls.length = 0;
+  openMap("/s");
+  await later();
+  openPrPanel("/s", 14);
+  await later();
+  assert.deepEqual(asked("pr_brief"), [], "a write ahead runs already: opening it writes nothing");
+  assert.ok(box().querySelector(".brief-writing"), "the panel waits on it");
+
+  failed = true;
+  for (const run of heard["map-landed"] ?? []) run({ payload: "/s" });
+  await later();
+  const again = box().querySelector(".pr-retry");
+  assert.ok(again, "a failed write offers Try again");
+  const heading = box().querySelector(".pr-chapters")?.querySelector(".pr-section-title");
+  let focused = null;
+  heading.focus = () => (focused = heading);
+  again.click();
+  await later();
+  assert.deepEqual(asked("pr_brief"), [{ project: "/s", number: 14, full: true }], "Try again writes the full brief");
+  assert.ok(box().querySelector(".brief-writing"), "the waiting card takes the button's place");
+  assert.equal(focused, heading, "the focus moves to the Chapters heading");
+  assert.equal(heading.getAttribute("tabindex"), "-1", "the heading takes the focus without joining the tab order");
 });
