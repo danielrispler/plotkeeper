@@ -87,15 +87,28 @@ test("a link runs from rim to rim, not centre to centre", () => {
   assert.deepEqual(rimPoint(a, plateSize, a), a);
 });
 
-test("Esc closes the overlays (a micro-world, the pre-flight, the patch review), then a badge's list, then the drawer, then the brief, then returns from a scrubbed commit to now, then closes the sheet, then the left panel, then does nothing (#386, #394, #398, #399, #562)", () => {
-  const open = { scrubbed: true, drawer: true, brief: true, sheet: true, panel: true, "pre-flight": true, "patch-review": true, "micro-world": true, badges: true };
-  const closed = [];
-  const layers = Object.fromEntries(layerOrder.map((name) => [name, { open: () => open[name], close: () => { open[name] = false; closed.push(name); } }]));
-  const presses = [];
-  for (let i = 0; i < 10; i++) presses.push(escapeMap(layers));
-  assert.deepEqual(closed, ["micro-world", "pre-flight", "patch-review", "badges", "drawer", "brief", "scrubbed", "sheet", "panel"]);
-  assert.deepEqual(presses, ["micro-world", "pre-flight", "patch-review", "badges", "drawer", "brief", "scrubbed", "sheet", "panel", null]);
-});
+// Esc peels one layer a press, in `layerOrder`, then does nothing. A chapter played from the PR panel (spec #957) is the brief over the left
+// panel: Esc closes the brief and leaves the panel, then a part sheet if one is open, then the panel.
+/** @type {[string, string[], string[]][]} */
+const escapes = [
+  ["the overlays (a micro-world, the pre-flight, the patch review), then a badge's list, the drawer, the brief, a scrubbed commit back to now, the sheet, the left panel (#386, #394, #398, #399, #562)",
+    ["scrubbed", "drawer", "brief", "sheet", "panel", "pre-flight", "patch-review", "micro-world", "badges"],
+    ["micro-world", "pre-flight", "patch-review", "badges", "drawer", "brief", "scrubbed", "sheet", "panel"]],
+  ["a chapter playing beside the PR panel: the brief, then the panel (#961)", ["brief", "panel"], ["brief", "panel"]],
+  ["a chapter playing beside the PR panel and a part sheet: the brief, the sheet, then the panel (#961)", ["brief", "sheet", "panel"], ["brief", "sheet", "panel"]],
+  ["its not-confirmed popover over a chapter beside the PR panel: the popover, the brief, then the panel (#961)", ["popover", "brief", "panel"], ["popover", "brief", "panel"]],
+];
+for (const [name, opened, order] of escapes) {
+  test(`Esc closes ${name}, then does nothing`, () => {
+    const open = Object.fromEntries(opened.map((layer) => [layer, true]));
+    const closed = [];
+    const layers = Object.fromEntries(layerOrder.map((layer) => [layer, { open: () => open[layer] === true, close: () => { open[layer] = false; closed.push(layer); } }]));
+    const presses = [];
+    for (let i = 0; i <= order.length; i++) presses.push(escapeMap(layers));
+    assert.deepEqual(closed, order);
+    assert.deepEqual(presses, [...order, null]);
+  });
+}
 
 test("a project switch closes the PR brief and its popover, the pre-flight, the patch review, a micro-world and a badge's list, and leaves the other layers", () => {
   const open = Object.fromEntries(layerOrder.map((name) => [name, true]));
@@ -126,6 +139,10 @@ test("in a wide window the panel and the sheet stay open together", () => {
 test("below 1007 px only one overlay is open: the panel closes the sheet, and the sheet the panel", () => {
   assert.deepEqual(withPanel({ panel: null, sheet: "core" }, story("s1"), narrow), { panel: story("s1"), sheet: null });
   assert.deepEqual(withPanel({ panel: null, sheet: "core" }, { kind: "history" }, 1006), { panel: { kind: "history" }, sheet: null });
+  // The PR panel follows the story's rule (#961).
+  assert.deepEqual(withPanel({ panel: null, sheet: "core" }, { kind: "pr", project: "/p", number: 7 }, narrow), { panel: { kind: "pr", project: "/p", number: 7 }, sheet: null });
+  assert.deepEqual(withSheet({ panel: { kind: "pr", project: "/p", number: 7 }, sheet: null }, "core", narrow), { panel: null, sheet: "core" });
+  assert.deepEqual(withPanel({ panel: null, sheet: "core" }, { kind: "pr", project: "/p", number: 7 }, wide), { panel: { kind: "pr", project: "/p", number: 7 }, sheet: "core" });
   assert.deepEqual(withSheet({ panel: story("s1"), sheet: null }, "core", narrow), { panel: null, sheet: "core" });
   // Closing one never opens the other.
   assert.deepEqual(withPanel({ panel: story("s1"), sheet: null }, null, narrow), { panel: null, sheet: null });

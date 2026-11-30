@@ -14,8 +14,16 @@ pub struct BriefInfo {
     pub writing: bool,
     /// The chapters' titles, one tray row each; one title for a single story.
     pub chapters: Vec<String>,
-    /// Every chapter of the brief was read to its end (#342). The project header's dot may ask this to leave a brief that is done; it does not yet.
+    /// Every chapter of the stored brief was read to its end (#342), each at the stored brief's head (spec #957). The project header's dot may ask this to
+    /// leave a brief that is done; it does not yet.
     pub read: bool,
+    /// The chapters of the stored brief read to their end, by index in the brief's order, counted at the stored brief's head, the brief Daniel can
+    /// see (spec #957): a read at an older head does not count, and a read at the stored head still does once the PR's head moved on (stale).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub chapters_read: Vec<usize>,
+    /// The write running now (`writing`) was asked for by an open of Daniel's (`pr_brief`), not written ahead by a lookup (spec #957).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub asked: bool,
     /// The PR touches no part that would fog at Daniel's tiers, so it gets no brief.
     pub quiet: bool,
     /// The last write at this head failed (told to the log); opening it tries again.
@@ -32,6 +40,39 @@ pub struct BriefInfo {
     /// The stored brief is a short one (#644), made by code from the Map diff: the row says "map changed".
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub short: bool,
+}
+
+/// What the PR panel shows of a PR beyond its stored brief (`pr_panel`, spec #957), for an open or a merged PR. Read from git and the store
+/// alone: it writes nothing and asks no writer.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PrPanel {
+    pub number: u64,
+    pub title: String,
+    /// The PR's branch while it is open; none once it merged, since its squash commit names none.
+    pub branch: Option<String>,
+    /// The commit the PR is read at: its head while open, its squash commit on the default branch once merged.
+    pub head: String,
+    pub merged: bool,
+    /// The head of the latest stored brief, the one Daniel can see, stale or not; none when no brief is stored.
+    pub brief_head: Option<String>,
+    /// The chapters of that brief read to their end at its head, by index in the brief's order.
+    pub chapters_read: Vec<usize>,
+    /// The chapters' titles of the "Since you read" story stored for the open PR's head (#497), one per chapter, the story's own title
+    /// for a single story; empty when there is none, and always once merged.
+    pub since_chapters: Vec<String>,
+    /// What the PR's Map diff marks (`map_diff::counts`), in the short brief's words (`MapCounts::sentence`), so the panel's Map changes
+    /// line says it as the short brief does; none when the map did not change.
+    pub map_changes: Option<String>,
+    /// Every file the PR changed, with its lines, uncapped: "See the code"'s drawer keeps its own cap.
+    pub files: Vec<ChangedFile>,
+}
+
+/// A file a PR changed, with its lines added and removed; none of either for a binary file, which git counts no lines of.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ChangedFile {
+    pub path: String,
+    pub added: Option<u64>,
+    pub removed: Option<u64>,
 }
 
 /// What a lookup of a ready PR did.

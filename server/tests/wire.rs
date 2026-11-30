@@ -181,6 +181,8 @@ fn ready() -> Vec<Ready> {
         writing: false,
         chapters: vec!["The map's payload".into()],
         read: false,
+        chapters_read: vec![0],
+        asked: true,
         quiet: false,
         failed: true,
         note: Some("Rebased onto main, nothing new in the PR".into()),
@@ -679,7 +681,7 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
         map_review::{Judged, ReviewState, ReviewView, StillTrueFlag},
         micro_worlds::Explored,
         part_catch_ups::Opened as CatchUpOpened,
-        pr_briefs::{BriefView, Opened as BriefOpened, StaleBase, Waiting},
+        pr_briefs::{BriefView, ChangedFile, Opened as BriefOpened, PrPanel, StaleBase, Waiting},
         pre_flight::OpenIssue,
         projects::Project,
         ratify::{
@@ -937,6 +939,51 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
                 // A "Since you read" story (#497): the head it runs from.
                 since: Some(COMMIT.into()),
                 ..view(None)
+            }),
+        ),
+        (
+            "PrPanel",
+            // An open PR's panel (spec #957): its brief partly read, a two-chapter story since the read, the map changed, and a binary file.
+            json(PrPanel {
+                number: 334,
+                title: "PR briefs".into(),
+                branch: Some("issue-334-pr-briefs".into()),
+                head: COMMIT.into(),
+                merged: false,
+                brief_head: Some(COMMIT.into()),
+                chapters_read: vec![0],
+                since_chapters: vec!["The read".into(), "The fog".into()],
+                map_changes: Some(
+                    "1 part added, 2 links added, and 1 change with no mark on the map.".into(),
+                ),
+                files: vec![
+                    ChangedFile {
+                        path: "server/src/map.rs".into(),
+                        added: Some(12),
+                        removed: Some(3),
+                    },
+                    ChangedFile {
+                        path: "docs/studio/assets/map.png".into(),
+                        added: None,
+                        removed: None,
+                    },
+                ],
+            }),
+        ),
+        (
+            "PrPanel",
+            // A merged PR's, with no brief stored and the map unchanged.
+            json(PrPanel {
+                number: 336,
+                title: "Ready for review tray".into(),
+                branch: None,
+                head: COMMIT.into(),
+                merged: true,
+                brief_head: None,
+                chapters_read: vec![],
+                since_chapters: vec![],
+                map_changes: None,
+                files: vec![],
             }),
         ),
         (
@@ -1287,6 +1334,7 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
             "PrDiffArgs",
             "Proof",
             "BriefView",
+            "PrPanel",
             "WaitingBriefs",
             "RatifyRow",
             "MapReview",

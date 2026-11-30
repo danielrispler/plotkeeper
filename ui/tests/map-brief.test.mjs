@@ -97,8 +97,7 @@ test("the stored v3 brief of #317 plays as three chapters of four steps, in orde
   assert.deepEqual(full.chapters.map((c) => c.behaviour), ["Fog", "Broken laws", "Seen gate"]);
   assert.deepEqual([0, 1, 2].map((i) => playlist(full, i, i === 0).length), [4, 4, 4]);
   const rows = trayRows([{ number: 317, title: "The Map view", head: "a", brief: /** @type {NonNullable<import("../../dist/types.js").ReadyPr["brief"]>} */ ({ stale: false, writing: false, chapters: full.chapters.map((c) => c.title) }) }]);
-  assert.equal(rows.length, 3);
-  assert.deepEqual(rows.map((r) => r.chapter), [0, 1, 2]);
+  assert.deepEqual(rows.map((r) => [r.number, r.title, r.note]), [[317, "The Map view", "#317 · brief ready"]], "one row for the PR, not one per chapter");
 });
 
 test("a brief reopens at the step left, and finishing it starts it over", () => {
@@ -180,6 +179,11 @@ test("the camera fits the lit parts into the room the panel leaves, never past t
   const cy = ((300 + 340) / 2) * small.scale + small.y;
   assert.ok(Math.abs(cx - 500) < 1, `cx ${cx}`);
   assert.ok(Math.abs(cy - (20 + (800 - 20 - 300) / 2)) < 1, `cy ${cy}`);
+  // Beside the PR panel (#961) the box centres in the band right of the panel, and fits its width.
+  const beside = briefCamera({ x0: 400, y0: 300, x1: 500, y1: 340 }, area, { top: 20, bottom: 300, left: 400 }, 1.35);
+  assert.ok(Math.abs(((400 + 500) / 2) * beside.scale + beside.x - 700) < 1, `beside the panel: cx ${((400 + 500) / 2) * beside.scale + beside.x}`);
+  const wideBox = briefCamera({ x0: 0, y0: 0, x1: 1200, y1: 100 }, area, { top: 20, bottom: 300, left: 400 }, 1.35);
+  assert.ok(Math.abs(wideBox.scale - 600 / 1200) < 0.001, `fits the band's 600 px: scale ${wideBox.scale}`);
 });
 
 test("each figure kind is drawn from the writer's labels, inside its frame", () => {
@@ -658,6 +662,40 @@ test("a Still true? row decided while the brief plays stays drawn, decided, with
   player.open("/p", 7, 0);
   assert.deepEqual(steps().map((s) => s.k), ["Now"]);
   player.close();
+});
+
+// Ratify on its own (#963): the PR panel's Map changes and a decision play the Ratify step alone, with Guard with a law and its head's
+// lines as at the end of the last chapter, which still ends with it. It lights the parts the whole brief lights and reads no chapter.
+test("Ratify alone shows only the Ratify step, with Guard and the head's lines when the brief brings them; the last chapter still ends with Ratify", async () => {
+  const { RATIFY_ALONE } = await import("../../dist/map-brief-model.js");
+  const { gateOf, setPlaying, setReview, steps, player } = await import("../../dist/map-brief-player.js");
+  const two = brief({ overview: [step("Where", { on: ["hook"] })], chapters: [chapter("Fog", "Now"), { ...chapter("Laws", "Before", "Could break"), steps: [step("Before", { on: ["server"] }), step("Could break", { on: ["server", "ui"] })] }] });
+  const row = { pr: 9, kind: "part", id: "server", text: "Server", change: "edited", status: "not-yet", detail: null };
+  const ratified = { ...row, id: "ui", status: "ratified" };
+  const guard = { parts: ["server"], laws: [] };
+  /** @type {[string, { chapter: number; rows?: any[]; guard?: any; problems?: string[] }, [string, string][]][]} */
+  const cases = [
+    ["alone, with a row to ratify", { chapter: RATIFY_ALONE, rows: [row] }, [["Ratify", "Accept or overturn"]]],
+    ["alone, with Guard with a law and nothing to ratify", { chapter: RATIFY_ALONE, rows: [ratified], guard }, [["Ratify", "Guard with a law"]]],
+    ["alone, with the head's lines and nothing to ratify", { chapter: RATIFY_ALONE, problems: ["stray.ts is tracked but no part owns it"] }, [["Ratify", "The map at this head"]]],
+    ["alone, with nothing to show", { chapter: RATIFY_ALONE, rows: [ratified] }, []],
+    // Played after Ratify alone, the first chapter opened still carries the overview.
+    ["the last chapter ends with Ratify", { chapter: 1, rows: [row], guard }, [["Where", "Where"], ["Before", "Before"], ["Could break", "Could break"], ["Ratify", "Accept or overturn"]]],
+    ["another chapter has none", { chapter: 0, rows: [row] }, [["Now", "Now"]]],
+  ];
+  for (const [name, { chapter: at, rows = [], guard: offer = null, problems }, want] of cases) {
+    const stored = { version: 1, pr: 9, head: "bbb", written_at: 1, stale: false, model: "opus", guard: offer, ...(problems ? { map_problems: problems } : {}), brief: two };
+    setPlaying(/** @type {any} */ ({ brief: stored, partial: false }), null, /** @type {any} */ (rows));
+    setReview(null);
+    player.open("/p", 9, at);
+    const got = steps();
+    assert.deepEqual(got.map((s) => [s.k, s.h]), want, name);
+    if (at === RATIFY_ALONE && got.length) {
+      assert.deepEqual(got[0].on, ["hook", "server", "ui"], `${name}: it lights the parts the brief lights`);
+      assert.equal(gateOf(), null, `${name}: it reads no chapter`);
+    }
+    player.close();
+  }
 });
 
 test("a flagged map text's copy for the agent names the item in system-map.json and gives the review's why (#645)", () => {
