@@ -330,7 +330,9 @@ fn take_live(studio: &mut Studio, notifications: &mut Notifications, line: &str,
 fn a_rounds_line_retitles_its_turns_alert_needs_you_with_no_second_sound() {
     use studio_core::Sound::{self, YourTurn};
     let shown = |title: &str, sound| (Some(title.to_owned()), sound);
-    let rows: [(&str, u64, bool, [(Option<String>, Option<Sound>); 2]); 3] = [
+    /// What is due: the notification's title and the sound.
+    type Due = (Option<String>, Option<Sound>);
+    let rows: [(&str, u64, bool, [Due; 2]); 3] = [
         (
             "before the your-turn shows",
             2_000,
