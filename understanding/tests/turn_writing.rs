@@ -1343,3 +1343,107 @@ fn a_rounds_job_runs_before_its_turns_summary_and_while_a_summary_on_open_waits(
         assert_eq!(day.rounds()[0].status, RoundStatus::Open);
     }
 }
+
+/// Spec #967, "The verbatim check": each quote is checked against the reply, with markdown and whitespace stripped
+/// from both. A reply with no round fails the round with one log line; a round with no question logs no line.
+#[test]
+fn a_rounds_quotes_are_checked_against_the_reply_and_a_reply_with_no_round_fails_it() {
+    let q7 = |recommendation: &str, extra: Option<Value>| {
+        let mut options = vec![
+            json!({"name": "Summaries writer", "hint": "one switch", "quote": "(a) the summaries writer"}),
+            json!({"name": "Own writer", "hint": "a second setting", "quote": "(b) a writer of their own"}),
+        ];
+        options.extend(extra);
+        json!({"label": "Q7", "question": "Which writer extracts them?", "recommendation": recommendation,
+            "options": options})
+    };
+    let q6 = |question: &str| json!({"label": "Q6", "question": question, "recommendation": null, "options": []});
+    let as_written = "Where do rounds live?";
+    let recommended = "Recommended: (a), so one switch turns both off.";
+    type Check = fn(&Round);
+    let rows: [(&str, String, Check, bool); 6] = [
+        (
+            "a made-up option is dropped alone",
+            json!({"questions": [q6(as_written),
+                q7(recommended, Some(json!({"name": "No writer", "hint": "none", "quote": "(c) no writer at all"})))]})
+            .to_string(),
+            |round| {
+                let q7 = &round.questions[1];
+                assert_eq!((q7.options.len(), q7.dropped, q7.terminal), (2, 1, false));
+                assert!(round.accept_all);
+            },
+            true,
+        ),
+        (
+            "a made-up recommendation marks its question and turns Accept all off",
+            json!({"questions": [q6(as_written), q7("Recommended: (b), a writer of their own.", None)]})
+                .to_string(),
+            |round| {
+                let marked: Vec<_> = round.questions.iter().map(|q| q.terminal).collect();
+                assert_eq!(marked, [false, true]);
+                assert!(!round.accept_all);
+            },
+            true,
+        ),
+        (
+            "a made-up question marks it and turns Accept all off",
+            json!({"questions": [q6("Where should rounds be kept forever?"), q7(recommended, None)]}).to_string(),
+            |round| {
+                let marked: Vec<_> = round.questions.iter().map(|q| q.terminal).collect();
+                assert_eq!(marked, [true, false]);
+                assert!(!round.accept_all);
+            },
+            true,
+        ),
+        (
+            "a quote that differs by bold and a line break passes",
+            json!({"questions": [q6("Q6 - Where do rounds live? In the store, per session?"), q7(recommended, None)]})
+                .to_string(),
+            |round| {
+                assert!(round.questions.iter().all(|q| !q.terminal));
+                assert!(round.accept_all);
+            },
+            true,
+        ),
+        (
+            "a reply that is not JSON fails the round with its reason",
+            "I found no questions in it.".into(),
+            |round| {
+                let RoundStatus::Failed { reason } = &round.status else {
+                    panic!("{:?}", round.status)
+                };
+                assert!(reason.contains("holds no JSON object"), "{reason}");
+                assert!(!reason.contains('\n'), "one line: {reason}");
+                assert_eq!(round.questions, []);
+            },
+            false,
+        ),
+        (
+            "a round with no question",
+            json!({"questions": []}).to_string(),
+            |round| {
+                assert_eq!(round.status, RoundStatus::Closed);
+                assert_eq!(round.questions, []);
+            },
+            false,
+        ),
+    ];
+    for (case, reply, check, logged) in rows {
+        let mut day = Day::new();
+        *day.round.lock().unwrap() = Some(Ok(reply));
+        let outputs = day.turn_with_files("/grilling", &[], &[], ASKING);
+        day.pass(outputs);
+
+        let rounds = day.rounds();
+        assert_eq!(rounds.len(), 1, "{case}");
+        check(&rounds[0]);
+        let lines = day
+            .events()
+            .into_iter()
+            .filter(|e| e.starts_with("round of"));
+        assert_eq!(lines.count(), usize::from(logged), "{case}");
+        let problems = day.recorder.logs.lock().unwrap().clone();
+        let failed = matches!(rounds[0].status, RoundStatus::Failed { .. });
+        assert_eq!(problems.len(), usize::from(failed), "{case}: {problems:?}");
+    }
+}
