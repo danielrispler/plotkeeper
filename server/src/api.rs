@@ -7,6 +7,7 @@ use crate::{App, answer as server_answer, stop_rules};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
 use std::sync::Arc;
+use studio_understanding::FormAnswers;
 
 /// Why a command did not answer.
 #[derive(Debug)]
@@ -426,6 +427,34 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
             app,
             arg(a, "session")?,
             &arg::<String>(a, "text")?,
+        )),
+        "rounds" => out(crate::rounds(app, &arg::<String>(a, "session")?)),
+        "round_reply" => res(crate::round_reply(
+            app,
+            &arg::<String>(a, "session")?,
+            &arg::<String>(a, "turn")?,
+            &FormAnswers {
+                picks: arg(a, "picks")?,
+                note: arg(a, "note")?,
+            },
+        )),
+        "round_copied" => res(crate::round_copied(
+            app,
+            &arg::<String>(a, "session")?,
+            &arg::<String>(a, "turn")?,
+            &FormAnswers {
+                picks: arg(a, "picks")?,
+                note: arg(a, "note")?,
+            },
+        )),
+        "round_send" => res(crate::round_send(
+            app,
+            arg(a, "session")?,
+            &arg::<String>(a, "turn")?,
+            &FormAnswers {
+                picks: arg(a, "picks")?,
+                note: arg(a, "note")?,
+            },
         )),
         "open_in_editor" => res(crate::switchboard::open_in_editor(
             app,

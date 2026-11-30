@@ -8,8 +8,9 @@
 //! jobs in order themselves.
 
 use crate::{
-    CardStore, CardWriter, Round, RoundStatus, StoredSummary, SummarySetup, millis, turn_facts,
-    write_design, write_goal, write_name, write_round, write_summary,
+    CardStore, CardWriter, Round, RoundStatus, StoredSummary, SummarySetup, millis,
+    rounds::{read_prompts, replace_open},
+    turn_facts, write_design, write_goal, write_name, write_round, write_summary,
 };
 use std::{
     collections::{HashMap, VecDeque},
@@ -178,6 +179,29 @@ impl TurnWriting {
         let state = self.state.clone();
         let id = request.session_id.clone();
         self.queue(id, Box::new(move || state.write_round(&request, round)));
+    }
+
+    /// Daniel's prompt arrived in session `session_id`: its open round is read against it, on its queue, after the
+    /// round's own job.
+    pub fn prompted(&self, session_id: String) {
+        let rounds = self.state.store.lock().unwrap();
+        let open = (rounds.rounds(&session_id).iter())
+            .any(|r| matches!(r.status, RoundStatus::Open | RoundStatus::Extracting));
+        drop(rounds);
+        if open {
+            let state = self.state.clone();
+            let id = session_id.clone();
+            self.queue(session_id, Box::new(move || state.read_prompts(&id)));
+        }
+    }
+
+    /// The event log's replay at start is done (spec #967, "Rounds and replies"): each open round whose session had a
+    /// prompt of Daniel's after it, which a replay raises no `Prompted` for, is read against it.
+    pub fn replayed(&self) {
+        let sessions = self.state.store.lock().unwrap().sessions_with_open_rounds();
+        for session in sessions {
+            self.state.read_prompts(&session);
+        }
     }
 
     /// Turns summaries on or off, as the writer's calls are (spec #320, "The Test gate"): with them off, a turn gets no
@@ -372,8 +396,30 @@ impl State {
         let round = write_round(&self.store, &*self.writer, &setup, request, round, |l| {
             self.effects.log(l);
         });
-        if round.status == RoundStatus::Open {
+        if round.status != RoundStatus::Open {
+            return;
+        }
+        // It replaces the session's open round, and a prompt of Daniel's that came while it was written answers it.
+        let replaced = replace_open(&mut self.store.lock().unwrap(), &round);
+        if let Err(e) = replaced {
+            self.effects.log(e);
+        }
+        self.read_prompts(&request.session_id);
+        let store = self.store.lock().unwrap();
+        let open = (store.rounds(&request.session_id).iter())
+            .any(|r| r.turn == request.id && r.status == RoundStatus::Open);
+        drop(store);
+        if open {
             (self.effects).round(&request.session_id, &request.id, round.questions.len());
+        }
+    }
+
+    /// Reads session `id`'s open rounds against Daniel's prompts after them.
+    fn read_prompts(&self, id: &str) {
+        if let Some(session) = self.present(id)
+            && let Err(e) = read_prompts(&mut self.store.lock().unwrap(), &session)
+        {
+            self.effects.log(e);
         }
     }
 

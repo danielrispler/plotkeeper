@@ -381,6 +381,50 @@ fn the_sample_of_the_rounds_loads_with_its_values() {
     }
 }
 
+/// Ticket #976: `rounds.json` once a round keeps the form's answers that made its copied reply (`copied_form`) and an
+/// answer keeps its note. `full-5/` holds that file alone; `full-4/`, with neither, reads with none.
+// @law: old-stored-files-load
+#[test]
+fn the_sample_of_the_rounds_with_the_copied_form_and_a_note_loads_with_its_values() {
+    let stored = |sample: &str| {
+        let from = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/stored")
+            .join(sample)
+            .join("rounds.json");
+        let data = tempfile::tempdir().unwrap();
+        fs::copy(&from, data.path().join("rounds.json")).expect("the sample's `rounds.json`");
+        let store = CardStore::open(data.path().join("cards-v2.json")).expect("the sample loads");
+        store.rounds("sess-1").to_vec()
+    };
+
+    let [answered, open] = &stored("full-5")[..] else {
+        panic!("two rounds")
+    };
+    let answer = answered.answer.as_ref().unwrap();
+    assert_eq!(
+        (answer.source, answer.note.as_deref()),
+        (AnswerSource::Form, Some("Then go on."))
+    );
+    let form = answered.copied_form.as_ref().unwrap();
+    assert_eq!(form.picks, [Pick::Option { option: 1 }]);
+    assert_eq!(form.note.as_deref(), Some("Then go on."));
+    assert_eq!(open.status, RoundStatus::Open);
+    assert_eq!(open.copied.as_deref(), Some("1. Yes, \"as is\"."));
+    let own = Pick::Own {
+        text: "Yes, \"as is\".".into(),
+    };
+    assert_eq!(
+        open.copied_form.as_ref().map(|f| &f.picks[..]),
+        Some(&[own][..])
+    );
+    assert_eq!(open.copied_form.as_ref().unwrap().note, None);
+
+    for round in stored("full-4") {
+        assert_eq!(round.copied_form, None);
+        assert_eq!(round.answer.and_then(|a| a.note), None);
+    }
+}
+
 /// How many rounds the frozen sample folder `sample` holds for `sess-1`.
 fn open_sample_rounds(sample: &str) -> usize {
     let (_data, store) = open(sample);

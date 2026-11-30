@@ -894,7 +894,10 @@ fn the_fixtures_checks_are_the_same_live_as_replayed_and_raise_no_guess_or_card(
     let raised = |o: &&Output| {
         !matches!(
             o,
-            Output::Version { .. } | Output::YourTurn { .. } | Output::Name(_)
+            Output::Version { .. }
+                | Output::YourTurn { .. }
+                | Output::Name(_)
+                | Output::Prompted { .. }
         )
     };
     assert_eq!(outputs.iter().filter(raised).count(), 0);

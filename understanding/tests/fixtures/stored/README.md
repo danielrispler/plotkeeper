@@ -31,6 +31,11 @@ reply; closed, with a question answered in the terminal, a dropped option and th
 answered by the terminal's rules; open). The store reads the other files as missing; the older samples, with no
 `rounds.json`, read with no rounds.
 
+`full-5/` holds one file, `rounds.json`, as written once a round keeps the form's answers that made its copied reply
+(`copied_form`, its picks and note) and an answer keeps the round's note (#976): two rounds of one session, one answered from
+the form with its note, one open with a copied reply. The store reads the other files as missing; `full-4/`, with neither
+field, reads with none.
+
 `pr-brief-v4/` holds a stored PR brief and a stored part catch-up as written once chapters carry a gist (#397): `gist` and its
 `gist_flags` on a Core chapter, an empty gist on a chapter of no Core part. `understanding/tests/pr_brief.rs` loads them beside
 `pr-brief-v3/`, whose replies and stored briefs have no gist and still read.

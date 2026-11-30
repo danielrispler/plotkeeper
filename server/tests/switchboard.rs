@@ -21,7 +21,10 @@ use studio_server::{
     switchboard::{Platform, Switchboard},
 };
 use studio_test_support::{Behaviour, calls, fake};
-use studio_understanding::{CardStore, Effects, FakeWriter, RiskNotes};
+use studio_understanding::{
+    AnswerSource, CardStore, Effects, FakeWriter, Pick, RiskNotes, Round, RoundOption,
+    RoundQuestion, RoundStatus,
+};
 
 struct NoEffects;
 
@@ -1223,4 +1226,91 @@ fn an_hc_send_past_its_deadline_is_a_failed_send() {
         sent,
         Err("Herdr didn't take the reply: ran past 300ms".to_string())
     );
+}
+
+// Round send (spec #967, "Rounds and replies"; ticket #976): the form's reply sent with `send`, and the round recorded.
+
+/// The turn of the round `open_round` keeps.
+const ROUND_TURN: &str = "s1@1793261200000";
+
+/// Keeps an open round of session `s1` in `app`'s store: Q6 with two options, then a question with no label.
+fn open_round(app: &App) {
+    let question = |label: Option<&str>, text: &str, options: &[&str]| RoundQuestion {
+        label: label.map(Into::into),
+        question: text.into(),
+        recommendation: None,
+        options: (options.iter())
+            .map(|name| RoundOption {
+                name: (*name).into(),
+                hint: String::new(),
+                quote: String::new(),
+            })
+            .collect(),
+        terminal: false,
+        dropped: 0,
+    };
+    let round = Round {
+        session_id: "s1".into(),
+        turn: ROUND_TURN.into(),
+        status: RoundStatus::Open,
+        questions: vec![
+            question(Some("Q6"), "Now or later?", &["Now", "Later"]),
+            question(None, "Anything else?", &[]),
+        ],
+        accept_all: true,
+        answer: None,
+        copied: None,
+        copied_form: None,
+        added_at: 1_793_261_200_000,
+    };
+    app.cards().put_round(round).unwrap();
+}
+
+/// The form's answers `round_send` is given: Later, and Daniel's own words with a quote and a newline.
+fn sent_form() -> Value {
+    json!({ "session": "s1", "turn": ROUND_TURN, "note": null, "picks": [
+        { "kind": "option", "option": 1 },
+        { "kind": "own", "text": "Keep \"it\",\nas is." },
+    ]})
+}
+
+/// Send records the round answered by the form the moment `hc send` succeeds; a refused or failed send leaves it open,
+/// with nothing copied.
+// @law: switchboard-runs-fixed-programs
+#[test]
+fn a_round_send_records_the_round_answered_by_the_form_only_when_the_send_succeeds() {
+    for row in send_rows().into_iter().filter(|r| r.hc.is_some()) {
+        let world = send_world(&row);
+        open_round(&world.app);
+
+        let sent = called(&world.app, "round_send", sent_form());
+
+        let reply = "Q6: Later\n2. Keep \"it\",\nas is.";
+        let sends: Vec<Vec<String>> = (args(&world.hc).into_iter())
+            .filter(|call| call.first().is_some_and(|c| c == "send"))
+            .collect();
+        let round = world.app.cards().rounds("s1")[0].clone();
+        match row.refused {
+            None => {
+                assert_eq!(sent, Ok(Value::Null), "{}", row.name);
+                let typed = ["send", HC_TERMINAL, "--", reply]
+                    .map(String::from)
+                    .to_vec();
+                assert_eq!(sends, [typed], "{}", row.name);
+                assert_eq!(round.status, RoundStatus::Answered, "{}", row.name);
+                let answer = round.answer.expect("an answer");
+                assert_eq!(answer.source, AnswerSource::Form, "{}", row.name);
+                let own = Pick::Own {
+                    text: "Keep \"it\",\nas is.".into(),
+                };
+                assert_eq!(answer.picks, [Pick::Option { option: 1 }, own]);
+            }
+            Some(reason) => {
+                assert_eq!(sent, Err(reason.to_string()), "{}", row.name);
+                assert_eq!(sends, Vec::<Vec<String>>::new(), "{}", row.name);
+                assert_eq!(round.status, RoundStatus::Open, "{}", row.name);
+                assert_eq!((round.answer, round.copied), (None, None), "{}", row.name);
+            }
+        }
+    }
 }

@@ -26,9 +26,9 @@ use studio_core::{
 };
 use studio_test_support::git;
 use studio_understanding::{
-    CardStore, CardWriter, Core, Effects, FakeWriter, Fingerprints, Round, RoundStatus,
-    StoredSummary, SummarySetup, TurnSummary, TurnWriting, Writer, diff_turn, fingerprint_changes,
-    found_files, worktree_root,
+    AnswerSource, CardStore, CardWriter, Core, Effects, FakeWriter, Fingerprints, FormAnswers,
+    Pick, Round, RoundAnswer, RoundStatus, StoredSummary, SummarySetup, TurnSummary, TurnWriting,
+    Writer, answer_by_form, copy_reply, diff_turn, fingerprint_changes, found_files, worktree_root,
 };
 
 /// What the callback and the writer were told, in order, as short lines.
@@ -241,6 +241,7 @@ impl Day {
                 Output::Summary(request) => self.writing.summary(request),
                 Output::Name(request) => self.writing.name(request),
                 Output::Round(request) => self.writing.round(request),
+                Output::Prompted { session_id } => self.writing.prompted(session_id),
                 _ => {}
             }
         }
@@ -1491,4 +1492,328 @@ fn rounds_reload_after_a_restart_and_one_left_extracting_reads_as_failed() {
     };
     assert_eq!(reason, "plotkeeper stopped before the round was read");
     assert_eq!(after[1].turn, before[1].turn);
+}
+
+/// A reply of four questions: Q6 with options, Q7 open, Q8, and one with no label and a recommendation.
+const MIXED: &str = "Three things left.\n\n**Q6 - Where do rounds live?**\n- (a) in the store, per session\n\
+- (b) in memory only\n\n**Q7 - Which writer extracts them?**\n\n**Q8 - Should a reply be typed or pasted?**\n\n\
+Is the note last? I'd say: Yes, last.";
+
+/// The writer's round on `MIXED`.
+fn mixed_round() -> String {
+    json!({"questions": [
+        {"label": "Q6", "ask": "Where do rounds live?", "recommendation": null, "options": [
+            {"name": "The store", "hint": "kept per session", "quote": "(a) in the store, per session"},
+            {"name": "Memory", "hint": "lost at restart", "quote": "(b) in memory only"}]},
+        {"label": "Q7", "ask": "Which writer extracts them?", "recommendation": null, "options": []},
+        {"label": "Q8", "ask": "Should a reply be typed or pasted?", "recommendation": null, "options": []},
+        {"label": null, "ask": "Is the note last?", "recommendation": "Yes, last.", "options": []}
+    ]})
+    .to_string()
+}
+
+impl Day {
+    /// A grilling turn that ends on `MIXED`, its round written; returns the stored round.
+    fn mixed(&mut self) -> Round {
+        self.mixed_after(&[])
+    }
+
+    /// `mixed`, its turn taking `steps` first.
+    fn mixed_after(&mut self, steps: &[(&str, Value)]) -> Round {
+        *self.round.lock().unwrap() = Some(Ok(mixed_round()));
+        let outputs = self.turn_with_files("/grilling", steps, &[], MIXED);
+        self.pass(outputs);
+        self.rounds().pop().expect("a round")
+    }
+}
+
+/// The form's answers on `MIXED`: an option picked, Daniel's own words with quotes and a newline, a question skipped,
+/// the recommendation taken, and a note.
+fn mixed_form() -> FormAnswers {
+    FormAnswers {
+        picks: vec![
+            Pick::Option { option: 1 },
+            Pick::Own {
+                text: "Keep \"rounds.json\", it's 'fine'.\nNo second file.".into(),
+            },
+            Pick::Skipped,
+            Pick::Recommended,
+        ],
+        note: Some("Thanks.".into()),
+    }
+}
+
+/// The reply as `mixed_form` sends it.
+const MIXED_REPLY: &str =
+    "Q6: Memory\nQ7: Keep \"rounds.json\", it's 'fine'.\nNo second file.\n4. Yes, last.\nThanks.";
+
+/// Spec #967, Q11 and Q31: the reply is one line per answered question, by the agent's label or else its position, a
+/// picked option by its name, Daniel's own words as typed, the recommendation in the agent's words, a skipped question
+/// left out, and the note last.
+#[test]
+fn a_mixed_rounds_reply_is_one_labelled_line_per_answered_question_with_the_free_text_as_typed() {
+    let mut day = Day::new();
+    let round = day.mixed();
+    assert_eq!(round.status, RoundStatus::Open);
+
+    assert_eq!(round.reply(&mixed_form()).as_deref(), Ok(MIXED_REPLY));
+    let all_skipped = FormAnswers::default();
+    assert_eq!(round.reply(&all_skipped).as_deref(), Ok(""));
+    let no_such_option = FormAnswers {
+        picks: vec![Pick::Option { option: 2 }],
+        note: None,
+    };
+    assert!(round.reply(&no_such_option).is_err());
+}
+
+impl Day {
+    /// Daniel's prompt `text`, passed to Turn writing.
+    fn prompt(&mut self, text: &str) {
+        self.turns += 1;
+        let prompt = json!({ "prompt": text, "prompt_id": format!("p{}", self.turns) });
+        let outputs = self.event("UserPromptSubmit", prompt);
+        self.pass(outputs);
+    }
+}
+
+/// A case of `the_next_prompt_records_how_the_open_round_was_answered`.
+struct PromptCase {
+    case: &'static str,
+    /// Whether the page copied `MIXED_REPLY` first.
+    copied: bool,
+    /// Whether the round's turn started worker `w1`, whose wake-up `prompt` is.
+    woken: bool,
+    prompt: String,
+    status: RoundStatus,
+    source: AnswerSource,
+    picks: Vec<Pick>,
+    raw: Option<&'static str>,
+}
+
+/// The cases of `the_next_prompt_records_how_the_open_round_was_answered`.
+fn prompt_cases() -> Vec<PromptCase> {
+    let own = |text: &str| Pick::Own { text: text.into() };
+    let rules = |case, copied, prompt: &str, picks| PromptCase {
+        case,
+        copied,
+        woken: false,
+        prompt: prompt.into(),
+        status: RoundStatus::Answered,
+        source: AnswerSource::TerminalRules,
+        picks,
+        raw: None,
+    };
+    let form = |case, prompt: String| PromptCase {
+        prompt,
+        source: AnswerSource::Form,
+        picks: mixed_form().picks,
+        ..rules(case, true, "", Vec::new())
+    };
+    let skipped = || Pick::Skipped;
+    vec![
+        form(
+            "the copied reply, pasted",
+            format!("<pasted_content id=\"3\">{MIXED_REPLY}</pasted_content id=\"3\">"),
+        ),
+        form(
+            "the copied reply, sent by Herdr with its line ends and outer whitespace",
+            format!(
+                "<hc from=\"t12\">\n  {}  \n</hc>",
+                MIXED_REPLY.replace('\n', "\r\n")
+            ),
+        ),
+        rules(
+            "the copied reply, edited",
+            true,
+            "Q6: The store",
+            vec![Pick::Option { option: 0 }, skipped(), skipped(), skipped()],
+        ),
+        rules(
+            "go with your recommendations",
+            false,
+            "Go with your recommendations.",
+            vec![Pick::Recommended; 4],
+        ),
+        rules(
+            "lines by label and position, a line going on, and a recommendation",
+            false,
+            "Q6: (b)\nq7: Keep it,\nas is.\n4. yes",
+            vec![
+                own("(b)"),
+                own("Keep it,\nas is."),
+                skipped(),
+                Pick::Recommended,
+            ],
+        ),
+        PromptCase {
+            status: RoundStatus::Closed,
+            source: AnswerSource::TerminalRaw,
+            raw: Some("Let me think about it first."),
+            ..rules(
+                "free text",
+                false,
+                "Let me think about it first.",
+                Vec::new(),
+            )
+        },
+        // As the core's block (#974): any next prompt closes the round, and a wake-up is not Daniel's answer.
+        PromptCase {
+            woken: true,
+            status: RoundStatus::Closed,
+            ..rules(
+                "a worker's wake-up",
+                false,
+                "<task-notification><task-id>w1</task-id><status>completed</status></task-notification>",
+                Vec::new(),
+            )
+        },
+    ]
+}
+
+/// Spec #967, Q6 and Q17: the prompt after a round records how it was answered. The copied reply, once paste and Herdr
+/// tags, line ends and outer whitespace are gone, records the form's answers; anything else goes through the rules:
+/// "go with your recommendations", lines by label or position, else the raw text, which closes the round.
+#[test]
+fn the_next_prompt_records_how_the_open_round_was_answered() {
+    for row in prompt_cases() {
+        let case = row.case;
+        let mut day = Day::new();
+        let round = if row.woken {
+            day.mixed_after(&[("PostToolUse", spawn_child("w1", "Look into it", false))])
+        } else {
+            day.mixed()
+        };
+        if row.copied {
+            let copied = copy_reply(
+                &mut day.store.lock().unwrap(),
+                "s1",
+                &round.turn,
+                &mixed_form(),
+            );
+            assert_eq!(copied.as_deref(), Ok(MIXED_REPLY), "{case}");
+        }
+        day.prompt(&row.prompt);
+
+        let round = day.rounds().pop().unwrap();
+        assert_eq!(round.status, row.status, "{case}");
+        let note = (row.source == AnswerSource::Form).then(|| "Thanks.".to_string());
+        let answer = RoundAnswer {
+            source: row.source,
+            picks: row.picks,
+            raw: row.raw.map(Into::into),
+            note,
+        };
+        assert_eq!(round.answer, (!row.woken).then_some(answer), "{case}");
+    }
+}
+
+/// Spec #967, H1: Send records the round by the form the moment `hc send` succeeds, and the sent prompt that follows
+/// doesn't record it again. A sent prompt read before the send returns, while its reply is kept as copied, records the
+/// form's answers, and the send's own record then leaves them be.
+#[test]
+fn a_sent_round_is_recorded_once_by_the_form_whichever_comes_first() {
+    let sent = format!("<hc from=\"t12\">{MIXED_REPLY}</hc>");
+    let expected = RoundAnswer {
+        source: AnswerSource::Form,
+        picks: mixed_form().picks,
+        raw: None,
+        note: Some("Thanks.".into()),
+    };
+    for prompt_first in [false, true] {
+        let mut day = Day::new();
+        let turn = day.mixed().turn;
+        let copied = copy_reply(&mut day.store.lock().unwrap(), "s1", &turn, &mixed_form());
+        assert_eq!(copied.as_deref(), Ok(MIXED_REPLY));
+        let record =
+            |day: &Day| answer_by_form(&mut day.store.lock().unwrap(), "s1", &turn, &mixed_form());
+        if prompt_first {
+            day.prompt(&sent);
+            assert_eq!(record(&day), Ok(()), "prompt first");
+        } else {
+            assert_eq!(record(&day), Ok(()), "send first");
+            day.prompt(&sent);
+        }
+
+        let round = day.rounds().pop().unwrap();
+        assert_eq!(
+            round.status,
+            RoundStatus::Answered,
+            "prompt first: {prompt_first}"
+        );
+        assert_eq!(
+            round.answer.as_ref(),
+            Some(&expected),
+            "prompt first: {prompt_first}"
+        );
+    }
+}
+
+/// Spec #967, "Rounds and replies": a prompt typed while plotkeeper was down is replayed at start, which raises no
+/// output, so once the replay is done each open round with a later prompt of Daniel's is read against it.
+#[test]
+fn a_round_whose_answering_prompt_was_replayed_is_read_at_start() {
+    let mut day = Day::new();
+    let open = day.mixed();
+    day.at = (day.at + 1).max(now_ms());
+    let line = json!({"session_id": "s1", "hook_event_name": "UserPromptSubmit", "cwd": day.repo,
+        "studio_received_ms": day.at, "prompt": "go with your recommendations", "prompt_id": "p9"});
+    day.core.lock().unwrap().replay(&line.to_string());
+    assert_eq!(day.rounds().pop().unwrap().status, RoundStatus::Open);
+
+    day.writing.replayed();
+
+    let round = day.rounds().pop().unwrap();
+    assert_eq!(
+        (&round.turn, &round.status),
+        (&open.turn, &RoundStatus::Answered)
+    );
+    let answer = round.answer.unwrap();
+    assert_eq!(answer.source, AnswerSource::TerminalRules);
+    assert_eq!(answer.picks, vec![Pick::Recommended; 4]);
+}
+
+/// Spec #967, Q18: a round is closed by the session's next prompt or by a newer round. A round written after Daniel's
+/// next prompt already came is read against it at once, and logs no line; a newer round closes an open one unanswered.
+#[test]
+fn a_round_written_after_the_next_prompt_is_read_at_once_and_a_newer_round_closes_the_open_one() {
+    let mut day = Day::new();
+    *day.round.lock().unwrap() = Some(Ok(mixed_round()));
+    let first = day.turn_with_files("/grilling", &[], &[], MIXED);
+    let second = day.turn_with_files("Q6: Memory", &[], &[], MIXED);
+    day.pass(first);
+    day.pass(second);
+
+    let [answered, open] = &day.rounds()[..] else {
+        panic!("two rounds: {:?}", day.rounds())
+    };
+    assert_eq!(answered.status, RoundStatus::Answered);
+    let picks = &answered.answer.as_ref().unwrap().picks;
+    assert_eq!(picks[0], Pick::Option { option: 1 });
+    assert_eq!(open.status, RoundStatus::Open);
+    let lines: Vec<_> = (day.events().into_iter())
+        .filter(|e| e.starts_with("round of"))
+        .collect();
+    assert_eq!(
+        lines,
+        [format!("round of s1 at {}: 4 questions", open.turn)]
+    );
+
+    let newer = RoundRequest {
+        session_id: "s1".into(),
+        id: format!("s1@{}", now_ms() + 1000),
+        reply: MIXED.into(),
+    };
+    day.pass(vec![Output::Round(newer)]);
+
+    let rounds = day.rounds();
+    let statuses: Vec<_> = rounds.iter().map(|r| r.status.clone()).collect();
+    assert_eq!(
+        statuses,
+        [
+            RoundStatus::Answered,
+            RoundStatus::Closed,
+            RoundStatus::Open
+        ]
+    );
+    assert_eq!(rounds[1].answer, None);
 }

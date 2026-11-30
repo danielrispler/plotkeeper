@@ -10,7 +10,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{process::Command, sync::Mutex};
-use studio_core::RoundRequest;
+use studio_core::{RoundRequest, Session, prompt_text};
 
 /// One turn's questions, as the store keeps them.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -32,6 +32,9 @@ pub struct Round {
     /// The reply the page copied for him to paste, which his next prompt is compared with.
     #[serde(default)]
     pub copied: Option<String>,
+    /// The form's answers that made `copied`, which a prompt equal to it records.
+    #[serde(default)]
+    pub copied_form: Option<FormAnswers>,
     /// When it was asked for, in Unix milliseconds.
     pub added_at: u64,
 }
@@ -91,6 +94,19 @@ pub struct RoundAnswer {
     /// The prompt's text, kept whole when the rules could not read it (`AnswerSource::TerminalRaw`).
     #[serde(default)]
     pub raw: Option<String>,
+    /// The round's note, which the reply ends with.
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+/// What the page's form holds for a round: one pick per question, in the round's order (a missing one is skipped), and a
+/// note.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct FormAnswers {
+    #[serde(default)]
+    pub picks: Vec<Pick>,
+    #[serde(default)]
+    pub note: Option<String>,
 }
 
 /// Where an answer came from.
@@ -133,9 +149,298 @@ impl Round {
             accept_all: false,
             answer: None,
             copied: None,
+            copied_form: None,
             added_at: at,
         }
     }
+
+    /// The reply `form` sends (spec #967, Q11): one line per answered question, its agent's label (`Q6: `) or else its
+    /// position (`2. `) first; a picked option by its name, the recommendation in the agent's words, Daniel's own text
+    /// as typed, newlines kept; a skipped question left out; the note last. Send and Copy & Jump both send it.
+    pub fn reply(&self, form: &FormAnswers) -> Result<String, String> {
+        if form.picks.len() > self.questions.len() {
+            return Err("The form has more answers than the round has questions".into());
+        }
+        let mut lines = Vec::new();
+        for (at, (question, pick)) in self.questions.iter().zip(&form.picks).enumerate() {
+            let answer = match pick {
+                Pick::Skipped => continue,
+                Pick::Own { text } if text.trim().is_empty() => continue,
+                Pick::Own { text } => text.as_str(),
+                Pick::Recommended => (question.recommendation.as_deref()).unwrap_or(RECOMMENDED),
+                Pick::Option { option } => match question.options.get(*option) {
+                    Some(option) => &option.name,
+                    None => return Err(format!("Question {} has no option {option}", at + 1)),
+                },
+            };
+            lines.push(format!("{}{answer}", key(question, at)));
+        }
+        lines.extend(
+            form.note
+                .as_deref()
+                .filter(|n| !n.trim().is_empty())
+                .map(str::to_owned),
+        );
+        Ok(lines.join("\n"))
+    }
+}
+
+impl Round {
+    /// Reads Daniel's prompt `text`, the first after it (spec #967, Q6 and Q17): the reply the page copied, once both
+    /// are normalised (`normalised`), records the form's answers; else the rules read it, and what they can't read is
+    /// kept raw and closes it. A prompt whose text is lost, as a saved state's are, closes it with no answer.
+    fn read(&mut self, text: &str) {
+        let copied = (self.copied.as_deref()).filter(|c| normalised(c) == normalised(text));
+        let answer = match (copied, &self.copied_form) {
+            _ if text.trim().is_empty() => None,
+            (Some(_), Some(form)) => Some(RoundAnswer {
+                source: AnswerSource::Form,
+                picks: form.picks.clone(),
+                raw: None,
+                note: form.note.clone(),
+            }),
+            _ => Some(self.by_rules(prompt_text(text).trim())),
+        };
+        let read = answer
+            .as_ref()
+            .is_some_and(|a| a.source != AnswerSource::TerminalRaw);
+        self.status = if read {
+            RoundStatus::Answered
+        } else {
+            RoundStatus::Closed
+        };
+        self.answer = answer;
+    }
+
+    /// Q6's rules on a typed reply, with no model: "yes", "all" or "go with your recommendations" takes every
+    /// recommendation; else each line that starts with a question's label (`Q6:`) or position (`2.`) answers it, and the
+    /// lines after it, up to the next such line, go on its answer; text before the first is the note. A reply with no
+    /// such line is kept raw.
+    fn by_rules(&self, typed: &str) -> RoundAnswer {
+        let answer = |source, picks, raw, note| RoundAnswer {
+            source,
+            picks,
+            raw,
+            note,
+        };
+        let all = typed.trim_end_matches(['.', '!']).to_lowercase();
+        if ALL.contains(&all.as_str()) {
+            let picks = vec![Pick::Recommended; self.questions.len()];
+            return answer(AnswerSource::TerminalRules, picks, None, None);
+        }
+        let mut lines: Vec<Option<String>> = vec![None; self.questions.len()];
+        let (mut current, mut note) = (None, Vec::new());
+        for line in typed.lines() {
+            match self.keyed(line) {
+                Some((at, rest)) => {
+                    lines[at] = Some(rest.to_owned());
+                    current = Some(at);
+                }
+                None => match current.and_then(|at| lines[at].as_mut()) {
+                    Some(text) => {
+                        text.push('\n');
+                        text.push_str(line);
+                    }
+                    None => note.push(line),
+                },
+            }
+        }
+        if current.is_none() {
+            return answer(
+                AnswerSource::TerminalRaw,
+                Vec::new(),
+                Some(typed.into()),
+                None,
+            );
+        }
+        let picks = (self.questions.iter().zip(lines))
+            .map(|(question, line)| line.map_or(Pick::Skipped, |line| pick(question, line.trim())))
+            .collect();
+        let note = note.join("\n").trim().to_owned();
+        let note = (!note.is_empty()).then_some(note);
+        answer(AnswerSource::TerminalRules, picks, None, note)
+    }
+
+    /// The question `line` answers, by its label or position followed by `:`, `.` or `)`, and the rest of the line.
+    fn keyed<'l>(&self, line: &'l str) -> Option<(usize, &'l str)> {
+        let line = line.trim_start();
+        self.questions
+            .iter()
+            .enumerate()
+            .find_map(|(at, question)| {
+                let key = key(question, at);
+                let key = key.trim_end().trim_end_matches([':', '.']);
+                let head = line.get(..key.len())?;
+                let rest = line[key.len()..].strip_prefix([':', '.', ')'])?;
+                head.eq_ignore_ascii_case(key)
+                    .then(|| (at, rest.trim_start()))
+            })
+    }
+}
+
+/// What a typed reply says to take every recommendation, lower-cased and without its closing `.` or `!`.
+const ALL: [&str; 4] = [
+    "yes",
+    "all",
+    "go with your recommendations",
+    "go with your recommendation",
+];
+
+/// The pick a typed line's `text` makes for `question`: an option by its name, the recommendation by its words, "yes"
+/// or "recommended", nothing when empty, else Daniel's own words.
+fn pick(question: &RoundQuestion, text: &str) -> Pick {
+    if text.is_empty() {
+        return Pick::Skipped;
+    }
+    let option = (question.options.iter()).position(|o| o.name.eq_ignore_ascii_case(text));
+    if let Some(option) = option {
+        return Pick::Option { option };
+    }
+    let said = text.trim_end_matches(['.', '!']).to_lowercase();
+    let recommended = question.recommendation.as_deref().map(str::trim);
+    if recommended == Some(text)
+        || said == RECOMMENDED
+        || (recommended.is_some() && ["yes", "recommended"].contains(&said.as_str()))
+    {
+        return Pick::Recommended;
+    }
+    Pick::Own { text: text.into() }
+}
+
+/// A prompt as the copied reply is compared with it: without its paste and Herdr tags, each line without its line end
+/// and trailing whitespace, and the whole without its outer whitespace.
+fn normalised(text: &str) -> String {
+    let text = prompt_text(text);
+    let lines: Vec<&str> = text.lines().map(str::trim_end).collect();
+    lines.join("\n").trim().to_owned()
+}
+
+/// When the hook received the `Stop` of round turn `turn` (`RoundRequest::id`, `<session>@<ms>`).
+fn turn_time(turn: &str) -> u64 {
+    let at = turn.rsplit_once('@').and_then(|(_, at)| at.parse().ok());
+    at.unwrap_or_default()
+}
+
+/// Reads each open round of `session` in `store` against the first prompt after its turn, when one has come: Daniel's
+/// answers it, and a wake-up, which is not his, closes it unanswered, as the core's block closes on either (#974).
+pub(crate) fn read_prompts(store: &mut CardStore, session: &Session) -> Result<(), String> {
+    let rounds = store.rounds(&session.agent.id).iter();
+    let open: Vec<Round> = rounds
+        .filter(|r| r.status == RoundStatus::Open)
+        .cloned()
+        .collect();
+    for mut round in open {
+        let after = turn_time(&round.turn);
+        let Some(prompt) = session.prompts.iter().find(|p| p.at > after) else {
+            continue;
+        };
+        if prompt.sender.is_daniels() {
+            round.read(&prompt.text);
+        } else {
+            round.status = RoundStatus::Closed;
+        }
+        let turn = round.turn.clone();
+        (store.put_round(round)).map_err(|e| format!("save the round of {turn}: {e}"))?;
+    }
+    Ok(())
+}
+
+/// Closes each open round of `newer`'s session asked before it, unanswered: `newer` replaces it.
+pub(crate) fn replace_open(store: &mut CardStore, newer: &Round) -> Result<(), String> {
+    let older = (store.rounds(&newer.session_id).iter())
+        .filter(|r| r.status == RoundStatus::Open && turn_time(&r.turn) < turn_time(&newer.turn));
+    let older: Vec<Round> = older.cloned().collect();
+    for mut round in older {
+        round.status = RoundStatus::Closed;
+        let turn = round.turn.clone();
+        (store.put_round(round)).map_err(|e| format!("save the round of {turn}: {e}"))?;
+    }
+    Ok(())
+}
+
+/// Round `turn` of session `session` in `store` while it is open, or why not.
+fn open_round(store: &CardStore, session: &str, turn: &str) -> Result<Round, String> {
+    let round = (store.rounds(session).iter()).find(|r| r.turn == turn);
+    match round {
+        Some(round) if round.status == RoundStatus::Open => Ok(round.clone()),
+        Some(_) => Err("This round is no longer open".into()),
+        None => Err("No such round".into()),
+    }
+}
+
+/// The reply `form` makes for open round `turn` of session `session`, kept in `store` as the one the page copied, so the
+/// prompt Daniel pastes it into records the form's answers.
+pub fn copy_reply(
+    store: &mut CardStore,
+    session: &str,
+    turn: &str,
+    form: &FormAnswers,
+) -> Result<String, String> {
+    let mut round = open_round(store, session, turn)?;
+    let reply = round.reply(form)?;
+    round.copied = Some(reply.clone());
+    round.copied_form = Some(form.clone());
+    store
+        .put_round(round)
+        .map_err(|e| format!("save the round: {e}"))?;
+    Ok(reply)
+}
+
+/// Records open round `turn` of session `session` in `store` answered by `form` (source: form), as Send does once
+/// `hc send` succeeded. A round the sent prompt already recorded by the form is left as it is.
+pub fn answer_by_form(
+    store: &mut CardStore,
+    session: &str,
+    turn: &str,
+    form: &FormAnswers,
+) -> Result<(), String> {
+    let mut round = match open_round(store, session, turn) {
+        Ok(round) => round,
+        Err(_)
+            if store
+                .rounds(session)
+                .iter()
+                .any(|r| r.turn == turn && by_form(r)) =>
+        {
+            return Ok(());
+        }
+        Err(e) => return Err(e),
+    };
+    round.status = RoundStatus::Answered;
+    round.answer = Some(RoundAnswer {
+        source: AnswerSource::Form,
+        picks: form.picks.clone(),
+        raw: None,
+        note: form.note.clone(),
+    });
+    store
+        .put_round(round)
+        .map_err(|e| format!("save the round: {e}"))
+}
+
+/// Whether `round` is answered by the page's form.
+fn by_form(round: &Round) -> bool {
+    round
+        .answer
+        .as_ref()
+        .is_some_and(|a| a.source == AnswerSource::Form)
+}
+
+/// How the reply names the recommendation of a question that has none in the agent's words.
+const RECOMMENDED: &str = "your recommendation";
+
+/// What a reply's line for `question`, at `at` in its round, starts with: its label and `: `, or else its position and
+/// `. `.
+fn key(question: &RoundQuestion, at: usize) -> String {
+    match question.label.as_deref().map(label) {
+        Some(label) => format!("{label}: "),
+        None => format!("{}. ", at + 1),
+    }
+}
+
+/// An agent's label without the `:` or `.` it may end in, as `1.`.
+fn label(label: &str) -> &str {
+    label.trim().trim_end_matches([':', '.'])
 }
 
 /// The round of `request`'s turn from `writer` at `setup`'s model and effort, its quotes checked against the turn's

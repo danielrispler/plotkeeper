@@ -363,6 +363,8 @@ impl Follower {
         let replayed = studio.save();
         store.restore(&mut studio);
         drop((store, studio));
+        // A prompt replayed raised no output, so the rounds it answered are read now (spec #967).
+        app.writing.replayed();
         let log = self.log.clone();
         thread::spawn(move || save_state(&log, &replayed));
         app.core().tick(millis());
@@ -386,6 +388,7 @@ impl Follower {
             Output::Summary(request) => writing.summary(request),
             Output::Name(request) => writing.name(request),
             Output::Round(request) => writing.round(request),
+            Output::Prompted { session_id } => writing.prompted(session_id),
             Output::NeedsYou { session_id, agent } => {
                 tell(app, Notice::NeedsYou, &session_id, agent.as_deref());
             }

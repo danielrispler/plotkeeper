@@ -45,7 +45,8 @@ pub use drift::{
 pub use fingerprint::{Fingerprints, fingerprint_changes, live_roots, worktree_root};
 pub use risk::{RISK_TIMEOUT, Risk, RiskLevel, RiskNote, RiskNotes, RiskRequest, RiskView, judge};
 pub use rounds::{
-    AnswerSource, Pick, Round, RoundAnswer, RoundOption, RoundQuestion, RoundStatus, write_round,
+    AnswerSource, FormAnswers, Pick, Round, RoundAnswer, RoundOption, RoundQuestion, RoundStatus,
+    answer_by_form, copy_reply, write_round,
 };
 pub use store::{
     Arm, Brief, CardStore, CheckResult, Guess, Level, QuizTap, Rating, Reason, Retest, Row,
