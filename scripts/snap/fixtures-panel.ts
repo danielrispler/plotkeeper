@@ -780,9 +780,9 @@ export const mapPanelBrief = (): Fixture =>
 });
 
 /**
- * Brief at the panel's foot (spec #661, Q33): with #311's story long enough to scroll and its session's Brief folded under the feed, the
- * story scrolled so only the Brief's line shows at the panel's foot, opening it scrolls the panel until the opened Brief is in view, to the
- * nearest edge. Reduced motion, so the scroll is at once; Decisions opens the same way.
+ * Decisions at the panel's foot (spec #661, Q33): with #311's story long enough to scroll and its decision history folded under the feed,
+ * the story scrolled so only its line shows at the panel's foot, opening it scrolls the panel until the opened fold is in view, to the
+ * nearest edge. Reduced motion, so the scroll is at once. The Brief is in Context mode's fold at the story's top now (ticket #977).
  */
 export const mapPanelBriefFoot = (): Fixture => {
   const ago = (ms: number) => Date.now() - ms;
@@ -798,7 +798,7 @@ export const mapPanelBriefFoot = (): Fixture => {
       if (!panelOpen()) return log("snap:fail #311's story did not open");
       await wait(200);
       const scroller = (node) => { for (let n = node.parentElement; n; n = n.parentElement) if (n.scrollHeight > n.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(n).overflowY)) return n; return null; };
-      for (const id of ["brief-fold", "decisions"]) {
+      for (const id of ["decisions"]) {
         const fold = document.getElementById(id);
         if (fold.hidden) return log("snap:fail " + id + " is not shown under the feed");
         const view = scroller(fold);
@@ -818,8 +818,6 @@ export const mapPanelBriefFoot = (): Fixture => {
         line.click();
         await wait(100);
       }
-      document.getElementById("brief-summary").click();
-      await wait(200);
       log("panel ok");`, {
     sessions,
     select: { __by: "id", values: Object.fromEntries(sessions.map((s) => [s.id, { session: s, agent: null }])) },
@@ -1142,7 +1140,7 @@ export const mapPanelHead = (): Fixture =>
  */
 export const mapPanelLine2 = (): Fixture => {
   const min = 60e3;
-  const implementing = { kind: null, phases: [{ phase: "implementing" as const, at: Date.now() - 5 * min, agent_ms: 0 }], agent_ms: 0, estimate: { range: [0, 12 * min] as [number, number], depends_on_you: false } };
+  const implementing = { kind: null, phases: [{ phase: "implementing" as const, at: Date.now() - 5 * min, agent_ms: 0 }], agent_ms: 0, estimate: { range: [0, 12 * min] as [number, number], depends_on_you: false }, planning: null };
   const sessions = [
     session("s1", "#320 · Mode only", "running", { permission_mode: "auto" }),
     session("s2", "#321 · Needs you, no block", "needs_you", { permission_mode: "auto" }),

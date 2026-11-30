@@ -6,13 +6,21 @@ use std::time::Duration;
 const COMBINE: Duration = Duration::from_secs(3);
 
 /// A notice not shown yet: its title and body, the session it is about, and that session again for "needs you" or
-/// "your turn".
+/// "your turn". A `quiet` needs-you plays no sound: a round's, after its turn's your-turn sounded (spec #967, Q39).
 struct Pending {
     title: String,
     body: String,
     session: String,
     needs_you: Option<String>,
     your_turn: Option<String>,
+    quiet: bool,
+}
+
+impl Pending {
+    /// The session it sounds needs you for.
+    fn sounds_needs_you(&self) -> Option<&String> {
+        self.needs_you.as_ref().filter(|_| !self.quiet)
+    }
 }
 
 /// The notices the shell has not shown yet. Those that come within `COMBINE` of the first show as
@@ -95,6 +103,34 @@ impl Notifications {
         );
     }
 
+    /// Session `session_id`'s reply asks Daniel questions plotkeeper extracted (spec #967, Q39): its turn's pending
+    /// "your turn" reads "Needs you" and sounds as it did; once that showed, a quiet "Needs you" follows. Either shows
+    /// only if the session still needs Daniel when it is due.
+    pub fn push_round(&mut self, session_id: &str, body: String, now: Duration) {
+        let turn = (self.pending.iter_mut()).find(|p| p.your_turn.as_deref() == Some(session_id));
+        match turn {
+            Some(pending) => {
+                pending.title = "Needs you".into();
+                pending.needs_you = Some(session_id.into());
+                // It sounds as the your-turn it was, never as a needs-you.
+                pending.quiet = true;
+            }
+            None => {
+                self.queue(
+                    "Needs you",
+                    session_id,
+                    body,
+                    Some(session_id.into()),
+                    None,
+                    now,
+                );
+                if let Some(pending) = self.pending.last_mut() {
+                    pending.quiet = true;
+                }
+            }
+        }
+    }
+
     fn queue(
         &mut self,
         title: &str,
@@ -114,6 +150,7 @@ impl Notifications {
             session: session.into(),
             needs_you,
             your_turn,
+            quiet: false,
         });
     }
 
@@ -132,7 +169,7 @@ impl Notifications {
         needs_you: impl Fn(&str) -> bool,
         on_screen: impl FnOnce() -> Vec<String>,
     ) -> Due {
-        let blocked = |p: &Pending| p.needs_you.as_deref().is_some_and(&needs_you);
+        let blocked = |p: &Pending| p.sounds_needs_you().is_some_and(|id| needs_you(id));
         let combined = now >= self.first_at + COMBINE;
         if self.pending.is_empty()
             || !combined && (self.sounded || !self.pending.iter().any(blocked))
@@ -144,8 +181,9 @@ impl Notifications {
         let off_screen =
             |id: &Option<String>| id.as_ref().is_some_and(|id| !on_screen.contains(id));
         if !combined {
-            let sound =
-                focused && (self.pending.iter()).any(|p| blocked(p) && off_screen(&p.needs_you));
+            let sound = focused
+                && (self.pending.iter())
+                    .any(|p| blocked(p) && off_screen(&p.sounds_needs_you().cloned()));
             self.sounded = sound;
             let sound = sound.then_some(Sound::NeedsYou);
             return Due {
@@ -165,13 +203,16 @@ impl Notifications {
                     finished.push(id);
                 }
             }
-            if pending.iter().any(|p| off_screen(&p.needs_you)) {
+            if pending
+                .iter()
+                .any(|p| off_screen(&p.sounds_needs_you().cloned()))
+            {
                 sound = Some(Sound::NeedsYou);
             } else if !finished.is_empty() {
                 sound = Some(Sound::YourTurn);
             }
             pending.clear();
-        } else if pending.iter().any(|p| p.needs_you.is_some()) {
+        } else if pending.iter().any(|p| p.sounds_needs_you().is_some()) {
             sound = Some(Sound::NeedsYou);
         } else if pending.iter().any(|p| p.your_turn.is_some()) {
             sound = Some(Sound::YourTurn);

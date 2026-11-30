@@ -4,9 +4,9 @@
 
 use super::{Roots, Studio};
 use crate::{
-    Agent, Answer, Asker, BlockedCommand, BlockedStatus, Change, CheckLists, Decision, Fingerprint,
-    Kind, NameRequest, Output, PlanMode, Prompt, Purpose, Question, Sender, Session, Source, Span,
-    State, Step, Stopped, Transcript, Turn, agy,
+    Agent, Answer, BlockedCommand, BlockedStatus, Change, CheckLists, Decision, Fingerprint, Kind,
+    NameRequest, Output, PlanMode, Prompt, Purpose, Question, RoundRequest, Sender, Session,
+    Source, Span, State, Step, Stopped, Transcript, Turn, agy,
     checks::{self, matched},
     claude,
     event::{Event, Happened, Origin, Start, Tool, ToolKind},
@@ -38,6 +38,12 @@ impl Studio {
         let continues = event.session_id != own_id && !self.rows.contains_key(&own_id);
         if event.session_id != own_id {
             self.rows.insert(own_id.clone(), event.session_id.clone());
+        }
+        if let Some(turn) = event.happened.iter().find_map(|h| match h {
+            Happened::RoundExtracted(turn) => Some(turn),
+            _ => None,
+        }) {
+            return self.take_round(&event.session_id, turn, event.studio_received_ms, replay);
         }
         if self.take_mark(&event) {
             return Vec::new();
@@ -103,6 +109,27 @@ impl Studio {
             self.estimate(&event.session_id);
         }
         outputs
+    }
+
+    /// Takes a round's line at `at` (spec #967, "Needs you for an extracted round"): it opens its block on session
+    /// `session_id` while the turn it names is the session's latest, which a live line that newly makes the session
+    /// need Daniel tells the shell.
+    fn take_round(&mut self, session_id: &str, turn: &str, at: u64, replay: bool) -> Vec<Output> {
+        let Some(session) = self.sessions.get_mut(session_id) else {
+            return Vec::new();
+        };
+        let before = session.state;
+        if !session.ask_round(turn, at) {
+            return Vec::new();
+        }
+        session.settle_state();
+        let newly = before != State::NeedsYou && session.state == State::NeedsYou;
+        if replay || !newly {
+            return Vec::new();
+        }
+        vec![Output::QuestionsInReply {
+            session_id: session_id.into(),
+        }]
     }
 
     /// Takes a rename, a prompt's name or a delete, which each name a known session and are none
@@ -761,9 +788,17 @@ impl Take<'_> {
         if sender.is_daniels() {
             self.ask_name(prompt);
         }
+        if !self.replay {
+            self.outputs.push(Output::Prompted {
+                session_id: self.session.agent.id.clone(),
+            });
+        }
         self.checks_reported();
         let (session, at) = (&mut *self.session, self.at);
-        session.work.prompt(prompt, at);
+        if let Some(issue) = session.work.prompt(prompt, at) {
+            session.identity.command = Some(issue);
+            session.identity.named();
+        }
         let prompt = Prompt {
             at,
             sender,
@@ -781,6 +816,8 @@ impl Take<'_> {
                 session.returned = None;
                 session.unblock();
             }
+            // A round's questions close on any next prompt, as its form does (spec #967, Q18).
+            session.blocks.retain(|b| b.cause != Cause::Round);
             session.reopen_turn();
             // Named after every task it took; Claude Code's wake-ups keep the name their markup gives.
             if told {
@@ -910,14 +947,49 @@ impl Take<'_> {
             _ => None,
         };
         self.outputs.extend(output);
+        let mut ended = Vec::new();
+        // A live turn of a Claude Code session in planning or triage asks for its round, unless it ended on a card of its
+        // own: a question or a plan (spec #967, "Extraction"; other agents follow, "Scope").
+        let claude = session.capabilities.agent == claude::CAPABILITIES.agent;
+        if !self.replay && in_turn && claude && session.work.planning.is_some() && !reply.is_empty()
+        {
+            let own = session.turns.len().checked_sub(1).into_iter();
+            let last = own
+                .flat_map(|turn| session.ledger.turn(turn))
+                .filter(|r| r.agent.is_none())
+                .last();
+            if !last.is_some_and(|r| {
+                [claude::QUESTION_TOOL, claude::PLAN_TOOL].contains(&r.tool.as_str())
+            }) {
+                ended.push(Output::Round(RoundRequest {
+                    session_id: session.agent.id.clone(),
+                    id: card_id(&event.session_id, at),
+                    reply: reply.into(),
+                }));
+            }
+        }
         // A turn that changed code has its summary requested, which is written only when it is wanted.
         if !self.replay && (wanted || card.is_some()) {
-            self.outputs.push(Output::Summary(session.summary_request(
+            ended.push(Output::Summary(session.summary_request(
                 card_id(&event.session_id, at),
                 reply,
                 card.clone(),
                 wanted,
             )));
+        }
+        // A round waits for the turn's files, which may leave planning, and the summary waits behind it.
+        let turn = session
+            .turns
+            .last_mut()
+            .filter(|t| in_turn && !t.trees.is_empty());
+        match turn {
+            Some(turn)
+                if session.capabilities.turn_trees
+                    && ended.iter().any(|o| matches!(o, Output::Round(_))) =>
+            {
+                turn.held = ended;
+            }
+            _ => self.outputs.extend(ended),
         }
         if let Some(prompt) = session.name_after.take()
             && !self.replay
@@ -1249,21 +1321,7 @@ impl Take<'_> {
                 question.answer = Answer::NotAnswered;
             }
         }
-        session.state = if session.ended {
-            State::Ended
-        } else if session.needs_you() {
-            State::NeedsYou
-        } else if session.turn_ended {
-            State::YourTurn
-        } else {
-            State::Running
-        };
-        session.update_unseen();
-        session.work.estimate.depends_on_you = session.state == State::NeedsYou;
-        session.asker = session.blocks.first().map(|block| Asker {
-            agent: block.asker(),
-            since: block.at,
-        });
+        session.settle_state();
         let phase_started = session.work.phases.len() != before.phases;
         // A blocked command's own notice stands for its needs-you, so one block shows one notification.
         let only_denied =

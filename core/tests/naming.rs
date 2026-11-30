@@ -20,19 +20,24 @@ fn event(name: &str, cwd: &str, path: &std::path::Path, extra: Value) -> String 
 
 /// A session in `cwd` at its first step, `command`, with a transcript of its own holding `lines`.
 fn session(cwd: &str, lines: &str, command: &str) -> (Studio, tempfile::NamedTempFile) {
+    prompted(cwd, lines, &["(scrubbed)"], command)
+}
+
+/// A session in `cwd` after Daniel's `prompts`, at its first step, `command`, with a transcript of its own holding
+/// `lines`.
+fn prompted(
+    cwd: &str,
+    lines: &str,
+    prompts: &[&str],
+    command: &str,
+) -> (Studio, tempfile::NamedTempFile) {
     let file = common::temp_file(lines);
     let path = file.path();
     let step =
         json!({"tool_name": "Bash", "tool_input": {"command": command}, "tool_use_id": "toolu_1"});
-    let studio = Studio::replayed([
-        event(
-            "UserPromptSubmit",
-            cwd,
-            path,
-            json!({"prompt": "(scrubbed)"}),
-        ),
-        event("PreToolUse", cwd, path, step),
-    ]);
+    let prompts =
+        (prompts.iter()).map(|p| event("UserPromptSubmit", cwd, path, json!({"prompt": p})));
+    let studio = Studio::replayed(prompts.chain([event("PreToolUse", cwd, path, step)]));
     (studio, file)
 }
 
@@ -143,4 +148,62 @@ fn the_main_checkout_shows_its_branch_and_folder_and_a_claimed_issue() {
 fn before_its_transcript_is_read_a_session_is_named_by_its_worktree() {
     let (studio, _file) = session(TASK, &first(3), "cargo test");
     assert_eq!(name(&studio), "agent-a1b2c3d4");
+}
+
+/// spec #967, "The rail (page)": the first issue number of the session's first planning or triage command is its
+/// issue, after its branch's and a Wayfinder claim.
+#[test]
+fn a_planning_or_triage_commands_issue_names_a_session_on_main_and_a_branchs_issue_wins() {
+    let main = first(3)
+        .replace("issue-480-naming", "main")
+        .replace(TASK, MAIN);
+    let rows: [(&str, &str, &str, &[&str], &str); 6] = [
+        (
+            "a triage",
+            MAIN,
+            &main,
+            &["/triage 935"],
+            "#935 · main · Falinks",
+        ),
+        (
+            "a grilling",
+            MAIN,
+            &main,
+            &["/grilling #931"],
+            "#931 · main · Falinks",
+        ),
+        (
+            "the first command's only",
+            MAIN,
+            &main,
+            &["/grilling about #931", "/triage 935"],
+            "#931 · main · Falinks",
+        ),
+        (
+            "a first command with no number",
+            MAIN,
+            &main,
+            &["/grilling", "/triage 935"],
+            "main · Falinks",
+        ),
+        (
+            "another command's number",
+            MAIN,
+            &main,
+            &["/implement 935"],
+            "main · Falinks",
+        ),
+        (
+            "a branch's issue",
+            TASK,
+            &first(3),
+            &["/triage 935"],
+            "#480 · agent-a1b2c3d4",
+        ),
+    ];
+    for (case, cwd, lines, prompts, expected) in rows {
+        let (mut studio, _file) = prompted(cwd, lines, prompts, "cargo test");
+        follow(&mut studio);
+        assert_eq!(name(&studio), expected, "{case}");
+    }
 }

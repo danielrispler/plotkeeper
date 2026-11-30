@@ -837,7 +837,7 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
         title: "PR briefs".into(),
         body: String::new(),
     };
-    let samples: Vec<Sample> = vec![
+    let mut samples: Vec<Sample> = vec![
         ("HistoryEntry", json(entry(true, Some(334)))),
         ("HistoryEntry", json(entry(false, None))),
         (
@@ -1099,6 +1099,20 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
             }),
         ),
         (
+            "SendGuard",
+            json(studio_server::switchboard::SendGuard {
+                passes: true,
+                reason: None,
+            }),
+        ),
+        (
+            "SendGuard",
+            json(studio_server::switchboard::SendGuard {
+                passes: false,
+                reason: Some("The agent is busy".into()),
+            }),
+        ),
+        (
             "PlanFiles",
             json(PlanFiles {
                 root: "/w/plotkeeper".into(),
@@ -1169,6 +1183,13 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
         (
             "CatchUpOpened",
             json(CatchUpOpened::Writing { writing: true }),
+        ),
+        (
+            "IssueTitle",
+            json(studio_server::pre_flight::IssueTitle {
+                title: "Studio: answer planning questions from the page".into(),
+                url: "https://github.com/danielrispler/plotkeeper/issues/967".into(),
+            }),
         ),
         (
             "OpenIssue",
@@ -1294,6 +1315,7 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
         ),
         ("ScanEdit", fold.clone()),
     ];
+    samples.extend(rounds().into_iter().map(|round| ("Round", json(round))));
     // The page's Back to one part, as the server reads it.
     let read = serde_json::from_value::<studio_server::map_scan::Edit>(fold);
     assert!(
@@ -1326,10 +1348,13 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
             "MapReview",
             "SiteSnippet",
             "PlanFiles",
+            "SendGuard",
+            "Round",
             "StopFacts",
             "BriefOpened",
             "CatchUpOpened",
             "OpenIssue",
+            "IssueTitle",
             "PreFlight",
             "Explored",
             "SavedProject",
@@ -1344,6 +1369,103 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
         ],
         &samples,
     );
+}
+
+/// Rounds, as `rounds` sends them (spec #967): one of each status, each kind of pick and answer source, every optional
+/// field filled once and left empty once.
+fn rounds() -> Vec<studio_understanding::Round> {
+    use studio_understanding::{
+        AnswerSource, FormAnswers, Pick, Round, RoundAnswer, RoundOption, RoundQuestion,
+        RoundStatus,
+    };
+    let question = RoundQuestion {
+        label: Some("Q6".into()),
+        question: "Where do rounds live?".into(),
+        recommendation: Some("In the store, per session.".into()),
+        recommended: Some(0),
+        options: vec![RoundOption {
+            name: "The store".into(),
+            hint: "kept per session".into(),
+            quote: "(a) in the store, per session".into(),
+        }],
+        terminal: false,
+        dropped: 0,
+    };
+    let bare = RoundQuestion {
+        label: None,
+        recommendation: None,
+        recommended: None,
+        options: Vec::new(),
+        terminal: true,
+        dropped: 1,
+        ..question.clone()
+    };
+    let picks = vec![
+        Pick::Option { option: 0 },
+        Pick::Own {
+            text: "Mine, \"as is\".\nNo more.".into(),
+        },
+        Pick::Recommended,
+        Pick::Skipped,
+    ];
+    let round = |status, answer, copied: Option<FormAnswers>| Round {
+        session_id: "s1".into(),
+        turn: "s1@1793261200000".into(),
+        status,
+        questions: vec![question.clone(), bare.clone()],
+        accept_all: true,
+        answer,
+        copied: copied.as_ref().map(|_| "Q6: The store".into()),
+        copied_form: copied,
+        added_at: 1_793_261_200_100,
+    };
+    let answer = |source, picks, raw: Option<&str>, note: Option<&str>| RoundAnswer {
+        source,
+        picks,
+        raw: raw.map(Into::into),
+        note: note.map(Into::into),
+    };
+    vec![
+        round(RoundStatus::Extracting, None, None),
+        round(
+            RoundStatus::Failed {
+                reason: "the round reply holds no JSON object".into(),
+            },
+            None,
+            None,
+        ),
+        round(
+            RoundStatus::Open,
+            None,
+            Some(FormAnswers {
+                picks: picks.clone(),
+                note: Some("Go.".into()),
+            }),
+        ),
+        round(
+            RoundStatus::Answered,
+            Some(answer(AnswerSource::Form, picks.clone(), None, Some("Go."))),
+            Some(FormAnswers {
+                picks: picks.clone(),
+                note: None,
+            }),
+        ),
+        round(
+            RoundStatus::Answered,
+            Some(answer(AnswerSource::TerminalRules, picks, None, None)),
+            None,
+        ),
+        round(
+            RoundStatus::Closed,
+            Some(answer(
+                AnswerSource::TerminalRaw,
+                Vec::new(),
+                Some("Later."),
+                None,
+            )),
+            None,
+        ),
+    ]
 }
 
 /// A Map draft with a group of each state, one failed with why, the zone group waiting, a flagged verdict and an item left out.

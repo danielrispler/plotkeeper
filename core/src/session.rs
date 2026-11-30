@@ -185,8 +185,8 @@ pub struct Session {
 }
 
 /// What names a session (danielrispler/Falinks#461, decision 19): the issue of its `issue-<n>-…` branch, else the one
-/// it claimed with `wayfinder-startup --claim <n>`, the PR the shell finds for its branch, and its
-/// worktree's folder.
+/// it claimed with `wayfinder-startup --claim <n>`, else the one its first planning or triage command names (spec
+/// #967), the PR the shell finds for its branch, and its worktree's folder.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Identity {
     pub issue: Option<u64>,
@@ -199,6 +199,9 @@ pub struct Identity {
     pub name: String,
     #[serde(skip_serializing_if = "crate::saved::unsaved", default)]
     pub(crate) claim: Option<u64>,
+    /// The issue its first planning or triage command names (spec #967, "The rail (page)").
+    #[serde(skip_serializing_if = "crate::saved::unsaved", default)]
+    pub(crate) command: Option<u64>,
 }
 
 impl Identity {
@@ -210,7 +213,7 @@ impl Identity {
                 let digits = rest.split(|c: char| !c.is_ascii_digit()).next()?;
                 digits.parse().ok()
             });
-        self.issue = from_branch.or(self.claim);
+        self.issue = from_branch.or(self.claim).or(self.command);
         let shown = branch.filter(|_| from_branch.is_none());
         let parts = [
             self.issue.map(|n| format!("#{n}")),
@@ -325,6 +328,10 @@ pub struct Turn {
     /// When the shell was last asked for its files, and whether that was its final ask.
     #[serde(skip_serializing_if = "crate::saved::unsaved", default)]
     pub(crate) files_asked: Option<(u64, bool)>,
+    /// What its live `Stop` in planning or triage held until its files are stored (spec #967, "Extraction"): its round
+    /// request, then its summary request. A restart drops them, as it drops a request the shell had not acted on.
+    #[serde(skip)]
+    pub(crate) held: Vec<Output>,
     /// How its checks ended, its workers' included: each suite's last run (danielrispler/plotkeeper#112).
     pub checks: Vec<Check>,
     /// The checks the feed lists under it: of its own agent, each one's latest run while it runs or
@@ -1718,6 +1725,50 @@ impl Session {
         self.blocks.push(block);
     }
 
+    /// Opens the block of the round its `StudioRound` line at `at` names (spec #967), in place of an older round's: only
+    /// while turn `turn` (`RoundRequest::id`) is its latest and has ended, so a line that lands after Daniel's next prompt
+    /// opens none. Returns whether it opened one.
+    pub(crate) fn ask_round(&mut self, turn: &str, at: u64) -> bool {
+        let ended = self.turns.last().and_then(|t| t.ended_at);
+        if self.ended || !self.turn_ended || ended != Some(card_time(turn)) {
+            return false;
+        }
+        self.blocks.retain(|b| b.cause != Cause::Round);
+        self.blocks.push(Block {
+            cause: Cause::Round,
+            tool: String::new(),
+            input: Value::Null,
+            agent: None,
+            named: false,
+            calls: Vec::new(),
+            at,
+            noticed: false,
+            denied: None,
+            stopped: false,
+        });
+        true
+    }
+
+    /// Its state from its blocks and its turn, and what follows from it: unseen, whether its estimate waits on Daniel,
+    /// and who asks.
+    pub(crate) fn settle_state(&mut self) {
+        self.state = if self.ended {
+            State::Ended
+        } else if self.needs_you() {
+            State::NeedsYou
+        } else if self.turn_ended {
+            State::YourTurn
+        } else {
+            State::Running
+        };
+        self.update_unseen();
+        self.work.estimate.depends_on_you = self.state == State::NeedsYou;
+        self.asker = self.blocks.first().map(|block| Asker {
+            agent: block.asker(),
+            since: block.at,
+        });
+    }
+
     /// Takes the calls that `gone` names off every block; a block whose last call went clears.
     pub(crate) fn resolve(&mut self, gone: impl Fn(&(String, Option<String>)) -> bool) {
         self.blocks.retain_mut(|w| {
@@ -1775,6 +1826,9 @@ pub(crate) enum Cause {
     Elicitation,
     /// A blocked command, which waits on Daniel until its agent moves on (#572).
     Denied,
+    /// Questions in the reply: a turn's reply whose questions plotkeeper extracted as a round (spec #967, "Needs you
+    /// for an extracted round"). It waits until Daniel's next prompt, or a newer round replaces it.
+    Round,
 }
 
 impl Block {
@@ -1786,8 +1840,8 @@ impl Block {
             Cause::Elicitation => call.kind == ToolKind::External,
             Cause::Notice => call.kind != ToolKind::Spawn,
             Cause::Call => self.tool == call.tool && self.input == call.input,
-            // The denied call never ran, so no call is its.
-            Cause::Denied => false,
+            // The denied call never ran, and a round asks in a reply, so no call is theirs.
+            Cause::Denied | Cause::Round => false,
         };
         tool && (!self.named || self.agent == call.agent)
     }
@@ -1896,33 +1950,53 @@ pub(crate) fn short(id: &str, n: usize) -> &str {
     id.get(..n).unwrap_or(id)
 }
 
-/// A prompt's line in the feed: its first non-empty line once every `<pasted_content id="N">` and
-/// `</pasted_content id="N">` tag is removed, wherever it sits (#824), and `Pasted text` for a
-/// prompt whose paste holds no text.
-fn prompt_line(text: &str) -> String {
+/// A prompt's text with every tag a paste or Herdr wraps it in removed, wherever it sits: `<pasted_content id="N">`
+/// and `</pasted_content id="N">` (#824), `<hc from=…>` and `</hc>` (spec #967). The Goal is written from it.
+pub fn prompt_text(text: &str) -> String {
+    untagged(text).0
+}
+
+/// `text` with its paste and Herdr tags removed, and whether it held a paste.
+fn untagged(text: &str) -> (String, bool) {
     let mut kept = String::with_capacity(text.len());
     let mut pasted = false;
     let mut rest = text;
     while let Some(at) = rest.find("<") {
         kept.push_str(&rest[..at]);
         let tag = &rest[at..];
-        match pasted_tag_len(tag) {
-            Some(len) => {
-                pasted = true;
-                rest = &tag[len..];
-            }
-            None => {
-                kept.push('<');
-                rest = &tag[1..];
-            }
+        if let Some(len) = pasted_tag_len(tag) {
+            pasted = true;
+            rest = &tag[len..];
+        } else if let Some(len) = hc_tag_len(tag) {
+            rest = &tag[len..];
+        } else {
+            kept.push('<');
+            rest = &tag[1..];
         }
     }
     kept.push_str(rest);
+    (kept, pasted)
+}
+
+/// A prompt's line in the feed: its first non-empty line once its paste and Herdr tags are removed (`prompt_text`),
+/// and `Pasted text` for a prompt whose paste holds no text.
+fn prompt_line(text: &str) -> String {
+    let (kept, pasted) = untagged(text);
     match kept.lines().map(str::trim).find(|l| !l.is_empty()) {
         Some(line) => line.into(),
         None if pasted => "Pasted text".into(),
         None => String::new(),
     }
+}
+
+/// The length of the Herdr tag `text` starts with, `<hc from=…>` or `</hc>`, if it starts with one.
+fn hc_tag_len(text: &str) -> Option<usize> {
+    if text.starts_with("</hc>") {
+        return Some("</hc>".len());
+    }
+    let rest = text.strip_prefix("<hc from=")?;
+    let end = rest.find(['>', '<', '\n'])?;
+    (rest.as_bytes()[end] == b'>').then(|| text.len() - rest.len() + end + 1)
 }
 
 /// The length of the pasted-content tag `text` starts with, opening or closing, if it starts with one.

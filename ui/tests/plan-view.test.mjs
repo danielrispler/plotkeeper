@@ -132,6 +132,23 @@ test("a waiting plan opens the plan view in place of the story; Back to the stor
   assert.equal(dock.hidden, true, "and the dock with it, holding nothing else");
 });
 
+// Ticket #977: the mode is held while Daniel reads, so a plan that comes while Context mode shows docks as its row and leaves the story
+// where it is; the row is an act in the view, which opens it.
+test("a plan that comes while Context mode is held docks as its row and leaves the story; the row opens the plan view", async () => {
+  draw(sessionOf({ id: "c9", resume_id: "c9", state: "running" }));
+  draw(sessionOf({ id: "c9", resume_id: "c9", state: "needs_you" }));
+  sendAsks([planAsk("c9p", "# Held\n\n## Step\nDo it.")]);
+  await later();
+  const view = byId("plan-view");
+  assert.equal(view.hidden, true, "the story stays while Context mode is held");
+  const row = named(byId("dock"), "Plan waiting: open the plan view");
+  assert.ok(row, "the plan waits in the dock at once");
+  row.click();
+  assert.equal(view.hidden, false, "the row opens the plan view");
+  draw(sessionOf({ id: "c9", resume_id: "c9", state: "needs_you" }));
+  assert.equal(view.hidden, false, "and a redraw keeps it open");
+});
+
 // The hint a button names (`dom.ts`, `hint`): the stand-in is a div, so it is named by data-hint or interestfor.
 const hintOf = (button) => {
   const id = button.getAttribute("interestfor") ?? button.getAttribute("data-hint");

@@ -16,7 +16,9 @@ use studio_server::{
     web::Web,
 };
 use studio_test_support::{git, repo_in};
-use studio_understanding::{CardStore, Effects, FakeWriter, RiskNotes};
+use studio_understanding::{
+    CardStore, Effects, FakeWriter, Pick, RiskNotes, Round, RoundOption, RoundQuestion, RoundStatus,
+};
 
 const LOG: &str = include_str!("../../core/tests/fixtures/two-sessions.jsonl");
 /// A day after the fixture's last line, the prune's clock: by the real one, the fixture's sessions
@@ -712,4 +714,87 @@ fn a_start_folder_adds_its_repositorys_project() {
     assert!(!saved(&f).contains(&other));
     assert_eq!(post(&f, "register_folder", &body).status, 200);
     assert!(saved(&f).contains(&other));
+}
+
+/// Rounds (spec #967, "Rounds and replies"; ticket #976): `rounds` lists a session's, `round_reply` gives the reply the
+/// form's answers make, and `round_copied` keeps it as the one the page copied, for an open round only.
+#[test]
+fn the_round_commands_list_a_sessions_rounds_and_make_and_keep_the_forms_reply() {
+    let f = fixture();
+    let question = |label: Option<&str>, options: &[&str]| RoundQuestion {
+        label: label.map(Into::into),
+        question: "Now or later?".into(),
+        recommendation: Some("Later, with a reopen condition.".into()),
+        recommended: None,
+        options: (options.iter())
+            .map(|name| RoundOption {
+                name: (*name).into(),
+                hint: String::new(),
+                quote: String::new(),
+            })
+            .collect(),
+        terminal: false,
+        dropped: 0,
+    };
+    let round = |turn: &str, status| Round {
+        session_id: FIRST.into(),
+        turn: turn.into(),
+        status,
+        questions: vec![
+            question(Some("Q10"), &["Now", "Later"]),
+            question(None, &[]),
+        ],
+        accept_all: true,
+        answer: None,
+        copied: None,
+        copied_form: None,
+        added_at: 1,
+    };
+    let (open, closed) = (format!("{FIRST}@2"), format!("{FIRST}@1"));
+    let mut cards = f.app.cards();
+    cards
+        .put_round(round(&closed, RoundStatus::Closed))
+        .unwrap();
+    cards.put_round(round(&open, RoundStatus::Open)).unwrap();
+    drop(cards);
+    let body = |turn: &str| {
+        serde_json::json!({"session": FIRST, "turn": turn, "note": "Go.",
+            "picks": [{"kind": "option", "option": 0}, {"kind": "recommended"}]})
+        .to_string()
+    };
+    let reply = "\"Q10: Now\\n2. Later, with a reopen condition.\\nGo.\"";
+
+    let listed = post(&f, "rounds", &format!(r#"{{"session":"{FIRST}"}}"#));
+    assert_eq!(listed.status, 200);
+    let expected = serde_json::to_value(studio_server::rounds(&f.app, FIRST)).unwrap();
+    assert_eq!(expected.as_array().map(Vec::len), Some(2));
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&listed.body).unwrap(),
+        expected
+    );
+
+    let made = post(&f, "round_reply", &body(&open));
+    assert_eq!((made.status, made.body.trim()), (200, reply));
+    assert_eq!(f.app.cards().rounds(FIRST)[1].copied, None);
+
+    let copied = post(&f, "round_copied", &body(&open));
+    assert_eq!((copied.status, copied.body.trim()), (200, reply));
+    let kept = f.app.cards().rounds(FIRST)[1].clone();
+    assert_eq!(
+        kept.copied.as_deref(),
+        Some(&serde_json::from_str::<String>(reply).unwrap()[..])
+    );
+    let picks = kept.copied_form.unwrap().picks;
+    assert_eq!(picks, [Pick::Option { option: 0 }, Pick::Recommended]);
+
+    let refused = post(&f, "round_copied", &body(&closed));
+    assert_eq!(
+        (refused.status, refused.body.trim()),
+        (500, "\"This round is no longer open\"")
+    );
+    let unknown = post(&f, "round_reply", &body(&format!("{FIRST}@3")));
+    assert_eq!(
+        (unknown.status, unknown.body.trim()),
+        (500, "\"No such round\"")
+    );
 }

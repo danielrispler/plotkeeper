@@ -21,9 +21,10 @@ use std::{
 };
 use studio_core::{Notifications, Session, Studio, TaskFacts, TaskQuery};
 use studio_understanding::{
-    CardStore, ClaudeWriter, Core, Effects, FakeWriter, OpenItem, RiskNotes, RiskView, Row,
-    SessionCards, StoredSummary, SummarySetup, TurnWriting, Writer, WriterKind, live_roots, millis,
-    open_items, turn_hunk, write_agent_summary,
+    CardStore, ClaudeWriter, Core, Effects, FakeWriter, FormAnswers, OpenItem, RiskNotes, RiskView,
+    Round, RoundStatus, Row, SessionCards, StoredSummary, SummarySetup, TurnWriting, Writer,
+    WriterKind, answer_by_form, copy_reply, live_roots, millis, open_items, turn_hunk,
+    write_agent_summary,
 };
 
 pub mod answer;
@@ -172,6 +173,8 @@ pub struct App {
     births: staleness::Births,
     /// Where the switchboard finds the programs it starts, and the platform it runs on (`switchboard.rs`).
     pub switchboard: switchboard::Switchboard,
+    /// The issue titles asked of `gh` (`pre_flight::issue_title`), for Context mode and the rail's issue link.
+    pub issue_titles: pre_flight::IssueTitles,
 }
 
 impl App {
@@ -392,6 +395,7 @@ impl App {
             changes: Mutex::default(),
             births: Mutex::default(),
             switchboard: switchboard::Switchboard::here(),
+            issue_titles: pre_flight::IssueTitles::default(),
         })
     }
 
@@ -740,6 +744,87 @@ pub fn register_folder(app: &App, folder: &str) -> Result<Option<String>, String
 }
 
 /// The project header's quiet dot: see [`map::map_marks`].
+/// Rounds (spec #967, "Rounds and replies"): session `session`'s, oldest first, with their statuses and answers, for the
+/// planning view and "Decided so far".
+pub fn rounds(app: &App, session: &str) -> Vec<Round> {
+    app.cards().rounds(session).to_vec()
+}
+
+/// The reply the form's answers `form` make for round `turn` of session `session`, which the page holds before any
+/// click, so Send and Copy & Jump send the same bytes.
+pub fn round_reply(
+    app: &App,
+    session: &str,
+    turn: &str,
+    form: &FormAnswers,
+) -> Result<String, String> {
+    let round = (app.cards().rounds(session).iter())
+        .find(|r| r.turn == turn)
+        .cloned();
+    round.ok_or("No such round")?.reply(form)
+}
+
+/// The page copied the reply `form` makes for open round `turn` of session `session`: kept, so the prompt Daniel pastes
+/// it into records the form's answers. Returns the reply.
+pub fn round_copied(
+    app: &App,
+    session: &str,
+    turn: &str,
+    form: &FormAnswers,
+) -> Result<String, String> {
+    copy_reply(&mut app.cards(), session, turn, form)
+}
+
+/// Sends the reply `form` makes for open round `turn` of session `session` with the switchboard's `send`, and records
+/// the round answered by the form once it succeeds; a failed send leaves it open.
+///
+/// The reply is kept as copied while it is sent, so a sent prompt read before the send returns records the form's
+/// answers too; when the send fails, what was copied before is put back, unless a copy made while it waited replaced it.
+pub fn round_send(
+    app: &App,
+    session: String,
+    turn: &str,
+    form: &FormAnswers,
+) -> Result<(), String> {
+    let before = (app.cards().rounds(&session).iter())
+        .find(|r| r.turn == turn)
+        .cloned();
+    let reply = copy_reply(&mut app.cards(), &session, turn, form)?;
+    match switchboard::send(app, session.clone(), &reply) {
+        Ok(()) => answer_by_form(&mut app.cards(), &session, turn, form),
+        Err(e) => {
+            if let Some(before) = before {
+                unsaved(put_back(&mut app.cards(), before, &reply, form));
+            }
+            Err(e)
+        }
+    }
+}
+
+/// Puts back what round `before` had copied, a failed send's round, while it is still open and still holds what the send
+/// copied, `reply` from `form`: a copy made in the meantime stays.
+fn put_back(
+    cards: &mut CardStore,
+    before: Round,
+    reply: &str,
+    form: &FormAnswers,
+) -> io::Result<()> {
+    let sent = (cards.rounds(&before.session_id).iter()).find(|r| {
+        r.turn == before.turn
+            && r.status == RoundStatus::Open
+            && r.copied.as_deref() == Some(reply)
+            && r.copied_form.as_ref() == Some(form)
+    });
+    match sent.cloned() {
+        Some(mut round) => {
+            round.copied = before.copied;
+            round.copied_form = before.copied_form;
+            cards.put_round(round)
+        }
+        None => Ok(()),
+    }
+}
+
 pub fn map_marks(app: &App, projects: Vec<String>) -> Result<Vec<map::Mark>, String> {
     map::map_marks(projects, &app.ci, &app.prs)
 }

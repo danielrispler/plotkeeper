@@ -82,17 +82,21 @@ impl Sent {
 }
 
 /// The turns whose files the core asks for (danielrispler/plotkeeper#111): each is diffed by `git`
-/// with the core unlocked, then handed back. Returns whether any was asked.
-fn turn_files(state: &Mutex<studio_core::Studio>) -> bool {
+/// with the core unlocked, then handed back. Returns whether any was asked, and what the stores asked for: a turn's
+/// round and summary, which its `Stop` held until its files were stored or given up on (spec #967).
+fn turn_files(state: &Mutex<studio_core::Studio>) -> (bool, Vec<Output>) {
     /// At most this many turns a pass, so a launch over a long log does not hold the loop.
     const PER_PASS: usize = 8;
-    let asks = state.lock().unwrap().turn_diffs(millis(), PER_PASS);
+    let (asks, mut outputs) = {
+        let mut core = state.lock().unwrap();
+        (core.turn_diffs(millis(), PER_PASS), core.released())
+    };
     for ask in &asks {
         let diffs = diff_turn(state, ask, &mut warn_log);
         let found = found_files(state, ask, diffs, compute_turn_files);
-        state.lock().unwrap().store_turn_files(ask, found);
+        outputs.extend(state.lock().unwrap().store_turn_files(ask, found));
     }
-    !asks.is_empty()
+    (!asks.is_empty(), outputs)
 }
 
 /// The part of Turn writing that needs the whole [`App`]: the writer's threads call it, and it reaches the state once
@@ -135,6 +139,19 @@ impl Effects for ServerEffects {
     fn log(&self, line: String) {
         report(line);
     }
+
+    fn round(&self, session_id: &str, turn: &str, questions: usize) {
+        let line = serde_json::json!({
+            "session_id": session_id,
+            "hook_event_name": studio_core::ROUND,
+            "studio_turn": turn,
+            "studio_questions": questions,
+            "studio_received_ms": millis(),
+        });
+        if let Err(e) = crate::append(&[line]) {
+            log::error!("save the round of {turn}: {e}");
+        }
+    }
 }
 
 /// Adds a notice on session `session_id`'s line, naming its subagent `agent`, if any; the read loop
@@ -146,6 +163,7 @@ pub fn tell(app: &App, notice: Notice, session_id: &str, agent: Option<&str>) {
         Notice::Titled(title) => notices.push(title, session_id, body, uptime()),
         Notice::NeedsYou => notices.push_needs_you(session_id, body, uptime()),
         Notice::YourTurn => notices.push_your_turn(session_id, body, uptime()),
+        Notice::Round => notices.push_round(session_id, body, uptime()),
     }
 }
 
@@ -154,6 +172,8 @@ pub fn tell(app: &App, notice: Notice, session_id: &str, agent: Option<&str>) {
 pub enum Notice<'a> {
     NeedsYou,
     YourTurn,
+    /// A turn's reply asks questions plotkeeper extracted: its your-turn reads as needs you (spec #967, Q39).
+    Round,
     Titled(&'a str),
 }
 
@@ -257,7 +277,10 @@ impl Follower {
         // Reads the transcripts' lines and nothing else (`AGENTS.md`).
         let transcripts_changed = app.core().follow_transcripts(report);
         let list_changed = app.list_changed.swap(false, Ordering::AcqRel);
-        let files_changed = turn_files(&app.core);
+        let (files_changed, held) = turn_files(&app.core);
+        for output in held {
+            self.act(output);
+        }
         let changed = read || transcripts_changed || list_changed || files_changed;
         // Before the asks are sent, so the page drops an ask the terminal answered in the same pass.
         end_answered_waits(app);
@@ -342,6 +365,8 @@ impl Follower {
         let replayed = studio.save();
         store.restore(&mut studio);
         drop((store, studio));
+        // A prompt replayed raised no output, so the rounds it answered are read now (spec #967).
+        app.writing.replayed();
         let log = self.log.clone();
         thread::spawn(move || save_state(&log, &replayed));
         app.core().tick(millis());
@@ -364,6 +389,8 @@ impl Follower {
             Output::Card(request) | Output::Brief(request) => writing.brief(request),
             Output::Summary(request) => writing.summary(request),
             Output::Name(request) => writing.name(request),
+            Output::Round(request) => writing.round(request),
+            Output::Prompted { session_id } => writing.prompted(session_id),
             Output::NeedsYou { session_id, agent } => {
                 tell(app, Notice::NeedsYou, &session_id, agent.as_deref());
             }
@@ -376,6 +403,9 @@ impl Follower {
                     crate::part_catch_ups::turn_ended(&shared, folder);
                 }
                 tell(app, Notice::YourTurn, &session_id, None);
+            }
+            Output::QuestionsInReply { session_id } => {
+                tell(app, Notice::Round, &session_id, None);
             }
             Output::CommandBlocked { session_id, agent } => {
                 tell(

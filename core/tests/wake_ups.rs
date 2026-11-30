@@ -163,7 +163,11 @@ fn a_prompt_naming_a_known_id_in_plain_text_is_daniels() {
     let outputs = studio.apply(&prompt("check what a1191df87fb730aa0 did on #355"));
 
     assert_eq!(new_senders(&studio), [&Sender::Daniel]);
-    assert_eq!(outputs, []);
+    // Daniel's prompt is read against the session's open round, if any (spec #967).
+    let prompted = Output::Prompted {
+        session_id: IMPLEMENT_SPEC.into(),
+    };
+    assert_eq!(outputs, [prompted]);
 }
 
 #[test]
@@ -183,15 +187,18 @@ fn a_known_id_under_a_tag_the_studio_does_not_know_is_drift_not_a_wake_up() {
             &Sender::Unrecognised(command.into())
         ]
     );
-    // The shell logs each on stderr.
-    let drift = |task_id: &str| Output::Unrecognised {
-        session_id: IMPLEMENT_SPEC.into(),
-        task_id: task_id.into(),
+    // The shell logs each on stderr. Counted as Daniel's, each is read against the session's open round (spec #967).
+    let raised = |task_id: &str| {
+        let drift = Output::Unrecognised {
+            session_id: IMPLEMENT_SPEC.into(),
+            task_id: task_id.into(),
+        };
+        let prompted = Output::Prompted {
+            session_id: IMPLEMENT_SPEC.into(),
+        };
+        vec![drift, prompted]
     };
-    assert_eq!(
-        (attribute, element),
-        (vec![drift(agent)], vec![drift(command)])
-    );
+    assert_eq!((attribute, element), (raised(agent), raised(command)));
 }
 
 /// The glossary: a wake-up never counts as Daniel's prompt, so the permission the session waits on

@@ -434,6 +434,8 @@ export type Work = {
   phases: { phase: Phase; at: number; agent_ms: number }[];
   agent_ms: number;
   estimate: { range: [number, number] | null; depends_on_you: boolean };
+  // The interactive planning skill or triage the session is in, `null` outside one (spec #967).
+  planning: "planning" | "triage" | null;
 };
 
 // The Map view's payload (`server/src/map.rs`, `MapState`): one project's map as read from `origin`'s default branch (or its checkout, or a
@@ -582,6 +584,8 @@ export type CatchUpOpened = StoredCatchUp | { writing: true };
 export type PreFlight = { issue: number | null; title: string; parts: string[]; predicted: boolean; at: number };
 /** An open issue a pre-flight can start from. */
 export type OpenIssue = { number: number; title: string };
+/** An issue's title and its page on GitHub (`pre_flight::IssueTitle`): Context mode's fold and the rail's issue link (spec #967, Q29). */
+export type IssueTitle = { title: string; url: string };
 /** A matched brief's line (#394): the parts the pre-flight expected against the parts the PR touched. */
 export type Expected = { expected: string[]; touched: string[] };
 // A background run (`server/src/runner.rs`): a headless agent run Daniel started with a click, queued one at a time per project. `at` is when
@@ -848,6 +852,39 @@ export type OpenFilesIn = "auto" | "zed" | "cursor" | "vscode" | "jetbrains";
 // worktree on `head`'s branch or at its commit (a PR brief's); else the main checkout. It replies which copy it opened: `head` when the
 // main checkout is the one on `head`, so only a fallback to it replies `main`.
 type EditorArgs = Project & { root?: string | null; head?: { branch: string; commit: string } | null; path: string; line?: number | null };
+// Send's guard (spec #967, Q10; `send_guard` in `server/src/switchboard.rs`): whether a reply may be typed into the session's
+// terminal, which must be a Herdr.app terminal whose foreground is the session's Claude Code, idle or done; `reason` is why not, in one line.
+export type SendGuard = { passes: boolean; reason: string | null };
+// A round (spec #967, "Rounds and replies"; `Round` in `understanding/src/rounds.rs`): the questions a planning or triage turn's
+// reply asks Daniel, each quoted from it, and how he answered. `turn` names it (`<session>@<ms>`). `failed` has its `reason`.
+// `recommended` is the option its recommendation names, counting from 0, which the reply writes by name; null when it names none.
+// `terminal` marks a question whose text or recommendation failed the verbatim check, and `dropped` counts its dropped options.
+// `copied` is the reply the page copied and `copied_form` the answers that made it.
+export type RoundPick = { kind: "option"; option: number } | { kind: "recommended" } | { kind: "own"; text: string } | { kind: "skipped" };
+export type RoundOption = { name: string; hint: string; quote: string };
+export type RoundQuestion = {
+  label: string | null;
+  question: string;
+  recommendation: string | null;
+  recommended: number | null;
+  options: RoundOption[];
+  terminal: boolean;
+  dropped: number;
+};
+export type RoundAnswer = { source: "form" | "terminal-rules" | "terminal-raw"; picks: RoundPick[]; raw: string | null; note: string | null };
+// The form's answers: one pick per question, in the round's order (a missing one is skipped), and the note the reply ends with.
+export type RoundForm = { picks: RoundPick[]; note: string | null };
+export type Round = {
+  session_id: string;
+  turn: string;
+  questions: RoundQuestion[];
+  accept_all: boolean;
+  answer: RoundAnswer | null;
+  copied: string | null;
+  copied_form: RoundForm | null;
+  added_at: number;
+} & ({ status: "extracting" | "open" | "answered" | "closed" } | { status: "failed"; reason: string });
+type RoundArgs = RoundForm & { session: string; turn: string };
 // A plan's candidate paths, placed (spec #892, "Placing the files"; `plan_files` in `server/src/map.rs`). `root` is the session's
 // checkout. A path starting with `~/` is read from the home folder. Each path, in the order sent: `relative` to `root` (null outside it); `place`, by the project's map, or `outside` when it
 // leaves the checkout by `..`, an absolute path or a link; `part` when `place` is `part`; `exists`, a file is there; `file`, it is one
@@ -947,6 +984,20 @@ export interface Commands {
   remove_project: { args: { path: string }; reply: SavedProject[] };
   ratify_set: { args: Project & { pr: number; kind: string; id: string; state: "accepted" | "overturned" | "pending"; text: string }; reply: void };
   jump: { args: { session: string }; reply: void };
+  send_guard: { args: { session: string }; reply: SendGuard };
+  // Types `text` into the session's Herdr.app terminal with `hc send`, past the guard; it may wait up to 65 s on Daniel's draft there.
+  // A refusal or a failed send rejects with its reason.
+  send: { args: { session: string; text: string }; reply: void };
+  // An issue's title and page, asked of `gh` once per start and project (spec #967, Q29); it rejects when `gh` can't tell.
+  issue_title: { args: Project & { issue: number }; reply: IssueTitle };
+  // A session's rounds, oldest first (spec #967).
+  rounds: { args: { session: string }; reply: Round[] };
+  // The reply the form's answers make, which the page holds before any click; it rejects for a round that isn't there.
+  round_reply: { args: RoundArgs; reply: string };
+  // Keeps the reply as the one copied, for an open round, so the prompt it is pasted into records the form's answers.
+  round_copied: { args: RoundArgs; reply: string };
+  // Sends the reply with `send` and records the round answered by the form; a refused or failed send rejects and leaves it open.
+  round_send: { args: RoundArgs; reply: void };
   open_in_editor: { args: EditorArgs; reply: "worktree" | "main" | "head" };
   plan_files: { args: { session: string; paths: string[] }; reply: PlanFiles };
   mark_unseen: { args: { id: string }; reply: void };

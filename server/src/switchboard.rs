@@ -1,11 +1,14 @@
 //! The switchboard (spec #873, "The switchboard (server)"): from the page to the session's terminal and to the editor. A
 //! Jump (ticket #880) brings the terminal a session runs in to the front: in Herdr.app it first shows that session's
 //! agent. Open in editor (ticket #882) opens a file of a saved project's checkout in the editor `openFilesIn` picks.
+//! Send (spec #967, ticket #975) types a reply into a session that runs directly in Herdr.app, with herdr-core's `hc`,
+//! behind a guard.
 //!
 //! It starts only fixed programs, each found by [`Switchboard::find`] and built by [`Switchboard::command`], with
 //! arguments it builds, never through a shell (law `switchboard-runs-fixed-programs`); its `git` is the runner's. A
-//! program that answers (`ps`, Herdr's `agent.focus`, `git`) runs through the workbench's runner with a deadline; one
-//! that raises an app (`open`, `xdg-open`, an editor's tool) starts detached, so no deadline can kill the app it starts.
+//! program that answers (`ps`, Herdr's `agent.focus`, `hc`, `git`) runs through the workbench's runner with a deadline;
+//! one that raises an app (`open`, `xdg-open`, an editor's tool) starts detached, so no deadline can kill the app it
+//! starts.
 
 use crate::App;
 use std::{
@@ -20,6 +23,9 @@ use studio_workbench::run::{RunError, git, run_until};
 
 /// How long a program that answers may take.
 const DEADLINE: Duration = Duration::from_secs(5);
+
+/// How long `hc send` may take: above hc's documented wait of up to 60 s for a person's unfinished draft.
+const SEND_DEADLINE: Duration = Duration::from_secs(65);
 
 /// Herdr.app's bundle id, which `open -b` raises.
 const HERDR_BUNDLE: &str = "dev.herdr.app";
@@ -40,6 +46,8 @@ pub struct Switchboard {
     /// The folders apps are installed in: on macOS `/Applications`, then `~/Applications`, which hold app bundles; on
     /// Linux `~/.local/share/applications`, then `/usr/share/applications`, which hold their desktop files.
     pub applications: Vec<PathBuf>,
+    /// How long `hc send` may take: [`SEND_DEADLINE`], shorter in a test.
+    pub send_deadline: Duration,
 }
 
 /// The programs the switchboard starts, and no other.
@@ -51,6 +59,8 @@ enum Program {
     Ps,
     /// Herdr.app's own executable, whose `do` runs one of the app's commands.
     Herdr,
+    /// herdr-core's CLI, which reads a Herdr terminal and types into it.
+    Hc,
     /// Linux's `xdg-open`, which opens a URL in the app that takes it.
     XdgOpen,
     /// An editor's command-line tool.
@@ -58,7 +68,8 @@ enum Program {
 }
 
 impl Switchboard {
-    /// This machine's: its platform, `PATH` and the system's own folders after it, and the two app folders.
+    /// This machine's: its platform, `PATH` and the system's own folders after it, then `~/.local/bin`, where
+    /// herdr-core installs `hc`, and the two app folders.
     pub fn here() -> Self {
         let mut path: Vec<PathBuf> = std::env::var_os("PATH")
             .map(|path| std::env::split_paths(&path).collect())
@@ -70,6 +81,7 @@ impl Switchboard {
             Platform::Linux
         };
         let home = std::env::var_os("HOME").map(PathBuf::from);
+        path.extend(home.as_ref().map(|h| h.join(".local/bin")));
         let applications = match platform {
             Platform::Mac => [
                 Some(PathBuf::from("/Applications")),
@@ -84,6 +96,7 @@ impl Switchboard {
             platform,
             path,
             applications: applications.into_iter().flatten().collect(),
+            send_deadline: SEND_DEADLINE,
         }
     }
 
@@ -107,6 +120,9 @@ impl Switchboard {
             Program::Herdr => {
                 named("herdr-app").or_else(|| bundled("Herdr.app/Contents/MacOS/Herdr"))
             }
+            // Herdr.app's bundle doesn't ship it: herdr-core installs on its own, into `~/.local/bin`, which `here`
+            // puts on `path`.
+            Program::Hc => named("hc"),
             Program::Editor(tool) => match self.platform {
                 Platform::Mac => bundled(&format!("{}.app/{}", tool.app, tool.bundled))
                     .or_else(|| named(tool.named)),
@@ -206,6 +222,72 @@ impl Switchboard {
             (_, None) => self.launch(Program::Open, &["-a", app]),
         }
     }
+
+    /// The guard on typing into `terminal` (spec #967, Q10): it runs directly in Herdr.app when `hc get` reports its
+    /// foreground as the session's agent, `pid`, recognised as Claude Code, at rest (`idle`, or `done` for a turn that
+    /// has ended). A session nested in tmux inside a Herdr terminal fails the pid, as its terminal's foreground is tmux.
+    /// Its Herdr terminal id, or why it refuses.
+    fn guard<'t>(
+        &self,
+        terminal: Option<&'t Terminal>,
+        pid: Option<u32>,
+    ) -> Result<&'t str, String> {
+        let Some(id) = terminal.and_then(|t| t.herdr.as_deref()) else {
+            return Err("This session doesn't run in Herdr.app".into());
+        };
+        let Some(pid) = pid else {
+            return Err("plotkeeper doesn't know this session's agent process".into());
+        };
+        let mut hc = self.command(Program::Hc)?;
+        hc.args(["get", id, "--json"]);
+        let got: serde_json::Value = match run_until(&mut hc, DEADLINE) {
+            // An answer that doesn't read has no foreground, which refuses.
+            Ok(output) => serde_json::from_slice(&output.stdout).unwrap_or_default(),
+            Err(RunError::Failed(_)) => return Err("That terminal has closed".into()),
+            Err(e) => return Err(format!("Herdr didn't answer: {e}")),
+        };
+        if got["foreground"]["pid"].as_u64() != Some(pid.into()) {
+            return Err("That terminal's foreground isn't this session's agent".into());
+        }
+        if got["status"]["app"] != "claude-code" {
+            return Err("Herdr doesn't see Claude Code in that terminal".into());
+        }
+        match got["status"]["state"].as_str() {
+            Some("idle" | "done") => Ok(id),
+            Some("working") => Err("The agent is busy".into()),
+            Some("blocked") => Err("The agent is blocked on a dialog".into()),
+            Some(state) => Err(format!("The agent is {state}")),
+            None => Err("Herdr reports no status for that terminal".into()),
+        }
+    }
+
+    /// Types `text` into `terminal` with `hc send`, once [`Switchboard::guard`] passes it: one argument after `--`, so
+    /// quotes, newlines and a leading dash arrive as written. hc waits for a person's unfinished draft, so it gets
+    /// [`Switchboard::send_deadline`].
+    fn send(
+        &self,
+        terminal: Option<&Terminal>,
+        pid: Option<u32>,
+        text: &str,
+    ) -> Result<(), String> {
+        let id = self.guard(terminal, pid)?;
+        let mut hc = self.command(Program::Hc)?;
+        hc.args(["send", id, "--", text]);
+        run_until(&mut hc, self.send_deadline)
+            .map(|_| ())
+            .map_err(|e| format!("Herdr didn't take the reply: {}", hc_said(&e)))
+    }
+}
+
+/// What `hc` said went wrong: the message of the error it prints as JSON, else the run's own.
+fn hc_said(error: &RunError) -> String {
+    if let RunError::Failed(output) = error {
+        let said: serde_json::Value = serde_json::from_slice(&output.stderr).unwrap_or_default();
+        if let Some(message) = said["error"]["message"].as_str() {
+            return message.to_string();
+        }
+    }
+    error.to_string()
 }
 
 impl Program {
@@ -215,6 +297,7 @@ impl Program {
             Program::Open => "`open`",
             Program::Ps => "`ps`",
             Program::Herdr => "Herdr's command",
+            Program::Hc => "`hc`",
             Program::XdgOpen => "`xdg-open`",
             Program::Editor(tool) => tool.app,
         }
@@ -242,6 +325,43 @@ pub fn jump(app: &App, session: String) -> Result<(), String> {
         .terminal
         .clone();
     app.switchboard.jump(terminal.as_ref())
+}
+
+/// The guard's verdict on typing a reply into a session's terminal: whether it passes, and why not when it doesn't.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct SendGuard {
+    pub passes: bool,
+    pub reason: Option<String>,
+}
+
+/// Session `session`'s Herdr terminal and agent pid, as its hook last recorded them, read without holding the core.
+fn recorded(app: &App, session: &str) -> Result<(Option<Terminal>, Option<u32>), String> {
+    (app.core().session(session))
+        .map(|s| (s.terminal.clone(), s.pid))
+        .ok_or_else(|| "No such session".into())
+}
+
+/// Session `session`'s guard status (spec #967, Q10): [`Switchboard::guard`] on what its hook last recorded.
+pub fn send_guard(app: &App, session: String) -> Result<SendGuard, String> {
+    let (terminal, pid) = recorded(app, &session)?;
+    Ok(match app.switchboard.guard(terminal.as_ref(), pid) {
+        Ok(_) => SendGuard {
+            passes: true,
+            reason: None,
+        },
+        Err(reason) => SendGuard {
+            passes: false,
+            reason: Some(reason),
+        },
+    })
+}
+
+/// Session `session` is sent `text`: [`Switchboard::send`] on what its hook last recorded. The web server answers each
+/// request on a thread of its own, and nothing is held while `hc send` waits, so a send that waits on Daniel's draft
+/// holds up no other command.
+pub fn send(app: &App, session: String, text: &str) -> Result<(), String> {
+    let (terminal, pid) = recorded(app, &session)?;
+    app.switchboard.send(terminal.as_ref(), pid, text)
 }
 
 /// The `openFilesIn` setting (spec #873, "Settings"): the editor Open in editor uses, or `auto`, which picks one.

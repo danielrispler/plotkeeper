@@ -1,20 +1,14 @@
-// The session's brief in the story rail: its Goal, decisions, open lines and "Design so far". Cards are retired as a turn's or a
-// worker's explanation (danielrispler/plotkeeper#348); the PR brief is. The server's session payload is taken in by `showCards`
-// (`story.ts`), which draws the brief from here.
+// The Brief's slots that Context mode's fold holds (spec #967, ticket #977): its open lines and "Design so far". The Goal shows above the
+// fold, and the decisions are Context mode's own list (`context.ts`). Cards are retired as a turn's or a worker's explanation
+// (danielrispler/plotkeeper#348); the PR brief is. The server's session payload is taken in by `showCards` (`story.ts`).
 
 import { glyphOnly, hint, keyed, pressable, prose, text } from "./dom.js";
 import type { SessionCards } from "./types.js";
 
-/**
- * The Brief's slots in order (danielrispler/plotkeeper#122): Goal, Decisions, Open. A brief stored as prose shows as it is,
- * with no title, until the session has a Goal.
- */
+/** The fold's Brief slots in order (danielrispler/plotkeeper#122): Open, then Design so far, each only when it has a line. */
 export type BriefSlot = { title: string; lines: string[]; cites?: string[] };
 export function briefSlots(cards: SessionCards): BriefSlot[] {
   const slots: BriefSlot[] = [];
-  if (cards.goal) slots.push({ title: "Goal", lines: [cards.goal] });
-  else if (cards.brief) slots.push({ title: "", lines: cards.brief.split("\n") });
-  if (cards.answers.length) slots.push({ title: "Decisions", lines: cards.answers.map((a) => `${a.question} ${a.reply}`) });
   if (cards.open.length) slots.push({ title: "Open", lines: cards.open.map((item) => item.text) });
   if (cards.design.length) slots.push({ title: "Design so far", lines: cards.design.map((line) => line.text), cites: cards.design.map((line) => line.cite) });
   return slots;
@@ -37,10 +31,10 @@ function slotTitle(title: string): HTMLElement {
   return node;
 }
 
-/** The session's brief: each slot with its title and one paragraph per line. A citation opens its turn with `open`. */
+/** The fold's Brief slots: each with its title and one paragraph per line. A citation opens its turn with `open`. */
 export const briefNodes = (cards: SessionCards, open: (id: string) => void): HTMLElement[] =>
   briefSlots(cards).flatMap(({ title, lines, cites }) => [
-    ...(title ? [slotTitle(title)] : []),
+    slotTitle(title),
     ...lines.map((line, i) => {
       const node = prose("p", line);
       const cite = cites?.[i];

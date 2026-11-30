@@ -1,0 +1,42 @@
+{
+  "sess-1": [
+    {
+      "session_id": "sess-1",
+      "turn": "sess-1@1761745000000",
+      "status": "answered",
+      "questions": [
+        {
+          "label": "Q14",
+          "question": "Where does the matching live?",
+          "recommendation": "Recommended: (b), one source of truth.",
+          "recommended": 1,
+          "options": [
+            { "name": "The page", "hint": "matched in the browser", "quote": "(a) on the page" },
+            { "name": "The server", "hint": "matched once, stored", "quote": "(b) on the server" }
+          ],
+          "terminal": false,
+          "dropped": 0
+        },
+        {
+          "label": "Q15",
+          "question": "Ship it now?",
+          "recommendation": "Yes, today.",
+          "recommended": null,
+          "options": [],
+          "terminal": false,
+          "dropped": 0
+        }
+      ],
+      "accept_all": true,
+      "answer": {
+        "source": "form",
+        "picks": [{ "kind": "recommended" }, { "kind": "recommended" }],
+        "raw": null,
+        "note": null
+      },
+      "copied": "Q14: The server\nQ15: Yes, today.",
+      "copied_form": { "picks": [{ "kind": "recommended" }, { "kind": "recommended" }], "note": null },
+      "added_at": 1761745001000
+    }
+  ]
+}

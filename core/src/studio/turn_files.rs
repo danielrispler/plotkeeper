@@ -36,6 +36,7 @@ impl Studio {
                 session.ended,
                 session.agent.last_event_at,
             );
+            let planning = session.work.planning.is_some();
             for (index, turn) in session.turns.iter_mut().enumerate() {
                 // A turn with no end of an ended session, or before a later turn, is over all
                 // the same.
@@ -56,6 +57,11 @@ impl Studio {
                             && (last || session.agent.last_event_at >= at)
                     }
                 };
+                // A turn out of the window, or one already asked for the last time (stored, or settled as too large
+                // before its `Stop`), is never asked again: what its `Stop` held goes on without its files.
+                if !recent || matches!(turn.files_asked, Some((_, true))) {
+                    self.released.extend(release(&mut turn.held, planning));
+                }
                 if !recent || !due || turn.trees.is_empty() {
                     continue;
                 }
@@ -71,7 +77,10 @@ impl Studio {
                     })
                     .collect();
                 if trees.is_empty() {
+                    // None of its worktrees has an end tree, which only an ended turn with no worker left lacks: it
+                    // is never asked, so what its `Stop` held goes on without its files.
                     turn.files_asked = Some((now, last));
+                    self.released.extend(release(&mut turn.held, planning));
                 } else {
                     let session_id = session.agent.id.clone();
                     let ask = TurnDiff {
@@ -105,6 +114,12 @@ impl Studio {
             }
         }
         asks.into_iter().map(|(_, ask)| ask).collect()
+    }
+
+    /// What the `Stop`s of the turns whose files `turn_diffs` gave up on held: each turn's round request while its
+    /// session is still in planning or triage, then its summary request. Taken once.
+    pub fn released(&mut self) -> Vec<Output> {
+        std::mem::take(&mut self.released)
     }
 
     /// The diff the shell is asked for to write the summary of the turn named `id`
@@ -178,23 +193,30 @@ impl Studio {
     /// session's or turn's call names (danielrispler/plotkeeper#207). The shell does the three
     /// steps apart, the matching with the core unlocked: `turn_files_snapshot`,
     /// `compute_turn_files`, `store_turn_files`.
-    pub fn set_turn_files(&mut self, ask: &TurnDiff, diffs: Option<Vec<RootDiff>>) {
+    pub fn set_turn_files(&mut self, ask: &TurnDiff, diffs: Option<Vec<RootDiff>>) -> Vec<Output> {
         let found = diffs.map(|diffs| {
             let snapshot = self.turn_files_snapshot(ask, &diffs);
             compute_turn_files(&snapshot, diffs)
         });
-        self.store_turn_files(ask, found);
+        self.store_turn_files(ask, found)
     }
 
-    /// Stores the files `compute_turn_files` found for `ask`, `None` when git could not diff the turn.
-    pub fn store_turn_files(&mut self, ask: &TurnDiff, found: Option<TurnFiles>) {
+    /// Stores the files `compute_turn_files` found for `ask`, `None` when git could not diff the turn. Returns what the
+    /// turn's `Stop` held until then (spec #967, "Extraction"): its round request while the session is still in planning
+    /// or triage after them, then its summary request.
+    pub fn store_turn_files(&mut self, ask: &TurnDiff, found: Option<TurnFiles>) -> Vec<Output> {
         let Some(session) = self.sessions.get_mut(&ask.session_id) else {
-            return;
+            return Vec::new();
         };
+        let mut held = Vec::new();
         if let Some(turn) = session.turns.get_mut(ask.turn) {
+            let paths = found.iter().flat_map(|f| &f.files).map(|f| f.path.as_str());
+            session.work.turn_changed(turn.started_at, paths);
             turn.files = found;
+            held = release(&mut turn.held, session.work.planning.is_some());
         }
         session.update_unseen();
+        held
     }
 
     /// What the matching of the files of `ask` among `diffs` reads: the calls that touched the same
@@ -242,4 +264,12 @@ impl Studio {
             worker,
         )
     }
+}
+
+/// What a turn's `Stop` held, taken: its round request only while its session is in `planning` or triage, then its
+/// summary request.
+fn release(held: &mut Vec<Output>, planning: bool) -> Vec<Output> {
+    let mut held = std::mem::take(held);
+    held.retain(|output| planning || !matches!(output, Output::Round(_)));
+    held
 }

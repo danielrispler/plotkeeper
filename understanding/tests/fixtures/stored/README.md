@@ -12,7 +12,7 @@ rewriting the sample. For a deliberate format bump, test that the old file is mo
 
 When a stored type changes (a field added, renamed or made required), add a new folder here (for example
 `full-2/` and `minimal-2/`) with samples written in the new shape, add a test for it beside the existing ones, and keep the
-old folders: every format the app ever wrote stays covered. The card store's and the risk notes' samples (`full*/`,
+old folders: every format the app ever wrote stays covered. The card store's, the risk notes' and the rounds' samples (`full*/`,
 `minimal*/`) are loaded in `understanding/tests/stored_fixtures.rs`; the PR brief's (`pr-brief-v*/`) in
 `understanding/tests/pr_brief.rs`.
 
@@ -24,6 +24,22 @@ its required fields. They also freeze the hash that keys a note (the command, a 
 `mode` (`auto` or `review`) when approved, its `message` when sent back. The full one, as today's types write it, with every field
 set, `null` included; the minimal one with only the required fields and the one new field each decision has. The store reads the
 other files as missing. The older samples, with neither field, read with none.
+
+`full-4/` holds one file, `rounds.json`, the store of each planning or triage turn's round (spec #967): five rounds of one
+session with every field set, one per status but `extracting` (answered from the form, with each kind of pick and the copied
+reply; closed, with a question answered in the terminal, a dropped option and the raw prompt; failed, with its reason;
+answered by the terminal's rules; open). The store reads the other files as missing; the older samples, with no
+`rounds.json`, read with no rounds.
+
+`full-5/` holds one file, `rounds.json`, as written once a round keeps the form's answers that made its copied reply
+(`copied_form`, its picks and note) and an answer keeps the round's note (#976): two rounds of one session, one answered from
+the form with its note, one open with a copied reply. The store reads the other files as missing; `full-4/`, with neither
+field, reads with none.
+
+`full-6/` holds one file, `rounds.json`, as written once a question keeps the option its recommendation names (`recommended`,
+counting from 0, `null` when it names none), which the reply writes by that option's name (spec #967's final review): one
+answered round with a question whose recommendation names its second option and one whose recommendation names none. The
+store reads the other files as missing; `full-4/` and `full-5/`, with no `recommended`, read with none.
 
 `pr-brief-v4/` holds a stored PR brief and a stored part catch-up as written once chapters carry a gist (#397): `gist` and its
 `gist_flags` on a Core chapter, an empty gist on a chapter of no Core part. `understanding/tests/pr_brief.rs` loads them beside

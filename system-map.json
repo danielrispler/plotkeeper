@@ -47,7 +47,7 @@
         { "name": "The commands", "text": "The functions behind the page's learning-layer and session-view commands.", "paths": ["server/src/learning.rs", "server/src/session_view.rs"] },
         { "name": "The read loop", "text": "Follows the event log, sends what changed (the list, the brief, notices, settings) to the page, removes the asks the terminal answered.", "paths": ["server/src/read_loop.rs", "server/src/asks.rs"] },
         { "name": "Settings and projects", "text": "The writer, its API keys in plotkeeper's own Keychain entries (the Secret Service's on Linux), the settings and the saved project list.", "paths": ["server/src/settings.rs", "server/src/settings/", "server/src/projects.rs", "server/src/projects/"] },
-        { "name": "The switchboard", "text": "Jump raises a session's terminal; Open in editor opens a checkout's file; a page's path must stay in its checkout. Fixed programs only.", "paths": ["server/src/switchboard.rs"] },
+        { "name": "The switchboard", "text": "Jump raises a terminal; Open in editor opens a file inside its checkout; Send types into a Herdr.app session past a guard. Fixed programs.", "paths": ["server/src/switchboard.rs"] },
         { "name": "The programs", "text": "`plotkeeper`, which starts the server, adds its folder's repository and opens the page on it, and `plotkeeper-run`, one run's launcher.", "paths": ["server/src/bin/plotkeeper.rs", "server/src/bin/plotkeeper-run.rs"] }
       ],
       "tier": "core", "zone": "server-crate", "paths": ["server/"]
@@ -83,7 +83,7 @@
       "purpose": "What the Map view and the briefs show, and the runs started from them: the map with its fog, history and ratify, PR briefs and catch-ups, and the headless agent runs.",
       "holds": [
         { "name": "The map", "text": "Reads the map from the default branch, checkout or pending PR, else scans; its fog, history, staleness, CI laws, ratify, Map diff.", "paths": ["server/src/map.rs", "server/src/map/", "server/src/map_scan.rs", "server/src/fog.rs", "server/src/fog/", "server/src/history.rs", "server/src/history/", "server/src/staleness.rs", "server/src/staleness/", "server/src/ci_laws.rs", "server/src/ci_laws/", "server/src/ratify.rs", "server/src/ratify/", "server/src/map_diff.rs", "server/src/map_diff/"] },
-        { "name": "Briefs", "text": "PR lookups, PR briefs and the PR panel's `pr_panel`, part catch-ups, the pre-flight, the story bar.", "paths": ["server/src/prs.rs", "server/src/prs/", "server/src/pr_briefs.rs", "server/src/pr_briefs/write.rs", "server/src/part_catch_ups.rs", "server/src/part_catch_ups/", "server/src/pre_flight.rs", "server/src/story_bar.rs", "server/src/story_bar/"] },
+        { "name": "Briefs", "text": "PR lookups, PR briefs and the PR panel's `pr_panel`, part catch-ups, the pre-flight and its issue titles, the story bar.", "paths": ["server/src/prs.rs", "server/src/prs/", "server/src/pr_briefs.rs", "server/src/pr_briefs/write.rs", "server/src/part_catch_ups.rs", "server/src/part_catch_ups/", "server/src/pre_flight.rs", "server/src/story_bar.rs", "server/src/story_bar/"] },
         { "name": "Background runs", "text": "Sandboxed runs you click, one or a batch a project: First map's drafting, whose Accept writes the map or opens a PR, and map text review.", "paths": ["server/src/runner.rs", "server/src/back_a_law.rs", "server/src/micro_worlds.rs", "server/src/micro_world_guard.mjs", "server/src/map_review.rs", "server/src/map_draft.rs", "server/src/records.rs"] },
         { "name": "The quiet log", "text": "One line per thing you use, kept for the stop rules, with nothing shown.", "paths": ["server/src/stop_rules.rs", "server/src/stop_rules/"] }
       ],
@@ -103,10 +103,10 @@
       "purpose": "Decides what a change is worth telling you, asks the writer for it and stores what comes back.",
       "holds": [
         { "name": "The writer contract", "text": "One call shape for every writer, run as a program or, for an API-key writer, over HTTP.", "paths": ["understanding/src/writer.rs", "understanding/src/http_writer.rs"] },
-        { "name": "Turn writing", "text": "What a turn's end writes: its summary and its session's brief, held to the facts.", "paths": ["understanding/src/turn_writing.rs", "understanding/src/summary.rs", "understanding/src/brief.rs", "understanding/src/grounding.rs"] },
+        { "name": "Turn writing", "text": "What a turn's end writes: its summary, its brief and a planning turn's round of questions, held to the facts, and how a round was answered.", "paths": ["understanding/src/turn_writing.rs", "understanding/src/summary.rs", "understanding/src/brief.rs", "understanding/src/grounding.rs", "understanding/src/rounds.rs"] },
         { "name": "PR briefs and part catch-ups", "text": "Facts code assembles, the writer's story of them and the code checks on its reply.", "paths": ["understanding/src/pr_brief.rs", "understanding/src/pr_brief/build.rs", "understanding/src/pr_brief/checks.rs", "understanding/src/pr_brief_check.rs", "understanding/src/part_catch_up.rs"] },
         { "name": "Pre-flight", "text": "The parts of the map a piece of work will likely cross, predicted before it starts.", "paths": ["understanding/src/pre_flight.rs"] },
-        { "name": "The store", "text": "The briefs, summaries and risk notes on disk; cards stored before their retirement stay readable, and a file broken at start is moved aside.", "paths": ["understanding/src/store.rs", "understanding/src/risk.rs"] }
+        { "name": "The store", "text": "The briefs, summaries, rounds and risk notes on disk; retired cards stay readable, and a file broken at start is moved aside.", "paths": ["understanding/src/store.rs", "understanding/src/risk.rs"] }
       ],
       "tier": "core", "paths": ["understanding/"]
     },
@@ -116,7 +116,7 @@
       "holds": [
         { "name": "The Map view", "text": "Parts, zones, links, fog, free scan, Map draft, a part's sheet with history and ratify, PR brief, tray, plan light, explanations, overlays.", "paths": ["ui/map.ts", "ui/map-plan-light.ts", "ui/map-scan.ts", "ui/map-draft.ts", "ui/map-keep.ts", "ui/map-model.ts", "ui/map-camera.ts", "ui/map-live.ts", "ui/map-sheet.ts", "ui/map-sheet-folds.ts", "ui/map-zone-sheet.ts", "ui/map-brief.ts", "ui/map-tray.ts", "ui/copy-button.ts", "ui/map-brief-player.ts", "ui/map-brief-model.ts", "ui/map-catch-up.ts", "ui/explanations.ts"] },
         { "name": "The session list", "text": "A header for every project with a live session and every saved one whose folder is there and not temporary, whose headers switch the map.", "paths": ["ui/list.ts", "ui/list-model.ts", "ui/projects.ts"] },
-        { "name": "The left panel", "text": "A session's story, a plan's view, History, a turn's diff, a worker's log, a PR's panel or Settings, over the map.", "paths": ["ui/panel.ts", "ui/pr-panel.ts", "ui/pr-panel-model.ts", "ui/story.ts", "ui/diff.ts", "ui/plan-view.ts", "ui/plan-rules.ts"] },
+        { "name": "The left panel", "text": "A session's story, in Context or Decision mode, a plan's or round's view, History, a turn's diff, a worker's log, a PR's panel or Settings.", "paths": ["ui/panel.ts", "ui/pr-panel.ts", "ui/pr-panel-model.ts", "ui/story.ts", "ui/banner.ts", "ui/context.ts", "ui/diff.ts", "ui/plan-view.ts", "ui/plan-rules.ts", "ui/rounds.ts"] },
         { "name": "The writer's settings", "text": "Pick the program that writes the summaries, or set up an API-key writer, and test it with one tiny call.", "paths": ["ui/settings.ts", "ui/writers.ts"] },
         { "name": "Patch review", "text": "A back a law run's proven test patch, to open as a draft PR or discard.", "paths": ["ui/patch-review.ts"] },
         { "name": "Tips and what's new", "text": "A Wait tip teaches one feature while a session runs; after an update, one toast links to its Release.", "paths": ["ui/tips.ts", "ui/whats-new.ts"] },
@@ -207,7 +207,7 @@
     { "id": "install-agents", "from": "install", "to": "agents", "kind": "spawn",
       "reason": "Install runs each agent's own install command, such as `claude plugin` or `qwen extensions`." },
     { "id": "server-apps", "from": "server", "to": "apps", "kind": "spawn",
-      "reason": "The switchboard raises a terminal app with `open` and Herdr's own command, and opens a file with an editor's tool or its URL." },
+      "reason": "The switchboard raises a terminal app with `open` and Herdr's command, opens a file in an editor, and types a reply with `hc send`." },
     { "id": "workbench-agents", "from": "workbench", "to": "agents", "kind": "spawn",
       "reason": "Workbench runs the `agy` command to install and remove agy's plugin." }
   ],
@@ -236,7 +236,7 @@
     { "id": "log-writers-hold-the-log-lock", "on": "hook", "backing": "check",
       "text": "Every line written to the event log is written whole, under `events.lock`; a prune replaces the log only while holding it, and no reader takes it." },
     { "id": "switchboard-runs-fixed-programs", "on": "server", "backing": "check",
-      "text": "The switchboard starts only `open` (`xdg-open` on Linux), Herdr, the chosen editor's tool and `ps`, with arguments it builds and never through a shell; its `git` is built by the runner." },
+      "text": "The switchboard starts only `open` (`xdg-open` on Linux), Herdr, herdr-core's `hc`, the chosen editor's tool and `ps`, with arguments it builds and never through a shell; its `git` is built by the runner." },
     { "id": "projects-leave-only-by-remove", "on": "server", "backing": "check",
       "text": "A saved project stays after its sessions end or are deleted, and leaves only through Remove project; the start-up tidy only replaces a saved folder inside a git repository by that repository." },
     { "id": "core-reads-only-transcripts", "on": "core", "backing": "trust",

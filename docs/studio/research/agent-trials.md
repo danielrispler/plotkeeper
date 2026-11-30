@@ -77,6 +77,16 @@ cd <repo> && TRIAL_RAW=raw.jsonl PLOTKEEPER_INTERNAL=1 agy -p "<prompt>" </dev/n
 - `SessionStart` reaches the hook in `-p` and in `-i`, when the conversation is created. `agy -p /hooks` lists every loaded hook, `SessionStart` included, without a turn; the interactive `/hooks` panel left it out in #862.
 - A pty drives `agy` headless under auto mode: `python3 -I` with `pty.fork`, typing Enter for the trust question and the prompt at set times, then Ctrl+C three times.
 
+## The summaries writer over a dataset (#973)
+
+A by-hand run of a writer prompt, such as #973's rounds over #931's 44 turns, runs plotkeeper's own request and code checks, not a copy of the prompt in a script:
+
+- A scratch crate in the session's scratchpad, with path dependencies on the worktree's `understanding` and `core` crates and a `[workspace]` table of its own, builds in its own `target/` in about 75 s. It wraps `ClaudeWriter` in a `CardWriter` whose method calls `complete` on the real request (a variant edits the request's `system` text), and passes it to the layer's own write function, which runs the checks. `local-evidence/2026-11-30-planning-hook-experiments/verify/round-trial/` holds #973's.
+- `claude -p` runs on Daniel's subscription: one 5-hour limit stopped #973's first call ("You've hit your 5-hour limit"), and the error reads as a failed write. Run one turn first, and read its log before the whole set.
+- Haiku through `claude -p` took a median of 7 s a call, one at a time, so 44 turns take about 6 minutes a variant: run them in the background.
+- A schema sent to the Messages API (structured outputs) holds the model to its properties' order, and a `serde_json::Value` sorts its keys (the workspace builds serde_json without `preserve_order`), so the API sees them alphabetically. When that differs from the order the prompt asks for, Haiku cannot write the field it expects next: #973's first API run wrote a question's options as `[]` before its text, then wrote the rest of the round inside the recommendation's string, and missed 51 questions the CLI path found. Name a schema's keys to sort in the order the prompt asks for, and write them in it (`understanding/src/rounds.rs`, `ROUND_SCHEMA`); `claude -p` with the same schema showed no such failure. On the fix, the API missed 0 (median 4.7 s) and `claude -p` 0 (median 8.5 s): the outputs and their scores are indexed in `local-evidence/README.md`.
+- The direct API needs plotkeeper's key, which agents never read: the same binary with `api` reads it from `PK_KEY`, which Daniel's script fills from the Keychain (below).
+
 ## Scripts for Daniel
 
 A `run-*.sh` that Daniel runs in his terminal (`AGENTS.md`, "Blocked commands go to Daniel"). In #862, three of four such scripts failed his first run. Each script:
