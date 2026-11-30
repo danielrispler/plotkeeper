@@ -89,7 +89,8 @@ impl CardWriter for Recorded {
 
     fn round(&self, setup: &SummarySetup, request: &RoundRequest) -> Result<String, String> {
         self.events.lock().unwrap().push("round written".into());
-        match self.round.lock().unwrap().clone() {
+        let scripted = self.round.lock().unwrap().clone();
+        match scripted {
             Some(reply) => reply,
             None => FakeWriter.round(setup, request),
         }
@@ -1344,10 +1345,11 @@ fn a_rounds_job_runs_before_its_turns_summary_and_while_a_summary_on_open_waits(
     }
 }
 
-/// Spec #967, "The verbatim check": each quote is checked against the reply, with markdown and whitespace stripped
-/// from both. A reply with no round fails the round with one log line; a round with no question logs no line.
-#[test]
-fn a_rounds_quotes_are_checked_against_the_reply_and_a_reply_with_no_round_fails_it() {
+/// What a case of the verbatim check asserts of its stored round.
+type Check = fn(&Round);
+
+/// The verbatim check's cases: what the writer replies, what holds of the stored round, and whether its line is logged.
+fn verbatim_cases() -> [(&'static str, String, Check, bool); 7] {
     let q7 = |recommendation: &str, extra: Option<Value>| {
         let mut options = vec![
             json!({"name": "Summaries writer", "hint": "one switch", "quote": "(a) the summaries writer"}),
@@ -1360,8 +1362,7 @@ fn a_rounds_quotes_are_checked_against_the_reply_and_a_reply_with_no_round_fails
     let q6 = |question: &str| json!({"label": "Q6", "question": question, "recommendation": null, "options": []});
     let as_written = "Where do rounds live?";
     let recommended = "Recommended: (a), so one switch turns both off.";
-    type Check = fn(&Round);
-    let rows: [(&str, String, Check, bool); 7] = [
+    [
         (
             "a made-up option is dropped alone",
             json!({"questions": [q6(as_written),
@@ -1437,8 +1438,14 @@ fn a_rounds_quotes_are_checked_against_the_reply_and_a_reply_with_no_round_fails
             },
             false,
         ),
-    ];
-    for (case, reply, check, logged) in rows {
+    ]
+}
+
+/// Spec #967, "The verbatim check": each quote is checked against the reply, with markdown and whitespace stripped
+/// from both. A reply with no round fails the round with one log line; a round with no question logs no line.
+#[test]
+fn a_rounds_quotes_are_checked_against_the_reply_and_a_reply_with_no_round_fails_it() {
+    for (case, reply, check, logged) in verbatim_cases() {
         let mut day = Day::new();
         *day.round.lock().unwrap() = Some(Ok(reply));
         let outputs = day.turn_with_files("/grilling", &[], &[], ASKING);

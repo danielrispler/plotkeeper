@@ -168,7 +168,8 @@ pub fn write_round(
             RoundStatus::Failed { reason }
         }
     };
-    if let Err(e) = store.lock().unwrap().put_round(round.clone()) {
+    let kept = store.lock().unwrap().put_round(round.clone());
+    if let Err(e) = kept {
         log(format!("save the round of {}: {e}", request.id));
     }
     round
