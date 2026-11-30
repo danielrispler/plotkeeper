@@ -51,6 +51,9 @@ pub struct Work {
     pub estimate: Estimate,
     /// The planning skill or triage it is in, `None` outside one.
     pub planning: Option<Planning>,
+    /// When it last entered `planning`: the files of a turn that started before then leave nothing.
+    #[serde(skip_serializing_if = "crate::saved::unsaved", default)]
+    planning_since: u64,
     /// Its latest event's time.
     #[serde(skip_serializing_if = "crate::saved::unsaved", default)]
     last_at: Option<u64>,
@@ -89,7 +92,7 @@ impl Work {
             self.start(Phase::Orienting, at);
         }
         if let Some(command) = slash_command(prompt).filter(|c| is_name(c)) {
-            self.skill(command);
+            self.skill(command, at);
         }
     }
 
@@ -103,7 +106,7 @@ impl Work {
             if self.kind.is_none() {
                 self.kind = Some(without_plugin(skill).into());
             }
-            self.skill(skill);
+            self.skill(skill, at);
         }
         let Some(current) = self.phase() else {
             return;
@@ -120,22 +123,42 @@ impl Work {
         }
     }
 
-    /// Skill or command `name` starts: a planning or triage one enters it, a helper keeps where it is, any other
-    /// leaves (spec #967, "Scope and session kinds").
-    fn skill(&mut self, name: &str) {
+    /// Skill or command `name` starts at `at`: a planning or triage one enters it, a helper keeps where it is, any
+    /// other leaves (spec #967, "Scope and session kinds").
+    fn skill(&mut self, name: &str, at: u64) {
         let name = without_plugin(name);
-        self.planning = if name.starts_with("grill")
+        let enters = if name.starts_with("grill")
             || name.starts_with("brainstorm")
             || name == "speckit-clarify"
         {
-            Some(Planning::Planning)
+            Planning::Planning
         } else if name.starts_with("triage") {
-            Some(Planning::Triage)
-        } else if ["prototype", "research", "domain-modeling", "to-spec"].contains(&name) {
-            self.planning
+            Planning::Triage
         } else {
-            None
+            if !["prototype", "research", "domain-modeling", "to-spec"].contains(&name) {
+                self.planning = None;
+            }
+            return;
         };
+        self.planning = Some(enters);
+        self.planning_since = at;
+    }
+
+    /// The files of its turn that started at `started` were stored: one that is not Markdown leaves planning (spec
+    /// #967, Q37). A turn's files hold no gitignored file and none outside its worktrees, as the hook's trees
+    /// hold none.
+    pub(crate) fn turn_changed<'a>(
+        &mut self,
+        started: u64,
+        paths: impl IntoIterator<Item = &'a str>,
+    ) {
+        let markdown = |path: &str| {
+            let extension = path.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase());
+            matches!(extension.as_deref(), Some("md" | "markdown"))
+        };
+        if started >= self.planning_since && paths.into_iter().any(|p| !markdown(p)) {
+            self.planning = None;
+        }
     }
 
     fn start(&mut self, phase: Phase, at: u64) {

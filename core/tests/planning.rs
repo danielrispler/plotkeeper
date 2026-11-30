@@ -133,3 +133,91 @@ fn a_planning_or_triage_command_or_skill_call_enters_and_another_skill_leaves() 
         assert_eq!(states(steps), expected, "{case}");
     }
 }
+
+/// A turn of the session's own, the `n`th, that the hook recorded the trees of: Daniel's `prompt`, and its `Stop`.
+fn turn(n: u64, prompt: &str) -> [String; 2] {
+    let (ms, prompt_id) = (n * 10_000, format!("p{n}"));
+    [
+        line(
+            "UserPromptSubmit",
+            ms,
+            json!({ "prompt": prompt, "prompt_id": prompt_id, "studio_turn_start": { ROOT: format!("s{n}") } }),
+        ),
+        line(
+            "Stop",
+            ms + 5_000,
+            json!({ "prompt_id": prompt_id, "studio_turn_end": { ROOT: format!("e{n}") } }),
+        ),
+    ]
+}
+
+/// The numstat of a turn that changed `paths`.
+fn changed(paths: &[&str]) -> Vec<RootDiff> {
+    let files = (paths.iter())
+        .map(|path| Numstat {
+            path: (*path).into(),
+            from: None,
+            added: Some(1),
+            removed: Some(0),
+        })
+        .collect();
+    vec![RootDiff {
+        root: ROOT.into(),
+        files,
+        moved: vec![],
+    }]
+}
+
+/// The session's planning state after a replay of `prompts`, one turn each, and then, oldest turn first, the
+/// storing of each turn's files: the paths of each turn's numstat.
+fn after_files(prompts: &[&str], files: &[&[&str]]) -> Vec<Option<Planning>> {
+    let turns = (prompts.iter().enumerate()).flat_map(|(n, p)| turn(n as u64 + 1, p));
+    let mut studio = Studio::replayed(turns);
+    let mut asks = studio.turn_diffs(AT + 100_000, 10);
+    asks.sort_by_key(|ask| ask.turn);
+    assert_eq!(asks.len(), prompts.len(), "every turn is asked");
+    let mut states = Vec::new();
+    for (ask, paths) in asks.iter().zip(files) {
+        studio.set_turn_files(ask, Some(changed(paths)));
+        states.push(planning(&studio));
+    }
+    states
+}
+
+#[test]
+fn a_turns_files_leave_planning_when_one_is_not_markdown() {
+    use Planning::{Planning as P, Triage as T};
+    let rows: [(&str, &[&str], &[&[&str]], &[Option<Planning>]); 6] = [
+        ("a code file", &["/triage 935"], &[&["src/a.rs"]], &[None]),
+        (
+            "Markdown only",
+            &["/grilling"],
+            &[&["docs/decisions.md", "README.MD"]],
+            &[Some(P)],
+        ),
+        ("no file", &["/triage"], &[&[]], &[Some(T)]),
+        (
+            "Markdown and a code file",
+            &["/grilling"],
+            &[&["docs/decisions.md", "build.rs"]],
+            &[None],
+        ),
+        (
+            "a file with no extension",
+            &["/grilling"],
+            &[&["Makefile"]],
+            &[None],
+        ),
+        // A full replay stores every turn's files again, oldest first here: a turn before the command leaves
+        // nothing, the one after it leaves.
+        (
+            "the turns before and after a command",
+            &["Fix the bug", "/grilling", "Go on"],
+            &[&["src/a.rs"], &["notes.md"], &["src/b.rs"]],
+            &[Some(P), Some(P), None],
+        ),
+    ];
+    for (case, prompts, files, expected) in rows {
+        assert_eq!(after_files(prompts, files), expected, "{case}");
+    }
+}
