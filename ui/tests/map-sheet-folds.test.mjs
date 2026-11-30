@@ -67,7 +67,7 @@ const fold = (card, title) => folds(card).find((each) => classed(each, "sheet-fo
 // "This session here" shows only with a session's story open beside the sheet: the page's deps say which panel shows.
 let story = false;
 const session = { id: "s1", turns: [] };
-startMapSheet({ besideSheet() {}, panelShown: () => (story ? { kind: "story", session: "s1" } : null), headline: () => null, show() {} });
+startMapSheet({ besideSheet() {}, panelShown: () => (story ? { kind: "story", session: "s1" } : null), headline: () => null, show() {}, openPrPanel() {} });
 
 test("the folds run Laws, Talks to, Holds, Tier, CI on main, History; with a story open This session here comes third", () => {
   explanations(false);

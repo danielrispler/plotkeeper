@@ -281,8 +281,12 @@ The one card that floats over the **Map view**'s left side (#385), in the part s
 _Avoid_: Sidebar, centre column (retired with Home, #386)
 
 **PR brief**:
-The stepped plain-language explanation of one pull request on the system map, written when the PR becomes **Ready for review** and kept waiting. A PR that would fog at most two parts is told as a single story; a bigger one in two to four **chapters**. It ends with at most one prediction (the check) when the change alters a flow or adds a tagged test. Distinct from **Brief** (the session-resume brief in the story rail).
+The stepped plain-language explanation of one pull request on the system map, written when the PR becomes **Ready for review** and kept waiting. A PR that would fog at most two parts is told as a single story; a bigger one in two to four **chapters**. It ends with at most one prediction (the check) when the change alters a flow or adds a tagged test. Distinct from **Brief** (the session-resume brief in the story rail). Daniel opens it through its **PR panel**.
 _Avoid_: Brief (alone — that is the session-resume brief), lesson
+
+**PR panel**:
+The whole of one pull request, open or merged, in the left panel beside the map: its title, number, branch and head, What's new since you read, its **Chapter**s with read marks and Continue reading, Map changes with Ratify, the decisions, **Also touched** and All files. Every way into a **PR brief** opens it (the tray's row, the rail's row, the session row's mark, the history strip's Brief, a part sheet's chapter), and a chapter plays on the map beside it. Distinct from a brief's overview steps.
+_Avoid_: Overview (a brief's own first steps), review mode
 
 **Chapter**:
 One behaviour of a chaptered **PR brief**, the kind Daniel would name ("Fog", "Broken laws"), told in three or four steps. It lights every part its behaviour crosses; finishing it clears their fog.
@@ -337,7 +341,7 @@ The end of a **PR brief**'s last chapter: the files the PR changed that no chapt
 _Avoid_: Other changes, the rest of the diff
 
 **Since you read**:
-The short story of what a push changed since Daniel read a **PR brief** in full, written from the diff between the head he read and the new one. The tray opens it before the full brief, which is one click away; reading it to its end carries his read over to the new head.
+The short story of what a push changed since Daniel read a **PR brief** in full, written from the diff between the head he read and the new one. The PR panel lists it first, as What's new, before the full brief's chapters; reading it to its end carries his read over to the new head.
 _Avoid_: Delta brief, update, changelog
 
 **Stale base**:

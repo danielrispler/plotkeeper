@@ -306,7 +306,7 @@ test("a zone's sheet stands among the overlays as a part's does: it takes the le
   const sheet = await import("../../dist/map-sheet.js");
   /** @type {string[]} */
   const beside = [];
-  sheet.startMapSheet({ besideSheet: (id) => beside.push(id), panelShown: () => null, headline: () => null, show() {} });
+  sheet.startMapSheet({ besideSheet: (id) => beside.push(id), panelShown: () => null, headline: () => null, show() {}, openPrPanel() {} });
   await showZones({ open: ["srv"] });
   const frame = () => get("map-body").querySelector('.zone-frame[data-id="srv"]');
   // Below 1007 px, or over the widened diff, the panel gives way to it (`besideSheet`), and `showPanel` closes it as it closes a part's.

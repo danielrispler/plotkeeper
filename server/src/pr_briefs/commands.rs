@@ -1,8 +1,9 @@
 //! The commands and lookups the server answers about briefs, by project.
 
 use super::{
-    BusyGuard, Did, GitReading, Opened, Reading, Writing, lit_parts, on_lookup, on_open,
-    on_open_since, since_read, since_view, view_of,
+    BriefView, BusyGuard, ChangedFile, Did, GitReading, Opened, PrPanel, Reading, Writing,
+    chapter_titles, chapters_read, end_lookup, lit_parts, on_lookup, on_open, on_open_since,
+    since_read, since_view, view_of,
 };
 use crate::App;
 use crate::prs::Ready;
@@ -182,11 +183,17 @@ pub fn lookup_later(app: &Arc<App>, project: &str, ready: Vec<Ready>, seq: u64) 
                 },
                 |line| log::warn!("pr brief of #{}: {line}", pr.number),
             );
-            drop(claim);
-            if did != Did::Kept {
-                app.events
-                    .emit("map-landed", serde_json::json!(project.clone()));
-            }
+            end_lookup(
+                claim,
+                did,
+                || {
+                    pr_brief(&app, project.clone(), pr.number, true).ok();
+                },
+                || {
+                    app.events
+                        .emit("map-landed", serde_json::json!(project.clone()));
+                },
+            );
             // A brief stored at this head may start its map text review.
             if matches!(did, Did::Wrote | Did::Carried) {
                 app.reviews.brief_stored(&project, pr.number, &pr.head);
@@ -213,9 +220,7 @@ pub fn pr_brief(
         .find(|r| r.number == number)
         .map(|r| r.head);
     let Some(head) = head else {
-        return Ok(store
-            .latest(number)
-            .map(|b| Opened::Brief(Box::new(view_of(&project, &store, b, false)))));
+        return Ok(stored_view(&project, &store, number, false).map(|v| Opened::Brief(Box::new(v))));
     };
     if !full && let Some((from, story)) = store.since(number, &head) {
         return Ok(Some(Opened::Brief(Box::new(since_view(from, story)))));
@@ -249,7 +254,8 @@ pub fn pr_brief(
             };
             let log = |line: String| log::warn!("pr brief of #{number}: {line}");
             // In the since case the story is written, and opens; the full brief is written after it, under a claim of its own so
-            // the tray stops saying the story is written. When the story fails, the full brief is written instead.
+            // the tray stops saying the story is written, still asked for by this open. When the story fails, the full brief is
+            // written instead.
             let mut claim = Some(claim);
             let story = (!full)
                 .then(|| {
@@ -263,7 +269,7 @@ pub fn pr_brief(
                             drop(claim.take());
                             app.events
                                 .emit("map-landed", serde_json::json!(project.clone()));
-                            claim = briefs.claim(&project, number);
+                            claim = briefs.claim_asked(&project, number);
                             claim.is_some()
                         },
                         log,
@@ -296,6 +302,110 @@ pub fn pr_brief(
     app.events
         .emit("map-landed", serde_json::json!(project.clone()));
     Ok(Some(opened))
+}
+
+/// PR `number`'s latest stored brief as it is stored, stale or not, and never a "Since you read" story: the PR panel reads it while a
+/// newer head is rewritten (spec #957). It starts no write.
+pub fn pr_brief_stored(
+    app: &App,
+    project: String,
+    number: u64,
+) -> Result<Option<BriefView>, String> {
+    let store = store_of(&project).ok_or("no data folder")?;
+    let open = app.prs.ready(&project).iter().any(|r| r.number == number);
+    Ok(stored_view(&project, &store, number, open))
+}
+
+/// `pr_brief_stored` with the store in hand; `open` while the PR is ready, which gives the view its stale-base line.
+pub(super) fn stored_view(
+    project: &str,
+    store: &BriefStore,
+    number: u64,
+    open: bool,
+) -> Option<BriefView> {
+    let stored = store.latest(number)?;
+    Some(view_of(project, store, stored, open))
+}
+
+/// What the PR panel shows of PR `number` beyond its stored brief (spec #957), open or merged. It writes nothing and starts no writer.
+pub fn pr_panel(app: &App, project: String, number: u64) -> Result<PrPanel, String> {
+    let store = store_of(&project).ok_or("no data folder")?;
+    let open = app
+        .prs
+        .ready(&project)
+        .into_iter()
+        .find(|r| r.number == number);
+    panel_of(
+        Path::new(&project),
+        &store,
+        user_of(&project).as_ref(),
+        open.as_ref(),
+        number,
+    )
+}
+
+/// `pr_panel` with the store, Daniel's state and the PR while it is ready in hand. A PR not ready is read at its squash commit on the
+/// default branch; one that is neither is an error.
+pub(super) fn panel_of(
+    repo: &Path,
+    store: &BriefStore,
+    user: Option<&crate::map::UserState>,
+    open: Option<&Ready>,
+    number: u64,
+) -> Result<PrPanel, String> {
+    // Compared as the Map diff compares: from the merge base while open, from the squash commit's parent once merged.
+    let (base, head) = crate::map_diff::compared(repo, number, open.map(|pr| pr.head.as_str()))
+        .ok_or_else(|| format!("#{number} is neither open nor on the default branch"))?;
+    let (title, branch) = match open {
+        Some(pr) => (pr.title.clone(), Some(pr.branch.clone())),
+        None => {
+            let subject = crate::map::git(repo, &["show", "-s", "--format=%s", &head])?;
+            let title = subject
+                .strip_suffix(&format!(" (#{number})"))
+                .unwrap_or(&subject)
+                .to_string();
+            (title, None)
+        }
+    };
+    let brief_head = store.latest(number).map(|b| b.head);
+    let chapters_read = chapters_read(user, number, brief_head.as_deref());
+    let since_chapters = open
+        .and_then(|pr| store.since(number, &pr.head))
+        .map(|(_, story)| chapter_titles(&story.brief))
+        .unwrap_or_default();
+    Ok(PrPanel {
+        number,
+        title,
+        merged: open.is_none(),
+        branch,
+        brief_head,
+        chapters_read,
+        since_chapters,
+        map_changes: crate::map_diff::counts(repo, &base, &head).map(|counts| counts.sentence()),
+        files: changed_files(repo, &base, &head)?,
+        head,
+    })
+}
+
+/// Every file that differs from `base` to `head`, with its lines added and removed, uncapped.
+fn changed_files(repo: &Path, base: &str, head: &str) -> Result<Vec<ChangedFile>, String> {
+    let stat = crate::map::git(
+        repo,
+        &["diff", "--no-renames", "--numstat", "-z", base, head],
+    )?;
+    // `-z`: each file is `added<TAB>removed<TAB>path<NUL>`, the path as it is, and `-` for the lines of a binary file.
+    Ok(stat
+        .split('\0')
+        .filter_map(|entry| {
+            let mut fields = entry.splitn(3, '\t');
+            let (added, removed, path) = (fields.next()?, fields.next()?, fields.next()?);
+            Some(ChangedFile {
+                path: path.to_string(),
+                added: added.parse().ok(),
+                removed: removed.parse().ok(),
+            })
+        })
+        .collect())
 }
 
 /// Guard with a law's new law (#401): the PR briefs' writer, which has no tools, drafts one from PR `number`'s stored brief, on a part

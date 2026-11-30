@@ -631,7 +631,13 @@ export type MapReview = { head: string; state: "idle" | "reviewing" | "done" | "
 // `note` (#477, part B): why the brief at this head is what it is after a push: the read carried over, or it was rewritten.
 // `since` (#497): the title of the "Since you read" story stored for this head, which the tray opens first; `since_chapters`, its chapters' titles when it has more than one, one tray row each.
 // `short`: the stored brief is a short one (#644), made by code from the Map diff of a PR that fogs nothing.
-type BriefInfo = { stale: boolean; writing: boolean; chapters: string[]; quiet: boolean; read?: boolean; failed?: boolean; note?: string; since?: string; since_chapters?: string[]; short?: boolean };
+// `read` and `chapters_read` (spec #957) count at the stored brief's head, the brief Daniel can see: `chapters_read` holds the indices of its chapters
+// read to their end, absent when none; a read at an older head does not count, one at the stored head does while the PR's head moved on (stale).
+// `asked`: the write running now (`writing`) was asked for by an open of Daniel's (`pr_brief`), not written ahead; absent otherwise.
+export type BriefInfo = {
+  stale: boolean; writing: boolean; chapters: string[]; quiet: boolean; read?: boolean; chapters_read?: number[]; asked?: boolean; failed?: boolean; note?: string;
+  since?: string; since_chapters?: string[]; short?: boolean;
+};
 export type ReadyPr = { number: number; title: string; head: string; branch?: string; brief: BriefInfo | null };
 // A PR brief as the writer made it and `pr_brief` returns it (`understanding/src/pr_brief.rs`). A step's `flags` are what the checks found wrong with it
 // that the one rewrite did not mend: it shows "not confirmed from the facts".
@@ -685,6 +691,20 @@ export type StaleBase = { laws: string[]; links: string[]; flows: string[]; path
 export type BriefView = { brief: StoredBrief; partial: boolean; expected?: Expected; stale_base?: StaleBase; since?: string };
 /** What `pr_brief` answers: the brief, or that its write has started (it comes through `map-landed`). */
 export type BriefOpened = BriefView | { writing: true };
+/** A file a PR changed, with its lines added and removed; null of both for a binary file. */
+export type ChangedFile = { path: string; added: number | null; removed: number | null };
+/**
+ * What `pr_panel` answers (`PrPanel` in `server/src/pr_briefs/view.rs`, spec #957): what the PR panel shows beyond the stored brief, for an open or a
+ * merged PR. `branch`: null once merged. `head`: the PR's head while open, its squash commit on the default branch once merged. `brief_head`: the
+ * latest stored brief's head, stale or not, null with none stored; `chapters_read`: the indices of its chapters read to their end at that head.
+ * `since_chapters`: the chapter titles of the "Since you read" story stored for the open PR's head (the story's own title for a single one), empty
+ * when there is none. `map_changes`: what the PR's Map diff marks, in the short brief's words (`MapCounts::sentence`), null when the map did
+ * not change. `files`: every file the PR changed, uncapped.
+ */
+export type PrPanel = {
+  number: number; title: string; branch: string | null; head: string; merged: boolean; brief_head: string | null; chapters_read: number[];
+  since_chapters: string[]; map_changes: string | null; files: ChangedFile[];
+};
 export type Fog = "thin" | "thick";
 // What a finished run of the default branch's CI says of the laws: `unknown` (nothing to read), `passed`, `broken` (a test that backs a
 // law failed), `not-run` (it failed, but not in a test that backs a law), `unreadable` (it failed and its log cannot be read).
@@ -902,6 +922,9 @@ export interface Commands {
   map_pending_pr: { args: Project; reply: MapPrOpened };
   map_pending_discard: { args: Project; reply: void };
   pr_brief: { args: InPr & { full?: boolean | null }; reply: BriefOpened | null };
+  // The latest stored brief as stored, stale or not, never a since story; it starts no write (spec #957).
+  pr_brief_stored: { args: InPr; reply: BriefView | null };
+  pr_panel: { args: InPr; reply: PrPanel };
   // `older` (#638): "Read the one you have", the stored catch-up of an earlier fog list while it still holds.
   part_catch_up: { args: InPart & { older?: boolean | null }; reply: CatchUpOpened | null };
   part_catch_up_done: { args: InPart & { fog: string[] }; reply: void };

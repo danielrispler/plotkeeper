@@ -1,7 +1,8 @@
 // The map's left panel and a part's sheet beside it.
 
 import type { Fixture } from "./base.ts";
-import { briefOf, busyPlace, busySessions, mapFile, mapOpened, mapState, pairFile, panelChecks, session, storySteps } from "./fixtures-shared.ts";
+import { briefOf, busyPlace, busySessions, mapFile, mapOpened, mapState, openBrief, pairFile, panelChecks, session, step, storySteps } from "./fixtures-shared.ts";
+import type { BriefChapter, BriefView, PrPanel, RatifyRow, ReadyPr } from "../../ui/types.ts";
 
 /** The part sheet with one law not yet ratified (#343): it says so, with Accept and Overturn. */
 export const mapSheetUnratified = (): Fixture =>
@@ -283,7 +284,7 @@ export const mapTurnLight = (): Fixture => {
       if (at(2) === hovered) log("snap:fail a draw after the turn's reply changed kept its node");
       if (lit() !== "") log("snap:fail the light stayed after its turn's node was swapped: " + lit());
       // Under a brief, a turn's hover lights nothing.
-      document.querySelector('#map-tray .tray-row[data-pr="334"]').click();
+      ${openBrief()}
       await wait(400);
       if (document.getElementById("map-brief").hidden) return log("snap:fail the brief did not open");
       await hover(at(2));
@@ -754,7 +755,7 @@ export const mapPanelBrief = (): Fixture =>
       if (!narrow) await plate("understanding");
       const media = window.matchMedia.bind(window);
       window.matchMedia = (query) => (query.includes("prefers-reduced-motion") ? { ...media(query), matches: true } : media(query));
-      document.querySelector('#map-tray .tray-row[data-pr="334"]').click();
+      ${openBrief()}
       await wait(800);
       if (document.getElementById("map-brief").hidden) return log("snap:fail the brief did not open");
       // A card's glass stays whole, so the dimmed plates under it never show through; what it holds is dimmed (the prototype's scene brief).
@@ -1166,3 +1167,197 @@ export const mapPanelLine2 = (): Fixture => {
       }
       log("panel ok");`, { sessions, select: { __by: "id", values: Object.fromEntries(sessions.map((s) => [s.id, { session: s, agent: null }])) } });
 };
+
+// The PR panel (spec #957, ticket #961), variant B of the prototype: #955's three-chapter brief, its first and second chapters read, a
+// push since the read with a one-chapter "Since you read" story, its Map changes, two decisions (one ratified, one flagged), Also touched
+// and All files, opened through its one open, `openPrPanel`.
+const prChapter = (title: string, parts: string[], kinds: string[]): BriefChapter => ({
+  behaviour: title, parts, title, flags: [],
+  steps: kinds.map((kind, i) => step(kind, `${title}: ${kind.toLowerCase()}`, "The Shell works it out and the Window shows it, with a light along the link.", i === 0 ? [parts[0] ?? "shell"] : parts, i === 1 ? { hops: [["shell-window", false]] } : {})),
+});
+const prHead = "c0ffee5".padEnd(40, "1");
+const prStored = (): BriefView => ({
+  partial: false,
+  brief: {
+    version: 1, pr: 955, head: prHead, written_at: 1, stale: false, model: "opus",
+    brief: {
+      title: "Windows prep, platform-neutral pieces", overview: [],
+      chapters: [prChapter("Hook reads untracked names as text", ["hook", "shell"], ["Where", "Now", "Could break"]), prChapter("Non-Mac code now marked Linux", ["daemon"], ["Before", "Must stay true"]), prChapter("API-key writer loses HTTPS on Windows", ["shell", "window", "writer"], ["Where", "Could break", "Your turn"])],
+      also: [], also_groups: [{ kind: "docs", files: [{ path: "docs/studio/research/windows.md", lines: 48 }], lines: 48 }, { kind: "config", files: [{ path: ".github/workflows/windows.yml", lines: 22 }], lines: 22 }],
+      unseen: [], flags: [],
+      decisions: [{ id: "lossy-names", text: "Read untracked names lossily rather than reject them.", flags: [] }, { id: "rustls-everywhere", text: "Use rustls everywhere, not only on Windows.", flags: ["claim check: the diff switches the TLS backend only under cfg(windows)", "not confirmed from the facts"] }],
+    },
+  },
+});
+const prAnswer = (): PrPanel => ({
+  number: 955, title: "Studio: Windows prep, platform-neutral pieces (#937)", branch: "issue-937-windows-prep", head: prHead, merged: false, brief_head: prHead, chapters_read: [0, 1],
+  since_chapters: ["The key writer keeps native TLS on macOS"],
+  map_changes: "3 parts edited, 1 link added.",
+  files: [
+    { path: "hook/src/main.rs", added: 18, removed: 6 }, { path: "daemon/src/platform.rs", added: 44, removed: 30 }, { path: "writer/src/keys.rs", added: 12, removed: 4 },
+    { path: "shell/src/api.rs", added: 6, removed: 2 }, { path: ".github/workflows/windows.yml", added: 22, removed: 0 }, { path: "docs/studio/research/windows.md", added: 40, removed: 8 }, { path: "ui/icons/windows.png", added: null, removed: null },
+  ],
+});
+const prRows = (): RatifyRow[] => [
+  { pr: 955, kind: "decision", id: "lossy-names", text: "Read untracked names lossily rather than reject them.", change: "added", status: "ratified", detail: null },
+  { pr: 955, kind: "decision", id: "rustls-everywhere", text: "Use rustls everywhere, not only on Windows.", change: "added", status: "not-yet", detail: null },
+];
+const mapPrPanelOf = (check: string, budget?: number, extra: Fixture = {}): Fixture =>
+  mapOpened(`
+      const media = window.matchMedia.bind(window);
+      window.matchMedia = (query) => (query.includes("prefers-reduced-motion") ? { ...media(query), matches: true } : media(query));
+      const calm = document.createElement("style");
+      calm.textContent = "*, *::before, *::after { transition: none !important; animation: none !important; }";
+      document.head.append(calm);
+      await (await import("./pr-panel.js")).openPrPanel("/w/plotkeeper", 955);
+      await wait(400);
+      const panel = document.getElementById("map-panel");
+      if (panel.hidden || document.body.dataset.panel !== "pr") return log("snap:fail the PR panel did not open");
+      if (!document.querySelector(".pr-title")?.textContent.includes("Windows prep")) return log("snap:fail the PR panel's title: " + document.querySelector(".pr-title")?.textContent);
+      if (getComputedStyle(document.getElementById("map-tray")).display !== "none") log("snap:fail the tray shows beside the PR panel");
+      const chapters = [...document.querySelectorAll(".pr-chapters .pr-row")];
+      if (chapters.length !== 3) return log("snap:fail expected 3 chapter rows, saw " + chapters.length);
+      if (document.querySelector(".pr-chapters .pr-count")?.textContent !== "2 of 3 read") log("snap:fail the read count: " + document.querySelector(".pr-chapters .pr-count")?.textContent);
+      const marks = chapters.map((row) => row.querySelector(".pr-mark").textContent).join("");
+      if (marks !== "✓✓○") log("snap:fail the read marks: " + marks);
+      const go = document.querySelector(".pr-continue");
+      if (go?.textContent !== "Continue reading" || go.getAttribute("aria-label") !== "Continue reading: API-key writer loses HTTPS on Windows") log("snap:fail Continue reading: " + go?.getAttribute("aria-label"));
+      if (document.querySelectorAll(".pr-new .pr-row").length !== 1) log("snap:fail one What's new entry");
+      if (document.querySelector(".pr-map .pr-line")?.textContent !== "3 parts edited, 1 link added.") log("snap:fail the Map changes line: " + document.querySelector(".pr-map .pr-line")?.textContent);
+      if (document.querySelectorAll(".pr-decisions li.pr-decision").length !== 2 || !document.querySelector(".pr-decisions .pr-unconfirmed")) log("snap:fail the decisions");
+      if (document.querySelectorAll(".pr-files .pr-file .path-link").length !== 7) log("snap:fail All files lists every file");
+      if (document.querySelector(".pr-files .pr-file:last-child .pr-lines")?.textContent !== "binary") log("snap:fail a binary file says so");
+      if (document.querySelectorAll(".pr-panel .explain").length !== 6) log("snap:fail each section has its line: " + document.querySelectorAll(".pr-panel .explain").length);
+      ${check}
+      log("pr panel ok");`, {
+    map_state: mapState({ fog: { shell: "thick", window: "thin" }, ready: [{ number: 955, title: "Studio: Windows prep, platform-neutral pieces (#937)", head: prHead, branch: "issue-937-windows-prep", brief: { stale: false, writing: false, chapters: prStored().brief.brief.chapters.map((c) => c.title), chapters_read: [0, 1], quiet: false, since: "The key writer keeps native TLS on macOS" } }] }),
+    pr_panel: prAnswer(),
+    pr_brief_stored: prStored(),
+    pr_brief: prStored(),
+    pr_ratify: prRows(),
+    snapDone: "pr panel ok",
+    ...(budget ? { budget } : {}),
+    ...extra,
+  });
+/** The PR panel of a chaptered PR, partly read. */
+export const mapPrPanel = (): Fixture => mapPrPanelOf("");
+/**
+ * A chapter playing beside the PR panel: Continue reading plays the third chapter on the map, its step card centred in the band right of the
+ * panel; the panel stays open, dimmed with the map, the chapter marked. Esc closes the brief and leaves the panel; the next Esc closes it.
+ * `mapPrPanelPlayingNarrow` draws it at 1000x800, where the card sits as far right as the map allows, over the panel's edge.
+ */
+export const mapPrPanelPlaying = (): Fixture =>
+  mapPrPanelOf(`
+      document.querySelector(".pr-continue").click();
+      await wait(800);
+      const card = document.getElementById("map-brief");
+      if (card.hidden || !card.classList.contains("open")) return log("snap:fail Continue reading did not play the chapter");
+      if (panel.hidden) return log("snap:fail the chapter closed the PR panel");
+      const playing = [...document.querySelectorAll(".pr-chapters .pr-row")].findIndex((row) => row.getAttribute("aria-current") === "true");
+      if (playing !== 2) log("snap:fail the chapter playing is not marked: " + playing);
+      // Below 1007 px the card is wider than the band right of the panel: it sits as far right as the map allows.
+      const wide = innerWidth >= 1007;
+      if (wide && card.getBoundingClientRect().left < panel.getBoundingClientRect().right) log("snap:fail the step card is under the panel: " + Math.round(card.getBoundingClientRect().left) + " < " + Math.round(panel.getBoundingClientRect().right));
+      const dim = Number(getComputedStyle(document.documentElement).getPropertyValue("--brief-dim"));
+      if (Number(getComputedStyle(document.getElementById("panel-body")).opacity) !== dim) log("snap:fail the PR panel is not dimmed with the map");
+      const lit = [...document.querySelectorAll(".plate.lit")].map((plate) => plate.getBoundingClientRect());
+      if (!lit.length) log("snap:fail no part is lit");
+      for (const box of lit) if (wide && box.left < panel.getBoundingClientRect().right) log("snap:fail a lit part sits under the PR panel");
+      const esc = () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true }));
+      esc();
+      await wait(200);
+      if (!card.hidden) log("snap:fail Esc did not close the brief");
+      if (panel.hidden) log("snap:fail Esc from the chapter closed the PR panel");
+      if ([...document.querySelectorAll(".pr-chapters .pr-row")].some((row) => row.hasAttribute("aria-current"))) log("snap:fail a chapter stays marked after the brief closed");
+      esc();
+      await wait(200);
+      if (!panel.hidden) log("snap:fail the second Esc did not close the PR panel");
+      // Played again for the screenshot.
+      await (await import("./pr-panel.js")).openPrPanel("/w/plotkeeper", 955, 2);
+      await wait(800);
+      if (card.hidden) log("snap:fail openPrPanel with a chapter did not play it");`, 9000);
+/**
+ * Ratify on its own (#963): Map changes' Ratify plays the Ratify step alone beside the PR panel, the map check's line at its head and the
+ * rows still to ratify, Ratify marked in the panel; Esc returns to the panel, and a decision's press plays Ratify alone again.
+ */
+export const mapPrPanelRatify = (): Fixture =>
+  mapPrPanelOf(`
+      const ratify = document.querySelector(".pr-map .pr-ratify");
+      if (!ratify) return log("snap:fail Map changes offers no Ratify");
+      if (document.querySelectorAll(".pr-decisions .pr-decision-open").length !== 1) log("snap:fail only the decision Ratify shows is pressable: " + document.querySelectorAll(".pr-decisions .pr-decision-open").length);
+      const card = document.getElementById("map-brief");
+      const alone = () => {
+        if (card.hidden || !card.classList.contains("open")) return log("snap:fail Ratify did not play"), false;
+        if (panel.hidden) log("snap:fail Ratify closed the PR panel");
+        if (document.querySelectorAll("#map-brief .brief-dots i").length !== 1) log("snap:fail Ratify plays with other steps: " + document.querySelectorAll("#map-brief .brief-dots i").length);
+        if (!card.querySelector(".brief-kick")?.textContent.includes("Ratify")) log("snap:fail the step is not Ratify: " + card.querySelector(".brief-kick")?.textContent);
+        if (!card.querySelector(".ratify-head .ratify-check")) log("snap:fail Ratify has no head line for the map check");
+        const rows = card.querySelectorAll(".ratify-row").length;
+        if (rows !== 4) log("snap:fail Ratify's rows: " + rows);
+        if (card.querySelector(".bar-line")) log("snap:fail Ratify alone ends no story");
+        if (innerWidth >= 1007 && card.getBoundingClientRect().left < panel.getBoundingClientRect().right) log("snap:fail the step card is under the panel");
+        return true;
+      };
+      ratify.click();
+      await wait(800);
+      if (!alone()) return;
+      if (document.querySelector(".pr-map .pr-ratify")?.getAttribute("aria-current") !== "true") log("snap:fail Ratify is not marked in the panel while it plays");
+      if (document.querySelectorAll(".pr-chapters .pr-row[aria-current]").length) log("snap:fail a chapter is marked while Ratify plays");
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true }));
+      await wait(300);
+      if (!card.hidden) log("snap:fail Esc did not close Ratify");
+      if (panel.hidden) log("snap:fail Esc from Ratify closed the PR panel");
+      if (document.querySelector(".pr-map .pr-ratify")?.hasAttribute("aria-current")) log("snap:fail Ratify stays marked after it closed");
+      document.querySelector(".pr-decisions .pr-decision-open").click();
+      await wait(800);
+      alone();`, 9000, {
+    pr_brief_stored: { ...prStored(), brief: { ...prStored().brief, map_problems: ["stray.ts is tracked but no part owns it"] } },
+    pr_ratify: [
+      ...prRows(),
+      { pr: 955, kind: "part", id: "hook", text: "Hook", change: "edited", status: "not-yet", detail: null, mark: "part:hook" },
+      { pr: 955, kind: "part", id: "daemon", text: "Terminal daemon", change: "edited", status: "not-yet", detail: null, mark: "part:daemon" },
+      { pr: 955, kind: "link", id: "hook-shell", text: "Hook to Shell", change: "added", status: "not-yet", detail: null, mark: "line:hook|shell" },
+    ],
+  });
+/**
+ * The PR panel while its brief is written (#962): opening #955 with no brief stored writes it, and the chapters section shows the waiting
+ * card, its files and Map changes beside it; no step card opens. `mapPrPanelRewriting`: a stale brief being written again for a newer
+ * push, its chapters readable beside the card.
+ */
+const writingState = (brief: ReadyPr["brief"] | null) =>
+  mapState({ fog: { shell: "thick", window: "thin" }, ready: [{ number: 955, title: "Studio: Windows prep, platform-neutral pieces (#937)", head: prHead, branch: "issue-937-windows-prep", brief }] });
+const mapPrPanelWritingOf = (stale: boolean): Fixture =>
+  mapOpened(`
+      const calm = document.createElement("style");
+      calm.textContent = "*, *::before, *::after { transition: none !important; animation: none !important; }";
+      document.head.append(calm);
+      await (await import("./pr-panel.js")).openPrPanel("/w/plotkeeper", 955);
+      await wait(500);
+      const panel = document.getElementById("map-panel");
+      if (panel.hidden || document.body.dataset.panel !== "pr") return log("snap:fail the PR panel did not open");
+      const card = document.querySelector(".pr-chapters .brief-writing");
+      if (!card || card.getAttribute("role") !== "status") return log("snap:fail the chapters section has no waiting card");
+      if (card.querySelector("progress")?.getAttribute("aria-label") !== "Writing the brief") log("snap:fail the waiting card's bar is not named");
+      const stage = card.querySelector(".brief-writing-stage")?.textContent;
+      if (stage !== ${JSON.stringify(stale ? "Writing the brief again for the newest push…" : "Writing the brief…")}) log("snap:fail the stage: " + stage);
+      if (!document.getElementById("map-brief").hidden) log("snap:fail a step card opened while the brief is written");
+      const rows = document.querySelectorAll(".pr-chapters .pr-row").length;
+      if (rows !== ${stale ? 3 : 0}) log("snap:fail the chapters beside the card: " + rows);
+      if (document.querySelectorAll(".pr-files .pr-file .path-link").length !== 7) log("snap:fail All files lists every file");
+      if (document.querySelector(".pr-map .pr-line")?.textContent !== "3 parts edited, 1 link added.") log("snap:fail the Map changes line");
+      if (!document.querySelector(".pr-wait + .explain")) log("snap:fail the waiting card has no explanation line");
+      log("pr panel writing ok");`, {
+    map_state: stale ? writingState({ stale: true, writing: true, asked: true, chapters: prStored().brief.brief.chapters.map((c) => c.title), chapters_read: [0], quiet: false }) : {
+      // The server claims the write before it answers the open: the map's state read on opening (fetching) has no brief, the one read
+      // after the answer (not fetching) says it is written, as Daniel asked.
+      __by: "fetch",
+      values: { true: writingState(null), false: writingState({ stale: false, writing: true, asked: true, chapters: [], quiet: false }) },
+    },
+    pr_panel: { ...prAnswer(), since_chapters: [], ...(stale ? { brief_head: "0ld0ld0".padEnd(40, "0"), chapters_read: [0] } : { brief_head: null, chapters_read: [] }) },
+    pr_brief_stored: stale ? { ...prStored(), brief: { ...prStored().brief, head: "0ld0ld0".padEnd(40, "0") } } : null,
+    pr_brief: { writing: true },
+    pr_ratify: prRows(),
+    snapDone: "pr panel writing ok",
+  });
+export const mapPrPanelWriting = (): Fixture => mapPrPanelWritingOf(false);
+export const mapPrPanelRewriting = (): Fixture => mapPrPanelWritingOf(true);
