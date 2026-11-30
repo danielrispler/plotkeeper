@@ -439,7 +439,7 @@ impl CardWriter for FakeWriter {
             .map(str::trim)
             .filter(|l| l.ends_with('?'));
         let questions: Vec<_> = lines
-            .map(|question| serde_json::json!({"label": null, "question": question, "recommendation": null, "options": []}))
+            .map(|question| serde_json::json!({"ask": question, "label": null, "options": [], "recommendation": null}))
             .collect();
         Ok(serde_json::json!({ "questions": questions }).to_string())
     }

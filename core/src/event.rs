@@ -144,8 +144,9 @@ pub(crate) enum Happened {
     Renamed(String),
     /// A name the studio made from Daniel's first prompt.
     PromptNamed(String),
-    /// A turn's round holds questions for Daniel (spec #967): the studio's line, which changes nothing of the session.
-    RoundExtracted,
+    /// The reply of a turn, named as `RoundRequest::id` names it, asks Daniel questions plotkeeper extracted (spec #967):
+    /// the studio's line, which makes the session need him.
+    RoundExtracted(String),
     Deleted,
     /// Daniel answered from the studio's card.
     Answered {

@@ -9,10 +9,10 @@ use std::{cell::Cell, collections::BTreeMap, fmt};
 
 /// The saved state's format. Bump it when a saved field changes meaning, the replay makes a saved
 /// field differently (11: a pasted prompt's turn line, #824; 12: `ended_stale`, #854; 13: planning,
-/// the command's issue and Herdr's tags out of a turn's line, spec #967), or a field the pane's JSON
+/// the command's issue and Herdr's tags out of a turn's line, spec #967; 14: a round's block, #974), or a field the pane's JSON
 /// leaves out is added, so an older file is not read as the new shape and the first launch replays
 /// the whole log: a field the old file lacks makes it unreadable anyway, unless it has a default.
-const FORMAT: u32 = 13;
+const FORMAT: u32 = 14;
 
 thread_local! {
     static SAVING: Cell<bool> = const { Cell::new(false) };

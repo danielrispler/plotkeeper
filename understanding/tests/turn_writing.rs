@@ -1105,8 +1105,8 @@ const ASKING: &str = "The boundary is in.\n\n**Q6 - Where do rounds live?**\nIn 
 /// The writer's round on `ASKING`, every quote taken from it.
 fn asking_round() -> String {
     json!({"questions": [
-        {"label": "Q6", "question": "Where do rounds live?", "recommendation": null, "options": []},
-        {"label": "Q7", "question": "Which writer extracts them?",
+        {"label": "Q6", "ask": "Where do rounds live?", "recommendation": null, "options": []},
+        {"label": "Q7", "ask": "Which writer extracts them?",
          "recommendation": "Recommended: (a), so one switch turns both off.",
          "options": [
             {"name": "Summaries writer", "hint": "one switch for both", "quote": "(a) the summaries writer"},
@@ -1357,10 +1357,10 @@ fn verbatim_cases() -> [(&'static str, String, Check, bool); 7] {
             json!({"name": "Own writer", "hint": "a second setting", "quote": "(b) a writer of their own"}),
         ];
         options.extend(extra);
-        json!({"label": "Q7", "question": "Which writer extracts them?", "recommendation": recommendation,
+        json!({"label": "Q7", "ask": "Which writer extracts them?", "recommendation": recommendation,
             "options": options})
     };
-    let q6 = |question: &str| json!({"label": "Q6", "question": question, "recommendation": null, "options": []});
+    let q6 = |question: &str| json!({"label": "Q6", "ask": question, "recommendation": null, "options": []});
     let as_written = "Where do rounds live?";
     let recommended = "Recommended: (a), so one switch turns both off.";
     [

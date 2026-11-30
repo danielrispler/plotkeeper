@@ -29,6 +29,9 @@ pub enum Output {
     /// A session newly reached your turn: its turn ended, with nothing blocked on Daniel (danielrispler/Falinks#517,
     /// decision 6).
     YourTurn { session_id: String },
+    /// A session's reply asks Daniel questions plotkeeper extracted, so it newly needs him (spec #967, Q39): its
+    /// `Stop`'s your-turn alert reads as needs you, with no second sound.
+    QuestionsInReply { session_id: String },
     /// Worker `agent` of a session, at any depth, newly failed. A failed helper raises none.
     Failed { session_id: String, agent: String },
     /// Helper `agent` became a worker, which the card store keeps, since a replay takes no

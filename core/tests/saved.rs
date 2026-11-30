@@ -59,10 +59,13 @@ fn resumed(lines: &[String], at: usize) -> Studio {
     studio
 }
 
-/// A session that grills with no issue, then triages one, Skill calls between (spec #967): its planning state and
-/// the command's issue are saved fields the pane's JSON leaves out.
+/// A session that grills with no issue, then triages one, Skill calls between, and whose reply asks a round of
+/// questions, then a newer round (spec #967): its planning state, the command's issue and the round's block are saved
+/// fields the pane's JSON leaves out.
 fn planning() -> (String, Vec<String>) {
-    let line = |name: &str, ms: u64, extra: serde_json::Value| {
+    // Each line of the first turn until 2 s, then of the second.
+    let line = |name: &str, ms: u64, mut extra: serde_json::Value| {
+        extra["prompt_id"] = if ms < 2_000 { "p1" } else { "p2" }.into();
         crate::common::event("s1", name, "/w", 1_800_000_000_000 + ms, extra)
     };
     let skill = |ms: u64, skill: &str| {
@@ -76,14 +79,40 @@ fn planning() -> (String, Vec<String>) {
             serde_json::json!({ "prompt": prompt }),
         )
     };
+    let round = |ms: u64| {
+        let round = serde_json::json!({ "studio_turn": "s1@1800000004000", "studio_questions": 2 });
+        crate::common::event(
+            "s1",
+            studio_core::ROUND,
+            "/w",
+            1_800_000_000_000 + ms,
+            round,
+        )
+    };
     let lines = vec![
         prompt(0, "/grilling"),
         skill(1_000, "tdd"),
         prompt(2_000, "/triage 935"),
         skill(3_000, "grill-with-docs"),
         line("Stop", 4_000, serde_json::json!({})),
+        round(4_500),
+        round(5_000),
     ];
     ("planning, built here".into(), lines)
+}
+
+/// The planning session's saved state holds its round's block: resumed before the newer round, it needs Daniel since
+/// that round.
+#[test]
+fn saved_state_holds_a_rounds_block() {
+    let (_, lines) = planning();
+    let studio = resumed(&lines, lines.len() - 1);
+    let session = studio.session("s1").unwrap();
+    let since = session.asker.as_ref().map(|a| a.since);
+    assert_eq!(
+        (session.state, since),
+        (studio_core::State::NeedsYou, Some(1_800_000_005_000))
+    );
 }
 
 #[test]
@@ -119,8 +148,14 @@ fn saved_state_of_another_format_or_beside_a_shorter_log_is_ignored() {
 
     let newline = saved.iter().position(|b| *b == b'\n').unwrap();
     // Format 10 is the build's before #824, whose turns kept a pasted prompt's tag as their line; 12 the build's
-    // before spec #967, with no planning state and Herdr's tags in its turns' lines.
-    for format in ["studio-state 0", "studio-state 10", "studio-state 12"] {
+    // before spec #967, with no planning state and Herdr's tags in its turns' lines; 13 the build's before #974, whose
+    // replay opened no block for a round's line.
+    for format in [
+        "studio-state 0",
+        "studio-state 10",
+        "studio-state 12",
+        "studio-state 13",
+    ] {
         let mut other_format = format.as_bytes().to_vec();
         other_format.extend(&saved[newline..]);
         again(&other_format, log.len() as u64);

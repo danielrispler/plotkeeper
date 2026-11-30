@@ -161,6 +161,7 @@ pub fn tell(app: &App, notice: Notice, session_id: &str, agent: Option<&str>) {
         Notice::Titled(title) => notices.push(title, session_id, body, uptime()),
         Notice::NeedsYou => notices.push_needs_you(session_id, body, uptime()),
         Notice::YourTurn => notices.push_your_turn(session_id, body, uptime()),
+        Notice::Round => notices.push_round(session_id, body, uptime()),
     }
 }
 
@@ -169,6 +170,8 @@ pub fn tell(app: &App, notice: Notice, session_id: &str, agent: Option<&str>) {
 pub enum Notice<'a> {
     NeedsYou,
     YourTurn,
+    /// A turn's reply asks questions plotkeeper extracted: its your-turn reads as needs you (spec #967, Q39).
+    Round,
     Titled(&'a str),
 }
 
@@ -398,6 +401,9 @@ impl Follower {
                     crate::part_catch_ups::turn_ended(&shared, folder);
                 }
                 tell(app, Notice::YourTurn, &session_id, None);
+            }
+            Output::QuestionsInReply { session_id } => {
+                tell(app, Notice::Round, &session_id, None);
             }
             Output::CommandBlocked { session_id, agent } => {
                 tell(
