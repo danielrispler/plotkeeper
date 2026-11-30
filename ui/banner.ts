@@ -64,3 +64,29 @@ export function bannerElement({ session, headline, endedAt, since, open, brief }
   }
   return node;
 }
+
+/**
+ * The rail's two modes (spec #967, "The rail (page)"): Decision mode while the session needs Daniel (a question, a plan, a permission, a
+ * blocked command or a round), Context mode otherwise.
+ */
+export type Mode = "decision" | "context";
+export const modeOf = (state: Session["state"]): Mode => (state === "needs_you" ? "decision" : "context");
+
+/**
+ * The mode on screen and what it was decided from (ticket #977): the session, its turn count, and the "since you looked" line, which shows
+ * only when the session is selected and "Where we were" would have shown. `released`: Daniel acted in the view.
+ */
+export type Hold = { session: string; turns: number; mode: Mode; since: Since | null; released: boolean };
+type Held = Pick<Session, "id" | "state" | "unseen" | "turns" | "since_looked">;
+const decided = (session: Held, since: Since | null): Hold => ({ session: session.id, turns: session.turns.length, mode: modeOf(session.state), since, released: false });
+
+/**
+ * The mode for `session`, given the one held: decided when the session is selected (no hold, or another session's), and kept while Daniel
+ * reads, in both directions, so only the layout waits. A prompt (a turn added) or an act in the view (`released`) decides it again, with
+ * no since line: he has looked.
+ */
+export function heldMode(hold: Hold | null, session: Held, now: number): Hold {
+  if (hold === null || hold.session !== session.id) return decided(session, showsBanner(session, now) ? session.since_looked : null);
+  if (hold.released || hold.turns !== session.turns.length) return decided(session, null);
+  return hold;
+}
