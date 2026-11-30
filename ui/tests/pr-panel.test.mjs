@@ -52,7 +52,8 @@ for (const [name, input, pick, want] of cases) test(`the PR panel: ${name}`, () 
 
 // The one open (#961): the panel shows once the project's map is drawn, and a chapter given plays through the brief's own open. Drawn on
 // the tests' small DOM (`dom.mjs`), as `map-zone-hooks.test.mjs` draws a map.
-test("openPrPanel opens the PR panel once the project's map is drawn, and plays the chapter it is given, and none without", async () => {
+/** The tests' small DOM, the commands answered, the map and the panel started: once, shared by the tests below. */
+async function setup() {
   const els = new Map();
   const get = (id) => {
     if (!els.has(id)) els.set(id, Object.assign(new El("div"), { hidden: false }));
@@ -68,21 +69,35 @@ test("openPrPanel opens the PR panel once the project's map is drawn, and plays 
   globalThis.requestAnimationFrame = /** @type {any} */ (() => 0);
   globalThis.CSS = /** @type {any} */ ({ escape: (/** @type {string} */ id) => id });
   const source = JSON.stringify({ version: 2, zones: [], parts: [{ id: "hook", name: "Hook", caption: "", purpose: "", holds: [], tier: "core", paths: [] }], actors: [], links: [], laws: [] });
-  const state = (project) => ({ project, status: "loaded", source, from: "default-branch", pending: null, problems: [], reference: null, commit: null, note: null, user: { tiers: {}, positions: { hook: [300, 200] } }, fog: {}, ci: null, ready: [], ratify: [], runs: { paused: null, runs: [] }, stale: {}, stale_why: {}, catch_ups: {} });
+  /** The PRs the tray lists; a test sets them. @type {any[]} */
+  const ready = [];
+  const state = (project) => ({ project, status: "loaded", source, from: "default-branch", pending: null, problems: [], reference: null, commit: null, note: null, user: { tiers: {}, positions: { hook: [300, 200] } }, fog: {}, ci: null, ready, ratify: [], runs: { paused: null, runs: [] }, stale: {}, stale_why: {}, catch_ups: {} });
   /** @type {any[][]} */
   const calls = [];
-  tauri(calls, (command, args) => (command === "map_state" ? state(args.project) : command === "pr_panel" ? answer({ number: args.number }) : command === "pr_ratify" ? [] : null));
+  tauri(calls, (command, args) => (command === "map_state" ? state(args.project) : command === "pr_panel" ? answer({ number: args.number }) : command === "pr_ratify" ? []  : null));
   const page = /** @type {any} */ (globalThis.window);
   Object.assign(page, { addEventListener() {}, innerWidth: 1900, setTimeout, clearTimeout });
   page.__TAURI__.event = { listen: async () => () => {} };
-  const { openMap, startMap } = await import("../../dist/map.js");
-  const { startPanel, panelShown } = await import("../../dist/panel.js");
-  const { openPrPanel, prPanelIn } = await import("../../dist/pr-panel.js");
+  const { startMap } = await import("../../dist/map.js");
+  const { startPanel } = await import("../../dist/panel.js");
+  const { prPanelIn } = await import("../../dist/pr-panel.js");
   startPanel({ history() {}, diff() {}, log: async () => {}, deselect() {}, pr: prPanelIn });
   startMap({ selectedProject: () => null, removeProject() {}, shown() {}, select() {}, history() {} });
   const later = () => new Promise((done) => setTimeout(done, 20));
   const asked = (command) => calls.filter(([name]) => name === command).map(([, args]) => args);
 
+  const { startMapTray } = await import("../../dist/map-tray.js");
+  startMapTray();
+  return { calls, later, asked, els, ready };
+}
+let env;
+const environment = () => (env ??= setup());
+
+test("openPrPanel opens the PR panel once the project's map is drawn, and plays the chapter it is given, and none without", async () => {
+  const { calls, later, asked } = await environment();
+  const { openMap } = await import("../../dist/map.js");
+  const { panelShown } = await import("../../dist/panel.js");
+  const { openPrPanel } = await import("../../dist/pr-panel.js");
   openMap("/p");
   await later();
   openPrPanel("/p", 7);
@@ -104,4 +119,51 @@ test("openPrPanel opens the PR panel once the project's map is drawn, and plays 
   await later();
   assert.deepEqual(panelShown(), { kind: "pr", project: "/q", number: 9 });
   assert.deepEqual(asked("pr_brief"), [{ project: "/q", number: 9, full: true }]);
+});
+
+// Every way into a PR opens its panel (#964): the rail's row and the session row's mark, after a project switch, wait for the map's draw; a
+// tray row opens it; a part sheet's chapter opens it and plays that chapter.
+test("each way into a brief opens the PR panel, the rail's after the map's draw and a part sheet's chapter playing", async () => {
+  const { calls, later, asked, els, ready } = await environment();
+  const { openMap } = await import("../../dist/map.js");
+  const { panelShown, showPanel } = await import("../../dist/panel.js");
+  const { openBriefOnMap } = await import("../../dist/rail-brief.js");
+  openMap("/p");
+  await later();
+  showPanel(null);
+
+  // The rail: the other project's map is not drawn yet, so nothing is open until it is.
+  calls.length = 0;
+  openBriefOnMap("/r", 5);
+  assert.equal(panelShown(), null, "nothing opens before the map is drawn");
+  await later();
+  assert.deepEqual(panelShown(), { kind: "pr", project: "/r", number: 5 });
+  assert.deepEqual(asked("pr_brief"), [], "the rail plays no chapter");
+
+  // The tray's row.
+  showPanel(null);
+  ready.push({ number: 6, title: "Fog", head: "a".repeat(40), brief: { stale: false, writing: false, chapters: ["Fog"], quiet: false } });
+  calls.length = 0;
+  openMap("/r");
+  await later();
+  /** @type {any} */ (els.get("map-tray").querySelectorAll(".tray-row")[0]).listeners.click();
+  await later();
+  assert.deepEqual(panelShown(), { kind: "pr", project: "/r", number: 6 });
+
+  // A part sheet's chapter: the panel opens and the chapter plays, past a since story.
+  showPanel(null);
+  calls.length = 0;
+  const { sheetCard, startMapSheet } = await import("../../dist/map-sheet.js");
+  const { openPrPanel } = await import("../../dist/pr-panel.js");
+  startMapSheet({ besideSheet() {}, panelShown, headline: () => null, show() {}, openPrPanel });
+  const { currentMap } = await import("../../dist/map.js");
+  const now = /** @type {any} */ (currentMap());
+  const hook = now.doc.parts[0];
+  const withFog = { ...now, state: { ...now.state, catch_ups: { hook: { kind: "chapter", pr: 7, chapter: 2 } }, user: { ...now.state.user, fog: { parts: { hook: [{ commit: "1".repeat(40), strength: "thin", pr: 7, why: ["paths"] }] } } }, fog: { hook: "thin" } } };
+  const { card } = sheetCard(withFog, hook);
+  const find = (node) => [node, ...(node.childNodes ?? []).flatMap(find)];
+  /** @type {any} */ (find(card).find((each) => (each.className ?? "").split(" ").includes("sheet-catch-up"))).listeners.click();
+  await later();
+  assert.deepEqual(panelShown(), { kind: "pr", project: "/r", number: 7 });
+  assert.deepEqual(asked("pr_brief"), [{ project: "/r", number: 7, full: true }]);
 });

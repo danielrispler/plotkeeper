@@ -318,13 +318,6 @@ function hideWriting() {
   }
 }
 
-// Opens PR `number`'s brief once the Map view has drawn `project` (the rail's row opens the view and the brief together).
-let pending: { project: string; number: number } | null = null;
-export function openBriefWhenDrawn(project: string, number: number) {
-  const view = currentMap();
-  if (view?.project === project) return void openBriefOf(project, number, 0);
-  pending = { project, number };
-}
 onDraw((view) => {
   if (!awaiting || view.scrub) return;
   if (!awaiting.wanted() || view.project !== awaiting.project) {
@@ -338,12 +331,6 @@ onDraw((view) => {
   awaiting = null;
   if (next === "open") void openBriefOf(project, number, chapter, full);
   else if (!briefOpen()) hideWriting();
-});
-onDraw((view) => {
-  if (!pending || pending.project !== view.project) return;
-  const { project, number } = pending;
-  pending = null;
-  void openBriefOf(project, number, 0);
 });
 
 function closeBrief() {
