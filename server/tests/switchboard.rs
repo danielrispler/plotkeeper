@@ -1315,3 +1315,42 @@ fn a_round_send_records_the_round_answered_by_the_form_only_when_the_send_succee
         }
     }
 }
+
+/// A failed send puts back only what the send itself set: a Copy & Jump made while `hc send` waited keeps its reply, so the
+/// prompt it is pasted into records the form's answers.
+// @law: switchboard-runs-fixed-programs
+#[test]
+fn a_failed_round_send_keeps_a_copy_made_while_it_waited() {
+    let mut row = send_rows().remove(0);
+    row.hc = row.hc.map(|hc| Behaviour {
+        wait: Duration::from_millis(1500),
+        ..hc
+    });
+    let mut world = send_world(&row);
+    Arc::get_mut(&mut world.app)
+        .unwrap()
+        .switchboard
+        .send_deadline = Duration::from_millis(300);
+    open_round(&world.app);
+
+    let app = world.app.clone();
+    let sending = std::thread::spawn(move || called(&app, "round_send", sent_form()));
+    // The send keeps its reply as copied at once, then waits on the guard's `hc get`.
+    std::thread::sleep(Duration::from_millis(500));
+    let copy = json!({ "session": "s1", "turn": ROUND_TURN, "note": null, "picks": [{ "kind": "option", "option": 0 }] });
+    assert_eq!(
+        called(&world.app, "round_copied", copy),
+        Ok(json!("Q6: Now"))
+    );
+    let sent = sending.join().unwrap();
+
+    assert_eq!(
+        sent,
+        Err("Herdr didn't take the reply: ran past 300ms".to_string())
+    );
+    let round = world.app.cards().rounds("s1")[0].clone();
+    assert_eq!(round.status, RoundStatus::Open);
+    assert_eq!(round.copied.as_deref(), Some("Q6: Now"));
+    let form = round.copied_form.expect("the copy's form");
+    assert_eq!(form.picks, [Pick::Option { option: 0 }]);
+}

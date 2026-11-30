@@ -779,7 +779,7 @@ pub fn round_copied(
 /// the round answered by the form once it succeeds; a failed send leaves it open.
 ///
 /// The reply is kept as copied while it is sent, so a sent prompt read before the send returns records the form's
-/// answers too, and is put back as it was when the send fails.
+/// answers too; when the send fails, what was copied before is put back, unless a copy made while it waited replaced it.
 pub fn round_send(
     app: &App,
     session: String,
@@ -794,21 +794,34 @@ pub fn round_send(
         Ok(()) => answer_by_form(&mut app.cards(), &session, turn, form),
         Err(e) => {
             if let Some(before) = before {
-                unsaved(put_back(&mut app.cards(), before));
+                unsaved(put_back(&mut app.cards(), before, &reply, form));
             }
             Err(e)
         }
     }
 }
 
-/// Keeps `before` in place of its round while that is still open: a failed send's round, as it was.
-fn put_back(cards: &mut CardStore, before: Round) -> io::Result<()> {
-    let open = (cards.rounds(&before.session_id).iter())
-        .any(|r| r.turn == before.turn && r.status == RoundStatus::Open);
-    if open {
-        cards.put_round(before)
-    } else {
-        Ok(())
+/// Puts back what round `before` had copied, a failed send's round, while it is still open and still holds what the send
+/// copied, `reply` from `form`: a copy made in the meantime stays.
+fn put_back(
+    cards: &mut CardStore,
+    before: Round,
+    reply: &str,
+    form: &FormAnswers,
+) -> io::Result<()> {
+    let sent = (cards.rounds(&before.session_id).iter()).find(|r| {
+        r.turn == before.turn
+            && r.status == RoundStatus::Open
+            && r.copied.as_deref() == Some(reply)
+            && r.copied_form.as_ref() == Some(form)
+    });
+    match sent.cloned() {
+        Some(mut round) => {
+            round.copied = before.copied;
+            round.copied_form = before.copied_form;
+            cards.put_round(round)
+        }
+        None => Ok(()),
     }
 }
 
