@@ -65,6 +65,18 @@ export const BRIEF = {
   also: "Other files this PR changed, grouped by kind.",
 } as const;
 
+// The PR panel (spec #957, ticket #961): a line under each of its sections' headings.
+export const PR_PANEL = {
+  whatsNew: "What changed since you last read this PR, one story each.",
+  chapters: "The brief's chapters; each one you read to its end is marked.",
+  map: "How this PR changes your map.",
+  decisions: "Choices the agent made on its own, and whether you ratified them.",
+  also: BRIEF.also,
+  files: "Every file this PR changed; each opens in your editor.",
+  writing: "Claude is writing this PR's brief; its chapters show here when it lands. The map stays yours meanwhile.",
+  failed: "The writer stopped before the brief was stored; the plotkeeper log says why. Try again writes it from the start.",
+} as const;
+
 // Ratify, the brief's last step (#524): a line under its title, and "not yet ratified"'s under its first undecided item, worded as
 // on the sheet.
 export const RATIFY = {

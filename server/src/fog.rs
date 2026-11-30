@@ -587,6 +587,18 @@ pub fn fully_read_at(user: &UserState, pr: u64, head: &str) -> bool {
         .is_some_and(|read| read.fully_read_at(head))
 }
 
+/// The chapters of PR `pr`'s brief read to their end at `head`, in order: a read of another head does not count for the brief of this one.
+pub fn chapters_read_at(user: &UserState, pr: u64, head: &str) -> Vec<usize> {
+    user.fog
+        .reads
+        .get(&pr)
+        .into_iter()
+        .flat_map(|read| &read.chapters)
+        .filter(|(_, read)| read.head == head)
+        .map(|(chapter, _)| *chapter)
+        .collect()
+}
+
 /// "I know this": clears every entry of `part`.
 pub fn clear(file: &Path, project: &str, part: &str) -> Result<UserState, String> {
     update_user(file, project, |u| {

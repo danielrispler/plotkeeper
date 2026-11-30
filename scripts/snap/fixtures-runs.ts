@@ -3,30 +3,39 @@
 import { base, type Fixture } from "./base.ts";
 import { confirmFirst, mapFile, mapOpened, mapState, runAt } from "./fixtures-shared.ts";
 
-/** The Ready for review tray (#336) with two ready PRs, at the Map view's foot. */
+/**
+ * The Ready for review tray (#336, #960) at the Map view's foot, one row per PR: a chaptered brief partly read, one whose write failed,
+ * one not written (it writes when opened), one written ahead with no brief stored (no row yet).
+ */
 export const mapTray = (): Fixture =>
   mapOpened(`
       const rows = [...document.querySelectorAll("#map-tray .tray-row")];
-      if (rows.length !== 2) return log("snap:fail expected 2 tray rows, saw " + rows.length);
-      if (rows[0].tagName !== "BUTTON" || rows[1].tagName !== "BUTTON") log("snap:fail a ready PR opens, written or not");
+      if (rows.length !== 3) return log("snap:fail expected 3 tray rows, saw " + rows.length);
+      if (rows.some((row) => row.tagName !== "BUTTON")) log("snap:fail a ready PR opens, written or not");
       if (!document.querySelector("#map-tray .side-title")?.textContent.includes("Ready for review")) log("snap:fail the tray has no title");
-      if (!rows[0].textContent.includes("#334") || !rows[0].textContent.includes("brief ready")) log("snap:fail row text: " + rows[0].textContent);
-      if (!rows[1].textContent.includes("written when you open it")) log("snap:fail row text: " + rows[1].textContent);
+      if (!rows[0].textContent.includes("#334") || !rows[0].textContent.includes("1 of 3 chapters read")) log("snap:fail row text: " + rows[0].textContent);
+      if (!rows[1].textContent.includes("could not be written")) log("snap:fail row text: " + rows[1].textContent);
+      if (!rows[2].textContent.includes("written when you open it")) log("snap:fail row text: " + rows[2].textContent);
       log("tray ok");`, {
-    map_state: mapState({ fog: { shell: "thick" }, ready: [{ number: 334, title: "PR briefs: the brief written for each ready PR", head: "b".repeat(40), brief: { stale: false, writing: false, chapters: ["PR briefs on the map"], quiet: false } }, { number: 336, title: "Ready for review tray", head: "a".repeat(40), brief: null }] }),
+    map_state: mapState({ fog: { shell: "thick" }, ready: [
+      { number: 334, title: "PR briefs: the brief written for each ready PR", head: "b".repeat(40), brief: { stale: false, writing: false, chapters: ["PR briefs on the map", "Chapters", "The tray"], quiet: false, chapters_read: [0] } },
+      { number: 335, title: "The Map diff", head: "d".repeat(40), brief: { stale: false, writing: false, chapters: [], quiet: false, failed: true } },
+      { number: 336, title: "Ready for review tray", head: "a".repeat(40), brief: null },
+      { number: 338, title: "Written ahead, not yet stored", head: "e".repeat(40), brief: { stale: false, writing: true, chapters: [], quiet: false } },
+    ] }),
   });
 
 /**
  * After a push (#477, part B): one PR's read carried over a pure rebase, another rewritten after a partial read; each row says why. A
- * third has a "Since you read" story of two chapters (#497): a row for each, then the full brief's.
+ * third has a "Since you read" story of two chapters (#497): one row, which opens the story first.
  */
 export const mapTrayAfterPush = (): Fixture =>
   mapOpened(`
       const notes = [...document.querySelectorAll("#map-tray .tray-row .tray-note")].map((n) => n.textContent);
-      if (notes.length !== 5) return log("snap:fail expected 5 tray rows, saw " + notes.length);
+      if (notes.length !== 3) return log("snap:fail expected 3 tray rows, saw " + notes.length);
       if (notes[0] !== "#334 · Rebased onto main, nothing new in the PR") log("snap:fail the carried row: " + notes[0]);
       if (notes[1] !== "#336 · Rewritten after a new push; you had read 1 of 2") log("snap:fail the rewritten row: " + notes[1]);
-      if (notes[3] !== "#337 The push since you read · since you read · 2 of 2") log("snap:fail the story's second row: " + notes[3]);
+      if (notes[2] !== "#337 · brief ready") log("snap:fail the story's row: " + notes[2]);
       log("tray notes ok");`, {
     map_state: mapState({
       ready: [

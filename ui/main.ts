@@ -14,13 +14,12 @@ import { element, failure, hint, invoke, listen, logUncaught, stopEvents, watchC
 import { type Actions, newestUnseen, nextNeedsYou, paletteEntries, run, stepLine, stepSession, titled, windowBinding } from "./keys.js";
 import { hover, realClock, shownGate } from "./hover.js";
 import { arrange } from "./layout.js";
-import { currentMap, fitMap, listRead, mapEscape, onDraw, openMap, projectsChanged, startMap } from "./map.js";
+import { currentMap, fitMap, listRead, mapEscape, onDraw, openMap, projectsChanged, shownProject, startMap } from "./map.js";
 import { startMapHistory } from "./map-history.js";
 import { startMapSheet } from "./map-sheet.js";
 import { startMapTray } from "./map-tray.js";
 import { startMapRuns } from "./map-runs.js";
 import { startMicroWorld } from "./micro-world.js";
-import { openBriefOf } from "./map-brief.js";
 import { briefOpen } from "./map-brief-player.js";
 import { openPreFlight, startPreFlight } from "./map-pre-flight.js";
 import { startMapAgents } from "./map-agents.js";
@@ -29,6 +28,7 @@ import { listSpace, secondLine, sessionName } from "./list-model.js";
 import { deselect, pressSession, select, show } from "./selection.js";
 import { diffIn, historyIn, logIn, startPanes } from "./panes.js";
 import { besideSheet, closePanel, panelShown, showHistory, showPanel, startPanel } from "./panel.js";
+import { followProject, openPrPanel, prPanelIn } from "./pr-panel.js";
 import { showPalette } from "./palette.js";
 import { selectedProject } from "./projects.js";
 import { narrowBelow, selectedView } from "./map-model.js";
@@ -265,8 +265,8 @@ window.addEventListener("focus", () => actions.get("studio::RefreshLanded")?.())
 
 // The Map view's overlays hook into its draws and Esc's layers, in the order their imports gave them.
 startMicroWorld();
-startMapHistory({ openBriefOf });
-startMapSheet({ besideSheet, panelShown, headline: turnHeadline, show: showTurn });
+startMapHistory({ openPrPanel });
+startMapSheet({ besideSheet, panelShown, headline: turnHeadline, show: showTurn, openPrPanel });
 startMapTray();
 startMapRuns();
 startPanes(select);
@@ -292,7 +292,11 @@ startList({
   },
 });
 startRailBriefs();
-startMap({ selectedProject, removeProject, shown: drawSidebar, select, history: showHistory });
+// A project switch closes a PR panel of the project left (#961).
+startMap({ selectedProject, removeProject, shown: () => {
+    drawSidebar();
+    followProject(shownProject());
+  }, select, history: showHistory });
 // The installed app window (#885): a link Chrome sends to the open window applies like one opened in the page, so it starts after the map's address handling.
 startLaunchQueue();
 startInstallHint();
@@ -315,7 +319,7 @@ startMapAgents({
   },
 });
 // The left panel over the map (#385): History, a turn's diff and a worker's log; closing a story or a log selects none and leaves the bare map.
-startPanel({ history: historyIn, diff: diffIn, log: logIn, deselect: () => void deselect() });
+startPanel({ history: historyIn, diff: diffIn, log: logIn, pr: prPanelIn, deselect: () => void deselect() });
 const openSettings = () => showPanel({ kind: "settings" });
 hint(element("skip-link"), "Jump past the session list into the map");
 hint(element("settings-button"), "Settings");

@@ -15,7 +15,7 @@
 // clears the part's fog (`part_catch_up_done`) and completes no brief.
 
 import { failure, hint, invoke, keyed, listen, messageOf, pressable, sayAction, svg, text } from "./dom.js";
-import { currentMap, onDraw, registerLayer, setBrief, type MapView } from "./map.js";
+import { currentMap, nameIn, onDraw, registerLayer, setBrief, type MapView } from "./map.js";
 import { closeDrawer, openDrawer } from "./map-drawer.js";
 import { paint as paintBadges } from "./map-agents.js";
 import { pathLink } from "./editor-link.js";
@@ -28,10 +28,10 @@ import { branchOf, lightsMark, mapCheckNode, mapReviewNode, overturnNote, ratify
 import { reviewFlags, reviewLine, statusWords, stillTrueFlags } from "./ratify.js";
 import { copyButton, type Prompt } from "./copy-button.js";
 import { type Bar, explainsBack, storyBar } from "./story-bar.js";
-import { agentPrompt, alsoAt, diffArgs, type AlsoRow, awaitedWrite, citeDrawer, figureMax, figureShapes, figureSize, latestReplies, latestRequest, partialFactsLines, storySteps, type Shape, stepCode, unconfirmed, unconfirmedReasons } from "./map-brief-model.js";
+import { agentPrompt, alsoAt, diffArgs, type AlsoRow, awaitedWrite, citeDrawer, figureMax, figureShapes, figureSize, latestReplies, latestRequest, partialFactsLines, RATIFY_ALONE, storySteps, type Shape, stepCode, unconfirmed, unconfirmedReasons } from "./map-brief-model.js";
 import { awaitedCatchUp, fogListLines, stageLabel } from "./map-catch-up.js";
 import { effectiveTier, commitDrawer, own } from "./map-model.js";
-import type { BriefFigure, BriefStep, CatchUpOffer, CommitFiles, MapDiff, MapReview, PrBrief, RatifyRow, ReadyPr, StaleBase } from "./types.js";
+import type { BriefFigure, BriefStep, BriefView, CatchUpOffer, CommitFiles, MapDiff, MapReview, PrBrief, RatifyRow, ReadyPr, StaleBase } from "./types.js";
 import { BRIEF, explained, explainLine, explanationsOn, explainToggle, onExplanations, pressToggle, RATIFY, stepLine } from "./explanations.js";
 import { briefOpen, catchUpId, clearPlaying, decidedStillTrue, mapReview, panel, player, playingBrief, playingCatchUp, prOf, ratifyRows, setPlaying, setReview, steps, stopWatching, watchLast } from "./map-brief-player.js";
 import { aim, light, reduced, stopLight, unlight } from "./map-brief-light.js";
@@ -216,6 +216,24 @@ export async function openBriefOf(project: string, number: number, chapter: numb
     if (note && problem) note.textContent = problem;
     return;
   }
+  await playBrief(view, project, number, chapter, got, wanted);
+}
+
+/**
+ * Plays `chapter` of `got`, PR `number`'s brief as it is stored, writing nothing: the PR panel keeps a stale brief readable this way while
+ * a newer one is written, or cannot be without `claude` (#962).
+ */
+export async function playStoredBrief(project: string, number: number, chapter: number, got: BriefView) {
+  awaiting = null;
+  awaitingCatchUp = null;
+  const wanted = latest.begin();
+  const view = currentMap();
+  if (!view || view.project !== project) return;
+  await playBrief(view, project, number, chapter, got, wanted);
+}
+
+// Plays the brief read for PR `number` on `view`, with its Ratify rows, Map diff and Map text review, unless another open or a close came since.
+async function playBrief(view: MapView, project: string, number: number, chapter: number, got: BriefView, wanted: () => boolean) {
   // The PR's Map diff (#640): the brief plays on it for its whole length; none when the PR changed nothing on the map, or it cannot be read.
   // Its Map text review (#645), for Ratify's rows and head; none when its head changed no map text.
   const [rows, diff, review] = await Promise.all([
@@ -286,13 +304,14 @@ onDraw((view) => {
 const WRITING_AFTER_MS = 300;
 const CATCH_UP_WAIT = "Writing the part catch-up";
 const stageOf = (offer: CatchUpOffer | undefined) => stageLabel(offer?.kind === "catch-up" ? offer.stage : undefined);
-// The waiting card (#450): at the story card's width, a named indeterminate progress bar and what the write is doing, in a polite live
-// region so a screen reader hears each new stage. A new stage changes the words in place, so the region announces it.
-function showWriting(number: number | null, words = "Writing the brief…", name = "Writing the brief") {
-  if (briefOpen()) return;
-  const box = panel();
-  let stage = box.querySelector<HTMLElement>(".brief-writing-stage");
-  if (!stage || box.querySelector("progress")?.getAttribute("aria-label") !== name) {
+/**
+ * The waiting card (#450) in `host`, which it fills: a named indeterminate progress bar and what the write is doing, in a polite live region
+ * so a screen reader hears each new stage. A new stage changes the words in place, so the region announces it. Its host is the step card,
+ * at the story card's width, for a part catch-up and a brief opened from the map, or the PR panel's chapters section (#962).
+ */
+export function waitingCard(host: HTMLElement, words = "Writing the brief…", name = "Writing the brief") {
+  const stage = host.querySelector<HTMLElement>(".brief-writing-stage");
+  if (!stage || host.querySelector("progress")?.getAttribute("aria-label") !== name) {
     const wait = document.createElement("div");
     wait.className = "brief-writing";
     wait.setAttribute("role", "status");
@@ -300,10 +319,14 @@ function showWriting(number: number | null, words = "Writing the brief…", name
     const bar = document.createElement("progress");
     bar.className = "brief-wait";
     bar.setAttribute("aria-label", name);
-    stage = text("p", words, "brief-writing-stage");
-    wait.append(bar, stage);
-    box.replaceChildren(wait);
+    wait.append(bar, text("p", words, "brief-writing-stage"));
+    host.replaceChildren(wait);
   } else if (stage.textContent !== words) stage.textContent = words;
+}
+function showWriting(number: number | null, words = "Writing the brief…", name = "Writing the brief") {
+  if (briefOpen()) return;
+  const box = panel();
+  waitingCard(box, words, name);
   box.classList.add("open");
   box.hidden = false;
   const note = number === null ? null : document.querySelector(`#map-tray .tray-row[data-pr="${number}"] .tray-note`);
@@ -318,13 +341,6 @@ function hideWriting() {
   }
 }
 
-// Opens PR `number`'s brief once the Map view has drawn `project` (the rail's row opens the view and the brief together).
-let pending: { project: string; number: number } | null = null;
-export function openBriefWhenDrawn(project: string, number: number) {
-  const view = currentMap();
-  if (view?.project === project) return void openBriefOf(project, number, 0);
-  pending = { project, number };
-}
 onDraw((view) => {
   if (!awaiting || view.scrub) return;
   if (!awaiting.wanted() || view.project !== awaiting.project) {
@@ -338,12 +354,6 @@ onDraw((view) => {
   awaiting = null;
   if (next === "open") void openBriefOf(project, number, chapter, full);
   else if (!briefOpen()) hideWriting();
-});
-onDraw((view) => {
-  if (!pending || pending.project !== view.project) return;
-  const { project, number } = pending;
-  pending = null;
-  void openBriefOf(project, number, 0);
 });
 
 function closeBrief() {
@@ -404,8 +414,6 @@ const lawTag = (view: MapView, step: BriefStep) => {
   return law ? text("span", law.backing === "check" ? "law · backed by a check" : "law · on trust", "brief-tag") : null;
 };
 
-const partName = (view: MapView, id: string) => view.doc.parts.find((p) => p.id === id)?.name ?? view.doc.actors.find((a) => a.id === id)?.name ?? id;
-
 // A step's body (#446): the writer may wrap a phrase in <b>...</b>. Each paired span becomes a bold element and every other run plain
 // text, so an unpaired tag shows as written. The body is never parsed as HTML.
 function bodyNode(body: string) {
@@ -429,7 +437,7 @@ function bodyNode(body: string) {
 export function stepNode(view: MapView, step: BriefStep, pr: number, also: PrBrief["also"] = []) {
   const playing = playingBrief();
   stopMarks();
-  const part = (id: string) => partName(view, id);
+  const part = (id: string) => nameIn(view, id);
   const words = text("div", "", "brief-txt");
   const kick = text("div", "", "brief-kick");
   kick.append(text("span", pr < 0 ? "Part catch-up" : `#${pr}`), text("span", step.k));
@@ -459,7 +467,7 @@ export function stepNode(view: MapView, step: BriefStep, pr: number, also: PrBri
   if (also.length) {
     const lines = text("div", "", "brief-also");
     lines.append(text("p", "Also touched", "brief-quiet"));
-    for (const item of also) lines.append(text("p", `${partName(view, item.part)}: ${item.line}${item.flags.length ? " (not confirmed from the facts)" : ""}`, "brief-quiet brief-also-line"));
+    for (const item of also) lines.append(text("p", `${nameIn(view, item.part)}: ${item.line}${item.flags.length ? " (not confirmed from the facts)" : ""}`, "brief-quiet brief-also-line"));
     words.append(lines);
   }
   if (step.cites.length) {
@@ -488,7 +496,7 @@ function figureExplore(view: MapView, node: HTMLElement, step: BriefStep, pr: nu
   const figure = node.querySelector(".brief-figure");
   const at = playing?.brief.brief.chapters[chapter]?.steps.indexOf(step) ?? -1;
   if (!figure || pr <= 0 || at < 0 || view.scrub) return;
-  const name = step.on.map((id) => partName(view, id)).join(", ") || `#${pr}`;
+  const name = step.on.map((id) => nameIn(view, id)).join(", ") || `#${pr}`;
   figure.append(exploreRow(view.project, view.state.micro_worlds, `figure:${pr}:${chapter}:${at}`, name, { kind: "figure", pr, chapter, step: at }));
 }
 
@@ -715,11 +723,12 @@ function markDots(box: HTMLElement, at: number, count: number) {
   dots.setAttribute("aria-label", `Step ${at + 1} of ${count}`);
 }
 
-// The end-of-story bar ends the played list's last step: a single story's end, or a chapter's (#393). It goes under the step's words and figure.
+// The end-of-story bar ends the played list's last step: a single story's end, or a chapter's (#393). It goes under the step's words and
+// figure. Ratify alone (#963) ends no story.
 function endBar(node: HTMLElement, index: number, count: number): Bar | null {
   const catchUp = playingCatchUp();
   const now = player.current();
-  if (!now || index !== count - 1) return null;
+  if (!now || index !== count - 1 || now.chapter === RATIFY_ALONE) return null;
   const key = `${now.project}|${now.pr}|${now.story}|${now.chapter}`;
   let bar = bars.get(key);
   // A part catch-up's bar is keyed by its part (#391).

@@ -16,9 +16,9 @@ import type { HistoryEntry } from "./types.js";
 
 const tickets = scrubTickets();
 
-/** What the strip asks of the brief, which imports this module: a commit's stored brief, opened and played. Given by `startMapHistory`. */
-type HistoryDeps = { openBriefOf(project: string, number: number, chapter: number, full: boolean): Promise<void> };
-let deps: HistoryDeps = { openBriefOf: async () => {} };
+/** What the strip asks of the brief, which imports this module: a merged PR's panel, opened. Given by `startMapHistory`. */
+type HistoryDeps = { openPrPanel(project: string, number: number): void };
+let deps: HistoryDeps = { openPrPanel: () => {} };
 
 /** Shows the map as of `commit` read-only, or now again with null. */
 export async function scrubTo(commit: string | null) {
@@ -59,13 +59,13 @@ function rows(view: MapView, list: HTMLElement, entries: HistoryEntry[]) {
           .catch(failure("map_commit"));
       });
       item.append(text("span", "", "hist-dot"), scrub, text("span", row.short, "hist-sha"));
-      // A commit whose PR has a stored brief offers it; opening it returns the map to now and plays it.
+      // A commit whose PR has a stored brief offers it; the button opens that PR's panel.
       const actions = text("span", "", "hist-actions");
       const offer = briefOffer(row);
       if (offer) {
         const brief = pressable(text("button", offer.label, "btn quiet hist-brief"), null);
         hint(brief, offer.title);
-        brief.addEventListener("click", () => void deps.openBriefOf(view.project, offer.number, 0, true));
+        brief.addEventListener("click", () => deps.openPrPanel(view.project, offer.number));
         actions.append(brief);
       }
       actions.append(files);

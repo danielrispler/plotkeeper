@@ -1,7 +1,7 @@
 // The left panel (spec #380, ticket #385): while the Map view shows, everything Daniel reads beside the map opens in one panel over the
 // map's left side, so he never leaves the map to read. It holds a session's story (the rail itself, moved in), History, a turn's diff (widened
-// to at most 780 px), Settings, which holds the writer section (#387), or a worker's log, which had the centre column until the map became the
-// page's base (#386). It floats in the part sheet's glass (the `glass` class both share), never darkens the map, and slides in
+// to at most 780 px), Settings, which holds the writer section (#387), a worker's log, which had the centre column until the map became the
+// page's base (#386), or a PR (the PR panel, spec #957), whose chapters play on the map beside it. It floats in the part sheet's glass (the `glass` class both share), never darkens the map, and slides in
 // 12 px with a fade (at once under reduced motion). Esc closes it after the drawer, a scrubbed commit and the sheet (the `panel` layer).
 //
 // What opens where is `map-model.ts`'s (`withPanel`, `withSheet`, `pressRow`): below 1007 px only one overlay is open, and the widened diff
@@ -21,6 +21,8 @@ export type PanelDeps = {
   diff: (box: HTMLElement, session: string, turn: number) => void;
   // A worker's or helper's log (#386); `follow` reads it on from where it was.
   log: (box: HTMLElement, session: string, agent: string, follow: boolean) => Promise<void>;
+  // The PR panel (spec #957, `pr-panel.ts`): one PR, its chapters playing on the map beside it.
+  pr: (box: HTMLElement, project: string, number: number) => void;
   deselect: () => void;
 };
 let deps: PanelDeps;
@@ -68,6 +70,10 @@ function draw() {
     const box = text("div", "", "panel-view log");
     body.replaceChildren(box);
     deps.log(box, content.session, content.agent, false).catch(failure("subagent log"));
+  } else if (content?.kind === "pr") {
+    const box = text("div", "", "panel-view pr-panel");
+    body.replaceChildren(box);
+    deps.pr(box, content.project, content.number);
   } else if (content === null) {
     body.replaceChildren();
   }

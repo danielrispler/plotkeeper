@@ -50,6 +50,7 @@ export function alsoRows(groups: AlsoGroup[]): AlsoRow[] {
 
 // `overview`: this chapter plays the brief's overview first. It is the first chapter opened, and keeps it until it is finished, so it plays once.
 // `story`: a "Since you read" story's head it runs from (#497), played apart from the full brief of the same PR; "" for a brief.
+// `chapter` is `RATIFY_ALONE` while the Ratify step plays on its own.
 type Playing = { project: string; pr: number; chapter: number; step: number; overview: boolean; story: string };
 
 /**
@@ -91,6 +92,12 @@ export type Player = {
   // last, so the brief stays open where Daniel is.
   clamp: (length: number) => void;
 };
+/**
+ * The chapter that plays the Ratify step on its own (#963), from the PR panel's Map changes or a decision: no chapter of the brief, so it
+ * carries no overview and reads none.
+ */
+export const RATIFY_ALONE = -1;
+
 /** What plays and where each brief was left. Opening one while the map shows a past commit returns the map to now first. */
 export function briefPlayer(deps: { scrubbed: () => boolean; backToNow: () => void }): Player {
   const left = new Map<string, number>();
@@ -108,7 +115,7 @@ export function briefPlayer(deps: { scrubbed: () => boolean; backToNow: () => vo
       if (now) left.set(key(now), now.step);
       const at = { project, pr, chapter, step: 0, story };
       const brief = briefKey(at);
-      if (!played.has(brief) && !carrier.has(brief)) carrier.set(brief, chapter);
+      if (chapter !== RATIFY_ALONE && !played.has(brief) && !carrier.has(brief)) carrier.set(brief, chapter);
       now = { ...at, step: left.get(key(at)) ?? 0, overview: !played.has(brief) && carrier.get(brief) === chapter };
     },
     go(by, length) {
@@ -165,12 +172,15 @@ export function latestReplies() {
 export type { Camera };
 /**
  * Where the world sits so `box` fills the visible area `area` at the largest scale up to `max`, centred in the room the panel leaves above it
- * (`room.top` clear at the top, `room.bottom` taken by the panel). A point `p` of the world lands at `p * scale + (x, y)`.
+ * (`room.top` clear at the top, `room.bottom` taken by the panel) and right of the PR panel (`room.left`, #961). A point `p` of the world
+ * lands at `p * scale + (x, y)`.
  */
-export function briefCamera(box: Rect, area: { w: number; h: number }, room: { top: number; bottom: number }, max: number): Camera {
+export function briefCamera(box: Rect, area: { w: number; h: number }, room: { top: number; bottom: number; left?: number }, max: number): Camera {
+  const left = room.left ?? 0;
+  const width = Math.max(1, area.w - left);
   const height = Math.max(1, area.h - room.top - room.bottom);
-  const scale = Math.min(area.w / Math.max(1, box.x1 - box.x0), height / Math.max(1, box.y1 - box.y0), max);
-  return { scale, x: area.w / 2 - ((box.x0 + box.x1) / 2) * scale, y: room.top + height / 2 - ((box.y0 + box.y1) / 2) * scale };
+  const scale = Math.min(width / Math.max(1, box.x1 - box.x0), height / Math.max(1, box.y1 - box.y0), max);
+  return { scale, x: left + width / 2 - ((box.x0 + box.x1) / 2) * scale, y: room.top + height / 2 - ((box.y0 + box.y1) / 2) * scale };
 }
 
 export type Shape = { kind: "frame" | "chip" | "arrow" | "text"; x: number; y: number; w: number; h: number; text: string; tone: "live" | "lost" | "plain" };

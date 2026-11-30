@@ -656,7 +656,9 @@ export type PanelContent =
   | { kind: "diff"; session: string; turn: number }
   | { kind: "settings" }
   // A worker's or helper's log (#386): it had the centre column, which the map replaced.
-  | { kind: "log"; session: string; agent: string };
+  | { kind: "log"; session: string; agent: string }
+  // The PR panel (spec #957): PR `number` of `project`, the whole PR beside the chapter playing on the map (`pr-panel.ts`).
+  | { kind: "pr"; project: string; number: number };
 export type Overlays = { panel: PanelContent | null; sheet: string | null };
 /** Below this window width only one overlay is open at a time (user story 52). */
 export const narrowBelow = 1007;
@@ -710,10 +712,11 @@ export const selectedView = (session: string, project: string, agent: string | n
   panel: agent === null ? { kind: "story", session } : { kind: "log", session, agent },
 });
 /**
- * A press on a project's name shows that project's map, the shown one's included; a session's panel of another project closes with the
- * switch. Folding the group is the header's chevron (#674).
+ * A press on a project's name shows that project's map, the shown one's included; a session's panel or a PR panel of another project closes
+ * with the switch. Folding the group is the header's chevron (#674).
  */
 export function pressHeader(page: PageView, pressed: string, projectOf: (session: string) => string | null): PageView {
+  if (page.panel?.kind === "pr") return { project: pressed, panel: page.panel.project === pressed ? page.panel : null };
   const session = panelSession(page.panel);
   return { project: pressed, panel: session === null || projectOf(session) === pressed ? page.panel : null };
 }

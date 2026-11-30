@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import type { BriefChapter, BriefFigure, BriefStep, BriefView, CatchUpStage, MapDiff, PrBrief, RatifyRow, StoredCatchUp } from "../../ui/types.ts";
 import type { Fixture } from "./base.ts";
 import { railFixtures } from "./rail-fixtures.ts";
-import { brief, briefOf, figure, mapBrief, mapOpened, mapState, runAt, step, storySteps } from "./fixtures-shared.ts";
+import { brief, briefOf, figure, mapBrief, mapOpened, mapState, openBrief, runAt, step, storySteps } from "./fixtures-shared.ts";
 
 const escBrief = `
       const before = document.querySelector(".brief-dots i.at") && [...document.querySelectorAll(".brief-dots i")].findIndex((d) => d.classList.contains("at"));
@@ -12,7 +12,7 @@ const escBrief = `
       await wait(200);
       if (!document.getElementById("map-brief").hidden) return log("snap:fail Esc did not close the brief");
       if (document.getElementById("map").hidden) return log("snap:fail Esc left the Map view with a brief open");
-      document.querySelector('#map-tray .tray-row[data-pr="334"]').click();
+      ${openBrief()}
       await wait(700);
       const after = [...document.querySelectorAll(".brief-dots i")].findIndex((d) => d.classList.contains("at"));
       if (after !== before) log("snap:fail the brief did not reopen at its step: " + before + " then " + after);`;
@@ -135,7 +135,7 @@ const mapBriefCopy = (clipboard: boolean): Fixture => ({
     },
   },
 });
-// #497: a "Since you read" story, which the tray opens first: its head line with the full brief one click away, its own Partial facts, the
+// #497: a "Since you read" story, which the PR's tray row opens first: its head line with the full brief one click away, its own Partial facts, the
 // Could break copy and the not-confirmed popover. Full brief opens the whole PR's brief at the same head.
 const sinceView = (): BriefView => {
   const story = briefOf([{ ...copySteps()[1], flags: whyFlags }, storySteps()[1]]);
@@ -154,7 +154,7 @@ export const mapBriefSince = (): Fixture => ({
       ${openWhy("#map-brief .brief-step")}
       why.hidePopover();
       const rows = [...document.querySelectorAll('#map-tray .tray-row[data-pr="334"]')].map((row) => row.querySelector(".tray-title").textContent);
-      if (rows.join("|") !== "The push since you read|PR briefs on the map") log("snap:fail the tray does not offer the story first: " + rows.join("|"));
+      if (rows.join("|") !== "PR briefs on the map") log("snap:fail the tray has not one row for the PR: " + rows.join("|"));
       const full = line.querySelector(".brief-since-full");
       if (!full || full.getAttribute("aria-label") !== "Full brief of PR #334") return log("snap:fail no named Full brief button");
       full.click();
@@ -163,9 +163,9 @@ export const mapBriefSince = (): Fixture => ({
       if (!panel.querySelector(".brief-step")?.textContent.includes("A ready PR now brings its own brief to the map")) log("snap:fail Full brief did not open the full brief");
       panel.querySelector(".brief-leave").click();
       await wait(100);
-      document.querySelector('#map-tray .tray-row[data-pr="334"]').click();
+      ${openBrief()}
       await wait(400);
-      if (!panel.querySelector(".brief-since")) log("snap:fail the tray's first row no longer opens the story");`, true),
+      if (!panel.querySelector(".brief-since")) log("snap:fail opening the brief no longer plays the story");`, true),
   map_state: mapState({ fog: { shell: "thick", understanding: "thin" }, ready: [{ number: 334, title: "PR briefs on the map", head: "b".repeat(40), brief: { stale: false, writing: false, chapters: ["PR briefs on the map"], quiet: false, since: "The push since you read" } }] }),
   pr_brief: { __by: "full", values: { false: sinceView(), true: briefOf(storySteps()) } },
   pr_diff: {
@@ -847,7 +847,7 @@ export const mapBriefOverturn = (clipboard: "copies" | "refuses"): Fixture => ({
 /** A brief that takes a while to write (port decision Q5): the panel and the tray row say "Writing the brief…" and the map stays usable. */
 export const mapBriefWriting = (): Fixture => ({
   ...mapOpened(`
-      document.querySelector('#map-tray .tray-row[data-pr="334"]').click();
+      ${openBrief()}
       await wait(600);
       const panel = document.getElementById("map-brief");
       if (panel.hidden || !panel.textContent.includes("Writing the brief…")) return log("snap:fail the panel does not say the brief is being written");
@@ -1076,7 +1076,7 @@ export const mapBriefBoldUnpaired = (): Fixture => {
     snapDone: "brief unpaired ok",
   };
 };
-// A chaptered brief (#341): the tray lists one row per chapter, each chapter opens on its own and the overview plays before the first one opened, once.
+// A chaptered brief (#341, #960): the tray lists one row for the PR, each chapter opens on its own and the overview plays before the first one opened, once.
 const chapterTitles = ["Fog clears by reading", "Broken laws on the map", "The Seen gate"];
 const chapterOf = (i: number, parts: string[]): BriefChapter => ({
   behaviour: chapterTitles[i], parts, title: chapterTitles[i], flags: [],
@@ -1108,9 +1108,9 @@ const mapChaptered = (row: number, next: number, check: string): Fixture =>
       calm.textContent = "*, *::before, *::after { transition: none !important; animation: none !important; }";
       document.head.append(calm);
       const rows = [...document.querySelectorAll('#map-tray .tray-row[data-pr="334"]')];
-      if (rows.length !== 3) return log("snap:fail expected 3 chapter rows, saw " + rows.length);
-      if (rows.map((r) => r.querySelector(".tray-title").textContent).join("|") !== ${JSON.stringify(chapterTitles.join("|"))}) return log("snap:fail the chapter rows' titles");
-      ${row < 0 ? "" : `rows[${row}].click();
+      if (rows.length !== 1) return log("snap:fail expected 1 row for the PR, saw " + rows.length);
+      if (rows[0].querySelector(".tray-title").textContent !== "The Map view") return log("snap:fail the row's title");
+      ${row < 0 ? "" : `${openBrief(334, row)}
       await wait(300);
       if (document.getElementById("map-brief").hidden) return log("snap:fail the chapter did not open");
       for (let i = 0; i < ${next}; i++) { document.getElementById("brief-next").click(); await wait(150); }
@@ -1119,7 +1119,7 @@ const mapChaptered = (row: number, next: number, check: string): Fixture =>
       log("brief ok");`,
     { map_state: chapteredState(), pr_brief: chapteredView() },
   );
-export const mapBriefChapters = (): Fixture => mapChaptered(-1, 0, `if (document.querySelector("#map-tray .tray-note").textContent.includes("1 of 3") === false) log("snap:fail the first row's note");`);
+export const mapBriefChapters = (): Fixture => mapChaptered(-1, 0, `if (document.querySelector("#map-tray .tray-note").textContent !== "#334 · brief ready") log("snap:fail the row's note");`);
 /** Chapter 2 opened first carries the overview: its dots are the overview's one step and its own three; Next once lands on its first step. */
 export const mapBriefChapterMid = (): Fixture =>
   mapChaptered(1, 2, `
@@ -1140,7 +1140,7 @@ export const mapBriefChapterLast = (): Fixture =>
       if (document.querySelectorAll("#map-brief .brief-dots i").length !== 4) log("snap:fail the last chapter opened first should carry the overview");
       if (!document.querySelector("#map-brief .brief-also")?.textContent.includes("A wording change in a comment")) log("snap:fail no also-touched line on the last step: " + document.querySelector("#map-brief .brief-title").textContent);
       if (!document.querySelector("#map-brief .story-bar")) log("snap:fail no end-of-story bar at the last chapter's end");`);
-/** The rail's quiet row "PR brief ready" in the newest turn of the session whose PR a brief waits for (#344); pressing it opens that brief on the map. */
+/** The rail's quiet row "PR brief ready" in the newest turn of the session whose PR a brief waits for (#344); pressing it opens that PR's panel on the map (#964). */
 export const railBriefReady = (press: boolean): Fixture => ({
   ...(railFixtures as Record<string, () => Fixture>).railPlain(),
   briefs_waiting: { project: "/w/plotkeeper", numbers: [61] },
@@ -1158,13 +1158,13 @@ export const railBriefReady = (press: boolean): Fixture => ({
       rows[0].click();
       await wait(900);
       if (document.getElementById("map").hidden) return log("snap:fail the row did not open the Map view");
-      if (!document.getElementById("map-brief").classList.contains("open")) return log("snap:fail the brief did not open");
+      if (document.getElementById("map-panel").hidden || document.body.dataset.panel !== "pr") return log("snap:fail the row did not open the PR panel");
     }
     log("rail brief row ok");`,
 });
 
 // The session row's PR brief mark (#630): the live session whose PR a brief waits for carries one quiet mark in the map's mist, beside its row
-// and not in it; its hint names the PR, and pressing it opens the brief on the Map view without selecting the row.
+// and not in it; its hint names the PR, and pressing it opens the PR panel on the Map view without selecting the row (#964).
 export const listBriefMark = (): Fixture => ({
   ...railBriefReady(false),
   snapScript: `
@@ -1184,7 +1184,7 @@ export const listBriefMark = (): Fixture => ({
     const before = selected();
     mark.click();
     await wait(900);
-    if (!document.getElementById("map-brief").classList.contains("open")) return log("snap:fail the mark did not open the brief");
+    if (document.getElementById("map-panel").hidden || document.body.dataset.panel !== "pr") return log("snap:fail the mark did not open the PR panel");
     if (selected() !== before) log("snap:fail pressing the mark changed the selected row: " + before + " to " + selected());
     log("list brief mark ok");`,
   snapDone: "list brief mark ok",
