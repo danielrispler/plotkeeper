@@ -3,7 +3,7 @@
 import type { Ci, MapDraft, MapDraftState, MapReviewItem, MapScan, MapState } from "../../ui/types.ts";
 import { base, type Fixture } from "./base.ts";
 import { planWaiting } from "./rail-fixtures.ts";
-import { at, briefOf, busyPlace, busySessions, confirmFirst, mapBrief, mapFile, mapOpened, mapScanOf, mapState, pairFile, panelChecks, session, step, storySteps, withSaved } from "./fixtures-shared.ts";
+import { at, briefOf, busyPlace, busySessions, confirmFirst, mapBrief, mapFile, mapOpened, mapScanOf, mapState, openBrief, pairFile, panelChecks, session, step, storySteps, withSaved } from "./fixtures-shared.ts";
 
 // The page opens on pokedex, the last viewed project, whose folder is gone: its header is hidden, as it has no live session (spec #659).
 const goneOpened: Fixture = { selected: null, storage: { project: "/w/pokedex" } };
@@ -2029,7 +2029,7 @@ export const mapBriefSwitch = (): Fixture =>
   switching(`
       const media = window.matchMedia.bind(window);
       window.matchMedia = (query) => (query.includes("prefers-reduced-motion") ? { ...media(query), matches: true } : media(query));
-      document.querySelector('#map-tray .tray-row[data-pr="334"]').click();
+      ${openBrief()}
       await wait(800);
       if (document.getElementById("map-brief").hidden) return log("snap:fail the brief did not open");
       await open("/w/pokedex");

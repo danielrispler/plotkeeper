@@ -1,7 +1,7 @@
 // The map's left panel and a part's sheet beside it.
 
 import type { Fixture } from "./base.ts";
-import { briefOf, busyPlace, busySessions, mapFile, mapOpened, mapState, pairFile, panelChecks, session, storySteps } from "./fixtures-shared.ts";
+import { briefOf, busyPlace, busySessions, mapFile, mapOpened, mapState, openBrief, pairFile, panelChecks, session, storySteps } from "./fixtures-shared.ts";
 
 /** The part sheet with one law not yet ratified (#343): it says so, with Accept and Overturn. */
 export const mapSheetUnratified = (): Fixture =>
@@ -283,7 +283,7 @@ export const mapTurnLight = (): Fixture => {
       if (at(2) === hovered) log("snap:fail a draw after the turn's reply changed kept its node");
       if (lit() !== "") log("snap:fail the light stayed after its turn's node was swapped: " + lit());
       // Under a brief, a turn's hover lights nothing.
-      document.querySelector('#map-tray .tray-row[data-pr="334"]').click();
+      ${openBrief()}
       await wait(400);
       if (document.getElementById("map-brief").hidden) return log("snap:fail the brief did not open");
       await hover(at(2));
@@ -754,7 +754,7 @@ export const mapPanelBrief = (): Fixture =>
       if (!narrow) await plate("understanding");
       const media = window.matchMedia.bind(window);
       window.matchMedia = (query) => (query.includes("prefers-reduced-motion") ? { ...media(query), matches: true } : media(query));
-      document.querySelector('#map-tray .tray-row[data-pr="334"]').click();
+      ${openBrief()}
       await wait(800);
       if (document.getElementById("map-brief").hidden) return log("snap:fail the brief did not open");
       // A card's glass stays whole, so the dimmed plates under it never show through; what it holds is dimmed (the prototype's scene brief).
