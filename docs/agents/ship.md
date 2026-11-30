@@ -1,6 +1,6 @@
 # Ship
 
-Read by the `ship` skill from dsh (`ship-next` while in trial). plotkeeper's merge procedure is "Merge procedure" in [issue-tracker.md](issue-tracker.md#merge-procedure); follow it in full. It covers:
+Read by the `ship` skill from dsh. plotkeeper's merge procedure is "Merge procedure" in [issue-tracker.md](issue-tracker.md#merge-procedure); follow it in full. It covers:
 
 - **Checks:** the PR's own CI, and the `snap` rerun rule in `AGENTS.md`, "Checks".
 - **Merge method:** squash, keeping the remote branch until the end.
