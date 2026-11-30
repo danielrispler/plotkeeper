@@ -157,6 +157,8 @@ export function askRounds(session: string, arrived: () => void) {
 }
 /** `session`'s rounds as last given, none before the first answer. */
 export const roundsOf = (session: string): Round[] => rounds.get(session) ?? [];
+/** Whether the server has given `session`'s rounds yet. */
+export const roundsKnown = (session: string): boolean => rounds.has(session);
 
 // The sessions whose fold Daniel left open, so each draw of the rail draws it open again (spec #661).
 const foldOpen = new Set<string>();

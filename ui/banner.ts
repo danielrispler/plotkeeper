@@ -43,11 +43,17 @@ const decided = (session: Held, since: Since | null): Hold => ({ session: sessio
 /**
  * The mode for `session`, given the one held: decided when the session is selected (no hold, or another session's), and kept while Daniel
  * reads, in both directions, so only the layout waits. A prompt (a turn added) or an act in the view (`released`) decides it again, with
- * no since line: he has looked.
+ * no since line: he has looked. A release that decides the same mode lasts until a draw decides another, as Send's does: the server
+ * moves the session on after the reply is sent.
  */
 export function heldMode(hold: Hold | null, session: Held, now: number): Hold {
   if (hold === null || hold.session !== session.id) return decided(session, showsBanner(session, now) ? session.since_looked : null);
-  if (hold.released || hold.turns !== session.turns.length) return decided(session, null);
+  if (hold.turns !== session.turns.length) return decided(session, null);
+  if (hold.released) {
+    // An act that leaves the mode as it was stays released, so the draw after the server moves the session on decides again (#978).
+    const next = decided(session, null);
+    return next.mode === hold.mode ? { ...next, released: true } : next;
+  }
   return hold;
 }
 
@@ -59,6 +65,8 @@ export function railMode(session: Held, now: number): Hold {
   held = heldMode(held, session, now);
   return held;
 }
+/** The hold on screen, null before a session is selected; a new decision is a new object (the planning view reads which round it saw). */
+export const shownHold = (): Hold | null => held;
 /** The mode on screen for session `id`, null while another session's (or none) is. */
 export const shownMode = (id: string): Mode | null => (held?.session === id ? held.mode : null);
 /** Daniel acted in the view (an answer, Send, Copy & Jump, Accept all, opening a waiting plan): the next draw decides the mode again. */

@@ -12,6 +12,9 @@ import type { Terminal } from "./types.js";
 export const jumpLabel = (terminal: Terminal | null | undefined, on: Platform = platform): string | null =>
   on === "mac" && terminal?.app ? `Open in ${terminal.app}` : null;
 
+/** Why a session has no jump, in one line, as the switchboard words it: off macOS, or an app it doesn't know. */
+export const jumpReason = (on: Platform = platform): string => (on === "mac" ? "plotkeeper doesn't know this session's terminal" : "Jump works on macOS only");
+
 /** Asks the switchboard to bring session `session`'s terminal to the front; a refusal's reason shows in the notice line. */
 export const jump = (session: string) => void invoke("jump", { session }).catch(failure("jump", "error"));
 

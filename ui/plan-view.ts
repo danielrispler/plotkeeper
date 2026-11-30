@@ -13,6 +13,7 @@ import { pathLink } from "./editor-link.js";
 import type { Law, Part } from "./map-model.js";
 import { namedInStep, planRules } from "./plan-rules.js";
 import { planAnswers, timedOutLine } from "./questions.js";
+import { drawRoundView, leaveRoundView } from "./rounds.js";
 import { setPlan, setPlanPreview, studio } from "./state.js";
 import { type Ask, askKind, type Decision, type PlanFiles, type PlanMode, type Selection, type Session } from "./types.js";
 
@@ -147,16 +148,12 @@ async function place(key: string, session: Session, plan: string) {
 export function drawPlanView(selected: Selection | null) {
   const view = element("plan-view");
   const shown = shownPlan(selected);
-  view.hidden = shown === null;
-  syncDock(shown && keyOf(shown.session.id, shown.plan));
-  // The Plan link, while the story shows and its session has answered a plan.
-  element("plan-link").hidden = shown !== null || selected === null || planDecisions().length === 0;
-  if (shown === null) {
-    open = null;
-    drawn = "";
-    setPlan(null);
-    return;
-  }
+  if (shown === null) return drawNoPlan(view, selected);
+  leaveRoundView();
+  view.hidden = false;
+  syncDock(keyOf(shown.session.id, shown.plan));
+  element("plan-link").hidden = true;
+  view.setAttribute("aria-label", "Plan");
   const { session, plan } = shown;
   const key = keyOf(session.id, plan);
   if (open?.key !== key) open = { key, step: 0, seen: new Set([0]) };
@@ -197,6 +194,18 @@ export function drawPlanView(selected: Selection | null) {
   const barFocused = view.querySelector(".plan-bar")?.contains(document.activeElement) ?? false;
   view.replaceChildren(toStory, body, barOf(shown, line));
   if (barFocused && line !== null) view.querySelector<HTMLElement>(".plan-answered")?.focus({ preventScroll: true });
+}
+
+// The view with no plan to show: the planning view's when a round of questions waits (ticket #978), else hidden, the Plan link shown
+// while the session has answered a plan.
+function drawNoPlan(view: HTMLElement, selected: Selection | null) {
+  const round = drawRoundView(selected);
+  view.hidden = round === null;
+  syncDock(round);
+  element("plan-link").hidden = !view.hidden || selected === null || planDecisions().length === 0;
+  open = null;
+  drawn = "";
+  setPlan(null);
 }
 
 // What a step is drawn from: its session, its project's map, the plan's files as placed (null until they are) and its steps.
