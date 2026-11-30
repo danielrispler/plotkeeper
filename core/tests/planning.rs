@@ -66,7 +66,7 @@ fn states(steps: &[Did]) -> Vec<Option<Planning>> {
 fn a_planning_or_triage_command_or_skill_call_enters_and_another_skill_leaves() {
     use Did::{Skill, Typed};
     use Planning::{Planning as P, Triage as T};
-    let rows: [(&str, &[Did], States); 14] = [
+    let rows: [(&str, &[Did], States); 15] = [
         ("a typed grilling", &[Typed("/grilling")], &[Some(P)]),
         ("a grill-me", &[Typed("/grill-me now")], &[Some(P)]),
         ("a brainstorming", &[Typed("/brainstorming")], &[Some(P)]),
@@ -125,6 +125,19 @@ fn a_planning_or_triage_command_or_skill_call_enters_and_another_skill_leaves() 
             "a Skill call for tdd leaves",
             &[Typed("/brainstorm"), Skill("tdd")],
             &[Some(P), None],
+        ),
+        // The real log's prompts held `/doctor`, `/insights` and `/statusline` (4 of 648 slash prompts, 2026-11-30).
+        (
+            "Claude Code's built-in commands keep it",
+            &[
+                Typed("/grilling"),
+                Typed("/compact"),
+                Typed("/model opus"),
+                Typed("/doctor"),
+                Typed("/statusline add the model"),
+                Typed("/insights"),
+            ],
+            &[Some(P); 6],
         ),
         (
             "a prompt in planning that is no command keeps it",

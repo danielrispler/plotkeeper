@@ -88,14 +88,16 @@ impl Work {
         self.last_at = Some(self.last_at.unwrap_or_default().max(at));
     }
 
-    /// Daniel's or a wake-up's prompt at `at`. Returns the issue its session's first planning or triage command names,
+    /// Daniel's or a wake-up's prompt at `at`: a planning or triage command enters, a helper or a built-in command
+    /// (`BUILT_IN`) keeps it where it is, and another command leaves. Returns the issue its session's first planning or triage command names,
     /// on that command: the first issue number after its name (`/triage 935`, `/grilling #931`).
     pub(crate) fn prompt(&mut self, prompt: &str, at: u64) -> Option<u64> {
         if self.phases.is_empty() {
             self.kind = slash_command(prompt).map(|c| without_plugin(c).into());
             self.start(Phase::Orienting, at);
         }
-        let command = slash_command(prompt).filter(|c| is_name(c))?;
+        let command =
+            (slash_command(prompt).filter(|c| is_name(c))).filter(|c| !BUILT_IN.contains(c))?;
         if !self.skill(command, at) || std::mem::replace(&mut self.commanded, true) {
             return None;
         }
@@ -205,6 +207,47 @@ pub fn range(past: &[&Work], phase: Phase, min_history: usize) -> Option<(u64, u
     let last = remaining.len() - 1;
     Some((remaining[last / 6], remaining[(5 * last).div_ceil(6)]))
 }
+
+/// Claude Code's built-in commands that tend the session, not its work: typed, they keep planning or triage where it is.
+/// Its prompt-based ones that do work (`/review`, `/security-review`, `/init`, `/pr-comments`) are left out, so they
+/// leave as a skill does.
+const BUILT_IN: [&str; 35] = [
+    "add-dir",
+    "agents",
+    "bug",
+    "clear",
+    "compact",
+    "config",
+    "context",
+    "cost",
+    "doctor",
+    "effort",
+    "exit",
+    "export",
+    "help",
+    "hooks",
+    "ide",
+    "insights",
+    "login",
+    "logout",
+    "mcp",
+    "memory",
+    "model",
+    "output-style",
+    "permissions",
+    "plugin",
+    "privacy-settings",
+    "release-notes",
+    "resume",
+    "rewind",
+    "status",
+    "statusline",
+    "terminal-setup",
+    "todos",
+    "upgrade",
+    "usage",
+    "vim",
+];
 
 /// The slash command a prompt starts with, such as `mattpocock-skills:implement`.
 fn slash_command(prompt: &str) -> Option<&str> {
