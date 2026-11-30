@@ -2223,73 +2223,230 @@ fn three_form() -> FormAnswers {
     }
 }
 
+/// `THREE`'s round with Q1 recommending `recommendation`.
+fn three_recommending(recommendation: &str) -> String {
+    let mut round: Value = serde_json::from_str(&three_round()).unwrap();
+    round["questions"][0]["recommendation"] = json!(recommendation);
+    round.to_string()
+}
+
+/// The form's answers on `THREE` with Q1 the agent's recommendation.
+fn recommended_form() -> FormAnswers {
+    FormAnswers {
+        picks: vec![
+            Pick::Recommended,
+            Pick::Own { text: "You".into() },
+            Pick::Skipped,
+        ],
+        note: None,
+    }
+}
+
+/// A wake-up turn's reply that asks Q1 again with `options` (each `(name, quote)`) and `recommendation`, and the
+/// writer's round on it.
+fn q1_again(options: &[(&str, &str)], recommendation: Option<&str>) -> (String, String) {
+    let lines: Vec<String> = options
+        .iter()
+        .map(|(_, quote)| format!("- {quote}"))
+        .collect();
+    let reply = format!(
+        "Three things, still waiting.\n\n**Q1 - Keep the badge?**\n{}",
+        lines.join("\n")
+    );
+    let options: Vec<Value> = (options.iter())
+        .map(|(name, quote)| json!({"name": name, "hint": "", "quote": quote}))
+        .collect();
+    let round = json!({"questions": [
+        {"label": "Q1", "ask": "Keep the badge?", "recommendation": recommendation, "options": options}
+    ]});
+    (reply, round.to_string())
+}
+
+/// A case of `a_copy_or_send_while_the_wake_up_turns_round_is_written_is_kept`.
+struct CopyCase {
+    case: &'static str,
+    /// The writer's round on `THREE`.
+    older: String,
+    /// The page's step on the open round while the wake-up turn's round is written.
+    step: fn(&mut CardStore, &str) -> Result<(), String>,
+    /// The wake-up turn's reply and the writer's round on it.
+    woken: (String, String),
+    /// The open round's status after the join, and whether it was joined.
+    status: RoundStatus,
+    joined: bool,
+    /// The newest round's labels.
+    labels: &'static [&'static str],
+    /// The reply the newest round keeps as copied, if any, and its form: its picks on the newest round's questions.
+    copied: Option<(&'static str, FormAnswers)>,
+}
+
+/// A Copy case whose wake-up turn asks Q1 again: the open round is joined, and the newest round keeps `reply` as copied
+/// with Q1's pick `q1`, Q2's own words and Q3 skipped.
+fn copied(
+    case: &'static str,
+    older: String,
+    step: fn(&mut CardStore, &str) -> Result<(), String>,
+    woken: (String, String),
+    reply: &'static str,
+    q1: Pick,
+) -> CopyCase {
+    let picks = vec![q1, Pick::Own { text: "You".into() }, Pick::Skipped];
+    CopyCase {
+        case,
+        older,
+        step,
+        woken,
+        status: RoundStatus::Closed,
+        joined: true,
+        labels: &["Q1", "Q2", "Q3"],
+        copied: Some((reply, FormAnswers { picks, note: None })),
+    }
+}
+
+/// The cases of `a_copy_or_send_while_the_wake_up_turns_round_is_written_is_kept`.
+fn copy_cases() -> Vec<CopyCase> {
+    let copy =
+        |store: &mut CardStore, turn: &str| copy_reply(store, "s1", turn, &three_form()).map(drop);
+    let copy_recommended = |store: &mut CardStore, turn: &str| {
+        copy_reply(store, "s1", turn, &recommended_form()).map(drop)
+    };
+    let send = |store: &mut CardStore, turn: &str| answer_by_form(store, "s1", turn, &three_form());
+    let woken = || (WOKEN.to_string(), woken_round());
+    let swapped = [("Drop", "(a) drop it"), ("Keep", "(b) keep it")];
+    vec![
+        CopyCase {
+            case: "Copy",
+            older: three_round(),
+            step: copy,
+            woken: woken(),
+            status: RoundStatus::Closed,
+            joined: true,
+            labels: &["Q1", "Q2", "Q3", "Q4"],
+            copied: Some(("Q1: Drop\nQ2: You", three_form())),
+        },
+        CopyCase {
+            case: "Send",
+            older: three_round(),
+            step: send,
+            woken: woken(),
+            status: RoundStatus::Answered,
+            joined: false,
+            labels: &["Q2", "Q4"],
+            copied: None,
+        },
+        copied(
+            "Copy, Q1 asked again with its options swapped",
+            three_round(),
+            copy,
+            q1_again(&swapped, None),
+            "Q1: Drop\nQ2: You",
+            Pick::Option { option: 0 },
+        ),
+        copied(
+            "Copy, Q1 asked again without the option picked",
+            three_round(),
+            copy,
+            q1_again(&[("Keep", "(a) keep it")], None),
+            "Q1: Drop\nQ2: You",
+            Pick::Own {
+                text: "Drop".into(),
+            },
+        ),
+        copied(
+            "Copy of the recommendation, Q1 asked again still recommending it, its options swapped",
+            three_recommending("(b) drop it"),
+            copy_recommended,
+            q1_again(&swapped, Some("(a) drop it")),
+            "Q1: Drop\nQ2: You",
+            Pick::Recommended,
+        ),
+        copied(
+            "Copy of the recommendation, Q1 asked again recommending another option",
+            three_recommending("(b) drop it"),
+            copy_recommended,
+            q1_again(&swapped, Some("(b) keep it")),
+            "Q1: Drop\nQ2: You",
+            Pick::Option { option: 0 },
+        ),
+        copied(
+            "Copy of the recommendation, Q1 asked again recommending nothing",
+            three_recommending("(b) drop it"),
+            copy_recommended,
+            q1_again(&swapped, None),
+            "Q1: Drop\nQ2: You",
+            Pick::Option { option: 0 },
+        ),
+        copied(
+            "Copy of a recommendation no option names, Q1 asked again saying the same",
+            three_recommending("Three things."),
+            copy_recommended,
+            q1_again(&swapped, Some("Three things.")),
+            "Q1: Three things.\nQ2: You",
+            Pick::Recommended,
+        ),
+        copied(
+            "Copy of a recommendation no option names, Q1 asked again recommending nothing",
+            three_recommending("Three things."),
+            copy_recommended,
+            q1_again(&swapped, None),
+            "Q1: Three things.\nQ2: You",
+            Pick::Own {
+                text: "Three things.".into(),
+            },
+        ),
+    ]
+}
+
 /// Spec #998: what the page does to the open round while the wake-up turn's round is written is kept. A Copy goes with
-/// the questions to the joined round; a Send answers the open round, which then is not joined, so the wake-up turn's
-/// round holds its own questions alone. A row is the page's step, the open round's status after the join and whether it
-/// was joined, and the newest round's labels and whether it keeps the copied reply.
+/// the questions to the joined round, each pick on its question there ("Form carry-over"): an option, or the
+/// recommendation, by the name of the option it answered, the recommendation as itself while it still names that option
+/// or says the same words; a pick whose option is gone keeps the words the copied reply sent, as Daniel's own. A Send
+/// answers the open round, which then is not joined, so the wake-up turn's round holds its own questions alone.
 #[test]
 fn a_copy_or_send_while_the_wake_up_turns_round_is_written_is_kept() {
-    type Step = fn(&mut CardStore, &str) -> Result<(), String>;
-    type Row = (
-        &'static str,
-        Step,
-        RoundStatus,
-        bool,
-        &'static [&'static str],
-        bool,
-    );
-    let copy: Step = |store, turn| copy_reply(store, "s1", turn, &three_form()).map(drop);
-    let send: Step = |store, turn| answer_by_form(store, "s1", turn, &three_form());
-    let rows: [Row; 2] = [
-        (
-            "Copy",
-            copy,
-            RoundStatus::Closed,
-            true,
-            &["Q1", "Q2", "Q3", "Q4"],
-            true,
-        ),
-        (
-            "Send",
-            send,
-            RoundStatus::Answered,
-            false,
-            &["Q2", "Q4"],
-            false,
-        ),
-    ];
-    for (case, step, status, joined, labels, copied) in rows {
+    for row in copy_cases() {
+        let case = row.case;
         let mut day = Day::new();
-        *day.round.lock().unwrap() = Some(Ok(three_round()));
+        *day.round.lock().unwrap() = Some(Ok(row.older));
         let spawn = [("PostToolUse", spawn_child("w1", "Look into it", false))];
         let outputs = day.turn_with_files("/grilling", &spawn, &[], THREE);
         day.pass(outputs);
         let open = day.rounds().pop().expect("a round").turn;
         let store = day.store.clone();
         let turn = open.clone();
+        let step = row.step;
         *day.meanwhile.lock().unwrap() = Some(Box::new(move || {
             step(&mut store.lock().unwrap(), &turn).expect("the page's step");
         }));
 
-        *day.round.lock().unwrap() = Some(Ok(woken_round()));
+        let (reply, round) = row.woken;
+        *day.round.lock().unwrap() = Some(Ok(round));
         let wake_up = "<task-notification><task-id>w1</task-id><status>completed</status></task-notification>";
-        let outputs = day.turn_with_files(wake_up, &[], &[], WOKEN);
+        let outputs = day.turn_with_files(wake_up, &[], &[], &reply);
         day.pass(outputs);
 
         let [older, newest] = &day.rounds()[..] else {
             panic!("{case}: two rounds: {:?}", day.rounds())
         };
         assert_eq!(older.turn, open, "{case}");
-        assert_eq!((&older.status, older.joined), (&status, joined), "{case}");
+        assert_eq!(
+            (&older.status, older.joined),
+            (&row.status, row.joined),
+            "{case}"
+        );
         let by_form = older.answer.as_ref().map(|a| a.source);
-        assert_eq!(by_form, (!joined).then_some(AnswerSource::Form), "{case}");
+        assert_eq!(
+            by_form,
+            (!row.joined).then_some(AnswerSource::Form),
+            "{case}"
+        );
         assert_eq!(newest.status, RoundStatus::Open, "{case}");
         let got: Vec<_> = (newest.questions.iter())
             .map(|q| q.label.as_deref().unwrap_or(""))
             .collect();
-        assert_eq!(got, labels, "{case}");
-        let reply = copied.then(|| "Q1: Drop\nQ2: You".to_string());
-        assert_eq!(newest.copied, reply, "{case}");
-        assert_eq!(newest.copied_form, copied.then(three_form), "{case}");
+        assert_eq!(got, row.labels, "{case}");
+        let (reply, form) = row.copied.unzip();
+        assert_eq!(newest.copied.as_deref(), reply, "{case}");
+        assert_eq!(newest.copied_form, form, "{case}");
     }
 }

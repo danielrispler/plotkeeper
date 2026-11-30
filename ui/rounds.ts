@@ -230,18 +230,21 @@ function bare(text: string): string {
   return text.split("\n").map(marker).join("").replace(/[\s*_`|]/g, "").toLowerCase();
 }
 
-// `form` of round `older` as `newer`'s: each question's answer by its label or text, an option pick by the option's name, which back to
-// untouched when the question no longer has it; the send guard is asked again.
+// `form` of round `older` as `newer`'s: each question's answer by its label or text; an option pick, or a pick of the recommendation, by
+// the name of the option it answered, and a pick of a recommendation no option held while the agent's words are the same; back to
+// untouched when they are gone (the server's `carried` is the same). The send guard is asked again.
 function carried(form: Form, older: Round, newer: Round): Form {
   const answers = newer.questions.map((question): Answer => {
     const at = older.questions.findIndex((was) => sameQuestion(was, question));
     const answer = form.answers[at];
     const was = older.questions[at];
     if (answer === undefined || was === undefined) return { pick: null, open: null, writing: false, text: "" };
-    if (answer.pick?.kind !== "option") return { ...answer, open: null };
-    const name = was.options[answer.pick.option]?.name;
-    const option = question.options.findIndex((one) => one.name === name);
-    const pick: RoundPick | null = option < 0 ? null : option === question.recommended ? { kind: "recommended" } : { kind: "option", option };
+    const picked = answer.pick;
+    if (picked?.kind !== "option" && picked?.kind !== "recommended") return { ...answer, open: null };
+    const words = pickWords(was, picked);
+    const option = question.options.findIndex((one) => one.name === words);
+    const same = picked.kind === "recommended" && option < 0 && pickWords(question, picked) === words;
+    const pick: RoundPick | null = same ? picked : option < 0 ? null : option === question.recommended ? { kind: "recommended" } : { kind: "option", option };
     return { ...answer, open: null, pick };
   });
   return { ...form, answers, reply: null, asked: "", sending: false, guard: null, error: null };
@@ -301,9 +304,10 @@ export const roundRowState = (session: Session): string => {
   return round === null ? "" : `${keyOf(round)} ${round.status} ${round.questions.length}`;
 };
 
-/** The view forgets what it drew: the plan view took it, which answers a press on the session it shows. */
+/** The view forgets what it drew, and the minimized view's layout: the plan view took it, which answers a press on the session it shows. */
 export function leaveRoundView(selected: Selection | null) {
   drawn = "";
+  element("plan-view").classList.remove("round-mini");
   shut(dialogOf());
   if (wanted !== null && wanted === selected?.session.id) wanted = null;
 }

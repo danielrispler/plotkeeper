@@ -136,6 +136,17 @@ test("an open round arriving in Decision mode shows the minimized view, one line
   dialog().close();
 });
 
+// A waiting plan takes the plan view's element from the minimized round: none of the minimized view's layout stays on it.
+test("a waiting plan that takes the view from a minimized round drops the minimized layout", async () => {
+  await draw(sessionOf({ id: "m1", resume_id: "m1" }), [roundOf({ session_id: "m1" })]);
+  assert.equal(view().classList.contains("round-mini"), true, "the minimized round's layout");
+  sendAsks([{ nonce: "p1", hook_event_name: "PermissionRequest", tool_name: "ExitPlanMode", tool_input: { plan: "# Rows\n\n## Fold\nFold them." }, agent_id: null, asked_ms: 1 }]);
+  await later();
+  assert.equal(view().getAttribute("aria-label"), "Plan", "the plan view shows");
+  assert.equal(view().classList.contains("round-mini"), false, "the plan view has none of the minimized round's layout");
+  sendAsks([]);
+});
+
 // The terminals a session may run in: Herdr.app (Send's), another the Jump knows, and one it doesn't.
 const herdr = { bundle: null, program: null, herdr: "t7", app: "Herdr" };
 const ghostty = { bundle: "com.mitchellh.ghostty", program: "ghostty", herdr: null, app: "Ghostty" };
@@ -504,24 +515,33 @@ test("the open round stays live and answerable while a wake-up's turn runs; a tu
   }
 });
 
-test("a pick survives the join, matched by label or text; an option pick on a replaced question whose option was renamed goes back to untouched", async () => {
+// A row: the open round's Q6, the joined round's, which Pick Daniel pressed on Q6 (the options' in order, then the agent's own line), and
+// Q6's answer on its minimized line after the join (★: the untouched default).
+test("a pick survives the join, matched by label or text; an option pick, or a pick of the recommendation, whose option's name is gone, or whose recommendation now says another thing, goes back to untouched", async () => {
   const branch = { label: "Q8", question: "Which branch?", recommendation: null, recommended: null, terminal: false, dropped: 0, options: [], added: true };
   const renamed = { ...memory, options: [{ ...memory.options[0], name: "In RAM" }, memory.options[1]] };
-  /** @type {[string, any, string[]][]} */
+  const unmatched = { ...memory, recommended: null, recommendation: "Both: keep it on disk and cache it." };
+  /** @type {[string, any, any, number, string][]} */
   const cases = [
-    ["carried as it was", memory, ["on mine", ""]],
-    ["replaced by its label, its option kept", { ...memory, question: "Memory or disk, for the round store?" }, ["on mine", ""]],
-    ["matched by its text", { ...memory, label: null }, ["on mine", ""]],
-    ["matched by its text, its markdown set aside as the server does", { ...memory, label: null, question: "**Keep it in `memory`** or on disk?" }, ["on mine", ""]],
-    ["replaced, its option renamed", renamed, ["", "on default"]],
+    ["carried as it was", memory, memory, 0, "In memory"],
+    ["replaced by its label, its option kept", memory, { ...memory, question: "Memory or disk, for the round store?" }, 0, "In memory"],
+    ["matched by its text", memory, { ...memory, label: null }, 0, "In memory"],
+    ["matched by its text, its markdown set aside as the server does", memory, { ...memory, label: null, question: "**Keep it in `memory`** or on disk?" }, 0, "In memory"],
+    ["replaced, its option renamed", memory, renamed, 0, "On disk ★"],
+    ["the recommendation picked, still recommended", memory, memory, 1, "On disk"],
+    ["the recommendation picked, the agent now recommends another option", memory, { ...memory, recommendation: "In memory: fast, but a restart loses it.", recommended: 0 }, 1, "On disk"],
+    ["the recommendation picked, the agent now recommends nothing", memory, { ...memory, recommendation: null, recommended: null }, 1, "On disk"],
+    ["the recommendation picked, its option renamed", memory, { ...memory, options: [memory.options[0], { ...memory.options[1], name: "On SSD" }] }, 1, "On SSD ★"],
+    ["a recommendation no option holds picked, the agent saying the same", unmatched, unmatched, 2, "Both: keep it on disk and cache it."],
+    ["a recommendation no option holds picked, the agent now saying another", unmatched, { ...unmatched, recommendation: "Disk only." }, 2, "Disk only. ★"],
   ];
-  for (const [what, q6, picked] of cases) {
+  for (const [what, was, q6, at, answer] of cases) {
     const id = `j-${what}`;
     const session = sessionOf({ id, resume_id: id, state: "running", terminal: ghostty, turns: [turn("s1@5"), wakeUp()] });
-    await draw(session, [roundOf({ session_id: id })]);
+    await draw(session, [roundOf({ session_id: id, questions: [was, name] })]);
     assert.equal(view().hidden, false, `${what}: the open round shows through the wake-up's turn`);
     openFull();
-    dialog().querySelectorAll(".round-pick")[0].click();
+    dialog().querySelectorAll(".round-pick")[at].click();
     named(dialog(), "Next: Q7").click();
     named(dialog(), "write my own").click();
     const field = dialog().querySelector(".round-own");
@@ -530,14 +550,14 @@ test("a pick survives the join, matched by label or text; an option pick on a re
 
     setSelection({ session: { ...session, state: "needs_you", turns: [turn("s1@5"), wakeUp({ id: "s1@6", ended_at: NOW - 1e3 })] }, agent: null });
     await storeChanged([
-      roundOf({ session_id: id, status: "closed", joined: true }),
+      roundOf({ session_id: id, status: "closed", joined: true, questions: [was, name] }),
       roundOf({ session_id: id, turn: "s1@6", questions: [q6, name, branch] }),
     ]);
     assert.equal(view().hidden, false, `${what}: the joined round shows`);
     assert.equal(dialog().open, true, `${what}: the full-size view stays open through the join`);
     assert.equal(buttons(dialog().querySelector(".plan-steps")).length, 3, what);
+    assert.equal(lines()[0]?.[2], answer, what);
     buttons(dialog().querySelector(".plan-steps"))[0].click();
-    assert.deepEqual(rows().map((row) => row[3]), picked, what);
     named(dialog(), "Next: Q7").click();
     assert.equal(dialog().querySelector(".round-own")?.value, "plotkeeper", `${what}: own words carried`);
   }
