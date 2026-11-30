@@ -4,7 +4,7 @@
 import type { BriefChapter, RatifyRow } from "../../ui/types.ts";
 import type { Fixture } from "./base.ts";
 import { realMap, readmeSessions } from "./fixtures-readme.ts";
-import { at, briefOf, busyPlace, mapOpened, mapState, step } from "./fixtures-shared.ts";
+import { at, briefOf, busyPlace, mapOpened, mapState, openBrief, step } from "./fixtures-shared.ts";
 
 const pr = 848;
 
@@ -56,14 +56,12 @@ const readmeBrief = (): Fixture => {
       const steps = ${JSON.stringify(steps)};
       const title = () => document.querySelector("#map-brief .brief-title")?.textContent;
       const lit = () => [...document.querySelectorAll(".plate.lit")].map((p) => p.dataset.id).sort().join("|");
-      const row = document.querySelector('#map-tray .tray-row[data-pr="${pr}"]');
-      if (!row) return log("snap:fail the tray has no row for the brief");
       document.getElementById("fit-map-button").click();
       await wait(500);
       await __snapFrame(1500);
-      row.click();
+      ${openBrief(pr)}
       await wait(700);
-      if (document.getElementById("map-brief").hidden) return log("snap:fail the tray did not open the brief");
+      if (document.getElementById("map-brief").hidden) return log("snap:fail the brief did not open");
       if (!document.querySelector(".plate.d-edited") || !document.querySelector(".d-added")) return log("snap:fail the Map diff is not showing");
       for (const [i, one] of steps.entries()) {
         if (i) { document.getElementById("brief-next").click(); await wait(700); }
