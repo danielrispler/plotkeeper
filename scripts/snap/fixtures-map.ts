@@ -497,8 +497,7 @@ export const mapBusy = (): Fixture => {
       const rest = [...document.querySelectorAll("#map-not-placed .not-placed-line")].map((c) => c.textContent);
       if (rest.join("|") !== "1 needs you \u00B7 not on the map") log("snap:fail not placed: " + rest.join("|"));
       if (document.querySelector("#map-not-placed details, #map-not-placed .session-pick")) log("snap:fail the not placed list is still there");
-      // A running Helper credited on no part is on no badge; one credited on a part belongs in that badge's list (mapNowSubagents).
-      if ([...document.querySelectorAll("#map [interestfor], #map-not-placed [interestfor]")].some((node) => document.getElementById(node.getAttribute("interestfor"))?.textContent.includes("Read the log"))) log("snap:fail a Helper credited on no part is on the map");
+      // Which subagents a badge's list holds is mapNowSubagents' check: opening a list here would change this shot.
       log("badges ok, not placed " + rest.length);`, {
       map_state: mapState(),
       map_place: busyPlace(),
@@ -510,7 +509,8 @@ export const mapBusy = (): Fixture => {
 /**
  * A session's background subagents at work (spec #999, ticket #1000): an orchestrator at Your turn, already seen, whose turn spawned a Worker on
  * Core and a Helper on Core and Window. Both are still running, so Core and Window carry a badge in normal colours, and Core's open list holds
- * the orchestrator with its two subagents under it, each reading "Read this subagent's log". The shot ends with the list open.
+ * the orchestrator with its two subagents under it, each reading "Read this subagent's log", and Window's the Helper alone. The shot ends with
+ * Core's list open.
  */
 export const mapNowSubagents = (): Fixture => {
   const at = (path: string, agent: string) => ({ root: "/w/plotkeeper", path, from: null, added: 3, removed: 1, agent });
@@ -525,10 +525,14 @@ export const mapNowSubagents = (): Fixture => {
       const counts = [...document.querySelectorAll("#map .plate .session-badge")].map((b) => b.closest(".plate").dataset.id + ":" + b.textContent).sort().join();
       if (counts !== "core:1,window:1") return log("snap:fail the badges: " + counts);
       if (document.querySelector("#map .session-badge.needs-you")) log("snap:fail a badge for background work carries the accent");
+      // A running subagent, Helper or Worker, is in the list of each badge whose part it is credited on, and only there.
+      const rows = () => [...list.querySelectorAll(".session-pick")].map((r) => (r.matches(".worker") ? "\u21B3 " : "") + r.querySelector(".session-pick-name").textContent).join("|");
+      await __snapClick(badge("window"));
+      await wait(100);
+      if (!list.matches(":popover-open") || rows() !== "#999 · Subagents on the map|\u21B3 Read the log") log("snap:fail Window's list: " + rows());
       await __snapClick(badge("core"));
       await wait(100);
-      const rows = [...list.querySelectorAll(".session-pick")].map((r) => (r.matches(".worker") ? "\u21B3 " : "") + r.querySelector(".session-pick-name").textContent).join("|");
-      if (!list.matches(":popover-open") || rows !== "#999 · Subagents on the map|\u21B3 Map chips|\u21B3 Read the log") log("snap:fail Core's list: " + rows);
+      if (!list.matches(":popover-open") || rows() !== "#999 · Subagents on the map|\u21B3 Map chips|\u21B3 Read the log") log("snap:fail Core's list: " + rows());
       if (!list.querySelector(".session-pick-state")?.textContent.startsWith("Your turn")) log("snap:fail the orchestrator's state: " + list.querySelector(".session-pick-state")?.textContent);
       log("now subagents ok");`, {
     map_state: mapState(),

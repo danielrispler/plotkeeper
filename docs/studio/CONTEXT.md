@@ -469,7 +469,8 @@ The one line beside the **Map view** for the marked sessions whose **Now** touch
 _Avoid_: Not placed list (retired)
 
 **Now**:
-A session's latest **Turn** and every turn of it within the 7-day cut whose spawned subagents still run; the **Map view** reads it for the **Session badge**s, the **Footprint**'s firm brackets, the chips and the **Not placed line**. A turn that spawned a running subagent counts all of its files, a finished sibling's included, whether or not it is the latest; once its last subagent finishes it drops back to past unless it is the latest. A subagent with no event for 2 hours, or whose spawning turn is unknown or older than the cut, does not count. _Avoid_: current turn.
+A session's latest **Turn** and every turn of it within the 7-day cut whose spawned subagents still run; the **Map view** reads it for the **Session badge**s, the **Footprint**'s firm brackets, the chips and the **Not placed line**. A turn that spawned a running subagent counts all of its files, a finished sibling's included, whether or not it is the latest; once its last subagent finishes it drops back to past unless it is the latest. A subagent with no event for 2 hours, or whose spawning turn is unknown or older than the cut, does not count.
+_Avoid_: Current turn
 
 **Spotlit session**:
 The session the **Map view** turns to, with its **Footprint**, its chip on its **Now** parts and its line on its home part, the other **Session badge**s dimmed: the one whose row in the **Session list**, **History** or a **Session badge**'s list the pointer is on, else the one open in the **Left panel**; none while a **PR brief** plays or a past commit shows. A hover ends when the pointer leaves the row, and also when the row leaves the page or its session leaves the shown project.

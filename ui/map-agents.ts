@@ -107,7 +107,8 @@ const needsYouPill = () => {
 };
 
 // A session's row in a badge's list: its agent's logo, its full name, its state and its line; hovering it spotlights
-// the session, pressing it opens its story. A badge's list follows it with the session's Workers on the part, each opening its log.
+// the session, pressing it opens its story. A badge's list follows it with the session's running subagents on the part, Workers and
+// Helpers, each opening its log.
 function sessionRows(session: Session, subagents: Subagent[], close: () => void): HTMLElement[] {
   const line = deps.line(session);
   const row = pressable(text("button", "", "session-pick"), null, () => {
@@ -121,15 +122,15 @@ function sessionRows(session: Session, subagents: Subagent[], close: () => void)
   row.dataset.session = session.id;
   row.addEventListener("pointerenter", () => hoverAgents(session.id, row));
   row.addEventListener("pointerleave", () => hoverAgents(null));
-  return [row, ...subagents.map((worker) => {
-    const asks = session.asker?.agent === worker.id || session.asker?.agent === worker.name;
+  return [row, ...subagents.map((subagent) => {
+    const asks = session.asker?.agent === subagent.id || session.asker?.agent === subagent.name;
     const button = pressable(text("button", "", "session-pick worker"), null, () => {
       logMapAction();
       close();
-      deps.select(session.id, worker.id);
+      deps.select(session.id, subagent.id);
     });
-    button.append(text("span", worker.name, "session-pick-name"), ...(asks ? [text("span", "Needs you", "session-pick-state needs-you")] : []));
-    hint(button, `${worker.name}${asks ? " needs you" : ""}\nRead this subagent's log`);
+    button.append(text("span", subagent.name, "session-pick-name"), ...(asks ? [text("span", "Needs you", "session-pick-state needs-you")] : []));
+    hint(button, `${subagent.name}${asks ? " needs you" : ""}\nRead this subagent's log`);
     return button;
   })];
 }
@@ -141,7 +142,7 @@ function fillRows(box: HTMLElement, key: string, build: () => HTMLElement[]) {
   box.replaceChildren(...build());
 }
 const rowsKey = (rows: BadgeRow[]) =>
-  JSON.stringify(rows.map(({ session, subagents }) => [session.id, session.state, session.unseen, deps.name(session), deps.line(session), session.asker?.agent ?? null, subagents.map((worker) => worker.id)]));
+  JSON.stringify(rows.map(({ session, subagents }) => [session.id, session.state, session.unseen, deps.name(session), deps.line(session), session.asker?.agent ?? null, subagents.map((subagent) => subagent.id)]));
 
 // The badge's list (#562): one element, kept outside the transformed map world, a native popover in the top layer. It is placed by its
 // badge's on-screen box when it opens and closed by any camera move, so it never floats away from its badge.

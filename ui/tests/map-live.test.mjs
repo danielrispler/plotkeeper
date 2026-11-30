@@ -221,6 +221,8 @@ const badgeCases = [
     sessions: [session("a", "your_turn", { agents: [worker("w1", { turn: null })], turns: [turn([["ui/w.ts", "w1"]])] })], parts: {} },
   { name: "a running subagent with no events for 2 hours stops counting",
     sessions: [session("a", "your_turn", { agents: [worker("w1", { turn: 0, last_event_at: now - 2 * hour - 1000 })], turns: [turn([["ui/w.ts", "w1"]])] })], parts: {} },
+  { name: "a running subagent with no events for exactly 2 hours stops counting, as Idle starts",
+    sessions: [session("a", "your_turn", { agents: [worker("w1", { turn: 0, last_event_at: now - 2 * hour })], turns: [turn([["ui/w.ts", "w1"]])] })], parts: {} },
   { name: "a running subagent with no events for just under 2 hours still counts",
     sessions: [session("a", "your_turn", { agents: [worker("w1", { turn: 0, last_event_at: now - 2 * hour + 60e3 })], turns: [turn([["ui/w.ts", "w1"]])] })], parts: { window: ["a"] } },
   { name: "a subagent that never had an event counts from its start",
@@ -317,6 +319,8 @@ test("the home part is a Running session's in-flight edit's part, else the part 
     // The new row (spec #999): the home follows the files of every now turn, not the latest turn's alone.
     { name: "the home follows the now turns' files, a wake-up turn's included", want: "core", chips: ["core", "server", "hook"],
       s: session("a", "your_turn", { agents: [worker("w1", { turn: 0 })], turns: [turn(["core/x.rs", "core/y.rs", ["server/s.rs", "w1"]], day), turn(["hook/h.rs"])] }) },
+    { name: "a path in two now turns counts once", want: "core", order: ["core", "window"],
+      s: session("a", "your_turn", { agents: [worker("w1", { turn: 0 })], turns: [turn([["ui/w.ts", "w1"], ["core/x.rs", "w1"]], day), turn(["ui/w.ts"])] }) },
   ];
   assert.deepEqual(cases.map(({ name, s, order: given }) => [name, homePart(s, placed, now, given ?? order)]), cases.map(({ name, want }) => [name, want]));
   for (const { name, s, chips } of cases) if (chips) assert.deepEqual(spotlightView({}, s, placed, now, order).chips.sort(), chips.sort(), name);

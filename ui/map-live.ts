@@ -45,11 +45,11 @@ export type Placement = Record<string, string[]>;
 // A session's footprint: the parts its turns within the cut changed, Workers' files included; `firm` the now turns', `faint` the rest.
 export type Footprint = { firm: string[]; faint: string[] };
 export function footprint(session: Session, placed: Placement, now: number): Footprint {
-  const current = nowIndexes(session, now);
+  const nowTurns = nowIndexes(session, now);
   const firm = new Set<string>();
   const all = new Set<string>();
   for (const { turn, index } of recentTurns(session, now)) {
-    for (const part of turnParts(turn, placed)) (current.has(index) ? firm : all).add(part);
+    for (const part of turnParts(turn, placed)) (nowTurns.has(index) ? firm : all).add(part);
   }
   const flight = inFlight(session);
   if (flight) for (const part of placed[flight] ?? []) firm.add(part);
@@ -133,7 +133,7 @@ const QUIET_MS = 2 * 60 * 60 * 1000;
 
 // The subagents of a session that count now: running, and heard from (their last event, else their start) within `QUIET_MS`.
 const runningAgents = (session: Session, now: number) =>
-  session.agents.filter((agent) => agent.status === "running" && (agent.last_event_at ?? agent.started_at) + QUIET_MS >= now);
+  session.agents.filter((agent) => agent.status === "running" && now - (agent.last_event_at ?? agent.started_at) < QUIET_MS);
 const agentFile = (agent: Pick<Subagent, "id" | "name">, file: TurnFile) => file.agent === agent.id || file.agent === agent.name;
 
 // Whether a file is the session's own: credited to none of its subagents (the server credits an own file to the agent's name, or to no call).
@@ -149,11 +149,11 @@ function spawningTurns(session: Session, now: number): Set<number> {
 
 // A session's now (spec #999): its latest turn, and each turn whose spawned subagents still run, all within the cut.
 const nowIndexes = (session: Session, now: number): Set<number> => {
-  const current = spawningTurns(session, now);
+  const nowTurns = spawningTurns(session, now);
   const latest = session.turns.length - 1;
   const last = session.turns.at(-1);
-  if (last && inCut(last, now)) current.add(latest);
-  return current;
+  if (last && inCut(last, now)) nowTurns.add(latest);
+  return nowTurns;
 };
 
 // The files of the now turns that count: all of a turn that spawned a running subagent, a finished sibling's included; of the latest turn
@@ -161,10 +161,9 @@ const nowIndexes = (session: Session, now: number): Set<number> => {
 function nowFiles(session: Session, now: number): TurnFile[] {
   const spawning = spawningTurns(session, now);
   const agents = runningAgents(session, now);
-  const latest = session.turns.length - 1;
   return [...nowIndexes(session, now)].sort((a, b) => a - b).flatMap((index) => {
     const files = session.turns[index]?.files?.files ?? [];
-    return spawning.has(index) ? files : files.filter((file) => index === latest && (ownFile(session, file) || agents.some((agent) => agentFile(agent, file))));
+    return spawning.has(index) ? files : files.filter((file) => ownFile(session, file) || agents.some((agent) => agentFile(agent, file)));
   });
 }
 
@@ -219,14 +218,14 @@ export function rollBadge(badges: (Badge | undefined)[]): Badge | undefined {
 }
 
 // The home part of a session, where its line sits while it is spotlit: while Running, the part that owns the in-flight edit's file; else the
-// part holding most of its now turns' counted files (`nowFiles`, so always one of the chips' parts); a tie goes to the map's reading
+// part holding most of its now turns' counted paths, each once (`nowFiles`, so always one of the chips' parts); a tie goes to the map's reading
 // `order`. Null with no part.
 export function homePart(session: Session, placed: Placement, now: number, order: string[]): string | null {
   const flight = inFlight(session);
   const owner = flight ? placed[flight]?.[0] : undefined;
   if (owner !== undefined) return owner;
   const count = new Map<string, number>();
-  for (const path of nowFiles(session, now).map((file) => file.path)) for (const part of placed[path] ?? []) count.set(part, (count.get(part) ?? 0) + 1);
+  for (const path of new Set(nowFiles(session, now).map((file) => file.path))) for (const part of placed[path] ?? []) count.set(part, (count.get(part) ?? 0) + 1);
   const rank = (part: string) => (order.includes(part) ? order.indexOf(part) : order.length);
   return [...count].sort(([a, x], [b, y]) => y - x || rank(a) - rank(b))[0]?.[0] ?? null;
 }
