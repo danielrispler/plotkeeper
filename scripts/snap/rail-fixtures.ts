@@ -462,8 +462,8 @@ const issueTitles = { __by: "issue", values: { 56: { title: "Studio: row control
 const answeredRound: Round = {
   session_id: "s1", turn: "s1@1", added_at: Date.now() - 100 * MIN, accept_all: true, copied: null, copied_form: null, status: "answered",
   questions: [
-    { label: "Q3", question: "Should the strip draw a delete too?", recommendation: "No: the strip's rows are too narrow.", options: [{ name: "No delete in the strip", hint: "Rows stay 52px", quote: "No delete in the strip." }, { name: "A delete in the strip", hint: "Wider rows", quote: "A delete in the strip." }], terminal: false, dropped: 0 },
-    { label: "Q4", question: "Fold the subagents by default?", recommendation: null, options: [], terminal: false, dropped: 0 },
+    { label: "Q3", question: "Should the strip draw a delete too?", recommendation: "No: the strip's rows are too narrow.", recommended: null, options: [{ name: "No delete in the strip", hint: "Rows stay 52px", quote: "No delete in the strip." }, { name: "A delete in the strip", hint: "Wider rows", quote: "A delete in the strip." }], terminal: false, dropped: 0 },
+    { label: "Q4", question: "Fold the subagents by default?", recommendation: null, recommended: null, options: [], terminal: false, dropped: 0 },
   ],
   answer: { source: "form", picks: [{ kind: "recommended" }, { kind: "own", text: "Only past the third subagent." }], raw: null, note: null },
 };
@@ -590,14 +590,14 @@ const grillRound = (fields: Partial<Round> = {}): Round => ({
   session_id: "s1", turn: "t4", status: "open", added_at: Date.now() - MIN, accept_all: true, answer: null, copied: null, copied_form: null,
   questions: [
     {
-      label: "Q8", question: "Should the strip's rows get a delete too?", recommendation: "(a), the strip stays narrow.", terminal: false, dropped: 0,
+      label: "Q8", question: "Should the strip's rows get a delete too?", recommendation: "(a), the strip stays narrow.", recommended: 0, terminal: false, dropped: 0,
       options: [
         { name: "No delete in the strip", hint: "Rows stay 52px", quote: "(a) No delete in the strip. The strip's rows stay 52px and only the list deletes." },
         { name: "A delete in the strip", hint: "Rows widen to 72px", quote: "(b) A delete in the strip. Rows widen to 72px, so fewer fit." },
       ],
     },
     {
-      label: "Q9", question: "Should a delete ask first?", recommendation: "(b), an undo toast, since a dialog slows every delete.", terminal: false, dropped: 0,
+      label: "Q9", question: "Should a delete ask first?", recommendation: "(b), an undo toast, since a dialog slows every delete.", recommended: 1, terminal: false, dropped: 0,
       options: [
         { name: "Ask every time", hint: "A dialog names it", quote: "(a) Ask every time. A dialog names the session." },
         { name: "Undo instead", hint: "A toast for 5 seconds", quote: "(b) Undo instead. A toast offers Undo for 5 seconds." },

@@ -430,3 +430,40 @@ fn open_sample_rounds(sample: &str) -> usize {
     let (_data, store) = open(sample);
     store.rounds("sess-1").len()
 }
+
+/// Spec #967's final review: `rounds.json` once a question keeps the option its recommendation names (`recommended`), which
+/// the reply writes by that option's name. `full-6/` holds that file alone; `full-4/` and `full-5/`, with none, read with
+/// none, so their recommendation is written in the agent's words.
+// @law: old-stored-files-load
+#[test]
+fn the_sample_of_the_rounds_with_the_recommended_option_loads_with_its_values() {
+    let stored = |sample: &str| {
+        let from = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/stored")
+            .join(sample)
+            .join("rounds.json");
+        let data = tempfile::tempdir().unwrap();
+        fs::copy(&from, data.path().join("rounds.json")).expect("the sample's `rounds.json`");
+        let store = CardStore::open(data.path().join("cards-v2.json")).expect("the sample loads");
+        store.rounds("sess-1").to_vec()
+    };
+
+    let [answered] = &stored("full-6")[..] else {
+        panic!("one round")
+    };
+    let recommended: Vec<_> = (answered.questions.iter()).map(|q| q.recommended).collect();
+    assert_eq!(recommended, [Some(1), None]);
+    let form = answered.copied_form.as_ref().unwrap();
+    assert_eq!(
+        answered.reply(form).as_deref(),
+        Ok("Q14: The server\nQ15: Yes, today.")
+    );
+
+    for sample in ["full-4", "full-5"] {
+        let questions = stored(sample).into_iter().flat_map(|r| r.questions);
+        assert!(
+            questions.into_iter().all(|q| q.recommended.is_none()),
+            "{sample}"
+        );
+    }
+}

@@ -9,7 +9,8 @@ import { copyButton } from "./copy-button.js";
 import { age, failure, hint, invoke, keyed, prose, text } from "./dom.js";
 import { answerText, planLine, sourceText } from "./decisions.js";
 import { evidenceLine, hasEvidence } from "./evidence.js";
-import { askKind, type IssueTitle, type Round, type RoundPick, type Session, type SessionCards, type Since, type SummaryLine, type Turn, type Work } from "./types.js";
+import { labelOf, pickWords } from "./rounds.js";
+import { askKind, type IssueTitle, type Round, type Session, type SessionCards, type Since, type SummaryLine, type Turn, type Work } from "./types.js";
 
 // Kinds of work named by more than one command or skill, by the start of the name past any plugin's prefix (Q41).
 const kinds: [string, string][] = [
@@ -66,14 +67,6 @@ function fromHistory(cards: SessionCards): Decided[] {
   });
 }
 
-// What a pick answered: an option by its name, the recommendation in the agent's words, Daniel's own text; null when skipped.
-function picked(question: Round["questions"][number], pick: RoundPick | undefined): string | null {
-  if (pick === undefined || pick.kind === "skipped") return null;
-  if (pick.kind === "own") return pick.text.trim() || null;
-  if (pick.kind === "recommended") return question.recommendation ?? "Your recommendation";
-  return question.options[pick.option]?.name ?? null;
-}
-
 // A round answered on the page or in the terminal: each question it answered, or, kept raw, the reply as typed.
 function fromRounds(rounds: Round[]): Decided[] {
   return rounds.flatMap((round): Decided[] => {
@@ -82,8 +75,8 @@ function fromRounds(rounds: Round[]): Decided[] {
     const where = answer.source === "form" ? "on the page" : "in the terminal";
     if (answer.raw !== null) return [{ question: `The round's ${round.questions.length} ${round.questions.length === 1 ? "question" : "questions"}`, answer: answer.raw, where, at: round.added_at }];
     return round.questions.flatMap((question, i) => {
-      const said = picked(question, answer.picks[i]);
-      return said === null ? [] : [{ question: `${question.label ?? `${i + 1}.`} ${question.question}`, answer: said, where, at: round.added_at }];
+      const said = pickWords(question, answer.picks[i]);
+      return said === null ? [] : [{ question: `${labelOf(question, i)} ${question.question}`, answer: said, where, at: round.added_at }];
     });
   });
 }
@@ -141,24 +134,6 @@ export function issueTitle(project: string, issue: number, arrived: () => void):
     .catch(failure("issue_title"));
   return null;
 }
-
-// Each session's rounds the server last gave, oldest first; asked again whenever the store changed.
-const rounds = new Map<string, Round[]>();
-
-/** Asks for `session`'s rounds again (the store changed); the answer runs `arrived`. */
-export function askRounds(session: string, arrived: () => void) {
-  invoke("rounds", { session })
-    .then((given) => {
-      if (JSON.stringify(given) === JSON.stringify(rounds.get(session))) return;
-      rounds.set(session, given);
-      arrived();
-    })
-    .catch(failure("rounds"));
-}
-/** `session`'s rounds as last given, none before the first answer. */
-export const roundsOf = (session: string): Round[] => rounds.get(session) ?? [];
-/** Whether the server has given `session`'s rounds yet. */
-export const roundsKnown = (session: string): boolean => rounds.has(session);
 
 // The sessions whose fold Daniel left open, so each draw of the rail draws it open again (spec #661).
 const foldOpen = new Set<string>();

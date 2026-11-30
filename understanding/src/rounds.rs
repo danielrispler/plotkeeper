@@ -65,6 +65,10 @@ pub struct RoundQuestion {
     /// The agent's recommended answer, quoted; `None` when it made none.
     #[serde(default)]
     pub recommendation: Option<String>,
+    /// The option the recommendation names, counting from 0 (`recommended_option`); `None` when it names none, or the
+    /// round was stored before this was kept.
+    #[serde(default)]
+    pub recommended: Option<usize>,
     /// The options that passed the check.
     #[serde(default)]
     pub options: Vec<RoundOption>,
@@ -155,8 +159,9 @@ impl Round {
     }
 
     /// The reply `form` sends (spec #967, Q11): one line per answered question, its agent's label (`Q6: `) or else its
-    /// position (`2. `) first; a picked option by its name, the recommendation in the agent's words, Daniel's own text
-    /// as typed, newlines kept; a skipped question left out; the note last. Send and Copy & Jump both send it.
+    /// position (`2. `) first; a picked option by its name, the recommendation by the name of the option it names or
+    /// else in the agent's words, Daniel's own text as typed, newlines kept; a skipped question left out; the note last.
+    /// Send and Copy & Jump both send it.
     pub fn reply(&self, form: &FormAnswers) -> Result<String, String> {
         if form.picks.len() > self.questions.len() {
             return Err("The form has more answers than the round has questions".into());
@@ -167,7 +172,12 @@ impl Round {
                 Pick::Skipped => continue,
                 Pick::Own { text } if text.trim().is_empty() => continue,
                 Pick::Own { text } => text.as_str(),
-                Pick::Recommended => (question.recommendation.as_deref()).unwrap_or(RECOMMENDED),
+                Pick::Recommended => {
+                    match question.recommended.and_then(|i| question.options.get(i)) {
+                        Some(option) => &option.name,
+                        None => (question.recommendation.as_deref()).unwrap_or(RECOMMENDED),
+                    }
+                }
                 Pick::Option { option } => match question.options.get(*option) {
                     Some(option) => &option.name,
                     None => return Err(format!("Question {} has no option {option}", at + 1)),
@@ -511,16 +521,52 @@ fn questions(reply: &str, message: &str) -> Result<Vec<RoundQuestion>, String> {
             || recommendation
                 .as_deref()
                 .is_some_and(|r| !quoted(r, &message));
+        let recommended = (recommendation.as_deref()).and_then(|r| recommended_option(r, &options));
         Some(RoundQuestion {
             label: text(&item["label"]),
             question,
             recommendation,
+            recommended,
             options,
             terminal,
             dropped: failed.len(),
         })
     });
     Ok(questions.collect())
+}
+
+/// The option `recommendation` names among `options`, the first that matches: the recommendation holds the option's
+/// quote or name, or the quote holds the recommendation, word for word with case and markdown set aside; or it names the
+/// option's `(b)` tag.
+fn recommended_option(recommendation: &str, options: &[RoundOption]) -> Option<usize> {
+    // Lower-cased words between single spaces, padded so a word-bounded `contains` matches whole words.
+    let words = |text: &str| {
+        let text = text.to_lowercase();
+        let words = text
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty());
+        let words: Vec<&str> = words.collect();
+        (!words.is_empty()).then(|| format!(" {} ", words.join(" ")))
+    };
+    let said = words(recommendation)?;
+    let lower = recommendation.to_lowercase();
+    options.iter().position(|option| {
+        let quote = words(&option.quote);
+        let holds = quote
+            .as_deref()
+            .is_some_and(|q| said.contains(q) || q.contains(&said));
+        let named = words(&option.name).is_some_and(|name| said.contains(&name));
+        let tag = (option
+            .quote
+            .trim_start()
+            .trim_start_matches('(')
+            .split_once(')'))
+        .map(|(tag, _)| tag)
+        .filter(|tag| (1..=2).contains(&tag.len()) && tag.chars().all(char::is_alphanumeric));
+        holds
+            || named
+            || tag.is_some_and(|tag| lower.contains(&format!("({})", tag.to_lowercase())))
+    })
 }
 
 impl ClaudeWriter {

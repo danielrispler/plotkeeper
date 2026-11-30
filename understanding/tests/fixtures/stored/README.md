@@ -36,6 +36,11 @@ answered by the terminal's rules; open). The store reads the other files as miss
 the form with its note, one open with a copied reply. The store reads the other files as missing; `full-4/`, with neither
 field, reads with none.
 
+`full-6/` holds one file, `rounds.json`, as written once a question keeps the option its recommendation names (`recommended`,
+counting from 0, `null` when it names none), which the reply writes by that option's name (spec #967's final review): one
+answered round with a question whose recommendation names its second option and one whose recommendation names none. The
+store reads the other files as missing; `full-4/` and `full-5/`, with no `recommended`, read with none.
+
 `pr-brief-v4/` holds a stored PR brief and a stored part catch-up as written once chapters carry a gist (#397): `gist` and its
 `gist_flags` on a Core chapter, an empty gist on a chapter of no Core part. `understanding/tests/pr_brief.rs` loads them beside
 `pr-brief-v3/`, whose replies and stored briefs have no gist and still read.

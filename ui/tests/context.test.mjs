@@ -44,8 +44,8 @@ const question = (at, q, a, source = "card") => ({ call: `c${at}`, agent: null, 
 const round = (added_at, fields = {}) => ({
   session_id: "s", turn: `s@${added_at}`, added_at, accept_all: true, copied: null, copied_form: null, status: "answered",
   questions: [
-    { label: "Q6", question: "Plan the depth fill now, later or never?", recommendation: "Later, with a reopen condition.", options: [{ name: "Later", hint: "", quote: "" }, { name: "Now", hint: "", quote: "" }], terminal: false, dropped: 0 },
-    { label: "Q7", question: "Close #935 now?", recommendation: null, options: [], terminal: false, dropped: 0 },
+    { label: "Q6", question: "Plan the depth fill now, later or never?", recommendation: "Later, with a reopen condition.", recommended: 0, options: [{ name: "Later", hint: "", quote: "" }, { name: "Now", hint: "", quote: "" }], terminal: false, dropped: 0 },
+    { label: "Q7", question: "Close #935 now?", recommendation: null, recommended: null, options: [], terminal: false, dropped: 0 },
   ],
   answer: { source: "form", picks: [{ kind: "option", option: 0 }, { kind: "skipped" }], raw: null, note: null },
   ...fields,
@@ -63,7 +63,12 @@ test("Decisions are the history's questions and plans and the answered rounds, o
   const given = contextOf({
     session: session(),
     cards: cards({ decisions: [question(NOW - 50 * MIN, "Display or visibility?", "visibility"), plan, permission] }),
-    rounds: [round(NOW - 20 * MIN), round(NOW - 10 * MIN, { status: "open", answer: null }), round(NOW - 15 * MIN, { status: "closed", answer: { source: "terminal-raw", picks: [], raw: "Do both.", note: null } })],
+    rounds: [
+      round(NOW - 20 * MIN),
+      round(NOW - 10 * MIN, { status: "open", answer: null }),
+      round(NOW - 15 * MIN, { status: "closed", answer: { source: "terminal-raw", picks: [], raw: "Do both.", note: null } }),
+      round(NOW - 12 * MIN, { answer: { source: "terminal-rules", picks: [{ kind: "recommended" }, { kind: "skipped" }], raw: null, note: null } }),
+    ],
     read,
     now: NOW,
   });
@@ -72,6 +77,8 @@ test("Decisions are the history's questions and plans and the answered rounds, o
     ["Plan: Row controls", "Approved · auto mode", "on the card"],
     ["Q6 Plan the depth fill now, later or never?", "Later", "on the page"],
     ["The round's 2 questions", "Do both.", "in the terminal"],
+    // The recommendation by the name of the option it names.
+    ["Q6 Plan the depth fill now, later or never?", "Later", "in the terminal"],
   ]);
   assert.deepEqual(given.last, given.decisions.at(-1));
 });

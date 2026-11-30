@@ -1239,6 +1239,7 @@ fn open_round(app: &App) {
         label: label.map(Into::into),
         question: text.into(),
         recommendation: None,
+        recommended: None,
         options: (options.iter())
             .map(|name| RoundOption {
                 name: (*name).into(),

@@ -1529,15 +1529,16 @@ fn rounds_reload_after_a_restart_and_one_left_extracting_reads_as_failed() {
     assert_eq!(after[1].turn, before[1].turn);
 }
 
-/// A reply of four questions: Q6 with options, Q7 open, Q8, and one with no label and a recommendation.
+/// A reply of four questions: Q6 with options and a recommendation that names one, Q7 open, Q8, and one with no label and
+/// a recommendation that names no option.
 const MIXED: &str = "Three things left.\n\n**Q6 - Where do rounds live?**\n- (a) in the store, per session\n\
-- (b) in memory only\n\n**Q7 - Which writer extracts them?**\n\n**Q8 - Should a reply be typed or pasted?**\n\n\
+- (b) in memory only\n\nRecommended: (a).\n\n**Q7 - Which writer extracts them?**\n\n**Q8 - Should a reply be typed or pasted?**\n\n\
 Is the note last? I'd say: Yes, last.";
 
 /// The writer's round on `MIXED`.
 fn mixed_round() -> String {
     json!({"questions": [
-        {"label": "Q6", "ask": "Where do rounds live?", "recommendation": null, "options": [
+        {"label": "Q6", "ask": "Where do rounds live?", "recommendation": "Recommended: (a).", "options": [
             {"name": "The store", "hint": "kept per session", "quote": "(a) in the store, per session"},
             {"name": "Memory", "hint": "lost at restart", "quote": "(b) in memory only"}]},
         {"label": "Q7", "ask": "Which writer extracts them?", "recommendation": null, "options": []},
@@ -1583,8 +1584,8 @@ const MIXED_REPLY: &str =
     "Q6: Memory\nQ7: Keep \"rounds.json\", it's 'fine'.\nNo second file.\n4. Yes, last.\nThanks.";
 
 /// Spec #967, Q11 and Q31: the reply is one line per answered question, by the agent's label or else its position, a
-/// picked option by its name, Daniel's own words as typed, the recommendation in the agent's words, a skipped question
-/// left out, and the note last.
+/// picked option by its name, Daniel's own words as typed, the recommendation by the name of the option it names or else
+/// in the agent's words, a skipped question left out, and the note last.
 #[test]
 fn a_mixed_rounds_reply_is_one_labelled_line_per_answered_question_with_the_free_text_as_typed() {
     let mut day = Day::new();
@@ -1592,6 +1593,11 @@ fn a_mixed_rounds_reply_is_one_labelled_line_per_answered_question_with_the_free
     assert_eq!(round.status, RoundStatus::Open);
 
     assert_eq!(round.reply(&mixed_form()).as_deref(), Ok(MIXED_REPLY));
+    let recommended = FormAnswers {
+        picks: vec![Pick::Recommended],
+        note: None,
+    };
+    assert_eq!(round.reply(&recommended).as_deref(), Ok("Q6: The store"));
     let all_skipped = FormAnswers::default();
     assert_eq!(round.reply(&all_skipped).as_deref(), Ok(""));
     let no_such_option = FormAnswers {

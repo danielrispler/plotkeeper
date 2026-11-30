@@ -1382,6 +1382,7 @@ fn rounds() -> Vec<studio_understanding::Round> {
         label: Some("Q6".into()),
         question: "Where do rounds live?".into(),
         recommendation: Some("In the store, per session.".into()),
+        recommended: Some(0),
         options: vec![RoundOption {
             name: "The store".into(),
             hint: "kept per session".into(),
@@ -1393,6 +1394,7 @@ fn rounds() -> Vec<studio_understanding::Round> {
     let bare = RoundQuestion {
         label: None,
         recommendation: None,
+        recommended: None,
         options: Vec::new(),
         terminal: true,
         dropped: 1,
