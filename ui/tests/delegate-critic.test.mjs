@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { pickCritic, script } from "./delegate-fixtures.mjs";
 
 test("with both Gemini windows at their floors, pick critic runs the Gemini critic read-only and prints its findings", () => {
-  const ran = pickCritic({ FAKE_AGY_5H: "0.5", FAKE_AGY_WEEKLY: "0.3", FAKE_AGY_RUN: "ok" });
+  const ran = pickCritic({ FAKE_AGY_5H: "0.5", FAKE_AGY_WEEKLY: "0.1", FAKE_AGY_RUN: "ok" });
   assert.equal(ran.status, 0, ran.stderr);
   assert.equal(
     ran.stdout,
@@ -88,16 +88,16 @@ test("with the 5-hour window below its floor, pick critic names Opus at high and
   const ran = pickCritic({ FAKE_AGY_5H: "0.49", FAKE_AGY_WEEKLY: "0.9", FAKE_AGY_RUN: "ok" });
   assert.equal(ran.status, 0, ran.stderr);
   const { head, prompt } = claudeCritic(ran.stdout);
-  assert.equal(head, "critic: claude opus effort high\nwhy: agy gemini-test-model has 49% of its 5h window and 90% of its weekly window left, under its floors of 50% and 30%");
+  assert.equal(head, "critic: claude opus effort high\nwhy: agy gemini-test-model has 49% of its 5h window and 90% of its weekly window left, under its floors of 50% and 10%");
   assert.match(prompt, BRIEFED);
   assert.equal(ranCritic(ran.calls), false);
 });
 
 test("with the weekly window below its floor, pick critic names Opus at high without running Gemini", () => {
-  const ran = pickCritic({ FAKE_AGY_5H: "0.9", FAKE_AGY_WEEKLY: "0.29", FAKE_AGY_RUN: "ok" });
+  const ran = pickCritic({ FAKE_AGY_5H: "0.9", FAKE_AGY_WEEKLY: "0.09", FAKE_AGY_RUN: "ok" });
   assert.equal(ran.status, 0, ran.stderr);
   const { head, prompt } = claudeCritic(ran.stdout);
-  assert.equal(head, "critic: claude opus effort high\nwhy: agy gemini-test-model has 90% of its 5h window and 29% of its weekly window left, under its floors of 50% and 30%");
+  assert.equal(head, "critic: claude opus effort high\nwhy: agy gemini-test-model has 90% of its 5h window and 9% of its weekly window left, under its floors of 50% and 10%");
   assert.match(prompt, BRIEFED);
   assert.equal(ranCritic(ran.calls), false);
 });
