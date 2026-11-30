@@ -255,6 +255,29 @@ impl Switchboard {
             None => Err("Herdr reports no status for that terminal".into()),
         }
     }
+
+    /// Types `text` into `terminal` with `hc send`, once [`Switchboard::guard`] passes it: one argument after `--`, so
+    /// quotes, newlines and a leading dash arrive as written. hc waits for a person's unfinished draft, so it gets
+    /// [`Switchboard::send_deadline`].
+    fn send(&self, terminal: Option<&Terminal>, pid: Option<u32>, text: &str) -> Result<(), String> {
+        let id = self.guard(terminal, pid)?;
+        let mut hc = self.command(Program::Hc)?;
+        hc.args(["send", id, "--", text]);
+        run_until(&mut hc, self.send_deadline)
+            .map(|_| ())
+            .map_err(|e| format!("Herdr didn't take the reply: {}", hc_said(&e)))
+    }
+}
+
+/// What `hc` said went wrong: the message of the error it prints as JSON, else the run's own.
+fn hc_said(error: &RunError) -> String {
+    if let RunError::Failed(output) = error {
+        let said: serde_json::Value = serde_json::from_slice(&output.stderr).unwrap_or_default();
+        if let Some(message) = said["error"]["message"].as_str() {
+            return message.to_string();
+        }
+    }
+    error.to_string()
 }
 
 impl Program {
@@ -321,6 +344,14 @@ pub fn send_guard(app: &App, session: String) -> Result<SendGuard, String> {
             reason: Some(reason),
         },
     })
+}
+
+/// Session `session` is sent `text`: [`Switchboard::send`] on what its hook last recorded. The web server answers each
+/// request on a thread of its own, and nothing is held while `hc send` waits, so a send that waits on Daniel's draft
+/// holds up no other command.
+pub fn send(app: &App, session: String, text: &str) -> Result<(), String> {
+    let (terminal, pid) = recorded(app, &session)?;
+    app.switchboard.send(terminal.as_ref(), pid, text)
 }
 
 /// The `openFilesIn` setting (spec #873, "Settings"): the editor Open in editor uses, or `auto`, which picks one.

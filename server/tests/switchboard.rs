@@ -1119,3 +1119,38 @@ fn the_send_guard_passes_a_direct_claude_code_session_at_rest_and_refuses_the_re
         );
     }
 }
+
+/// A send runs the guard first: past it, `hc send` types the reply into the session's terminal; refused, it answers the
+/// guard's reason and starts no `hc send`.
+// @law: switchboard-runs-fixed-programs
+#[test]
+fn a_send_types_the_reply_only_past_the_guard() {
+    for row in send_rows() {
+        let world = send_world(&row);
+        let sent = called(
+            &world.app,
+            "send",
+            json!({ "session": "s1", "text": "Q1: (b)" }),
+        );
+        let want = match row.refused {
+            None => Ok(Value::Null),
+            Some(reason) => Err(reason.to_string()),
+        };
+        assert_eq!(sent, want, "{}", row.name);
+        let sends: Vec<Vec<String>> = (args(&world.hc).into_iter())
+            .filter(|call| call.first().is_some_and(|c| c == "send"))
+            .collect();
+        let typed = vec![vec![
+            "send".to_string(),
+            HC_TERMINAL.into(),
+            "--".into(),
+            "Q1: (b)".into(),
+        ]];
+        assert_eq!(
+            sends,
+            if row.refused.is_none() { typed } else { Vec::new() },
+            "{}: hc send",
+            row.name
+        );
+    }
+}
