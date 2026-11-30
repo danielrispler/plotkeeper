@@ -1318,3 +1318,28 @@ fn a_replayed_planning_turn_asks_for_no_round() {
 
     assert!(!asks_round(&day.files_pass()));
 }
+
+/// Spec #967, Q38: the round is written before the turn's summary, and never waits for Daniel with a summary written on
+/// open.
+#[test]
+fn a_rounds_job_runs_before_its_turns_summary_and_while_a_summary_on_open_waits() {
+    for on_open in [false, true] {
+        let mut day = Day::new();
+        *day.round.lock().unwrap() = Some(Ok(asking_round()));
+        day.writing.settings(SummarySetup::default(), on_open);
+        let reply = format!("{}\n\n{ASKING}", long_reply());
+        let outputs = day.turn_with_files("/grilling", &[], &[], &reply);
+        day.pass(outputs);
+
+        let written: Vec<_> = (day.events().into_iter())
+            .filter(|e| e.ends_with("written"))
+            .collect();
+        let expected: &[&str] = if on_open {
+            &["round written"]
+        } else {
+            &["round written", "summary written"]
+        };
+        assert_eq!(written, expected, "on open: {on_open}");
+        assert_eq!(day.rounds()[0].status, RoundStatus::Open);
+    }
+}
