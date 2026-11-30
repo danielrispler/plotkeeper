@@ -158,6 +158,10 @@ struct Day {
     writing: TurnWriting,
     /// The lines taken so far, the event log a restart replays.
     lines: Vec<String>,
+    /// The agent whose hook entry wrote the lines, `None` for Claude Code's lines from before entries named one.
+    agent: Option<&'static str>,
+    /// Whether a turn's `Stop` carries the hook's end trees.
+    end_trees: bool,
     _dirs: [tempfile::TempDir; 2],
 }
 
@@ -211,6 +215,8 @@ impl Day {
             round,
             writing,
             lines: Vec::new(),
+            agent: None,
+            end_trees: true,
             _dirs: [code, data],
         }
     }
@@ -225,6 +231,11 @@ impl Day {
             .as_object_mut()
             .unwrap()
             .extend(fields.as_object().unwrap().clone());
+        if let Some(agent) = self.agent {
+            event["studio_agent"] = json!(agent);
+            // Codex names a turn by its `turn_id`.
+            event["turn_id"] = event["prompt_id"].clone();
+        }
         let line = event.to_string();
         self.lines.push(line.clone());
         let looks = self.core.lock().unwrap().fingerprint_folders(&line);
@@ -1150,7 +1161,11 @@ impl Day {
             outputs.extend(self.event(name, fields));
         }
         put(&self.repo, files);
-        let end = self.trees();
+        let end = if self.end_trees {
+            self.trees()
+        } else {
+            json!({})
+        };
         let stop = json!({ "last_assistant_message": reply, "prompt_id": prompt_id,
             "studio_turn_end": end });
         outputs.extend(self.event("Stop", stop));
@@ -1160,8 +1175,10 @@ impl Day {
 
     /// The read loop's pass over the turns whose files are due: diffed, then stored; returns what the stores asked for.
     fn files_pass(&self) -> Vec<Output> {
-        let asks = self.core.lock().unwrap().turn_diffs(now_ms(), 8);
-        let mut outputs = Vec::new();
+        let (asks, mut outputs) = {
+            let mut core = self.core.lock().unwrap();
+            (core.turn_diffs(now_ms(), 8), core.released())
+        };
         for ask in &asks {
             let diffs = diff_turn(&self.core, ask, &mut drop);
             let found = found_files(&self.core, ask, diffs, compute_turn_files);
@@ -1191,6 +1208,9 @@ struct Case {
     /// What the writer replies with, `None` for the fake writer's round (each line that ends in a question mark).
     round: Option<String>,
     summaries_off: bool,
+    /// The agent whose hook entry wrote the lines (`Day::agent`), and whether the `Stop` carries end trees.
+    agent: Option<&'static str>,
+    end_trees: bool,
     /// Whether the core asks for a round, and how many questions the stored round has (`None`: none is stored).
     asked: bool,
     questions: Option<usize>,
@@ -1206,6 +1226,8 @@ impl Default for Case {
             reply: ASKING,
             round: Some(asking_round()),
             summaries_off: false,
+            agent: None,
+            end_trees: true,
             asked: true,
             questions: Some(2),
         }
@@ -1266,12 +1288,25 @@ fn a_planning_turn_gets_a_round_stored_and_its_line_logged_and_other_turns_ask_f
             questions: None,
             ..Case::default()
         },
+        Case {
+            case: "a Stop with no end tree",
+            end_trees: false,
+            ..Case::default()
+        },
+        Case {
+            case: "a Codex session's grilling",
+            agent: Some("codex"),
+            asked: false,
+            questions: None,
+            ..Case::default()
+        },
     ];
     for row in rows {
         let case = row.case;
         let mut day = Day::new();
         *day.round.lock().unwrap() = row.round.map(Ok);
         day.writing.summaries_on(!row.summaries_off);
+        (day.agent, day.end_trees) = (row.agent, row.end_trees);
         let outputs = day.turn_with_files(row.prompt, &row.steps, row.files, row.reply);
         assert_eq!(asks_round(&outputs), row.asked, "{case}");
         // A summary the `Stop` held behind its round comes all the same, after it.
@@ -1494,15 +1529,16 @@ fn rounds_reload_after_a_restart_and_one_left_extracting_reads_as_failed() {
     assert_eq!(after[1].turn, before[1].turn);
 }
 
-/// A reply of four questions: Q6 with options, Q7 open, Q8, and one with no label and a recommendation.
+/// A reply of four questions: Q6 with options and a recommendation that names one, Q7 open, Q8, and one with no label and
+/// a recommendation that names no option.
 const MIXED: &str = "Three things left.\n\n**Q6 - Where do rounds live?**\n- (a) in the store, per session\n\
-- (b) in memory only\n\n**Q7 - Which writer extracts them?**\n\n**Q8 - Should a reply be typed or pasted?**\n\n\
+- (b) in memory only\n\nRecommended: (a).\n\n**Q7 - Which writer extracts them?**\n\n**Q8 - Should a reply be typed or pasted?**\n\n\
 Is the note last? I'd say: Yes, last.";
 
 /// The writer's round on `MIXED`.
 fn mixed_round() -> String {
     json!({"questions": [
-        {"label": "Q6", "ask": "Where do rounds live?", "recommendation": null, "options": [
+        {"label": "Q6", "ask": "Where do rounds live?", "recommendation": "Recommended: (a).", "options": [
             {"name": "The store", "hint": "kept per session", "quote": "(a) in the store, per session"},
             {"name": "Memory", "hint": "lost at restart", "quote": "(b) in memory only"}]},
         {"label": "Q7", "ask": "Which writer extracts them?", "recommendation": null, "options": []},
@@ -1548,8 +1584,8 @@ const MIXED_REPLY: &str =
     "Q6: Memory\nQ7: Keep \"rounds.json\", it's 'fine'.\nNo second file.\n4. Yes, last.\nThanks.";
 
 /// Spec #967, Q11 and Q31: the reply is one line per answered question, by the agent's label or else its position, a
-/// picked option by its name, Daniel's own words as typed, the recommendation in the agent's words, a skipped question
-/// left out, and the note last.
+/// picked option by its name, Daniel's own words as typed, the recommendation by the name of the option it names or else
+/// in the agent's words, a skipped question left out, and the note last.
 #[test]
 fn a_mixed_rounds_reply_is_one_labelled_line_per_answered_question_with_the_free_text_as_typed() {
     let mut day = Day::new();
@@ -1557,6 +1593,11 @@ fn a_mixed_rounds_reply_is_one_labelled_line_per_answered_question_with_the_free
     assert_eq!(round.status, RoundStatus::Open);
 
     assert_eq!(round.reply(&mixed_form()).as_deref(), Ok(MIXED_REPLY));
+    let recommended = FormAnswers {
+        picks: vec![Pick::Recommended],
+        note: None,
+    };
+    assert_eq!(round.reply(&recommended).as_deref(), Ok("Q6: The store"));
     let all_skipped = FormAnswers::default();
     assert_eq!(round.reply(&all_skipped).as_deref(), Ok(""));
     let no_such_option = FormAnswers {

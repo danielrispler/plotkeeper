@@ -11,10 +11,41 @@ import { copyText } from "./copy-button.js";
 import { availability, element, failure, glyphOnly, hint, invoke, isUnavailable, keyed, pressable, prose, text } from "./dom.js";
 import { jump, jumpLabel, jumpReason } from "./jump.js";
 import { rendered } from "./markdown.js";
-import { roundsKnown, roundsOf } from "./context.js";
 import { studio } from "./state.js";
 import type { Hold } from "./banner.js";
 import type { Round, RoundPick, RoundQuestion, SendGuard, Selection, Session } from "./types.js";
+
+// Each session's rounds the server last gave, oldest first; asked again whenever the store changed.
+const rounds = new Map<string, Round[]>();
+
+/** Asks for `session`'s rounds again (the store changed); the answer runs `arrived`. */
+export function askRounds(session: string, arrived: () => void) {
+  invoke("rounds", { session })
+    .then((given) => {
+      if (JSON.stringify(given) === JSON.stringify(rounds.get(session))) return;
+      rounds.set(session, given);
+      arrived();
+    })
+    .catch(failure("rounds"));
+}
+/** `session`'s rounds as last given, none before the first answer. */
+export const roundsOf = (session: string): Round[] => rounds.get(session) ?? [];
+/** Whether the server has given `session`'s rounds yet. */
+const roundsKnown = (session: string): boolean => rounds.has(session);
+
+/** A question's label as the agent wrote it, or its position when it gave none. */
+export const labelOf = (question: RoundQuestion, i: number): string => question.label?.trim() || `${i + 1}.`;
+
+/** What `pick` answered `question` with: an option by its name, the recommendation by the name of the option it names or else in the
+ * agent's words, Daniel's own text; null when skipped or empty. */
+export function pickWords(question: RoundQuestion, pick: RoundPick | null | undefined): string | null {
+  if (!pick || pick.kind === "skipped") return null;
+  if (pick.kind === "own") return pick.text.trim() ? pick.text : null;
+  const option = pick.kind === "recommended" ? question.recommended : pick.option;
+  const name = option === null ? undefined : question.options[option]?.name;
+  if (pick.kind === "recommended") return name ?? question.recommendation ?? "Your recommendation";
+  return name ?? null;
+}
 
 /** A round the view can show, keyed by its session and turn. */
 const keyOf = (round: Pick<Round, "session_id" | "turn">) => `${round.session_id}\n${round.turn}`;
@@ -126,28 +157,13 @@ function numberOf(question: RoundQuestion, i: number): string {
   const label = (question.label ?? "").trim().replace(/^Q/i, "").replace(/[.:)]+$/, "");
   return label && label.length <= 3 ? label : String(i + 1);
 }
-// The question's label as the agent wrote it, or its position.
-const labelOf = (question: RoundQuestion, i: number) => question.label?.trim() || `${i + 1}.`;
 
 /** An option row: its name and hint, the agent's words it quotes, the pick it makes, and whether it is the agent's recommendation. */
 type Row = { name: string; hint: string; quote: string; pick: RoundPick; recommended: boolean };
-const bare = (s: string) => s.toLowerCase().replace(/[*_`>#]/g, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
-// The option the recommendation names: its words hold the option's quote or name, or the option's quote holds them, or it names the
-// option's "(b)" tag.
-function recommendedOption(question: RoundQuestion): number {
-  const said = question.recommendation;
-  if (!said) return -1;
-  const rec = bare(said);
-  return question.options.findIndex(({ name, quote }) => {
-    const q = bare(quote);
-    const tag = /^\s*\(?([a-z0-9]{1,2})\)/i.exec(quote)?.[1];
-    return (q && (rec.includes(q) || q.includes(rec))) || (bare(name) && rec.includes(bare(name))) || (tag !== undefined && said.toLowerCase().includes(`(${tag.toLowerCase()})`));
-  });
-}
 const cut = (words: string[], n: number) => words.slice(0, n).join(" ") + (words.length > n ? "…" : "");
 /** The question's rows: its options, the recommended one marked; a recommendation no option holds is a row of its own, first. */
 function rowsOf(question: RoundQuestion): Row[] {
-  const recommended = recommendedOption(question);
+  const recommended = question.recommended ?? -1;
   const rows = question.options.map(
     (option, i): Row => ({ ...option, pick: i === recommended ? { kind: "recommended" } : { kind: "option", option: i }, recommended: i === recommended }),
   );
@@ -448,10 +464,7 @@ function answeredElement(round: Round, i: number): HTMLElement {
     node.append(text("p", "Typed in the terminal", "ct"), prose("p", raw));
     return node;
   }
-  const pick = answeredPick(round, i);
-  const said =
-    pick === null || pick.kind === "skipped" ? "Not answered" : pick.kind === "own" ? pick.text : pick.kind === "recommended" ? (question.recommendation ?? "Your recommendation") : (question.options[pick.option]?.name ?? "");
-  return prose("p", said);
+  return prose("p", pickWords(question, answeredPick(round, i)) ?? "Not answered");
 }
 
 // The bar (#892's): the round's status and its answers, which answer the whole round from any step (Q26).

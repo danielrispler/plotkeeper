@@ -75,24 +75,25 @@ const sessionOf = (fields = {}) => ({
   ...fields,
 });
 const memory = {
-  label: "Q6", question: "Keep it in memory or on disk?", recommendation: "On disk, so a restart keeps it.", terminal: false, dropped: 0,
+  label: "Q6", question: "Keep it in memory or on disk?", recommendation: "On disk, so a restart keeps it.", recommended: 1, terminal: false, dropped: 0,
   options: [
     { name: "In memory", hint: "Fast, lost on restart", quote: "In memory: fast, but a restart loses it." },
     { name: "On disk", hint: "Survives a restart", quote: "On disk, so a restart keeps it." },
   ],
 };
-const name = { label: "Q7", question: "What name?", recommendation: null, terminal: false, dropped: 0, options: [] };
+const name = { label: "Q7", question: "What name?", recommendation: null, recommended: null, terminal: false, dropped: 0, options: [] };
 /** @returns {any} */
 const roundOf = (fields = {}) => ({
   session_id: "s1", turn: "s1@5", status: "open", questions: [memory, name], accept_all: true, answer: null, copied: null, copied_form: null, added_at: NOW - 60e3,
   ...fields,
 });
-// The reply the server makes of the form's picks: one line per answered question, as `Round::reply` writes it.
+// The reply the server makes of the form's picks: one line per answered question, as `Round::reply` writes it, the recommendation by the
+// name of the option it names.
 replies.round_reply = ({ picks }) =>
   picks
     .map((pick, i) => [i, pick])
     .filter(([, pick]) => pick.kind !== "skipped")
-    .map(([i, pick]) => `${["Q6", "Q7"][i]}: ${pick.kind === "own" ? pick.text : pick.kind === "recommended" ? "On disk, so a restart keeps it." : ["In memory", "On disk"][pick.option]}`)
+    .map(([i, pick]) => `${["Q6", "Q7"][i]}: ${pick.kind === "own" ? pick.text : ["In memory", "On disk"][pick.kind === "recommended" ? 1 : pick.option]}`)
     .join("\n");
 // Selects `session` and draws the story, as the page does on a selection; the rounds come from the server after.
 const draw = async (session, rounds) => {
@@ -160,6 +161,10 @@ test("each step is a D2 block: the recommendation pre-selected and styled apart 
   named(view(), "Next: Q7").click();
   assert.equal(buttons(view().querySelector(".plan-steps"))[1].getAttribute("aria-current"), "step");
   assert.deepEqual(ringed(), [true, false]);
+
+  // The option the recommendation names is the server's (`recommended`): with none, the recommendation is a row of its own, first.
+  await draw(sessionOf({ id: "d3", resume_id: "d3" }), [roundOf({ session_id: "d3", questions: [{ ...memory, recommended: null }, name] })]);
+  assert.deepEqual(rows(), [["On disk, so a…", "recommended", "restart keeps it.", "on default"], ["In memory", null, "Fast, lost on restart", ""], ["On disk", null, "Survives a restart", ""]]);
 });
 
 test("write my own and skip answer a question; the reply the server makes is copied inside the click, Copy & Jump jumps and says Copied", async () => {
@@ -274,5 +279,11 @@ test("a round the view shows that is answered in the terminal or closed stays re
   await later();
   await later();
   assert.equal(view().querySelector(".plan-answered")?.text, "Answered in the terminal");
-  assert.match(view().querySelector(".round-step")?.text ?? "", /In memory/);
+  const answered = () => view().querySelector(".round-step").querySelectorAll("p").map((p) => p.text);
+  assert.ok(answered().includes("In memory"), "an option by its name");
+  replies.rounds = () => [roundOf({ session_id: "z1", status: "answered", answer: { source: "terminal-rules", picks: [{ kind: "recommended" }, { kind: "skipped" }], raw: null, note: null } })];
+  showCards({ brief: null, goal: null, answers: [], open: [], design: [], decisions: [], risk_notes: [], decision_notes: [] });
+  await later();
+  await later();
+  assert.ok(answered().includes("On disk"), "the recommendation by the name of the option it names");
 });

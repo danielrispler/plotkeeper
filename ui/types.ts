@@ -857,6 +857,7 @@ type EditorArgs = Project & { root?: string | null; head?: { branch: string; com
 export type SendGuard = { passes: boolean; reason: string | null };
 // A round (spec #967, "Rounds and replies"; `Round` in `understanding/src/rounds.rs`): the questions a planning or triage turn's
 // reply asks Daniel, each quoted from it, and how he answered. `turn` names it (`<session>@<ms>`). `failed` has its `reason`.
+// `recommended` is the option its recommendation names, counting from 0, which the reply writes by name; null when it names none.
 // `terminal` marks a question whose text or recommendation failed the verbatim check, and `dropped` counts its dropped options.
 // `copied` is the reply the page copied and `copied_form` the answers that made it.
 export type RoundPick = { kind: "option"; option: number } | { kind: "recommended" } | { kind: "own"; text: string } | { kind: "skipped" };
@@ -865,6 +866,7 @@ export type RoundQuestion = {
   label: string | null;
   question: string;
   recommendation: string | null;
+  recommended: number | null;
   options: RoundOption[];
   terminal: boolean;
   dropped: number;

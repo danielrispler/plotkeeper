@@ -84,6 +84,7 @@ impl fmt::Debug for Studio {
             rows,
             summaries_on_open: _,
             tasks,
+            released: _,
         } = self;
         f.debug_struct("Studio")
             .field("agy", &serde_json::to_value(agy).ok())

@@ -4,7 +4,7 @@
 
 use crate::common;
 use serde_json::{Value, json};
-use studio_core::{Numstat, Planning, RootDiff, Studio};
+use studio_core::{Numstat, Output, Planning, RootDiff, Studio};
 
 const SESSION: &str = "3c9e1a7b-5d2f-4e8a-9b6c-0f1d2e3a4b5c";
 const ROOT: &str = "/w/repo";
@@ -66,7 +66,7 @@ fn states(steps: &[Did]) -> Vec<Option<Planning>> {
 fn a_planning_or_triage_command_or_skill_call_enters_and_another_skill_leaves() {
     use Did::{Skill, Typed};
     use Planning::{Planning as P, Triage as T};
-    let rows: [(&str, &[Did], States); 14] = [
+    let rows: [(&str, &[Did], States); 15] = [
         ("a typed grilling", &[Typed("/grilling")], &[Some(P)]),
         ("a grill-me", &[Typed("/grill-me now")], &[Some(P)]),
         ("a brainstorming", &[Typed("/brainstorming")], &[Some(P)]),
@@ -125,6 +125,19 @@ fn a_planning_or_triage_command_or_skill_call_enters_and_another_skill_leaves() 
             "a Skill call for tdd leaves",
             &[Typed("/brainstorm"), Skill("tdd")],
             &[Some(P), None],
+        ),
+        // The real log's prompts held `/doctor`, `/insights` and `/statusline` (4 of 648 slash prompts, 2026-11-30).
+        (
+            "Claude Code's built-in commands keep it",
+            &[
+                Typed("/grilling"),
+                Typed("/compact"),
+                Typed("/model opus"),
+                Typed("/doctor"),
+                Typed("/statusline add the model"),
+                Typed("/insights"),
+            ],
+            &[Some(P); 6],
         ),
         (
             "a prompt in planning that is no command keeps it",
@@ -225,5 +238,44 @@ fn a_turns_files_leave_planning_when_one_is_not_markdown() {
     ];
     for (case, prompts, files, expected) in rows {
         assert_eq!(after_files(prompts, files), expected, "{case}");
+    }
+}
+
+/// What a live grilling turn's `Stop` held behind its files goes on, round then summary, when the shell gives up on its
+/// files (spec #967, "Extraction"): before this hold the summary always came at the `Stop`.
+#[test]
+fn a_held_round_and_summary_go_on_when_the_turns_files_are_given_up() {
+    const DAY: u64 = 24 * 60 * 60 * 1000;
+    let rows = [
+        ("a Stop with no end tree", json!({}), AT + 100_000),
+        (
+            "a turn out of the files' window",
+            json!({ ROOT: "e1" }),
+            AT + 8 * DAY,
+        ),
+    ];
+    for (case, end, now) in rows {
+        let mut studio = Studio::default();
+        let prompt = json!({ "prompt": "/grilling", "prompt_id": "p1", "studio_turn_start": { ROOT: "s1" } });
+        studio.apply(&line("UserPromptSubmit", 10_000, prompt));
+        let stop = json!({ "prompt_id": "p1", "last_assistant_message": "Later or never?",
+            "studio_turn_end": end });
+        let held = studio.apply(&line("Stop", 15_000, stop));
+        assert!(
+            held.iter()
+                .all(|o| !matches!(o, Output::Round(_) | Output::Summary(_))),
+            "{case}"
+        );
+
+        assert_eq!(studio.turn_diffs(now, 10), [], "{case}");
+        let released: Vec<_> = (studio.released().into_iter())
+            .map(|o| match o {
+                Output::Round(_) => "round",
+                Output::Summary(_) => "summary",
+                _ => "other",
+            })
+            .collect();
+        assert_eq!(released, ["round", "summary"], "{case}");
+        assert_eq!(studio.released(), [], "{case}: taken once");
     }
 }

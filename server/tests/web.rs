@@ -725,6 +725,7 @@ fn the_round_commands_list_a_sessions_rounds_and_make_and_keep_the_forms_reply()
         label: label.map(Into::into),
         question: "Now or later?".into(),
         recommendation: Some("Later, with a reopen condition.".into()),
+        recommended: None,
         options: (options.iter())
             .map(|name| RoundOption {
                 name: (*name).into(),

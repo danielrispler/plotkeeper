@@ -102,6 +102,9 @@ pub struct Studio {
     /// its PR and its issue, asked at a turn's end, at the window's focus and on a refresh. The main
     /// checkout is never here, so it never lands.
     pub(crate) tasks: HashMap<String, TaskFacts>,
+    /// What the `Stop`s of turns whose files `turn_diffs` gave up on held, until `released` takes it (spec #967).
+    #[serde(skip)]
+    pub(crate) released: Vec<Output>,
 }
 
 impl Studio {

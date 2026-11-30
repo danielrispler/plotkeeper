@@ -948,9 +948,11 @@ impl Take<'_> {
         };
         self.outputs.extend(output);
         let mut ended = Vec::new();
-        // A live turn of a planning or triage session asks for its round, unless it ended on a card of its own: a question
-        // or a plan (spec #967, "Extraction").
-        if !self.replay && in_turn && session.work.planning.is_some() && !reply.is_empty() {
+        // A live turn of a Claude Code session in planning or triage asks for its round, unless it ended on a card of its
+        // own: a question or a plan (spec #967, "Extraction"; other agents follow, "Scope").
+        let claude = session.capabilities.agent == claude::CAPABILITIES.agent;
+        if !self.replay && in_turn && claude && session.work.planning.is_some() && !reply.is_empty()
+        {
             let own = session.turns.len().checked_sub(1).into_iter();
             let last = own
                 .flat_map(|turn| session.ledger.turn(turn))
