@@ -2,7 +2,7 @@
 // offset and the pane keeps that offset, reading on when the server re-sends the selection. Tool calls show as rows,
 // folded once they have a result. The header's name and state come from the core's tracking, never from the log.
 
-import { hint, invoke, pressable, scrollingPre, text } from "./dom.js";
+import { cut, hint, invoke, pressable, scrollingPre, text } from "./dom.js";
 import type { LogCall, LogEntry, LogResult, LogRow, Subagent, SubagentLog } from "./types.js";
 
 /**
@@ -32,6 +32,9 @@ export const logNote = (log: SubagentLog | null, status: string): string | null 
 /** The header's state: `running` or `done` (`completed`), else the core's own word, such as `killed`. */
 export const stateLabel = (status: string) => (status === "completed" ? "done" : status);
 
+/** The session that started the subagent: its name, and showing its terminal. */
+export type ParentLink = { name: string; open: () => void };
+
 /** The log being shown: whose, and what has been read of it (null while it has no file), for reading on. */
 export type ShownLog = { session: string; agent: string; log: SubagentLog | null };
 let shownLog: ShownLog = { session: "", agent: "", log: null };
@@ -60,19 +63,19 @@ export const scrollAfter = (before: { scrollTop: number; clientHeight: number; s
 const expanded = new Set<string>();
 
 /** Draws the log view of a subagent the session does not have: the no-log state, never the previous pane. */
-export function showMissing(place: HTMLElement, toParent: () => void) {
+export function showMissing(place: HTMLElement, parent: ParentLink) {
   shownLog = { session: "", agent: "", log: null };
-  drawLog(place, null, null, toParent);
+  drawLog(place, null, null, parent);
 }
 
-/** Reads subagent `agent`'s log from the start and draws it in `place`. `toParent` shows the parent's terminal. */
-export async function showLog(place: HTMLElement, session: string, agent: Subagent, toParent: () => void) {
+/** Reads subagent `agent`'s log from the start and draws it in `place`. `parent` is the session that started it. */
+export async function showLog(place: HTMLElement, session: string, agent: Subagent, parent: ParentLink) {
   expanded.clear();
   shownLog = { session, agent: agent.id, log: null };
   const log = await invoke("subagent_log", { session, agentId: agent.id, offset: 0 });
   if (shownLog.session !== session || shownLog.agent !== agent.id || shownLog.log) return; // a newer selection took over
   shownLog = { ...shownLog, log };
-  drawLog(place, agent, shownLog.log, toParent);
+  drawLog(place, agent, shownLog.log, parent);
   place.scrollTop = opensAtBottom(agent.status) ? place.scrollHeight : 0;
 }
 
@@ -80,7 +83,7 @@ export async function showLog(place: HTMLElement, session: string, agent: Subage
  * Reads on from the offset when the server re-sends the selection of the subagent shown, and draws it, following
  * the bottom only if the view was there.
  */
-export async function followLog(place: HTMLElement, session: string, agent: Subagent, toParent: () => void) {
+export async function followLog(place: HTMLElement, session: string, agent: Subagent, parent: ParentLink) {
   if (shownLog.session !== session || shownLog.agent !== agent.id) return;
   const from = shownLog.log?.offset ?? 0;
   const read = await invoke("subagent_log", { session, agentId: agent.id, offset: from });
@@ -89,7 +92,7 @@ export async function followLog(place: HTMLElement, session: string, agent: Suba
   if (!read || read.entries.length === 0) return; // nothing new: no redraw
   const before = { scrollTop: place.scrollTop, clientHeight: place.clientHeight, scrollHeight: place.scrollHeight };
   shownLog = readOn(shownLog, read);
-  drawLog(place, agent, shownLog.log, toParent);
+  drawLog(place, agent, shownLog.log, parent);
   place.scrollTop = scrollAfter(before, place.scrollHeight);
 }
 
@@ -97,17 +100,25 @@ export async function followLog(place: HTMLElement, session: string, agent: Suba
 export const callTitle = (call: { tool: string; detail: string | null }) => (call.detail ? `${call.tool} · ${call.detail}` : call.tool);
 
 // `agent` is null for a subagent the session does not have.
-function drawLog(place: HTMLElement, agent: Subagent | null, log: SubagentLog | null, toParent: () => void) {
+function drawLog(place: HTMLElement, agent: Subagent | null, log: SubagentLog | null, parent: ParentLink) {
   place.className = "pane subagent-log";
+  // A breadcrumb back to the parent session, then the name behind its state glyph (the list's: a spinner while
+  // running, a ring once ended), then its kind and state in words.
   const head = document.createElement("header");
-  // The name on its own line, wrapping in full; under it the kind and state, and the way back at the line's end.
-  const meta = text("div", "", "log-meta");
-  meta.append(
-    ...(agent?.agent_type ? [text("span", agent.agent_type, "log-type")] : []),
-    ...(agent ? [text("span", stateLabel(agent.status), `log-state ${agent.status === "running" ? "running" : "done"}`)] : []),
-    hint(pressable(text("button", "Parent's terminal", "small quiet log-parent"), null, toParent), "Back to the terminal of the session that started this subagent"),
-  );
-  head.append(text("h2", agent?.name ?? "Subagent", "log-title"), meta);
+  const back = hint(pressable(cut(text("button", parent.name, "small quiet log-parent")), null, parent.open), `Back to the terminal of ${parent.name}, the session that started this subagent`);
+  const crumb = document.createElement("nav");
+  crumb.className = "log-crumb";
+  crumb.setAttribute("aria-label", "Breadcrumb");
+  crumb.append(back, text("span", "/", "log-crumb-sep"), text("span", "subagent"));
+  crumb.lastElementChild?.setAttribute("aria-current", "page");
+  crumb.children[1]?.setAttribute("aria-hidden", "true");
+  const title = text("div", "", "log-title-row");
+  const glyph = text("span", "", "glyph");
+  glyph.dataset.glyph = agent?.status === "running" ? "spinner" : "ring";
+  glyph.setAttribute("aria-hidden", "true");
+  title.append(...(agent ? [glyph] : []), text("h2", agent?.name ?? "Subagent", "log-title"));
+  const meta = [agent?.agent_type, agent ? stateLabel(agent.status) : null].filter(Boolean).join(" · ");
+  head.append(crumb, title, ...(meta ? [text("p", meta, "log-meta")] : []));
   const note = logNote(log, agent?.status ?? "");
   const body = note || !log ? [text("p", note ?? "", "empty")] : logRows(log.entries).map(drawRow);
   place.replaceChildren(head, ...body);

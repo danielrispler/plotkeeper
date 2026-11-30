@@ -531,14 +531,13 @@ h1 { margin: 0 0 var(--sp-4); }
 /* A subagent's log in the pane's place (danielrispler/plotkeeper#54): read-only; tool calls are rows, folded once they have a result. */
 .pane.subagent-log { overflow-y: auto; padding: 0 var(--sp-6) var(--sp-6); font-size: var(--size-read); }
 .subagent-log header { position: sticky; top: 0; z-index: 1; padding: var(--sp-4) 0; margin-bottom: var(--sp-5); background: var(--bg); border-bottom: var(--hair) solid var(--line); }
-/* The header: the name wraps whole on its own line, the kind and state sit under it in quiet text, the way back at its end. */
-.subagent-log .log-title { margin: 0; font-size: var(--size-large); font-weight: 650; line-height: 1.3; text-wrap: balance; overflow-wrap: anywhere; }
-.subagent-log .log-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-4); margin-top: var(--sp-2); font-size: var(--size-small); color: var(--faint); }
-.subagent-log .log-type, .subagent-log .log-state { white-space: nowrap; }
-.subagent-log .log-type + .log-state::before { content: "·" / ""; margin-inline-end: var(--sp-4); color: var(--faint); }
-.subagent-log .log-state.running { color: var(--fg); }
-.subagent-log .log-parent { margin-inline-start: auto; white-space: nowrap; }
-.subagent-log .log-parent::before { content: "\2190" / ""; margin-inline-end: var(--sp-2); }
+/* The header: a breadcrumb back to the parent session, the name behind its state glyph, wrapping whole, and its kind and state. */
+.subagent-log .log-crumb { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; font-size: var(--size-small); color: var(--faint); }
+.subagent-log .log-parent { min-width: 0; max-width: 24ch; margin-inline-start: calc(var(--sp-4) * -1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.subagent-log .log-title-row { display: flex; gap: var(--sp-4); align-items: baseline; margin-top: var(--sp-3); }
+.subagent-log .log-title-row .glyph { position: relative; top: var(--hair); }
+.subagent-log .log-title { margin: 0; min-width: 0; font-size: var(--size-large); font-weight: 650; line-height: 1.3; text-wrap: balance; overflow-wrap: anywhere; }
+.subagent-log .log-meta { margin: var(--sp-2) 0 0 calc(var(--glyph) + var(--sp-4)); font: var(--size-xs) var(--mono); color: var(--faint); }
 .subagent-log .log-prompt { font: var(--size-small)/var(--term-line) var(--mono); white-space: pre-wrap; margin: var(--sp-4) 0 var(--sp-6); padding: var(--sp-5); background: var(--surface); border: var(--hair) solid var(--line); border-radius: var(--radius); color: var(--muted); }
 .subagent-log .log-reply { margin: var(--sp-6) 0; line-height: 1.55; }
 .subagent-log .log-call { font: var(--size-small)/var(--term-line) var(--mono); color: var(--fg); border-radius: var(--radius-small); }
