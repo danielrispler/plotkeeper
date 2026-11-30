@@ -185,8 +185,8 @@ pub struct Session {
 }
 
 /// What names a session (danielrispler/Falinks#461, decision 19): the issue of its `issue-<n>-…` branch, else the one
-/// it claimed with `wayfinder-startup --claim <n>`, the PR the shell finds for its branch, and its
-/// worktree's folder.
+/// it claimed with `wayfinder-startup --claim <n>`, else the one its first planning or triage command names (spec
+/// #967), the PR the shell finds for its branch, and its worktree's folder.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Identity {
     pub issue: Option<u64>,
@@ -199,6 +199,9 @@ pub struct Identity {
     pub name: String,
     #[serde(skip_serializing_if = "crate::saved::unsaved", default)]
     pub(crate) claim: Option<u64>,
+    /// The issue its first planning or triage command names (spec #967, "The rail (page)").
+    #[serde(skip_serializing_if = "crate::saved::unsaved", default)]
+    pub(crate) command: Option<u64>,
 }
 
 impl Identity {
@@ -210,7 +213,7 @@ impl Identity {
                 let digits = rest.split(|c: char| !c.is_ascii_digit()).next()?;
                 digits.parse().ok()
             });
-        self.issue = from_branch.or(self.claim);
+        self.issue = from_branch.or(self.claim).or(self.command);
         let shown = branch.filter(|_| from_branch.is_none());
         let parts = [
             self.issue.map(|n| format!("#{n}")),

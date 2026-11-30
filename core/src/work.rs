@@ -54,6 +54,9 @@ pub struct Work {
     /// When it last entered `planning`: the files of a turn that started before then leave nothing.
     #[serde(skip_serializing_if = "crate::saved::unsaved", default)]
     planning_since: u64,
+    /// Whether Daniel typed a planning or triage command yet, whose issue is the session's third source.
+    #[serde(skip_serializing_if = "crate::saved::unsaved", default)]
+    commanded: bool,
     /// Its latest event's time.
     #[serde(skip_serializing_if = "crate::saved::unsaved", default)]
     last_at: Option<u64>,
@@ -85,15 +88,24 @@ impl Work {
         self.last_at = Some(self.last_at.unwrap_or_default().max(at));
     }
 
-    /// Daniel's or a wake-up's prompt at `at`.
-    pub(crate) fn prompt(&mut self, prompt: &str, at: u64) {
+    /// Daniel's or a wake-up's prompt at `at`. Returns the issue its session's first planning or triage command names,
+    /// on that command: the first issue number after its name (`/triage 935`, `/grilling #931`).
+    pub(crate) fn prompt(&mut self, prompt: &str, at: u64) -> Option<u64> {
         if self.phases.is_empty() {
             self.kind = slash_command(prompt).map(|c| without_plugin(c).into());
             self.start(Phase::Orienting, at);
         }
-        if let Some(command) = slash_command(prompt).filter(|c| is_name(c)) {
-            self.skill(command, at);
+        let command = slash_command(prompt).filter(|c| is_name(c))?;
+        if !self.skill(command, at) || std::mem::replace(&mut self.commanded, true) {
+            return None;
         }
+        let number = |word: &str| {
+            let word = word.strip_prefix('#').unwrap_or(word);
+            word.trim_end_matches(|c: char| c.is_ascii_punctuation())
+                .parse()
+                .ok()
+        };
+        prompt.split_whitespace().skip(1).find_map(number)
     }
 
     /// The session's own agent started a call of `tool` at `at`.
@@ -124,8 +136,8 @@ impl Work {
     }
 
     /// Skill or command `name` starts at `at`: a planning or triage one enters it, a helper keeps where it is, any
-    /// other leaves (spec #967, "Scope and session kinds").
-    fn skill(&mut self, name: &str, at: u64) {
+    /// other leaves (spec #967, "Scope and session kinds"). Returns whether it entered.
+    fn skill(&mut self, name: &str, at: u64) -> bool {
         let name = without_plugin(name);
         let enters = if name.starts_with("grill")
             || name.starts_with("brainstorm")
@@ -138,10 +150,11 @@ impl Work {
             if !["prototype", "research", "domain-modeling", "to-spec"].contains(&name) {
                 self.planning = None;
             }
-            return;
+            return false;
         };
         self.planning = Some(enters);
         self.planning_since = at;
+        true
     }
 
     /// The files of its turn that started at `started` were stored: one that is not Markdown leaves planning (spec
