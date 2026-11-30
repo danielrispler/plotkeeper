@@ -170,7 +170,13 @@ export const briefOf = (steps: BriefStep[], partial = false, extra: Partial<PrBr
   brief: { version: 1, pr: 334, head: "b".repeat(40), written_at: 1, stale: false, model: "opus", brief: brief(steps, extra) },
 });
 /**
- * Opens the brief from the tray, goes `next` steps on, and checks the panel and the map.
+ * Script text that opens a PR's brief through the brief's own open (its project, PR, chapter and full choice), not its tray row, so the
+ * tray's rows and what a row opens can change without breaking every brief fixture. A fixture of the tray itself still clicks the row.
+ */
+export const openBrief = (pr = 334, chapter = 0, full = false, project = "/w/plotkeeper") =>
+  `await (await import("./map-brief.js")).openBriefOf(${JSON.stringify(project)}, ${pr}, ${chapter}, ${full});`;
+/**
+ * Opens the brief, goes `next` steps on, and checks the panel and the map.
  * Chrome runs a snap for about 2 s of virtual time after the page loads and what is left unrun is silent, so a `quick` brief waits the least it can.
  */
 export const mapBrief = (view: BriefView, next: number, check = "", quick = false, pause = 500): Fixture => ({
@@ -182,9 +188,7 @@ export const mapBrief = (view: BriefView, next: number, check = "", quick = fals
       const calm = document.createElement("style");
       calm.textContent = "*, *::before, *::after { transition: none !important; animation: none !important; }";
       document.head.append(calm);
-      const tray = document.querySelector('#map-tray .tray-row[data-pr="334"]');
-      if (!tray) return log("snap:fail no tray row for the brief");
-      tray.click();
+      ${openBrief()}
       await wait(${quick ? 300 : 500});
       const panel = document.getElementById("map-brief");
       if (panel.hidden || !panel.classList.contains("open")) return log("snap:fail the brief did not open");

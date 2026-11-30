@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import type { BriefChapter, BriefFigure, BriefStep, BriefView, CatchUpStage, MapDiff, PrBrief, RatifyRow, StoredCatchUp } from "../../ui/types.ts";
 import type { Fixture } from "./base.ts";
 import { railFixtures } from "./rail-fixtures.ts";
-import { brief, briefOf, figure, mapBrief, mapOpened, mapState, runAt, step, storySteps } from "./fixtures-shared.ts";
+import { brief, briefOf, figure, mapBrief, mapOpened, mapState, openBrief, runAt, step, storySteps } from "./fixtures-shared.ts";
 
 const escBrief = `
       const before = document.querySelector(".brief-dots i.at") && [...document.querySelectorAll(".brief-dots i")].findIndex((d) => d.classList.contains("at"));
@@ -12,7 +12,7 @@ const escBrief = `
       await wait(200);
       if (!document.getElementById("map-brief").hidden) return log("snap:fail Esc did not close the brief");
       if (document.getElementById("map").hidden) return log("snap:fail Esc left the Map view with a brief open");
-      document.querySelector('#map-tray .tray-row[data-pr="334"]').click();
+      ${openBrief()}
       await wait(700);
       const after = [...document.querySelectorAll(".brief-dots i")].findIndex((d) => d.classList.contains("at"));
       if (after !== before) log("snap:fail the brief did not reopen at its step: " + before + " then " + after);`;
@@ -163,9 +163,9 @@ export const mapBriefSince = (): Fixture => ({
       if (!panel.querySelector(".brief-step")?.textContent.includes("A ready PR now brings its own brief to the map")) log("snap:fail Full brief did not open the full brief");
       panel.querySelector(".brief-leave").click();
       await wait(100);
-      document.querySelector('#map-tray .tray-row[data-pr="334"]').click();
+      ${openBrief()}
       await wait(400);
-      if (!panel.querySelector(".brief-since")) log("snap:fail the tray's first row no longer opens the story");`, true),
+      if (!panel.querySelector(".brief-since")) log("snap:fail opening the brief no longer plays the story");`, true),
   map_state: mapState({ fog: { shell: "thick", understanding: "thin" }, ready: [{ number: 334, title: "PR briefs on the map", head: "b".repeat(40), brief: { stale: false, writing: false, chapters: ["PR briefs on the map"], quiet: false, since: "The push since you read" } }] }),
   pr_brief: { __by: "full", values: { false: sinceView(), true: briefOf(storySteps()) } },
   pr_diff: {
@@ -847,7 +847,7 @@ export const mapBriefOverturn = (clipboard: "copies" | "refuses"): Fixture => ({
 /** A brief that takes a while to write (port decision Q5): the panel and the tray row say "Writing the brief…" and the map stays usable. */
 export const mapBriefWriting = (): Fixture => ({
   ...mapOpened(`
-      document.querySelector('#map-tray .tray-row[data-pr="334"]').click();
+      ${openBrief()}
       await wait(600);
       const panel = document.getElementById("map-brief");
       if (panel.hidden || !panel.textContent.includes("Writing the brief…")) return log("snap:fail the panel does not say the brief is being written");
