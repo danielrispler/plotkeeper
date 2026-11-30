@@ -30,7 +30,6 @@ let sendAsks = () => {};
 // What the page put on the clipboard, in order.
 /** @type {string[]} */
 const clipboard = [];
-// biome-ignore lint/suspicious/useAwait: a stand-in for an async API
 /** @type {any} */ (globalThis.navigator).clipboard = { writeText: async (text) => void clipboard.push(text) };
 globalThis.window = /** @type {any} */ ({
   addEventListener() {},
