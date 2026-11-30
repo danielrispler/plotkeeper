@@ -74,7 +74,7 @@ async function setup() {
   const state = (project) => ({ project, status: "loaded", source, from: "default-branch", pending: null, problems: [], reference: null, commit: null, note: null, user: { tiers: {}, positions: { hook: [300, 200] } }, fog: {}, ci: null, ready, ratify: [], runs: { paused: null, runs: [] }, stale: {}, stale_why: {}, catch_ups: {} });
   /** @type {any[][]} */
   const calls = [];
-  tauri(calls, (command, args) => (command === "map_state" ? state(args.project) : command === "pr_panel" ? answer({ number: args.number }) : command === "pr_ratify" ? []  : null));
+  tauri(calls, (command, args) => (command === "map_state" ? state(args.project) : command === "pr_panel" ? answer({ number: args.number }) : command === "pr_ratify" ? [] : command === "map_history" ? [{ commit: "2".repeat(40), short: "2222222", label: "Merge #8", fogged: false, brief: 8 }] : null));
   const page = /** @type {any} */ (globalThis.window);
   Object.assign(page, { addEventListener() {}, innerWidth: 1900, setTimeout, clearTimeout });
   page.__TAURI__.event = { listen: async () => () => {} };
@@ -91,6 +91,7 @@ async function setup() {
   return { calls, later, asked, els, ready };
 }
 let env;
+const find = (node) => [node, ...(node.childNodes ?? []).flatMap(find)];
 const environment = () => (env ??= setup());
 
 test("openPrPanel opens the PR panel once the project's map is drawn, and plays the chapter it is given, and none without", async () => {
@@ -123,9 +124,9 @@ test("openPrPanel opens the PR panel once the project's map is drawn, and plays 
 
 // Every way into a PR opens its panel (#964): the rail's row and the session row's mark, after a project switch, wait for the map's draw; a
 // tray row opens it; a part sheet's chapter opens it and plays that chapter.
-test("each way into a brief opens the PR panel, the rail's after the map's draw and a part sheet's chapter playing", async () => {
+test("each way into a brief opens the PR panel: the rail's after the map's draw, a tray row and a part sheet's chapter playing", async () => {
   const { calls, later, asked, els, ready } = await environment();
-  const { openMap } = await import("../../dist/map.js");
+  const { openMap, currentMap } = await import("../../dist/map.js");
   const { panelShown, showPanel } = await import("../../dist/panel.js");
   const { openBriefOnMap } = await import("../../dist/rail-brief.js");
   openMap("/p");
@@ -156,14 +157,33 @@ test("each way into a brief opens the PR panel, the rail's after the map's draw 
   const { sheetCard, startMapSheet } = await import("../../dist/map-sheet.js");
   const { openPrPanel } = await import("../../dist/pr-panel.js");
   startMapSheet({ besideSheet() {}, panelShown, headline: () => null, show() {}, openPrPanel });
-  const { currentMap } = await import("../../dist/map.js");
   const now = /** @type {any} */ (currentMap());
   const hook = now.doc.parts[0];
   const withFog = { ...now, state: { ...now.state, catch_ups: { hook: { kind: "chapter", pr: 7, chapter: 2 } }, user: { ...now.state.user, fog: { parts: { hook: [{ commit: "1".repeat(40), strength: "thin", pr: 7, why: ["paths"] }] } } }, fog: { hook: "thin" } } };
   const { card } = sheetCard(withFog, hook);
-  const find = (node) => [node, ...(node.childNodes ?? []).flatMap(find)];
   /** @type {any} */ (find(card).find((each) => (each.className ?? "").split(" ").includes("sheet-catch-up"))).listeners.click();
   await later();
   assert.deepEqual(panelShown(), { kind: "pr", project: "/r", number: 7 });
   assert.deepEqual(asked("pr_brief"), [{ project: "/r", number: 7, full: true }]);
+});
+
+test("the history strip's Brief on a merged PR opens its PR panel, playing no chapter", async () => {
+  const { calls, later, asked } = await environment();
+  const { currentMap } = await import("../../dist/map.js");
+  const { panelShown, showPanel } = await import("../../dist/panel.js");
+  // The history strip's Brief, on a merged PR: the panel opens, and no chapter plays.
+  showPanel(null);
+  calls.length = 0;
+  const { startMapHistory, drawStrip } = await import("../../dist/map-history.js");
+  const { openPrPanel: open } = await import("../../dist/pr-panel.js");
+  startMapHistory({ openPrPanel: open });
+  const slot = new El("div");
+  // The first draw reads the history and keeps it; the second draws its rows.
+  drawStrip(/** @type {any} */ (currentMap()), "hook", slot);
+  await later();
+  drawStrip(/** @type {any} */ (currentMap()), "hook", slot);
+  /** @type {any} */ (find(slot).find((each) => (each.className ?? "").split(" ").includes("hist-brief"))).listeners.click();
+  await later();
+  assert.deepEqual(panelShown(), { kind: "pr", project: "/r", number: 8 });
+  assert.deepEqual(asked("pr_brief"), [], "the strip plays no chapter");
 });
