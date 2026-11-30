@@ -32,7 +32,7 @@ plotkeeper is a Rust server (`server/`) that serves the TypeScript page (`ui/`) 
 
 Before handing off a change, run `npm ci` once, then `npm run check` from the repository's root; it needs `cargo nextest` (`brew install cargo-nextest`) and `cargo machete` (`cargo install --locked cargo-machete`). It builds the UI first, which the server embeds, then runs the checks that `.github/workflows/studio.yml` splits between its `rust` and `static` jobs. It leaves out the snap fixtures, which `.github/workflows/snap.yml` renders in Chrome in two shard jobs (`npm run snap:all -- --shard=<i>/2`), only when `ui/`, `scripts/snap/`, `system-map.json` or the build's inputs change.
 
-A PR that changes what a README picture shows runs `npm run snap:readme` (Chrome and `ffmpeg`) and commits the pictures it writes into `docs/studio/assets/readme/`. That includes a map edit that adds, removes or renames a top-level part, zone or actor, or changes its caption. Keep `turn.png` and `where-we-were.png`: npm's 0.6.0 page loads them from `main` until the next release, and #907 deletes them.
+A PR that changes what a README picture shows runs `npm run snap:readme` (Chrome and `ffmpeg`) and commits the pictures it writes into `docs/studio/assets/readme/`. That includes a map edit that adds, removes or renames a top-level part, zone or actor, or changes its caption.
 
 plotkeeper embeds `dist/` when it is built, so a merged change reaches Daniel's running plotkeeper only after a rebuild. After merging a change to it, tell him to stop plotkeeper (Ctrl+C) and run `npm run start` from the main checkout: it builds the page, the hook and the server, installs `plotkeeper` and starts it.
 
