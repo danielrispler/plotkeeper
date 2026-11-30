@@ -19,7 +19,7 @@
 
 import { logStop } from "./stop-rules.js";
 import { age, cut, element, failure, hint, invoke, pageStore, pressable, text } from "./dom.js";
-import { currentMap, lawMark, onDraw, onPlateClick, onZoneClick, openZone, openZones, reloadMap, registerLayer, syncSide, type MapView } from "./map.js";
+import { currentMap, lawMark, nameIn, onDraw, onPlateClick, onZoneClick, openZone, openZones, reloadMap, registerLayer, syncSide, type MapView } from "./map.js";
 import { zoneSheetCard } from "./map-zone-sheet.js";
 import { openDrawer } from "./map-drawer.js";
 import { drawStrip } from "./map-history.js";
@@ -352,7 +352,7 @@ function lawsBody(view: MapView, part: string, sheet: Sheet, unratified: Unratif
 // "Talks to" (spec #473): every link at either end, its arrow, other end, kind and reason; an unratified one carries its accept and overturn.
 function talksRows(view: MapView, part: string, unratified: Unratified, explain: boolean): HTMLElement[] {
   const ratified = () => void reloadMap().catch(failure("map_state"));
-  const nameOf = (id: string) => view.doc.parts.find((p) => p.id === id)?.name ?? view.doc.actors.find((a) => a.id === id)?.name ?? id;
+  const nameOf = (id: string) => nameIn(view, id);
   const pending = new Map(unratified.links.map((link) => [link.id, sheetLinkItem(link, link.pr)]));
   const talks = talksTo(part, view.doc.links, nameOf);
   const rows = talks.map((talk) => {

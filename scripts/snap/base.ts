@@ -82,7 +82,7 @@ export const base = {
   open: noSelection,
   pr_brief: null,
   pr_brief_stored: null,
-  pr_panel: { number: 0, title: "", branch: null, head: "", merged: false, brief_head: null, chapters_read: [], since_chapters: [], map_counts: null, files: [] },
+  pr_panel: { number: 0, title: "", branch: null, head: "", merged: false, brief_head: null, chapters_read: [], since_chapters: [], map_changes: null, files: [] },
   part_catch_up: null,
   pr_diff: { commit: "", short: "", label: "", url: null, files: [] },
   pre_flight_issues: [{ number: 394, title: "Studio: pre-flight — predicted parts, and the brief's expected-against-touched line" }],

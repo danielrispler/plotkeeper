@@ -43,7 +43,7 @@ const readmeBrief = (): Fixture => {
   };
   const answer: PrPanel = {
     number: pr, title: "Zones: a part group that opens in place", branch: "issue-848-zones", head: "b".repeat(40), merged: false, brief_head: "b".repeat(40), chapters_read: [], since_chapters: [],
-    map_counts: { parts_added: 0, parts_removed: 0, parts_edited: 3, zones_added: 1, zones_removed: 0, zones_edited: 0, actors_added: 0, actors_removed: 0, links_added: 0, links_removed: 0, laws_added: 0, laws_removed: 0, unmarked: 0, lit: ["server", "install", "map-briefs-runs"] },
+    map_changes: "3 parts edited, 1 zone added.",
     files: [{ path: "map.json", added: 24, removed: 6 }, { path: "ui/map-zones.ts", added: 96, removed: 12 }, { path: "server/src/map.rs", added: 41, removed: 9 }],
   };
   const sessions = readmeSessions();

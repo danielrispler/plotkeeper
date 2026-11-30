@@ -13,10 +13,9 @@ const stored = (brief = {}, extra = {}) => ({
   partial: false,
   brief: { version: 1, pr: 955, head: "h2", written_at: 1, stale: false, model: "opus", brief: { title: "T", overview: [], chapters: three, also: [], unseen: [], decisions: [], flags: [], ...brief }, ...extra },
 });
-const answer = (extra = {}) => ({ number: 955, title: "Windows prep", branch: "issue-937-windows", head: "abcdef0123456789", merged: false, brief_head: "h2", chapters_read: [], since_chapters: [], map_counts: null, files: [], ...extra });
+const answer = (extra = {}) => ({ number: 955, title: "Windows prep", branch: "issue-937-windows", head: "abcdef0123456789", merged: false, brief_head: "h2", chapters_read: [], since_chapters: [], map_changes: null, files: [], ...extra });
 const names = { hook: "Hook", server: "Server", platform: "Platform", keys: "API keys" };
 const nameOf = (id) => names[id] ?? id;
-const counts = (extra = {}) => ({ parts_added: 0, parts_removed: 0, parts_edited: 0, zones_added: 0, zones_removed: 0, zones_edited: 0, actors_added: 0, actors_removed: 0, links_added: 0, links_removed: 0, laws_added: 0, laws_removed: 0, unmarked: 0, lit: [], ...extra });
 const decided = (id, status) => ({ pr: 955, kind: "decision", id, text: id, change: "added", status, detail: null });
 // `info`: the ready PR's brief info from the map's state, null once merged; `briefs`: whether `claude` writes briefs; `asking`: the
 // panel asked for a write the map has not shown yet.
@@ -39,9 +38,8 @@ const cases = [
   ["no since story: no What's new", {}, (got) => got.whatsNew, []],
   ["a since story of one chapter: one What's new entry", { panel: answer({ since_chapters: ["Keys now go over rustls"] }) }, (got) => got.whatsNew, [{ index: 0, title: "Keys now go over rustls", playing: false }]],
   ["a since story of two chapters: one entry each, the one playing marked", { panel: answer({ since_chapters: ["Names", "Keys"] }), playing: { chapter: 1, since: true } }, (got) => [got.whatsNew, got.chapters.some((c) => c.playing)], [[{ index: 0, title: "Names", playing: false }, { index: 1, title: "Keys", playing: true }], false]],
-  ["a short brief: its one chapter of one step, and the Map changes line", { brief: stored({ chapters: [chapter("The map in this PR", step("Now", ["hook"]))] }, { short: true }), panel: answer({ map_counts: counts({ parts_edited: 2, links_added: 1, unmarked: 1, lit: ["hook"] }) }) }, (got) => [got.chapters.map((c) => [c.title, c.steps]), got.read, got.map], [[["The map in this PR", "1 step"]], "0 of 1 read", "2 parts edited, 1 link added, 1 other change"]],
+  ["a short brief: its one chapter of one step, and the Map changes line", { brief: stored({ chapters: [chapter("The map in this PR", step("Now", ["hook"]))] }, { short: true }), panel: answer({ map_changes: "2 parts edited, 1 link added, and 1 change with no mark on the map." }) }, (got) => [got.chapters.map((c) => [c.title, c.steps]), got.read, got.map], [[["The map in this PR", "1 step"]], "0 of 1 read", "2 parts edited, 1 link added, and 1 change with no mark on the map."]],
   ["a PR that changed no map says so", {}, (got) => got.map, "The map did not change."],
-  ["each map count by kind, the ones at zero left out", { panel: answer({ map_counts: counts({ parts_added: 1, parts_removed: 2, zones_added: 1, zones_edited: 1, actors_removed: 1, links_removed: 3, laws_added: 1, laws_removed: 1 }) }) }, (got) => got.map, "1 part added, 2 parts removed, 1 zone added, 1 zone edited, 1 actor removed, 3 links removed, 1 law added, 1 law removed"],
   ["no Also touched: none", {}, (got) => got.also, { groups: [], lines: [] }],
   ["Also touched: the groups by kind, and an older brief's lines", { brief: stored({ also: [{ part: "hook", line: "A wording change.", flags: [] }], also_groups: [{ kind: "docs", files: [{ path: "docs/a.md", lines: 3 }], lines: 3 }] }) }, (got) => [got.also.groups.map((g) => [g.name, g.counts, g.paths]), got.also.lines], [[["Docs", "1 file · 3 lines", ["docs/a.md"]]], ["A wording change."]]],
   ["decisions: ratified, not yet, and flagged; one Ratify does not offer shows no status; only one Ratify shows opens it", { brief: stored({ decisions: [{ id: "d1", text: "Read names lossily", flags: [] }, { id: "d2", text: "rustls everywhere", flags: ["claim check: no quote", "not confirmed from the facts"] }, { id: null, text: "Kept the old gate", flags: [] }] }), rows: [decided("d1", "ratified"), decided("d2", "not-yet")] }, (got) => got.decisions, [
@@ -58,15 +56,15 @@ const cases = [
   ["Ratify: no stored brief offers none", { brief: null, panel: answer({ brief_head: null }), rows: [{ ...decided("d1", "not-yet"), kind: "part" }] }, (got) => got.ratify?.offered, false],
   ["Ratify playing alone is marked, and no chapter is", { rows: [decided("d2", "not-yet")], playing: { chapter: -1, since: false } }, (got) => [got.ratify, got.chapters.some((c) => c.playing)], [{ offered: true, playing: true }, false]],
   ["All files: each with its lines, a binary one says so, and the total", { panel: answer({ files: [{ path: "server/src/hook.rs", added: 18, removed: 6 }, { path: "docs/logo.png", added: null, removed: null }, { path: "ui/map.ts", added: 0, removed: 4 }] }) }, (got) => got.files, { total: "3 files · +18 −10", rows: [{ path: "server/src/hook.rs", lines: "+18 −6" }, { path: "docs/logo.png", lines: "binary" }, { path: "ui/map.ts", lines: "+0 −4" }] }],
-  ["a current brief has nothing to wait on, and its chapters play through the brief's own open", { info: info({ chapters: titles }) }, (got) => [got.wait, got.stored], [null, false]],
+  ["a current brief has nothing to wait on", { info: info({ chapters: titles }) }, (got) => got.wait, null],
   ["a merged PR with no brief says none is stored", { brief: null, panel: answer({ merged: true, branch: null, brief_head: null }) }, (got) => got.wait, { kind: "none", line: "No brief is stored for this PR." }],
   ["writing, none stored: the waiting card, no chapters", { brief: null, panel: answer({ brief_head: null }), info: info({ writing: true, asked: true }) }, (got) => [got.wait, got.chapters, got.next], [{ kind: "writing", line: "Writing the brief…" }, [], null]],
   ["a write the panel asked for waits before the map says so, past a failure", { brief: null, panel: answer({ brief_head: null }), info: info({ failed: true }), asking: true }, (got) => got.wait, { kind: "writing", line: "Writing the brief…" }],
-  ["stale, rewritten: the waiting card, the stored chapters readable beside it as stored", { panel: answer({ chapters_read: [0] }), info: info({ stale: true, writing: true, chapters: titles }) }, (got) => [got.wait, got.chapters.map((c) => [c.title, c.read]), got.next, got.stored], [{ kind: "writing", line: "Writing the brief again for the newest push…" }, [["Hook reads names as text", true], ["Linux code named Linux", false], ["Keys over rustls", false]], { chapter: 1, label: "Continue reading" }, true]],
+  ["stale, rewritten: the waiting card, the stored chapters readable beside it", { panel: answer({ chapters_read: [0] }), info: info({ stale: true, writing: true, chapters: titles }) }, (got) => [got.wait, got.chapters.map((c) => [c.title, c.read]), got.next], [{ kind: "writing", line: "Writing the brief again for the newest push…" }, [["Hook reads names as text", true], ["Linux code named Linux", false], ["Keys over rustls", false]], { chapter: 1, label: "Continue reading" }]],
   ["failed, none stored: it says so, to try again", { brief: null, panel: answer({ brief_head: null }), info: info({ failed: true }) }, (got) => [got.wait, got.chapters], [{ kind: "failed", line: "The brief could not be written." }, []]],
-  ["failed for a newer push: it says so, the older brief readable as stored", { info: info({ stale: true, failed: true, chapters: titles }) }, (got) => [got.wait, got.chapters.length, got.stored], [{ kind: "failed", line: "The brief could not be written for the newest push; the one below is of an older push." }, 3, true]],
-  ["no claude, none stored: briefs need Claude, its files and Map changes still shown", { brief: null, briefs: false, panel: answer({ brief_head: null, files: [{ path: "a.rs", added: 1, removed: 0 }], map_counts: counts({ parts_edited: 1 }) }), info: info() }, (got) => [got.wait, got.files.total, got.map], [{ kind: "needs-claude", line: "PR briefs need Claude: they are written by `claude`, which was not found." }, "1 file · +1 −0", "1 part edited"]],
-  ["no claude, stale: the stored brief opens as stored, marked behind", { briefs: false, info: info({ stale: true, chapters: titles }) }, (got) => [got.wait, got.chapters.length, got.stored], [{ kind: "behind", line: "This brief is of an older push; PR briefs need Claude to write it again." }, 3, true]],
+  ["failed for a newer push: it says so, the older brief readable", { info: info({ stale: true, failed: true, chapters: titles }) }, (got) => [got.wait, got.chapters.length], [{ kind: "failed", line: "The brief could not be written for the newest push; the one below is of an older push." }, 3]],
+  ["no claude, none stored: briefs need Claude, its files and Map changes still shown", { brief: null, briefs: false, panel: answer({ brief_head: null, files: [{ path: "a.rs", added: 1, removed: 0 }], map_changes: "1 part edited." }), info: info() }, (got) => [got.wait, got.files.total, got.map], [{ kind: "needs-claude", line: "PR briefs need Claude: they are written by `claude`, which was not found." }, "1 file · +1 −0", "1 part edited."]],
+  ["no claude, stale: the stored brief readable, marked behind", { briefs: false, info: info({ stale: true, chapters: titles }) }, (got) => [got.wait, got.chapters.length], [{ kind: "behind", line: "This brief is of an older push; PR briefs need Claude to write it again." }, 3]],
   ["a quiet PR has no brief, and says why", { brief: null, panel: answer({ brief_head: null }), info: info({ quiet: true }) }, (got) => got.wait, { kind: "none", line: "Nothing you track changed in this PR, so it has no brief." }],
   ["no stored brief: no chapters and nothing to continue, its files and map still shown", { brief: null, panel: answer({ brief_head: null, files: [{ path: "a.rs", added: 1, removed: 0 }] }) }, (got) => [got.chapters, got.read, got.next, got.decisions, got.files.total], [[], null, null, [], "1 file · +1 −0"]],
 ];
@@ -135,9 +133,11 @@ const page = (async () => {
   };
   const { openMap, startMap } = await import("../../dist/map.js");
   const { startPanel, panelShown } = await import("../../dist/panel.js");
-  const { openPrPanel, prPanelIn } = await import("../../dist/pr-panel.js");
+  const { followProject, openPrPanel, prPanelIn } = await import("../../dist/pr-panel.js");
   startPanel({ history() {}, diff() {}, log: async () => {}, deselect() {}, pr: prPanelIn });
-  startMap({ selectedProject: () => null, removeProject() {}, shown() {}, select() {}, history() {} });
+  // A project switch closes a PR panel of the project left, as `main.ts` wires it.
+  const { shownProject } = await import("../../dist/map.js");
+  startMap({ selectedProject: () => null, removeProject() {}, shown: () => followProject(shownProject()), select() {}, history() {} });
   const { startMapTray } = await import("../../dist/map-tray.js");
   startMapTray();
   // A brief played on the page paints the sessions' badges, of which there are none.
@@ -171,76 +171,80 @@ test("openPrPanel opens the PR panel once the project's map is drawn, and plays 
   await later();
   assert.deepEqual(panelShown(), { kind: "pr", project: "/q", number: 9 });
   assert.deepEqual(asked("pr_brief"), [{ project: "/q", number: 9, full: true }]);
+
+  // A PR waiting for a map that is not drawn is dropped when another project is shown: it never opens later by surprise.
+  calls.length = 0;
+  openPrPanel("/v", 20, 1);
+  openMap("/w");
+  await later();
+  openMap("/v");
+  await later();
+  assert.equal(panelShown(), null, "the PR left behind does not open");
+  assert.deepEqual(asked("pr_brief"), [], "nor does its chapter play");
 });
 
-// Every way into a PR opens its panel (#964): the rail's row and the session row's mark, after a project switch, wait for the map's draw; a
-// tray row opens it; a part sheet's chapter opens it and plays that chapter.
-test("each way into a brief opens the PR panel: the rail's after the map's draw, a tray row and a part sheet's chapter playing", async () => {
-  await page;
-  reply = answers;
-  const ready = trayReady;
-  const { openMap, currentMap } = await import("../../dist/map.js");
-  const { panelShown, showPanel } = await import("../../dist/panel.js");
-  const { openBriefOnMap } = await import("../../dist/rail-brief.js");
-  openMap("/p");
-  await later();
-  showPanel(null);
-
-  // The rail: the other project's map is not drawn yet, so nothing is open until it is.
-  calls.length = 0;
-  openBriefOnMap("/r", 5);
-  assert.equal(panelShown(), null, "nothing opens before the map is drawn");
-  await later();
-  assert.deepEqual(panelShown(), { kind: "pr", project: "/r", number: 5 });
-  assert.deepEqual(asked("pr_brief"), [], "the rail plays no chapter");
-
-  // The tray's row.
-  showPanel(null);
-  ready.push({ number: 6, title: "Fog", head: "a".repeat(40), brief: { stale: false, writing: false, chapters: ["Fog"], quiet: false } });
-  calls.length = 0;
-  openMap("/r");
-  await later();
-  /** @type {any} */ (els.get("map-tray").querySelectorAll(".tray-row")[0]).listeners.click();
-  await later();
-  assert.deepEqual(panelShown(), { kind: "pr", project: "/r", number: 6 });
-
-  // A part sheet's chapter: the panel opens and the chapter plays, past a since story.
-  showPanel(null);
-  calls.length = 0;
-  const { sheetCard, startMapSheet } = await import("../../dist/map-sheet.js");
-  const { openPrPanel } = await import("../../dist/pr-panel.js");
-  startMapSheet({ besideSheet() {}, panelShown, headline: () => null, show() {}, openPrPanel });
-  const now = /** @type {any} */ (currentMap());
-  const hook = now.doc.parts[0];
-  const withFog = { ...now, state: { ...now.state, catch_ups: { hook: { kind: "chapter", pr: 7, chapter: 2 } }, user: { ...now.state.user, fog: { parts: { hook: [{ commit: "1".repeat(40), strength: "thin", pr: 7, why: ["paths"] }] } } }, fog: { hook: "thin" } } };
-  const { card } = sheetCard(withFog, hook);
+// Every way into a PR opens its panel (#964), each a row: the map shown first (`start`), the press (`act`), the panel open right after it
+// (`now`, when checked), then the panel, the briefs `pr_brief` was asked for, and the chapter playing. A brief is stored for every PR
+// (`replies` adds to it), so a way in that played one by mistake would show. The rail's row (and the session row's
+// mark, the same open) waits for another project's map to draw; a part sheet's chapter plays that chapter, a stale brief's as stored, so
+// only the panel's own rewrite is asked for and nothing waits on it.
+const sheetChapter = (tools, pr, chapter) => {
+  const now = /** @type {any} */ (tools.currentMap());
+  const withFog = { ...now, state: { ...now.state, catch_ups: { hook: { kind: "chapter", pr, chapter } }, user: { ...now.state.user, fog: { parts: { hook: [{ commit: "1".repeat(40), strength: "thin", pr, why: ["paths"] }] } } }, fog: { hook: "thin" } } };
+  const { card } = tools.sheetCard(withFog, now.doc.parts[0]);
   /** @type {any} */ (find(card).find((each) => (each.className ?? "").split(" ").includes("sheet-catch-up"))).listeners.click();
-  await later();
-  assert.deepEqual(panelShown(), { kind: "pr", project: "/r", number: 7 });
-  assert.deepEqual(asked("pr_brief"), [{ project: "/r", number: 7, full: true }]);
-});
-
-test("the history strip's Brief on a merged PR opens its PR panel, playing no chapter", async () => {
+};
+const staleReady = [{ number: 7, title: "Windows prep", head: "h3", branch: "issue-937-windows", brief: info({ stale: true, chapters: titles }) }];
+/** @type {{ name: string, start: string, ready?: any[], replies?: Record<string, unknown>, act: (tools: any) => unknown, now?: unknown, panel: unknown, briefs: unknown[], playing: unknown }[]} */
+const waysIn = [
+  { name: "the rail's row, after the map's draw", start: "/p", act: (tools) => tools.openBriefOnMap("/r", 5), now: null, panel: { kind: "pr", project: "/r", number: 5 }, briefs: [], playing: null },
+  { name: "a tray row", start: "/r", ready: [{ number: 6, title: "Fog", head: "a".repeat(40), brief: info({ chapters: ["Fog"] }) }], act: () => /** @type {any} */ (els.get("map-tray").querySelectorAll(".tray-row")[0]).listeners.click(), panel: { kind: "pr", project: "/r", number: 6 }, briefs: [], playing: null },
+  { name: "a part sheet's chapter plays it, past a since story", start: "/r", act: (tools) => sheetChapter(tools, 7, 2), panel: { kind: "pr", project: "/r", number: 7 }, briefs: [{ project: "/r", number: 7, full: true }], playing: { pr: 7, chapter: 2 } },
+  { name: "a part sheet's chapter of a stale brief plays it as stored", start: "/r", ready: staleReady, replies: { pr_brief: { writing: true } }, act: (tools) => sheetChapter(tools, 7, 2), panel: { kind: "pr", project: "/r", number: 7 }, briefs: [{ project: "/r", number: 7, full: true }], playing: { pr: 7, chapter: 2 } },
+  { name: "the history strip's Brief on a merged PR, playing no chapter", start: "/r", act: async (tools) => {
+    const slot = new El("div");
+    // The first draw reads the history and keeps it; the second draws its rows.
+    tools.drawStrip(tools.currentMap(), "hook", slot);
+    await later();
+    tools.drawStrip(tools.currentMap(), "hook", slot);
+    /** @type {any} */ (find(slot).find((each) => (each.className ?? "").split(" ").includes("hist-brief"))).listeners.click();
+  }, panel: { kind: "pr", project: "/r", number: 8 }, briefs: [], playing: null },
+];
+const ways = (async () => {
   await page;
-  reply = answers;
+  const { panelShown } = await import("../../dist/panel.js");
+  const { openPrPanel } = await import("../../dist/pr-panel.js");
+  const { sheetCard, startMapSheet } = await import("../../dist/map-sheet.js");
+  const { drawStrip, startMapHistory } = await import("../../dist/map-history.js");
+  startMapSheet({ besideSheet() {}, panelShown, headline: () => null, show() {}, openPrPanel });
+  startMapHistory({ openPrPanel });
   const { currentMap } = await import("../../dist/map.js");
-  const { panelShown, showPanel } = await import("../../dist/panel.js");
-  // The history strip's Brief, on a merged PR: the panel opens, and no chapter plays.
-  showPanel(null);
-  calls.length = 0;
-  const { startMapHistory, drawStrip } = await import("../../dist/map-history.js");
-  const { openPrPanel: open } = await import("../../dist/pr-panel.js");
-  startMapHistory({ openPrPanel: open });
-  const slot = new El("div");
-  // The first draw reads the history and keeps it; the second draws its rows.
-  drawStrip(/** @type {any} */ (currentMap()), "hook", slot);
-  await later();
-  drawStrip(/** @type {any} */ (currentMap()), "hook", slot);
-  /** @type {any} */ (find(slot).find((each) => (each.className ?? "").split(" ").includes("hist-brief"))).listeners.click();
-  await later();
-  assert.deepEqual(panelShown(), { kind: "pr", project: "/r", number: 8 });
-  assert.deepEqual(asked("pr_brief"), [], "the strip plays no chapter");
-});
+  const { openBriefOnMap } = await import("../../dist/rail-brief.js");
+  return { sheetCard, drawStrip, currentMap, openBriefOnMap };
+})();
+for (const way of waysIn) {
+  test(`each way into a brief opens the PR panel: ${way.name}`, async () => {
+    const tools = await ways;
+    const { openMap, panelShown } = await page;
+    const { showPanel } = await import("../../dist/panel.js");
+    const { player } = await import("../../dist/map-brief-player.js");
+    trayReady.splice(0, trayReady.length, ...(way.ready ?? []));
+    const replies = { pr_brief: stored(), pr_brief_stored: stored(), ...way.replies };
+    reply = (command, args) => replies[command] ?? answers(command, args);
+    openMap(way.start);
+    await later();
+    showPanel(null);
+    calls.length = 0;
+    await way.act(tools);
+    if ("now" in way) assert.deepEqual(panelShown(), way.now, "nothing opens before the map is drawn");
+    await later();
+    assert.deepEqual(panelShown(), way.panel);
+    assert.deepEqual(asked("pr_brief"), way.briefs);
+    const playing = player.current();
+    assert.deepEqual(playing && { pr: playing.pr, chapter: playing.chapter }, way.playing);
+    player.close();
+  });
+}
 
 // #962: opening a PR with no brief stored writes it, and the panel's chapters section shows the waiting card; when the brief lands
 // (`map-landed`) the panel fills in with its chapters, and nothing plays.
@@ -283,7 +287,9 @@ test("Try again on a failed write writes it again and moves the focus to the Cha
   const { openMap, openPrPanel, box } = await page;
   let failed = false;
   reply = (command, args) => {
-    if (command === "map_state") return state(args.project, [{ number: 14, title: "Keys", head: "h3", branch: "keys", brief: info(failed ? { failed: true } : { writing: true }) }]);
+    // Try again's write is claimed before it is answered, as the server does: the map's state says it is written.
+    const again = asked("pr_brief").length > 0;
+    if (command === "map_state") return state(args.project, [{ number: 14, title: "Keys", head: "h3", branch: "keys", brief: info(failed && !again ? { failed: true } : { writing: true, asked: again }) }]);
     if (command === "pr_panel") return answer({ number: 14, brief_head: null });
     if (command === "pr_brief") return { writing: true };
     if (command === "pr_ratify") return [];
@@ -313,6 +319,35 @@ test("Try again on a failed write writes it again and moves the focus to the Cha
   assert.equal(heading.getAttribute("tabindex"), "-1", "the heading takes the focus without joining the tab order");
 });
 
+// #962: a write that fails at once can reach the map before the open's answer does; the panel's state follows the map's state read after
+// that answer, so the failure shows, not a waiting card for a write that ended.
+test("a write that fails before the open's answer comes shows the failure, not the waiting card", async () => {
+  const { openMap, openPrPanel, box } = await page;
+  let failed = false;
+  /** @type {(value: unknown) => void} */
+  let answerBrief = () => {};
+  const answered = new Promise((done) => (answerBrief = done));
+  reply = (command, args) => {
+    if (command === "map_state") return state(args.project, [{ number: 22, title: "Keys", head: "h4", branch: "keys", brief: info(failed ? { failed: true } : {}) }]);
+    if (command === "pr_panel") return answer({ number: 22, brief_head: null });
+    if (command === "pr_brief") return answered;
+    if (command === "pr_ratify") return [];
+    return null;
+  };
+  openMap("/x");
+  await later();
+  openPrPanel("/x", 22);
+  await later();
+  assert.ok(box().querySelector(".brief-writing"), "the panel waits on the write it asked for");
+  failed = true;
+  for (const run of heard["map-landed"] ?? []) run({ payload: "/x" });
+  await later();
+  answerBrief({ writing: true });
+  await later();
+  assert.ok(box().querySelector(".pr-retry"), "the failure shows, with Try again");
+  assert.equal(box().querySelector(".brief-writing"), null, "no waiting card over the failed write");
+});
+
 // #963: Map changes' Ratify and a decision's press play the Ratify step alone from the stored brief, writing nothing, the panel staying
 // open beside it; a ratified decision is not pressable. When the brief closes the panel reads the PR again, for the decisions' status.
 test("Map changes' Ratify and a decision play Ratify alone from the stored brief, writing nothing, and the panel reads the PR again after", async () => {
@@ -322,7 +357,7 @@ test("Map changes' Ratify and a decision play Ratify alone from the stored brief
   const decisions = [{ id: "d1", text: "Read names lossily", flags: [] }, { id: "d2", text: "rustls everywhere", flags: [] }];
   reply = (command, args) => {
     if (command === "map_state") return state(args.project, [{ number: 16, title: "Windows prep", head: "h2", branch: "issue-937-windows", brief: info({ chapters: titles }) }]);
-    if (command === "pr_panel") return answer({ number: 16, map_counts: counts({ parts_edited: 1 }) });
+    if (command === "pr_panel") return answer({ number: 16, map_changes: "1 part edited." });
     if (command === "pr_brief_stored") return stored({ decisions });
     if (command === "pr_ratify") return [decided("d1", "ratified"), decided("d2", "not-yet")];
     return null;

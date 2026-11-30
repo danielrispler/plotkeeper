@@ -691,15 +691,6 @@ export type StaleBase = { laws: string[]; links: string[]; flows: string[]; path
 export type BriefView = { brief: StoredBrief; partial: boolean; expected?: Expected; stale_base?: StaleBase; since?: string };
 /** What `pr_brief` answers: the brief, or that its write has started (it comes through `map-landed`). */
 export type BriefOpened = BriefView | { writing: true };
-/**
- * What a PR's Map diff marks, per kind, and the map changes it draws no mark for (`unmarked`), as the short brief counts them (`MapCounts` in
- * `understanding/src/pr_brief/short.rs`); `lit`: the parts and actors the marks are on, sorted.
- */
-export type MapCounts = {
-  parts_added: number; parts_removed: number; parts_edited: number; zones_added: number; zones_removed: number; zones_edited: number;
-  actors_added: number; actors_removed: number; links_added: number; links_removed: number; laws_added: number; laws_removed: number;
-  unmarked: number; lit: string[];
-};
 /** A file a PR changed, with its lines added and removed; null of both for a binary file. */
 export type ChangedFile = { path: string; added: number | null; removed: number | null };
 /**
@@ -707,11 +698,12 @@ export type ChangedFile = { path: string; added: number | null; removed: number 
  * merged PR. `branch`: null once merged. `head`: the PR's head while open, its squash commit on the default branch once merged. `brief_head`: the
  * latest stored brief's head, stale or not, null with none stored; `chapters_read`: the indices of its chapters read to their end at that head.
  * `since_chapters`: the chapter titles of the "Since you read" story stored for the open PR's head (the story's own title for a single one), empty
- * when there is none. `map_counts`: null when the map did not change. `files`: every file the PR changed, uncapped.
+ * when there is none. `map_changes`: what the PR's Map diff marks, in the short brief's words (`MapCounts::sentence`), null when the map did
+ * not change. `files`: every file the PR changed, uncapped.
  */
 export type PrPanel = {
   number: number; title: string; branch: string | null; head: string; merged: boolean; brief_head: string | null; chapters_read: number[];
-  since_chapters: string[]; map_counts: MapCounts | null; files: ChangedFile[];
+  since_chapters: string[]; map_changes: string | null; files: ChangedFile[];
 };
 export type Fog = "thin" | "thick";
 // What a finished run of the default branch's CI says of the laws: `unknown` (nothing to read), `passed`, `broken` (a test that backs a

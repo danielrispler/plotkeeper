@@ -732,6 +732,39 @@ fn an_open_marks_its_write_asked_until_it_ends_and_asks_for_a_write_ahead_it_mee
     assert_eq!(tray(8), None);
 }
 
+/// A lookup that holds a PR's claim when Daniel opens it answers the open "writing" (`open_in_background`); when the lookup then writes
+/// no brief (it keeps the PR as it was, or only marks its brief stale), the open's own write starts, so the open never waits on a write that
+/// is not coming. Every end the page must hear of is told (`map-landed`): a changed brief, and an open that was waiting.
+#[test]
+fn a_lookup_that_writes_nothing_while_an_open_waits_on_it_starts_the_opens_write() {
+    // The lookup's outcome, whether an open came while it held the claim, then whether the open's write started and the page was told.
+    let rows = [
+        (Did::Kept, false, (false, false)),
+        (Did::Staled, false, (false, true)),
+        (Did::Kept, true, (true, true)),
+        (Did::Staled, true, (true, true)),
+        (Did::Wrote, true, (false, true)),
+        (Did::Failed, true, (false, true)),
+        (Did::Quiet, true, (false, true)),
+        (Did::Carried, true, (false, true)),
+    ];
+    for (did, open, want) in rows {
+        let briefs = PrBriefs::new(None);
+        let claim = briefs.claim("/p", 7).unwrap();
+        if open {
+            briefs.open_in_background("/p", 7, |_| panic!("a second write"));
+        }
+        let (opened, landed) = (Cell::new(false), Cell::new(false));
+        end_lookup(claim, did, || opened.set(true), || landed.set(true));
+        assert_eq!(
+            (opened.get(), landed.get()),
+            want,
+            "{did:?}, an open waiting: {open}"
+        );
+        assert!(briefs.claim("/p", 7).is_some(), "{did:?}: the claim ended");
+    }
+}
+
 #[test]
 fn the_tray_says_when_the_write_at_the_head_failed() {
     let dir = tempfile::tempdir().unwrap();
@@ -1872,7 +1905,9 @@ fn the_pr_panel_answers_for_an_open_and_a_merged_pr_with_every_file_and_its_line
         (Some(head.as_str()), [0].as_slice())
     );
     assert_eq!(open.since_chapters, ["New one", "New two"]);
-    assert_eq!(open.map_counts.as_ref().map(|c| c.parts_added), Some(1));
+    // The Map changes line, as the short brief says it (`MapCounts::sentence`), sent as it shows.
+    let line = |panel: &PrPanel| serde_json::to_value(panel).unwrap()["map_changes"].clone();
+    assert_eq!(line(&open), serde_json::json!("1 part added."));
     assert_eq!(
         open.files.len(),
         83,
@@ -1903,7 +1938,7 @@ fn the_pr_panel_answers_for_an_open_and_a_merged_pr_with_every_file_and_its_line
         (Some(head.as_str()), [0].as_slice())
     );
     assert!(merged.since_chapters.is_empty());
-    assert_eq!(merged.map_counts.as_ref().map(|c| c.parts_added), Some(1));
+    assert_eq!(line(&merged), serde_json::json!("1 part added."));
     assert_eq!(merged.files.len(), 83);
     assert_eq!(lines(&merged, "alpha/a.rs"), Some((Some(1), Some(1))));
 
