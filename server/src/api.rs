@@ -7,6 +7,7 @@ use crate::{App, answer as server_answer, stop_rules};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
 use std::sync::Arc;
+use studio_understanding::FormAnswers;
 
 /// Why a command did not answer.
 #[derive(Debug)]
@@ -49,14 +50,6 @@ fn arg<T: DeserializeOwned>(args: &Args, key: &str) -> Result<T, Failure> {
 /// All of a command's arguments as one value, for a command whose arguments are a wire type.
 fn whole<T: DeserializeOwned>(args: &Args) -> Result<T, Failure> {
     serde_json::from_value(Value::Object(args.clone())).map_err(|e| Failure::Bad(e.to_string()))
-}
-
-/// A round's form answers (spec #967): its `picks` and its `note`.
-fn form(args: &Args) -> Result<studio_understanding::FormAnswers, Failure> {
-    Ok(studio_understanding::FormAnswers {
-        picks: arg(args, "picks")?,
-        note: arg(args, "note")?,
-    })
 }
 
 fn out<T: Serialize>(reply: T) -> Result<Value, Failure> {
@@ -430,19 +423,28 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
             app,
             &arg::<String>(a, "session")?,
             &arg::<String>(a, "turn")?,
-            &form(a)?,
+            &FormAnswers {
+                picks: arg(a, "picks")?,
+                note: arg(a, "note")?,
+            },
         )),
         "round_copied" => res(crate::round_copied(
             app,
             &arg::<String>(a, "session")?,
             &arg::<String>(a, "turn")?,
-            &form(a)?,
+            &FormAnswers {
+                picks: arg(a, "picks")?,
+                note: arg(a, "note")?,
+            },
         )),
         "round_send" => res(crate::round_send(
             app,
             arg(a, "session")?,
             &arg::<String>(a, "turn")?,
-            &form(a)?,
+            &FormAnswers {
+                picks: arg(a, "picks")?,
+                note: arg(a, "note")?,
+            },
         )),
         "open_in_editor" => res(crate::switchboard::open_in_editor(
             app,
