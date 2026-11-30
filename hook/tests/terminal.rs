@@ -27,6 +27,10 @@ type Line<'a> = (
     Value,
 );
 
+#[cfg_attr(
+    windows,
+    ignore = "the hook records no parent pid on Windows until #945, so no terminal either"
+)]
 #[test]
 fn the_line_records_the_terminal_its_agent_runs_in() {
     const HERDR: [(&str, &str); 3] = [

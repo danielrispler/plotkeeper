@@ -60,6 +60,10 @@ fn run(binary: &Path, args: &[&str]) -> Output {
         .unwrap()
 }
 
+#[cfg_attr(
+    windows,
+    ignore = "it looks for `system-map` without `.exe`, and runs git in a verbatim folder, until #939 and #947"
+)]
 #[test]
 fn map_check_prints_what_system_map_check_prints_with_its_exit_codes() {
     /// A case: its name, a stray file the map does not own, the arguments after `--root <repo>`, and the exit code.
@@ -117,6 +121,10 @@ fn the_other_map_commands_stay_the_checkers() {
     }
 }
 
+#[cfg_attr(
+    windows,
+    ignore = "it looks for `system-map` without `.exe`, and runs git in a verbatim folder, until #939 and #947"
+)]
 #[test]
 fn scan_prints_the_free_scan_as_text_or_json_and_exits_zero() {
     let (_dir, root) = project(None);

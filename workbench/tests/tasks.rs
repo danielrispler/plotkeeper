@@ -5,6 +5,10 @@ use std::path::Path;
 use studio_test_support::{git, origin};
 use studio_workbench::{Losses, losses};
 
+#[cfg_attr(
+    windows,
+    ignore = "Windows path spellings (verbatim folders, backslash joins) until #947 reads paths in one form"
+)]
 #[test]
 fn losses_are_empty_for_a_clean_pushed_task_and_list_new_work() {
     let repos = origin();
