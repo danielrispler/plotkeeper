@@ -588,7 +588,7 @@ function sectionsElement(message: string): HTMLElement[] {
       const fold = document.createElement("details");
       fold.className = "round-section";
       fold.open = i === open;
-      fold.append(text("summary", section.title), rendered("div", section.body, "response"));
+      fold.append(hint(text("summary", section.title), "Show or hide this part of the agent's message"), rendered("div", section.body, "response"));
       return fold;
     }),
   ];
