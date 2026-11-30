@@ -3,7 +3,7 @@
 
 use serde_json::json;
 use std::{fs, path::Path, process::Command, sync::Mutex};
-use studio_core::{Numstat, RootDiff, Studio, compute_turn_files};
+use studio_core::{Numstat, Planning, RootDiff, Studio, compute_turn_files};
 use studio_test_support::git;
 use studio_understanding::{
     MAX_TURN_FILES, diff_turn, found_files, hunk, numstat, turn_diffs, turn_facts, turn_hunk,
@@ -848,4 +848,120 @@ fn an_oversized_turn_is_warned_of_and_settled_so_no_pass_asks_again() {
     assert!(diffs.is_none());
     assert_eq!(warnings.len(), 1, "{warnings:?}");
     assert!(state.lock().unwrap().turn_diffs(AT + 30_000, 10).is_empty());
+}
+
+/// A Bash call of the session's agent, `command`, started and done at `ms`.
+fn bash(ms: u64, id: &str, command: &str) -> [String; 2] {
+    let call =
+        json!({ "tool_name": "Bash", "tool_input": { "command": command }, "tool_use_id": id });
+    let mut done = call.clone();
+    done["tool_response"] = json!({ "stdout": "", "stderr": "" });
+    [
+        line("PreToolUse", ms, call),
+        line("PostToolUse", ms + 1, done),
+    ]
+}
+
+/// A read-only call of the session's agent, `tool` on `input`, started and done at `ms`.
+fn looked(ms: u64, id: &str, tool: &str, input: serde_json::Value) -> [String; 2] {
+    let call = json!({ "tool_name": tool, "tool_input": input, "tool_use_id": id });
+    let mut done = call.clone();
+    done["tool_response"] = json!({});
+    [
+        line("PreToolUse", ms, call),
+        line("PostToolUse", ms + 1, done),
+    ]
+}
+
+/// spec #967, Q37: a turn of `/triage 935` leaves triage once its files, from the hook's own trees, hold a file
+/// that is not Markdown, whichever tool changed it. A gitignored file, Markdown, a file outside the repository and
+/// a turn that changes nothing leave nothing.
+#[cfg_attr(
+    windows,
+    ignore = "Windows path spellings (verbatim folders, backslash joins) until #947 reads paths in one form"
+)]
+#[test]
+fn a_turns_tracked_non_markdown_file_leaves_triage_whichever_tool_wrote_it() {
+    type Act = fn(&str, &str) -> Vec<String>;
+    let rows: [(&str, Act, Option<Planning>); 5] = [
+        (
+            "a Bash edit, with no Edit or Write call",
+            |root, _| {
+                fs::write(format!("{root}/a.rs"), "fn a() { 1 }\n").unwrap();
+                bash(1_000, "b1", "sed -i '' 's/{}/{ 1 }/' a.rs").into()
+            },
+            None,
+        ),
+        (
+            "a gitignored file",
+            |root, _| {
+                fs::create_dir_all(format!("{root}/local-evidence")).unwrap();
+                fs::write(format!("{root}/local-evidence/run.log"), "ran\n").unwrap();
+                bash(1_000, "b1", "cp run.log local-evidence/").into()
+            },
+            Some(Planning::Triage),
+        ),
+        (
+            "Markdown",
+            |root, _| {
+                fs::write(format!("{root}/decisions.md"), "# Q1\n").unwrap();
+                vec![]
+            },
+            Some(Planning::Triage),
+        ),
+        (
+            "a file outside the repository",
+            |_, scratch| {
+                fs::write(format!("{scratch}/notes.txt"), "notes\n").unwrap();
+                vec![]
+            },
+            Some(Planning::Triage),
+        ),
+        (
+            "a Read, a Grep and gh's comment and close",
+            |root, _| {
+                let read = json!({ "file_path": format!("{root}/a.rs") });
+                let mut calls: Vec<String> = looked(1_000, "r1", "Read", read).into();
+                calls.extend(looked(2_000, "g1", "Grep", json!({ "pattern": "fn" })));
+                calls.extend(bash(3_000, "b1", "gh issue comment 935 --body 'Later.'"));
+                calls.extend(bash(4_000, "b2", "gh issue close 935"));
+                calls
+            },
+            Some(Planning::Triage),
+        ),
+    ];
+    for (case, act, expected) in rows {
+        let (_dir, root) = repo();
+        let scratch = tempfile::tempdir().unwrap();
+        fs::write(format!("{root}/.gitignore"), "local-evidence/\n").unwrap();
+        git(Path::new(&root), &["add", "."]);
+        git(Path::new(&root), &["commit", "-qm", "ignore"]);
+        let start = tree(&root);
+        let calls = act(&root, &scratch.path().display().to_string());
+        let end = tree(&root);
+        let prompt = json!({ "prompt": "/triage 935", "studio_turn_start": { &root: &start } });
+        let mut lines = vec![line("UserPromptSubmit", 0, prompt)];
+        lines.extend(calls);
+        lines.push(line(
+            "Stop",
+            9_000,
+            json!({ "studio_turn_end": { &root: &end } }),
+        ));
+        let mut studio = Studio::replayed(lines);
+        assert_eq!(
+            studio.session(SESSION).unwrap().work.planning,
+            Some(Planning::Triage),
+            "{case}: its command enters"
+        );
+
+        for ask in studio.turn_diffs(AT + 20_000, 10) {
+            studio.set_turn_files(&ask, turn_diffs(&ask, &mut drop));
+        }
+
+        assert_eq!(
+            studio.session(SESSION).unwrap().work.planning,
+            expected,
+            "{case}"
+        );
+    }
 }
