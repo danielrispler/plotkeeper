@@ -540,8 +540,8 @@ test("a flagged Ratify row carries the not-confirmed mark beside Accept, and Rat
   ];
   setPlaying(/** @type {any} */ ({ brief: stored, partial: false }), null, /** @type {any} */ (rows));
   setReview({ head: "bbb", state: "done", checked: 2, flagged: 1, line: null, left_out: 0, still_true: [], changed: true, items: [
-    { id: "part:server/purpose", verdict: "overreach", why: "It also writes the page.", cites: ["server/src/lib.rs:41"], flagged: true },
-    { id: "link:server-ui/reason", verdict: "supported", why: "", cites: [], flagged: false },
+    { id: "part:server/purpose", verdict: "overreach", why: "It also writes the page.", summary: null, cites: ["server/src/lib.rs:41"], flagged: true },
+    { id: "link:server-ui/reason", verdict: "supported", why: "", summary: null, cites: [], flagged: false },
   ] });
   player.open("/p", 7, 0);
   const ratify = steps().at(-1);

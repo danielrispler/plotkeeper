@@ -1,7 +1,9 @@
 // The Map draft on the map (spec danielrispler/plotkeeper#753, "The drafting run", stories 14-22; ticket #763): while First map drafts,
 // the scan's parts are its plates, and each fills in as its writer group lands, "being checked" until its reviewer answers. The panel beside
-// them says how far the draft is, offers Retry of a failed group alone, and holds a card a part: its name, caption and purpose to edit in
-// place, the reviewer's flag on its purpose with the lines it cites, its tier, and Redraft this part. Accept stays locked until every
+// them says how far the draft is, offers Retry of a failed group alone, and lists the parts, each opening on its purpose and its tier.
+// A part the reviewer flagged was redrafted once already (the redraft round, `map_draft.rs`): one its reviewer then supported says
+// "Rewritten after check", with the text before and Undo; one still flagged "Needs review", with why in a line, Edit and Keep Current,
+// and the first of them opens by itself. Edit opens its name, caption and purpose to edit in place. Accept stays locked until every
 // reviewer answered (`ready`). Then its main way out writes `system-map.json` into the checkout, uncommitted, asking before it replaces a file
 // there that does not read (#764); its second, Open a draft PR, pushes the map on a new branch and opens a draft PR for it, writing nothing to
 // the checkout, muted while `gh` is missing or not logged in (#765). Discard asks first, then returns to the scan.
@@ -23,14 +25,15 @@ export type DraftField = "name" | "caption" | "purpose" | "tier";
 // What a card's text fields say: a part's or a zone's.
 type Texts = Pick<Part, "id" | "name" | "caption" | "purpose">;
 /**
- * What the Map draft's presses do: `edit` keeps one field of a part or a zone (by its id) in the Map draft, `retry` runs a failed group again, `redraft` runs
- * one part's writer again, `accept` writes the map into the checkout, `openPr` opens a draft PR with it, `discard` throws the Map draft
+ * What the Map draft's presses do: `edit` keeps one field of a part or a zone (by its id) in the Map draft, `retry` runs a failed group again, `undo` sets a
+ * part's redraft aside, `keep` settles a part's or a zone's flag as it is, `accept` writes the map into the checkout, `openPr` opens a draft PR with it, `discard` throws the Map draft
  * away; `note` is why the last of them did not go through, or null, and `opening` says a draft PR is being opened.
  */
 export type DraftActs = {
   edit: (part: string, field: DraftField, value: string) => void;
   retry: (group: number) => void;
-  redraft: (part: string) => void;
+  undo: (part: string) => void;
+  keep: (part: string) => void;
   accept: () => void;
   openPr: () => void;
   discard: () => void;
@@ -42,9 +45,7 @@ export type DraftActs = {
 export const openingWords = "Opening the draft PR…";
 
 const tiers: [Tier, string][] = [["core", "Core"], ["interface", "Interface"], ["black-box", "Black box"]];
-// A part whose writer or reviewer is at work: it cannot be redrafted, and while it is written its fields wait for its text, as a zone's do
-// while it waits for its parts.
-const busy = (stage: DraftStage) => stage === "writing" || stage === "redrafting" || stage === "checking";
+// A part being written: its fields wait for its text, as a zone's do while it waits for its parts.
 const writing = (stage: DraftStage) => stage === "waiting" || stage === "writing" || stage === "redrafting";
 // "a, b and c".
 const listed = (items: string[]) => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`);
@@ -56,7 +57,7 @@ function stageWords(stage: DraftStage, draft: MapDraft, id: string): string {
     redrafting: "Being redrafted…",
     checking: "Being checked",
     checked: "Checked",
-    flagged: `Flagged: ${own(draft.verdicts, id)?.verdict ?? "flagged"}`,
+    flagged: draft.settled.includes(id) ? "Reviewed by you" : `Flagged: ${own(draft.verdicts, id)?.verdict ?? "flagged"}`,
     "writer-failed": "Writing failed",
     "reviewer-failed": "Checking failed",
   };
@@ -82,12 +83,12 @@ function plateOf(part: Part, draft: MapDraft): HTMLElement {
   return plate;
 }
 
-// Brings the card of `id`, a part or a zone, into the panel's view and puts the focus on its name.
+// Opens the part or zone `id` in the panel, brings it into view and puts the focus on its header.
 function toCard(id: string) {
   open(id, true);
-  const name = document.getElementById(fieldId(id, "name"));
-  name?.closest(".map-drafting-part")?.scrollIntoView({ block: "nearest" });
-  name?.focus({ preventScroll: true });
+  const head = document.querySelector<HTMLElement>(`.map-drafting-part[data-id="${CSS.escape(id)}"] > details > summary`);
+  head?.scrollIntoView({ block: "nearest" });
+  head?.focus({ preventScroll: true });
 }
 
 // A zone's frame header on the draft's canvas (spec #855): its name and where it stands, as a plate says; its press goes to its card.
@@ -103,8 +104,11 @@ function frameHead(zone: Zone, draft: MapDraft): HTMLElement {
   return head;
 }
 
-// The parts and zones whose editors are open in the panel, by project; a press on a row or its plate opens its editor, a second closes it.
+// The parts and zones open in the panel, by project; a press on a header opens it, a second closes it, and a plate's press opens it. The
+// part or zone whose fields are open to edit, by project. The projects whose first part needing review was opened already.
 const opened = new Map<string, Set<string>>();
+const editing = new Map<string, string>();
+const firstOpened = new Set<string>();
 let last: { body: HTMLElement; state: MapState; draft: MapDraft; acts: DraftActs } | null = null;
 const open = (id: string, on: boolean) => {
   if (!last) return;
@@ -172,56 +176,84 @@ function fieldOf(part: Texts, field: Exclude<DraftField, "tier">, words: string,
   return row;
 }
 
-// The reviewer's flag on a part's purpose: the verdict, its reason and the lines it cites. It never locks Accept.
-function flagOf(draft: MapDraft, id: string): HTMLElement | null {
-  const item = own(draft.verdicts, id);
-  if (!item?.flagged) return null;
-  const flag = text("div", "", "map-drafting-flag");
-  flag.append(text("p", `The reviewer says ${item.verdict}: ${item.why}`, "map-drafting-why"));
-  if (item.cites.length) {
-    const cites = text("ul", "", "map-drafting-cites");
-    cites.setAttribute("aria-label", "The lines it cites");
-    for (const cite of item.cites) {
-      const line = text("code", cite);
-      line.setAttribute("translate", "no");
-      const each = text("li", "");
-      each.append(line);
-      cites.append(each);
-    }
-    flag.append(cites);
-  }
-  return flag;
+// Whether the panel asks the person about `id`: its flag stands after the redraft round, and they have not kept it or edited its purpose.
+const needsReview = (draft: MapDraft, id: string) => partStage(draft, id) === "flagged" && !draft.settled.includes(id);
+
+// A box in an open part: what the person may do about its purpose.
+function boxOf(kind: "review" | "rewritten", label: string, why: string, clamp: boolean, ...rest: Node[]): HTMLElement {
+  const box = text("div", "", `map-drafting-box ${kind}`);
+  box.setAttribute("role", "group");
+  box.setAttribute("aria-label", label);
+  const line = text("p", "", `map-drafting-why${clamp ? " clamp" : ""}`);
+  line.append(text("strong", "Why: "), why);
+  box.append(line, ...rest);
+  return box;
 }
 
-const marks: Partial<Record<DraftStage, string>> = { checked: "✓", flagged: "!", "writer-failed": "×", "reviewer-failed": "×" };
-
-// A row of the Parts list: its mark, its name and caption (its folder while it is unwritten), and where it stands; its press opens its editor below.
-function rowOf(id: string, name: string, caption: string, where: string | null, stage: DraftStage, draft: MapDraft, isOpen: boolean): HTMLElement {
-  const row = pressable(text("button", "", "btn pr-row"), null, () => open(id, !isOpen));
-  row.dataset.key = `draft row ${id}`;
-  row.setAttribute("aria-expanded", String(isOpen));
-  const words = text("span", "", "pr-row-words");
-  const title = where ? text("code", where, "pr-row-title") : text("span", name, "pr-row-title");
-  title.setAttribute("translate", "no");
-  const flagged = own(draft.verdicts, id);
-  const note = writing(stage) || stage === "checking" || stage === "writer-failed" || stage === "reviewer-failed" ? stageWords(stage, draft, id) : flagged?.flagged ? `Reviewer: ${flagged.why}` : caption;
-  words.append(title, text("span", note, "pr-row-note"));
-  const mark = text("span", marks[stage] ?? "", `pr-mark st-${stage}`);
-  mark.setAttribute("aria-hidden", "true");
-  row.append(mark, words, text("span", stageWords(stage, draft, id), "visually-hidden map-drafting-state"));
-  hint(row, `${name}: ${stageWords(stage, draft, id)}\n${isOpen ? "Close its editor" : "Edit it"}`);
-  return row;
+// A redraft its reviewer supported: why it was flagged, the text before struck through, and Undo.
+function rewrittenOf(part: Texts, rewritten: MapDraft["rewritten"][string], acts: DraftActs): HTMLElement {
+  const before = text("p", "", "map-drafting-before");
+  before.append(text("strong", "Before: "), text("s", rewritten.before));
+  const undo = pressable(text("button", "Undo", "btn small"), null, () => acts.undo(part.id));
+  undo.dataset.key = `draft undo ${part.id}`;
+  undo.setAttribute("aria-label", `Undo the rewrite of ${part.name}`);
+  hint(undo, "Put the text from before back, with its flag");
+  return boxOf("rewritten", `How ${part.name} was rewritten`, rewritten.summary ?? rewritten.why, !rewritten.summary, before, undo);
 }
 
-// An editor: the fields, the reviewer's flag and, for a part, its tier and Redraft this part. A zone has no tier, and its text is never redrafted.
-function editorOf(part: Texts & { tier?: Tier }, stage: DraftStage, draft: MapDraft, acts: DraftActs, zone: boolean): HTMLElement {
-  const editor = text("div", "", "map-drafting-editor");
+// What an open part or zone holds: its purpose, with Edit, or its fields while they are open to edit; for a part, its tier; and the box
+// for a flag that needs review (Edit and Keep Current) or a redraft its reviewer supported (the text before, and Undo).
+function bodyOf(part: Texts & { tier?: Tier }, stage: DraftStage, draft: MapDraft, acts: DraftActs, key: string, zone: boolean): HTMLElement {
+  const body = text("div", "", "map-drafting-body");
   const wait = writing(stage);
-  editor.append(fieldOf(part, "name", "Name", wait, acts), fieldOf(part, "caption", "Caption", wait, acts), fieldOf(part, "purpose", "Purpose", wait, acts));
-  const flag = flagOf(draft, part.id);
-  if (flag) editor.append(flag);
-  if (zone) return editor;
-  const foot = text("div", "", "map-drafting-foot");
+  const review = needsReview(draft, part.id);
+  // Its fields open in it: it stays open, whether or not its header's toggle was told yet.
+  const edit = (on: boolean) => () => {
+    if (on) {
+      editing.set(key, part.id);
+      opened.get(key)?.add(part.id);
+    } else editing.delete(key);
+    if (last) drawDraft(last.body, last.state, last.draft, last.acts);
+    if (on) document.getElementById(fieldId(part.id, "purpose"))?.focus();
+  };
+  if (editing.get(key) === part.id) {
+    const done = pressable(text("button", "Done", "btn small"), null, edit(false));
+    done.dataset.key = `draft done ${part.id}`;
+    hint(done, "Close the fields: each edit is kept as you leave its field");
+    body.append(fieldOf(part, "name", "Name", wait, acts), fieldOf(part, "caption", "Caption", wait, acts), fieldOf(part, "purpose", "Purpose", wait, acts), done);
+  } else {
+    const purpose = text("p", "", "map-drafting-purpose");
+    purpose.append(text("span", part.purpose));
+    if (!review && !wait) {
+      const open = pressable(text("button", "Edit", "map-drafting-edit"), null, edit(true));
+      open.dataset.key = `draft edit ${part.id}`;
+      open.setAttribute("aria-label", `Edit ${part.name}`);
+      hint(open, `Edit ${part.name}'s name, caption and purpose`);
+      purpose.append(" ", open);
+    }
+    body.append(purpose);
+  }
+  const item = own(draft.verdicts, part.id);
+  if (review && item && editing.get(key) !== part.id) {
+    const fix = pressable(text("button", "Edit", "btn small primary"), null, edit(true));
+    fix.dataset.key = `draft fix ${part.id}`;
+    fix.setAttribute("aria-label", `Edit ${part.name}`);
+    hint(fix, "Write the purpose yourself: your words settle the flag, with no new check");
+    const keep = pressable(text("button", "Keep Current", "btn small quiet"), null, () => acts.keep(part.id));
+    keep.dataset.key = `draft keep ${part.id}`;
+    hint(keep, "Keep this text as it is: the panel stops asking about it");
+    const row = text("div", "", "map-drafting-choices");
+    row.append(fix, keep);
+    body.append(boxOf("review", `${part.name} needs review`, item.summary ?? item.why, !item.summary, row));
+  }
+  const rewritten = own(draft.rewritten, part.id);
+  if (rewritten && editing.get(key) !== part.id) body.append(rewrittenOf(part, rewritten, acts));
+  if (!zone) body.append(tiersOf(part, acts));
+  return body;
+}
+
+// A part's tier picker: Core, Interface or Black box.
+function tiersOf(part: Texts & { tier?: Tier }, acts: DraftActs): HTMLElement {
   const pick = text("div", "", "map-drafting-tiers");
   pick.setAttribute("role", "group");
   pick.setAttribute("aria-label", "Tier");
@@ -233,22 +265,15 @@ function editorOf(part: Texts & { tier?: Tier }, stage: DraftStage, draft: MapDr
     hint(choice, tier === "core" ? "Core parts tell you when they change" : `Mark ${part.name} as ${words.toLowerCase()}`);
     pick.append(choice);
   }
-  const redraft = pressable(text("button", "Redraft", "btn small"), null, () => {
-    if (!isUnavailable(redraft)) acts.redraft(part.id);
-  });
-  redraft.dataset.key = `draft redraft ${part.id}`;
-  const why = busy(stage) ? "This part is being written or checked: redraft it once its reviewer answers" : null;
-  availability(redraft, "Write this part again, with its flag as input; its reviewer checks it again, and Accept locks until it answers", why);
-  foot.append(pick, redraft);
-  editor.append(foot);
-  return editor;
+  return pick;
 }
 
 // Each failed group: what failed, for which parts (or, for the zone group, which zones), why, and Retry of that group alone.
 function failedOf(draft: MapDraft, doc: Doc, acts: DraftActs): HTMLElement[] {
   const nameOf = (id: string) => [...doc.parts, ...doc.zones].find((each) => each.id === id)?.name ?? id;
   return draft.groups.flatMap((group, at) => {
-    if (group.state !== "writer-failed" && group.state !== "reviewer-failed") return [];
+    // A redraft that failed is set aside: the part's text stands as it was, with nothing to retry.
+    if (group.undone || (group.state !== "writer-failed" && group.state !== "reviewer-failed")) return [];
     const row = text("div", "", "map-drafting-failed");
     row.dataset.key = `draft failed ${at}`;
     const what = group.state === "writer-failed" ? "Writing" : "Checking";
@@ -294,24 +319,61 @@ function headOf(draft: MapDraft, doc: Doc, key: string, now: number): HTMLElemen
   return [head, bar];
 }
 
-// The Parts list: each zone's row comes in its first part's place, its parts' rows after it, as the canvas puts a frame before its plates. A row
-// whose editor is open has it below.
+// A part's or a zone's header: its name, or its folder while it is written, with "● Needs review" or "Rewritten after check"; then its caption,
+// or where it stands while it is written, checked or failed.
+function headerOf(part: Texts, caption: string, where: string | null, stage: DraftStage, draft: MapDraft): HTMLElement {
+  const head = text("summary", "", "map-drafting-head");
+  const line = text("span", "", "map-drafting-line");
+  const title = where ? text("code", where, "map-drafting-name") : text("span", part.name, "map-drafting-name");
+  title.setAttribute("translate", "no");
+  line.append(title);
+  if (needsReview(draft, part.id)) {
+    const dot = text("span", "", "map-drafting-dot");
+    dot.append(text("span", "●", "map-drafting-dot-mark"), text("span", "Needs review", "map-drafting-dot-words"));
+    line.append(dot);
+  } else if (own(draft.rewritten, part.id)) line.append(text("span", "Rewritten after check", "map-drafting-tag"));
+  const working = writing(stage) || stage === "checking" || stage === "writer-failed" || stage === "reviewer-failed";
+  const words = stageWords(stage, draft, part.id);
+  head.append(line, text("span", working ? words : caption, "map-drafting-caption"), text("span", words, "visually-hidden map-drafting-state"));
+  // A flag's why is cut to a line when the reviewer gave no summary: the hint holds it whole.
+  const item = own(draft.verdicts, part.id);
+  const rewritten = own(draft.rewritten, part.id);
+  const cut = needsReview(draft, part.id) && item && !item.summary ? item.why : rewritten && !rewritten.summary ? rewritten.why : null;
+  const why = cut ? `\n${cut}` : "";
+  hint(head, `${part.name}: ${words}${why}\nOpen or close its purpose`);
+  return head;
+}
+
+// The Parts list: each zone comes in its first part's place, its parts after it, as the canvas puts a frame before its plates. Each opens and
+// closes from its header: its name and its caption, or its folder and where it stands while it is written, checked or failed; a dot and
+// "Needs review" when its flag stands, or "Rewritten after check". The first part needing review opens by itself, once.
 function partsOf(draft: MapDraft, doc: Doc, acts: DraftActs, key: string): HTMLElement {
   const of = zoneOf(doc);
   const shown = new Set<string>();
   const at = opened.get(key) ?? new Set<string>();
-  const item = (id: string, row: HTMLElement, editor: HTMLElement, zone: boolean) => {
+  opened.set(key, at);
+  const first = [...doc.zones, ...doc.parts].find((each) => needsReview(draft, each.id));
+  if (first && !firstOpened.has(key)) {
+    firstOpened.add(key);
+    at.add(first.id);
+  }
+  const item = (part: Texts & { tier?: Tier }, caption: string, where: string | null, zone: boolean) => {
+    const stage = partStage(draft, part.id);
     const each = text("li", "", `map-drafting-part${zone ? " map-drafting-zone" : ""}`);
-    each.dataset.id = id;
-    each.dataset.key = `draft ${zone ? "zone" : "part"} ${id}`;
-    each.append(row);
-    if (at.has(id)) each.append(editor);
+    each.dataset.id = part.id;
+    each.dataset.key = `draft ${zone ? "zone" : "part"} ${part.id}`;
+    const details = text("details", "", "map-drafting-item");
+    details.dataset.key = `draft item ${part.id}`;
+    details.open = at.has(part.id);
+    details.addEventListener("toggle", () => (details.open ? at.add(part.id) : at.delete(part.id)));
+    details.append(headerOf(part, caption, where, stage, draft), bodyOf(part, stage, draft, acts, key, zone));
+    each.append(details);
     return each;
   };
   const partItem = (part: Part) => {
     const stage = partStage(draft, part.id);
     const where = stage === "waiting" || stage === "writing" ? part.paths.join(", ") || part.id : null;
-    return item(part.id, rowOf(part.id, part.name, part.caption, where, stage, draft, at.has(part.id)), at.has(part.id) ? editorOf(part, stage, draft, acts, false) : text("div", ""), false);
+    return item(part, part.caption, where, false);
   };
   const items = doc.parts.flatMap((part) => {
     const zone = doc.zones.find((each) => each.id === of[part.id]);
@@ -319,15 +381,16 @@ function partsOf(draft: MapDraft, doc: Doc, acts: DraftActs, key: string): HTMLE
     if (shown.has(zone.id)) return [];
     shown.add(zone.id);
     const inside = doc.parts.filter((each) => of[each.id] === zone.id);
-    const stage = partStage(draft, zone.id);
-    const what = `A zone of ${listed(inside.map((each) => each.name))}`;
-    const row = rowOf(zone.id, zone.name, what, null, stage, draft, at.has(zone.id));
-    return [item(zone.id, row, at.has(zone.id) ? editorOf(zone, stage, draft, acts, true) : text("div", ""), true), ...inside.map(partItem)];
+    return [item(zone, `A zone of ${listed(inside.map((each) => each.name))}`, null, true), ...inside.map(partItem)];
   });
-  const list = text("ul", "", "pr-list");
+  const list = text("ul", "", "pr-list map-drafting-list");
   list.append(...items);
+  const all = [...doc.zones, ...doc.parts];
+  const review = all.filter((each) => needsReview(draft, each.id)).length;
+  const rewritten = doc.parts.filter((part) => own(draft.rewritten, part.id)).length;
   const done = doc.parts.filter((part) => ["checked", "flagged"].includes(partStage(draft, part.id))).length;
-  return sectionOf("Parts", `${done} / ${doc.parts.length}`, list);
+  const count = [rewritten ? `${rewritten} rewritten` : "", review ? `${review} to review` : ""].filter(Boolean).join(" · ");
+  return sectionOf("Parts", count || `${done} / ${doc.parts.length}`, list);
 }
 
 // The panel, as the PR panel is: its head, what needs the person, the parts, what the writers left out, then Write, Open a draft PR and Discard.

@@ -128,9 +128,9 @@ const readmeFirstMap = (): Fixture => {
   const inside = map.parts.filter((part) => part.zone).map((part) => part.id);
   const draft: MapDraft = {
     map: JSON.stringify(map),
-    groups: [group(outside, "done"), group(inside, "done"), { parts: [], zones: [zone], state: "done", why: null, redraft: false }],
+    groups: [group(outside, "done"), group(inside, "done"), { parts: [], zones: [zone], state: "done", why: null, redraft: false, undone: false }],
     verdicts: { ...Object.fromEntries(parts.map((id) => [id, verdict(id)])), [zone]: { ...verdict(zone), id: `zone:${zone}/purpose` } },
-    not_written: [], ready: true, path: "/w/plotkeeper/system-map.json", pr_muted: null,
+    rewritten: {}, settled: [], not_written: [], ready: true, path: "/w/plotkeeper/system-map.json", pr_muted: null,
   };
   return mapBaseOf(`
       const screen = document.querySelector("#map .map-scan.map-drafting");
