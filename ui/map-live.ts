@@ -42,14 +42,14 @@ export function placeGroups(sessions: Session[], now: number): Record<string, st
 // Where `map_place` put each path: the part that owns it, or none for an unowned or ignored file.
 export type Placement = Record<string, string[]>;
 
-// A session's footprint: the parts its turns within the cut changed, Workers' files included; `firm` the latest turn's, `faint` the rest.
+// A session's footprint: the parts its turns within the cut changed, Workers' files included; `firm` the now turns', `faint` the rest.
 export type Footprint = { firm: string[]; faint: string[] };
 export function footprint(session: Session, placed: Placement, now: number): Footprint {
-  const latest = session.turns.length - 1;
+  const current = nowIndexes(session, now);
   const firm = new Set<string>();
   const all = new Set<string>();
   for (const { turn, index } of recentTurns(session, now)) {
-    for (const part of turnParts(turn, placed)) (index === latest ? firm : all).add(part);
+    for (const part of turnParts(turn, placed)) (current.has(index) ? firm : all).add(part);
   }
   const flight = inFlight(session);
   if (flight) for (const part of placed[flight] ?? []) firm.add(part);
@@ -121,59 +121,86 @@ export function oldTurn(turn: Pick<Turn, "started_at" | "ended_at">, trees: bool
   return trees && !inCut(turn, now);
 }
 
-// Session badges (ticket #562): one count badge per part that marked sessions' latest turns touch.
+// Session badges (ticket #562, spec #999): one count badge per part that sessions' now touches.
 
-// A badge's session: the session, and its running Workers whose files of the latest turn are on the part.
-export type BadgeRow = { session: Session; workers: Subagent[] };
+// A badge's session: the session, and its running subagents (Workers or Helpers) whose counted files are on the part.
+export type BadgeRow = { session: Session; subagents: Subagent[] };
 // A part's badge: its sessions, Needs you first, then in the order given; `accent` when any of them needs you.
 export type Badge = { rows: BadgeRow[]; accent: boolean };
 
-// The running Workers of a session, and whether a file is theirs.
-const runningWorkers = (session: Session) => session.agents.filter((agent) => agent.kind === "worker" && agent.status === "running");
-const workerFile = (worker: Pick<Subagent, "id" | "name">, file: TurnFile) => file.agent === worker.id || file.agent === worker.name;
+// A running subagent with no event for this long stops counting toward now, Idle's threshold, so a missed stop never lights the map for days.
+const QUIET_MS = 2 * 60 * 60 * 1000;
+
+// The subagents of a session that count now: running, and heard from (their last event, else their start) within `QUIET_MS`.
+const runningAgents = (session: Session, now: number) =>
+  session.agents.filter((agent) => agent.status === "running" && (agent.last_event_at ?? agent.started_at) + QUIET_MS >= now);
+const agentFile = (agent: Pick<Subagent, "id" | "name">, file: TurnFile) => file.agent === agent.id || file.agent === agent.name;
 
 // Whether a file is the session's own: credited to none of its subagents (the server credits an own file to the agent's name, or to no call).
-const ownFile = (session: Session, file: TurnFile) => !session.agents.some((agent) => workerFile(agent, file));
+const ownFile = (session: Session, file: TurnFile) => !session.agents.some((agent) => agentFile(agent, file));
 
-// The paths of a session's latest turn that count now, while within the cut: its own files and its running Workers' (a finished Worker's no
-// longer count, though the footprint keeps them).
-function latestPaths(session: Session, now: number): string[] {
-  const latest = session.turns.at(-1);
-  const workers = runningWorkers(session);
-  const files = latest && inCut(latest, now) ? (latest.files?.files ?? []) : [];
-  return files.filter((file) => ownFile(session, file) || workers.some((worker) => workerFile(worker, file))).map((file) => file.path);
+// The indexes of the turns within the cut that running subagents were spawned in, none for an Ended session: a subagent with an unknown
+// spawning turn, or one spawned before the cut, spawns none.
+function spawningTurns(session: Session, now: number): Set<number> {
+  if (session.state === "ended") return new Set();
+  const recent = new Set(recentTurns(session, now).map(({ index }) => index));
+  return new Set(runningAgents(session, now).flatMap((agent) => (agent.turn !== null && recent.has(agent.turn) ? [agent.turn] : [])));
 }
 
-// The parts a session's latest turn touches now: the parts of `latestPaths`, and its in-flight edit's while Running.
-export function latestParts(session: Session, placed: Placement, now: number): string[] {
+// A session's now (spec #999): its latest turn, and each turn whose spawned subagents still run, all within the cut.
+const nowIndexes = (session: Session, now: number): Set<number> => {
+  const current = spawningTurns(session, now);
+  const latest = session.turns.length - 1;
+  const last = session.turns.at(-1);
+  if (last && inCut(last, now)) current.add(latest);
+  return current;
+};
+
+// The files of the now turns that count: all of a turn that spawned a running subagent, a finished sibling's included; of the latest turn
+// otherwise, its own files and its running subagents' (a finished subagent's no longer count, though the footprint keeps them).
+function nowFiles(session: Session, now: number): TurnFile[] {
+  const spawning = spawningTurns(session, now);
+  const agents = runningAgents(session, now);
+  const latest = session.turns.length - 1;
+  return [...nowIndexes(session, now)].sort((a, b) => a - b).flatMap((index) => {
+    const files = session.turns[index]?.files?.files ?? [];
+    return spawning.has(index) ? files : files.filter((file) => index === latest && (ownFile(session, file) || agents.some((agent) => agentFile(agent, file))));
+  });
+}
+
+// The parts a session's now touches: the parts of its counted files, and its in-flight edit's while Running.
+export function nowParts(session: Session, placed: Placement, now: number): string[] {
   const flight = inFlight(session);
-  return partsOf([...latestPaths(session, now), ...(flight ? [flight] : [])], placed);
+  return partsOf([...nowFiles(session, now).map((file) => file.path), ...(flight ? [flight] : [])], placed);
 }
 
-// The badges of the parts, from the sessions in the session list's order: each marked session (`marked`) counted once on every part of its
-// latest turn, with its running Workers whose files are there; the marked sessions whose latest turn touches no part are `notPlaced` (the map says only which of them need you, `notPlacedLine`).
+// The badges of the parts, from the sessions in the session list's order: each session in the shown project that is not Ended and is marked
+// (`marked`) or has a running subagent spawned within the cut, counted once on every part of its now, with the running subagents whose counted
+// files are there; the marked sessions whose now touches no part are `notPlaced` (the map says only which of them need you, `notPlacedLine`).
 export function sessionBadges(sessions: Session[], placed: Placement, now: number, inProject: (project: string) => boolean): { byPart: Record<string, Badge>; notPlaced: Session[] } {
   // No prototype, so a part id such as `constructor` is never found through `Object.prototype` by a reader's `[]`.
   const byPart: Record<string, Badge> = Object.create(null);
   const notPlaced: Session[] = [];
   const first = [...sessions.filter((one) => one.state === "needs_you"), ...sessions.filter((one) => one.state !== "needs_you")];
-  for (const session of first.filter((one) => marked(one, inProject))) {
-    const parts = latestParts(session, placed, now);
-    if (!parts.length) notPlaced.push(session);
-    const files = session.turns.at(-1)?.files?.files ?? [];
-    const workers = runningWorkers(session);
+  for (const session of first.filter((one) => inProject(one.project) && one.state !== "ended")) {
+    const isMarked = marked(session, inProject);
+    if (!isMarked && !spawningTurns(session, now).size) continue;
+    const parts = nowParts(session, placed, now);
+    if (!parts.length && isMarked) notPlaced.push(session);
+    const files = nowFiles(session, now);
+    const agents = runningAgents(session, now);
     for (const part of parts) {
       const badge = byPart[part] ?? { rows: [], accent: false };
       byPart[part] = badge;
-      const on = (worker: Subagent) => files.some((file) => workerFile(worker, file) && (placed[file.path] ?? []).includes(part));
-      badge.rows.push({ session, workers: workers.filter(on) });
+      const on = (agent: Subagent) => files.some((file) => agentFile(agent, file) && (placed[file.path] ?? []).includes(part));
+      badge.rows.push({ session, subagents: agents.filter(on) });
       badge.accent ||= session.state === "needs_you";
     }
   }
   return { byPart, notPlaced };
 }
 
-// A closed zone's badge (spec #834): the sessions of its parts' badges, each once (its Workers on any of the parts), in a part's badge's
+// A closed zone's badge (spec #834): the sessions of its parts' badges, each once (its subagents on any of the parts), in a part's badge's
 // order, Needs you first, then the session list's; accented when any part's badge is. None when no part has a badge.
 export function rollBadge(badges: (Badge | undefined)[]): Badge | undefined {
   // Each part's rows keep that one order, so the next session is a first row that no part's rows hold later; it leads every list it is in.
@@ -185,31 +212,31 @@ export function rollBadge(badges: (Badge | undefined)[]): Badge | undefined {
     const next = heads.find((head) => !later(head.session.id)) ?? heads[0];
     if (!next) break;
     const same = lists.flatMap((list) => (list[0]?.session.id === next.session.id ? [list.shift() as BadgeRow] : []));
-    const workers = same.flatMap((row) => row.workers).filter((worker, i, all) => all.findIndex((each) => each.id === worker.id) === i);
-    rows.push({ session: next.session, workers });
+    const subagents = same.flatMap((row) => row.subagents).filter((agent, i, all) => all.findIndex((each) => each.id === agent.id) === i);
+    rows.push({ session: next.session, subagents });
   }
   return rows.length ? { rows, accent: badges.some((badge) => badge?.accent) } : undefined;
 }
 
 // The home part of a session, where its line sits while it is spotlit: while Running, the part that owns the in-flight edit's file; else the
-// part holding most of its latest turn's counted files (`latestPaths`, so always one of the chips' parts); a tie goes to the map's reading
+// part holding most of its now turns' counted files (`nowFiles`, so always one of the chips' parts); a tie goes to the map's reading
 // `order`. Null with no part.
 export function homePart(session: Session, placed: Placement, now: number, order: string[]): string | null {
   const flight = inFlight(session);
   const owner = flight ? placed[flight]?.[0] : undefined;
   if (owner !== undefined) return owner;
   const count = new Map<string, number>();
-  for (const path of latestPaths(session, now)) for (const part of placed[path] ?? []) count.set(part, (count.get(part) ?? 0) + 1);
+  for (const path of nowFiles(session, now).map((file) => file.path)) for (const part of placed[path] ?? []) count.set(part, (count.get(part) ?? 0) + 1);
   const rank = (part: string) => (order.includes(part) ? order.indexOf(part) : order.length);
   return [...count].sort(([a, x], [b, y]) => y - x || rank(a) - rank(b))[0]?.[0] ?? null;
 }
 
-// The spotlight's view while a session is spotlit: its chip on the parts of its latest turn (`chips`, replacing their badges), its line on `home`, and
+// The spotlight's view while a session is spotlit: its chip on the parts of its now (`chips`, replacing their badges), its line on `home`, and
 // the other badges `dimmed`, but a badge with the Needs-you accent.
 export type SpotlightView = { chips: string[]; home: string | null; dimmed: string[] };
 export function spotlightView(byPart: Record<string, Badge>, spot: Session | null, placed: Placement, now: number, order: string[]): SpotlightView {
   if (!spot) return { chips: [], home: null, dimmed: [] };
-  const chips = latestParts(spot, placed, now);
+  const chips = nowParts(spot, placed, now);
   const dimmed = Object.entries(byPart).flatMap(([part, badge]) => (chips.includes(part) || badge.accent ? [] : [part]));
   return { chips, home: chips.length ? homePart(spot, placed, now, order) : null, dimmed };
 }

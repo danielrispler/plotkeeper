@@ -3,7 +3,7 @@
 import type { Ci, MapDraft, MapDraftState, MapReviewItem, MapScan, MapState } from "../../ui/types.ts";
 import { base, type Fixture } from "./base.ts";
 import { planWaiting } from "./rail-fixtures.ts";
-import { at, briefOf, busyPlace, busySessions, confirmFirst, mapBrief, mapFile, mapOpened, mapScanOf, mapState, openBrief, pairFile, panelChecks, session, step, storySteps, withSaved } from "./fixtures-shared.ts";
+import { at, briefOf, busyPlace, busySessions, confirmFirst, mapBrief, mapFile, mapOpened, mapScanOf, mapState, openBrief, pairFile, panelChecks, session, step, storySteps, subagent, withSaved } from "./fixtures-shared.ts";
 
 // The page opens on pokedex, the last viewed project, whose folder is gone: its header is hidden, as it has no live session (spec #659).
 const goneOpened: Fixture = { selected: null, storage: { project: "/w/pokedex" } };
@@ -497,7 +497,8 @@ export const mapBusy = (): Fixture => {
       const rest = [...document.querySelectorAll("#map-not-placed .not-placed-line")].map((c) => c.textContent);
       if (rest.join("|") !== "1 needs you \u00B7 not on the map") log("snap:fail not placed: " + rest.join("|"));
       if (document.querySelector("#map-not-placed details, #map-not-placed .session-pick")) log("snap:fail the not placed list is still there");
-      if ([...document.querySelectorAll("#map [interestfor], #map-not-placed [interestfor]")].some((node) => document.getElementById(node.getAttribute("interestfor"))?.textContent.includes("Read the log"))) log("snap:fail a Helper is on the map");
+      // A running Helper credited on no part is on no badge; one credited on a part belongs in that badge's list (mapNowSubagents).
+      if ([...document.querySelectorAll("#map [interestfor], #map-not-placed [interestfor]")].some((node) => document.getElementById(node.getAttribute("interestfor"))?.textContent.includes("Read the log"))) log("snap:fail a Helper credited on no part is on the map");
       log("badges ok, not placed " + rest.length);`, {
       map_state: mapState(),
       map_place: busyPlace(),
@@ -505,6 +506,37 @@ export const mapBusy = (): Fixture => {
     });
     return { ...f, sessions, selected: { session: sessions[6], agent: null } };
   };
+
+/**
+ * A session's background subagents at work (spec #999, ticket #1000): an orchestrator at Your turn, already seen, whose turn spawned a Worker on
+ * Core and a Helper on Core and Window. Both are still running, so Core and Window carry a badge in normal colours, and Core's open list holds
+ * the orchestrator with its two subagents under it, each reading "Read this subagent's log". The shot ends with the list open.
+ */
+export const mapNowSubagents = (): Fixture => {
+  const at = (path: string, agent: string) => ({ root: "/w/plotkeeper", path, from: null, added: 3, removed: 1, agent });
+  const spawning = { started_at: Date.now() - 600e3, ended_at: Date.now() - 300e3, prompt: "", id: null, message: null, checks: [], listed: [], files: { files: [at("core/lib.rs", "w1"), at("core/lib.rs", "h1"), at("ui/map.ts", "h1")], merged: 0 } };
+  const worker = { ...subagent("w1", "Map chips"), turn: 0 };
+  const helper = { ...subagent("h1", "Read the log"), kind: "helper" as const, turn: 0 };
+  const sessions = [session("s1", "#999 · Subagents on the map", "your_turn", { turns: [spawning], agents: [worker, helper] })];
+  const f = mapOpened(`
+      const badge = (id) => document.querySelector("#map .plate[data-id=" + id + "] .session-badge");
+      const list = document.getElementById("map-badge-list");
+      await wait(400);
+      const counts = [...document.querySelectorAll("#map .plate .session-badge")].map((b) => b.closest(".plate").dataset.id + ":" + b.textContent).sort().join();
+      if (counts !== "core:1,window:1") return log("snap:fail the badges: " + counts);
+      if (document.querySelector("#map .session-badge.needs-you")) log("snap:fail a badge for background work carries the accent");
+      await __snapClick(badge("core"));
+      await wait(100);
+      const rows = [...list.querySelectorAll(".session-pick")].map((r) => (r.matches(".worker") ? "\u21B3 " : "") + r.querySelector(".session-pick-name").textContent).join("|");
+      if (!list.matches(":popover-open") || rows !== "#999 · Subagents on the map|\u21B3 Map chips|\u21B3 Read the log") log("snap:fail Core's list: " + rows);
+      if (!list.querySelector(".session-pick-state")?.textContent.startsWith("Your turn")) log("snap:fail the orchestrator's state: " + list.querySelector(".session-pick-state")?.textContent);
+      log("now subagents ok");`, {
+    map_state: mapState(),
+    map_place: busyPlace(),
+    select: { __by: "id", values: Object.fromEntries(sessions.map((s) => [s.id, { session: s, agent: null }])) },
+  });
+  return { ...f, sessions, selected: { session: sessions[0], agent: null }, realPointer: true, realKeys: true, snapDone: "now subagents ok" };
+};
 
 // The badge fixtures' sessions (#562): the busy ones, with Ship PR 286 also on Core, #311 telling its Intention, and an unseen session on
 // Core and Understanding, so Core's badge counts three and carries the accent.
