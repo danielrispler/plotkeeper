@@ -11,6 +11,7 @@ import { closePanel, followSelection, panelShown, showPanel } from "./panel.js";
 import { showSessions } from "./list.js";
 import { showSession } from "./panes.js";
 import { setListed, setMissed, setPending, setSelection, studio } from "./state.js";
+import { wantRoundFull } from "./rounds.js";
 import { showCards, showView } from "./story.js";
 import { showToast } from "./toast.js";
 import type { Selection } from "./types.js";
@@ -62,10 +63,11 @@ export async function select(id: string, agent: string | null = null) {
 
 /**
  * A press on a session's row in the list or in a session badge's list on the map: a second press on the session the panel shows closes the panel (#385);
- * otherwise it selects.
+ * otherwise it selects, and the session's open round opens full size (spec #998).
  */
 export function pressSession(id: string, agent: string | null = null) {
   if (agent === null && pressRow(panelShown(), id) === null) return closePanel();
+  if (agent === null) wantRoundFull(id);
   return select(id, agent);
 }
 

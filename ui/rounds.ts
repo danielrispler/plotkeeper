@@ -2,11 +2,12 @@
 // extracted by the server (`rounds`), shows in the plan view's place (#899). It shows as a waiting plan does (Q35): at once when the rail
 // is in Decision mode or the round was there when the session was selected, else under the hold as the dock's row "N questions waiting:
 // open the planning view". There it is the minimized view (spec #998, ticket #1005): one line per question with its current answer, and the
-// footer, which answers the whole round. Only Daniel opens it full size, a modal dialog over the map (⤢, a line, the dock's row, the top
-// bar's Needs you), which reuses the plan view's parts: the stepper with one number per question (the agent's label, or its position), the
-// step, card B per question, and the footer; Esc or a click outside closes it to the minimized view. While the round is being read the
-// panel shows the agent's message folded by its own headings; a failed read shows the message and why. The reply is the server's
-// (`round_reply`), asked again with each change of the form, so the clipboard write happens inside the click, on the copy button's path.
+// footer, which answers the whole round. Only Daniel opens it full size, a modal dialog over the map (⤢, a line, the dock's row, a press
+// on its session: its row or Needs you, the top bar's Needs you), which reuses the plan view's parts: the stepper with one number per
+// question (the agent's label, or its position), the step, card B per question, and the footer; Esc or a click outside closes it to the
+// minimized view. While the round is being read the panel shows the agent's message folded by its own headings; a failed read shows the
+// message and why. The reply is the server's (`round_reply`), asked again with each change of the form, so the clipboard write happens
+// inside the click, on the copy button's path.
 
 import { releaseMode, shownHold } from "./banner.js";
 import { copyText } from "./copy-button.js";
@@ -77,7 +78,8 @@ let seenHold: Hold | null = null;
 let atSelection: string | null = null;
 let heldWithRounds = false;
 // The round open full size, by key: only Daniel opens it, and it stays open through every redraw until he closes it, sends, or the round
-// leaves the view. `wanted`: the session whose live round opens full size once its rounds are known (the top bar's Needs you).
+// leaves the view. `wanted`: the session Daniel pressed (its row, its Needs you, the top bar's Needs you), whose open round opens full size
+// once its rounds are known; settled then, or dropped once another session shows with no press waiting.
 let full: string | null = null;
 let wanted: string | null = null;
 // What the panel and the full-size view drew last, so a draw that changes nothing keeps their nodes, the focus and a typed answer.
@@ -136,9 +138,35 @@ function lightDismiss(dialog: HTMLDialogElement) {
   });
 }
 
-/** The top bar's Needs you selected session `id`: its live round opens full size once its rounds are known. */
+/** Daniel pressed session `id` (its row, its Needs you, the top bar's Needs you): its open round opens full size once its rounds are known,
+ * even under the rail's Context mode, as the dock's row opens it. With no open round the press asks nothing more. */
 export function wantRoundFull(id: string) {
   wanted = id;
+}
+
+// Settles Daniel's press on `wanted` on the first draw of that session once its rounds are known: its open round opens full size, else
+// nothing does. A draw of another session with no press waiting drops it, so no round opens full size later by itself (user story 16).
+function settleWanted(selected: Selection | null) {
+  if (wanted === null) return;
+  const session = selected?.agent === null ? selected.session : null;
+  if (session?.id !== wanted) {
+    if (studio.pending === null) wanted = null;
+    return;
+  }
+  if (!roundsKnown(session.id)) return;
+  wanted = null;
+  const live = liveRound(session);
+  if (live?.status === "open" && live.questions.length > 0) openFromSession(live);
+}
+
+// Opens `round` full size from its session (the dock's row, a press on the session): shown in the panel though Daniel went back to the
+// story from it or Context mode holds it, which the act releases.
+function openFromSession(round: Round) {
+  const key = keyOf(round);
+  back.delete(key);
+  preferred = key;
+  if (round.questions.length > 0) full = key;
+  releaseMode();
 }
 
 // Opens `round` full size at question `step`.
@@ -187,10 +215,20 @@ function carryJoins(given: Round[]) {
   });
 }
 
-// Whether two questions are one: the same label, or the same text, as the server joins them.
+// Whether two questions are one, as the server joins them (`repeats`): the same label, or the same text with case and markdown set aside.
 const labelKey = (question: RoundQuestion) => (question.label ?? "").trim().replace(/[.:]+$/, "").toLowerCase();
-const sameQuestion = (a: RoundQuestion, b: RoundQuestion) =>
-  (labelKey(a) !== "" && labelKey(a) === labelKey(b)) || a.question.trim().toLowerCase() === b.question.trim().toLowerCase();
+const sameQuestion = (a: RoundQuestion, b: RoundQuestion) => (labelKey(a) !== "" && labelKey(a) === labelKey(b)) || bare(a.question) === bare(b.question);
+
+// `text` lower-cased as the server's `bare` makes it: each line's list, heading or quote marker removed, then every markdown mark (`*`, `_`,
+// a backtick, a table's `|`) and all whitespace.
+function bare(text: string): string {
+  const marker = (line: string) => {
+    const head = line.trimStart().replace(/^[#>]+/, "").trimStart();
+    const rest = /^(?:[-*+]|\d+[.)])(\s[\s\S]*)$/.exec(head)?.[1];
+    return rest ?? head;
+  };
+  return text.split("\n").map(marker).join("").replace(/[\s*_`|]/g, "").toLowerCase();
+}
 
 // `form` of round `older` as `newer`'s: each question's answer by its label or text, an option pick by the option's name, which back to
 // untouched when the question no longer has it; the send guard is asked again.
@@ -248,12 +286,9 @@ export function roundRows(session: Session): HTMLElement[] {
   const words =
     round.status === "open" ? `${n} ${n === 1 ? "question" : "questions"} waiting: open the planning view` : round.status === "extracting" ? "Reading the questions: open the planning view" : "The questions couldn't be read: open the planning view";
   const row = pressable(text("button", words, "plan-row round-row"), null, () => {
-    back.delete(key);
-    preferred = key;
-    // The row opens the round full size; one still read shows in the panel.
-    if (n > 0) full = key;
-    // Opening it is an act in the view: the rail's mode is decided again.
-    releaseMode();
+    // The row opens the round full size; one still read shows in the panel. Opening it is an act in the view: the rail's mode is decided
+    // again.
+    openFromSession(round);
     redraw();
   });
   row.dataset.plan = key;
@@ -266,10 +301,11 @@ export const roundRowState = (session: Session): string => {
   return round === null ? "" : `${keyOf(round)} ${round.status} ${round.questions.length}`;
 };
 
-/** The view forgets what it drew: the plan view took it. */
-export function leaveRoundView() {
+/** The view forgets what it drew: the plan view took it, which answers a press on the session it shows. */
+export function leaveRoundView(selected: Selection | null) {
   drawn = "";
   shut(dialogOf());
+  if (wanted !== null && wanted === selected?.session.id) wanted = null;
 }
 
 // ---- The form's answers
@@ -346,6 +382,7 @@ const inHerdr = (session: Session) => Boolean(session.terminal?.herdr);
  * changed, and a redraw never closes the full-size view.
  */
 export function drawRoundView(selected: Selection | null): string | null {
+  settleWanted(selected);
   const round = shownRound(selected);
   const dialog = dialogOf();
   if (round === null || selected === null) {
@@ -361,10 +398,6 @@ export function drawRoundView(selected: Selection | null): string | null {
     askGuard(round, form, session);
   }
   const asks = round.questions.length > 0;
-  if (wanted === session.id && roundsKnown(session.id)) {
-    wanted = null;
-    if (asks && round.status === "open") full = key;
-  }
   if (full !== null && (full !== key || !asks)) shut(dialog);
   const message = session.transcript.responses.at(-1) ?? "";
   const copied = form.copied || round.copied !== null;
@@ -634,10 +667,11 @@ function unmatchedElement(form: Form, i: number, said: string, pick: RoundPick):
   return line;
 }
 
-// "Why <option>: <why>", the agent's reason for its recommendation, when the writer gave one.
+// "Why <option>: <why>", the agent's reason for its recommendation, when the writer gave one and the question recommends something: an
+// option, or a recommendation no option holds ("Why: <why>").
 function whyLine(question: RoundQuestion): HTMLElement | null {
-  if (!question.why) return null;
   const named = question.options[question.recommended ?? -1]?.name;
+  if (!question.why || (named === undefined && unmatched(question) === null)) return null;
   return text("p", `${named ? `Why ${named}` : "Why"}: ${question.why}`, "round-why-line");
 }
 

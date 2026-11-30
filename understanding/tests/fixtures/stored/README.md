@@ -41,6 +41,11 @@ counting from 0, `null` when it names none), which the reply writes by that opti
 answered round with a question whose recommendation names its second option and one whose recommendation names none. The
 store reads the other files as missing; `full-4/` and `full-5/`, with no `recommended`, read with none.
 
+`full-7/` holds one file, `rounds.json`, as written once a wake-up's turn joins the open round and a round keeps the writer's own
+words (spec #998): a closed round with `joined` set, and the open round that joined it, whose carried question keeps its place and
+whose new question has `added`; each question with its `title`, `kind`, `dilemma`, `example` and `why`, each option with its
+`outcome`. The store reads the other files as missing; `full-4/` to `full-6/`, with none of these fields, read with none.
+
 `pr-brief-v4/` holds a stored PR brief and a stored part catch-up as written once chapters carry a gist (#397): `gist` and its
 `gist_flags` on a Core chapter, an empty gist on a chapter of no Core part. `understanding/tests/pr_brief.rs` loads them beside
 `pr-brief-v3/`, whose replies and stored briefs have no gist and still read.
