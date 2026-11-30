@@ -9,7 +9,7 @@ import { currentMap, onCamera, onDraw, registerLayer, revealParts, syncSide } fr
 import { logStop } from "./stop-rules.js";
 import { logo, logoKey } from "./logos.js";
 import { sidebarOrder } from "./projects.js";
-import { type Badge, type BadgeRow, footprint, rollBadge, footprintNote, spotlightView, latestParts, askingOf, notPlacedLine, notPlacedTarget, placeGroups, type Placement, sessionBadges, spotlit, turnLight } from "./map-live.js";
+import { type Badge, type BadgeRow, footprint, rollBadge, footprintNote, spotlightView, nowParts, askingOf, notPlacedLine, notPlacedTarget, placeGroups, type Placement, sessionBadges, spotlit, turnLight } from "./map-live.js";
 import { stateLabels, type Session, type Subagent, type Turn } from "./types.js";
 
 // What the drawing needs of the window, given by `main.ts`: the sessions, the jump to a session or a Worker's log,
@@ -83,12 +83,12 @@ function spotOf(view: View, sessions: Session[]): Session | null {
   return sessions.find((one) => one.id === id) ?? null;
 }
 
-// The parts the spotlit session's latest turn touched, which the left panel keeps clear of itself when it opens (#385).
+// The parts the spotlit session's now touches, which the left panel keeps clear of itself when it opens (#385).
 export function spotlitParts(): string[] {
   const view = currentMap();
   if (!view) return [];
   const spot = spotOf(view, shownSessions(view.project));
-  return spot ? latestParts(spot, placed, Date.now()) : [];
+  return spot ? nowParts(spot, placed, Date.now()) : [];
 }
 
 const logMapAction = () => {
@@ -107,8 +107,9 @@ const needsYouPill = () => {
 };
 
 // A session's row in a badge's list: its agent's logo, its full name, its state and its line; hovering it spotlights
-// the session, pressing it opens its story. A badge's list follows it with the session's Workers on the part, each opening its log.
-function sessionRows(session: Session, workers: Subagent[], close: () => void): HTMLElement[] {
+// the session, pressing it opens its story. A badge's list follows it with the session's running subagents on the part, Workers and
+// Helpers, each opening its log.
+function sessionRows(session: Session, subagents: Subagent[], close: () => void): HTMLElement[] {
   const line = deps.line(session);
   const row = pressable(text("button", "", "session-pick"), null, () => {
     logMapAction();
@@ -121,15 +122,15 @@ function sessionRows(session: Session, workers: Subagent[], close: () => void): 
   row.dataset.session = session.id;
   row.addEventListener("pointerenter", () => hoverAgents(session.id, row));
   row.addEventListener("pointerleave", () => hoverAgents(null));
-  return [row, ...workers.map((worker) => {
-    const asks = session.asker?.agent === worker.id || session.asker?.agent === worker.name;
+  return [row, ...subagents.map((subagent) => {
+    const asks = session.asker?.agent === subagent.id || session.asker?.agent === subagent.name;
     const button = pressable(text("button", "", "session-pick worker"), null, () => {
       logMapAction();
       close();
-      deps.select(session.id, worker.id);
+      deps.select(session.id, subagent.id);
     });
-    button.append(text("span", worker.name, "session-pick-name"), ...(asks ? [text("span", "Needs you", "session-pick-state needs-you")] : []));
-    hint(button, `${worker.name}${asks ? " needs you" : ""}\nRead this worker's log`);
+    button.append(text("span", subagent.name, "session-pick-name"), ...(asks ? [text("span", "Needs you", "session-pick-state needs-you")] : []));
+    hint(button, `${subagent.name}${asks ? " needs you" : ""}\nRead this subagent's log`);
     return button;
   })];
 }
@@ -141,7 +142,7 @@ function fillRows(box: HTMLElement, key: string, build: () => HTMLElement[]) {
   box.replaceChildren(...build());
 }
 const rowsKey = (rows: BadgeRow[]) =>
-  JSON.stringify(rows.map(({ session, workers }) => [session.id, session.state, session.unseen, deps.name(session), deps.line(session), session.asker?.agent ?? null, workers.map((worker) => worker.id)]));
+  JSON.stringify(rows.map(({ session, subagents }) => [session.id, session.state, session.unseen, deps.name(session), deps.line(session), session.asker?.agent ?? null, subagents.map((subagent) => subagent.id)]));
 
 // The badge's list (#562): one element, kept outside the transformed map world, a native popover in the top layer. It is placed by its
 // badge's on-screen box when it opens and closed by any camera move, so it never floats away from its badge.
@@ -178,7 +179,7 @@ function openList(part: string, badge: HTMLElement, rows: Badge["rows"], byKeybo
   listPart = part;
   listProject = currentMap()?.project ?? null;
   list.dataset.rows = "";
-  fillRows(list, rowsKey(rows), () => rows.flatMap((row) => sessionRows(row.session, row.workers, closeBadgeList)));
+  fillRows(list, rowsKey(rows), () => rows.flatMap((row) => sessionRows(row.session, row.subagents, closeBadgeList)));
   list.showPopover({ source: badge });
   badge.setAttribute("aria-expanded", "true");
   // Below the badge, its end edge at the badge's end; over it when there is no room below; always inside the window.
@@ -311,7 +312,7 @@ export function paint() {
   if (listPart !== null) {
     const rows = byPlate[listPart]?.rows;
     if (!rows || listProject !== view.project || deps.briefOpen()) closeBadgeList();
-    else fillRows(badgeList(), rowsKey(rows), () => rows.flatMap((row) => sessionRows(row.session, row.workers, closeBadgeList)));
+    else fillRows(badgeList(), rowsKey(rows), () => rows.flatMap((row) => sessionRows(row.session, row.subagents, closeBadgeList)));
   }
   // One line at most (#694), so a session joining or leaving changes its text and not its height. The same button is kept from paint to
   // paint, so its focus survives while sessions come and go.
