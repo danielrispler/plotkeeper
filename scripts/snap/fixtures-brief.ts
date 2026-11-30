@@ -1140,7 +1140,7 @@ export const mapBriefChapterLast = (): Fixture =>
       if (document.querySelectorAll("#map-brief .brief-dots i").length !== 4) log("snap:fail the last chapter opened first should carry the overview");
       if (!document.querySelector("#map-brief .brief-also")?.textContent.includes("A wording change in a comment")) log("snap:fail no also-touched line on the last step: " + document.querySelector("#map-brief .brief-title").textContent);
       if (!document.querySelector("#map-brief .story-bar")) log("snap:fail no end-of-story bar at the last chapter's end");`);
-/** The rail's quiet row "PR brief ready" in the newest turn of the session whose PR a brief waits for (#344); pressing it opens that brief on the map. */
+/** The rail's quiet row "PR brief ready" in the newest turn of the session whose PR a brief waits for (#344); pressing it opens that PR's panel on the map (#964). */
 export const railBriefReady = (press: boolean): Fixture => ({
   ...(railFixtures as Record<string, () => Fixture>).railPlain(),
   briefs_waiting: { project: "/w/plotkeeper", numbers: [61] },
@@ -1158,13 +1158,13 @@ export const railBriefReady = (press: boolean): Fixture => ({
       rows[0].click();
       await wait(900);
       if (document.getElementById("map").hidden) return log("snap:fail the row did not open the Map view");
-      if (!document.getElementById("map-brief").classList.contains("open")) return log("snap:fail the brief did not open");
+      if (document.getElementById("map-panel").hidden || document.body.dataset.panel !== "pr") return log("snap:fail the row did not open the PR panel");
     }
     log("rail brief row ok");`,
 });
 
 // The session row's PR brief mark (#630): the live session whose PR a brief waits for carries one quiet mark in the map's mist, beside its row
-// and not in it; its hint names the PR, and pressing it opens the brief on the Map view without selecting the row.
+// and not in it; its hint names the PR, and pressing it opens the PR panel on the Map view without selecting the row (#964).
 export const listBriefMark = (): Fixture => ({
   ...railBriefReady(false),
   snapScript: `
@@ -1184,7 +1184,7 @@ export const listBriefMark = (): Fixture => ({
     const before = selected();
     mark.click();
     await wait(900);
-    if (!document.getElementById("map-brief").classList.contains("open")) return log("snap:fail the mark did not open the brief");
+    if (document.getElementById("map-panel").hidden || document.body.dataset.panel !== "pr") return log("snap:fail the mark did not open the PR panel");
     if (selected() !== before) log("snap:fail pressing the mark changed the selected row: " + before + " to " + selected());
     log("list brief mark ok");`,
   snapDone: "list brief mark ok",
