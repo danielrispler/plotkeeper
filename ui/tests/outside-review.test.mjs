@@ -306,8 +306,15 @@ const fakeAgy = `#!/usr/bin/env node
 const { execSync } = require("node:child_process");
 const { appendFileSync, existsSync, readFileSync, renameSync, writeFileSync } = require("node:fs");
 const { join } = require("node:path");
-if (process.argv.includes("/usage")) process.exit(0);
 const dir = process.env.FAKE_AGY_DIR;
+if (process.argv.includes("/usage")) {
+  const env = process.env;
+  if (env.FAKE_AGY_USAGE === "none") process.exit(1);
+  const bucket = (window, left) => ({ window, remaining_fraction: Number(left ?? 0.9) });
+  const buckets = [bucket("weekly", env.FAKE_AGY_WEEKLY), bucket("5h", env.FAKE_AGY_5H)];
+  console.log(JSON.stringify({ command: { data: { groups: [{ name: "Gemini Models", buckets }] } } }));
+  process.exit(0);
+}
 writeFileSync(join(dir, "agy-env.json"), JSON.stringify({ cwd: process.cwd(), keys: Object.keys(process.env) }));
 const hooks = JSON.parse(readFileSync(".agents/hooks.json", "utf8"));
 const command = hooks.readonly.PreToolUse[0].hooks[0].command;
@@ -384,6 +391,26 @@ test("a review cut by agy's exit code 3 is `review unavailable`, exits 0 and lea
   assert.equal(ran.status, 0);
   assert.deepEqual(s.left(), nothingLeft);
 });
+
+// The floors are `FLOORS` in the script, shared with delegate.mjs's critic. --force bypasses the risk match only:
+// a review under its floor would spend the quota the floor keeps.
+for (const { name, env, argv, line } of [
+  { name: "the 5-hour window under its floor", env: { FAKE_AGY_5H: "0.49" }, argv: [], line: "review unavailable: the Gemini quota is under its floor (5h 49% left, floor 50%)" },
+  { name: "the weekly window under its floor", env: { FAKE_AGY_WEEKLY: "0.08" }, argv: [], line: "review unavailable: the Gemini quota is under its floor (weekly 8% left, floor 10%)" },
+  { name: "--force with a window under its floor", env: { FAKE_AGY_WEEKLY: "0.08" }, argv: ["--force"], line: "review unavailable: the Gemini quota is under its floor (weekly 8% left, floor 10%)" },
+  { name: "no quota reading", env: { FAKE_AGY_USAGE: "none" }, argv: [], line: "review unavailable: the Gemini quota could not be read" },
+]) {
+  test(`with ${name}, the review is \`review unavailable\`, runs no review, exits 0 and is recorded`, () => {
+    const s = scratch({ ignored: true });
+    const ran = spawnSync(process.execPath, s.args(argv), { cwd: s.repo, env: { ...s.env, ...env, FAKE_AGY: "ok" }, encoding: "utf8" });
+    assert.equal(ran.stdout.split("\n")[0], line);
+    assert.equal(ran.status, 0);
+    assert.ok(!existsSync(join(s.dir, "agy-runs.jsonl")), "agy ran a review");
+    assert.deepEqual(s.left(), nothingLeft);
+    const runs = readFileSync(join(s.repo, "local-evidence/outside-review/runs.jsonl"), "utf8").trim().split("\n");
+    assert.equal(JSON.parse(runs.at(-1)).verdict, line);
+  });
+}
 
 test("a review that is killed ends its agy and removes its worktree", async () => {
   const s = scratch();
@@ -468,8 +495,8 @@ test("a reviewed run and a skipped run each leave one line in the main checkout'
     findings: 1,
     tokens: 10,
     seconds: 1,
-    quotaBefore: null,
-    quotaAfter: null,
+    quotaBefore: { "5h": 0.9, weekly: 0.9 },
+    quotaAfter: { "5h": 0.9, weekly: 0.9 },
   });
   assert.equal(base, s.git("rev-parse", "main").trim());
   assert.equal(skipped.branch, "docs");
