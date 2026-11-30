@@ -2,7 +2,7 @@
 // offset and the pane keeps that offset, reading on when the server re-sends the selection. Tool calls show as rows,
 // folded once they have a result. The header's name and state come from the core's tracking, never from the log.
 
-import { cut, hint, invoke, pressable, scrollingPre, text } from "./dom.js";
+import { hint, invoke, pressable, scrollingPre, text } from "./dom.js";
 import type { LogCall, LogEntry, LogResult, LogRow, Subagent, SubagentLog } from "./types.js";
 
 /**
@@ -100,12 +100,14 @@ export const callTitle = (call: { tool: string; detail: string | null }) => (cal
 function drawLog(place: HTMLElement, agent: Subagent | null, log: SubagentLog | null, toParent: () => void) {
   place.className = "pane subagent-log";
   const head = document.createElement("header");
-  head.append(
-    cut(text("span", agent?.name ?? "Subagent", "log-title")),
+  // The name on its own line, wrapping in full; under it the kind and state, and the way back at the line's end.
+  const meta = text("div", "", "log-meta");
+  meta.append(
     ...(agent?.agent_type ? [text("span", agent.agent_type, "log-type")] : []),
     ...(agent ? [text("span", stateLabel(agent.status), `log-state ${agent.status === "running" ? "running" : "done"}`)] : []),
-    hint(pressable(text("button", "Parent's terminal"), null, toParent), "Back to the terminal of the session that started this subagent"),
+    hint(pressable(text("button", "Parent's terminal", "small quiet log-parent"), null, toParent), "Back to the terminal of the session that started this subagent"),
   );
+  head.append(text("h2", agent?.name ?? "Subagent", "log-title"), meta);
   const note = logNote(log, agent?.status ?? "");
   const body = note || !log ? [text("p", note ?? "", "empty")] : logRows(log.entries).map(drawRow);
   place.replaceChildren(head, ...body);
