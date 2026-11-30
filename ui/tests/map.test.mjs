@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { actorSize, autoPlace, draftPrompt, draftProgress, draftTime, partStage, languagesLine, looseAreas, ignoredFolders, scanPrompt, dragMove, dragStart, dragThreshold, effectiveTier, escapeMap, layerOrder, parseMap, plateSize, plateTitle, rimPoint, scrubTickets, sheetOf, sheetMarks, narrowBelow, withPanel, withSheet, pressRow, panelSession, switchProject, talksTo, linkLines, readingOrder, markPoints, placement, lineTag, tagWord, zoneOf, rolledLines, focusLines, zoneGrid, frameSize, insideSpots, openSpots, openAt, flights, arrangeInside } from "../../dist/map-model.js";
+import { actorSize, autoPlace, draftPrompt, draftProgress, draftTime, partStage, languagesLine, looseAreas, ignoredFolders, scanPrompt, dragMove, dragStart, dragThreshold, effectiveTier, escapeMap, layerOrder, parseMap, plateSize, plateTitle, rimPoint, scrubTickets, sheetOf, sheetMarks, narrowBelow, withPanel, withSheet, pressRow, pressClosesPanel, panelSession, switchProject, talksTo, linkLines, readingOrder, markPoints, placement, lineTag, tagWord, zoneOf, rolledLines, focusLines, zoneGrid, frameSize, insideSpots, openSpots, openAt, flights, arrangeInside } from "../../dist/map-model.js";
 import { cameraRig, revealPan } from "../../dist/map-camera.js";
 import { sessionBadges } from "../../dist/map-live.js";
 import { El, fakeDocument } from "./dom.mjs";
@@ -797,4 +797,12 @@ test("the lines at rest end at the zones and carry their member links' ids and l
     ["install-server", "install", "line:install|server", "link focus"],
   ]);
   assert.deepEqual(marked(), onInside);
+});
+
+test("a press closes the open panel unless it lands in the panel or in what works beside it", () => {
+  const press = (panel, ...inside) => pressClosesPanel(panel, (selector) => inside.includes(selector));
+  assert.equal(press(story("s1")), true); // the map's background, or any other place
+  assert.equal(press(null), false); // nothing to close
+  for (const kept of ["#map-panel", "#map-side", "#map-tray", "#map-brief", "#map-pre-flight", "#map-micro-world", "#map-patch-review", ".toasts", ".list", "#hints", "[popover]", "dialog", "header"])
+    assert.equal(press(story("s1"), kept), false, kept);
 });

@@ -374,6 +374,7 @@ export const fakeDocument = (extra = {}, Element = El) => ({
   createElement: (tag) => new Element(tag),
   getElementById: () => new Element("div"),
   querySelector: () => null,
+  addEventListener: () => {},
   activeElement: null,
   // The viewport's width, which the toasts are placed against (`toast.ts`).
   documentElement: { clientWidth: 0 },
