@@ -346,7 +346,8 @@ function stepOf(round: Round, form: Form, session: Session, message: string): HT
   return node;
 }
 
-// The partial notice (B1): what of the round couldn't be read, and that those parts are answered in the terminal.
+// The partial notice (B1): what of the round couldn't be read, that those parts are answered in the terminal, and that Accept all is off
+// when it is.
 function noticeOf(round: Round): HTMLElement | null {
   const terminal = round.questions.filter((question) => question.terminal).length;
   const dropped = round.questions.reduce((n, question) => n + question.dropped, 0);
@@ -355,7 +356,8 @@ function noticeOf(round: Round): HTMLElement | null {
     ...(terminal ? [`${terminal} ${terminal === 1 ? "question" : "questions"} couldn't be checked against the message: answer ${terminal === 1 ? "it" : "them"} in the terminal`] : []),
     ...(dropped ? [`${dropped} ${dropped === 1 ? "option was" : "options were"} left out`] : []),
   ];
-  return text("p", `${parts.join("; ") || "Part of the round couldn't be checked"}. Accept all is off.`.replace(/^./, (c) => c.toUpperCase()), "round-notice");
+  const off = round.accept_all ? "" : " Accept all is off.";
+  return text("p", `${parts.join("; ") || "Part of the round couldn't be checked"}.${off}`.replace(/^./, (c) => c.toUpperCase()), "round-notice");
 }
 
 // The option rows: each a dot, its name and the "recommended" pill, its hint, and a + that opens its trade-off, quoted from the agent.

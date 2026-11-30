@@ -222,6 +222,12 @@ test("a round with a question that failed the check says what is missing and tur
   named(view(), "Next: Q7").click();
   assert.match(view().text, /answer it in the terminal/);
   assert.equal(view().querySelector(".round-rows"), null, "a question to answer in the terminal has no rows");
+
+  // Only an option left out: Accept all stays on, and the notice says nothing of it.
+  const dropped = roundOf({ session_id: "p2", questions: [{ ...memory, dropped: 1 }, name] });
+  await draw(sessionOf({ id: "p2", resume_id: "p2", terminal: ghostty }), [dropped]);
+  assert.equal(view().querySelector(".round-notice")?.text, "1 option was left out.");
+  assert.deepEqual(barButtons(), [["Copy & Jump", true, false], ["Accept all", false, false]]);
 });
 
 test("while the questions are read, the message folds by its headings with the asking section open; a failed read says why", async () => {
