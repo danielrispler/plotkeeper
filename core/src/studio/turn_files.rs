@@ -178,25 +178,32 @@ impl Studio {
     /// session's or turn's call names (danielrispler/plotkeeper#207). The shell does the three
     /// steps apart, the matching with the core unlocked: `turn_files_snapshot`,
     /// `compute_turn_files`, `store_turn_files`.
-    pub fn set_turn_files(&mut self, ask: &TurnDiff, diffs: Option<Vec<RootDiff>>) {
+    pub fn set_turn_files(&mut self, ask: &TurnDiff, diffs: Option<Vec<RootDiff>>) -> Vec<Output> {
         let found = diffs.map(|diffs| {
             let snapshot = self.turn_files_snapshot(ask, &diffs);
             compute_turn_files(&snapshot, diffs)
         });
-        self.store_turn_files(ask, found);
+        self.store_turn_files(ask, found)
     }
 
-    /// Stores the files `compute_turn_files` found for `ask`, `None` when git could not diff the turn.
-    pub fn store_turn_files(&mut self, ask: &TurnDiff, found: Option<TurnFiles>) {
+    /// Stores the files `compute_turn_files` found for `ask`, `None` when git could not diff the turn. Returns what the
+    /// turn's `Stop` held until then (spec #967, "Extraction"): its round request while the session is still in planning
+    /// or triage after them, then its summary request.
+    pub fn store_turn_files(&mut self, ask: &TurnDiff, found: Option<TurnFiles>) -> Vec<Output> {
         let Some(session) = self.sessions.get_mut(&ask.session_id) else {
-            return;
+            return Vec::new();
         };
+        let mut held = Vec::new();
         if let Some(turn) = session.turns.get_mut(ask.turn) {
             let paths = found.iter().flat_map(|f| &f.files).map(|f| f.path.as_str());
             session.work.turn_changed(turn.started_at, paths);
             turn.files = found;
+            held = std::mem::take(&mut turn.held);
         }
+        let planning = session.work.planning.is_some();
+        held.retain(|output| planning || !matches!(output, Output::Round(_)));
         session.update_unseen();
+        held
     }
 
     /// What the matching of the files of `ask` among `diffs` reads: the calls that touched the same

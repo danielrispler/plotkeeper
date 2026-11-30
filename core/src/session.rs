@@ -328,6 +328,10 @@ pub struct Turn {
     /// When the shell was last asked for its files, and whether that was its final ask.
     #[serde(skip_serializing_if = "crate::saved::unsaved", default)]
     pub(crate) files_asked: Option<(u64, bool)>,
+    /// What its live `Stop` in planning or triage held until its files are stored (spec #967, "Extraction"): its round
+    /// request, then its summary request. A restart drops them, as it drops a request the shell had not acted on.
+    #[serde(skip)]
+    pub(crate) held: Vec<Output>,
     /// How its checks ended, its workers' included: each suite's last run (danielrispler/plotkeeper#112).
     pub checks: Vec<Check>,
     /// The checks the feed lists under it: of its own agent, each one's latest run while it runs or

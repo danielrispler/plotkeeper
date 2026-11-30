@@ -163,6 +163,37 @@ pub(crate) fn agent_says(headline: &str, facts: &Facts) -> String {
     }
 }
 
+/// `text` as the verbatim check compares it (spec #967, "The verbatim check"): each line's list, heading or quote
+/// marker removed, then every markdown mark (`*`, `_`, a backtick, a table's `|`) and all whitespace.
+pub(crate) fn bare(text: &str) -> String {
+    let marker = |line: &str| {
+        let line = line
+            .trim_start()
+            .trim_start_matches(['#', '>'])
+            .trim_start();
+        let digits = line.trim_start_matches(|c: char| c.is_ascii_digit());
+        let after = match line.strip_prefix(['-', '*', '+']) {
+            Some(rest) => Some(rest),
+            None if digits.len() < line.len() => digits.strip_prefix(['.', ')']),
+            None => None,
+        };
+        after
+            .filter(|rest| rest.starts_with(char::is_whitespace))
+            .unwrap_or(line)
+            .to_owned()
+    };
+    (text.lines().map(marker))
+        .flat_map(|line| line.chars().collect::<Vec<_>>())
+        .filter(|c| !c.is_whitespace() && !"*_`|".contains(*c))
+        .collect()
+}
+
+/// Whether `quote` is in `message`, a text made `bare`, once it is made bare too; an empty quote is in nothing.
+pub(crate) fn quoted(quote: &str, message: &str) -> bool {
+    let quote = bare(quote);
+    !quote.is_empty() && message.contains(&quote)
+}
+
 /// How many words `text` has.
 pub(crate) fn words(text: &str) -> usize {
     text.split_whitespace().count()

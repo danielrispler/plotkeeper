@@ -3,7 +3,7 @@
 //! them.
 
 use crate::risk::RiskView;
-use crate::{Answered, Card, DesignLine, OpenItem, Quiz, TurnSummary, answered};
+use crate::{Answered, Card, DesignLine, OpenItem, Quiz, Round, TurnSummary, answered};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -277,6 +277,8 @@ pub struct CardStore {
     agent_summaries: BTreeMap<String, String>,
     /// The retests, in `retests.json` beside the cards (danielrispler/plotkeeper#129).
     retests: Vec<Retest>,
+    /// Each session's rounds, oldest first, by its row's id, in `rounds.json` beside the cards (spec #967).
+    rounds: BTreeMap<String, Vec<Round>>,
     /// The files that did not parse at open, by where they were moved aside (`read`), oldest first.
     moved: Vec<PathBuf>,
     /// Rises on every change, briefs included, so the shell sends the cards only when it moves.
@@ -344,6 +346,7 @@ impl CardStore {
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default();
         let retests = read(&beside("retests.json"), &mut broken)?;
+        let rounds = read(&beside("rounds.json"), &mut broken)?;
         let moved = broken
             .iter()
             .map(|path| move_aside(path))
@@ -352,6 +355,7 @@ impl CardStore {
             path,
             moved,
             retests,
+            rounds,
             cards,
             briefs,
             facts,
@@ -587,6 +591,22 @@ impl CardStore {
             its.rev().take(n).map(|kept| kept.summary.clone()).collect();
         latest.reverse();
         latest
+    }
+
+    /// Session `session`'s rounds, oldest first.
+    pub fn rounds(&self, session: &str) -> &[Round] {
+        self.rounds.get(session).map_or(&[], Vec::as_slice)
+    }
+
+    /// Keeps `round` in place of its turn's, or after its session's others, and saves the rounds.
+    pub fn put_round(&mut self, round: Round) -> io::Result<()> {
+        let kept = self.rounds.entry(round.session_id.clone()).or_default();
+        match kept.iter_mut().find(|k| k.turn == round.turn) {
+            Some(same) => *same = round,
+            None => kept.push(round),
+        }
+        self.revision += 1;
+        write(&self.path.with_file_name("rounds.json"), &self.rounds)
     }
 
     /// The live-only facts kept so far.

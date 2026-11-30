@@ -43,6 +43,10 @@ pub enum Output {
     /// Daniel's first prompt of a session arrived, or its turn ended when that prompt was a bare
     /// slash command: its prompt name.
     Name(NameRequest),
+    /// A turn of a planning or triage session ended live, and its files left the session there: the questions its
+    /// reply asks Daniel, extracted as a round (spec #967, "Extraction"). It comes once the turn's files are stored,
+    /// before the turn's summary, which its `Stop` held until then.
+    Round(RoundRequest),
     /// A session's first `Stop`: read Claude Code's version from its transcript, and nothing else
     /// (danielrispler/Falinks#369, decision 9).
     Version { transcript_path: String },
@@ -155,6 +159,16 @@ pub struct Facts {
     /// `summaries.json`.
     #[serde(default)]
     pub external: u64,
+}
+
+/// A turn whose reply the round's writer reads for the questions it asks Daniel (spec #967, "Extraction").
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct RoundRequest {
+    pub session_id: String,
+    /// Names the turn, as `SummaryRequest::id`.
+    pub id: String,
+    /// The turn's final reply, which every question, option and recommendation is quoted from.
+    pub reply: String,
 }
 
 /// What the writer reads to name a session from its first prompt.
@@ -294,6 +308,11 @@ pub const RENAME: &str = "StudioRename";
 /// The line the shell appends when the writer named a session from its first prompt: its
 /// `studio_name`. The log is what a restart replays, so the name survives it.
 pub const PROMPT_NAME: &str = "StudioPromptName";
+
+/// The line the shell appends when a turn's round holds at least one question (spec #967, "Needs you for an
+/// extracted round"): the turn's id (`RoundRequest::id`) as `studio_turn` and how many questions as `studio_questions`.
+/// The log is what a restart replays, so a replay finds the round.
+pub const ROUND: &str = "StudioRound";
 
 /// The line that says Daniel interrupted a session's turn: its `prompt_id` and the turn's end trees.
 /// The hook writes it for a Codex `Interrupt`, and older logs hold the shell's for Claude Code. An
