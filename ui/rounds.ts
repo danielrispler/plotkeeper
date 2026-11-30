@@ -388,7 +388,7 @@ function ownField(form: Form, i: number, label: string): HTMLElement {
     const now = form.answers[i] as Answer;
     form.answers[i] = { ...now, text: field.value, writing: true, pick: field.value.trim() ? { kind: "own", text: field.value } : null };
     // The stepper's ring follows without drawing the box again, which keeps the caret; the reply is asked for again.
-    element("plan-view").querySelector(`.plan-steps [data-key="round-step-${i}"]`)?.classList.toggle("answered", field.value.trim() !== "");
+    element("plan-view").querySelector(".plan-steps")?.children[i]?.classList.toggle("answered", field.value.trim() !== "");
     const round = roundsOf(studio.selection?.session.id ?? "").find((one) => forms.get(keyOf(one)) === form);
     if (round) askReply(round, form);
   });

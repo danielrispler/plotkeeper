@@ -30,7 +30,8 @@ let sendAsks = () => {};
 // What the page put on the clipboard, in order.
 /** @type {string[]} */
 const clipboard = [];
-globalThis.navigator = /** @type {any} */ ({ clipboard: { writeText: async (text) => void clipboard.push(text) } });
+// biome-ignore lint/suspicious/useAwait: a stand-in for an async API
+/** @type {any} */ (globalThis.navigator).clipboard = { writeText: async (text) => void clipboard.push(text) };
 globalThis.window = /** @type {any} */ ({
   addEventListener() {},
   dispatchEvent() {},
@@ -114,4 +115,72 @@ test("an open round opens the planning view in place of the story: one step numb
   assert.deepEqual(numbers.map((b) => b.text), ["6", "7"]);
   assert.equal(numbers[0].getAttribute("aria-current"), "step");
   assert.match(view().querySelector(".plan-title")?.text ?? "", /Keep it in memory or on disk\?/);
+});
+
+// The terminals a session may run in: Herdr.app (Send's), another the Jump knows, and one it doesn't.
+const herdr = { bundle: null, program: null, herdr: "t7", app: "Herdr" };
+const ghostty = { bundle: "com.mitchellh.ghostty", program: "ghostty", herdr: null, app: "Ghostty" };
+const unknown = { bundle: null, program: "xterm", herdr: null, app: null };
+const barButtons = () => buttons(view().querySelector(".plan-bar")).map((b) => [b.text, b.classList.contains("primary"), b.getAttribute("aria-disabled") === "true"]);
+const why = () => view().querySelector(".round-why")?.text ?? null;
+
+test("the bar's buttons follow where the session runs: Send in Herdr past the guard, disabled with its reason, Copy & Jump, or Copy reply", async () => {
+  const cases = [
+    ["Herdr, the guard passes", herdr, { passes: true, reason: null }, [["Send in Herdr", true, false], ["Copy & Jump", false, false], ["Accept all", false, false]], null],
+    ["Herdr, the guard refuses", herdr, { passes: false, reason: "The agent is busy" }, [["Send in Herdr", false, true], ["Copy & Jump", true, false], ["Accept all", false, false]], "Send is off: The agent is busy"],
+    ["a terminal the Jump knows", ghostty, null, [["Copy & Jump", true, false], ["Accept all", false, false]], null],
+    ["a terminal it doesn't", unknown, null, [["Copy reply", true, false], ["Accept all", false, false]], "No Jump: plotkeeper doesn't know this session's terminal"],
+  ];
+  for (const [where, terminal, guard, want, reason] of cases) {
+    const id = `b-${where}`;
+    replies.send_guard = () => guard;
+    await draw(sessionOf({ id, resume_id: id, terminal }), [roundOf({ session_id: id, turn: "s1@5" })]);
+    assert.deepEqual(barButtons(), want, where);
+    assert.equal(why(), reason, where);
+  }
+});
+
+const rows = () => view().querySelectorAll(".round-option").map((row) => [row.querySelector(".nm")?.text, row.querySelector(".round-pill")?.text ?? null, row.querySelector(".round-hint")?.text ?? null, row.className.replace("round-option", "").trim()]);
+const ringed = () => buttons(view().querySelector(".plan-steps")).map((b) => b.classList.contains("answered"));
+
+test("each step is a D2 block: the recommendation pre-selected and styled apart from a pick, a + that opens the agent's words, the number ringed once touched", async () => {
+  await draw(sessionOf({ id: "d2", resume_id: "d2" }), [roundOf({ session_id: "d2" })]);
+  assert.deepEqual(rows(), [["In memory", null, "Fast, lost on restart", ""], ["On disk", "recommended", "Survives a restart", "on default"]]);
+  assert.deepEqual(ringed(), [false, false], "no number is ringed while every answer is the default");
+  const more = view().querySelectorAll(".round-more")[0];
+  assert.equal(more.getAttribute("aria-expanded"), "false");
+  more.click();
+  assert.equal(view().querySelectorAll(".round-more")[0].getAttribute("aria-expanded"), "true");
+  assert.match(view().querySelector(".round-quote")?.text ?? "", /In memory: fast, but a restart loses it\./);
+  view().querySelectorAll(".round-pick")[0].click();
+  assert.deepEqual(rows().map((row) => row[3]), ["on mine", ""], "the picked option is Daniel's");
+  assert.deepEqual(ringed(), [true, false], "and its number is ringed");
+  view().querySelectorAll(".round-pick")[1].click();
+  assert.deepEqual(rows().map((row) => row[3]), ["", "on mine"], "the recommendation, confirmed, is his too");
+  named(view(), "Next: Q7").click();
+  assert.equal(buttons(view().querySelector(".plan-steps"))[1].getAttribute("aria-current"), "step");
+  assert.deepEqual(ringed(), [true, false]);
+});
+
+test("write my own and skip answer a question; the reply the server makes is copied inside the click, Copy & Jump jumps and says Copied", async () => {
+  clipboard.length = 0;
+  calls.length = 0;
+  await draw(sessionOf({ id: "c1", resume_id: "c1", terminal: ghostty }), [roundOf({ session_id: "c1" })]);
+  named(view(), "skip").click();
+  named(view(), "Next: Q7").click();
+  named(view(), "write my own").click();
+  const field = view().querySelector(".round-own");
+  field.value = "plotkeeper\nor \"pk\"";
+  field.listeners.input?.();
+  await later();
+  assert.deepEqual(ringed(), [true, true]);
+  named(view(), "Copy & Jump").click();
+  assert.deepEqual(clipboard, ['Q7: plotkeeper\nor "pk"'], "the held reply, written inside the click");
+  await later();
+  const sent = calls.filter(([command]) => ["round_copied", "jump"].includes(String(command)));
+  assert.deepEqual(sent, [
+    ["round_copied", { session: "c1", turn: "s1@5", picks: [{ kind: "skipped" }, { kind: "own", text: 'plotkeeper\nor "pk"' }], note: null }],
+    ["jump", { session: "c1" }],
+  ]);
+  assert.equal(view().querySelector(".plan-status")?.text, "Copied: paste it in the terminal");
 });
