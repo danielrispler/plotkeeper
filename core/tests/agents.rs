@@ -3,7 +3,6 @@
 
 use crate::common::{base, with};
 use serde_json::{Value, json};
-use std::path::PathBuf;
 use studio_core::{
     AgyDriftKind, CODEX_CAPABILITIES, COPILOT_CAPABILITIES, CURSOR_CAPABILITIES, Capabilities,
     QWEN_CAPABILITIES, State, Studio,
@@ -28,9 +27,7 @@ fn sessions(studio: &Studio) -> Value {
 
 #[test]
 fn a_named_claude_and_agy_log_replays_into_the_same_sessions() {
-    let brain = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/agy/brain");
-    let agy =
-        include_str!("fixtures/agy/run.jsonl").replace("@BRAIN@", &brain.display().to_string());
+    let agy = crate::common::agy_run();
     for (log, agent) in [
         (
             include_str!("fixtures/subagent-run.jsonl").to_owned(),

@@ -59,7 +59,10 @@ jobs:
       - run: npm ci
       # The page first, which the server embeds; then the Rust tests and the wire samples' type-check. No check slot: the
       # runner runs one check.
+      # Every failing test reported in one run: each Windows round trip is a CI run, not a local one.
       - run: npm run build && npm run check:rust
+        env:
+          NEXTEST_NO_FAIL_FAST: 1
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: cargo build --locked --release -p studio-server -p studio-hook
