@@ -72,17 +72,3 @@ fn a_codex_turn_that_patches_a_file_lists_it_and_its_summarys_facts_carry_it() {
     assert_eq!(listed, ["calc.py"]);
     assert_eq!(carried, Some(vec!["calc.py".to_owned()]));
 }
-
-/// Spec #967: the line a round's extraction appends (`studio_core::ROUND`) is the server's, not the agent's, so it
-/// changes nothing of a session it does not read, a Codex one included.
-#[test]
-fn a_rounds_line_changes_nothing_of_its_session() {
-    let mut studio = Studio::replayed(fixture());
-    let before = studio.session(FIRST).unwrap().clone();
-
-    let round = serde_json::json!({ "session_id": FIRST, "hook_event_name": studio_core::ROUND,
-        "studio_turn": "thr_7f3c2a@1", "studio_questions": 2, "studio_received_ms": 1_900_000_000_000_u64 });
-    studio.replay(&round.to_string());
-
-    assert_eq!(studio.session(FIRST).unwrap(), &before);
-}

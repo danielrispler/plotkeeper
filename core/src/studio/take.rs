@@ -4,8 +4,8 @@
 
 use super::{Roots, Studio};
 use crate::{
-    Agent, Answer, Asker, BlockedCommand, BlockedStatus, Change, CheckLists, Decision, Fingerprint,
-    Kind, NameRequest, Output, PlanMode, Prompt, Purpose, Question, RoundRequest, Sender, Session,
+    Agent, Answer, BlockedCommand, BlockedStatus, Change, CheckLists, Decision, Fingerprint, Kind,
+    NameRequest, Output, PlanMode, Prompt, Purpose, Question, RoundRequest, Sender, Session,
     Source, Span, State, Step, Stopped, Transcript, Turn, agy,
     checks::{self, matched},
     claude,
@@ -127,7 +127,15 @@ impl Studio {
             }
             return true;
         }
-        if event.has(|h| matches!(h, Happened::RoundExtracted)) {
+        if let Some(turn) = event.happened.iter().find_map(|h| match h {
+            Happened::RoundExtracted(turn) => Some(turn),
+            _ => None,
+        }) {
+            if let Some(session) = self.sessions.get_mut(&event.session_id)
+                && session.ask_round(turn, event.studio_received_ms)
+            {
+                session.settle_state();
+            }
             return true;
         }
         // A delete also drops the selection when it was this session.
@@ -1288,21 +1296,7 @@ impl Take<'_> {
                 question.answer = Answer::NotAnswered;
             }
         }
-        session.state = if session.ended {
-            State::Ended
-        } else if session.needs_you() {
-            State::NeedsYou
-        } else if session.turn_ended {
-            State::YourTurn
-        } else {
-            State::Running
-        };
-        session.update_unseen();
-        session.work.estimate.depends_on_you = session.state == State::NeedsYou;
-        session.asker = session.blocks.first().map(|block| Asker {
-            agent: block.asker(),
-            since: block.at,
-        });
+        session.settle_state();
         let phase_started = session.work.phases.len() != before.phases;
         // A blocked command's own notice stands for its needs-you, so one block shows one notification.
         let only_denied =

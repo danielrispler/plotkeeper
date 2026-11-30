@@ -703,3 +703,98 @@ fn an_asks_call_is_unseen_then_open_then_stopped_waiting_or_closed_by_the_card_o
         assert_eq!(state, expected, "{case}");
     }
 }
+
+// Needs you for an extracted round (spec #967, Q39): the line the understanding layer logs when a turn's reply asks
+// Daniel at least one question.
+
+/// The studio's `StudioRound` line at `at` for `s1`'s turn that ended at `ended`, which asks 2 questions.
+fn round(at: u64, ended: u64) -> String {
+    serde_json::json!({ "session_id": "s1", "hook_event_name": studio_core::ROUND,
+        "studio_turn": format!("s1@{ended}"), "studio_questions": 2, "studio_received_ms": at })
+    .to_string()
+}
+
+/// `s1`'s prompt at `at`.
+fn prompt(at: u64) -> String {
+    ev(
+        "UserPromptSubmit",
+        at,
+        None,
+        serde_json::json!({"prompt": "Go"}),
+    )
+}
+
+/// `s1`'s `Stop` at `at`, its reply asking.
+fn stop_asking(at: u64) -> String {
+    let reply = "Q1: which store? I recommend the file. Q2: keep the old one?";
+    ev(
+        "Stop",
+        at,
+        None,
+        serde_json::json!({"last_assistant_message": reply}),
+    )
+}
+
+/// A round's line puts its session in Needs you, its own agent asking since the line, live and after the log is
+/// replayed into a fresh core; the round gives no needs-you notice of its own (its alert is the `Stop`'s, retitled).
+#[test]
+fn a_rounds_line_makes_its_session_need_you_live_and_after_a_replay() {
+    let lines = [prompt(1), stop_asking(10), round(12, 10)];
+    let mut studio = Studio::default();
+
+    assert_eq!(
+        blocks(&mut studio, &lines),
+        [(Running, None), (YourTurn, None), (NeedsYou, Some(None)),]
+    );
+    assert_eq!(
+        studio.session("s1").unwrap().asker.as_ref().unwrap().since,
+        12
+    );
+    assert_eq!(live(&lines.join("\n")), []);
+    let replayed = Studio::replayed(&lines);
+    assert_eq!(replayed.session("s1").unwrap().state, NeedsYou);
+}
+
+/// A round's block closes on Daniel's next prompt, and a newer round's line replaces it; a line that lands after the
+/// turn it names was followed by a prompt opens none. A row is the lines after a first turn's `Stop` at 10, and `s1`'s
+/// state and since when it is asked, live and replayed.
+#[test]
+fn a_rounds_block_closes_on_the_next_prompt_and_a_newer_round_replaces_it() {
+    let rows: [(&str, Vec<String>, State, Option<u64>); 4] = [
+        (
+            "the next prompt",
+            vec![round(12, 10), prompt(20)],
+            Running,
+            None,
+        ),
+        (
+            "the next turn's round",
+            vec![round(12, 10), prompt(20), stop_asking(30), round(32, 30)],
+            NeedsYou,
+            Some(32),
+        ),
+        (
+            "a newer round of the same turn",
+            vec![round(12, 10), round(15, 10)],
+            NeedsYou,
+            Some(15),
+        ),
+        (
+            "a late line of a turn a prompt followed",
+            vec![prompt(20), stop_asking(30), round(32, 10)],
+            YourTurn,
+            None,
+        ),
+    ];
+    for (case, after, state, since) in rows {
+        let mut lines = vec![prompt(1), stop_asking(10)];
+        lines.extend(after);
+        let mut studio = Studio::default();
+        lines.iter().for_each(|line| drop(studio.apply(line)));
+        for studio in [studio, Studio::replayed(&lines)] {
+            let session = studio.session("s1").unwrap();
+            let asked = session.asker.as_ref().map(|a| a.since);
+            assert_eq!((session.state, asked), (state, since), "{case}");
+        }
+    }
+}
