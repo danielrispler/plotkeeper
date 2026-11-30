@@ -130,7 +130,10 @@ export type Badge = { rows: BadgeRow[]; accent: boolean };
 
 // The running Workers of a session, and whether a file is theirs.
 const runningWorkers = (session: Session) => session.agents.filter((agent) => agent.kind === "worker" && agent.status === "running");
-const workerFile = (worker: Subagent, file: TurnFile) => file.agent === worker.id || file.agent === worker.name;
+const workerFile = (worker: Pick<Subagent, "id" | "name">, file: TurnFile) => file.agent === worker.id || file.agent === worker.name;
+
+// Whether a file is the session's own: credited to none of its subagents (the server credits an own file to the agent's name, or to no call).
+const ownFile = (session: Session, file: TurnFile) => !session.agents.some((agent) => workerFile(agent, file));
 
 // The paths of a session's latest turn that count now, while within the cut: its own files and its running Workers' (a finished Worker's no
 // longer count, though the footprint keeps them).
@@ -138,7 +141,7 @@ function latestPaths(session: Session, now: number): string[] {
   const latest = session.turns.at(-1);
   const workers = runningWorkers(session);
   const files = latest && inCut(latest, now) ? (latest.files?.files ?? []) : [];
-  return files.filter((file) => file.agent === null || workers.some((worker) => workerFile(worker, file))).map((file) => file.path);
+  return files.filter((file) => ownFile(session, file) || workers.some((worker) => workerFile(worker, file))).map((file) => file.path);
 }
 
 // The parts a session's latest turn touches now: the parts of `latestPaths`, and its in-flight edit's while Running.

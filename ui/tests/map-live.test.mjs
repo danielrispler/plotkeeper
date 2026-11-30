@@ -6,7 +6,8 @@ import { footprint, footprintNote, homePart, spotlightView, marked, notPlacedLin
 
 const day = 24 * 60 * 60 * 1000;
 const now = 100 * day;
-const file = (path, agent = null) => ({ root: "/w/p", path, from: null, added: 1, removed: 0, agent });
+// An own file is credited to the session's agent by name, as the server sends it (`null` only when no call named it).
+const file = (path, agent = "claude") => ({ root: "/w/p", path, from: null, added: 1, removed: 0, agent });
 // A turn of `paths` (a path, or [path, agent] for a Worker's) that ended `ago` ms before now; `open` leaves it unended, aged from its start.
 const turn = (paths, ago = 0, open = false) => ({
   started_at: now - ago - 1000, ended_at: open ? null : now - ago, prompt: "", id: null, message: null, checks: [], listed: [],
@@ -158,6 +159,11 @@ test("a badge counts a session once with its Workers, and a Worker-only part cou
   assert.deepEqual(counts(byPart), { core: ["a"], window: ["a"] });
   assert.deepEqual(byPart.core.rows[0].workers.map((w) => w.id), ["w1"]);
   assert.deepEqual(byPart.window.rows[0].workers.map((w) => w.id), ["w2"]);
+});
+
+test("a badge counts an own file whether the server credits it to the agent's name or to no call", () => {
+  const s = session("a", "running", { agents: [worker("w1", { status: "completed" })], turns: [turn([["core/x.rs", "claude"], ["ui/w.ts", null], ["server/s.rs", "w1"]])] });
+  assert.deepEqual(counts(sessionBadges([s], placed, now, here).byPart), { core: ["a"], window: ["a"] });
 });
 
 test("a badge counts the session's own files and its running Workers', never a finished Worker's; the footprint keeps every Worker's", () => {
