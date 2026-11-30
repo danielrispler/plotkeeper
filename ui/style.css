@@ -355,11 +355,6 @@ h1 { margin: 0 0 var(--sp-4); }
 .markdown th, .markdown td { border: var(--hair) solid var(--edge); padding: var(--sp-1) var(--sp-4); text-align: start; }
 .markdown a { color: var(--fg); text-decoration: underline; }
 .markdown blockquote { margin: var(--sp-4) 0 0; padding-left: var(--sp-5); border-left: var(--halo) solid var(--line); color: var(--muted); }
-/* The session's brief, folded under the feed; its code wraps. */
-.brief { margin: var(--sp-5) 0 0; font-size: var(--size-read); }
-.brief p { margin: 0 0 var(--sp-2); overflow-wrap: anywhere; }
-.brief p.slot-title { margin: var(--sp-3) 0 var(--sp-1); font-weight: 600; }
-.brief code { white-space: normal; overflow-wrap: anywhere; }
 
 /* A question, told apart by its fill. */
 .question { background: var(--surface); border-radius: var(--radius); padding: var(--sp-4) var(--sp-5) var(--sp-5);
@@ -604,13 +599,26 @@ h1 { margin: 0 0 var(--sp-4); }
 .brief-also-copy { margin: var(--sp-2) 0 0; }
 .brief-also-copy:empty { display: none; }
 
-/* "Where we were" (#124): the banner above the newest turn. */
-.banner { margin: 0 0 var(--sp-4); padding: var(--sp-3) var(--sp-4); border: var(--hair) solid var(--line); border-radius: var(--radius); font-size: var(--size-small); }
-.banner p { margin: 0 0 var(--sp-2); }
-.banner .banner-title { font-weight: 600; }
-.banner .label { color: var(--muted); }
-.banner .age { color: var(--muted); }
-.banner-brief summary { cursor: pointer; color: var(--muted); }
+/* Context mode (spec #967, ticket #977): the Goal, "Now:", the last decision and "since you looked", then one fold, at the story's top. */
+.context { margin: 0 0 var(--sp-5); padding: var(--sp-4) var(--sp-5); border: var(--hair) solid var(--line); border-radius: var(--radius); font-size: var(--size-small); }
+.context > p { margin: 0 0 var(--sp-3); overflow-wrap: anywhere; }
+.context > p .label { display: inline; margin: 0; }
+.context .context-goal { font-size: var(--size-read); }
+.context .answer { font-weight: 600; }
+.context .asked, .context .where { color: var(--muted); }
+.context code { white-space: normal; overflow-wrap: anywhere; }
+.context-fold > summary { cursor: pointer; color: var(--muted); font-variant-numeric: tabular-nums; }
+.context-fold > div { margin-top: var(--sp-3); }
+.context-fold p { margin: 0 0 var(--sp-2); overflow-wrap: anywhere; }
+.context-fold p.slot-title { display: flex; align-items: center; gap: var(--sp-3); margin: var(--sp-4) 0 var(--sp-1); font-weight: 600; }
+.context-fold ol, .context-fold ul { margin: 0; padding-inline-start: var(--sp-6); }
+.context-fold li { margin: 0 0 var(--sp-2); overflow-wrap: anywhere; }
+/* A fact says in words whether it is checked or the agent's claim: no colour, as colour is only for needs you. */
+.context-facts .fact-kind { font-size: var(--size-xs); font-weight: 600; color: var(--muted); }
+.context-facts .claim .fact-kind { font-weight: 400; font-style: italic; }
+/* The header's chip and issue (Q23): a small pill and a link on the muted second line; neither shrinks, the block's kind and the phase do. */
+.line-2 > .chip { padding: 0 var(--sp-3); border: var(--hair) solid var(--line); border-radius: var(--radius-pane); color: var(--fg); font-size: var(--size-xs); }
+.line-2 > .issue a { color: inherit; text-underline-offset: 2px; }
 .ask-why { margin-top: var(--sp-4); }
 .ask-why input { font: inherit; font-size: var(--size-small); margin-right: var(--sp-3); }
 .ask-why .btn { margin-top: 0; }
