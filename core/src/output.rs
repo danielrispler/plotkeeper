@@ -173,7 +173,8 @@ pub struct RoundRequest {
     pub session_id: String,
     /// Names the turn, as `SummaryRequest::id`.
     pub id: String,
-    /// The turn's final reply, which every question, option and recommendation is quoted from.
+    /// The turn's final reply, which every question, option and recommendation is quoted from. Empty for a wake-up's
+    /// turn that ended on no reply or on its own card, which asks for no round of its own (spec #998).
     pub reply: String,
 }
 

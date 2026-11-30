@@ -1,0 +1,81 @@
+{
+  "sess-1": [
+    {
+      "session_id": "sess-1",
+      "turn": "sess-1@1761746000000",
+      "status": "closed",
+      "questions": [
+        {
+          "label": "Q1",
+          "question": "Keep the badge?",
+          "title": "Keep the badge",
+          "kind": "ux",
+          "dilemma": "The badge helps at a glance but crowds the row.",
+          "example": "A row with three subagents running.",
+          "why": "It reads at a glance.",
+          "added": false,
+          "recommendation": "Yes, keep it.",
+          "recommended": 0,
+          "options": [
+            { "name": "Keep", "hint": "seen at a glance", "quote": "(a) keep the badge", "outcome": "The row shows 3 at a glance." },
+            { "name": "Drop", "hint": "a quieter row", "quote": "(b) drop it", "outcome": "The row shows no count." }
+          ],
+          "terminal": false,
+          "dropped": 0
+        }
+      ],
+      "accept_all": true,
+      "answer": null,
+      "copied": null,
+      "copied_form": null,
+      "added_at": 1761746001000,
+      "joined": true
+    },
+    {
+      "session_id": "sess-1",
+      "turn": "sess-1@1761746300000",
+      "status": "open",
+      "questions": [
+        {
+          "label": "Q1",
+          "question": "Keep the badge?",
+          "title": "Keep the badge",
+          "kind": "ux",
+          "dilemma": "The badge helps at a glance but crowds the row.",
+          "example": "A row with three subagents running.",
+          "why": "It reads at a glance.",
+          "added": false,
+          "recommendation": "Yes, keep it.",
+          "recommended": 0,
+          "options": [
+            { "name": "Keep", "hint": "seen at a glance", "quote": "(a) keep the badge", "outcome": "The row shows 3 at a glance." },
+            { "name": "Drop", "hint": "a quieter row", "quote": "(b) drop it", "outcome": "The row shows no count." }
+          ],
+          "terminal": false,
+          "dropped": 0
+        },
+        {
+          "label": "Q2",
+          "question": "Who writes the docs?",
+          "title": "Who writes the docs",
+          "kind": "docs",
+          "dilemma": "The writer knows the change; the agent knows the code.",
+          "example": "The PR that adds the badge.",
+          "why": "",
+          "added": true,
+          "recommendation": null,
+          "recommended": null,
+          "options": [],
+          "terminal": false,
+          "dropped": 0
+        }
+      ],
+      "accept_all": true,
+      "answer": null,
+      "copied": null,
+      "copied_form": null,
+      "added_at": 1761746301000,
+      "joined": false
+    }
+  ]
+}

@@ -9,7 +9,7 @@
 
 use crate::{
     CardStore, CardWriter, Round, RoundStatus, StoredSummary, SummarySetup, millis,
-    rounds::{read_prompts, replace_open},
+    rounds::{joining, read_prompts, replace_open},
     turn_facts, write_design, write_goal, write_name, write_round, write_summary,
 };
 use std::{
@@ -165,16 +165,32 @@ impl TurnWriting {
 
     /// The round of `request`'s turn (spec #967, "Extraction"), on its session's queue, never parked: kept as extracting
     /// now, so the page can show the reply meanwhile. With summaries off there is none.
+    ///
+    /// The turn a wake-up opened joins the session's open round instead (spec #998), which the page keeps showing until
+    /// the joined round is kept. Its empty reply asks for no round of its own and only carries the open round to it.
     pub fn round(&self, request: RoundRequest) {
         if !self.state.on.load(Ordering::Acquire) {
             return;
         }
+        let session = self.state.present(&request.session_id);
+        let store = self.state.store.lock().unwrap();
+        let joins = (session.as_ref()).is_some_and(|s| joining(&store, s, &request.id).is_some());
+        // A round still read may open before this one's job runs.
+        let reading =
+            (store.rounds(&request.session_id).iter()).any(|r| r.status == RoundStatus::Extracting);
+        drop(store);
+        let asks = !request.reply.is_empty();
+        if !asks && !joins && !reading {
+            return;
+        }
         let round = Round::extracting(&request, millis());
-        let kept = self.state.store.lock().unwrap().put_round(round.clone());
-        if let Err(e) = kept {
-            self.state
-                .effects
-                .log(format!("save the round of {}: {e}", request.id));
+        if asks && !joins {
+            let kept = self.state.store.lock().unwrap().put_round(round.clone());
+            if let Err(e) = kept {
+                self.state
+                    .effects
+                    .log(format!("save the round of {}: {e}", request.id));
+            }
         }
         let state = self.state.clone();
         let id = request.session_id.clone();
@@ -387,15 +403,29 @@ impl State {
         Ok((summary, Some(request.session_id)))
     }
 
-    /// The round job: the writer's round, checked and kept, and its line logged when it holds a question.
+    /// The round job: the writer's round, checked and kept, joined to the open round when a wake-up opened its turn, and
+    /// its line logged when it holds a question.
     fn write_round(&self, request: &RoundRequest, round: Round) {
-        if self.present(&request.session_id).is_none() {
+        // A prompt of Daniel's since the open round answers it first, so only a round that waits through wake-ups joins.
+        self.read_prompts(&request.session_id);
+        let Some(session) = self.present(&request.session_id) else {
+            return;
+        };
+        let joins = joining(&self.store.lock().unwrap(), &session, &request.id);
+        if request.reply.is_empty() && joins.is_none() {
             return;
         }
         let setup = self.setup.lock().unwrap().clone();
-        let round = write_round(&self.store, &*self.writer, &setup, request, round, |l| {
-            self.effects.log(l);
-        });
+        let log = |l| self.effects.log(l);
+        let round = write_round(
+            &self.store,
+            &*self.writer,
+            &setup,
+            request,
+            round,
+            joins.as_ref(),
+            log,
+        );
         if round.status != RoundStatus::Open {
             return;
         }

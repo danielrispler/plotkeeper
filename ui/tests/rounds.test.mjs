@@ -328,3 +328,61 @@ test("a round read again on coming back to a session opens at once, as one there
   assert.equal(view().hidden, false, "the planning view opens at once");
   assert.equal(view().querySelector(".plan-status")?.text, "Reading the questions…");
 });
+
+// Wake-ups (spec #998): a worker's wake-up opens a turn that is not Daniel's, so the open round stays live through it, and the round
+// that turn's questions join carries the form's picks over.
+const wakeUp = (fields = {}) => turn(null, { prompt: "worker w1 returned", wake_up: true, ended_at: null, ...fields });
+
+test("the open round stays live and answerable while a wake-up's turn runs; a turn of Daniel's ends it", async () => {
+  /** @type {[string, any[], boolean][]} */
+  const cases = [
+    ["a wake-up's turn running", [turn("s1@5"), wakeUp()], true],
+    ["a wake-up's turn ended, its round not yet joined", [turn("s1@5"), wakeUp({ id: "s1@6", ended_at: NOW - 1e3 })], true],
+    ["a turn of Daniel's", [turn("s1@5"), turn(null, { prompt: "Q6: In memory", ended_at: null })], false],
+  ];
+  for (const [what, turns, live] of cases) {
+    const id = `w-${what}`;
+    await draw(sessionOf({ id, resume_id: id, state: "running", terminal: ghostty, turns }), [roundOf({ session_id: id })]);
+    assert.equal(view().hidden, !live, what);
+    if (!live) continue;
+    view().querySelectorAll(".round-pick")[0].click();
+    assert.deepEqual(rows().map((row) => row[3]), ["on mine", ""], `${what}: a pick still answers it`);
+    assert.deepEqual(barButtons(), [["Copy & Jump", true, false], ["Accept all", false, false]], `${what}: Copy works`);
+  }
+});
+
+test("a pick survives the join, matched by label or text; an option pick on a replaced question whose option was renamed goes back to untouched", async () => {
+  const branch = { label: "Q8", question: "Which branch?", recommendation: null, recommended: null, terminal: false, dropped: 0, options: [], added: true };
+  const renamed = { ...memory, options: [{ ...memory.options[0], name: "In RAM" }, memory.options[1]] };
+  /** @type {[string, any, string[]][]} */
+  const cases = [
+    ["carried as it was", memory, ["on mine", ""]],
+    ["replaced by its label, its option kept", { ...memory, question: "Memory or disk, for the round store?" }, ["on mine", ""]],
+    ["matched by its text", { ...memory, label: null }, ["on mine", ""]],
+    ["replaced, its option renamed", renamed, ["", "on default"]],
+  ];
+  for (const [what, q6, picked] of cases) {
+    const id = `j-${what}`;
+    const session = sessionOf({ id, resume_id: id, state: "running", terminal: ghostty, turns: [turn("s1@5"), wakeUp()] });
+    await draw(session, [roundOf({ session_id: id })]);
+    assert.equal(view().hidden, false, `${what}: the open round shows through the wake-up's turn`);
+    view().querySelectorAll(".round-pick")[0].click();
+    named(view(), "Next: Q7").click();
+    named(view(), "write my own").click();
+    const field = view().querySelector(".round-own");
+    field.value = "plotkeeper";
+    field.listeners.input?.();
+
+    setSelection({ session: { ...session, state: "needs_you", turns: [turn("s1@5"), wakeUp({ id: "s1@6", ended_at: NOW - 1e3 })] }, agent: null });
+    await storeChanged([
+      roundOf({ session_id: id, status: "closed", joined: true }),
+      roundOf({ session_id: id, turn: "s1@6", questions: [q6, name, branch] }),
+    ]);
+    assert.equal(view().hidden, false, `${what}: the joined round shows`);
+    assert.equal(buttons(view().querySelector(".plan-steps")).length, 3, what);
+    buttons(view().querySelector(".plan-steps"))[0].click();
+    assert.deepEqual(rows().map((row) => row[3]), picked, what);
+    named(view(), "Next: Q7").click();
+    assert.equal(view().querySelector(".round-own")?.value, "plotkeeper", `${what}: own words carried`);
+  }
+});

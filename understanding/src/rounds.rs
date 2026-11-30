@@ -37,6 +37,10 @@ pub struct Round {
     pub copied_form: Option<FormAnswers>,
     /// When it was asked for, in Unix milliseconds.
     pub added_at: u64,
+    /// A wake-up's turn carried its questions to a newer round, which closed it (spec #998). A closed round, not a status
+    /// of its own, so an older build still reads the store.
+    #[serde(default)]
+    pub joined: bool,
 }
 
 /// Where a round stands.
@@ -55,13 +59,32 @@ pub enum RoundStatus {
     Closed,
 }
 
-/// A question of a round: the agent's own words, quoted from its reply.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+/// A question of a round: the agent's own words, quoted from its reply, and the writer's own short text about it (spec
+/// #998, "Extraction"), empty in a round stored before it was kept.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct RoundQuestion {
     /// The agent's own label, such as `Q6`; `None` when it gave none.
     #[serde(default)]
     pub label: Option<String>,
     pub question: String,
+    /// A short title, at most 6 words.
+    #[serde(default)]
+    pub title: String,
+    /// Its category: product, ux, workflow, technical, docs or scope.
+    #[serde(default)]
+    pub kind: String,
+    /// Its dilemma, in one sentence.
+    #[serde(default)]
+    pub dilemma: String,
+    /// One example, in the reply's terms.
+    #[serde(default)]
+    pub example: String,
+    /// Why the recommended option, at most 12 words.
+    #[serde(default)]
+    pub why: String,
+    /// A wake-up's turn added it to the round it joined (spec #998).
+    #[serde(default)]
+    pub added: bool,
     /// The agent's recommended answer, quoted; `None` when it made none.
     #[serde(default)]
     pub recommendation: Option<String>,
@@ -81,11 +104,15 @@ pub struct RoundQuestion {
 }
 
 /// An option of a question: a short name and hint the writer wrote, and its full text quoted from the reply.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct RoundOption {
     pub name: String,
     pub hint: String,
     pub quote: String,
+    /// What happens in the question's example when it is picked, the writer's words (spec #998); empty in a round stored
+    /// before it was kept.
+    #[serde(default)]
+    pub outcome: String,
 }
 
 /// How a round was answered.
@@ -155,6 +182,7 @@ impl Round {
             copied: None,
             copied_form: None,
             added_at: at,
+            joined: false,
         }
     }
 
@@ -331,8 +359,8 @@ fn turn_time(turn: &str) -> u64 {
     at.unwrap_or_default()
 }
 
-/// Reads each open round of `session` in `store` against the first prompt after its turn, when one has come: Daniel's
-/// answers it, and a wake-up, which is not his, closes it unanswered, as the core's block closes on either (#974).
+/// Reads each open round of `session` in `store` against Daniel's first prompt after its turn, when one has come. A
+/// wake-up is not his answer and leaves the round open (spec #998): the turn it opens joins its questions to it.
 pub(crate) fn read_prompts(store: &mut CardStore, session: &Session) -> Result<(), String> {
     let rounds = store.rounds(&session.agent.id).iter();
     let open: Vec<Round> = rounds
@@ -341,18 +369,58 @@ pub(crate) fn read_prompts(store: &mut CardStore, session: &Session) -> Result<(
         .collect();
     for mut round in open {
         let after = turn_time(&round.turn);
-        let Some(prompt) = session.prompts.iter().find(|p| p.at > after) else {
+        let mut prompts = session.prompts.iter();
+        let Some(prompt) = prompts.find(|p| p.at > after && p.sender.is_daniels()) else {
             continue;
         };
-        if prompt.sender.is_daniels() {
-            round.read(&prompt.text);
-        } else {
-            round.status = RoundStatus::Closed;
-        }
+        round.read(&prompt.text);
         let turn = round.turn.clone();
         (store.put_round(round)).map_err(|e| format!("save the round of {turn}: {e}"))?;
     }
     Ok(())
+}
+
+/// The open round of `session` that round `turn`'s turn joins (spec #998): the newest asked before it with no prompt of
+/// Daniel's after it, so only wake-ups came since.
+pub(crate) fn joining(store: &CardStore, session: &Session, turn: &str) -> Option<Round> {
+    let before = turn_time(turn);
+    let answered = |round: &Round| {
+        let after = turn_time(&round.turn);
+        (session.prompts.iter()).any(|p| p.at > after && p.sender.is_daniels())
+    };
+    (store.rounds(&session.agent.id).iter().rev())
+        .filter(|r| r.status == RoundStatus::Open && turn_time(&r.turn) < before)
+        .find(|r| !answered(r))
+        .cloned()
+}
+
+/// `older`'s questions, then `newer`'s each in place of the one it repeats by label or text, else after them, marked
+/// added (spec #998).
+fn joined(older: &Round, newer: Vec<RoundQuestion>) -> Vec<RoundQuestion> {
+    let mut questions = older.questions.clone();
+    for question in newer {
+        match questions.iter_mut().find(|q| repeats(q, &question)) {
+            Some(carried) => {
+                *carried = RoundQuestion {
+                    added: carried.added,
+                    ..question
+                }
+            }
+            None => questions.push(RoundQuestion {
+                added: true,
+                ..question
+            }),
+        }
+    }
+    questions
+}
+
+/// Whether `newer` asks `older` again: the same label, or the same text with case and markdown set aside.
+fn repeats(older: &RoundQuestion, newer: &RoundQuestion) -> bool {
+    let labels = (older.label.as_deref().map(label)).zip(newer.label.as_deref().map(label));
+    let text = |q: &RoundQuestion| bare(&q.question).to_lowercase();
+    labels.is_some_and(|(a, b)| !a.is_empty() && a.eq_ignore_ascii_case(b))
+        || text(older) == text(newer)
 }
 
 /// Closes each open round of `newer`'s session asked before it, unanswered: `newer` replaces it.
@@ -456,17 +524,36 @@ fn label(label: &str) -> &str {
 /// The round of `request`'s turn from `writer` at `setup`'s model and effort, its quotes checked against the turn's
 /// reply, which `store` keeps in place of `round`, the one that was extracting. A reply with no round in it fails the
 /// round with its reason, which also goes to `log`. The store is not locked while the writer runs.
+///
+/// A wake-up's turn joins the open round `joining` (spec #998): its round holds that round's questions and its own new
+/// ones, and `joining` is kept closed as joined. With no new question, an empty reply (which asks for no round, so the
+/// writer is not called) or a failed writer, it holds that round's questions alone.
 pub fn write_round(
     store: &Mutex<CardStore>,
     writer: &(impl CardWriter + ?Sized),
     setup: &SummarySetup,
     request: &RoundRequest,
     mut round: Round,
+    joining: Option<&Round>,
     mut log: impl FnMut(String),
 ) -> Round {
-    let read = writer
-        .round(setup, request)
-        .and_then(|reply| questions(&reply, &request.reply));
+    let read = if request.reply.is_empty() {
+        Ok(Vec::new())
+    } else {
+        (writer.round(setup, request)).and_then(|reply| questions(&reply, &request.reply))
+    };
+    let read = match (read, joining) {
+        (read, None) => read,
+        (Ok(questions), Some(older)) => Ok(joined(older, questions)),
+        (Err(reason), Some(older)) => {
+            log(format!("no round on {}: {reason}", request.id));
+            Ok(older.questions.clone())
+        }
+    };
+    if let Some(older) = joining {
+        round.copied.clone_from(&older.copied);
+        round.copied_form.clone_from(&older.copied_form);
+    }
     round.status = match read {
         Ok(questions) => {
             round.accept_all = !questions.iter().any(|q| q.terminal);
@@ -483,7 +570,13 @@ pub fn write_round(
             RoundStatus::Failed { reason }
         }
     };
-    let kept = store.lock().unwrap().put_round(round.clone());
+    let mut store = store.lock().unwrap();
+    let older = joining.map(|older| Round {
+        status: RoundStatus::Closed,
+        joined: true,
+        ..older.clone()
+    });
+    let kept = (older.into_iter().chain([round.clone()])).try_for_each(|r| store.put_round(r));
     if let Err(e) = kept {
         log(format!("save the round of {}: {e}", request.id));
     }
@@ -515,6 +608,7 @@ fn questions(reply: &str, message: &str) -> Result<Vec<RoundQuestion>, String> {
                 name: text(&option["name"]).unwrap_or_default(),
                 hint: text(&option["hint"]).unwrap_or_default(),
                 quote: text(&option["quote"]).unwrap_or_default(),
+                ..RoundOption::default()
             })
             .partition(|option| quoted(&option.quote, &message));
         let terminal = !quoted(&question, &message)
@@ -530,6 +624,7 @@ fn questions(reply: &str, message: &str) -> Result<Vec<RoundQuestion>, String> {
             options,
             terminal,
             dropped: failed.len(),
+            ..RoundQuestion::default()
         })
     });
     Ok(questions.collect())
