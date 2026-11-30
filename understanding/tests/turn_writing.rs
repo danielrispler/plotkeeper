@@ -1590,11 +1590,8 @@ struct PromptCase {
     raw: Option<&'static str>,
 }
 
-/// Spec #967, Q6 and Q17: the prompt after a round records how it was answered. The copied reply, once paste and Herdr
-/// tags, line ends and outer whitespace are gone, records the form's answers; anything else goes through the rules:
-/// "go with your recommendations", lines by label or position, else the raw text, which closes the round.
-#[test]
-fn the_next_prompt_records_how_the_open_round_was_answered() {
+/// The cases of `the_next_prompt_records_how_the_open_round_was_answered`.
+fn prompt_cases() -> Vec<PromptCase> {
     let own = |text: &str| Pick::Own { text: text.into() };
     let rules = |case, copied, prompt: &str, picks| PromptCase {
         case,
@@ -1613,7 +1610,7 @@ fn the_next_prompt_records_how_the_open_round_was_answered() {
         ..rules(case, true, "", Vec::new())
     };
     let skipped = || Pick::Skipped;
-    let rows = [
+    vec![
         form(
             "the copied reply, pasted",
             format!("<pasted_content id=\"3\">{MIXED_REPLY}</pasted_content id=\"3\">"),
@@ -1670,8 +1667,15 @@ fn the_next_prompt_records_how_the_open_round_was_answered() {
                 Vec::new(),
             )
         },
-    ];
-    for row in rows {
+    ]
+}
+
+/// Spec #967, Q6 and Q17: the prompt after a round records how it was answered. The copied reply, once paste and Herdr
+/// tags, line ends and outer whitespace are gone, records the form's answers; anything else goes through the rules:
+/// "go with your recommendations", lines by label or position, else the raw text, which closes the round.
+#[test]
+fn the_next_prompt_records_how_the_open_round_was_answered() {
+    for row in prompt_cases() {
         let case = row.case;
         let mut day = Day::new();
         let round = if row.woken {
