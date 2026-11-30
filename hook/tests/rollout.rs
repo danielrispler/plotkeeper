@@ -5,11 +5,7 @@
 // lines and its rollout trimmed to the `event_msg` records.
 use crate::common::{feed, hook, scratch};
 use serde_json::{Value, json};
-use std::{
-    fs,
-    path::Path,
-    time::{Duration, Instant},
-};
+use std::{fs, path::Path};
 
 const RUN: &str = include_str!("../../core/tests/fixtures/codex/context/raw.jsonl");
 const ROLLOUT: &str = include_str!("../../core/tests/fixtures/codex/context/rollout.jsonl");
@@ -112,8 +108,11 @@ fn a_null_transcript_path_or_an_event_but_a_stop_adds_no_context_size() {
     fs::remove_dir_all(&home).ok();
 }
 
+// Unix only: it reads a FIFO, which Windows file systems lack.
+#[cfg(unix)]
 #[test]
 fn a_rollout_that_cannot_be_read_never_holds_the_line_past_the_trees_budget() {
+    use std::time::{Duration, Instant};
     let home = scratch("rollout-fifo");
     // A named pipe nobody writes to: opening it for reading blocks for good.
     let fifo = home.join("rollout.jsonl");

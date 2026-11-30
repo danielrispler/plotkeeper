@@ -16,7 +16,7 @@ globalThis.document = fakeDocument(
 globalThis.marked = createRequire(import.meta.url)("marked");
 const replies = new Map();
 tauri([], (command, args) => replies.get(command)?.(args) ?? null);
-const { askedLabel, blockKind, cardTime, feedTurns, foldedLine, foldedTurn, headlineOf, nowOf, oneAtATime, showCards, showTurn, showView, startStory, turnAt } = await import("../../dist/story.js");
+const { askedLabel, blockKind, cardTime, feedTurns, foldedLine, foldedTurn, headlineOf, nowOf, reportedText, oneAtATime, showCards, showTurn, showView, startStory, turnAt } = await import("../../dist/story.js");
 const state = await import("../../dist/state.js");
 const { setSelection, studio } = state;
 
@@ -123,6 +123,15 @@ test("a summary with a Headline and typed lines gives them as they are, and a st
     ],
   });
   assert.equal(headlineOf(typed(""), "Done.").headline, "Done.");
+});
+
+test("a reported line shows \"Agent says:\" once, however the writer phrased it", () => {
+  for (const [text, shown] of [
+    ["The test reads the token.", "Agent says: The test reads the token."],
+    ["Agent says: depth grows.", "Agent says: depth grows."],
+    ["Agent says depth grows.", "Agent says: depth grows."],
+    ["agent says: depth grows.", "Agent says: depth grows."],
+  ]) assert.equal(reportedText(text), shown, text);
 });
 
 test("what now holds in each state", () => {

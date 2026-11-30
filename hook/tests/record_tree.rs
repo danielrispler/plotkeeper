@@ -8,6 +8,10 @@ use std::{
 use studio_hook::{record_tree, record_tree_within};
 use studio_test_support::git;
 
+#[cfg_attr(
+    windows,
+    ignore = "Windows path spellings (verbatim folders, backslash joins) until #947 reads paths in one form"
+)]
 #[test]
 fn concurrent_recordings_of_one_worktree_all_give_its_tree() {
     let dir = std::env::temp_dir().join(format!("studio-record-tree-{}", std::process::id()));

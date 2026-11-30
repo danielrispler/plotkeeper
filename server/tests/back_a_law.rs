@@ -3,6 +3,10 @@
 //! agent is a shell script the fake harness runs in the clone, and `srt` is a fake that runs its command as it is, so no
 //! test starts `claude` or the real sandbox; the proof's commands are the project's checks, here Node's test runner.
 
+// Unix only: background runs are refused on native Windows (#936); its harness is a shell script and its launcher
+// signals process groups. #941's refusal rows run on every CI.
+#![cfg(unix)]
+
 use std::{
     collections::BTreeMap,
     fs,

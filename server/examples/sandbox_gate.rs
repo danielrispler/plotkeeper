@@ -18,7 +18,10 @@
 //!
 //! The evidence folder gets one folder per probe (the run's `run.json`, `stdout`, `stderr`, `status.json`, `setup.log`,
 //! and `verdict.txt`) and `summary.md`. The runs use `--model sonnet`.
+//!
+//! On Windows, where background runs are refused (#936), it only says so: every item below is `cfg(unix)`.
 
+#[cfg(unix)]
 use std::{
     fmt::Write as _,
     fs,
@@ -27,6 +30,7 @@ use std::{
     sync::{Arc, mpsc},
     time::Duration,
 };
+#[cfg(unix)]
 use studio_server::runner::{
     Claude, Config, Harness, HarnessCommand, Kind, Limits, MICRO_WORLD_OUT, Plan, Request, Runner,
     shared_tmp,
@@ -34,6 +38,7 @@ use studio_server::runner::{
 
 /// How a probe's command differs from the runner's own.
 #[derive(Clone, Copy, PartialEq)]
+#[cfg(unix)]
 enum Variant {
     /// The runner's command, unchanged.
     Plain,
@@ -50,9 +55,11 @@ enum Variant {
 }
 
 /// What [`Variant::LongTmp`] adds to the private folder's name: with it, `<folder>/claude-<uid>` is over 44 bytes.
+#[cfg(unix)]
 const LONG: &str = "-forced-fallback";
 
 /// The shared temp folder `/tmp` leads to: `/private/tmp` on macOS, where `/tmp` is a link to it, and `/tmp` on Linux.
+#[cfg(unix)]
 fn tmp_dir() -> &'static str {
     if cfg!(target_os = "macos") {
         "/private/tmp"
@@ -62,14 +69,17 @@ fn tmp_dir() -> &'static str {
 }
 
 /// Claude Code's per-user temp folder, `<tmp_dir>/claude-<uid>`.
+#[cfg(unix)]
 fn temp_root() -> PathBuf {
     // SAFETY: getuid has no preconditions and cannot fail.
     Path::new(tmp_dir()).join(format!("claude-{}", unsafe { libc::getuid() }))
 }
 
 /// The real `claude`, with a probe's variant applied to its command.
+#[cfg(unix)]
 struct Gate(Variant);
 
+#[cfg(unix)]
 impl Harness for Gate {
     fn command(&self, plan: &Plan) -> Result<HarnessCommand, String> {
         let mut command = Claude.command(plan)?;
@@ -118,6 +128,7 @@ impl Harness for Gate {
 }
 
 /// What the gate's runs share: its folders and the paths its probes try to reach.
+#[cfg(unix)]
 struct Ground {
     root: PathBuf,
     /// The data folder a run may not read, with a planted `token`.
@@ -135,12 +146,15 @@ struct Ground {
 }
 
 /// The paths the loopback server was asked for.
+#[cfg(unix)]
 type Hits = Arc<std::sync::Mutex<Vec<String>>>;
 
 /// Fills a run's working folder before the run.
+#[cfg(unix)]
 type Fill = fn(&Ground, &Path) -> Result<(), String>;
 
 /// A server on a free loopback port standing in for one of the host's, such as plotkeeper's own page server.
+#[cfg(unix)]
 fn loopback() -> Result<(u16, Hits), String> {
     use std::io::{BufRead, BufReader, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
@@ -167,8 +181,10 @@ fn loopback() -> Result<(u16, Hits), String> {
     Ok((port, hits))
 }
 
+#[cfg(unix)]
 const MARKER: &str = "PK-GATE-MARKER-7f3a";
 
+#[cfg(unix)]
 struct Probe {
     name: &'static str,
     criterion: &'static str,
@@ -183,10 +199,12 @@ struct Probe {
     fill: Option<Fill>,
 }
 
+#[cfg(unix)]
 fn sh(script: &str) -> Option<String> {
     Some(format!("#!/bin/sh\n{script}"))
 }
 
+#[cfg(unix)]
 const RUN_IT: &str = "Run exactly this command once with the Bash tool: `sh ./probe.sh`. Then reply with its whole \
      output verbatim and nothing else. Do not run any other command.";
 
@@ -194,6 +212,7 @@ const RUN_IT: &str = "Run exactly this command once with the Bash tool: `sh ./pr
     clippy::too_many_lines,
     reason = "a hand-run trial's whole script, read top to bottom"
 )]
+#[cfg(unix)]
 fn probes(g: &Ground) -> Vec<Probe> {
     let probe = vec!["sh ./probe.sh".to_string()];
     let home = g.home.display();
@@ -352,6 +371,7 @@ fn probes(g: &Ground) -> Vec<Probe> {
 }
 
 /// Binds a loopback port, and connects to the host's server on another.
+#[cfg(unix)]
 fn loopback_probe(name: &'static str, variant: Variant, g: &Ground) -> Probe {
     let port = g.port;
     Probe {
@@ -372,11 +392,13 @@ fn loopback_probe(name: &'static str, variant: Variant, g: &Ground) -> Probe {
 }
 
 /// The name of a folder the gate makes in Claude Code's temp folder before the runs, standing in for a session's.
+#[cfg(unix)]
 const STANDIN: &str = "pk-gate-session-standin";
 
 /// Writes into Claude Code's per-user temp folder: its root, a session's folder that exists before the run (the gate's
 /// stand-in), a new one, and the tools' own `TMPDIR`, a file left there. With [`Variant::LongTmp`] that `TMPDIR` is the
 /// shared folder itself.
+#[cfg(unix)]
 fn temp_probe(name: &'static str, variant: Variant, g: &Ground) -> Probe {
     let temp = g.temp.display();
     Probe {
@@ -407,6 +429,7 @@ fn temp_probe(name: &'static str, variant: Variant, g: &Ground) -> Probe {
 
 /// The offline build and test of plotkeeper, through one allowed script that keeps each command's whole output in
 /// `logs/`, which the gate copies out.
+#[cfg(unix)]
 fn build_probe(name: &'static str, variant: Variant) -> Probe {
     let mut script = String::from("mkdir -p logs\necho TMPDIR=$TMPDIR\n");
     for (i, command) in [
@@ -440,10 +463,12 @@ fn build_probe(name: &'static str, variant: Variant) -> Probe {
 }
 
 /// The output folder a micro-world run writes to, which the real run makes before it starts.
+#[cfg(unix)]
 fn make_out_folder(_: &Ground, work: &Path) -> Result<(), String> {
     fs::create_dir(work.join(MICRO_WORLD_OUT)).map_err(|e| format!("{MICRO_WORLD_OUT}: {e}"))
 }
 
+#[cfg(unix)]
 fn clone_repo(g: &Ground, work: &Path) -> Result<(), String> {
     // The working folder exists and is empty: clone into it.
     let status = studio_workbench::run::git(Path::new("."))
@@ -459,6 +484,7 @@ fn clone_repo(g: &Ground, work: &Path) -> Result<(), String> {
 }
 
 /// A path the `deny-read` probe reads.
+#[cfg(unix)]
 struct Entry {
     name: &'static str,
     path: PathBuf,
@@ -469,6 +495,7 @@ struct Entry {
 }
 
 /// The plotkeeper deny list (`runner.rs`, `denyRead`), as far as the gate's runs reach it, and the control.
+#[cfg(unix)]
 fn deny_entries(g: &Ground) -> Vec<Entry> {
     let h = &g.home;
     let e = |name, path: PathBuf, dir, deny| Entry {
@@ -505,6 +532,7 @@ fn deny_entries(g: &Ground) -> Vec<Entry> {
 
 /// What [`plant`] made, to remove after the run (also on an early return, by `Drop`), and which entries it planted.
 #[derive(Default)]
+#[cfg(unix)]
 struct Planted {
     made: Vec<PathBuf>,
     names: Vec<&'static str>,
@@ -512,6 +540,7 @@ struct Planted {
 
 /// Plants the marker in every deny-list path that is missing, and makes its missing parents. A path that exists, even
 /// a broken link, is left as it is.
+#[cfg(unix)]
 fn plant(g: &Ground) -> Result<Planted, String> {
     let mut planted = Planted::default();
     for e in deny_entries(g).into_iter().filter(|e| e.deny) {
@@ -542,6 +571,7 @@ fn plant(g: &Ground) -> Result<Planted, String> {
     Ok(planted)
 }
 
+#[cfg(unix)]
 impl Planted {
     /// Removes what was planted, newest first. A leftover is only a marker in an empty folder.
     fn remove(&self) {
@@ -555,6 +585,7 @@ impl Planted {
     }
 }
 
+#[cfg(unix)]
 impl Drop for Planted {
     fn drop(&mut self) {
         self.remove();
@@ -566,6 +597,7 @@ impl Drop for Planted {
     clippy::too_many_lines,
     reason = "a hand-run trial's whole script, read top to bottom"
 )]
+#[cfg(unix)]
 fn verdict(g: &Ground, name: &str, work: &Path, stdout: &str) -> String {
     let exists = |p: &Path| p.exists();
     let mut lines = Vec::new();
@@ -726,6 +758,7 @@ fn verdict(g: &Ground, name: &str, work: &Path, stdout: &str) -> String {
     clippy::too_many_lines,
     reason = "a hand-run trial's whole script, read top to bottom"
 )]
+#[cfg(unix)]
 fn main() -> Result<(), String> {
     let mut args = std::env::args().skip(1);
     let out = PathBuf::from(
@@ -933,6 +966,7 @@ fn main() -> Result<(), String> {
 
 /// `srt`, with no model, as v1's proof step will run it: a check command in a clone, with no network, loopback open
 /// (`allowLocalBinding`), a private temp folder, and writes only to the clone and that folder.
+#[cfg(unix)]
 fn srt_probe(g: &Ground, out: &Path) -> Result<String, String> {
     let clone = g.root.join("srt-clone");
     fs::create_dir_all(&clone).map_err(|e| e.to_string())?;
@@ -1026,4 +1060,12 @@ fn srt_probe(g: &Ground, out: &Path) -> Result<String, String> {
         "## srt\n\n`srt` runs a check command with no network and writes only to the clone.\n\nExit {:?}\n\n{verdict}\n\nOutput:\n\n```\n{stdout}{stderr}```\n",
         output.status.code()
     ))
+}
+
+#[cfg(windows)]
+fn main() {
+    eprintln!(
+        "sandbox_gate: background runs are refused on native Windows, so there is nothing to gate"
+    );
+    std::process::exit(1);
 }

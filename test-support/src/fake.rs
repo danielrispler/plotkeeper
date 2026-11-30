@@ -82,7 +82,11 @@ fn place_with(file: &Path, link: impl Fn(&Path, &Path) -> std::io::Result<()>) {
             // for writing makes starting it fail with "Text file busy" on Linux.
             let temp = temp_beside(file);
             fs::copy(&exe, &temp).unwrap();
-            fs::rename(&temp, file).unwrap();
+            if let Err(e) = fs::rename(&temp, file) {
+                // Another call placed it first, and it may be running: Windows renames over no running `.exe`.
+                fs::remove_file(&temp).ok();
+                assert!(file.is_file(), "place {}: {e}", file.display());
+            }
         }
     }
 }

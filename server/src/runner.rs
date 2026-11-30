@@ -24,22 +24,28 @@ use std::{
     collections::BTreeMap,
     fs::{self, File, OpenOptions, TryLockError},
     io::{self, Write},
-    os::unix::process::CommandExt,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{
         Arc, Mutex, Weak,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicU64, Ordering},
     },
     thread,
-    time::{Duration, Instant, SystemTime},
+    time::Duration,
+};
+#[cfg(unix)]
+use std::{
+    sync::atomic::AtomicBool,
+    time::{Instant, SystemTime},
 };
 use studio_understanding::{FailureKind, login_or_quota, millis};
+#[cfg(unix)]
 use studio_workbench::run::RunError;
 
 const RUN: &str = "run.json";
 const LOCK: &str = "lock";
 const LAUNCH: &str = "launch.json";
+#[cfg(unix)]
 const HARNESS: &str = "harness.json";
 const STATUS: &str = "status.json";
 const RECORDED: &str = "recorded";
@@ -49,6 +55,7 @@ const STDERR: &str = "stderr";
 const SETUP_LOG: &str = "setup.log";
 const PAUSED: &str = "paused.json";
 /// How long a Stop waits for a launcher to end its child before it kills the launcher outright.
+#[cfg(unix)]
 const STOP_GRACE: Duration = Duration::from_secs(5);
 /// The record of every run, one line each, in the data folder.
 const RECORDS: &str = "background-runs.jsonl";
@@ -168,12 +175,17 @@ exec bwrap --new-session --die-with-parent --unshare-net --ro-bind / / --dev /de
 --cap-drop ALL --proc /proc -- /bin/sh -c true",
 ];
 
-/// The sandbox check of this platform: Seatbelt's on macOS, bubblewrap's elsewhere.
+/// The line every background run refuses with on native Windows (#936, "Refusals").
+pub const RUNS_NEED_A_SANDBOX: &str = "Background runs need Claude Code's OS sandbox, which native Windows does not have. Inside WSL2 they can run as on Linux.";
+
+/// The sandbox check of this platform: Seatbelt's on macOS, bubblewrap's on Linux, none on Windows, where no run starts.
 fn sandbox_check() -> Vec<String> {
     #[cfg(target_os = "macos")]
     let check = SANDBOX_CHECK.as_slice();
     #[cfg(target_os = "linux")]
     let check = BWRAP_CHECK.as_slice();
+    #[cfg(windows)]
+    let check: &[&str] = &[];
     check.iter().map(|word| (*word).to_string()).collect()
 }
 
@@ -256,6 +268,7 @@ pub fn sandbox_settings(data: &Path) -> serde_json::Value {
 
 /// Claude Code's per-user temp folder, `/tmp/claude-<uid>`, which every session shares and keeps its scratchpad in, and
 /// on macOS its `/private/tmp` form too, the path `/tmp` leads to. No run and no proof may write there.
+#[cfg(unix)]
 pub fn shared_tmp() -> Vec<PathBuf> {
     // SAFETY: getuid has no preconditions and cannot fail.
     let name = format!("claude-{}", unsafe { libc::getuid() });
@@ -264,6 +277,12 @@ pub fn shared_tmp() -> Vec<PathBuf> {
         shared.push(Path::new("/private/tmp").join(&name));
     }
     shared
+}
+
+/// None on Windows: Claude Code has no sandbox there, and no run starts (#936).
+#[cfg(windows)]
+pub fn shared_tmp() -> Vec<PathBuf> {
+    Vec::new()
 }
 
 /// The Claude Code version the sandbox gate (#395) last passed on. A gate rerun that passes updates it, in the PR that
@@ -560,7 +579,9 @@ impl Config {
                 |h| studio_hook::runs_dir(&h),
             ),
             settings: data.join("settings.json"),
-            launcher: beside.unwrap_or_default().join("plotkeeper-run"),
+            launcher: beside
+                .unwrap_or_default()
+                .join(format!("plotkeeper-run{}", std::env::consts::EXE_SUFFIX)),
             harness: Arc::new(Claude),
             data,
         }
@@ -593,6 +614,7 @@ struct Stored {
 
 /// What the launcher reads of `run.json`: only what it runs, so a run of a kind this build does not know still keeps its
 /// limit and writes its status.
+#[cfg(unix)]
 #[derive(Debug, Deserialize)]
 struct Launched {
     folder: PathBuf,
@@ -617,6 +639,7 @@ struct Launch {
 /// The harness's process group, written down by the launcher as soon as the harness starts: its leader's id, which is the
 /// group's id, and when that leader started, as [`started`] reads it. It names the group to kill when the launcher
 /// dies before it can.
+#[cfg(unix)]
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct Group {
     pid: u32,
@@ -662,6 +685,7 @@ fn lock_free(dir: &Path) -> bool {
 }
 
 /// Whether the lock of the run in `dir` is free within `grace`.
+#[cfg(unix)]
 fn free_within(dir: &Path, grace: Duration) -> bool {
     let end = Instant::now() + grace;
     loop {
@@ -720,7 +744,8 @@ fn started(pid: u32) -> Option<String> {
     fields.split_whitespace().nth(19).map(str::to_string)
 }
 
-// The launcher.
+// The launcher. Every item from here to "Reading a run's end" is `cfg(unix)`: it signals process groups, and on native
+// Windows the launcher starts nothing ([`launch`]'s Windows arm, #936).
 
 /// The launcher, `plotkeeper-run <run's folder>`: runs the project's setup command, then the harness, in the working
 /// folder, with standard input closed and the output kept in the run's folder, and writes `status.json` when the harness
@@ -728,6 +753,7 @@ fn started(pid: u32) -> Option<String> {
 /// input, already held; the launcher gives that to no child, so the lock is free exactly when the launcher is gone. Its
 /// last act is to kill that group, itself included, so nothing a run started outlives it: not at the limit, and not a
 /// stray child of a run that finished.
+#[cfg(unix)]
 pub fn launch(dir: &Path) -> Result<(), String> {
     listen_for_stop();
     let stored: Launched = read_json(&dir.join(RUN)).ok_or("the folder holds no run")?;
@@ -762,6 +788,13 @@ pub fn launch(dir: &Path) -> Result<(), String> {
     written.map_err(|e| format!("write the status: {e}"))
 }
 
+/// On native Windows the launcher starts nothing: background runs need Claude Code's OS sandbox (#936, "Refusals").
+#[cfg(windows)]
+pub fn launch(_dir: &Path) -> Result<(), String> {
+    Err(RUNS_NEED_A_SANDBOX.into())
+}
+
+#[cfg(unix)]
 fn output(dir: &Path, name: &str) -> Result<File, Status> {
     File::create(dir.join(name)).map_err(|e| Status {
         error: Some(format!("{name}: {e}")),
@@ -772,6 +805,7 @@ fn output(dir: &Path, name: &str) -> Result<File, Status> {
 /// Runs `command` until `deadline`, through the one process runner, telling `spawned` its process id once it starts: its
 /// exit code, none when a signal ended it. The run's time limit passing, or a Stop ([`stopped`]), ends it as timed out,
 /// with nothing it started left running.
+#[cfg(unix)]
 fn run_step(
     command: &mut Command,
     deadline: Instant,
@@ -788,11 +822,13 @@ fn run_step(
 }
 
 /// Why [`run_step`] gave no exit code.
+#[cfg(unix)]
 enum RunOutcome {
     TimedOut,
     NotStarted(String),
 }
 
+#[cfg(unix)]
 fn timed_out() -> Status {
     Status {
         timed_out: true,
@@ -802,6 +838,7 @@ fn timed_out() -> Status {
 
 /// Runs the command's sandbox check within the run's time limit: a failure is [`SANDBOX_DOWN`], with what the check
 /// printed, or its exit code when it printed nothing.
+#[cfg(unix)]
 fn run_check(stored: &Launched, deadline: Instant) -> Result<(), Status> {
     let Some((program, args)) = stored.command.check.split_first() else {
         return Ok(());
@@ -831,6 +868,7 @@ fn run_check(stored: &Launched, deadline: Instant) -> Result<(), Status> {
 }
 
 /// Makes the run's private temp folder, which must be new: a folder already there is never shared with a run.
+#[cfg(unix)]
 fn make_private(tmp: Option<&Path>) -> Result<(), Status> {
     use std::os::unix::fs::DirBuilderExt;
     let Some(tmp) = tmp else {
@@ -846,6 +884,7 @@ fn make_private(tmp: Option<&Path>) -> Result<(), Status> {
 }
 
 /// Runs the project's setup command, outside any sandbox and with the network, before the agent starts.
+#[cfg(unix)]
 fn run_setup(dir: &Path, stored: &Launched, deadline: Instant) -> Result<(), Status> {
     let Some(setup) = &stored.setup else {
         return Ok(());
@@ -874,6 +913,7 @@ fn run_setup(dir: &Path, stored: &Launched, deadline: Instant) -> Result<(), Sta
 }
 
 /// Runs the harness; its exit code, none when a signal ended it.
+#[cfg(unix)]
 fn run_harness(dir: &Path, stored: &Launched, deadline: Instant) -> Result<Option<i32>, Status> {
     let command = &stored.command;
     let mut harness = Command::new(&command.program);
@@ -911,19 +951,23 @@ fn run_harness(dir: &Path, stored: &Launched, deadline: Instant) -> Result<Optio
 }
 
 /// Set once plotkeeper's Stop has asked this launcher to end ([`Runner::stop`]).
+#[cfg(unix)]
 static STOP: AtomicBool = AtomicBool::new(false);
 
 /// Whether a Stop has asked this launcher to end. Its child runs in a process group of its own, which a kill of the
 /// launcher's group would miss, so the runner kills that group when this turns true.
+#[cfg(unix)]
 fn stopped() -> bool {
     STOP.load(Ordering::Relaxed)
 }
 
+#[cfg(unix)]
 extern "C" fn on_stop(_: libc::c_int) {
     STOP.store(true, Ordering::Relaxed);
 }
 
 /// Has a `SIGTERM`, the Stop's ask, set [`STOP`] rather than end the launcher at once.
+#[cfg(unix)]
 fn listen_for_stop() {
     // SAFETY: `action` is a zeroed `sigaction` that outlives the call; the handler only stores to an atomic, which is
     // safe in a signal handler.
@@ -938,6 +982,7 @@ fn listen_for_stop() {
 
 /// Kills the launcher's process group, itself included, when it leads one; a launcher started by hand inside another
 /// group kills nothing.
+#[cfg(unix)]
 fn kill_own_group() {
     // SAFETY: plain system calls on this process's own ids; the signal goes only to the group this process leads.
     unsafe {
@@ -953,6 +998,7 @@ fn kill_own_group() {
 /// lives, and an empty group answers `ESRCH`. That holds within one boot only, so a record written before the machine's
 /// boot, whose id may name another group now, kills nothing; nor is plotkeeper's own group ever signalled. A run with no
 /// record, from a build before it or a launcher that died between the harness's start and the write, kills nothing.
+#[cfg(unix)]
 fn kill_harness(dir: &Path) {
     let file = dir.join(HARNESS);
     let Some(group) = read_json::<Group>(&file) else {
@@ -980,6 +1026,10 @@ fn kill_harness(dir: &Path) {
         unsafe { libc::killpg(id, libc::SIGKILL) };
     }
 }
+
+/// No launcher runs on Windows, so no harness is left to kill.
+#[cfg(windows)]
+fn kill_harness(_dir: &Path) {}
 
 /// When the machine booted, from `kern.boottime`; none when it does not read.
 #[cfg(target_os = "macos")]
@@ -1529,13 +1579,15 @@ impl Runner {
                 TryLockError::WouldBlock => io::Error::other("the run's lock is held"),
                 TryLockError::Error(e) => e,
             })?;
-            Command::new(&self.config.launcher)
+            let mut launcher = Command::new(&self.config.launcher);
+            launcher
                 .arg(&dir)
                 .stdin(lock)
                 .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .process_group(0)
-                .spawn()
+                .stderr(Stdio::null());
+            #[cfg(unix)]
+            std::os::unix::process::CommandExt::process_group(&mut launcher, 0);
+            launcher.spawn()
         })();
         match started {
             Ok(child) => {
@@ -1895,6 +1947,7 @@ impl Runner {
     /// it was killed here, false when its launcher had already gone, or was going at this very moment, so there was
     /// nothing to stop. Refuses, with the lock still held, when the process the folder names is not the one that was
     /// started.
+    #[cfg(unix)]
     fn stop(dir: &Path) -> Result<bool, String> {
         if lock_free(dir) {
             return Ok(false);
@@ -1935,6 +1988,16 @@ impl Runner {
             return Ok(false);
         }
         Err(refused)
+    }
+
+    /// On Windows no launcher runs (#936, "Refusals"): a run whose lock is free has nothing to stop, and any other is
+    /// refused.
+    #[cfg(windows)]
+    fn stop(dir: &Path) -> Result<bool, String> {
+        if lock_free(dir) {
+            return Ok(false);
+        }
+        Err(RUNS_NEED_A_SANDBOX.into())
     }
 
     /// The projects to tell of a change in `project`: itself, and every project with runs when the change paused the

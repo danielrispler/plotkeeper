@@ -1,9 +1,38 @@
-//! Where the data and runs folders are: on macOS under `Library/`, on Linux following XDG (#700).
-#[cfg(target_os = "linux")]
+//! Where the data and runs folders are: on macOS under `Library/`, on Linux following XDG (#700), on Windows under
+//! `AppData\Local` (#936).
+#[cfg(any(target_os = "linux", windows))]
 use crate::common::{feed, hook, scratch};
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 use std::fs;
 use std::path::Path;
+
+#[cfg(windows)]
+#[test]
+fn on_windows_the_data_and_runs_folders_are_in_appdata_local() {
+    assert_eq!(
+        studio_hook::data_dir(Path::new(r"C:\h")),
+        Path::new(r"C:\h\AppData\Local\plotkeeper")
+    );
+    assert_eq!(
+        studio_hook::runs_dir(Path::new(r"C:\h")),
+        Path::new(r"C:\h\AppData\Local\plotkeeper\runs")
+    );
+    assert_eq!(
+        studio_hook::bin_dir(Path::new(r"C:\h")),
+        Path::new(r"C:\h\AppData\Local\plotkeeper\bin")
+    );
+}
+
+/// The hook finds its home through `USERPROFILE` on Windows, which `common::hook` sets beside `HOME`.
+#[cfg(windows)]
+#[test]
+fn on_windows_the_event_log_lands_in_appdata_local() {
+    let home = scratch("appdata-local");
+    assert_eq!(
+        log_the_hook_writes(&home, None),
+        home.join(r"AppData\Local\plotkeeper\events.jsonl")
+    );
+}
 
 #[cfg(target_os = "macos")]
 #[test]
@@ -42,7 +71,7 @@ fn set_env(var: &str, value: Option<&str>) {
 }
 
 /// The event log `plotkeeper-hook` writes on a Stop, with `home` as its `HOME` and `XDG_DATA_HOME` as given.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 fn log_the_hook_writes(home: &Path, xdg_data_home: Option<&Path>) -> std::path::PathBuf {
     let mut cmd = hook(home);
     match xdg_data_home {
@@ -59,7 +88,7 @@ fn log_the_hook_writes(home: &Path, xdg_data_home: Option<&Path>) -> std::path::
     logs[0].clone()
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 fn walk(dir: &Path) -> Vec<std::path::PathBuf> {
     fs::read_dir(dir)
         .unwrap()

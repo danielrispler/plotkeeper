@@ -2,6 +2,10 @@
 //! session's terminal to the front with fixed programs only. `open`, `ps` and Herdr's `herdr-app` are Rust fakes from
 //! `test-support`, on the switchboard's own `PATH`, so no test starts the real ones.
 
+// Unix only: its fakes are named without `.exe`, and on Windows the switchboard's two commands refuse before
+// running anything (#941), which that ticket's rows check.
+#![cfg(unix)]
+
 mod isolated_home;
 use serde_json::{Value, json};
 use std::{

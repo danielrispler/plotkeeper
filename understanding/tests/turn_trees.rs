@@ -52,6 +52,10 @@ fn line(name: &str, ms: u64, extra: serde_json::Value) -> String {
     event.to_string()
 }
 
+#[cfg_attr(
+    windows,
+    ignore = "Windows path spellings (verbatim folders, backslash joins) until #947 reads paths in one form"
+)]
 #[test]
 fn a_turns_files_equal_numstat_between_its_trees_for_what_its_agent_edited() {
     let (_dir, root) = repo();
@@ -121,6 +125,10 @@ fn a_turns_files_equal_numstat_between_its_trees_for_what_its_agent_edited() {
     assert_eq!((binary.added, binary.removed), (None, None));
 }
 
+#[cfg_attr(
+    windows,
+    ignore = "Windows path spellings (verbatim folders, backslash joins) until #947 reads paths in one form"
+)]
 #[test]
 fn a_turns_hunks_are_still_readable_after_git_gc() {
     let (_dir, root) = repo();
@@ -149,6 +157,10 @@ fn a_turns_hunks_are_still_readable_after_git_gc() {
     assert!(hunk.contains("+fn a2() {}"), "{hunk}");
 }
 
+#[cfg_attr(
+    windows,
+    ignore = "Windows path spellings (verbatim folders, backslash joins) until #947 reads paths in one form"
+)]
 #[test]
 fn trees_that_were_never_anchored_do_not_survive_git_gc() {
     // The reason for the anchors: the hook's trees alone are loose objects, pruned at once.
@@ -160,6 +172,10 @@ fn trees_that_were_never_anchored_do_not_survive_git_gc() {
     assert!(hunk(Path::new(&root), &start, &end, "a.rs", None).is_none());
 }
 
+#[cfg_attr(
+    windows,
+    ignore = "Windows path spellings (verbatim folders, backslash joins) until #947 reads paths in one form"
+)]
 #[test]
 fn a_file_hunk_equals_git_diff_between_the_trees_and_is_capped() {
     let (_dir, root) = repo();
@@ -192,6 +208,10 @@ fn a_file_hunk_equals_git_diff_between_the_trees_and_is_capped() {
     assert_eq!(big.left_out, lines.len() - 40);
 }
 
+#[cfg_attr(
+    windows,
+    ignore = "Windows path spellings (verbatim folders, backslash joins) until #947 reads paths in one form"
+)]
 #[test]
 fn a_renamed_file_hunk_reads_through_its_old_path_and_a_binary_file_has_no_lines() {
     let (_dir, root) = repo();
@@ -222,6 +242,10 @@ fn a_renamed_file_hunk_reads_through_its_old_path_and_a_binary_file_has_no_lines
     assert!(binary.binary && binary.text.is_empty());
 }
 
+#[cfg_attr(
+    windows,
+    ignore = "Windows path spellings (verbatim folders, backslash joins) until #947 reads paths in one form"
+)]
 #[test]
 fn a_running_turns_hunk_ends_at_the_worktree_now() {
     let (_dir, root) = repo();
@@ -234,6 +258,10 @@ fn a_running_turns_hunk_ends_at_the_worktree_now() {
     assert!(hunk.text.contains("+fn live() {}"));
 }
 
+#[cfg_attr(
+    windows,
+    ignore = "Windows path spellings (verbatim folders, backslash joins) until #947 reads paths in one form"
+)]
 #[test]
 fn the_whole_hunk_is_git_diff_between_the_trees_with_nothing_left_out() {
     let (_dir, root) = repo();
@@ -267,6 +295,10 @@ fn hooked(data: &Path, ms: u64, mut event: serde_json::Value) -> String {
     serde_json::Value::from(event.clone()).to_string()
 }
 
+#[cfg_attr(
+    windows,
+    ignore = "Windows path spellings (verbatim folders, backslash joins) until #947 reads paths in one form"
+)]
 #[test]
 fn a_workers_edits_in_its_own_worktree_count_in_its_turn_even_after_the_turn_ended() {
     let (_dir, root) = repo();
@@ -357,6 +389,10 @@ fn a_workers_edits_in_its_own_worktree_count_in_its_turn_even_after_the_turn_end
     assert_eq!(files(1), vec![]);
 }
 
+#[cfg_attr(
+    windows,
+    ignore = "Windows path spellings (verbatim folders, backslash joins) until #947 reads paths in one form"
+)]
 #[test]
 fn a_workers_late_edit_in_the_sessions_worktree_is_its_turns_and_not_the_next() {
     let (_dir, root) = repo();
@@ -418,6 +454,10 @@ fn a_workers_late_edit_in_the_sessions_worktree_is_its_turns_and_not_the_next() 
     assert_eq!(files(1), Vec::<String>::new());
 }
 
+#[cfg_attr(
+    windows,
+    ignore = "Windows path spellings (verbatim folders, backslash joins) until #947 reads paths in one form"
+)]
 #[test]
 fn a_turn_whose_trees_name_a_removed_worktree_has_no_diff_for_it_and_none_of_the_main_checkout() {
     let (_dir, root) = repo();
@@ -575,6 +615,10 @@ fn the_agents_own_commit_and_a_move_before_the_turn_are_no_move_of_it() {
     );
 }
 
+#[cfg_attr(
+    windows,
+    ignore = "Windows path spellings (verbatim folders, backslash joins) until #947 reads paths in one form"
+)]
 #[test]
 fn a_turn_that_merges_a_branch_with_two_files_and_edits_a_third_has_one_file_and_two_merged() {
     let (_dir, root, _) = diverged();
@@ -633,6 +677,10 @@ fn add_files(root: &str, count: usize) {
     }
 }
 
+#[cfg_attr(
+    windows,
+    ignore = "Windows path spellings (verbatim folders, backslash joins) until #947 reads paths in one form"
+)]
 #[test]
 fn a_diff_past_the_cap_is_skipped_with_a_warning_that_names_the_count_and_no_path() {
     let (_dir, root) = repo();
@@ -660,6 +708,10 @@ fn a_diff_past_the_cap_is_skipped_with_a_warning_that_names_the_count_and_no_pat
     );
 }
 
+#[cfg_attr(
+    windows,
+    ignore = "Windows path spellings (verbatim folders, backslash joins) until #947 reads paths in one form"
+)]
 #[test]
 fn a_diff_at_the_cap_keeps_its_numstat_and_rename_detection() {
     let (_dir, root) = repo();
@@ -762,6 +814,10 @@ fn a_turn_is_read_for_its_facts_without_locking_the_core_while_it_is_held() {
     assert!(read.is_ok(), "reading the turn locked the core twice");
 }
 
+#[cfg_attr(
+    windows,
+    ignore = "Windows path spellings (verbatim folders, backslash joins) until #947 reads paths in one form"
+)]
 #[test]
 fn an_oversized_turn_is_warned_of_and_settled_so_no_pass_asks_again() {
     let (_dir, root) = repo();

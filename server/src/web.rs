@@ -92,12 +92,10 @@ pub struct Web {
     thread: Option<JoinHandle<()>>,
 }
 
-/// 64 hex digits from the system's random source.
+/// 64 hex digits from the OS's random source.
 pub fn new_token() -> String {
     let mut bytes = [0u8; 32];
-    std::fs::File::open("/dev/urandom")
-        .and_then(|mut f| f.read_exact(&mut bytes))
-        .expect("read the system's random bytes");
+    getrandom::fill(&mut bytes).expect("read the OS's random bytes");
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 

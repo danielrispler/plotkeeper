@@ -9,10 +9,11 @@ use std::{
     sync::{Arc, Mutex, mpsc},
     time::Duration,
 };
+use studio_server::web::new_token;
 use studio_server::{
     App, Follower,
     lock::{Instance, acquire},
-    web::{Web, new_token},
+    web::Web,
 };
 use studio_test_support::{git, repo_in};
 use studio_understanding::{CardStore, Effects, FakeWriter, RiskNotes};
@@ -598,6 +599,10 @@ fn only_an_error_of_the_servers_own_reaches_the_page_as_server_error() {
 /// Start-up registration (spec #753, "Projects"): the folder plotkeeper starts in adds its git root's project, in process for a first
 /// start and through the API for a second. The folders are under `/var/tmp`: the system's temporary folders are never saved, and a
 /// folder under the build's own (`CARGO_TARGET_TMPDIR`) is, in a task's worktree, that worktree's main checkout's.
+#[cfg_attr(
+    windows,
+    ignore = "its folders are under `/var/tmp`, which Windows lacks"
+)]
 #[test]
 fn a_start_folder_adds_its_repositorys_project() {
     let base = tempfile::tempdir_in("/var/tmp").unwrap();

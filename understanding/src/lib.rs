@@ -1269,13 +1269,16 @@ fn stop_after(kind: WriterKind, asked: Duration) -> Duration {
 
 #[cfg(test)]
 mod call_tests {
-    use super::{CardWriter, ClaudeWriter, WriterKind, stop_after};
-    use std::os::unix::fs::PermissionsExt;
+    use super::{WriterKind, stop_after};
     use std::time::Duration;
 
     /// A call is read by the writer its command was built for, even when the settings switch writers in between.
+    // Unix only: its `agy` is a `#!/bin/sh` fake (Phase 2 moves it to the Rust fake).
+    #[cfg(unix)]
     #[test]
     fn a_call_is_read_by_the_writer_it_was_built_for() {
+        use super::{CardWriter, ClaudeWriter};
+        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let agy = dir.path().join("agy");
         std::fs::write(

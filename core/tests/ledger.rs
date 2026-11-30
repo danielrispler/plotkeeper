@@ -3,7 +3,6 @@
 
 use crate::common;
 use serde_json::{Value, json};
-use std::path::PathBuf;
 use studio_core::{Bytes, Outcome, Row, Studio};
 
 const SESSION: &str = "7d3e9a51-2b8c-4f6e-a0d7-5c1b9e3f8a24";
@@ -289,9 +288,7 @@ fn a_result_that_lands_before_its_start_is_one_row_with_both() {
 
 #[test]
 fn an_agy_session_gets_rows_from_its_tool_events() {
-    let run = include_str!("fixtures/agy/run.jsonl");
-    let brain = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/agy/brain");
-    let run = run.replace("@BRAIN@", &brain.display().to_string());
+    let run = crate::common::agy_run();
     let lines: Vec<&str> = run.lines().collect();
     let file = log(&lines.iter().map(ToString::to_string).collect::<Vec<_>>());
     let studio = Studio::replayed(lines);

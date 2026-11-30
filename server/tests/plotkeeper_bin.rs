@@ -1,6 +1,9 @@
 //! The `plotkeeper` binary as Daniel runs it (danielrispler/plotkeeper#325): it serves on a free port, a second start for the
 //! same data folder finds the first and exits, and Ctrl+C stops the first cleanly. The browser stays closed.
 
+// Unix only: Ctrl+C is sent with `kill -INT`, which also stops every start a test leaves running (`Stopped`).
+#![cfg(unix)]
+
 mod isolated_home;
 
 use studio_test_support::{git, repo_in};

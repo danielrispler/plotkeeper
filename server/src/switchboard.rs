@@ -10,7 +10,6 @@
 use crate::App;
 use std::{
     ffi::OsStr,
-    os::unix::{fs::PermissionsExt, process::CommandExt},
     path::{Component, Path, PathBuf},
     process::{Command, Stdio},
     thread,
@@ -132,8 +131,9 @@ impl Switchboard {
             .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .process_group(0);
+            .stderr(Stdio::null());
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(&mut command, 0);
         let mut child = command
             .spawn()
             .map_err(|e| format!("{} did not start: {e}", program.name()))?;
@@ -222,9 +222,17 @@ impl Program {
 }
 
 /// Whether `file` is a file this user may run.
+#[cfg(unix)]
 fn runnable(file: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
     file.metadata()
         .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+}
+
+/// Any file on Windows, which has no mode. #941 makes both of the switchboard's commands refuse there.
+#[cfg(windows)]
+fn runnable(file: &Path) -> bool {
+    file.is_file()
 }
 
 /// Session `session` asked for its terminal: [`Switchboard::jump`] with the terminal its hook last recorded.
@@ -394,9 +402,9 @@ impl Tool {
 
 /// `path` as a URL's path: every byte but the unreserved ones and `/` percent-encoded.
 fn url_path(path: &Path) -> String {
-    use std::{fmt::Write as _, os::unix::ffi::OsStrExt};
+    use std::fmt::Write as _;
     path.as_os_str()
-        .as_bytes()
+        .as_encoded_bytes()
         .iter()
         .fold(String::new(), |mut url, &byte| {
             if byte.is_ascii_alphanumeric() || b"-._~/".contains(&byte) {

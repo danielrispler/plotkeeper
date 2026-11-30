@@ -1,6 +1,6 @@
 //! The one atomic write of a whole JSON file (#728): a temporary file beside the target, then a rename over it.
 
-use std::{fs, os::unix::fs::PermissionsExt, path::Path};
+use std::{fs, path::Path};
 use studio_workbench::write_atomic;
 
 /// The names in `dir`, sorted.
@@ -38,6 +38,8 @@ fn a_write_leaves_the_file_holding_exactly_the_contents_and_nothing_beside_it() 
     }
 }
 
+// Unix only: a read-only folder is a mode.
+#[cfg(unix)]
 #[test]
 fn a_failed_write_returns_its_error_and_leaves_the_old_file_as_it_was() {
     const OLD: &str = r#"{"old":true}"#;
@@ -56,11 +58,16 @@ fn a_failed_write_returns_its_error_and_leaves_the_old_file_as_it_was() {
             dir.path().join("missing")
         };
         if !writable {
-            fs::set_permissions(&folder, fs::Permissions::from_mode(0o555)).unwrap();
+            fs::set_permissions(&folder, std::os::unix::fs::PermissionsExt::from_mode(0o555))
+                .unwrap();
         }
 
         let written = write_atomic(&folder.join("state.json"), br#"{"new":true}"#);
-        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o755)).unwrap();
+        fs::set_permissions(
+            dir.path(),
+            std::os::unix::fs::PermissionsExt::from_mode(0o755),
+        )
+        .unwrap();
 
         assert!(written.is_err(), "{case}: {written:?}");
         assert_eq!(fs::read_to_string(&old).unwrap(), OLD, "{case}");

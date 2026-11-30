@@ -2,6 +2,10 @@
 //! answers as a review would and a fake `gh` that says who is logged in and who wrote the PR. No test runs `claude` or reaches
 //! GitHub: the PR's head is a `refs/pull/7/head` of a local origin.
 
+// Unix only: background runs are refused on native Windows (#936); its harness is a shell script and its launcher
+// signals process groups. #941's refusal rows run on every CI.
+#![cfg(unix)]
+
 use std::io::Write as _;
 use std::{
     fs,

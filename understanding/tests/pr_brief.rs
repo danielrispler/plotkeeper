@@ -1447,6 +1447,7 @@ fn a_briefs_call_carries_its_facts_as_appended_system_text_and_its_own_rules_as_
 }
 
 // No argument can hold a NUL byte: the facts drop theirs, as standard input does, so the spawn starts (#443 review).
+#[cfg_attr(windows, ignore = "its stand-in program is `/usr/bin/true`")]
 #[test]
 fn a_briefs_facts_with_a_nul_byte_still_spawn() {
     use studio_understanding::ClaudeWriter;
@@ -1467,6 +1468,8 @@ fn a_briefs_facts_with_a_nul_byte_still_spawn() {
 
 // The brief effort covers the brief and catch-up writer and its retry only: pre-flight and the law draft call plain
 // `write`, which runs at `claude`'s own effort (#443 review).
+// Unix only: its stand-in `claude` is a `#!/bin/sh` script (Phase 2 moves it to the Rust fake).
+#[cfg(unix)]
 #[test]
 fn a_plain_write_runs_at_claudes_own_effort_whatever_the_brief_effort() {
     use std::os::unix::fs::PermissionsExt;

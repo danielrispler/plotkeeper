@@ -2,20 +2,20 @@
 //! without running it, and the summaries, goals and notes come from its reply. Cards are retired (danielrispler/plotkeeper#348).
 
 use crate::common::{Answer, Scripted};
+use std::{ffi::OsStr, path::Path, sync::Mutex};
+#[cfg(unix)]
 use std::{
-    ffi::OsStr,
     fs,
-    os::unix::fs::PermissionsExt,
-    path::Path,
     process::{Command, Stdio},
-    sync::Mutex,
     time::Duration,
 };
 use studio_core::{Check, CheckRun, CheckStatus, FactFile, Facts, SummaryRequest, TurnFile};
 use studio_understanding::{
-    CardStore, CardWriter, ClaudeWriter, LineKind, RISK_TIMEOUT, Risk, RiskLevel, SummarySetup,
-    TurnSummary, find_claude, write_agent_summary, write_name, write_summary,
+    CardStore, ClaudeWriter, LineKind, Risk, SummarySetup, TurnSummary, write_agent_summary,
+    write_name, write_summary,
 };
+#[cfg(unix)]
+use studio_understanding::{CardWriter, RISK_TIMEOUT, RiskLevel, find_claude};
 
 const CLAUDE: &str = "/opt/homebrew/bin/claude";
 
@@ -140,10 +140,11 @@ fn every_prompt_asks_for_english_and_none_for_hebrew() {
 }
 
 /// A stand-in login shell named `name`, which runs `script` and never `claude`.
+#[cfg(unix)]
 fn shell(dir: &Path, name: &str, script: &str) -> std::path::PathBuf {
     let path = dir.join(name);
     fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     path
 }
 
@@ -212,6 +213,8 @@ fn the_name_writer_asks_for_a_short_title_not_the_start_of_the_prompt() {
     assert!(system.contains("not the start of the prompt"), "{system}");
 }
 
+// Unix only: its stand-in `claude` is a `#!/bin/sh` script (Phase 2 moves it to the Rust fake).
+#[cfg(unix)]
 #[test]
 fn the_login_shell_finds_claude_and_without_its_answer_the_path_does() {
     let dir = tempfile::tempdir().unwrap();
@@ -234,12 +237,14 @@ fn the_login_shell_finds_claude_and_without_its_answer_the_path_does() {
 /// The writer on a stub `claude` in `dir` that runs `script`. Its timeout is long: a stub that has
 /// to start and finish is not racing a clock, however loaded the machine is; a test of the timeout
 /// itself sets a short one.
+#[cfg(unix)]
 fn stub(dir: &Path, script: &str) -> ClaudeWriter {
     let claude = shell(dir, "claude", script);
     ClaudeWriter::new(claude, dir.into()).with_timeout(Duration::from_secs(30))
 }
 
 /// Whether process `pid` still runs, given a moment to go once it was stopped.
+#[cfg(unix)]
 fn running(pid: &str) -> bool {
     (0..50).all(|_| {
         let kill = Command::new("kill")
@@ -254,6 +259,8 @@ fn running(pid: &str) -> bool {
     })
 }
 
+// Unix only: its stand-in `claude` is a `#!/bin/sh` script (Phase 2 moves it to the Rust fake).
+#[cfg(unix)]
 #[test]
 fn a_claude_that_fails_prints_nothing_or_hangs_gives_nothing_and_leaves_nothing_running() {
     // Stubs that start `sh` and reply keep a second; only the hang is cut short.
@@ -279,6 +286,8 @@ fn a_claude_that_fails_prints_nothing_or_hangs_gives_nothing_and_leaves_nothing_
     }
 }
 
+// Unix only: its stand-in `claude` is a `#!/bin/sh` script (Phase 2 moves it to the Rust fake).
+#[cfg(unix)]
 #[test]
 fn a_prompt_holding_nul_bytes_reaches_the_writer_on_standard_input_without_them() {
     let dir = tempfile::tempdir().unwrap();
@@ -583,6 +592,7 @@ fn a_failed_subagent_summary_keeps_nothing_and_logs_one_line() {
 
 /// A writer on `program` whose availability notices go to the returned list: `Some(text)` when no
 /// call can start, `None` when one works again (danielrispler/plotkeeper#51).
+#[cfg(unix)]
 fn watched(
     program: &Path,
     dir: &Path,
@@ -595,6 +605,8 @@ fn watched(
     (writer, heard)
 }
 
+// Unix only: its stand-in `claude` is a `#!/bin/sh` script (Phase 2 moves it to the Rust fake).
+#[cfg(unix)]
 #[test]
 fn a_writer_that_cannot_start_or_fails_gives_one_notice_telling_why_until_a_call_works() {
     // (a claude that is missing or fails, what the one notice says)
@@ -635,6 +647,8 @@ fn a_writer_that_cannot_start_or_fails_gives_one_notice_telling_why_until_a_call
     }
 }
 
+// Unix only: its stand-in `claude` is a `#!/bin/sh` script (Phase 2 moves it to the Rust fake).
+#[cfg(unix)]
 #[test]
 fn each_failure_kind_has_its_own_notice() {
     let dir = tempfile::tempdir().unwrap();
@@ -918,6 +932,8 @@ fn a_command_holding_a_fence_cannot_close_it() {
     );
 }
 
+// Unix only: its stand-in `claude` is a `#!/bin/sh` script (Phase 2 moves it to the Rust fake).
+#[cfg(unix)]
 #[test]
 fn a_canned_reply_reads_into_each_of_the_six_levels() {
     let cases = [
@@ -968,6 +984,8 @@ fn an_unreadable_reply_is_a_failure_of_one_line() {
     }
 }
 
+// Unix only: its stand-in `claude` is a `#!/bin/sh` script (Phase 2 moves it to the Rust fake).
+#[cfg(unix)]
 #[test]
 fn the_judge_stops_after_its_own_limit_and_leaves_nothing_running_while_other_calls_keep_theirs() {
     assert_eq!(RISK_TIMEOUT, Duration::from_secs(15));
@@ -998,6 +1016,8 @@ fn the_judge_stops_after_its_own_limit_and_leaves_nothing_running_while_other_ca
 
 // Picking and testing the writer on the page (spec #320, "Writer settings on the page" and "The Test gate").
 
+// Unix only: its stand-in `claude` is a `#!/bin/sh` script (Phase 2 moves it to the Rust fake).
+#[cfg(unix)]
 #[test]
 fn a_test_makes_one_call_and_gives_its_typed_outcome_without_a_notice() {
     use studio_understanding::{FailureKind, WriterKind};
@@ -1065,6 +1085,8 @@ fn a_test_makes_one_call_and_gives_its_typed_outcome_without_a_notice() {
     assert!(ran.exists());
 }
 
+// Unix only: its stand-in `claude` is a `#!/bin/sh` script (Phase 2 moves it to the Rust fake).
+#[cfg(unix)]
 #[test]
 fn with_summaries_off_the_writer_runs_nothing_but_a_test() {
     let dir = tempfile::tempdir().unwrap();

@@ -69,7 +69,7 @@ fn append() -> Result<(), Box<dyn Error>> {
     // The agent's process, so the studio ends a session whose agent is gone (#330). OpenCode's
     // plugin runs in its shared background service, which outlives its sessions (#370).
     let wrapper = env::var("PLOTKEEPER_AGENT_PID").ok();
-    let parent = std::os::unix::process::parent_id();
+    let parent = parent_pid();
     let shared = agent.as_deref() == Some("opencode");
     let pid = studio_hook::agent_pid(wrapper.as_deref(), parent, studio_hook::inspect)
         .filter(|_| !shared);
@@ -200,4 +200,17 @@ fn trees(
     };
     *event = copy;
     result.map(|()| None)
+}
+
+/// The pid of the process that started the hook.
+#[cfg(unix)]
+fn parent_pid() -> u32 {
+    std::os::unix::process::parent_id()
+}
+
+/// None on Windows until #945 reads it from a Toolhelp snapshot: 0, which `agent_pid` reads as no pid, so the line
+/// carries no `studio_pid` and the session ends by its `SessionEnd`.
+#[cfg(windows)]
+fn parent_pid() -> u32 {
+    0
 }

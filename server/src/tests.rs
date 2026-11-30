@@ -193,6 +193,10 @@ fn the_crate_depends_on_no_tauri() {
     );
 }
 
+#[cfg_attr(
+    windows,
+    ignore = "Windows path spellings (verbatim folders, backslash joins) until #947 reads paths in one form"
+)]
 #[test]
 fn a_saved_root_of_a_removed_worktrees_folder_is_dropped_and_the_file_saved_without_it() {
     let dir = tempfile::tempdir().unwrap();

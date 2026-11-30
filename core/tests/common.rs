@@ -4,6 +4,18 @@
 use serde_json::{Value, json};
 use studio_core::{Change, Fingerprint, State, Studio};
 
+/// agy's recorded run (`fixtures/agy/run.jsonl`) with `@BRAIN@` read as `brain`, its transcripts' folder, in forward
+/// slashes: a Windows path's backslashes would be escapes in the JSON.
+pub(crate) fn agy_run_in(brain: &str) -> String {
+    include_str!("fixtures/agy/run.jsonl").replace("@BRAIN@", &brain.replace('\\', "/"))
+}
+
+/// [`agy_run_in`] the brain fixtures' own folder.
+pub(crate) fn agy_run() -> String {
+    let brain = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/agy/brain");
+    agy_run_in(&brain.display().to_string())
+}
+
 /// `two-sessions.jsonl`'s sessions, both in a turn at its end: the first in `Falinks`, the second in
 /// the `issue-322-terminals` worktree.
 pub(crate) const TWO: &str = include_str!("fixtures/two-sessions.jsonl");

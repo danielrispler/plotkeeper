@@ -21,6 +21,21 @@ libc = "0.2"
 tempfile = "3"
 tiny_http = "0.12"
 ctrlc = { version = "3", features = ["termination"] }
+# The page's token, from the OS on every platform (#936).
+getrandom = "0.4"
+
+# Every Windows API the server calls in spec #936's Phase 1, so its tickets leave this list alone: the browser opener
+# (`ShellExecuteExW`, whose struct names a registry key, with COM set up first as its docs ask) and a session's agent
+# process, whether it lives and when it started.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_System_Com",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
 
 [dev-dependencies]
 studio-test-support = { path = "../test-support" }

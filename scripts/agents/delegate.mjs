@@ -162,8 +162,9 @@ const runAgy = (model, draft, kind) => {
 };
 
 // The quota a candidate must have left, by window, to be picked (spec #592, "`routing.json`"): Gemini leaves room for
-// the largest outside review seen, 39.5% of its 5-hour window. A CLI with no floors has no reader and is always eligible.
-const FLOORS = { agy: { "5h": 0.5, weekly: 0.3 } };
+// the largest outside review seen, 39.5% of its 5-hour window, and keeps 10% of its week (Daniel, 2026-11-30; it was 30%). A CLI
+// with no floors has no reader and is always eligible.
+const FLOORS = { agy: { "5h": 0.5, weekly: 0.1 } };
 
 const percent = (fraction) => `${Math.round(fraction * 100)}%`;
 

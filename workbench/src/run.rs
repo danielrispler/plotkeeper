@@ -9,9 +9,8 @@ use std::{
     ffi::OsStr,
     fmt,
     io::{self, Read, Write},
-    os::unix::process::CommandExt,
     path::Path,
-    process::{Command, ExitStatus, Output, Stdio},
+    process::{Child, Command, ExitStatus, Output, Stdio},
     sync::mpsc,
     thread,
     time::{Duration, Instant},
@@ -104,25 +103,15 @@ fn run(
     given_up: &dyn Fn() -> bool,
 ) -> Result<Output, RunError> {
     let end = Instant::now() + deadline;
-    let mut child = command
+    command
         .stdin(if input.is_some() {
             Stdio::piped()
         } else {
             Stdio::null()
         })
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .process_group(0)
-        .spawn()
-        .map_err(RunError::Start)?;
-    let group = libc::pid_t::try_from(child.id()).ok();
-    let kill_group = || {
-        if let Some(group) = group {
-            // SAFETY: `kill` takes no pointers. The group is the one made for this child above; its id stays taken
-            // while the unreaped child or a process holding its output lives, so this signals no one else.
-            unsafe { libc::kill(-group, libc::SIGKILL) };
-        }
-    };
+        .stderr(Stdio::piped());
+    let mut child = in_own_group(command).spawn().map_err(RunError::Start)?;
     // Threads, so a command that reads no input cannot hold back the deadline, and one that fills one pipe while the
     // other is read cannot stall.
     if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
@@ -153,12 +142,12 @@ fn run(
             Ok(Some(status)) => break status,
             Ok(None) => {}
             Err(error) => {
-                kill_group();
+                kill_tree(&mut child);
                 return Err(RunError::Start(error));
             }
         }
         if Instant::now() >= end || given_up() {
-            kill_group();
+            kill_tree(&mut child);
             // Reaped, so it is no zombie; a killed child's wait cannot fail in a way to act on.
             child.wait().ok();
             return Err(RunError::TimedOut(deadline));
@@ -179,7 +168,7 @@ fn run(
             Ok((false, bytes)) => stderr = bytes,
             Err(_) if Instant::now() < end && !given_up() => continue,
             Err(_) => {
-                kill_group();
+                kill_tree(&mut child);
                 return Err(RunError::TimedOut(deadline));
             }
         }
@@ -197,6 +186,37 @@ fn run(
     }
 }
 
+/// `command` set to start in a process group of its own, so [`kill_tree`] reaches whatever it starts.
+#[cfg(unix)]
+fn in_own_group(command: &mut Command) -> &mut Command {
+    use std::os::unix::process::CommandExt;
+    command.process_group(0)
+}
+
+/// On Windows the command starts as it is: the interim arm (#938) has no Job Object yet, so [`kill_tree`] stops only
+/// the command itself (#940 gives it one).
+#[cfg(windows)]
+fn in_own_group(command: &mut Command) -> &mut Command {
+    command
+}
+
+/// Kills `child`'s process group: the command and whatever it started.
+#[cfg(unix)]
+fn kill_tree(child: &mut Child) {
+    if let Ok(group) = libc::pid_t::try_from(child.id()) {
+        // SAFETY: `kill` takes no pointers. The group is the one [`in_own_group`] made for this child; its id stays
+        // taken while the unreaped child or a process holding its output lives, so this signals no one else.
+        unsafe { libc::kill(-group, libc::SIGKILL) };
+    }
+}
+
+/// Kills `child` itself, the interim Windows arm (#938): what it started keeps running until #940's Job Object.
+#[cfg(windows)]
+fn kill_tree(child: &mut Child) {
+    // A child that has already exited has nothing to kill.
+    child.kill().ok();
+}
+
 /// Runs `command`, with no input and its output wherever the caller set it (a file), until it exits within `deadline`:
 /// its exit status, zero or not. It runs in a process group of its own. Past the deadline, or once `given_up` is true,
 /// the whole group is killed and the run ends as [`RunError::TimedOut`]; when it exits, whatever it left running in its
@@ -211,6 +231,25 @@ pub fn run_logged(
 
 /// [`run_logged`], telling `spawned` the child's process id, which is also its process group's, right after it starts and
 /// before it is waited on: for a caller that writes it down, so the group can be killed when the caller itself is killed.
+///
+/// On Windows it starts nothing and returns [`RunError::Start`]: its only callers, the background runs' launcher and
+/// the micro-world checks, are refused there (#936, "Refusals").
+#[cfg(windows)]
+pub fn run_logged_telling(
+    _command: &mut Command,
+    _deadline: Duration,
+    _given_up: &dyn Fn() -> bool,
+    _spawned: &dyn Fn(u32),
+) -> Result<ExitStatus, RunError> {
+    Err(RunError::Start(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "logged runs are unsupported on Windows",
+    )))
+}
+
+/// [`run_logged`], telling `spawned` the child's process id, which is also its process group's, right after it starts and
+/// before it is waited on: for a caller that writes it down, so the group can be killed when the caller itself is killed.
+#[cfg(unix)]
 pub fn run_logged_telling(
     command: &mut Command,
     deadline: Duration,
@@ -218,9 +257,7 @@ pub fn run_logged_telling(
     spawned: &dyn Fn(u32),
 ) -> Result<ExitStatus, RunError> {
     let end = Instant::now() + deadline;
-    let mut child = command
-        .stdin(Stdio::null())
-        .process_group(0)
+    let mut child = in_own_group(command.stdin(Stdio::null()))
         .spawn()
         .map_err(RunError::Start)?;
     let group =

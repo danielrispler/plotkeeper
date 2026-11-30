@@ -1,5 +1,7 @@
 use super::*;
 
+// Unix only: its stand-in `gh` is a `#!/bin/sh` script (Phase 2 moves it to the Rust fake).
+#[cfg(unix)]
 #[test]
 fn an_author_gh_cannot_tell_is_not_daniels_and_his_own_login_is_not_asked() {
     let dir = tempfile::tempdir().unwrap();
@@ -342,6 +344,7 @@ fn a_branch_is_asked_about_in_its_project_s_folder_where_its_session_went() {
 }
 
 /// A `gh` that prints `author` for `pr view` and `me` for `api user`, and fails when either is empty.
+#[cfg(unix)]
 fn fake_gh(dir: &Path, author: &str, me: &str) -> String {
     let path = dir.join("gh");
     let script = format!(
@@ -355,6 +358,8 @@ fn fake_gh(dir: &Path, author: &str, me: &str) -> String {
     path.display().to_string()
 }
 
+// Unix only: its stand-in `gh` is a `#!/bin/sh` script (Phase 2 moves it to the Rust fake).
+#[cfg(unix)]
 #[test]
 fn a_pr_is_by_daniel_s_own_login_only_when_gh_says_both_logins_match() {
     let dir = tempfile::tempdir().unwrap();
