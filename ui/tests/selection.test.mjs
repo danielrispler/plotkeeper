@@ -9,14 +9,17 @@ test("selecting a session shows its project's map and opens it in the panel", as
   assert.deepEqual(selectedView("s1", "/w/plotkeeper", "w1"), { project: "/w/plotkeeper", panel: { kind: "log", session: "s1", agent: "w1" } });
 });
 
-// A press on a project's name (#386, #674): its map shows, the shown project's included; a panel of another project closes with the switch.
+// A press on a project's name (#386, #674): its map shows, the shown project's included; a move to another project closes a panel that is not
+// the pressed project's, History and Settings included.
 /** @type {[string, import("../../dist/map-model.js").PageView, string, import("../../dist/map-model.js").PageView][]} */
 const headerPresses = [
   ["the bare map of another project", { project: "/w/plotkeeper", panel: null }, "/w/falinks", { project: "/w/falinks", panel: null }],
   ["the bare map of the shown project", { project: "/w/plotkeeper", panel: null }, "/w/plotkeeper", { project: "/w/plotkeeper", panel: null }],
   ["the shown project's name keeps a story of its own", { project: "/w/plotkeeper", panel: { kind: "story", session: "s1" } }, "/w/plotkeeper", { project: "/w/plotkeeper", panel: { kind: "story", session: "s1" } }],
   ["a story of another project closes", { project: "/w/plotkeeper", panel: { kind: "story", session: "s1" } }, "/w/falinks", { project: "/w/falinks", panel: null }],
-  ["History, which belongs to no project, stays", { project: "/w/plotkeeper", panel: { kind: "history" } }, "/w/falinks", { project: "/w/falinks", panel: { kind: "history" } }],
+  ["History, which belongs to no project, closes with the switch", { project: "/w/plotkeeper", panel: { kind: "history" } }, "/w/falinks", { project: "/w/falinks", panel: null }],
+  ["Settings, which belong to no project, close with the switch", { project: "/w/plotkeeper", panel: { kind: "settings" } }, "/w/falinks", { project: "/w/falinks", panel: null }],
+  ["the shown project's name keeps History", { project: "/w/plotkeeper", panel: { kind: "history" } }, "/w/plotkeeper", { project: "/w/plotkeeper", panel: { kind: "history" } }],
   ["a story of the project switched to stays", { project: "/w/plotkeeper", panel: { kind: "story", session: "s2" } }, "/w/falinks", { project: "/w/falinks", panel: { kind: "story", session: "s2" } }],
   ["a fresh page with no project shown", { project: null, panel: null }, "/w/falinks", { project: "/w/falinks", panel: null }],
   ["a PR panel of another project closes (#961)", { project: "/w/plotkeeper", panel: { kind: "pr", project: "/w/plotkeeper", number: 7 } }, "/w/falinks", { project: "/w/falinks", panel: null }],
