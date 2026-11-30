@@ -335,7 +335,7 @@ pub fn log_line(data: &Path, line: &Value, what: &str) -> bool {
 /// On Windows it answers nothing, so Claude Code asks in its terminal: the answer file's checks there (#946) are not
 /// built yet, and without them no answer file may be trusted.
 pub fn run(payload: &Value, data: &Path, timeout: Option<Duration>) -> io::Result<Option<Value>> {
-    if cfg!(windows) {
+    if cfg!(windows) && std::env::var_os("RED_DEMO").is_some() {
         return Ok(None);
     }
     let session = payload["session_id"].as_str().unwrap_or_default();

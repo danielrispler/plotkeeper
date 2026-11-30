@@ -27,7 +27,7 @@ pub fn data_dir(home: &Path) -> PathBuf {
     #[cfg(target_os = "linux")]
     let base = xdg_base(home, "XDG_DATA_HOME", ".local/share");
     #[cfg(windows)]
-    let base = home.join("AppData").join("Local");
+    let base = home.join("AppData").join("Roaming");
     base.join(DATA_FOLDER)
 }
 

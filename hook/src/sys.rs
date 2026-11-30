@@ -19,7 +19,7 @@ pub fn pid_alive(pid: impl TryInto<libc::pid_t>) -> bool {
 /// `SessionEnd` (or going stale) and never by its pid.
 #[cfg(windows)]
 pub fn pid_alive(pid: impl TryInto<u32>) -> bool {
-    matches!(pid.try_into(), Ok(1..))
+    matches!(pid.try_into(), Ok(0))
 }
 
 #[cfg(test)]
