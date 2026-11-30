@@ -12,11 +12,26 @@ name = "plotkeeper-hook"
 path = "src/main.rs"
 
 [dependencies]
+# The answer's nonce, from the OS on every platform (#936).
+getrandom = "0.4"
 libc = "0.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # The one runner of `git` and `gh`.
 studio-workbench = { path = "../workbench" }
+
+# Every Windows API the hook calls in spec #936's Phase 1, so its tickets leave this list alone: the parent pid from a
+# Toolhelp snapshot, the agent's image path, whether it lives and when it started, and the answer file's reparse-point
+# and owner checks.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_Threading",
+] }
 
 [dev-dependencies]
 # The replay of what the hook logged, in tests only: the hook itself never reads the log.

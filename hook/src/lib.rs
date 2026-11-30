@@ -88,8 +88,13 @@ pub fn bin_dir(home: &Path) -> PathBuf {
     data_dir(home).join("bin")
 }
 
-/// The binaries the hooks run, which ship beside `plotkeeper` and are copied into [`bin_dir`].
-pub const HOOK_BINARIES: [&str; 2] = ["plotkeeper-hook", "plotkeeper-answer"];
+/// The binaries the hooks run, which ship beside `plotkeeper` and are copied into [`bin_dir`], as file names: each with
+/// [`std::env::consts::EXE_SUFFIX`], `.exe` on Windows (#936).
+pub const HOOK_BINARIES: [&str; 2] = if cfg!(windows) {
+    ["plotkeeper-hook.exe", "plotkeeper-answer.exe"]
+} else {
+    ["plotkeeper-hook", "plotkeeper-answer"]
+};
 
 /// The log in the studio's data directory. The hook writes it; the app reads it.
 pub fn event_log(home: &Path) -> PathBuf {

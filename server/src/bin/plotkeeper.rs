@@ -18,7 +18,7 @@
 use std::{
     fmt::Write as _,
     io::IsTerminal,
-    process::{Command, ExitCode},
+    process::ExitCode,
     sync::{Arc, mpsc},
     thread,
 };
@@ -69,13 +69,61 @@ fn show(url: &str) {
     if std::env::var_os("PLOTKEEPER_NO_BROWSER").is_some() {
         return;
     }
+    if let Err(e) = open_browser(url) {
+        eprintln!("plotkeeper: could not open the browser ({e}); open the address above");
+    }
+}
+
+/// Opens the default browser on `url`: `open` on macOS, `xdg-open` on Linux.
+#[cfg(unix)]
+fn open_browser(url: &str) -> std::io::Result<()> {
     let opener = if cfg!(target_os = "macos") {
         "open"
     } else {
         "xdg-open"
     };
-    if let Err(e) = Command::new(opener).arg(url).status() {
-        eprintln!("plotkeeper: could not open the browser ({e}); open the address above");
+    std::process::Command::new(opener)
+        .arg(url)
+        .status()
+        .map(drop)
+}
+
+/// Opens the default browser on `url` through `ShellExecuteW`, never `cmd /c start`, whose `%` expansion would meet the
+/// percent-encoded project fragment (#936, "Browser opener").
+#[cfg(windows)]
+fn open_browser(url: &str) -> std::io::Result<()> {
+    use windows_sys::Win32::{
+        System::Com::{COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx},
+        UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
+    };
+    let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    let (verb, file) = (wide("open"), wide(url));
+    // SAFETY: the reserved pointer is null, as the call requires. Its result is ignored: a thread that already set COM
+    // up, in either model, still opens the URL.
+    unsafe {
+        CoInitializeEx(
+            std::ptr::null(),
+            (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32,
+        )
+    };
+    // SAFETY: `verb` and `file` are NUL-terminated UTF-16 that outlive the call; the window, parameters and folder are
+    // null, which the call accepts.
+    let done = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            verb.as_ptr(),
+            file.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    // A value above 32 is success; one at or below it is the error.
+    match done as isize {
+        code @ ..=32 => Err(std::io::Error::other(format!(
+            "ShellExecuteW failed with {code}"
+        ))),
+        _ => Ok(()),
     }
 }
 

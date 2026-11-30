@@ -579,7 +579,9 @@ impl Config {
                 |h| studio_hook::runs_dir(&h),
             ),
             settings: data.join("settings.json"),
-            launcher: beside.unwrap_or_default().join("plotkeeper-run"),
+            launcher: beside
+                .unwrap_or_default()
+                .join(format!("plotkeeper-run{}", std::env::consts::EXE_SUFFIX)),
             harness: Arc::new(Claude),
             data,
         }
