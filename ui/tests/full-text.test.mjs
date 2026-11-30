@@ -202,7 +202,7 @@ const covered = {
   ".turn .subagents button > *": "story.ts: the purpose, asked line and kind line scroll in place (#825); the button's hint holds the result",
   ".answered-card > summary": "cards.ts: the summary's title",
   ".unseen-card > summary": "cards.ts: the summary's title",
-  ".subagent-log .log-title": "log.ts: the title's title",
+  ".subagent-log .log-parent": "log.ts: the breadcrumb's hint holds the parent session's full name, which also scrolls in place",
   ".subagent-log .log-call summary": "log.ts: the summary's title",
   ".map-canvas": "map.ts: the map area is a camera, not a text; it pans and zooms to what it cuts",
   ".map-scan-canvas": "map-scan.ts: the scan's canvas fits its plates to its size; a plate's hint holds its name, folder and file count",

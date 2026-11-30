@@ -3,6 +3,7 @@
 
 import { diffRequest, drawDiff } from "./diff.js";
 import { drawHistory } from "./history.js";
+import { sessionName } from "./list-model.js";
 import { followLog, showLog, showMissing } from "./log.js";
 import { followPanelLog, panelShown, showPanel } from "./panel.js";
 import { studio } from "./state.js";
@@ -44,7 +45,7 @@ export function diffIn(place: HTMLElement, id: string, turn: number) {
 export async function logIn(place: HTMLElement, id: string, agent: string, follow: boolean): Promise<void> {
   const session = studio.listed.find((s) => s.id === id) ?? (studio.selection?.session.id === id ? studio.selection.session : undefined);
   const subagent = session?.agents.find((a) => a.id === agent);
-  const toParent = () => void select(id);
-  if (!subagent) return showMissing(place, toParent);
-  await (follow ? followLog(place, id, subagent, toParent) : showLog(place, id, subagent, toParent));
+  const parent = { name: session ? sessionName(session) : "Parent session", open: () => void select(id) };
+  if (!subagent) return showMissing(place, parent);
+  await (follow ? followLog(place, id, subagent, parent) : showLog(place, id, subagent, parent));
 }
