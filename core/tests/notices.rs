@@ -332,12 +332,19 @@ fn a_rounds_line_retitles_its_turns_alert_needs_you_with_no_second_sound() {
     let shown = |title: &str, sound| (Some(title.to_owned()), sound);
     /// What is due: the notification's title and the sound.
     type Due = (Option<String>, Option<Sound>);
-    let rows: [(&str, u64, bool, [Due; 2]); 3] = [
+    let rows: [(&str, u64, bool, [Due; 2]); 4] = [
         (
             "before the your-turn shows",
             2_000,
             false,
             [shown("Needs you", Some(YourTurn)), (None, None)],
+        ),
+        // The retitled alert is a needs-you one: it is dropped once the session no longer needs Daniel.
+        (
+            "before the your-turn shows, and Daniel prompted",
+            2_000,
+            true,
+            [(None, None), (None, None)],
         ),
         (
             "after it showed",
@@ -384,20 +391,23 @@ fn a_rounds_line_retitles_its_turns_alert_needs_you_with_no_second_sound() {
             let due = notifications.due(at(ms), || false, needs_you, Vec::new);
             (due.notification.map(|n| n.title), due.sound)
         };
+        let answer = line(
+            "UserPromptSubmit",
+            round_at + 500,
+            serde_json::json!({ "prompt": "Q1: the file", "prompt_id": "p2" }),
+        );
         if round_at < 4_000 {
             take_live(&mut studio, &mut notifications, &round, round_at);
+            if prompted {
+                take_live(&mut studio, &mut notifications, &answer, round_at + 500);
+            }
         }
         let first = due(&studio, &mut notifications, 4_000);
         if round_at >= 4_000 {
             take_live(&mut studio, &mut notifications, &round, round_at);
-        }
-        if prompted {
-            let answer = line(
-                "UserPromptSubmit",
-                round_at + 500,
-                serde_json::json!({ "prompt": "Q1: the file", "prompt_id": "p2" }),
-            );
-            take_live(&mut studio, &mut notifications, &answer, round_at + 500);
+            if prompted {
+                take_live(&mut studio, &mut notifications, &answer, round_at + 500);
+            }
         }
         let second = due(&studio, &mut notifications, round_at + 3_000);
         assert_eq!([first, second], expected, "{case}");

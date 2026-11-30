@@ -104,12 +104,17 @@ impl Notifications {
     }
 
     /// Session `session_id`'s reply asks Daniel questions plotkeeper extracted (spec #967, Q39): its turn's pending
-    /// "your turn" reads "Needs you" and sounds as it did; once that showed, a quiet "Needs you" follows, which shows
+    /// "your turn" reads "Needs you" and sounds as it did; once that showed, a quiet "Needs you" follows. Either shows
     /// only if the session still needs Daniel when it is due.
     pub fn push_round(&mut self, session_id: &str, body: String, now: Duration) {
         let turn = (self.pending.iter_mut()).find(|p| p.your_turn.as_deref() == Some(session_id));
         match turn {
-            Some(pending) => pending.title = "Needs you".into(),
+            Some(pending) => {
+                pending.title = "Needs you".into();
+                pending.needs_you = Some(session_id.into());
+                // It sounds as the your-turn it was, never as a needs-you.
+                pending.quiet = true;
+            }
             None => {
                 self.queue(
                     "Needs you",
