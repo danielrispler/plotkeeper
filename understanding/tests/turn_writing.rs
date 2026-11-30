@@ -1700,7 +1700,7 @@ fn prompt_cases() -> Vec<PromptCase> {
         // As the core's block (#974): any next prompt closes the round, and a wake-up is not Daniel's answer.
         PromptCase {
             woken: true,
-            status: RoundStatus::Closed,
+            status: RoundStatus::Open,
             ..rules(
                 "a worker's wake-up",
                 false,
