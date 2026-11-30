@@ -1055,6 +1055,7 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
                     id: "part:server/purpose".into(),
                     verdict: "overreach".into(),
                     why: "Only some pages.".into(),
+                    summary: Some("Only some pages are served.".into()),
                     cites: vec!["server/src/web.rs:12".into()],
                     flagged: true,
                 }],
@@ -1468,15 +1469,17 @@ fn rounds() -> Vec<studio_understanding::Round> {
     ]
 }
 
-/// A Map draft with a group of each state, one failed with why, the zone group waiting, a flagged verdict and an item left out.
+/// A Map draft with a group of each state, one failed with why and set aside, the zone group waiting, a flagged verdict with no
+/// summary, a part the redraft round rewrote, a settled flag and an item left out.
 fn map_draft() -> studio_server::map_draft::MapDraftView {
-    use studio_server::map_draft::{GroupState, GroupView, MapDraftView, NotWritten};
+    use studio_server::map_draft::{GroupState, GroupView, MapDraftView, NotWritten, Rewritten};
     let group = |part: &str, state, why: Option<&str>, redraft| GroupView {
         parts: vec![part.into()],
         zones: Vec::new(),
         state,
         why: why.map(Into::into),
         redraft,
+        undone: redraft && state == GroupState::ReviewerFailed,
     };
     MapDraftView {
         map: r#"{"version":2,"parts":[],"links":[]}"#.into(),
@@ -1502,6 +1505,7 @@ fn map_draft() -> studio_server::map_draft::MapDraftView {
                 state: GroupState::Waiting,
                 why: None,
                 redraft: false,
+                undone: false,
             },
         ],
         verdicts: BTreeMap::from([(
@@ -1510,10 +1514,20 @@ fn map_draft() -> studio_server::map_draft::MapDraftView {
                 id: "part:c/purpose".into(),
                 verdict: "contradicted".into(),
                 why: "It writes to stdout.".into(),
+                summary: None,
                 cites: vec!["c/log.ts:37".into()],
                 flagged: true,
             },
         )]),
+        rewritten: BTreeMap::from([(
+            "a".into(),
+            Rewritten {
+                before: "Logs every request.".into(),
+                why: "Only some requests are logged.".into(),
+                summary: Some("Only some requests are logged.".into()),
+            },
+        )]),
+        settled: vec!["c".into()],
         not_written: vec![NotWritten {
             what: "c: rotates its logs".into(),
             why: "No code shows it.".into(),

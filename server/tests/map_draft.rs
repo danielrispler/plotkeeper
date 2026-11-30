@@ -261,7 +261,7 @@ fn judged(verdicts: &[(&str, &str)]) -> serde_json::Value {
         .map(|(part, verdict)| {
             serde_json::json!({
                 "id": format!("part:{part}/purpose"), "verdict": verdict, "why": format!("{part} is {verdict}."),
-                "cites": [format!("{part}/x.ts:1")],
+                "summary": format!("{part}: {verdict}"), "cites": [format!("{part}/x.ts:1")],
             })
         })
         .collect();
@@ -569,11 +569,9 @@ fn the_zone_run_writes_each_zones_text_from_its_parts_once_every_writer_lands_an
     };
     let refused = bench.drafts.edit(&bench.project(), "y", tier);
     assert_eq!(refused.unwrap_err(), "A zone has no tier");
-    // Redraft this part leaves the zone's text alone.
-    bench.answer("redraft-b", &wrote(&["b"]));
-    bench.drafts.redraft(&bench.project(), "b").unwrap();
-    let view = bench.until(|view| view.ready);
-    assert_eq!(view.groups.len(), 4);
+    // A zone's flag starts no redraft.
+    let view = bench.view().unwrap();
+    assert_eq!(view.groups.len(), 3);
     assert_eq!(
         zones(&view.map),
         [zone("y", "Why", "Mine", "Y holds b and c.")]
@@ -733,12 +731,40 @@ fn the_groups_land_in_order_and_each_reviewer_checks_its_groups_purposes_alone()
     let view = bench.until(|view| view.groups[0].state == GroupState::Done);
     assert_eq!(view.groups[1].state, GroupState::Checking);
     assert!(!view.ready);
+    // c's flag starts its redraft, and the zone run waits for it. Its writer gives c no purpose: it is set aside, c's text stands
+    // with its flag, it is not redrafted again, and Retry refuses it.
+    let mut no_purpose = wrote(&["c"]);
+    no_purpose["parts"]["c"]
+        .as_object_mut()
+        .unwrap()
+        .remove("purpose");
+    bench.answer("redraft-c", &no_purpose);
+    bench.hold("redraft-c");
     bench.release("reviewer-b");
+    let view = bench.until(|view| view.groups.len() == 4);
+    assert_eq!(view.groups[2].state, GroupState::Waiting);
+    assert_eq!(bench.asked_of("zones"), Vec::<serde_json::Value>::new());
+    bench.release("redraft-c");
     let view = bench.until(|view| view.ready);
     assert_eq!(
-        states(&view),
-        [GroupState::Done, GroupState::Done, GroupState::Done]
+        view.groups[3].why.as_deref(),
+        Some("The redraft gave c no purpose")
     );
+    let refused = bench.drafts.retry(&bench.project(), 3);
+    assert_eq!(refused.unwrap_err(), "That redraft was set aside");
+    assert_eq!(
+        states(&view),
+        [
+            GroupState::Done,
+            GroupState::Done,
+            GroupState::Done,
+            GroupState::WriterFailed
+        ]
+    );
+    let undone: Vec<bool> = view.groups.iter().map(|group| group.undone).collect();
+    assert_eq!(undone, [false, false, false, true]);
+    assert_eq!(purpose_of(&view, "c"), "c does its job.");
+    assert_eq!(bench.asked_of("redraft-c").len(), 1);
     let flagged: Vec<(&str, &str, bool)> = view
         .verdicts
         .iter()
@@ -842,11 +868,6 @@ fn a_failed_group_is_kept_apart_and_retried_alone() {
         Some("The writer's answer held no JSON")
     );
     assert_eq!(bench.asked_of("zones").len(), 1);
-    // A Redraft this part after the zone group is appended, so the zone group keeps its index, and its Retry reruns it alone.
-    // Its purpose has no flag, so its writer is asked as `writer-a`.
-    let view = bench.drafts.redraft(&bench.project(), "a").unwrap();
-    assert_eq!(view.groups.len(), 4);
-    bench.until(|view| view.groups[3].state == GroupState::Done);
     bench.answer("zones", &zone_text("Serves b and c", "Y holds b and c."));
     let view = bench.drafts.retry(&bench.project(), 2).unwrap();
     assert_eq!(
@@ -880,7 +901,6 @@ fn a_failed_group_is_kept_apart_and_retried_alone() {
         .map(|asked| asked["key"].as_str().unwrap().to_string())
         .collect();
     let count = |key: &str| asked.iter().filter(|each| *each == key).count();
-    // `writer-a` and `reviewer-a` also ran for the redraft.
     assert_eq!(
         [
             count("writer-a"),
@@ -890,7 +910,7 @@ fn a_failed_group_is_kept_apart_and_retried_alone() {
             count("zones"),
             count("reviewer-zones")
         ],
-        [3, 2, 1, 3, 2, 1]
+        [2, 1, 1, 3, 2, 1]
     );
     let refused = bench.drafts.retry(&bench.project(), 0);
     assert_eq!(refused.unwrap_err(), "That group has not failed");
@@ -980,50 +1000,52 @@ fn a_zone_run_that_leaves_a_zone_unwritten_fails_its_group_and_keeps_accept_lock
     );
 }
 
+/// The redraft round: a flagged part is redrafted once with its flag, its reviewer checks it again, and Undo, Keep and the
+/// person's edits settle what is left.
 #[test]
-fn redraft_this_part_rewrites_one_part_with_its_flag_then_checks_it_again() {
+#[allow(
+    clippy::too_many_lines,
+    reason = "one redraft followed from its flag to Undo and Keep"
+)]
+fn a_flagged_part_is_redrafted_once_with_its_flag_and_the_person_can_undo_it_or_keep_a_flag() {
     let bench = bench();
     bench.answer("writer-a", &wrote(&["a"]));
     bench.answer("writer-b", &wrote(&["b", "c"]));
     bench.answer("reviewer-a", &judged(&[("a", "supported")]));
     bench.answer(
         "reviewer-b",
-        &judged(&[("b", "supported"), ("c", "contradicted")]),
+        &judged(&[("b", "overreach"), ("c", "contradicted")]),
     );
-    bench.start();
-    bench.until(|view| view.ready);
-    bench
-        .drafts
-        .edit(
-            &bench.project(),
-            "c",
-            Edit {
-                purpose: Some("Mine.".into()),
-                tier: Some("core".into()),
-                ..Edit::default()
-            },
-        )
-        .unwrap();
-
-    bench.hold("redraft-c");
     let mut redrafted = wrote(&["c"]);
     redrafted["parts"]["c"]["purpose"] = "c does its job, again.".into();
     bench.answer("redraft-c", &redrafted);
     bench.answer("reviewer-c", &judged(&[("c", "supported")]));
-    let view = bench.drafts.redraft(&bench.project(), "c").unwrap();
-    // Accept is locked again until the redraft's reviewer answers.
-    assert!(!view.ready);
-    let early = bench.drafts.accept(&bench.project(), None);
-    assert_eq!(
-        early.unwrap_err(),
-        "Accept unlocks once a reviewer has checked every part and zone"
-    );
-    assert!(!bench.map_file().exists());
+    // b's purpose is edited before its reviewer answers: it is settled, and never redrafted.
+    for key in ["reviewer-b", "redraft-c"] {
+        bench.hold(key);
+    }
+    bench.start();
+    bench.until(|view| view.groups[1].state == GroupState::Checking);
+    let mine = Edit {
+        purpose: Some("Mine.".into()),
+        tier: Some("core".into()),
+        ..Edit::default()
+    };
+    bench.drafts.edit(&bench.project(), "b", mine).unwrap();
+    bench.release("reviewer-b");
+    let view = bench.until(|view| view.groups.len() == 4);
+    // c's redraft joins at once, and Accept waits for it.
     assert_eq!(
         view.groups
             .last()
             .map(|group| (&group.parts, group.state, group.redraft)),
         Some((&vec!["c".to_string()], GroupState::Writing, true))
+    );
+    assert!(!view.ready);
+    let early = bench.drafts.accept(&bench.project(), None);
+    assert_eq!(
+        early.unwrap_err(),
+        "Accept unlocks once a reviewer has checked every part and zone"
     );
     // One writer over the one part, with the flag's verdict and reason.
     let asked = &bench.asked_of("redraft-c")[0];
@@ -1033,28 +1055,58 @@ fn redraft_this_part_rewrites_one_part_with_its_flag_then_checks_it_again() {
         prompt.contains("judged this part's last purpose `contradicted`: c is contradicted. It cited `c/x.ts:1`."),
         "{prompt}"
     );
-    let refused = bench.drafts.redraft(&bench.project(), "c");
-    assert_eq!(
-        refused.unwrap_err(),
-        "This part is being written or checked"
-    );
+    assert_eq!(bench.asked_of("redraft-b"), Vec::<serde_json::Value>::new());
 
+    // Its reviewer supports it: the map shows it, and what it replaced and why.
     bench.release("redraft-c");
     let view = bench.until(|view| view.ready);
-    // The redraft's text replaces the person's edit of it; their tier stays.
-    let c = parts(&view).into_iter().find(|part| part.0 == "c").unwrap();
-    assert_eq!(
-        (c.2.as_str(), c.3.as_str()),
-        ("c does its job, again.", "core")
-    );
+    assert_eq!(purpose_of(&view, "c"), "c does its job, again.");
     assert_eq!(view.verdicts["c"].verdict, "supported");
-    assert_eq!(bench.asked_of("reviewer-c").len(), 1);
+    let c = &view.rewritten["c"];
+    assert_eq!(
+        (c.before.as_str(), c.why.as_str(), c.summary.as_deref()),
+        (
+            "c does its job.",
+            "c is contradicted.",
+            Some("c: contradicted")
+        )
+    );
     let prompt = bench.asked_of("reviewer-c")[0]["prompt"]
         .as_str()
         .unwrap()
         .to_string();
     assert!(prompt.contains("- part:c/purpose\n"), "{prompt}");
     assert!(!prompt.contains("part:b/purpose"), "{prompt}");
+    // b keeps the person's words and its flag, settled.
+    assert_eq!(purpose_of(&view, "b"), "Mine.");
+    let b = &view.verdicts["b"];
+    assert_eq!(
+        (b.flagged, b.summary.as_deref()),
+        (true, Some("b: overreach"))
+    );
+    assert_eq!(view.settled, ["b"]);
+
+    // Undo shows c's text from before, with its flag; a text that is not a redraft's has nothing to undo.
+    let view = bench.drafts.undo(&bench.project(), "c").unwrap();
+    assert_eq!(purpose_of(&view, "c"), "c does its job.");
+    assert_eq!(view.verdicts["c"].verdict, "contradicted");
+    assert!(view.rewritten.is_empty());
+    assert!(view.ready);
+    for part in ["c", "a"] {
+        let refused = bench.drafts.undo(&bench.project(), part);
+        assert_eq!(
+            refused.unwrap_err(),
+            "This part's text is not a redraft's",
+            "{part}"
+        );
+    }
+    // Keep settles c's flag; a part the skeleton lacks is refused.
+    let view = bench.drafts.keep(&bench.project(), "c").unwrap();
+    assert_eq!(view.settled, ["b", "c"]);
+    let refused = bench.drafts.keep(&bench.project(), "zz");
+    assert_eq!(refused.unwrap_err(), "The skeleton has no part zz");
+    // c was redrafted once.
+    assert_eq!(bench.asked_of("redraft-c").len(), 1);
 }
 
 #[test]
@@ -1246,9 +1298,10 @@ fn a_restart_mid_batch_reads_the_draft_back_and_a_dead_runs_group_is_retryable()
     bench.hold("writer-a");
     bench.hold("reviewer-b");
     bench.answer("writer-b", &wrote(&["b", "c"]));
+    // Every purpose supported, so no redraft joins the batch: the redraft round has its own test.
     bench.answer(
         "reviewer-b",
-        &judged(&[("b", "supported"), ("c", "overreach")]),
+        &judged(&[("b", "supported"), ("c", "supported")]),
     );
     bench.start();
     bench.until(|view| view.groups[1].state == GroupState::Checking);
@@ -1281,20 +1334,39 @@ fn a_restart_mid_batch_reads_the_draft_back_and_a_dead_runs_group_is_retryable()
         ],
         "{view:?}"
     );
-    assert_eq!(view.verdicts["c"].verdict, "overreach");
+    assert_eq!(view.verdicts["c"].verdict, "supported");
     assert_eq!(
         view.groups[0].why.as_deref(),
         Some("The writer's process went away before it finished")
     );
     // No run is left holding the slot.
     assert!(bench.runner.runs(&main).runs.is_empty());
+    // The retried writer's purpose is flagged: its redraft starts, and the zone run waits for it.
     bench.answer("writer-a", &wrote(&["a"]));
-    bench.answer("reviewer-a", &judged(&[("a", "supported")]));
+    bench.answer("reviewer-a", &judged(&[("a", "overreach")]));
     bench.release("writer-a");
-    // The retried writer's text landing starts the zone run.
+    bench.hold("redraft-a");
     bench.hold("zones");
     bench.drafts.retry(&bench.project(), 0).unwrap();
-    bench.until(|view| view.groups[2].state == GroupState::Writing);
+    let view = bench.until(|view| view.groups.len() == 4);
+    assert_eq!(view.groups[2].state, GroupState::Waiting);
+
+    // plotkeeper stops, and the redraft's run is lost meanwhile, its folder gone, so the runner no longer knows it: the redraft
+    // is set aside, a's text stands, and the zone run it held back starts.
+    let written: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(bench.file()).unwrap()).unwrap();
+    let pids = [bench.pid_of(3, &written)];
+    let folder = bench
+        .root()
+        .join("runs")
+        .join(written["groups"][3]["run"].as_str().unwrap());
+    let bench = bench.restarted(&pids, || {
+        kill_group(pids[0]);
+        fs::remove_dir_all(&folder).unwrap();
+    });
+    let view = bench.until(|view| view.groups[2].state == GroupState::Writing);
+    assert!(view.groups[3].undone, "{view:?}");
+    assert_eq!(purpose_of(&view, "a"), "a does its job.");
 
     // plotkeeper stops again, and the zone run dies meanwhile: its group fails, retryable by its index.
     let written: serde_json::Value =

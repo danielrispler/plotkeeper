@@ -216,6 +216,7 @@ const covered = {
   ".sheet-here-headline": "map-sheet.ts: a This session here row's Headline holds its full text as its title",
   ".sheet-purpose.clamped": "map-sheet-folds.ts: the purpose's More shows it whole in place, and the plate's hint holds it (#637)",
   ".ask::backdrop": "style.css: a dialog's backdrop holds no text; overflow hidden only makes it a scroll container that keeps its scroll",
+  ".map-drafting-why.clamp": "map-draft.ts: a flag's why is cut to a line only when the reviewer gave no summary; the part's header hint holds it whole",
   ".round-rows": "rounds.ts: the option rows only round their corners; each row's name, hint and quote wrap",
   code: "a check's command has its own title (story.ts); any other code span wraps or sits in a text that wraps",
 };

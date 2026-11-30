@@ -407,6 +407,8 @@ pub struct Judged {
     /// `supported`, `overreach`, `contradicted` or `unreadable`.
     pub verdict: String,
     pub why: String,
+    /// `why` in at most 12 words; none from a reviewer that gave none, or in a file from before it was asked for.
+    pub summary: Option<String>,
     /// The lines it rests on, as `path:line`.
     pub cites: Vec<String>,
     /// Any verdict but `supported`.
@@ -464,6 +466,9 @@ pub(crate) struct Verdict {
     pub(crate) verdict: String,
     #[serde(default)]
     pub(crate) why: String,
+    /// Missing in a file from before it was asked for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) summary: Option<String>,
     #[serde(default)]
     pub(crate) cites: Vec<String>,
 }
@@ -569,7 +574,8 @@ Give each item one verdict:
 - `overreach`: a claim goes past what the code shows, such as \"every\", \"all\" or \"each\" where the code shows some;
 - `contradicted`: the code shows the opposite of a claim;
 - `unreadable`: the text is too unclear to check.
-Say why in one or two sentences, and cite the lines your verdict rests on as `path:line`, the path from your current folder.";
+Say why in one or two sentences, then say it again in `summary` in at most 12 words, as one plain sentence a reader takes in at a \
+glance, and cite the lines your verdict rests on as `path:line`, the path from your current folder.";
 
 /// The heading over the review's still-true items, with what the review is to know of them. First map writes no such item.
 const STILL_TRUE_HEADING: &str = "The items the pull request left unchanged, on parts whose files it changed. Their text was not \
@@ -599,7 +605,7 @@ pub(crate) fn prompt(items: &[ReviewItem], wording: Wording) -> String {
     write!(
         prompt,
         "\nAnswer with this JSON only, one entry per item:\n{{\"items\": [{{\"id\": \"{example}\", \"verdict\": \"supported\", \
-\"why\": \"...\", \"cites\": [\"src/lib.rs:41\"]}}]}}\n"
+\"why\": \"...\", \"summary\": \"...\", \"cites\": [\"src/lib.rs:41\"]}}]}}\n"
     )
     .ok();
     prompt
@@ -627,6 +633,10 @@ pub(crate) fn read_answer(result: &str, asked: &[ReviewItem]) -> Vec<Verdict> {
                 kind: item.kind,
                 verdict: verdict.to_string(),
                 why: cut(entry["why"].as_str().unwrap_or_default(), 600),
+                summary: entry["summary"]
+                    .as_str()
+                    .map(|summary| cut(summary, 120))
+                    .filter(|summary| !summary.is_empty()),
                 cites: entry["cites"]
                     .as_array()
                     .into_iter()
@@ -916,6 +926,7 @@ impl MapReviews {
                 id: v.id.clone(),
                 verdict: v.verdict.clone(),
                 why: v.why.clone(),
+                summary: v.summary.clone(),
                 cites: v.cites.clone(),
                 flagged: v.verdict != VERDICTS[0],
             })
