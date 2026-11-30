@@ -1447,3 +1447,31 @@ fn a_rounds_quotes_are_checked_against_the_reply_and_a_reply_with_no_round_fails
         assert_eq!(problems.len(), usize::from(failed), "{case}: {problems:?}");
     }
 }
+
+/// Rounds are kept across a restart. One still extracting when plotkeeper stopped reads as failed, since no job will end
+/// it.
+#[test]
+fn rounds_reload_after_a_restart_and_one_left_extracting_reads_as_failed() {
+    let mut day = Day::new();
+    *day.round.lock().unwrap() = Some(Ok(asking_round()));
+    let outputs = day.turn_with_files("/grilling", &[], &[], ASKING);
+    day.pass(outputs);
+    // The next turn's round is asked for, and plotkeeper stops before its job runs.
+    for output in day.turn_with_files("/grilling", &[], &[], ASKING) {
+        if let Output::Round(request) = output {
+            day.writing.round(request);
+        }
+    }
+    let before = day.rounds();
+    assert_eq!(before[1].status, RoundStatus::Extracting);
+
+    let reopened = CardStore::open(day.data.join("cards.json")).unwrap();
+
+    let after = reopened.rounds("s1");
+    assert_eq!(after[0], before[0]);
+    let RoundStatus::Failed { reason } = &after[1].status else {
+        panic!("{:?}", after[1].status)
+    };
+    assert_eq!(reason, "plotkeeper stopped before the round was read");
+    assert_eq!(after[1].turn, before[1].turn);
+}

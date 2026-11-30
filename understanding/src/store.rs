@@ -3,7 +3,9 @@
 //! them.
 
 use crate::risk::RiskView;
-use crate::{Answered, Card, DesignLine, OpenItem, Quiz, Round, TurnSummary, answered};
+use crate::{
+    Answered, Card, DesignLine, OpenItem, Quiz, Round, RoundStatus, TurnSummary, answered,
+};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -346,7 +348,15 @@ impl CardStore {
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default();
         let retests = read(&beside("retests.json"), &mut broken)?;
-        let rounds = read(&beside("rounds.json"), &mut broken)?;
+        let mut rounds: BTreeMap<String, Vec<Round>> = read(&beside("rounds.json"), &mut broken)?;
+        // No job is left to end a round that was extracting when plotkeeper stopped.
+        for round in rounds.values_mut().flatten() {
+            if round.status == RoundStatus::Extracting {
+                round.status = RoundStatus::Failed {
+                    reason: "plotkeeper stopped before the round was read".into(),
+                };
+            }
+        }
         let moved = broken
             .iter()
             .map(|path| move_aside(path))
