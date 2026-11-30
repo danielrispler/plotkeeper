@@ -207,7 +207,7 @@ fn each_copilot_turn_takes_its_reply_from_the_transcript_and_a_long_one_asks_for
 /// has its changes and runs: Copilot CLI 1.0.114's `bash` and `apply_patch` (camelCase, the patch
 /// naming its file relative to the session's folder), and VS Code 1.139.1's `run_in_terminal` and
 /// `insert_edit_into_file` (snake_case, the file in `filePath`). A read is neither.
-// Unix only: a relative patch path joins its folder with `\\` on Windows until #947 reads paths in one form; Copilot is Phase 2's there.
+// Unix only: a relative patch path joins its folder with `\` on Windows until #947 reads paths in one form; Copilot is Phase 2's there.
 #[cfg(unix)]
 #[test]
 fn each_copilot_edit_and_run_tool_records_its_file_or_command() {

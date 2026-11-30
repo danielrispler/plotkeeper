@@ -60,7 +60,8 @@ jobs:
       # The page first, which the server embeds; then the Rust tests and the wire samples' type-check. No check slot: the
       # runner runs one check.
       # TRIAGE ONLY, restored to `npm run check:rust` before review: every failing test in one run.
-      - run: npm run build && rm -f scripts/wire/*.ts && cargo nextest run --locked --workspace --no-fail-fast && npx tsc -p scripts/wire
+      - shell: bash
+        run: npm run build && rm -f scripts/wire/*.ts && cargo nextest run --locked --workspace --no-fail-fast && npx tsc -p scripts/wire
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: cargo build --locked --release -p studio-server -p studio-hook
