@@ -675,6 +675,11 @@ export const withSheet = (now: Overlays, sheet: string | null, width: number): O
 /** A press on a session's row (the list's or a badge list's): its story, or none when the panel already shows that story (a second click closes it). */
 export const pressRow = (panel: PanelContent | null, session: string): PanelContent | null =>
   panel?.kind === "story" && panel.session === session ? null : { kind: "story", session };
+/** What a press may land in without closing the open panel: the panel, what works beside it, the list, hints and popovers, dialogs and the top bar. */
+const keepsPanel = ["#map-panel", "#map-sheet", "#map-drawer", ".list", "#hints", "[popover]", "dialog", "header"];
+/** A press anywhere closes the open panel, unless it landed in one of `keepsPanel` (`within(selector)` says whether it did). */
+export const pressClosesPanel = (panel: PanelContent | null, within: (selector: string) => boolean): boolean =>
+  panel !== null && !keepsPanel.some(within);
 /** The session the panel shows (its story, a turn's diff or a worker's log), which is spotlit while it is open, and whose closing selects no session. */
 export const panelSession = (panel: PanelContent | null): string | null =>
   panel?.kind === "story" || panel?.kind === "diff" || panel?.kind === "log" ? panel.session : null;

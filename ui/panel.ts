@@ -11,7 +11,7 @@ import { element, failure, text } from "./dom.js";
 import { mapShown, onDraw, registerLayer, revealParts } from "./map.js";
 import { openAgents, spotlitParts } from "./map-agents.js";
 import { closeSheet, refreshHere, sheetPlate } from "./map-sheet.js";
-import { panelSession, type PanelContent, withPanel, withSheet } from "./map-model.js";
+import { panelSession, pressClosesPanel, type PanelContent, withPanel, withSheet } from "./map-model.js";
 import { writersIn } from "./writers.js";
 
 export type { PanelContent };
@@ -139,6 +139,11 @@ export function redrawPanel() {
 export function startPanel(given: PanelDeps) {
   deps = given;
   element("panel-close").addEventListener("click", closePanel);
+  // A press outside the panel closes it (light dismiss); the press that lands on a session's row or a part still does its own work.
+  document.addEventListener("pointerdown", (event) => {
+    const target = event.target instanceof Element ? event.target : null;
+    if (pressClosesPanel(panelShown(), (selector) => target?.closest(selector) != null)) closePanel();
+  });
   // A redraw of the map draws its badges again: the open session stays spotlit.
   onDraw(() => openAgents(panelSession(panelShown())));
   registerLayer("panel", { open: () => panelShown() !== null, close: closePanel });
