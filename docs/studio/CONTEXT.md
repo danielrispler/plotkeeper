@@ -457,19 +457,23 @@ The mark on a part when changes landed on `origin`'s default branch that Daniel 
 _Avoid_: Stale, unread, debt
 
 **Footprint**:
-Every **Part** a session's **Turn**s of the last 7 days changed, its **Worker**s' files included, drawn on the **Map view** as corner brackets just outside each plate: firm for its latest turn's parts (with a Running session's edit in flight), faint for its earlier turns'. A turn counts when its end, or its start if it never ended, is within 7 days, whatever files it still holds; files owned by no part and ignored files mark nothing. Only the **Spotlit session**'s footprint shows, one at a time.
+Every **Part** a session's **Turn**s of the last 7 days changed, its **Worker**s' files included, drawn on the **Map view** as corner brackets just outside each plate: firm for the parts of its **Now** turns (with a Running session's edit in flight), faint for its other turns'. A turn counts when its end, or its start if it never ended, is within 7 days, whatever files it still holds; files owned by no part and ignored files mark nothing. Only the **Spotlit session**'s footprint shows, one at a time.
 _Avoid_: Trail, history (**History** holds the ended sessions)
 
 **Session badge**:
-The one count on a **Part**'s plate of the marked sessions (Running, Needs you, or Your turn or Idle while unseen) whose latest **Turn** touched it, a session once with its **Worker**s; in Needs you's colours when one of them needs Daniel. Pressing it opens a list of those sessions, each with its full name, state and second line, its Workers on the part under it. It replaced the per-session agent chips (#562).
+The one count on a **Part**'s plate of the sessions whose **Now** touched it: a marked session (Running, Needs you, or Your turn or Idle while unseen), or any session with a running subagent, whatever its state, never an Ended one. A session counts once, in Needs you's colours only when one of them needs Daniel; background work alone keeps normal colours. Pressing it opens a list of those sessions, each with its full name, state and second line, its running subagents (Workers or Helpers) credited on the part under it. It replaced the per-session agent chips (#562).
 _Avoid_: Agent chip (retired), mark, pin
 
 **Not placed line**:
-The one line beside the **Map view** for the marked sessions whose latest **Turn** touches no **Part** and that need Daniel, "N need you · not on the map" (#694). Pressing it opens the story of the next such session after the open one, wrapping. It shows nothing for the other unplaced sessions, which the **Session list** already marks, and it is not a list.
+The one line beside the **Map view** for the marked sessions whose **Now** touches no **Part** and that need Daniel, "N need you · not on the map" (#694). Pressing it opens the story of the next such session after the open one, wrapping. It shows nothing for the other unplaced sessions, which the **Session list** already marks, and it is not a list.
 _Avoid_: Not placed list (retired)
 
+**Now**:
+A session's latest **Turn** and every turn of it within the 7-day cut whose spawned subagents still run; the **Map view** reads it for the **Session badge**s, the **Footprint**'s firm brackets, the chips and the **Not placed line**. A turn that spawned a running subagent counts all of its files, a finished sibling's included, whether or not it is the latest; once its last subagent finishes it drops back to past unless it is the latest. A subagent with no event for 2 hours, or whose spawning turn is unknown or older than the cut, does not count.
+_Avoid_: Current turn
+
 **Spotlit session**:
-The session the **Map view** turns to, with its **Footprint**, its chip on its latest turn's parts and its line on its home part, the other **Session badge**s dimmed: the one whose row in the **Session list**, **History** or a **Session badge**'s list the pointer is on, else the one open in the **Left panel**; none while a **PR brief** plays or a past commit shows. A hover ends when the pointer leaves the row, and also when the row leaves the page or its session leaves the shown project.
+The session the **Map view** turns to, with its **Footprint**, its chip on its **Now** parts and its line on its home part, the other **Session badge**s dimmed: the one whose row in the **Session list**, **History** or a **Session badge**'s list the pointer is on, else the one open in the **Left panel**; none while a **PR brief** plays or a past commit shows. A hover ends when the pointer leaves the row, and also when the row leaves the page or its session leaves the shown project.
 _Avoid_: Focused session (**Focus mode** is the layout), isolated session (isolation means a Worker's worktree)
 
 **plotkeeper**:

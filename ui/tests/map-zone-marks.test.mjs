@@ -51,7 +51,7 @@ const states = (user, extra = {}) => ({
 const press = (button) => button.listeners.click({ stopPropagation() {}, detail: 1 });
 const { startMap, openMap } = await import("../../dist/map.js");
 await import("../../dist/map-pre-flight.js");
-const { startMapAgents, hoverAgents, lightTurn } = await import("../../dist/map-agents.js");
+const { startMapAgents, hoverAgents, lightTurn, paint, spotlitParts } = await import("../../dist/map-agents.js");
 let liveSessions = sessions;
 const placed = placement;
 tauri([], () => null);
@@ -180,4 +180,42 @@ test("no law diamonds, staleness band or tier on a closed zone", async () => {
   const plateNode = zonePlate("srv");
   assert.equal(classes(plateNode).some((c) => c.startsWith("tier-") || c.startsWith("stale")), false);
   assert.equal(plateNode.querySelector(".law-mark"), null);
+});
+
+// Spec #999: an orchestrator at Your turn, seen, whose first turn spawned two implementers (w1 on server, w2 on install) and whose wake-up turn
+// edited sheet. A subagent is credited with its files as the server sends them.
+const sub = (id, status = "running") => ({ id, parent: "session", kind: "worker", name: `worker ${id}`, status, started_at: now - 1000, turn: 0 });
+const orchestrator = (status2 = "running") => {
+  const credited = (path, agent) => ({ ...file(path), agent });
+  const spawning = { ...turn([]), files: { files: [credited("s/server.rs", "w1"), credited("s/install.rs", "w2")], merged: 0 } };
+  return { ...session("o", "your_turn", []), agents: [sub("w1"), sub("w2", status2)], turns: [spawning, turn(["w/sheet.ts"])] };
+};
+
+test("a badge's open list loses a subagent that finishes through the keyed patch, with the list open and the map not redrawn", async () => {
+  await show({}, {}, [orchestrator()]);
+  const closedZone = zonePlate("srv");
+  const badge = closedZone.querySelector(".session-badge");
+  assert.equal(badge?.textContent, "1", "the seen Your-turn session is badged for its running subagents");
+  assert.equal(classes(badge).includes("needs-you"), false);
+  press(badge);
+  const list = get("map-badge-list");
+  const rows = () => list.querySelectorAll(".session-pick").map((row) => (row.dataset.session ? "session" : row.querySelector(".session-pick-name")?.textContent));
+  assert.deepEqual(rows(), ["session", "worker w1", "worker w2"]);
+  const before = list.dataset.rows;
+  liveSessions = [orchestrator("completed")];
+  paint();
+  assert.deepEqual(rows(), ["session", "worker w1"]);
+  assert.notEqual(list.dataset.rows, before, "the key changed, so the rows were patched");
+  assert.equal(list.matches(":popover-open"), true, "the list stays open");
+  assert.equal(zonePlate("srv"), closedZone, "the plate was not redrawn");
+  list.hidePopover();
+});
+
+test("the left panel's pan keeps the spotlit session's now parts clear, the spawning turn's included, until its subagents finish", async () => {
+  await show({}, {}, [orchestrator()]);
+  hoverAgents("o");
+  assert.deepEqual(spotlitParts().sort(), ["install", "server", "sheet"]);
+  liveSessions = [{ ...orchestrator(), agents: [sub("w1", "completed"), sub("w2", "completed")] }];
+  assert.deepEqual(spotlitParts(), ["sheet"]);
+  hoverAgents(null);
 });
