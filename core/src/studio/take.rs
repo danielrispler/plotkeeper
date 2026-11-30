@@ -5,8 +5,8 @@
 use super::{Roots, Studio};
 use crate::{
     Agent, Answer, Asker, BlockedCommand, BlockedStatus, Change, CheckLists, Decision, Fingerprint,
-    Kind, NameRequest, Output, PlanMode, Prompt, Purpose, Question, Sender, Session, Source, Span,
-    State, Step, Stopped, Transcript, Turn, agy,
+    Kind, NameRequest, Output, PlanMode, Prompt, Purpose, Question, RoundRequest, Sender, Session,
+    Source, Span, State, Step, Stopped, Transcript, Turn, agy,
     checks::{self, matched},
     claude,
     event::{Event, Happened, Origin, Start, Tool, ToolKind},
@@ -125,6 +125,9 @@ impl Studio {
                 session.prompt_name = Some(name.trim().to_owned()).filter(|n| !n.is_empty());
                 session.name_after = None;
             }
+            return true;
+        }
+        if event.has(|h| matches!(h, Happened::RoundExtracted)) {
             return true;
         }
         // A delete also drops the selection when it was this session.
@@ -913,14 +916,47 @@ impl Take<'_> {
             _ => None,
         };
         self.outputs.extend(output);
+        let mut ended = Vec::new();
+        // A live turn of a planning or triage session asks for its round, unless it ended on a card of its own: a question
+        // or a plan (spec #967, "Extraction").
+        if !self.replay && in_turn && session.work.planning.is_some() && !reply.is_empty() {
+            let own = session.turns.len().checked_sub(1).into_iter();
+            let last = own
+                .flat_map(|turn| session.ledger.turn(turn))
+                .filter(|r| r.agent.is_none())
+                .last();
+            if !last.is_some_and(|r| {
+                [claude::QUESTION_TOOL, claude::PLAN_TOOL].contains(&r.tool.as_str())
+            }) {
+                ended.push(Output::Round(RoundRequest {
+                    session_id: session.agent.id.clone(),
+                    id: card_id(&event.session_id, at),
+                    reply: reply.into(),
+                }));
+            }
+        }
         // A turn that changed code has its summary requested, which is written only when it is wanted.
         if !self.replay && (wanted || card.is_some()) {
-            self.outputs.push(Output::Summary(session.summary_request(
+            ended.push(Output::Summary(session.summary_request(
                 card_id(&event.session_id, at),
                 reply,
                 card.clone(),
                 wanted,
             )));
+        }
+        // A round waits for the turn's files, which may leave planning, and the summary waits behind it.
+        let turn = session
+            .turns
+            .last_mut()
+            .filter(|t| in_turn && !t.trees.is_empty());
+        match turn {
+            Some(turn)
+                if session.capabilities.turn_trees
+                    && ended.iter().any(|o| matches!(o, Output::Round(_))) =>
+            {
+                turn.held = ended;
+            }
+            _ => self.outputs.extend(ended),
         }
         if let Some(prompt) = session.name_after.take()
             && !self.replay

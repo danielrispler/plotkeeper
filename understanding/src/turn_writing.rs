@@ -8,15 +8,18 @@
 //! jobs in order themselves.
 
 use crate::{
-    CardStore, CardWriter, StoredSummary, SummarySetup, turn_facts, write_design, write_goal,
-    write_name, write_summary,
+    CardStore, CardWriter, Round, RoundStatus, StoredSummary, SummarySetup, millis, turn_facts,
+    write_design, write_goal, write_name, write_round, write_summary,
 };
 use std::{
     collections::{HashMap, VecDeque},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     thread,
 };
-use studio_core::{CardRequest, NameRequest, Session, Studio, SummaryRequest};
+use studio_core::{CardRequest, NameRequest, RoundRequest, Session, Studio, SummaryRequest};
 
 /// What only the shell can do, called from the module's jobs with no lock of the core or the store held.
 pub trait Effects: Send + Sync {
@@ -26,6 +29,9 @@ pub trait Effects: Send + Sync {
     fn name(&self, session_id: &str, name: &str);
     /// Logs a problem, as one line, as the understanding layer does everywhere.
     fn log(&self, line: String);
+    /// Appends the line that says turn `turn` of session `session_id` has a round of `questions` questions to the
+    /// event log (`studio_core::ROUND`). A shell that keeps no log does nothing.
+    fn round(&self, _session_id: &str, _turn: &str, _questions: usize) {}
 }
 
 /// A writer call, run on its session's queue.
@@ -63,6 +69,8 @@ struct State {
     // shortcut: the waiting turns live in memory, so a restart loses them; keep them in the store if
     // that bites.
     waiting: Mutex<HashMap<String, SummaryRequest>>,
+    /// Whether summaries are on, which rounds follow (`TurnWriting::summaries_on`).
+    on: AtomicBool,
 }
 
 impl TurnWriting {
@@ -103,6 +111,7 @@ impl TurnWriting {
             effects,
             setup: Mutex::default(),
             waiting: Mutex::default(),
+            on: AtomicBool::new(true),
         };
         TurnWriting {
             state: Arc::new(state),
@@ -151,6 +160,30 @@ impl TurnWriting {
             Box::new(move || state.write_summary(request))
         };
         self.queue(id, job);
+    }
+
+    /// The round of `request`'s turn (spec #967, "Extraction"), on its session's queue, never parked: kept as extracting
+    /// now, so the page can show the reply meanwhile. With summaries off there is none.
+    pub fn round(&self, request: RoundRequest) {
+        if !self.state.on.load(Ordering::Acquire) {
+            return;
+        }
+        let round = Round::extracting(&request, millis());
+        let kept = self.state.store.lock().unwrap().put_round(round.clone());
+        if let Err(e) = kept {
+            self.state
+                .effects
+                .log(format!("save the round of {}: {e}", request.id));
+        }
+        let state = self.state.clone();
+        let id = request.session_id.clone();
+        self.queue(id, Box::new(move || state.write_round(&request, round)));
+    }
+
+    /// Turns summaries on or off, as the writer's calls are (spec #320, "The Test gate"): with them off, a turn gets no
+    /// round.
+    pub fn summaries_on(&self, on: bool) {
+        self.state.on.store(on, Ordering::Release);
     }
 
     /// The name of the session of `request`, from Daniel's first prompt, on its queue.
@@ -328,6 +361,20 @@ impl State {
         }
         let summary = self.store.lock().unwrap().turn_summary(id).cloned();
         Ok((summary, Some(request.session_id)))
+    }
+
+    /// The round job: the writer's round, checked and kept, and its line logged when it holds a question.
+    fn write_round(&self, request: &RoundRequest, round: Round) {
+        if self.present(&request.session_id).is_none() {
+            return;
+        }
+        let setup = self.setup.lock().unwrap().clone();
+        let round = write_round(&self.store, &*self.writer, &setup, request, round, |l| {
+            self.effects.log(l);
+        });
+        if round.status == RoundStatus::Open {
+            (self.effects).round(&request.session_id, &request.id, round.questions.len());
+        }
     }
 
     fn write_name(&self, request: &NameRequest) {

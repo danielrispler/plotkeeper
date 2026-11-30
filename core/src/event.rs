@@ -144,6 +144,8 @@ pub(crate) enum Happened {
     Renamed(String),
     /// A name the studio made from Daniel's first prompt.
     PromptNamed(String),
+    /// A turn's round holds questions for Daniel (spec #967): the studio's line, which changes nothing of the session.
+    RoundExtracted,
     Deleted,
     /// Daniel answered from the studio's card.
     Answered {

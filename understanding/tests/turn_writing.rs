@@ -20,11 +20,15 @@ use std::{
     thread,
     time::Duration,
 };
-use studio_core::{CardRequest, Kind, NameRequest, Output, Studio, SummaryRequest};
+use studio_core::{
+    CardRequest, Kind, NameRequest, Output, RoundRequest, Studio, SummaryRequest,
+    compute_turn_files,
+};
 use studio_test_support::git;
 use studio_understanding::{
-    CardStore, CardWriter, Core, Effects, FakeWriter, Fingerprints, StoredSummary, SummarySetup,
-    TurnSummary, TurnWriting, Writer, fingerprint_changes, worktree_root,
+    CardStore, CardWriter, Core, Effects, FakeWriter, Fingerprints, Round, RoundStatus,
+    StoredSummary, SummarySetup, TurnSummary, TurnWriting, Writer, diff_turn, fingerprint_changes,
+    found_files, worktree_root,
 };
 
 /// What the callback and the writer were told, in order, as short lines.
@@ -37,6 +41,8 @@ struct Recorded {
     summaries: Arc<AtomicUsize>,
     /// Whether a summary has a line of why, which Design so far is written from.
     why: Arc<AtomicBool>,
+    /// What the round writer replies; `None`: the fake writer's.
+    round: Arc<Mutex<Option<Result<String, String>>>>,
 }
 
 impl CardWriter for Recorded {
@@ -80,6 +86,15 @@ impl CardWriter for Recorded {
     ) -> Result<String, String> {
         FakeWriter.name(setup, prompt, response, folder)
     }
+
+    fn round(&self, setup: &SummarySetup, request: &RoundRequest) -> Result<String, String> {
+        self.events.lock().unwrap().push("round written".into());
+        let scripted = self.round.lock().unwrap().clone();
+        match scripted {
+            Some(reply) => reply,
+            None => FakeWriter.round(setup, request),
+        }
+    }
 }
 
 /// The shell's effects, recorded with the number of cards in the store when each was told.
@@ -105,6 +120,11 @@ impl Effects for Recorder {
 
     fn log(&self, line: String) {
         self.logs.lock().unwrap().push(line);
+    }
+
+    fn round(&self, session_id: &str, turn: &str, questions: usize) {
+        let line = format!("round of {session_id} at {turn}: {questions} questions");
+        self.events.lock().unwrap().push(line);
     }
 }
 
@@ -134,7 +154,10 @@ struct Day {
     failing: Arc<AtomicBool>,
     summaries: Arc<AtomicUsize>,
     why: Arc<AtomicBool>,
+    round: Arc<Mutex<Option<Result<String, String>>>>,
     writing: TurnWriting,
+    /// The lines taken so far, the event log a restart replays.
+    lines: Vec<String>,
     _dirs: [tempfile::TempDir; 2],
 }
 
@@ -163,11 +186,13 @@ impl Day {
         });
         let (failing, summaries) = (Arc::new(AtomicBool::new(false)), Arc::default());
         let why = Arc::new(AtomicBool::new(false));
+        let round = Arc::<Mutex<_>>::default();
         let writer = wrap(Recorded {
             events: events.clone(),
             failing: failing.clone(),
             summaries: Arc::clone(&summaries),
             why: why.clone(),
+            round: Arc::clone(&round),
         });
         let writing = TurnWriting::stepped(core.clone(), store.clone(), writer, recorder.clone());
         Day {
@@ -183,7 +208,9 @@ impl Day {
             failing,
             summaries,
             why,
+            round,
             writing,
+            lines: Vec::new(),
             _dirs: [code, data],
         }
     }
@@ -199,6 +226,7 @@ impl Day {
             .unwrap()
             .extend(fields.as_object().unwrap().clone());
         let line = event.to_string();
+        self.lines.push(line.clone());
         let looks = self.core.lock().unwrap().fingerprint_folders(&line);
         let changes = fingerprint_changes(looks, &mut self.fingerprints);
         self.core.lock().unwrap().apply_with_changes(&line, changes)
@@ -212,6 +240,7 @@ impl Day {
                 Output::Brief(request) => self.writing.brief(request),
                 Output::Summary(request) => self.writing.summary(request),
                 Output::Name(request) => self.writing.name(request),
+                Output::Round(request) => self.writing.round(request),
                 _ => {}
             }
         }
@@ -454,6 +483,7 @@ fn on_an_empty_core() -> (Arc<TurnWriting>, tempfile::TempDir) {
         failing: Arc::default(),
         summaries: Arc::default(),
         why: Arc::default(),
+        round: Arc::default(),
     });
     let core: Core = Arc::new(Mutex::new(Studio::default()));
     let writing = TurnWriting::stepped(core, store, writer, recorder);
@@ -523,6 +553,7 @@ fn the_threaded_module_writes_the_goal_on_its_sessions_queue_and_its_queue_ends(
             failing: Arc::default(),
             summaries: Arc::default(),
             why: Arc::default(),
+            round: Arc::default(),
         }),
         day.recorder.clone(),
     );
@@ -559,6 +590,7 @@ fn a_turn_opened_in_an_ended_session_gets_its_summary_and_design_and_its_queue_e
             failing: Arc::default(),
             summaries: Arc::default(),
             why: Arc::new(AtomicBool::new(true)),
+            round: Arc::default(),
         }),
         day.recorder.clone(),
     );
@@ -1060,4 +1092,403 @@ fn a_turns_end_writes_only_its_summary_and_the_briefs_pieces_and_no_card() {
         .filter(|e| e.ends_with("written"))
         .collect();
     assert_eq!(written, ["goal written", "summary written"]);
+}
+
+// Rounds (spec #967, "Extraction"): a planning or triage turn's questions, extracted once its files are stored.
+
+/// A reply that asks Daniel two labelled questions, the second with options and a recommendation.
+const ASKING: &str = "The boundary is in.\n\n**Q6 - Where do rounds live?**\nIn the store, per session?\n\n\
+**Q7 - Which writer extracts them?**\n- (a) the summaries writer\n- (b) a writer of their own\n\n\
+➡️ Recommended: (a), so one switch turns both off.\n\nWhich do you pick?";
+
+/// The writer's round on `ASKING`, every quote taken from it.
+fn asking_round() -> String {
+    json!({"questions": [
+        {"label": "Q6", "question": "Where do rounds live?", "recommendation": null, "options": []},
+        {"label": "Q7", "question": "Which writer extracts them?",
+         "recommendation": "Recommended: (a), so one switch turns both off.",
+         "options": [
+            {"name": "Summaries writer", "hint": "one switch for both", "quote": "(a) the summaries writer"},
+            {"name": "Own writer", "hint": "a second setting", "quote": "(b) a writer of their own"}]}
+    ]})
+    .to_string()
+}
+
+/// A step of the session's own agent: `tool` on `input`, started and done.
+fn step(id: &str, tool: &str, input: Value) -> [(&'static str, Value); 2] {
+    let call = json!({ "tool_name": tool, "tool_input": input, "tool_use_id": id });
+    let mut done = call.clone();
+    done["tool_response"] = json!({});
+    [("PreToolUse", call), ("PostToolUse", done)]
+}
+
+impl Day {
+    /// The hook's tree of the repository now, by its root.
+    fn trees(&self) -> Value {
+        let (root, tree) = studio_hook::record_tree(&self.repo).expect("a tree");
+        json!({ root: tree })
+    }
+
+    /// Daniel's prompt `text` with the hook's trees, the agent's `steps`, `files` written, and the `Stop` with `reply`,
+    /// then the read loop's pass over the turn's files; returns what the `Stop` and the files asked for.
+    fn turn_with_files(
+        &mut self,
+        text: &str,
+        steps: &[(&str, Value)],
+        files: &[&str],
+        reply: &str,
+    ) -> Vec<Output> {
+        self.turns += 1;
+        let prompt_id = format!("p{}", self.turns);
+        let start = self.trees();
+        let prompt = json!({ "prompt": text, "prompt_id": prompt_id, "studio_turn_start": start });
+        let mut outputs = self.event("UserPromptSubmit", prompt);
+        for (name, fields) in steps {
+            let mut fields = fields.clone();
+            fields["prompt_id"] = json!(prompt_id);
+            outputs.extend(self.event(name, fields));
+        }
+        put(&self.repo, files);
+        let end = self.trees();
+        let stop = json!({ "last_assistant_message": reply, "prompt_id": prompt_id,
+            "studio_turn_end": end });
+        outputs.extend(self.event("Stop", stop));
+        outputs.extend(self.files_pass());
+        outputs
+    }
+
+    /// The read loop's pass over the turns whose files are due: diffed, then stored; returns what the stores asked for.
+    fn files_pass(&self) -> Vec<Output> {
+        let asks = self.core.lock().unwrap().turn_diffs(now_ms(), 8);
+        let mut outputs = Vec::new();
+        for ask in &asks {
+            let diffs = diff_turn(&self.core, ask, &mut drop);
+            let found = found_files(&self.core, ask, diffs, compute_turn_files);
+            outputs.extend(self.core.lock().unwrap().store_turn_files(ask, found));
+        }
+        outputs
+    }
+
+    /// The session's rounds in the store.
+    fn rounds(&self) -> Vec<Round> {
+        self.store.lock().unwrap().rounds("s1").to_vec()
+    }
+}
+
+/// Whether `outputs` ask for a round.
+fn asks_round(outputs: &[Output]) -> bool {
+    outputs.iter().any(|o| matches!(o, Output::Round(_)))
+}
+
+/// A case of `a_planning_turn_gets_a_round_stored_and_its_line_logged_and_other_turns_ask_for_none`.
+struct Case {
+    case: &'static str,
+    prompt: &'static str,
+    steps: Vec<(&'static str, Value)>,
+    files: &'static [&'static str],
+    reply: &'static str,
+    /// What the writer replies with, `None` for the fake writer's round (each line that ends in a question mark).
+    round: Option<String>,
+    summaries_off: bool,
+    /// Whether the core asks for a round, and how many questions the stored round has (`None`: none is stored).
+    asked: bool,
+    questions: Option<usize>,
+}
+
+impl Default for Case {
+    fn default() -> Self {
+        Case {
+            case: "",
+            prompt: "/grilling #931",
+            steps: Vec::new(),
+            files: &[],
+            reply: ASKING,
+            round: Some(asking_round()),
+            summaries_off: false,
+            asked: true,
+            questions: Some(2),
+        }
+    }
+}
+
+#[test]
+fn a_planning_turn_gets_a_round_stored_and_its_line_logged_and_other_turns_ask_for_none() {
+    let rows = [
+        Case {
+            case: "a grilling's turn",
+            ..Case::default()
+        },
+        Case {
+            case: "a triage's turn that writes Markdown",
+            prompt: "/triage 935",
+            files: &["decisions.md"],
+            ..Case::default()
+        },
+        Case {
+            case: "a short reply that asks mid-text",
+            reply: "Shall I keep the old name?\nI'll wait for you.",
+            round: None,
+            questions: Some(1),
+            ..Case::default()
+        },
+        Case {
+            case: "a session in no planning",
+            prompt: "Fix the build",
+            asked: false,
+            questions: None,
+            ..Case::default()
+        },
+        Case {
+            case: "a turn that ended on AskUserQuestion",
+            steps: step("q1", "AskUserQuestion", json!({ "questions": [] })).into(),
+            asked: false,
+            questions: None,
+            ..Case::default()
+        },
+        Case {
+            case: "a turn that ended on ExitPlanMode",
+            steps: step("x1", "ExitPlanMode", json!({ "plan": "Build it." })).into(),
+            asked: false,
+            questions: None,
+            ..Case::default()
+        },
+        Case {
+            case: "a turn whose files left planning",
+            files: &["lib.rs"],
+            asked: false,
+            questions: None,
+            ..Case::default()
+        },
+        Case {
+            case: "summaries off",
+            summaries_off: true,
+            questions: None,
+            ..Case::default()
+        },
+    ];
+    for row in rows {
+        let case = row.case;
+        let mut day = Day::new();
+        *day.round.lock().unwrap() = row.round.map(Ok);
+        day.writing.summaries_on(!row.summaries_off);
+        let outputs = day.turn_with_files(row.prompt, &row.steps, row.files, row.reply);
+        assert_eq!(asks_round(&outputs), row.asked, "{case}");
+        // A summary the `Stop` held behind its round comes all the same, after it.
+        let summary = outputs.iter().position(|o| matches!(o, Output::Summary(_)));
+        let round = outputs.iter().position(|o| matches!(o, Output::Round(_)));
+        assert_eq!(summary.is_some(), row.reply == ASKING, "{case}");
+        assert!(round.zip(summary).is_none_or(|(r, s)| r < s), "{case}");
+        day.pass(outputs);
+
+        let rounds = day.rounds();
+        let Some(questions) = row.questions else {
+            assert_eq!(rounds, [], "{case}");
+            assert!(!day.events().contains(&"round written".into()), "{case}");
+            continue;
+        };
+        assert_eq!(rounds.len(), 1, "{case}");
+        let stored = &rounds[0];
+        assert_eq!(stored.status, RoundStatus::Open, "{case}");
+        assert_eq!(stored.questions.len(), questions, "{case}");
+        assert!(stored.accept_all, "{case}");
+        let line = format!("round of s1 at {}: {questions} questions", stored.turn);
+        assert!(day.events().contains(&line), "{case}: {:?}", day.events());
+    }
+}
+
+/// A restart replays the log and asks for no turn's round, even when the turn's files are stored only after it.
+#[test]
+fn a_replayed_planning_turn_asks_for_no_round() {
+    let mut day = Day::new();
+    let start = day.trees();
+    day.event(
+        "UserPromptSubmit",
+        json!({ "prompt": "/grilling", "prompt_id": "p9", "studio_turn_start": start }),
+    );
+    let end = day.trees();
+    day.event(
+        "Stop",
+        json!({ "last_assistant_message": ASKING, "prompt_id": "p9", "studio_turn_end": end }),
+    );
+
+    let mut replayed = Studio::with_roots(worktree_root);
+    for line in &day.lines {
+        replayed.replay(line);
+    }
+    day.core = Arc::new(Mutex::new(replayed));
+
+    assert!(!asks_round(&day.files_pass()));
+}
+
+/// Spec #967, Q38: the round is written before the turn's summary, and never waits for Daniel with a summary written on
+/// open.
+#[test]
+fn a_rounds_job_runs_before_its_turns_summary_and_while_a_summary_on_open_waits() {
+    for on_open in [false, true] {
+        let mut day = Day::new();
+        *day.round.lock().unwrap() = Some(Ok(asking_round()));
+        day.writing.settings(SummarySetup::default(), on_open);
+        let reply = format!("{}\n\n{ASKING}", long_reply());
+        let outputs = day.turn_with_files("/grilling", &[], &[], &reply);
+        day.pass(outputs);
+
+        let written: Vec<_> = (day.events().into_iter())
+            .filter(|e| e.ends_with("written"))
+            .collect();
+        let expected: &[&str] = if on_open {
+            &["round written"]
+        } else {
+            &["round written", "summary written"]
+        };
+        assert_eq!(written, expected, "on open: {on_open}");
+        assert_eq!(day.rounds()[0].status, RoundStatus::Open);
+    }
+}
+
+/// What a case of the verbatim check asserts of its stored round.
+type Check = fn(&Round);
+
+/// The verbatim check's cases: what the writer replies, what holds of the stored round, and whether its line is logged.
+fn verbatim_cases() -> [(&'static str, String, Check, bool); 7] {
+    let q7 = |recommendation: &str, extra: Option<Value>| {
+        let mut options = vec![
+            json!({"name": "Summaries writer", "hint": "one switch", "quote": "(a) the summaries writer"}),
+            json!({"name": "Own writer", "hint": "a second setting", "quote": "(b) a writer of their own"}),
+        ];
+        options.extend(extra);
+        json!({"label": "Q7", "question": "Which writer extracts them?", "recommendation": recommendation,
+            "options": options})
+    };
+    let q6 = |question: &str| json!({"label": "Q6", "question": question, "recommendation": null, "options": []});
+    let as_written = "Where do rounds live?";
+    let recommended = "Recommended: (a), so one switch turns both off.";
+    [
+        (
+            "a made-up option is dropped alone",
+            json!({"questions": [q6(as_written),
+                q7(recommended, Some(json!({"name": "No writer", "hint": "none", "quote": "(c) no writer at all"})))]})
+            .to_string(),
+            |round| {
+                let q7 = &round.questions[1];
+                assert_eq!((q7.options.len(), q7.dropped, q7.terminal), (2, 1, false));
+                assert!(round.accept_all);
+            },
+            true,
+        ),
+        (
+            "a made-up recommendation marks its question and turns Accept all off",
+            json!({"questions": [q6(as_written), q7("Recommended: (b), a writer of their own.", None)]})
+                .to_string(),
+            |round| {
+                let marked: Vec<_> = round.questions.iter().map(|q| q.terminal).collect();
+                assert_eq!(marked, [false, true]);
+                assert!(!round.accept_all);
+            },
+            true,
+        ),
+        (
+            "a made-up question marks it and turns Accept all off",
+            json!({"questions": [q6("Where should rounds be kept forever?"), q7(recommended, None)]}).to_string(),
+            |round| {
+                let marked: Vec<_> = round.questions.iter().map(|q| q.terminal).collect();
+                assert_eq!(marked, [true, false]);
+                assert!(!round.accept_all);
+            },
+            true,
+        ),
+        (
+            "a quote that differs by bold and a line break passes",
+            json!({"questions": [q6("Q6 - Where do rounds live? In the store, per session?"), q7(recommended, None)]})
+                .to_string(),
+            |round| {
+                assert!(round.questions.iter().all(|q| !q.terminal));
+                assert!(round.accept_all);
+            },
+            true,
+        ),
+        (
+            "a quote of the reply's own sentences, from two places, passes",
+            json!({"questions": [q6("**Q6 - Where do rounds live?** Which do you pick?"), q7(recommended, None)]})
+                .to_string(),
+            |round| {
+                assert!(round.questions.iter().all(|q| !q.terminal));
+                assert!(round.accept_all);
+            },
+            true,
+        ),
+        (
+            "a reply that is not JSON fails the round with its reason",
+            "I found no questions in it.".into(),
+            |round| {
+                let RoundStatus::Failed { reason } = &round.status else {
+                    panic!("{:?}", round.status)
+                };
+                assert!(reason.contains("holds no JSON object"), "{reason}");
+                assert!(!reason.contains('\n'), "one line: {reason}");
+                assert_eq!(round.questions, []);
+            },
+            false,
+        ),
+        (
+            "a round with no question",
+            json!({"questions": []}).to_string(),
+            |round| {
+                assert_eq!(round.status, RoundStatus::Closed);
+                assert_eq!(round.questions, []);
+            },
+            false,
+        ),
+    ]
+}
+
+/// Spec #967, "The verbatim check": each quote is checked against the reply, with markdown and whitespace stripped
+/// from both. A reply with no round fails the round with one log line; a round with no question logs no line.
+#[test]
+fn a_rounds_quotes_are_checked_against_the_reply_and_a_reply_with_no_round_fails_it() {
+    for (case, reply, check, logged) in verbatim_cases() {
+        let mut day = Day::new();
+        *day.round.lock().unwrap() = Some(Ok(reply));
+        let outputs = day.turn_with_files("/grilling", &[], &[], ASKING);
+        day.pass(outputs);
+
+        let rounds = day.rounds();
+        assert_eq!(rounds.len(), 1, "{case}");
+        check(&rounds[0]);
+        let lines = day
+            .events()
+            .into_iter()
+            .filter(|e| e.starts_with("round of"));
+        assert_eq!(lines.count(), usize::from(logged), "{case}");
+        let problems = day.recorder.logs.lock().unwrap().clone();
+        let failed = matches!(rounds[0].status, RoundStatus::Failed { .. });
+        assert_eq!(problems.len(), usize::from(failed), "{case}: {problems:?}");
+    }
+}
+
+/// Rounds are kept across a restart. One still extracting when plotkeeper stopped reads as failed, since no job will end
+/// it.
+#[test]
+fn rounds_reload_after_a_restart_and_one_left_extracting_reads_as_failed() {
+    let mut day = Day::new();
+    *day.round.lock().unwrap() = Some(Ok(asking_round()));
+    let outputs = day.turn_with_files("/grilling", &[], &[], ASKING);
+    day.pass(outputs);
+    // The next turn's round is asked for, and plotkeeper stops before its job runs.
+    for output in day.turn_with_files("/grilling", &[], &[], ASKING) {
+        if let Output::Round(request) = output {
+            day.writing.round(request);
+        }
+    }
+    let before = day.rounds();
+    assert_eq!(before[1].status, RoundStatus::Extracting);
+
+    let reopened = CardStore::open(day.data.join("cards.json")).unwrap();
+
+    let after = reopened.rounds("s1");
+    assert_eq!(after[0], before[0]);
+    let RoundStatus::Failed { reason } = &after[1].status else {
+        panic!("{:?}", after[1].status)
+    };
+    assert_eq!(reason, "plotkeeper stopped before the round was read");
+    assert_eq!(after[1].turn, before[1].turn);
 }

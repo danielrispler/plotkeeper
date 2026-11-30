@@ -30,6 +30,7 @@ pub fn summary_settings(
 pub fn set_summaries_on(app: &App, on: bool) {
     app.summaries_on.store(on, Ordering::Release);
     app.writer.summaries_on(on);
+    app.writing.summaries_on(on);
 }
 
 /// What the page's writer section lists (spec #320, "Writer settings on the page"): the writers the login shell's

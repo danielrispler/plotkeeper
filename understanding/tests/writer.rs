@@ -9,7 +9,9 @@ use std::{
     process::{Command, Stdio},
     time::Duration,
 };
-use studio_core::{Check, CheckRun, CheckStatus, FactFile, Facts, SummaryRequest, TurnFile};
+use studio_core::{
+    Check, CheckRun, CheckStatus, FactFile, Facts, RoundRequest, SummaryRequest, TurnFile,
+};
 use studio_understanding::{
     CardStore, ClaudeWriter, LineKind, Risk, SummarySetup, TurnSummary, write_agent_summary,
     write_name, write_summary,
@@ -493,6 +495,17 @@ fn a_malformed_summary_reply_gives_none_and_one_log_line() {
 
 // The subagent summary, written when Daniel opens a subagent (danielrispler/Falinks#535).
 
+/// A planning turn's reply, which the round is read from.
+const ROUND_REPLY: &str = "Q6 - Where do rounds live?\n\n➡️ Recommended: in the store.";
+
+fn round_request() -> RoundRequest {
+    RoundRequest {
+        session_id: "s".into(),
+        id: "s@1".into(),
+        reply: ROUND_REPLY.into(),
+    }
+}
+
 const SPAWNED: &str = "Review the parser change.\nLook for off-by-ones.";
 const LAST: &str = "Done.\nThe parser change is fine: the bounds hold.";
 
@@ -509,6 +522,10 @@ fn the_summary_and_subagent_calls_run_in_safe_mode_with_the_settings_model_effor
             writer.agent_summary_command(&setup(), SPAWNED, LAST),
             "subagent",
         ),
+        (
+            writer.round_command(&setup(), &round_request()),
+            "questions",
+        ),
     ];
     for ((command, input), system_mentions) in calls {
         let args: Vec<_> = command.get_args().map(|a| a.to_str().unwrap()).collect();
@@ -524,10 +541,19 @@ fn the_summary_and_subagent_calls_run_in_safe_mode_with_the_settings_model_effor
         assert_eq!(after("--effort"), Some("medium"), "{args:?}");
         let system = after("--system-prompt").expect("its own system prompt");
         assert!(system.contains(system_mentions), "{system}");
+        // Only the round's reply is held to a schema (spec #967, "The writer").
+        assert_eq!(
+            after("--json-schema").is_some(),
+            system_mentions == "questions",
+            "{args:?}"
+        );
         if system_mentions == "turn summary" {
             assert!(system.contains("keeps its bound or condition"), "{system}");
             assert!(input.contains("Explain the parser"));
             assert!(input.contains("It keeps a bracket stack."));
+        } else if system_mentions == "questions" {
+            assert!(system.contains("is not a decision"), "{system}");
+            assert!(input.ends_with(ROUND_REPLY), "{input}");
         } else {
             assert!(input.contains(SPAWNED) && input.contains(LAST), "{input}");
         }

@@ -1,0 +1,129 @@
+{
+  "sess-1": [
+    {
+      "session_id": "sess-1",
+      "turn": "sess-1@1761743900000",
+      "status": "answered",
+      "questions": [
+        {
+          "label": "Q6",
+          "question": "Where do rounds live?",
+          "recommendation": "In the store, per session.",
+          "options": [
+            { "name": "The store", "hint": "kept per session", "quote": "(a) in the store, per session" },
+            { "name": "Memory", "hint": "lost at restart", "quote": "(b) in memory only" }
+          ],
+          "terminal": false,
+          "dropped": 0
+        },
+        {
+          "label": null,
+          "question": "Which writer extracts them?",
+          "recommendation": null,
+          "options": [],
+          "terminal": false,
+          "dropped": 0
+        },
+        {
+          "label": "Q8",
+          "question": "Should a reply be typed or pasted?",
+          "recommendation": null,
+          "options": [],
+          "terminal": false,
+          "dropped": 0
+        },
+        {
+          "label": "Q9",
+          "question": "Is the note last?",
+          "recommendation": "Yes, last.",
+          "options": [],
+          "terminal": false,
+          "dropped": 0
+        }
+      ],
+      "accept_all": true,
+      "answer": {
+        "source": "form",
+        "picks": [
+          { "kind": "option", "option": 0 },
+          { "kind": "own", "text": "The summaries writer, \"as is\".\nNo second one." },
+          { "kind": "skipped" },
+          { "kind": "recommended" }
+        ],
+        "raw": null
+      },
+      "copied": "Q6: The store\n2. The summaries writer, \"as is\".\nNo second one.\nQ9: Yes, last.",
+      "added_at": 1761743901000
+    },
+    {
+      "session_id": "sess-1",
+      "turn": "sess-1@1761743950000",
+      "status": "closed",
+      "questions": [
+        {
+          "label": "Q10",
+          "question": "Now, later or never?",
+          "recommendation": "Later, with a reopen condition.",
+          "options": [
+            { "name": "Later", "hint": "close, reopen on a trigger", "quote": "(b) later" }
+          ],
+          "terminal": true,
+          "dropped": 1
+        }
+      ],
+      "accept_all": false,
+      "answer": { "source": "terminal-raw", "picks": [], "raw": "Let me think about it first." },
+      "copied": null,
+      "added_at": 1761743951000
+    },
+    {
+      "session_id": "sess-1",
+      "turn": "sess-1@1761743960000",
+      "status": "failed",
+      "reason": "the round reply holds no JSON object: \"No questions.\"",
+      "questions": [],
+      "accept_all": false,
+      "answer": null,
+      "copied": null,
+      "added_at": 1761743961000
+    },
+    {
+      "session_id": "sess-1",
+      "turn": "sess-1@1761743970000",
+      "status": "answered",
+      "questions": [
+        {
+          "label": "Q11",
+          "question": "Send in Herdr or copy?",
+          "recommendation": null,
+          "options": [],
+          "terminal": false,
+          "dropped": 0
+        }
+      ],
+      "accept_all": true,
+      "answer": { "source": "terminal-rules", "picks": [{ "kind": "recommended" }], "raw": null },
+      "copied": null,
+      "added_at": 1761743971000
+    },
+    {
+      "session_id": "sess-1",
+      "turn": "sess-1@1761743980000",
+      "status": "open",
+      "questions": [
+        {
+          "label": "Q12",
+          "question": "Keep the chip?",
+          "recommendation": null,
+          "options": [],
+          "terminal": false,
+          "dropped": 0
+        }
+      ],
+      "accept_all": true,
+      "answer": null,
+      "copied": null,
+      "added_at": 1761743981000
+    }
+  ]
+}

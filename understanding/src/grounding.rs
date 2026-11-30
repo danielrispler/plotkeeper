@@ -163,6 +163,52 @@ pub(crate) fn agent_says(headline: &str, facts: &Facts) -> String {
     }
 }
 
+/// `text` as the verbatim check compares it (spec #967, "The verbatim check"): each line's list, heading or quote
+/// marker removed, then every markdown mark (`*`, `_`, a backtick, a table's `|`) and all whitespace.
+pub(crate) fn bare(text: &str) -> String {
+    let marker = |line: &str| {
+        let line = line
+            .trim_start()
+            .trim_start_matches(['#', '>'])
+            .trim_start();
+        let digits = line.trim_start_matches(|c: char| c.is_ascii_digit());
+        let after = match line.strip_prefix(['-', '*', '+']) {
+            Some(rest) => Some(rest),
+            None if digits.len() < line.len() => digits.strip_prefix(['.', ')']),
+            None => None,
+        };
+        after
+            .filter(|rest| rest.starts_with(char::is_whitespace))
+            .unwrap_or(line)
+            .to_owned()
+    };
+    (text.lines().map(marker))
+        .flat_map(|line| line.chars().collect::<Vec<_>>())
+        .filter(|c| !c.is_whitespace() && !"*_`|".contains(*c))
+        .collect()
+}
+
+/// Whether `quote` is in `message`, a text made `bare`: each of its sentences, made bare too, is somewhere in it. A writer
+/// quotes a question's heading with its asking sentence further down, and drops the `:` after a bold heading; each
+/// sentence is still the agent's own words (#973's run on the 44 turns of #931). An empty quote is in nothing.
+pub(crate) fn quoted(quote: &str, message: &str) -> bool {
+    // Without its markdown marks, which `bare` drops anyway, so `live?** Which` ends a sentence.
+    let chars: Vec<char> = quote.chars().filter(|c| !"*_`|".contains(*c)).collect();
+    // A sentence ends at a `.`, `?` or `!` that whitespace follows.
+    let ends =
+        |i: usize| ".?!".contains(chars[i]) && chars.get(i + 1).is_some_and(|c| c.is_whitespace());
+    let mut sentences = Vec::new();
+    let mut from = 0;
+    for i in 0..chars.len() {
+        if ends(i) || i + 1 == chars.len() {
+            sentences.push(bare(&chars[from..=i].iter().collect::<String>()));
+            from = i + 1;
+        }
+    }
+    sentences.retain(|s| !s.is_empty());
+    !sentences.is_empty() && sentences.iter().all(|sentence| message.contains(sentence))
+}
+
 /// How many words `text` has.
 pub(crate) fn words(text: &str) -> usize {
     text.split_whitespace().count()

@@ -15,7 +15,7 @@ use std::{
     },
     time::Duration,
 };
-use studio_core::{CardRequest, Session, SummaryRequest, Transcript};
+use studio_core::{CardRequest, RoundRequest, Session, SummaryRequest, Transcript};
 use studio_workbench::run::{RunError, run_until_with_input};
 
 mod brief;
@@ -29,6 +29,7 @@ pub mod pr_brief;
 pub mod pr_brief_check;
 pub mod pre_flight;
 mod risk;
+mod rounds;
 mod store;
 mod summary;
 mod turn_trees;
@@ -43,6 +44,9 @@ pub use drift::{
 };
 pub use fingerprint::{Fingerprints, fingerprint_changes, live_roots, worktree_root};
 pub use risk::{RISK_TIMEOUT, Risk, RiskLevel, RiskNote, RiskNotes, RiskRequest, RiskView, judge};
+pub use rounds::{
+    AnswerSource, Pick, Round, RoundAnswer, RoundOption, RoundQuestion, RoundStatus, write_round,
+};
 pub use store::{
     Arm, Brief, CardStore, CheckResult, Guess, Level, QuizTap, Rating, Reason, Retest, Row,
     SessionCards, StoredCard, StoredSummary, Surface, Tap, millis,
@@ -184,6 +188,12 @@ pub trait CardWriter {
         _prompt: &str,
         _message: &str,
     ) -> Result<String, String> {
+        Err("this writer writes no summaries".into())
+    }
+
+    /// The writer's reply with the round of `request`'s turn, the questions its reply asks Daniel, at `setup`'s model
+    /// and effort (spec #967, "Extraction"), or one line when it gave none. A writer that writes no summaries says so.
+    fn round(&self, _setup: &SummarySetup, _request: &RoundRequest) -> Result<String, String> {
         Err("this writer writes no summaries".into())
     }
 
@@ -418,6 +428,19 @@ impl CardWriter for FakeWriter {
             },
         })
         .to_string())
+    }
+
+    fn round(&self, _: &SummarySetup, request: &RoundRequest) -> Result<String, String> {
+        // Each line that ends in a question mark, as a question with no options.
+        let lines = request
+            .reply
+            .lines()
+            .map(str::trim)
+            .filter(|l| l.ends_with('?'));
+        let questions: Vec<_> = lines
+            .map(|question| serde_json::json!({"label": null, "question": question, "recommendation": null, "options": []}))
+            .collect();
+        Ok(serde_json::json!({ "questions": questions }).to_string())
     }
 
     fn summarize_agent(&self, _: &SummarySetup, prompt: &str, _: &str) -> Result<String, String> {
@@ -1136,6 +1159,10 @@ impl CardWriter for ClaudeWriter {
         folder: &str,
     ) -> Result<String, String> {
         self.text(self.name_request(setup, prompt, response, folder))
+    }
+
+    fn round(&self, setup: &SummarySetup, request: &RoundRequest) -> Result<String, String> {
+        self.round_reply(setup, request)
     }
 
     fn risk(&self, command: &str, folder: &str) -> Result<Risk, String> {
