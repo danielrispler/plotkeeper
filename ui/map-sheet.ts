@@ -34,7 +34,7 @@ import { changesLine, fogActions, olderLine } from "./map-catch-up.js";
 import { chip, type Fold, fitPurpose, fold, purposeNodes } from "./map-sheet-folds.js";
 import { pathLink } from "./editor-link.js";
 import { ciDrawer, effectiveTier, type FoldKey, foldOrder, type PanelContent, type Part, own, proofDrawer, type Sheet, sheetCi, sheetGlances, sheetMarks, sheetOf, talksTo, type Tier, type Zone } from "./map-model.js";
-import { openBriefOf, openCatchUpOf } from "./map-brief.js";
+import { openCatchUpOf } from "./map-brief.js";
 import { lawAction, lawActionNodes, patchActs } from "./patch-review.js";
 import { explained, explainedChoice, explainedLinks, explainLine, explanationsOn, explainToggle, onExplanations, SHEET } from "./explanations.js";
 
@@ -451,7 +451,7 @@ function catchUpActions(view: MapView, part: string, actions: ReturnType<typeof 
     const main = pressable(text("button", label, "btn primary sheet-catch-up"), null);
     hint(main, title);
     main.addEventListener("click", () => {
-      if (opens.kind === "chapter") return void openBriefOf(view.project, opens.pr, opens.chapter, true);
+      if (opens.kind === "chapter") return deps?.openPrPanel(view.project, opens.pr, opens.chapter);
       void openCatchUpOf(view.project, part);
     });
     buttons.push(main);
@@ -508,13 +508,15 @@ const hereAge = (from: number, now: number) => (now - from >= day ? `${Math.floo
 /**
  * What the sheet asks of the page, given by `main.ts` to `startMapSheet`: the left panel's `besideSheet` and `panelShown` (`panel.ts`, which
  * imports this module; below 1007 px, or over the widened diff, the sheet takes the panel's place, #385), and the story's turn Headline and
- * the press of a "This session here" row (`story.ts`, so the sheet never imports the story and its clocks).
+ * the press of a "This session here" row (`story.ts`, so the sheet never imports the story and its clocks), and the PR panel's open
+ * (`pr-panel.ts`, which `panel.ts` imports too) for a chapter's button (#964).
  */
 export type SheetDeps = {
   besideSheet: (plate: string) => void;
   panelShown: () => PanelContent | null;
   headline: (session: Session, index: number) => string | null;
   show: (index: number) => void;
+  openPrPanel: (project: string, number: number, chapter?: number) => void;
 };
 let deps: SheetDeps | null = null;
 

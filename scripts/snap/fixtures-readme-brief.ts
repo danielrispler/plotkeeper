@@ -1,10 +1,10 @@
 // The README's brief GIF (`npm run snap:readme`, spec #893): a PR brief adapted from PR #848 (zones) playing on its Map diff, in frame mode.
 // The `server-crate` zone is new and three parts move into it; #848 changed no flow, so no step has a hop. The map is the repository's own.
 
-import type { BriefChapter, RatifyRow } from "../../ui/types.ts";
+import type { BriefChapter, PrPanel, RatifyRow } from "../../ui/types.ts";
 import type { Fixture } from "./base.ts";
 import { realMap, readmeSessions } from "./fixtures-readme.ts";
-import { at, briefOf, busyPlace, mapOpened, mapState, openBrief, step } from "./fixtures-shared.ts";
+import { at, briefOf, busyPlace, mapOpened, mapState, step } from "./fixtures-shared.ts";
 
 const pr = 848;
 
@@ -41,6 +41,11 @@ const readmeBrief = (): Fixture => {
     parts: { server: "edited", install: "edited", "map-briefs-runs": "edited" } as const,
     zones: { "server-crate": "added" } as const, actors: {}, lines: [], laws: {},
   };
+  const answer: PrPanel = {
+    number: pr, title: "Zones: a part group that opens in place", branch: "issue-848-zones", head: "b".repeat(40), merged: false, brief_head: "b".repeat(40), chapters_read: [], since_chapters: [],
+    map_counts: { parts_added: 0, parts_removed: 0, parts_edited: 3, zones_added: 1, zones_removed: 0, zones_edited: 0, actors_added: 0, actors_removed: 0, links_added: 0, links_removed: 0, laws_added: 0, laws_removed: 0, unmarked: 0, lit: ["server", "install", "map-briefs-runs"] },
+    files: [{ path: "map.json", added: 24, removed: 6 }, { path: "ui/map-zones.ts", added: 96, removed: 12 }, { path: "server/src/map.rs", added: 41, removed: 9 }],
+  };
   const sessions = readmeSessions();
   const positions = {
     plugins: at(120, 120), hook: at(420, 120), core: at(720, 120), "npm-package": at(1020, 120),
@@ -59,7 +64,14 @@ const readmeBrief = (): Fixture => {
       document.getElementById("fit-map-button").click();
       await wait(500);
       await __snapFrame(1500);
-      ${openBrief(pr)}
+      // The way in: the tray's row opens the PR panel, and Continue reading plays the chapter beside it.
+      const row = document.querySelector('#map-tray .tray-row[data-pr="${pr}"]');
+      if (!row) return log("snap:fail the tray has no row for #${pr}");
+      row.click();
+      await wait(700);
+      if (document.body.dataset.panel !== "pr") return log("snap:fail the row did not open the PR panel");
+      await __snapFrame(2500);
+      document.querySelector(".pr-continue").click();
       await wait(700);
       if (document.getElementById("map-brief").hidden) return log("snap:fail the brief did not open");
       if (!document.querySelector(".plate.d-edited") || !document.querySelector(".d-added")) return log("snap:fail the Map diff is not showing");
@@ -79,6 +91,8 @@ const readmeBrief = (): Fixture => {
       log("readme brief ok");`, {
       map_state: mapState({ source: realMap, user: { tiers: {}, positions }, ready: [{ number: pr, title: "Zones: a part group that opens in place", head: "b".repeat(40), brief: { stale: false, writing: false, chapters: ["Zones"], quiet: false } }] }),
       pr_brief: view,
+      pr_brief_stored: view,
+      pr_panel: answer,
       pr_map_diff: diff,
       pr_ratify: ratifyRows,
       sessions,

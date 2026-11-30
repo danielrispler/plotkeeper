@@ -1,12 +1,12 @@
 // The rail's quiet row "PR brief ready" (spec danielrispler/plotkeeper#334, ticket #344): in the newest turn of the live session whose PR a brief
-// waits for. Pressing it opens the Map view on that brief. The same live session's row in the session list carries a quiet mark in the map's
+// waits for. Pressing it opens the Map view on that PR's panel. The same live session's row in the session list carries a quiet mark in the map's
 // mist (#630), "PR #N · brief waiting", which opens it too. A PR with no live studio session has neither (it is in the Map view's tray and
 // lights its project header's dot). The server says which PRs have a brief waiting (`briefs_waiting`), asked when a session's PR number is first
 // seen and again when the Map view is told a brief changed (`map-landed`), never on a timer; the rail and the list share the answer.
 
 import { failure, hint, invoke, keyed, listen, pressable, text } from "./dom.js";
 import { openMap } from "./map.js";
-import { openBriefWhenDrawn } from "./map-brief.js";
+import { openPrPanel } from "./pr-panel.js";
 import type { Session, WaitingBriefs } from "./types.js";
 
 /** The PR of `session` that a brief waits for, or null: it needs a live session, a PR, and a brief waiting for that PR. */
@@ -48,9 +48,10 @@ export function briefMarkFor(
   return hint(button, `PR #${pr} · brief waiting`, "start");
 }
 
+/** The rail's open (#964): the Map view on `project`, and PR `pr`'s panel once that map is drawn. */
 export function openBriefOnMap(project: string, pr: number) {
   openMap(project);
-  openBriefWhenDrawn(project, pr);
+  openPrPanel(project, pr);
 }
 
 // What the server last said, by the session's project folder, what was asked of it (a project with its PR number), and the views that read it, the rail's
