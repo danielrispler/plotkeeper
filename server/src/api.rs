@@ -224,6 +224,16 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
             arg(a, "number")?,
             arg::<Option<bool>>(a, "full")?.unwrap_or(false),
         )),
+        "pr_brief_stored" => res(crate::pr_briefs::pr_brief_stored(
+            app,
+            arg(a, "project")?,
+            arg(a, "number")?,
+        )),
+        "pr_panel" => res(crate::pr_briefs::pr_panel(
+            app,
+            arg(a, "project")?,
+            arg(a, "number")?,
+        )),
         "brief_since_done" => res(crate::pr_briefs::brief_since_done(
             app,
             arg(a, "project")?,

@@ -81,6 +81,8 @@ export const base = {
   map_state: { project: "/w/plotkeeper", status: "none", source: null, from: null, pending: null, problems: [], reference: "origin/main", commit: null, note: null, user: { positions: {}, tiers: {} }, fog: {}, ci: null, ready: [], ratify: [], runs: { paused: null, runs: [] }, stale: {}, stale_why: {}, catch_ups: {} },
   open: noSelection,
   pr_brief: null,
+  pr_brief_stored: null,
+  pr_panel: { number: 0, title: "", branch: null, head: "", merged: false, brief_head: null, chapters_read: [], since_chapters: [], map_counts: null, files: [] },
   part_catch_up: null,
   pr_diff: { commit: "", short: "", label: "", url: null, files: [] },
   pre_flight_issues: [{ number: 394, title: "Studio: pre-flight — predicted parts, and the brief's expected-against-touched line" }],

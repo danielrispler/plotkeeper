@@ -4,7 +4,7 @@ use super::{BriefInfo, BriefView, Seen, chapter_titles, store_of};
 use crate::prs::Ready;
 use serde::Serialize;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, hash_map::Entry},
     sync::{Arc, Mutex},
 };
 use studio_understanding::pr_brief::{BriefStore, BriefWriter};
@@ -19,12 +19,15 @@ pub enum Opened {
 
 type SharedWriter = Arc<dyn BriefWriter + Send + Sync>;
 
+/// The PRs being written, by project and number, each with whether an open of Daniel's asked for its write (spec #957).
+type Busy = HashMap<(String, u64), bool>;
+
 /// The shell's PR briefs: the writer, the "PR briefs" model, and what is being written.
 pub struct PrBriefs {
     /// `None` when the writer is the fake of the checks, which writes no brief.
     pub(super) writer: Option<SharedWriter>,
     seen: Mutex<HashMap<String, Arc<Mutex<Seen>>>>,
-    busy: Arc<Mutex<HashSet<(String, u64)>>>,
+    busy: Arc<Mutex<Busy>>,
     /// Which ready PRs the first lookup after start writes, and which wait to be opened.
     pub(super) startup: Mutex<Startup>,
 }
@@ -144,6 +147,7 @@ impl PrBriefs {
         ready: &mut [Ready],
     ) {
         let busy = self.busy.lock().unwrap().clone();
+        let key = |pr: u64| (project.to_string(), pr);
         let seen = self.seen_of(project);
         let (quiet, failed) = {
             let seen = seen.lock().unwrap();
@@ -151,7 +155,8 @@ impl PrBriefs {
         };
         for pr in ready {
             let latest = store.latest(pr.number);
-            let writing = busy.contains(&(project.to_string(), pr.number));
+            let asked = busy.get(&key(pr.number)).copied();
+            let (writing, asked) = (asked.is_some(), asked == Some(true));
             let failed = !writing && failed.get(&pr.number) == Some(&pr.head);
             if latest.is_none() && !writing && !failed {
                 if quiet.contains(&(pr.number, pr.head.clone())) {
@@ -161,6 +166,8 @@ impl PrBriefs {
                         chapters: vec![],
                         quiet: true,
                         read: false,
+                        chapters_read: vec![],
+                        asked: false,
                         failed: false,
                         note: None,
                         since: None,
@@ -181,7 +188,17 @@ impl PrBriefs {
                     .is_some_and(|b| b.stale || b.head != pr.head),
                 writing,
                 chapters,
-                read: user.is_some_and(|u| crate::fog::fully_read(u, pr.number)),
+                // Counted at the stored brief's head, the brief Daniel can see.
+                read: latest
+                    .as_ref()
+                    .zip(user)
+                    .is_some_and(|(b, u)| crate::fog::fully_read_at(u, pr.number, &b.head)),
+                chapters_read: latest
+                    .as_ref()
+                    .zip(user)
+                    .map(|(b, u)| crate::fog::chapters_read_at(u, pr.number, &b.head))
+                    .unwrap_or_default(),
+                asked,
                 quiet: false,
                 failed,
                 note: seen.lock().unwrap().note(pr.number, &pr.head),
@@ -199,36 +216,52 @@ impl PrBriefs {
     /// Claims `pr` of `project` as being written: `None` when it already is. The claim ends when the guard drops, a panic of the
     /// write included, so a dead write never leaves the PR busy.
     pub(super) fn claim(&self, project: &str, pr: u64) -> Option<BusyGuard> {
-        self.busy(project, pr, true).then(|| BusyGuard {
+        self.claim_as(project, pr, false)
+    }
+
+    /// Claims `pr` of `project` as being written because Daniel opened it: as `claim`, and the tray says the write was asked for.
+    pub(super) fn claim_asked(&self, project: &str, pr: u64) -> Option<BusyGuard> {
+        self.claim_as(project, pr, true)
+    }
+
+    fn claim_as(&self, project: &str, pr: u64, asked: bool) -> Option<BusyGuard> {
+        let key = (project.to_string(), pr);
+        match self.busy.lock().unwrap().entry(key.clone()) {
+            Entry::Occupied(_) => return None,
+            Entry::Vacant(free) => free.insert(asked),
+        };
+        Some(BusyGuard {
             busy: self.busy.clone(),
-            key: (project.to_string(), pr),
+            key,
         })
     }
 
     /// Opening PR `pr` of `project` whose brief must be written (port decision Q5): `write` runs on a thread of its own with the
     /// PR's claim, which it drops when done, so the open returns at once and the tray says "writing" meanwhile; the page gets the
-    /// brief through `map-landed`. A PR being written already is left to that write. Either way the open is told it is being written.
+    /// brief through `map-landed`. A PR being written already is left to that write, which Daniel has now asked for. Either way the open
+    /// is told it is being written, and the tray says the write is asked for until it ends.
     pub(super) fn open_in_background(
         &self,
         project: &str,
         pr: u64,
         write: impl FnOnce(BusyGuard) + Send + 'static,
     ) -> Opened {
-        if let Some(claim) = self.claim(project, pr) {
-            std::thread::spawn(move || write(claim));
+        match self.claim_asked(project, pr) {
+            Some(claim) => {
+                std::thread::spawn(move || write(claim));
+            }
+            None => {
+                if let Some(asked) = self
+                    .busy
+                    .lock()
+                    .unwrap()
+                    .get_mut(&(project.to_string(), pr))
+                {
+                    *asked = true;
+                }
+            }
         }
         Opened::Writing { writing: true }
-    }
-
-    /// Marks `pr` of `project` as being written (`on`) or done; false when it already was in that state.
-    pub(super) fn busy(&self, project: &str, pr: u64, on: bool) -> bool {
-        let key = (project.to_string(), pr);
-        let mut busy = self.busy.lock().unwrap();
-        if on {
-            busy.insert(key)
-        } else {
-            busy.remove(&key)
-        }
     }
 
     pub(super) fn seen_of(&self, project: &str) -> Arc<Mutex<Seen>> {
@@ -243,7 +276,7 @@ impl PrBriefs {
 
 /// A PR claimed as being written; see `PrBriefs::claim`.
 pub(super) struct BusyGuard {
-    busy: Arc<Mutex<HashSet<(String, u64)>>>,
+    busy: Arc<Mutex<Busy>>,
     key: (String, u64),
 }
 
