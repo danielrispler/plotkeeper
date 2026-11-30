@@ -345,6 +345,19 @@ pub(crate) fn read_prompts(store: &Mutex<CardStore>, session: &Session) -> Resul
     Ok(())
 }
 
+/// Closes each open round of `newer`'s session asked before it, unanswered: `newer` replaces it.
+pub(crate) fn replace_open(store: &mut CardStore, newer: &Round) -> Result<(), String> {
+    let older = (store.rounds(&newer.session_id).iter())
+        .filter(|r| r.status == RoundStatus::Open && turn_time(&r.turn) < turn_time(&newer.turn));
+    let older: Vec<Round> = older.cloned().collect();
+    for mut round in older {
+        round.status = RoundStatus::Closed;
+        let turn = round.turn.clone();
+        (store.put_round(round)).map_err(|e| format!("save the round of {turn}: {e}"))?;
+    }
+    Ok(())
+}
+
 /// Round `turn` of session `session` in `store` while it is open, or why not.
 fn open_round(store: &CardStore, session: &str, turn: &str) -> Result<Round, String> {
     let round = (store.rounds(session).iter()).find(|r| r.turn == turn);

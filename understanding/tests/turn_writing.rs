@@ -1720,3 +1720,73 @@ fn a_sent_round_is_recorded_once_by_the_form_whichever_comes_first() {
         );
     }
 }
+
+/// Spec #967, "Rounds and replies": a prompt typed while plotkeeper was down is replayed at start, which raises no
+/// output, so once the replay is done each open round with a later prompt of Daniel's is read against it.
+#[test]
+fn a_round_whose_answering_prompt_was_replayed_is_read_at_start() {
+    let mut day = Day::new();
+    let open = day.mixed();
+    day.at = (day.at + 1).max(now_ms());
+    let line = json!({"session_id": "s1", "hook_event_name": "UserPromptSubmit", "cwd": day.repo,
+        "studio_received_ms": day.at, "prompt": "go with your recommendations", "prompt_id": "p9"});
+    day.core.lock().unwrap().replay(&line.to_string());
+    assert_eq!(day.rounds().pop().unwrap().status, RoundStatus::Open);
+
+    day.writing.replayed();
+
+    let round = day.rounds().pop().unwrap();
+    assert_eq!(
+        (&round.turn, &round.status),
+        (&open.turn, &RoundStatus::Answered)
+    );
+    let answer = round.answer.unwrap();
+    assert_eq!(answer.source, AnswerSource::TerminalRules);
+    assert_eq!(answer.picks, vec![Pick::Recommended; 4]);
+}
+
+/// Spec #967, Q18: a round is closed by the session's next prompt or by a newer round. A round written after Daniel's
+/// next prompt already came is read against it at once, and logs no line; a newer round closes an open one unanswered.
+#[test]
+fn a_round_written_after_the_next_prompt_is_read_at_once_and_a_newer_round_closes_the_open_one() {
+    let mut day = Day::new();
+    *day.round.lock().unwrap() = Some(Ok(mixed_round()));
+    let first = day.turn_with_files("/grilling", &[], &[], MIXED);
+    let second = day.turn_with_files("Q6: Memory", &[], &[], MIXED);
+    day.pass(first);
+    day.pass(second);
+
+    let [answered, open] = &day.rounds()[..] else {
+        panic!("two rounds: {:?}", day.rounds())
+    };
+    assert_eq!(answered.status, RoundStatus::Answered);
+    let picks = &answered.answer.as_ref().unwrap().picks;
+    assert_eq!(picks[0], Pick::Option { option: 1 });
+    assert_eq!(open.status, RoundStatus::Open);
+    let lines: Vec<_> = (day.events().into_iter())
+        .filter(|e| e.starts_with("round of"))
+        .collect();
+    assert_eq!(
+        lines,
+        [format!("round of s1 at {}: 4 questions", open.turn)]
+    );
+
+    let newer = RoundRequest {
+        session_id: "s1".into(),
+        id: format!("s1@{}", now_ms() + 1000),
+        reply: MIXED.into(),
+    };
+    day.pass(vec![Output::Round(newer)]);
+
+    let rounds = day.rounds();
+    let statuses: Vec<_> = rounds.iter().map(|r| r.status.clone()).collect();
+    assert_eq!(
+        statuses,
+        [
+            RoundStatus::Answered,
+            RoundStatus::Closed,
+            RoundStatus::Open
+        ]
+    );
+    assert_eq!(rounds[1].answer, None);
+}

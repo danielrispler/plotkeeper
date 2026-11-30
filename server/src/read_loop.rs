@@ -360,6 +360,8 @@ impl Follower {
         let replayed = studio.save();
         store.restore(&mut studio);
         drop((store, studio));
+        // A prompt replayed raised no output, so the rounds it answered are read now (spec #967).
+        app.writing.replayed();
         let log = self.log.clone();
         thread::spawn(move || save_state(&log, &replayed));
         app.core().tick(millis());

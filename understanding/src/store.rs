@@ -608,6 +608,15 @@ impl CardStore {
         self.rounds.get(session).map_or(&[], Vec::as_slice)
     }
 
+    /// The sessions with a round that is open, which a prompt may answer.
+    pub fn sessions_with_open_rounds(&self) -> Vec<String> {
+        let open = |rounds: &&Vec<Round>| rounds.iter().any(|r| r.status == RoundStatus::Open);
+        (self.rounds.iter())
+            .filter(|(_, rounds)| open(rounds))
+            .map(|(session, _)| session.clone())
+            .collect()
+    }
+
     /// Keeps `round` in place of its turn's, or after its session's others, and saves the rounds.
     pub fn put_round(&mut self, round: Round) -> io::Result<()> {
         let kept = self.rounds.entry(round.session_id.clone()).or_default();
