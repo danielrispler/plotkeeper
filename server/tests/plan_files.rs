@@ -3,6 +3,9 @@
 //! page sends any path it likes, so `..`, absolute paths elsewhere and symlinks leaving the checkout are refused, and
 //! no file is read.
 
+// Unix only: its checkouts hold symlinks, which on Windows need a privilege.
+#![cfg(unix)]
+
 mod isolated_home;
 use serde_json::{Value, json};
 use std::{

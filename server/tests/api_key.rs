@@ -357,6 +357,7 @@ fn a_pass_whose_choice_was_not_saved_leaves_summaries_off() {
 }
 
 /// What the server says when the machine has no Secret Service to keep a key in (#510, "API keys").
+#[cfg(unix)]
 const NO_STORE: &str =
     "No secret store on this machine; install a keyring and libsecret-tools, or pick a CLI writer.";
 
@@ -364,6 +365,7 @@ const NO_STORE: &str =
 /// While `dir/no-store` exists, every call prints that file's text as `secret-tool`'s error and fails, as when no Secret
 /// Service runs; while `dir/hang` exists, every call waits 10 s first, as for a locked keyring's unlock prompt that no
 /// one sees. The real Secret Service is never touched.
+#[cfg(unix)]
 fn fake_secret_tool(dir: &std::path::Path) -> std::path::PathBuf {
     use std::os::unix::fs::PermissionsExt;
     let bin = dir.join("bin");
@@ -417,6 +419,8 @@ fn refusal(app: &Arc<App>, name: &str, args: Value) -> String {
 /// On Linux the keys are kept in the Secret Service through `secret-tool` (#510, "API keys"), here a fake on the PATH: a
 /// key saved before is read at start, one saved goes in on standard input and one removed is gone, the page is told the
 /// store's name, and a machine with no Secret Service running is named as such. No key is ever in `secret-tool`'s arguments.
+// Unix only: the Secret Service is Linux's, and its stand-in `secret-tool` is a `#!/bin/sh` script.
+#[cfg(unix)]
 #[test]
 fn the_secret_service_keeps_the_keys_through_secret_tool_on_the_path() {
     use studio_understanding::WriterKind::{Anthropic, OpenAI};
@@ -554,6 +558,8 @@ fn without_secret_tool_a_save_names_the_package_to_install() {
 /// A `secret-tool` that never answers, as with a locked keyring waiting on an unlock prompt that has no screen (over SSH,
 /// in WSL2), is cut off at its deadline (#510, "API keys"): the server still starts, with no key read, and a save says the
 /// keyring did not answer.
+// Unix only: the Secret Service is Linux's, and its stand-in `secret-tool` is a `#!/bin/sh` script.
+#[cfg(unix)]
 #[test]
 fn a_keyring_that_never_answers_holds_up_no_start() {
     isolated_home::set();

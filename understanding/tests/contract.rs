@@ -3,7 +3,6 @@
 
 use std::{
     ffi::OsStr,
-    os::unix::process::ExitStatusExt,
     path::Path,
     process::{Command, ExitStatus},
     time::Duration,
@@ -14,7 +13,10 @@ use studio_understanding::{
 };
 
 fn exit(code: i32) -> ExitStatus {
-    ExitStatus::from_raw(code << 8)
+    #[cfg(unix)]
+    return std::os::unix::process::ExitStatusExt::from_raw(code << 8);
+    #[cfg(windows)]
+    return std::os::windows::process::ExitStatusExt::from_raw(code.cast_unsigned());
 }
 
 fn request() -> WriterRequest {
@@ -627,6 +629,8 @@ fn cursors_failures_are_told_apart() {
     assert_eq!(kind(error, 1), FailureKind::NotLoggedIn);
 }
 
+// Unix only: its stand-in programs are `#!/bin/sh` scripts (Phase 2 moves them to the Rust fake).
+#[cfg(unix)]
 #[test]
 fn a_program_that_is_not_installed_and_one_that_hangs_are_typed_failures() {
     let dir = tempfile::tempdir().unwrap();
@@ -729,6 +733,7 @@ fn the_failure_notice_says_summaries_are_off_and_gives_each_writer_its_own_fix()
 }
 
 /// A stand-in login shell that answers `-lc <command>` with only `bin` on its `PATH`, and an executable `name` in `bin`.
+#[cfg(unix)]
 fn faked_path(dir: &Path, programs: &[&str]) -> std::path::PathBuf {
     use std::os::unix::fs::PermissionsExt;
     let bin = dir.join("bin");
@@ -750,6 +755,8 @@ fn faked_path(dir: &Path, programs: &[&str]) -> std::path::PathBuf {
     shell
 }
 
+// Unix only: writers are found through a login shell's `command -v`, which Windows never asks (#942).
+#[cfg(unix)]
 #[test]
 fn the_writers_found_are_the_ones_command_v_finds_in_their_order() {
     let dir = tempfile::tempdir().unwrap();
@@ -850,6 +857,8 @@ fn the_writers_found_are_the_ones_command_v_finds_in_their_order() {
     assert!(writers[5].efforts.is_empty() && writers[6].efforts.is_empty());
 }
 
+// Unix only: its stand-in programs are `#!/bin/sh` scripts (Phase 2 moves them to the Rust fake).
+#[cfg(unix)]
 #[test]
 fn a_test_of_codex_passes_or_fails_with_a_typed_outcome() {
     let dir = tempfile::tempdir().unwrap();
@@ -878,6 +887,7 @@ fn a_test_of_codex_passes_or_fails_with_a_typed_outcome() {
 }
 
 /// An executable `name` in `dir` that reads its input and runs `body`.
+#[cfg(unix)]
 fn stub_program(dir: &Path, name: &str, body: &str) -> std::path::PathBuf {
     let program = dir.join(name);
     std::fs::write(&program, format!("#!/bin/sh\ncat > /dev/null\n{body}\n")).unwrap();
@@ -889,6 +899,8 @@ fn stub_program(dir: &Path, name: &str, body: &str) -> std::path::PathBuf {
     program
 }
 
+// Unix only: its stand-in programs are `#!/bin/sh` scripts (Phase 2 moves them to the Rust fake).
+#[cfg(unix)]
 #[test]
 fn a_test_of_copilot_passes_or_fails_with_a_typed_outcome() {
     let dir = tempfile::tempdir().unwrap();
@@ -910,6 +922,8 @@ fn a_test_of_copilot_passes_or_fails_with_a_typed_outcome() {
     );
 }
 
+// Unix only: its stand-in programs are `#!/bin/sh` scripts (Phase 2 moves them to the Rust fake).
+#[cfg(unix)]
 #[test]
 fn a_test_of_cursor_passes_or_fails_with_a_typed_outcome_read_from_standard_error() {
     let dir = tempfile::tempdir().unwrap();
@@ -935,6 +949,8 @@ fn a_test_of_cursor_passes_or_fails_with_a_typed_outcome_read_from_standard_erro
     assert_eq!(error.kind, FailureKind::Quota);
 }
 
+// Unix only: its stand-in programs are `#!/bin/sh` scripts (Phase 2 moves them to the Rust fake).
+#[cfg(unix)]
 #[test]
 fn a_cursor_reply_is_read_from_standard_output_whatever_standard_error_says() {
     let dir = tempfile::tempdir().unwrap();
@@ -949,6 +965,8 @@ fn a_cursor_reply_is_read_from_standard_output_whatever_standard_error_says() {
     assert_eq!(writer.goal(&["Ship it."]), Ok("Ship the writer.".into()));
 }
 
+// Unix only: writers are found through a login shell's `command -v`, which Windows never asks (#942).
+#[cfg(unix)]
 #[test]
 fn a_writer_beside_the_log_knows_whether_the_login_shell_found_claude() {
     let dir = tempfile::tempdir().unwrap();

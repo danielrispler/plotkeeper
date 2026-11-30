@@ -127,6 +127,8 @@ fn comment_leaders_of_other_languages_and_indentation_are_accepted() {
     }
 }
 
+// Unix only: it makes a symlink, which on Windows needs a privilege and which Git for Windows checks out as a file by default.
+#[cfg(unix)]
 #[test]
 fn a_tag_behind_a_tracked_symlink_to_a_file_outside_the_repository_is_not_read() {
     let (_dir, root) = project(&with_backing("trust"), &FILES);

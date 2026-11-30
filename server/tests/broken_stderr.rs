@@ -3,6 +3,9 @@
 //! whole process's. libtest's output capture takes `eprintln!`'s line before fd 2 does, so the test shows the broken pipe
 //! as nextest runs it, with `--nocapture`.
 
+// Unix only: it swaps fd 2 for a broken pipe through POSIX calls.
+#![cfg(unix)]
+
 use std::sync::{Arc, Mutex};
 
 #[derive(Default)]

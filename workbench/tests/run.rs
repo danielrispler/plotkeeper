@@ -1,17 +1,15 @@
 //! Seam 4 (#548, Testing Decisions): the process runner, with real children. A fake `git` on `PATH` records what it was
 //! started with; `sh` scripts stand in for a command that hangs, fails or leaves a helper behind.
 
-use std::{
-    path::Path,
-    process::Command,
-    time::{Duration, Instant},
-};
-use studio_workbench::run::{
-    RunError, gh_at, git, run_logged, run_logged_telling, run_until, run_until_unless,
-    run_until_with_input,
-};
+#[cfg(unix)]
+use std::time::Instant;
+use std::{path::Path, process::Command, time::Duration};
+use studio_workbench::run::{RunError, gh_at, git, run_logged, run_until, run_until_with_input};
+#[cfg(unix)]
+use studio_workbench::run::{run_logged_telling, run_until_unless};
 
 /// Long enough for a loaded machine to start a script; far short of the scripts' own sleeps.
+#[cfg(unix)]
 const SOON: Duration = Duration::from_secs(2);
 const AMPLE: Duration = Duration::from_secs(30);
 
@@ -33,6 +31,7 @@ fn only_call(fake: &Path) -> studio_test_support::Call {
     calls.remove(0)
 }
 
+#[cfg(unix)]
 fn sh(script: &str) -> Command {
     let mut command = Command::new("sh");
     command.args(["-c", script]);
@@ -40,6 +39,7 @@ fn sh(script: &str) -> Command {
 }
 
 /// Whether process `pid` is still there.
+#[cfg(unix)]
 fn alive(pid: &str) -> bool {
     let probe = Command::new("kill").args(["-0", pid]).output().unwrap();
     probe.status.success()
@@ -98,6 +98,8 @@ fn input_reaches_the_commands_stdin() {
     assert_eq!(only_call(&gh).stdin, "the body\n");
 }
 
+// Unix only: an `sh` script stands in for the command (#940 twins it with the Rust fake).
+#[cfg(unix)]
 #[test]
 fn a_deadline_kills_the_whole_process_group() {
     let dir = tempfile::tempdir().unwrap();
@@ -124,6 +126,8 @@ fn a_deadline_kills_the_whole_process_group() {
     assert!(gone, "the helper {helper} outlived the deadline");
 }
 
+// Unix only: an `sh` script stands in for the command (#940 twins it with the Rust fake).
+#[cfg(unix)]
 #[test]
 fn a_helper_that_outlives_the_command_cannot_hold_the_run_past_its_deadline() {
     let started = Instant::now();
@@ -134,6 +138,8 @@ fn a_helper_that_outlives_the_command_cannot_hold_the_run_past_its_deadline() {
     assert!(started.elapsed() < Duration::from_secs(10));
 }
 
+// Unix only: an `sh` script stands in for the command (#940 twins it with the Rust fake).
+#[cfg(unix)]
 #[test]
 fn a_run_given_up_ends_at_once_as_timed_out() {
     let started = Instant::now();
@@ -144,6 +150,8 @@ fn a_run_given_up_ends_at_once_as_timed_out() {
     assert!(started.elapsed() < Duration::from_secs(10));
 }
 
+// Unix only: an `sh` script stands in for the command (#940 twins it with the Rust fake).
+#[cfg(unix)]
 #[test]
 fn a_run_given_up_while_a_helper_holds_its_output_ends_before_its_deadline() {
     let started = Instant::now();
@@ -168,6 +176,8 @@ fn a_program_that_is_not_there_failed_to_start() {
     assert!(said.starts_with("did not start: "), "{said}");
 }
 
+// Unix only: an `sh` script stands in for the command (#940 twins it with the Rust fake).
+#[cfg(unix)]
 #[test]
 fn a_run_past_its_deadline_timed_out() {
     let limit = Duration::from_millis(200);
@@ -181,6 +191,8 @@ fn a_run_past_its_deadline_timed_out() {
     assert_eq!(ended.unwrap_err().to_string(), "ran past 200ms");
 }
 
+// Unix only: an `sh` script stands in for the command (#940 twins it with the Rust fake).
+#[cfg(unix)]
 #[test]
 fn a_non_zero_exit_failed_with_its_status_and_what_it_printed() {
     let ended = run_until(
@@ -197,6 +209,8 @@ fn a_non_zero_exit_failed_with_its_status_and_what_it_printed() {
     assert_eq!(ended.unwrap_err().to_string(), "the reason");
 }
 
+// Unix only: an `sh` script stands in for the command (#940 twins it with the Rust fake).
+#[cfg(unix)]
 #[test]
 fn a_silent_non_zero_exit_says_its_status() {
     let ended = run_until(&mut sh("exit 3"), AMPLE);
@@ -204,6 +218,8 @@ fn a_silent_non_zero_exit_says_its_status() {
     assert_eq!(ended.unwrap_err().to_string(), "exit status: 3");
 }
 
+// Unix only: an `sh` script stands in for the command (#940 twins it with the Rust fake).
+#[cfg(unix)]
 #[test]
 fn a_zero_exit_gives_both_streams_however_much_they_hold() {
     // More than a pipe holds on each stream: neither stalls the other.
@@ -215,6 +231,7 @@ fn a_zero_exit_gives_both_streams_however_much_they_hold() {
 }
 
 /// `sh -c script` with both streams in `log`.
+#[cfg(unix)]
 fn logged(script: &str, log: &Path) -> Command {
     let out = std::fs::File::create(log).unwrap();
     let mut command = sh(script);
@@ -223,6 +240,7 @@ fn logged(script: &str, log: &Path) -> Command {
 }
 
 /// Whether process `pid` is gone within two seconds: a killed process is gone once its parent reaps it.
+#[cfg(unix)]
 fn goes(pid: &str) -> bool {
     (0..200).any(|_| {
         std::thread::sleep(Duration::from_millis(10));
@@ -230,6 +248,8 @@ fn goes(pid: &str) -> bool {
     })
 }
 
+// Unix only: logged runs are refused on Windows (#936), and it starts `sh`.
+#[cfg(unix)]
 #[test]
 fn a_logged_run_gives_its_exit_status_and_leaves_its_output_in_the_file() {
     let dir = tempfile::tempdir().unwrap();
@@ -245,6 +265,8 @@ fn a_logged_run_gives_its_exit_status_and_leaves_its_output_in_the_file() {
     assert_eq!(std::fs::read_to_string(&log).unwrap(), "said\nwhy\n");
 }
 
+// Unix only: logged runs are refused on Windows (#936), and it starts `sh`.
+#[cfg(unix)]
 #[test]
 fn a_logged_run_past_its_deadline_leaves_no_process_behind() {
     let dir = tempfile::tempdir().unwrap();
@@ -268,6 +290,8 @@ fn a_logged_run_past_its_deadline_leaves_no_process_behind() {
     );
 }
 
+// Unix only: logged runs are refused on Windows (#936), and it starts `sh`.
+#[cfg(unix)]
 #[test]
 fn a_logged_run_given_up_ends_at_once_and_leaves_no_process_behind() {
     let dir = tempfile::tempdir().unwrap();
@@ -288,6 +312,8 @@ fn a_logged_run_given_up_ends_at_once_and_leaves_no_process_behind() {
     assert!(goes(helper.trim()), "the helper {helper} outlived the run");
 }
 
+// Unix only: logged runs are refused on Windows (#936), and it starts `sh`.
+#[cfg(unix)]
 #[test]
 fn a_helper_a_logged_run_left_behind_is_killed_when_it_exits() {
     let dir = tempfile::tempdir().unwrap();
@@ -309,6 +335,8 @@ fn a_helper_a_logged_run_left_behind_is_killed_when_it_exits() {
 
 /// A logged run's caller is told the child's id at its start, while it runs as the leader of its own group, so a caller
 /// killed before the child ends has left a record of the group to kill (#910).
+// Unix only: logged runs are refused on Windows (#936), and it reads process groups.
+#[cfg(unix)]
 #[test]
 fn a_logged_run_tells_its_childs_id_while_it_leads_its_own_group() {
     let dir = tempfile::tempdir().unwrap();

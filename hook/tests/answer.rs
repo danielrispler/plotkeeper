@@ -5,7 +5,6 @@ use crate::common::{feed, scratch as scratch_home};
 use serde_json::{Value, json};
 use std::{
     fs,
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -55,6 +54,7 @@ fn serve(home: &Path, pid: u32) {
 }
 
 /// A pid no process has any more.
+#[cfg(unix)]
 fn dead_pid() -> u32 {
     let gone = Command::new("true").spawn().unwrap();
     let dead = gone.id();
@@ -116,6 +116,7 @@ fn kinds() -> [(&'static str, Value, Value); 3] {
 }
 
 /// What the hook prints once the card answers `payload` with `answer`, its nonce added.
+#[cfg(unix)]
 fn answered(name: &str, payload: &Value, answer: Value) -> String {
     let home = scratch(name);
     watch(&home, SESSION, std::process::id(), 0);
@@ -131,6 +132,7 @@ fn answered(name: &str, payload: &Value, answer: Value) -> String {
     out
 }
 
+#[cfg(unix)]
 fn decided(name: &str, payload: &Value, answer: Value) -> Value {
     serde_json::from_str(&answered(name, payload, answer)).unwrap()
 }
@@ -165,8 +167,11 @@ fn asks(home: &Path) -> Vec<Value> {
         })
         .filter_map(|path| {
             let text = fs::read_to_string(&path).ok()?;
+            #[cfg(unix)]
             assert_eq!(
-                fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+                std::os::unix::fs::PermissionsExt::mode(
+                    &fs::metadata(&path).unwrap().permissions()
+                ) & 0o777,
                 0o600
             );
             serde_json::from_str(&text).ok()
@@ -177,6 +182,7 @@ fn asks(home: &Path) -> Vec<Value> {
 }
 
 /// The session's first `n` requests the hook leaves for the studio, once they appear.
+#[cfg(unix)]
 fn requests(home: &Path, n: usize) -> Vec<Value> {
     let until = Instant::now() + PROMPTLY;
     while Instant::now() < until {
@@ -190,17 +196,20 @@ fn requests(home: &Path, n: usize) -> Vec<Value> {
 }
 
 /// The request the hook leaves for the studio, once it appears.
+#[cfg(unix)]
 fn request(home: &Path) -> Value {
     requests(home, 1).remove(0)
 }
 
 /// The studio's answer, to the request whose nonce it echoes.
+#[cfg(unix)]
 fn reply(home: &Path, answer: Value) {
     let nonce = answer["nonce"].as_str().unwrap();
     answer::write_private(&answer::answer_file(&data(home), SESSION, nonce), &answer).unwrap();
 }
 
 /// The event log's lines.
+#[cfg(unix)]
 fn logged(home: &Path) -> Vec<Value> {
     let text = fs::read_to_string(studio_hook::event_log(home)).unwrap_or_default();
     text.lines()
@@ -208,6 +217,8 @@ fn logged(home: &Path) -> Vec<Value> {
         .collect()
 }
 
+// Unix only: the answer hook answers nothing on Windows until #946 builds the answer file's checks.
+#[cfg(unix)]
 #[test]
 fn an_answer_allows_the_call_with_the_questions_and_each_chosen_label() {
     let home = scratch("answer");
@@ -234,6 +245,7 @@ fn an_answer_allows_the_call_with_the_questions_and_each_chosen_label() {
 }
 
 /// What happens while a plan waits, in `a_plan_at_its_permission_request_waits_in_the_background`.
+#[cfg(unix)]
 enum Then {
     /// Nothing: the hook is expected not to wait at all.
     Nothing,
@@ -251,9 +263,11 @@ enum Then {
 
 /// One case of `a_plan_at_its_permission_request_waits_in_the_background`: its name, the server's pid in its running
 /// file, if any, what happens, the hook's output and the reason of the `StudioWaitEnded` line it appends, if any.
+#[cfg(unix)]
 type PlanCase = (&'static str, Option<u32>, Then, Value, Option<&'static str>);
 
 /// The cases of `a_plan_at_its_permission_request_waits_in_the_background`.
+#[cfg(unix)]
 fn plan_cases() -> [PlanCase; 9] {
     let me = std::process::id();
     let input = planned()["tool_input"].clone();
@@ -330,6 +344,8 @@ fn plan_cases() -> [PlanCase; 9] {
 
 /// #892: a plan waits at its permission request whenever plotkeeper's server runs, whether or not the page shows its
 /// session, until the card answers it, its ask goes, its deadline passes or the server stops.
+// Unix only: the answer hook answers nothing on Windows until #946 builds the answer file's checks.
+#[cfg(unix)]
 #[test]
 fn a_plan_at_its_permission_request_waits_in_the_background() {
     let input = planned()["tool_input"].clone();
@@ -371,6 +387,7 @@ fn a_plan_at_its_permission_request_waits_in_the_background() {
 
 /// Runs the hook on `planned()` in `home` while `then` happens: what it printed (`null` for nothing) and how long it
 /// took.
+#[cfg(unix)]
 fn plan_waits(home: &Path, case: &str, then: Then) -> (Value, Duration) {
     let timeout = if matches!(then, Then::Deadline) {
         300
@@ -415,6 +432,8 @@ fn plan_waits(home: &Path, case: &str, then: Then) -> (Value, Duration) {
     (printed, took)
 }
 
+// Unix only: the answer hook answers nothing on Windows until #946 builds the answer file's checks.
+#[cfg(unix)]
 #[test]
 fn an_allowed_and_a_denied_permission_each_give_their_decision() {
     let allowed = decided("perm-allow", &permission(), json!({ "decision": "allow" }));
@@ -434,6 +453,8 @@ fn an_allowed_and_a_denied_permission_each_give_their_decision() {
     assert!(message.contains("plotkeeper card"), "{message}");
 }
 
+// Unix only: the answer hook answers nothing on Windows until #946 builds the answer file's checks.
+#[cfg(unix)]
 #[test]
 fn an_answer_that_does_not_fit_its_call_gives_no_decision() {
     let cases = [
@@ -471,6 +492,8 @@ fn an_answer_that_does_not_fit_its_call_gives_no_decision() {
     }
 }
 
+// Unix only: the answer hook answers nothing on Windows until #946 builds the answer file's checks.
+#[cfg(unix)]
 #[test]
 fn a_card_answer_goes_in_the_event_log_and_a_terminal_one_does_not() {
     let home = scratch("logged");
@@ -506,6 +529,8 @@ fn a_card_answer_goes_in_the_event_log_and_a_terminal_one_does_not() {
 
 /// Other tools keep today's rule (#892, D5): a permission waits only while the page shows its session, even while the
 /// server runs.
+// Unix only: it makes a dead pid with `true`, and on Windows every pid counts as alive until #948.
+#[cfg(unix)]
 #[test]
 fn a_permission_with_nobody_watching_or_a_stale_watching_file_returns_at_once() {
     let home = scratch("stale");
@@ -536,6 +561,8 @@ fn a_permission_with_nobody_watching_or_a_stale_watching_file_returns_at_once() 
     fs::remove_dir_all(&home).ok();
 }
 
+// Unix only: the answer hook answers nothing on Windows until #946 builds the answer file's checks.
+#[cfg(unix)]
 #[test]
 fn a_timeout_or_answer_in_the_terminal_returns_no_decision() {
     let home = scratch("terminal");
@@ -564,6 +591,8 @@ fn a_timeout_or_answer_in_the_terminal_returns_no_decision() {
     fs::remove_dir_all(&home).ok();
 }
 
+// Unix only: the answer hook answers nothing on Windows until #946 builds the answer file's checks.
+#[cfg(unix)]
 #[test]
 fn an_answer_with_a_wrong_nonce_or_open_to_others_is_refused() {
     let home = scratch("nonce");
@@ -588,7 +617,7 @@ fn an_answer_with_a_wrong_nonce_or_open_to_others_is_refused() {
         open["nonce"] = ask["nonce"].clone();
         let temp = path.with_extension("open");
         fs::write(&temp, open.to_string()).unwrap();
-        fs::set_permissions(&temp, fs::Permissions::from_mode(0o644)).unwrap();
+        fs::set_permissions(&temp, std::os::unix::fs::PermissionsExt::from_mode(0o644)).unwrap();
         fs::rename(&temp, &path).unwrap();
         removed(&path, kind);
 
@@ -609,6 +638,7 @@ fn an_answer_with_a_wrong_nonce_or_open_to_others_is_refused() {
 }
 
 /// Waits until the hook has removed the answer file `path`, a link included.
+#[cfg(unix)]
 fn removed(path: &Path, kind: &str) {
     let until = Instant::now() + PROMPTLY;
     while path.symlink_metadata().is_ok() {
@@ -618,11 +648,14 @@ fn removed(path: &Path, kind: &str) {
 }
 
 /// The card's answer that decides `payload`, as `kinds` gives it.
+#[cfg(unix)]
 fn answer_with(payload: &Value) -> Value {
     let (_, _, answer) = kinds().into_iter().find(|(_, p, _)| p == payload).unwrap();
     answer
 }
 
+// Unix only: the answer hook answers nothing on Windows until #946 builds the answer file's checks.
+#[cfg(unix)]
 #[test]
 fn a_request_names_the_agent_that_asks_so_the_studio_can_tell_whose_card_it_is() {
     let home = scratch("agent");
@@ -657,7 +690,13 @@ fn other_calls_pass_through_at_once() {
     bash["tool_name"] = "Bash".into();
     let mut notice = permission();
     notice["hook_event_name"] = "Notification".into();
-    for payload in [bash, at_start(planned()), at_start(asked()), notice] {
+    let mut payloads = vec![bash, at_start(planned()), at_start(asked()), notice];
+    // On Windows the answer hook answers nothing until #946 builds the answer file's checks, so Claude Code asks in its
+    // terminal: every permission request passes at once too.
+    if cfg!(windows) {
+        payloads.extend(kinds().map(|(_, payload, _)| payload));
+    }
+    for payload in payloads {
         let since = Instant::now();
         let (out, took) = finish(start(&home, WAIT_MS, &payload), since);
         assert_eq!(out, "", "{payload}");

@@ -50,7 +50,6 @@ use std::{
     ffi::OsStr,
     fs,
     io::{BufRead, Write},
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
@@ -265,7 +264,20 @@ fn write_whole(file: &Path, text: impl AsRef<[u8]>) -> std::io::Result<()> {
 fn on_path(name: &str, path: Option<&OsStr>) -> Option<PathBuf> {
     std::env::split_paths(path?)
         .map(|dir| dir.join(name))
-        .find(|p| fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0))
+        .find(|p| fs::metadata(p).is_ok_and(|m| m.is_file() && executable(&m)))
+}
+
+/// Whether a file's mode lets someone run it.
+#[cfg(unix)]
+fn executable(meta: &fs::Metadata) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    meta.permissions().mode() & 0o111 != 0
+}
+
+/// Any file on Windows, which has no mode: the interim arm until #943 finds programs with `PATHEXT` (#942).
+#[cfg(windows)]
+fn executable(_meta: &fs::Metadata) -> bool {
+    true
 }
 
 /// Runs `program` with `args`, with no input; its stderr is the error.

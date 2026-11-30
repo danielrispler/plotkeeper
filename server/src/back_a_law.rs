@@ -1386,14 +1386,16 @@ fn prove(
     asked: &Asked,
     checks: &[String],
 ) -> Result<(String, Proof), String> {
-    use std::os::unix::fs::DirBuilderExt;
     if checks.is_empty() {
         return Err("Set this project's checks: the patch could not be proven".into());
     }
     // A folder a past proof left; the `create` below fails if it stayed.
     fs::remove_dir_all(&sandbox.tmp).ok();
-    fs::DirBuilder::new()
-        .mode(0o700)
+    let folder = &mut fs::DirBuilder::new();
+    // No proof runs on Windows, where background runs are refused (#936).
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(folder, 0o700);
+    folder
         .create(&sandbox.tmp)
         .map_err(|e| format!("the proof's temp folder: {e}"))?;
     let proved = prove_in(sandbox, dir, clone, asked, checks);

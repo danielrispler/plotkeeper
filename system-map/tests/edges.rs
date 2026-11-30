@@ -503,6 +503,8 @@ fn unresolvable_rust_paths_are_skipped_without_a_problem() {
     assert_eq!(found, Vec::<String>::new());
 }
 
+// Unix only: it makes a symlink, which on Windows needs a privilege and which Git for Windows checks out as a file by default.
+#[cfg(unix)]
 #[test]
 fn a_mod_line_naming_a_deleted_or_symlinked_module_file_still_pairs_and_does_not_panic() {
     for symlink in [false, true] {

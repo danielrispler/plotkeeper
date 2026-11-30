@@ -3,7 +3,6 @@
 use std::{
     fs,
     io::{self, Write},
-    os::unix::fs::PermissionsExt,
     path::Path,
 };
 use studio_hook::HOOK_BINARIES;
@@ -53,7 +52,11 @@ fn replace(bytes: &[u8], copy: &Path) -> io::Result<()> {
     let mut file = tempfile::NamedTempFile::new_in(folder)?;
     file.write_all(bytes)?;
     file.as_file().sync_all()?;
-    fs::set_permissions(file.path(), fs::Permissions::from_mode(0o755))?;
+    #[cfg(unix)]
+    fs::set_permissions(
+        file.path(),
+        std::os::unix::fs::PermissionsExt::from_mode(0o755),
+    )?;
     file.persist(copy).map_err(|e| e.error)?;
     Ok(())
 }

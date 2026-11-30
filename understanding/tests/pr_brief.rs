@@ -1467,6 +1467,8 @@ fn a_briefs_facts_with_a_nul_byte_still_spawn() {
 
 // The brief effort covers the brief and catch-up writer and its retry only: pre-flight and the law draft call plain
 // `write`, which runs at `claude`'s own effort (#443 review).
+// Unix only: its stand-in `claude` is a `#!/bin/sh` script (Phase 2 moves it to the Rust fake).
+#[cfg(unix)]
 #[test]
 fn a_plain_write_runs_at_claudes_own_effort_whatever_the_brief_effort() {
     use std::os::unix::fs::PermissionsExt;

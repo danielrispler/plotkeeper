@@ -2029,9 +2029,13 @@ mod tests {
     /// this build does not read changes nothing (`server/tests/map_draft.rs` follows a stub `gh` through the others).
     #[test]
     fn a_pending_prs_lookup_reads_merged_closed_and_open_and_nothing_else() {
-        use std::os::unix::process::ExitStatusExt as _;
+        #[cfg(unix)]
+        let exit = |code: i32| std::os::unix::process::ExitStatusExt::from_raw(code << 8);
+        #[cfg(windows)]
+        let exit =
+            |code: i32| std::os::windows::process::ExitStatusExt::from_raw(code.cast_unsigned());
         let said = |code: i32, stdout: &str| Output {
-            status: std::process::ExitStatus::from_raw(code << 8),
+            status: exit(code),
             stdout: stdout.as_bytes().to_vec(),
             stderr: Vec::new(),
         };

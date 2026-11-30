@@ -337,6 +337,8 @@ fn a_cursor_shell_call_touches_the_folder_it_ran_in() {
 
 /// Codex's, Cursor's, Qwen Code's and Cline's entries give the hook 5 seconds, and one `git` call may take 20:
 /// a turn's trees that take too long are left out, and the line is still logged in time.
+// Unix only: its hanging `git` is a `#!/bin/sh` fake on a `:`-joined PATH, and these agents are Phase 2's on Windows.
+#[cfg(unix)]
 #[test]
 fn a_hook_agents_line_is_logged_in_time_when_git_hangs() {
     for agent in ["cursor", "qwen", "cline", "copilot"] {
@@ -395,6 +397,8 @@ fn a_hook_agents_line_is_logged_in_time_when_git_hangs() {
 /// A turn's start trees that finish past the budget, while the line waits for the log's lock, are
 /// not kept for a line logged without them: the turn's next touch of the worktree records its start
 /// tree, so its end tree has a start to go with (#426 review).
+// Unix only: its hanging `git` is a `#!/bin/sh` fake on a `:`-joined PATH, and these agents are Phase 2's on Windows.
+#[cfg(unix)]
 #[test]
 fn a_cursor_prompts_late_trees_leave_the_worktrees_start_to_its_next_touch() {
     let base = std::env::temp_dir().join(format!("studio-cursor-late-{}", std::process::id()));

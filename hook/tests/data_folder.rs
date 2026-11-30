@@ -1,9 +1,23 @@
-//! Where the data and runs folders are: on macOS under `Library/`, on Linux following XDG (#700).
+//! Where the data and runs folders are: on macOS under `Library/`, on Linux following XDG (#700), on Windows under
+//! `AppData\Local` (#936).
 #[cfg(target_os = "linux")]
 use crate::common::{feed, hook, scratch};
 #[cfg(target_os = "linux")]
 use std::fs;
 use std::path::Path;
+
+#[cfg(windows)]
+#[test]
+fn on_windows_the_data_and_runs_folders_are_in_appdata_local() {
+    assert_eq!(
+        studio_hook::data_dir(Path::new(r"C:\h")),
+        Path::new(r"C:\h\AppData\Local\plotkeeper")
+    );
+    assert_eq!(
+        studio_hook::runs_dir(Path::new(r"C:\h")),
+        Path::new(r"C:\h\AppData\Local\plotkeeper\runs")
+    );
+}
 
 #[cfg(target_os = "macos")]
 #[test]
