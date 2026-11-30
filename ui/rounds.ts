@@ -146,7 +146,7 @@ function recommendedOption(question: RoundQuestion): number {
 }
 const cut = (words: string[], n: number) => words.slice(0, n).join(" ") + (words.length > n ? "…" : "");
 /** The question's rows: its options, the recommended one marked; a recommendation no option holds is a row of its own, first. */
-export function rowsOf(question: RoundQuestion): Row[] {
+function rowsOf(question: RoundQuestion): Row[] {
   const recommended = recommendedOption(question);
   const rows = question.options.map(
     (option, i): Row => ({ ...option, pick: i === recommended ? { kind: "recommended" } : { kind: "option", option: i }, recommended: i === recommended }),
@@ -563,7 +563,7 @@ function send(round: Round, form: Form, session: Session) {
 // ---- The message by its headings, while the round is read or once it failed (Q28)
 
 /** The message split by its own Markdown headings: what comes before the first, then each heading's section; none outside code. */
-export function sectionsOf(message: string): { lead: string; sections: { title: string; body: string }[] } {
+function sectionsOf(message: string): { lead: string; sections: { title: string; body: string }[] } {
   const sections: { title: string; body: string[] }[] = [];
   const lead: string[] = [];
   let fence = false;
