@@ -1,15 +1,27 @@
 // The PR panel's sections (spec #957, ticket #961), as pure logic: what `pr-panel.ts` draws in the left panel for one PR, from `pr_panel`'s
 // answer, the stored brief (`pr_brief_stored`, read without writing) and its Ratify rows (`pr_ratify`). The panel draws what this returns
-// and holds no logic of its own.
+// and holds no logic of its own. While no current brief is stored (#962) it says why: being written, failed, behind its PR's head, needing
+// `claude`, or none; a stale brief's chapters stay readable, played as stored.
 
 import { type AlsoRow, alsoRows } from "./map-brief-model.js";
 import { counted } from "./map-model.js";
 import { statusWords } from "./ratify.js";
-import type { BriefView, MapCounts, PrPanel, RatifyRow } from "./types.js";
+import type { BriefInfo, BriefView, MapCounts, PrPanel, RatifyRow, ReadyPr } from "./types.js";
 
 /** What the brief plays now, when it is this PR's: a chapter of the full brief, or of the "Since you read" story (`since`). */
 export type PrPlaying = { chapter: number; since: boolean } | null;
-export type PrPanelInput = { panel: PrPanel; brief: BriefView | null; rows: RatifyRow[]; playing: PrPlaying; nameOf: (id: string) => string };
+/**
+ * `info`: the ready PR's brief info in the map's state, null once merged or gone; `briefs`: whether `claude` writes briefs; `asking`: the
+ * panel asked for a write that the map's state does not show yet.
+ */
+export type PrPanelInput = {
+  panel: PrPanel; brief: BriefView | null; rows: RatifyRow[]; playing: PrPlaying; nameOf: (id: string) => string; info: BriefInfo | null; briefs: boolean; asking: boolean;
+};
+/**
+ * Why there is no current brief to read: `writing` shows the waiting card, its words the stage; `failed` offers Try again; `behind` marks a
+ * stale brief that cannot be rewritten without `claude`; `needs-claude` and `none` say why there is none. Null with a current brief.
+ */
+type PrWait = { kind: "writing" | "failed" | "behind" | "needs-claude" | "none"; line: string } | null;
 
 /** A chapter of the stored brief: its step count, the parts its steps light by name, whether it was read at the brief's head, and whether it plays. */
 type ChapterRow = { index: number; title: string; steps: string; lights: string; read: boolean; playing: boolean };
@@ -31,6 +43,9 @@ export type PrPanelView = {
   // Also touched: a newer brief's groups by kind, an older brief's writer lines.
   also: { groups: AlsoRow[]; lines: string[] };
   files: { total: string; rows: FileRow[] };
+  wait: PrWait;
+  // The chapters play the stored brief as it is, with no write: it is of an older push than the PR's head.
+  stored: boolean;
 };
 
 const short = (commit: string) => commit.slice(0, 7);
@@ -52,7 +67,28 @@ function mapLine(counts: MapCounts | null): string {
 
 const linesOf = (added: number | null, removed: number | null) => (added === null || removed === null ? "binary" : `+${added} −${removed}`);
 
-export function prPanelView({ panel, brief, rows, playing, nameOf }: PrPanelInput): PrPanelView {
+/** PR `number`'s brief info among the ready PRs: an open PR the server has said nothing of has none stored and none being written. */
+export function briefInfoOf(ready: ReadyPr[], number: number): BriefInfo | null {
+  const pr = ready.find((each) => each.number === number);
+  return pr ? (pr.brief ?? { stale: false, writing: false, chapters: [], quiet: false }) : null;
+}
+
+/** Opening the panel writes the brief: an open PR's with none stored, a failed write or a stale brief, with `claude` to write it. */
+export const writesOnOpen = (info: BriefInfo | null, briefs: boolean): boolean =>
+  briefs && !!info && !info.quiet && !info.writing && (info.chapters.length === 0 || info.stale || !!info.failed);
+
+function waitOf(info: BriefInfo | null, briefs: boolean, asking: boolean, stored: boolean): PrWait {
+  const stale = stored && !!info?.stale;
+  if (briefs && (asking || info?.writing)) return { kind: "writing", line: stale ? "Writing the brief again for the newest push…" : "Writing the brief…" };
+  if (briefs && info?.failed) return { kind: "failed", line: stale ? "The brief could not be written for the newest push; the one below is of an older push." : "The brief could not be written." };
+  if (stale) return { kind: "behind", line: briefs ? "This brief is of an older push." : "This brief is of an older push; PR briefs need Claude to write it again." };
+  if (stored) return null;
+  if (info?.quiet) return { kind: "none", line: "Nothing you track changed in this PR, so it has no brief." };
+  if (info && !briefs) return { kind: "needs-claude", line: "PR briefs need Claude: they are written by `claude`, which was not found." };
+  return { kind: "none", line: "No brief is stored for this PR." };
+}
+
+export function prPanelView({ panel, brief, rows, playing, nameOf, info, briefs, asking }: PrPanelInput): PrPanelView {
   const header = { number: panel.number, title: panel.title, line: panel.merged ? `merged · ${short(panel.head)}` : `${panel.branch ?? ""} · head ${short(panel.head)}`, merged: panel.merged };
   const whatsNew = panel.since_chapters.map((title, index) => ({ index, title, playing: !!playing?.since && playing.chapter === index }));
   // Reads count at the stored brief's head only: `pr_panel` keeps them for the latest stored brief, the one read here.
@@ -87,5 +123,7 @@ export function prPanelView({ panel, brief, rows, playing, nameOf }: PrPanelInpu
     decisions,
     also,
     files,
+    wait: waitOf(info, briefs, asking, brief !== null),
+    stored: brief !== null && !!info?.stale,
   };
 }

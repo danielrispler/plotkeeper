@@ -1275,3 +1275,38 @@ export const mapPrPanelPlaying = (): Fixture =>
       await (await import("./pr-panel.js")).openPrPanel("/w/plotkeeper", 955, 2);
       await wait(800);
       if (card.hidden) log("snap:fail openPrPanel with a chapter did not play it");`, 9000);
+/**
+ * The PR panel while its brief is written (#962): opening #955 with no brief stored writes it, and the chapters section shows the waiting
+ * card, its files and Map changes beside it; no step card opens. `mapPrPanelRewriting`: a stale brief being written again for a newer
+ * push, its chapters readable beside the card.
+ */
+const mapPrPanelWritingOf = (stale: boolean): Fixture =>
+  mapOpened(`
+      const calm = document.createElement("style");
+      calm.textContent = "*, *::before, *::after { transition: none !important; animation: none !important; }";
+      document.head.append(calm);
+      await (await import("./pr-panel.js")).openPrPanel("/w/plotkeeper", 955);
+      await wait(500);
+      const panel = document.getElementById("map-panel");
+      if (panel.hidden || document.body.dataset.panel !== "pr") return log("snap:fail the PR panel did not open");
+      const card = document.querySelector(".pr-chapters .brief-writing");
+      if (!card || card.getAttribute("role") !== "status") return log("snap:fail the chapters section has no waiting card");
+      if (card.querySelector("progress")?.getAttribute("aria-label") !== "Writing the brief") log("snap:fail the waiting card's bar is not named");
+      const stage = card.querySelector(".brief-writing-stage")?.textContent;
+      if (stage !== ${JSON.stringify(stale ? "Writing the brief again for the newest push…" : "Writing the brief…")}) log("snap:fail the stage: " + stage);
+      if (!document.getElementById("map-brief").hidden) log("snap:fail a step card opened while the brief is written");
+      const rows = document.querySelectorAll(".pr-chapters .pr-row").length;
+      if (rows !== ${stale ? 3 : 0}) log("snap:fail the chapters beside the card: " + rows);
+      if (document.querySelectorAll(".pr-files .pr-file .path-link").length !== 7) log("snap:fail All files lists every file");
+      if (document.querySelector(".pr-map .pr-line")?.textContent !== "3 parts edited, 1 link added") log("snap:fail the Map changes line");
+      if (!document.querySelector(".pr-wait + .explain")) log("snap:fail the waiting card has no explanation line");
+      log("pr panel writing ok");`, {
+    map_state: mapState({ fog: { shell: "thick", window: "thin" }, ready: [{ number: 955, title: "Studio: Windows prep, platform-neutral pieces (#937)", head: prHead, branch: "issue-937-windows-prep", brief: stale ? { stale: true, writing: true, asked: true, chapters: prStored().brief.brief.chapters.map((c) => c.title), chapters_read: [0], quiet: false } : null }] }),
+    pr_panel: { ...prAnswer(), since_chapters: [], ...(stale ? { brief_head: "0ld0ld0".padEnd(40, "0"), chapters_read: [0] } : { brief_head: null, chapters_read: [] }) },
+    pr_brief_stored: stale ? { ...prStored(), brief: { ...prStored().brief, head: "0ld0ld0".padEnd(40, "0") } } : null,
+    pr_brief: { writing: true },
+    pr_ratify: prRows(),
+    snapDone: "pr panel writing ok",
+  });
+export const mapPrPanelWriting = (): Fixture => mapPrPanelWritingOf(false);
+export const mapPrPanelRewriting = (): Fixture => mapPrPanelWritingOf(true);
