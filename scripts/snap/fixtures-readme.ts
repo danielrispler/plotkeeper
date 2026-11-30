@@ -112,6 +112,9 @@ const readmeSpotlit = (): Fixture => {
     map_place: spotPlace,
     turn_summary: { __by: "id", values: Object.fromEntries(["t1", "t2", "t3"].map((id) => [id, { summary: { summary: spotHeadline, headline: spotHeadline, lines: spotLines } }])) },
     select: { __by: "id", values: Object.fromEntries(sessions.map((s) => [s.id, { session: s, agent: null }])) },
+    // Context mode (#977): the session's Goal over its Now line, and its issue as a link in the header.
+    cards: { brief: null, goal: "Let a reader close a zone of the map to one plate and open it in place.", answers: [], open: [], design: [], decisions: [], risk_notes: [], decision_notes: [] },
+    issue_title: { title: "Map: zones a reader can close and open", url: "https://github.com/danielrispler/plotkeeper/issues/834" },
   });
   return { ...page, sessions, selected: { session: zones, agent: null } };
 };
