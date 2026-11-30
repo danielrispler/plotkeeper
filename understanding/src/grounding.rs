@@ -188,10 +188,25 @@ pub(crate) fn bare(text: &str) -> String {
         .collect()
 }
 
-/// Whether `quote` is in `message`, a text made `bare`, once it is made bare too; an empty quote is in nothing.
+/// Whether `quote` is in `message`, a text made `bare`: each of its sentences, made bare too, is somewhere in it. A writer
+/// quotes a question's heading with its asking sentence further down, and drops the `:` after a bold heading; each
+/// sentence is still the agent's own words (#973's run on the 44 turns of #931). An empty quote is in nothing.
 pub(crate) fn quoted(quote: &str, message: &str) -> bool {
-    let quote = bare(quote);
-    !quote.is_empty() && message.contains(&quote)
+    // Without its markdown marks, which `bare` drops anyway, so `live?** Which` ends a sentence.
+    let chars: Vec<char> = quote.chars().filter(|c| !"*_`|".contains(*c)).collect();
+    // A sentence ends at a `.`, `?` or `!` that whitespace follows.
+    let ends =
+        |i: usize| ".?!".contains(chars[i]) && chars.get(i + 1).is_some_and(|c| c.is_whitespace());
+    let mut sentences = Vec::new();
+    let mut from = 0;
+    for i in 0..chars.len() {
+        if ends(i) || i + 1 == chars.len() {
+            sentences.push(bare(&chars[from..=i].iter().collect::<String>()));
+            from = i + 1;
+        }
+    }
+    sentences.retain(|s| !s.is_empty());
+    !sentences.is_empty() && sentences.iter().all(|sentence| message.contains(sentence))
 }
 
 /// How many words `text` has.

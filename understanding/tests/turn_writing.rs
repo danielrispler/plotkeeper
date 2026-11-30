@@ -1361,7 +1361,7 @@ fn a_rounds_quotes_are_checked_against_the_reply_and_a_reply_with_no_round_fails
     let as_written = "Where do rounds live?";
     let recommended = "Recommended: (a), so one switch turns both off.";
     type Check = fn(&Round);
-    let rows: [(&str, String, Check, bool); 6] = [
+    let rows: [(&str, String, Check, bool); 7] = [
         (
             "a made-up option is dropped alone",
             json!({"questions": [q6(as_written),
@@ -1398,6 +1398,16 @@ fn a_rounds_quotes_are_checked_against_the_reply_and_a_reply_with_no_round_fails
         (
             "a quote that differs by bold and a line break passes",
             json!({"questions": [q6("Q6 - Where do rounds live? In the store, per session?"), q7(recommended, None)]})
+                .to_string(),
+            |round| {
+                assert!(round.questions.iter().all(|q| !q.terminal));
+                assert!(round.accept_all);
+            },
+            true,
+        ),
+        (
+            "a quote of the reply's own sentences, from two places, passes",
+            json!({"questions": [q6("**Q6 - Where do rounds live?** Which do you pick?"), q7(recommended, None)]})
                 .to_string(),
             |round| {
                 assert!(round.questions.iter().all(|q| !q.terminal));
