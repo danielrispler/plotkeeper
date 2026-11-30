@@ -322,8 +322,7 @@ fn turn_time(turn: &str) -> u64 {
 }
 
 /// Reads each open round of `session` in `store` against the first prompt of Daniel's after its turn, when one has come.
-pub(crate) fn read_prompts(store: &Mutex<CardStore>, session: &Session) -> Result<(), String> {
-    let mut store = store.lock().unwrap();
+pub(crate) fn read_prompts(store: &mut CardStore, session: &Session) -> Result<(), String> {
     let rounds = store.rounds(&session.agent.id).iter();
     let open: Vec<Round> = rounds
         .filter(|r| r.status == RoundStatus::Open)

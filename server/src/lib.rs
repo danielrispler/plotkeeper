@@ -755,8 +755,9 @@ pub fn round_reply(
     turn: &str,
     form: &FormAnswers,
 ) -> Result<String, String> {
-    let cards = app.cards();
-    let round = (cards.rounds(session).iter()).find(|r| r.turn == turn);
+    let round = (app.cards().rounds(session).iter())
+        .find(|r| r.turn == turn)
+        .cloned();
     round.ok_or("No such round")?.reply(form)
 }
 
@@ -789,14 +790,22 @@ pub fn round_send(
     match switchboard::send(app, session.clone(), &reply) {
         Ok(()) => answer_by_form(&mut app.cards(), &session, turn, form),
         Err(e) => {
-            let mut cards = app.cards();
-            let open = (cards.rounds(&session).iter())
-                .any(|r| r.turn == turn && r.status == RoundStatus::Open);
-            if let Some(before) = before.filter(|_| open) {
-                unsaved(cards.put_round(before));
+            if let Some(before) = before {
+                unsaved(put_back(&mut app.cards(), before));
             }
             Err(e)
         }
+    }
+}
+
+/// Keeps `before` in place of its round while that is still open: a failed send's round, as it was.
+fn put_back(cards: &mut CardStore, before: Round) -> io::Result<()> {
+    let open = (cards.rounds(&before.session_id).iter())
+        .any(|r| r.turn == before.turn && r.status == RoundStatus::Open);
+    if open {
+        cards.put_round(before)
+    } else {
+        Ok(())
     }
 }
 

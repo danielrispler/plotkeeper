@@ -417,7 +417,7 @@ impl State {
     /// Reads session `id`'s open rounds against Daniel's prompts after them.
     fn read_prompts(&self, id: &str) {
         if let Some(session) = self.present(id)
-            && let Err(e) = read_prompts(&self.store, &session)
+            && let Err(e) = read_prompts(&mut self.store.lock().unwrap(), &session)
         {
             self.effects.log(e);
         }
