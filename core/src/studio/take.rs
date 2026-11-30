@@ -805,19 +805,21 @@ impl Take<'_> {
             turn: session.current_turn(),
             text: prompt.to_owned(),
         };
+        // Daniel's prompt, queued too, answers a round's questions, as its form does (spec #967,
+        // Q18); a wake-up is not his, so the round stays open through its turn (spec #998).
+        if !wake_up {
+            session.blocks.retain(|b| b.cause != Cause::Round);
+        }
         // A prompt with its running turn's id is the next turn's (danielrispler/Falinks#434, decision 4).
         if self.event.prompt_id.is_some() && !self.starts && self.in_turn {
             session.queued.push(prompt);
         } else {
             session.take_prompt(prompt, self.starts || !self.in_turn);
-            // Daniel's prompt answers what asked him; a wake-up is not his, so it answers
-            // nothing.
+            // Daniel's prompt answers what asked him; a wake-up is not his, so it answers nothing.
             if !wake_up {
                 session.returned = None;
                 session.unblock();
             }
-            // A round's questions close on any next prompt, as its form does (spec #967, Q18).
-            session.blocks.retain(|b| b.cause != Cause::Round);
             session.reopen_turn();
             // Named after every task it took; Claude Code's wake-ups keep the name their markup gives.
             if told {
