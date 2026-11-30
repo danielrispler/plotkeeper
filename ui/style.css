@@ -990,7 +990,7 @@ body.panel-open .map-empty { inset-inline-start: calc(var(--inset) + var(--panel
 .map-drafting-panel .pr-head { padding-inline-end: 0; }
 .map-drafting-eta::before { content: "·"; margin-inline-end: var(--sp-4); }
 .map-drafting-bar { display: flex; gap: var(--sp-2); }
-.map-drafting-seg { flex: 1; block-size: var(--sp-2); border-radius: var(--radius-pane); background: var(--selected); transition: background var(--sp-1); }
+.map-drafting-seg { flex: 1; block-size: var(--sp-2); border-radius: var(--radius-pane); background: var(--selected); transition: background var(--motion); }
 .map-drafting-seg:is(.writing, .redrafting) { background: linear-gradient(90deg, var(--selected), var(--muted), var(--selected)) 0 0 / 200% 100%; animation: seg-shimmer 1.6s linear infinite; }
 .map-drafting-seg.checking { background: var(--muted); }
 .map-drafting-seg:is(.checked) { background: var(--fg); }
@@ -1024,7 +1024,7 @@ textarea.map-drafting-in { field-sizing: content; height: auto; min-block-size: 
 .map-drafting-left { display: flex; flex-direction: column; gap: var(--sp-2); }
 .map-drafting-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-3); }
 .map-drafting-tiers { display: flex; gap: var(--sp-1); padding: var(--sp-1); border-radius: var(--radius); background: var(--chrome); }
-.map-drafting-tiers .btn[aria-checked="true"] { background: var(--selected); color: var(--fg); }
+.map-drafting-tiers .btn[aria-pressed="true"] { background: var(--selected); color: var(--fg); }
 /* Write, Open a draft PR and Discard stay in reach at the panel's foot while the rows scroll; a field focused by Tab scrolls clear of them. */
 .map-drafting-panel { scroll-padding-block-end: calc(6 * var(--sp-7)); }
 .map-drafting-actions { position: sticky; bottom: calc(-1 * var(--sp-6)); display: flex; flex-wrap: wrap; gap: var(--sp-3); margin-block-start: auto; padding-block: var(--sp-4) var(--sp-6);

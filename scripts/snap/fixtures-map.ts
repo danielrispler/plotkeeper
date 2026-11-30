@@ -1534,7 +1534,7 @@ const draftHarness = `
       if (!card(id)?.querySelector(".map-drafting-editor")) card(id)?.querySelector(".pr-row")?.click();
       return card(id)?.querySelector('[name="' + name + '"]');
     };
-    const tierOf = (id) => (field(id, "name"), card(id)?.querySelector('[role="radio"][aria-checked="true"]')?.dataset.tier);
+    const tierOf = (id) => (field(id, "name"), card(id)?.querySelector('[aria-pressed="true"][data-tier]')?.dataset.tier);
     const plate = (id) => document.querySelector('#map .map-drafting .plate[data-id="' + id + '"]');
     const button = (root, words) => [...(root?.querySelectorAll("button") ?? [])].find((b) => b.textContent === words);
     const accept = () => document.querySelector('#map .map-drafting-panel [data-key="draft accept"]');
@@ -1647,9 +1647,9 @@ export const mapDraftReview = (): Fixture =>
     if (screen.querySelector('.map-drafting-part[data-id="app"] .map-drafting-flag')) log("snap:fail a supported purpose shows a flag");
     if (!screen.querySelector('.plate[data-id="cli"]')?.classList.contains("flagged")) log("snap:fail Cli's plate is not marked flagged");
     for (const row of screen.querySelectorAll(".map-drafting-part .pr-row")) row.click();
-    const tiers = [...screen.querySelectorAll('[role="radiogroup"] [aria-checked="true"]')].map((pick) => pick.dataset.tier);
+    const tiers = [...screen.querySelectorAll('[role="group"] [aria-pressed="true"][data-tier]')].map((pick) => pick.dataset.tier);
     if (JSON.stringify(tiers) !== JSON.stringify(["interface", "interface", "interface"])) log("snap:fail the tiers start as " + JSON.stringify(tiers));
-    const offered = [...screen.querySelectorAll('[role="radiogroup"]')[0].querySelectorAll('[role="radio"]')].map((o) => o.textContent);
+    const offered = [...screen.querySelector('.map-drafting-tiers').querySelectorAll("[data-tier]")].map((o) => o.textContent);
     if (JSON.stringify(offered) !== JSON.stringify(["Core", "Interface", "Black box"])) log("snap:fail a tier picker offers " + JSON.stringify(offered));
     const accept = screen.querySelector('[data-key="draft accept"]');
     if (!accept || accept.hasAttribute("aria-disabled")) log("snap:fail a flag locks Accept");

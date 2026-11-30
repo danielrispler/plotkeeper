@@ -223,13 +223,12 @@ function editorOf(part: Texts & { tier?: Tier }, stage: DraftStage, draft: MapDr
   if (zone) return editor;
   const foot = text("div", "", "map-drafting-foot");
   const pick = text("div", "", "map-drafting-tiers");
-  pick.setAttribute("role", "radiogroup");
+  pick.setAttribute("role", "group");
   pick.setAttribute("aria-label", "Tier");
   pick.id = fieldId(part.id, "tier");
   for (const [tier, words] of tiers) {
     const choice = pressable(text("button", words, "btn small"), null, () => acts.edit(part.id, "tier", tier));
-    choice.setAttribute("role", "radio");
-    choice.setAttribute("aria-checked", String(tier === part.tier));
+    choice.setAttribute("aria-pressed", String(tier === part.tier));
     choice.dataset.tier = tier;
     hint(choice, tier === "core" ? "Core parts tell you when they change" : `Mark ${part.name} as ${words.toLowerCase()}`);
     pick.append(choice);
