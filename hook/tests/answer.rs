@@ -143,13 +143,15 @@ fn start(home: &Path, timeout_ms: u64, payload: &Value) -> Child {
         .env("USERPROFILE", home)
         .env_remove("XDG_DATA_HOME")
         .env("PLOTKEEPER_ANSWER_TIMEOUT_MS", timeout_ms.to_string())
-        .stdout(Stdio::piped());
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     feed(cmd, payload)
 }
 
-/// What the hook printed, and how long it took from `since`.
+/// What the hook printed, and how long it took from `since`. What it said on stderr is passed on to the test's.
 fn finish(child: Child, since: Instant) -> (String, Duration) {
     let out = child.wait_with_output().unwrap();
+    eprint!("{}", String::from_utf8_lossy(&out.stderr));
     assert!(out.status.success());
     (String::from_utf8(out.stdout).unwrap(), since.elapsed())
 }
@@ -698,9 +700,12 @@ fn other_calls_pass_through_at_once() {
     }
     for payload in payloads {
         let since = Instant::now();
-        let (out, took) = finish(start(&home, WAIT_MS, &payload), since);
-        assert_eq!(out, "", "{payload}");
-        assert!(took < PROMPTLY, "{payload}");
+        let out = start(&home, WAIT_MS, &payload).wait_with_output().unwrap();
+        assert!(since.elapsed() < PROMPTLY, "{payload}");
+        assert!(out.status.success(), "{payload}");
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "", "{payload}");
+        // Passed on by its rule, not by an error the hook met on the way.
+        assert_eq!(String::from_utf8_lossy(&out.stderr), "", "{payload}");
         assert_eq!(asks(&home), Vec::<Value>::new(), "{payload}");
     }
     // Cleanup: a leftover temp file fails no test.
