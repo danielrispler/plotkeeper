@@ -7,8 +7,8 @@ import { currentScrub } from "./map.js";
 import { scrubTo } from "./map-history.js";
 import { watchSeen } from "./seen.js";
 import { logStop } from "./stop-rules.js";
-import { headBrings, ratifyStep, stillTrueRows } from "./ratify.js";
-import { briefPlayer, chapterGate, type Gate, playlist, storySteps } from "./map-brief-model.js";
+import { briefRatify, stillTrueRows } from "./ratify.js";
+import { briefPlayer, chapterGate, type Gate, playlist, RATIFY_ALONE, storySteps } from "./map-brief-model.js";
 import { catchUpIds } from "./map-catch-up.js";
 import type { BriefStep, BriefView, MapReview, RatifyRow, StoredCatchUp } from "./types.js";
 
@@ -64,16 +64,25 @@ export const prOf = (pr: number) => (pr < 0 ? null : pr);
 export const panel = () => element("map-brief");
 export const briefOpen = () => player.current() !== null;
 
-/** The steps the chapter played shows: its own, the overview in front where it carries it, and the ratify step at the brief's end. */
+/**
+ * The steps the chapter played shows: its own, the overview in front where it carries it, and the ratify step at the brief's end; Ratify
+ * alone (#963) shows only the ratify step, lighting every part the brief lights.
+ */
 export const steps = (): BriefStep[] => {
   const now = player.current();
   if (!playing || !now) return [];
-  const list = playlist(playing.brief.brief, now.chapter, now.overview);
+  const stored = playing.brief;
+  const brief = stored.brief;
   // The ratify step ends the last chapter (the only one of a single story), and holds Guard with a law's row when the brief offers it (#401)
   // and its head's lines when they bring it: the map check failing (#641), the Map text review running or flagging (#645).
-  const head = headBrings(playing.brief.map_problems, review);
-  const ratify = now.chapter >= Math.max(0, playing.brief.brief.chapters.length - 1) ? ratifyStep(ratifyRows(now.pr).filter((row) => row.status !== "ratified"), [...new Set(list.flatMap((step) => step.on))], !!playing.brief.guard, head) : null;
-  return ratify ? [...list, ratify] : list;
+  const ratify = (list: BriefStep[]) => briefRatify(stored, ratifyRows(now.pr), review, [...new Set(list.flatMap((step) => step.on))]);
+  if (now.chapter === RATIFY_ALONE) {
+    const alone = ratify([...brief.overview, ...brief.chapters.flatMap((chapter) => chapter.steps)]);
+    return alone ? [alone] : [];
+  }
+  const list = playlist(brief, now.chapter, now.overview);
+  const end = now.chapter >= Math.max(0, brief.chapters.length - 1) ? ratify(list) : null;
+  return end ? [...list, end] : list;
 };
 
 /** The parts the playing chapter's behaviour crosses, which its frame holds even where no step names them. */
@@ -95,7 +104,8 @@ export const stopWatching = () => {
 /** The reading gate of the chapter played, made at its first ask. */
 export function gateOf(): Gate | null {
   const now = player.current();
-  if (!now || !playing) return null;
+  // Ratify alone is no chapter: it reads none.
+  if (!now || !playing || now.chapter === RATIFY_ALONE) return null;
   const story = `${now.project}|${now.pr}|${playing.brief.head}|${now.story}`;
   const key = `${story}|${now.chapter}`;
   let gate = gates.get(key);

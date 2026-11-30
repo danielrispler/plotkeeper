@@ -1202,7 +1202,7 @@ const prRows = (): RatifyRow[] => [
   { pr: 955, kind: "decision", id: "lossy-names", text: "Read untracked names lossily rather than reject them.", change: "added", status: "ratified", detail: null },
   { pr: 955, kind: "decision", id: "rustls-everywhere", text: "Use rustls everywhere, not only on Windows.", change: "added", status: "not-yet", detail: null },
 ];
-const mapPrPanelOf = (check: string, budget?: number): Fixture =>
+const mapPrPanelOf = (check: string, budget?: number, extra: Fixture = {}): Fixture =>
   mapOpened(`
       const media = window.matchMedia.bind(window);
       window.matchMedia = (query) => (query.includes("prefers-reduced-motion") ? { ...media(query), matches: true } : media(query));
@@ -1237,6 +1237,7 @@ const mapPrPanelOf = (check: string, budget?: number): Fixture =>
     pr_ratify: prRows(),
     snapDone: "pr panel ok",
     ...(budget ? { budget } : {}),
+    ...extra,
   });
 /** The PR panel of a chaptered PR, partly read. */
 export const mapPrPanel = (): Fixture => mapPrPanelOf("");
@@ -1275,6 +1276,49 @@ export const mapPrPanelPlaying = (): Fixture =>
       await (await import("./pr-panel.js")).openPrPanel("/w/plotkeeper", 955, 2);
       await wait(800);
       if (card.hidden) log("snap:fail openPrPanel with a chapter did not play it");`, 9000);
+/**
+ * Ratify on its own (#963): Map changes' Ratify plays the Ratify step alone beside the PR panel, the map check's line at its head and the
+ * rows still to ratify, Ratify marked in the panel; Esc returns to the panel, and a decision's press plays Ratify alone again.
+ */
+export const mapPrPanelRatify = (): Fixture =>
+  mapPrPanelOf(`
+      const ratify = document.querySelector(".pr-map .pr-ratify");
+      if (!ratify) return log("snap:fail Map changes offers no Ratify");
+      if (document.querySelectorAll(".pr-decisions .pr-decision-open").length !== 1) log("snap:fail only the decision Ratify shows is pressable: " + document.querySelectorAll(".pr-decisions .pr-decision-open").length);
+      const card = document.getElementById("map-brief");
+      const alone = () => {
+        if (card.hidden || !card.classList.contains("open")) return log("snap:fail Ratify did not play"), false;
+        if (panel.hidden) log("snap:fail Ratify closed the PR panel");
+        if (document.querySelectorAll("#map-brief .brief-dots i").length !== 1) log("snap:fail Ratify plays with other steps: " + document.querySelectorAll("#map-brief .brief-dots i").length);
+        if (!card.querySelector(".brief-kick")?.textContent.includes("Ratify")) log("snap:fail the step is not Ratify: " + card.querySelector(".brief-kick")?.textContent);
+        if (!card.querySelector(".ratify-head .ratify-check")) log("snap:fail Ratify has no head line for the map check");
+        const rows = card.querySelectorAll(".ratify-row").length;
+        if (rows !== 4) log("snap:fail Ratify's rows: " + rows);
+        if (card.querySelector(".bar-line")) log("snap:fail Ratify alone ends no story");
+        if (innerWidth >= 1007 && card.getBoundingClientRect().left < panel.getBoundingClientRect().right) log("snap:fail the step card is under the panel");
+        return true;
+      };
+      ratify.click();
+      await wait(800);
+      if (!alone()) return;
+      if (document.querySelector(".pr-map .pr-ratify")?.getAttribute("aria-current") !== "true") log("snap:fail Ratify is not marked in the panel while it plays");
+      if (document.querySelectorAll(".pr-chapters .pr-row[aria-current]").length) log("snap:fail a chapter is marked while Ratify plays");
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true }));
+      await wait(300);
+      if (!card.hidden) log("snap:fail Esc did not close Ratify");
+      if (panel.hidden) log("snap:fail Esc from Ratify closed the PR panel");
+      if (document.querySelector(".pr-map .pr-ratify")?.hasAttribute("aria-current")) log("snap:fail Ratify stays marked after it closed");
+      document.querySelector(".pr-decisions .pr-decision-open").click();
+      await wait(800);
+      alone();`, 9000, {
+    pr_brief_stored: { ...prStored(), brief: { ...prStored().brief, map_problems: ["stray.ts is tracked but no part owns it"] } },
+    pr_ratify: [
+      ...prRows(),
+      { pr: 955, kind: "part", id: "hook", text: "Hook", change: "edited", status: "not-yet", detail: null, mark: "part:hook" },
+      { pr: 955, kind: "part", id: "daemon", text: "Terminal daemon", change: "edited", status: "not-yet", detail: null, mark: "part:daemon" },
+      { pr: 955, kind: "link", id: "hook-shell", text: "Hook to Shell", change: "added", status: "not-yet", detail: null, mark: "line:hook|shell" },
+    ],
+  });
 /**
  * The PR panel while its brief is written (#962): opening #955 with no brief stored writes it, and the chapters section shows the waiting
  * card, its files and Map changes beside it; no step card opens. `mapPrPanelRewriting`: a stale brief being written again for a newer

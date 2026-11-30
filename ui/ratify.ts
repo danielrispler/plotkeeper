@@ -2,7 +2,7 @@
 // and what an overturn copies. `map-sheet.ts` and `map-brief.ts` draw it, the server (`server/src/ratify.rs`) keeps the records.
 
 import type { Drawer } from "./map-model.js";
-import type { BriefStep, ImportSite, LinkSites, MapReview, MapReviewFlag, PendingItem, RatifyDetail, RatifyRow, SiteSnippet } from "./types.js";
+import type { BriefStep, BriefView, ImportSite, LinkSites, MapReview, MapReviewFlag, PendingItem, RatifyDetail, RatifyRow, SiteSnippet } from "./types.js";
 
 // The state of an item as the brief says it: nothing to ratify when it landed before the first run.
 export const statusWords: Record<RatifyRow["status"], string> = {
@@ -191,6 +191,14 @@ export const ratifyStep = (rows: RatifyRow[], on: string[] = [], guard = false, 
   if (guard) return { ...step, h: "Guard with a law", b: "This PR fixed a bug and left no law behind it." };
   return head ? { ...step, h: "The map at this head", b: "Nothing here to accept or overturn." } : null;
 };
+
+/**
+ * The Ratify step of the stored brief `stored`, lighting `on`: its `rows` (its own and its review's Still true? rows) not yet ratified, its
+ * Guard with a law, and its head's lines from its map check and its Map text review `review`; null with none of them. The last chapter ends
+ * with it, and the PR panel plays it alone (#963).
+ */
+export const briefRatify = (stored: Pick<BriefView["brief"], "guard" | "map_problems">, rows: RatifyRow[], review: MapReview | null, on: string[]): BriefStep | null =>
+  ratifyStep(rows.filter((row) => row.status !== "ratified"), on, !!stored.guard, headBrings(stored.map_problems, review));
 
 // A link the part sheet marks, as an item to ratify: its ends by id as the brief's row says them, and its kind and reason as the new side
 // an overturn quotes. The sheet has no old side, so `before` is null.

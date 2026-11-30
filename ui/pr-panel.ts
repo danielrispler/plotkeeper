@@ -8,27 +8,29 @@
 // Opening an open PR with no brief stored, a failed write or a stale brief writes it (`pr_brief`, ticket #962), when `claude` can: the
 // chapters section shows the waiting card (`waitingCard`), a stale brief's chapters readable beside it, played as stored
 // (`playStoredBrief`). When the brief lands (`map-landed`) the panel fills in and nothing plays; a failed write says so, with Try again.
+// Map changes' Ratify and a decision's press play the Ratify step alone (#963) from the stored brief, writing nothing; when the brief closes
+// the panel reads the PR again, so what was ratified shows.
 
 import { code, failure, held, hint, invoke, keyed, listen, messageOf, patch, pressable, text } from "./dom.js";
 import { pathLink } from "./editor-link.js";
 import { explained, explanationsOn, explainToggle, onExplanations, PR_PANEL, pressToggle } from "./explanations.js";
 import { currentMap, onDraw } from "./map.js";
 import { openBriefOf, playStoredBrief, waitingCard } from "./map-brief.js";
-import { latestRequest, unconfirmedReasons } from "./map-brief-model.js";
+import { latestRequest, RATIFY_ALONE, unconfirmedReasons } from "./map-brief-model.js";
 import { player } from "./map-brief-player.js";
 import { openDrawer } from "./map-drawer.js";
 import { commitDrawer } from "./map-model.js";
 import { panelShown, showPanel } from "./panel.js";
 import { briefInfoOf, type PrPanelView, type PrPlaying, prPanelView, writesOnOpen } from "./pr-panel-model.js";
-import type { BriefInfo, BriefView, PrDiffArgs, PrPanel, RatifyRow } from "./types.js";
+import type { BriefInfo, BriefView, MapReview, PrDiffArgs, PrPanel, RatifyRow } from "./types.js";
 import { briefsWritten } from "./writers.js";
 
-type Got = { panel: PrPanel; brief: BriefView | null; rows: RatifyRow[] };
+type Got = { panel: PrPanel; brief: BriefView | null; rows: RatifyRow[]; review: MapReview | null };
 // The panel shown: its box (made anew by each draw of the left panel), the PR, what was read of it, why a read failed, the line an editor
 // link said, and its `?`, kept across draws so a press keeps the focus. `asking`: the write it asked for, from the ask until the map's
-// first draw after its answer, which shows that write in its state.
+// first draw after its answer, which shows that write in its state. `played`: the brief played this PR at the map's last draw.
 type Shown = {
-  box: HTMLElement; project: string; number: number; got: Got | null; problem: string | null; said: string; toggle: HTMLElement; asking: "call" | "draw" | null;
+  box: HTMLElement; project: string; number: number; got: Got | null; problem: string | null; said: string; toggle: HTMLElement; asking: "call" | "draw" | null; played: boolean;
 };
 let shown: Shown | null = null;
 const latest = latestRequest();
@@ -41,7 +43,7 @@ const isShown = (at: Shown) => {
 /** Draws PR `number` of `project` into `box`, the left panel's `pr` kind (`panel.ts`), and reads it; opening it writes its brief when due. */
 export function prPanelIn(box: HTMLElement, project: string, number: number) {
   const same = shown?.project === project && shown.number === number ? shown : null;
-  shown = { box, project, number, got: same?.got ?? null, problem: null, said: "", toggle: same?.toggle ?? explainToggle(explanationsOn()), asking: null };
+  shown = { box, project, number, got: same?.got ?? null, problem: null, said: "", toggle: same?.toggle ?? explainToggle(explanationsOn()), asking: null, played: same?.played ?? false };
   hear();
   if (writesOnOpen(infoOf(shown), briefsWritten())) void write(shown);
   draw();
@@ -70,14 +72,14 @@ async function write(at: Shown) {
   if (at.asking === "call") at.asking = "draw";
 }
 
-// Reads the PR, its stored brief and its Ratify rows; only the latest read applies, and only while its panel shows.
+// Reads the PR, its stored brief, its Ratify rows and its Map text review; only the latest read applies, and only while its panel shows.
 async function read() {
   const at = shown;
   if (!at) return;
   const wanted = latest.begin();
   const { project, number } = at;
   try {
-    const [panel, brief, rows] = await Promise.all([
+    const [panel, brief, rows, review] = await Promise.all([
       invoke("pr_panel", { project, number }),
       invoke("pr_brief_stored", { project, number }).catch((e: unknown) => {
         failure("pr_brief_stored")(e);
@@ -87,9 +89,13 @@ async function read() {
         failure("pr_ratify")(e);
         return [];
       }),
+      invoke("pr_map_review", { project, number }).catch((e: unknown): MapReview | null => {
+        failure("pr_map_review")(e);
+        return null;
+      }),
     ]);
     if (!wanted() || shown !== at) return;
-    at.got = { panel, brief, rows };
+    at.got = { panel, brief, rows, review };
     at.problem = null;
   } catch (e) {
     if (!wanted() || shown !== at) return;
@@ -121,7 +127,10 @@ function draw() {
   const got = at.got;
   const sections = prPanelView({ ...got, playing: playingOf(at), nameOf, info: infoOf(at), briefs: briefsWritten(), asking: at.asking !== null });
   head.append(...headerNodes(sections));
-  patch(at.box, [head, ...whatsNewNodes(at, sections), chaptersNode(at, sections, got), mapNode(sections), ...decisionsNodes(sections), ...alsoNodes(at, sections, got.panel), filesNode(at, sections, got.panel), saidNode(at)]);
+  // Ratify alone plays the stored brief as it is, whatever its head: it writes nothing.
+  const stored = got.brief;
+  const ratify = stored ? () => void playStoredBrief(at.project, at.number, RATIFY_ALONE, stored) : null;
+  patch(at.box, [head, ...whatsNewNodes(at, sections), chaptersNode(at, sections, got), mapNode(sections, ratify), ...decisionsNodes(sections, ratify), ...alsoNodes(at, sections, got.panel), filesNode(at, sections, got.panel), saidNode(at)]);
 }
 
 function headerNodes(sections: PrPanelView): HTMLElement[] {
@@ -233,21 +242,36 @@ function chaptersNode(at: Shown, sections: PrPanelView, got: Got): HTMLElement {
   return box;
 }
 
-function mapNode(sections: PrPanelView): HTMLElement {
+// Map changes: its line, and Ratify, which plays the Ratify step alone, while it has something to show.
+function mapNode(sections: PrPanelView, ratify: (() => void) | null): HTMLElement {
   const box = section("map", "Map changes", PR_PANEL.map);
+  if (ratify && sections.ratify.offered) {
+    const button = keyed(pressable(text("button", "Ratify", "quiet pr-ratify"), null, ratify), "ratify");
+    button.setAttribute("aria-label", "Ratify: accept or overturn this PR's changes");
+    hint(button, "Play the Ratify step on the map: accept or overturn what this PR changed or decided");
+    if (sections.ratify.playing) button.setAttribute("aria-current", "true");
+    box.querySelector(".pr-section-head")?.append(button);
+  }
   box.append(text("p", sections.map, "pr-line"));
   return box;
 }
 
-function decisionsNodes(sections: PrPanelView): HTMLElement[] {
+// The decisions: each its text and Ratify status; one Ratify shows is a button that plays it.
+function decisionsNodes(sections: PrPanelView, ratify: (() => void) | null): HTMLElement[] {
   if (!sections.decisions.length) return [];
   const box = section("decisions", "Decisions", PR_PANEL.decisions);
   const list = listOf();
-  for (const decision of sections.decisions) {
+  sections.decisions.forEach((decision, i) => {
     const item = text("li", "", "pr-decision");
-    const line = text("p", decision.text, "pr-decision-text");
+    const open = ratify && decision.ratify;
+    const line = text(open ? "span" : "p", decision.text, "pr-decision-text");
     if (decision.status) line.append(" ", text("span", decision.status, "brief-tag"));
-    item.append(line);
+    if (open) {
+      const button = keyed(pressable(text("button", "", "quiet pr-row pr-decision-open"), null, ratify), `decision-${i}`);
+      hint(button, "Accept or overturn it in Ratify, on the map");
+      button.append(line);
+      item.append(button);
+    } else item.append(line);
     if (decision.flags.length) {
       item.append(text("p", "not confirmed from the facts", "pr-quiet pr-unconfirmed"));
       const reasons = unconfirmedReasons(decision.flags);
@@ -258,7 +282,7 @@ function decisionsNodes(sections: PrPanelView): HTMLElement[] {
       }
     }
     list.append(item);
-  }
+  });
   box.append(list);
   return [box];
 }
@@ -337,10 +361,16 @@ function hear() {
     if (shown?.project === landed && isShown(shown)) void read();
   });
 }
-// A draw of the map follows a brief opening or closing: the chapter playing is marked again. Its state shows a write the panel asked for
-// once the answer came, so the panel stops saying it asked.
+// A draw of the map follows a brief opening or closing: the chapter playing is marked again, and a brief of this PR that closed may have
+// ratified something, so the PR is read again. Its state shows a write the panel asked for once the answer came, so the panel stops saying
+// it asked.
 onDraw(() => {
   if (shown?.asking === "draw") shown.asking = null;
+  if (shown) {
+    const played = playingOf(shown) !== null;
+    if (shown.played && !played && isShown(shown)) void read();
+    shown.played = played;
+  }
   draw();
 });
 onExplanations(() => draw());

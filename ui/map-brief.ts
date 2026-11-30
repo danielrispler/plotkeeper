@@ -28,7 +28,7 @@ import { branchOf, lightsMark, mapCheckNode, mapReviewNode, overturnNote, ratify
 import { reviewFlags, reviewLine, statusWords, stillTrueFlags } from "./ratify.js";
 import { copyButton, type Prompt } from "./copy-button.js";
 import { type Bar, explainsBack, storyBar } from "./story-bar.js";
-import { agentPrompt, alsoAt, diffArgs, type AlsoRow, awaitedWrite, citeDrawer, figureMax, figureShapes, figureSize, latestReplies, latestRequest, partialFactsLines, storySteps, type Shape, stepCode, unconfirmed, unconfirmedReasons } from "./map-brief-model.js";
+import { agentPrompt, alsoAt, diffArgs, type AlsoRow, awaitedWrite, citeDrawer, figureMax, figureShapes, figureSize, latestReplies, latestRequest, partialFactsLines, RATIFY_ALONE, storySteps, type Shape, stepCode, unconfirmed, unconfirmedReasons } from "./map-brief-model.js";
 import { awaitedCatchUp, fogListLines, stageLabel } from "./map-catch-up.js";
 import { effectiveTier, commitDrawer, own } from "./map-model.js";
 import type { BriefFigure, BriefStep, BriefView, CatchUpOffer, CommitFiles, MapDiff, MapReview, PrBrief, RatifyRow, ReadyPr, StaleBase } from "./types.js";
@@ -725,11 +725,12 @@ function markDots(box: HTMLElement, at: number, count: number) {
   dots.setAttribute("aria-label", `Step ${at + 1} of ${count}`);
 }
 
-// The end-of-story bar ends the played list's last step: a single story's end, or a chapter's (#393). It goes under the step's words and figure.
+// The end-of-story bar ends the played list's last step: a single story's end, or a chapter's (#393). It goes under the step's words and
+// figure. Ratify alone (#963) ends no story.
 function endBar(node: HTMLElement, index: number, count: number): Bar | null {
   const catchUp = playingCatchUp();
   const now = player.current();
-  if (!now || index !== count - 1) return null;
+  if (!now || index !== count - 1 || now.chapter === RATIFY_ALONE) return null;
   const key = `${now.project}|${now.pr}|${now.story}|${now.chapter}`;
   let bar = bars.get(key);
   // A part catch-up's bar is keyed by its part (#391).
