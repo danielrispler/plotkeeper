@@ -28,7 +28,7 @@ use studio_test_support::git;
 use studio_understanding::{
     AnswerSource, CardStore, CardWriter, Core, Effects, FakeWriter, Fingerprints, FormAnswers,
     Pick, Round, RoundAnswer, RoundStatus, StoredSummary, SummarySetup, TurnSummary, TurnWriting,
-    Writer, copy_reply, diff_turn, fingerprint_changes, found_files, worktree_root,
+    Writer, answer_by_form, copy_reply, diff_turn, fingerprint_changes, found_files, worktree_root,
 };
 
 /// What the callback and the writer were told, in order, as short lines.
@@ -1657,7 +1657,12 @@ fn the_next_prompt_records_how_the_open_round_was_answered() {
         let mut day = Day::new();
         let round = day.mixed();
         if row.copied {
-            let copied = copy_reply(&day.store, "s1", &round.turn, &mixed_form());
+            let copied = copy_reply(
+                &mut day.store.lock().unwrap(),
+                "s1",
+                &round.turn,
+                &mixed_form(),
+            );
             assert_eq!(copied.as_deref(), Ok(MIXED_REPLY), "{case}");
         }
         day.prompt(&row.prompt);
@@ -1672,5 +1677,46 @@ fn the_next_prompt_records_how_the_open_round_was_answered() {
             note,
         };
         assert_eq!(round.answer, Some(answer), "{case}");
+    }
+}
+
+/// Spec #967, H1: Send records the round by the form the moment `hc send` succeeds, and the sent prompt that follows
+/// doesn't record it again. A sent prompt read before the send returns, while its reply is kept as copied, records the
+/// form's answers, and the send's own record then leaves them be.
+#[test]
+fn a_sent_round_is_recorded_once_by_the_form_whichever_comes_first() {
+    let sent = format!("<hc from=\"t12\">{MIXED_REPLY}</hc>");
+    let expected = RoundAnswer {
+        source: AnswerSource::Form,
+        picks: mixed_form().picks,
+        raw: None,
+        note: Some("Thanks.".into()),
+    };
+    for prompt_first in [false, true] {
+        let mut day = Day::new();
+        let turn = day.mixed().turn;
+        let copied = copy_reply(&mut day.store.lock().unwrap(), "s1", &turn, &mixed_form());
+        assert_eq!(copied.as_deref(), Ok(MIXED_REPLY));
+        let record =
+            |day: &Day| answer_by_form(&mut day.store.lock().unwrap(), "s1", &turn, &mixed_form());
+        if prompt_first {
+            day.prompt(&sent);
+            assert_eq!(record(&day), Ok(()), "prompt first");
+        } else {
+            assert_eq!(record(&day), Ok(()), "send first");
+            day.prompt(&sent);
+        }
+
+        let round = day.rounds().pop().unwrap();
+        assert_eq!(
+            round.status,
+            RoundStatus::Answered,
+            "prompt first: {prompt_first}"
+        );
+        assert_eq!(
+            round.answer.as_ref(),
+            Some(&expected),
+            "prompt first: {prompt_first}"
+        );
     }
 }

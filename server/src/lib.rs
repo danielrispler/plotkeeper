@@ -21,9 +21,10 @@ use std::{
 };
 use studio_core::{Notifications, Session, Studio, TaskFacts, TaskQuery};
 use studio_understanding::{
-    CardStore, ClaudeWriter, Core, Effects, FakeWriter, OpenItem, RiskNotes, RiskView, Row,
-    SessionCards, StoredSummary, SummarySetup, TurnWriting, Writer, WriterKind, live_roots, millis,
-    open_items, turn_hunk, write_agent_summary,
+    CardStore, ClaudeWriter, Core, Effects, FakeWriter, FormAnswers, OpenItem, RiskNotes, RiskView,
+    Round, RoundStatus, Row, SessionCards, StoredSummary, SummarySetup, TurnWriting, Writer,
+    WriterKind, answer_by_form, copy_reply, live_roots, millis, open_items, turn_hunk,
+    write_agent_summary,
 };
 
 pub mod answer;
@@ -740,6 +741,65 @@ pub fn register_folder(app: &App, folder: &str) -> Result<Option<String>, String
 }
 
 /// The project header's quiet dot: see [`map::map_marks`].
+/// Rounds (spec #967, "Rounds and replies"): session `session`'s, oldest first, with their statuses and answers, for the
+/// planning view and "Decided so far".
+pub fn rounds(app: &App, session: &str) -> Vec<Round> {
+    app.cards().rounds(session).to_vec()
+}
+
+/// The reply the form's answers `form` make for round `turn` of session `session`, which the page holds before any
+/// click, so Send and Copy & Jump send the same bytes.
+pub fn round_reply(
+    app: &App,
+    session: &str,
+    turn: &str,
+    form: &FormAnswers,
+) -> Result<String, String> {
+    let cards = app.cards();
+    let round = (cards.rounds(session).iter()).find(|r| r.turn == turn);
+    round.ok_or("No such round")?.reply(form)
+}
+
+/// The page copied the reply `form` makes for open round `turn` of session `session`: kept, so the prompt Daniel pastes
+/// it into records the form's answers. Returns the reply.
+pub fn round_copied(
+    app: &App,
+    session: &str,
+    turn: &str,
+    form: &FormAnswers,
+) -> Result<String, String> {
+    copy_reply(&mut app.cards(), session, turn, form)
+}
+
+/// Sends the reply `form` makes for open round `turn` of session `session` with the switchboard's `send`, and records
+/// the round answered by the form once it succeeds; a failed send leaves it open.
+///
+/// The reply is kept as copied while it is sent, so a sent prompt read before the send returns records the form's
+/// answers too, and is put back as it was when the send fails.
+pub fn round_send(
+    app: &App,
+    session: String,
+    turn: &str,
+    form: &FormAnswers,
+) -> Result<(), String> {
+    let before = (app.cards().rounds(&session).iter())
+        .find(|r| r.turn == turn)
+        .cloned();
+    let reply = copy_reply(&mut app.cards(), &session, turn, form)?;
+    match switchboard::send(app, session.clone(), &reply) {
+        Ok(()) => answer_by_form(&mut app.cards(), &session, turn, form),
+        Err(e) => {
+            let mut cards = app.cards();
+            let open = (cards.rounds(&session).iter())
+                .any(|r| r.turn == turn && r.status == RoundStatus::Open);
+            if let Some(before) = before.filter(|_| open) {
+                unsaved(cards.put_round(before));
+            }
+            Err(e)
+        }
+    }
+}
+
 pub fn map_marks(app: &App, projects: Vec<String>) -> Result<Vec<map::Mark>, String> {
     map::map_marks(projects, &app.ci, &app.prs)
 }

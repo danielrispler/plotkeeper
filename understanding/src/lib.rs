@@ -46,7 +46,7 @@ pub use fingerprint::{Fingerprints, fingerprint_changes, live_roots, worktree_ro
 pub use risk::{RISK_TIMEOUT, Risk, RiskLevel, RiskNote, RiskNotes, RiskRequest, RiskView, judge};
 pub use rounds::{
     AnswerSource, FormAnswers, Pick, Round, RoundAnswer, RoundOption, RoundQuestion, RoundStatus,
-    copy_reply, read_prompts, write_round,
+    answer_by_form, copy_reply, write_round,
 };
 pub use store::{
     Arm, Brief, CardStore, CheckResult, Guess, Level, QuizTap, Rating, Reason, Retest, Row,

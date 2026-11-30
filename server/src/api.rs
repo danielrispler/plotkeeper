@@ -51,6 +51,14 @@ fn whole<T: DeserializeOwned>(args: &Args) -> Result<T, Failure> {
     serde_json::from_value(Value::Object(args.clone())).map_err(|e| Failure::Bad(e.to_string()))
 }
 
+/// A round's form answers (spec #967): its `picks` and its `note`.
+fn form(args: &Args) -> Result<studio_understanding::FormAnswers, Failure> {
+    Ok(studio_understanding::FormAnswers {
+        picks: arg(args, "picks")?,
+        note: arg(args, "note")?,
+    })
+}
+
 fn out<T: Serialize>(reply: T) -> Result<Value, Failure> {
     Ok(serde_json::to_value(reply).expect("a reply serializes"))
 }
@@ -416,6 +424,25 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
             app,
             arg(a, "session")?,
             &arg::<String>(a, "text")?,
+        )),
+        "rounds" => out(crate::rounds(app, &arg::<String>(a, "session")?)),
+        "round_reply" => res(crate::round_reply(
+            app,
+            &arg::<String>(a, "session")?,
+            &arg::<String>(a, "turn")?,
+            &form(a)?,
+        )),
+        "round_copied" => res(crate::round_copied(
+            app,
+            &arg::<String>(a, "session")?,
+            &arg::<String>(a, "turn")?,
+            &form(a)?,
+        )),
+        "round_send" => res(crate::round_send(
+            app,
+            arg(a, "session")?,
+            &arg::<String>(a, "turn")?,
+            &form(a)?,
         )),
         "open_in_editor" => res(crate::switchboard::open_in_editor(
             app,

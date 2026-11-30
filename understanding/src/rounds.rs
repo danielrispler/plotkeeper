@@ -322,7 +322,7 @@ fn turn_time(turn: &str) -> u64 {
 }
 
 /// Reads each open round of `session` in `store` against the first prompt of Daniel's after its turn, when one has come.
-pub fn read_prompts(store: &Mutex<CardStore>, session: &Session) -> Result<(), String> {
+pub(crate) fn read_prompts(store: &Mutex<CardStore>, session: &Session) -> Result<(), String> {
     let mut store = store.lock().unwrap();
     let rounds = store.rounds(&session.agent.id).iter();
     let open: Vec<Round> = rounds
@@ -358,13 +358,12 @@ fn open_round(store: &CardStore, session: &str, turn: &str) -> Result<Round, Str
 /// The reply `form` makes for open round `turn` of session `session`, kept in `store` as the one the page copied, so the
 /// prompt Daniel pastes it into records the form's answers.
 pub fn copy_reply(
-    store: &Mutex<CardStore>,
+    store: &mut CardStore,
     session: &str,
     turn: &str,
     form: &FormAnswers,
 ) -> Result<String, String> {
-    let mut store = store.lock().unwrap();
-    let mut round = open_round(&store, session, turn)?;
+    let mut round = open_round(store, session, turn)?;
     let reply = round.reply(form)?;
     round.copied = Some(reply.clone());
     round.copied_form = Some(form.clone());
@@ -372,6 +371,46 @@ pub fn copy_reply(
         .put_round(round)
         .map_err(|e| format!("save the round: {e}"))?;
     Ok(reply)
+}
+
+/// Records open round `turn` of session `session` in `store` answered by `form` (source: form), as Send does once
+/// `hc send` succeeded. A round the sent prompt already recorded by the form is left as it is.
+pub fn answer_by_form(
+    store: &mut CardStore,
+    session: &str,
+    turn: &str,
+    form: &FormAnswers,
+) -> Result<(), String> {
+    let mut round = match open_round(store, session, turn) {
+        Ok(round) => round,
+        Err(_)
+            if store
+                .rounds(session)
+                .iter()
+                .any(|r| r.turn == turn && by_form(r)) =>
+        {
+            return Ok(());
+        }
+        Err(e) => return Err(e),
+    };
+    round.status = RoundStatus::Answered;
+    round.answer = Some(RoundAnswer {
+        source: AnswerSource::Form,
+        picks: form.picks.clone(),
+        raw: None,
+        note: form.note.clone(),
+    });
+    store
+        .put_round(round)
+        .map_err(|e| format!("save the round: {e}"))
+}
+
+/// Whether `round` is answered by the page's form.
+fn by_form(round: &Round) -> bool {
+    round
+        .answer
+        .as_ref()
+        .is_some_and(|a| a.source == AnswerSource::Form)
 }
 
 /// How the reply names the recommendation of a question that has none in the agent's words.
