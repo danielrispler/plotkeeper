@@ -15,8 +15,8 @@ export const jumpLabel = (terminal: Terminal | null | undefined, on: Platform = 
 /** Why a session has no jump, in one line, as the switchboard words it: off macOS, or an app it doesn't know. */
 export const jumpReason = (on: Platform = platform): string => (on === "mac" ? "plotkeeper doesn't know this session's terminal" : "Jump works on macOS only");
 
-/** Asks the switchboard to bring session `session`'s terminal to the front; a refusal's reason shows in the notice line. */
-export const jump = (session: string) => void invoke("jump", { session }).catch(failure("jump", "error"));
+/** Asks the switchboard to bring session `session`'s terminal to the front; a refusal's reason shows in the notice line, or goes to `failed`. */
+export const jump = (session: string, failed: (e: unknown) => void = failure("jump", "error")) => void invoke("jump", { session }).catch(failed);
 
 /** `studio::JumpToTerminal`: the selected session's jump, and nothing where its header has none. */
 export function jumpToTerminal() {

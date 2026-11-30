@@ -108,13 +108,32 @@ const buttons = (node) => node.find("button");
 const named = (node, label) => buttons(node).find((button) => button.text === label || button.getAttribute("aria-label") === label);
 const view = () => byId("plan-view");
 
-test("an open round opens the planning view in place of the story: one step number per question, by the agent's labels", async () => {
+// The full-size view (spec #998, ticket #1005): a modal dialog over the map, opened only by Daniel (⤢, a line of the minimized view, the
+// dock's row); the panel keeps the minimized view, one line per question.
+const dialog = () => byId("round-full");
+const lines = () => view().querySelectorAll(".round-line").map((line) => [line.querySelector(".round-line-n")?.text, line.querySelector(".round-line-title")?.text, line.querySelector(".round-line-answer")?.text]);
+const openFull = () => named(view(), "Open the questions full size").click();
+
+test("an open round arriving in Decision mode shows the minimized view, one line per question; ⤢ or a line opens it full size", async () => {
   await draw(sessionOf(), [roundOf()]);
-  assert.equal(view().hidden, false, "the planning view shows");
-  const numbers = buttons(view().querySelector(".plan-steps"));
+  assert.equal(view().hidden, false, "the minimized view shows in place of the story");
+  assert.equal(dialog().open, false, "nothing opens full size by itself");
+  assert.equal(view().querySelector(".plan-steps"), null, "no stepper in the minimized view");
+  assert.deepEqual(lines(), [["6", "Keep it in memory or on disk?", "On disk ★"], ["7", "What name?", "No answer"]]);
+  assert.ok(view().querySelector(".plan-bar"), "the footer answers from the minimized view");
+  openFull();
+  assert.equal(dialog().open, true, "⤢ opens it full size");
+  const numbers = buttons(dialog().querySelector(".plan-steps"));
   assert.deepEqual(numbers.map((b) => b.text), ["6", "7"]);
   assert.equal(numbers[0].getAttribute("aria-current"), "step");
-  assert.match(view().querySelector(".plan-title")?.text ?? "", /Keep it in memory or on disk\?/);
+  assert.match(dialog().querySelector(".plan-title")?.text ?? "", /Keep it in memory or on disk\?/);
+  dialog().close();
+  assert.equal(dialog().open, false);
+  assert.deepEqual(lines().length, 2, "closed, the minimized view is back");
+  view().querySelectorAll(".round-line")[1].click();
+  assert.equal(dialog().open, true, "a line opens it full size");
+  assert.equal(buttons(dialog().querySelector(".plan-steps"))[1].getAttribute("aria-current"), "step", "at its question");
+  dialog().close();
 });
 
 // The terminals a session may run in: Herdr.app (Send's), another the Jump knows, and one it doesn't.
@@ -122,14 +141,14 @@ const herdr = { bundle: null, program: null, herdr: "t7", app: "Herdr" };
 const ghostty = { bundle: "com.mitchellh.ghostty", program: "ghostty", herdr: null, app: "Ghostty" };
 const unknown = { bundle: null, program: "xterm", herdr: null, app: null };
 const barButtons = () => buttons(view().querySelector(".plan-bar")).map((b) => [b.text, b.classList.contains("primary"), b.getAttribute("aria-disabled") === "true"]);
-const why = () => view().querySelector(".round-why")?.text ?? null;
+const status = () => view().querySelector(".plan-status")?.text ?? null;
 
-test("the bar's buttons follow where the session runs: Send in Herdr past the guard, disabled with its reason, Copy & Jump, or Copy reply", async () => {
-  /** @type {[string, any, any, (string | boolean)[][], string | null][]} */
+test("the footer is one status line, then Copy & Jump and Send in Herdr past the guard (disabled, the status saying why), or Copy reply", async () => {
+  /** @type {[string, any, any, (string | boolean)[][], string][]} */
   const cases = [
-    ["Herdr, the guard passes", herdr, { passes: true, reason: null }, [["Send in Herdr", true, false], ["Copy & Jump", false, false], ["Accept all", false, false]], null],
-    ["Herdr, the guard refuses", herdr, { passes: false, reason: "The agent is busy" }, [["Send in Herdr", false, true], ["Copy & Jump", true, false], ["Accept all", false, false]], "Send is off: The agent is busy"],
-    ["a terminal the Jump knows", ghostty, null, [["Copy & Jump", true, false], ["Accept all", false, false]], null],
+    ["Herdr, the guard passes", herdr, { passes: true, reason: null }, [["Copy & Jump", false, false], ["Send in Herdr", true, false], ["Accept all", false, false]], "Waiting for your answers"],
+    ["Herdr, the guard refuses", herdr, { passes: false, reason: "The agent is busy" }, [["Copy & Jump", true, false], ["Send in Herdr", false, true], ["Accept all", false, false]], "Send is off: The agent is busy"],
+    ["a terminal the Jump knows", ghostty, null, [["Copy & Jump", true, false], ["Accept all", false, false]], "Waiting for your answers"],
     ["a terminal it doesn't", unknown, null, [["Copy reply", true, false], ["Accept all", false, false]], "No Jump: plotkeeper doesn't know this session's terminal"],
   ];
   for (const [where, terminal, guard, want, reason] of cases) {
@@ -137,33 +156,35 @@ test("the bar's buttons follow where the session runs: Send in Herdr past the gu
     replies.send_guard = () => guard;
     await draw(sessionOf({ id, resume_id: id, terminal }), [roundOf({ session_id: id, turn: "s1@5" })]);
     assert.deepEqual(barButtons(), want, where);
-    assert.equal(why(), reason, where);
+    assert.equal(status(), reason, where);
   }
 });
 
-const rows = () => view().querySelectorAll(".round-option").map((row) => [row.querySelector(".nm")?.text, row.querySelector(".round-pill")?.text ?? null, row.querySelector(".round-hint")?.text ?? null, row.className.replace("round-option", "").trim()]);
-const ringed = () => buttons(view().querySelector(".plan-steps")).map((b) => b.classList.contains("answered"));
+const rows = () => dialog().querySelectorAll(".round-option").map((row) => [row.querySelector(".nm")?.text, row.querySelector(".round-pill")?.text ?? null, row.querySelector(".round-hint")?.text ?? null, row.className.replace("round-option", "").trim()]);
+const ringed = () => buttons(dialog().querySelector(".plan-steps")).map((b) => b.classList.contains("answered"));
 
 test("each step is a D2 block: the recommendation pre-selected and styled apart from a pick, a + that opens the agent's words, the number ringed once touched", async () => {
   await draw(sessionOf({ id: "d2", resume_id: "d2" }), [roundOf({ session_id: "d2" })]);
+  openFull();
   assert.deepEqual(rows(), [["In memory", null, "Fast, lost on restart", ""], ["On disk", "recommended", "Survives a restart", "on default"]]);
   assert.deepEqual(ringed(), [false, false], "no number is ringed while every answer is the default");
-  const more = view().querySelectorAll(".round-more")[0];
+  const more = dialog().querySelectorAll(".round-more")[0];
   assert.equal(more.getAttribute("aria-expanded"), "false");
   more.click();
-  assert.equal(view().querySelectorAll(".round-more")[0].getAttribute("aria-expanded"), "true");
-  assert.match(view().querySelector(".round-quote")?.text ?? "", /In memory: fast, but a restart loses it\./);
-  view().querySelectorAll(".round-pick")[0].click();
+  assert.equal(dialog().querySelectorAll(".round-more")[0].getAttribute("aria-expanded"), "true");
+  assert.match(dialog().querySelector(".round-quote")?.text ?? "", /In memory: fast, but a restart loses it\./);
+  dialog().querySelectorAll(".round-pick")[0].click();
   assert.deepEqual(rows().map((row) => row[3]), ["on mine", ""], "the picked option is Daniel's");
   assert.deepEqual(ringed(), [true, false], "and its number is ringed");
-  view().querySelectorAll(".round-pick")[1].click();
+  dialog().querySelectorAll(".round-pick")[1].click();
   assert.deepEqual(rows().map((row) => row[3]), ["", "on mine"], "the recommendation, confirmed, is his too");
-  named(view(), "Next: Q7").click();
-  assert.equal(buttons(view().querySelector(".plan-steps"))[1].getAttribute("aria-current"), "step");
+  named(dialog(), "Next: Q7").click();
+  assert.equal(buttons(dialog().querySelector(".plan-steps"))[1].getAttribute("aria-current"), "step");
   assert.deepEqual(ringed(), [true, false]);
 
   // The option the recommendation names is the server's (`recommended`): with none, the recommendation is no row, one row per option.
   await draw(sessionOf({ id: "d3", resume_id: "d3" }), [roundOf({ session_id: "d3", questions: [{ ...memory, recommended: null }, name] })]);
+  openFull();
   assert.deepEqual(rows(), [["In memory", null, "Fast, lost on restart", ""], ["On disk", null, "Survives a restart", ""]]);
 });
 
@@ -173,26 +194,29 @@ const full = {
   dilemma: "Keep the round store in memory or on disk?", example: "Daniel restarts plotkeeper mid-round.",
   options: [{ ...memory.options[0], outcome: "The picks are gone." }, { ...memory.options[1], outcome: "The picks are still there." }],
 };
-const text = (selector) => view().querySelector(selector)?.text ?? null;
+const text = (selector) => dialog().querySelector(selector)?.text ?? null;
 
 test("card B: the label line, the title, the dilemma and the example, one column per option with its outcome, and why; empty new fields add no empty line", async () => {
   await draw(sessionOf({ id: "b1", resume_id: "b1" }), [roundOf({ session_id: "b1", questions: [full, name] })]);
-  assert.deepEqual(view().querySelectorAll(".tag").map((tag) => tag.text), ["planning", "Q6", "Technical", "new"]);
+  openFull();
+  assert.deepEqual(dialog().querySelectorAll(".tag").map((tag) => tag.text), ["planning", "Q6", "Technical", "new"]);
   assert.equal(text(".plan-title"), "Where the store lives");
   assert.equal(text(".round-dilemma"), "Keep the round store in memory or on disk?");
   assert.match(text(".round-example") ?? "", /Daniel restarts plotkeeper mid-round\./);
-  assert.deepEqual(view().querySelectorAll(".round-option").map((col) => col.querySelector(".round-outcome")?.text.replace("In the example", "")), ["The picks are gone.", "The picks are still there."]);
-  assert.deepEqual(view().querySelectorAll(".round-pick").map((pick) => pick.text), ["Pick", "Pick"]);
+  assert.deepEqual(dialog().querySelectorAll(".round-option").map((col) => col.querySelector(".round-outcome")?.text.replace("In the example", "")), ["The picks are gone.", "The picks are still there."]);
+  assert.deepEqual(dialog().querySelectorAll(".round-pick").map((pick) => pick.text), ["Pick", "Pick"]);
   assert.equal(text(".round-why-line"), "Why On disk: A restart keeps the picks.");
-  assert.equal(view().querySelector(".round-hover"), null, "no Pre-selected hint element");
+  assert.equal(dialog().querySelector(".round-hover"), null, "no Pre-selected hint element");
   // The issue number shows once in the header: on its second line, not in the name too.
   await draw(sessionOf({ id: "b3", resume_id: "b3", name: null, prompt_name: "Grill", identity: { issue: 989, pr: null, name: "p" } }), [roundOf({ session_id: "b3", questions: [full, name] })]);
+  openFull();
   assert.equal(byId("session-name").text, "Grill");
   // A round stored before the fields: the question text for the title, the hints for the options, and nothing empty.
   await draw(sessionOf({ id: "b2", resume_id: "b2" }), [roundOf({ session_id: "b2" })]);
+  openFull();
   assert.equal(text(".plan-title"), "Keep it in memory or on disk?");
-  for (const empty of [".round-dilemma", ".round-example", ".round-outcome", ".round-why-line"]) assert.equal(view().querySelector(empty), null, empty);
-  assert.deepEqual(view().querySelectorAll(".tag").map((tag) => tag.text), ["planning", "Q6"]);
+  for (const empty of [".round-dilemma", ".round-example", ".round-outcome", ".round-why-line"]) assert.equal(dialog().querySelector(empty), null, empty);
+  assert.deepEqual(dialog().querySelectorAll(".tag").map((tag) => tag.text), ["planning", "Q6"]);
 });
 
 test("a recommendation no option holds is one line with its own Pick; that Pick and an untouched question both answer 'recommended'", async () => {
@@ -204,14 +228,15 @@ test("a recommendation no option holds is one line with its own Pick; that Pick 
     replies.send_guard = () => ({ passes: true, reason: null });
     calls.length = 0;
     await draw(sessionOf({ id, resume_id: id, terminal: herdr }), [roundOf({ session_id: id, questions: [unmatched, name] })]);
-    assert.equal(view().querySelectorAll(".round-option").length, 2, `${what}: one column per option`);
+    openFull();
+    assert.equal(dialog().querySelectorAll(".round-option").length, 2, `${what}: one column per option`);
     assert.match(text(".round-agent-says") ?? "", /Agent recommends: Both: keep it on disk and cache it\./);
     if (press) {
-      view().querySelectorAll(".round-pick")[0].click();
+      dialog().querySelectorAll(".round-pick")[0].click();
       assert.deepEqual(ringed(), [true, false], "an option picked: the number rings");
-      view().querySelectorAll(".round-pick")[2].click();
+      dialog().querySelectorAll(".round-pick")[2].click();
     }
-    named(view(), "Send in Herdr").click();
+    named(dialog(), "Send in Herdr").click();
     await later();
     await later();
     /** @type {any} */
@@ -224,15 +249,16 @@ test("write my own and skip answer a question; the reply the server makes is cop
   clipboard.length = 0;
   calls.length = 0;
   await draw(sessionOf({ id: "c1", resume_id: "c1", terminal: ghostty }), [roundOf({ session_id: "c1" })]);
-  named(view(), "skip").click();
-  named(view(), "Next: Q7").click();
-  named(view(), "write my own").click();
-  const field = view().querySelector(".round-own");
+  openFull();
+  named(dialog(), "skip").click();
+  named(dialog(), "Next: Q7").click();
+  named(dialog(), "write my own").click();
+  const field = dialog().querySelector(".round-own");
   field.value = "plotkeeper\nor \"pk\"";
   field.listeners.input?.();
   await later();
   assert.deepEqual(ringed(), [true, true]);
-  named(view(), "Copy & Jump").click();
+  named(dialog(), "Copy & Jump").click();
   assert.deepEqual(clipboard, ['Q7: plotkeeper\nor "pk"'], "the held reply, written inside the click");
   await later();
   const sent = calls.filter(([command]) => ["round_copied", "jump"].includes(String(command)));
@@ -240,22 +266,26 @@ test("write my own and skip answer a question; the reply the server makes is cop
     ["round_copied", { session: "c1", turn: "s1@5", picks: [{ kind: "skipped" }, { kind: "own", text: 'plotkeeper\nor "pk"' }], note: null }],
     ["jump", { session: "c1" }],
   ]);
-  assert.equal(view().querySelector(".plan-status")?.text, "Copied: paste it in the terminal");
+  assert.equal(dialog().querySelector(".plan-status")?.text, "Copied: paste it in the terminal");
 });
 
 const context = () => byId("context-slot").querySelector(".context");
 
-test("Send and Accept all answer the whole round and release the hold: the rail goes to Context mode with no form left", async () => {
-  for (const press of ["Send in Herdr", "Accept all"]) {
-    const id = `send-${press}`;
+test("Send and Accept all answer the whole round, from the minimized view or full size, and release the hold: Context mode, no form left", async () => {
+  /** @type {[string, boolean][]} */
+  const cases = [["Send in Herdr", false], ["Accept all", false], ["Send in Herdr", true]];
+  for (const [press, large] of cases) {
+    const id = `send-${press}-${large}`;
     replies.send_guard = () => ({ passes: true, reason: null });
     calls.length = 0;
     const session = sessionOf({ id, resume_id: id, terminal: herdr });
     await draw(session, [roundOf({ session_id: id })]);
     assert.equal(context(), null, "Decision mode draws no Context block");
-    named(view(), press).click();
+    if (large) openFull();
+    named(large ? dialog() : view(), press).click();
     await later();
     await later();
+    assert.equal(dialog().open, false, `${press}: sent, the full-size view is closed`);
     assert.deepEqual(calls.filter(([command]) => command === "round_send"), [["round_send", { session: id, turn: "s1@5", picks: [{ kind: "recommended" }, { kind: "skipped" }], note: null }]], press);
     // The server moves the session on; its turns are the same until the sent prompt lands.
     const moved = { ...session, state: "running" };
@@ -267,19 +297,66 @@ test("Send and Accept all answer the whole round and release the hold: the rail 
   }
 });
 
+test("a redraw while the full-size view is open keeps it open, its form, the focus in a typed answer, and its one close listener", async () => {
+  const session = sessionOf({ id: "k1", resume_id: "k1", terminal: ghostty });
+  await draw(session, [roundOf({ session_id: "k1" })]);
+  openFull();
+  dialog().querySelectorAll(".round-pick")[0].click();
+  named(dialog(), "Next: Q7").click();
+  named(dialog(), "write my own").click();
+  const field = dialog().querySelector(".round-own");
+  field.focus();
+  field.value = "pk";
+  field.listeners.input?.();
+  // The store changes, the session moves on, the cards come: each draws the selected session again.
+  setSelection({ session: { ...session, last_event_at: NOW + 1e3 }, agent: null });
+  showView(studio.selection);
+  await storeChanged([roundOf({ session_id: "k1", added_at: NOW - 59e3 })]);
+  assert.equal(dialog().open, true, "still open");
+  assert.equal(dialog().querySelector(".round-own")?.value, "pk", "the typed answer kept");
+  assert.equal(document.activeElement?.getAttribute("data-key"), "round-own-1", "the focus kept in it");
+  assert.deepEqual(lines().map((line) => line[2]), ["In memory", "pk"], "the minimized view under it follows the form");
+  assert.equal(dialog().added.close?.length, 1, "the close is bound once, not per draw");
+  dialog().close();
+  assert.deepEqual(lines().map((line) => line[2]), ["In memory", "pk"], "closed, the form is the minimized view's");
+});
+
+test("while the full-size view is open, a refused send says why on its status line, not on the inert notice line", async () => {
+  replies.send_guard = () => ({ passes: true, reason: null });
+  replies.round_send = () => {
+    throw new Error("The agent is busy");
+  };
+  const notice = byId("notice");
+  notice.textContent = "";
+  await draw(sessionOf({ id: "e1", resume_id: "e1", terminal: herdr }), [roundOf({ session_id: "e1" })]);
+  openFull();
+  named(dialog(), "Send in Herdr").click();
+  await later();
+  await later();
+  assert.equal(dialog().open, true, "the round stays open");
+  assert.equal(dialog().querySelector(".plan-status")?.text, "Not sent: The agent is busy");
+  assert.equal(notice.text, "", "the notice line holds nothing");
+  delete replies.round_send;
+});
+
 test("a round with a question that failed the check says what is missing and turns Accept all off", async () => {
   const partial = roundOf({ session_id: "p1", accept_all: false, questions: [{ ...memory, dropped: 1 }, { ...name, terminal: true }] });
   await draw(sessionOf({ id: "p1", resume_id: "p1", terminal: ghostty }), [partial]);
-  assert.equal(view().querySelector(".round-notice")?.text, "1 question couldn't be checked against the message: answer it in the terminal; 1 option was left out. Accept all is off.");
+  openFull();
+  assert.equal(dialog().querySelector(".round-notice")?.text, "1 question couldn't be checked against the message: answer it in the terminal; 1 option was left out. Accept all is off.");
   assert.deepEqual(barButtons(), [["Copy & Jump", true, false], ["Accept all", false, true]]);
-  named(view(), "Next: Q7").click();
-  assert.match(view().text, /answer it in the terminal/);
-  assert.equal(view().querySelector(".round-rows"), null, "a question to answer in the terminal has no rows");
+  assert.deepEqual(lines().map((line) => line[2]), ["On disk ★", "In the terminal"], "the minimized view says which to answer in the terminal");
+  openFull();
+  assert.match(dialog().querySelector(".round-notice")?.text ?? "", /^1 question couldn't be checked/, "full size says it too");
+  named(dialog(), "Next: Q7").click();
+  assert.match(dialog().text, /answer it in the terminal/);
+  assert.equal(dialog().querySelector(".round-rows"), null, "a question to answer in the terminal has no rows");
 
   // Only an option left out: Accept all stays on, and the notice says nothing of it.
   const dropped = roundOf({ session_id: "p2", questions: [{ ...memory, dropped: 1 }, name] });
   await draw(sessionOf({ id: "p2", resume_id: "p2", terminal: ghostty }), [dropped]);
-  assert.equal(view().querySelector(".round-notice")?.text, "1 option was left out.");
+  openFull();
+  assert.equal(dialog().querySelector(".round-notice")?.text, "1 option was left out.");
   assert.deepEqual(barButtons(), [["Copy & Jump", true, false], ["Accept all", false, false]]);
 });
 
@@ -318,6 +395,8 @@ test("a round that comes while Context mode is held waits in the dock beside a p
   assert.ok(dock.querySelector(".decision"), "beside the permission");
   row.click();
   assert.equal(view().hidden, false, "the row opens the planning view");
+  assert.equal(dialog().open, true, "full size");
+  dialog().close();
   assert.equal(named(byId("dock"), "2 questions waiting: open the planning view")?.hidden, true, "its row hides while the view shows it");
   sendAsks([]);
 });
@@ -338,13 +417,16 @@ test("a round the view shows that is answered in the terminal or closed stays re
   await later();
   await later();
   assert.equal(view().querySelector(".plan-answered")?.text, "Answered in the terminal");
-  const answered = () => view().querySelector(".round-step").querySelectorAll("p").map((p) => p.text);
-  assert.ok(answered().includes("In memory"), "an option by its name");
+  const answered = () => lines().map((line) => line[2]);
+  assert.deepEqual(answered(), ["In memory", "Not answered"], "an option by its name, on its line");
+  view().querySelectorAll(".round-line")[0].click();
+  assert.ok(dialog().querySelector(".round-step").querySelectorAll("p").map((p) => p.text).includes("In memory"), "and full size");
+  dialog().close();
   replies.rounds = () => [roundOf({ session_id: "z1", status: "answered", answer: { source: "terminal-rules", picks: [{ kind: "recommended" }, { kind: "skipped" }], raw: null, note: null } })];
   showCards({ brief: null, goal: null, answers: [], open: [], design: [], decisions: [], risk_notes: [], decision_notes: [] });
   await later();
   await later();
-  assert.ok(answered().includes("On disk"), "the recommendation by the name of the option it names");
+  assert.deepEqual(answered(), ["On disk", "Not answered"], "the recommendation by the name of the option it names");
 });
 
 // The store changed: the page asks for the rounds again, which the server now answers with `rounds`.
@@ -361,9 +443,11 @@ test("a round the view showed while it was read draws its questions once they co
   await draw(session, [roundOf({ session_id: "r1", status: "extracting", questions: [] })]);
   assert.equal(view().querySelector(".plan-status")?.text, "Reading the questions…");
   await storeChanged([roundOf({ session_id: "r1" })]);
+  assert.equal(lines().length, 2, "the minimized view, a line per question");
+  openFull();
   assert.deepEqual(rows().map((row) => row[0]), ["In memory", "On disk"], "the first question's rows");
-  named(view(), "Next: Q7").click();
-  assert.match(view().querySelector(".plan-title")?.text ?? "", /What name\?/);
+  named(dialog(), "Next: Q7").click();
+  assert.match(dialog().querySelector(".plan-title")?.text ?? "", /What name\?/);
 });
 
 test("a round the view showed while it was read goes back to the story when it asks nothing", async () => {
@@ -398,7 +482,8 @@ test("the open round stays live and answerable while a wake-up's turn runs; a tu
     await draw(sessionOf({ id, resume_id: id, state: "running", terminal: ghostty, turns }), [roundOf({ session_id: id })]);
     assert.equal(view().hidden, !live, what);
     if (!live) continue;
-    view().querySelectorAll(".round-pick")[0].click();
+    openFull();
+    dialog().querySelectorAll(".round-pick")[0].click();
     assert.deepEqual(rows().map((row) => row[3]), ["on mine", ""], `${what}: a pick still answers it`);
     assert.deepEqual(barButtons(), [["Copy & Jump", true, false], ["Accept all", false, false]], `${what}: Copy works`);
   }
@@ -419,10 +504,11 @@ test("a pick survives the join, matched by label or text; an option pick on a re
     const session = sessionOf({ id, resume_id: id, state: "running", terminal: ghostty, turns: [turn("s1@5"), wakeUp()] });
     await draw(session, [roundOf({ session_id: id })]);
     assert.equal(view().hidden, false, `${what}: the open round shows through the wake-up's turn`);
-    view().querySelectorAll(".round-pick")[0].click();
-    named(view(), "Next: Q7").click();
-    named(view(), "write my own").click();
-    const field = view().querySelector(".round-own");
+    openFull();
+    dialog().querySelectorAll(".round-pick")[0].click();
+    named(dialog(), "Next: Q7").click();
+    named(dialog(), "write my own").click();
+    const field = dialog().querySelector(".round-own");
     field.value = "plotkeeper";
     field.listeners.input?.();
 
@@ -432,10 +518,11 @@ test("a pick survives the join, matched by label or text; an option pick on a re
       roundOf({ session_id: id, turn: "s1@6", questions: [q6, name, branch] }),
     ]);
     assert.equal(view().hidden, false, `${what}: the joined round shows`);
-    assert.equal(buttons(view().querySelector(".plan-steps")).length, 3, what);
-    buttons(view().querySelector(".plan-steps"))[0].click();
+    assert.equal(dialog().open, true, `${what}: the full-size view stays open through the join`);
+    assert.equal(buttons(dialog().querySelector(".plan-steps")).length, 3, what);
+    buttons(dialog().querySelector(".plan-steps"))[0].click();
     assert.deepEqual(rows().map((row) => row[3]), picked, what);
-    named(view(), "Next: Q7").click();
-    assert.equal(view().querySelector(".round-own")?.value, "plotkeeper", `${what}: own words carried`);
+    named(dialog(), "Next: Q7").click();
+    assert.equal(dialog().querySelector(".round-own")?.value, "plotkeeper", `${what}: own words carried`);
   }
 });

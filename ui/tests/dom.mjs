@@ -307,6 +307,16 @@ class LiveStandIn extends FieldStandIn {
   focus() {
     if (this.isConnected) page().activeElement = this;
   }
+  // A `<dialog>`'s modal state: `showModal()` opens it, `close()` closes an open one and dispatches its `close`, as a browser's does
+  // (there, a task later).
+  showModal() {
+    this.open = true;
+  }
+  close() {
+    if (!this.open) return;
+    this.open = false;
+    this.listeners.close?.();
+  }
   cloneNode() {
     const copy = new LiveStandIn(this.tag);
     for (const [k, v] of this.attrs) copy.attrs.set(k, v);

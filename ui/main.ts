@@ -34,6 +34,7 @@ import { selectedProject } from "./projects.js";
 import { narrowBelow, selectedView } from "./map-model.js";
 import { answerKey } from "./questions.js";
 import { answerPlace, drawPlanView, goTo, startPlanView } from "./plan-view.js";
+import { wantRoundFull } from "./rounds.js";
 import { startPlanLight } from "./map-plan-light.js";
 import { reload } from "./settings.js";
 import { setFocus, setMissed, setProjects, setSettings, studio } from "./state.js";
@@ -346,10 +347,13 @@ for (const [id, words] of [
 element("settings-button").addEventListener("click", () => (panelShown()?.kind === "settings" ? showPanel(null) : void openSettings()));
 // A click on the session list's empty space goes back to the bare map, as `studio::ShowMap` does.
 list.addEventListener("click", (event) => listSpace(event.target as HTMLElement) && closePanel());
-// The needs-you chip (danielrispler/Falinks#572) selects the first session that needs Daniel.
+// The needs-you chip (danielrispler/Falinks#572) selects the first session that needs Daniel, and opens its round full size when it waits
+// on one (spec #998, ticket #1005).
 element("needs-you").addEventListener("click", () => {
   const first = studio.listed.find((session) => session.state === "needs_you");
-  if (first) void select(first.id);
+  if (!first) return;
+  wantRoundFull(first.id);
+  void select(first.id);
 });
 
 // The saved project list (#381): the list's headers and the map follow it; its first arrival opens the last viewed project's map (#386).

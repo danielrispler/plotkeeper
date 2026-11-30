@@ -533,6 +533,40 @@ h1 { margin: 0 0 var(--sp-4); }
 .round-links .btn.link:hover:not([aria-disabled="true"]) { background: none; color: var(--fg); }
 .round-why-text { margin-top: var(--sp-5); padding-top: var(--sp-5); border-top: var(--hair) solid var(--edge); font-size: var(--size-small); }
 .plan-bar .round-why { flex-basis: 100%; margin: 0; color: var(--muted); font-size: var(--size-xs); overflow-wrap: anywhere; }
+/* The minimized view (spec #998, ticket #1005; prototype panel 3): "Back to the story", the count and ⤢ on one line, then one line per question
+   (its number, its title cut to one line, its current answer, ★ on an untouched recommendation), then the footer. It is as tall as what it
+   holds: over the map the left panel ends under it, so it never scrolls. */
+.plan-view.round-mini { grid-template-rows: auto auto auto; }
+.map-panel:has(.plan-view.round-mini:not([hidden])) { bottom: auto; max-height: calc(100% - 2 * var(--inset)); }
+.round-mini-head { display: flex; align-items: center; gap: var(--sp-4); padding-inline-end: var(--sp-4); }
+.round-mini-head .plan-back { margin-inline-end: 0; }
+.round-mini-count { flex: 1; min-width: 0; margin: 0; color: var(--faint); font-size: var(--size-xs); text-align: end; text-wrap: pretty; }
+.btn.round-expand, .btn.round-shrink { flex: none; min-width: var(--control); color: var(--muted); font-size: var(--size-large); line-height: 1; }
+.round-lines { margin: 0; padding: 0 var(--sp-3) var(--sp-3); list-style: none; }
+.btn.round-line { display: grid; grid-template-columns: var(--sp-7) minmax(0, 1fr) minmax(0, max-content); align-items: baseline; gap: var(--sp-4);
+                  width: 100%; padding: var(--sp-3) var(--sp-4); text-align: start; background: none; }
+.btn.round-line:hover:not([aria-disabled="true"]) { background: var(--hover); }
+.round-line-n { color: var(--faint); font: 600 var(--size-xs) var(--mono); font-variant-numeric: tabular-nums; }
+.round-line-title { min-width: 0; font-weight: 600; }
+.round-line-answer { display: flex; gap: var(--sp-2); min-width: 0; max-width: 14rem; color: var(--muted); font-size: var(--size-small); }
+.round-line-said { min-width: 0; }
+.round-line.mine .round-line-answer { color: var(--fg); }
+.round-star { flex: none; color: var(--needs-you); }
+.round-line-title, .round-line-said, .round-full-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* The full-size view: a modal dialog over the map, in the left panel's surface, its head, the stepper and step (which scrolls on its own),
+   then the footer. Esc and a click outside close it; the page under it is inert and does not scroll. */
+.round-full { width: min(60rem, calc(100vw - 4 * var(--inset))); height: min(52rem, calc(100dvh - 4 * var(--inset))); max-width: none; max-height: none;
+              padding: 0; border: 0; border-radius: var(--glass-radius); background: var(--surface); color: var(--fg); box-shadow: var(--glass-shadow); }
+.round-full[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; overflow: hidden; }
+.round-full:modal { overscroll-behavior: contain; }
+.round-full::backdrop { background: var(--backdrop); overflow: hidden; overscroll-behavior: contain; }
+.round-full-head { display: flex; align-items: flex-start; gap: var(--sp-4); padding: var(--sp-5) var(--sp-5) var(--sp-4) var(--sp-6);
+                   border-bottom: var(--hair) solid var(--line); }
+.round-full-titles { flex: 1; min-width: 0; }
+.round-full-title { margin: 0; font-size: var(--size-large); font-weight: 650; }
+.round-full .round-step:focus { outline: none; }
+.round-full-meta { margin: var(--sp-2) 0 0; color: var(--muted); font-size: var(--size-small); }
 .round-section { border-top: var(--hair) solid var(--edge); }
 .round-section > summary { padding: var(--sp-4) 0; cursor: pointer; font-weight: 600; overflow-wrap: anywhere; }
 .round-section > summary:hover { color: var(--fg); }
