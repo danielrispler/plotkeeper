@@ -79,9 +79,10 @@ const writes = [
 ];
 for (const [name, given, briefs, want] of writes) test(`the PR panel writes on open: ${name}`, () => assert.equal(writesOnOpen(given, briefs), want));
 
-// The one open (#961) and the panel while a brief is written (#962), drawn on the tests' small DOM (`dom.mjs`), as
-// `map-zone-hooks.test.mjs` draws a map. One page for both: the modules keep their state between the tests. `reply` answers each
-// command, which a test changes; `heard` keeps each event's listeners, so a test can send `map-landed`.
+// The one open (#961), the ways in (#964) and the panel while a brief is written (#962), drawn on the tests' small DOM (`dom.mjs`), as
+// `map-zone-hooks.test.mjs` draws a map. One page for all: the modules keep their state between the tests. `reply` answers each
+// command, which a test changes (`answers` by default, its map's ready PRs `trayReady`); `heard` keeps each event's listeners, so a test
+// can send `map-landed`.
 const els = new Map();
 /** @type {any[][]} */
 const calls = [];
@@ -92,6 +93,12 @@ let reply = () => null;
 const later = () => new Promise((done) => setTimeout(done, 20));
 const asked = (command) => calls.filter(([name]) => name === command).map(([, args]) => args);
 const state = (project, ready = []) => ({ project, status: "loaded", source: JSON.stringify({ version: 2, zones: [], parts: [{ id: "hook", name: "Hook", caption: "", purpose: "", holds: [], tier: "core", paths: [] }], actors: [], links: [], laws: [] }), from: "default-branch", pending: null, problems: [], reference: null, commit: null, note: null, user: { tiers: {}, positions: { hook: [300, 200] } }, fog: {}, ci: null, ready, ratify: [], runs: { paused: null, runs: [] }, stale: {}, stale_why: {}, catch_ups: {} });
+/** The PRs the tray lists under `answers`; a test sets them. @type {any[]} */
+const trayReady = [];
+/** @type {(command: string, args: any) => unknown} */
+const answers = (command, args) =>
+  command === "map_state" ? state(args.project, trayReady) : command === "pr_panel" ? answer({ number: args.number }) : command === "pr_ratify" ? [] : command === "map_history" ? [{ commit: "2".repeat(40), short: "2222222", label: "Merge #8", fogged: false, brief: 8 }] : null;
+const find = (node) => [node, ...(node.childNodes ?? []).flatMap(find)];
 const page = (async () => {
   const get = (id) => {
     if (!els.has(id)) els.set(id, Object.assign(new El("div"), { hidden: false }));
@@ -120,12 +127,14 @@ const page = (async () => {
   const { openPrPanel, prPanelIn } = await import("../../dist/pr-panel.js");
   startPanel({ history() {}, diff() {}, log: async () => {}, deselect() {}, pr: prPanelIn });
   startMap({ selectedProject: () => null, removeProject() {}, shown() {}, select() {}, history() {} });
+  const { startMapTray } = await import("../../dist/map-tray.js");
+  startMapTray();
   return { openMap, openPrPanel, panelShown, box: () => get("panel-body") };
 })();
 
 test("openPrPanel opens the PR panel once the project's map is drawn, and plays the chapter it is given, and none without", async () => {
   const { openMap, openPrPanel, panelShown } = await page;
-  reply = (command, args) => (command === "map_state" ? state(args.project) : command === "pr_panel" ? answer({ number: args.number }) : command === "pr_ratify" ? [] : null);
+  reply = answers;
   calls.length = 0;
   openMap("/p");
   await later();
@@ -148,6 +157,75 @@ test("openPrPanel opens the PR panel once the project's map is drawn, and plays 
   await later();
   assert.deepEqual(panelShown(), { kind: "pr", project: "/q", number: 9 });
   assert.deepEqual(asked("pr_brief"), [{ project: "/q", number: 9, full: true }]);
+});
+
+// Every way into a PR opens its panel (#964): the rail's row and the session row's mark, after a project switch, wait for the map's draw; a
+// tray row opens it; a part sheet's chapter opens it and plays that chapter.
+test("each way into a brief opens the PR panel: the rail's after the map's draw, a tray row and a part sheet's chapter playing", async () => {
+  await page;
+  reply = answers;
+  const ready = trayReady;
+  const { openMap, currentMap } = await import("../../dist/map.js");
+  const { panelShown, showPanel } = await import("../../dist/panel.js");
+  const { openBriefOnMap } = await import("../../dist/rail-brief.js");
+  openMap("/p");
+  await later();
+  showPanel(null);
+
+  // The rail: the other project's map is not drawn yet, so nothing is open until it is.
+  calls.length = 0;
+  openBriefOnMap("/r", 5);
+  assert.equal(panelShown(), null, "nothing opens before the map is drawn");
+  await later();
+  assert.deepEqual(panelShown(), { kind: "pr", project: "/r", number: 5 });
+  assert.deepEqual(asked("pr_brief"), [], "the rail plays no chapter");
+
+  // The tray's row.
+  showPanel(null);
+  ready.push({ number: 6, title: "Fog", head: "a".repeat(40), brief: { stale: false, writing: false, chapters: ["Fog"], quiet: false } });
+  calls.length = 0;
+  openMap("/r");
+  await later();
+  /** @type {any} */ (els.get("map-tray").querySelectorAll(".tray-row")[0]).listeners.click();
+  await later();
+  assert.deepEqual(panelShown(), { kind: "pr", project: "/r", number: 6 });
+
+  // A part sheet's chapter: the panel opens and the chapter plays, past a since story.
+  showPanel(null);
+  calls.length = 0;
+  const { sheetCard, startMapSheet } = await import("../../dist/map-sheet.js");
+  const { openPrPanel } = await import("../../dist/pr-panel.js");
+  startMapSheet({ besideSheet() {}, panelShown, headline: () => null, show() {}, openPrPanel });
+  const now = /** @type {any} */ (currentMap());
+  const hook = now.doc.parts[0];
+  const withFog = { ...now, state: { ...now.state, catch_ups: { hook: { kind: "chapter", pr: 7, chapter: 2 } }, user: { ...now.state.user, fog: { parts: { hook: [{ commit: "1".repeat(40), strength: "thin", pr: 7, why: ["paths"] }] } } }, fog: { hook: "thin" } } };
+  const { card } = sheetCard(withFog, hook);
+  /** @type {any} */ (find(card).find((each) => (each.className ?? "").split(" ").includes("sheet-catch-up"))).listeners.click();
+  await later();
+  assert.deepEqual(panelShown(), { kind: "pr", project: "/r", number: 7 });
+  assert.deepEqual(asked("pr_brief"), [{ project: "/r", number: 7, full: true }]);
+});
+
+test("the history strip's Brief on a merged PR opens its PR panel, playing no chapter", async () => {
+  await page;
+  reply = answers;
+  const { currentMap } = await import("../../dist/map.js");
+  const { panelShown, showPanel } = await import("../../dist/panel.js");
+  // The history strip's Brief, on a merged PR: the panel opens, and no chapter plays.
+  showPanel(null);
+  calls.length = 0;
+  const { startMapHistory, drawStrip } = await import("../../dist/map-history.js");
+  const { openPrPanel: open } = await import("../../dist/pr-panel.js");
+  startMapHistory({ openPrPanel: open });
+  const slot = new El("div");
+  // The first draw reads the history and keeps it; the second draws its rows.
+  drawStrip(/** @type {any} */ (currentMap()), "hook", slot);
+  await later();
+  drawStrip(/** @type {any} */ (currentMap()), "hook", slot);
+  /** @type {any} */ (find(slot).find((each) => (each.className ?? "").split(" ").includes("hist-brief"))).listeners.click();
+  await later();
+  assert.deepEqual(panelShown(), { kind: "pr", project: "/r", number: 8 });
+  assert.deepEqual(asked("pr_brief"), [], "the strip plays no chapter");
 });
 
 // #962: opening a PR with no brief stored writes it, and the panel's chapters section shows the waiting card; when the brief lands

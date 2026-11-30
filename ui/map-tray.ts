@@ -4,7 +4,8 @@
 
 import { hint, pressable, text } from "./dom.js";
 import { mapShown, onDraw, syncSide, type MapView } from "./map.js";
-import { briefProblem, openBriefOf } from "./map-brief.js";
+import { briefProblem } from "./map-brief.js";
+import { openPrPanel } from "./pr-panel.js";
 import { watchSeen } from "./seen.js";
 import { logStop } from "./stop-rules.js";
 import type { ReadyPr } from "./types.js";
@@ -59,8 +60,8 @@ function paint(view: MapView) {
             const pr = (view.state.ready ?? []).find((each) => each.number === row.number);
             const problem = pr ? briefProblem(pr) : null;
             item.append(text("span", row.title, "tray-title"), text("span", problem ?? row.note, "tray-note"));
-            hint(item, "Play this brief on the map");
-            item.addEventListener("click", () => openBriefOf(view.project, row.number, 0, row.full ?? false));
+            hint(item, "Open this PR's panel");
+            item.addEventListener("click", () => openPrPanel(view.project, row.number));
             watching.push(watchSeen(item, { active: mapShown, onSeen: () => logStop("brief-offered", view.project, row.number) }));
             return item;
           }),
