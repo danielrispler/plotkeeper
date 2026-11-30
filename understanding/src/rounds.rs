@@ -200,16 +200,12 @@ impl Round {
                 Pick::Skipped => continue,
                 Pick::Own { text } if text.trim().is_empty() => continue,
                 Pick::Own { text } => text.as_str(),
-                Pick::Recommended => {
-                    match question.recommended.and_then(|i| question.options.get(i)) {
-                        Some(option) => &option.name,
-                        None => (question.recommendation.as_deref()).unwrap_or(RECOMMENDED),
-                    }
+                Pick::Option { option } if question.options.len() <= *option => {
+                    return Err(format!("Question {} has no option {option}", at + 1));
                 }
-                Pick::Option { option } => match question.options.get(*option) {
-                    Some(option) => &option.name,
-                    None => return Err(format!("Question {} has no option {option}", at + 1)),
-                },
+                Pick::Recommended | Pick::Option { .. } => {
+                    answered(question, pick).unwrap_or(RECOMMENDED)
+                }
             };
             lines.push(format!("{}{answer}", key(question, at)));
         }
@@ -220,6 +216,21 @@ impl Round {
                 .map(str::to_owned),
         );
         Ok(lines.join("\n"))
+    }
+}
+
+/// What `pick`, an option or the recommendation, answers `question` with: an option by its name, the recommendation by
+/// the name of the option it names or else in the agent's words; `None` for an option the question has not.
+fn answered<'q>(question: &'q RoundQuestion, pick: &Pick) -> Option<&'q str> {
+    match pick {
+        Pick::Recommended => Some(
+            match question.recommended.and_then(|i| question.options.get(i)) {
+                Some(option) => &option.name,
+                None => (question.recommendation.as_deref()).unwrap_or(RECOMMENDED),
+            },
+        ),
+        Pick::Option { option } => question.options.get(*option).map(|o| o.name.as_str()),
+        Pick::Own { .. } | Pick::Skipped => None,
     }
 }
 
@@ -411,6 +422,32 @@ fn joined(older: &Round, newer: Vec<RoundQuestion>) -> Vec<RoundQuestion> {
     questions
 }
 
+/// `form`, copied on `older`, as the joined round's whose `questions` keep `older`'s in their places (spec #998, "Form
+/// carry-over", as the page carries its form): an option, or the recommendation, by the name of the option it answered,
+/// and the recommendation as itself while it says the same. A pick whose option is gone keeps the words the copied reply
+/// sent for it, as Daniel's own, so the prompt he pastes it into records what it says.
+fn carried(form: &FormAnswers, older: &Round, questions: &[RoundQuestion]) -> FormAnswers {
+    let picks = (form.picks.iter().zip(&older.questions).zip(questions))
+        .map(|((pick, was), now)| {
+            let Some(words) = answered(was, pick) else {
+                return pick.clone();
+            };
+            match now.options.iter().position(|o| o.name == words) {
+                Some(at) if now.recommended == Some(at) => Pick::Recommended,
+                Some(option) => Pick::Option { option },
+                None if *pick == Pick::Recommended && answered(now, pick) == Some(words) => {
+                    Pick::Recommended
+                }
+                None => Pick::Own { text: words.into() },
+            }
+        })
+        .collect();
+    FormAnswers {
+        picks,
+        note: form.note.clone(),
+    }
+}
+
 /// Whether `newer` asks `older` again: the same label, or the same text with case and markdown set aside.
 fn repeats(older: &RoundQuestion, newer: &RoundQuestion) -> bool {
     let labels = (older.label.as_deref().map(label)).zip(newer.label.as_deref().map(label));
@@ -554,9 +591,10 @@ pub fn write_round(
             Ok(older.questions.clone())
         }
     };
-    if let Some(older) = &joining {
+    if let (Some(older), Ok(questions)) = (&joining, &read) {
         round.copied.clone_from(&older.copied);
-        round.copied_form.clone_from(&older.copied_form);
+        round.copied_form =
+            (older.copied_form.as_ref()).map(|form| carried(form, older, questions));
     }
     round.status = match read {
         Ok(questions) => {
