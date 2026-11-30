@@ -492,7 +492,7 @@ const contextIdleScript = `${contextChecks}
   if (document.getElementById("chip").textContent !== "triage") log("snap:fail the chip reads " + document.getElementById("chip").textContent);
   if (link?.textContent !== "#56" || link.href !== "https://github.com/danielrispler/plotkeeper/issues/56") log("snap:fail the issue link is " + link?.outerHTML);
   const summary = fold.querySelector("summary");
-  if (summary.textContent !== "4 decided · 12 facts · #56") log("snap:fail the fold reads " + summary.textContent);
+  if (summary.textContent !== "4 decided · 19 facts · #56") log("snap:fail the fold reads " + summary.textContent);
   summary.click();
   await wait(100);
   const body = fold.textContent;

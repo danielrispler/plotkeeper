@@ -83,10 +83,12 @@ test("Decisions are the history's questions and plans and the answered rounds, o
   assert.deepEqual(given.last, given.decisions.at(-1));
 });
 
-test("a fact is checked when it is the evidence line's, and the agent's claim when it is a reported Body line", () => {
+test("each file and check result of the evidence line is a checked fact, and each reported Body line the agent's claim", () => {
   const { facts } = contextOf({ session: session(), cards: cards(), rounds: [], read, now: NOW });
   assert.deepEqual(facts, [
-    { kind: "checked", text: "2 files · 1 check passed", source: "Prompt 1" },
+    { kind: "checked", text: "a.rs +1 −0", source: "Prompt 1" },
+    { kind: "checked", text: "b.rs +1 −0", source: "Prompt 1" },
+    { kind: "checked", text: "cargo test passed", source: "Prompt 1" },
     { kind: "claim", text: "The lexer reads tabs.", source: "Prompt 1" },
   ]);
   // An agent that reports no trees has no evidence line, so no checked fact.
@@ -95,7 +97,7 @@ test("a fact is checked when it is the evidence line's, and the agent's claim wh
 
 test("the fold's title counts the decisions and facts and names the issue; the Goal and Open come from the Brief", () => {
   const given = contextOf({ session: session(), cards: cards({ decisions: [question(NOW - MIN, "A?", "a")] }), rounds: [], read, now: NOW });
-  assert.equal(given.fold, "1 decided · 2 facts · #935");
+  assert.equal(given.fold, "1 decided · 4 facts · #935");
   assert.equal(given.goal, "Decide #935's depth fill.");
   assert.deepEqual(given.open, ["Nobody looked."]);
   const none = contextOf({ session: session({ identity: { issue: null }, turns: [] }), cards: cards({ goal: null, brief: "A brief stored as prose." }), rounds: [], read, now: NOW });

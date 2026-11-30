@@ -1,14 +1,14 @@
 // Context mode (spec #967, "The rail (page)"; ticket #977): what the story rail shows of a session that isn't waiting on Daniel, in
 // place of "Where we were" and the folded Brief, which it absorbs. The Goal, one "Now:" line, Daniel's last decision and, when he comes
 // back, "since you looked"; then one fold, "N decided · N facts · #issue", with the issue's title, Decisions, Open, Design so far and the
-// facts, each checked (the evidence line's) or the agent's claim (a `reported` Body line). The header's chip is here too.
+// facts, each checked (a file or check result of the evidence line) or the agent's claim (a `reported` Body line). The header's chip is here too.
 
 import { sinceText } from "./banner.js";
 import { briefNodes } from "./cards.js";
 import { copyButton } from "./copy-button.js";
 import { age, failure, hint, invoke, keyed, prose, text } from "./dom.js";
 import { answerText, planLine, sourceText } from "./decisions.js";
-import { evidenceLine, hasEvidence } from "./evidence.js";
+import { evidenceRows, hasEvidence } from "./evidence.js";
 import { labelOf, pickWords } from "./rounds.js";
 import { askKind, type IssueTitle, type Round, type Session, type SessionCards, type Since, type SummaryLine, type Turn, type Work } from "./types.js";
 
@@ -81,11 +81,12 @@ function fromRounds(rounds: Round[]): Decided[] {
   });
 }
 
-// The session's facts, newest turn first: each turn's evidence line, checked, then its `reported` Body lines, the agent's claim.
+// The session's facts, newest turn first: each file and check result of each turn's evidence line, checked, then its `reported` Body
+// lines, the agent's claim.
 function factsOf(session: Input["session"], read: Read): Fact[] {
   return [...session.turns].reverse().flatMap((turn): Fact[] => {
     const source = turn.prompt.split("\n").map((line) => line.trim()).find(Boolean) ?? "No prompt";
-    const checked: Fact[] = hasEvidence(turn, session.capabilities) ? [{ kind: "checked", text: evidenceLine(turn), source }] : [];
+    const checked = hasEvidence(turn, session.capabilities) ? evidenceRows(turn).map((row): Fact => ({ kind: "checked", text: row.label, source })) : [];
     const claims = read(turn).body.filter((line) => line.kind === "reported").map((line): Fact => ({ kind: "claim", text: line.text.replace(/^agent says\b:?\s*/i, ""), source }));
     return [...checked, ...claims];
   });
