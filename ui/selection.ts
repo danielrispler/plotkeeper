@@ -3,6 +3,7 @@
 // selection it returns in the list, the rail and the terminal (danielrispler/Falinks#567).
 
 import { rewatch } from "./answer.js";
+import { forgetMode } from "./banner.js";
 import { failure, invoke } from "./dom.js";
 import { openMap, shownProject } from "./map.js";
 import { pressRow, selectedView } from "./map-model.js";
@@ -42,6 +43,8 @@ export async function select(id: string, agent: string | null = null) {
     if (studio.pending === pressed) {
       setPending(null);
       document.body.classList.remove("list-open");
+      // Selecting a session, the one shown too, decides the rail's mode afresh (ticket #977).
+      forgetMode();
       show(selected);
       showCards(cards);
       showSession(selected?.session ?? null, true, selected?.agent ?? null);

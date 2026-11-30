@@ -5,6 +5,7 @@
 // at the permission request names no call id, so a card takes the request of its call's tool, input and agent. Only
 // Claude Code runs the answer hook, so another agent's session gets no requests and no "Timed out" (D24).
 
+import { releaseMode } from "./banner.js";
 import { failure, invoke, listen } from "./dom.js";
 import { studio } from "./state.js";
 import { type Ask, type AskedCall, askKind, type PlanMode, type Question, type Session } from "./types.js";
@@ -147,6 +148,8 @@ export async function sendAnswer(ask: Ask, reply: Reply) {
   const { session } = current;
   sent.add(ask.nonce);
   lastSent = { nonce: ask.nonce, reply };
+  // An answer is an act in the view: the rail's mode is decided again (ticket #977).
+  releaseMode();
   current = { session, asks: current.asks.filter((open) => open.nonce !== ask.nonce) };
   redraw();
   const args = { session, nonce: ask.nonce, answers: null, decision: null, mode: null, message: null, ...reply };

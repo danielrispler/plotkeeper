@@ -6,6 +6,7 @@
 // the view showed stays in it, read-only, once it stops waiting (#892, story 4). Other asks of the session dock above the view (story 7).
 
 import { asksKnown, openDecisions, sentTo, timedOutPlans } from "./answer.js";
+import { releaseMode, shownMode } from "./banner.js";
 import { planLine } from "./decisions.js";
 import { code, element, failure, glyphOnly, hint, invoke, keyed, pressable, prose, text } from "./dom.js";
 import { pathLink } from "./editor-link.js";
@@ -87,7 +88,14 @@ function answeredLine(nonce: string | null): string {
 function shownPlan(selected: Selection | null): Shown | null {
   if (selected === null) return null;
   const session = selected.session;
-  const plans = plansOf(session).filter((one) => !back.has(keyOf(one.session.id, one.plan)));
+  // While Context mode is held over the story (ticket #977), a waiting plan stays in the dock, as one Daniel went back to the story from,
+  // until he opens it. A plan view he is reading, a read-only plan's, is the layout held: a waiting plan takes it, as it always did (#901).
+  const reading = open?.key.startsWith(`${session.id}\n`) ?? false;
+  const held = shownMode(session.id) === "context" && !reading;
+  const plans = plansOf(session).filter((one) => {
+    const key = keyOf(one.session.id, one.plan);
+    return !back.has(key) && (!held || key === preferred);
+  });
   const waiting = plans.find((one) => keyOf(one.session.id, one.plan) === preferred) ?? plans[0];
   if (waiting) {
     following = waiting;
@@ -380,6 +388,8 @@ export function planRow(session: string, plan: string): HTMLElement {
   const row = pressable(text("button", "Plan waiting: open the plan view", "plan-row"), null, () => {
     back.delete(key);
     preferred = key;
+    // Opening it is an act in the view: the rail's mode is decided again.
+    releaseMode();
     redraw();
   });
   row.dataset.plan = key;
