@@ -2,7 +2,7 @@
 
 import type { Fixture } from "./base.ts";
 import { briefOf, busyPlace, busySessions, mapFile, mapOpened, mapState, openBrief, pairFile, panelChecks, session, step, storySteps } from "./fixtures-shared.ts";
-import type { BriefChapter, BriefView, PrPanel, RatifyRow } from "../../ui/types.ts";
+import type { BriefChapter, BriefView, PrPanel, RatifyRow, ReadyPr } from "../../ui/types.ts";
 
 /** The part sheet with one law not yet ratified (#343): it says so, with Accept and Overturn. */
 export const mapSheetUnratified = (): Fixture =>
@@ -1223,7 +1223,7 @@ const mapPrPanelOf = (check: string, budget?: number, extra: Fixture = {}): Fixt
       const go = document.querySelector(".pr-continue");
       if (go?.textContent !== "Continue reading" || go.getAttribute("aria-label") !== "Continue reading: API-key writer loses HTTPS on Windows") log("snap:fail Continue reading: " + go?.getAttribute("aria-label"));
       if (document.querySelectorAll(".pr-new .pr-row").length !== 1) log("snap:fail one What's new entry");
-      if (document.querySelector(".pr-map .pr-line")?.textContent !== "3 parts edited, 1 link added") log("snap:fail the Map changes line: " + document.querySelector(".pr-map .pr-line")?.textContent);
+      if (document.querySelector(".pr-map .pr-line")?.textContent !== "3 parts edited, 1 link added.") log("snap:fail the Map changes line: " + document.querySelector(".pr-map .pr-line")?.textContent);
       if (document.querySelectorAll(".pr-decisions li.pr-decision").length !== 2 || !document.querySelector(".pr-decisions .pr-unconfirmed")) log("snap:fail the decisions");
       if (document.querySelectorAll(".pr-files .pr-file .path-link").length !== 7) log("snap:fail All files lists every file");
       if (document.querySelector(".pr-files .pr-file:last-child .pr-lines")?.textContent !== "binary") log("snap:fail a binary file says so");
@@ -1324,6 +1324,8 @@ export const mapPrPanelRatify = (): Fixture =>
  * card, its files and Map changes beside it; no step card opens. `mapPrPanelRewriting`: a stale brief being written again for a newer
  * push, its chapters readable beside the card.
  */
+const writingState = (brief: ReadyPr["brief"] | null) =>
+  mapState({ fog: { shell: "thick", window: "thin" }, ready: [{ number: 955, title: "Studio: Windows prep, platform-neutral pieces (#937)", head: prHead, branch: "issue-937-windows-prep", brief }] });
 const mapPrPanelWritingOf = (stale: boolean): Fixture =>
   mapOpened(`
       const calm = document.createElement("style");
@@ -1342,10 +1344,15 @@ const mapPrPanelWritingOf = (stale: boolean): Fixture =>
       const rows = document.querySelectorAll(".pr-chapters .pr-row").length;
       if (rows !== ${stale ? 3 : 0}) log("snap:fail the chapters beside the card: " + rows);
       if (document.querySelectorAll(".pr-files .pr-file .path-link").length !== 7) log("snap:fail All files lists every file");
-      if (document.querySelector(".pr-map .pr-line")?.textContent !== "3 parts edited, 1 link added") log("snap:fail the Map changes line");
+      if (document.querySelector(".pr-map .pr-line")?.textContent !== "3 parts edited, 1 link added.") log("snap:fail the Map changes line");
       if (!document.querySelector(".pr-wait + .explain")) log("snap:fail the waiting card has no explanation line");
       log("pr panel writing ok");`, {
-    map_state: mapState({ fog: { shell: "thick", window: "thin" }, ready: [{ number: 955, title: "Studio: Windows prep, platform-neutral pieces (#937)", head: prHead, branch: "issue-937-windows-prep", brief: stale ? { stale: true, writing: true, asked: true, chapters: prStored().brief.brief.chapters.map((c) => c.title), chapters_read: [0], quiet: false } : null }] }),
+    map_state: stale ? writingState({ stale: true, writing: true, asked: true, chapters: prStored().brief.brief.chapters.map((c) => c.title), chapters_read: [0], quiet: false }) : {
+      // The server claims the write before it answers the open: the map's state read on opening (fetching) has no brief, the one read
+      // after the answer (not fetching) says it is written, as Daniel asked.
+      __by: "fetch",
+      values: { true: writingState(null), false: writingState({ stale: false, writing: true, asked: true, chapters: [], quiet: false }) },
+    },
     pr_panel: { ...prAnswer(), since_chapters: [], ...(stale ? { brief_head: "0ld0ld0".padEnd(40, "0"), chapters_read: [0] } : { brief_head: null, chapters_read: [] }) },
     pr_brief_stored: stale ? { ...prStored(), brief: { ...prStored().brief, head: "0ld0ld0".padEnd(40, "0") } } : null,
     pr_brief: { writing: true },
