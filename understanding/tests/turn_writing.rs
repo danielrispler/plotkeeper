@@ -1179,81 +1179,142 @@ fn asks_round(outputs: &[Output]) -> bool {
     outputs.iter().any(|o| matches!(o, Output::Round(_)))
 }
 
+/// A case of `a_planning_turn_gets_a_round_stored_and_its_line_logged_and_other_turns_ask_for_none`.
+struct Case {
+    case: &'static str,
+    prompt: &'static str,
+    steps: Vec<(&'static str, Value)>,
+    files: &'static [&'static str],
+    reply: &'static str,
+    /// What the writer replies with, `None` for the fake writer's round (each line that ends in a question mark).
+    round: Option<String>,
+    summaries_off: bool,
+    /// Whether the core asks for a round, and how many questions the stored round has (`None`: none is stored).
+    asked: bool,
+    questions: Option<usize>,
+}
+
+impl Default for Case {
+    fn default() -> Self {
+        Case {
+            case: "",
+            prompt: "/grilling #931",
+            steps: Vec::new(),
+            files: &[],
+            reply: ASKING,
+            round: Some(asking_round()),
+            summaries_off: false,
+            asked: true,
+            questions: Some(2),
+        }
+    }
+}
+
 #[test]
 fn a_planning_turn_gets_a_round_stored_and_its_line_logged_and_other_turns_ask_for_none() {
-    type Setup = fn(&mut Day);
-    let none: Setup = |_| {};
-    let rows: [(&str, &str, Vec<(&str, Value)>, &[&str], Setup, bool); 6] = [
-        (
-            "a grilling's turn",
-            "/grilling #931",
-            vec![],
-            &[],
-            none,
-            true,
-        ),
-        (
-            "a triage's turn that writes Markdown",
-            "/triage 935",
-            vec![],
-            &["decisions.md"],
-            none,
-            true,
-        ),
-        (
-            "a session in no planning",
-            "Fix the build",
-            vec![],
-            &[],
-            none,
-            false,
-        ),
-        (
-            "a turn that ended on AskUserQuestion",
-            "/grilling",
-            step("q1", "AskUserQuestion", json!({ "questions": [] })).into(),
-            &[],
-            none,
-            false,
-        ),
-        (
-            "a turn that ended on ExitPlanMode",
-            "/grilling",
-            step("x1", "ExitPlanMode", json!({ "plan": "Build it." })).into(),
-            &[],
-            none,
-            false,
-        ),
-        (
-            "a turn whose files left planning",
-            "/grilling",
-            vec![],
-            &["lib.rs"],
-            none,
-            false,
-        ),
+    let rows = [
+        Case {
+            case: "a grilling's turn",
+            ..Case::default()
+        },
+        Case {
+            case: "a triage's turn that writes Markdown",
+            prompt: "/triage 935",
+            files: &["decisions.md"],
+            ..Case::default()
+        },
+        Case {
+            case: "a short reply that asks mid-text",
+            reply: "Shall I keep the old name?\nI'll wait for you.",
+            round: None,
+            questions: Some(1),
+            ..Case::default()
+        },
+        Case {
+            case: "a session in no planning",
+            prompt: "Fix the build",
+            asked: false,
+            questions: None,
+            ..Case::default()
+        },
+        Case {
+            case: "a turn that ended on AskUserQuestion",
+            steps: step("q1", "AskUserQuestion", json!({ "questions": [] })).into(),
+            asked: false,
+            questions: None,
+            ..Case::default()
+        },
+        Case {
+            case: "a turn that ended on ExitPlanMode",
+            steps: step("x1", "ExitPlanMode", json!({ "plan": "Build it." })).into(),
+            asked: false,
+            questions: None,
+            ..Case::default()
+        },
+        Case {
+            case: "a turn whose files left planning",
+            files: &["lib.rs"],
+            asked: false,
+            questions: None,
+            ..Case::default()
+        },
+        Case {
+            case: "summaries off",
+            summaries_off: true,
+            questions: None,
+            ..Case::default()
+        },
     ];
-    for (case, prompt, steps, files, setup, round) in rows {
+    for row in rows {
+        let case = row.case;
         let mut day = Day::new();
-        *day.round.lock().unwrap() = Some(Ok(asking_round()));
-        setup(&mut day);
-        let outputs = day.turn_with_files(prompt, &steps, files, ASKING);
-        assert_eq!(asks_round(&outputs), round, "{case}");
+        *day.round.lock().unwrap() = row.round.map(Ok);
+        day.writing.summaries_on(!row.summaries_off);
+        let outputs = day.turn_with_files(row.prompt, &row.steps, row.files, row.reply);
+        assert_eq!(asks_round(&outputs), row.asked, "{case}");
+        // A summary the `Stop` held behind its round comes all the same, after it.
+        let summary = outputs.iter().position(|o| matches!(o, Output::Summary(_)));
+        let round = outputs.iter().position(|o| matches!(o, Output::Round(_)));
+        assert_eq!(summary.is_some(), row.reply == ASKING, "{case}");
+        assert!(round.zip(summary).is_none_or(|(r, s)| r < s), "{case}");
         day.pass(outputs);
 
         let rounds = day.rounds();
-        if !round {
+        let Some(questions) = row.questions else {
             assert_eq!(rounds, [], "{case}");
             assert!(!day.events().contains(&"round written".into()), "{case}");
             continue;
-        }
+        };
         assert_eq!(rounds.len(), 1, "{case}");
         let stored = &rounds[0];
         assert_eq!(stored.status, RoundStatus::Open, "{case}");
-        let labels: Vec<_> = stored.questions.iter().map(|q| q.label.clone()).collect();
-        assert_eq!(labels, [Some("Q6".into()), Some("Q7".into())], "{case}");
+        assert_eq!(stored.questions.len(), questions, "{case}");
         assert!(stored.accept_all, "{case}");
-        let line = format!("round of s1 at {}: 2 questions", stored.turn);
+        let line = format!("round of s1 at {}: {questions} questions", stored.turn);
         assert!(day.events().contains(&line), "{case}: {:?}", day.events());
     }
+}
+
+/// A restart replays the log and asks for no turn's round, even when the turn's files are stored only after it.
+#[test]
+fn a_replayed_planning_turn_asks_for_no_round() {
+    let mut day = Day::new();
+    let start = day.trees();
+    day.event(
+        "UserPromptSubmit",
+        json!({ "prompt": "/grilling", "prompt_id": "p9", "studio_turn_start": start }),
+    );
+    let end = day.trees();
+    day.event(
+        "Stop",
+        json!({ "last_assistant_message": ASKING, "prompt_id": "p9", "studio_turn_end": end }),
+    );
+
+    let mut replayed = Studio::with_roots(worktree_root);
+    for line in &day.lines {
+        replayed.replay(line);
+    }
+    day.core = Arc::new(Mutex::new(replayed));
+
+    assert!(!asks_round(&day.files_pass()));
 }
