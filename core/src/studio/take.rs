@@ -127,6 +127,9 @@ impl Studio {
             }
             return true;
         }
+        if event.has(|h| matches!(h, Happened::RoundExtracted)) {
+            return true;
+        }
         // A delete also drops the selection when it was this session.
         if event.has(|h| matches!(h, Happened::Deleted)) {
             if let Some(session) = self.sessions.get_mut(&event.session_id) {
@@ -922,8 +925,9 @@ impl Take<'_> {
                 .flat_map(|turn| session.ledger.turn(turn))
                 .filter(|r| r.agent.is_none())
                 .last();
-            if !last.is_some_and(|r| ["AskUserQuestion", "ExitPlanMode"].contains(&r.tool.as_str()))
-            {
+            if !last.is_some_and(|r| {
+                [claude::QUESTION_TOOL, claude::PLAN_TOOL].contains(&r.tool.as_str())
+            }) {
                 ended.push(Output::Round(RoundRequest {
                     session_id: session.agent.id.clone(),
                     id: card_id(&event.session_id, at),
