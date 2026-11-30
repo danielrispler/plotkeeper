@@ -718,12 +718,13 @@ export const selectedView = (session: string, project: string, agent: string | n
 });
 /**
  * A press on a project's name shows that project's map, the shown one's included; a session's panel or a PR panel of another project closes
- * with the switch. Folding the group is the header's chevron (#674).
+ * with the switch, and so do History and Settings, which belong to no project. Folding the group is the header's chevron (#674).
  */
 export function pressHeader(page: PageView, pressed: string, projectOf: (session: string) => string | null): PageView {
   if (page.panel?.kind === "pr") return { project: pressed, panel: page.panel.project === pressed ? page.panel : null };
   const session = panelSession(page.panel);
-  return { project: pressed, panel: session === null || projectOf(session) === pressed ? page.panel : null };
+  if (session === null) return { project: pressed, panel: pressed === page.project ? page.panel : null };
+  return { project: pressed, panel: projectOf(session) === pressed ? page.panel : null };
 }
 
 /**

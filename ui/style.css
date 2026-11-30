@@ -986,6 +986,13 @@ body.panel-open .map-empty { inset-inline-start: calc(var(--inset) + var(--panel
 /* Its press opens Merge into… and Split by subfolders (#761). */
 .plate.draft .btn.plate-open { cursor: pointer; }
 .plate.draft:has(.plate-open:hover) { background: var(--plate); }
+/* Before Draft the map, a plate is only proposed: a dashed outline on the map's own tone, its name not bold and muted, so it never passes for
+   a mapped part. The Map draft's plates (#763) fill in and keep the draft look above. */
+.map-scan:not(.map-drafting) .plate.draft { background: var(--map-bg); box-shadow: none; outline: var(--hair) dashed var(--line); outline-offset: calc(-1 * var(--hair)); }
+.map-scan:not(.map-drafting) .plate.draft .plate-name { font-weight: 400; color: var(--muted); }
+.map-scan:not(.map-drafting) .plate.draft .plate-caption { color: var(--faint); }
+.map-scan:not(.map-drafting) .plate.draft:has(.plate-open:hover) { background: var(--hover); }
+.map-scan:not(.map-drafting) .plate.draft .plate-open:hover .plate-name { color: var(--fg); }
 /* A zone on the scan screen (spec #855): the Map view's open frame, never dragged, its header a button with no − beside it. */
 .map-scan .zone-head { display: flex; align-items: baseline; padding-inline-end: var(--sp-6); cursor: default; touch-action: manipulation; user-select: text; }
 .map-scan .zone-head .btn.plate-open { cursor: pointer; }
