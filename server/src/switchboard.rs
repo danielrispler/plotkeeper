@@ -222,9 +222,7 @@ impl Switchboard {
             (_, None) => self.launch(Program::Open, &["-a", app]),
         }
     }
-}
 
-impl Switchboard {
     /// The guard on typing into `terminal` (spec #967, Q10): it runs directly in Herdr.app when `hc get` reports its
     /// foreground as the session's agent, `pid`, recognised as Claude Code, at rest (`idle`, or `done` for a turn that
     /// has ended). A session nested in tmux inside a Herdr terminal fails the pid, as its terminal's foreground is tmux.
@@ -338,9 +336,9 @@ pub struct SendGuard {
 
 /// Session `session`'s Herdr terminal and agent pid, as its hook last recorded them, read without holding the core.
 fn recorded(app: &App, session: &str) -> Result<(Option<Terminal>, Option<u32>), String> {
-    let core = app.core();
-    let session = core.session(session).ok_or("No such session")?;
-    Ok((session.terminal.clone(), session.pid))
+    (app.core().session(session))
+        .map(|s| (s.terminal.clone(), s.pid))
+        .ok_or_else(|| "No such session".into())
 }
 
 /// Session `session`'s guard status (spec #967, Q10): [`Switchboard::guard`] on what its hook last recorded.
