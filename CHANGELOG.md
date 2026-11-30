@@ -2,6 +2,23 @@
 
 All notable changes to plotkeeper's npm package. Newest first; each version's section is the notes of its GitHub Release.
 
+## 0.8.0
+
+### Added
+
+- The "Ready for review" tray lists one row per PR, and every way into a brief opens the PR panel: the whole PR in one list, with its chapters playing on the map beside it. (#966)
+
+### Changed
+
+- The Map draft panel shown while a first map is drafted matches the PR panel: a status line with an estimate of the time left, a list of parts that each open their editor, and failed groups under "Needs you". (#991)
+- A subagent's log header is a breadcrumb back to its session, with the full name on its own line instead of cut short. (#988)
+- The README links to plotkeeper.dev. (#981)
+
+### Fixed
+
+- A turn summary's reported line says "Agent says:" once, not twice. (#980)
+- The README no longer says the page's token is per run; it is kept across restarts. (#933)
+
 ## 0.7.0
 
 ### Added
