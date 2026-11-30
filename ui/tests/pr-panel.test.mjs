@@ -184,3 +184,39 @@ test("the PR panel writes an unwritten brief on open, waits, and fills in withou
   assert.deepEqual(asked("pr_brief"), [{ project: "/r", number: 12, full: true }], "nothing plays: the brief is not opened again");
   assert.deepEqual(panelShown(), { kind: "pr", project: "/r", number: 12 });
 });
+
+// #962: a write ahead fails while the panel waits on it; Try again writes it again, and the keyboard's focus, on the button the waiting
+// card replaces, moves to the Chapters heading rather than the page.
+test("Try again on a failed write writes it again and moves the focus to the Chapters heading", async () => {
+  const { openMap, openPrPanel, box } = await page;
+  let failed = false;
+  reply = (command, args) => {
+    if (command === "map_state") return state(args.project, [{ number: 14, title: "Keys", head: "h3", branch: "keys", brief: info(failed ? { failed: true } : { writing: true }) }]);
+    if (command === "pr_panel") return answer({ number: 14, brief_head: null });
+    if (command === "pr_brief") return { writing: true };
+    if (command === "pr_ratify") return [];
+    return null;
+  };
+  calls.length = 0;
+  openMap("/s");
+  await later();
+  openPrPanel("/s", 14);
+  await later();
+  assert.deepEqual(asked("pr_brief"), [], "a write ahead runs already: opening it writes nothing");
+  assert.ok(box().querySelector(".brief-writing"), "the panel waits on it");
+
+  failed = true;
+  for (const run of heard["map-landed"] ?? []) run({ payload: "/s" });
+  await later();
+  const again = box().querySelector(".pr-retry");
+  assert.ok(again, "a failed write offers Try again");
+  const heading = box().querySelector(".pr-chapters")?.querySelector(".pr-section-title");
+  let focused = null;
+  heading.focus = () => (focused = heading);
+  again.click();
+  await later();
+  assert.deepEqual(asked("pr_brief"), [{ project: "/s", number: 14, full: true }], "Try again writes the full brief");
+  assert.ok(box().querySelector(".brief-writing"), "the waiting card takes the button's place");
+  assert.equal(focused, heading, "the focus moves to the Chapters heading");
+  assert.equal(heading.getAttribute("tabindex"), "-1", "the heading takes the focus without joining the tab order");
+});

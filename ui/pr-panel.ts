@@ -194,7 +194,12 @@ function waitNodes(at: Shown, sections: PrPanelView): HTMLElement[] {
   }
   if (wait.kind === "failed") {
     const row = keyed(text("div", "", "pr-failed"), "failed");
-    const again = keyed(pressable(text("button", "Try again", "primary pr-retry"), null, () => void write(at)), `retry-${at.number}`);
+    // The waiting card takes the button's place: the focus moves to the Chapters heading, not the page.
+    const retry = () => {
+      void write(at);
+      at.box.querySelector(".pr-chapters")?.querySelector<HTMLElement>(".pr-section-title")?.focus();
+    };
+    const again = keyed(pressable(text("button", "Try again", "primary pr-retry"), null, retry), `retry-${at.number}`);
     hint(again, "Write this PR's brief again");
     row.append(text("p", wait.line, "pr-line"), again);
     return explained(row, PR_PANEL.failed, explanationsOn());
@@ -204,6 +209,8 @@ function waitNodes(at: Shown, sections: PrPanelView): HTMLElement[] {
 
 function chaptersNode(at: Shown, sections: PrPanelView, got: Got): HTMLElement {
   const box = section("chapters", "Chapters", PR_PANEL.chapters, sections.read ?? "");
+  // Focusable by code alone, for Try again's press.
+  box.querySelector(".pr-section-title")?.setAttribute("tabindex", "-1");
   box.append(...waitNodes(at, sections));
   const brief = got.brief;
   if (!brief || !sections.chapters.length) return box;
