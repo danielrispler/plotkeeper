@@ -161,14 +161,9 @@ test("a badge counts a session once with its Workers, and a Worker-only part cou
   assert.deepEqual(byPart.window.rows[0].workers.map((w) => w.id), ["w2"]);
 });
 
-test("a badge counts an own file whether the server credits it to the agent's name or to no call", () => {
-  const s = session("a", "running", { agents: [worker("w1", { status: "completed" })], turns: [turn([["core/x.rs", "claude"], ["ui/w.ts", null], ["server/s.rs", "w1"]])] });
-  assert.deepEqual(counts(sessionBadges([s], placed, now, here).byPart), { core: ["a"], window: ["a"] });
-});
-
-test("a badge counts the session's own files and its running Workers', never a finished Worker's; the footprint keeps every Worker's", () => {
+test("a badge counts the session's own files, credited to its agent's name or to no call, and its running Workers', never a finished Worker's; the footprint keeps every Worker's", () => {
   const s = session("a", "running", { agents: [worker("w1"), worker("w2", { status: "completed" })], turns: [
-    turn(["core/x.rs", ["ui/w.ts", "w1"], ["server/s.rs", "w2"]]),
+    turn(["core/x.rs", ["core/y.rs", null], ["ui/w.ts", "w1"], ["server/s.rs", "w2"]]),
   ] });
   assert.deepEqual(counts(sessionBadges([s], placed, now, here).byPart), { core: ["a"], window: ["a"] });
   assert.deepEqual(spotlightView({}, s, placed, now, []).chips.sort(), ["core", "window"], "the chip follows the badge");
