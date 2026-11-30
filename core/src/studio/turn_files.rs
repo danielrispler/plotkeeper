@@ -57,8 +57,9 @@ impl Studio {
                             && (last || session.agent.last_event_at >= at)
                     }
                 };
-                // A turn out of the window is never asked: what its `Stop` held goes on without its files.
-                if !recent {
+                // A turn out of the window, or one already asked for the last time (stored, or settled as too large
+                // before its `Stop`), is never asked again: what its `Stop` held goes on without its files.
+                if !recent || matches!(turn.files_asked, Some((_, true))) {
                     self.released.extend(release(&mut turn.held, planning));
                 }
                 if !recent || !due || turn.trees.is_empty() {

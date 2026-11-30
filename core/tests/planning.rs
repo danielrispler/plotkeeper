@@ -246,18 +246,32 @@ fn a_turns_files_leave_planning_when_one_is_not_markdown() {
 #[test]
 fn a_held_round_and_summary_go_on_when_the_turns_files_are_given_up() {
     const DAY: u64 = 24 * 60 * 60 * 1000;
+    // Each row: the `Stop`'s end trees, whether the shell settled the running turn first (a diff of too many files),
+    // and when the shell next asks.
     let rows = [
-        ("a Stop with no end tree", json!({}), AT + 100_000),
+        ("a Stop with no end tree", json!({}), false, AT + 100_000),
         (
             "a turn out of the files' window",
             json!({ ROOT: "e1" }),
+            false,
             AT + 8 * DAY,
         ),
+        (
+            "a turn settled as too large before its Stop",
+            json!({}),
+            true,
+            AT + 100_000,
+        ),
     ];
-    for (case, end, now) in rows {
+    for (case, end, settled, now) in rows {
         let mut studio = Studio::default();
         let prompt = json!({ "prompt": "/grilling", "prompt_id": "p1", "studio_turn_start": { ROOT: "s1" } });
         studio.apply(&line("UserPromptSubmit", 10_000, prompt));
+        if settled {
+            let running = studio.turn_diffs(AT + 12_000, 10);
+            assert_eq!(running.len(), 1, "{case}");
+            studio.settle_turn_files(&running[0]);
+        }
         let stop = json!({ "prompt_id": "p1", "last_assistant_message": "Later or never?",
             "studio_turn_end": end });
         let held = studio.apply(&line("Stop", 15_000, stop));
