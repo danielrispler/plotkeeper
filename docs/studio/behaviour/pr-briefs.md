@@ -122,9 +122,26 @@ The card (#449, replacing #339's tallest step) is narrow: its text's measure plu
 
 **The reader explains itself** (spec #520, #524), under the same page-wide `explanations` setting as [the part sheet](map.md) (on by default): while it is on, each step's title has one muted line under it saying what that kind of step is for (Where, Before, Now, Must stay true, Could break, Not in the plan, Your turn; a part catch-up's steps read the same lines), the Ratify step's title its own ("Accept or overturn" or "Guard with a law"), and Also touched one under its heading; in Ratify, "Not yet ratified"'s line, worded as on the sheet, follows only the first undecided item. Each title and heading carries `aria-describedby` to its line; while off, no line is drawn and no attribute points at one. A `?` toggle beside Leave, the same as the sheet's beside its ×, flips the setting; it is built once per brief and keeps the focus, its pressed state and hint set again when the setting changes, and the step draws again at once (as does an open sheet). Every text is in `ui/explanations.ts`, at most 12 words, to "you". A Wait tip teaches the `?` and `studio::ToggleExplanations` (snap `mapBriefExplained`, `mapBriefRatifyExplained`, `mapBriefExplainedOff`).
 
+## The PR panel
+
+The **PR panel** (spec #957; `ui/pr-panel.ts`, `ui/pr-panel-model.ts`) is the whole of one PR in the left panel, open or merged, so Daniel sees what it holds and how much he has read before he plays any of it. It is the one place every way into a brief opens: the tray row, the rail's "PR brief ready" row, the session row's brief mark and the history strip's Brief open it (`openPrPanel`, after `openMap` for the PR's project), and a part sheet's chapter button opens it and plays that chapter. It reads two read-only calls on each open, and again on `map-landed` and when a brief of the PR closes: `pr_panel` (`server/src/pr_briefs/commands.rs`: the title, the branch (none once merged, so its files open in the main checkout's copy), the head (the squash commit once merged), the stored brief's head and its chapters read at that head, the titles of a since story's chapters, the Map diff's counts, and every changed file with its added and removed lines, binary files without counts and no cap at 80) and `pr_brief_stored` (the latest stored brief, stale or not, never a since story; it starts no write). The sections, from the top:
+
+- **The header:** the title, number, branch and head, and whether the PR is open or merged.
+- **What's new since you read:** one entry per chapter of the since story, after a push; each plays that chapter.
+- **Chapters:** every chapter in order with its step count, the parts it lights and a read mark, and a count of those read. Reads count only when the stored brief's head is the head the server read them at. **Continue reading** plays the first unread chapter; with all read it says **Read again** and plays the first. The chapter that plays is marked (`aria-current`) while it does.
+- **Map changes:** the map's changes in a line, as the short brief counts them (nothing when the map did not change), with **Ratify** while the Ratify step has something to show.
+- **Decisions:** the decisions the agent declared, each with its ratified status and its not-confirmed mark; pressing one that is not ratified opens Ratify.
+- **Also touched** and **All files:** the files no chapter covers in groups by kind, and every changed file with its lines added and removed, with **See the code**. A file opens in Daniel's editor as Also touched's do (the PR's branch and commit, the worktree else the main checkout, and its "Opened the main checkout's copy" line); a merged PR's open the main checkout's copy.
+
+A chapter, Continue reading and a What's new entry play through the brief's own open (`openBriefOf`; `playStoredBrief` while the brief is stale), the step card at the map's foot, while the panel stays open beside it, dimmed with the map as the story is. Esc from a playing chapter closes the brief and returns to the panel, keeping its step; the next Esc closes the panel and the tray is back (a part sheet that is open closes first). A project switch closes the panel of the project left. Below 1007 px the panel and the part sheet are one at a time, as the story and the sheet are. Each section carries one muted line under the page-wide `explanations` setting.
+
+**Ratify alone** (#963): Map changes' Ratify and a decision's press play the Ratify step by itself (`playStoredBrief` with `RATIFY_ALONE`, `briefRatify` in `ui/ratify.ts`): Guard with a law and the head's lines (the map check, the Map text review) as at the end of the last chapter, and it lights every part the brief lights. It reads no chapter, has no chapter overview and no end-of-story bar, plays the stored brief as stored (even a stale one) and writes nothing. The last chapter still ends with Ratify. Esc from it returns to the panel, as from a chapter.
+
+**Writing from the panel** (#962): opening an open PR with no brief stored, a failed write or a stale brief writes the brief in full (`pr_brief`) when `claude` is there; never for a merged PR, a quiet one or one already being written. The panel shows at once, with the waiting card (the progress bar and its stage) at the top of Chapters; a stale brief's chapters stay listed and play as stored. When the brief lands the panel fills in and nothing plays. A failed write says "The brief could not be written." with **Try again**. A stale brief it cannot rewrite says "This brief is of an older push", and a quiet PR says nothing you track changed. Without `claude` the Chapters section says briefs need Claude, and the files and Map changes still show. A write Daniel started this way keeps its tray row after he closes the panel. A write ahead that he did not ask for shows no row until it lands.
+
 ## Chapters
 
-A chaptered brief has one tray row for the PR ("2 of 3 chapters read"); each chapter opens on its own and resumes at the step left. A chapter's frame holds every part its behaviour crosses. The overview, when there is one, plays once per brief, before the first chapter opened. A single story is one chapter over all its lit parts.
+A chaptered brief has one tray row for the PR ("2 of 3 chapters read"); its chapters are listed in the PR panel, and each plays on its own and resumes at the step left. A chapter's frame holds every part its behaviour crosses. The overview, when there is one, plays once per brief, before the first chapter opened. A single story is one chapter over all its lit parts.
 
 ## The check
 
@@ -176,8 +193,8 @@ The brief's last step then holds a **Guard with a law** row beside Ratify's item
 
 The brief's use is counted quietly in `stop-rules.jsonl`, with no setting and nothing shown, beside the map's own events ([map doc, Stop rules](map.md)). Each brief event names its project and PR:
 
-- `brief-offered`: the PR's tray row was seen (`watchSeen`), once per PR; the server keeps the offer to one line however often the tray is drawn or Studio restarts. A row with no brief to open offers nothing.
-- `brief-opened`: a tray row (or the rail's or history strip's link) opened the brief.
+- `brief-offered`: the PR's tray row was seen (`watchSeen`), once per PR; the server keeps the offer to one line however often the tray is drawn or Studio restarts. Every row opens the PR panel, so every row offers.
+- `brief-opened`: a brief began to play, from the PR panel (a chapter, Continue reading, a What's new entry or Ratify alone) or a part sheet's chapter. Opening the panel alone is not it.
 - `chapter-done`: a chapter was read to its end, as above.
 - `check-answered`: a check was graded.
 - `ratify`: Accept or Overturn was pressed, from the brief or the part sheet.
