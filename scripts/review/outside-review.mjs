@@ -271,6 +271,18 @@ export const quotaLeft = () => {
   return quota(spawnSync("agy", ["-p", "/usage", "--output-format", "json"], { env, encoding: "utf8", cwd: tmpdir(), timeout: 30_000 }).stdout);
 };
 
+// The quota a CLI must have left, by window, before it is run (spec #592, "`routing.json`"): Gemini leaves room for
+// the largest outside review seen, 39.5% of its 5-hour window, and keeps 10% of its week (Daniel, 2026-11-30; it was 30%).
+// The outside review and `delegate.mjs`'s critic both read these; a CLI with no floors has no reader and is always eligible.
+export const FLOORS = { agy: { "5h": 0.5, weekly: 0.1 } };
+
+/** The windows of `left` under their `floors`, in the floors' order; "unread" when a window has no reading. Empty when all hold. */
+export const underFloors = (floors, left) => {
+  const windows = Object.keys(floors);
+  if (windows.some((window) => typeof left?.[window] !== "number")) return "unread";
+  return windows.filter((window) => left[window] < floors[window]);
+};
+
 const safe = (f, otherwise) => {
   try {
     return f();
@@ -346,6 +358,16 @@ const main = async (opts) => {
   // Before any quota is spent: the findings must have somewhere to go.
   if (safe(() => mkdirSync(opts.out, { recursive: true }), null) === null) throw new Usage(`--out ${opts.out} cannot be made`);
 
+  // --force too: a review under the floor would spend the quota the floor keeps.
+  const quotaBefore = quotaLeft();
+  const under = underFloors(FLOORS.agy, quotaBefore);
+  if (under === "unread" || under.length) {
+    const [window] = under;
+    const pct = (fraction) => `${Math.round(fraction * 100)}%`;
+    const reason = under === "unread" ? "could not be read" : `is under its floor (${window} ${pct(quotaBefore[window])} left, floor ${pct(FLOORS.agy[window])})`;
+    return skip(`review unavailable: the Gemini quota ${reason}`);
+  }
+
   const folder = realpathSync(mkdtempSync(join(tmpdir(), "outside-review-")));
   const repo = join(folder, "repo");
   const log = join(folder, "hook.log");
@@ -380,7 +402,6 @@ const main = async (opts) => {
     writeFileSync(join(folder, "review/tree.txt"), absolute(git("ls-tree", "-r", "--name-only", head)));
     writeFileSync(join(folder, "review/schema.json"), JSON.stringify(SCHEMA));
     readOnly(folder, log);
-    const quotaBefore = quotaLeft();
     const call = agyCall(opts, { schema: join(folder, "review/schema.json"), prompt: brief(folder), env: process.env });
     const ran = await spawned(call.args, { cwd: folder, env: call.env }, (TIMEOUT_MINUTES + 2) * 60_000, (c) => (child = c));
     child = null;

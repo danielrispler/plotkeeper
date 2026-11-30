@@ -15,7 +15,7 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { appendFileSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
-import { agyCall, allowedReads, hookDecisions, quotaLeft, readOnly } from "../review/outside-review.mjs";
+import { agyCall, allowedReads, FLOORS, hookDecisions, quotaLeft, readOnly, underFloors } from "../review/outside-review.mjs";
 
 const MINUTES = 15;
 
@@ -161,11 +161,6 @@ const runAgy = (model, draft, kind) => {
   }
 };
 
-// The quota a candidate must have left, by window, to be picked (spec #592, "`routing.json`"): Gemini leaves room for
-// the largest outside review seen, 39.5% of its 5-hour window, and keeps 10% of its week (Daniel, 2026-11-30; it was 30%). A CLI
-// with no floors has no reader and is always eligible.
-const FLOORS = { agy: { "5h": 0.5, weekly: 0.1 } };
-
 const percent = (fraction) => `${Math.round(fraction * 100)}%`;
 
 /** Why the candidate cannot be picked now, or null when it can. */
@@ -175,8 +170,9 @@ const shortOf = (candidate) => {
   const left = quotaLeft();
   const name = `${candidate.cli} ${candidate.model}`;
   const windows = Object.keys(floors);
-  if (windows.some((window) => typeof left?.[window] !== "number")) return `${name} gave no quota reading`;
-  if (windows.every((window) => left[window] >= floors[window])) return null;
+  const under = underFloors(floors, left);
+  if (under === "unread") return `${name} gave no quota reading`;
+  if (!under.length) return null;
   const has = windows.map((window) => `${percent(left[window])} of its ${window} window`).join(" and ");
   return `${name} has ${has} left, under its floors of ${windows.map((window) => percent(floors[window])).join(" and ")}`;
 };
