@@ -953,13 +953,9 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
                 brief_head: Some(COMMIT.into()),
                 chapters_read: vec![0],
                 since_chapters: vec!["The read".into(), "The fog".into()],
-                map_counts: Some(studio_understanding::pr_brief::MapCounts {
-                    parts_added: 1,
-                    links_added: 2,
-                    unmarked: 1,
-                    lit: vec!["server".into()],
-                    ..Default::default()
-                }),
+                map_changes: Some(
+                    "1 part added, 2 links added, and 1 change with no mark on the map.".into(),
+                ),
                 files: vec![
                     ChangedFile {
                         path: "server/src/map.rs".into(),
@@ -986,7 +982,7 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
                 brief_head: None,
                 chapters_read: vec![],
                 since_chapters: vec![],
-                map_counts: None,
+                map_changes: None,
                 files: vec![],
             }),
         ),

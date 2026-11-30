@@ -137,6 +137,9 @@ export const mapShown = () => document.body?.classList.contains("map-open") === 
 /** The project whose map shows; null before the saved list arrives, and on a fresh install. */
 export const shownProject = () => project;
 export const currentMap = (): MapView | null => view;
+/** The name of part or actor `id` on `view`'s map: the id itself when neither has it, or with no map. */
+export const nameIn = (view: MapView | null, id: string): string =>
+  view?.doc.parts.find((part) => part.id === id)?.name ?? view?.doc.actors.find((actor) => actor.id === id)?.name ?? id;
 export const currentScrub = (): Scrub | null => scrub;
 
 /** Shows the map as of `to` read-only, or now again with null (the one setter of a scrub: `scrubTo` in `map-history.ts` calls it). */

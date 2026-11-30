@@ -30,8 +30,8 @@ const pr = (number, title, brief = null) => ({ number, title, head: "aaa", brief
 const info = (extra = {}) => ({ stale: false, writing: false, chapters: ["Fog"], quiet: false, ...extra });
 const three = ["Fog", "Broken laws", "Ratify"];
 
-// Each case: the ready PRs, whether claude can write briefs, and the rows: [number, title, note, full]. Every row is a button.
-/** @type {{ name: string, ready: any[], briefs?: boolean, rows: [number, string, string, (boolean | undefined)?][] }[]} */
+// Each case: the ready PRs, whether claude can write briefs, and the rows: [number, title, note]. Every row is a button.
+/** @type {{ name: string, ready: any[], briefs?: boolean, rows: [number, string, string][] }[]} */
 const cases = [
   { name: "no PR ready, no row", ready: [], rows: [] },
   { name: "not written: a row that writes the brief when opened (an untitled PR is named by its number)", ready: [pr(7, "Fog on the map"), pr(9, "")], rows: [[7, "Fog on the map", "#7 · the brief is written when you open it"], [9, "PR #9", "#9 · the brief is written when you open it"]] },
@@ -52,7 +52,7 @@ const cases = [
   { name: "after a push the row says why: the read carried over", ready: [pr(7, "Fog", info({ read: true, note: "Rebased onto main, nothing new in the PR" }))], rows: [[7, "Fog", "#7 · Rebased onto main, nothing new in the PR"]] },
   { name: "after a push the row says why: a chaptered brief rewritten (#477, part B)", ready: [pr(7, "PR briefs", info({ chapters: ["Fog", "Ratify"], note: "Rewritten after a new push; you had read 1 of 2" }))], rows: [[7, "PR briefs", "#7 · Rewritten after a new push; you had read 1 of 2"]] },
   { name: "while the newer push is not yet rewritten, the row says that, not the note", ready: [pr(7, "Fog", info({ stale: true, note: "Rewritten: the branch was rebased" }))], rows: [[7, "Fog", "#7 · a newer push; rewritten when opened"]] },
-  { name: "a Since you read story is one row that opens the story first (#497)", ready: [pr(7, "PR briefs", info({ chapters: ["Fog", "Ratify"], since: "The fix since you read", since_chapters: ["The read", "The fog"] }))], rows: [[7, "PR briefs", "#7 · brief ready", false]] },
+  { name: "a Since you read story is one row (#497)", ready: [pr(7, "PR briefs", info({ chapters: ["Fog", "Ratify"], since: "The fix since you read", since_chapters: ["The read", "The fog"] }))], rows: [[7, "PR briefs", "#7 · brief ready"]] },
   { name: "a short brief says the map changed", ready: [pr(7, "Add beta", info({ chapters: ["Add beta"], short: true }))], rows: [[7, "Add beta", "#7 · map changed"]] },
   { name: "a short brief after a push says the note", ready: [pr(7, "Add beta", info({ chapters: ["Add beta"], short: true, note: "New push touched nothing on your map" }))], rows: [[7, "Add beta", "#7 · New push touched nothing on your map"]] },
   { name: "a stale short brief says it is rewritten", ready: [pr(7, "Add beta", info({ chapters: ["Add beta"], short: true, stale: true }))], rows: [[7, "Add beta", "#7 · a newer push; rewritten when opened"]] },
@@ -61,7 +61,7 @@ const cases = [
 
 test("the tray's rows: one per PR, once its brief can be read or opened", () => {
   for (const c of cases) {
-    assert.deepEqual(trayRows(c.ready, c.briefs ?? true).map((r) => [r.number, r.title, r.note, r.full]), c.rows.map(([n, t, note, full]) => [n, t, note, full]), c.name);
+    assert.deepEqual(trayRows(c.ready, c.briefs ?? true).map((r) => [r.number, r.title, r.note]), c.rows, c.name);
   }
 });
 

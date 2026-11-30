@@ -173,7 +173,11 @@ fn on_map(map: &Value, kind: &str, id: &str) -> Vec<String> {
 
 /// The two commits `ratify::pr_changes` compares for PR `number`: the merge base and the head while it is open, else its squash
 /// commit's parent and the commit.
-fn compared(repo: &Path, number: u64, open_head: Option<&str>) -> Option<(String, String)> {
+pub(crate) fn compared(
+    repo: &Path,
+    number: u64,
+    open_head: Option<&str>,
+) -> Option<(String, String)> {
     let (reference, _) = default_ref(repo)?;
     if let Some(head) = open_head {
         let base = git(repo, &["merge-base", &reference, head]).ok()?;

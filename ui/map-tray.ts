@@ -1,6 +1,6 @@
 // The Map view's "Ready for review" tray (spec danielrispler/plotkeeper#334, tickets #336 and #339): the PRs of the project that are open and
 // not drafts, which the server finds on a turn's end, the page's focus and the view's opening (`server/src/prs.rs`). Each PR with a brief
-// to read or open has one row; a row opens its brief on the map (`map-brief.ts`), its first chapter.
+// to read or open has one row; a row opens the PR's panel (`pr-panel.ts`, spec #957).
 
 import { hint, pressable, text } from "./dom.js";
 import { mapShown, onDraw, syncSide, type MapView } from "./map.js";
@@ -11,8 +11,7 @@ import { logStop } from "./stop-rules.js";
 import type { ReadyPr } from "./types.js";
 import { briefsWritten } from "./writers.js";
 
-/** `full`: false when the row opens the head's "Since you read" story first (#497); a press then opens that story's first chapter. */
-export type TrayRow = { number: number; title: string; note: string; full?: boolean };
+export type TrayRow = { number: number; title: string; note: string };
 
 /**
  * The tray's rows (spec #957, ticket #960): one per PR, every one a button; none when nothing is ready, so the tray is not drawn. Left
@@ -26,7 +25,7 @@ export const trayRows = (ready: ReadyPr[], briefs = true): TrayRow[] =>
   ready.flatMap((pr): TrayRow[] => {
     const title = pr.title || `PR #${pr.number}`;
     const brief = pr.brief;
-    const row = (note: string, full?: boolean): TrayRow[] => [{ number: pr.number, title, note: `#${pr.number} · ${note}`, ...(full === undefined ? {} : { full }) }];
+    const row = (note: string): TrayRow[] => [{ number: pr.number, title, note: `#${pr.number} · ${note}` }];
     if (brief?.quiet) return [];
     if (!brief || brief.chapters.length === 0) {
       if (!briefs) return row("briefs need Claude");
@@ -39,7 +38,7 @@ export const trayRows = (ready: ReadyPr[], briefs = true): TrayRow[] =>
     const read = brief.chapters_read?.length ?? 0;
     const progress = brief.read || read >= total ? "read" : read > 0 ? `${read} of ${total} chapters read` : brief.short ? "map changed" : "brief ready";
     const state = brief.writing ? "writing it again…" : brief.failed ? "it could not be rewritten; open it to try again" : brief.stale ? "a newer push; rewritten when opened" : (brief.note ?? progress);
-    return row(state, brief.since ? false : undefined);
+    return row(state);
   });
 
 // The rows are built again on every draw; the watchers of the old ones stop with them. An offered brief is told once per PR

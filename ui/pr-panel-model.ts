@@ -1,13 +1,13 @@
 // The PR panel's sections (spec #957, ticket #961), as pure logic: what `pr-panel.ts` draws in the left panel for one PR, from `pr_panel`'s
 // answer, the stored brief (`pr_brief_stored`, read without writing) and its Ratify rows (`pr_ratify`). The panel draws what this returns
 // and holds no logic of its own. While no current brief is stored (#962) it says why: being written, failed, behind its PR's head, needing
-// `claude`, or none; a stale brief's chapters stay readable, played as stored. Map changes and a decision play the Ratify step alone (#963),
+// `claude`, or none; a stale brief's chapters stay readable (`pr-panel.ts` plays them as stored). Map changes and a decision play the Ratify step alone (#963),
 // offered while it has something to show.
 
 import { type AlsoRow, alsoRows, RATIFY_ALONE } from "./map-brief-model.js";
 import { counted } from "./map-model.js";
 import { briefRatify, statusWords, stillTrueRows } from "./ratify.js";
-import type { BriefInfo, BriefView, MapCounts, MapReview, PrPanel, RatifyRow, ReadyPr } from "./types.js";
+import type { BriefInfo, BriefView, MapReview, PrPanel, RatifyRow, ReadyPr } from "./types.js";
 
 /**
  * What the brief plays now, when it is this PR's: a chapter of the full brief, or of the "Since you read" story (`since`); `chapter` is
@@ -55,26 +55,9 @@ export type PrPanelView = {
   also: { groups: AlsoRow[]; lines: string[] };
   files: { total: string; rows: FileRow[] };
   wait: PrWait;
-  // The chapters play the stored brief as it is, with no write: it is of an older push than the PR's head.
-  stored: boolean;
 };
 
 const short = (commit: string) => commit.slice(0, 7);
-
-// The Map changes line, the short brief's counts in words, each kind at zero left out.
-const mapKinds: [keyof Omit<MapCounts, "lit">, string, string][] = [
-  ["parts_added", "part", "added"], ["parts_removed", "part", "removed"], ["parts_edited", "part", "edited"],
-  ["zones_added", "zone", "added"], ["zones_removed", "zone", "removed"], ["zones_edited", "zone", "edited"],
-  ["actors_added", "actor", "added"], ["actors_removed", "actor", "removed"],
-  ["links_added", "link", "added"], ["links_removed", "link", "removed"],
-  ["laws_added", "law", "added"], ["laws_removed", "law", "removed"],
-];
-function mapLine(counts: MapCounts | null): string {
-  if (!counts) return "The map did not change.";
-  const said = mapKinds.filter(([key]) => counts[key] > 0).map(([key, one, how]) => `${counted(counts[key], one, `${one}s`)} ${how}`);
-  if (counts.unmarked > 0) said.push(counted(counts.unmarked, "other change", "other changes"));
-  return said.length ? said.join(", ") : "The map did not change.";
-}
 
 const linesOf = (added: number | null, removed: number | null) => (added === null || removed === null ? "binary" : `+${added} −${removed}`);
 
@@ -133,12 +116,12 @@ export function prPanelView({ panel, brief, rows, review, playing, nameOf, info,
     chapters,
     read: brief ? `${chapters.filter((chapter) => chapter.read).length} of ${chapters.length} read` : null,
     next,
-    map: mapLine(panel.map_counts),
+    // The short brief's own sentence, sent by the server, so the two say it alike.
+    map: panel.map_changes ?? "The map did not change.",
     ratify,
     decisions,
     also,
     files,
     wait: waitOf(info, briefs, asking, brief !== null),
-    stored: brief !== null && !!info?.stale,
   };
 }

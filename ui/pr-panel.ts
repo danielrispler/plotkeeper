@@ -2,7 +2,8 @@
 // without writing (`pr_brief_stored`): its header, What's new since you read, its chapters with read marks and Continue reading, the Map
 // changes line, the decisions, Also touched and All files, each file opening in the editor as Also touched's do (`editor-link.ts`).
 // `pr-panel-model.ts` builds the sections; this draws what it returns. A chapter, Continue reading and a What's new entry play through
-// the brief's own open (`openBriefOf`) while the panel stays open beside it, the chapter playing marked; the brief's Esc layer closes
+// the brief's own open (`openBriefOf`), a stale brief's chapter as stored (`playChapter`), while the panel stays open beside it, the chapter
+// playing marked; the brief's Esc layer closes
 // it first, the panel's next. Each draw is patched in place (`patch`), keyed by what its buttons do, so a redraw keeps the focus; the map's
 // draws (a brief opening or closing) mark what plays, and `map-landed` (a chapter read to its end) reads the PR again.
 // Opening an open PR with no brief stored, a failed write or a stale brief writes it (`pr_brief`, ticket #962), when `claude` can: the
@@ -14,7 +15,7 @@
 import { code, failure, held, hint, invoke, keyed, listen, messageOf, patch, pressable, text } from "./dom.js";
 import { pathLink } from "./editor-link.js";
 import { explained, explanationsOn, explainToggle, onExplanations, PR_PANEL, pressToggle } from "./explanations.js";
-import { currentMap, onDraw } from "./map.js";
+import { currentMap, nameIn, onDraw, reloadMap } from "./map.js";
 import { openBriefOf, playStoredBrief, waitingCard } from "./map-brief.js";
 import { latestRequest, RATIFY_ALONE, unconfirmedReasons } from "./map-brief-model.js";
 import { player } from "./map-brief-player.js";
@@ -28,9 +29,9 @@ import { briefsWritten } from "./writers.js";
 type Got = { panel: PrPanel; brief: BriefView | null; rows: RatifyRow[]; review: MapReview | null };
 // The panel shown: its box (made anew by each draw of the left panel), the PR, what was read of it, why a read failed, the line an editor
 // link said, and its `?`, kept across draws so a press keeps the focus. `asking`: the write it asked for, from the ask until the map's
-// first draw after its answer, which shows that write in its state. `played`: the brief played this PR at the map's last draw.
+// state read after its answer, which shows that write or how it ended. `played`: the brief played this PR at the map's last draw.
 type Shown = {
-  box: HTMLElement; project: string; number: number; got: Got | null; problem: string | null; said: string; toggle: HTMLElement; asking: "call" | "draw" | null; played: boolean;
+  box: HTMLElement; project: string; number: number; got: Got | null; problem: string | null; said: string; toggle: HTMLElement; asking: boolean; played: boolean;
 };
 let shown: Shown | null = null;
 const latest = latestRequest();
@@ -43,7 +44,7 @@ const isShown = (at: Shown) => {
 /** Draws PR `number` of `project` into `box`, the left panel's `pr` kind (`panel.ts`), and reads it; opening it writes its brief when due. */
 export function prPanelIn(box: HTMLElement, project: string, number: number) {
   const same = shown?.project === project && shown.number === number ? shown : null;
-  shown = { box, project, number, got: same?.got ?? null, problem: null, said: "", toggle: same?.toggle ?? explainToggle(explanationsOn()), asking: null, played: same?.played ?? false };
+  shown = { box, project, number, got: same?.got ?? null, problem: null, said: "", toggle: same?.toggle ?? explainToggle(explanationsOn()), asking: false, played: same?.played ?? false };
   hear();
   if (writesOnOpen(infoOf(shown), briefsWritten())) void write(shown);
   draw();
@@ -56,20 +57,22 @@ function infoOf(at: Shown): BriefInfo | null {
   return view?.project === at.project ? briefInfoOf(view.state.ready ?? [], at.number) : null;
 }
 
-// Writes the PR's full brief in the background, as the brief's own open does, but plays nothing when it lands: the panel fills in.
+// Writes the PR's full brief in the background, as the brief's own open does, but plays nothing when it lands: the panel fills in. The
+// panel says it is written until the map's state is read again after the answer: that state shows the write, or how it ended (a write
+// that failed at once may reach the map before the answer does), and the panel follows it from then on.
 async function write(at: Shown) {
-  at.asking = "call";
+  at.asking = true;
   draw();
   try {
     const got = await invoke("pr_brief", { project: at.project, number: at.number, full: true });
     // A brief came at once (one stored meanwhile): it is read.
     if (got && !("writing" in got)) void read();
+    await reloadMap().catch(failure("map"));
   } catch (e) {
     failure("pr_brief")(e);
-    at.asking = null;
-    return draw();
   }
-  if (at.asking === "call") at.asking = "draw";
+  at.asking = false;
+  draw();
 }
 
 // Reads the PR, its stored brief, its Ratify rows and its Map text review; only the latest read applies, and only while its panel shows.
@@ -115,7 +118,7 @@ function draw() {
   const at = shown;
   if (!at || !isShown(at)) return;
   const view = currentMap();
-  const nameOf = (id: string) => view?.doc.parts.find((part) => part.id === id)?.name ?? view?.doc.actors.find((actor) => actor.id === id)?.name ?? id;
+  const nameOf = (id: string) => nameIn(view, id);
   pressToggle(at.toggle, explanationsOn());
   const head = text("div", "", "pr-head");
   head.append(held(at.toggle));
@@ -125,7 +128,7 @@ function draw() {
     return patch(at.box, nodes);
   }
   const got = at.got;
-  const sections = prPanelView({ ...got, playing: playingOf(at), nameOf, info: infoOf(at), briefs: briefsWritten(), asking: at.asking !== null });
+  const sections = prPanelView({ ...got, playing: playingOf(at), nameOf, info: infoOf(at), briefs: briefsWritten(), asking: at.asking });
   head.append(...headerNodes(sections));
   // Ratify alone plays the stored brief as it is, whatever its head: it writes nothing.
   const stored = got.brief;
@@ -158,13 +161,15 @@ const listOf = () => {
   list.setAttribute("role", "list");
   return list;
 };
-// A row that plays a chapter: its title and note, `aria-current` while it plays. Its key pins what it plays.
-function playRow(key: string, title: string, note: string, playing: boolean, play: () => void, words: string, mark: string | null = null, read = false): HTMLElement {
+// A row that plays a chapter: its title and note, `aria-current` while it plays, its hint `words`, and a read mark (`mark`, `read`) for a
+// chapter of the brief. Its key pins what it plays.
+type PlayRow = { key: string; title: string; note: string; playing: boolean; play: () => void; words: string; mark?: string; read?: boolean };
+function playRow({ key, title, note, playing, play, words, mark, read = false }: PlayRow): HTMLElement {
   const item = text("li", "");
   const button = keyed(pressable(text("button", "", "quiet pr-row"), null, play), key);
   hint(button, words);
   if (playing) button.setAttribute("aria-current", "true");
-  if (mark !== null) {
+  if (mark !== undefined) {
     const glyph = text("span", mark, "pr-mark");
     glyph.setAttribute("aria-hidden", "true");
     button.append(glyph);
@@ -184,7 +189,8 @@ function whatsNewNodes(at: Shown, sections: PrPanelView): HTMLElement[] {
   const of = sections.whatsNew.length;
   for (const entry of sections.whatsNew) {
     const note = of > 1 ? `since you read · ${entry.index + 1} of ${of}` : "since you read";
-    list.append(playRow(`new-${entry.index}`, entry.title, note, entry.playing, () => void openBriefOf(at.project, at.number, entry.index, false), "Play what changed since you read, on the map"));
+    const play = () => void openBriefOf(at.project, at.number, entry.index, false);
+    list.append(playRow({ key: `new-${entry.index}`, title: entry.title, note, playing: entry.playing, play, words: "Play what changed since you read, on the map" }));
   }
   box.append(list);
   return [box];
@@ -223,12 +229,12 @@ function chaptersNode(at: Shown, sections: PrPanelView, got: Got): HTMLElement {
   box.append(...waitNodes(at, sections));
   const brief = got.brief;
   if (!brief || !sections.chapters.length) return box;
-  // A chapter plays through the brief's own open; a stale brief plays as stored, so pressing it writes nothing.
-  const play = (chapter: number) => (sections.stored ? playStoredBrief(at.project, at.number, chapter, brief) : openBriefOf(at.project, at.number, chapter, true));
+  const play = (chapter: number) => playChapter(at.project, at.number, chapter, brief);
   const list = listOf();
   for (const chapter of sections.chapters) {
     const note = chapter.lights ? `${chapter.steps} · lights ${chapter.lights}` : chapter.steps;
-    list.append(playRow(`chapter-${chapter.index}`, chapter.title, note, chapter.playing, () => void play(chapter.index), "Play this chapter on the map", chapter.read ? "✓" : "○", chapter.read));
+    const row = { key: `chapter-${chapter.index}`, title: chapter.title, note, playing: chapter.playing, play: () => void play(chapter.index) };
+    list.append(playRow({ ...row, words: "Play this chapter on the map", mark: chapter.read ? "✓" : "○", read: chapter.read }));
   }
   box.append(list);
   const next = sections.next;
@@ -362,10 +368,8 @@ function hear() {
   });
 }
 // A draw of the map follows a brief opening or closing: the chapter playing is marked again, and a brief of this PR that closed may have
-// ratified something, so the PR is read again. Its state shows a write the panel asked for once the answer came, so the panel stops saying
-// it asked.
+// ratified something, so the PR is read again.
 onDraw(() => {
-  if (shown?.asking === "draw") shown.asking = null;
   if (shown) {
     const played = playingOf(shown) !== null;
     if (shown.played && !played && isShown(shown)) void read();
@@ -389,7 +393,25 @@ export function openPrPanel(project: string, number: number, chapter?: number) {
   }
   pending = null;
   showPanel({ kind: "pr", project, number });
-  if (chapter !== undefined) void openBriefOf(project, number, chapter, true);
+  if (chapter !== undefined) void playChapter(project, number, chapter);
+}
+
+/**
+ * Plays `chapter` of PR `number`'s full brief beside its panel (past a "Since you read" story) through the brief's own open; a stale
+ * brief's as stored (`stored`, the brief read already, else read now), so the press writes nothing and nothing waits on the rewrite that
+ * opening the panel starts: when that lands the panel fills in and nothing plays. Every chapter the panel or a way in plays comes here.
+ */
+async function playChapter(project: string, number: number, chapter: number, stored: BriefView | null = null) {
+  const view = currentMap();
+  const info = view?.project === project ? briefInfoOf(view.state.ready ?? [], number) : null;
+  if (!info?.stale) return openBriefOf(project, number, chapter, true);
+  const brief =
+    stored ??
+    (await invoke("pr_brief_stored", { project, number }).catch((e: unknown) => {
+      failure("pr_brief_stored")(e);
+      return null;
+    }));
+  if (brief) await playStoredBrief(project, number, chapter, brief);
 }
 onDraw((view) => {
   if (!pending || pending.project !== view.project || view.scrub) return;
@@ -397,8 +419,12 @@ onDraw((view) => {
   openPrPanel(project, number, chapter);
 });
 
-/** The project shown changed: a PR panel of another project closes, so one project's PR is never read over another's map. */
+/**
+ * The project shown changed: a PR panel of another project closes, so one project's PR is never read over another's map, and a PR still
+ * waiting for another project's map to draw is dropped, so it never opens later by surprise.
+ */
 export function followProject(project: string | null) {
+  if (pending && pending.project !== project) pending = null;
   const now = panelShown();
   if (now?.kind === "pr" && now.project !== project) showPanel(null);
 }

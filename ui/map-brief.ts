@@ -15,7 +15,7 @@
 // clears the part's fog (`part_catch_up_done`) and completes no brief.
 
 import { failure, hint, invoke, keyed, listen, messageOf, pressable, sayAction, svg, text } from "./dom.js";
-import { currentMap, onDraw, registerLayer, setBrief, type MapView } from "./map.js";
+import { currentMap, nameIn, onDraw, registerLayer, setBrief, type MapView } from "./map.js";
 import { closeDrawer, openDrawer } from "./map-drawer.js";
 import { paint as paintBadges } from "./map-agents.js";
 import { pathLink } from "./editor-link.js";
@@ -414,8 +414,6 @@ const lawTag = (view: MapView, step: BriefStep) => {
   return law ? text("span", law.backing === "check" ? "law · backed by a check" : "law · on trust", "brief-tag") : null;
 };
 
-const partName = (view: MapView, id: string) => view.doc.parts.find((p) => p.id === id)?.name ?? view.doc.actors.find((a) => a.id === id)?.name ?? id;
-
 // A step's body (#446): the writer may wrap a phrase in <b>...</b>. Each paired span becomes a bold element and every other run plain
 // text, so an unpaired tag shows as written. The body is never parsed as HTML.
 function bodyNode(body: string) {
@@ -439,7 +437,7 @@ function bodyNode(body: string) {
 export function stepNode(view: MapView, step: BriefStep, pr: number, also: PrBrief["also"] = []) {
   const playing = playingBrief();
   stopMarks();
-  const part = (id: string) => partName(view, id);
+  const part = (id: string) => nameIn(view, id);
   const words = text("div", "", "brief-txt");
   const kick = text("div", "", "brief-kick");
   kick.append(text("span", pr < 0 ? "Part catch-up" : `#${pr}`), text("span", step.k));
@@ -469,7 +467,7 @@ export function stepNode(view: MapView, step: BriefStep, pr: number, also: PrBri
   if (also.length) {
     const lines = text("div", "", "brief-also");
     lines.append(text("p", "Also touched", "brief-quiet"));
-    for (const item of also) lines.append(text("p", `${partName(view, item.part)}: ${item.line}${item.flags.length ? " (not confirmed from the facts)" : ""}`, "brief-quiet brief-also-line"));
+    for (const item of also) lines.append(text("p", `${nameIn(view, item.part)}: ${item.line}${item.flags.length ? " (not confirmed from the facts)" : ""}`, "brief-quiet brief-also-line"));
     words.append(lines);
   }
   if (step.cites.length) {
@@ -498,7 +496,7 @@ function figureExplore(view: MapView, node: HTMLElement, step: BriefStep, pr: nu
   const figure = node.querySelector(".brief-figure");
   const at = playing?.brief.brief.chapters[chapter]?.steps.indexOf(step) ?? -1;
   if (!figure || pr <= 0 || at < 0 || view.scrub) return;
-  const name = step.on.map((id) => partName(view, id)).join(", ") || `#${pr}`;
+  const name = step.on.map((id) => nameIn(view, id)).join(", ") || `#${pr}`;
   figure.append(exploreRow(view.project, view.state.micro_worlds, `figure:${pr}:${chapter}:${at}`, name, { kind: "figure", pr, chapter, step: at }));
 }
 

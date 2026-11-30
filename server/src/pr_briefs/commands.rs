@@ -2,7 +2,8 @@
 
 use super::{
     BriefView, BusyGuard, ChangedFile, Did, GitReading, Opened, PrPanel, Reading, Writing,
-    chapter_titles, lit_parts, on_lookup, on_open, on_open_since, since_read, since_view, view_of,
+    chapter_titles, chapters_read, end_lookup, lit_parts, on_lookup, on_open, on_open_since,
+    since_read, since_view, view_of,
 };
 use crate::App;
 use crate::prs::Ready;
@@ -182,11 +183,17 @@ pub fn lookup_later(app: &Arc<App>, project: &str, ready: Vec<Ready>, seq: u64) 
                 },
                 |line| log::warn!("pr brief of #{}: {line}", pr.number),
             );
-            drop(claim);
-            if did != Did::Kept {
-                app.events
-                    .emit("map-landed", serde_json::json!(project.clone()));
-            }
+            end_lookup(
+                claim,
+                did,
+                || {
+                    pr_brief(&app, project.clone(), pr.number, true).ok();
+                },
+                || {
+                    app.events
+                        .emit("map-landed", serde_json::json!(project.clone()));
+                },
+            );
             // A brief stored at this head may start its map text review.
             if matches!(did, Did::Wrote | Did::Carried) {
                 app.reviews.brief_stored(&project, pr.number, &pr.head);
@@ -346,41 +353,22 @@ pub(super) fn panel_of(
     open: Option<&Ready>,
     number: u64,
 ) -> Result<PrPanel, String> {
-    use crate::map::git;
-    let (reference, _) =
-        crate::map::default_ref(repo).ok_or("the repository has no default branch")?;
-    // Compared as the Map diff compares (`map_diff::compared`): from the merge base while open, from the squash commit's parent once
-    // merged.
-    let (title, branch, base, head) = match open {
-        Some(pr) => {
-            let base = git(repo, &["merge-base", &reference, &pr.head])?;
-            (
-                pr.title.clone(),
-                Some(pr.branch.clone()),
-                base,
-                pr.head.clone(),
-            )
-        }
+    // Compared as the Map diff compares: from the merge base while open, from the squash commit's parent once merged.
+    let (base, head) = crate::map_diff::compared(repo, number, open.map(|pr| pr.head.as_str()))
+        .ok_or_else(|| format!("#{number} is neither open nor on the default branch"))?;
+    let (title, branch) = match open {
+        Some(pr) => (pr.title.clone(), Some(pr.branch.clone())),
         None => {
-            let landed = crate::ratify::first_parents(repo, &reference, crate::ratify::WALK)
-                .into_iter()
-                .find(|l| l.pr == Some(number))
-                .ok_or_else(|| format!("#{number} is neither open nor on {reference}"))?;
-            let subject = git(repo, &["show", "-s", "--format=%s", &landed.commit])?;
+            let subject = crate::map::git(repo, &["show", "-s", "--format=%s", &head])?;
             let title = subject
                 .strip_suffix(&format!(" (#{number})"))
                 .unwrap_or(&subject)
                 .to_string();
-            let base = git(repo, &["rev-parse", &format!("{}^", landed.commit)])?;
-            (title, None, base, landed.commit)
+            (title, None)
         }
     };
     let brief_head = store.latest(number).map(|b| b.head);
-    let chapters_read = brief_head
-        .as_deref()
-        .zip(user)
-        .map(|(at, u)| crate::fog::chapters_read_at(u, number, at))
-        .unwrap_or_default();
+    let chapters_read = chapters_read(user, number, brief_head.as_deref());
     let since_chapters = open
         .and_then(|pr| store.since(number, &pr.head))
         .map(|(_, story)| chapter_titles(&story.brief))
@@ -393,7 +381,7 @@ pub(super) fn panel_of(
         brief_head,
         chapters_read,
         since_chapters,
-        map_counts: crate::map_diff::counts(repo, &base, &head),
+        map_changes: crate::map_diff::counts(repo, &base, &head).map(|counts| counts.sentence()),
         files: changed_files(repo, &base, &head)?,
         head,
     })

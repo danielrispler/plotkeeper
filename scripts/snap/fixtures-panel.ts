@@ -1192,7 +1192,7 @@ const prStored = (): BriefView => ({
 const prAnswer = (): PrPanel => ({
   number: 955, title: "Studio: Windows prep, platform-neutral pieces (#937)", branch: "issue-937-windows-prep", head: prHead, merged: false, brief_head: prHead, chapters_read: [0, 1],
   since_chapters: ["The key writer keeps native TLS on macOS"],
-  map_counts: { parts_added: 0, parts_removed: 0, parts_edited: 3, zones_added: 0, zones_removed: 0, zones_edited: 0, actors_added: 0, actors_removed: 0, links_added: 1, links_removed: 0, laws_added: 0, laws_removed: 0, unmarked: 0, lit: ["hook", "daemon", "writer"] },
+  map_changes: "3 parts edited, 1 link added.",
   files: [
     { path: "hook/src/main.rs", added: 18, removed: 6 }, { path: "daemon/src/platform.rs", added: 44, removed: 30 }, { path: "writer/src/keys.rs", added: 12, removed: 4 },
     { path: "shell/src/api.rs", added: 6, removed: 2 }, { path: ".github/workflows/windows.yml", added: 22, removed: 0 }, { path: "docs/studio/research/windows.md", added: 40, removed: 8 }, { path: "ui/icons/windows.png", added: null, removed: null },

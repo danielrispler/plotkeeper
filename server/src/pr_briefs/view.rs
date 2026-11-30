@@ -3,7 +3,7 @@
 use super::{StaleBase, stale_base};
 use serde::Serialize;
 use std::{collections::BTreeSet, path::Path};
-use studio_understanding::pr_brief::{BriefStore, MapCounts, StoredBrief};
+use studio_understanding::pr_brief::{BriefStore, StoredBrief};
 
 /// What the tray row of a ready PR says of its brief.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -60,8 +60,9 @@ pub struct PrPanel {
     /// The chapters' titles of the "Since you read" story stored for the open PR's head (#497), one per chapter, the story's own title
     /// for a single story; empty when there is none, and always once merged.
     pub since_chapters: Vec<String>,
-    /// What the PR's Map diff marks, counted as the short brief counts it (`map_diff::counts`); none when the map did not change.
-    pub map_counts: Option<MapCounts>,
+    /// What the PR's Map diff marks (`map_diff::counts`), in the short brief's words (`MapCounts::sentence`), so the panel's Map changes
+    /// line says it as the short brief does; none when the map did not change.
+    pub map_changes: Option<String>,
     /// Every file the PR changed, with its lines, uncapped: "See the code"'s drawer keeps its own cap.
     pub files: Vec<ChangedFile>,
 }
