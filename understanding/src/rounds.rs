@@ -603,22 +603,33 @@ fn questions(reply: &str, message: &str) -> Result<Vec<RoundQuestion>, String> {
         let question = text(&item["ask"])?;
         let recommendation = text(&item["recommendation"]);
         let all = item["options"].as_array().into_iter().flatten();
-        let (options, failed): (Vec<_>, Vec<_>) = all
+        let (kept, failed): (Vec<_>, Vec<_>) = all
             .map(|option| RoundOption {
                 name: text(&option["name"]).unwrap_or_default(),
                 hint: text(&option["hint"]).unwrap_or_default(),
                 quote: text(&option["quote"]).unwrap_or_default(),
-                ..RoundOption::default()
+                outcome: text(&option["outcome"]).unwrap_or_default(),
             })
-            .partition(|option| quoted(&option.quote, &message));
+            .enumerate()
+            .partition(|(_, option)| quoted(&option.quote, &message));
+        // The writer's `recommends` counts its own list, so it is found among the options that were kept.
+        let recommends = (item["recommends"].as_u64())
+            .and_then(|at| kept.iter().position(|(i, _)| *i as u64 == at));
+        let options: Vec<RoundOption> = kept.into_iter().map(|(_, option)| option).collect();
         let terminal = !quoted(&question, &message)
             || recommendation
                 .as_deref()
                 .is_some_and(|r| !quoted(r, &message));
-        let recommended = (recommendation.as_deref()).and_then(|r| recommended_option(r, &options));
+        let recommended = recommends
+            .or_else(|| (recommendation.as_deref()).and_then(|r| recommended_option(r, &options)));
         Some(RoundQuestion {
             label: text(&item["label"]),
             question,
+            title: text(&item["title"]).unwrap_or_default(),
+            kind: text(&item["kind"]).unwrap_or_default(),
+            dilemma: text(&item["dilemma"]).unwrap_or_default(),
+            example: text(&item["example"]).unwrap_or_default(),
+            why: text(&item["why"]).unwrap_or_default(),
             recommendation,
             recommended,
             options,
@@ -708,8 +719,8 @@ Rules:
 - A recommendation is the agent's proposal for an open question (often marked ➡️, "Recommended:" or "I recommend", and often worded as "Yes, (b)"). It is not a decision: the question stays open until the user answers it.
 - What the user already settled in earlier messages, which this message only reports back (often under "Settled", "Decided" or "You chose"), is not a question.
 - Copy every quote verbatim from the message: the exact characters, including markdown such as ** or backticks. Never paraphrase, shorten or fix wording. If you cannot quote it, leave it empty.
-- Write each question's fields in this order. ask: the question's sentence or sentences, quoted. label: the agent's own label for the question exactly as written (such as "Q6" or "1."), or null if it has none. options: each answer option the agent lists for the question, or [] if it lists none. recommendation: the agent's recommended answer, quoted, or null if it gives none.
-- Write each option's fields in this order. hint: what picking it means, in your own words, at most 5 words. name: a short name for it in your own words, at most 4 words. quote: the option's text, quoted.
+- Write each question's fields in this order. ask: the question's sentence or sentences, quoted. dilemma: the choice the question puts, in one sentence of your own words, at most 20 words. example: one concrete example of the choice, one sentence, in the message's own terms. kind: product, ux, workflow, technical, docs or scope, whichever the question is about. label: the agent's own label for the question exactly as written (such as "Q6" or "1."), or null if it has none. options: each answer option the agent lists for the question, or [] if it lists none. recommendation: the agent's recommended answer, quoted, or null if it gives none. recommends: the position, from 0, in options of the option the agent recommends, or null if it recommends none or you cannot tell. title: a title for the question in your own words, at most 6 words. why: why the agent recommends that option, in your own words, at most 12 words, or "" if it recommends no option.
+- Write each option's fields in this order. hint: what picking it means, in your own words, at most 5 words. name: a short name for it in your own words, one to three words, never four (such as "Keep it" or "Apply labels"). outcome: what happens in the question's example when it is picked, one sentence. quote: the option's text, quoted.
 - When the message asks the user nothing, the list is empty.
 
 "#,
@@ -717,7 +728,7 @@ Rules:
     r#"
 
 Reply with one JSON object and nothing else:
-{"questions": [{"ask": string, "label": string | null, "options": [{"hint": string, "name": string, "quote": string}], "recommendation": string | null}]}
+{"questions": [{"ask": string, "dilemma": string, "example": string, "kind": string, "label": string | null, "options": [{"hint": string, "name": string, "outcome": string, "quote": string}], "recommendation": string | null, "recommends": number | null, "title": string, "why": string}]}
 "#
 );
 
@@ -727,11 +738,18 @@ Reply with one JSON object and nothing else:
 /// it: held to another, Haiku closed a question early and wrote the rest of the round inside a string (#973's API run).
 const ROUND_SCHEMA: &str = r#"{"type": "object", "additionalProperties": false, "required": ["questions"],
 "properties": {"questions": {"type": "array", "items": {"type": "object", "additionalProperties": false,
-  "required": ["ask", "label", "options", "recommendation"],
+  "required": ["ask", "dilemma", "example", "kind", "label", "options", "recommendation", "recommends", "title", "why"],
   "properties": {
     "ask": {"type": "string"},
+    "dilemma": {"type": "string"},
+    "example": {"type": "string"},
+    "kind": {"type": "string", "enum": ["product", "ux", "workflow", "technical", "docs", "scope"]},
     "label": {"anyOf": [{"type": "string"}, {"type": "null"}]},
     "options": {"type": "array", "items": {"type": "object", "additionalProperties": false,
-      "required": ["hint", "name", "quote"],
-      "properties": {"hint": {"type": "string"}, "name": {"type": "string"}, "quote": {"type": "string"}}}},
-    "recommendation": {"anyOf": [{"type": "string"}, {"type": "null"}]}}}}}}"#;
+      "required": ["hint", "name", "outcome", "quote"],
+      "properties": {"hint": {"type": "string"}, "name": {"type": "string"}, "outcome": {"type": "string"},
+        "quote": {"type": "string"}}}},
+    "recommendation": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+    "recommends": {"anyOf": [{"type": "integer"}, {"type": "null"}]},
+    "title": {"type": "string"},
+    "why": {"type": "string"}}}}}}"#;

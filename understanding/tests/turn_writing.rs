@@ -1332,6 +1332,75 @@ fn a_planning_turn_gets_a_round_stored_and_its_line_logged_and_other_turns_ask_f
     }
 }
 
+/// The writer's round on `ASKING` with its own words (spec #998, "Extraction"): `recommends` is the second question's.
+fn worded_round(recommends: Value) -> String {
+    json!({"questions": [
+        {"label": "Q6", "ask": "Where do rounds live?", "recommendation": null, "options": [],
+         "title": "Where rounds live", "kind": "technical", "dilemma": "Which store keeps the rounds?",
+         "example": "A grilling's round is saved.", "why": "", "recommends": null},
+        {"label": "Q7", "ask": "Which writer extracts them?",
+         "recommendation": "Recommended: (a), so one switch turns both off.",
+         "title": "Which writer extracts", "kind": "workflow", "dilemma": "Who reads the reply?",
+         "example": "A turn ends with two questions.", "why": "One switch turns both off.",
+         "recommends": recommends,
+         "options": [
+            {"name": "Summaries writer", "hint": "one switch", "outcome": "Both stop together.",
+             "quote": "(a) the summaries writer"},
+            {"name": "Own writer", "hint": "a second setting", "outcome": "Each has a switch.",
+             "quote": "(b) a writer of their own"}]}
+    ]})
+    .to_string()
+}
+
+#[test]
+fn the_writers_own_words_reach_the_stored_round_and_recommends_sets_recommended_with_the_word_match_as_fallback()
+ {
+    // The reply's recommendation names (a), so the word match gives 0.
+    let rows = [
+        (
+            "a valid index the word match disagrees with",
+            json!(1),
+            Some(1),
+        ),
+        ("a valid index that is the word match", json!(0), Some(0)),
+        ("null", json!(null), Some(0)),
+        ("an index past the options", json!(2), Some(0)),
+        ("a negative index", json!(-1), Some(0)),
+        ("not a number", json!("b"), Some(0)),
+    ];
+    for (case, recommends, recommended) in rows {
+        let mut day = Day::new();
+        *day.round.lock().unwrap() = Some(Ok(worded_round(recommends)));
+        let outputs = day.turn_with_files("/grilling #931", &[], &[], ASKING);
+        day.pass(outputs);
+        let rounds = day.rounds();
+        let [first, second] = &rounds[0].questions[..] else {
+            panic!("{case}: {:?}", rounds[0].questions);
+        };
+        assert_eq!(second.recommended, recommended, "{case}");
+        assert_eq!(first.recommended, None, "{case}");
+        assert_eq!(
+            (
+                &*second.title,
+                &*second.kind,
+                &*second.dilemma,
+                &*second.example,
+                &*second.why
+            ),
+            (
+                "Which writer extracts",
+                "workflow",
+                "Who reads the reply?",
+                "A turn ends with two questions.",
+                "One switch turns both off."
+            ),
+            "{case}"
+        );
+        assert_eq!(second.options[1].outcome, "Each has a switch.", "{case}");
+        assert_eq!(first.title, "Where rounds live", "{case}");
+    }
+}
+
 /// A restart replays the log and asks for no turn's round, even when the turn's files are stored only after it.
 #[test]
 fn a_replayed_planning_turn_asks_for_no_round() {
