@@ -91,6 +91,19 @@ pub struct RoundAnswer {
     /// The prompt's text, kept whole when the rules could not read it (`AnswerSource::TerminalRaw`).
     #[serde(default)]
     pub raw: Option<String>,
+    /// The round's note, which the reply ends with.
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+/// What the page's form holds for a round: one pick per question, in the round's order (a missing one is skipped), and a
+/// note.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct FormAnswers {
+    #[serde(default)]
+    pub picks: Vec<Pick>,
+    #[serde(default)]
+    pub note: Option<String>,
 }
 
 /// Where an answer came from.
@@ -136,6 +149,53 @@ impl Round {
             added_at: at,
         }
     }
+
+    /// The reply `form` sends (spec #967, Q11): one line per answered question, its agent's label (`Q6: `) or else its
+    /// position (`2. `) first; a picked option by its name, the recommendation in the agent's words, Daniel's own text
+    /// as typed, newlines kept; a skipped question left out; the note last. Send and Copy & Jump both send it.
+    pub fn reply(&self, form: &FormAnswers) -> Result<String, String> {
+        if form.picks.len() > self.questions.len() {
+            return Err("The form has more answers than the round has questions".into());
+        }
+        let mut lines = Vec::new();
+        for (at, (question, pick)) in self.questions.iter().zip(&form.picks).enumerate() {
+            let answer = match pick {
+                Pick::Skipped => continue,
+                Pick::Own { text } if text.trim().is_empty() => continue,
+                Pick::Own { text } => text.as_str(),
+                Pick::Recommended => (question.recommendation.as_deref()).unwrap_or(RECOMMENDED),
+                Pick::Option { option } => match question.options.get(*option) {
+                    Some(option) => &option.name,
+                    None => return Err(format!("Question {} has no option {option}", at + 1)),
+                },
+            };
+            lines.push(format!("{}{answer}", key(question, at)));
+        }
+        lines.extend(
+            form.note
+                .as_deref()
+                .filter(|n| !n.trim().is_empty())
+                .map(str::to_owned),
+        );
+        Ok(lines.join("\n"))
+    }
+}
+
+/// How the reply names the recommendation of a question that has none in the agent's words.
+const RECOMMENDED: &str = "your recommendation";
+
+/// What a reply's line for `question`, at `at` in its round, starts with: its label and `: `, or else its position and
+/// `. `.
+fn key(question: &RoundQuestion, at: usize) -> String {
+    match question.label.as_deref().map(label) {
+        Some(label) => format!("{label}: "),
+        None => format!("{}. ", at + 1),
+    }
+}
+
+/// An agent's label without the `:` or `.` it may end in, as `1.`.
+fn label(label: &str) -> &str {
+    label.trim().trim_end_matches([':', '.'])
 }
 
 /// The round of `request`'s turn from `writer` at `setup`'s model and effort, its quotes checked against the turn's

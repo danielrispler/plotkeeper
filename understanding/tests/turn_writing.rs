@@ -26,9 +26,9 @@ use studio_core::{
 };
 use studio_test_support::git;
 use studio_understanding::{
-    CardStore, CardWriter, Core, Effects, FakeWriter, Fingerprints, Round, RoundStatus,
-    StoredSummary, SummarySetup, TurnSummary, TurnWriting, Writer, diff_turn, fingerprint_changes,
-    found_files, worktree_root,
+    CardStore, CardWriter, Core, Effects, FakeWriter, Fingerprints, FormAnswers, Pick, Round,
+    RoundStatus, StoredSummary, SummarySetup, TurnSummary, TurnWriting, Writer, diff_turn,
+    fingerprint_changes, found_files, worktree_root,
 };
 
 /// What the callback and the writer were told, in order, as short lines.
@@ -1491,4 +1491,71 @@ fn rounds_reload_after_a_restart_and_one_left_extracting_reads_as_failed() {
     };
     assert_eq!(reason, "plotkeeper stopped before the round was read");
     assert_eq!(after[1].turn, before[1].turn);
+}
+
+/// A reply of four questions: Q6 with options, Q7 open, Q8, and one with no label and a recommendation.
+const MIXED: &str = "Three things left.\n\n**Q6 - Where do rounds live?**\n- (a) in the store, per session\n\
+- (b) in memory only\n\n**Q7 - Which writer extracts them?**\n\n**Q8 - Should a reply be typed or pasted?**\n\n\
+Is the note last? I'd say: Yes, last.";
+
+/// The writer's round on `MIXED`.
+fn mixed_round() -> String {
+    json!({"questions": [
+        {"label": "Q6", "question": "Where do rounds live?", "recommendation": null, "options": [
+            {"name": "The store", "hint": "kept per session", "quote": "(a) in the store, per session"},
+            {"name": "Memory", "hint": "lost at restart", "quote": "(b) in memory only"}]},
+        {"label": "Q7", "question": "Which writer extracts them?", "recommendation": null, "options": []},
+        {"label": "Q8", "question": "Should a reply be typed or pasted?", "recommendation": null, "options": []},
+        {"label": null, "question": "Is the note last?", "recommendation": "Yes, last.", "options": []}
+    ]})
+    .to_string()
+}
+
+impl Day {
+    /// A grilling turn that ends on `MIXED`, its round written; returns the stored round.
+    fn mixed(&mut self) -> Round {
+        *self.round.lock().unwrap() = Some(Ok(mixed_round()));
+        let outputs = self.turn_with_files("/grilling", &[], &[], MIXED);
+        self.pass(outputs);
+        self.rounds().pop().expect("a round")
+    }
+}
+
+/// The form's answers on `MIXED`: an option picked, Daniel's own words with quotes and a newline, a question skipped,
+/// the recommendation taken, and a note.
+fn mixed_form() -> FormAnswers {
+    FormAnswers {
+        picks: vec![
+            Pick::Option { option: 1 },
+            Pick::Own {
+                text: "Keep \"rounds.json\", it's 'fine'.\nNo second file.".into(),
+            },
+            Pick::Skipped,
+            Pick::Recommended,
+        ],
+        note: Some("Thanks.".into()),
+    }
+}
+
+/// The reply as `mixed_form` sends it.
+const MIXED_REPLY: &str =
+    "Q6: Memory\nQ7: Keep \"rounds.json\", it's 'fine'.\nNo second file.\n4. Yes, last.\nThanks.";
+
+/// Spec #967, Q11 and Q31: the reply is one line per answered question, by the agent's label or else its position, a
+/// picked option by its name, Daniel's own words as typed, the recommendation in the agent's words, a skipped question
+/// left out, and the note last.
+#[test]
+fn a_mixed_rounds_reply_is_one_labelled_line_per_answered_question_with_the_free_text_as_typed() {
+    let mut day = Day::new();
+    let round = day.mixed();
+    assert_eq!(round.status, RoundStatus::Open);
+
+    assert_eq!(round.reply(&mixed_form()).as_deref(), Ok(MIXED_REPLY));
+    let all_skipped = FormAnswers::default();
+    assert_eq!(round.reply(&all_skipped).as_deref(), Ok(""));
+    let no_such_option = FormAnswers {
+        picks: vec![Pick::Option { option: 2 }],
+        note: None,
+    };
+    assert!(round.reply(&no_such_option).is_err());
 }
