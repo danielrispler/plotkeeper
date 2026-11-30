@@ -787,11 +787,11 @@ impl Take<'_> {
         }
         if sender.is_daniels() {
             self.ask_name(prompt);
-            if !self.replay {
-                self.outputs.push(Output::Prompted {
-                    session_id: self.session.agent.id.clone(),
-                });
-            }
+        }
+        if !self.replay {
+            self.outputs.push(Output::Prompted {
+                session_id: self.session.agent.id.clone(),
+            });
         }
         self.checks_reported();
         let (session, at) = (&mut *self.session, self.at);

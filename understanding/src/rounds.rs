@@ -321,7 +321,8 @@ fn turn_time(turn: &str) -> u64 {
     at.unwrap_or_default()
 }
 
-/// Reads each open round of `session` in `store` against the first prompt of Daniel's after its turn, when one has come.
+/// Reads each open round of `session` in `store` against the first prompt after its turn, when one has come: Daniel's
+/// answers it, and a wake-up, which is not his, closes it unanswered, as the core's block closes on either (#974).
 pub(crate) fn read_prompts(store: &mut CardStore, session: &Session) -> Result<(), String> {
     let rounds = store.rounds(&session.agent.id).iter();
     let open: Vec<Round> = rounds
@@ -330,14 +331,14 @@ pub(crate) fn read_prompts(store: &mut CardStore, session: &Session) -> Result<(
         .collect();
     for mut round in open {
         let after = turn_time(&round.turn);
-        let prompts = session.prompts.iter();
-        let Some(prompt) = prompts
-            .filter(|p| p.sender.is_daniels())
-            .find(|p| p.at > after)
-        else {
+        let Some(prompt) = session.prompts.iter().find(|p| p.at > after) else {
             continue;
         };
-        round.read(&prompt.text);
+        if prompt.sender.is_daniels() {
+            round.read(&prompt.text);
+        } else {
+            round.status = RoundStatus::Closed;
+        }
         let turn = round.turn.clone();
         (store.put_round(round)).map_err(|e| format!("save the round of {turn}: {e}"))?;
     }

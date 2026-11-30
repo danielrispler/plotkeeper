@@ -49,14 +49,14 @@ A round (spec #967, "Rounds and replies"; ticket #976) is answered by a prompt, 
 - **`round_copied`** keeps the reply, and the answers that made it, as the one the page copied, for an open round only.
 - **`round_send`** sends the reply with the switchboard's `send` ([the rail](rail.md), "Send") and records the round `answered`, source `form`, the moment `hc send` succeeds. While it sends, the reply is kept as copied, so the sent prompt, if it is read first, records the same answers; a refused or failed send puts the round back as it was, still `open`, and answers the reason.
 
-**Reading the next prompt.** Each prompt of Daniel's read live (the core's `Prompted` output; a wake-up is not his) reads the session's open rounds on its turn-writing queue, after the round's own job, against his first prompt after the round's turn, the one that answers it:
+**Reading the next prompt.** Each prompt read live (the core's `Prompted` output) reads the session's open rounds on its turn-writing queue, after the round's own job, against the first prompt after the round's turn. A wake-up is not Daniel's answer: it closes the round unanswered, as it closes the session's "questions in the reply" block ([Sessions](sessions.md)). Daniel's prompt answers it:
 
 - A prompt equal to the copied reply, once both lose their `<pasted_content …>` and `<hc from=…>` tags, their line ends' trailing whitespace and their outer whitespace, records the form's answers, source `form`.
 - Otherwise the rules read it, with no model, source `terminal-rules`: "yes", "all" or "go with your recommendations" (any case, a closing `.` or `!` dropped) takes every recommendation; else each line that starts with a question's label or position followed by `:`, `.` or `)` answers it, the lines after it, up to the next such line, going on its answer, and text before the first is the note. A line's answer is an option when it is that option's name, the recommendation when it is its words, "yes" or "recommended" (for a question that has one) or "your recommendation", and else Daniel's own words; a question no line names is skipped.
 - A prompt the rules can't read is kept whole as `raw`, source `terminal-raw`, and closes the round (`closed`); a prompt whose text a saved state dropped closes it with no answer.
 - A round already answered, by Send or otherwise, is not read again.
 
-A round written after the prompt that answers it, as when the turn's files were stored late, is read at once and logs no `StudioRound` line. A newer round closes the session's open one, unanswered. At start, once the log's replay is done, every round still `open` whose session has a later prompt of Daniel's is read the same way, since a replay raises no output and a prompt typed while plotkeeper was down would otherwise leave it open.
+A round written after the prompt that answers it, as when the turn's files were stored late, is read at once and logs no `StudioRound` line. A newer round closes the session's open one, unanswered. At start, once the log's replay is done, every round still `open` whose session has a later prompt is read the same way, since a replay raises no output and a prompt typed while plotkeeper was down would otherwise leave it open.
 
 ## Blocked commands
 

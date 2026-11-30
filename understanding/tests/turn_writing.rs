@@ -1502,12 +1502,12 @@ Is the note last? I'd say: Yes, last.";
 /// The writer's round on `MIXED`.
 fn mixed_round() -> String {
     json!({"questions": [
-        {"label": "Q6", "question": "Where do rounds live?", "recommendation": null, "options": [
+        {"label": "Q6", "ask": "Where do rounds live?", "recommendation": null, "options": [
             {"name": "The store", "hint": "kept per session", "quote": "(a) in the store, per session"},
             {"name": "Memory", "hint": "lost at restart", "quote": "(b) in memory only"}]},
-        {"label": "Q7", "question": "Which writer extracts them?", "recommendation": null, "options": []},
-        {"label": "Q8", "question": "Should a reply be typed or pasted?", "recommendation": null, "options": []},
-        {"label": null, "question": "Is the note last?", "recommendation": "Yes, last.", "options": []}
+        {"label": "Q7", "ask": "Which writer extracts them?", "recommendation": null, "options": []},
+        {"label": "Q8", "ask": "Should a reply be typed or pasted?", "recommendation": null, "options": []},
+        {"label": null, "ask": "Is the note last?", "recommendation": "Yes, last.", "options": []}
     ]})
     .to_string()
 }
@@ -1515,8 +1515,13 @@ fn mixed_round() -> String {
 impl Day {
     /// A grilling turn that ends on `MIXED`, its round written; returns the stored round.
     fn mixed(&mut self) -> Round {
+        self.mixed_after(&[])
+    }
+
+    /// `mixed`, its turn taking `steps` first.
+    fn mixed_after(&mut self, steps: &[(&str, Value)]) -> Round {
         *self.round.lock().unwrap() = Some(Ok(mixed_round()));
-        let outputs = self.turn_with_files("/grilling", &[], &[], MIXED);
+        let outputs = self.turn_with_files("/grilling", steps, &[], MIXED);
         self.pass(outputs);
         self.rounds().pop().expect("a round")
     }
@@ -1576,6 +1581,8 @@ struct PromptCase {
     case: &'static str,
     /// Whether the page copied `MIXED_REPLY` first.
     copied: bool,
+    /// Whether the round's turn started worker `w1`, whose wake-up `prompt` is.
+    woken: bool,
     prompt: String,
     status: RoundStatus,
     source: AnswerSource,
@@ -1592,6 +1599,7 @@ fn the_next_prompt_records_how_the_open_round_was_answered() {
     let rules = |case, copied, prompt: &str, picks| PromptCase {
         case,
         copied,
+        woken: false,
         prompt: prompt.into(),
         status: RoundStatus::Answered,
         source: AnswerSource::TerminalRules,
@@ -1651,11 +1659,26 @@ fn the_next_prompt_records_how_the_open_round_was_answered() {
                 Vec::new(),
             )
         },
+        // As the core's block (#974): any next prompt closes the round, and a wake-up is not Daniel's answer.
+        PromptCase {
+            woken: true,
+            status: RoundStatus::Closed,
+            ..rules(
+                "a worker's wake-up",
+                false,
+                "<task-notification><task-id>w1</task-id><status>completed</status></task-notification>",
+                Vec::new(),
+            )
+        },
     ];
     for row in rows {
         let case = row.case;
         let mut day = Day::new();
-        let round = day.mixed();
+        let round = if row.woken {
+            day.mixed_after(&[("PostToolUse", spawn_child("w1", "Look into it", false))])
+        } else {
+            day.mixed()
+        };
         if row.copied {
             let copied = copy_reply(
                 &mut day.store.lock().unwrap(),
@@ -1676,7 +1699,7 @@ fn the_next_prompt_records_how_the_open_round_was_answered() {
             raw: row.raw.map(Into::into),
             note,
         };
-        assert_eq!(round.answer, Some(answer), "{case}");
+        assert_eq!(round.answer, (!row.woken).then_some(answer), "{case}");
     }
 }
 
