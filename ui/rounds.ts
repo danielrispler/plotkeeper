@@ -117,7 +117,9 @@ function shownRound(selected: Selection | null): Round | null {
     }
   }
   const kept = showing === null ? null : (roundsOf(session.id).find((round) => keyOf(round) === showing) ?? null);
-  if (kept && !sent.has(showing ?? "") && !back.has(showing ?? "") && (kept.status === "answered" || kept.status === "closed")) return kept;
+  // A round that asks nothing has no step to show: the story is back.
+  const asks = kept !== null && kept.questions.length > 0;
+  if (kept && asks && !sent.has(showing ?? "") && !back.has(showing ?? "") && (kept.status === "answered" || kept.status === "closed")) return kept;
   showing = null;
   return null;
 }

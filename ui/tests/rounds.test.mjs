@@ -306,3 +306,10 @@ test("a round the view showed while it was read draws its questions once they co
   named(view(), "Next: Q7").click();
   assert.match(view().querySelector(".plan-title")?.text ?? "", /What name\?/);
 });
+
+test("a round the view showed while it was read goes back to the story when it asks nothing", async () => {
+  await draw(sessionOf({ id: "r2", resume_id: "r2", state: "your_turn", terminal: ghostty }), [roundOf({ session_id: "r2", status: "extracting", questions: [] })]);
+  assert.equal(view().hidden, false);
+  await storeChanged([roundOf({ session_id: "r2", status: "closed", questions: [] })]);
+  assert.equal(view().hidden, true, "a round that asks nothing leaves the story on screen");
+});
