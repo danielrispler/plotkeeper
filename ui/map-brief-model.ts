@@ -50,6 +50,7 @@ export function alsoRows(groups: AlsoGroup[]): AlsoRow[] {
 
 // `overview`: this chapter plays the brief's overview first. It is the first chapter opened, and keeps it until it is finished, so it plays once.
 // `story`: a "Since you read" story's head it runs from (#497), played apart from the full brief of the same PR; "" for a brief.
+// `chapter` is `RATIFY_ALONE` while the Ratify step plays on its own.
 type Playing = { project: string; pr: number; chapter: number; step: number; overview: boolean; story: string };
 
 /**
@@ -91,6 +92,12 @@ export type Player = {
   // last, so the brief stays open where Daniel is.
   clamp: (length: number) => void;
 };
+/**
+ * The chapter that plays the Ratify step on its own (#963), from the PR panel's Map changes or a decision: no chapter of the brief, so it
+ * carries no overview and reads none.
+ */
+export const RATIFY_ALONE = -1;
+
 /** What plays and where each brief was left. Opening one while the map shows a past commit returns the map to now first. */
 export function briefPlayer(deps: { scrubbed: () => boolean; backToNow: () => void }): Player {
   const left = new Map<string, number>();
@@ -108,7 +115,7 @@ export function briefPlayer(deps: { scrubbed: () => boolean; backToNow: () => vo
       if (now) left.set(key(now), now.step);
       const at = { project, pr, chapter, step: 0, story };
       const brief = briefKey(at);
-      if (!played.has(brief) && !carrier.has(brief)) carrier.set(brief, chapter);
+      if (chapter !== RATIFY_ALONE && !played.has(brief) && !carrier.has(brief)) carrier.set(brief, chapter);
       now = { ...at, step: left.get(key(at)) ?? 0, overview: !played.has(brief) && carrier.get(brief) === chapter };
     },
     go(by, length) {

@@ -20,7 +20,8 @@ const counts = (extra = {}) => ({ parts_added: 0, parts_removed: 0, parts_edited
 const decided = (id, status) => ({ pr: 955, kind: "decision", id, text: id, change: "added", status, detail: null });
 // `info`: the ready PR's brief info from the map's state, null once merged; `briefs`: whether `claude` writes briefs; `asking`: the
 // panel asked for a write the map has not shown yet.
-const view = ({ panel = answer(), brief = stored(), rows = [], playing = null, info = null, briefs = true, asking = false } = {}) => prPanelView({ panel, brief, rows, playing, nameOf, info, briefs, asking });
+// `review`: the PR's Map text review, null when its head changed no map text.
+const view = ({ panel = answer(), brief = stored(), rows = [], review = null, playing = null, info = null, briefs = true, asking = false } = {}) => prPanelView({ panel, brief, rows, review, playing, nameOf, info, briefs, asking });
 const info = (extra = {}) => ({ stale: false, writing: false, chapters: [], quiet: false, ...extra });
 const titles = three.map((c) => c.title);
 const chapters = (got) => got.chapters.map((c) => [c.title, c.read, c.playing]);
@@ -43,11 +44,19 @@ const cases = [
   ["each map count by kind, the ones at zero left out", { panel: answer({ map_counts: counts({ parts_added: 1, parts_removed: 2, zones_added: 1, zones_edited: 1, actors_removed: 1, links_removed: 3, laws_added: 1, laws_removed: 1 }) }) }, (got) => got.map, "1 part added, 2 parts removed, 1 zone added, 1 zone edited, 1 actor removed, 3 links removed, 1 law added, 1 law removed"],
   ["no Also touched: none", {}, (got) => got.also, { groups: [], lines: [] }],
   ["Also touched: the groups by kind, and an older brief's lines", { brief: stored({ also: [{ part: "hook", line: "A wording change.", flags: [] }], also_groups: [{ kind: "docs", files: [{ path: "docs/a.md", lines: 3 }], lines: 3 }] }) }, (got) => [got.also.groups.map((g) => [g.name, g.counts, g.paths]), got.also.lines], [[["Docs", "1 file · 3 lines", ["docs/a.md"]]], ["A wording change."]]],
-  ["decisions: ratified, not yet, and flagged; one Ratify does not offer shows no status", { brief: stored({ decisions: [{ id: "d1", text: "Read names lossily", flags: [] }, { id: "d2", text: "rustls everywhere", flags: ["claim check: no quote", "not confirmed from the facts"] }, { id: null, text: "Kept the old gate", flags: [] }] }), rows: [decided("d1", "ratified"), decided("d2", "not-yet")] }, (got) => got.decisions, [
-    { text: "Read names lossily", status: "Ratified", flags: [] },
-    { text: "rustls everywhere", status: "Not yet ratified", flags: ["claim check: no quote", "not confirmed from the facts"] },
-    { text: "Kept the old gate", status: null, flags: [] },
+  ["decisions: ratified, not yet, and flagged; one Ratify does not offer shows no status; only one Ratify shows opens it", { brief: stored({ decisions: [{ id: "d1", text: "Read names lossily", flags: [] }, { id: "d2", text: "rustls everywhere", flags: ["claim check: no quote", "not confirmed from the facts"] }, { id: null, text: "Kept the old gate", flags: [] }] }), rows: [decided("d1", "ratified"), decided("d2", "not-yet")] }, (got) => got.decisions, [
+    { text: "Read names lossily", status: "Ratified", flags: [], ratify: false },
+    { text: "rustls everywhere", status: "Not yet ratified", flags: ["claim check: no quote", "not confirmed from the facts"], ratify: true },
+    { text: "Kept the old gate", status: null, flags: [], ratify: false },
   ]],
+  // Ratify on its own (#963): Map changes offers it while the Ratify step has something to show, as the last chapter's end would.
+  ["Ratify: a row not yet ratified offers it", { rows: [decided("d1", "ratified"), decided("d2", "accepted")] }, (got) => got.ratify, { offered: true, playing: false }],
+  ["Ratify: everything ratified, no Guard, no head line: not offered", { rows: [decided("d1", "ratified")] }, (got) => got.ratify, { offered: false, playing: false }],
+  ["Ratify: Guard with a law alone offers it", { brief: stored({}, { guard: { parts: ["hook"], laws: [] } }) }, (got) => got.ratify?.offered, true],
+  ["Ratify: the map check failing at the head offers it", { brief: stored({}, { map_problems: ["stray.ts is tracked but no part owns it"] }) }, (got) => got.ratify?.offered, true],
+  ["Ratify: the Map text review's line or a Still true? flag offers it", { review: { head: "h2", state: "done", checked: 0, flagged: 0, line: null, left_out: 0, items: [], changed: false, still_true: [{ id: "part:hook/purpose", verdict: "overreach", why: "", cites: [], name: "Hook", text: "Hooks.", ratify_id: "part:hook/purpose@h2", decided: false }] } }, (got) => got.ratify?.offered, true],
+  ["Ratify: no stored brief offers none", { brief: null, panel: answer({ brief_head: null }), rows: [{ ...decided("d1", "not-yet"), kind: "part" }] }, (got) => got.ratify?.offered, false],
+  ["Ratify playing alone is marked, and no chapter is", { rows: [decided("d2", "not-yet")], playing: { chapter: -1, since: false } }, (got) => [got.ratify, got.chapters.some((c) => c.playing)], [{ offered: true, playing: true }, false]],
   ["All files: each with its lines, a binary one says so, and the total", { panel: answer({ files: [{ path: "server/src/hook.rs", added: 18, removed: 6 }, { path: "docs/logo.png", added: null, removed: null }, { path: "ui/map.ts", added: 0, removed: 4 }] }) }, (got) => got.files, { total: "3 files · +18 −10", rows: [{ path: "server/src/hook.rs", lines: "+18 −6" }, { path: "docs/logo.png", lines: "binary" }, { path: "ui/map.ts", lines: "+0 −4" }] }],
   ["a current brief has nothing to wait on, and its chapters play through the brief's own open", { info: info({ chapters: titles }) }, (got) => [got.wait, got.stored], [null, false]],
   ["a merged PR with no brief says none is stored", { brief: null, panel: answer({ merged: true, branch: null, brief_head: null }) }, (got) => got.wait, { kind: "none", line: "No brief is stored for this PR." }],
@@ -112,6 +121,8 @@ const page = (async () => {
   globalThis.location = /** @type {any} */ ({ hash: "", pathname: "/", search: "" });
   globalThis.matchMedia = /** @type {any} */ (() => ({ matches: false }));
   globalThis.requestAnimationFrame = /** @type {any} */ (() => 0);
+  // A brief played on the page listens for the window's resize.
+  globalThis.addEventListener = /** @type {any} */ (() => {});
   globalThis.CSS = /** @type {any} */ ({ escape: (/** @type {string} */ id) => id });
   tauri(calls, (command, args) => reply(command, args));
   const window = /** @type {any} */ (globalThis.window);
@@ -129,6 +140,9 @@ const page = (async () => {
   startMap({ selectedProject: () => null, removeProject() {}, shown() {}, select() {}, history() {} });
   const { startMapTray } = await import("../../dist/map-tray.js");
   startMapTray();
+  // A brief played on the page paints the sessions' badges, of which there are none.
+  const { startMapAgents } = await import("../../dist/map-agents.js");
+  startMapAgents({ sessions: () => [], select() {}, briefOpen: () => false, name: () => "", line: () => null, placed() {} });
   return { openMap, openPrPanel, panelShown, box: () => get("panel-body") };
 })();
 
@@ -297,4 +311,48 @@ test("Try again on a failed write writes it again and moves the focus to the Cha
   assert.ok(box().querySelector(".brief-writing"), "the waiting card takes the button's place");
   assert.equal(focused, heading, "the focus moves to the Chapters heading");
   assert.equal(heading.getAttribute("tabindex"), "-1", "the heading takes the focus without joining the tab order");
+});
+
+// #963: Map changes' Ratify and a decision's press play the Ratify step alone from the stored brief, writing nothing, the panel staying
+// open beside it; a ratified decision is not pressable. When the brief closes the panel reads the PR again, for the decisions' status.
+test("Map changes' Ratify and a decision play Ratify alone from the stored brief, writing nothing, and the panel reads the PR again after", async () => {
+  const { openMap, openPrPanel, panelShown, box } = await page;
+  const { player } = await import("../../dist/map-brief-player.js");
+  const { RATIFY_ALONE } = await import("../../dist/map-brief-model.js");
+  const decisions = [{ id: "d1", text: "Read names lossily", flags: [] }, { id: "d2", text: "rustls everywhere", flags: [] }];
+  reply = (command, args) => {
+    if (command === "map_state") return state(args.project, [{ number: 16, title: "Windows prep", head: "h2", branch: "issue-937-windows", brief: info({ chapters: titles }) }]);
+    if (command === "pr_panel") return answer({ number: 16, map_counts: counts({ parts_edited: 1 }) });
+    if (command === "pr_brief_stored") return stored({ decisions });
+    if (command === "pr_ratify") return [decided("d1", "ratified"), decided("d2", "not-yet")];
+    return null;
+  };
+  openMap("/t");
+  await later();
+  openPrPanel("/t", 16);
+  await later();
+  const ratify = box().querySelector(".pr-map")?.querySelector(".pr-ratify");
+  assert.ok(ratify, "Map changes offers Ratify");
+  calls.length = 0;
+  ratify.click();
+  await later();
+  assert.deepEqual(asked("pr_brief"), [], "it writes nothing");
+  assert.equal(player.current()?.chapter, RATIFY_ALONE, "the Ratify step plays alone");
+  assert.deepEqual(panelShown(), { kind: "pr", project: "/t", number: 16 }, "the panel stays open");
+  assert.equal(box().querySelector(".pr-map")?.querySelector(".pr-ratify")?.getAttribute("aria-current"), "true", "Map changes' Ratify is marked while it plays");
+
+  const pressable = box().querySelector(".pr-decisions")?.querySelectorAll(".pr-decision-open") ?? [];
+  assert.equal(pressable.length, 1, "only the decision Ratify shows is pressable");
+  // The step card's Leave closes it, as its Esc does, and the panel reads the PR again.
+  calls.length = 0;
+  /** @type {any} */ (els.get("map-brief")).querySelector(".brief-leave").click();
+  await later();
+  assert.equal(player.current(), null, "Ratify closed");
+  assert.ok(asked("pr_panel").length > 0 && asked("pr_ratify").length > 0, "the panel reads the PR again once Ratify closes");
+  calls.length = 0;
+  pressable[0].click();
+  await later();
+  assert.deepEqual(asked("pr_brief"), [], "a decision writes nothing either");
+  assert.equal(player.current()?.chapter, RATIFY_ALONE, "a decision plays Ratify alone");
+  player.close();
 });

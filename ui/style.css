@@ -719,7 +719,8 @@ body.resizing { -webkit-user-select: none; user-select: none; cursor: col-resize
 .pr-group-name { margin: 0; font-size: var(--size-small); font-weight: 500; }
 .pr-count { margin-inline-start: auto; font-size: var(--size-small); color: var(--faint); font-variant-numeric: tabular-nums; }
 .pr-section-head .pr-count + .pr-code { margin-inline-start: 0; }
-.btn.pr-code { margin-inline-start: auto; font-size: var(--size-small); color: var(--muted); }
+.btn.pr-code, .btn.pr-ratify { margin-inline-start: auto; font-size: var(--size-small); color: var(--muted); }
+.btn.pr-ratify[aria-current="true"] { background: var(--selected); color: var(--fg); }
 .pr-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-1); }
 .btn.pr-row { display: flex; gap: var(--sp-4); align-items: flex-start; width: 100%; padding: var(--sp-3) var(--sp-4); min-block-size: var(--control); }
 .btn.pr-row[aria-current="true"] { background: var(--selected); box-shadow: inset var(--mark) 0 0 var(--fg); }
@@ -733,6 +734,9 @@ body.resizing { -webkit-user-select: none; user-select: none; cursor: col-resize
 .pr-line { color: var(--muted); }
 .pr-quiet { color: var(--faint); }
 .pr-decision-text { margin: 0; }
+/* A decision Ratify shows is a row's button (#963): its text lines up with the decisions that are not, its hover reaching past them. */
+.btn.pr-decision-open { text-align: start; margin-inline: calc(var(--sp-4) * -1); width: calc(100% + var(--sp-4) * 2); }
+.pr-decision-open .pr-decision-text { min-width: 0; overflow-wrap: anywhere; }
 .pr-decision-text .brief-tag, .pr-meta .brief-tag { white-space: nowrap; }
 .pr-why { margin: var(--sp-1) 0 0; padding-inline-start: var(--sp-6); font-size: var(--size-small); color: var(--faint); }
 .pr-file { display: flex; align-items: baseline; gap: var(--sp-4); }

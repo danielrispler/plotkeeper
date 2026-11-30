@@ -1,21 +1,26 @@
 // The PR panel's sections (spec #957, ticket #961), as pure logic: what `pr-panel.ts` draws in the left panel for one PR, from `pr_panel`'s
 // answer, the stored brief (`pr_brief_stored`, read without writing) and its Ratify rows (`pr_ratify`). The panel draws what this returns
 // and holds no logic of its own. While no current brief is stored (#962) it says why: being written, failed, behind its PR's head, needing
-// `claude`, or none; a stale brief's chapters stay readable, played as stored.
+// `claude`, or none; a stale brief's chapters stay readable, played as stored. Map changes and a decision play the Ratify step alone (#963),
+// offered while it has something to show.
 
-import { type AlsoRow, alsoRows } from "./map-brief-model.js";
+import { type AlsoRow, alsoRows, RATIFY_ALONE } from "./map-brief-model.js";
 import { counted } from "./map-model.js";
-import { statusWords } from "./ratify.js";
-import type { BriefInfo, BriefView, MapCounts, PrPanel, RatifyRow, ReadyPr } from "./types.js";
+import { briefRatify, statusWords, stillTrueRows } from "./ratify.js";
+import type { BriefInfo, BriefView, MapCounts, MapReview, PrPanel, RatifyRow, ReadyPr } from "./types.js";
 
-/** What the brief plays now, when it is this PR's: a chapter of the full brief, or of the "Since you read" story (`since`). */
+/**
+ * What the brief plays now, when it is this PR's: a chapter of the full brief, or of the "Since you read" story (`since`); `chapter` is
+ * `RATIFY_ALONE` while the Ratify step plays alone.
+ */
 export type PrPlaying = { chapter: number; since: boolean } | null;
 /**
- * `info`: the ready PR's brief info in the map's state, null once merged or gone; `briefs`: whether `claude` writes briefs; `asking`: the
- * panel asked for a write that the map's state does not show yet.
+ * `review`: the PR's Map text review (`pr_map_review`), null when its head changed no map text; `info`: the ready PR's brief info in the
+ * map's state, null once merged or gone; `briefs`: whether `claude` writes briefs; `asking`: the panel asked for a write that the map's state
+ * does not show yet.
  */
 export type PrPanelInput = {
-  panel: PrPanel; brief: BriefView | null; rows: RatifyRow[]; playing: PrPlaying; nameOf: (id: string) => string; info: BriefInfo | null; briefs: boolean; asking: boolean;
+  panel: PrPanel; brief: BriefView | null; rows: RatifyRow[]; review: MapReview | null; playing: PrPlaying; nameOf: (id: string) => string; info: BriefInfo | null; briefs: boolean; asking: boolean;
 };
 /**
  * Why there is no current brief to read: `writing` shows the waiting card, its words the stage; `failed` offers Try again; `behind` marks a
@@ -27,8 +32,11 @@ type PrWait = { kind: "writing" | "failed" | "behind" | "needs-claude" | "none";
 type ChapterRow = { index: number; title: string; steps: string; lights: string; read: boolean; playing: boolean };
 /** A chapter of the "Since you read" story, one What's new entry each. */
 type NewRow = { index: number; title: string; playing: boolean };
-/** A decision the agent declared: its Ratify status (null when Ratify does not offer it) and the reasons it is not confirmed from the facts. */
-type DecisionRow = { text: string; status: string | null; flags: string[] };
+/**
+ * A decision the agent declared: its Ratify status (null when Ratify does not offer it), the reasons it is not confirmed from the facts, and
+ * whether pressing it plays Ratify, which shows it unless it is ratified.
+ */
+type DecisionRow = { text: string; status: string | null; flags: string[]; ratify: boolean };
 type FileRow = { path: string; lines: string };
 export type PrPanelView = {
   header: { number: number; title: string; line: string; merged: boolean };
@@ -39,6 +47,9 @@ export type PrPanelView = {
   // Continue reading's chapter: the first unread, else "Read again" from the first; null with no chapter.
   next: { chapter: number; label: "Continue reading" | "Read again" } | null;
   map: string;
+  // Ratify alone: offered while the Ratify step has something to show (a row not yet ratified, Guard with a law, a line at its head), and
+  // whether it plays now.
+  ratify: { offered: boolean; playing: boolean };
   decisions: DecisionRow[];
   // Also touched: a newer brief's groups by kind, an older brief's writer lines.
   also: { groups: AlsoRow[]; lines: string[] };
@@ -88,7 +99,7 @@ function waitOf(info: BriefInfo | null, briefs: boolean, asking: boolean, stored
   return { kind: "none", line: "No brief is stored for this PR." };
 }
 
-export function prPanelView({ panel, brief, rows, playing, nameOf, info, briefs, asking }: PrPanelInput): PrPanelView {
+export function prPanelView({ panel, brief, rows, review, playing, nameOf, info, briefs, asking }: PrPanelInput): PrPanelView {
   const header = { number: panel.number, title: panel.title, line: panel.merged ? `merged · ${short(panel.head)}` : `${panel.branch ?? ""} · head ${short(panel.head)}`, merged: panel.merged };
   const whatsNew = panel.since_chapters.map((title, index) => ({ index, title, playing: !!playing?.since && playing.chapter === index }));
   // Reads count at the stored brief's head only: `pr_panel` keeps them for the latest stored brief, the one read here.
@@ -103,9 +114,12 @@ export function prPanelView({ panel, brief, rows, playing, nameOf, info, briefs,
   }));
   const unread = chapters.find((chapter) => !chapter.read);
   const next = !chapters.length ? null : unread ? { chapter: unread.index, label: "Continue reading" as const } : { chapter: 0, label: "Read again" as const };
+  // The Ratify step as the brief player would show it alone, with its review's Still true? rows.
+  const offered = !!brief && briefRatify(brief.brief, [...rows, ...stillTrueRows(review, panel.number)], review, []) !== null;
+  const ratify = { offered, playing: playing?.chapter === RATIFY_ALONE };
   const decisions = (brief?.brief.brief.decisions ?? []).map((decision) => {
     const row = decision.id === null ? undefined : rows.find((each) => each.kind === "decision" && each.id === decision.id);
-    return { text: decision.text, status: row ? statusWords[row.status] : null, flags: decision.flags };
+    return { text: decision.text, status: row ? statusWords[row.status] : null, flags: decision.flags, ratify: offered && !!row && row.status !== "ratified" };
   });
   const also = { groups: alsoRows(brief?.brief.brief.also_groups ?? []), lines: (brief?.brief.brief.also ?? []).map((line) => line.line) };
   const sum = (pick: (file: PrPanel["files"][number]) => number | null) => panel.files.reduce((total, file) => total + (pick(file) ?? 0), 0);
@@ -120,6 +134,7 @@ export function prPanelView({ panel, brief, rows, playing, nameOf, info, briefs,
     read: brief ? `${chapters.filter((chapter) => chapter.read).length} of ${chapters.length} read` : null,
     next,
     map: mapLine(panel.map_counts),
+    ratify,
     decisions,
     also,
     files,

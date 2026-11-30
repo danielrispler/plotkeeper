@@ -664,6 +664,40 @@ test("a Still true? row decided while the brief plays stays drawn, decided, with
   player.close();
 });
 
+// Ratify on its own (#963): the PR panel's Map changes and a decision play the Ratify step alone, with Guard with a law and its head's
+// lines as at the end of the last chapter, which still ends with it. It lights the parts the whole brief lights and reads no chapter.
+test("Ratify alone shows only the Ratify step, with Guard and the head's lines when the brief brings them; the last chapter still ends with Ratify", async () => {
+  const { RATIFY_ALONE } = await import("../../dist/map-brief-model.js");
+  const { gateOf, setPlaying, setReview, steps, player } = await import("../../dist/map-brief-player.js");
+  const two = brief({ overview: [step("Where", { on: ["hook"] })], chapters: [chapter("Fog", "Now"), { ...chapter("Laws", "Before", "Could break"), steps: [step("Before", { on: ["server"] }), step("Could break", { on: ["server", "ui"] })] }] });
+  const row = { pr: 9, kind: "part", id: "server", text: "Server", change: "edited", status: "not-yet", detail: null };
+  const ratified = { ...row, id: "ui", status: "ratified" };
+  const guard = { parts: ["server"], laws: [] };
+  /** @type {[string, { chapter: number; rows?: any[]; guard?: any; problems?: string[] }, [string, string][]][]} */
+  const cases = [
+    ["alone, with a row to ratify", { chapter: RATIFY_ALONE, rows: [row] }, [["Ratify", "Accept or overturn"]]],
+    ["alone, with Guard with a law and nothing to ratify", { chapter: RATIFY_ALONE, rows: [ratified], guard }, [["Ratify", "Guard with a law"]]],
+    ["alone, with the head's lines and nothing to ratify", { chapter: RATIFY_ALONE, problems: ["stray.ts is tracked but no part owns it"] }, [["Ratify", "The map at this head"]]],
+    ["alone, with nothing to show", { chapter: RATIFY_ALONE, rows: [ratified] }, []],
+    // Played after Ratify alone, the first chapter opened still carries the overview.
+    ["the last chapter ends with Ratify", { chapter: 1, rows: [row], guard }, [["Where", "Where"], ["Before", "Before"], ["Could break", "Could break"], ["Ratify", "Accept or overturn"]]],
+    ["another chapter has none", { chapter: 0, rows: [row] }, [["Now", "Now"]]],
+  ];
+  for (const [name, { chapter: at, rows = [], guard: offer = null, problems }, want] of cases) {
+    const stored = { version: 1, pr: 9, head: "bbb", written_at: 1, stale: false, model: "opus", guard: offer, ...(problems ? { map_problems: problems } : {}), brief: two };
+    setPlaying(/** @type {any} */ ({ brief: stored, partial: false }), null, /** @type {any} */ (rows));
+    setReview(null);
+    player.open("/p", 9, at);
+    const got = steps();
+    assert.deepEqual(got.map((s) => [s.k, s.h]), want, name);
+    if (at === RATIFY_ALONE && got.length) {
+      assert.deepEqual(got[0].on, ["hook", "server", "ui"], `${name}: it lights the parts the brief lights`);
+      assert.equal(gateOf(), null, `${name}: it reads no chapter`);
+    }
+    player.close();
+  }
+});
+
 test("a flagged map text's copy for the agent names the item in system-map.json and gives the review's why (#645)", () => {
   const flags = ["Purpose (overreach): It also writes the page. See server/src/lib.rs:41."];
   const prompt = agentPrompt(7, "map-text", { of: "map-text", kind: "part", id: "server", flags });
