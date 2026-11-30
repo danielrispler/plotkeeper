@@ -348,6 +348,40 @@ test("a write that fails before the open's answer comes shows the failure, not t
   assert.equal(box().querySelector(".brief-writing"), null, "no waiting card over the failed write");
 });
 
+// A rewrite lands while the panel shows: its draw keeps the keyed buttons and their listeners (`patch`), and a press plays the brief read
+// last, not the one of the draw that made the button. Here the rewrite is of a push that is behind again, so it too plays as stored.
+test("after a rewrite lands, the panel's chapter and Ratify play the newly stored brief, not the one the panel showed first", async () => {
+  const { openMap, openPrPanel, box } = await page;
+  const { player, playingBrief } = await import("../../dist/map-brief-player.js");
+  const decisions = [{ id: "d1", text: "Read names lossily", flags: [] }];
+  let landed = false;
+  reply = (command, args) => {
+    if (command === "map_state") return state(args.project, [{ number: 26, title: "Windows prep", head: "h3", branch: "issue-937-windows", brief: info({ stale: true, writing: true, asked: true, chapters: titles }) }]);
+    if (command === "pr_panel") return answer({ number: 26, brief_head: landed ? "h2" : "h1" });
+    if (command === "pr_brief_stored") return stored({ decisions }, { head: landed ? "h2" : "h1" });
+    if (command === "pr_ratify") return [decided("d1", "not-yet")];
+    return null;
+  };
+  openMap("/y");
+  await later();
+  openPrPanel("/y", 26);
+  await later();
+  const chapter = box().querySelector(".pr-chapters")?.querySelector(".pr-row");
+  const ratify = box().querySelector(".pr-map")?.querySelector(".pr-ratify");
+  landed = true;
+  for (const run of heard["map-landed"] ?? []) run({ payload: "/y" });
+  await later();
+  assert.equal(box().querySelector(".pr-chapters")?.querySelector(".pr-row"), chapter, "the redraw keeps the chapter's button");
+  chapter.click();
+  await later();
+  assert.equal(playingBrief()?.brief.head, "h2", "the chapter plays the brief stored last");
+  player.close();
+  ratify.click();
+  await later();
+  assert.equal(playingBrief()?.brief.head, "h2", "Ratify plays the brief stored last");
+  player.close();
+});
+
 // #963: Map changes' Ratify and a decision's press play the Ratify step alone from the stored brief, writing nothing, the panel staying
 // open beside it; a ratified decision is not pressable. When the brief closes the panel reads the PR again, for the decisions' status.
 test("Map changes' Ratify and a decision play Ratify alone from the stored brief, writing nothing, and the panel reads the PR again after", async () => {

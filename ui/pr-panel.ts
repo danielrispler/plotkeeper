@@ -2,10 +2,11 @@
 // without writing (`pr_brief_stored`): its header, What's new since you read, its chapters with read marks and Continue reading, the Map
 // changes line, the decisions, Also touched and All files, each file opening in the editor as Also touched's do (`editor-link.ts`).
 // `pr-panel-model.ts` builds the sections; this draws what it returns. A chapter, Continue reading and a What's new entry play through
-// the brief's own open (`openBriefOf`), a stale brief's chapter as stored (`playChapter`), while the panel stays open beside it, the chapter
-// playing marked; the brief's Esc layer closes
-// it first, the panel's next. Each draw is patched in place (`patch`), keyed by what its buttons do, so a redraw keeps the focus; the map's
-// draws (a brief opening or closing) mark what plays, and `map-landed` (a chapter read to its end) reads the PR again.
+// the brief's own open (`openBriefOf`), a stale brief's chapter as stored (`playChapter`), while the panel stays open beside it, the
+// chapter playing marked; the brief's Esc layer closes it first, the panel's next. Each draw is patched in place (`patch`), keyed by what
+// its buttons do, so a redraw keeps the focus, and a press reads the brief at press time, since a kept button may be of a draw before a
+// brief landed. The map's draws (a brief opening or closing) mark what plays, and `map-landed` (a chapter read to its end) reads the PR
+// again.
 // Opening an open PR with no brief stored, a failed write or a stale brief writes it (`pr_brief`, ticket #962), when `claude` can: the
 // chapters section shows the waiting card (`waitingCard`), a stale brief's chapters readable beside it, played as stored
 // (`playStoredBrief`). When the brief lands (`map-landed`) the panel fills in and nothing plays; a failed write says so, with Try again.
@@ -130,9 +131,9 @@ function draw() {
   const got = at.got;
   const sections = prPanelView({ ...got, playing: playingOf(at), nameOf, info: infoOf(at), briefs: briefsWritten(), asking: at.asking });
   head.append(...headerNodes(sections));
-  // Ratify alone plays the stored brief as it is, whatever its head: it writes nothing.
-  const stored = got.brief;
-  const ratify = stored ? () => void playStoredBrief(at.project, at.number, RATIFY_ALONE, stored) : null;
+  // Ratify alone plays the stored brief as it is, whatever its head: it writes nothing. A press reads the brief at press time, as every
+  // listener here does: `patch` keeps a keyed button and its listener from the draw that made it, and a brief may have landed since.
+  const ratify = got.brief ? () => void (at.got?.brief && playStoredBrief(at.project, at.number, RATIFY_ALONE, at.got.brief)) : null;
   patch(at.box, [head, ...whatsNewNodes(at, sections), chaptersNode(at, sections, got), mapNode(sections, ratify), ...decisionsNodes(sections, ratify), ...alsoNodes(at, sections, got.panel), filesNode(at, sections, got.panel), saidNode(at)]);
 }
 
@@ -227,9 +228,9 @@ function chaptersNode(at: Shown, sections: PrPanelView, got: Got): HTMLElement {
   // Focusable by code alone, for Try again's press.
   box.querySelector(".pr-section-title")?.setAttribute("tabindex", "-1");
   box.append(...waitNodes(at, sections));
-  const brief = got.brief;
-  if (!brief || !sections.chapters.length) return box;
-  const play = (chapter: number) => playChapter(at.project, at.number, chapter, brief);
+  if (!got.brief || !sections.chapters.length) return box;
+  // The brief read last, at press time (see `draw`).
+  const play = (chapter: number) => playChapter(at.project, at.number, chapter, at.got?.brief ?? null);
   const list = listOf();
   for (const chapter of sections.chapters) {
     const note = chapter.lights ? `${chapter.steps} · lights ${chapter.lights}` : chapter.steps;
@@ -340,7 +341,7 @@ function filesNode(at: Shown, sections: PrPanelView, panel: PrPanel): HTMLElemen
   hint(button, "Open every changed file's diff, beside the map");
   button.setAttribute("aria-label", "See the code: all files");
   button.addEventListener("click", () => {
-    invoke("pr_diff", diffOf(at, panel))
+    invoke("pr_diff", diffOf(at, at.got?.panel ?? panel))
       .then((found) => openDrawer(commitDrawer(found)))
       .catch(failure("pr_diff"));
   });
