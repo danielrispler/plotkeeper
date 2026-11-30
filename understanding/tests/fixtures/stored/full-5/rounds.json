@@ -1,0 +1,52 @@
+{
+  "sess-1": [
+    {
+      "session_id": "sess-1",
+      "turn": "sess-1@1761744000000",
+      "status": "answered",
+      "questions": [
+        {
+          "label": "Q13",
+          "question": "Send or copy?",
+          "recommendation": "Send, in Herdr.app.",
+          "options": [
+            { "name": "Send", "hint": "typed into the session", "quote": "(a) send it" },
+            { "name": "Copy", "hint": "paste it yourself", "quote": "(b) copy it" }
+          ],
+          "terminal": false,
+          "dropped": 0
+        }
+      ],
+      "accept_all": true,
+      "answer": {
+        "source": "form",
+        "picks": [{ "kind": "option", "option": 1 }],
+        "raw": null,
+        "note": "Then go on."
+      },
+      "copied": "Q13: Copy\nThen go on.",
+      "copied_form": { "picks": [{ "kind": "option", "option": 1 }], "note": "Then go on." },
+      "added_at": 1761744001000
+    },
+    {
+      "session_id": "sess-1",
+      "turn": "sess-1@1761744050000",
+      "status": "open",
+      "questions": [
+        {
+          "label": null,
+          "question": "Keep the chip?",
+          "recommendation": null,
+          "options": [],
+          "terminal": false,
+          "dropped": 0
+        }
+      ],
+      "accept_all": true,
+      "answer": null,
+      "copied": "1. Yes, \"as is\".",
+      "copied_form": { "picks": [{ "kind": "own", "text": "Yes, \"as is\"." }], "note": null },
+      "added_at": 1761744051000
+    }
+  ]
+}
