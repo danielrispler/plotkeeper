@@ -428,6 +428,11 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
             arg(a, "session")?,
             &arg::<String>(a, "text")?,
         )),
+        "issue_title" => res(crate::pre_flight::issue_title(
+            app,
+            arg(a, "project")?,
+            arg(a, "issue")?,
+        )),
         "rounds" => out(crate::rounds(app, &arg::<String>(a, "session")?)),
         "round_reply" => res(crate::round_reply(
             app,

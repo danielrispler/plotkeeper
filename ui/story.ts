@@ -13,8 +13,8 @@ import { askFor, openDecisions, timedOut, timedOutPlans } from "./answer.js";
 import { rendered, renderedInline } from "./markdown.js";
 import { drawSidebar } from "./list.js";
 import { agentState, sessionName, showsLanded } from "./list-model.js";
-import { briefNodes, briefSlots } from "./cards.js";
-import { type Banner, bannerElement, bannerFor, bannerLives } from "./banner.js";
+import { forgetMode, railMode, type Mode } from "./banner.js";
+import { askRounds, chipOf, contextElement, contextOf, issueTitle, roundsOf } from "./context.js";
 import { evidenceElement, hasEvidence } from "./evidence.js";
 import { railBriefRow } from "./rail-brief.js";
 import { showCleared, showDecisions, startDecisions } from "./decisions.js";
@@ -42,6 +42,7 @@ import {
   type SessionCards,
   type SessionState,
   type Session,
+  type Since,
   type Subagent,
   type Turn,
   type SummaryLine,
@@ -53,8 +54,8 @@ let select: (id: string, agent: string | null) => unknown = () => {};
 /** Wires the story to the selection, which it may not import. */
 export function startStory(selectSession: (id: string, agent: string | null) => unknown) {
   select = selectSession;
-  // Brief and Decisions sit at the panel's foot, so each opens into view (spec #661, Q33).
-  for (const id of ["brief-fold", "decisions"]) revealsOnOpen(element(id));
+  // Decisions sits at the panel's foot, so it opens into view (spec #661, Q33).
+  revealsOnOpen(element("decisions"));
   // An earlier plan in the history opens in the plan view, read-only (#901).
   startDecisions((decision) => {
     const session = studio.selection?.session.id;
@@ -72,13 +73,13 @@ export function startStory(selectSession: (id: string, agent: string | null) => 
 
 // The rail with no session selected: its header empty, its dock and its cleared decisions too.
 function clearView() {
-  for (const id of ["state", "block", "mode", "mark", "session-name", "phase"]) element(id).textContent = "";
+  for (const id of ["chip", "issue", "state", "block", "mode", "mark", "session-name", "phase"]) element(id).textContent = "";
   element("jump").hidden = true;
   showQuestions([]);
   drawPlanView(null);
   showCleared([]);
   shownSession = null;
-  banner = null;
+  forgetMode();
 }
 
 // The header's two lines. Line 1: the agent's mark and the session's name, whole: CSS ends it in "…" when it is too long, and the full
@@ -98,6 +99,10 @@ function showHeader(session: Session, agent: Subagent | null) {
   const key = logoKey(session);
   const title = [agent === null ? modelLine(session) : "", noContextNote(session)].filter(Boolean).join("\n");
   element("mark").replaceChildren(logo(key, title || undefined, "story"));
+  // The chip and the linked issue (spec #967, Q23, Q41): the planning or triage state over the kind of work, and the issue as a link to
+  // its page once the server has it.
+  element("chip").textContent = agent === null ? (chipOf(session.work) ?? "") : "";
+  showIssue(session, agent);
   const name = sessionName(session);
   // The name, the block's kind and the estimate may be cut at a narrow rail: each scrolls in place on hover.
   cut(element("session-name"), name);
@@ -112,6 +117,24 @@ function showHeader(session: Session, agent: Subagent | null) {
   hint(element("headline"), [estimate, ...times(session, stepSpan).map(([, draw]) => draw(now)), runsAt].filter(Boolean).join(" · "));
   showJump(session);
 }
+
+// The linked issue on the header's second line: "#935", a link to its page once `gh` gave it, with its title in its hint.
+function showIssue(session: Session, agent: Subagent | null) {
+  const slot = element("issue");
+  const issue = agent === null ? session.identity.issue : null;
+  if (issue === null) return void slot.replaceChildren();
+  const title = issueTitle(session.project, issue, redrawSelected);
+  if (title === null) return void slot.replaceChildren(text("span", `#${issue}`));
+  const link = text("a", `#${issue}`, "issue-link");
+  link.setAttribute("href", title.url);
+  link.setAttribute("target", "_blank");
+  link.setAttribute("rel", "noreferrer");
+  hint(link, `#${issue} ${title.title}, on GitHub`);
+  slot.replaceChildren(link);
+}
+
+// Draws the selected session again, as an answer it waited on arrived.
+const redrawSelected = () => showView(studio.selection);
 
 // The jump's hint, with the key the keymap binds it to now.
 const hintJump = () => hint(element("jump"), titled(studio.files.keymap, "Bring this session's terminal to the front", "studio::JumpToTerminal"));
@@ -164,13 +187,14 @@ function showStep(session: Session, agent: Subagent | null) {
 export function showView(selected: Selection | null) {
   hint(element("step-line"), "The step the agent is on");
   hint(element("unavailable-summary"), "Why only the steps are shown");
-  hint(element("brief-summary"), "Show or hide the Brief: where the session stands");
   element("empty").hidden = selected !== null;
   element("view").hidden = selected === null;
   element("rail-more").hidden = selected === null;
   if (selected === null) return clearView();
   const session = selected.session;
   const agent = session.agents.find((a) => a.id === selected.agent) ?? null;
+  // The mode, decided when the session is selected and held while Daniel reads (ticket #977), before the plan view reads it.
+  railMode(session, Date.now());
   showHeader(session, agent);
   element("view").toggleAttribute("data-agent", agent !== null);
   showActions(session, agent);
@@ -185,12 +209,11 @@ export function showView(selected: Selection | null) {
     shownAgent = agent?.id ?? null;
     failed.clear();
   }
-  // Opening another session retries its turns whose summary write failed.
+  // Opening another session retries its turns whose summary write failed, and asks for its rounds.
   if (session.id !== shownSession) {
     shownSession = session.id;
     failedTurns.clear();
-    // "Where we were" is decided as the session is selected, and kept while Daniel reads it (danielrispler/plotkeeper#124).
-    banner = bannerFor(session, Date.now());
+    askRounds(session.id, drawFeed);
   }
   if (agent !== null) {
     element("intention-text").textContent = agentSummaries.get(agent.id) ?? "";
@@ -211,7 +234,6 @@ const writing = new Set<string>();
 const failed = new Set<string>();
 let shownAgent: string | null = null;
 let shownSession: string | null = null;
-let banner: Banner | null = null;
 
 // Asks the server for subagent `id`'s summary: the store's, or one writer call now. A failed call
 // leaves its name and first line, and the next opening asks again.
@@ -515,8 +537,10 @@ function folded(key: string, title: string, hover: string, body: HTMLElement[], 
 // "Now" (danielrispler/plotkeeper#116): what the latest turn's state puts above the feed. While running, what Daniel asked;
 // the intention's box shows while running, small as "why it asks" when the session needs him, and not at all once
 // the turn ended. A subagent's view and a turn-less session keep the box.
-function drawNow(session: Session | null, latest: Turn | null): Now | null {
+function drawNow(session: Session | null, latest: Turn | null, context: boolean | null): Now | null {
   const now = session && latest ? nowOf(session.state, latest, latest.id ? summaryOf(latest.id) : null) : null;
+  // Context mode's "Now:" is the Intention while running, so the box keeps only its step and tip (ticket #977).
+  element("intention-line").hidden = context === true && session?.state === "running";
   const prompted = now && latest && session?.state === "running" ? [text("p", askedLabel(latest), "label"), text("p", latest.prompt || "No prompt", "prompt")] : [];
   patch(element("now-asked"), prompted);
   element("intention").hidden = now !== null && now.intention === null;
@@ -798,33 +822,45 @@ function turnMapNodes(session: Session, turn: Turn, newest: boolean): HTMLElemen
 export function drawFeed() {
   const selected = studio.selection;
   if (selected === null) {
-    drawNow(null, null);
-    patch(element("banner-slot"), []);
+    drawNow(null, null, null);
+    patch(element("context-slot"), []);
     patch(element("feed"), []);
     unlightGone();
     return;
   }
-  const session = selected.session;
   const own = selected.agent === null;
-  const { latest, blocks } = railOf(selected);
-  const now = drawNow(session, latest);
-  // The banner sits above the newest turn, and holds the Brief while it shows.
-  const last = session.turns.at(-1);
-  const kept = own && banner && bannerLives(banner, session) ? banner : null;
-  const lives = kept !== null && last !== undefined;
-  const cards = studio.cards;
-  patch(
-    element("banner-slot"),
-    lives
-      ? [bannerElement({ session: session.id, headline: headlineOf(last.id ? summaryOf(last.id) : null, last.message).headline, endedAt: last.ended_at, since: kept.since, open: cards.open, brief: briefNodes(cards, openCitation) })]
-      : [],
-  );
-  element("brief-fold").hidden = lives || briefNodes(cards, openCitation).length === 0;
+  const hold = railMode(selected.session, Date.now());
+  // The feed tells the state of the mode on screen, so the layout waits while the mode is held (ticket #977).
+  const session = { ...selected.session, state: stateShown(selected.session.state, hold.mode) };
+  const { latest, blocks } = railOf({ ...selected, session });
+  const context = own && hold.mode === "context";
+  const now = drawNow(session, latest, context);
+  patch(element("context-slot"), context ? [contextOfSession(session, hold.since)] : []);
   patch(element("feed"), blocks.map((block, i) => turnElement(session, block, own && i === 0 && block.index !== null ? now : null)));
   unlightGone();
   // The open part sheet's "This session here" follows the story (#561).
   refreshHere();
 }
+
+/**
+ * The state the feed tells in `mode`: Decision mode tells a session that needs Daniel, though it has moved on while the mode is held;
+ * Context mode tells one that has come to need him as still running, its ask in the dock.
+ */
+function stateShown(state: SessionState, mode: Mode): SessionState {
+  if (mode === "decision") return "needs_you";
+  return state === "needs_you" ? "running" : state;
+}
+
+// Context mode's block for `session`, with "since you looked" when it was decided at the selection.
+function contextOfSession(session: Session, since: Since | null): HTMLElement {
+  const cards = studio.cards;
+  const read = (turn: Turn) => headlineOf(turn.id ? summaryOf(turn.id) : null, turn.message);
+  const facts = contextOf({ session, cards, rounds: roundsOf(session.id), read, now: Date.now() });
+  const number = session.identity.issue;
+  const issue = number === null ? null : { number, title: issueTitle(session.project, number, redrawSelected) };
+  return contextElement({ session: session.id, facts, since, issue, cards, cite: openCitation });
+}
+
 // Rename (danielrispler/Falinks#469): the row's name, kept in the event log. An empty name gives the row its folder's again.
 function askName(session: Session) {
   const dialog = element("rename-dialog", HTMLDialogElement);
@@ -887,21 +923,12 @@ function showQuestions(questions: Question[]) {
   docked = shown;
 }
 
-// The brief, folded under the feed, drawn again only when it changed.
-let briefShown = "";
-function showBrief(cards: SessionCards) {
-  const shown = JSON.stringify(briefSlots(cards));
-  if (shown === briefShown) return;
-  const nodes = briefNodes(cards, openCitation);
-  element("brief").replaceChildren(...nodes);
-  element("brief-fold").hidden = nodes.length === 0;
-  briefShown = shown;
-}
-
 /** The server's session payload: the selected session's brief, cards and decisions, taken in and drawn. */
 export function showCards(cards: SessionCards) {
   setCards(cards);
-  showBrief(cards);
+  // The store changed: the selected session's rounds may have too.
+  const shown = studio.selection;
+  if (shown?.agent === null) askRounds(shown.session.id, drawFeed);
   showDecisions(cards.decisions, cards.decision_notes);
   // A plan decision came or went: the Plan link, and an answered plan the view shows.
   drawPlanView(studio.selection);

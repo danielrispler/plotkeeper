@@ -270,9 +270,9 @@ test("a counting time is the same node across draws, and keeps counting", () => 
   assert.equal(time.textContent, "31s", "the kept node counts on");
 });
 
-test("the focus in an Ask box, an open fold and the banner's open Brief survive a draw", () => {
+test("the focus in an Ask box, an open fold and Context mode's open fold survive a draw", () => {
   const { setCards } = /** @type {any} */ (state);
-  setCards({ brief: null, goal: "Ship the story panel", answers: [], open: [], design: [], decisions: [], risk_notes: [], decision_notes: [] });
+  setCards({ brief: null, goal: "Ship the story panel", answers: [], open: [{ kind: "open", text: "Nobody looked." }], design: [], decisions: [], risk_notes: [], decision_notes: [] });
   const session = sessionOf({ id: "s4", state: "idle", turns: [ended(1, { id: "w1" }), ended(2, { id: "w2" })] });
   draw(session);
   const box = feed().querySelector("details.ask-about");
@@ -285,18 +285,68 @@ test("the focus in an Ask box, an open fold and the banner's open Brief survive 
   response.open = true;
   response.listeners.toggle?.({});
   /** @type {any} */
-  const slot = document.getElementById("banner-slot");
-  const brief = slot.querySelector("details.banner-brief");
-  assert.ok(brief, "the banner holds the Brief");
-  brief.open = true;
-  brief.listeners.toggle?.({});
+  const slot = document.getElementById("context-slot");
+  const fold = slot.querySelector("details.context-fold");
+  assert.ok(fold, "Context mode has its fold");
+  fold.open = true;
+  fold.listeners.toggle?.({});
   draw({ ...session, last_event_at: session.last_event_at + 1 });
   assert.equal(document.activeElement, field, "the focus stays in the question box");
   assert.ok(box.isConnected && box.open);
   assert.equal(feed().querySelector("details.fold"), response);
   assert.ok(response.open, "the open fold stays open");
-  assert.equal(slot.querySelector("details.banner-brief"), brief);
-  assert.ok(brief.open, "the banner's Brief stays open");
+  assert.equal(slot.querySelector("details.context-fold"), fold);
+  assert.ok(fold.open, "Context mode's fold stays open");
+});
+
+// Spec #967, ticket #977: Context mode takes the place of Where we were and the folded Brief, above the newest turn.
+test("Context mode shows the Goal, Now, the last decision and since you looked, then one fold; the page has no Brief fold or banner", async () => {
+  const { setCards } = /** @type {any} */ (state);
+  const asked = { call: "c1", agent: null, tool: "AskUserQuestion", input: { questions: [{ question: "Display or visibility?", options: [] }] }, answer: { "Display or visibility?": "visibility" }, at: NOW - 60e3, source: "card", mode: null, message: null };
+  setCards({ brief: null, goal: "Give each row a delete.", answers: [], open: [{ kind: "open", text: "Nobody looked." }], design: [], decisions: [asked], risk_notes: [], decision_notes: [] });
+  replies.set("rounds", () => []);
+  replies.set("issue_title", ({ issue }) => ({ title: `Issue ${issue}'s title`, url: `https://github.com/o/r/issues/${issue}` }));
+  const since = { turns: 2, files: 3, passed: 1, failed: 0, ran: 0 };
+  const session = sessionOf({ id: "c1", state: "idle", project: "/w/p", identity: { issue: 935, pr: null, name: "p" }, since_looked: since, work: { kind: "implement", planning: "triage", phases: [], agent_ms: 0, estimate: { range: null, depends_on_you: false } } });
+  draw(session);
+  await settle();
+  draw(session);
+  /** @type {any} */
+  const context = document.getElementById("context-slot").querySelector(".context");
+  assert.ok(context, "Context mode shows");
+  const lines = context.querySelectorAll("p").map((p) => p.textContent);
+  assert.deepEqual(lines.slice(0, 4), ["Goal Give each row a delete.", "Now: Reply 2. · 7m ago", "You decided: visibility · Display or visibility?", "Since you looked 2 turns · 3 files · checks passed"]);
+  assert.equal(context.querySelector(".context-fold").querySelector("summary").textContent, "1 decided · 0 facts · #935");
+  assert.ok(context.querySelector(".context-fold").textContent.includes("Issue 935's title"), "the fold holds the issue's title");
+  assert.ok(!rail.includes('id="brief-fold"') && !rail.includes('id="banner-slot"'));
+  // The header: the triage state over the kind of work, and the issue as a link to its page.
+  assert.equal(document.getElementById("chip").textContent, "triage");
+  /** @type {any} */
+  const link = document.getElementById("issue").querySelector("a");
+  assert.equal(link?.textContent, "#935");
+  assert.equal(link?.getAttribute("href"), "https://github.com/o/r/issues/935");
+  // A session with no issue has no link.
+  draw(sessionOf({ id: "c1b", state: "idle" }));
+  assert.equal(document.getElementById("issue").querySelector("a"), null);
+});
+
+// The hold (ticket #977): the mode decided at the selection stays while Daniel reads, both ways; another selection or an act decides again.
+test("the mode is held while the state changes, and switches once Daniel selects the session again or acts in the view", async () => {
+  const { releaseMode } = await import("../../dist/banner.js");
+  const context = () => document.getElementById("context-slot").querySelector(".context");
+  const idle = sessionOf({ id: "h1", state: "idle" });
+  draw(idle);
+  assert.ok(context(), "an idle session opens in Context mode");
+  draw({ ...idle, state: "needs_you" });
+  assert.ok(context(), "a change to Needs you keeps Context mode");
+  draw(sessionOf({ id: "h2", state: "your_turn" }));
+  draw({ ...idle, state: "needs_you" });
+  assert.equal(context(), null, "selected again, the session needs Daniel: Decision mode, with no Context left over");
+  draw({ ...idle, state: "running" });
+  assert.equal(context(), null, "a change away from Needs you keeps Decision mode");
+  releaseMode();
+  draw({ ...idle, state: "running" });
+  assert.ok(context(), "an act in the view decides again: Context mode");
 });
 
 // #675: a turn a wake-up opened is the returning task's, never Daniel's prompt; a turn stored before the flag reads as his.
@@ -445,13 +495,13 @@ test("a stored Headline leaves Full response whole", async () => {
   replies.delete("turn_summary");
 });
 
-// Spec #661, Q33: Brief and Decisions sit at the panel's foot, so opening one brings it into view, to the nearest edge.
-test("opening Brief or Decisions scrolls it into view, smoothly unless reduced motion is asked for", () => {
+// Spec #661, Q33: Decisions sits at the panel's foot, so opening it brings it into view, to the nearest edge.
+test("opening Decisions scrolls it into view, smoothly unless reduced motion is asked for", () => {
   let reduce = false;
   globalThis.matchMedia = (query) => /** @type {MediaQueryList} */ (/** @type {unknown} */ ({ matches: query.includes("no-preference") ? !reduce : reduce }));
   /** @type {any} */ (globalThis.window).addEventListener ??= () => {};
   startStory(() => {});
-  for (const id of ["brief-fold", "decisions"]) {
+  for (const id of ["decisions"]) {
     /** @type {any} */
     const fold = document.getElementById(id);
     for (const [still, behavior] of /** @type {[boolean, string][]} */ ([[false, "smooth"], [true, "auto"]])) {
@@ -489,7 +539,7 @@ test("a draw during a turn's flash leaves a kept node's animation alone, and a n
 
 // Spec #661: the dock, the Brief and the Decisions list are drawn again only when what they show changed. A draw that failed
 // part-way drew nothing, so the same content is drawn on the next try.
-test("a dock, Brief or Decisions draw that throws is drawn again on the next call with the same content", () => {
+test("a dock or Decisions draw that throws is drawn again on the next call with the same content", () => {
   /** @param {string} id @param {() => void} run */
   const failOnce = (id, run) => {
     /** @type {any} */
@@ -505,7 +555,6 @@ test("a dock, Brief or Decisions draw that throws is drawn again on the next cal
     assert.ok(slot.childNodes.length > 0, `${id} is drawn on the next call`);
   };
   const cards = { brief: null, goal: "A goal never drawn before", answers: [], open: [], design: [], decisions: [], risk_notes: [], decision_notes: [] };
-  failOnce("brief", () => showCards(cards));
   /** @type {import("../../dist/types.js").Decision} */
   const decision = { call: "toolu_9", agent: null, tool: "Bash", input: {}, answer: "allow", at: NOW, source: "card", mode: null, message: null };
   failOnce("decisions-list", () => showCards({ ...cards, decisions: [decision] }));

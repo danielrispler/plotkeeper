@@ -57,7 +57,7 @@ A check an agent sends to the background is running until its notification lands
 
 ## The feed
 
-The core gives the rail's feed the checks to list, newest first, and the rail draws them with no rule of its own. Under a turn, for each check of the session's own agent, its latest run is listed while it is running or failed: a check that passed, or failed and then passed, is not listed. A worker's runs are not in the feed; they are in the Evidence line with who ran them, and they count in the banner and the Brief. A line shows "Running" or "Failed", the run's own statement and how long it took; while it runs, the time so far against the typical duration, such as "1m of usually 2m".
+The core gives the rail's feed the checks to list, newest first, and the rail draws them with no rule of its own. Under a turn, for each check of the session's own agent, its latest run is listed while it is running or failed: a check that passed, or failed and then passed, is not listed. A worker's runs are not in the feed; they are in the Evidence line with who ran them, and they count in Context mode's "since you looked" and its facts, and in the Brief's Open. A line shows "Running" or "Failed", the run's own statement and how long it took; while it runs, the time so far against the typical duration, such as "1m of usually 2m".
 
 ## Typical durations
 

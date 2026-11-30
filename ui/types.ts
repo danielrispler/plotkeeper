@@ -584,6 +584,8 @@ export type CatchUpOpened = StoredCatchUp | { writing: true };
 export type PreFlight = { issue: number | null; title: string; parts: string[]; predicted: boolean; at: number };
 /** An open issue a pre-flight can start from. */
 export type OpenIssue = { number: number; title: string };
+/** An issue's title and its page on GitHub (`pre_flight::IssueTitle`): Context mode's fold and the rail's issue link (spec #967, Q29). */
+export type IssueTitle = { title: string; url: string };
 /** A matched brief's line (#394): the parts the pre-flight expected against the parts the PR touched. */
 export type Expected = { expected: string[]; touched: string[] };
 // A background run (`server/src/runner.rs`): a headless agent run Daniel started with a click, queued one at a time per project. `at` is when
@@ -984,6 +986,8 @@ export interface Commands {
   // Types `text` into the session's Herdr.app terminal with `hc send`, past the guard; it may wait up to 65 s on Daniel's draft there.
   // A refusal or a failed send rejects with its reason.
   send: { args: { session: string; text: string }; reply: void };
+  // An issue's title and page, asked of `gh` once per start and project (spec #967, Q29); it rejects when `gh` can't tell.
+  issue_title: { args: Project & { issue: number }; reply: IssueTitle };
   // A session's rounds, oldest first (spec #967).
   rounds: { args: { session: string }; reply: Round[] };
   // The reply the form's answers make, which the page holds before any click; it rejects for a round that isn't there.

@@ -4,7 +4,7 @@
 // subagents, checks, a permission mode, a model, an estimate, a brief and decision history, and a
 // Git line with several tokens. Times are relative to the moment a fixture renders.
 
-import type { Ask, ListedCheck, CheckStatus, Decision, OpenItem, Session, SessionState, Subagent, Turn, TurnFile, TurnSummary } from "../../ui/types.ts";
+import type { Ask, ListedCheck, CheckStatus, Decision, OpenItem, Round, Session, SessionState, Subagent, Turn, TurnFile, TurnSummary } from "../../ui/types.ts";
 import { base, type Fixture } from "./base.ts";
 import { mapState } from "./fixtures-shared.ts";
 
@@ -456,17 +456,113 @@ const seen = (fixture: ReturnType<typeof build>) => {
   return fixture;
 };
 
-// #124: the banner opens an idle session, right above the newest turn, with the Brief inside it and not below the feed.
-const bannerScript = `
-  const banner = document.getElementById("banner");
-  if (!banner) log("snap:fail the banner is missing");
-  else {
-    const next = banner.parentElement.nextElementSibling;
-    if (next?.id !== "feed") log("snap:fail the newest turn is not right under the banner");
-    if (!banner.querySelector(".banner-brief .slot-title")) log("snap:fail the Brief is not inside the banner");
-    if (!document.getElementById("brief-fold").hidden) log("snap:fail the Brief shows twice");
-    log("banner: " + [...banner.querySelectorAll("p")].map((p) => p.textContent).join(" | "));
-  }`;
+// Spec #967, ticket #977: Context mode, in place of Where we were and the folded Brief, and the header's chip and issue link. #56's issue
+// title comes from the server's `gh`; one round of the session's was answered on the page.
+const issueTitles = { __by: "issue", values: { 56: { title: "Studio: row controls, a fold toggle and a delete on each row", url: "https://github.com/danielrispler/plotkeeper/issues/56" } } };
+const answeredRound: Round = {
+  session_id: "s1", turn: "s1@1", added_at: Date.now() - 100 * MIN, accept_all: true, copied: null, copied_form: null, status: "answered",
+  questions: [
+    { label: "Q3", question: "Should the strip draw a delete too?", recommendation: "No: the strip's rows are too narrow.", options: [{ name: "No delete in the strip", hint: "Rows stay 52px", quote: "No delete in the strip." }, { name: "A delete in the strip", hint: "Wider rows", quote: "A delete in the strip." }], terminal: false, dropped: 0 },
+    { label: "Q4", question: "Fold the subagents by default?", recommendation: null, options: [], terminal: false, dropped: 0 },
+  ],
+  answer: { source: "form", picks: [{ kind: "recommended" }, { kind: "own", text: "Only past the third subagent." }], raw: null, note: null },
+};
+const withContext = (fixture: ReturnType<typeof build>, edit: (s: Session) => void = () => {}) => {
+  edit(fixture.selected.session);
+  return { ...fixture, issue_title: issueTitles, rounds: [answeredRound] };
+};
+// What every Context mode fixture checks: the block at the story's top, nothing of the banner or the Brief fold, nothing cut sideways.
+const contextChecks = `
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  await wait(200);
+  const context = document.getElementById("context");
+  if (!context?.checkVisibility()) throw new Error("no Context mode");
+  if (document.getElementById("banner") || document.getElementById("brief-fold")) log("snap:fail Where we were or the Brief fold is still drawn");
+  if (context.parentElement.nextElementSibling?.id !== "now-asked") log("snap:fail Context mode is not at the story's top");
+  if (context.scrollWidth > context.clientWidth + 1) log("snap:fail Context mode scrolls sideways");
+  const said = (cls) => context.querySelector(":scope > ." + cls)?.textContent ?? null;
+  const fold = context.querySelector(".context-fold");
+  const link = document.querySelector("#issue a");`;
+const contextIdleScript = `${contextChecks}
+  if (!said("context-goal")?.startsWith("Goal Give each session row")) log("snap:fail the Goal reads " + said("context-goal"));
+  if (!said("context-now")?.startsWith("Now: Fixed the two failures")) log("snap:fail Now reads " + said("context-now"));
+  if (said("context-decided") !== "You decided: Only past the third subagent. · Q4 Fold the subagents by default?") log("snap:fail the last decision reads " + said("context-decided"));
+  if (said("context-since") !== "Since you looked 2 turns · 3 files · checks 1 passed, 1 failed") log("snap:fail since you looked reads " + said("context-since"));
+  // Started as /implement, now in triage: the chip says triage (Q41).
+  if (document.getElementById("chip").textContent !== "triage") log("snap:fail the chip reads " + document.getElementById("chip").textContent);
+  if (link?.textContent !== "#56" || link.href !== "https://github.com/danielrispler/plotkeeper/issues/56") log("snap:fail the issue link is " + link?.outerHTML);
+  const summary = fold.querySelector("summary");
+  if (summary.textContent !== "4 decided · 12 facts · #56") log("snap:fail the fold reads " + summary.textContent);
+  summary.click();
+  await wait(100);
+  const body = fold.textContent;
+  for (const words of ["Studio: row controls, a fold toggle and a delete on each row", "Decisions", "Q3 Should the strip draw a delete too? No: the strip's rows are too narrow. · on the page", "Open", "Design so far", "Facts", "Checked", "Agent's claim"]) {
+    if (!body.includes(words)) log("snap:fail the open fold lacks " + JSON.stringify(words));
+  }
+  if (fold.querySelector(".copy-icon")?.getAttribute("aria-label") !== "Copy the decisions as Markdown") log("snap:fail Decisions has no Copy as Markdown");
+  log("context: " + [...context.querySelectorAll(":scope > p")].map((p) => p.textContent).join(" | "));`;
+const contextRunningScript = `${contextChecks}
+  if (said("context-now") !== "Now: Reading the delete handler to see why the fold toggle shares its column with the glyph.") log("snap:fail Now is not the Intention: " + said("context-now"));
+  if (said("context-since") !== null) log("snap:fail a running session shows since you looked");
+  if (document.getElementById("intention-line").checkVisibility()) log("snap:fail the Intention shows twice");
+  if (!document.getElementById("step").checkVisibility()) log("snap:fail the step line is gone");
+  if (document.getElementById("chip").textContent !== "implement") log("snap:fail the chip reads " + document.getElementById("chip").textContent);`;
+const contextNoIssueScript = `${contextChecks}
+  if (link || document.getElementById("issue").textContent) log("snap:fail a session with no issue shows " + document.getElementById("issue").outerHTML);
+  if (fold.querySelector("summary").textContent.includes("#")) log("snap:fail the fold names an issue: " + fold.querySelector("summary").textContent);`;
+
+// The hold (ticket #977): the mode decided when the session was selected stays while Daniel reads; only the layout waits, so a new ask
+// still docks at once. Selecting the session again decides it afresh.
+const holdRead = `
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  await wait(200);
+  const context = () => document.getElementById("context");
+  const shows = (id) => document.getElementById(id).checkVisibility();
+  const update = async (session) => { __snapEmit("sessions", [session]); __snapEmit("selected", { session, agent: null }); await wait(200); };`;
+const holdToNeeds = () => {
+  const fixture = withContext(build("your_turn"));
+  const s = fixture.selected.session;
+  const needs: Session = { ...s, state: "needs_you", asker: { agent: null, since: Date.now() }, turns: s.turns.map((t, i) => (i === 4 ? { ...t, ended_at: null } : t)) };
+  return {
+    ...fixture,
+    snapScript: `${holdRead}
+  if (!context()) throw new Error("no Context mode at the start");
+  await update(${JSON.stringify(needs)});
+  __snapEmit("ask", ${JSON.stringify([permissionAsk])});
+  await wait(200);
+  if (!context()?.checkVisibility()) log("snap:fail a change to Needs you while Context mode shows left it");
+  if (shows("intention-label")) log("snap:fail the layout went to Decision mode's Why it asks");
+  const card = document.querySelector("#dock .decision");
+  const answers = [...(card?.querySelectorAll(".answer-buttons button") ?? [])].map((b) => b.textContent);
+  if (!shows("dock") || answers.join("|") !== "Allow|Deny") log("snap:fail the permission is not in the dock at once: " + answers.join(", "));
+  log("held: Context mode, the dock asks " + answers.join(", "));`,
+  } satisfies Fixture;
+};
+const holdToRunning = () => {
+  const fixture = withContext(build("needs_you", { ask: questionAsk }));
+  const s = fixture.selected.session;
+  const running: Session = { ...s, state: "running", asker: null, questions: s.questions.map((q) => ({ ...q, answer: { answered: { [q.questions[0]?.question ?? ""]: "Keep its column" } } })) };
+  return {
+    ...fixture,
+    watch: [],
+    select: { __by: "id", values: { s1: { session: running, agent: null } } },
+    snapScript: `${holdRead}
+  if (context()) throw new Error("Context mode shows at the start");
+  if (!shows("intention-label")) throw new Error("no Why it asks at the start");
+  await update(${JSON.stringify(running)});
+  if (context()) log("snap:fail a change away from Needs you while Decision mode shows left it");
+  if (!shows("intention-label")) log("snap:fail Decision mode's Why it asks went");
+  // Selecting the session again: its row's press closes its story, and a second opens it, decided afresh.
+  const row = () => document.querySelector('#groups .session-row[data-key="s1 "]');
+  const press = async () => { row().dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, buttons: 1 })); await wait(300); };
+  await press();
+  await press();
+  if (!context()?.checkVisibility()) log("snap:fail selected again, the session is not in Context mode");
+  if (shows("intention-label") || [...document.querySelectorAll("#feed .label")].some((l) => l.textContent === "So far this turn")) log("snap:fail Decision mode's layout is left over");
+  if (shows("dock")) log("snap:fail the dock still holds the answered question");
+  log("reselected: Context mode");`,
+  } satisfies Fixture;
+};
 
 // Sample scripts for a fixture's `snapScript` (see page.mjs): the first scrolls the rail of the five-turn fixture and logs
 // where it stands, the second fails on purpose.
@@ -742,7 +838,15 @@ export const railFixtures = {
   railMenu: () => ({ ...seen(build("your_turn")), snapScript: menuScript(["Rename", "Mark unseen", "Delete"], false) }),
   railMenuRunning: () => ({ ...build("running"), snapScript: menuScript(["Rename", "Delete"], false) }),
   railMenuFlip: () => ({ ...seen(build("your_turn")), snapScript: menuScript(["Rename", "Mark unseen", "Delete"], true) }),
-  railBanner: () => ({ ...build("idle", { withBrief: true }), snapScript: bannerScript }),
+  railContextIdle: () => ({ ...withContext(build("idle", { withBrief: true }), (s) => {
+    s.work.planning = "triage";
+  }), snapScript: contextIdleScript }),
+  railContextRunning: () => ({ ...withContext(build("running", { withBrief: true })), snapScript: contextRunningScript }),
+  railContextNoIssue: () => ({ ...withContext(build("your_turn", { withBrief: true }), (s) => {
+    s.identity = { ...s.identity, issue: null };
+  }), snapScript: contextNoIssueScript }),
+  railHoldToNeeds: holdToNeeds,
+  railHoldToRunning: holdToRunning,
   railIdleScroll: () => ({ ...build("idle", { withBrief: true }), snapScript: scrollScript }),
   railIdleOpened: () => ({ ...build("idle", { withBrief: true }), snapScript: openTurnScript }),
   railIdleFail: () => ({ ...build("idle", { withBrief: true }), snapScript: failScript }),
