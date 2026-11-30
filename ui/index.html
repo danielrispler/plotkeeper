@@ -219,6 +219,9 @@
       <div class="ask-buttons"><button type="submit" class="btn" id="confirm-yes" value="confirm">Go ahead</button><button id="confirm-dialog-cancel" type="submit" class="btn" value="cancel" autofocus>Cancel</button></div>
     </form>
   </dialog>
+  <!-- A round full size (spec #998, ticket #1005): the planning view's questions over the map, opened only by Daniel; Esc or a click
+       outside (`closedby`, with `rounds.ts`'s fallback where it is missing) closes it to the minimized view in the panel. -->
+  <dialog id="round-full" class="round-full" closedby="any" aria-label="Questions"></dialog>
   <!-- The page's hints (spec #582): each trigger's own `popover="hint"`, made by `hint()` in dom.ts. -->
   <div id="hints"></div>
 </body>
