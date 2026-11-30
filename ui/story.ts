@@ -281,6 +281,8 @@ export function blockKind(questions: Pick<Question, "answer">[], decisions: Pick
  * turn with none, and when the guards stripped its Headline (empty), the Headline is the first line of the final response.
  */
 export type BodyLine = SummaryLine;
+/** A `reported` line's text with one "Agent says:" prefix, whether or not the writer wrote the phrase into the line. */
+export const reportedText = (text: string) => `Agent says: ${text.replace(/^agent says\b:?\s*/i, "")}`;
 export function headlineOf(summary: TurnSummary | null, message: string | null): { headline: string | null; body: BodyLine[] } {
   const stored = summary?.summary;
   if (stored && stored.headline != null) {
@@ -623,7 +625,7 @@ function turnContent(session: Session, block: FeedTurn, now: Now | null): HTMLEl
   const summary = turn?.id ? summaryOf(turn.id) : null;
   const bodyLine = (line: BodyLine) =>
     // A `reported` line is the agent's claim, which no recorded fact shows.
-    rendered("li", line.kind === "reported" ? `Agent says: ${line.text}` : line.text, line.kind);
+    rendered("li", line.kind === "reported" ? reportedText(line.text) : line.text, line.kind);
   // An earlier turn's Body is derived as the folded line's Headline is, which that line already shows.
   const lines = (now ?? (turn ? headlineOf(summary, turn.message) : null))?.body ?? [];
   if (now) {
