@@ -8,8 +8,8 @@
 //! jobs in order themselves.
 
 use crate::{
-    CardStore, CardWriter, Round, RoundStatus, StoredSummary, SummarySetup, millis, turn_facts,
-    write_design, write_goal, write_name, write_round, write_summary,
+    CardStore, CardWriter, Round, RoundStatus, StoredSummary, SummarySetup, millis, read_prompts,
+    turn_facts, write_design, write_goal, write_name, write_round, write_summary,
 };
 use std::{
     collections::{HashMap, VecDeque},
@@ -178,6 +178,20 @@ impl TurnWriting {
         let state = self.state.clone();
         let id = request.session_id.clone();
         self.queue(id, Box::new(move || state.write_round(&request, round)));
+    }
+
+    /// Daniel's prompt arrived in session `session_id`: its open round is read against it, on its queue, after the
+    /// round's own job.
+    pub fn prompted(&self, session_id: String) {
+        let rounds = self.state.store.lock().unwrap();
+        let open = (rounds.rounds(&session_id).iter())
+            .any(|r| matches!(r.status, RoundStatus::Open | RoundStatus::Extracting));
+        drop(rounds);
+        if open {
+            let state = self.state.clone();
+            let id = session_id.clone();
+            self.queue(session_id, Box::new(move || state.read_prompts(&id)));
+        }
     }
 
     /// Turns summaries on or off, as the writer's calls are (spec #320, "The Test gate"): with them off, a turn gets no
@@ -374,6 +388,15 @@ impl State {
         });
         if round.status == RoundStatus::Open {
             (self.effects).round(&request.session_id, &request.id, round.questions.len());
+        }
+    }
+
+    /// Reads session `id`'s open rounds against Daniel's prompts after them.
+    fn read_prompts(&self, id: &str) {
+        if let Some(session) = self.present(id)
+            && let Err(e) = read_prompts(&self.store, &session)
+        {
+            self.effects.log(e);
         }
     }
 

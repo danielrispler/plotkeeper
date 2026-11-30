@@ -383,6 +383,7 @@ impl Follower {
             Output::Summary(request) => writing.summary(request),
             Output::Name(request) => writing.name(request),
             Output::Round(request) => writing.round(request),
+            Output::Prompted { session_id } => writing.prompted(session_id),
             Output::NeedsYou { session_id, agent } => {
                 tell(app, Notice::NeedsYou, &session_id, agent.as_deref());
             }

@@ -26,9 +26,9 @@ use studio_core::{
 };
 use studio_test_support::git;
 use studio_understanding::{
-    CardStore, CardWriter, Core, Effects, FakeWriter, Fingerprints, FormAnswers, Pick, Round,
-    RoundStatus, StoredSummary, SummarySetup, TurnSummary, TurnWriting, Writer, diff_turn,
-    fingerprint_changes, found_files, worktree_root,
+    AnswerSource, CardStore, CardWriter, Core, Effects, FakeWriter, Fingerprints, FormAnswers,
+    Pick, Round, RoundAnswer, RoundStatus, StoredSummary, SummarySetup, TurnSummary, TurnWriting,
+    Writer, copy_reply, diff_turn, fingerprint_changes, found_files, worktree_root,
 };
 
 /// What the callback and the writer were told, in order, as short lines.
@@ -241,6 +241,7 @@ impl Day {
                 Output::Summary(request) => self.writing.summary(request),
                 Output::Name(request) => self.writing.name(request),
                 Output::Round(request) => self.writing.round(request),
+                Output::Prompted { session_id } => self.writing.prompted(session_id),
                 _ => {}
             }
         }
@@ -1558,4 +1559,118 @@ fn a_mixed_rounds_reply_is_one_labelled_line_per_answered_question_with_the_free
         note: None,
     };
     assert!(round.reply(&no_such_option).is_err());
+}
+
+impl Day {
+    /// Daniel's prompt `text`, passed to Turn writing.
+    fn prompt(&mut self, text: &str) {
+        self.turns += 1;
+        let prompt = json!({ "prompt": text, "prompt_id": format!("p{}", self.turns) });
+        let outputs = self.event("UserPromptSubmit", prompt);
+        self.pass(outputs);
+    }
+}
+
+/// A case of `the_next_prompt_records_how_the_open_round_was_answered`.
+struct PromptCase {
+    case: &'static str,
+    /// Whether the page copied `MIXED_REPLY` first.
+    copied: bool,
+    prompt: String,
+    status: RoundStatus,
+    source: AnswerSource,
+    picks: Vec<Pick>,
+    raw: Option<&'static str>,
+}
+
+/// Spec #967, Q6 and Q17: the prompt after a round records how it was answered. The copied reply, once paste and Herdr
+/// tags, line ends and outer whitespace are gone, records the form's answers; anything else goes through the rules:
+/// "go with your recommendations", lines by label or position, else the raw text, which closes the round.
+#[test]
+fn the_next_prompt_records_how_the_open_round_was_answered() {
+    let own = |text: &str| Pick::Own { text: text.into() };
+    let rules = |case, copied, prompt: &str, picks| PromptCase {
+        case,
+        copied,
+        prompt: prompt.into(),
+        status: RoundStatus::Answered,
+        source: AnswerSource::TerminalRules,
+        picks,
+        raw: None,
+    };
+    let form = |case, prompt: String| PromptCase {
+        prompt,
+        source: AnswerSource::Form,
+        picks: mixed_form().picks,
+        ..rules(case, true, "", Vec::new())
+    };
+    let skipped = || Pick::Skipped;
+    let rows = [
+        form(
+            "the copied reply, pasted",
+            format!("<pasted_content id=\"3\">{MIXED_REPLY}</pasted_content id=\"3\">"),
+        ),
+        form(
+            "the copied reply, sent by Herdr with its line ends and outer whitespace",
+            format!(
+                "<hc from=\"t12\">\n  {}  \n</hc>",
+                MIXED_REPLY.replace('\n', "\r\n")
+            ),
+        ),
+        rules(
+            "the copied reply, edited",
+            true,
+            "Q6: The store",
+            vec![Pick::Option { option: 0 }, skipped(), skipped(), skipped()],
+        ),
+        rules(
+            "go with your recommendations",
+            false,
+            "Go with your recommendations.",
+            vec![Pick::Recommended; 4],
+        ),
+        rules(
+            "lines by label and position, a line going on, and a recommendation",
+            false,
+            "Q6: (b)\nq7: Keep it,\nas is.\n4. yes",
+            vec![
+                own("(b)"),
+                own("Keep it,\nas is."),
+                skipped(),
+                Pick::Recommended,
+            ],
+        ),
+        PromptCase {
+            status: RoundStatus::Closed,
+            source: AnswerSource::TerminalRaw,
+            raw: Some("Let me think about it first."),
+            ..rules(
+                "free text",
+                false,
+                "Let me think about it first.",
+                Vec::new(),
+            )
+        },
+    ];
+    for row in rows {
+        let case = row.case;
+        let mut day = Day::new();
+        let round = day.mixed();
+        if row.copied {
+            let copied = copy_reply(&day.store, "s1", &round.turn, &mixed_form());
+            assert_eq!(copied.as_deref(), Ok(MIXED_REPLY), "{case}");
+        }
+        day.prompt(&row.prompt);
+
+        let round = day.rounds().pop().unwrap();
+        assert_eq!(round.status, row.status, "{case}");
+        let note = (row.source == AnswerSource::Form).then(|| "Thanks.".to_string());
+        let answer = RoundAnswer {
+            source: row.source,
+            picks: row.picks,
+            raw: row.raw.map(Into::into),
+            note,
+        };
+        assert_eq!(round.answer, Some(answer), "{case}");
+    }
 }

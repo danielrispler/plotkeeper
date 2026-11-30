@@ -47,6 +47,9 @@ pub enum Output {
     /// reply asks Daniel, extracted as a round (spec #967, "Extraction"). It comes once the turn's files are stored,
     /// before the turn's summary, which its `Stop` held until then.
     Round(RoundRequest),
+    /// A prompt of Daniel's arrived live: the session's open round, if any, is read against it (spec #967, "Rounds and
+    /// replies"). A replay raises none.
+    Prompted { session_id: String },
     /// A session's first `Stop`: read Claude Code's version from its transcript, and nothing else
     /// (danielrispler/Falinks#369, decision 9).
     Version { transcript_path: String },
