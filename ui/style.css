@@ -500,6 +500,8 @@ h1 { margin: 0 0 var(--sp-4); }
                   padding: var(--sp-5) var(--sp-5); border-radius: 0; background: none; text-align: start; }
 .btn.round-pick:hover:not([aria-disabled="true"]) { background: var(--hover); }
 .btn.round-pick[aria-pressed="true"] { background: none; }
+/* The rows clip to their rounded box, so a focused row's or +'s ring is drawn inside it. */
+.round-rows .btn:focus-visible { outline-offset: calc(-1 * var(--mark)); }
 .round-dot { justify-self: center; width: var(--sp-4); height: var(--sp-4); border-radius: 50%; box-shadow: inset 0 0 0 var(--plan-ring) var(--faint); }
 .round-option.on .round-dot { background: var(--needs-you); box-shadow: none; }
 .round-name { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-4); min-width: 0; }
