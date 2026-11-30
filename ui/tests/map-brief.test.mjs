@@ -97,8 +97,7 @@ test("the stored v3 brief of #317 plays as three chapters of four steps, in orde
   assert.deepEqual(full.chapters.map((c) => c.behaviour), ["Fog", "Broken laws", "Seen gate"]);
   assert.deepEqual([0, 1, 2].map((i) => playlist(full, i, i === 0).length), [4, 4, 4]);
   const rows = trayRows([{ number: 317, title: "The Map view", head: "a", brief: /** @type {NonNullable<import("../../dist/types.js").ReadyPr["brief"]>} */ ({ stale: false, writing: false, chapters: full.chapters.map((c) => c.title) }) }]);
-  assert.equal(rows.length, 3);
-  assert.deepEqual(rows.map((r) => r.chapter), [0, 1, 2]);
+  assert.deepEqual(rows.map((r) => [r.number, r.title, r.note]), [[317, "The Map view", "#317 · brief ready"]], "one row for the PR, not one per chapter");
 });
 
 test("a brief reopens at the step left, and finishing it starts it over", () => {
