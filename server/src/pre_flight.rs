@@ -355,7 +355,10 @@ mod tests {
         assert_eq!(ask("/p", 935, Ok(title("other"))), Ok(title("935")));
         assert_eq!(asked.get(), 1, "the second ask is the kept title's");
         assert_eq!(ask("/q", 935, Ok(title("q"))), Ok(title("q")));
-        assert_eq!(ask("/p", 7, Err("gh: no such issue".into())), Err("gh: no such issue".into()));
+        assert_eq!(
+            ask("/p", 7, Err("gh: no such issue".into())),
+            Err("gh: no such issue".into())
+        );
         assert_eq!(ask("/p", 7, Ok(title("7"))), Ok(title("7")));
         assert_eq!(asked.get(), 4);
     }
