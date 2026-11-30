@@ -78,7 +78,7 @@ A git repository with no map opens on **First map**: a free scan, then **Draft t
 
 ## Local-first & privacy
 
-- **Local only:** serves on `127.0.0.1` with a per-run token; events stay local, and the writer uses your subscription with no tools.
+- **Local only:** serves on `127.0.0.1` with a private token; events stay local, and the writer uses your subscription with no tools.
 - **Consent & credentials:** asks before wiring, never opens `~/.claude/settings.json`, `~/.codex/config.toml` or credential files; `plotkeeper uninstall` reverses everything.
 - **Sandboxed background runs:** never starts sessions unasked. Only on your click does a [background run](docs/studio/behaviour/background-runs.md) run `claude -p` on a project copy inside Claude Code's OS sandbox (loopback only, no push/`gh`, no credentials); draft PRs open only on **Open draft PR**.
 
