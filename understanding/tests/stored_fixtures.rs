@@ -467,3 +467,66 @@ fn the_sample_of_the_rounds_with_the_recommended_option_loads_with_its_values() 
         );
     }
 }
+
+/// Spec #998: `rounds.json` once a wake-up's turn joins a round (`joined`, a question's `added`) and a round keeps the
+/// writer's own words (a question's `title`, `kind`, `dilemma`, `example` and `why`, an option's `outcome`). `full-7/` holds
+/// that file alone: a closed round a wake-up's turn joined and the open round it joined. The older samples, with none of
+/// them, read with none.
+// @law: old-stored-files-load
+#[test]
+fn the_sample_of_a_joined_round_with_the_writers_words_loads_with_its_values() {
+    let stored = |sample: &str| {
+        let from = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/stored")
+            .join(sample)
+            .join("rounds.json");
+        let data = tempfile::tempdir().unwrap();
+        fs::copy(&from, data.path().join("rounds.json")).expect("the sample's `rounds.json`");
+        let store = CardStore::open(data.path().join("cards-v2.json")).expect("the sample loads");
+        store.rounds("sess-1").to_vec()
+    };
+
+    let [joined, open] = &stored("full-7")[..] else {
+        panic!("two rounds")
+    };
+    assert_eq!(
+        (&joined.status, joined.joined),
+        (&RoundStatus::Closed, true)
+    );
+    assert_eq!((&open.status, open.joined), (&RoundStatus::Open, false));
+    let added: Vec<_> = open.questions.iter().map(|q| q.added).collect();
+    assert_eq!(added, [false, true]);
+    let badge = &open.questions[0];
+    let words = [
+        &badge.title,
+        &badge.kind,
+        &badge.dilemma,
+        &badge.example,
+        &badge.why,
+    ];
+    assert_eq!(
+        words,
+        [
+            "Keep the badge",
+            "ux",
+            "The badge helps at a glance but crowds the row.",
+            "A row with three subagents running.",
+            "It reads at a glance."
+        ]
+    );
+    assert_eq!(badge.options[1].outcome, "The row shows no count.");
+
+    for sample in ["full-4", "full-5", "full-6"] {
+        for round in stored(sample) {
+            assert!(!round.joined, "{sample}");
+            let empty = (round.questions.iter()).all(|q| {
+                !q.added
+                    && [&q.title, &q.kind, &q.dilemma, &q.example, &q.why]
+                        .iter()
+                        .all(|w| w.is_empty())
+                    && q.options.iter().all(|o| o.outcome.is_empty())
+            });
+            assert!(empty, "{sample}");
+        }
+    }
+}

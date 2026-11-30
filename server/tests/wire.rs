@@ -1372,34 +1372,44 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
     );
 }
 
-/// Rounds, as `rounds` sends them (spec #967): one of each status, each kind of pick and answer source, every optional
-/// field filled once and left empty once.
-fn rounds() -> Vec<studio_understanding::Round> {
-    use studio_understanding::{
-        AnswerSource, FormAnswers, Pick, Round, RoundAnswer, RoundOption, RoundQuestion,
-        RoundStatus,
-    };
-    let question = RoundQuestion {
+/// A round's question with every field filled, the writer's words included (spec #998).
+fn round_question() -> studio_understanding::RoundQuestion {
+    use studio_understanding::{RoundOption, RoundQuestion};
+    RoundQuestion {
         label: Some("Q6".into()),
         question: "Where do rounds live?".into(),
+        title: "Where rounds live".into(),
+        kind: "technical".into(),
+        dilemma: "Rounds must survive a restart without a second file.".into(),
+        example: "plotkeeper restarts while Q6 waits.".into(),
+        why: "One file already survives restarts.".into(),
+        added: true,
         recommendation: Some("In the store, per session.".into()),
         recommended: Some(0),
         options: vec![RoundOption {
             name: "The store".into(),
             hint: "kept per session".into(),
             quote: "(a) in the store, per session".into(),
+            outcome: "Q6 is still there after the restart.".into(),
         }],
         terminal: false,
         dropped: 0,
+    }
+}
+
+/// Rounds, as `rounds` sends them (spec #967): one of each status, each kind of pick and answer source, every optional
+/// field filled once and left empty once.
+fn rounds() -> Vec<studio_understanding::Round> {
+    use studio_understanding::{
+        AnswerSource, FormAnswers, Pick, Round, RoundAnswer, RoundQuestion, RoundStatus,
     };
+    let question = round_question();
+    // Every optional field empty, the writer's words included.
     let bare = RoundQuestion {
-        label: None,
-        recommendation: None,
-        recommended: None,
-        options: Vec::new(),
+        question: question.question.clone(),
         terminal: true,
         dropped: 1,
-        ..question.clone()
+        ..RoundQuestion::default()
     };
     let picks = vec![
         Pick::Option { option: 0 },
@@ -1419,6 +1429,7 @@ fn rounds() -> Vec<studio_understanding::Round> {
         copied: copied.as_ref().map(|_| "Q6: The store".into()),
         copied_form: copied,
         added_at: 1_793_261_200_100,
+        joined: false,
     };
     let answer = |source, picks, raw: Option<&str>, note: Option<&str>| RoundAnswer {
         source,
@@ -1466,6 +1477,10 @@ fn rounds() -> Vec<studio_understanding::Round> {
             )),
             None,
         ),
+        Round {
+            joined: true,
+            ..round(RoundStatus::Closed, None, None)
+        },
     ]
 }
 

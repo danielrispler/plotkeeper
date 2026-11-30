@@ -30,6 +30,7 @@ export function askRounds(session: string, arrived: () => void, selected = false
       fresh.add(session);
       if (known && JSON.stringify(given) === JSON.stringify(rounds.get(session))) return;
       rounds.set(session, given);
+      carryJoins(given);
       arrived();
     })
     .catch(failure("rounds"));
@@ -92,12 +93,52 @@ const formOf = (round: Round): Form => {
   return form;
 };
 
-// The round being answered: the session's newest, from its newest turn (a later prompt ends it), while it is read, open or failed.
+// The round being answered: the session's newest while it is read, open or failed, from its newest turn (a later prompt of Daniel's ends
+// it). An open one stays live through the turns wake-ups opened after it, whose questions join it (spec #998).
 function liveRound(session: Session): Round | null {
   const round = roundsOf(session.id).at(-1);
-  const last = session.turns.at(-1)?.id ?? null;
-  if (!round || round.turn !== last || sent.has(keyOf(round))) return null;
-  return ["extracting", "open", "failed"].includes(round.status) ? round : null;
+  if (!round || sent.has(keyOf(round)) || !["extracting", "open", "failed"].includes(round.status)) return null;
+  const at = session.turns.map((turn) => turn.id).lastIndexOf(round.turn);
+  if (at < 0) return null;
+  const later = session.turns.slice(at + 1);
+  return later.length === 0 || (round.status === "open" && later.every((turn) => turn.wake_up === true)) ? round : null;
+}
+
+// A wake-up's turn joined a round into the next one (spec #998): the newer round takes the older's form and its place in the view.
+function carryJoins(given: Round[]) {
+  given.forEach((older, i) => {
+    const newer = given[i + 1];
+    if (!older.joined || newer === undefined) return;
+    const [from, to] = [keyOf(older), keyOf(newer)];
+    const form = forms.get(from);
+    if (form && !forms.has(to)) forms.set(to, carried(form, older, newer));
+    if (showing === from) showing = to;
+    if (preferred === from) preferred = to;
+    if (atSelection === from) atSelection = to;
+    if (back.has(from)) back.add(to);
+  });
+}
+
+// Whether two questions are one: the same label, or the same text, as the server joins them.
+const labelKey = (question: RoundQuestion) => (question.label ?? "").trim().replace(/[.:]+$/, "").toLowerCase();
+const sameQuestion = (a: RoundQuestion, b: RoundQuestion) =>
+  (labelKey(a) !== "" && labelKey(a) === labelKey(b)) || a.question.trim().toLowerCase() === b.question.trim().toLowerCase();
+
+// `form` of round `older` as `newer`'s: each question's answer by its label or text, an option pick by the option's name, which back to
+// untouched when the question no longer has it; the send guard is asked again.
+function carried(form: Form, older: Round, newer: Round): Form {
+  const answers = newer.questions.map((question): Answer => {
+    const at = older.questions.findIndex((was) => sameQuestion(was, question));
+    const answer = form.answers[at];
+    const was = older.questions[at];
+    if (answer === undefined || was === undefined) return { pick: null, open: null, writing: false, text: "" };
+    if (answer.pick?.kind !== "option") return { ...answer, open: null };
+    const name = was.options[answer.pick.option]?.name;
+    const option = question.options.findIndex((one) => one.name === name);
+    const pick: RoundPick | null = option < 0 ? null : option === question.recommended ? { kind: "recommended" } : { kind: "option", option };
+    return { ...answer, open: null, pick };
+  });
+  return { ...form, answers, reply: null, asked: "", sending: false, guard: null };
 }
 
 // The round the view shows for `selected`: the live one, unless Daniel went back to the story from it, or the rail's Context mode is held

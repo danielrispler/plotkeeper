@@ -731,10 +731,12 @@ fn the_round_commands_list_a_sessions_rounds_and_make_and_keep_the_forms_reply()
                 name: (*name).into(),
                 hint: String::new(),
                 quote: String::new(),
+                ..RoundOption::default()
             })
             .collect(),
         terminal: false,
         dropped: 0,
+        ..RoundQuestion::default()
     };
     let round = |turn: &str, status| Round {
         session_id: FIRST.into(),
@@ -749,6 +751,7 @@ fn the_round_commands_list_a_sessions_rounds_and_make_and_keep_the_forms_reply()
         copied: None,
         copied_form: None,
         added_at: 1,
+        joined: false,
     };
     let (open, closed) = (format!("{FIRST}@2"), format!("{FIRST}@1"));
     let mut cards = f.app.cards();

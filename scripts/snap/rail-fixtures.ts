@@ -459,11 +459,13 @@ const seen = (fixture: ReturnType<typeof build>) => {
 // Spec #967, ticket #977: Context mode, in place of Where we were and the folded Brief, and the header's chip and issue link. #56's issue
 // title comes from the server's `gh`; one round of the session's was answered on the page.
 const issueTitles = { __by: "issue", values: { 56: { title: "Studio: row controls, a fold toggle and a delete on each row", url: "https://github.com/danielrispler/plotkeeper/issues/56" } } };
+// The writer's own words, which a round stored before spec #998 has empty.
+const unwritten = { title: "", kind: "", dilemma: "", example: "", why: "", added: false };
 const answeredRound: Round = {
-  session_id: "s1", turn: "s1@1", added_at: Date.now() - 100 * MIN, accept_all: true, copied: null, copied_form: null, status: "answered",
+  session_id: "s1", turn: "s1@1", added_at: Date.now() - 100 * MIN, accept_all: true, copied: null, copied_form: null, status: "answered", joined: false,
   questions: [
-    { label: "Q3", question: "Should the strip draw a delete too?", recommendation: "No: the strip's rows are too narrow.", recommended: null, options: [{ name: "No delete in the strip", hint: "Rows stay 52px", quote: "No delete in the strip." }, { name: "A delete in the strip", hint: "Wider rows", quote: "A delete in the strip." }], terminal: false, dropped: 0 },
-    { label: "Q4", question: "Fold the subagents by default?", recommendation: null, recommended: null, options: [], terminal: false, dropped: 0 },
+    { label: "Q3", question: "Should the strip draw a delete too?", recommendation: "No: the strip's rows are too narrow.", recommended: null, options: [{ name: "No delete in the strip", hint: "Rows stay 52px", quote: "No delete in the strip.", outcome: "" }, { name: "A delete in the strip", hint: "Wider rows", quote: "A delete in the strip.", outcome: "" }], terminal: false, dropped: 0, ...unwritten },
+    { label: "Q4", question: "Fold the subagents by default?", recommendation: null, recommended: null, options: [], terminal: false, dropped: 0, ...unwritten },
   ],
   answer: { source: "form", picks: [{ kind: "recommended" }, { kind: "own", text: "Only past the third subagent." }], raw: null, note: null },
 };

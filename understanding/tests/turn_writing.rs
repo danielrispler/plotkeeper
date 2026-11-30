@@ -1622,8 +1622,9 @@ struct PromptCase {
     case: &'static str,
     /// Whether the page copied `MIXED_REPLY` first.
     copied: bool,
-    /// Whether the round's turn started worker `w1`, whose wake-up `prompt` is.
+    /// Whether the round's turn started worker `w1`, whose wake-up comes before `prompt`.
     woken: bool,
+    /// Daniel's prompt; empty for none.
     prompt: String,
     status: RoundStatus,
     source: AnswerSource,
@@ -1697,15 +1698,19 @@ fn prompt_cases() -> Vec<PromptCase> {
                 Vec::new(),
             )
         },
-        // As the core's block (#974): any next prompt closes the round, and a wake-up is not Daniel's answer.
+        // Spec #998: a wake-up is not Daniel's answer, so the round stays open and his first prompt after it answers it.
         PromptCase {
             woken: true,
-            status: RoundStatus::Closed,
+            status: RoundStatus::Open,
+            ..rules("a worker's wake-up", false, "", Vec::new())
+        },
+        PromptCase {
+            woken: true,
             ..rules(
-                "a worker's wake-up",
+                "a worker's wake-up, then go with your recommendations",
                 false,
-                "<task-notification><task-id>w1</task-id><status>completed</status></task-notification>",
-                Vec::new(),
+                "Go with your recommendations.",
+                vec![Pick::Recommended; 4],
             )
         },
     ]
@@ -1733,7 +1738,14 @@ fn the_next_prompt_records_how_the_open_round_was_answered() {
             );
             assert_eq!(copied.as_deref(), Ok(MIXED_REPLY), "{case}");
         }
-        day.prompt(&row.prompt);
+        if row.woken {
+            day.prompt(
+                "<task-notification><task-id>w1</task-id><status>completed</status></task-notification>",
+            );
+        }
+        if !row.prompt.is_empty() {
+            day.prompt(&row.prompt);
+        }
 
         let round = day.rounds().pop().unwrap();
         assert_eq!(round.status, row.status, "{case}");
@@ -1744,7 +1756,11 @@ fn the_next_prompt_records_how_the_open_round_was_answered() {
             raw: row.raw.map(Into::into),
             note,
         };
-        assert_eq!(round.answer, (!row.woken).then_some(answer), "{case}");
+        assert_eq!(
+            round.answer,
+            (!row.prompt.is_empty()).then_some(answer),
+            "{case}"
+        );
     }
 }
 
@@ -1857,4 +1873,186 @@ fn a_round_written_after_the_next_prompt_is_read_at_once_and_a_newer_round_close
         ]
     );
     assert_eq!(rounds[1].answer, None);
+}
+
+// Wake-ups (spec #998): a worker's wake-up leaves the open round open, and the turn it opens joins its questions to it.
+
+/// A grilling reply of three questions, the first with options.
+const THREE: &str = "Three things.\n\n**Q1 - Keep the badge?**\n- (a) keep it\n- (b) drop it\n\n\
+**Q2 - Who writes the docs?**\n\n**Q3 - Ship it today?**";
+
+/// The writer's round on `THREE`.
+fn three_round() -> String {
+    json!({"questions": [
+        {"label": "Q1", "ask": "Keep the badge?", "recommendation": null, "options": [
+            {"name": "Keep", "hint": "seen at a glance", "quote": "(a) keep it"},
+            {"name": "Drop", "hint": "a quieter row", "quote": "(b) drop it"}]},
+        {"label": "Q2", "ask": "Who writes the docs?", "recommendation": null, "options": []},
+        {"label": "Q3", "ask": "Ship it today?", "recommendation": null, "options": []}
+    ]})
+    .to_string()
+}
+
+/// The reply of the turn a wake-up opened, which asks Q2 again in other words and adds Q4.
+const WOKEN: &str = "Round 1 (Q1-Q3) is still waiting on your answers.\n\n\
+**Q2 - Who writes the docs, you or the agent?**\n\n**Q4 - Which branch?**";
+
+/// The writer's round on `WOKEN`.
+fn woken_round() -> String {
+    json!({"questions": [
+        {"label": "Q2", "ask": "Who writes the docs, you or the agent?", "recommendation": null, "options": []},
+        {"label": "Q4", "ask": "Which branch?", "recommendation": null, "options": []}
+    ]})
+    .to_string()
+}
+
+/// A case of `the_turn_a_wake_up_opened_joins_the_open_rounds_questions_on_the_newest_turn`.
+struct JoinCase {
+    case: &'static str,
+    /// The wake-up turn's steps and reply.
+    steps: Vec<(&'static str, Value)>,
+    reply: &'static str,
+    /// What the round writer replies for it.
+    round: Result<String, String>,
+    /// Each question of the joined round: its label, its text, and whether it was added.
+    questions: [(&'static str, &'static str, bool); 4],
+    /// Whether the writer is called for the wake-up turn.
+    written: bool,
+}
+
+/// The joined round's questions when the wake-up's turn adds none.
+const CARRIED: [(&str, &str, bool); 3] = [
+    ("Q1", "Keep the badge?", false),
+    ("Q2", "Who writes the docs?", false),
+    ("Q3", "Ship it today?", false),
+];
+
+/// The cases of `the_turn_a_wake_up_opened_joins_the_open_rounds_questions_on_the_newest_turn`.
+fn join_cases() -> Vec<JoinCase> {
+    let carried = |case, steps, reply, round: Result<String, String>, written| JoinCase {
+        case,
+        steps,
+        reply,
+        round,
+        questions: [CARRIED[0], CARRIED[1], CARRIED[2], ("", "", false)],
+        written,
+    };
+    vec![
+        JoinCase {
+            case: "a new question and a repeat of an open one",
+            steps: Vec::new(),
+            reply: WOKEN,
+            round: Ok(woken_round()),
+            questions: [
+                CARRIED[0],
+                ("Q2", "Who writes the docs, you or the agent?", false),
+                CARRIED[2],
+                ("Q4", "Which branch?", true),
+            ],
+            written: true,
+        },
+        carried(
+            "no question",
+            Vec::new(),
+            "Noted, nothing new.",
+            Ok(json!({"questions": []}).to_string()),
+            true,
+        ),
+        carried(
+            "no round asked for: an empty reply",
+            Vec::new(),
+            "",
+            Ok(woken_round()),
+            false,
+        ),
+        carried(
+            "no round asked for: a turn that ended on AskUserQuestion",
+            step("q9", "AskUserQuestion", json!({ "questions": [] })).into(),
+            WOKEN,
+            Ok(woken_round()),
+            false,
+        ),
+        carried(
+            "the writer fails",
+            Vec::new(),
+            WOKEN,
+            Err("the writer is away".into()),
+            true,
+        ),
+    ]
+}
+
+#[test]
+fn the_turn_a_wake_up_opened_joins_the_open_rounds_questions_on_the_newest_turn() {
+    for row in join_cases() {
+        let case = row.case;
+        let mut day = Day::new();
+        *day.round.lock().unwrap() = Some(Ok(three_round()));
+        let spawn = [("PostToolUse", spawn_child("w1", "Look into it", false))];
+        let outputs = day.turn_with_files("/grilling", &spawn, &[], THREE);
+        day.pass(outputs);
+        let open = day.rounds().pop().expect("a round");
+        assert_eq!(open.status, RoundStatus::Open, "{case}");
+
+        *day.round.lock().unwrap() = Some(row.round);
+        let wake_up = "<task-notification><task-id>w1</task-id><status>completed</status></task-notification>";
+        let outputs = day.turn_with_files(wake_up, &row.steps, &[], row.reply);
+        day.pass(outputs);
+
+        let newest = (day.core.lock().unwrap().session("s1").unwrap().turns.last())
+            .and_then(|t| t.id.clone())
+            .expect("the wake-up's turn ended");
+        let [older, joined] = &day.rounds()[..] else {
+            panic!("{case}: two rounds: {:?}", day.rounds())
+        };
+        assert_eq!(older.turn, open.turn, "{case}");
+        assert_eq!(
+            (&older.status, older.joined),
+            (&RoundStatus::Closed, true),
+            "{case}"
+        );
+        assert_eq!(
+            (&joined.turn, &joined.status),
+            (&newest, &RoundStatus::Open),
+            "{case}"
+        );
+        let questions: Vec<_> = (joined.questions.iter())
+            .map(|q| {
+                (
+                    q.label.as_deref().unwrap_or(""),
+                    q.question.as_str(),
+                    q.added,
+                )
+            })
+            .collect();
+        let expected: Vec<_> = (row.questions.iter()).filter(|q| !q.0.is_empty()).collect();
+        assert_eq!(questions.iter().collect::<Vec<_>>(), expected, "{case}");
+        let options: Vec<_> = joined.questions[0]
+            .options
+            .iter()
+            .map(|o| &o.name)
+            .collect();
+        assert_eq!(
+            options,
+            ["Keep", "Drop"],
+            "{case}: a carried question keeps its options"
+        );
+
+        let written = (day.events().iter())
+            .filter(|e| *e == "round written")
+            .count();
+        assert_eq!(written, 1 + usize::from(row.written), "{case}");
+        let lines: Vec<_> = (day.events().into_iter())
+            .filter(|e| e.starts_with("round of"))
+            .collect();
+        let n = expected.len();
+        assert_eq!(
+            lines,
+            [
+                format!("round of s1 at {}: 3 questions", open.turn),
+                format!("round of s1 at {newest}: {n} questions")
+            ],
+            "{case}"
+        );
+    }
 }
