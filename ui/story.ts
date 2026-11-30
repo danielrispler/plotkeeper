@@ -204,6 +204,13 @@ export function showView(selected: Selection | null) {
   showStep(session, agent);
   showIntention(storyOf(session, agent));
   showTip(session);
+  // Opening another session retries its turns whose summary write failed, and asks for its rounds, before the planning view decides,
+  // from rounds it knows are fresh, which round was there at the selection.
+  if (session.id !== shownSession) {
+    shownSession = session.id;
+    failedTurns.clear();
+    askRounds(session.id, redrawSelected, true);
+  }
   drawDock(selected);
   drawPlanView(selected);
   showCleared(agent === null ? session.cleared : []);
@@ -211,12 +218,6 @@ export function showView(selected: Selection | null) {
   if ((agent?.id ?? null) !== shownAgent) {
     shownAgent = agent?.id ?? null;
     failed.clear();
-  }
-  // Opening another session retries its turns whose summary write failed, and asks for its rounds.
-  if (session.id !== shownSession) {
-    shownSession = session.id;
-    failedTurns.clear();
-    askRounds(session.id, redrawSelected);
   }
   if (agent !== null) {
     element("intention-text").textContent = agentSummaries.get(agent.id) ?? "";

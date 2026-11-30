@@ -319,3 +319,12 @@ test("a round the view showed while it was read goes back to the story when it a
   await storeChanged([roundOf({ session_id: "r2", status: "closed", questions: [] })]);
   assert.equal(view().hidden, true, "a round that asks nothing leaves the story on screen");
 });
+
+test("a round read again on coming back to a session opens at once, as one there at the selection does", async () => {
+  await draw(sessionOf({ id: "v1", resume_id: "v1", state: "your_turn", turns: [turn("s1@4")] }), []);
+  assert.equal(view().hidden, true);
+  await draw(sessionOf({ id: "v2", resume_id: "v2", state: "idle" }), []);
+  await draw(sessionOf({ id: "v1", resume_id: "v1", state: "your_turn", terminal: ghostty }), [roundOf({ session_id: "v1", status: "extracting", questions: [] })]);
+  assert.equal(view().hidden, false, "the planning view opens at once");
+  assert.equal(view().querySelector(".plan-status")?.text, "Reading the questions…");
+});

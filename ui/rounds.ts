@@ -15,14 +15,20 @@ import { studio } from "./state.js";
 import type { Hold } from "./banner.js";
 import type { Round, RoundPick, RoundQuestion, SendGuard, Selection, Session } from "./types.js";
 
-// Each session's rounds the server last gave, oldest first; asked again whenever the store changed.
+// Each session's rounds the server last gave, oldest first; asked again whenever the store changed. `fresh` holds the sessions whose
+// rounds the server gave since they were last selected: the rounds kept from an earlier visit may be stale.
 const rounds = new Map<string, Round[]>();
+const fresh = new Set<string>();
 
-/** Asks for `session`'s rounds again (the store changed); the answer runs `arrived`. */
-export function askRounds(session: string, arrived: () => void) {
+/** Asks for `session`'s rounds again: the store changed, or Daniel `selected` it, which makes the rounds kept from before stale until the
+ * answer. The answer runs `arrived`. */
+export function askRounds(session: string, arrived: () => void, selected = false) {
+  if (selected) fresh.delete(session);
   invoke("rounds", { session })
     .then((given) => {
-      if (JSON.stringify(given) === JSON.stringify(rounds.get(session))) return;
+      const known = fresh.has(session);
+      fresh.add(session);
+      if (known && JSON.stringify(given) === JSON.stringify(rounds.get(session))) return;
       rounds.set(session, given);
       arrived();
     })
@@ -30,8 +36,8 @@ export function askRounds(session: string, arrived: () => void) {
 }
 /** `session`'s rounds as last given, none before the first answer. */
 export const roundsOf = (session: string): Round[] => rounds.get(session) ?? [];
-/** Whether the server has given `session`'s rounds yet. */
-const roundsKnown = (session: string): boolean => rounds.has(session);
+/** Whether the server has given `session`'s rounds since it was selected. */
+const roundsKnown = (session: string): boolean => fresh.has(session);
 
 /** A question's label as the agent wrote it, or its position when it gave none. */
 export const labelOf = (question: RoundQuestion, i: number): string => question.label?.trim() || `${i + 1}.`;
