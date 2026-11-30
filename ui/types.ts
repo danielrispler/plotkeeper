@@ -434,6 +434,8 @@ export type Work = {
   phases: { phase: Phase; at: number; agent_ms: number }[];
   agent_ms: number;
   estimate: { range: [number, number] | null; depends_on_you: boolean };
+  // The interactive planning skill or triage the session is in, `null` outside one (spec #967).
+  planning: "planning" | "triage" | null;
 };
 
 // The Map view's payload (`server/src/map.rs`, `MapState`): one project's map as read from `origin`'s default branch (or its checkout, or a

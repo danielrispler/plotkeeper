@@ -14,7 +14,7 @@ export const session = (id: string, name: string, state: SessionState, extra: Pa
     prompts: [], turns: [], since_looked: { turns: 0, files: 0, passed: 0, failed: 0, ran: 0 }, questions: [], stopped_waiting: [], blocked_commands: [], returned: null,
     transcript: { intention: null, steps_ago: 0, responses: [], unavailable: null, context: null, branch: null, model: null, effort: null },
     identity: { issue: null, branch: null, pr: null, worktree: "", name },
-    work: { kind: null, phases: [], agent_ms: 0, estimate: { range: null, depends_on_you: false } },
+    work: { kind: null, phases: [], agent_ms: 0, estimate: { range: null, depends_on_you: false }, planning: null },
     unseen: false, seen: 0, ...extra,
   };
 };

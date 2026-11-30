@@ -141,6 +141,7 @@ const session = (state: SessionState, { running = false, question = false } = {}
       kind: "implement", agent_ms: 50 * MIN,
       phases: [{ phase: state === "idle" ? "waiting_on_ci" : "implementing", at: now - 2 * 60 * MIN, agent_ms: 20 * MIN }],
       estimate: { range: state === "idle" ? null : [16 * MIN, 29 * MIN], depends_on_you: state === "needs_you" },
+      planning: null,
     },
     unseen: state === "your_turn", line: running ? "Edit ui/list.ts" : "Needs you · 3m",
   };
