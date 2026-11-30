@@ -49,7 +49,7 @@ pub use qwen::CAPABILITIES as QWEN_CAPABILITIES;
 pub use session::{
     Agent, Answer, AskState, AskedCall, AskedCallRef, BlockedCommand, BlockedStatus, Decision,
     Identity, Kind, Parent, PlanMode, Prompt, Question, Sender, Session, SinceSeen, Source, Span,
-    State, Status, Step, Stopped, Subagent, Turn, project_of,
+    State, Status, Step, Stopped, Subagent, Turn, project_of, prompt_text,
 };
 pub use studio::{BranchQuery, Selection, Studio, TaskFacts, TaskQuery};
 pub use terminal::Terminal;
@@ -58,4 +58,4 @@ pub use turn_files::{
     Numstat, RootDiff, TurnDiff, TurnFile, TurnFiles, TurnFilesSnapshot, TurnTrees,
     compute_turn_files,
 };
-pub use work::{Estimate, MIN_HISTORY, Phase, PhaseStart, Work, range};
+pub use work::{Estimate, MIN_HISTORY, Phase, PhaseStart, Planning, Work, range};

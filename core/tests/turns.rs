@@ -179,7 +179,8 @@ fn opened(log: &str) -> Vec<(String, bool)> {
 
 /// danielrispler/plotkeeper#675: a queued prompt's turn is marked by who sent it, a wake-up's or
 /// Daniel's, as a prompt that opens its turn is. Daniel's is named by its prompt's first line once
-/// every pasted-content tag is removed (#824), a wake-up's by the worker that returned.
+/// every pasted-content tag (#824) and Herdr tag (spec #967) is removed, a wake-up's by the worker
+/// that returned.
 #[test]
 fn a_queued_prompt_marks_and_names_the_turn_it_starts() {
     let queued = r#"<pasted_content id=\"8720\">…</pasted_content id=\"8720\">"#;
@@ -214,6 +215,19 @@ fn a_queued_prompt_marks_and_names_the_turn_it_starts() {
             "a paste of blank lines",
             r#"<pasted_content id=\"3\">\n \n</pasted_content id=\"3\">"#,
             "Pasted text",
+            false,
+        ),
+        // A reply Herdr's `hc send` typed in (spec #967).
+        (
+            "Herdr's tags",
+            r#"<hc from=\"t12\">Q6: yes</hc>"#,
+            "Q6: yes",
+            false,
+        ),
+        (
+            "Herdr's tags around lines",
+            r#"<hc from=\"t12\">\nQ6: (b), with a .bak\nQ7: a <b> tag</hc>"#,
+            "Q6: (b), with a .bak",
             false,
         ),
         (

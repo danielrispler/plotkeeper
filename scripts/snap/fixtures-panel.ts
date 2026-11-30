@@ -1141,7 +1141,7 @@ export const mapPanelHead = (): Fixture =>
  */
 export const mapPanelLine2 = (): Fixture => {
   const min = 60e3;
-  const implementing = { kind: null, phases: [{ phase: "implementing" as const, at: Date.now() - 5 * min, agent_ms: 0 }], agent_ms: 0, estimate: { range: [0, 12 * min] as [number, number], depends_on_you: false } };
+  const implementing = { kind: null, phases: [{ phase: "implementing" as const, at: Date.now() - 5 * min, agent_ms: 0 }], agent_ms: 0, estimate: { range: [0, 12 * min] as [number, number], depends_on_you: false }, planning: null };
   const sessions = [
     session("s1", "#320 · Mode only", "running", { permission_mode: "auto" }),
     session("s2", "#321 · Needs you, no block", "needs_you", { permission_mode: "auto" }),

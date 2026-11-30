@@ -93,6 +93,12 @@ fn the_wire_samples_of_the_core_are_written_for_tsc() {
         "studio_terminal": terminal, "studio_received_ms": 0,
     });
     studios.push(Studio::replayed([line.to_string()]));
+    // A session in a triage (spec #967).
+    let line = serde_json::json!({
+        "session_id": "s3", "hook_event_name": "UserPromptSubmit", "cwd": "/w", "prompt": "/triage 935",
+        "studio_received_ms": 0,
+    });
+    studios.push(Studio::replayed([line.to_string()]));
     let mut samples: Vec<Sample> = Vec::new();
     for studio in &mut studios {
         let ids: Vec<String> = studio

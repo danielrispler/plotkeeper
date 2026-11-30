@@ -220,16 +220,18 @@ pub fn write_goal(
     mut log: impl FnMut(String),
 ) -> bool {
     let (owner, agent) = (request.owner(), request.agent.as_deref());
-    let prompts: Vec<&str> = match agent.and_then(|id| session.subagent(id)) {
-        Some(worker) => vec![&worker.prompt],
+    let prompts: Vec<String> = match agent.and_then(|id| session.subagent(id)) {
+        Some(worker) => vec![worker.prompt.clone()],
+        // Without the tags a paste or Herdr's send wraps them in (spec #967).
         None => {
             let daniels = session.prompts.iter();
             daniels
                 .filter(|p| p.sender.is_daniels())
-                .map(|p| p.text.as_str())
+                .map(|p| studio_core::prompt_text(&p.text))
                 .collect()
         }
     };
+    let prompts: Vec<&str> = prompts.iter().map(String::as_str).collect();
     let written = store.lock().unwrap().brief(owner).map(|b| b.goal_prompts);
     if prompts.is_empty() || written == Some(prompts.len() as u32) {
         return false;

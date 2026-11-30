@@ -192,6 +192,8 @@ impl Studio {
             return;
         };
         if let Some(turn) = session.turns.get_mut(ask.turn) {
+            let paths = found.iter().flat_map(|f| &f.files).map(|f| f.path.as_str());
+            session.work.turn_changed(turn.started_at, paths);
             turn.files = found;
         }
         session.update_unseen();

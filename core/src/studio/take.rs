@@ -763,7 +763,10 @@ impl Take<'_> {
         }
         self.checks_reported();
         let (session, at) = (&mut *self.session, self.at);
-        session.work.prompt(prompt, at);
+        if let Some(issue) = session.work.prompt(prompt, at) {
+            session.identity.command = Some(issue);
+            session.identity.named();
+        }
         let prompt = Prompt {
             at,
             sender,
