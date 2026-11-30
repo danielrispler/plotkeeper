@@ -482,40 +482,48 @@ h1 { margin: 0 0 var(--sp-4); }
 .dock .btn.plan-row { display: block; width: 100%; text-align: start; }
 
 /* The planning view (spec #967, ticket #978): a round of questions in the plan view's place, a number per question on its stepper,
-   ringed in the needs-you colour once the answer is no longer the untouched default. Each step is a D2 block: option rows, each a dot,
-   a short name, the "recommended" pill and a hint, and a + that opens the agent's own words. The pre-selected recommendation is tinted
+   ringed in the needs-you colour once the answer is no longer the untouched default. Each step is prototype card B (#998, ticket #1004): the
+   options side by side, each a column with a name, the "recommended" pill, a hint, its outcome in the example, Pick and a + that opens the
+   agent's own words. The pre-selected recommendation is tinted
    and dashed; an option Daniel picked or confirmed takes a solid edge (Q5). While the round is read, the message folds by its headings. */
 .plan-steps .btn.answered:not([aria-current="step"]) { color: var(--fg); box-shadow: inset 0 0 0 var(--plan-ring) var(--needs-you); }
 .plan-body.solo { grid-template-columns: minmax(0, 1fr); }
 .round-notice { margin: 0 0 var(--sp-5); padding: var(--sp-4) var(--sp-5); border-radius: var(--radius); background: var(--hover);
                 color: var(--fg); font-size: var(--size-small); line-height: 1.5; text-wrap: pretty; }
-.round-rows { display: flex; flex-direction: column; margin: var(--sp-5) 0 0; padding: 0; list-style: none; border: var(--hair) solid var(--line);
-              border-radius: var(--radius); overflow: hidden; }
-.round-option { display: grid; grid-template-columns: minmax(0, 1fr) auto; border-top: var(--hair) solid var(--line); }
-.round-option:first-child { border-top: 0; }
+.round-dilemma { margin: var(--sp-4) 0 0; line-height: 1.5; text-wrap: pretty; }
+.round-example { margin: var(--sp-4) 0 0; padding-inline-start: var(--sp-5); border-inline-start: var(--mark) solid var(--line); color: var(--muted);
+                 font-size: var(--size-small); line-height: 1.5; text-wrap: pretty; }
+.round-example b { color: var(--fg); font-weight: 600; }
+.plan-tags .tag.new { background: none; box-shadow: inset 0 0 0 var(--hair) var(--needs-you-line); color: var(--needs-you); }
+/* The options side by side: a column each, wrapping to fewer columns as the view narrows. */
+.round-rows { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); gap: var(--sp-4); margin: var(--sp-5) 0 0; padding: 0;
+              list-style: none; }
+.round-option { display: flex; flex-direction: column; gap: var(--sp-4); min-width: 0; padding: var(--sp-5); border: var(--hair) solid var(--line);
+                border-radius: var(--radius); }
 .round-option.on { background: var(--needs-you-bg); }
-.round-option.default { outline: var(--hair) dashed var(--needs-you-line); outline-offset: calc(-1 * var(--sp-2)); }
-.round-option.mine { box-shadow: inset var(--mark) 0 0 var(--needs-you); }
-.btn.round-pick { display: grid; grid-template-columns: var(--sp-6) minmax(0, 1fr); column-gap: var(--sp-4); row-gap: var(--sp-1); align-items: center;
-                  padding: var(--sp-5) var(--sp-5); border-radius: 0; background: none; text-align: start; }
-.btn.round-pick:hover:not([aria-disabled="true"]) { background: var(--hover); }
-.btn.round-pick[aria-pressed="true"] { background: none; }
-/* The rows clip to their rounded box, so a focused row's or +'s ring is drawn inside it. */
-.round-rows .btn:focus-visible { outline-offset: calc(-1 * var(--mark)); }
-.round-dot { justify-self: center; width: var(--sp-4); height: var(--sp-4); border-radius: 50%; box-shadow: inset 0 0 0 var(--plan-ring) var(--faint); }
-.round-option.on .round-dot { background: var(--needs-you); box-shadow: none; }
+.round-option.default { border-style: dashed; border-color: var(--needs-you-line); }
+.round-option.mine { border-color: var(--needs-you); }
 .round-name { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-4); min-width: 0; }
 .round-name .nm { font-weight: 600; overflow-wrap: anywhere; }
 .round-pill { padding: 0 var(--sp-3); border: var(--hair) solid var(--needs-you-line); border-radius: var(--radius-pane); color: var(--needs-you);
               font-size: var(--size-xs); font-weight: 600; letter-spacing: .02em; }
-.round-hint { grid-column: 2; color: var(--muted); font-size: var(--size-small); line-height: 1.35; }
-.btn.round-more { min-width: calc(var(--sp-7) + var(--sp-4)); border-radius: 0; border-inline-start: var(--hair) solid var(--line); background: none;
-                  color: var(--muted); }
-.btn.round-more:hover:not([aria-disabled="true"]) { background: var(--hover); color: var(--fg); }
-.round-quote { grid-column: 1 / -1; margin: 0; padding: 0 var(--sp-5) var(--sp-5) calc(var(--sp-5) + var(--sp-6) + var(--sp-4)); color: var(--muted);
-               font-size: var(--size-small); line-height: 1.5; }
+.round-hint, .round-outcome { color: var(--muted); font-size: var(--size-small); line-height: 1.4; text-wrap: pretty; overflow-wrap: anywhere; }
+.round-outcome { flex: 1; }
+.round-lead { display: block; color: var(--faint); font-size: var(--size-xs); letter-spacing: .02em; text-transform: uppercase; }
+.round-foot { display: flex; align-items: center; gap: var(--sp-4); }
+.btn.round-pick { padding: var(--sp-2) var(--sp-5); }
+.btn.round-more { min-width: calc(var(--sp-7) + var(--sp-2)); color: var(--muted); }
+.round-quote { margin: 0; color: var(--muted); font-size: var(--size-small); line-height: 1.5; }
 .round-quote > :first-child { margin-top: 0; }
 .round-quote > :last-child { margin-bottom: 0; }
+/* A recommendation no option holds: one full line, its Pick at the end. */
+.round-agent-says { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-4) var(--sp-5); margin: var(--sp-4) 0 0;
+                    padding: var(--sp-4) var(--sp-5); border: var(--hair) solid var(--line); border-radius: var(--radius); line-height: 1.4; }
+.round-agent-says .round-said { flex: 1 1 14rem; min-width: 0; overflow-wrap: anywhere; }
+.round-agent-says.on { background: var(--needs-you-bg); }
+.round-agent-says.default { border-style: dashed; border-color: var(--needs-you-line); }
+.round-agent-says.mine { border-color: var(--needs-you); }
+.round-why-line { margin: var(--sp-5) 0 0; color: var(--muted); font-size: var(--size-small); line-height: 1.5; text-wrap: pretty; }
 .round-own { display: block; box-sizing: border-box; width: 100%; margin-top: var(--sp-4); font: inherit; font-size: var(--size); color: var(--fg);
              background: var(--bg); border: var(--hair) solid var(--field-edge); border-radius: var(--radius); padding: var(--sp-3) var(--sp-4);
              field-sizing: content; height: auto; min-block-size: 3lh; max-block-size: 10lh; resize: vertical; }

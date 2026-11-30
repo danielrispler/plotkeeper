@@ -162,9 +162,62 @@ test("each step is a D2 block: the recommendation pre-selected and styled apart 
   assert.equal(buttons(view().querySelector(".plan-steps"))[1].getAttribute("aria-current"), "step");
   assert.deepEqual(ringed(), [true, false]);
 
-  // The option the recommendation names is the server's (`recommended`): with none, the recommendation is a row of its own, first.
+  // The option the recommendation names is the server's (`recommended`): with none, the recommendation is no row, one row per option.
   await draw(sessionOf({ id: "d3", resume_id: "d3" }), [roundOf({ session_id: "d3", questions: [{ ...memory, recommended: null }, name] })]);
-  assert.deepEqual(rows(), [["On disk, so a…", "recommended", "restart keeps it.", "on default"], ["In memory", null, "Fast, lost on restart", ""], ["On disk", null, "Survives a restart", ""]]);
+  assert.deepEqual(rows(), [["In memory", null, "Fast, lost on restart", ""], ["On disk", null, "Survives a restart", ""]]);
+});
+
+// Card B (#998, ticket #1004): the writer's new fields, set directly.
+const full = {
+  ...memory, title: "Where the store lives", kind: "technical", added: true, why: "A restart keeps the picks.",
+  dilemma: "Keep the round store in memory or on disk?", example: "Daniel restarts plotkeeper mid-round.",
+  options: [{ ...memory.options[0], outcome: "The picks are gone." }, { ...memory.options[1], outcome: "The picks are still there." }],
+};
+const text = (selector) => view().querySelector(selector)?.text ?? null;
+
+test("card B: the label line, the title, the dilemma and the example, one column per option with its outcome, and why; empty new fields add no empty line", async () => {
+  await draw(sessionOf({ id: "b1", resume_id: "b1" }), [roundOf({ session_id: "b1", questions: [full, name] })]);
+  assert.deepEqual(view().querySelectorAll(".tag").map((tag) => tag.text), ["planning", "Q6", "Technical", "new"]);
+  assert.equal(text(".plan-title"), "Where the store lives");
+  assert.equal(text(".round-dilemma"), "Keep the round store in memory or on disk?");
+  assert.match(text(".round-example") ?? "", /Daniel restarts plotkeeper mid-round\./);
+  assert.deepEqual(view().querySelectorAll(".round-option").map((col) => col.querySelector(".round-outcome")?.text.replace("In the example", "")), ["The picks are gone.", "The picks are still there."]);
+  assert.deepEqual(view().querySelectorAll(".round-pick").map((pick) => pick.text), ["Pick", "Pick"]);
+  assert.equal(text(".round-why-line"), "Why On disk: A restart keeps the picks.");
+  assert.equal(view().querySelector(".round-hover"), null, "no Pre-selected hint element");
+  // The issue number shows once in the header: on its second line, not in the name too.
+  await draw(sessionOf({ id: "b3", resume_id: "b3", name: null, prompt_name: "Grill", identity: { issue: 989, pr: null, name: "p" } }), [roundOf({ session_id: "b3", questions: [full, name] })]);
+  assert.equal(byId("session-name").text, "Grill");
+  // A round stored before the fields: the question text for the title, the hints for the options, and nothing empty.
+  await draw(sessionOf({ id: "b2", resume_id: "b2" }), [roundOf({ session_id: "b2" })]);
+  assert.equal(text(".plan-title"), "Keep it in memory or on disk?");
+  for (const empty of [".round-dilemma", ".round-example", ".round-outcome", ".round-why-line"]) assert.equal(view().querySelector(empty), null, empty);
+  assert.deepEqual(view().querySelectorAll(".tag").map((tag) => tag.text), ["planning", "Q6"]);
+});
+
+test("a recommendation no option holds is one line with its own Pick; that Pick and an untouched question both answer 'recommended'", async () => {
+  const unmatched = { ...memory, recommended: null, recommendation: "Both: keep it on disk and cache it." };
+  /** @type {[string, boolean][]} */
+  const cases = [["untouched", false], ["its own Pick", true]];
+  for (const [what, press] of cases) {
+    const id = `u-${what}`;
+    replies.send_guard = () => ({ passes: true, reason: null });
+    calls.length = 0;
+    await draw(sessionOf({ id, resume_id: id, terminal: herdr }), [roundOf({ session_id: id, questions: [unmatched, name] })]);
+    assert.equal(view().querySelectorAll(".round-option").length, 2, `${what}: one column per option`);
+    assert.match(text(".round-agent-says") ?? "", /Agent recommends: Both: keep it on disk and cache it\./);
+    if (press) {
+      view().querySelectorAll(".round-pick")[0].click();
+      assert.deepEqual(ringed(), [true, false], "an option picked: the number rings");
+      view().querySelectorAll(".round-pick")[2].click();
+    }
+    named(view(), "Send in Herdr").click();
+    await later();
+    await later();
+    /** @type {any} */
+    const sent = calls.find(([command]) => command === "round_send");
+    assert.deepEqual(sent?.[1].picks[0], { kind: "recommended" }, what);
+  }
 });
 
 test("write my own and skip answer a question; the reply the server makes is copied inside the click, Copy & Jump jumps and says Copied", async () => {
