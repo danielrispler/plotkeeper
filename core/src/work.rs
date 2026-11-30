@@ -29,6 +29,15 @@ pub struct PhaseStart {
     pub agent_ms: u64,
 }
 
+/// An interactive skill a session is in, whose questions to Daniel get a form (spec #967, "Scope and session
+/// kinds"): `None` for any other work.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Planning {
+    Planning,
+    Triage,
+}
+
 /// A session's work on its ticket: its kind, its phases and how long its agent has worked.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Work {
@@ -40,6 +49,8 @@ pub struct Work {
     /// How long its agent worked: in its turns, not while it needed Daniel, up to the merge.
     pub agent_ms: u64,
     pub estimate: Estimate,
+    /// The planning skill or triage it is in, `None` outside one.
+    pub planning: Option<Planning>,
     /// Its latest event's time.
     #[serde(skip_serializing_if = "crate::saved::unsaved", default)]
     last_at: Option<u64>,
@@ -77,6 +88,9 @@ impl Work {
             self.kind = slash_command(prompt).map(|c| without_plugin(c).into());
             self.start(Phase::Orienting, at);
         }
+        if let Some(command) = slash_command(prompt).filter(|c| is_name(c)) {
+            self.skill(command);
+        }
     }
 
     /// The session's own agent started a call of `tool` at `at`.
@@ -85,10 +99,11 @@ impl Work {
             ToolKind::Skill(skill) => skill.as_deref(),
             _ => None,
         };
-        if let Some(skill) = skill
-            && self.kind.is_none()
-        {
-            self.kind = Some(without_plugin(skill).into());
+        if let Some(skill) = skill {
+            if self.kind.is_none() {
+                self.kind = Some(without_plugin(skill).into());
+            }
+            self.skill(skill);
         }
         let Some(current) = self.phase() else {
             return;
@@ -103,6 +118,24 @@ impl Work {
         if let Some(next) = next.filter(|next| *next > current) {
             self.start(next, at);
         }
+    }
+
+    /// Skill or command `name` starts: a planning or triage one enters it, a helper keeps where it is, any other
+    /// leaves (spec #967, "Scope and session kinds").
+    fn skill(&mut self, name: &str) {
+        let name = without_plugin(name);
+        self.planning = if name.starts_with("grill")
+            || name.starts_with("brainstorm")
+            || name == "speckit-clarify"
+        {
+            Some(Planning::Planning)
+        } else if name.starts_with("triage") {
+            Some(Planning::Triage)
+        } else if ["prototype", "research", "domain-modeling", "to-spec"].contains(&name) {
+            self.planning
+        } else {
+            None
+        };
     }
 
     fn start(&mut self, phase: Phase, at: u64) {
@@ -145,6 +178,11 @@ fn slash_command(prompt: &str) -> Option<&str> {
         .split_whitespace()
         .next()?;
     Some(command).filter(|c| !c.is_empty())
+}
+
+/// Whether a slash command's word is a command's name, `plugin:name`, and not a path such as `/Users/me/a.md`.
+fn is_name(command: &str) -> bool {
+    (command.chars()).all(|c| c.is_alphanumeric() || "-_:".contains(c))
 }
 
 /// A skill's or command's name without its plugin.
