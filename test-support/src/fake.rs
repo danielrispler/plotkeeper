@@ -179,33 +179,29 @@ mod tests {
     use super::place_with;
     use std::io::{Error, ErrorKind};
 
-    /// A hard link that fails for any reason but "already there" leaves a copy of the test binary.
+    /// A hard link that fails for any reason but "already there" leaves a copy of the test binary; one that finds
+    /// the file there leaves it alone.
     #[test]
-    fn a_failed_link_of_any_kind_falls_back_to_a_copy() {
-        for kind in [
-            ErrorKind::CrossesDevices,
-            ErrorKind::PermissionDenied,
-            ErrorKind::Unsupported,
-            ErrorKind::Other,
+    fn a_failed_link_falls_back_to_a_copy_unless_the_file_is_there() {
+        for (kind, copied) in [
+            (ErrorKind::CrossesDevices, true),
+            (ErrorKind::PermissionDenied, true),
+            (ErrorKind::Unsupported, true),
+            (ErrorKind::Other, true),
+            (ErrorKind::AlreadyExists, false),
         ] {
             let dir = tempfile::tempdir().unwrap();
             let file = dir.path().join("fake");
             place_with(&file, |_, _| Err(Error::from(kind)));
-            let exe = std::env::current_exe().unwrap();
-            assert_eq!(
-                std::fs::metadata(&file).unwrap().len(),
-                std::fs::metadata(exe).unwrap().len(),
-                "{kind:?}"
-            );
+            assert_eq!(file.exists(), copied, "{kind:?}");
+            if copied {
+                let exe = std::env::current_exe().unwrap();
+                assert_eq!(
+                    std::fs::metadata(&file).unwrap().len(),
+                    std::fs::metadata(exe).unwrap().len(),
+                    "{kind:?}"
+                );
+            }
         }
-    }
-
-    /// A file another call placed first is left as it is.
-    #[test]
-    fn a_link_that_finds_the_file_there_copies_nothing() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("fake");
-        place_with(&file, |_, _| Err(Error::from(ErrorKind::AlreadyExists)));
-        assert!(!file.exists());
     }
 }
