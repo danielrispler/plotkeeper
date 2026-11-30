@@ -229,7 +229,7 @@ fn runnable(file: &Path) -> bool {
         .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
 }
 
-/// Any file on Windows, which has no mode; both of the switchboard's commands refuse there (#941).
+/// Any file on Windows, which has no mode. #941 makes both of the switchboard's commands refuse there.
 #[cfg(windows)]
 fn runnable(file: &Path) -> bool {
     file.is_file()

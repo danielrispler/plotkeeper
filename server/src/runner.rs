@@ -742,7 +742,8 @@ fn started(pid: u32) -> Option<String> {
     fields.split_whitespace().nth(19).map(str::to_string)
 }
 
-// The launcher.
+// The launcher. Every item from here to "Reading a run's end" is `cfg(unix)`: it signals process groups, and on native
+// Windows the launcher starts nothing ([`launch`]'s Windows arm, #936).
 
 /// The launcher, `plotkeeper-run <run's folder>`: runs the project's setup command, then the harness, in the working
 /// folder, with standard input closed and the output kept in the run's folder, and writes `status.json` when the harness
