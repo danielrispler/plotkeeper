@@ -19,6 +19,7 @@ fn statusline(running: Option<&str>, stdin: &str) -> String {
     let mut child = Command::new(env!("CARGO_BIN_EXE_plotkeeper"))
         .arg("statusline")
         .env("HOME", home.path())
+        .env("USERPROFILE", home.path())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()

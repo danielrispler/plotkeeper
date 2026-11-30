@@ -152,7 +152,7 @@ fn on_linux_a_hook_copy_writes_to_the_data_folder_it_sits_in() {
     fs::copy(env!("CARGO_BIN_EXE_plotkeeper-hook"), &copy).unwrap();
     for xdg_data_home in [None, Some(home.join("desktop-data"))] {
         let mut cmd = std::process::Command::new(&copy);
-        cmd.env("HOME", &home);
+        cmd.env("HOME", &home).env("USERPROFILE", &home);
         match &xdg_data_home {
             Some(dir) => cmd.env("XDG_DATA_HOME", dir),
             None => cmd.env_remove("XDG_DATA_HOME"),

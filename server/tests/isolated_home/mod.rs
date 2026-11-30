@@ -15,6 +15,7 @@ pub(crate) fn set() {
         // it starts a thread; `get_or_init` runs this once per process.
         unsafe {
             std::env::set_var("HOME", home.path());
+            std::env::set_var("USERPROFILE", home.path());
             std::env::remove_var("XDG_DATA_HOME");
             std::env::remove_var("XDG_CACHE_HOME");
         }

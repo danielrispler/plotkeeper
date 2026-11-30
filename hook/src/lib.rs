@@ -5,11 +5,8 @@ pub mod rollout;
 pub mod sys;
 
 use std::{
-    env,
-    ffi::OsStr,
-    fs,
+    env, fs,
     io::{self, BufRead, BufReader},
-    os::unix::ffi::OsStrExt,
     path::{Path, PathBuf},
     process::{self, Command, Stdio},
     sync::{
@@ -26,7 +23,7 @@ use std::{
 pub fn data_dir(home: &Path) -> PathBuf {
     #[cfg(target_os = "macos")]
     let base = home.join("Library/Application Support");
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
     let base = xdg_base(home, "XDG_DATA_HOME", ".local/share");
     base.join(DATA_FOLDER)
 }
@@ -37,14 +34,14 @@ pub fn data_dir(home: &Path) -> PathBuf {
 pub fn runs_dir(home: &Path) -> PathBuf {
     #[cfg(target_os = "macos")]
     let base = home.join("Library/Caches");
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
     let base = xdg_base(home, "XDG_CACHE_HOME", ".cache");
     base.join(DATA_FOLDER).join("runs")
 }
 
 /// An XDG base folder: the variable `var` when it holds an absolute path, else `home/fallback`. The XDG Base Directory
 /// spec ignores an empty or relative value.
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
 fn xdg_base(home: &Path, var: &str, fallback: &str) -> PathBuf {
     match env::var_os(var).map(PathBuf::from) {
         Some(dir) if dir.is_absolute() => dir,
@@ -58,7 +55,7 @@ const DATA_FOLDER: &str = "plotkeeper";
 /// `bin/` (`<data>/bin/<name>`, see [`bin_dir`]), so it writes where the `plotkeeper` that copied it reads, whatever
 /// `XDG_DATA_HOME` its agent was started with (#510, "Folders"); else [`data_dir`]. On macOS, always [`data_dir`].
 pub fn hook_data_dir(home: &Path) -> PathBuf {
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
     if let Some(data) = env::current_exe().ok().as_deref().and_then(copy_data_dir) {
         return data;
     }
@@ -67,14 +64,14 @@ pub fn hook_data_dir(home: &Path) -> PathBuf {
 
 /// The data folder `exe` is a hook binary's copy in, when its path is `<data>/bin/<name>` with `<data>` named for
 /// plotkeeper and `<name>` one of [`HOOK_BINARIES`].
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
 fn copy_data_dir(exe: &Path) -> Option<PathBuf> {
     let name = exe.file_name()?;
     let bin = exe.parent()?;
     let data = bin.parent()?;
     let copy = HOOK_BINARIES
         .iter()
-        .any(|binary| name == OsStr::new(binary))
+        .any(|binary| name == std::ffi::OsStr::new(binary))
         && bin.file_name()? == "bin"
         && data.file_name()? == DATA_FOLDER;
     copy.then(|| data.to_path_buf())
@@ -609,7 +606,7 @@ fn untracked_within(root: &Path, files: usize, bytes: u64) -> Result<(), String>
     // Read on a thread, so the deadline holds even while git prints nothing.
     let (paths, listed) = mpsc::channel();
     thread::spawn(move || {
-        for path in BufReader::new(stdout).split(b'\0').map_while(Result::ok) {
+        for path in utf8_paths(BufReader::new(stdout)) {
             if paths.send(path).is_err() {
                 break;
             }
@@ -630,7 +627,7 @@ fn untracked_within(root: &Path, files: usize, bytes: u64) -> Result<(), String>
             Err(RecvTimeoutError::Timeout) => continue,
         };
         count += 1;
-        size += fs::symlink_metadata(root.join(OsStr::from_bytes(&path))).map_or(0, |m| m.len());
+        size += fs::symlink_metadata(root.join(&path)).map_or(0, |m| m.len());
         if count > files {
             break Some(format!("more than {files} untracked files"));
         }
@@ -650,6 +647,15 @@ fn untracked_within(root: &Path, files: usize, bytes: u64) -> Result<(), String>
         .success()
         .then_some(())
         .ok_or_else(|| "git ls-files failed".into())
+}
+
+/// The names in `git ls-files -z` output, as text. A name that is not UTF-8 is skipped, so it counts for nothing and
+/// costs nothing: `git` gives a name as bytes, and only Unix can turn those into a path without text.
+fn utf8_paths(listing: impl BufRead) -> impl Iterator<Item = String> {
+    listing
+        .split(b'\0')
+        .map_while(Result::ok)
+        .filter_map(|name| String::from_utf8(name).ok())
 }
 
 /// The hook's `git` in `folder`, with `index` as its index when given. It takes no optional locks,
@@ -1681,7 +1687,7 @@ pub fn inspect(pid: u32) -> Option<(String, u32)> {
 pub fn inspect(pid: u32) -> Option<(String, u32)> {
     let (name, parent) = parse_stat(&fs::read_to_string(format!("/proc/{pid}/stat")).ok()?)?;
     let command = match fs::read_link(format!("/proc/{pid}/exe")) {
-        Ok(exe) if exe.file_name() == Some(OsStr::new("busybox")) => name,
+        Ok(exe) if exe.file_name() == Some(std::ffi::OsStr::new("busybox")) => name,
         // A binary replaced while it runs reads as "<path> (deleted)".
         Ok(exe) => {
             let exe = exe.to_string_lossy();
@@ -1707,7 +1713,20 @@ fn parse_stat(stat: &str) -> Option<(String, u32)> {
 mod tests {
     use std::path::Path;
 
-    use super::{INTERRUPTED, Turn, command};
+    use super::{INTERRUPTED, Turn, command, utf8_paths};
+
+    /// `git ls-files -z` output is read as UTF-8 names; a name that is not UTF-8 is skipped, not a panic.
+    #[test]
+    fn a_listing_gives_its_utf8_names_and_skips_the_others() {
+        for (listing, names) in [
+            (&b"a.txt\0dir/b c.rs\0"[..], vec!["a.txt", "dir/b c.rs"]),
+            (b"caf\xc3\xa9.txt\0", vec!["café.txt"]),
+            (b"ok\0bad\xff\xfe\0also ok\0", vec!["ok", "also ok"]),
+            (b"", vec![]),
+        ] {
+            assert_eq!(utf8_paths(listing).collect::<Vec<_>>(), names);
+        }
+    }
 
     /// A name with spaces and parentheses, as Cursor's renamed hosts have, still ends at the last `)`.
     #[cfg(target_os = "linux")]

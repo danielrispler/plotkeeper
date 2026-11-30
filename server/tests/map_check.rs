@@ -53,6 +53,7 @@ fn run(binary: &Path, args: &[&str]) -> Output {
     let home = tempfile::tempdir().unwrap();
     Command::new(binary)
         .env("HOME", home.path())
+        .env("USERPROFILE", home.path())
         .env("PATH", "/usr/bin:/bin")
         .args(args)
         .output()

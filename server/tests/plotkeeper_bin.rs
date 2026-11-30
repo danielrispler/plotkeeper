@@ -22,6 +22,7 @@ fn plotkeeper_in(home: &std::path::Path, folder: &std::path::Path) -> Child {
     Command::new(env!("CARGO_BIN_EXE_plotkeeper"))
         .current_dir(folder)
         .env("HOME", home)
+        .env("USERPROFILE", home)
         .env("PATH", "/usr/bin:/bin")
         .stdin(Stdio::null())
         .env("PLOTKEEPER_NO_BROWSER", "1")
@@ -98,6 +99,7 @@ fn version_is_the_npm_packages() {
     let out = Command::new(env!("CARGO_BIN_EXE_plotkeeper"))
         .arg("--version")
         .env("HOME", home.path())
+        .env("USERPROFILE", home.path())
         .output()
         .unwrap();
     assert!(out.status.success(), "{out:?}");
@@ -124,6 +126,7 @@ fn second_start_against(running: serde_json::Value) -> std::process::Output {
     let out = Command::new(env!("CARGO_BIN_EXE_plotkeeper"))
         .current_dir(home.path())
         .env("HOME", home.path())
+        .env("USERPROFILE", home.path())
         .env("PLOTKEEPER_NO_BROWSER", "1")
         .output()
         .unwrap();
@@ -177,6 +180,7 @@ fn a_second_start_while_the_first_has_no_address_says_it_may_be_waiting_for_an_a
     let out = Command::new(env!("CARGO_BIN_EXE_plotkeeper"))
         .current_dir(home.path())
         .env("HOME", home.path())
+        .env("USERPROFILE", home.path())
         .env("PLOTKEEPER_NO_BROWSER", "1")
         .output()
         .unwrap();
