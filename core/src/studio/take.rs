@@ -39,6 +39,12 @@ impl Studio {
         if event.session_id != own_id {
             self.rows.insert(own_id.clone(), event.session_id.clone());
         }
+        if let Some(turn) = event.happened.iter().find_map(|h| match h {
+            Happened::RoundExtracted(turn) => Some(turn),
+            _ => None,
+        }) {
+            return self.take_round(&event.session_id, turn, event.studio_received_ms, replay);
+        }
         if self.take_mark(&event) {
             return Vec::new();
         }
@@ -105,6 +111,27 @@ impl Studio {
         outputs
     }
 
+    /// Takes a round's line at `at` (spec #967, "Needs you for an extracted round"): it opens its block on session
+    /// `session_id` while the turn it names is the session's latest, which a live line that newly makes the session
+    /// need Daniel tells the shell.
+    fn take_round(&mut self, session_id: &str, turn: &str, at: u64, replay: bool) -> Vec<Output> {
+        let Some(session) = self.sessions.get_mut(session_id) else {
+            return Vec::new();
+        };
+        let before = session.state;
+        if !session.ask_round(turn, at) {
+            return Vec::new();
+        }
+        session.settle_state();
+        let newly = before != State::NeedsYou && session.state == State::NeedsYou;
+        if replay || !newly {
+            return Vec::new();
+        }
+        vec![Output::QuestionsInReply {
+            session_id: session_id.into(),
+        }]
+    }
+
     /// Takes a rename, a prompt's name or a delete, which each name a known session and are none
     /// of its events. Returns whether the event was one.
     fn take_mark(&mut self, event: &Event) -> bool {
@@ -124,17 +151,6 @@ impl Studio {
             if let Some(session) = self.sessions.get_mut(&event.session_id) {
                 session.prompt_name = Some(name.trim().to_owned()).filter(|n| !n.is_empty());
                 session.name_after = None;
-            }
-            return true;
-        }
-        if let Some(turn) = event.happened.iter().find_map(|h| match h {
-            Happened::RoundExtracted(turn) => Some(turn),
-            _ => None,
-        }) {
-            if let Some(session) = self.sessions.get_mut(&event.session_id)
-                && session.ask_round(turn, event.studio_received_ms)
-            {
-                session.settle_state();
             }
             return true;
         }
