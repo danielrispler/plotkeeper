@@ -58,8 +58,18 @@ body[data-layout="focus"] .list { visibility: hidden; }
 .top { grid-column: 1 / -1; display: flex; align-items: center; gap: var(--sp-5); padding: 0 var(--sp-5) 0 var(--sp-6);
        white-space: nowrap; overflow: hidden; }
 .bar-project { font-size: var(--size-small); font-weight: 600; color: var(--fg); overflow: hidden; text-overflow: ellipsis; }
-/* The top bar's items never shrink (danielrispler/plotkeeper#127). The spacer takes the rest. */
+/* The top bar's buttons never shrink (danielrispler/plotkeeper#127), and its text gives way to them (#1047): the project name, the install
+   hint's sentence, the connection line and the port line (cut text, `cut()` in dom.ts) shrink to nothing and end in "…", so every button stays inside the window. The
+   spacer takes the rest. The connection line gives way last: while it shows it quiets the notice line's unreachable error (#1046), so it is
+   the one message that must stay readable. The other text shrinks first, each to nothing, before it does; in a phone-width window the bar's
+   gaps tighten, so it keeps "Lost connection…" beside the buttons. */
 .top > :not(.sp):not(.menu) { flex: none; }
+.top > :is(.bar-project, #port-line), #install-hint > .cut { flex: 0 1000 auto; min-width: 0; }
+.top > #connection { flex: 0 1 auto; min-width: 0; }
+@media (max-width: 30em) { .top { gap: var(--sp-3); } }
+/* The install hint's line gives its sentence and buttons to the bar as items of their own, so the sentence shrinks and the buttons do not. */
+#install-hint:not([hidden]) { display: contents; }
+.connection.cut, #port-line.cut, #install-hint > .cut { overflow: hidden; text-overflow: ellipsis; }
 .top .sp { flex: 1; }
 .top .menu[popover] { top: var(--bar); right: var(--sp-5); left: auto; width: max-content; max-width: calc(100vw - 2 * var(--sp-5)); }
 .top .menu .chip { text-align: start; }
@@ -404,7 +414,11 @@ h1 { margin: 0 0 var(--sp-4); }
                    background: none; }
 .choices li .btn:hover:not(:disabled, [aria-disabled="true"]) { background: var(--hover); }
 .answer-buttons { display: flex; flex-wrap: wrap; gap: var(--sp-4); }
-.decision .description { color: var(--muted); }
+.decision .description { color: var(--muted); margin: var(--sp-2) 0 0; }
+/* A permission's command is shown whole (#1049): a block that keeps its line breaks and wraps anywhere. In the dock it stops at about
+   twelve lines and scrolls on its own, so Allow and Deny stay under it; the history's entry approves nothing and has no cap. */
+.decision code, .decisions li > code { display: block; white-space: pre-wrap; overflow-wrap: anywhere; text-overflow: clip; margin: var(--sp-2) 0 0; padding: var(--sp-2) var(--sp-3); }
+.decision code { max-height: 12lh; overflow-y: auto; }
 /* A plan's three answers (#892): "Approve · auto mode" leads, and Change… opens a box for what to change, which grows with its
    words between three lines and ten. */
 :is(.question, .plan-bar) .primary:not([aria-disabled="true"]) { background: var(--selected); }
@@ -585,7 +599,14 @@ h1 { margin: 0 0 var(--sp-4); }
 /* Workspaces (danielrispler/Falinks#576): a clicked workspace's actions, under its row. */
 /* The questions of rename and close (danielrispler/Falinks#469). */
 .ask { background: var(--surface); color: var(--fg); border: 0; border-radius: var(--radius); box-shadow: var(--shadow);
-       padding: var(--sp-5); width: var(--popover); }
+       padding: var(--sp-5); width: var(--popover); overflow-wrap: anywhere; overflow: auto; overscroll-behavior: contain; box-sizing: border-box; }
+/* A long name (#1049): the dialog keeps its maximum height, its text scrolls inside it and its buttons stay in view under it. */
+.ask[open] { display: flex; flex-direction: column; }
+.ask > form { display: flex; flex-direction: column; min-height: 0; }
+.ask > form > p { min-height: 0; overflow: auto; }
+.ask > form > :is(.ask-buttons, .ask-title, label) { flex: none; }
+.ask .ask-note:empty { display: none; }
+.ask .ask-note { margin: var(--sp-3) 0 0; font-size: var(--size-small); color: var(--muted); }
 /* A backdrop honours overscroll-behavior only as a scroll container, hence overflow hidden: a scroll over it never reaches the page. */
 .ask::backdrop { background: var(--backdrop); overflow: hidden; overscroll-behavior: contain; }
 .ask p { margin: 0 0 var(--sp-4); }

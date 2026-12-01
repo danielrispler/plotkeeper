@@ -1,6 +1,6 @@
 // The Map view: its states, fog and marks, the camera, broken laws, the scrubbed history, the base and its projects.
 
-import type { Ci, MapDraft, MapDraftState, MapReviewItem, MapScan, MapState } from "../../ui/types.ts";
+import type { Ci, MapDraft, MapDraftState, MapReviewItem, MapScan, MapState, Session } from "../../ui/types.ts";
 import { base, type Fixture } from "./base.ts";
 import { planWaiting } from "./rail-fixtures.ts";
 import { at, briefOf, busyPlace, busySessions, confirmFirst, mapBrief, mapFile, mapOpened, mapScanOf, mapState, openBrief, pairFile, panelChecks, session, step, storySteps, subagent, withSaved } from "./fixtures-shared.ts";
@@ -624,6 +624,9 @@ const badgeSessions = () => {
   });
   return [...sessions, session("s8", "#410 · Reading review", "your_turn", { unseen: true, turns: touched("Reviewed how the core reads a turn", "core/lib.rs", "understanding/u.rs") })];
 };
+// `sessions` with session `id` started on a new turn that has changed no file yet, so its badges go.
+const emptyTurn = (sessions: Session[], id: string) =>
+  sessions.map((s) => (s.id === id ? { ...s, turns: [...s.turns, { started_at: Date.now(), ended_at: null, prompt: "", id: null, message: null, checks: [], listed: [], files: null }] } : s));
 const badgeFixture = (check: string, done: string): Fixture => {
   const sessions = badgeSessions();
   const f = mapOpened(`
@@ -644,8 +647,10 @@ const badgeFixture = (check: string, done: string): Fixture => {
 
 // A badge with the Needs-you accent and its open list (#562): real presses, as a mouse and keys give them. The badge's press opens the list
 // beside it and never the sheet; a row's press opens its story; Esc, a click outside and a zoom close it; the shot ends with Core's list open.
-export const mapBadgeList = (): Fixture =>
-  badgeFixture(`
+export const mapBadgeList = (): Fixture => {
+  const sessions = badgeSessions();
+  const daemon = session("s9", "#420 · Terminal resize", "running", { turns: [{ started_at: Date.now() - 600e3, ended_at: null, prompt: "", id: null, message: null, checks: [], listed: [], files: { files: [{ root: "/w/plotkeeper", path: "daemon/pty.rs", from: null, added: 3, removed: 1, agent: null }], merged: 0 } }] });
+  const f = badgeFixture(`
       const sent = [];
       const fetched = window.fetch;
       window.fetch = (url, init) => {
@@ -715,6 +720,37 @@ export const mapBadgeList = (): Fixture =>
       if (badge("core").getAttribute("aria-expanded") !== "false" || badge("shell").getAttribute("aria-expanded") !== "true") log("snap:fail a list opened over another left expanded: core " + badge("core").getAttribute("aria-expanded") + ", shell " + badge("shell").getAttribute("aria-expanded"));
       await __snapKey("Escape");
       await wait(60);
+      // A list open from the keyboard whose badge goes away (its session starts a turn that has changed no file yet) closes, and the
+      // keyboard lands on its part's button, never on the page's body (#1045).
+      const focusName = () => document.activeElement === document.body ? "the body" : document.activeElement?.className + " " + document.activeElement?.closest(".plate")?.dataset.id;
+      badge("shell").focus();
+      await __snapKey("Enter");
+      await wait(60);
+      if (!list.contains(document.activeElement)) log("snap:fail Enter on Shell's badge left the keyboard on " + focusName());
+      __snapEmit("sessions", ${JSON.stringify(emptyTurn(sessions, "s1"))});
+      await wait(250);
+      if (badge("shell") || listOpen()) log("snap:fail Shell's badge or its list stayed once its session's turn changed no file");
+      if (document.activeElement !== document.querySelector("#map .plate[data-id=shell] .plate-open")) log("snap:fail with Shell's badge gone the keyboard is on " + focusName());
+      __snapEmit("sessions", ${JSON.stringify(sessions)});
+      await wait(250);
+      if (badge("shell")?.textContent !== "1") log("snap:fail Shell's badge did not come back: " + badge("shell")?.textContent);
+      // The same for a closed zone's badge: a session on the daemon gives Terminals a badge, and once it goes the keyboard is on the zone's
+      // sheet button.
+      const terminals = () => document.querySelector("#map .plate.zone[data-id=terminals]");
+      __snapEmit("sessions", ${JSON.stringify([...sessions, daemon])});
+      await wait(250);
+      const zoneBadge = terminals()?.querySelector(".session-badge");
+      if (zoneBadge?.textContent !== "1") log("snap:fail Terminals' badge: " + zoneBadge?.outerHTML);
+      zoneBadge?.focus();
+      await __snapKey("Enter");
+      await wait(60);
+      if (!list.contains(document.activeElement)) log("snap:fail Enter on Terminals' badge left the keyboard on " + focusName());
+      __snapEmit("sessions", ${JSON.stringify(emptyTurn([...sessions, daemon], "s9"))});
+      await wait(250);
+      if (terminals()?.querySelector(".session-badge") || listOpen()) log("snap:fail Terminals' badge or its list stayed once its session's turn changed no file");
+      if (document.activeElement !== terminals()?.querySelector(".plate-open")) log("snap:fail with Terminals' badge gone the keyboard is on " + focusName());
+      __snapEmit("sessions", ${JSON.stringify(sessions)});
+      await wait(250);
       // A row's press opens its story and closes the list, never the sheet.
       await __snapClick(badge("core"));
       await wait(60);
@@ -727,7 +763,15 @@ export const mapBadgeList = (): Fixture =>
       await wait(150);
       await __snapClick(badge("core"));
       await wait(60);
-      if (!listOpen()) log("snap:fail the list did not open again");`, "badge list ok");
+      if (!listOpen()) log("snap:fail the list did not open again");
+      // The keyboard ends on the list's first row, whose hint would open over Core once the script is done: the shot is of the list alone.
+      document.activeElement?.blur();`, "badge list ok");
+  // Daemon and Workbench, where no session works until the daemon's comes, sit in Terminals, closed.
+  const file = JSON.parse(mapFile);
+  file.zones = [{ id: "terminals", name: "Terminals", caption: "Terminals, git and worktrees", purpose: "Owns the terminals and the repositories they work in." }];
+  for (const part of file.parts as { id: string; zone?: string }[]) if (part.id === "daemon" || part.id === "workbench") part.zone = "terminals";
+  return { ...f, map_state: mapState({ source: JSON.stringify(file) }), map_place: { ...badgePlace(), "daemon/pty.rs": ["daemon"] }, budget: 9000 };
+};
 
 // The spotlight's view (#562): hovering #311's row spotlights it. Its chip replaces the badge on Core, Window and Shell, with its line on Core alone (a tie of
 // one file each goes to reading order); Understanding's badge dims and Hook's Needs-you one stays full. The shot keeps the hover.
@@ -2244,6 +2288,21 @@ export const mapSwitchSavesViews = (): Fixture =>
       await wait(700);
       const saved = calls.filter(([command]) => command === "map_save_view").map(([, args]) => args.project).sort().join();
       if (saved !== "/w/falinks,/w/plotkeeper") log("snap:fail the views saved were of " + JSON.stringify(saved));`);
+/**
+ * A badge list open from the keyboard when another project shows (#1045): the list closes, and the keyboard is left alone, never put on
+ * the new map's plate of the same id.
+ */
+export const mapBadgeSwitch = (): Fixture =>
+  switching(`
+      const list = document.getElementById("map-badge-list");
+      document.querySelector("#map .plate[data-id=core] .session-badge")?.focus();
+      await __snapKey("Enter");
+      await wait(60);
+      if (!list.contains(document.activeElement)) return log("snap:fail Enter on Core's badge left the keyboard on " + document.activeElement?.className);
+      await open("/w/falinks");
+      await wait(300);
+      if (list.matches(":popover-open")) log("snap:fail the list stayed open over falinks");
+      if (document.activeElement?.closest("#map .plate")) log("snap:fail the switch put the keyboard on falinks' " + document.activeElement.closest("#map .plate").dataset.id);`, { realKeys: true });
 /** A gone folder's empty state: the window's focus asks nothing about it. */
 export const mapGoneFocus = (): Fixture =>
   switching(`

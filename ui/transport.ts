@@ -4,6 +4,9 @@
 
 import type { Command } from "./types.js";
 
+/** What a command rejects with when plotkeeper cannot be reached (#1046): the one message for it, which the notice line reads. */
+export const UNREACHABLE = "plotkeeper is not reachable";
+
 // The seam: commands, events and log lines. Its global keeps the name the Tauri shell gave it (#332 archived the shell), since the node
 // tests stand in for it under that name; only this file and `dom.ts`'s one reader name it.
 type Seam = {
@@ -38,7 +41,10 @@ export class CommandError extends Error {
 
 // The reply as JSON; a refusal rejects with a `CommandError` whose message is its reason, as a command's `Err` was.
 async function post(command: Command | "log" | "page_focus", args: unknown): Promise<unknown> {
-  const response = await fetch(`/api/${command}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(args ?? {}) });
+  // `fetch` rejects only when no reply came (plotkeeper is down); an HTTP refusal is a reply and keeps its reason.
+  const response = await fetch(`/api/${command}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(args ?? {}) }).catch(() => {
+    throw new CommandError(UNREACHABLE);
+  });
   const body: unknown = await response.json().catch(() => null);
   if (!response.ok) throw new CommandError(typeof body === "string" ? body : `${command}: ${response.status}`);
   return body;
@@ -88,4 +94,5 @@ export function transport(): Seam {
   };
 }
 
-window.__TAURI__ ??= transport();
+// A test's page that imports the notice line may have no window.
+if (globalThis.window) window.__TAURI__ ??= transport();

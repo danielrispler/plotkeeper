@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { fakeDocument } from "./dom.mjs";
 
 globalThis.document = fakeDocument();
-const { expectedLine, paintPreFlight, preFlightNodes, preFlightRows, settle } = await import("../../dist/map-pre-flight.js");
+const { expectedLine, issuesOf, paintPreFlight, preFlightNodes, preFlightRows, settle } = await import("../../dist/map-pre-flight.js");
 const { windowBinding } = await import("../../dist/keys.js");
 const { initial } = await import("../../dist/settings.js");
 
@@ -172,4 +172,20 @@ test("the overlay opened again draws its status region empty before its words", 
   assert.equal(region().text, "", "the region opened again is empty");
   await later();
   assert.equal(region().text, "No prediction: the writer is not set. Pick the parts by hand.");
+});
+
+test("issues that could not be read say so with the reason, and the text box and Pick parts by hand stay", async () => {
+  const calls = [];
+  const issues = await issuesOf(Promise.reject(new Error("gh: not logged in to github.com\nrun gh auth login")));
+  assert.deepEqual(issues, { failed: "gh: not logged in to github.com" }, "the reason's first line");
+  const nodes = /** @type {any[]} */ (preFlightNodes({ kind: "start", issues }, doc, state, acts(calls)));
+  const said = texts(nodes);
+  assert.match(said, /Couldn't read the open issues: gh: not logged in to github.com/);
+  assert.doesNotMatch(said, /No open issues/);
+  const [field] = nodes.flatMap((node) => node.find("textarea"));
+  assert.ok(field, "the free text is a text field");
+  field.value = "Make it faster";
+  button(nodes, "Predict").listeners.click();
+  button(nodes, "Pick parts by hand").listeners.click();
+  assert.deepEqual(calls, [["predict", null, "Make it faster"], ["byHand"]]);
 });

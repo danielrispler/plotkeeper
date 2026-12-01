@@ -7,7 +7,7 @@
 
 import { modelLine, reports } from "./capabilities.js";
 import { logo, logoKey, noContextNote } from "./logos.js";
-import { age, code, cut, element, failure, glyphOnly, hint, invoke, keepOnly, keyed, patch, pressable, prose, revealsOnOpen, stamp, text, unhint, unseenWords } from "./dom.js";
+import { age, availability, code, cut, element, failure, glyphOnly, hint, invoke, isUnavailable, keepOnly, keyed, patch, pressable, prose, revealsOnOpen, stamp, text, unhint, unseenWords } from "./dom.js";
 import { askAnchor, asked, openAsk } from "./ask.js";
 import { askFor, openDecisions, timedOut, timedOutPlans } from "./answer.js";
 import { rendered, renderedInline } from "./markdown.js";
@@ -967,14 +967,36 @@ function panelOf(session: Session): HTMLElement {
   });
 }
 
+/** The longest session name, in characters: the server's cap (`NAME_LIMIT`, #1048). */
+const NAME_LIMIT = 200;
+// `name` trimmed as the server's `str::trim` trims it, of Unicode White_Space: JavaScript's `trim` keeps U+0085 and drops U+FEFF, which
+// the server does the other way round, so a name the server takes would be refused here, or one it refuses sent.
+const trimmed = (name: string) => name.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, "");
+
 // Rename (danielrispler/Falinks#469): the row's name, kept in the event log. An empty name gives the row its folder's again.
 function askName(session: Session) {
   const dialog = element("rename-dialog", HTMLDialogElement);
   const field = element("rename-field", HTMLInputElement);
+  const save = element("rename-dialog-save");
+  const note = element("rename-note");
+  // The cap counts characters as the server does, Unicode scalar values: the field has no `maxlength`, which counts UTF-16 units (#1049).
+  const check = () => {
+    const over = [...trimmed(field.value)].length > NAME_LIMIT;
+    // Always on the page and filled or emptied, so its polite live region announces the limit as it is passed.
+    note.textContent = over ? `Names are at most ${NAME_LIMIT} characters.` : "";
+    availability(save, "Save this name (↩)", over ? `Names are at most ${NAME_LIMIT} characters` : null);
+  };
+  field.oninput = check;
+  // Enter in the field and a press on Save both submit the form; an unavailable Save submits nothing.
+  const form = element("rename-form", HTMLFormElement);
+  form.onsubmit = (event) => {
+    if (isUnavailable(save) && (event.submitter === null || event.submitter === save)) event.preventDefault();
+  };
   field.value = session.name ?? "";
+  check();
   dialog.onclose = async () => {
     if (dialog.returnValue !== "rename") return;
-    await invoke("rename", { id: session.id, name: field.value.trim() }).catch(failure("rename", "error"));
+    await invoke("rename", { id: session.id, name: trimmed(field.value) }).catch(failure("rename", "error"));
   };
   dialog.returnValue = "";
   dialog.showModal();
