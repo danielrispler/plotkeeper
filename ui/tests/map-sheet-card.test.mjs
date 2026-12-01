@@ -337,7 +337,7 @@ test("Laws: those on its parts, on links inside it and on links out of it, in th
     { name: "broken", laws: [law("a", "store", "check")], ci: broken, groups: [["Store", ["a"]]], value: "✕ 1 · 1 tested", red: "A law's test failed on main: Store" },
     { name: "broken on a past commit", laws: [law("a", "store", "check")], ci: broken, scrub: { commit: "abc" }, groups: [["Store", ["a"]]], value: "1 · 1 tested" },
     { name: "broken only elsewhere", laws: [law("a", "core", "check")], ci: { ...broken, parts: ["writer"] }, groups: [["Core", ["a"]]], value: "1 · 1 tested" },
-    { name: "none", laws: [], groups: [], value: "None", empty: "No law on its parts or links" },
+    { name: "none", laws: [], groups: [], value: "None", empty: "No laws on this zone" },
   ];
   for (const { name, laws, ci = null, scrub = null, groups, value, red, empty } of rows) {
     const card = zoneCard(zview({ laws, ci, scrub }));

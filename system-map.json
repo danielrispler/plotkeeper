@@ -253,8 +253,8 @@
       "text": "Replaying the log never rewrites, replaces or deletes a stored card, summary or answer." },
     { "id": "writer-has-no-tools", "on": "understanding", "backing": "check",
       "text": "A change is untrusted text: the writer has no tools where it can turn them off (Claude; Copilot's allow-list naming no tool, with its built-in MCP servers off, checked in wave 1's trial), else it runs read-only (Codex's read-only sandbox, Cursor's ask mode) or as locked as its flags allow (agy's sandboxed terminal, with no slash commands or skills), always in an empty folder." },
-    { "id": "colour-only-for-needs-you", "on": "window", "backing": "trust",
-      "text": "Loud colour is only for what needs you and for a broken law." }
+    { "id": "colour-for-needs-you-and-failure", "on": "window", "backing": "trust",
+      "text": "Loud colour is for what needs you and for a failure (a broken law, a failed check), outside the session list, where only what needs you has colour." }
   ],
   "flows": [
     { "id": "turn-writing", "name": "Turn writing",

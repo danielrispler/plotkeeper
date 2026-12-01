@@ -65,3 +65,41 @@ test("the base button's hover is the selected fill and its press the pressed one
   assert.match(css, /^\.btn:hover:not\([^)]*\) \{ background: var\(--selected\); \}$/m);
   assert.match(css, /^\.btn:active:not\([^)]*\) \{ background: var\(--pressed\); \}$/m);
 });
+
+// Spec #1035, "The design system": z-index only through the scale, no spacing token as a radius, one voice in the words.
+const stripped = () => read("style.css").replace(/\/\*[\s\S]*?\*\//g, "");
+
+test("z-index is only ever a --z-* token", () => {
+  const offending = stripped().split("\n").filter((line) => /z-index\s*:/.test(line))
+    .flatMap((line) => [...line.matchAll(/z-index\s*:\s*([^;}]*)/g)].map((m) => m[1].trim()))
+    .filter((value) => !/^var\(--z-[a-z0-9-]+\)$/.test(value));
+  assert.deepEqual(offending, []);
+  const tokens = read("tokens.css");
+  for (const name of ["--z-panel", "--z-sheet", "--z-brief", "--z-overlay", "--z-micro-world"]) assert.match(tokens, new RegExp(`${name}:`));
+});
+
+test("a radius is a radius token, never a spacing one", () => {
+  const offending = stripped().split("\n").filter((line) => /radius\s*:[^;}]*var\(--(sp-\d|mark|hair|halo)\)/.test(line));
+  assert.deepEqual(offending, []);
+});
+
+// shortcut: a string-literal scan, not a parse; a visible string is one that opens with a capital and holds the word, so class names and
+// selectors (lower-case or starting with ".") are left out.
+test("visible strings say \"could not\", never \"couldn't\", and \"part\", never \"plate\"", () => {
+  const found = scripts.flatMap((name) => read(name).replace(/\/\*[\s\S]*?\*\//g, "").split("\n").flatMap((line, i) =>
+    line.trim().startsWith("//") ? [] : [...line.matchAll(/"((?:[^"\\]|\\.)*)"|`((?:[^`\\]|\\.)*)`/g)].map((m) => [`${name}:${i + 1}`, m[1] ?? m[2]])))
+    .filter(([, literal]) => /couldn['’]t/i.test(literal) || /^[A-Z].*\bplates?\b/.test(literal));
+  assert.deepEqual(found, []);
+  assert.deepEqual(read("index.html").match(/(?:>|title="|aria-label=")[^<">]*(couldn['’]t|\bplates?\b)[^<"]*/gi) ?? [], []);
+});
+
+test("✕ is only the failed-check mark", () => {
+  const using = scripts.filter((name) => /✕/.test(read(name).replace(/\/\*[\s\S]*?\*\//g, "").split("\n").filter((l) => !l.trim().startsWith("//")).join("\n")));
+  // A failed check in the story, a law's failed test on main and a zone's broken laws; the close button is "×".
+  assert.deepEqual(using.sort(), ["map-sheet.ts", "map-zone-sheet.ts", "story.ts"]);
+});
+
+test("failure red is the --failed token, and the old name is gone", () => {
+  assert.match(read("tokens.css"), /--failed:/);
+  assert.doesNotMatch(read("tokens.css") + read("style.css"), /--conflict/);
+});

@@ -371,7 +371,7 @@ function fileLine(context: Context, label: string, files: Placed[]): HTMLElement
 function lawElement(context: Context, law: Law, named: boolean): HTMLElement {
   const backing = law.backing === "check" ? "checked" : "trusted";
   const node = callout(`Law on ${partName(context, law.on)} · ${backing}`, text("p", law.text), named ? "plan-law named" : "plan-law");
-  if (named) node.querySelector(".ct")?.append(" · ", text("span", "named in the plan", "named-badge"));
+  if (named) node.querySelector(".ct")?.append(" · ", text("span", "named in the plan", "tag light"));
   return node;
 }
 

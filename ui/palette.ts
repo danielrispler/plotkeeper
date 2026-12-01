@@ -25,6 +25,7 @@ export function showPalette(entries: Entry[], run: (binding: Binding) => void) {
   const form = document.createElement("form");
   form.className = "new-task";
   const field = Object.assign(document.createElement("input"), { name: "action", autocomplete: "off", placeholder: "Run an action…", spellcheck: false });
+  field.classList.add("field");
   field.setAttribute("aria-label", "Run an action");
   const rows = document.createElement("div");
   rows.id = "palette-rows";

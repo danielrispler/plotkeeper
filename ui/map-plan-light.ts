@@ -1,5 +1,5 @@
 // The plan's light on the map (spec #892, "The planned marks on the map"; ticket #900), beside the brief's (`map-brief-light.ts`) and in
-// its light, never a colour of its own (law `colour-only-for-needs-you`). It reads the plan view's plan and step (`studio.plan`, sent as
+// its light, never a colour of its own (law `colour-for-needs-you-and-failure`). It reads the plan view's plan and step (`studio.plan`, sent as
 // the window's `plan` event): the current step's parts lit with the brief's ring and the links between them, the plan's other parts
 // dashed, every other plate's body dimmed; each planned part carries its steps' numbers and "+N new", rolled up onto a closed zone as a
 // footprint is. The session's footprint brackets, badges and fog stay as they are on every plate. A hovered step number previews its

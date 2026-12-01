@@ -1,6 +1,6 @@
 /* The tokens (danielrispler/Falinks#566): every size, spacing step, colour and motion the window uses. style.css uses only
    these; `ui/tests/frame.test.mjs` greps it for raw values. The start is the danielrispler/Falinks#463 pick, mockup C; the
-   frame, fills and edges follow herdr's derived greys. Colour only for "needs you" (danielrispler/Falinks#565, decision 1). */
+   frame, fills and edges follow herdr's derived greys. Colour is for "needs you" (amber) and for "failed" (red); the session list keeps "needs you" alone (danielrispler/Falinks#565, decision 1, reopened by spec #1035). */
 :root {
   /* Colour. The frame (top bar, list, rail) is darkest; the terminal is the stage, a step lighter; the
      surfaces hold cards and pop-overs. */
@@ -13,10 +13,15 @@
   /* At least 3:1 on every surface (#455): a field's border and a scrollbar's thumb. */
   --field-edge: #ffffff60; --thumb: #ffffff60;
   --needs-you: #ff8f5e; --needs-you-bg: #3a2318; --needs-you-line: #6b3a24;
-  --conflict: #ff6b6b;
-  --shadow: 0 8px 24px #0008; --shadow-start: -8px 0 24px #0008; --backdrop: #0008;
+  --failed: #ff6b6b;
+  --shadow: 0 8px 24px #0008; --float: inset 0 0 0 var(--hair) var(--edge), 0 8px 24px #0008; --shadow-start: -8px 0 24px #0008; --backdrop: #0008;
 
-  /* Type: five sizes. */
+  /* Stacking, lowest first, in the order Esc peels the map's layers (`layerOrder`, map-model.ts) reversed: what is on top closes first.
+     --z-raise and --z-behind order a box among its siblings. */
+  --z-behind-2: -2; --z-behind: -1; --z-raise: 1; --z-raise-2: 2;
+  --z-map: 2; --z-list: 3; --z-tray: 3; --z-panel: 4; --z-sheet: 5; --z-brief: 6; --z-overlay: 7; --z-micro-world: 8; --z-list-over: 9; --z-skip: 10;
+
+  /* Type: six sizes, xs to title; a title is --size-large, and --size-title is the PR brief's headline. */
   --font: -apple-system, system-ui, "SF Pro Text", "Helvetica Neue", sans-serif;
   --mono: ui-monospace, "SF Mono", Menlo, monospace;
   --size-xs: 11.5px; --size-small: 12.5px; --size: 14px; --size-read: 15.5px; --size-large: 16.5px; --size-title: 22px;
@@ -28,11 +33,11 @@
 
   /* Lines, radii and motion. */
   --hair: 1px; --mark: 2px; --halo: 3px;
-  --radius-small: 4px; --radius: 6px; --radius-pane: 10px;
+  --radius-small: 4px; --radius: 6px; --radius-pane: 10px; --radius-fog: 24px;
   --motion: 120ms ease-out; --spin: 900ms;
 
   /* The window's parts (Treatment C's frame, #386). The list's and the strip's widths are layout.ts's too; the rail's is the left panel's. */
-  --list: 252px; --strip: 56px; --rail: 380px; --bar: 34px;
+  --state-word: 9ch; --list: 252px; --strip: 56px; --rail: 380px; --bar: 34px;
   --strip-button: calc(var(--strip) - var(--sp-2)); --dot: 6px; --glyph: 10px;
   /* A row's fold and delete: the button, a 24×24 target (#462), and its icon. */
   --control: 24px; --icon: 14px;
@@ -63,7 +68,7 @@
   --inset: 22px; --panel-wide: 780px; --panel-slide: 12px; --glass-in: 350ms; --glass-ease: cubic-bezier(.2,.7,.2,1);
   /* The plan view (#899, B3 of spec #892's prototype): the column of step numbers, each number's ring, the step's title, and the width of a
      Files line's part name, and the left panel's width while it shows. It lights in the brief's own light, never a colour of its own. */
-  --plan-panel: 500px; --plan-rail: 44px; --plan-num: 26px; --plan-num-gap: 18px; --plan-ring: 1.5px; --plan-title: 17px; --plan-part: 110px;
+  --plan-panel: 500px; --plan-rail: 44px; --plan-num: 26px; --plan-num-gap: 18px; --plan-ring: 1.5px; --plan-part: 110px;
   /* The plan's light on the map (#900), in the brief's cream light: a planned part's dashed outline, a lit link, and a step's badge. */
   --plan-dash: color-mix(in srgb, var(--brief-light) 50%, transparent); --plan-link: color-mix(in srgb, var(--brief-light) 80%, transparent); --plan-badge: 17px;
   /* The catch-up card (#449): its text's 56ch measure at reading size plus its padding, a share of the map's height above which its step

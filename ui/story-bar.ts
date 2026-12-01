@@ -122,7 +122,7 @@ export function storyBar(about: StoryAbout, gist?: string): Bar {
 function explainBack(model: Model, gist: string): HTMLElement {
   const box = text("div", "", "bar-explain");
   const field = document.createElement("input");
-  field.className = "bar-line";
+  field.className = "field bar-line";
   field.type = "text";
   field.maxLength = LINE_MAX;
   field.name = "explain-back";

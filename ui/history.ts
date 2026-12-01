@@ -37,6 +37,7 @@ let query = "";
 export function drawHistory(box: HTMLElement, sessions: Session[]) {
   box.classList.add("history");
   const search = document.createElement("input");
+  search.classList.add("field");
   search.type = "search";
   search.name = "history-search";
   search.autocomplete = "off";
@@ -49,7 +50,7 @@ export function drawHistory(box: HTMLElement, sessions: Session[]) {
     drawHistory(box, studio.listed);
   };
   const rows = historyRows(sessions, query);
-  const empty = statusLine("empty", query.trim() ? "No ended session matches." : "No ended sessions.");
+  const empty = statusLine("empty", query.trim() ? "No ended session matches" : "No ended sessions");
   empty.dataset.key = "none";
   patch(box, [
     search,

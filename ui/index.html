@@ -151,7 +151,7 @@
       <div class="map-stage">
         <div id="map-body" class="map-body"></div>
         <!-- The PR brief (#339): over the foot of the map body while one plays; `map-brief.ts` fills it. -->
-        <section id="map-brief" class="map-brief" aria-label="PR brief" hidden></section>
+        <section id="map-brief" class="map-brief glass" aria-label="PR brief" hidden></section>
         <!-- The pre-flight (#394): an overlay over the map in the glass, a region (it is not modal, spec #1035), the first layer Esc closes; `map-pre-flight.ts` fills it. -->
         <section id="map-pre-flight" class="map-pre-flight glass" aria-label="Pre-flight" hidden></section>
         <!-- A micro-world (#399): its checked page in a sandboxed frame, in a wide overlay in the glass, the first layer Esc closes; `micro-world.ts` fills it. -->
@@ -199,7 +199,7 @@
     <form method="dialog">
       <h2 id="rename-heading" class="ask-title">Rename session</h2>
       <label for="rename-field">Name this session</label>
-      <input id="rename-field" name="session-name" autocomplete="off" spellcheck="false" autofocus>
+      <input id="rename-field" class="field" name="session-name" autocomplete="off" spellcheck="false" autofocus>
       <!-- The default button comes first, so Enter in the field renames. -->
       <div class="ask-buttons"><button id="rename-dialog-save" type="submit" class="btn" value="rename">Rename</button><button id="rename-dialog-cancel" type="submit" class="btn" value="cancel">Cancel</button></div>
     </form>

@@ -158,7 +158,7 @@ function lawsFold(view: MapView, zone: Zone, parts: Part[]): Fold {
   }
   const broken = view.scrub ? [] : parts.filter((part) => brokenParts(view.state.ci).has(part.id));
   const glance = total ? `${total} · ${tested} tested` : "None";
-  const laws = fold(zoneFolds, "laws", broken.length ? `✕ ${glance}` : glance, false, total ? [...groups.values()].map((found) => found.group) : [statusLine("empty", "No law on its parts or links")]);
+  const laws = fold(zoneFolds, "laws", broken.length ? `✕ ${glance}` : glance, false, total ? [...groups.values()].map((found) => found.group) : [statusLine("empty", "No laws on this zone")]);
   if (broken.length) {
     laws.value.classList.add("broken");
     // The summary's own hint says it; a hint on the value inside it would nest two.

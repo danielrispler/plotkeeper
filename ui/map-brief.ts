@@ -413,7 +413,7 @@ function figureNode(shapes: Shape[], fig: BriefFigure) {
 
 const lawTag = (view: MapView, step: BriefStep) => {
   const law = step.law ? view.doc.laws.find((l) => l.id === step.law) : undefined;
-  return law ? text("span", law.backing === "check" ? "law · backed by a check" : "law · on trust", "brief-tag") : null;
+  return law ? text("span", law.backing === "check" ? "law · backed by a check" : "law · on trust", "tag") : null;
 };
 
 // A step's body (#446): the writer may wrap a phrase in <b>...</b>. Each paired span becomes a bold element and every other run plain
@@ -572,7 +572,7 @@ function alsoInto(view: MapView, node: HTMLElement, groups: AlsoRow[]) {
       const item = text("li", "");
       item.append(pathLink(view.project, file.path, { head: at, said }));
       if (file.laws.length) item.append(" ", text("span", `@law: ${file.laws.join(", ")}`, "brief-also-law"));
-      if (file.ignored) item.append(" ", text("span", "ignored", "brief-tag"));
+      if (file.ignored) item.append(" ", text("span", "ignored", "tag"));
       files.append(item);
     }
     row.append(files);

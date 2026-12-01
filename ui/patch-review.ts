@@ -290,7 +290,7 @@ export function confirmNodes(draft: NewLaw | null, parts: { id: string; name: st
   if (!draft) return [text("p", "Drafting the law…", "brief-quiet guard-drafting"), cancel];
   const box = text("div", "", "guard-confirm");
   if (line) box.append(text("p", `The writer could not draft one: ${line}. Write the law yourself.`, "brief-quiet"));
-  const part = text("select", "", "guard-part");
+  const part = text("select", "", "field guard-part");
   for (const each of parts) {
     const option = text("option", each.name, "");
     option.value = each.id;
@@ -299,13 +299,13 @@ export function confirmNodes(draft: NewLaw | null, parts: { id: string; name: st
   part.value = draft.on;
   part.name = "law-part";
   part.setAttribute("aria-label", "The part the law is on");
-  const id = text("input", "", "guard-id");
+  const id = text("input", "", "field guard-id");
   id.value = draft.id;
   id.name = "law-id";
   id.autocomplete = "off";
   id.spellcheck = false;
   id.setAttribute("aria-label", "The law's id");
-  const sentence = text("textarea", "", "guard-sentence");
+  const sentence = text("textarea", "", "field guard-sentence");
   sentence.value = draft.text;
   sentence.name = "law-sentence";
   sentence.autocomplete = "off";

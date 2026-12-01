@@ -288,7 +288,7 @@ const planScript = `${planViewChecks}
   if (view.querySelector(".plan-bar .change")?.checkVisibility()) log("snap:fail the Change box is open before Change…");
   if (!view.querySelector(".plan-files .editor-link")) log("snap:fail no file opens in the editor");
   if (!view.querySelector(".plan-new")?.textContent.endsWith("new")) log("snap:fail no new file tagged new");
-  if (!view.querySelector(".plan-law.named .named-badge")) log("snap:fail no law named in the plan");
+  if (!view.querySelector(".plan-law.named .tag.light")) log("snap:fail no law named in the plan");
   log("plan view: " + [...view.querySelectorAll(".plan-section > .label")].map((l) => l.textContent).join(" | "));`;
 // #892, story 7: a watched permission of the same session, while its plan waits, docks above the plan view, its answers pressable.
 const permissionAsk: Ask = { nonce: "n3", hook_event_name: "PermissionRequest", tool_name: "Bash", agent_id: null, tool_input: { command: "npm run check", description: "Run the checks" }, asked_ms: Date.now() - MIN };
@@ -775,7 +775,7 @@ const roundBarScript = (want: string, why: string) => `${roundChecks}
   log("bar: " + bar().join(" | ") + " — " + status());`;
 const roundPartialScript = `${fullChecks}
   const notice = inCard(".round-notice");
-  if (!notice?.startsWith("1 question couldn't be checked against the message")) log("snap:fail the partial notice is " + notice);
+  if (!notice?.startsWith("1 question could not be checked against the message")) log("snap:fail the partial notice is " + notice);
   if (bar().join("|") !== "Copy & Jump|Send in Herdr (main)|Accept all (off)") log("snap:fail the bar is " + bar().join(", "));
   log("partial: " + notice);`;
 const roundExtractingScript = `${roundChecks}
@@ -785,7 +785,7 @@ const roundExtractingScript = `${roundChecks}
   if (view.querySelector(".plan-steps")) log("snap:fail a stepper while the questions are read");
   log("extracting: " + folds.join(" | "));`;
 const roundFailedScript = `${roundChecks}
-  if (said(".round-notice") !== "The questions couldn't be read: The writer's reply wasn't JSON") log("snap:fail the reason is " + said(".round-notice"));
+  if (said(".round-notice") !== "The questions could not be read: The writer's reply wasn't JSON") log("snap:fail the reason is " + said(".round-notice"));
   const jump = [...view.querySelectorAll(".plan-bar button")].map((b) => b.textContent);
   if (jump.join() !== "Open in Ghostty") log("snap:fail the failed bar holds " + jump.join(", "));`;
 const roundCopiedScript = `${roundChecks}
@@ -1184,7 +1184,7 @@ export const railFixtures = {
   }),
   railRoundBusy: () => ({ ...grilling({ guard: { passes: false, reason: "The agent is busy" } }), snapScript: roundBarScript("Copy & Jump (main)|Send in Herdr (off)|Accept all", "Send is off: The agent is busy") }),
   railRoundJump: () => ({ ...grilling({ terminal: ghosttyTerminal }), snapScript: roundBarScript("Copy & Jump (main)|Accept all", "Waiting for your answers") }),
-  railRoundCopy: () => ({ ...grilling({ terminal: unknownTerminal }), snapScript: roundBarScript("Copy reply (main)|Accept all", "No Jump: plotkeeper doesn't know this session's terminal") }),
+  railRoundCopy: () => ({ ...grilling({ terminal: unknownTerminal }), snapScript: roundBarScript("Copy reply (main)|Accept all", "No jump: plotkeeper doesn't know this session's terminal") }),
   railRoundExtracting: () => ({ ...grilling({ state: "your_turn", terminal: ghosttyTerminal, round: grillRound({ status: "extracting", questions: [] }) }), snapScript: roundExtractingScript }),
   railRoundFailed: () => ({
     ...grilling({ state: "your_turn", terminal: ghosttyTerminal, round: { ...grillRound({ questions: [] }), status: "failed", reason: "The writer's reply wasn't JSON" } }),

@@ -81,7 +81,7 @@ const keyErrors: Partial<Record<WriterKind, string>> = {};
 export const briefsWritten = () => list?.briefs ?? true;
 
 function select(id: string, title: string, options: { value: string; label: string; disabled?: boolean }[], value: string, change: (value: string) => void) {
-  const node = document.createElement("select");
+  const node = text("select", "", "field");
   node.id = id;
   node.name = id;
   hint(node, title);
@@ -175,7 +175,7 @@ function keyRow(panel: HTMLElement, hooks: Hooks, known: Writers): HTMLElement[]
   const set = keySet(known);
   const state = text("p", keyLine(known), "writer-hint");
   state.id = "writer-key-state";
-  const input = document.createElement("input");
+  const input = text("input", "", "field");
   input.id = "writer-key";
   input.name = "anthropic-api-key";
   input.type = "password";
@@ -245,7 +245,7 @@ function keyError(words: string, id: string, fields: HTMLElement[]): HTMLElement
 
 // The OpenAI-compatible writer's model: any id its endpoint serves, typed, with the listed ones offered.
 function modelInput(models: string[]): HTMLElement {
-  const input = document.createElement("input");
+  const input = text("input", "", "field");
   input.id = "writer-model";
   input.name = "writer-model";
   hint(input, "The model the endpoint serves, such as gpt-6-luna on OpenAI or llama3.2 on a local Ollama");
@@ -276,7 +276,7 @@ function openaiRow(panel: HTMLElement, hooks: Hooks, known: Writers): HTMLElemen
   const found = known.writers.some((w) => w.kind === "openai" && w.found);
   const state = text("p", keyLine(known, "openai"), "writer-hint");
   state.id = "writer-openai-state";
-  const base = document.createElement("input");
+  const base = text("input", "", "field");
   base.id = "writer-base-url";
   base.name = "openai-base-url";
   base.type = "url";
@@ -286,7 +286,7 @@ function openaiRow(panel: HTMLElement, hooks: Hooks, known: Writers): HTMLElemen
   base.placeholder = `e.g. ${OPENAI_URL}…`;
   base.setAttribute("aria-label", "Base URL");
   hint(base, "The API's base URL, such as https://openrouter.ai/api/v1 or http://localhost:11434/v1 for Ollama; empty: OpenAI's own");
-  const input = document.createElement("input");
+  const input = text("input", "", "field");
   input.id = "writer-openai-key";
   input.name = "openai-api-key";
   input.type = "password";

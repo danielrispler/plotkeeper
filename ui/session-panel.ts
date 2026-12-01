@@ -448,7 +448,7 @@ function subagents(input: PanelInput, agents: Subagent[]): HTMLElement {
   for (const agent of agents) {
     const status = agent.ended_at === null ? `running · ${age(agent.started_at, input.now)}` : agent.failed ? `✗ ${agent.status}` : "✓ done";
     const button = keyed(pressable(text("button", "", "since-sub"), null, () => input.select(agent.id)), `since-sub ${input.session.id} ${agent.id}`);
-    button.append(text("span", agent.name, "since-sub-name"), text("span", status, "panel-k"));
+    button.append(text("span", agent.name, "since-sub-name"), text("span", status, agent.failed ? "panel-k failed" : "panel-k"));
     const item = document.createElement("li");
     item.append(hint(button, `Open ${agent.name}'s own view`, "end"));
     list.append(item);

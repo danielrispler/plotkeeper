@@ -50,7 +50,7 @@ function plateActions(menu: HTMLElement, doc: Doc, scan: MapScan, id: string, ac
   const others = doc.parts.filter((each) => each.id !== id);
   if (others.length) {
     const merge = text("form", "", "map-scan-merge");
-    const pick = text("select", "", "map-scan-pick");
+    const pick = text("select", "", "field map-scan-pick");
     pick.id = "map-scan-merge-into";
     pick.name = "into";
     pick.append(...others.map((other) => Object.assign(text("option", other.name), { value: other.id })));
@@ -397,7 +397,7 @@ function giveSection(doc: Doc, give: LooseArea[], acts: ScanActs): HTMLElement |
     const name = text("code", area.label, "map-scan-name");
     name.setAttribute("translate", "no");
     what.append(name, text("span", `${filesWord(area.files.length)}${area.code ? "" : " · no code"}`, "map-scan-count"));
-    const pick = text("select", "", "map-scan-pick");
+    const pick = text("select", "", "field map-scan-pick");
     pick.id = `map-scan-give-${i}`;
     pick.name = "part";
     pick.dataset.focus = `give ${area.folder}`;
@@ -462,7 +462,7 @@ function adjustBody(state: MapState, doc: Doc, scan: MapScan, acts: ScanActs): N
   const languages = languagesLine(scan.read_languages, scan.unread_languages);
   const foot = text("div", "", "map-scan-foot");
   foot.dataset.key = "scan foot";
-  if (doc.parts.length) foot.append(text("p", "Tip: press a plate on the map to merge or split it.", "map-scan-sub"));
+  if (doc.parts.length) foot.append(text("p", "Tip: press a part on the map to merge or split it.", "map-scan-sub"));
   if (languages) foot.append(text("p", languages, "map-scan-languages"));
   if (foot.childElementCount) nodes.push(foot);
   return nodes;

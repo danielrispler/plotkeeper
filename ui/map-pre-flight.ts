@@ -88,7 +88,7 @@ function statusWords(phase: Phase): string {
 function startNodes(issues: OpenIssue[] | null, act: PreFlightActs): HTMLElement[] {
   const list = text("div", "", "pre-flight-issues");
   if (issues === null) list.append(statusLine("loading", statusWords({ kind: "start", issues })));
-  else if (!issues.length) list.append(statusLine("empty", "No open issues."));
+  else if (!issues.length) list.append(statusLine("empty", "No open issues"));
   else list.append(...issues.map((issue) => button(`#${issue.number} ${issue.title}`, "Predict the parts this issue will cross", () => act.predict(issue.number, ""), "quiet pre-flight-issue")));
   const field = document.createElement("textarea");
   field.className = "pre-flight-text";

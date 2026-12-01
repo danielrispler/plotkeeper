@@ -140,6 +140,7 @@ function askBox(session: string, anchor: Anchor, what: string): HTMLDetailsEleme
       .catch(failure("turn_file_hunk"));
   };
   const field = document.createElement("textarea");
+  field.classList.add("field");
   field.rows = 2;
   field.name = "question";
   field.autocomplete = "off";
@@ -223,6 +224,7 @@ function whyNotBox(session: string, turn: number): HTMLElement {
   const node = document.createElement("div");
   node.className = "ask-why";
   const field = document.createElement("input");
+  field.classList.add("field");
   field.name = "not-touched";
   field.autocomplete = "off";
   field.spellcheck = false;

@@ -124,7 +124,7 @@ function draw() {
   const head = text("div", "", "pr-head");
   head.append(held(at.toggle));
   if (!at.got) {
-    head.append(text("p", `Pull request #${at.number}`, "pr-eyebrow"), text("h2", at.problem ? `PR #${at.number} could not be read` : `Reading PR #${at.number}…`, "pr-title"));
+    head.append(text("p", `PR #${at.number}`, "pr-eyebrow"), text("h2", at.problem ? `PR #${at.number} could not be read` : `Reading PR #${at.number}…`, "pr-title"));
     const nodes = [head, ...(at.problem ? [text("p", at.problem, "pr-quiet")] : [])];
     return patch(at.box, nodes);
   }
@@ -142,8 +142,8 @@ function headerNodes(sections: PrPanelView): HTMLElement[] {
   const meta = text("p", "", "pr-meta");
   const where = text("span", line);
   where.translate = false;
-  meta.append(where, text("span", merged ? "Merged" : "Open", "brief-tag"));
-  return [text("p", `Pull request #${number}`, "pr-eyebrow"), text("h2", title || `PR #${number}`, "pr-title"), meta];
+  meta.append(where, text("span", merged ? "Merged" : "Open", "tag"));
+  return [text("p", `PR #${number}`, "pr-eyebrow"), text("h2", title || `PR #${number}`, "pr-title"), meta];
 }
 
 // A section: its heading, with a note beside it, and its explanation line under it while explanations show.
@@ -272,7 +272,7 @@ function decisionsNodes(sections: PrPanelView, ratify: (() => void) | null): HTM
     const item = text("li", "", "pr-decision");
     const open = ratify && decision.ratify;
     const line = text(open ? "span" : "p", decision.text, "pr-decision-text");
-    if (decision.status) line.append(" ", text("span", decision.status, "brief-tag"));
+    if (decision.status) line.append(" ", text("span", decision.status, "tag"));
     if (open) {
       const button = keyed(pressable(text("button", "", "quiet pr-row pr-decision-open"), null, ratify), `decision-${i}`);
       hint(button, "Accept or overturn it in Ratify, on the map");
@@ -318,7 +318,7 @@ function alsoNodes(at: Shown, sections: PrPanelView, panel: PrPanel): HTMLElemen
       const item = text("li", "");
       item.append(fileLink(at, panel, file.path, "also"));
       if (file.laws.length) item.append(" ", text("span", `@law: ${file.laws.join(", ")}`, "pr-quiet"));
-      if (file.ignored) item.append(" ", text("span", "ignored", "brief-tag"));
+      if (file.ignored) item.append(" ", text("span", "ignored", "tag"));
       list.append(item);
     }
     box.append(head, list);

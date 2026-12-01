@@ -567,7 +567,7 @@ function fillHere(fold: HTMLElement, part: string, live: boolean, explain: boole
   const rows = (session && found ? found.rows : []).map(({ turn, index, number }) => ({
     index,
     number: String(number),
-    headline: (session ? given?.headline(session, index) : null) ?? (turn.prompt.trim().split("\n")[0] || "No Headline"),
+    headline: (session ? given?.headline(session, index) : null) ?? (turn.prompt.trim().split("\n")[0] || "No headline"),
     age: hereAge(turn.ended_at ?? turn.started_at, now),
   }));
   const drawn = JSON.stringify([session?.id ?? null, rows, found?.older, found?.pending, explain]);

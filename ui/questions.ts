@@ -142,6 +142,7 @@ function changeBox(ask: Ask) {
   box.className = "change";
   box.hidden = !kept.open;
   const field = document.createElement("textarea");
+  field.classList.add("field");
   field.name = "change";
   field.autocomplete = "off";
   field.setAttribute("aria-label", "What should Claude change?");
