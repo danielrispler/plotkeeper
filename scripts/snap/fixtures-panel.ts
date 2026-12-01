@@ -1,8 +1,8 @@
 // The map's left panel and a part's sheet beside it.
 
 import type { Fixture } from "./base.ts";
-import { briefOf, busyPlace, busySessions, mapFile, mapOpened, mapState, openBrief, pairFile, panelChecks, session, step, storySteps } from "./fixtures-shared.ts";
-import type { BriefChapter, BriefView, PrPanel, RatifyRow, ReadyPr } from "../../ui/types.ts";
+import { briefOf, busyPlace, busySessions, mapFile, mapOpened, mapState, openBrief, pairFile, panelChecks, session, step, storySteps, subagent } from "./fixtures-shared.ts";
+import type { BriefChapter, BriefView, Check, PrPanel, RatifyRow, ReadyPr, Round, Session, Turn } from "../../ui/types.ts";
 
 /** The part sheet with one law not yet ratified (#343): it says so, with Accept and Overturn. */
 export const mapSheetUnratified = (): Fixture =>
@@ -124,8 +124,8 @@ export const mapFootprint = (): Fixture => {
 };
 // "This session here" (#561): #311's story open beside Core's sheet lists its two turns of the last 7 days that changed Core, newest first,
 // each its number, Headline and age, under the section's explanation; Hook's says no turn changed it. With `older`, #311 also has a turn 9
-// days old, so "Turns older than 7 days aren't listed" shows under the section. Pressing turn 2 unfolds it in the story, flashes its
-// outline and moves the focus to it; the screenshot is that frame. With no story open the section is not there.
+// days old, so "Turns older than 7 days aren't listed" shows under the section. Pressing turn 2 opens its row in the session panel, flashes
+// its outline and moves the focus to it; the screenshot is that frame. With no story open the section is not there.
 export const mapSheetHere = (older: boolean): Fixture => {
   const day = 24 * 3600e3;
   const turn = (ago: number, paths: string[], message: string) => ({
@@ -161,11 +161,11 @@ export const mapSheetHere = (older: boolean): Fixture => {
       await plate("core");
       here().querySelectorAll(".sheet-here-turn")[1].click();
       await wait(100);
-      const feed = document.getElementById("feed");
-      const target = feed.children[${newest} - ${second}];
-      if (!target.classList.contains("flash") || feed.querySelectorAll(".turn.flash").length !== 1) log("snap:fail turn ${second} did not flash, alone");
-      if (target.querySelector(".turn-line")?.getAttribute("aria-expanded") !== "true") log("snap:fail turn ${second} did not unfold");
-      if (document.activeElement !== target.querySelector(".turn-line")) log("snap:fail the focus did not move to turn ${second}");
+      const panelSlot = document.getElementById("session-panel");
+      const target = panelSlot.querySelector('.since-turn[data-turn="${second - 1}"]');
+      if (!target?.classList.contains("flash") || panelSlot.querySelectorAll(".since-turn.flash").length !== 1) log("snap:fail turn ${second} did not flash, alone");
+      if (target?.querySelector(".since-line")?.getAttribute("aria-expanded") !== "true") log("snap:fail turn ${second} did not open");
+      if (document.activeElement !== target?.querySelector(".since-line")) log("snap:fail the focus did not move to turn ${second}");
       // The section open and in view for the screenshot.
       here().open = true;
       await wait(50);
@@ -178,7 +178,7 @@ export const mapSheetHere = (older: boolean): Fixture => {
 };
 // A late placement (#549's final review): #311's story is open beside Hook's sheet when a new turn of it changes hook/late.rs, whose
 // `map_place` answer is held back. While it is pending the section says nothing rather than "No turn of this session changed this part";
-// once it lands the section lists the turn and the newest turn gets its "Show on map", with no other change. The shot is that frame.
+// once it lands the section lists the turn and the session card gets Hook's part row, with no other change. The shot is that frame.
 export const mapLatePlace = (): Fixture => {
   const sessions = busySessions();
   const s1 = sessions[0];
@@ -187,7 +187,7 @@ export const mapLatePlace = (): Fixture => {
       // The section is a fold (#637), its summary its heading.
       const here = () => document.querySelector("#map-sheet .sheet-fold-here");
       const rows = () => [...here().querySelectorAll(".sheet-here-turn")].map((b) => b.querySelector(".sheet-here-number").textContent);
-      const showOnMap = () => document.querySelector("#feed > li.turn .show-on-map");
+      const hookRow = () => [...document.querySelectorAll("#session-panel .card-part .part-name")].some((name) => name.textContent === "Hook");
       await plate("hook");
       await press(row("s1"));
       if (!panelOpen() || !sheetOpen() || here().hidden) return log("snap:fail the story and Hook's section are not both shown");
@@ -206,16 +206,17 @@ export const mapLatePlace = (): Fixture => {
       await wait(300);
       if (here().querySelector("p.empty")) log("snap:fail a pending placement reads as no turn changed Hook");
       if (rows().length) log("snap:fail Hook's section lists rows before the placement came: " + rows());
-      if (showOnMap()) log("snap:fail the newest turn has Show on map before its placement came");
+      if (hookRow()) log("snap:fail the card has Hook's part row before its placement came");
       release();
       await wait(300);
       if (rows().join() !== "2") log("snap:fail the late placement did not reach Hook's section: " + JSON.stringify(rows()) + " " + here().textContent);
-      if (!showOnMap()) log("snap:fail the late placement did not give the newest turn its Show on map");
+      if (!hookRow()) log("snap:fail the late placement did not give the card Hook's part row");
       log("panel ok");`, { sessions });
 };
-// A story's turn on the map (#560): with #311's story open, hovering or focusing a turn lights its parts (a brief's ring, nothing dimmed,
-// no camera move); leaving clears it, and so does a feed draw that swaps its node, while a draw that keeps the node keeps it (spec #661). Its 9-day-old turn says its files aren't shown and lights nothing; a turn with
-// no files lights nothing; the newest has "Show on map"; under a brief nothing lights. It ends on the 2-day-old turn, hovered.
+// A story's turn on the map (#560): with #311's story open in the session panel (#1023), hovering or focusing a turn's row lights its
+// parts (a brief's ring, nothing dimmed, no camera move); leaving clears it, and so does a draw that swaps its row, while a draw that keeps
+// the row keeps it (spec #661). Its 9-day-old turn lights nothing; a turn with no files lights nothing; the card has "Show on map"; under a
+// brief nothing lights. It ends on the 2-day-old turn, hovered.
 export const mapTurnLight = (): Fixture => {
   const day = 24 * 3600e3;
   const turn = (ago: number, paths: (string | [string, string])[], prompt: string) => ({
@@ -226,13 +227,13 @@ export const mapTurnLight = (): Fixture => {
   return mapPanel(`
       const lit = () => [...document.querySelectorAll("#map .plate.turn-lit")].map((p) => p.dataset.id).sort().join();
       const world = () => document.querySelector("#map .map-world").style.transform;
-      const turns = () => [...document.querySelectorAll("#feed > li.turn")];
+      const turns = () => [...document.querySelectorAll("#session-panel .since-turn")];
       const at = (i) => turns()[i];
       const hover = async (node, on = true) => { node.dispatchEvent(new PointerEvent(on ? "pointerenter" : "pointerleave")); await wait(30); };
       await press(row("s1"));
       if (!panelOpen()) return log("snap:fail #311's story did not open");
-      // Its four turns, newest first, then the block of what started in no turn.
-      if (turns().length < 4) return log("snap:fail #311's feed has " + turns().length + " turns, not 4");
+      // Its four turns, newest first: the last five of a session never looked at show as Recent.
+      if (turns().length !== 4) return log("snap:fail #311's panel has " + turns().length + " rows, not 4");
       const camera = world();
       // The 2-day-old turn lights the parts it changed, nothing dims and the camera stays; leaving clears it.
       await hover(at(2));
@@ -245,41 +246,34 @@ export const mapTurnLight = (): Fixture => {
       await hover(at(2), false);
       if (lit() !== "") log("snap:fail the light stayed after the pointer left: " + lit());
       // Keyboard focus lights it too, and moving the focus out clears it.
-      at(2).querySelector(".turn-line").focus();
+      at(2).querySelector(".since-line").focus();
       await wait(30);
       if (lit() !== "core,understanding") log("snap:fail the focused turn lights " + JSON.stringify(lit()));
-      at(2).querySelector(".turn-line").blur();
+      at(2).querySelector(".since-line").blur();
       await wait(30);
       if (lit() !== "") log("snap:fail the light stayed after the focus left: " + lit());
-      // The newest turn lights its parts, its Worker's Shell included, and has "Show on map"; a turn with no files lights nothing.
+      // The newest turn lights its parts, its Worker's Shell included, and the card has "Show on map"; a turn with no files lights nothing.
       await hover(at(0));
       if (lit() !== "core,shell,window") log("snap:fail the newest turn lights " + JSON.stringify(lit()));
       await hover(at(0), false);
-      if (!at(0).querySelector(".show-on-map")) log("snap:fail the newest turn has no Show on map");
+      if (!document.querySelector("#session-panel .card-show")) log("snap:fail the card has no Show on map");
       await hover(at(1));
       if (lit() !== "") log("snap:fail a turn with no files lights " + lit());
       await hover(at(1), false);
-      // The 9-day-old turn, unfolded, says its files aren't shown and lights nothing.
-      at(3).querySelector(".turn-line").click();
-      await wait(100);
-      const old = at(3).querySelector(".turn-old");
-      if (old?.textContent !== "Files older than 7 days aren't shown on the map") log("snap:fail the old turn's line: " + JSON.stringify(old?.textContent));
-      if (at(2).querySelector(".turn-old") || at(0).querySelector(".turn-old")) log("snap:fail a turn within 7 days says its files aren't shown");
+      // The 9-day-old turn lights nothing.
       await hover(at(3));
       if (lit() !== "") log("snap:fail the old turn lights " + lit());
       await hover(at(3), false);
-      at(3).querySelector(".turn-line").click();
-      await wait(100);
-      // A feed draw that keeps the hovered turn keeps its light; one that swaps it, as a new reply does, clears it.
+      // A draw that keeps the hovered row keeps its light; one that swaps it, as new files do, clears it.
       await hover(at(2));
       const hovered = at(2);
       __snapEmit("selected", { session: ${JSON.stringify(sessions[0])}, agent: null });
       await wait(50);
       if (at(2) !== hovered) log("snap:fail a draw of the same story swapped the hovered turn");
       if (lit() !== "core,understanding") log("snap:fail the light went with a draw that kept its turn: " + JSON.stringify(lit()));
-      __snapEmit("selected", { session: ${JSON.stringify({ ...sessions[0], turns: sessions[0].turns.map((t, i) => (i === 1 ? { ...t, message: "Read the understanding again" } : t)) })}, agent: null });
+      __snapEmit("selected", { session: ${JSON.stringify({ ...sessions[0], turns: sessions[0].turns.map((t, i) => (i === 1 && t.files ? { ...t, files: { ...t.files, files: t.files.files.slice(0, 1) } } : t)) })}, agent: null });
       await wait(50);
-      if (at(2) === hovered) log("snap:fail a draw after the turn's reply changed kept its node");
+      if (at(2) === hovered) log("snap:fail a draw after the turn's files changed kept its row");
       if (lit() !== "") log("snap:fail the light stayed after its turn's node was swapped: " + lit());
       // Under a brief, a turn's hover lights nothing.
       ${openBrief()}
@@ -300,9 +294,10 @@ export const mapTurnLight = (): Fixture => {
   });
 };
 /**
- * The story patched in place (spec #661): with #311's story at your turn in the panel, its Headline's Ask box open and the question box
- * focused, a live update (a new step, a later event) keeps every turn, fold and button the node it was, the focus in the question box
- * and the panel's scroll; a real press on "What did this turn change?" right after it lands on that suggestion and asks it.
+ * The story patched in place (spec #661): with #311's story at your turn in the session panel (#1023), its newest row open, the row's Ask
+ * box open and the question box focused, a live update (a new step, a later event) keeps every row, fold and button the node it was, the
+ * focus in the question box and the panel's scroll; a real press on "What did this turn change?" right after it lands on that suggestion
+ * and asks it.
  */
 export const mapPanelPatched = (): Fixture => {
   const ago = (ms: number) => Date.now() - ms;
@@ -313,8 +308,10 @@ export const mapPanelPatched = (): Fixture => {
   return mapPanel(`
       await press(row("s1"));
       if (!panelOpen()) return log("snap:fail #311's story did not open");
-      const box = document.querySelector("#feed .now-turn .ask-about");
-      if (!box) return log("snap:fail the newest turn's Headline has no Ask box");
+      document.querySelector("#session-panel .since-line").click();
+      await wait(100);
+      const box = document.querySelector("#session-panel .since-detail .ask-about");
+      if (!box) return log("snap:fail the newest row has no Ask box");
       box.open = true;
       await wait(200);
       const pick = [...box.querySelectorAll(".ask-suggestions button")].find((b) => b.textContent === "What did this turn change?");
@@ -324,15 +321,15 @@ export const mapPanelPatched = (): Fixture => {
       const scroller = document.getElementById("story");
       scroller.scrollTop = Math.min(40, scroller.scrollHeight - scroller.clientHeight);
       const top = scroller.scrollTop;
-      const nodes = [...document.querySelectorAll("#feed li, #feed details, #feed button")];
+      const nodes = [...document.querySelectorAll("#session-panel li, #session-panel details, #session-panel button")];
       const where = JSON.stringify(pick.getBoundingClientRect());
       const asked = [];
       const fetched = window.fetch;
       window.fetch = (url, init) => (String(url).endsWith("/api/ask_anchor") && asked.push(JSON.parse(init.body).question), fetched(url, init));
       __snapEmit("selected", { session: ${JSON.stringify(later)}, agent: null });
-      const now = [...document.querySelectorAll("#feed li, #feed details, #feed button")];
+      const now = [...document.querySelectorAll("#session-panel li, #session-panel details, #session-panel button")];
       const swapped = nodes.filter((node, i) => node !== now[i]).length;
-      if (swapped || now.length !== nodes.length) log("snap:fail the live update swapped " + swapped + " of the feed's " + nodes.length + " turns, folds and buttons");
+      if (swapped || now.length !== nodes.length) log("snap:fail the live update swapped " + swapped + " of the panel's " + nodes.length + " rows, folds and buttons");
       if (document.activeElement !== field) log("snap:fail the live update took the focus from the question box");
       if (scroller.scrollTop !== top) log("snap:fail the live update moved the story's scroll from " + top + " to " + scroller.scrollTop);
       if (!pick.isConnected || JSON.stringify(pick.getBoundingClientRect()) !== where) log("snap:fail the suggestion moved under the pointer");
@@ -348,8 +345,8 @@ export const mapPanelPatched = (): Fixture => {
   });
 };
 /**
- * A side question stays with its turn (spec #661, Q7): with #311's story at your turn, a press on the newest Headline's "What did this
- * turn change?", then a new turn starts; the turn asked about is a past row, unfolded, and the answer is on screen under it.
+ * A side question stays with its turn (spec #661, Q7): with #311's story at your turn in the session panel (#1023), a press on the newest
+ * row's "What did this turn change?", then a new turn starts; the row asked about stays open under the new one, the answer on screen.
  */
 export const mapPanelAskStays = (): Fixture => {
   const ago = (ms: number) => Date.now() - ms;
@@ -360,8 +357,10 @@ export const mapPanelAskStays = (): Fixture => {
   return mapPanel(`
       await press(row("s1"));
       if (!panelOpen()) return log("snap:fail #311's story did not open");
-      const box = document.querySelector("#feed .now-turn .ask-about");
-      if (!box) return log("snap:fail the newest turn's Headline has no Ask box");
+      document.querySelector('#session-panel .since-turn[data-turn="1"] .since-line').click();
+      await wait(100);
+      const box = document.querySelector('#session-panel .since-turn[data-turn="1"] .ask-about');
+      if (!box) return log("snap:fail the newest row has no Ask box");
       box.open = true;
       await wait(200);
       const pick = [...box.querySelectorAll(".ask-suggestions button")].find((b) => b.textContent === "What did this turn change?");
@@ -370,9 +369,9 @@ export const mapPanelAskStays = (): Fixture => {
       await wait(300);
       __snapEmit("selected", { session: ${JSON.stringify(next)}, agent: null });
       await wait(200);
-      const past = document.querySelector("#feed").children[1];
-      if (!past?.classList.contains("past")) return log("snap:fail the turn asked about is not a past row");
-      if (past.querySelector(".turn-line")?.getAttribute("aria-expanded") !== "true") log("snap:fail the past row asked about is folded");
+      const past = document.querySelector('#session-panel .since-turn[data-turn="1"]');
+      if (document.querySelector("#session-panel .since-turn") === past) return log("snap:fail the new turn is not over the row asked about");
+      if (past?.querySelector(".since-line")?.getAttribute("aria-expanded") !== "true") log("snap:fail the row asked about is folded");
       const reply = past.querySelector(".ask-about .ask-reply");
       if (!reply?.textContent.includes("It changed core/lib.rs.")) return log("snap:fail the past row shows no answer: " + JSON.stringify(reply?.textContent));
       reply.scrollIntoView({ block: "nearest" });
@@ -780,7 +779,8 @@ export const mapPanelBrief = (): Fixture =>
 /**
  * Decisions at the panel's foot (spec #661, Q33): with #311's story long enough to scroll and its decision history folded under the feed,
  * the story scrolled so only its line shows at the panel's foot, opening it scrolls the panel until the opened fold is in view, to the
- * nearest edge. Reduced motion, so the scroll is at once. The Brief is in Context mode's fold at the story's top now (ticket #977).
+ * nearest edge. Reduced motion, so the scroll is at once. The Brief is in Context mode's fold at the story's top now (ticket #977), and
+ * Context mode is the session panel, which has no Decisions fold (#1023): the story here is in Decision mode.
  */
 export const mapPanelBriefFoot = (): Fixture => {
   const ago = (ms: number) => Date.now() - ms;
@@ -788,7 +788,7 @@ export const mapPanelBriefFoot = (): Fixture => {
   const count = 30;
   const turn = (n: number) => ({ started_at: ago((count + 1 - n) * 120e3 + 60e3), ended_at: ago((count + 1 - n) * 120e3), prompt: "Prompt " + n + ": " + long, id: "f" + n, message: "Reply " + n + ". " + long, checks: [], listed: [], files: { files: [], merged: 0 } });
   const turns = Array.from({ length: count }, (_, k) => turn(k + 1));
-  const sessions = busySessions().map((s) => (s.id === "s1" ? { ...s, state: "your_turn" as const, turns, transcript: { ...s.transcript, responses: [turns[count - 1].message] } } : s));
+  const sessions = busySessions().map((s) => (s.id === "s1" ? { ...s, state: "needs_you" as const, turns, transcript: { ...s.transcript, responses: [turns[count - 1].message] } } : s));
   const design = Array.from({ length: 4 }, (_, i) => ({ text: "Design line " + (i + 1) + ": " + long, cite: "f1" }));
   const decisions = [1, 2, 3].map((n) => ({ call: "c" + n, agent: null, tool: "Bash", input: { command: "git push" }, answer: "allow" as const, at: ago(n * 600e3), source: "terminal" as const, mode: null, message: null }));
   return mapPanel(`
@@ -1357,3 +1357,187 @@ const mapPrPanelWritingOf = (stale: boolean): Fixture =>
   });
 export const mapPrPanelWriting = (): Fixture => mapPrPanelWritingOf(false);
 export const mapPrPanelRewriting = (): Fixture => mapPrPanelWritingOf(true);
+
+// ---- The session panel (spec #1019, ticket #1023): the rail's Context mode as a card and a "since you looked" timeline, over the map.
+
+// #1019's session: three turns before the read point, then four rows since it. Turn 5 (index 4) failed a check, and two wake-ups fold
+// under it: its own subagent came back, and a background command. Window, Core and Shell changed since; Shell is new since (◆); Hook changed
+// only before, so it is the fourth part, past the three rows.
+const panelMin = 60e3;
+const panelTurn = (minutes: number, prompt: string, paths: string[], extra: Partial<Turn> = {}): Turn => ({
+  started_at: Date.now() - (minutes + 2) * panelMin, ended_at: Date.now() - minutes * panelMin, prompt, id: `pt${minutes}`, message: null, checks: [], listed: [],
+  files: paths.length ? { files: paths.map((path) => ({ root: "/w/plotkeeper", path, from: null, added: 3, removed: 1, agent: null })) as NonNullable<Turn["files"]>["files"], merged: 0 } : null, ...extra,
+});
+const parserCheck: Check = { suite: "cargo test", worktree: "/w/plotkeeper", foreign: false, status: "failed", retries: 0, runs: [] };
+const panelTurns = (): Turn[] => [
+  panelTurn(90, "Plan the session panel", ["docs/notes.md", "hook/src/main.rs"]),
+  panelTurn(80, "Build the panel's model", ["ui/map.ts"]),
+  panelTurn(70, "Move the read point to the page", ["core/lib.rs"]),
+  panelTurn(50, "Draw the card", ["ui/map.ts", "core/lib.rs"]),
+  panelTurn(40, "Fix the failing parser test", ["core/lib.rs"], { checks: [parserCheck] }),
+  panelTurn(35, "worker Fix the parser returned", ["shell/run.rs"], { wake_up: true }),
+  panelTurn(33, "worker bv498 returned", [], { wake_up: true }),
+  panelTurn(20, "Keep the rows still on hover", ["ui/map.ts"]),
+  panelTurn(5, "Explain what changed since yesterday", []),
+];
+const panelSession = (extra: Partial<Session> = {}): Session =>
+  session("p1", "#1019 · Session panel", "your_turn", {
+    turns: panelTurns(),
+    agents: [{ ...subagent("a1b2c3d4", "Fix the parser"), ended_at: Date.now() - 34 * panelMin, status: "completed", turn: 4 }],
+    identity: { issue: 1019, branch: null, pr: null, worktree: "", name: "#1019 · Session panel" },
+    seen: 9,
+    seen_at_selection: 3,
+    ...extra,
+  });
+// The panel over the map with `s` as the selected story; `check` runs once its row was pressed and the panel drawn.
+const sessionPanel = (s: Session, check: string, extra: Fixture = {}): Fixture => {
+  const sessions = [s, ...busySessions().filter((other) => other.id !== "s1")];
+  return mapPanel(`
+      await press(row("${s.id}"));
+      if (!panelOpen()) return log("snap:fail the story did not open");
+      await wait(200);
+      const panelNode = document.getElementById("session-panel");
+      if (!panelNode?.checkVisibility()) return log("snap:fail no session panel");
+      const texts = (selector) => [...panelNode.querySelectorAll(selector)].map((node) => node.textContent);
+      ${check}
+      checkAll("with the session panel open");
+      log("panel ok");`, {
+    sessions,
+    select: { __by: "id", values: Object.fromEntries(sessions.map((one) => [one.id, { session: one, agent: null }])) },
+    issue_title: { title: "Studio: the session panel says what changed since you looked", url: "https://github.com/danielrispler/plotkeeper/issues/1019" },
+    turn_summary: { __by: "id", values: { pt50: { summary: { summary: "", headline: "Drew the card: its purpose, its state and the parts it touched.", lines: [{ kind: "why", text: "The rows sort by what changed since you looked." }, { kind: "reported", text: "Agent says: the card stays still on hover." }], quiz: null } } } },
+    ...extra,
+  });
+};
+
+/**
+ * Your turn (#1023): the purpose is the issue and its title, the state "Your turn · 5m ago", three part rows (Window, then Shell ◆ new since,
+ * then Core, all changed since) and "+ 1 more part"; "Since you looked · 4" lists turns 9, 8, 5 and 4, turn 5's row folding its two
+ * wake-ups and saying "✗ 1 failed". Hovering a row, then a part row, lights their parts on the map and moves no row: every row's box is
+ * measured before and during each hover, with real pointer moves.
+ */
+export const panelYourTurn = (): Fixture =>
+  sessionPanel(panelSession(), `
+      if (texts(".card-purpose-text").join() !== "#1019 · Studio: the session panel says what changed since you looked") log("snap:fail the purpose reads " + texts(".card-purpose-text"));
+      if (texts(".card-state").join() !== "Your turn · 5m ago") log("snap:fail the state reads " + texts(".card-state"));
+      const parts = [...panelNode.querySelectorAll(".card-part")].map((b) => b.querySelector(".part-dot").textContent + " " + b.querySelector(".part-name").textContent);
+      if (parts.join("|") !== "● Window|◆ Shell|● Core") log("snap:fail the part rows: " + parts.join("|"));
+      if (texts(".card-more").join() !== "+ 1 more part") log("snap:fail the rest of the parts: " + texts(".card-more"));
+      if (!panelNode.querySelector(".part-does.made")) log("snap:fail a part's line is not the files' fallback in italics");
+      if (getComputedStyle(panelNode.querySelector(".part-dot.new")).fontWeight < 600) log("snap:fail the ◆ does not stand out by weight");
+      if (!panelNode.querySelector(".card-show")) log("snap:fail no Show on map");
+      if (texts(".since-lead").join() !== "Since you looked · 4") log("snap:fail the timeline's label: " + texts(".since-lead"));
+      if (texts(".since-turns:not(.earlier) .since-n").join() !== "9,8,5,4") log("snap:fail the rows: " + texts(".since-n"));
+      const failed = panelNode.querySelector('.since-turn[data-turn="4"] .since-fail');
+      if (failed?.textContent !== "✗ 1 failed" || getComputedStyle(failed).fontWeight < 600) log("snap:fail turn 5's failed check: " + failed?.textContent);
+      if (texts(".since-earlier").join().trim() !== "▸ 3 earlier turns") log("snap:fail the earlier turns: " + texts(".since-earlier"));
+      // Hover moves nothing: every row's box before and during a hover of a row, then of a part row.
+      const boxes = () => [...panelNode.querySelectorAll(".since-turn, .card-part, .session-card, .since-earlier")].map((node) => JSON.stringify(node.getBoundingClientRect())).join();
+      const lit = () => [...document.querySelectorAll("#map .plate.turn-lit")].map((p) => p.dataset.id).sort().join();
+      const still = boxes();
+      const turnRow = panelNode.querySelector('.since-turn[data-turn="4"]');
+      await __snapMove(turnRow.querySelector(".since-h"));
+      await wait(100);
+      if (boxes() !== still) log("snap:fail a row's hover moved a row");
+      if (getComputedStyle(turnRow).backgroundColor === "rgba(0, 0, 0, 0)") log("snap:fail the hovered row is not tinted");
+      if (lit() !== "core,shell") log("snap:fail the hovered row lights " + JSON.stringify(lit()));
+      const shell = [...panelNode.querySelectorAll(".card-part")].find((b) => b.querySelector(".part-name").textContent === "Shell");
+      await __snapMove(shell.querySelector(".part-name"));
+      await wait(100);
+      if (boxes() !== still) log("snap:fail a part row's hover moved a row");
+      if (getComputedStyle(shell.querySelector(".part-why")).opacity !== "1") log("snap:fail the hovered part row's why? does not show");
+      if (lit() !== "shell") log("snap:fail the hovered part row lights " + JSON.stringify(lit()));
+      const tip = document.getElementById(shell.getAttribute("interestfor"));
+      if (tip?.dataset.place !== "end") log("snap:fail the part row's hint does not open beside the panel");
+      await __snapMove(document.querySelector("#map .map-canvas"));
+      await wait(100);`, { realPointer: true });
+
+/** An expanded row (#1023): turn 5's detail, once each: what was asked, its files, the failed check, what came back, its subagent and one Ask. */
+export const panelExpanded = (): Fixture =>
+  sessionPanel(panelSession(), `
+      const turnRow = panelNode.querySelector('.since-turn[data-turn="4"]');
+      turnRow.querySelector(".since-line").click();
+      await wait(200);
+      const detail = turnRow.querySelector(".since-detail");
+      if (!detail) return log("snap:fail the row did not open in place");
+      const said = detail.textContent;
+      for (const words of ["You asked Fix the failing parser test", "2 files", "core/lib.rs", "shell/run.rs", "✗ cargo test failed", "Came back 1 background command", "Fix the parser"]) if (!said.includes(words)) log("snap:fail the detail lacks " + JSON.stringify(words));
+      if (detail.querySelectorAll(".ask-about").length !== 1) log("snap:fail the detail has " + detail.querySelectorAll(".ask-about").length + " Asks, not one");
+      if ((said.match(/Fix the parser/g) ?? []).length !== 1) log("snap:fail the subagent is named twice");
+      // The row that has a writer's Headline shows it, and its lines without "Agent says".
+      const card = panelNode.querySelector('.since-turn[data-turn="3"]');
+      if (card.querySelector(".since-h").textContent !== "Drew the card: its purpose, its state and the parts it touched." || card.querySelector(".since-h.made")) log("snap:fail turn 4's line is not its Headline");
+      card.querySelector(".since-line").click();
+      await wait(200);
+      if (texts('.since-turn[data-turn="3"] .since-said li').join("|") !== "The rows sort by what changed since you looked.|the card stays still on hover.") log("snap:fail turn 4's lines: " + texts('.since-turn[data-turn="3"] .since-said li').join("|"));
+      card.querySelector(".since-line").click();
+      await wait(100);`);
+
+/** Caught up (#1023): with no turn since the read point the parts stay, "Since you looked · 0" says so, and the earlier turns, opened in place, are grouped. */
+export const panelCaughtUp = (): Fixture =>
+  sessionPanel(panelSession({ seen_at_selection: 9 }), `
+      if (texts(".since-lead").join() !== "Since you looked · 0" || texts(".since-nothing").join() !== "Nothing new since you looked") log("snap:fail the timeline says " + texts(".since-lead") + " " + texts(".since-nothing"));
+      if (panelNode.querySelectorAll(".card-part").length !== 3 || panelNode.querySelector(".part-dot.new")) log("snap:fail the part rows with nothing new: " + panelNode.querySelectorAll(".card-part").length);
+      const toggle = panelNode.querySelector(".since-earlier");
+      if (toggle?.textContent.trim() !== "▸ 7 earlier turns") return log("snap:fail the earlier turns: " + toggle?.textContent);
+      toggle.click();
+      await wait(200);
+      if (toggle.getAttribute("aria-expanded") !== "true") log("snap:fail the earlier turns did not open");
+      if (texts(".since-turns.earlier .since-n").join() !== "9,8,5,4,3,2,1") log("snap:fail the earlier rows: " + texts(".since-turns.earlier .since-n"));`);
+
+/** Running (#1023): the live turn on top, its line the Intention, its step and its running subagents under it; the state counts them. */
+export const panelRunning = (): Fixture => {
+  const turns = panelTurns();
+  const last = turns.length;
+  const live = panelTurn(0, "Write the snap fixtures", ["ui/map.ts"], { ended_at: null, started_at: Date.now() - 4 * panelMin, id: "live" });
+  const runner = (id: string, name: string): Session["agents"][number] => ({ ...subagent(id, name), started_at: Date.now() - 3 * panelMin, turn: last });
+  const s = panelSession({
+    state: "running",
+    turns: [...turns, live],
+    agents: [...panelSession().agents, runner("r1r1r1r1", "Render the fixtures"), runner("r2r2r2r2", "Check the hover audit")],
+    last_step: { tool: "Bash", detail: "cd /w/plotkeeper && npm run snap -- panelRunning /w/plotkeeper/out.png", command: null },
+    transcript: { ...panelSession().transcript, intention: "Rendering the panel's fixtures to look at each one." },
+  });
+  return sessionPanel(s, `
+      if (!/^Running · 4m · 2 subagents$/.test(texts(".card-state").join())) log("snap:fail the state reads " + texts(".card-state"));
+      const live = panelNode.querySelector(".since-turns .since-turn");
+      if (!live?.classList.contains("live")) return log("snap:fail the live turn is not on top");
+      if (live.querySelector(".since-h").textContent !== "Rendering the panel's fixtures to look at each one.") log("snap:fail the live line: " + live.querySelector(".since-h").textContent);
+      if (!live.querySelector(".since-step")?.textContent.startsWith("Bash · npm run snap")) log("snap:fail the live step: " + live.querySelector(".since-step")?.textContent);
+      const subs = [...live.querySelectorAll(".since-sub .since-sub-name")].map((n) => n.textContent);
+      if (subs.join("|") !== "Render the fixtures|Check the hover audit") log("snap:fail the live subagents: " + subs.join("|"));`);
+};
+
+/**
+ * Needs you (#1023): selected while running, so Context mode is held when the session comes to need Daniel and its round arrives; the card
+ * says "Needs you · 2 questions ↑", ↑ named "Go to the questions", and the round waits in the dock. Its press, the dock's row's own act, is
+ * `session-panel.test.mjs`'s: the shot keeps the card.
+ */
+export const panelNeedsYou = (): Fixture => {
+  const running = panelSession({ state: "running", turns: panelTurns().map((t, i, all) => (i === all.length - 1 ? { ...t, ended_at: null } : t)) });
+  const needs = { ...panelSession(), state: "needs_you" as const, asker: { agent: null, since: Date.now() } };
+  const question = { label: "Q1", question: "Keep the base per session or per window?", title: "Where the base lives", kind: "", dilemma: "", example: "", why: "", added: false, recommendation: null, recommended: null, options: [], terminal: false, dropped: 0 };
+  const round: Round = { session_id: "p1", turn: "pt5", status: "open", questions: [question, { ...question, label: "Q2", question: "Show ◆ on the list too?", title: "◆ in the list" }], accept_all: true, answer: null, copied: null, copied_form: null, added_at: Date.now(), joined: false };
+  return sessionPanel(running, `
+      __snapEmit("sessions", [${JSON.stringify(needs)}]);
+      __snapEmit("selected", { session: ${JSON.stringify(needs)}, agent: null });
+      // The round's turn ended: the store tells the page, which asks for the rounds again.
+      const asked = window.fetch;
+      window.fetch = (url, init) => (String(url).endsWith("/api/rounds") ? Promise.resolve({ ok: true, status: 200, json: async () => [${JSON.stringify(round)}] }) : asked(url, init));
+      __snapEmit("cards", { brief: null, goal: null, answers: [], open: [], design: [], decisions: [], risk_notes: [], decision_notes: [] });
+      await wait(300);
+      if (!document.querySelector("#dock .round-row")?.checkVisibility()) log("snap:fail the round does not wait in the dock");
+      const line = document.querySelector("#session-panel .card-state");
+      if (line?.textContent !== "Needs you · 2 questions ↑") return log("snap:fail the state reads " + line?.textContent);
+      const up = line.querySelector(".card-up");
+      if (up.getAttribute("aria-label") !== "Go to the questions") log("snap:fail ↑ is named " + up.getAttribute("aria-label"));`);
+};
+
+/** An agent with no turn trees (#1023): the timeline only, with no part rows, ◆, why? or Show on map. */
+export const panelNoTrees = (): Fixture => {
+  const agy = { ...panelSession().capabilities, agent: "agy", turn_trees: false };
+  const turns = panelTurns().map((t) => ({ ...t, files: null }));
+  return sessionPanel(panelSession({ capabilities: agy, turns }), `
+      if (panelNode.querySelector(".card-parts, .card-part, .part-why, .part-dot, .card-show")) log("snap:fail an agent with no trees shows parts");
+      if (texts(".since-lead").join() !== "Since you looked · 4") log("snap:fail the timeline's label: " + texts(".since-lead"));`);
+};

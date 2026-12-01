@@ -70,7 +70,7 @@ const spotLines: SummaryLine[] = [
 ];
 const spotPlace = { "ui/map.ts": ["window"], "ui/map-model.ts": ["window"], "ui/map-zone-sheet.ts": ["window"], "server/src/map_diff.rs": ["map-briefs-runs"], "core/lib.rs": ["core"], "hook/src/main.rs": ["hook"], "docs/notes.md": [] };
 
-/** The README's Spotlit session: the whole page on the real map, one session spotlit, its turn's Headline in the rail. */
+/** The README's Spotlit session: the whole page on the real map, one session spotlit, its turn's Headline in the session panel. */
 const readmeSpotlit = (): Fixture => {
   const now = Date.now();
   const turn = (id: string, startedAgo: number, endedAgo: number, ...paths: string[]) => ({
@@ -91,8 +91,13 @@ const readmeSpotlit = (): Fixture => {
   const page = mapBaseOf(`
       const map = document.querySelector("#map .map-canvas");
       if (!map) return log("snap:fail the page did not open on a map");
-      const headline = document.querySelector(".now-turn .headline-text")?.textContent;
-      if (headline?.trim() !== ${JSON.stringify(spotHeadline)}) log("snap:fail the rail's Headline is " + JSON.stringify(headline));
+      // The session panel (#1023): the newest turn's row is its Headline, opened in place to the writer's lines.
+      const newest = document.querySelector('#session-panel .since-turn[data-turn="1"]');
+      const headline = newest?.querySelector(".since-h")?.textContent;
+      if (headline?.trim() !== ${JSON.stringify(spotHeadline)}) log("snap:fail the panel's newest row is " + JSON.stringify(headline));
+      newest?.querySelector(".since-line").click();
+      await wait(200);
+      if (!newest?.querySelector(".since-said")) log("snap:fail the newest row did not open to the writer's lines");
       document.getElementById("fit-map-button").click();
       await wait(300);
       const own = document.querySelector('#groups .session-row[data-key="s1 "]');
@@ -112,7 +117,7 @@ const readmeSpotlit = (): Fixture => {
     map_place: spotPlace,
     turn_summary: { __by: "id", values: Object.fromEntries(["t1", "t2", "t3"].map((id) => [id, { summary: { summary: spotHeadline, headline: spotHeadline, lines: spotLines } }])) },
     select: { __by: "id", values: Object.fromEntries(sessions.map((s) => [s.id, { session: s, agent: null }])) },
-    // Context mode (#977): the session's Goal over its Now line, and its issue as a link in the header.
+    // Context mode, the session panel (#1023): its issue and title as its purpose, which opens the Goal, and the issue as a link in the header.
     cards: { brief: null, goal: "Let a reader close a zone of the map to one plate and open it in place.", answers: [], open: [], design: [], decisions: [], risk_notes: [], decision_notes: [] },
     issue_title: { title: "Map: zones a reader can close and open", url: "https://github.com/danielrispler/plotkeeper/issues/834" },
   });
