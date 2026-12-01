@@ -173,3 +173,17 @@ test("the overlay opened again draws its status region empty before its words", 
   await later();
   assert.equal(region().text, "No prediction: the writer is not set. Pick the parts by hand.");
 });
+
+test("issues that could not be read say so with the reason, and the text box and Pick parts by hand stay", () => {
+  const calls = [];
+  const nodes = /** @type {any[]} */ (preFlightNodes({ kind: "start", issues: { failed: "To get started with GitHub CLI, run: gh auth login" } }, doc, state, acts(calls)));
+  const said = texts(nodes);
+  assert.match(said, /Couldn't read the open issues: To get started with GitHub CLI, run: gh auth login/);
+  assert.doesNotMatch(said, /No open issues/);
+  const [field] = nodes.flatMap((node) => node.find("textarea"));
+  assert.ok(field, "the free text is a text field");
+  field.value = "Make it faster";
+  button(nodes, "Predict").listeners.click();
+  button(nodes, "Pick parts by hand").listeners.click();
+  assert.deepEqual(calls, [["predict", null, "Make it faster"], ["byHand"]]);
+});

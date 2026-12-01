@@ -151,6 +151,24 @@ export const mapPreFlightStatus = (): Fixture =>
     pre_flight_predict: { __delay: 200, value: { __throw: "the writer is not set" } } as never,
     snapDone: "pre-flight status ok",
   });
+/** #1046: issues `gh` could not list read as a failure with its reason, not as "No open issues."; the text box and Pick parts by hand stay. */
+export const mapPreFlightIssuesFailed = (): Fixture =>
+  mapOpened(`
+      document.getElementById("pre-flight-button").click();
+      await wait(600);
+      const box = document.getElementById("map-pre-flight");
+      const words = box.textContent;
+      if (!words.includes("Couldn't read the open issues: gh: not logged in")) log("snap:fail the failure line is missing: " + words);
+      if (words.includes("No open issues")) log("snap:fail a failed read says there are no open issues");
+      const field = box.querySelector("textarea.pre-flight-text");
+      if (!field || field.disabled || field.readOnly) log("snap:fail the text box is missing or not usable");
+      const byHand = [...box.querySelectorAll("button")].find((b) => b.textContent === "Pick parts by hand");
+      if (!byHand || byHand.disabled) return log("snap:fail Pick parts by hand is missing or disabled");
+      log("pre-flight issues failed ok");`, {
+    map_state: mapState(),
+    pre_flight_issues: { __throw: "gh: not logged in" } as never,
+    snapDone: "pre-flight issues failed ok",
+  });
 // Pre-flight's outside press (#666), with a real pointer: the overlay opened on the framed pre-flight, its result, `check` then run.
 const preFlightPressed = (check: string, done: string): Fixture => ({
   ...mapOpened(`

@@ -4,8 +4,10 @@ import assert from "node:assert/strict";
 
 const requests = [];
 let reply = { ok: true, body: null };
+let offline = false;
 // biome-ignore lint/suspicious/useAwait: a stand-in for an async API, so a throw in it rejects as the real one's would
 globalThis.fetch = /** @type {any} */ (async (url, init) => {
+  if (offline) throw new TypeError("Failed to fetch");
   requests.push([url, init.method, JSON.parse(init.body)]);
   return { ok: reply.ok, status: reply.ok ? 200 : 500, json: async () => reply.body };
 });
@@ -53,6 +55,19 @@ test("a refused command rejects with a CommandError carrying the server's reason
     e instanceof CommandError && e instanceof Error && e.message === "not a session id");
   reply = { ok: false, body: null };
   await assert.rejects(seam().core.invoke("rename", { id: "x", name: "y" }), { message: "rename: 500" });
+  reply = { ok: false, body: "To get started with GitHub CLI, run: gh auth login" };
+  await assert.rejects(seam().core.invoke("pre_flight_issues", { project: "p" }), { message: "To get started with GitHub CLI, run: gh auth login" });
+});
+
+// The browser's network failure (plotkeeper is down) is plain words, not "Failed to fetch".
+test("a fetch that rejects makes the command reject with a CommandError saying plotkeeper is not reachable", async () => {
+  const { CommandError } = await import("../../dist/transport.js");
+  offline = true;
+  try {
+    await assert.rejects(seam().core.invoke("select", { id: "s1" }), (e) => e instanceof CommandError && e.message === "plotkeeper is not reachable");
+  } finally {
+    offline = false;
+  }
 });
 
 test("one event stream carries every event to the listeners of its name, until one is removed", async () => {

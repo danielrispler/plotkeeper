@@ -24,8 +24,16 @@ function add(text: string) {
   return message;
 }
 
-// A line a dismiss removes: an error, or a line for Daniel to act on, such as a late Allow's (`story.ts`).
+/** What the transport says when plotkeeper cannot be reached (#1046). */
+export const UNREACHABLE = "plotkeeper is not reachable";
+
+// Whether the top bar's connection line shows (retrying, or restarted with Reload), which already says plotkeeper is unreachable.
+const connectionShows = () => Boolean(globalThis.document?.getElementById?.("connection")?.textContent);
+
+// A line a dismiss removes: an error, or a line for Daniel to act on, such as a late Allow's (`story.ts`). An unreachable error is not
+// drawn while the connection line says it (#1046); it is still logged by the caller.
 export function showError(message: string) {
+  if (message.includes(UNREACHABLE) && connectionShows()) return;
   const added = add(message);
   if (added) errors.push(added);
 }

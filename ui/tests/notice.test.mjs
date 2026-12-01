@@ -3,9 +3,10 @@ import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 
 const line = { textContent: "", hidden: true };
+const connection = { textContent: "" };
 let present = true;
 // The stand-in page: the notice line alone, and a log that keeps its lines.
-globalThis.document = /** @type {any} */ ({ getElementById: () => (present ? line : null) });
+globalThis.document = /** @type {any} */ ({ getElementById: (id) => (id === "connection" ? connection : present ? line : null) });
 const logged = [];
 globalThis.window = /** @type {any} */ ({ __TAURI__: { log: { warn: async (m) => logged.push(["warn", m]), error: async (m) => logged.push(["error", m]) } } });
 const { showError, dismissNotice, setSettingsErrors, showNotice } = await import("../../dist/notice.js");
@@ -18,6 +19,7 @@ beforeEach(() => {
   dismissNotice();
   line.textContent = "";
   line.hidden = true;
+  connection.textContent = "";
 });
 
 test("a server error shows in the notice line", () => {
@@ -104,4 +106,23 @@ test("an error with no notice element in the page is still sent to the log, and 
   } finally {
     present = true;
   }
+});
+
+test("an unreachable error draws nothing while the connection line shows, and draws without it; another error draws either way", () => {
+  const unreachable = "select: plotkeeper is not reachable";
+  connection.textContent = "Lost connection to plotkeeper — retrying";
+  failure("select", "error")(new Error("plotkeeper is not reachable"));
+  assert.deepEqual(lines(), []);
+  assert.equal(line.hidden, true);
+  assert.deepEqual(logged.at(-1), ["error", "select: plotkeeper is not reachable"]);
+  failure("rename", "error")(new Error("not a session id"));
+  assert.deepEqual(lines(), ["rename: not a session id"]);
+  dismissNotice();
+  connection.textContent = "";
+  failure("select", "error")(new Error("plotkeeper is not reachable"));
+  assert.deepEqual(lines(), [unreachable]);
+  connection.textContent = "plotkeeper restarted — this tab is out of date";
+  dismissNotice();
+  serverError(unreachable);
+  assert.deepEqual(lines(), []);
 });
