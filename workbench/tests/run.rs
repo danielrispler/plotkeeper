@@ -214,7 +214,9 @@ fn a_run_given_up_while_a_helper_holds_its_output_ends_before_its_deadline() {
     // The command exits at once; its helper holds the pipes until it is killed.
     let command = leaving_a_helper(dir.path(), true, LONG, Duration::ZERO);
     let started = Instant::now();
-    let given_up = || started.elapsed() > Duration::from_millis(300);
+    // Given up only once the helper has started, so a slow start cannot end the run before it.
+    let given_up =
+        || helper_pid(&command).is_some() && started.elapsed() > Duration::from_millis(300);
 
     let ended = run_until_unless(&mut Command::new(&command), AMPLE, &given_up);
 
