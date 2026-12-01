@@ -1142,3 +1142,143 @@ const topBar = (): Fixture => ({
 export const topBarPhone = (): Fixture => topBar();
 export const topBarSmall = (): Fixture => topBar();
 export const topBarNarrow = (): Fixture => topBar();
+
+/** The selected session `id` of `list()`, its story open, and `extra` over it. */
+const storyOf = (extra: Partial<Fixture> = {}, name?: string, change: Partial<Session> = {}): Fixture => {
+  const sessions = (list().sessions as Session[]).map((s) => (s.id === "s3" ? { ...s, ...(name !== undefined && { name }), ...change } : s));
+  const own = sessions.find((s) => s.id === "s3") as Session;
+  return { ...list(), sessions, select: { __by: "id", values: Object.fromEntries(sessions.map((s) => [s.id, { session: s, agent: null }])) }, ...extra, selected: { session: own, agent: null } } as Fixture;
+};
+
+/**
+ * A permission's command is shown whole (#1049): in the dock a two-line command, a 300-character one and a 30-line one are blocks inside the
+ * card's width, the two-line one two or more lines tall, the 30-line one capped (about twelve lines) with its own scroll, and Allow under
+ * each box. The decision history's entry for the two-line command keeps its line break, with no height cap.
+ */
+export const permissionCommand = (): Fixture => {
+  const ask = (nonce: string, command: string, description?: string) => ({ nonce, hook_event_name: "PermissionRequest", tool_name: "Bash", agent_id: null, tool_input: { command, description }, asked_ms: Date.now() - 60e3 });
+  const two = 'echo "done"\nrm -rf ~/Documents';
+  const long = "echo " + "a".repeat(295);
+  const many = Array.from({ length: 30 }, (_, n) => "echo line " + (n + 1)).join("\n");
+  const decision = { call: "c9", agent: null, tool: "Bash", input: { command: two }, answer: "allow" as const, at: Date.now() - 600e3, source: "card" as const, mode: null, message: null };
+  return storyOf({
+    watch: [ask("p1", two, "Say it is done"), ask("p2", long), ask("p3", many)],
+    cards: { brief: null, goal: null, answers: [], open: [], design: [], decisions: [decision], risk_notes: [], decision_notes: [] },
+    snapScript: `
+      const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+      await wait(500);
+      const cards = [...document.querySelectorAll("#dock .decision")];
+      if (cards.length !== 3) return log("snap:fail the dock holds " + cards.length + " permission cards");
+      // The lines a text is drawn on: one box per line fragment, the distinct tops of its range's rects.
+      const linesOf = (node) => {
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        return new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size;
+      };
+      const rowHeight = (node) => { const lh = parseFloat(getComputedStyle(node).lineHeight); return Number.isNaN(lh) ? parseFloat(getComputedStyle(node).fontSize) * 1.5 : lh; };
+      cards.forEach((card, i) => {
+        const box = card.querySelector("code");
+        const [c, b] = [card.getBoundingClientRect(), box.getBoundingClientRect()];
+        const allow = [...card.querySelectorAll("button")].find((x) => x.textContent === "Allow").getBoundingClientRect();
+        const lines = linesOf(box);
+        if (b.left < c.left - 0.5 || b.right > c.right + 0.5) log("snap:fail command " + i + " is outside the card: " + [b.left, b.right] + " in " + [c.left, c.right]);
+        if (box.scrollWidth > box.clientWidth + 1) log("snap:fail command " + i + " scrolls sideways");
+        if (allow.top < b.bottom - 0.5) log("snap:fail Allow is not below command " + i);
+        if (i === 0 && lines < 2) log("snap:fail the two-line command is " + lines + " lines tall");
+        if (i === 0 && box.nextElementSibling === null && !card.querySelector(".description")) log("snap:fail the description is missing");
+        if (i === 1 && lines < 2) log("snap:fail the 300-character command is " + lines + " lines tall");
+        if (i === 2) {
+          if (b.height > rowHeight(box) * 14) log("snap:fail the 30-line command is " + b.height + " px tall, not capped");
+          if (box.scrollHeight <= box.clientHeight + 1) log("snap:fail the capped command does not scroll");
+        }
+      });
+      const description = cards[0].querySelector(".description");
+      if (description && description.getBoundingClientRect().top < cards[0].querySelector("code").getBoundingClientRect().bottom - 0.5) log("snap:fail the description is not under the command");
+      const fold = document.getElementById("decisions");
+      if (fold.hidden) return log("snap:fail the decision history is not shown");
+      fold.open = true;
+      await wait(100);
+      const entry = fold.querySelector("li code");
+      if (!entry) return log("snap:fail the history has no command");
+      if (entry.textContent !== ${JSON.stringify(two)}) log("snap:fail the entry's text is " + JSON.stringify(entry.textContent));
+      if (linesOf(entry) < 2) log("snap:fail the history entry lost its line break: " + entry.getBoundingClientRect().height);
+      if (getComputedStyle(entry).maxHeight !== "none") log("snap:fail the history entry is capped: " + getComputedStyle(entry).maxHeight);
+      log("command ok");`,
+    snapDone: "command ok",
+  }, undefined, { state: "needs_you", landed: false });
+};
+
+/**
+ * The rename dialog counts characters as the server does (#1049, #1048): 201 emoji are 201 characters, though 402 UTF-16 units, so Save is
+ * unavailable (`aria-disabled`, never `disabled`) and a note gives the limit; 200 are accepted, and the field has no `maxlength`.
+ */
+export const renameCap = (): Fixture =>
+  storyOf({
+    snapScript: `
+      const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+      await wait(300);
+      document.getElementById("rename").click();
+      const dialog = document.getElementById("rename-dialog");
+      const field = document.getElementById("rename-field");
+      const save = document.getElementById("rename-dialog-save");
+      const note = () => [...dialog.querySelectorAll("p")].find((p) => p.textContent === "Names are at most 200 characters." && p.checkVisibility());
+      const type = async (words) => { field.value = words; field.dispatchEvent(new Event("input", { bubbles: true })); await wait(50); };
+      if (!dialog.open) return log("snap:fail the rename dialog did not open");
+      if (field.hasAttribute("maxlength")) log("snap:fail the field has a maxlength");
+      await type("😀".repeat(201));
+      if (field.value !== "😀".repeat(201)) log("snap:fail the field cut the 201 emoji to " + [...field.value].length);
+      if (save.getAttribute("aria-disabled") !== "true") log("snap:fail Save is available with 201 emoji");
+      if (save.disabled) log("snap:fail Save is disabled, not aria-disabled");
+      if (!note()) log("snap:fail no note with 201 emoji");
+      await type("😀".repeat(200));
+      if (save.hasAttribute("aria-disabled")) log("snap:fail Save is unavailable with 200 emoji");
+      if (note()) log("snap:fail the note shows with 200 emoji");
+      await type("😀".repeat(201));
+      save.click();
+      await wait(100);
+      if (!dialog.open) log("snap:fail a press on the unavailable Save closed the dialog");
+      log("rename ok");`,
+    snapDone: "rename ok",
+  });
+
+/**
+ * A name stored before the cap (#1049): 4,800 characters, a long word among them. The rename and Delete dialogs wrap it and keep inside the
+ * window, their buttons visible, scrolling the name inside the dialog. `…Phone` is drawn at 390x800.
+ */
+const longName = (): Fixture => {
+  const name = ("Long words wrap " + "w".repeat(600) + " ").repeat(7).slice(0, 4800);
+  return storyOf({
+    snapScript: `
+      const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+      await wait(300);
+      const inside = (dialog, what) => {
+        const r = dialog.getBoundingClientRect();
+        if (r.left < -0.5 || r.top < -0.5 || r.right > innerWidth + 0.5 || r.bottom > innerHeight + 0.5) log("snap:fail the " + what + " dialog is outside the window: " + JSON.stringify(r) + " in " + [innerWidth, innerHeight]);
+        if (dialog.scrollWidth > dialog.clientWidth + 1) log("snap:fail the " + what + " dialog scrolls sideways");
+        for (const button of dialog.querySelectorAll(".ask-buttons button")) {
+          const b = button.getBoundingClientRect();
+          if (!button.checkVisibility() || b.bottom > r.bottom + 0.5 || b.right > r.right + 0.5 || b.top < r.top - 0.5) log("snap:fail " + what + "'s " + button.textContent + " is not in view");
+          const at = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+          if (!button.contains(at)) log("snap:fail " + what + "'s " + button.textContent + " is covered");
+        }
+      };
+      document.getElementById("rename").click();
+      const rename = document.getElementById("rename-dialog");
+      await wait(100);
+      if (!rename.open) return log("snap:fail the rename dialog did not open");
+      inside(rename, "rename");
+      rename.close("cancel");
+      document.getElementById("delete").click();
+      const remove = document.getElementById("delete-dialog");
+      await wait(100);
+      if (!remove.open) return log("snap:fail the Delete dialog did not open");
+      inside(remove, "Delete");
+      const said = remove.querySelector("form > p");
+      if (said.scrollHeight <= said.clientHeight + 1) log("snap:fail the Delete dialog's text does not scroll its long name");
+      if (remove.scrollHeight > remove.clientHeight + 1) log("snap:fail the whole Delete dialog scrolls, so its buttons can leave the view");
+      log("long name ok");`,
+    snapDone: "long name ok",
+  }, name);
+};
+export const longNameDialogs = (): Fixture => longName();
+export const longNameDialogsPhone = (): Fixture => longName();
