@@ -15,12 +15,15 @@ import type { Expected, Fog, MapState, OpenIssue, PreFlight } from "./types.js";
 /** A predicted part as the overlay lists it: its name, the texts of its laws on trust, its fog, and its staleness band. */
 export type PreFlightRow = { id: string; name: string; trust: string[]; fog: string | null; stale: string | null };
 
+/** The open issues in the start phase: null while they load, the list, or why they could not be read (#1046). */
+export type Issues = OpenIssue[] | null | { failed: string };
+
 /**
  * What the overlay shows: the inputs (with the open issues, null while they load), the wait for the writer, the hand picker (with why the
  * prediction failed), or the pre-flight framed on the map.
  */
 export type Phase =
-  | { kind: "start"; issues: OpenIssue[] | null }
+  | { kind: "start"; issues: Issues }
   | { kind: "predicting" }
   | { kind: "pick"; why: string | null }
   | { kind: "result"; pre: PreFlight };
@@ -78,15 +81,17 @@ const button = (words: string, title: string, click: () => void, kind = "") => {
 // What the overlay is doing, or why it failed, for `phase`: shown as a line and said in the overlay's status region (#456); none for the
 // rest.
 function statusWords(phase: Phase): string {
+  if (phase.kind === "start" && phase.issues !== null && "failed" in phase.issues) return `Couldn't read the open issues: ${phase.issues.failed}`;
   if (phase.kind === "start" && phase.issues === null) return "Reading the open issues…";
   if (phase.kind === "predicting") return "Asking the writer which parts this will cross…";
   if (phase.kind === "pick" && phase.why) return `No prediction: ${phase.why}. Pick the parts by hand.`;
   return "";
 }
 
-function startNodes(issues: OpenIssue[] | null, act: PreFlightActs): HTMLElement[] {
+function startNodes(issues: Issues, act: PreFlightActs): HTMLElement[] {
   const list = text("div", "", "pre-flight-issues");
   if (issues === null) list.append(text("p", statusWords({ kind: "start", issues }), "empty"));
+  else if ("failed" in issues) list.append(text("p", statusWords({ kind: "start", issues }), "empty"));
   else if (!issues.length) list.append(text("p", "No open issues.", "empty"));
   else list.append(...issues.map((issue) => button(`#${issue.number} ${issue.title}`, "Predict the parts this issue will cross", () => act.predict(issue.number, ""), "quiet pre-flight-issue")));
   const field = document.createElement("textarea");
@@ -259,7 +264,7 @@ export function openPreFlight(fresh = false) {
     })
     .catch((e) => {
       failure("pre_flight_issues")(e);
-      if (phase?.kind === "start" && shownProject() === project) show({ kind: "start", issues: [] });
+      if (phase?.kind === "start" && shownProject() === project) show({ kind: "start", issues: { failed: messageOf(e).split("\n")[0] ?? "" } });
     });
 }
 
