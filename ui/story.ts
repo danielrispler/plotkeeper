@@ -240,20 +240,34 @@ export function showView(selected: Selection | null) {
   drawFeed();
 }
 
-// The read point (#1019, "The read point"): an unseen session is seen once its story has been on screen about 5 s while Daniel pointed at,
-// pressed, scrolled, typed in or focused it (`seen.ts`), never on a glance. One watch per unseen session, so the rail's redraws keep it; it
-// ends when the session is seen or another is selected.
+// The read point (#1019, "The read point"): a session whose turns ended past its read point, in any state (an answer from the dock while it
+// needs Daniel included), is seen once its story has been on screen about 5 s while Daniel pointed at, pressed, scrolled, typed in or
+// focused it (`seen.ts`), never on a glance. One watch per session, so the rail's redraws keep it; it ends when nothing ended is unseen or
+// another is selected. A watch fires once: when its see has settled and a draw still shows ended turns past the read point (the studio
+// refused it, or Daniel marked the session unseen and selected it again), a new watch starts.
 const readAfter = 5000;
-let reading: { session: string; stop: () => void } | null = null;
+let reading: { session: string; stop: () => void; settled: boolean } | null = null;
+// How many of the session's turns have ended: those before the first still running.
+const endedTurns = (turns: Turn[]) => {
+  const running = turns.findIndex((turn) => turn.ended_at === null);
+  return running < 0 ? turns.length : running;
+};
 function watchReading(session: Session | null) {
-  const id = session?.unseen === true ? session.id : null;
-  if (reading !== null && reading.session === id) return;
+  const id = session !== null && endedTurns(session.turns) > session.seen ? session.id : null;
+  if (reading !== null && reading.session === id && !reading.settled) return;
   reading?.stop();
   reading = null;
   if (id === null) return;
   const active = () => document.body.dataset.panel === "story" && studio.selection?.session.id === id;
-  const onSeen = () => void invoke("see_session", { id }).catch(failure("see_session"));
-  reading = { session: id, stop: watchSeen(element("story"), { active, onSeen, interaction: true, after: readAfter }) };
+  const watch = { session: id, stop: () => {}, settled: false };
+  const onSeen = () =>
+    void invoke("see_session", { id })
+      .catch(failure("see_session"))
+      .finally(() => {
+        watch.settled = true;
+      });
+  watch.stop = watchSeen(element("story"), { active, onSeen, interaction: true, after: readAfter });
+  reading = watch;
 }
 
 // The session's permission mode on the rail's line (danielrispler/Falinks#541), never only on hover, as it is a safety
