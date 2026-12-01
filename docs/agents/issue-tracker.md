@@ -114,7 +114,7 @@ gh api --paginate 'repos/danielrispler/plotkeeper/issues/comments?per_page=100' 
 
 ## Merge procedure
 
-Run it only when Daniel explicitly asks to merge a PR (`/ship <n>`); never on your own. `<n>` is the PR, and its branch is `<branch>`. The order protects stacked PRs: retarget before anything is deleted.
+Run it only when Daniel explicitly asks to merge a PR (`/ship-it <n>`); never on your own. `<n>` is the PR, and its branch is `<branch>`. The order protects stacked PRs: retarget before anything is deleted.
 
 1. Wait for this PR's own CI: `gh pr checks <n> --watch` as a background task. A red `snap` job follows the rerun rule in `AGENTS.md`, "Checks".
 2. `gh pr merge <n> --squash`, which keeps the remote branch.
