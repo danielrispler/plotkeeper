@@ -16,20 +16,20 @@ globalThis.document?.addEventListener?.("pointerdown", () => {
 }, true);
 
 // Each overlay's subject (what it shows, null while closed) and what opened it. A map redraw replaces the parts' buttons, so an opener on
-// a part is found again by its part's id.
-type Opener = { node: HTMLElement; plate: string | null };
+// a part or a zone is found again by its owner's id.
+type Opener = { node: HTMLElement; ownerId: string | null };
 const shown = new Map<string, { subject: string; opener: Opener | null }>();
 
 function openerOf(node: HTMLElement): Opener {
-  const plate = node.matches(".plate-open, .session-badge") ? (node.closest<HTMLElement>(".plate[data-id], .zone-frame[data-id]")?.dataset.id ?? null) : null;
-  return { node, plate };
+  const ownerId = node.matches(".plate-open, .session-badge") ? (node.closest<HTMLElement>(".plate[data-id], .zone-frame[data-id]")?.dataset.id ?? null) : null;
+  return { node, ownerId };
 }
 
-function stillThere({ node, plate }: Opener): HTMLElement | null {
+function stillThere({ node, ownerId }: Opener): HTMLElement | null {
   if (node.isConnected) return node;
-  if (plate === null) return null;
+  if (ownerId === null) return null;
   const kind = node.matches(".session-badge") ? ".session-badge" : ".plate-open";
-  return document.querySelector<HTMLElement>(`.plate[data-id="${CSS.escape(plate)}"] ${kind}, .zone-frame[data-id="${CSS.escape(plate)}"] ${kind}`);
+  return document.querySelector<HTMLElement>(`.plate[data-id="${CSS.escape(ownerId)}"] ${kind}, .zone-frame[data-id="${CSS.escape(ownerId)}"] ${kind}`);
 }
 
 /** An overlay's close button, named "Close" (`closeButton`), which takes the focus by default. */
