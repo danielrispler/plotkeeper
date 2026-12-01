@@ -75,7 +75,7 @@ export const base = {
   map_draft_edit: { map: scanFile, groups: [{ parts: ["app", "cli", "lib"], zones: [], state: "writing", why: null, redraft: false, undone: false }], verdicts: {}, rewritten: {}, settled: [], not_written: [], loose: [], ready: false, path: "/w/plotkeeper/system-map.json", pr_muted: null },
   map_draft_undo: { map: scanFile, groups: [{ parts: ["app", "cli", "lib"], zones: [], state: "writing", why: null, redraft: false, undone: false }], verdicts: {}, rewritten: {}, settled: [], not_written: [], loose: [], ready: false, path: "/w/plotkeeper/system-map.json", pr_muted: null },
   map_draft_keep: { map: scanFile, groups: [{ parts: ["app", "cli", "lib"], zones: [], state: "writing", why: null, redraft: false, undone: false }], verdicts: {}, rewritten: {}, settled: [], not_written: [], loose: [], ready: false, path: "/w/plotkeeper/system-map.json", pr_muted: null },
-  map_draft_leave_out: { map: scanFile, groups: [{ parts: ["app", "cli", "lib"], zones: [], state: "writing", why: null, redraft: false, undone: false }], verdicts: {}, rewritten: {}, settled: [], not_written: [], loose: [], ready: false, path: "/w/plotkeeper/system-map.json", pr_muted: null },
+  map_draft_place: { map: scanFile, groups: [{ parts: ["app", "cli", "lib"], zones: [], state: "writing", why: null, redraft: false, undone: false }], verdicts: {}, rewritten: {}, settled: [], not_written: [], loose: [], ready: false, path: "/w/plotkeeper/system-map.json", pr_muted: null },
   map_draft_accept: { kind: "written", path: "/w/plotkeeper/system-map.json" },
   map_draft_pr: { number: 7, url: "https://github.com/someone/plotkeeper/pull/7" },
   map_pending_write: { kind: "written", path: "/w/plotkeeper/system-map.json" },

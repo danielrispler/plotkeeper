@@ -4,8 +4,8 @@
 // A part the reviewer flagged was redrafted once already (the redraft round, `map_draft.rs`): one its reviewer then supported says
 // "Rewritten after check", with the text before and Undo; one still flagged "Needs review", with why in a line, Edit and Keep this text,
 // and the first of them opens by itself. Edit opens its name, caption and purpose to edit in place. Accept stays locked until every
-// reviewer answered and every tracked file has a part or is left out (`ready`): the files in no part are listed with Leave these out of the
-// map. Then its main way out writes `system-map.json` into the checkout, uncommitted, asking before it replaces a file
+// reviewer answered and every tracked file has a part or is off the map (`ready`): the files in no part are listed first, each folder with
+// its part or off the map. Then its main way out writes `system-map.json` into the checkout, uncommitted, asking before it replaces a file
 // there that does not read (#764); its second, Open a draft PR, pushes the map on a new branch and opens a draft PR for it, writing nothing to
 // the checkout, muted while `gh` is missing or not logged in (#765). Discard asks first, then returns to the scan.
 //
@@ -15,7 +15,7 @@
 // and its zones' frames on the canvas, each saying where the zone group stands; a frame is patched by its zone's id, as a plate is by its part's.
 
 import { availability, confirmed, hint, isUnavailable, patch, pressable, text } from "./dom.js";
-import { draftProgress, draftStep, type DraftStage, type MapDoc, own, parseMap, partStage, type Tier, type Zone, zoneOf } from "./map-model.js";
+import { draftProgress, draftStep, type DraftStage, type LooseArea, looseAreas, type MapDoc, own, parseMap, partStage, type Tier, type Zone, zoneOf } from "./map-model.js";
 import { plateCanvas } from "./map-scan.js";
 import { counts, duration } from "./times.js";
 import type { MapDraft, MapState } from "./types.js";
@@ -28,8 +28,8 @@ export type DraftField = "name" | "caption" | "purpose" | "tier";
 type Texts = Pick<Part, "id" | "name" | "caption" | "purpose">;
 /**
  * What the Map draft's presses do: `edit` keeps one field of a part or a zone (by its id) in the Map draft, `retry` runs a failed group again, `undo` sets a
- * part's redraft aside, `keep` settles a part's or a zone's flag as it is, `accept` writes the map into the checkout, `openPr` opens a draft PR with it, `leaveOut` leaves the files in no part out of the
- * map, `discard` throws the Map draft away; `note` is why the last of them did not go through, or null, and `opening` says a draft PR is being opened.
+ * part's redraft aside, `keep` settles a part's or a zone's flag as it is, `accept` writes the map into the checkout, `openPr` opens a draft PR with it, `place` gives each row of files in no part its part or keeps it off
+ * the map, `discard` throws the Map draft away; `note` is why the last of them did not go through, or null, and `opening` says a draft PR is being opened.
  */
 export type DraftActs = {
   edit: (part: string, field: DraftField, value: string) => void;
@@ -38,7 +38,7 @@ export type DraftActs = {
   keep: (part: string) => void;
   accept: () => void;
   openPr: () => void;
-  leaveOut: () => void;
+  place: (rows: { files: string[]; part: string | null }[]) => void;
   discard: () => void;
   note: string | null;
   opening: boolean;
@@ -432,7 +432,7 @@ function panelOf(draft: MapDraft, doc: Doc, acts: DraftActs, key: string, now: n
   panel.append(...headOf(draft, doc, key, now));
   const failed = failedOf(draft, doc, acts);
   // What Write waits for comes first, under the head, so a long panel never hides it below the fold.
-  const loose = looseOf(draft, acts);
+  const loose = looseOf(draft, doc, acts, key);
   if (loose) panel.append(loose);
   if (failed.length) panel.append(sectionOf("Needs you", String(failed.length), ...failed));
   panel.append(partsOf(draft, doc, acts, key));
@@ -457,29 +457,50 @@ function panelOf(draft: MapDraft, doc: Doc, acts: DraftActs, key: string, now: n
   return panel;
 }
 
-// The files no part owns, which the check refuses a map for: by top-level folder, the root's own files by name, and Leave these out of the
-// map, which puts them in the skeleton's `ignored` so Write unlocks.
-function looseOf(draft: MapDraft, acts: DraftActs): HTMLElement | null {
+// Where each row of files in no part goes, by the draft's key and the row's folder: a part's id, "off" for off the map, or "" for no choice
+// yet. Kept across redraws, so a pick stays while a group lands.
+const placing = new Map<string, Map<string, string>>();
+
+// The files no part owns, which the check refuses a map for: a row a top-level folder (the root's own files one row, as the scan's Adjust
+// drawer has them), each with a picker of the draft's parts and "Not on the map", a folder with no code starting off the map; Apply sends
+// each row picked (\`map_draft_place\`). The words say the files stay in the repository either way.
+function looseOf(draft: MapDraft, doc: Doc, acts: DraftActs, key: string): HTMLElement | null {
   const n = draft.loose.length;
   if (!n) return null;
-  const folders = new Map<string, string[]>();
-  for (const file of draft.loose) {
-    const folder = file.includes("/") ? `${file.slice(0, file.indexOf("/"))}/` : "";
-    folders.set(folder, [...(folders.get(folder) ?? []), file]);
-  }
-  const list = text("ul", "", "map-drafting-cites");
-  for (const [folder, files] of [...folders].sort(([a], [b]) => (a === "" ? 1 : b === "" ? -1 : a.localeCompare(b)))) {
-    const more = files.length > 6 ? `, and ${files.length - 6} more` : "";
-    const words = folder ? `${folder} (${files.length} ${files.length === 1 ? "file" : "files"})` : files.slice(0, 6).join(", ") + more;
-    const row = text("li", words);
-    row.setAttribute("translate", "no");
-    list.append(row);
-  }
-  const leave = pressable(text("button", "Leave these out of the map", "btn"), null, () => acts.leaveOut());
-  leave.dataset.key = "draft leave out";
-  hint(leave, "Adds them to the map's ignored list, so no part needs to own them. You can give them a part later by editing system-map.json.");
-  const why = text("p", "Every tracked file needs a part, or to be left out of the map. Write unlocks once these are left out.", "pr-quiet");
-  const section = sectionOf("Not in any part", `${n} ${n === 1 ? "file" : "files"}`, why, list, leave);
+  const picked = placing.get(key) ?? new Map<string, string>();
+  placing.set(key, picked);
+  const areas = looseAreas(draft.loose);
+  const choiceOf = (area: LooseArea) => picked.get(area.folder) ?? (area.code ? "" : "off");
+  const rows = areas.map((area, i) => {
+    const row = text("div", "", "map-scan-row");
+    row.dataset.key = `draft place ${area.folder}`;
+    const what = text("div", "", "map-scan-what");
+    const name = text("code", area.label, "map-scan-name");
+    name.setAttribute("translate", "no");
+    const count = `${area.files.length} ${area.files.length === 1 ? "file" : "files"}${area.code ? "" : " · no code"}`;
+    what.append(name, text("span", count, "map-scan-count"));
+    const pick = text("select", "", "map-scan-pick");
+    pick.id = `map-drafting-place-${i}`;
+    pick.name = "place";
+    const now = choiceOf(area);
+    const option = (words: string, value: string) => Object.assign(text("option", words), { value, defaultSelected: value === now });
+    pick.append(option("Choose a part…", ""), ...doc.parts.map((part) => option(part.name, part.id)), option("Not on the map", "off"));
+    pick.addEventListener("change", () => picked.set(area.folder, pick.value));
+    const label = text("label", `Where ${area.label} go`, "visually-hidden");
+    label.htmlFor = pick.id;
+    row.append(what, label, pick);
+    return row;
+  });
+  const apply = pressable(text("button", "Apply", "btn"), null, () => {
+    if (isUnavailable(apply)) return;
+    const chosen = areas.filter((area) => choiceOf(area) !== "");
+    acts.place(chosen.map((area) => ({ files: area.files, part: choiceOf(area) === "off" ? null : choiceOf(area) })));
+  });
+  apply.dataset.key = "draft place apply";
+  const none = areas.every((area) => choiceOf(area) === "");
+  availability(apply, "Give each row its part, or keep it off the map: the map's paths change, the text stays", none ? "Pick a part, or Not on the map, for a row first" : null);
+  const why = text("p", "These files stay in your repo either way. Pick the part each one belongs to, or keep it off the map; you can change it later in system-map.json.", "pr-quiet");
+  const section = sectionOf("Not in any part", `${n} ${n === 1 ? "file" : "files"}`, why, ...rows, apply);
   section.dataset.key = "draft loose";
   return section;
 }
@@ -494,7 +515,7 @@ function actionsOf(draft: MapDraft, zoned: boolean, acts: DraftActs): HTMLElemen
   actions.setAttribute("aria-label", "Accept or discard the Map draft");
   actions.setAttribute("aria-busy", String(acts.opening));
   const checked = draft.groups.every((group) => group.undone || group.state === "done");
-  const unlocks = checked && draft.loose.length ? "Write unlocks once every file has a part or is left out" : `Accept unlocks once a reviewer has checked every part${zoned ? " and zone" : ""}`;
+  const unlocks = checked && draft.loose.length ? "Write unlocks once every file has a part or is off the map" : `Accept unlocks once a reviewer has checked every part${zoned ? " and zone" : ""}`;
   const locked = draft.ready ? (acts.opening ? "A draft PR is being opened" : null) : unlocks;
   const folder = draft.path.slice(0, draft.path.lastIndexOf("/")) || draft.path;
   const write = text("button", "", "btn primary map-drafting-write");

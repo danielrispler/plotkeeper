@@ -227,10 +227,13 @@ pub(crate) fn loose_of(map: &Value, files: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// Leaves every loose file of `map` out of it, adding to its `ignored`: a top-level folder whose every tracked file is loose or ignored
-/// by the folder, so the patterns inside it go, and any other loose file by its own path.
-pub(crate) fn leave_out_loose(map: &mut Value, files: &[String]) {
-    let loose: std::collections::HashSet<String> = loose_of(map, files).into_iter().collect();
+/// Keeps the loose files of `map` among `chosen` off the map, adding to its `ignored`: a top-level folder whose every tracked file is
+/// chosen or ignored goes by the folder, so the patterns inside it go, and any other chosen file by its own path.
+pub(crate) fn leave_out_loose(map: &mut Value, files: &[String], chosen: &[String]) {
+    let loose: std::collections::HashSet<String> = loose_of(map, files)
+        .into_iter()
+        .filter(|file| chosen.contains(file))
+        .collect();
     let whole = |folder: &str| {
         files
             .iter()
@@ -430,7 +433,7 @@ fn fold(map: &mut Value, zone: &str) -> Result<(), String> {
 
 /// Gives the loose files `loose` to the part `to`, or to a new part when it is none: their folder whole when they share one that no
 /// part's path is inside, else each by its own path.
-fn home(
+pub(crate) fn home(
     map: &mut Value,
     loose: &[String],
     to: Option<&str>,
@@ -1393,7 +1396,13 @@ mod tests {
             loose_of(&map, &files),
             ["README.md", "docs/x.md", "src/notes.md"]
         );
-        leave_out_loose(&mut map, &files);
+        // Only the files chosen go: README.md and src/notes.md stay loose.
+        let mut some = map.clone();
+        leave_out_loose(&mut some, &files, &["docs/x.md".to_string()]);
+        assert_eq!(some["ignored"], serde_json::json!(["docs/", "vendor/"]));
+        assert_eq!(loose_of(&some, &files), ["README.md", "src/notes.md"]);
+        let loose = loose_of(&map, &files);
+        leave_out_loose(&mut map, &files, &loose);
         // `docs/` holds `docs/old/`, which goes; `src/` holds a part's file, so its loose file goes alone.
         assert_eq!(
             map["ignored"],

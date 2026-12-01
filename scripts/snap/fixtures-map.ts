@@ -1979,11 +1979,11 @@ export const mapDraftPr = (): Fixture =>
     snapDone: "draft pr ok",
   });
 // Every reviewer answered, but three tracked files are in no part, as on a repository whose scan was drafted with its loose files as they were.
-const looseDraft = { ...reviewDraft, loose: ["README.md", "docs/a.md", "docs/b.md"], ready: false, not_written: [{ what: "What each skill does", why: "I opened only one SKILL.md" }] };
+const looseDraft = { ...reviewDraft, loose: ["README.md", "docs/a.md", "docs/b.md", "tools/run.ts"], ready: false, not_written: [{ what: "What each skill does", why: "I opened only one SKILL.md" }] };
 /**
- * Files in no part: the panel lists them by folder above the ways out, the step line says they need a home, and Write is muted saying so.
- * Leave these out of the map sends \`map_draft_leave_out\` and Write unlocks. A Write the server refuses says why beside the ways out, and the
- * line stays while a group lands.
+ * Files in no part: the panel lists them first, a row a top-level folder with where it goes (a part, or off the map), the step line says
+ * they need a home, and Write is muted saying so. Apply sends each row's choice as \`map_draft_place\` and Write unlocks. A Write the
+ * server refuses says why beside the ways out, and the line stays while a group lands, until a press goes through.
  */
 export const mapDraftLoose = (): Fixture =>
   mapOpened(`
@@ -2002,18 +2002,26 @@ export const mapDraftLoose = (): Fixture =>
     if (!left?.open || !left.textContent.includes("What each skill does: I opened only one SKILL.md")) log("snap:fail what the writers left out does not open");
     await land(${JSON.stringify(looseDraft)});
     if (!panel().querySelector('[data-key="draft left out"]')?.open) log("snap:fail what the writers left out closed when a group landed");
-    const rows = [...loose().querySelectorAll("li")].map((li) => li.textContent);
-    if (JSON.stringify(rows) !== JSON.stringify(["docs/ (2 files)", "README.md"])) log("snap:fail the loose rows are " + JSON.stringify(rows));
+    // A row a top-level folder, the root's own files one row, each with where it goes: a folder with no code starts off the map, one
+    // with code waits for a part.
+    const picks = [...loose().querySelectorAll("select")];
+    const rows = picks.map((pick) => [pick.labels?.[0]?.textContent, pick.value]);
+    if (JSON.stringify(rows) !== JSON.stringify([["Where Root files go", "off"], ["Where docs go", "off"], ["Where tools go", ""]])) log("snap:fail the loose rows are " + JSON.stringify(rows));
+    const offered = [...picks[2].options].map((option) => option.textContent);
+    if (JSON.stringify(offered) !== JSON.stringify(["Choose a part…", "App shell", "Command line", "Store", "Not on the map"])) log("snap:fail a row offers " + JSON.stringify(offered));
     const step = panel().querySelector(".map-drafting-step")?.textContent;
-    if (step !== "Checked · 3 files need a home before Write") log("snap:fail the step line says " + JSON.stringify(step));
+    if (step !== "Checked · 4 files need a home before Write") log("snap:fail the step line says " + JSON.stringify(step));
     if (accept()?.getAttribute("aria-disabled") !== "true") log("snap:fail Write is not muted while files are in no part");
-    if (hintText(accept()) !== "Write unlocks once every file has a part or is left out") log("snap:fail muted Write's hint says " + JSON.stringify(hintText(accept())));
-    answer("map_draft_leave_out", ${JSON.stringify(reviewDraft)});
-    button(loose(), "Leave these out of the map").click();
+    if (hintText(accept()) !== "Write unlocks once every file has a part or is off the map") log("snap:fail muted Write's hint says " + JSON.stringify(hintText(accept())));
+    answer("map_draft_place", ${JSON.stringify(reviewDraft)});
+    picks[2].value = "app";
+    picks[2].dispatchEvent(new Event("change", { bubbles: true }));
+    button(loose(), "Apply").click();
     await wait(400);
-    if (JSON.stringify(sentOf("map_draft_leave_out")) !== JSON.stringify([{ project: "/w/plotkeeper" }])) log("snap:fail Leave these out sent " + JSON.stringify(sentOf("map_draft_leave_out")));
-    if (loose()) log("snap:fail the files stay listed once left out");
-    if (accept()?.hasAttribute("aria-disabled")) log("snap:fail Write stays muted once the files are left out");
+    const rowsSent = [{ files: ["README.md"], part: null }, { files: ["docs/a.md", "docs/b.md"], part: null }, { files: ["tools/run.ts"], part: "app" }];
+    if (JSON.stringify(sentOf("map_draft_place")) !== JSON.stringify([{ project: "/w/plotkeeper", rows: rowsSent }])) log("snap:fail Apply sent " + JSON.stringify(sentOf("map_draft_place")));
+    if (loose()) log("snap:fail the files stay listed once placed");
+    if (accept()?.hasAttribute("aria-disabled")) log("snap:fail Write stays muted once the files are placed");
     if (panel().querySelector(".map-drafting-step")?.textContent !== "Ready to write") log("snap:fail the step line says " + panel().querySelector(".map-drafting-step")?.textContent);
     const why = "The map does not pass its check: tools/x.ts: tracked, but no part owns it";
     answer("map_draft_accept", { refuse: why });

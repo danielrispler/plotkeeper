@@ -246,7 +246,7 @@ pub struct MapDraftView {
     /// What the writers left out as ungrounded.
     pub not_written: Vec<NotWritten>,
     /// The tracked files no part of the skeleton owns and its `ignored` does not hold: the check refuses a map that leaves any, so
-    /// Accept stays locked until Leave them out (`map_draft_leave_out`) or none is left.
+    /// Accept stays locked until Apply (`map_draft_place`) gives each a part or keeps it off the map.
     pub loose: Vec<String>,
     /// Whether every group is done with each zone written and no file is loose, so Accept may unlock.
     pub ready: bool,
@@ -255,6 +255,13 @@ pub struct MapDraftView {
     /// Why Open a draft PR is muted once Accept unlocks: `gh` is missing or not logged in. None while Accept is locked, or when it is
     /// not muted.
     pub pr_muted: Option<String>,
+}
+
+/// One row of Apply (`map_draft_place`): `files` in no part, given to the part `part`, or kept off the map when it is none.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Place {
+    pub files: Vec<String>,
+    pub part: Option<String>,
 }
 
 /// The draft PR Open a draft PR opened (`map_draft_pr`, `map_pending_pr`).
@@ -919,15 +926,25 @@ impl MapDrafts {
             .ok_or_else(|| "The Map draft is gone".into())
     }
 
-    /// Leave them out: every loose file of the skeleton goes into its `ignored` (`map_scan::leave_out_loose`), so the check asks no
-    /// home for it and Accept may unlock. The written text stands; nothing is redrafted.
-    pub fn leave_out(&self, project: &str) -> Result<MapDraftView, String> {
+    /// Apply (`map_draft_place`): each row's files in no part go to its part (`map_scan::home`, as the scan gives loose code) or off
+    /// the map, into the skeleton's `ignored` (`map_scan::leave_out_loose`), in order, so the check asks no home for them and Accept may
+    /// unlock. A row holding a file that is not in no part refuses them all, changing nothing. The written text stands; nothing is redrafted.
+    pub fn place(&self, project: &str, rows: Vec<Place>) -> Result<MapDraftView, String> {
         let main = studio_workbench::main_checkout(Path::new(project))?;
         let guard = self.lock();
         let mut draft = self.read(&main).ok_or("There is no Map draft")?;
         let mut map = skeleton_of(&draft.skeleton)?;
         let files = system_map::tracked_files(Path::new(&main))?;
-        crate::map_scan::leave_out_loose(&mut map, &files);
+        for row in rows.iter().filter(|row| !row.files.is_empty()) {
+            let loose = crate::map_scan::loose_of(&map, &files);
+            if let Some(file) = row.files.iter().find(|file| !loose.contains(file)) {
+                return Err(format!("{file} is not a file in no part"));
+            }
+            match &row.part {
+                Some(part) => crate::map_scan::home(&mut map, &row.files, Some(part), &files)?,
+                None => crate::map_scan::leave_out_loose(&mut map, &files, &row.files),
+            }
+        }
         draft.skeleton = map.to_string();
         self.write(&draft)?;
         drop(guard);
@@ -1599,7 +1616,7 @@ fn locked(view: &MapDraftView) -> String {
             &format!("{n} files are")
         };
         return format!(
-            "Write unlocks once every file has a part or is left out: {files} in no part"
+            "Write unlocks once every file has a part or is off the map: {files} in no part"
         );
     }
     if view.groups.iter().any(|group| !group.zones.is_empty()) {

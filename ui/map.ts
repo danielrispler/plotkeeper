@@ -683,7 +683,7 @@ function draftActs(asked: Scanned) {
       draw();
       settleDraft(asked, "map_draft_pr", openPr(project).finally(() => ([writing, opening] = [false, false])));
     },
-    leaveOut: () => settleDraft(asked, "map_draft_leave_out", invoke("map_draft_leave_out", { project })),
+    place: (rows: { files: string[]; part: string | null }[]) => settleDraft(asked, "map_draft_place", invoke("map_draft_place", { project, rows })),
     discard: () => settleDraft(asked, "map_draft_discard", invoke("map_draft_discard", { project }).then(() => null)),
     note: asked.draftNote,
     opening,
