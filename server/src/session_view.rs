@@ -97,13 +97,30 @@ fn selection(studio: &Studio) -> serde_json::Value {
     serde_json::to_value(studio.selection()).expect("selection serializes")
 }
 
+/// The longest a session name may be, counted in Unicode scalar values (spec #1036, root cause 4).
+const NAME_LIMIT: usize = 200;
+
+/// The name `rename` stores: trimmed, and refused with a reason past [`NAME_LIMIT`] characters. The server
+/// is the cap's one authority, so a client that sends more is refused rather than silently cut.
+fn checked_name(name: &str) -> Result<&str, String> {
+    let name = name.trim();
+    let count = name.chars().count();
+    if count > NAME_LIMIT {
+        return Err(format!(
+            "a session name is at most {NAME_LIMIT} characters, and this one is {count}"
+        ));
+    }
+    Ok(name)
+}
+
 /// Daniel renamed session `id`: a `StudioRename` line in the event log, which the log thread then
 /// applies and a restart replays (danielrispler/Falinks#469). An empty `name` gives the row its folder's again.
 pub fn rename(id: String, name: String) -> Result<(), String> {
+    let name = checked_name(&name)?;
     append(&[serde_json::json!({
         "session_id": id,
         "hook_event_name": studio_core::RENAME,
-        "studio_name": name.trim(),
+        "studio_name": name,
         "studio_received_ms": millis(),
     })])
 }
@@ -233,3 +250,6 @@ pub fn current_cards_key(app: &App) -> CardsKey {
     let (studio, cards, notes) = app.core_cards_and_notes();
     cards_key(&studio, &cards, &notes)
 }
+
+#[cfg(test)]
+mod tests;
