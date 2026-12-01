@@ -391,7 +391,7 @@ function projectMore(group: ProjectGroup<Session>): HTMLElement {
   const openHere = () => element("project-actions").matches(":popover-open") && element("project-actions").dataset.project === group.key;
   // A pointer's press outside the menu light-dismisses it before the click, so whether it was open here is read at the press.
   let wasOpen = false;
-  const more = pressable(text("button", "⋯", "project-more"), null, () => {
+  const more = pressable(text("button", "⋯", "project-more link"), null, () => {
     const menu = element("project-actions");
     const close = wasOpen || openHere();
     wasOpen = false;
@@ -415,7 +415,7 @@ export function projectHead(group: ProjectGroup<Session>): HTMLElement {
   head.className = ["project-head", ...(group.gone ? ["gone"] : []), ...(group.key === shownProject() ? ["current"] : [])].join(" ");
   head.dataset.key = `head ${group.key}`;
   head.dataset.project = group.key;
-  const name = pressable(text("button", "", "project-toggle"), null, () => pressHead(group.key));
+  const name = pressable(text("button", "", "project-toggle quiet"), null, () => pressHead(group.key));
   name.dataset.key = `toggle ${group.key}`;
   name.append(text("span", group.name, "name"));
   if (group.rollup) name.append(glyph(`head ${group.key}`, group.rollup));

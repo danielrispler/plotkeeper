@@ -21,7 +21,7 @@ export function showPalette(entries: Entry[], run: (binding: Binding) => void) {
     picker.hidePopover();
     run(entry.binding);
   };
-  const close = pressable(text("button", "×", "palette-close"), null, () => picker.hidePopover());
+  const close = pressable(text("button", "×", "palette-close link"), null, () => picker.hidePopover());
   close.setAttribute("aria-label", "Close");
   hint(close, "Close the palette (esc)");
   const form = document.createElement("form");

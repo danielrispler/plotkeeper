@@ -241,7 +241,7 @@ function chaptersNode(at: Shown, sections: PrPanelView, got: Got): HTMLElement {
   const next = sections.next;
   if (next) {
     const title = sections.chapters[next.chapter]?.title ?? "";
-    const button = keyed(pressable(text("button", next.label, "primary pr-continue"), null, () => void play(next.chapter)), `continue-${next.chapter}`);
+    const button = keyed(pressable(text("button", next.label, "primary light pr-continue"), null, () => void play(next.chapter)), `continue-${next.chapter}`);
     button.setAttribute("aria-label", `${next.label}: ${title}`);
     hint(button, next.label === "Read again" ? "Play the brief again from its first chapter" : "Play the first chapter you haven't read");
     box.append(button);

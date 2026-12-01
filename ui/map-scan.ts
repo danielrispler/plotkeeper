@@ -309,7 +309,7 @@ function drawer(id: string, title: string, body: Node[]): HTMLElement {
   pane.setAttribute("popover", "auto");
   pane.setAttribute("aria-label", title);
   const head = text("div", "", "map-scan-drawer-head");
-  const close = pressable(text("button", "✕", "btn map-scan-close"), null);
+  const close = pressable(text("button", "✕", "btn quiet map-scan-close"), null);
   close.dataset.key = `${id} close`;
   close.setAttribute("popovertarget", id);
   close.setAttribute("popovertargetaction", "hide");
@@ -350,7 +350,7 @@ function chip(name: string, words: string, button: HTMLButtonElement, out = fals
 // `edit` unticks what is unticked already, and its answer draws the chip away.
 const body = () => document.getElementById("map-body") ?? document.body;
 function keepButton(state: MapState, folder: string, words: string, edit: ScanEdit | null, acts: ScanActs): HTMLButtonElement {
-  const keep = pressable(text("button", "×", "btn map-scan-chip-x"), null, () => {
+  const keep = pressable(text("button", "×", "btn quiet map-scan-chip-x"), null, () => {
     kept.add(`${state.project} ${folder}`);
     const focus = () => {
       const open = body().querySelector(".map-scan-drawer:popover-open");
@@ -441,7 +441,7 @@ function goneSection(scan: MapScan, acts: ScanActs): HTMLElement | null {
   if (!gone.length) return null;
   const chips = text("div", "", "map-scan-chips");
   for (const { folder, copy } of gone) {
-    const undo = pressable(text("button", "Undo", "btn map-scan-chip-x"), null, () => {
+    const undo = pressable(text("button", "Undo", "btn quiet map-scan-chip-x"), null, () => {
       panelFocus = "leave all";
       acts.edit(copy ? { kind: "ignore", folder, ignored: false } : { kind: "ignore-folder", folder, ignored: false });
     });
@@ -502,8 +502,8 @@ function panelOf(state: MapState, doc: Doc, scan: MapScan, acts: ScanActs): HTML
     note.dataset.key = "scan failed card";
     panel.append(note);
   }
-  const own = opener(id("own"), "Use your own agent", "Show a prompt to paste into your own agent in the project, instead of Draft the map", scan.claude ? "btn map-scan-link" : "btn primary map-scan-own");
-  const adjust = opener(id("adjust"), "Adjust parts (optional)", "Leave out folders with no code, and give loose code a part; Draft the map needs none of it", "btn map-scan-link");
+  const own = opener(id("own"), "Use your own agent", "Show a prompt to paste into your own agent in the project, instead of Draft the map", scan.claude ? "btn link map-scan-link" : "btn primary map-scan-own");
+  const adjust = opener(id("adjust"), "Adjust parts (optional)", "Leave out folders with no code, and give loose code a part; Draft the map needs none of it", "btn link map-scan-link");
   const links = text("div", "", "map-scan-links");
   links.dataset.key = "scan links";
   if (scan.claude) {

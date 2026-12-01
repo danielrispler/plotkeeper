@@ -476,7 +476,7 @@ function catchUpActions(view: MapView, part: string, actions: ReturnType<typeof 
   const buttons: HTMLElement[] = [];
   if (actions.main) {
     const { open: opens, label, title } = actions.main;
-    const main = pressable(text("button", label, "btn primary sheet-catch-up"), null);
+    const main = pressable(text("button", label, "btn primary light sheet-catch-up"), null);
     hint(main, title);
     main.addEventListener("click", () => {
       if (opens.kind === "chapter") return deps?.openPrPanel(view.project, opens.pr, opens.chapter);

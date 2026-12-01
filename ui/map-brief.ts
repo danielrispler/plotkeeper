@@ -777,7 +777,7 @@ function buildPanel(view: MapView, list: BriefStep[]) {
   const back = pressable(text("button", "Back", "btn brief-back"), null);
   hint(back, "The step before");
   back.addEventListener("click", () => move(-1));
-  const next = pressable(text("button", "Next", "btn primary brief-next"), null);
+  const next = pressable(text("button", "Next", "btn primary light brief-next"), null);
   next.id = "brief-next";
   hint(next, "The next step");
   next.addEventListener("click", () => advance());

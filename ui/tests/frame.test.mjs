@@ -49,3 +49,19 @@ test("every button the scripts build is the button component", () => {
   });
   assert.deepEqual(clobbered, []);
 });
+
+// Spec #1035, "Buttons": one white primary and its light modifier own every `primary` rule, and no rule re-colours a disabled button.
+test("the stylesheet has one primary variant, its light modifier, and no disabled override", () => {
+  const rules = read("style.css").replace(/\/\*[\s\S]*?\*\//g, "").split("\n").filter((line) => /\bprimary\b/.test(line));
+  assert.ok(rules.length > 0);
+  assert.deepEqual(rules.filter((line) => !/^\.btn\.primary(\.light)?(:hover|:active)?(:not\(:disabled, \[aria-disabled="true"\]\))? \{/.test(line)), []);
+  const disabledLooks = read("style.css").replace(/\/\*[\s\S]*?\*\//g, "").split("\n")
+    .filter((line) => /(:disabled|\[aria-disabled="true"\])[^{]*\{/.test(line) && !/:not\([^)]*(:disabled|aria-disabled)/.test(line));
+  assert.deepEqual(disabledLooks.filter((line) => /background|color|opacity/.test(line) && !/^\.btn:disabled, \.btn\[aria-disabled="true"\] \{/.test(line)), []);
+});
+
+test("the base button's hover is the selected fill and its press the pressed one", () => {
+  const css = read("style.css");
+  assert.match(css, /^\.btn:hover:not\([^)]*\) \{ background: var\(--selected\); \}$/m);
+  assert.match(css, /^\.btn:active:not\([^)]*\) \{ background: var\(--pressed\); \}$/m);
+});

@@ -230,7 +230,7 @@ function bodyOf(part: Texts & { tier?: Tier }, stage: DraftStage, draft: MapDraf
     const purpose = text("p", "", "map-drafting-purpose");
     purpose.append(text("span", part.purpose));
     if (!review && !wait) {
-      const open = pressable(text("button", "Edit", "map-drafting-edit"), null, edit(true));
+      const open = pressable(text("button", "Edit", "link map-drafting-edit"), null, edit(true));
       open.dataset.key = `draft edit ${part.id}`;
       open.setAttribute("aria-label", `Edit ${part.name}`);
       hint(open, `Edit ${part.name}'s name, caption and purpose`);
