@@ -9,7 +9,7 @@
 // text is announced with `ariaNotify`. A modal dialog holds them back until it closes. A toast closed with the focus in it hands
 // the focus to the next toast, else back to where it was before it entered the toasts.
 
-import { cut, element, hint, logLine, messageOf, pressable, statusLine, text } from "./dom.js";
+import { cut, element, hint, logLine, messageOf, pressable, text } from "./dom.js";
 import { jump, jumpLabel } from "./jump.js";
 import type { LayoutMode } from "./layout.js";
 import { sessionName } from "./list-model.js";
@@ -286,9 +286,9 @@ const hideErrorToast = () => {
 /** Shows `words` in the error toast, which stays until dismissed. */
 function showErrorToast(words: string) {
   const toast = element("error-toast");
-  const line = statusLine("error", words);
-  line.className = "name";
   if (!errorLine) {
+    const line = text("p", "", "name");
+    line.setAttribute("role", "alert");
     errorLine = line;
     toastButtons(toast, () => line, hideErrorToast, "Hide this message");
   }
