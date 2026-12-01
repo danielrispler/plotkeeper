@@ -2,7 +2,7 @@
 // offset and the pane keeps that offset, reading on when the server re-sends the selection. Tool calls show as rows,
 // folded once they have a result. The header's name and state come from the core's tracking, never from the log.
 
-import { cut, hint, invoke, pressable, scrollingPre, text } from "./dom.js";
+import { cut, hint, invoke, pressable, scrollingPre, statusLine, text } from "./dom.js";
 import type { LogCall, LogEntry, LogResult, LogRow, Subagent, SubagentLog } from "./types.js";
 
 /**
@@ -120,7 +120,7 @@ function drawLog(place: HTMLElement, agent: Subagent | null, log: SubagentLog | 
   const meta = [agent?.agent_type, agent ? stateLabel(agent.status) : null].filter(Boolean).join(" · ");
   head.append(crumb, title, ...(meta ? [text("p", meta, "log-meta")] : []));
   const note = logNote(log, agent?.status ?? "");
-  const body = note || !log ? [text("p", note ?? "", "empty")] : logRows(log.entries).map(drawRow);
+  const body = note || !log ? [statusLine("empty", note ?? "")] : logRows(log.entries).map(drawRow);
   place.replaceChildren(head, ...body);
 }
 

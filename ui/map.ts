@@ -754,7 +754,7 @@ function drawEmpty(body: HTMLElement, state: MapState | null) {
     box.classList.add("map-gone");
     const remove = pressable(text("button", "Remove project", "btn"), null, () => deps.removeProject(gone));
     hint(remove, "Take this project off the list; its sessions stay in History");
-    box.append(text("p", "This folder is gone", "map-empty-title"), text("p", `${gone} was moved or deleted. Its ended sessions stay in History.`, "empty"), remove);
+    box.append(text("p", "This folder is gone", "map-empty-title"), statusLine("empty", `${gone} was moved or deleted. Its ended sessions stay in History.`), remove);
   } else if (project === null) {
     // A fresh install (#386): one calm line, and the way to record the agents started in a terminal.
     const install = text("a", "How to install plotkeeper", "map-install");
@@ -766,7 +766,7 @@ function drawEmpty(body: HTMLElement, state: MapState | null) {
     // Each empty screen says what will appear there (#526), whatever the Explanations switch says.
     box.append(
       text("p", "Run your agent in a repository; it appears here", "map-empty-title"),
-      text("p", "plotkeeper follows each agent session and maps what it changes.", "empty"),
+      statusLine("empty", "plotkeeper follows each agent session and maps what it changes."),
       install,
     );
   } else if (state === null) {
@@ -777,23 +777,23 @@ function drawEmpty(body: HTMLElement, state: MapState | null) {
     };
     box.append(unread ? statusLine("error", "The map could not be read.", again) : statusLine("loading", "Reading the map…"));
   } else if (scanFor(state) === "asking" || (state.status === "none" && draftFor(state) === "asking")) {
-    box.append(text("p", "Scanning this repository's folders…", "empty"));
+    box.append(statusLine("loading", "Scanning this repository's folders…"));
   } else if (state.status === "not-git") {
     // Nothing to read or draft (#753): no prompt and no button.
-    box.append(text("p", "Not a git repository: no map", "map-empty-title"), text("p", `${state.project} is not in a git repository, so it has no map to read or draft.`, "empty"));
+    box.append(text("p", "Not a git repository: no map", "map-empty-title"), statusLine("empty", `${state.project} is not in a git repository, so it has no map to read or draft.`));
   } else if (state.status === "unreadable") {
-    box.append(text("p", "This map does not read", "map-empty-title"), text("p", state.note ?? "", "empty"));
+    box.append(text("p", "This map does not read", "map-empty-title"), statusLine("empty", state.note ?? ""));
   } else {
     const where = state.reference ?? "the default branch";
     box.append(
       text("p", "No map yet", "map-empty-title"),
-      text("p", `${name(state.project)} has no system-map.json on ${where}.`, "empty"),
-      text("p", "A map names your parts and their rules; changes light them up.", "empty"),
+      statusLine("empty", `${name(state.project)} has no system-map.json on ${where}.`),
+      statusLine("empty", "A map names your parts and their rules; changes light them up."),
     );
     // The page starts no session: the prompt is shown to give to one in the project, with the brief's copy icon beside it (#669).
     const draft = text("div", "", "map-draft-row");
     draft.append(text("pre", draftPrompt, "map-draft"), copyButton("Copy the prompt", "Copy this prompt, to paste into a session in the project", () => draftPrompt));
-    box.append(text("p", "To draft one, give this to a session in the project:", "empty"), draft);
+    box.append(statusLine("empty", "To draft one, give this to a session in the project:"), draft);
   }
   body.replaceChildren(box);
 }

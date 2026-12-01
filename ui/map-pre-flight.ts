@@ -155,7 +155,7 @@ export function preFlightNodes(phase: Phase, doc: LoadedMap, state: MapState, ac
     case "start":
       return [head, ...startNodes(phase.issues, act)];
     case "predicting":
-      return [head, text("p", statusWords(phase), "empty")];
+      return [head, statusLine("loading", statusWords(phase))];
     case "pick":
       return [head, ...pickNodes(phase.why, doc, act)];
     case "result":

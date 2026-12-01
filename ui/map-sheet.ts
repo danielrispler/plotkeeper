@@ -17,7 +17,7 @@
 // The sheet's left edge resizes it (#445), and a click on the empty map closes it and its drawer (`map.ts`'s `pan`).
 
 import { logStop } from "./stop-rules.js";
-import { age, closeButton, cut, element, failure, hint, invoke, pageStore, pressable, prose, text } from "./dom.js";
+import { age, closeButton, cut, element, failure, hint, invoke, pageStore, pressable, prose, statusLine, text } from "./dom.js";
 import { currentMap, lawMark, nameIn, onDraw, onPlateClick, onZoneClick, openZone, openZones, reloadMap, registerLayer, sheetLawRow, syncSide, type MapView } from "./map.js";
 import { zoneSheetCard } from "./map-zone-sheet.js";
 import { openDrawer } from "./map-drawer.js";
@@ -269,7 +269,7 @@ function sheetFolds(view: MapView, part: Part, sheet: Sheet, explain: boolean) {
   const extra = text("div", "", "sheet-extra");
   const make: Record<FoldKey, () => Fold> = {
     laws: () => fold(partFolds, "laws", glances.laws, explain, lawsBody(view, part.id, sheet, unratified)),
-    talks: () => fold(partFolds, "talks", glances.talks, explain, talks.length ? [listOf("sheet-links", talks)] : [text("p", "No link at this part", "empty")]),
+    talks: () => fold(partFolds, "talks", glances.talks, explain, talks.length ? [listOf("sheet-links", talks)] : [statusLine("empty", "No link at this part")]),
     here: () => fold(partFolds, "here", "", explain, [here]),
     holds: () => fold(partFolds, "holds", glances.holds, explain, [heldList(view.project, sheet.holds)]),
     history: () => fold(partFolds, "history", "", explain, [extra]),
@@ -382,7 +382,7 @@ function lawsBody(view: MapView, part: string, sheet: Sheet, unratified: Unratif
     }
     return row;
   });
-  return rows.length ? [listOf("sheet-laws", rows)] : [text("p", "No laws on this part", "empty")];
+  return rows.length ? [listOf("sheet-laws", rows)] : [statusLine("empty", "No laws on this part")];
 }
 
 // "Talks to" (spec #473): every link at either end, its arrow, other end, kind and reason; an unratified one carries its accept and overturn.
@@ -594,7 +594,7 @@ function fillHere(fold: HTMLElement, part: string, live: boolean, explain: boole
   }
   box.replaceChildren(
     // While `map_place` has not answered for one of the turns' files, an empty list says nothing yet.
-    ...(rows.length ? [list] : found.pending ? [] : [text("p", hereEmpty, "empty")]),
+    ...(rows.length ? [list] : found.pending ? [] : [statusLine("empty", hereEmpty)]),
     ...(found.older ? [text("p", hereOlder, "sheet-here-older")] : []),
   );
   if (focused !== undefined) box.querySelector<HTMLElement>(`[data-turn="${focused}"]`)?.focus();
