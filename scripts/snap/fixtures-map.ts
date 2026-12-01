@@ -2288,6 +2288,21 @@ export const mapSwitchSavesViews = (): Fixture =>
       await wait(700);
       const saved = calls.filter(([command]) => command === "map_save_view").map(([, args]) => args.project).sort().join();
       if (saved !== "/w/falinks,/w/plotkeeper") log("snap:fail the views saved were of " + JSON.stringify(saved));`);
+/**
+ * A badge list open from the keyboard when another project shows (#1045): the list closes, and the keyboard is left alone, never put on
+ * the new map's plate of the same id.
+ */
+export const mapBadgeSwitch = (): Fixture =>
+  switching(`
+      const list = document.getElementById("map-badge-list");
+      document.querySelector("#map .plate[data-id=core] .session-badge")?.focus();
+      await __snapKey("Enter");
+      await wait(60);
+      if (!list.contains(document.activeElement)) return log("snap:fail Enter on Core's badge left the keyboard on " + document.activeElement?.className);
+      await open("/w/falinks");
+      await wait(300);
+      if (list.matches(":popover-open")) log("snap:fail the list stayed open over falinks");
+      if (document.activeElement?.closest("#map .plate")) log("snap:fail the switch put the keyboard on falinks' " + document.activeElement.closest("#map .plate").dataset.id);`, { realKeys: true });
 /** A gone folder's empty state: the window's focus asks nothing about it. */
 export const mapGoneFocus = (): Fixture =>
   switching(`
