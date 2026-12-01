@@ -267,15 +267,26 @@ export const mapZones = (): Fixture =>
     snapDone: "zones ok",
   });
 /**
- * The zone's sheet (spec #834, ticket #842): a press on closed Engine opens it in the part sheet's glass, with its name, caption and purpose,
- * Parts (Core and Understanding), Talks to (grouped per other end as the top level draws it: Shell with its two links, Writer with one) and
- * Inside (the one link between its own parts, with the diamond of its law); no tier, laws, fog or History. A part's button opens that part's
- * sheet, and the picture is taken with the zone's sheet open.
+ * The zone's sheet (spec #834, ticket #842; the part sheet's twin, spec #1029, tickets #1032 and #1033): a press on closed Engine opens it
+ * in the part sheet's glass, with its name, caption and the purpose whole and muted, then four folds with a value each: Parts (open the
+ * first time; Core caught up, Understanding fogged with 3 changes), Laws, Talks to (one sentence per verb: "Started by Shell", which opens
+ * to its two links' reasons, then the plain "Starts Writer" and "Imported by Window") and Inside ("Core imports Understanding", opening to
+ * its reason); no card, tier, status row or History fold. A part's button opens that part's sheet; back on the zone's sheet the sentence
+ * opened before is closed, and the picture is taken with Laws folded and Talks to open, its first sentence opened again.
  */
 export const mapZoneSheet = (): Fixture => {
   const file = JSON.parse(zonesFile());
   file.links.push({ id: "core-understanding", from: "core", to: "understanding", kind: "import", reason: "Core hands each turn's events over for summaries." });
+  file.links.push({ id: "window-core", from: "window", to: "core", kind: "import" });
+  const said: Record<string, { kind: string; reason?: string }> = {
+    "shell-core": { kind: "spawn", reason: "The Shell starts the core when a session opens." },
+    "shell-understanding": { kind: "spawn", reason: "The Shell runs `understanding write` once a turn ends." },
+    "understanding-writer": { kind: "spawn" },
+  };
+  for (const link of file.links as { id: string }[]) Object.assign(link, said[link.id]);
   file.laws.push({ id: "events-once", on: "core-understanding", backing: "trust", text: "Core hands each event over once." });
+  const entry = (c: string, pr: number) => ({ commit: c.repeat(40), strength: "thick" as const, pr, why: ["paths"] });
+  const user = mapState().user;
   return mapOpened(`
       document.querySelector("#map .plate.zone[data-id=engine] .plate-open").click();
       await wait(300);
@@ -286,15 +297,36 @@ export const mapZoneSheet = (): Fixture => {
       if (document.querySelector("#map .zone-frame")) log("snap:fail pressing changed the layout");
       const words = (selector) => [...card.querySelectorAll(selector)].map((n) => n.textContent).join("|");
       if (card.querySelector(".sheet-name").textContent !== "Engine" || !card.querySelector(".sheet-caption").textContent.includes("Session state")) log("snap:fail name or caption");
-      if (!card.querySelector(".sheet-purpose")?.textContent.includes("writes what you read")) log("snap:fail purpose");
-      if (words(".sheet-zone-part button") !== "Core|Understanding") log("snap:fail Parts: " + words(".sheet-zone-part button"));
-      if (words(".sheet-zone-other") !== "Shell|Writer") log("snap:fail Talks to ends: " + words(".sheet-zone-other"));
-      const ids = (selector) => [...card.querySelectorAll(selector + " .sheet-link")].map((n) => n.dataset.link).join(" ");
-      if (ids(".sheet-zone-end:nth-of-type(1)") !== "shell-core shell-understanding") log("snap:fail Shell's links: " + ids(".sheet-zone-end:nth-of-type(1)"));
-      const inside = [...card.querySelectorAll(".sheet-zone-section")].find((s) => s.querySelector(".sheet-fold-title").textContent === "Inside");
-      if ([...inside.querySelectorAll(".sheet-link")].map((n) => n.dataset.link).join() !== "core-understanding" || !inside.querySelector(".law-mark")) log("snap:fail Inside");
-      if (card.querySelector(".sheet-tiers, .sheet-laws, .sheet-folds, .sheet-status")) log("snap:fail a part's cards are on the zone's sheet");
-      for (const rowOf of card.querySelectorAll(".sheet-link")) if (!rowOf.querySelector(".sheet-link-dir")) log("snap:fail a link row lacks its arrow: " + rowOf.textContent);
+      const purpose = card.querySelector(".sheet-purpose");
+      if (!purpose?.textContent.includes("writes what you read") || !purpose.classList.contains("whole") || card.querySelector(".sheet-more")) log("snap:fail purpose");
+      if (purpose.scrollHeight > purpose.clientHeight + 1) log("snap:fail the purpose is clamped");
+      const fold = (key) => card.querySelector('.sheet-fold[data-fold="' + key + '"]');
+      const value = (key) => fold(key).querySelector(".sheet-fold-value").textContent;
+      if (words(".sheet-fold-title") !== "Parts|Laws|Talks to|Inside") log("snap:fail the folds: " + words(".sheet-fold-title"));
+      if (!fold("parts").open || fold("laws").open || fold("talks").open || fold("inside").open) log("snap:fail only Parts is open at first");
+      if (value("parts") !== "1 fogged · 2") log("snap:fail Parts' value: " + value("parts"));
+      if (value("laws") !== "7 · 3 tested") log("snap:fail Laws' value: " + value("laws"));
+      if (value("talks") !== "4 links" || value("inside") !== "1 link") log("snap:fail link values: " + value("talks") + " / " + value("inside"));
+      if (words(".sheet-zone-name") !== "Core|Understanding") log("snap:fail Parts: " + words(".sheet-zone-name"));
+      if (words(".sheet-zone-state") !== "Caught up|3 changes") log("snap:fail Parts' fog: " + words(".sheet-zone-state"));
+      for (const key of ["laws", "talks", "inside"]) fold(key).open = true;
+      await wait(100);
+      if (words(".sheet-law-on") !== "Core|Understanding|Shell · Understanding|Core · Understanding") log("snap:fail Laws: " + words(".sheet-law-on"));
+      const sentences = (key) => [...fold(key).querySelectorAll(".sheet-sentence")].map((row) => (row.tagName === "DETAILS" ? "› " : "") + row.querySelector(".sheet-sentence-key").textContent + " " + row.querySelector(".sheet-sentence-ends").textContent).join("|");
+      if (sentences("talks") !== "› Started by Shell|Starts Writer|Imported by Window") log("snap:fail Talks to: " + sentences("talks"));
+      if (sentences("inside") !== "› Core imports Understanding") log("snap:fail Inside: " + sentences("inside"));
+      if (card.querySelector(".sheet-sentence[name], .sheet-sentence button")) log("snap:fail a sentence is exclusive or holds a button");
+      // The keys line up, a plain row's with an opening one's.
+      const keys = [...fold("talks").querySelectorAll(".sheet-sentence-key")].map((key) => Math.round(key.getBoundingClientRect().left));
+      if (new Set(keys).size !== 1) log("snap:fail the keys do not line up: " + keys.join(","));
+      const opening = fold("talks").querySelector("details.sheet-sentence");
+      opening.querySelector("summary").click();
+      await wait(100);
+      const reasons = [...opening.querySelectorAll(".sheet-sentence-reason")].map((n) => n.textContent).join("|");
+      if (reasons !== "Shell → Core · The Shell starts the core when a session opens.|Shell → Understanding · The Shell runs understanding write once a turn ends.") log("snap:fail the reasons: " + reasons);
+      if (opening.querySelector(".sheet-sentence-reason code")?.textContent !== "understanding write") log("snap:fail a reason's code is not code");
+      if (card.querySelector(".sheet-tiers, .sheet-status, .catch-up-card, .sheet-more")) log("snap:fail a part's cards are on the zone's sheet");
+      if (card.scrollWidth > card.clientWidth + 1) log("snap:fail the sheet runs off its edge");
       // A part's button opens that part's sheet, opening its zone first.
       card.querySelector('.sheet-zone-part button[data-part="core"]').click();
       await wait(300);
@@ -311,10 +343,62 @@ export const mapZoneSheet = (): Fixture => {
       if (document.querySelector("#map-sheet .sheet[data-part=core] .sheet-tier")?.getAttribute("aria-expanded") !== "false") log("snap:fail Core's tier buttons were still open after the zone's sheet");
       document.querySelector("#map .zone-head .plate-open").click();
       await wait(300);
+      // The sentence opened before is forgotten once another sheet showed; Talks to, a fold, stays open. It is opened again for the picture.
+      const again = document.querySelector("#map-sheet .sheet-fold-talks details.sheet-sentence");
+      if (!document.querySelector("#map-sheet .sheet-fold-talks").open || again.open) log("snap:fail Talks to or its sentence after a part's sheet: " + document.querySelector("#map-sheet .sheet-fold-talks").open + " " + again.open);
+      again.querySelector("summary").click();
+      document.querySelector("#map-sheet .sheet-fold-laws summary").click();
+      await wait(300);
       log("zone sheet ok");`, {
-    map_state: mapState({ source: JSON.stringify(file) }),
+    map_state: mapState({
+      source: JSON.stringify(file),
+      fog: { understanding: "thick" },
+      user: { ...user, fog: { first: null, processed: null, reads: {}, parts: { understanding: [entry("e", 598), entry("d", 605), entry("c", 612)] } } },
+    }),
     motion: "reduce",
     snapDone: "zone sheet ok",
+  });
+};
+/**
+ * The zone's sheet at its first width, 360 px (spec #1029, ticket #1033): Engine imports seven ends, one of them a long name with no space,
+ * so its sentence, the longest, wraps over lines inside the sheet, breaking that name where it must; its opened reason wraps too.
+ */
+export const mapZoneSheetNarrow = (): Fixture => {
+  const file = JSON.parse(zonesFile());
+  file.parts.find((part: { id: string }) => part.id === "plugins").name = "AgentPluginsHooksAndSettingsInstaller";
+  const ends = ["hook", "shell", "window", "plugins", "daemon", "writer", "github"];
+  file.links = [
+    ...ends.map((to) => ({ id: "core-" + to, from: "core", to, kind: "import", ...(to === "window" ? { reason: "Core's session state is what the window draws, through `studio_core::Session` and every one of its fields." } : {}) })),
+    { id: "core-understanding", from: "core", to: "understanding", kind: "import" },
+  ];
+  return mapOpened(`
+      document.querySelector("#map .plate.zone[data-id=engine] .plate-open").click();
+      await wait(300);
+      const card = document.querySelector("#map-sheet .zone-sheet[data-zone=engine]");
+      if (!card) return log("snap:fail no zone sheet");
+      const column = Math.round(document.getElementById("map-sheet").getBoundingClientRect().width);
+      if (Math.abs(column - 360) > 2) log("snap:fail the sheet is not at its first width, 360 px: " + column);
+      const talks = card.querySelector(".sheet-fold-talks");
+      talks.open = true;
+      await wait(100);
+      const row = talks.querySelector("details.sheet-sentence");
+      const ends = row.querySelector(".sheet-sentence-ends");
+      if (ends.textContent !== "Hook, Shell, Window, AgentPluginsHooksAndSettingsInstaller, Terminals, Writer and GitHub") log("snap:fail the sentence: " + ends.textContent);
+      row.querySelector("summary").click();
+      await wait(100);
+      const inside = card.getBoundingClientRect();
+      for (const node of [ends, row.querySelector(".sheet-sentence-reason")]) {
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        const rects = [...range.getClientRects()];
+        if (new Set(rects.map((r) => Math.round(r.top))).size < 3) log("snap:fail it does not wrap over lines: " + node.textContent);
+        for (const r of rects) if (r.right > inside.right + 1) log("snap:fail it runs past the sheet's edge: " + node.textContent);
+      }
+      if (card.scrollWidth > card.clientWidth + 1) log("snap:fail the sheet runs off its edge");
+      log("zone sheet narrow ok");`, {
+    map_state: mapState({ source: JSON.stringify(file) }),
+    motion: "reduce",
+    snapDone: "zone sheet narrow ok",
   });
 };
 /**

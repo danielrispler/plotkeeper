@@ -1247,11 +1247,8 @@ body.narrow .map-scan-card { max-block-size: none; padding-inline: var(--sp-6); 
 .sheet-caption { margin: 0; font-size: var(--size-small); color: var(--muted); }
 .sheet-purpose code { white-space: normal; overflow-wrap: anywhere; }
 .sheet-purpose { margin: var(--sp-3) 0 0; font-size: var(--size-read); line-height: 1.5; text-wrap: pretty; }
-/* A part's purpose (#1015): whole, muted and small; the zone's sheet keeps its clamp and More. */
+/* A part's or a zone's purpose (#1015, #1032): whole, muted and small. */
 .sheet-purpose.whole { font-size: var(--size-small); color: var(--muted); }
-/* A zone's purpose (#637): two lines until More shows it whole. */
-.sheet-purpose.clamped { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
-.btn.sheet-more { align-self: flex-start; margin-top: calc(-1 * var(--sp-2)); padding: 0 var(--sp-2); min-block-size: var(--control); font-size: var(--size-small); color: var(--muted); }
 /* The status row (spec #1011): the tier and the CI chip on one line, nowrap so a failing run's red row, which fills the rest of the line,
    stays beside the tier at the sheet's first width. The tier's buttons open in place under it. */
 .sheet-status { display: flex; align-items: stretch; gap: var(--sp-3); font-size: var(--size-small); color: var(--muted); }
@@ -1299,15 +1296,40 @@ body.narrow .map-scan-card { max-block-size: none; padding-inline: var(--sp-6); 
 .sheet-link-text { min-width: 0; overflow-wrap: anywhere; }
 .sheet-link-kind { font-size: var(--size-xs); color: var(--faint); }
 .sheet-link-reason { color: var(--muted); text-wrap: pretty; overflow-wrap: anywhere; }
-/* The zone's sheet (spec #834, ticket #842): Parts, Talks to and Inside as plain sections under the purpose, links grouped per other end. */
-.sheet-zone-section { display: flex; flex-direction: column; gap: var(--sp-3); margin-top: var(--sp-4); padding-top: var(--sp-3); border-top: var(--hair) solid var(--edge); }
-.sheet-zone-section > .sheet-fold-title { margin: 0; }
-.sheet-zone-parts { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--sp-2); }
-.sheet-zone-part { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-1) var(--sp-3); font-size: var(--size-small); }
-.sheet-zone-caption { min-width: 0; color: var(--muted); overflow-wrap: anywhere; }
-.sheet-zone-end { display: flex; flex-direction: column; gap: var(--sp-2); }
-.sheet-zone-other { margin: 0; font-size: var(--size-small); font-weight: 600; overflow-wrap: anywhere; }
-.sheet-link-laws { display: flex; gap: var(--sp-2); }
+/* The zone's sheet (spec #834, ticket #842; spec #1029): Parts' rows, its laws grouped by where each is on, and its sentences. */
+.sheet-zone-parts { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--sp-1); }
+.sheet-zone-part > .btn { inline-size: 100%; display: grid; grid-template-columns: 1fr auto; column-gap: var(--sp-4); row-gap: var(--sp-1); align-items: baseline; padding: var(--sp-2); text-align: start; font-size: var(--size-small); line-height: 1.45; }
+.sheet-zone-name { min-width: 0; overflow-wrap: anywhere; }
+.sheet-zone-caption { grid-column: 1; min-width: 0; color: var(--muted); font-weight: 400; overflow-wrap: anywhere; }
+.sheet-zone-state { grid-column: 2; grid-row: 1; min-width: 0; font-size: var(--size-xs); color: var(--faint); text-align: end; }
+.sheet-zone-state.fogged { color: var(--mist); }
+.sheet-fold-value.broken { color: var(--conflict); }
+.sheet-law-group { display: flex; flex-direction: column; gap: var(--sp-2); }
+.sheet-law-group + .sheet-law-group { margin-top: var(--sp-3); }
+.sheet-law-on { margin: 0; font-size: var(--size-small); font-weight: 600; overflow-wrap: anywhere; }
+.sheet-law-text { min-width: 0; overflow-wrap: anywhere; }
+/* A zone's sentences (spec #1029, ticket #1033): the key (Talks to's verb, or Inside's part) in a column of its own, then the rest of the
+   sentence, which wraps anywhere. One whose links give reasons opens, its marker before the key as the folds draw theirs, to one line per
+   such link; a plain row keeps the marker's column empty, so the keys line up. */
+.sheet-sentences { display: flex; flex-direction: column; }
+.sheet-sentence-summary, .sheet-sentence.plain { display: grid; grid-template-columns: var(--glyph) minmax(6.5em, auto) minmax(0, 1fr); column-gap: var(--sp-3);
+                                                 align-items: baseline; margin-inline: calc(-1 * var(--sp-2)); padding: var(--sp-2); border-radius: var(--radius-small);
+                                                 font-size: var(--size-small); line-height: 1.45; }
+.sheet-sentence-summary { list-style: none; cursor: pointer; }
+.sheet-sentence-summary::-webkit-details-marker { display: none; }
+.sheet-sentence-summary:hover { background: var(--hover); }
+.sheet-sentence-summary::before { content: "›" / ""; color: var(--faint); transition: rotate var(--motion); }
+.sheet-sentence[open] > .sheet-sentence-summary::before { rotate: 90deg; }
+.sheet-sentence-summary:dir(rtl)::before { scale: -1 1; }
+.sheet-sentence.plain > .sheet-sentence-key { grid-column: 2; }
+.sheet-sentence-key { max-inline-size: 11em; font-size: var(--size-xs); color: var(--faint); overflow-wrap: anywhere; }
+.sheet-sentence-ends { min-width: 0; overflow-wrap: anywhere; }
+.sheet-sentence-why { display: flex; flex-direction: column; gap: var(--sp-2); margin: var(--sp-1) 0 var(--sp-3) calc(var(--glyph) + var(--sp-3));
+                      padding-inline-start: var(--sp-4); border-inline-start: var(--mark) solid var(--edge); }
+.sheet-sentence-reason { margin: 0; font-size: var(--size-small); line-height: 1.45; color: var(--muted); text-wrap: pretty; overflow-wrap: anywhere; }
+.sheet-sentence-reason code { white-space: normal; overflow-wrap: anywhere; }
+.sheet-sentence-pair { color: var(--fg); }
+@media (prefers-reduced-motion: reduce) { .sheet-sentence-summary::before { transition: none; } }
 /* "This session here" (#561): the open session's turns that changed the part, each its number, Headline and age, a press going to the turn. */
 .sheet-here { display: contents; }
 .sheet-here-turns { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-1); }

@@ -532,6 +532,9 @@ export function sheetCi(ci: Ci | null, part: string, backed: boolean): { line: s
  */
 export type FoldKey = "laws" | "talks" | "here" | "holds" | "history";
 export const foldTitles: Record<FoldKey, string> = { laws: "Laws", talks: "Talks to", here: "This session here", holds: "Holds", history: "History" };
+/** The zone sheet's folds (spec #1029), from the way in to the links: Parts, Laws, Talks to, Inside. */
+export type ZoneFoldKey = "parts" | "laws" | "talks" | "inside";
+export const zoneFoldTitles: Record<ZoneFoldKey, string> = { parts: "Parts", laws: "Laws", talks: "Talks to", inside: "Inside" };
 export const foldOrder = (holds: boolean): FoldKey[] => ["laws", "talks", "here", ...(holds ? (["holds"] as const) : []), "history"];
 
 /** `n` and the word for it, `one` or `many`. */
