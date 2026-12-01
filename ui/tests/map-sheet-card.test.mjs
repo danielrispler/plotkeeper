@@ -12,6 +12,7 @@ globalThis.document = fakeDocument({ body: new El("body") });
 globalThis.matchMedia = () => /** @type {any} */ ({ matches: false, addEventListener() {} });
 const { sheetCard } = await import("../../dist/map-sheet.js");
 const { studio } = await import("../../dist/state.js");
+const { hintOf } = await import("../../dist/dom.js");
 
 const all = (node) => [node, ...node.childNodes.filter((child) => child instanceof El).flatMap(all)];
 const classed = (node, name) => all(node).filter((each) => each.className.split(" ").includes(name));
@@ -166,7 +167,7 @@ test("Clear fog says what it does on hover, and the card has no explanation line
     const { card } = cardOf(view());
     const clear = classed(card, "sheet-know")[0];
     assert.equal(clear.text, "Clear fog");
-    assert.equal(all(clear).length, 1);
+    assert.equal(hintOf(clear)?.textContent, "Clears this part's fog without reading what changed");
     assert.equal(classed(card, "explain").length, 0, "no explanation line in the card");
     assert.ok(!card.textContent.includes("just clears it"));
   }
