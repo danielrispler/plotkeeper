@@ -1996,7 +1996,14 @@ export const mapDraftLoose = (): Fixture =>
     if (accept()?.getAttribute("aria-describedby") !== note()?.id) log("snap:fail Write is not described by the refusal");
     await land(${JSON.stringify(reviewDraft)});
     if (!note()) log("snap:fail the refusal went when a group landed");
-    log("base ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_draft: looseDraft });
+    // A press that goes through clears it, though a group's read, asked after it, is the answer drawn, as when the server tells of the
+    // change before it answers.
+    openCard("cli");
+    button(card("cli"), "Keep Current").click();
+    await land(${JSON.stringify(reviewDraft)});
+    await wait(600);
+    if (note()) log("snap:fail the refusal stays after a press that went through");
+    log("base ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_draft: looseDraft, map_draft_keep: { __delay: 300, value: reviewDraft } as never });
 // A checkout system-map.json that does not read, with a Map draft kept from before it came: its first problem, as the Map view says it.
 const brokenFile = "expected `,` or `}` at line 1 column 13";
 /**

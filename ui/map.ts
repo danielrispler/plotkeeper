@@ -600,24 +600,35 @@ function editScan(edit: ScanEdit) {
 // The Map draft of a project that may hold one, once `scanFor` asked it.
 const draftFor = (state: MapState | null) => (draftable(state) && scanned?.project === project ? scanned.draft : null);
 
-// Draws `request`'s Map draft when it is the newest asked and its project still shows; a failure says why, and a first read that failed
-// leaves the scan.
+// Draws `request`'s Map draft when it is the newest asked and its project still shows; a first read that failed leaves the scan. Why a press
+// failed shows beside the buttons until a press goes through: a read the page makes on its own, after a group lands, neither sets nor
+// clears it, and a press that goes through clears it even when such a read, asked after it, is the answer drawn (the server tells of the
+// change before it answers).
 function settleDraft(asked: Scanned, command: string, request: Promise<MapDraft | null>) {
+  const pressed = command !== "map_draft";
   const drawn = () => {
     if (scanned === asked && mapShown()) draw();
   };
+  if (pressed) {
+    request.then(
+      () => {
+        if (asked.draftNote === null) return;
+        asked.draftNote = null;
+        drawn();
+      },
+      () => {},
+    );
+  }
   latestDraft(request).then(
     (draft) => {
       if (draft === undefined) return;
       asked.draft = draft;
-      // A read the page makes on its own, after a group lands, keeps why the last press failed: only a press's answer clears it.
-      if (command !== "map_draft") asked.draftNote = null;
       drawn();
     },
     (why: unknown) => {
       failure(command)(why);
       if (asked.draft === "asking") asked.draft = null;
-      else asked.draftNote = messageOf(why);
+      else if (pressed) asked.draftNote = messageOf(why);
       drawn();
     },
   );

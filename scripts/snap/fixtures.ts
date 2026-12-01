@@ -314,8 +314,9 @@ export const fixtures = {
   mapDraftWrite,
   // Open a draft PR (#765): muted while gh is logged out, and its steps to the map waiting on the PR.
   mapDraftPrMuted,
-  mapDraftLoose,
   mapDraftPr,
+  // Files in no part: listed with Leave these out, Write muted until then, and a refusal kept beside the buttons until a press goes through.
+  mapDraftLoose,
   // The part sheet in the map: one scrolling column, a resizable width, and a click on the empty map closes it (#445).
   mapSheetScrollShort,
   // The sheet's purpose, then its held items with their key files (#483).
