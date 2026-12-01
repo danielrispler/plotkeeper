@@ -1108,7 +1108,7 @@ export const listEscNarrow = (): Fixture => escList(true);
  * every button lies wholly inside the window and is the element at its own centre; the text gives way and ends in "…". `…Phone` is drawn at
  * 390x800, `…Small` at 640x800 and `…Narrow` at 1000x800 (snap:all's sizes for those suffixes).
  */
-export const topBar = (): Fixture => ({
+const topBar = (): Fixture => ({
   ...list(),
   snapScript: `
       const wait = (ms) => new Promise((done) => setTimeout(done, ms));
