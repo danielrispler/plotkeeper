@@ -46,6 +46,10 @@ words (spec #998): a closed round with `joined` set, and the open round that joi
 whose new question has `added`; each question with its `title`, `kind`, `dilemma`, `example` and `why`, each option with its
 `outcome`. The store reads the other files as missing; `full-4/` to `full-6/`, with none of these fields, read with none.
 
+`full-8/` holds one file, `part-lines.json`, the store of each session's behaviour lines (spec #1019, ticket #1024): two sessions,
+one with two parts, each line with the last turn it covers. The store reads the other files as missing; the older samples, with no
+`part-lines.json`, read with no lines.
+
 `pr-brief-v4/` holds a stored PR brief and a stored part catch-up as written once chapters carry a gist (#397): `gist` and its
 `gist_flags` on a Core chapter, an empty gist on a chapter of no Core part. `understanding/tests/pr_brief.rs` loads them beside
 `pr-brief-v3/`, whose replies and stored briefs have no gist and still read.

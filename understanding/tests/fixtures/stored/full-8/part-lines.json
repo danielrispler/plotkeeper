@@ -1,0 +1,1 @@
+{"sess-1":[{"part":"core","line":"Keeps each part's behaviour line with the last turn it covers.","turn":4},{"part":"window","line":"Shows a line a later turn made stale muted, as earlier.","turn":2}],"sess-2":[{"part":"shell","line":"Places the turns' changed paths with the map before the writer runs.","turn":0}]}

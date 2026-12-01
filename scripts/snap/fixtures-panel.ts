@@ -1412,7 +1412,9 @@ const sessionPanel = (s: Session, check: string, extra: Fixture = {}): Fixture =
 
 /**
  * Your turn (#1023): the purpose is the issue and its title, the state "Your turn · 5m ago", three part rows (Window, then Shell ◆ new since,
- * then Core, all changed since) and "+ 1 more part"; "Since you looked · 4" lists turns 9, 8, 5 and 4, turn 5's row folding its two
+ * then Core, all changed since) and "+ 1 more part"; Window's line is its behaviour line (#1024), written at turn 8, Shell's the files'
+ * fallback in italics, with none written yet, and Core's muted after "(earlier)", since turn 5 changed it after the turn its line covers;
+ * "Since you looked · 4" lists turns 9, 8, 5 and 4, turn 5's row folding its two
  * wake-ups and saying "✗ 1 failed". Hovering a row, then a part row, lights their parts on the map and moves no row: every row's box is
  * measured before and during each hover, with real pointer moves.
  */
@@ -1423,7 +1425,11 @@ export const panelYourTurn = (): Fixture =>
       const parts = [...panelNode.querySelectorAll(".card-part")].map((b) => b.querySelector(".part-dot").textContent + " " + b.querySelector(".part-name").textContent);
       if (parts.join("|") !== "● Window|◆ Shell|● Core") log("snap:fail the part rows: " + parts.join("|"));
       if (texts(".card-more").join() !== "+ 1 more part") log("snap:fail the rest of the parts: " + texts(".card-more"));
-      if (!panelNode.querySelector(".part-does.made")) log("snap:fail a part's line is not the files' fallback in italics");
+      const does = (part) => [...panelNode.querySelectorAll(".card-part")].find((b) => b.querySelector(".part-name").textContent === part)?.querySelector(".part-does");
+      if (does("Window")?.textContent !== "Draws a session card and a timeline in place of the feed" || does("Window").matches(".made, .stale")) log("snap:fail Window's line is not its fresh behaviour line: " + does("Window")?.textContent);
+      if (!does("Shell")?.matches(".made") || does("Shell").textContent !== "1 file changed: run.rs") log("snap:fail Shell's line is not the files' fallback in italics: " + does("Shell")?.textContent);
+      if (!does("Core")?.matches(".stale:not(.made)") || does("Core").textContent !== "(earlier) Keeps the read point until Daniel acts") log("snap:fail Core's line is not stale with (earlier): " + does("Core")?.textContent);
+      if (getComputedStyle(does("Core")).color === getComputedStyle(does("Window")).color) log("snap:fail Core's stale line is not muted");
       if (getComputedStyle(panelNode.querySelector(".part-dot.new")).fontWeight < 600) log("snap:fail the ◆ does not stand out by weight");
       if (!panelNode.querySelector(".card-show")) log("snap:fail no Show on map");
       if (texts(".since-lead").join() !== "Since you looked · 4") log("snap:fail the timeline's label: " + texts(".since-lead"));
@@ -1450,7 +1456,13 @@ export const panelYourTurn = (): Fixture =>
       const tip = document.getElementById(shell.getAttribute("interestfor"));
       if (tip?.dataset.place !== "end") log("snap:fail the part row's hint does not open beside the panel");
       await __snapMove(document.querySelector("#map .map-canvas"));
-      await wait(100);`, { realPointer: true });
+      await wait(100);`, {
+    realPointer: true,
+    part_lines: { __by: "id", values: { p1: [
+      { part: "window", line: "Draws a session card and a timeline in place of the feed", turn: 7 },
+      { part: "core", line: "Keeps the read point until Daniel acts", turn: 3 },
+    ] } },
+  });
 
 /** An expanded row (#1023): turn 5's detail, once each: what was asked, its files, the failed check, what came back, its subagent and one Ask. */
 export const panelExpanded = (): Fixture =>

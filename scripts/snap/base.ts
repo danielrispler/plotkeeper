@@ -123,6 +123,7 @@ export const base = {
   turn_file_hunk: null,
   turn_reply: null,
   turn_summary: null,
+  part_lines: [],
   watch: [],
   wired: true,
   about: { version: "0.2.0", start: 1 },

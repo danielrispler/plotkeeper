@@ -31,7 +31,7 @@ import { lightTurn, revealTurn, turnLit } from "./map-agents.js";
 import { OLD_TURN, oldTurn } from "./map-live.js";
 import { refreshHere } from "./map-sheet.js";
 import { watchSeen } from "./seen.js";
-import { forgetPanel, panelElement, unfoldTurn } from "./session-panel.js";
+import { askPartLines, forgetPanel, panelElement, unfoldTurn } from "./session-panel.js";
 import { stretches, tipStore, tipText } from "./tips.js";
 import {
   askKind,
@@ -222,6 +222,7 @@ export function showView(selected: Selection | null) {
     shownSession = session.id;
     failedTurns.clear();
     askRounds(session.id, redrawSelected, true);
+    askPartLines(session.id, drawFeed);
   }
   drawDock(selected);
   drawPlanView(selected);
@@ -1015,9 +1016,12 @@ function showQuestions(questions: Question[]) {
 /** The server's session payload: the selected session's brief, cards and decisions, taken in and drawn. */
 export function showCards(cards: SessionCards) {
   setCards(cards);
-  // The store changed: the selected session's rounds may have too.
+  // The store changed: the selected session's rounds and behaviour lines (#1024) may have too.
   const shown = studio.selection;
-  if (shown?.agent === null) askRounds(shown.session.id, redrawSelected);
+  if (shown?.agent === null) {
+    askRounds(shown.session.id, redrawSelected);
+    askPartLines(shown.session.id, drawFeed);
+  }
   showDecisions(cards.decisions, cards.decision_notes);
   // A plan decision came or went: the Plan link, and an answered plan the view shows.
   drawPlanView(studio.selection);

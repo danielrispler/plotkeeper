@@ -6,10 +6,10 @@
 // Daniel leaves. An agent that reports no turn trees has no part rows, ◆, `why?` or Show on map.
 
 import { askAnchor } from "./ask.js";
-import { age, code, cut, hint, keyed, pressable, stamp, text } from "./dom.js";
+import { age, code, cut, failure as failed, hint, invoke, keyed, pressable, stamp, text } from "./dom.js";
 import { shortPaths } from "./paths.js";
 import { cameBack, groupsOf, partRows, rowLine, snapshotOf, type Group, type PartsOf } from "./session-panel-model.js";
-import { stateLabels, type Session, type Subagent, type SummaryLine, type Turn, type TurnFile } from "./types.js";
+import { stateLabels, type PartLine, type Session, type Subagent, type SummaryLine, type Turn, type TurnFile } from "./types.js";
 
 type Lit = Pick<Turn, "files" | "started_at" | "ended_at">;
 
@@ -62,6 +62,20 @@ function change(session: string, redraw: () => void, act: (kept: Held) => void) 
   if (held?.session !== session) return;
   act(held);
   redraw();
+}
+
+// Each session's behaviour lines as the server last gave them (`part_lines`), asked again whenever the store changed.
+const partLines = new Map<string, PartLine[]>();
+
+/** Asks for `session`'s behaviour lines again: it was selected, or the store changed. `arrived` runs when they changed. */
+export function askPartLines(session: string, arrived: () => void) {
+  invoke("part_lines", { id: session })
+    .then((given) => {
+      if (JSON.stringify(given) === JSON.stringify(partLines.get(session) ?? [])) return;
+      partLines.set(session, given);
+      arrived();
+    })
+    .catch(failed("part_lines"));
 }
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -172,11 +186,12 @@ function partLit(turns: Turn[], paths: string[]): Lit {
   return { files: { files: [...files.values()], merged: 0 }, started_at: last?.started_at ?? 0, ended_at: last?.ended_at ?? null };
 }
 
-// The touched parts, at most 3 calm rows, then "+ N more parts" and Show on map. A row's line is its files, in italics, until the
-// behaviour line is written. A press opens its files under it, the place `[why?]` will answer in.
+// The touched parts, at most 3 calm rows, then "+ N more parts" and Show on map. A row's line is its behaviour line, muted after
+// "(earlier)" once a later turn changed the part, else its files, in italics. A press opens its files under it, the place `[why?]` will
+// answer in.
 function partNodes(input: PanelInput, kept: Held, base: number): HTMLElement[] {
   const { session } = input;
-  const { rows, more } = partRows(session.turns, base, input.lit, () => null);
+  const { rows, more } = partRows(session.turns, base, input.lit, partLines.get(session.id) ?? []);
   if (!rows.length) return [];
   const list = text("ul", "", "card-parts");
   list.setAttribute("aria-label", "Parts this session changed");
@@ -190,12 +205,15 @@ function partNodes(input: PanelInput, kept: Held, base: number): HTMLElement[] {
     })), `card-part ${key}`);
     button.setAttribute("aria-expanded", String(open));
     const since = row.mark === "◆" ? ", new since you looked" : row.recent ? ", changed since you looked" : "";
-    button.setAttribute("aria-label", `${name}${since}: ${row.line}`);
+    button.setAttribute("aria-label", `${name}${since}: ${row.stale ? "(earlier) " : ""}${row.line}`);
     const dot = text("span", row.mark, `part-dot${row.mark === "◆" ? " new" : ""}`);
     dot.setAttribute("aria-hidden", "true");
     const why = text("span", open ? "close" : "why?", "part-why");
     why.setAttribute("aria-hidden", "true");
-    button.append(dot, text("span", name, "part-name"), why, text("span", row.line, `part-does${row.made ? " made" : ""}`));
+    const does = text("span", row.line, `part-does${row.made ? " made" : ""}${row.stale ? " stale" : ""}`);
+    // A line a later turn made stale says so in words, not by its muted colour alone, and first, so a line cut at 2 lines keeps it.
+    if (row.stale) does.prepend(text("span", "(earlier)", "part-earlier"), " ");
+    button.append(dot, text("span", name, "part-name"), why, does);
     // Beside the panel, to the row's right, so the hint covers none of the rows above.
     hint(button, open ? `Hide the files this session changed in ${name}` : `Show the files this session changed in ${name}`, "end");
     item.append(button);

@@ -1,14 +1,14 @@
 // The session panel's rules (spec #1019, ticket #1021): pure functions over a session's turns, with no DOM. The page's placement is
 // passed in as `lit`, so the module touches nothing of the map's drawing.
 
-import type { Subagent, Turn } from "./types.js";
+import type { PartLine, Subagent, Turn } from "./types.js";
 
 type Lit = Pick<Turn, "files" | "started_at" | "ended_at">;
 // The parts a turn lights by the map's placement, cut at 7 days (`turnLit`).
 export type PartsOf = (turn: Lit) => string[];
 export type Group = { lead: number; wakes: number[] };
 export type Snapshot = { shown: number[]; earlier: number[]; recent: boolean };
-type PartRow = { part: string; mark: "◆" | "●"; recent: boolean; files: string[]; line: string; made: boolean };
+type PartRow = { part: string; mark: "◆" | "●"; recent: boolean; files: string[]; line: string; made: boolean; stale: boolean };
 export type PartRows = { rows: PartRow[]; more: number };
 
 const BACKGROUND = "a background command";
@@ -62,9 +62,10 @@ export function snapshotOf(count: number, seenAtSelection: number): Snapshot {
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 // The parts the whole session changed, from the map's placement file by file: those changed since the read point first, then the most
-// recent change. ◆ is a part new since the read point (never without one), else ●. Each has its files and its line: the latest
-// headline of a turn that changed it, else "N files changed: a, b, …". At most 3 rows, with the count of the rest.
-export function partRows(turns: Turn[], base: number, lit: PartsOf, headline: (index: number) => string | null): PartRows {
+// recent change. ◆ is a part new since the read point (never without one), else ●. Each has its files and its line: its behaviour line
+// (`lines`, written at a Your turn), stale when a later turn than the one it covers changed the part, else "N files changed: a, b, …",
+// `made`. At most 3 rows, with the count of the rest.
+export function partRows(turns: Turn[], base: number, lit: PartsOf, lines: Pick<PartLine, "part" | "line" | "turn">[]): PartRows {
   const byPart = new Map<string, { index: number; path: string }[]>();
   turns.forEach((turn, index) => {
     for (const file of turn.files?.files ?? [])
@@ -79,7 +80,8 @@ export function partRows(turns: Turn[], base: number, lit: PartsOf, headline: (i
   const rows = order.map((part): PartRow => {
     const found = byPart.get(part) ?? [];
     const files = [...new Set(found.map((f) => f.path))];
-    const said = [...new Set(found.map((f) => f.index))].sort((a, b) => b - a).map(headline).find((h) => h);
+    const written = lines.find((one) => one.part === part);
+    const said = written ? plain(written.line) : "";
     const names = files.slice(0, 2).map((p) => p.split("/").at(-1) ?? p);
     const recent = changedSince(part);
     return {
@@ -87,8 +89,9 @@ export function partRows(turns: Turn[], base: number, lit: PartsOf, headline: (i
       mark: recent && !before(part) ? "◆" : "●",
       recent,
       files,
-      line: said ? plain(said) : `${plural(files.length, "file")} changed: ${names.join(", ")}${files.length > 2 ? ", …" : ""}`,
+      line: said || `${plural(files.length, "file")} changed: ${names.join(", ")}${files.length > 2 ? ", …" : ""}`,
       made: !said,
+      stale: Boolean(said) && last(part) > (written?.turn ?? 0),
     };
   });
   return { rows: rows.slice(0, MAX_PARTS), more: Math.max(0, rows.length - MAX_PARTS) };
