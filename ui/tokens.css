@@ -7,6 +7,8 @@
   --chrome: #0e0f11;
   --bg: #161719; --surface: #1d1e21; --raised: #24262a;
   --fg: #e7e5df; --muted: #a09d95; --faint: #8f8d88;
+  /* A link's press: a step brighter than its hover's --fg. */
+  --bright: #fffdf7;
   /* Fills tell sections apart; a line stays only where it means something. */
   --hover: #ffffff0e; --selected: #ffffff17; --pressed: #ffffff21; --edge: #ffffff17; --line: #31343a;
   --focus: #8b887f;
@@ -14,12 +16,12 @@
   --field-edge: #ffffff60; --thumb: #ffffff60;
   --needs-you: #ff8f5e; --needs-you-bg: #3a2318; --needs-you-line: #6b3a24;
   --failed: #ff6b6b;
-  --shadow: 0 8px 24px #0008; --float: inset 0 0 0 var(--hair) var(--edge), 0 8px 24px #0008; --shadow-start: -8px 0 24px #0008; --backdrop: #0008;
+  --shadow: 0 8px 24px #0008; --float: inset 0 0 0 var(--hair) var(--edge), var(--shadow); --shadow-start: -8px 0 24px #0008; --backdrop: #0008;
 
   /* Stacking, lowest first, in the order Esc peels the map's layers (`layerOrder`, map-model.ts) reversed: what is on top closes first.
      --z-raise and --z-behind order a box among its siblings. */
   --z-behind-2: -2; --z-behind: -1; --z-raise: 1; --z-raise-2: 2;
-  --z-map: 2; --z-list: 3; --z-tray: 3; --z-panel: 4; --z-sheet: 5; --z-brief: 6; --z-overlay: 7; --z-micro-world: 8; --z-list-over: 9; --z-skip: 10;
+  --z-map: 2; --z-list: 3; --z-tray: 3; --z-panel: 4; --z-sheet: 5; --z-brief: 6; --z-drawer: 7; --z-overlay: 8; --z-micro-world: 9; --z-list-over: 10; --z-skip: 11;
 
   /* Type: six sizes, xs to title; a title is --size-large, and --size-title is the PR brief's headline. */
   --font: -apple-system, system-ui, "SF Pro Text", "Helvetica Neue", sans-serif;

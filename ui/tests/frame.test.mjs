@@ -75,7 +75,7 @@ test("z-index is only ever a --z-* token", () => {
     .filter((value) => !/^var\(--z-[a-z0-9-]+\)$/.test(value));
   assert.deepEqual(offending, []);
   const tokens = read("tokens.css");
-  for (const name of ["--z-panel", "--z-sheet", "--z-brief", "--z-overlay", "--z-micro-world"]) assert.match(tokens, new RegExp(`${name}:`));
+  for (const name of ["--z-panel", "--z-sheet", "--z-brief", "--z-drawer", "--z-overlay", "--z-micro-world"]) assert.match(tokens, new RegExp(`${name}:`));
 });
 
 test("a radius is a radius token, never a spacing one", () => {
