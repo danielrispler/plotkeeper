@@ -1107,13 +1107,13 @@ body.panel-open .map-empty { inset-inline-start: calc(var(--inset) + var(--panel
 /* The step line, its own line under the progress: what runs now and for how long, or what Write waits for. */
 .map-drafting-step { flex: 1 1 100%; color: var(--fg); }
 .map-drafting-bar { display: flex; gap: var(--sp-2); }
-.map-drafting-seg { position: relative; overflow: hidden; flex: 1; block-size: var(--sp-2); border-radius: var(--radius-pane); background: var(--selected); transition: background var(--motion); }
+.map-drafting-seg { position: relative; flex: 1; block-size: var(--sp-2); border-radius: var(--radius-pane); background: var(--selected); transition: background var(--motion); }
 .map-drafting-seg:is(.st-writing, .st-redrafting) { background: linear-gradient(90deg, var(--selected), var(--muted), var(--selected)) 0 0 / 200% 100%; animation: seg-shimmer 1.6s linear infinite; }
 .map-drafting-seg.st-checked { background: var(--fg); }
 .map-drafting-seg:is(.st-flagged, .st-writer-failed, .st-reviewer-failed) { background: var(--needs-you); }
 /* A part being written or checked fills its segment slowly toward nine tenths, an estimate that never stops short of moving, so a long
    run does not look stuck; it fills from empty again when the part's stage changes, as the animation's name does. */
-.map-drafting-seg:is(.st-writing, .st-redrafting, .st-checking)::before { content: ""; position: absolute; inset: 0; transform-origin: left; transform: scaleX(.9);
+.map-drafting-seg:is(.st-writing, .st-redrafting, .st-checking)::before { content: ""; position: absolute; inset: 0; border-radius: inherit; transform-origin: left; transform: scaleX(.9);
   background: var(--muted); animation: seg-creep-write 40s cubic-bezier(.15, .7, .3, 1) both; }
 .map-drafting-seg.st-checking::before { background: var(--fg); opacity: .55; animation-name: seg-creep-check; animation-duration: 30s; }
 @keyframes seg-creep-write { from { transform: scaleX(0); } }
