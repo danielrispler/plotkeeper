@@ -1,0 +1,326 @@
+<!doctype html>
+<!--
+  PROTOTYPE, throwaway (branch prototype/part-sheet-calm). Not built, not embedded, not linked from the app.
+  Question: how should the part sheet (map-sheet.ts) breathe with a fogged part's catch-up card?
+  Four columns, same data: the current sheet, A (conservative cleanup), B (status line + 4 folds), C (catch-up first, tabs).
+  Run: open this file in a browser. The bar at the bottom flips CI between passing and failing for every column.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Part sheet prototype</title>
+<link rel="stylesheet" href="tokens.css">
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--map-bg); color: var(--fg); font: var(--size)/1.4 var(--font); -webkit-font-smoothing: antialiased; }
+  .board { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: var(--sp-7); padding: var(--sp-7) var(--sp-6) 96px; align-items: start; }
+  .col > h1 { margin: 0 0 var(--sp-2); font-size: var(--size-small); font-weight: 600; color: var(--fg); }
+  .col > p.note { margin: 0 0 var(--sp-5); font-size: var(--size-xs); color: var(--muted); line-height: 1.45; min-height: 3.6em; }
+  .glass { background: var(--glass); border-radius: var(--glass-radius); box-shadow: var(--glass-shadow); padding: var(--sp-6); max-width: var(--map-sheet); }
+  button { font: inherit; color: inherit; }
+  .btn { background: var(--raised); border: 0; border-radius: var(--radius); padding: var(--sp-3) var(--sp-5); cursor: pointer; }
+  .btn:hover { background: var(--pressed); }
+  .btn.quiet { background: none; color: var(--muted); }
+  .btn.quiet:hover { background: var(--hover); color: var(--fg); }
+  .btn[aria-pressed="true"] { background: var(--selected); color: var(--fg); }
+  :focus-visible { outline: var(--mark) solid var(--focus); outline-offset: var(--mark); }
+  code, .tok { font-family: var(--mono); font-size: .92em; }
+  .head { display: flex; align-items: flex-start; gap: var(--sp-4); }
+  .head h2 { margin: 0; font-size: var(--size-large); font-weight: 600; flex: 1; }
+  .icon-btn { inline-size: var(--control); block-size: var(--control); padding: 0; border-radius: 50%; background: none; color: var(--muted); }
+  .icon-btn.q { background: var(--fg); color: var(--bg); font-size: var(--size-xs); font-weight: 700; }
+  .caption { margin: var(--sp-1) 0 0; font-size: var(--size-small); color: var(--muted); }
+  ul, ol { list-style: none; margin: 0; padding: 0; }
+
+  /* Folds, as the real sheet draws them, with the guide's marker beside its label. */
+  .folds { margin-top: var(--sp-5); border-top: var(--hair) solid var(--edge); }
+  details.fold { border-bottom: var(--hair) solid var(--edge); }
+  details.fold > summary { list-style: none; display: flex; align-items: baseline; gap: var(--sp-3); padding: var(--sp-4) var(--sp-2); border-radius: var(--radius-small); cursor: pointer; }
+  details.fold > summary::-webkit-details-marker { display: none; }
+  details.fold > summary:hover { background: var(--hover); }
+  details.fold > summary::before { content: "›" / ""; inline-size: var(--glyph); color: var(--faint); transition: rotate var(--motion); }
+  details.fold[open] > summary::before { rotate: 90deg; }
+  @media (prefers-reduced-motion: reduce) { details.fold > summary::before { transition: none; } }
+  .fold-title { font-size: var(--size-xs); letter-spacing: .12em; text-transform: uppercase; color: var(--faint); font-weight: 500; }
+  .fold-value { margin-inline-start: auto; font-size: var(--size-small); color: var(--muted); font-variant-numeric: tabular-nums; }
+  .fold-value.bad, .bad { color: var(--conflict); }
+  .fold-body { display: flex; flex-direction: column; gap: var(--sp-4); padding: var(--sp-2) var(--sp-2) var(--sp-5) calc(var(--glyph) + var(--sp-5)); font-size: var(--size-small); }
+
+  /* Shared list bodies. */
+  .law { display: grid; grid-template-columns: auto 1fr; column-gap: var(--sp-4); align-items: baseline; }
+  .law-mark { inline-size: var(--law-mark); block-size: var(--law-mark); border-radius: 50%; background: var(--law-check); translate: 0 -1px; }
+  .law-mark.trust { background: none; box-shadow: inset 0 0 0 var(--hair) var(--law-trust); }
+  .law-sub { grid-column: 2; font-size: var(--size-xs); color: var(--faint); }
+  .law-sub .btn { padding: 0 var(--sp-2); font-size: var(--size-xs); }
+  .laws, .links, .holds, .hist { display: flex; flex-direction: column; gap: var(--sp-4); }
+  .link { display: grid; grid-template-columns: auto 1fr; column-gap: var(--sp-3); }
+  .link > :not(.dir) { grid-column: 2; }
+  .dir { color: var(--muted); }
+  .link-kind { font-size: var(--size-xs); color: var(--faint); }
+  .link-reason { color: var(--muted); }
+  .held-name { font-weight: 600; }
+  .held-files { font-size: var(--size-xs); color: var(--muted); }
+  .hist { gap: var(--sp-2); }
+  .hist li { display: grid; grid-template-columns: auto 1fr auto; gap: var(--sp-4); align-items: baseline; }
+  .hist .dot { inline-size: var(--sp-4); block-size: var(--sp-4); border-radius: 50%; box-shadow: inset 0 0 0 var(--hair) var(--faint); }
+  .hist .fogged .dot { background: var(--mist); box-shadow: none; }
+  .hist .fogged { color: var(--mist); }
+  .hist time { color: var(--faint); font-size: var(--size-xs); }
+  .tiers { display: flex; gap: var(--sp-2); flex-wrap: wrap; }
+  .tier-meaning { margin: 0; font-size: var(--size-xs); color: var(--muted); }
+  .ci-line { margin: 0; color: var(--muted); }
+
+  /* ---- Current: what the app draws today, explanations on (the fresh-install default). */
+  .cur .marks { margin: var(--sp-3) 0 0; font-size: var(--size-small); color: var(--mist); }
+  .cur .marks .more { margin-left: var(--sp-2); color: var(--muted); }
+  .card { margin-top: var(--sp-4); padding: var(--sp-5); border-radius: var(--radius-pane); display: flex; flex-direction: column; gap: var(--sp-4); background: var(--raised); box-shadow: inset 0 0 0 var(--hair) var(--mist-thin); }
+  .eyebrow { display: flex; align-items: center; gap: var(--sp-3); margin: 0; font-size: var(--size-xs); letter-spacing: .1em; text-transform: uppercase; color: var(--mist); }
+  .eyebrow::before { content: ""; inline-size: var(--catch-up-dot); block-size: var(--catch-up-dot); border-radius: 50%; background: currentColor; }
+  .explain { margin: calc(-1 * var(--sp-3)) 0 0; font-size: var(--size-xs); color: var(--muted); }
+  .card h3 { margin: 0; font-size: var(--size-read); font-weight: 600; line-height: 1.35; text-wrap: balance; }
+  .steps { display: grid; grid-template-columns: max-content 1fr; gap: var(--sp-2) var(--sp-4); font-size: var(--size-small); line-height: 1.4; }
+  .steps li { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: baseline; }
+  .steps .k { font-size: var(--size-xs); color: var(--faint); }
+  .actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); }
+  .actions .primary { flex: 1 1 auto; background: var(--selected); font-weight: 600; }
+  .cur .purpose { margin: var(--sp-3) 0 0; font-size: var(--size-read); line-height: 1.5; }
+  .clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+  .more-btn { padding: 0 var(--sp-2); font-size: var(--size-small); }
+  .chips { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-top: var(--sp-2); }
+  .chip { padding: var(--sp-1) var(--sp-4); border-radius: var(--radius-pane); background: var(--hover); font-size: var(--size-xs); color: var(--muted); }
+
+  /* ---- A: same order; one fog line; values recede; purpose quiet. */
+  .a .card { gap: var(--sp-5); }
+  .a .card-head { display: flex; flex-direction: column; gap: var(--sp-2); }
+  .a .why { margin: 0; font-size: var(--size-xs); color: var(--muted); line-height: 1.45; }
+  .a .why .tok { color: var(--mist); }
+  .a .steps { color: var(--muted); }
+  .a .steps .now { color: var(--fg); }
+  .a .purpose { margin: var(--sp-5) 0 0; font-size: var(--size-small); line-height: 1.5; color: var(--muted); }
+
+  /* ---- B: a status line under the name; the card says the count once; four folds. */
+  .b .status { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-4); margin-top: var(--sp-4); font-size: var(--size-small); color: var(--muted); }
+  .b .status .btn { padding: var(--sp-1) var(--sp-3); font-size: var(--size-small); background: var(--hover); color: var(--muted); }
+  .b .status .btn:hover { color: var(--fg); background: var(--pressed); }
+  .b .status .btn.bad { color: var(--conflict); background: color-mix(in srgb, var(--conflict) 14%, transparent); }
+  .b .tier-row { margin-top: var(--sp-3); display: flex; flex-direction: column; gap: var(--sp-3); }
+  .b .alarm { margin-top: var(--sp-4); padding: var(--sp-4) var(--sp-5); border-radius: var(--radius); background: color-mix(in srgb, var(--conflict) 12%, transparent); color: var(--conflict); font-size: var(--size-small); display: flex; align-items: baseline; gap: var(--sp-4); }
+  .b .alarm .btn { margin-inline-start: auto; padding: 0 var(--sp-3); color: var(--conflict); background: none; text-decoration: underline; }
+  .b .card { gap: var(--sp-4); }
+  .b .count { margin: 0; font-size: var(--size-small); color: var(--mist); font-weight: 600; }
+  .b details.why > summary { list-style: none; cursor: pointer; font-size: var(--size-xs); color: var(--muted); }
+  .b details.why > summary::-webkit-details-marker { display: none; }
+  .b details.why > summary::after { content: " ›" / ""; color: var(--faint); }
+  .b details.why[open] > summary::after { content: " ⌄" / ""; }
+  .b details.why ul { margin-top: var(--sp-3); display: flex; flex-direction: column; gap: var(--sp-2); font-size: var(--size-xs); color: var(--muted); }
+  .b .steps { color: var(--muted); }
+  .b .steps .now { color: var(--fg); }
+  .b .purpose { margin: var(--sp-5) 0 0; font-size: var(--size-small); line-height: 1.5; color: var(--muted); }
+
+  /* ---- C: the change is the panel; a sticky action bar; tabs below. */
+  .c { display: flex; flex-direction: column; max-height: 760px; padding: 0; overflow: hidden; }
+  .c .scroll { overflow-y: auto; padding: var(--sp-6) var(--sp-6) var(--sp-5); }
+  .c .meta { margin-top: var(--sp-2); font-size: var(--size-xs); color: var(--faint); display: flex; gap: var(--sp-3); flex-wrap: wrap; }
+  .c .meta .btn { padding: 0; background: none; color: inherit; text-decoration: underline dotted; text-underline-offset: 3px; }
+  .c .meta .btn:hover { color: var(--fg); }
+  .c .meta .bad { color: var(--conflict); }
+  .c .change { margin-top: var(--sp-6); display: flex; flex-direction: column; gap: var(--sp-4); }
+  .c .label { margin: 0; font-size: var(--size-xs); letter-spacing: .1em; text-transform: uppercase; color: var(--mist); }
+  .c .change h3 { margin: 0; font-size: var(--size-large); font-weight: 600; line-height: 1.3; text-wrap: balance; }
+  .c .ba { display: grid; grid-template-columns: auto 1fr; gap: var(--sp-3) var(--sp-4); font-size: var(--size-small); line-height: 1.45; }
+  .c .ba dt { font-size: var(--size-xs); color: var(--faint); padding-top: 1px; }
+  .c .ba dd { margin: 0; }
+  .c .ba .was { color: var(--muted); }
+  .c .keep { display: grid; grid-template-columns: auto 1fr; gap: var(--sp-4); align-items: baseline; padding: var(--sp-4) var(--sp-5); border-radius: var(--radius); background: var(--hover); font-size: var(--size-small); }
+  .c .src { margin: 0; font-size: var(--size-xs); color: var(--faint); }
+  .c .src a { color: var(--muted); }
+  .c .bar { display: flex; gap: var(--sp-3); padding: var(--sp-4) var(--sp-6); border-top: var(--hair) solid var(--edge); background: var(--surface); }
+  .c .bar .primary { flex: 1; background: var(--selected); font-weight: 600; }
+  .c .purpose { margin: var(--sp-6) 0 0; font-size: var(--size-small); color: var(--muted); line-height: 1.5; }
+  .c [role="tablist"] { margin-top: var(--sp-6); display: flex; gap: var(--sp-2); border-bottom: var(--hair) solid var(--edge); }
+  .c [role="tab"] { background: none; border: 0; padding: var(--sp-3) var(--sp-3) var(--sp-4); color: var(--faint); font-size: var(--size-small); cursor: pointer; box-shadow: inset 0 calc(-1 * var(--mark)) 0 transparent; }
+  .c [role="tab"] .n { color: var(--faint); font-variant-numeric: tabular-nums; margin-left: var(--sp-1); }
+  .c [role="tab"][aria-selected="true"] { color: var(--fg); box-shadow: inset 0 calc(-1 * var(--mark)) 0 var(--fg); }
+  .c [role="tabpanel"] { padding-top: var(--sp-5); font-size: var(--size-small); }
+
+  /* The prototype's own bar, not part of any design. */
+  .proto-bar { position: fixed; bottom: var(--sp-6); left: 50%; translate: -50% 0; display: flex; align-items: center; gap: var(--sp-4); padding: var(--sp-3) var(--sp-3) var(--sp-3) var(--sp-6); border-radius: 999px; background: #f0ece1; color: #111; font-size: var(--size-small); box-shadow: 0 8px 30px #000c; }
+  .proto-bar .btn { background: #0001; color: #111; border-radius: 999px; }
+  .proto-bar .btn[aria-pressed="true"] { background: #111; color: #f0ece1; }
+  @media (max-width: 720px) { .board { padding-inline: var(--sp-6); } .glass { max-width: none; } }
+</style>
+</head>
+<body>
+<main class="board" id="board"></main>
+<div class="proto-bar" role="group" aria-label="Prototype state">
+  <span>PROTOTYPE · CI on main</span>
+  <button class="btn" type="button" data-ci="passed" aria-pressed="true">passing</button>
+  <button class="btn" type="button" data-ci="broken" aria-pressed="false">failing</button>
+</div>
+<script>
+// One set of data for every column: the Hook part as the screenshot of 2026-12-01 shows it; the folds' contents are made up to fill them.
+const D = {
+  name: "Hook",
+  caption: "Records every agent event",
+  purpose: "Runs on each agent event and appends it to the event log. It also holds a question, a plan or a permission request until you answer it, and ends an idle IDE session.",
+  fog: { pr: 815, law: "log-writers-hold-the-log-lock", files: 7, more: 21, changes: 22 },
+  outline: {
+    title: "The hook now holds plans and permissions too",
+    where: "The hook records each agent event into the event log",
+    before: "It held questions and blocked commands; IDE sessions only went idle",
+    now: "It holds questions, plans and permissions; idle IDE sessions end",
+    keep: "Every log line is written whole, under the log's lock",
+    steps: 4,
+  },
+  laws: [
+    { id: "log-writers-hold-the-log-lock", text: "Every log line is written whole, under the log's lock", backing: "check" },
+    { id: "hook-exits-inside-its-timeout", text: "The hook never keeps an agent waiting past its timeout", backing: "trust" },
+  ],
+  links: [
+    ["→", "Shell", "file", "Its log is what the Shell reads"],
+    ["←", "Claude Code", "spawn", "Runs it on each event"],
+    ["←", "Codex", "spawn", "Runs it on each event"],
+    ["←", "Cursor", "spawn", "Runs it on each event"],
+    ["←", "Installer", "file", "Writes it into each agent's hooks file"],
+    ["→", "Answer", "http", "Waits on it for a held question"],
+    ["←", "Plugins", "import", "Share its event types"],
+  ],
+  holds: [
+    ["Event log writer", "Appends one line per event under a lock.", "hook/src/log.rs"],
+    ["Held questions", "Waits for your answer, then replies to the agent.", "hook/src/hold.rs"],
+    ["Plans and permissions", "Held like questions since #815.", "hook/src/hold.rs"],
+    ["Idle end", "Ends an IDE session gone idle.", "hook/src/idle.rs"],
+    ["Event types", "The shape every agent's event is read into.", "hook/src/event.rs"],
+  ],
+  history: [
+    ["Hook writes the log under a lock (#760)", "Oct 30", false],
+    ["Idle IDE sessions end (#802)", "Nov 18", true],
+    ["The hook holds plans and permissions (#815)", "Nov 24", true],
+  ],
+  tier: "core",
+};
+const TIERS = { core: ["Core", "Any change here fogs it, so you catch up."], interface: ["Interface-only", "Fogs only when its laws, links or flows change."], "black-box": ["Black box", "Never fogs; you trust it without following it."] };
+let ci = "passed";
+const tested = D.laws.filter((l) => l.backing === "check").length;
+const ciWord = () => (ci === "passed" ? "passing" : "failing");
+const ciLine = () => (ci === "passed" ? "CI on main passed, Dec 1" : "A test that backs laws here failed on main, Dec 1");
+
+// ---- Shared bodies.
+const lawsBody = () => `<ul class="laws" role="list">${D.laws.map((l) => `<li class="law"><span class="law-mark ${l.backing === "trust" ? "trust" : ""}" aria-hidden="true"></span><span>${l.text}</span><span class="law-sub">${l.backing === "check" ? `tested · <button class="btn quiet" type="button">See the proof</button>` : `on trust · <button class="btn quiet" type="button">Back it with a test</button>`}</span></li>`).join("")}</ul>`;
+const linksBody = () => `<ul class="links" role="list">${D.links.map(([d, o, k, r]) => `<li class="link"><span class="dir" role="img" aria-label="${d === "→" ? "to" : "from"}">${d}</span><span>${o} <span class="link-kind">${k}</span></span><span class="link-reason">${r}</span></li>`).join("")}</ul>`;
+const holdsBody = () => `<ul class="holds" role="list">${D.holds.map(([n, t, f]) => `<li><div class="held-name">${n}</div><div>${t}</div><div class="held-files"><code>${f}</code></div></li>`).join("")}</ul>`;
+const histBody = () => `<ol class="hist" role="list">${D.history.map(([t, d, f]) => `<li class="${f ? "fogged" : ""}"><span class="dot" aria-hidden="true"></span><span>${t}</span><time>${d}</time></li>`).join("")}</ol>`;
+const tierBody = () => `<div class="tiers">${Object.entries(TIERS).map(([k, [label]]) => `<button class="btn" type="button" data-tier="${k}" aria-pressed="${D.tier === k}">${label}</button>`).join("")}</div><p class="tier-meaning">${TIERS[D.tier][1]}</p>`;
+const ciBody = () => `<p class="ci-line ${ci === "broken" ? "bad" : ""}">${ciLine()}</p><button class="btn quiet" type="button" style="align-self:flex-start">See the CI log</button>`;
+const fold = (title, value, body, { open = false, bad = false } = {}) => `<details class="fold"${open ? " open" : ""}><summary><span class="fold-title">${title}</span><span class="fold-value ${bad ? "bad" : ""}">${value}</span></summary><div class="fold-body">${body}</div></details>`;
+const head = (extra = "") => `<div class="head"><h2>${D.name}</h2>${extra}<button class="btn icon-btn" type="button" aria-label="Close">×</button></div><p class="caption">${D.caption}</p>`;
+const purpose = (cls, clamped) => `<p class="purpose ${clamped ? "clamp" : ""}" data-clamp>${D.purpose}</p>${clamped ? `<button class="btn quiet more-btn" type="button" data-more>More</button>` : ""}`;
+
+// ---- Current.
+function current() {
+  const ciFold = fold("CI on main", ciWord(), ciBody(), { open: ci === "broken", bad: ci === "broken" });
+  const rest = [fold("Laws", `${D.laws.length} · ${tested} tested`, lawsBody()), fold("Talks to", `${D.links.length} links`, linksBody()), fold("Holds", `${D.holds.length} things`, holdsBody()), fold("Tier", TIERS[D.tier][0], tierBody())];
+  const folds = ci === "broken" ? [ciFold, ...rest] : [...rest, ciFold];
+  return `<div class="glass cur">${head(`<button class="btn icon-btn q" type="button" aria-label="Hide explanations" aria-pressed="true">?</button>`)}
+    <ul class="marks" role="list"><li>Thick fog from #${D.fog.pr}: law ${D.fog.law}, ${D.fog.files} files<span class="more">+${D.fog.more} more</span></li>${ci === "broken" ? `<li class="bad">A check behind a law of this part failed in main's latest CI, Dec 1</li>` : ""}</ul>
+    <article class="card"><p class="eyebrow">${D.fog.changes} changes since you last caught up</p><p class="explain">Changes on main you haven't caught up on yet.</p>
+      <h3>${D.outline.title}</h3>
+      <ol class="steps" role="list"><li><span class="k">Where</span><span>${D.outline.where}</span></li><li><span class="k">Before</span><span>${D.outline.before}</span></li><li><span class="k">Now</span><span>${D.outline.now}</span></li><li><span class="k">Must stay true</span><span>${D.outline.keep}</span></li></ol>
+      <div class="actions"><button class="btn primary" type="button">Catch up · ${D.outline.steps} steps</button><button class="btn quiet" type="button">I know this</button></div>
+      <p class="explain" style="margin:0">Catch up reads what changed; I know this just clears it.</p></article>
+    ${purpose("", true)}
+    <div class="chips"><span class="chip">${TIERS[D.tier][0]}</span><span class="chip">${D.laws.length} laws</span><span class="chip">${D.links.length} links</span><span class="chip ${ci === "broken" ? "bad" : ""}">CI ${ciWord()}</span></div>
+    <div class="folds">${folds.join("")}${fold("History", "", histBody())}</div></div>`;
+}
+
+// ---- A: conservative. Same order. One fog line inside the card, no Where row, no chips, explanations off, purpose quiet, the second button says what it does.
+function variantA() {
+  const ciFold = fold("CI on main", ciWord(), ciBody(), { open: ci === "broken", bad: ci === "broken" });
+  const rest = [fold("Laws", `${D.laws.length} · ${tested} tested`, lawsBody()), fold("Talks to", `${D.links.length}`, linksBody()), fold("Holds", `${D.holds.length}`, holdsBody()), fold("Tier", TIERS[D.tier][0], tierBody())];
+  const folds = ci === "broken" ? [ciFold, ...rest] : [...rest, ciFold];
+  return `<div class="glass a">${head(`<button class="btn icon-btn" type="button" aria-label="Show explanations" aria-pressed="false" style="box-shadow:inset 0 0 0 1px var(--edge)">?</button>`)}
+    <article class="card"><div class="card-head"><p class="eyebrow">${D.fog.changes} changes since you caught up</p>
+      <p class="why">Thickest: <a href="#" style="color:inherit">#${D.fog.pr}</a> changed law <span class="tok">${D.fog.law}</span> · ${D.fog.files} files</p></div>
+      <h3>${D.outline.title}</h3>
+      <ol class="steps" role="list"><li><span class="k">Before</span><span>${D.outline.before}</span></li><li><span class="k">Now</span><span class="now">${D.outline.now}</span></li><li><span class="k">Must stay true</span><span>${D.outline.keep}</span></li></ol>
+      <div class="actions"><button class="btn primary" type="button">Catch up · ${D.outline.steps} steps</button><button class="btn quiet" type="button" title="Clears the fog without reading what changed">Mark as caught up</button></div></article>
+    ${purpose("", true)}
+    <div class="folds">${folds.join("")}${fold("History", "", histBody())}</div></div>`;
+}
+
+// ---- B: tighter. Tier and CI move up into one status line beside the fog count; the card says the count once, its provenance behind "Why";
+// four folds of real content. Failing CI turns its status loud and adds one red line under the name.
+let bTierOpen = false;
+function variantB() {
+  return `<div class="glass b">${head()}
+    <div class="status">
+      <button class="btn" type="button" data-b-tier aria-expanded="${bTierOpen}">${TIERS[D.tier][0]} ▾</button>
+      <button class="btn ${ci === "broken" ? "bad" : ""}" type="button">${ci === "passed" ? "✓ CI passing" : "✕ CI failing"}</button>
+      <span>${D.laws.length} laws · ${D.links.length} links</span>
+    </div>
+    ${bTierOpen ? `<div class="tier-row">${tierBody()}</div>` : ""}
+    ${ci === "broken" ? `<div class="alarm" role="status">A test behind a law here failed on main <button class="btn" type="button">CI log</button></div>` : ""}
+    <article class="card">
+      <p class="count">${D.fog.changes} changes since you caught up</p>
+      <h3>${D.outline.title}</h3>
+      <ol class="steps" role="list"><li><span class="k">Before</span><span>${D.outline.before}</span></li><li><span class="k">Now</span><span class="now">${D.outline.now}</span></li><li><span class="k">Must stay true</span><span>${D.outline.keep}</span></li></ol>
+      <div class="actions"><button class="btn primary" type="button">Catch up · ${D.outline.steps} steps</button><button class="btn quiet" type="button" title="Clears the fog without reading what changed">Mark as caught up</button></div>
+      <details class="why"><summary>Why it's fogged</summary><ul role="list"><li>Thick: #${D.fog.pr} changed law <code>${D.fog.law}</code></li><li>${D.fog.files} files in #${D.fog.pr}; ${D.fog.more} more changes since</li></ul></details>
+    </article>
+    ${purpose("", false)}
+    <div class="folds">${fold("Laws", `${D.laws.length} · ${tested} tested`, lawsBody())}${fold("Talks to", `${D.links.length}`, linksBody())}${fold("Holds", `${D.holds.length}`, holdsBody())}${fold("History", `${D.history.filter((h) => h[2]).length} new`, histBody())}</div></div>`;
+}
+
+// ---- C: bolder. While fogged, the change is the panel: Before struck through above Now, the law that must hold in its own box, the source as a
+// footnote, the two actions pinned at the bottom. The part's reference matter goes into tabs, one open at a time. Tier and CI are a meta line.
+let cTab = "laws", cTierOpen = false;
+function variantC() {
+  const tabs = { laws: ["Laws", D.laws.length, lawsBody], links: ["Links", D.links.length, linksBody], holds: ["Holds", D.holds.length, holdsBody], history: ["History", "", histBody] };
+  return `<div class="glass c"><div class="scroll">${head()}
+    <div class="meta"><button class="btn" type="button" data-c-tier aria-expanded="${cTierOpen}">${TIERS[D.tier][0]}</button><span aria-hidden="true">·</span><span class="${ci === "broken" ? "bad" : ""}">${ci === "passed" ? "CI passing" : "CI failing: a law's test · <a href='#' style='color:inherit'>log</a>"}</span></div>
+    ${cTierOpen ? `<div style="margin-top:var(--sp-4);display:flex;flex-direction:column;gap:var(--sp-3)">${tierBody()}</div>` : ""}
+    <section class="change" aria-labelledby="c-change"><p class="label">What changed · ${D.fog.changes} since you caught up</p>
+      <h3 id="c-change">${D.outline.title}</h3>
+      <dl class="ba"><dt>Before</dt><dd class="was">${D.outline.before}</dd><dt>Now</dt><dd>${D.outline.now}</dd></dl>
+      <div class="keep"><span class="law-mark" aria-hidden="true"></span><span>${D.outline.keep}</span></div>
+      <p class="src">Mostly <a href="#">#${D.fog.pr}</a>, which changed this law · ${D.fog.files} files</p></section>
+    ${purpose("", false)}
+    <div role="tablist" aria-label="Part details">${Object.entries(tabs).map(([k, [l, n]]) => `<button role="tab" type="button" id="c-tab-${k}" aria-controls="c-panel" aria-selected="${cTab === k}" tabindex="${cTab === k ? 0 : -1}" data-c-tab="${k}">${l}${n !== "" ? `<span class="n">${n}</span>` : ""}</button>`).join("")}</div>
+    <div role="tabpanel" id="c-panel" aria-labelledby="c-tab-${cTab}">${tabs[cTab][2]()}</div></div>
+    <div class="bar"><button class="btn primary" type="button">Catch up · ${D.outline.steps} steps</button><button class="btn quiet" type="button" title="Clears the fog without reading what changed">Mark as caught up</button></div></div>`;
+}
+
+const COLS = [
+  ["Current", "Today's sheet, explanations on (the fresh-install default).", current],
+  ["A · Conservative cleanup", "Same order. Fog said once inside the card, no Where row, no chips, values recede, quiet purpose.", variantA],
+  ["B · Status line", "Tier and CI up beside the name; fog count once, provenance behind Why; four folds of real content.", variantB],
+  ["C · The change first", "While fogged the change is the panel; actions pinned; details in tabs; tier and CI a meta line.", variantC],
+];
+function draw() {
+  document.getElementById("board").innerHTML = COLS.map(([t, n, f]) => `<section class="col" aria-label="${t}"><h1>${t}</h1><p class="note">${n}</p>${f()}</section>`).join("");
+}
+document.addEventListener("click", (e) => {
+  const t = e.target.closest("button, a");
+  if (!t) return;
+  if (t.matches("a")) return e.preventDefault();
+  if (t.dataset.ci) { ci = t.dataset.ci; document.querySelectorAll("[data-ci]").forEach((b) => b.setAttribute("aria-pressed", b === t)); return draw(); }
+  if (t.dataset.tier) { D.tier = t.dataset.tier; return draw(); }
+  if ("bTier" in t.dataset) { bTierOpen = !bTierOpen; return draw(); }
+  if ("cTier" in t.dataset) { cTierOpen = !cTierOpen; return draw(); }
+  if (t.dataset.cTab) { cTab = t.dataset.cTab; draw(); return document.getElementById(`c-tab-${cTab}`).focus(); }
+  if ("more" in t.dataset) { const p = t.previousElementSibling; p.classList.toggle("clamp"); t.textContent = p.classList.contains("clamp") ? "More" : "Less"; }
+});
+// Arrow keys move between C's tabs.
+document.addEventListener("keydown", (e) => {
+  const tab = e.target.closest?.("[data-c-tab]");
+  if (!tab || !["ArrowLeft", "ArrowRight"].includes(e.key)) return;
+  const keys = ["laws", "links", "holds", "history"];
+  cTab = keys[(keys.indexOf(cTab) + (e.key === "ArrowRight" ? 1 : keys.length - 1)) % keys.length];
+  draw();
+  document.getElementById(`c-tab-${cTab}`).focus();
+});
+draw();
+</script>
+</body>
+</html>
