@@ -484,7 +484,8 @@ const contextChecks = `
   if (context.scrollWidth > context.clientWidth + 1) log("snap:fail Context mode scrolls sideways");
   const said = (cls) => context.querySelector(":scope > ." + cls)?.textContent ?? null;
   const fold = context.querySelector(".context-fold");
-  const link = document.querySelector("#issue a");`;
+  // The issue shows once (spec #998): in the title when the name leads with "#N · ", else on line 2.
+  const link = document.querySelector("#session-name a") ?? document.querySelector("#issue a");`;
 const contextIdleScript = `${contextChecks}
   if (!said("context-goal")?.startsWith("Goal Give each session row")) log("snap:fail the Goal reads " + said("context-goal"));
   if (!said("context-now")?.startsWith("Now: Fixed the two failures")) log("snap:fail Now reads " + said("context-now"));
@@ -493,6 +494,7 @@ const contextIdleScript = `${contextChecks}
   // Started as /implement, now in triage: the chip says triage (Q41).
   if (document.getElementById("chip").textContent !== "triage") log("snap:fail the chip reads " + document.getElementById("chip").textContent);
   if (link?.textContent !== "#56" || link.href !== "https://github.com/danielrispler/plotkeeper/issues/56") log("snap:fail the issue link is " + link?.outerHTML);
+  if (!link.closest("#session-name") || document.getElementById("issue").textContent !== "") log("snap:fail the issue does not show once, in the title: " + document.getElementById("issue").outerHTML);
   const summary = fold.querySelector("summary");
   if (summary.textContent !== "4 decided · 19 facts · #56") log("snap:fail the fold reads " + summary.textContent);
   summary.click();
