@@ -26,15 +26,19 @@ pub fn sessions(app: &App) -> Vec<Row> {
 }
 
 /// Daniel clicked session `id`'s row, or, with no `id`, went back to the bare map; returns the selection,
-/// which no longer names a subagent, and is `null` with none selected.
+/// which no longer names a subagent, and is `null` with none selected. While summaries are written on open, opening a
+/// session writes its behaviour lines (#1019, D4), on its queue.
 pub fn select(app: &App, id: Option<String>) -> serde_json::Value {
     let mut studio = app.core();
-    match id {
-        Some(id) => studio.select(&id),
+    match &id {
+        Some(id) => studio.select(id),
         None => studio.select_none(),
     }
     let shown = selection(&studio);
     drop(studio);
+    if let Some(id) = id {
+        app.writing.selected(&id);
+    }
     shown
 }
 

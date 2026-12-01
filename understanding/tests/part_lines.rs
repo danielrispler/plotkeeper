@@ -175,6 +175,13 @@ impl Day {
         core.see_session("s1");
     }
 
+    /// Daniel opens (selects) the session, as the shell passes it to Turn writing, and its jobs run.
+    fn open(&self) {
+        self.core.lock().unwrap().select("s1");
+        self.writing.selected("s1");
+        self.writing.run_queued();
+    }
+
     fn calls(&self) -> usize {
         self.asked.lock().unwrap().len()
     }
@@ -197,10 +204,12 @@ fn line(part: &str, turn: usize) -> PartLine {
     }
 }
 
-/// Each Your turn makes one call with the parts the turns since `seen` changed, their paths and turns, and the hunks rebuilt from the
-/// trees; each line is kept per part with the last turn it covers, a part's newer line in place of its older.
+/// Each Your turn makes one call with the parts its new turns changed, their paths and turns, and the hunks rebuilt from the trees: the
+/// turns since `seen` after the last one a stored line covers, so an unopened session's calls never resend a turn (#1019, F3). Each line
+/// is kept per part with the last turn it covers, a part's newer line in place of its older; a part no new turn changed keeps its line,
+/// and a Your turn whose new turns changed no part makes no call.
 #[test]
-fn at_your_turn_one_call_writes_a_line_per_part_changed_since_seen() {
+fn at_your_turn_one_call_writes_a_line_per_part_its_new_turns_changed() {
     let mut day = Day::new();
     day.turn(&["core/a.rs"]);
     assert_eq!(day.calls(), 1, "the first Your turn");
@@ -208,7 +217,7 @@ fn at_your_turn_one_call_writes_a_line_per_part_changed_since_seen() {
     day.see();
 
     day.turn(&["ui/x.ts", "core/b.rs"]);
-    // Daniel does not look: the next Your turn covers both turns since `seen`.
+    // Daniel does not look: the next Your turn covers only the turn after the lines' last.
     day.turn(&["ui/y.ts"]);
     let asked = day.asked.lock().unwrap().clone();
     assert_eq!(asked.len(), 3, "one call per Your turn");
@@ -219,17 +228,33 @@ fn at_your_turn_one_call_writes_a_line_per_part_changed_since_seen() {
             group("ui", &["ui/x.ts"], &[1])
         ]
     );
-    assert_eq!(
-        asked[2].0,
-        [
-            group("core", &["core/b.rs"], &[1]),
-            group("ui", &["ui/x.ts", "ui/y.ts"], &[1, 2])
-        ]
-    );
-    let mut hunks = asked[2].1.clone();
-    hunks.sort();
-    assert_eq!(hunks, ["core/b.rs", "ui/x.ts", "ui/y.ts"]);
+    assert_eq!(asked[2].0, [group("ui", &["ui/y.ts"], &[2])]);
+    assert_eq!(asked[2].1, ["ui/y.ts"]);
     assert_eq!(day.lines(), [line("core", 1), line("ui", 2)]);
+
+    day.turn(&[]);
+    assert_eq!(day.calls(), 3, "a Your turn whose new turn changed no part");
+    assert_eq!(day.lines(), [line("core", 1), line("ui", 2)]);
+}
+
+/// #1019 (D4): with summaries written on open, the lines are written when Daniel opens the session, not at Your turn; otherwise at Your
+/// turn, and opening writes none. Opening again with nothing new makes no call.
+#[test]
+fn with_summaries_on_open_the_lines_are_written_when_daniel_opens_the_session() {
+    // (what, summaries written on open, calls after the Your turn, calls after the opening)
+    let rows = [("at Your turn", false, 1, 1), ("on open", true, 0, 1)];
+    for (what, on_open, at_your_turn, at_open) in rows {
+        let mut day = Day::new();
+        let setup = day.writing.setup();
+        day.writing.settings(setup, on_open);
+        day.turn(&["core/a.rs"]);
+        assert_eq!(day.calls(), at_your_turn, "{what}: at Your turn");
+        day.open();
+        assert_eq!(day.calls(), at_open, "{what}: at the opening");
+        assert_eq!(day.lines(), [line("core", 0)], "{what}");
+        day.open();
+        assert_eq!(day.calls(), at_open, "{what}: opened again, nothing new");
+    }
 }
 
 /// A case of `no_call_when_summaries_are_off_or_no_part_changed`.
@@ -273,6 +298,7 @@ fn no_call_when_summaries_are_off_or_no_part_changed() {
         day.end_trees = row.end_trees;
         day.writing.summaries_on(!row.summaries_off);
         day.turn(row.files);
+        day.open();
         assert_eq!(day.calls(), 0, "{}: writer calls", row.case);
         assert_eq!(day.lines(), [], "{}: stored", row.case);
     }

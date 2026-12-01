@@ -398,7 +398,7 @@ impl Follower {
                 tell(app, Notice::NeedsYou, &session_id, agent.as_deref());
             }
             Output::YourTurn { session_id } => {
-                // The behaviour lines of the parts its turns since `seen` changed (spec #1019).
+                // The behaviour lines of the parts its new turns changed (spec #1019), unless they wait for Daniel's opening.
                 writing.your_turn(session_id.clone());
                 refresh_landed(&shared, Some(session_id.clone()));
                 crate::prs::ask_later(&shared, crate::prs::Trigger::TurnEnd, None);
