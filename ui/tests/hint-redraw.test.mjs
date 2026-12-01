@@ -124,9 +124,9 @@ test("the step's detail drawn without a shortened path opens no hint left from t
 // gets no pointerleave, so its hint closes within one prune tick, with no further `hint()` call or redraw, as when closing the left panel
 // clears History under an open row hint; a trigger `patch()` kept across a redraw keeps it open, by either path. `open` is how the hint
 // opens: "pointer", the listener path's hover; "interest", the browser's `interestfor` opening it with no call of the page's, after the
-// prunes `hint()` queued have ended. `then` checks what follows.
+// prunes `hint()` queued have ended. `after` checks what follows.
 const keyedDraw = (/** @type {string} */ tag, /** @type {string} */ key) => () => [hint(keyed(document.createElement(tag), key), "Kept words")];
-/** @type {{ name: string, draw: () => any[], open: "pointer" | "interest", change: (line: any, draw: () => any[]) => void, shows: string[], then?: (line: any, trigger: any, shown: any) => void }[]} */
+/** @type {{ name: string, draw: () => any[], open: "pointer" | "interest", change: (line: any, draw: () => any[]) => void, shows: string[], after?: (line: any, trigger: any, shown: any) => void }[]} */
 const openAcross = [
   { name: "an open listener-path hint whose trigger is removed closes within one prune tick", draw: keyedDraw("span", "name-removed"), open: "pointer", change: (line) => line.replaceChildren(), shows: [] },
   { name: "an open hint whose span patch() kept across a redraw stays open", draw: keyedDraw("span", "kept-span"), open: "pointer", change: (line, draw) => patch(line, draw()), shows: ["Kept words"] },
@@ -139,7 +139,7 @@ const openAcross = [
     open: "pointer",
     change: (line, draw) => patch(line, draw()),
     shows: ["Show or hide the sessions"],
-    then: (line, trigger, shown) => {
+    after: (line, trigger, shown) => {
       assert.equal(line.childNodes[0], trigger, "patch keeps the summary");
       trigger.listeners.pointerleave({});
       mock.timers.tick(200);
@@ -153,7 +153,7 @@ const openAcross = [
     open: "pointer",
     change: (line) => line.replaceChildren(),
     shows: [],
-    then: (line, trigger, shown) => {
+    after: (line, trigger, shown) => {
       mock.timers.tick(600);
       assert.ok(inHints(shown.getAttribute("id")), "the hint stays in #hints while its trigger is kept off the page");
       patch(line, [trigger]);
@@ -165,7 +165,7 @@ const openAcross = [
     },
   },
 ];
-for (const { name, draw, open: how, change, shows, then } of openAcross) {
+for (const { name, draw, open: how, change, shows, after } of openAcross) {
   test(name, () => {
     const line = row();
     patch(line, draw());
@@ -184,6 +184,6 @@ for (const { name, draw, open: how, change, shows, then } of openAcross) {
     change(line, draw);
     mock.timers.tick(300);
     assert.deepEqual(open().map((node) => node.textContent), shows, "within one prune tick");
-    then?.(line, trigger, shown);
+    after?.(line, trigger, shown);
   });
 }
