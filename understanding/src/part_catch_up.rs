@@ -79,7 +79,7 @@ CITES. Every step has "cites": a list of {"from": "ENTRIES" | "MAP" | "DIFF" | "
 Reply with ONE JSON object and nothing else:
 
 {
-  "title": "a plain title, at most 9 words",
+  "title": "a specific behaviour this part now does, the one claim the owner must recognise on the card, at most 9 words; never a generic summary such as \"Changes to the hook\", and never the same claim as the Now step's headline",
   "chapters": [ { "behaviour": "story", "parts": [ "the part's id" ], "title": "at most 6 words", "gist": "required: the story's whole point in ONE plain sentence, at most 30 words, that the owner could say back from memory; it says only what the steps say", "steps": [ step, ... ] } ],
   "also": [],
   "unseen": [ "a gap you noticed in the facts" ],
