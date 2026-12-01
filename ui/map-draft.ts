@@ -2,9 +2,10 @@
 // the scan's parts are its plates, and each fills in as its writer group lands, "being checked" until its reviewer answers. The panel beside
 // them says how far the draft is, offers Retry of a failed group alone, and lists the parts, each opening on its purpose and its tier.
 // A part the reviewer flagged was redrafted once already (the redraft round, `map_draft.rs`): one its reviewer then supported says
-// "Rewritten after check", with the text before and Undo; one still flagged "Needs review", with why in a line, Edit and Keep Current,
+// "Rewritten after check", with the text before and Undo; one still flagged "Needs review", with why in a line, Edit and Keep this text,
 // and the first of them opens by itself. Edit opens its name, caption and purpose to edit in place. Accept stays locked until every
-// reviewer answered (`ready`). Then its main way out writes `system-map.json` into the checkout, uncommitted, asking before it replaces a file
+// reviewer answered and every tracked file has a part or is off the map (`ready`): the files in no part are listed first, each folder with
+// its part or off the map. Then its main way out writes `system-map.json` into the checkout, uncommitted, asking before it replaces a file
 // there that does not read (#764); its second, Open a draft PR, pushes the map on a new branch and opens a draft PR for it, writing nothing to
 // the checkout, muted while `gh` is missing or not logged in (#765). Discard asks first, then returns to the scan.
 //
@@ -14,8 +15,9 @@
 // and its zones' frames on the canvas, each saying where the zone group stands; a frame is patched by its zone's id, as a plate is by its part's.
 
 import { availability, confirmed, hint, isUnavailable, patch, pressable, text } from "./dom.js";
-import { draftProgress, type DraftStage, type MapDoc, own, parseMap, partStage, type Tier, type Zone, zoneOf } from "./map-model.js";
+import { draftProgress, draftStep, type DraftStage, type LooseArea, looseAreas, type MapDoc, own, parseMap, partStage, type Tier, type Zone, zoneOf } from "./map-model.js";
 import { plateCanvas } from "./map-scan.js";
+import { counts, duration } from "./times.js";
 import type { MapDraft, MapState } from "./types.js";
 
 type Doc = Extract<MapDoc, { ok: true }>;
@@ -26,8 +28,8 @@ export type DraftField = "name" | "caption" | "purpose" | "tier";
 type Texts = Pick<Part, "id" | "name" | "caption" | "purpose">;
 /**
  * What the Map draft's presses do: `edit` keeps one field of a part or a zone (by its id) in the Map draft, `retry` runs a failed group again, `undo` sets a
- * part's redraft aside, `keep` settles a part's or a zone's flag as it is, `accept` writes the map into the checkout, `openPr` opens a draft PR with it, `discard` throws the Map draft
- * away; `note` is why the last of them did not go through, or null, and `opening` says a draft PR is being opened.
+ * part's redraft aside, `keep` settles a part's or a zone's flag as it is, `accept` writes the map into the checkout, `openPr` opens a draft PR with it, `place` gives each row of files in no part its part or keeps it off
+ * the map, `discard` throws the Map draft away; `note` is why the last of them did not go through, or null, and `opening` says a draft PR is being opened.
  */
 export type DraftActs = {
   edit: (part: string, field: DraftField, value: string) => void;
@@ -36,6 +38,7 @@ export type DraftActs = {
   keep: (part: string) => void;
   accept: () => void;
   openPr: () => void;
+  place: (rows: { files: string[]; part: string | null }[]) => void;
   discard: () => void;
   note: string | null;
   opening: boolean;
@@ -107,6 +110,8 @@ function frameHead(zone: Zone, draft: MapDraft): HTMLElement {
 // The parts and zones open in the panel, by project; a press on a header opens it, a second closes it, and a plate's press opens it. The
 // part or zone whose fields are open to edit, by project. The projects whose first part needing review was opened already.
 const opened = new Map<string, Set<string>>();
+// The id under which `opened` remembers that what the writers left out is open; no part or zone has it, since ids have no spaces.
+const leftOut = "left out";
 const editing = new Map<string, string>();
 const firstOpened = new Set<string>();
 let last: { body: HTMLElement; state: MapState; draft: MapDraft; acts: DraftActs } | null = null;
@@ -202,7 +207,7 @@ function rewrittenOf(part: Texts, rewritten: MapDraft["rewritten"][string], acts
 }
 
 // What an open part or zone holds: its purpose, with Edit, or its fields while they are open to edit; for a part, its tier; and the box
-// for a flag that needs review (Edit and Keep Current) or a redraft its reviewer supported (the text before, and Undo).
+// for a flag that needs review (Edit and Keep this text, saying when the flagged text is a rewrite) or a redraft its reviewer supported (the text before, and Undo).
 function bodyOf(part: Texts & { tier?: Tier }, stage: DraftStage, draft: MapDraft, acts: DraftActs, key: string, zone: boolean): HTMLElement {
   const body = text("div", "", "map-drafting-body");
   const wait = writing(stage);
@@ -239,12 +244,15 @@ function bodyOf(part: Texts & { tier?: Tier }, stage: DraftStage, draft: MapDraf
     fix.dataset.key = `draft fix ${part.id}`;
     fix.setAttribute("aria-label", `Edit ${part.name}`);
     hint(fix, "Write the purpose yourself: your words settle the flag, with no new check");
-    const keep = pressable(text("button", "Keep Current", "btn small quiet"), null, () => acts.keep(part.id));
+    const keep = pressable(text("button", "Keep this text", "btn small quiet"), null, () => acts.keep(part.id));
     keep.dataset.key = `draft keep ${part.id}`;
-    hint(keep, "Keep this text as it is: the panel stops asking about it");
+    hint(keep, "Keep the purpose shown above, flag and all: the panel stops asking about it");
     const row = text("div", "", "map-drafting-choices");
     row.append(fix, keep);
-    body.append(boxOf("review", `${part.name} needs review`, item.summary ?? item.why, !item.summary, row));
+    // A flag that stands on a redraft: the text shown is the rewrite, so Keep keeps the new text, not the first one.
+    const rewrite = draft.groups.some((group) => group.redraft && !group.undone && group.state === "done" && group.parts.includes(part.id));
+    const again = rewrite ? [text("p", "This is the rewritten text: the reviewer flagged the first one, then this.", "map-drafting-again")] : [];
+    body.append(boxOf("review", `${part.name} needs review`, item.summary ?? item.why, !item.summary, ...again, row));
   }
   const rewritten = own(draft.rewritten, part.id);
   if (rewritten && editing.get(key) !== part.id) body.append(rewrittenOf(part, rewritten, acts));
@@ -297,6 +305,27 @@ function sectionOf(title: string, count: string, ...content: Node[]): HTMLElemen
   return section;
 }
 
+// When each Map draft's step line last changed, by the draft's key: a running step counts up from then. The page sees the change when it
+// draws, so after a reload a step counts from the reload.
+const stepSince = new Map<string, [string, number]>();
+
+// The step line: what runs now and for how long ("Now: a reviewer is checking 4 parts against the code · 23s"), else what Write waits for.
+function stepOf(draft: MapDraft, doc: Doc, key: string, now: number): HTMLElement | null {
+  const words = draftStep(draft, Object.fromEntries(doc.parts.map((part) => [part.id, part.name])));
+  if (words === null) return null;
+  const before = stepSince.get(key);
+  const since = before?.[0] === words ? before[1] : now;
+  stepSince.set(key, [words, since]);
+  const line = text("span", words, "map-drafting-step");
+  line.dataset.key = "draft step";
+  if (!words.startsWith("Now:")) return line;
+  // The time ticks each second: kept out of the status line's announcements, which say the step once when it changes.
+  const time = text("span", "");
+  time.setAttribute("aria-hidden", "true");
+  line.append(counts(time, (at) => ` · ${duration(at - since)}`, `${key} step`));
+  return line;
+}
+
 // The panel's head, as the PR panel's: the folder's name, the status line with the estimate, and a segment a part.
 function headOf(draft: MapDraft, doc: Doc, key: string, now: number): HTMLElement[] {
   const stages = doc.parts.map((part): [string, DraftStage] => [part.id, partStage(draft, part.id)]);
@@ -310,6 +339,8 @@ function headOf(draft: MapDraft, doc: Doc, key: string, now: number): HTMLElemen
   progress.dataset.key = "draft progress";
   status.append(progress);
   if (left) status.append(text("span", left, "map-drafting-eta"));
+  const step = stepOf(draft, doc, key, now);
+  if (step) status.append(step);
   const title = text("h2", folder.slice(folder.lastIndexOf("/") + 1) || folder, "pr-title");
   title.setAttribute("translate", "no");
   head.append(text("p", "Map draft", "pr-eyebrow"), title, status);
@@ -393,30 +424,85 @@ function partsOf(draft: MapDraft, doc: Doc, acts: DraftActs, key: string): HTMLE
   return sectionOf("Parts", count || `${done} / ${doc.parts.length}`, list);
 }
 
-// The panel, as the PR panel is: its head, what needs the person, the parts, what the writers left out, then Write, Open a draft PR and Discard.
+// The panel, as the PR panel is: its head, the files in no part, what needs the person, the parts, what the writers left out, then Write, Open a
+// draft PR and Discard.
 function panelOf(draft: MapDraft, doc: Doc, acts: DraftActs, key: string, now: number): HTMLElement {
   const panel = text("aside", "", "map-scan-panel map-drafting-panel");
   panel.setAttribute("aria-label", "Map draft");
   panel.append(...headOf(draft, doc, key, now));
   const failed = failedOf(draft, doc, acts);
-  if (acts.note) {
-    const note = text("p", `That did not go through: ${acts.note}. Try it again.`, "map-scan-why");
-    note.dataset.key = "draft note";
-    note.setAttribute("role", "status");
-    failed.push(note);
-  }
+  // What Write waits for comes first, under the head, so a long panel never hides it below the fold.
+  const loose = looseOf(draft, doc, acts, key);
+  if (loose) panel.append(loose);
   if (failed.length) panel.append(sectionOf("Needs you", String(failed.length), ...failed));
   panel.append(partsOf(draft, doc, acts, key));
+  // What the writers left out, folded under a line saying how much: it is for reading, not acting on, and can run long. It stays as the
+  // person left it across redraws, as a part does.
   if (draft.not_written.length) {
-    const left = text("div", "", "map-drafting-left");
+    const at = opened.get(key) ?? new Set<string>();
+    opened.set(key, at);
+    const left = text("details", "", "map-drafting-left");
     left.dataset.key = "draft left out";
+    left.open = at.has(leftOut);
+    left.addEventListener("toggle", () => (left.open ? at.add(leftOut) : at.delete(leftOut)));
+    const head = text("summary", "", "map-drafting-head");
+    head.append(text("span", `Left out rather than guessed · ${draft.not_written.length}`, "map-drafting-line"));
+    hint(head, "What the writers did not write because they could not ground it in the code they read");
     const list = text("ul", "", "map-drafting-cites");
     list.append(...draft.not_written.map((item) => text("li", `${item.what}: ${item.why}`)));
-    left.append(text("p", "The writers left these out rather than guess:", "pr-quiet"), list);
+    left.append(head, list);
     panel.append(left);
   }
   panel.append(actionsOf(draft, doc.zones.length > 0, acts));
   return panel;
+}
+
+// Where each row of files in no part goes, by the draft's key and the row's folder: a part's id, "off" for off the map, or "" for no choice
+// yet. Kept across redraws, so a pick stays while a group lands.
+const placing = new Map<string, Map<string, string>>();
+
+// The files no part owns, which the check refuses a map for: a row a top-level folder (the root's own files one row, as the scan's Adjust
+// drawer has them), each with a picker of the draft's parts and "Not on the map", a folder with no code starting off the map; Apply sends
+// each row picked (\`map_draft_place\`). The words say the files stay in the repository either way.
+function looseOf(draft: MapDraft, doc: Doc, acts: DraftActs, key: string): HTMLElement | null {
+  const n = draft.loose.length;
+  if (!n) return null;
+  const picked = placing.get(key) ?? new Map<string, string>();
+  placing.set(key, picked);
+  const areas = looseAreas(draft.loose);
+  const choiceOf = (area: LooseArea) => picked.get(area.folder) ?? (area.code ? "" : "off");
+  const rows = areas.map((area, i) => {
+    const row = text("div", "", "map-scan-row");
+    row.dataset.key = `draft place ${area.folder}`;
+    const what = text("div", "", "map-scan-what");
+    const name = text("code", area.label, "map-scan-name");
+    name.setAttribute("translate", "no");
+    const count = `${area.files.length} ${area.files.length === 1 ? "file" : "files"}${area.code ? "" : " · no code"}`;
+    what.append(name, text("span", count, "map-scan-count"));
+    const pick = text("select", "", "map-scan-pick");
+    pick.id = `map-drafting-place-${i}`;
+    pick.name = "place";
+    const now = choiceOf(area);
+    const option = (words: string, value: string) => Object.assign(text("option", words), { value, defaultSelected: value === now });
+    pick.append(option("Choose a part…", ""), ...doc.parts.map((part) => option(part.name, part.id)), option("Not on the map", "off"));
+    pick.addEventListener("change", () => picked.set(area.folder, pick.value));
+    const label = text("label", `Where ${area.label} go`, "visually-hidden");
+    label.htmlFor = pick.id;
+    row.append(what, label, pick);
+    return row;
+  });
+  const apply = pressable(text("button", "Apply", "btn"), null, () => {
+    if (isUnavailable(apply)) return;
+    const chosen = areas.filter((area) => choiceOf(area) !== "");
+    acts.place(chosen.map((area) => ({ files: area.files, part: choiceOf(area) === "off" ? null : choiceOf(area) })));
+  });
+  apply.dataset.key = "draft place apply";
+  const none = areas.every((area) => choiceOf(area) === "");
+  availability(apply, "Give each row its part, or keep it off the map: the map's paths change, the text stays", none ? "Pick a part, or Not on the map, for a row first" : null);
+  const why = text("p", "These files stay in your repo either way. Pick the part each one belongs to, or keep it off the map; you can change it later in system-map.json.", "pr-quiet");
+  const section = sectionOf("Not in any part", `${n} ${n === 1 ? "file" : "files"}`, why, ...rows, apply);
+  section.dataset.key = "draft loose";
+  return section;
 }
 
 // Accept's two ways out, both locked until every reviewer answered: Write is the main one, its hover saying it adds an uncommitted file; Open a
@@ -428,7 +514,8 @@ function actionsOf(draft: MapDraft, zoned: boolean, acts: DraftActs): HTMLElemen
   actions.setAttribute("role", "group");
   actions.setAttribute("aria-label", "Accept or discard the Map draft");
   actions.setAttribute("aria-busy", String(acts.opening));
-  const unlocks = `Accept unlocks once a reviewer has checked every part${zoned ? " and zone" : ""}`;
+  const checked = draft.groups.every((group) => group.undone || group.state === "done");
+  const unlocks = checked && draft.loose.length ? "Write unlocks once every file has a part or is off the map" : `Accept unlocks once a reviewer has checked every part${zoned ? " and zone" : ""}`;
   const locked = draft.ready ? (acts.opening ? "A draft PR is being opened" : null) : unlocks;
   const folder = draft.path.slice(0, draft.path.lastIndexOf("/")) || draft.path;
   const write = text("button", "", "btn primary map-drafting-write");
@@ -451,6 +538,15 @@ function actionsOf(draft: MapDraft, zoned: boolean, acts: DraftActs): HTMLElemen
   discard.dataset.key = "draft discard";
   hint(discard, "Throw the Map draft away and return to the scan");
   actions.append(write, pr, discard);
+  // Why the last press did not go through, beside the buttons pressed, until the next press answers.
+  if (acts.note) {
+    const note = text("p", `That did not go through: ${acts.note}`, "map-scan-why map-drafting-note");
+    note.id = "map-drafting-note";
+    note.dataset.key = "draft note";
+    note.setAttribute("role", "status");
+    write.setAttribute("aria-describedby", note.id);
+    actions.append(note);
+  }
   return actions;
 }
 

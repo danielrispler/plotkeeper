@@ -185,6 +185,10 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
         "map_draft_undo" => res(app
             .drafts
             .undo(&arg::<String>(a, "project")?, &arg::<String>(a, "part")?)),
+        "map_draft_place" => res(app.drafts.place(
+            &arg::<String>(a, "project")?,
+            arg::<Vec<crate::map_draft::Place>>(a, "rows")?,
+        )),
         "map_draft_keep" => res(app
             .drafts
             .keep(&arg::<String>(a, "project")?, &arg::<String>(a, "part")?)),
