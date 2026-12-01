@@ -9,6 +9,7 @@ mod drift;
 mod fingerprint;
 mod http_writer;
 mod part_catch_up;
+mod part_lines;
 mod pr_brief;
 mod pre_flight;
 #[path = "../../scripts/wire/samples.rs"]

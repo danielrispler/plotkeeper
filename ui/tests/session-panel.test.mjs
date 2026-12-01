@@ -68,30 +68,36 @@ const file = (path) => ({ root: "/w", path, from: null, added: 1, removed: 0, ag
 const turn = (n, paths, fields = {}) => ({ started_at: NOW - (20 - n) * 60_000, ended_at: NOW - (20 - n) * 60_000 + 1000, prompt: `p${n}`, id: `t${n}`, message: null, checks: [], listed: [], files: paths ? { files: paths.map(file), merged: 0 } : null, ...fields });
 // The map's placement by folder, cut at 7 days, as `turnLit` does.
 const lit = (t) => (t.ended_at ?? t.started_at) + 7 * DAY < NOW ? [] : [...new Set((t.files?.files ?? []).map((f) => f.path.split("/")[0]))];
-const none = () => null;
 
 test("part rows: changed since the read point first, then the latest change; ◆ only when new since, ● otherwise", () => {
   const turns = [turn(0, ["core/a.rs"]), turn(1, ["ui/x.ts"]), turn(2, ["core/b.rs"]), turn(3, ["docs/d.md"]), turn(4, ["server/s.rs"])];
-  const { rows: shown, more } = partRows(turns, 3, lit, none);
+  const { rows: shown, more } = partRows(turns, 3, lit, []);
   assert.deepEqual(shown.map((r) => [r.part, r.mark, r.recent]), [["server", "◆", true], ["docs", "◆", true], ["core", "●", false]]);
   assert.equal(more, 1);
   // Without a read point nothing is ◆ or recent, and the latest change leads.
-  const bare = partRows(turns, 0, lit, none);
+  const bare = partRows(turns, 0, lit, []);
   assert.deepEqual(bare.rows.map((r) => [r.part, r.mark, r.recent]), [["server", "●", false], ["docs", "●", false], ["core", "●", false]]);
   // A part older than 7 days is not placed, so it has no row.
   const old = turn(9, ["old/z"], { started_at: NOW - 9 * DAY, ended_at: NOW - 9 * DAY });
-  assert.equal(partRows([old], 0, lit, none).rows.length, 0);
+  assert.equal(partRows([old], 0, lit, []).rows.length, 0);
 });
 
-test("a part's line is the latest headline of a turn that changed it, else N files changed: a, b, …", () => {
+test("a part's line is its behaviour line, stale once a later turn changed the part, else N files changed: a, b, …", () => {
   const turns = [turn(0, ["core/a.rs", "core/sub/b.rs", "core/c.rs"]), turn(1, ["ui/x.ts"]), turn(2, ["ui/x.ts"])];
-  const heads = { 1: "**Draws** the `row`." };
-  const { rows: listed } = partRows(turns, 0, lit, (i) => heads[i] ?? null);
-  const by = Object.fromEntries(listed.map((r) => [r.part, r]));
-  assert.deepEqual([by.ui.line, by.ui.made], ["Draws the row.", false]);
-  assert.deepEqual([by.core.line, by.core.made], ["3 files changed: a.rs, b.rs, …", true]);
-  assert.deepEqual(by.core.files, ["core/a.rs", "core/sub/b.rs", "core/c.rs"]);
-  assert.equal(partRows([turn(0, ["core/a.rs"])], 0, lit, none).rows[0].line, "1 file changed: a.rs");
+  const lines = [{ part: "ui", line: "**Draws** the `row`.", turn: 2 }, { part: "core", line: "Keeps each line.", turn: 0 }];
+  const by = (rows) => Object.fromEntries(rows.map((r) => [r.part, r]));
+  const fresh = by(partRows(turns, 0, lit, lines).rows);
+  assert.deepEqual([fresh.ui.line, fresh.ui.made, fresh.ui.stale], ["Draws the row.", false, false]);
+  assert.deepEqual([fresh.core.line, fresh.core.made, fresh.core.stale], ["Keeps each line.", false, false]);
+  // A later turn changes core: its line is stale until the next Your turn writes a fresh one; ui's stays fresh.
+  const later = by(partRows([...turns, turn(3, ["core/a.rs"])], 0, lit, lines).rows);
+  assert.deepEqual([later.core.line, later.core.made, later.core.stale], ["Keeps each line.", false, true]);
+  assert.equal(later.ui.stale, false);
+  // With none, the files' fallback, in italics.
+  const none = by(partRows(turns, 0, lit, []).rows);
+  assert.deepEqual([none.core.line, none.core.made, none.core.stale], ["3 files changed: a.rs, b.rs, …", true, false]);
+  assert.deepEqual(none.core.files, ["core/a.rs", "core/sub/b.rs", "core/c.rs"]);
+  assert.equal(partRows([turn(0, ["core/a.rs"])], 0, lit, []).rows[0].line, "1 file changed: a.rs");
 });
 
 test("the row line: headline, a wake-up's came back, Changed parts, then the prompt, the last made", () => {

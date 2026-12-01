@@ -8,9 +8,11 @@
 //! jobs in order themselves.
 
 use crate::{
-    CardStore, CardWriter, Round, RoundStatus, StoredSummary, SummarySetup, millis,
+    CardStore, CardWriter, PartGroup, PartLinesRequest, Round, RoundStatus, StoredSummary,
+    SummarySetup, TurnPaths, millis,
+    part_lines::changed_in,
     rounds::{joining, read_prompts, replace_open},
-    turn_facts, write_design, write_goal, write_name, write_round, write_summary,
+    turn_facts, write_design, write_goal, write_name, write_part_lines, write_round, write_summary,
 };
 use std::{
     collections::{HashMap, VecDeque},
@@ -33,6 +35,11 @@ pub trait Effects: Send + Sync {
     /// Appends the line that says turn `turn` of session `session_id` has a round of `questions` questions to the
     /// event log (`studio_core::ROUND`). A shell that keeps no log does nothing.
     fn round(&self, _session_id: &str, _turn: &str, _questions: usize) {}
+    /// The parts `changed`, each turn's changed paths by worktree, belong to by the map's placement, each with its paths and turns
+    /// (spec #1019, "Behaviour lines"): only the shell can place a path. None for a shell with no map.
+    fn part_groups(&self, _changed: &[TurnPaths]) -> Vec<PartGroup> {
+        Vec::new()
+    }
 }
 
 /// A writer call, run on its session's queue.
@@ -224,6 +231,32 @@ impl TurnWriting {
         }
     }
 
+    /// Session `session_id` reached Your turn: the behaviour lines of the parts its turns since `seen` changed.
+    /// One writer call covers them, on its queue; the turns are the ones unseen now, since Daniel may see the session before the job
+    /// runs. None for an agent with no turn trees, or with summaries off.
+    pub fn your_turn(&self, session_id: String) {
+        if !self.state.on.load(Ordering::Acquire) {
+            return;
+        }
+        let session = self.state.present(&session_id);
+        let Some(session) = session.filter(|s| s.capabilities.turn_trees) else {
+            return;
+        };
+        let unseen = session.turns.iter().enumerate().skip(session.seen());
+        let turns: Vec<(usize, String)> = unseen
+            .filter_map(|(index, turn)| Some((index, turn.id.clone()?)))
+            .collect();
+        let row = session.agent.id.clone();
+        if turns.is_empty() {
+            return;
+        }
+        let state = self.state.clone();
+        self.queue(
+            session_id,
+            Box::new(move || state.write_part_lines(row, &turns)),
+        );
+    }
+
     /// Turns summaries on or off, as the writer's calls are (spec #320, "The Test gate"): with them off, a turn gets no
     /// round.
     pub fn summaries_on(&self, on: bool) {
@@ -353,6 +386,33 @@ impl State {
     fn settle(&self, request: &mut SummaryRequest) -> bool {
         request.facts = turn_facts(&self.core, &request.id, &mut |w| self.effects.log(w));
         request.wanted || !request.facts.files.is_empty()
+    }
+
+    /// The behaviour-lines job of session `row`'s `turns`: their changed paths placed by the shell, then one writer call when they
+    /// changed a part.
+    fn write_part_lines(&self, row: String, turns: &[(usize, String)]) {
+        if self.present(&row).is_none() {
+            return;
+        }
+        let (changed, hunks) = changed_in(&self.core, turns, &mut |w| self.effects.log(w));
+        if changed.is_empty() {
+            return;
+        }
+        let groups = self.effects.part_groups(&changed);
+        if groups.is_empty() {
+            return;
+        }
+        let placed = |path: &String| groups.iter().any(|g| g.paths.contains(path));
+        let hunks = hunks.into_iter().filter(|h| placed(&h.path)).collect();
+        let request = PartLinesRequest {
+            session_id: row,
+            groups,
+            hunks,
+        };
+        let setup = self.setup.lock().unwrap().clone();
+        write_part_lines(&self.store, &*self.writer, &setup, &request, |l| {
+            self.effects.log(l);
+        });
     }
 
     /// The summary job of a summary written at the turn's end.

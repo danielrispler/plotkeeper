@@ -735,8 +735,11 @@ h1 { margin: 0 0 var(--sp-4); }
 .part-does { grid-column: 2 / -1; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden;
              font-size: var(--size-small); line-height: 1.4; text-wrap: pretty; overflow-wrap: anywhere; }
 .part-does.made { font-style: italic; color: var(--faint); }
+/* A behaviour line a later turn made stale: muted, and "(earlier)" says why in words (#1024). */
+.part-does.stale { color: var(--faint); }
+.part-earlier { font-size: var(--size-xs); }
 .card-part[aria-expanded="true"] .part-does { -webkit-line-clamp: unset; line-clamp: none; }
-.card-part.recent :is(.part-name, .part-does:not(.made)) { color: var(--fg); }
+.card-part.recent :is(.part-name, .part-does:not(.made, .stale)) { color: var(--fg); }
 .card-part.recent .part-dot:not(.new) { color: var(--muted); }
 .part-files { margin: var(--sp-1) var(--sp-3) var(--sp-3) calc(var(--sp-5) + 2 * var(--sp-3)); padding-inline-start: var(--sp-4);
               border-inline-start: var(--mark) solid var(--line); color: var(--muted); font-size: var(--size-small); }

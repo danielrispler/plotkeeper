@@ -1,4 +1,4 @@
-//! The wire's agreement check (#246) for the understanding layer's types: the session list's rows, a session's brief and decisions, a turn's summary, written into `scripts/wire/understanding.ts`
+//! The wire's agreement check (#246) for the understanding layer's types: the session list's rows, a session's brief and decisions, a turn's summary, a part's behaviour line, written into `scripts/wire/understanding.ts`
 //! (`scripts/wire/samples.rs`). The store's values are built whole, every optional field filled once and left empty
 //! once, so the samples hold every shape; still, an optional field no sample fills is not checked.
 
@@ -260,6 +260,14 @@ fn the_wire_samples_of_the_understanding_layer_are_written_for_tsc() {
         }),
     ));
 
+    // A session's behaviour lines, as `part_lines` sends them (spec #1019, ticket #1024).
+    let line = studio_understanding::PartLine {
+        part: "core".into(),
+        line: "Keeps each part's line with the last turn it covers.".into(),
+        turn: 4,
+    };
+    samples.push(("PartLine", json(line)));
+
     let types = [
         "Session",
         "SessionCards",
@@ -267,6 +275,7 @@ fn the_wire_samples_of_the_understanding_layer_are_written_for_tsc() {
         "TurnSummary",
         "Hunk",
         "WhyNot",
+        "PartLine",
     ];
     write(
         env!("CARGO_MANIFEST_DIR"),

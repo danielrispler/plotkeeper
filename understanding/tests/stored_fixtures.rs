@@ -530,3 +530,50 @@ fn the_sample_of_a_joined_round_with_the_writers_words_loads_with_its_values() {
         }
     }
 }
+
+/// Spec #1019, ticket #1024: `part-lines.json`, each session's behaviour lines, one per part with the last turn it covers. `full-8/`
+/// holds that file alone: two sessions, one with two parts. The older samples, with no `part-lines.json`, read with no lines.
+// @law: old-stored-files-load
+#[test]
+fn the_sample_of_the_behaviour_lines_loads_with_its_values() {
+    let from =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/stored/full-8/part-lines.json");
+    let data = tempfile::tempdir().unwrap();
+    fs::copy(&from, data.path().join("part-lines.json")).expect("sample `full-8/part-lines.json`");
+    let store =
+        CardStore::open(data.path().join("cards-v2.json")).expect("the `full-8` sample loads");
+
+    let lines = |session: &str| {
+        (store.part_lines(session).iter())
+            .map(|l| (l.part.as_str(), l.line.as_str(), l.turn))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        lines("sess-1"),
+        [
+            (
+                "core",
+                "Keeps each part's behaviour line with the last turn it covers.",
+                4
+            ),
+            (
+                "window",
+                "Shows a line a later turn made stale muted, as earlier.",
+                2
+            ),
+        ]
+    );
+    assert_eq!(
+        lines("sess-2"),
+        [(
+            "shell",
+            "Places the turns' changed paths with the map before the writer runs.",
+            0
+        )]
+    );
+
+    for sample in ["full", "minimal"] {
+        let (_data, store) = open(sample);
+        assert_eq!(store.part_lines("sess-1"), [], "{sample}");
+    }
+}

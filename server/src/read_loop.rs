@@ -19,8 +19,8 @@ use std::{
 };
 use studio_core::{Output, State::NeedsYou, compute_turn_files};
 use studio_understanding::{
-    AGY_FIXTURE_VERSION, AgyVersions, Effects, Fingerprints, Versions, diff_turn,
-    fingerprint_changes, found_files, millis,
+    AGY_FIXTURE_VERSION, AgyVersions, Effects, Fingerprints, PartGroup, TurnPaths, Versions,
+    diff_turn, fingerprint_changes, found_files, millis,
 };
 
 /// What the read loop last sent, so it sends each again only when it changes.
@@ -138,6 +138,10 @@ impl Effects for ServerEffects {
 
     fn log(&self, line: String) {
         report(line);
+    }
+
+    fn part_groups(&self, changed: &[TurnPaths]) -> Vec<PartGroup> {
+        crate::part_lines::groups(changed, crate::part_lines::placed)
     }
 
     fn round(&self, session_id: &str, turn: &str, questions: usize) {
@@ -394,6 +398,8 @@ impl Follower {
                 tell(app, Notice::NeedsYou, &session_id, agent.as_deref());
             }
             Output::YourTurn { session_id } => {
+                // The behaviour lines of the parts its turns since `seen` changed (spec #1019).
+                writing.your_turn(session_id.clone());
                 refresh_landed(&shared, Some(session_id.clone()));
                 crate::prs::ask_later(&shared, crate::prs::Trigger::TurnEnd, None);
                 // A merge that landed in the turn gets its part catch-ups written before the map is next shown.
