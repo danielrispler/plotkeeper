@@ -274,23 +274,35 @@ const named = (trigger: Element) => trigger.getAttribute("interestfor") ?? trigg
 
 // A hint stays while a trigger on the page names it, or while its trigger, kept off the page, still does. A trigger drawn again with
 // other words, as an unkeyed one is, names a new hint, so the old one goes, once it is closed: an open one waits for the next prune.
+// A hint shows only while a trigger on the page names it (#1044): one whose trigger left the page, which gets no pointerleave, closes.
+// Its recorded owner is not read for that, as `hint()` records each new trigger before `patch` may keep the older one. The listener
+// path's open hint also stays with the trigger that opened it while that trigger is on the page, though a redraw gave it other words.
+// While a hint shows, the prune runs again each tick, so one stranded by a page change that calls no `hint()` closes within a tick.
 function pruneHints() {
   pruneQueued = false;
   if (!document.querySelectorAll) return;
-  const wired = new Set([...document.querySelectorAll("[interestfor], [data-hint]")].map(named));
-  let waiting = false;
+  const triggers = [...document.querySelectorAll("[interestfor], [data-hint]")];
+  const wired = new Set(triggers.map(named));
+  let showing = false;
   for (const [id, node] of hints) {
-    const owner = owners.get(id)?.deref();
-    if (wired.has(id) || (owner && named(owner) === id)) continue;
-    if (node.matches(":popover-open")) {
-      waiting = true;
+    const open = node.matches(":popover-open");
+    const opener = open && node === openHint && openTrigger !== null && triggers.includes(openTrigger);
+    if (wired.has(id) || opener) {
+      showing ||= open;
       continue;
     }
+    if (open) {
+      node.hidePopover();
+      showing = true;
+      continue;
+    }
+    const owner = owners.get(id)?.deref();
+    if (owner && named(owner) === id) continue;
     node.remove();
     owners.delete(id);
     hints.delete(id);
   }
-  if (waiting) queuePrune();
+  if (showing) queuePrune();
 }
 function queuePrune() {
   if (pruneQueued) return;
@@ -343,6 +355,7 @@ function showFor(trigger: Element, interest: Interest) {
   node.showPopover({ source: isSvg(trigger) ? anchorOver(trigger) : (trigger as HTMLElement) });
   openTrigger = trigger;
   openHint = node;
+  queuePrune();
 }
 function hideFor(trigger: Element, interest: Interest) {
   if (interest.pointer || interest.focus || openTrigger !== trigger) return;
@@ -378,8 +391,10 @@ function listenOnHint(node: HTMLElement) {
     interest.pointer = false;
     loseInterest(trigger, interest);
   });
+  // Opening, by either path, starts the prunes that close a hint whose trigger leaves the page.
   node.addEventListener("toggle", (event) => {
-    if ((event as ToggleEvent).newState === "closed" && openHint === node) openTrigger = openHint = null;
+    if ((event as ToggleEvent).newState === "open") queuePrune();
+    else if (openHint === node) openTrigger = openHint = null;
   });
 }
 

@@ -143,9 +143,11 @@ export function startPanel(given: PanelDeps) {
   deps = given;
   element("panel-close").addEventListener("click", closePanel);
   // A press outside the panel closes it (light dismiss); the press that lands on a session's row or a part still does its own work.
+  // Where it landed is the event's path, fixed at dispatch: a History row's press has already drawn the story over the row by now, so
+  // the row's own ancestors no longer reach the panel (#1044).
   document.addEventListener("pointerdown", (event) => {
-    const target = event.target instanceof Element ? event.target : null;
-    if (pressClosesPanel(panelShown(), (selector) => target?.closest(selector) != null)) closePanel();
+    const path = event.composedPath().filter((node): node is Element => node instanceof Element);
+    if (pressClosesPanel(panelShown(), (selector) => path.some((node) => node.matches(selector)))) closePanel();
   });
   // A redraw of the map draws its badges again: the open session stays spotlit.
   onDraw(() => openAgents(panelSession(panelShown())));
