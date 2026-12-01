@@ -300,9 +300,17 @@ export const mapZoneSheet = (): Fixture => {
       await wait(300);
       if (!document.querySelector("#map-sheet .sheet[data-part=core]")) log("snap:fail the part's sheet did not open");
       if (!document.querySelector("#map .zone-frame[data-id=engine]")) log("snap:fail the part's zone did not open");
+      // Core's tier buttons, opened and then left for the zone's sheet, start closed when Core's sheet opens again.
+      document.querySelector("#map-sheet .sheet-tier").click();
+      if (document.querySelector("#map-sheet .sheet-tier").getAttribute("aria-expanded") !== "true") log("snap:fail Core ▾ did not open");
       document.querySelector("#map .zone-head .plate-open").click();
       await wait(300);
       if (!document.querySelector("#map-sheet .zone-sheet[data-zone=engine]")) log("snap:fail the open zone's header did not open its sheet");
+      document.querySelector('#map-sheet .sheet-zone-part button[data-part="core"]').click();
+      await wait(300);
+      if (document.querySelector("#map-sheet .sheet[data-part=core] .sheet-tier")?.getAttribute("aria-expanded") !== "false") log("snap:fail Core's tier buttons were still open after the zone's sheet");
+      document.querySelector("#map .zone-head .plate-open").click();
+      await wait(300);
       log("zone sheet ok");`, {
     map_state: mapState({ source: JSON.stringify(file) }),
     motion: "reduce",

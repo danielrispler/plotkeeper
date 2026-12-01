@@ -147,7 +147,11 @@ function drawSheet(view: MapView) {
   const slot = view.slots.sheet;
   view.slots.canvas.querySelectorAll(".plate.open, .zone-frame.open").forEach((node) => node.classList.remove("open"));
   const zone = openedZone && openedZone.project === view.project ? view.doc.zones.find((each) => each.id === openedZone?.zone) : undefined;
-  if (zone) return drawZoneSheet(view, zone);
+  // No part's sheet shows (a zone's, or none): the tier's panel starts closed when one opens again.
+  if (zone) {
+    tierOpen = null;
+    return drawZoneSheet(view, zone);
+  }
   openedZone = null;
   const asked = open && open.project === view.project ? open.part : null;
   const there = asked === null ? undefined : view.doc.parts.find((each) => each.id === asked);
@@ -155,6 +159,7 @@ function drawSheet(view: MapView) {
   const part = there ?? (view.scrub && open?.project === view.project && remembered?.id === open.part ? remembered : undefined);
   if (!part) {
     open = null;
+    tierOpen = null;
     slot.replaceChildren();
     return syncSide(view.slots);
   }
