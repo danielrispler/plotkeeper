@@ -422,12 +422,16 @@ function partsOf(draft: MapDraft, doc: Doc, acts: DraftActs, key: string): HTMLE
   return sectionOf("Parts", count || `${done} / ${doc.parts.length}`, list);
 }
 
-// The panel, as the PR panel is: its head, what needs the person, the parts, what the writers left out, then Write, Open a draft PR and Discard.
+// The panel, as the PR panel is: its head, the files in no part, what needs the person, the parts, what the writers left out, then Write, Open a
+// draft PR and Discard.
 function panelOf(draft: MapDraft, doc: Doc, acts: DraftActs, key: string, now: number): HTMLElement {
   const panel = text("aside", "", "map-scan-panel map-drafting-panel");
   panel.setAttribute("aria-label", "Map draft");
   panel.append(...headOf(draft, doc, key, now));
   const failed = failedOf(draft, doc, acts);
+  // What Write waits for comes first, under the head, so a long panel never hides it below the fold.
+  const loose = looseOf(draft, acts);
+  if (loose) panel.append(loose);
   if (failed.length) panel.append(sectionOf("Needs you", String(failed.length), ...failed));
   panel.append(partsOf(draft, doc, acts, key));
   if (draft.not_written.length) {
@@ -438,8 +442,6 @@ function panelOf(draft: MapDraft, doc: Doc, acts: DraftActs, key: string, now: n
     left.append(text("p", "The writers left these out rather than guess:", "pr-quiet"), list);
     panel.append(left);
   }
-  const loose = looseOf(draft, acts);
-  if (loose) panel.append(loose);
   panel.append(actionsOf(draft, doc.zones.length > 0, acts));
   return panel;
 }
@@ -465,7 +467,7 @@ function looseOf(draft: MapDraft, acts: DraftActs): HTMLElement | null {
   const leave = pressable(text("button", "Leave these out of the map", "btn"), null, () => acts.leaveOut());
   leave.dataset.key = "draft leave out";
   hint(leave, "Adds them to the map's ignored list, so no part needs to own them. You can give them a part later by editing system-map.json.");
-  const why = text("p", "The map's check needs every tracked file in a part or left out. Write unlocks once these are left out.", "pr-quiet");
+  const why = text("p", "Every tracked file needs a part, or to be left out of the map. Write unlocks once these are left out.", "pr-quiet");
   const section = sectionOf("Not in any part", `${n} ${n === 1 ? "file" : "files"}`, why, list, leave);
   section.dataset.key = "draft loose";
   return section;

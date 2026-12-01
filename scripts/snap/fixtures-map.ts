@@ -1991,6 +1991,9 @@ export const mapDraftLoose = (): Fixture =>
     const panel = () => document.querySelector("#map .map-drafting-panel");
     const loose = () => panel()?.querySelector('[data-key="draft loose"]');
     if (!loose()) return log("snap:fail no files in no part: " + document.getElementById("map-body").textContent.replace(/\\s+/g, " ").slice(0, 300));
+    // It is what Write waits for, so it comes first, right under the head, before the parts and what the writers left out.
+    const sections = [...panel().querySelectorAll(":scope > .pr-section")].map((each) => each.querySelector(".pr-section-title")?.textContent);
+    if (sections[0] !== "Not in any part") log("snap:fail the files in no part are not first: " + JSON.stringify(sections));
     const rows = [...loose().querySelectorAll("li")].map((li) => li.textContent);
     if (JSON.stringify(rows) !== JSON.stringify(["docs/ (2 files)", "README.md"])) log("snap:fail the loose rows are " + JSON.stringify(rows));
     const step = panel().querySelector(".map-drafting-step")?.textContent;
