@@ -555,8 +555,11 @@ export type BackLawStarted = { kind: "run"; id: string } | { kind: "refused"; li
 export type CatchUpOffer =
   | { kind: "catch-up"; ready: boolean; writing: boolean; failed: boolean; stage?: CatchUpStage; outline?: CatchUpOutline; older?: { outline: CatchUpOutline; fog: string[] } }
   | { kind: "chapter"; pr: number; chapter: number };
-/** A stored part catch-up's title and, per step of its one chapter, the step's kind (`k`) and headline (`h`), as `part_catch_ups::Outline`. */
-export type CatchUpOutline = { title: string; steps: { k: string; h: string }[] };
+/**
+ * A stored part catch-up's title and, per step of its one chapter, the step's kind (`k`), headline (`h`) and, on a Must stay true
+ * step that names one, its law (`law`), as `part_catch_ups::Outline`.
+ */
+export type CatchUpOutline = { title: string; steps: { k: string; h: string; law?: string }[] };
 /** Which call of a part catch-up's write runs now (#450): the writer, the claim check, or the retry rewriting `claims` flagged items. */
 export type CatchUpStage = { kind: "writing" } | { kind: "checking" } | { kind: "fixing"; claims: number };
 /**

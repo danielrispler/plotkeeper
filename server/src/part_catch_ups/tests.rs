@@ -211,6 +211,10 @@ fn a_ready_offer_carries_the_catch_ups_title_and_step_headlines_and_never_its_gi
                         step("Where", "The store keeps the state"),
                         step("Before", "Writes went straight in"),
                         step("Now", "Each write renames a temp file"),
+                        Step {
+                            law: Some("atomic-writes".into()),
+                            ..step("Must stay true", "A crash never leaves half a file")
+                        },
                     ],
                     ..Chapter::default()
                 }],
@@ -228,6 +232,7 @@ fn a_ready_offer_carries_the_catch_ups_title_and_step_headlines_and_never_its_gi
     let line = |k: &str, h: &str| OutlineStep {
         k: k.into(),
         h: h.into(),
+        law: None,
     };
     assert_eq!(
         outline.as_ref(),
@@ -237,12 +242,25 @@ fn a_ready_offer_carries_the_catch_ups_title_and_step_headlines_and_never_its_gi
                 line("Where", "The store keeps the state"),
                 line("Before", "Writes went straight in"),
                 line("Now", "Each write renames a temp file"),
+                OutlineStep {
+                    law: Some("atomic-writes".into()),
+                    ..line("Must stay true", "A crash never leaves half a file")
+                },
             ],
         })
     );
     let wire = serde_json::to_string(&offered).unwrap();
     assert!(!wire.contains("GIST"), "no gist on the wire: {wire}");
     assert!(!wire.contains("the body of"), "no step body: {wire}");
+    let steps = &serde_json::to_value(&offered).unwrap()["outline"]["steps"];
+    assert_eq!(
+        steps[3]["law"], "atomic-writes",
+        "a Must stay true step carries its law: {wire}"
+    );
+    assert!(
+        steps[0].get("law").is_none(),
+        "a step without a law has no law field: {wire}"
+    );
 
     let stale = catch_up_offer(Some(&store), &catch_ups, "p", "a", &fog[..1]);
     assert!(
@@ -320,6 +338,7 @@ fn a_part_whose_stored_catch_up_covers_entries_all_still_fogged_offers_it_as_old
                 steps: vec![OutlineStep {
                     k: "Now".into(),
                     h: "Each write renames a temp file".into(),
+                    law: None,
                 }],
             },
             fog: list(&["c1", "c2"]),

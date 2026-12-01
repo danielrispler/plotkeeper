@@ -58,11 +58,14 @@ pub struct Outline {
     pub steps: Vec<OutlineStep>,
 }
 
-/// One step of an `Outline`: its kind (`k`: Where, Before, Now, ...) and headline (`h`), named as in the PR brief's steps.
+/// One step of an `Outline`: its kind (`k`: Where, Before, Now, ...), headline (`h`) and, on a Must stay true step that names
+/// one, the map's law it is about (`law`, spec #1011), named as in the PR brief's steps.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct OutlineStep {
     pub k: String,
     pub h: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub law: Option<String>,
 }
 
 /// `stored`'s outline.
@@ -75,6 +78,7 @@ fn outline(stored: &StoredCatchUp) -> Outline {
             .map(|step| OutlineStep {
                 k: step.k.clone(),
                 h: step.h.clone(),
+                law: step.law.clone(),
             })
             .collect(),
     }
