@@ -2,7 +2,7 @@
 // the scan's parts are its plates, and each fills in as its writer group lands, "being checked" until its reviewer answers. The panel beside
 // them says how far the draft is, offers Retry of a failed group alone, and lists the parts, each opening on its purpose and its tier.
 // A part the reviewer flagged was redrafted once already (the redraft round, `map_draft.rs`): one its reviewer then supported says
-// "Rewritten after check", with the text before and Undo; one still flagged "Needs review", with why in a line, Edit and Keep Current,
+// "Rewritten after check", with the text before and Undo; one still flagged "Needs review", with why in a line, Edit and Keep this text,
 // and the first of them opens by itself. Edit opens its name, caption and purpose to edit in place. Accept stays locked until every
 // reviewer answered and every tracked file has a part or is left out (`ready`): the files in no part are listed with Leave these out of the
 // map. Then its main way out writes `system-map.json` into the checkout, uncommitted, asking before it replaces a file
@@ -205,7 +205,7 @@ function rewrittenOf(part: Texts, rewritten: MapDraft["rewritten"][string], acts
 }
 
 // What an open part or zone holds: its purpose, with Edit, or its fields while they are open to edit; for a part, its tier; and the box
-// for a flag that needs review (Edit and Keep Current) or a redraft its reviewer supported (the text before, and Undo).
+// for a flag that needs review (Edit and Keep this text, saying when the flagged text is a rewrite) or a redraft its reviewer supported (the text before, and Undo).
 function bodyOf(part: Texts & { tier?: Tier }, stage: DraftStage, draft: MapDraft, acts: DraftActs, key: string, zone: boolean): HTMLElement {
   const body = text("div", "", "map-drafting-body");
   const wait = writing(stage);
@@ -242,12 +242,15 @@ function bodyOf(part: Texts & { tier?: Tier }, stage: DraftStage, draft: MapDraf
     fix.dataset.key = `draft fix ${part.id}`;
     fix.setAttribute("aria-label", `Edit ${part.name}`);
     hint(fix, "Write the purpose yourself: your words settle the flag, with no new check");
-    const keep = pressable(text("button", "Keep Current", "btn small quiet"), null, () => acts.keep(part.id));
+    const keep = pressable(text("button", "Keep this text", "btn small quiet"), null, () => acts.keep(part.id));
     keep.dataset.key = `draft keep ${part.id}`;
-    hint(keep, "Keep this text as it is: the panel stops asking about it");
+    hint(keep, "Keep the purpose shown above, flag and all: the panel stops asking about it");
     const row = text("div", "", "map-drafting-choices");
     row.append(fix, keep);
-    body.append(boxOf("review", `${part.name} needs review`, item.summary ?? item.why, !item.summary, row));
+    // A flag that stands on a redraft: the text shown is the rewrite, so Keep keeps the new text, not the first one.
+    const rewrite = draft.groups.some((group) => group.redraft && !group.undone && group.state === "done" && group.parts.includes(part.id));
+    const again = rewrite ? [text("p", "This is the rewritten text: the reviewer flagged the first one, then this.", "map-drafting-again")] : [];
+    body.append(boxOf("review", `${part.name} needs review`, item.summary ?? item.why, !item.summary, ...again, row));
   }
   const rewritten = own(draft.rewritten, part.id);
   if (rewritten && editing.get(key) !== part.id) body.append(rewrittenOf(part, rewritten, acts));

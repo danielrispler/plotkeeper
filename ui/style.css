@@ -1107,15 +1107,21 @@ body.panel-open .map-empty { inset-inline-start: calc(var(--inset) + var(--panel
 /* The step line, its own line under the progress: what runs now and for how long, or what Write waits for. */
 .map-drafting-step { flex: 1 1 100%; color: var(--fg); }
 .map-drafting-bar { display: flex; gap: var(--sp-2); }
-.map-drafting-seg { flex: 1; block-size: var(--sp-2); border-radius: var(--radius-pane); background: var(--selected); transition: background var(--motion); }
-.map-drafting-seg:is(.writing, .redrafting) { background: linear-gradient(90deg, var(--selected), var(--muted), var(--selected)) 0 0 / 200% 100%; animation: seg-shimmer 1.6s linear infinite; }
-.map-drafting-seg.checking { background: var(--muted); }
-.map-drafting-seg:is(.checked) { background: var(--fg); }
-.map-drafting-seg:is(.flagged, .writer-failed, .reviewer-failed) { background: var(--needs-you); }
+.map-drafting-seg { position: relative; overflow: hidden; flex: 1; block-size: var(--sp-2); border-radius: var(--radius-pane); background: var(--selected); transition: background var(--motion); }
+.map-drafting-seg:is(.st-writing, .st-redrafting) { background: linear-gradient(90deg, var(--selected), var(--muted), var(--selected)) 0 0 / 200% 100%; animation: seg-shimmer 1.6s linear infinite; }
+.map-drafting-seg.st-checked { background: var(--fg); }
+.map-drafting-seg:is(.st-flagged, .st-writer-failed, .st-reviewer-failed) { background: var(--needs-you); }
+/* A part being written or checked fills its segment slowly toward nine tenths, an estimate that never stops short of moving, so a long
+   run does not look stuck; it fills from empty again when the part's stage changes, as the animation's name does. */
+.map-drafting-seg:is(.st-writing, .st-redrafting, .st-checking)::before { content: ""; position: absolute; inset: 0; transform-origin: left; transform: scaleX(.9);
+  background: var(--muted); animation: seg-creep-write 40s cubic-bezier(.15, .7, .3, 1) both; }
+.map-drafting-seg.st-checking::before { background: var(--fg); opacity: .55; animation-name: seg-creep-check; animation-duration: 30s; }
+@keyframes seg-creep-write { from { transform: scaleX(0); } }
+@keyframes seg-creep-check { from { transform: scaleX(0); } }
 @keyframes seg-shimmer { to { background-position: -200% 0; } }
 .map-drafting-failed { display: flex; align-items: start; justify-content: space-between; gap: var(--sp-3); padding: var(--sp-3) var(--sp-4); border-radius: var(--radius-small); background: var(--needs-you-bg); }
 .map-drafting-part { display: flex; flex-direction: column; }
-@media (prefers-reduced-motion: reduce) { .map-drafting-seg { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .map-drafting-seg, .map-drafting-seg::before { animation: none; } .map-drafting-seg::before { transform: scaleX(.5); } }
 /* A part opens and closes from its header, its marker right before its name (the accordion guide). */
 .map-drafting-head { list-style: none; display: grid; grid-template-columns: var(--sp-6) minmax(0, 1fr); column-gap: var(--sp-3); padding: var(--sp-3) var(--sp-4);
                      border-radius: var(--radius-small); cursor: pointer; touch-action: manipulation; }
@@ -1163,6 +1169,7 @@ code.map-drafting-name { font-family: var(--mono); font-weight: 400; }
 /* The purpose grows with its words, between three lines and twelve. */
 textarea.map-drafting-in { field-sizing: content; height: auto; min-block-size: 3lh; max-block-size: 12lh; resize: vertical; font-size: var(--size-small); }
 .map-drafting-why { margin: 0; font-size: var(--size-small); }
+.map-drafting-again { margin: 0; font-size: var(--size-small); color: var(--muted); }
 .map-drafting-cites { margin: 0; padding-inline-start: var(--sp-6); font-size: var(--size-small); color: var(--muted); }
 .map-drafting-left { display: flex; flex-direction: column; gap: var(--sp-2); }
 .map-drafting-tiers { align-self: flex-start; display: flex; gap: var(--sp-1); padding: var(--sp-1); border-radius: var(--radius); background: var(--chrome); }

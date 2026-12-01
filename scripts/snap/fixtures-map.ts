@@ -1662,15 +1662,28 @@ export const mapDrafting = (): Fixture =>
     const ways = ["draft accept", "draft pr"].map((key) => screen.querySelector('[data-key="' + key + '"]')?.getAttribute("aria-disabled"));
     if (JSON.stringify(ways) !== JSON.stringify(["true", "true"])) log("snap:fail Accept's ways out are not locked while drafting: " + JSON.stringify(ways));
     for (const pick of screen.querySelectorAll("input, textarea, select")) if (!pick.labels?.length) log("snap:fail a field has no label: " + pick.name);
+    // The bar: a segment a part, each looking as its part stands, and the one being checked filling slowly, so a long check never looks stuck.
+    const segs = [...screen.querySelectorAll(".map-drafting-seg")];
+    const looks = segs.map((seg) => getComputedStyle(seg).backgroundColor);
+    if (new Set(looks).size !== 3) log("snap:fail the bar's checked, checking and failed segments look alike: " + JSON.stringify(looks));
+    // The harness stills animations, so the fill is read by its layer: the segment being checked has one, a checked segment none.
+    const fills = segs.slice(0, 2).map((seg) => getComputedStyle(seg, "::before").content);
+    if (JSON.stringify(fills) !== JSON.stringify(["none", '""'])) log("snap:fail the segment being checked does not fill: " + JSON.stringify(fills));
+    // The step line's time counts up while it runs.
+    const step = () => screen.querySelector(".map-drafting-step")?.textContent;
+    const stepAt = step();
+    await wait(2200);
+    if (!stepAt?.startsWith("Now: a reviewer is checking 1 part") || step() === stepAt) log("snap:fail the step line does not count: " + JSON.stringify([stepAt, step()]));
     frame("while drafting");
     checkColours("while drafting");
     log("base ok");`, {
     map_state: mapState({ status: "none", source: null, from: null }),
     map_draft: draftOf(["app", "cli"], { groups: [group(["app"], "done"), group(["cli"], "checking"), group(["lib"], "writer-failed", "The writer hit the rate limit; it will retry after Resume.")], verdicts: { app: verdict("app") } }),
+    budget: 9000,
   });
 /**
  * The review screen (#753, stories 19 and 21) after the redraft round: Cli's purpose, still flagged, opens by itself with "Needs review", why
- * in a line and Edit before Keep Current, without locking Accept; a supported purpose has no box. Every part starts Interface, with a tier
+ * in a line and Edit before Keep this text, without locking Accept; a supported purpose has no box. Every part starts Interface, with a tier
  * picker in each part.
  */
 export const mapDraftReview = (): Fixture =>
@@ -1684,7 +1697,8 @@ export const mapDraftReview = (): Fixture =>
     const box = item("cli")?.querySelector(".map-drafting-box.review");
     if (!box?.textContent.includes("Why: It parses the flags") || !box.querySelector(".map-drafting-why.clamp")) log("snap:fail Cli's box says " + box?.textContent);
     const choices = [...(box?.querySelectorAll(".map-drafting-choices button") ?? [])].map((b) => b.textContent);
-    if (JSON.stringify(choices) !== JSON.stringify(["Edit", "Keep Current"])) log("snap:fail Cli's box offers " + JSON.stringify(choices));
+    if (JSON.stringify(choices) !== JSON.stringify(["Edit", "Keep this text"])) log("snap:fail Cli's box offers " + JSON.stringify(choices));
+    if (box?.querySelector(".map-drafting-again")) log("snap:fail Cli's first text says it is a rewrite");
     if (item("app")?.querySelector(".map-drafting-box")) log("snap:fail a supported purpose shows a box");
     if (!screen.querySelector('.plate[data-id="cli"]')?.classList.contains("flagged")) log("snap:fail Cli's plate is not marked flagged");
     for (const each of screen.querySelectorAll(".map-drafting-part details:not([open]) > summary")) each.click();
@@ -1709,7 +1723,7 @@ const roundDraft = draftOf(["app", "cli", "lib"], {
 });
 /**
  * The redraft round's two outcomes and Discard (#753, story 22), from a Map draft kept across a restart: Cli, rewritten after check, says so
- * quietly, and opened shows why, the text before and Undo, which sends its part; Lib, still flagged, opens by itself, and Keep Current settles
+ * quietly, and opened shows why, the text before and Undo, which sends its part; Lib, its rewrite still flagged, opens by itself saying so, and Keep this text settles
  * it, its plate then saying the person reviewed it. Edit on a flag opens the part's fields, its purpose focused. Discard asks first, then
  * returns to the scan.
  */
@@ -1724,6 +1738,9 @@ export const mapDraftRound = (): Fixture =>
     const count = document.querySelector("#map .map-drafting-panel .pr-section .pr-count")?.textContent;
     if (count !== "1 rewritten · 1 to review") log("snap:fail the Parts count says " + JSON.stringify(count));
     if (!item("lib")?.querySelector(".map-drafting-box.review")?.textContent.includes("Why: Records are grouped by day, not one file each.")) log("snap:fail Lib's box does not give its summary");
+    // Lib's flagged text is its rewrite: the box says so, so its Keep keeps the new text, not an older one.
+    const again = item("lib")?.querySelector(".map-drafting-box.review .map-drafting-again")?.textContent;
+    if (again !== "This is the rewritten text: the reviewer flagged the first one, then this.") log("snap:fail Lib's box does not say its text is the rewrite: " + JSON.stringify(again));
     openCard("cli");
     const rewrite = item("cli")?.querySelector(".map-drafting-box.rewritten");
     if (!rewrite?.textContent.includes("Why: The app is started elsewhere.") || rewrite.querySelector("s")?.textContent !== "Parses the flags and starts the app.") log("snap:fail Cli's rewrite says " + rewrite?.textContent);
@@ -1732,10 +1749,10 @@ export const mapDraftRound = (): Fixture =>
     await wait(300);
     if (JSON.stringify(sentOf("map_draft_undo")) !== JSON.stringify([{ project: "/w/plotkeeper", part: "cli" }])) log("snap:fail Undo sent " + JSON.stringify(sentOf("map_draft_undo")));
     answer("map_draft_keep", ${JSON.stringify({ ...roundDraft, settled: ["lib"] })});
-    button(item("lib")?.querySelector(".map-drafting-box"), "Keep Current")?.click();
+    button(item("lib")?.querySelector(".map-drafting-box"), "Keep this text")?.click();
     await wait(300);
-    if (JSON.stringify(sentOf("map_draft_keep")) !== JSON.stringify([{ project: "/w/plotkeeper", part: "lib" }])) log("snap:fail Keep Current sent " + JSON.stringify(sentOf("map_draft_keep")));
-    if (item("lib")?.querySelector(".map-drafting-box.review") || item("lib")?.textContent.includes("Needs review")) log("snap:fail Lib still asks after Keep Current");
+    if (JSON.stringify(sentOf("map_draft_keep")) !== JSON.stringify([{ project: "/w/plotkeeper", part: "lib" }])) log("snap:fail Keep this text sent " + JSON.stringify(sentOf("map_draft_keep")));
+    if (item("lib")?.querySelector(".map-drafting-box.review") || item("lib")?.textContent.includes("Needs review")) log("snap:fail Lib still asks after Keep this text");
     if (plate("lib")?.querySelector(".plate-state")?.textContent !== "Reviewed by you") log("snap:fail Lib's plate says " + plate("lib")?.textContent);
     await land(${JSON.stringify(roundDraft)});
     button(item("lib")?.querySelector(".map-drafting-box"), "Edit")?.click();
@@ -1999,7 +2016,7 @@ export const mapDraftLoose = (): Fixture =>
     // A press that goes through clears it, though a group's read, asked after it, is the answer drawn, as when the server tells of the
     // change before it answers.
     openCard("cli");
-    button(card("cli"), "Keep Current").click();
+    button(card("cli"), "Keep this text").click();
     await land(${JSON.stringify(reviewDraft)});
     await wait(600);
     if (note()) log("snap:fail the refusal stays after a press that went through");
