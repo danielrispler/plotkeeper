@@ -4,7 +4,7 @@
 //! one.
 
 pub mod fake;
-pub use fake::{Behaviour, Call, calls, fake};
+pub use fake::{Behaviour, Call, Helper, calls, fake, helper_pid, running};
 
 #[cfg(unix)]
 use std::time::{Duration, Instant};

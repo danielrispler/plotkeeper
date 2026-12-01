@@ -10,7 +10,7 @@ use std::{
     fmt,
     io::{self, Read, Write},
     path::Path,
-    process::{Child, Command, ExitStatus, Output, Stdio},
+    process::{ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus, Output, Stdio},
     sync::mpsc,
     thread,
     time::{Duration, Instant},
@@ -21,7 +21,7 @@ use std::{
 pub enum RunError {
     /// The program did not start, or its exit could not be read.
     Start(io::Error),
-    /// It ran past this deadline, and its process group was killed.
+    /// It ran past this deadline, and it was killed with whatever it started.
     TimedOut(Duration),
     /// It exited non-zero: its status, and what it printed.
     Failed(Output),
@@ -72,7 +72,8 @@ fn quiet(mut command: Command, dir: &Path) -> Command {
 }
 
 /// Runs `command` with no input and returns its output when it exits 0 within `deadline`. It runs in a process group
-/// of its own, and past the deadline the whole group is killed: the command and whatever it started.
+/// of its own (on Windows a Job Object), and past the deadline the whole group is killed: the command and whatever it
+/// started.
 pub fn run_until(command: &mut Command, deadline: Duration) -> Result<Output, RunError> {
     run(command, None, deadline, &|| false)
 }
@@ -111,18 +112,19 @@ fn run(
         })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let mut child = in_own_group(command).spawn().map_err(RunError::Start)?;
+    let mut child = Tree::start(command).map_err(RunError::Start)?;
+    let (stdin, stdout, stderr) = child.take_stdio();
     // Threads, so a command that reads no input cannot hold back the deadline, and one that fills one pipe while the
     // other is read cannot stall.
-    if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
+    if let (Some(input), Some(mut stdin)) = (input, stdin) {
         let input = input.to_vec();
         // A command that exits without reading its input closes the pipe: its exit status says what happened.
         thread::spawn(move || stdin.write_all(&input).ok());
     }
     let (send, read) = mpsc::channel();
     let pipes: [(bool, Option<Box<dyn Read + Send>>); 2] = [
-        (true, child.stdout.take().map(|p| Box::new(p) as _)),
-        (false, child.stderr.take().map(|p| Box::new(p) as _)),
+        (true, stdout.map(|p| Box::new(p) as _)),
+        (false, stderr.map(|p| Box::new(p) as _)),
     ];
     for (is_stdout, pipe) in pipes {
         let send = send.clone();
@@ -142,12 +144,12 @@ fn run(
             Ok(Some(status)) => break status,
             Ok(None) => {}
             Err(error) => {
-                kill_tree(&mut child);
+                child.kill();
                 return Err(RunError::Start(error));
             }
         }
         if Instant::now() >= end || given_up() {
-            kill_tree(&mut child);
+            child.kill();
             // Reaped, so it is no zombie; a killed child's wait cannot fail in a way to act on.
             child.wait().ok();
             return Err(RunError::TimedOut(deadline));
@@ -168,7 +170,7 @@ fn run(
             Ok((false, bytes)) => stderr = bytes,
             Err(_) if Instant::now() < end && !given_up() => continue,
             Err(_) => {
-                kill_tree(&mut child);
+                child.kill();
                 return Err(RunError::TimedOut(deadline));
             }
         }
@@ -186,35 +188,90 @@ fn run(
     }
 }
 
-/// `command` set to start in a process group of its own, so [`kill_tree`] reaches whatever it starts.
+/// `command` set to start in a process group of its own, so killing the group reaches whatever it starts.
 #[cfg(unix)]
 fn in_own_group(command: &mut Command) -> &mut Command {
     use std::os::unix::process::CommandExt;
     command.process_group(0)
 }
 
-/// On Windows the command starts as it is: the interim arm (#938) has no Job Object yet, so [`kill_tree`] stops only
-/// the command itself (#940 gives it one).
-#[cfg(windows)]
-fn in_own_group(command: &mut Command) -> &mut Command {
-    command
-}
-
-/// Kills `child`'s process group: the command and whatever it started.
+/// A started command together with whatever it starts, to be killed as one: on Unix its process group, on Windows its
+/// Job Object. Waiting is on the command alone, so a helper it leaves behind after a clean exit keeps running.
 #[cfg(unix)]
-fn kill_tree(child: &mut Child) {
-    if let Ok(group) = libc::pid_t::try_from(child.id()) {
-        // SAFETY: `kill` takes no pointers. The group is the one [`in_own_group`] made for this child; its id stays
-        // taken while the unreaped child or a process holding its output lives, so this signals no one else.
-        unsafe { libc::kill(-group, libc::SIGKILL) };
+struct Tree(std::process::Child);
+
+/// A started command together with whatever it starts, to be killed as one: on Unix its process group, on Windows its
+/// Job Object. Waiting is on the command alone, so a helper it leaves behind after a clean exit keeps running.
+#[cfg(windows)]
+struct Tree(Box<dyn process_wrap::std::ChildWrapper>);
+
+#[cfg(unix)]
+impl Tree {
+    fn start(command: &mut Command) -> io::Result<Tree> {
+        in_own_group(command).spawn().map(Tree)
+    }
+
+    fn take_stdio(&mut self) -> (Option<ChildStdin>, Option<ChildStdout>, Option<ChildStderr>) {
+        (
+            self.0.stdin.take(),
+            self.0.stdout.take(),
+            self.0.stderr.take(),
+        )
+    }
+
+    fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
+        self.0.try_wait()
+    }
+
+    fn wait(&mut self) -> io::Result<ExitStatus> {
+        self.0.wait()
+    }
+
+    /// Kills the process group: the command and whatever it started.
+    fn kill(&mut self) {
+        if let Ok(group) = libc::pid_t::try_from(self.0.id()) {
+            // SAFETY: `kill` takes no pointers. The group is the one [`in_own_group`] made for this child; its id stays
+            // taken while the unreaped child or a process holding its output lives, so this signals no one else.
+            unsafe { libc::kill(-group, libc::SIGKILL) };
+        }
     }
 }
 
-/// Kills `child` itself, the interim Windows arm (#938): what it started keeps running until #940's Job Object.
 #[cfg(windows)]
-fn kill_tree(child: &mut Child) {
-    // A child that has already exited has nothing to kill.
-    child.kill().ok();
+impl Tree {
+    /// Starts `command` in a Job Object of its own, which whatever it starts joins too. The job is not killed when
+    /// its handle closes, so a helper left behind after a clean exit keeps running, as on Unix.
+    fn start(command: &mut Command) -> io::Result<Tree> {
+        use process_wrap::std::{CommandWrap, JobObject};
+        let mut wrap = CommandWrap::from(std::mem::replace(command, Command::new("")));
+        let started = wrap.wrap(JobObject).spawn();
+        *command = wrap.into_command();
+        started.map(Tree)
+    }
+
+    fn take_stdio(&mut self) -> (Option<ChildStdin>, Option<ChildStdout>, Option<ChildStderr>) {
+        (
+            self.0.stdin().take(),
+            self.0.stdout().take(),
+            self.0.stderr().take(),
+        )
+    }
+
+    /// The command's own exit: the wrapper's `try_wait` would wait for the whole job.
+    fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
+        self.0.inner_mut().try_wait()
+    }
+
+    /// The command's own exit: the wrapper's `wait` would wait for the whole job.
+    fn wait(&mut self) -> io::Result<ExitStatus> {
+        self.0.inner_mut().wait()
+    }
+
+    /// Terminates the Job Object: the command and whatever it started.
+    fn kill(&mut self) {
+        // A job whose processes have all exited has nothing to kill.
+        self.0.start_kill().ok();
+    }
 }
 
 /// Runs `command`, with no input and its output wherever the caller set it (a file), until it exits within `deadline`:
