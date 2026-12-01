@@ -39,7 +39,11 @@ export const dragThreshold = 6;
  */
 export const layerOrder = ["micro-world", "pre-flight", "patch-review", "badges", "drawer", "popover", "brief", "scrubbed", "sheet", "replay", "panel"] as const;
 export type LayerName = (typeof layerOrder)[number];
-/** A layer Esc peels; `holdsFocus`: the keyboard's focus is inside it, which Esc closes first (spec #1035, Q14). */
+/**
+ * A layer Esc peels; `holdsFocus`: the keyboard's focus is inside it, which Esc closes first (spec #1035, Q14). A layer without one has no
+ * box of its own the focus could be in: it lives in or comes from one that has (the brief's popover, ▶ replay in the panel, a scrub from
+ * the sheet), so the focus never passes it over.
+ */
 export type Layer = { open: () => boolean; close: () => void; holdsFocus?: () => boolean };
 
 const tiers: Tier[] = ["core", "interface", "black-box"];
@@ -279,18 +283,15 @@ export function switchProject(layers: Partial<Record<LayerName, Layer>>) {
 /**
  * Esc: closes the open layer that holds the focus, else the first layer that is open, in `layerOrder`, and says which; null when none was:
  * on the bare map Esc does nothing, since the map is the page's base (#386). An overlay opened from the keyboard takes the focus (spec
- * #1035), so Esc follows Daniel's attention; one opened by a click leaves it, and the order decides.
+ * #1035), so Esc follows Daniel's attention; one opened by a click leaves it, and the order decides. The focus passes over open layers
+ * that could hold it, never one that cannot (no `holdsFocus`): that one, earlier in the order, still closes first.
  */
 export function escapeMap(layers: Partial<Record<LayerName, Layer>>): LayerName | null {
   const focused = layerOrder.find((name) => layers[name]?.open() && layers[name].holdsFocus?.());
-  for (const name of [...(focused ? [focused] : []), ...layerOrder]) {
-    const layer = layers[name];
-    if (layer?.open()) {
-      layer.close();
-      return name;
-    }
-  }
-  return null;
+  const name = layerOrder.find((name) => layers[name]?.open() && (!focused || name === focused || !layers[name].holdsFocus));
+  if (!name) return null;
+  layers[name]?.close();
+  return name;
 }
 
 /** The first prompt of "Draft a map", for a project with no `system-map.json` on its default branch. */

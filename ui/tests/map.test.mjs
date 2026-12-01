@@ -111,9 +111,17 @@ for (const [name, opened, order] of escapes) {
   });
 }
 
-// Once overlays take the focus (spec #1035, Q14), Esc closes the open layer that holds it first, then follows `layerOrder`.
+// Once overlays take the focus (spec #1035, Q14), Esc closes the open layer that holds it first, then follows `layerOrder`. A layer with no
+// box of its own to hold the focus (a badge's list, the brief's popover, a scrub, ▶ replay: the ones registered without `holdsFocus`) lives
+// in or comes from a layer that has one, so it is never passed over: open and earlier in the order, it still closes first.
+const focusBoxes = ["micro-world", "pre-flight", "patch-review", "drawer", "brief", "sheet", "panel"];
 /** @type {[string, string[], string | null, string[]][]} */
 const focusedEscapes = [
+  ["▶ replay, the focus in the session panel: replay stops, then the panel (#1026)", ["replay", "panel"], "panel", ["replay", "panel"]],
+  ["the brief's not-confirmed popover, the focus in the brief: the popover, then the brief", ["popover", "brief"], "brief", ["popover", "brief"]],
+  ["a commit scrubbed from the sheet, the focus in the sheet: back to now, then the sheet", ["scrubbed", "sheet"], "sheet", ["scrubbed", "sheet"]],
+  ["a badge's list, the focus in the drawer: the list, then the drawer", ["badges", "drawer"], "drawer", ["badges", "drawer"]],
+  ["▶ replay and a part sheet, the focus in the panel: replay, the panel, then the sheet", ["sheet", "replay", "panel"], "panel", ["replay", "panel", "sheet"]],
   ["the focus in the left panel, a part sheet open: the panel, then the sheet", ["sheet", "panel"], "panel", ["panel", "sheet"]],
   ["the focus in the sheet, the drawer open: the sheet, then the drawer", ["drawer", "sheet"], "sheet", ["sheet", "drawer"]],
   ["the focus in a pre-flight, a sheet open: the order, the pre-flight first", ["pre-flight", "sheet"], "pre-flight", ["pre-flight", "sheet"]],
@@ -124,7 +132,7 @@ for (const [name, opened, focused, order] of focusedEscapes) {
   test(`Esc with ${name}`, () => {
     const open = Object.fromEntries(opened.map((layer) => [layer, true]));
     const closed = [];
-    const layers = Object.fromEntries(layerOrder.map((layer) => [layer, { open: () => open[layer] === true, close: () => { open[layer] = false; closed.push(layer); }, holdsFocus: () => layer === focused }]));
+    const layers = Object.fromEntries(layerOrder.map((layer) => [layer, { open: () => open[layer] === true, close: () => { open[layer] = false; closed.push(layer); }, ...(focusBoxes.includes(layer) ? { holdsFocus: () => layer === focused } : {}) }]));
     for (let i = 0; i <= order.length; i++) escapeMap(layers);
     assert.deepEqual(closed, order);
   });
