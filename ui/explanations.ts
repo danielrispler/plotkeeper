@@ -24,15 +24,6 @@ export const SHEET = {
   } satisfies Record<LinkKind, string>,
   // The spec's wording was 13 words; one "it" went to keep the 12-word rule.
   notYet: "Not yet ratified: the agent added it; Accept keeps, Overturn undoes it.",
-  // The catch-up card's line (#636), under its eyebrow; it was the Fog section's.
-  fog: "Changes on main you haven't caught up on yet.",
-  // Under the catch-up card's buttons (#636), by which are shown: the part catch-up (the spec's wording, with the button's "Catch up"), the
-  // PR brief chapter that lights the part, or "I know this" alone.
-  fogActions: {
-    catchUp: "Catch up reads what changed; I know this just clears it.",
-    chapter: "The brief shows what changed; I know this just clears it.",
-    know: "I know this clears the fog without reading what changed.",
-  },
   history: "Commits on main that changed this part, newest last.",
   // "This session here" (#561), shown while a session's story is open beside the sheet.
   here: "The open session's turns that changed this part, newest first.",

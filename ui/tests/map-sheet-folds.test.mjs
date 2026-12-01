@@ -1,5 +1,5 @@
 // The part sheet's folds under the catch-up card (spec #633, ticket #637), run on the `tsc` output through `sheetCard` on the stand-in DOM:
-// the purpose clamped with More/Less, the status row (the tier in place, the CI chip; spec #1011, ticket #1014), and the sections folded,
+// the purpose whole, the status row (the tier in place, the CI chip; spec #1011, ticket #1014), and the sections folded,
 // each on its own, ordered Laws, Talks to, This session here, Holds, History. Run: `npm test`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -259,33 +259,20 @@ test("with explanations on, each fold's line is the first thing in its body, the
   }));
 });
 
-// A backtick span in the purpose is code, with no backtick left (#820, item D).
-test("the purpose sits under the card clamped to two lines with More, which shows it whole and turns to Less, and the next draw keeps it", () => {
+test("the part's purpose sits under the card whole and muted, with no More, and a backtick span is code", () => {
   explanations(false);
-  // Each child's last class: its own, after `btn` and `quiet`.
-  const kids = (node) => node.childNodes.filter((child) => child instanceof El).map((each) => each.className.split(" ").at(-1));
   const rows = [
     { part: store, words: "Reads and writes each project's state.", code: "" },
     { part: { ...store, purpose: "Serves the page that `plotkeeper` starts." }, words: "Serves the page that plotkeeper starts.", code: "plotkeeper" },
   ];
   for (const { part, words, code } of rows) {
     const { card } = sheetCard(view(), part);
-    assert.deepEqual(kids(card).slice(3), ["sheet-status", "sheet-tier-panel", "clear", "clamped", "sheet-more", "sheet-folds"]);
+    const order = /** @type {any[]} */ (/** @type {unknown} */ (card.childNodes)).filter((child) => child instanceof El).map((each) => each.className.split(" ")[0]);
+    assert.deepEqual(order.slice(3), ["sheet-status", "sheet-tier-panel", "catch-up-card", "sheet-purpose", "sheet-folds"]);
     const purpose = classed(card, "sheet-purpose")[0];
-    const more = classed(card, "sheet-more")[0];
     assert.equal(purpose.text, words);
     assert.equal(all(purpose).filter((each) => each.nodeName === "CODE").map((each) => each.text).join(), code);
-    assert.ok(purpose.className.includes("clamped"));
-    assert.equal(more.text, "More");
-    assert.equal(more.getAttribute("aria-expanded"), "false");
-    assert.equal(more.getAttribute("aria-controls"), purpose.id);
-    more.listeners.click();
     assert.ok(!purpose.className.includes("clamped"));
-    assert.equal(more.text, "Less");
-    assert.equal(more.getAttribute("aria-expanded"), "true");
-    const again = sheetCard(view(), part).card;
-    assert.ok(!classed(again, "sheet-purpose")[0].className.includes("clamped"), "a redraw keeps it whole");
-    classed(again, "sheet-more")[0].listeners.click();
-    assert.ok(classed(sheetCard(view(), part).card, "sheet-purpose")[0].className.includes("clamped"), "Less clamps it again");
+    assert.equal(classed(card, "sheet-more").length, 0);
   }
 });

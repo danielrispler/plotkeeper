@@ -39,16 +39,14 @@ export const mapSheetExplained = (on: boolean): Fixture =>
         return log("explained ok");
       }
       const summaries = [...sheet.querySelectorAll(".sheet-fold:not([hidden]) > .sheet-fold-summary")];
-      if (summaries.length < 5) log("snap:fail the sheet shows " + summaries.length + " folds");
+      if (summaries.length < 3) log("snap:fail the sheet shows " + summaries.length + " folds");
       for (const summary of summaries) {
         const line = document.getElementById(summary.getAttribute("aria-describedby"));
         if (!line?.classList.contains("explain") || summary.nextElementSibling?.firstElementChild !== line) log("snap:fail the fold's line: " + summary.textContent);
       }
       if (sheet.querySelector(".sheet-fold:not([open])")) log("snap:fail a fold left open in this browser is folded");
-      // The Fog heading's line is the catch-up card's (#636), under its eyebrow.
-      const eyebrow = sheet.querySelector(".catch-up-card .catch-up-eyebrow");
-      const fogLine = eyebrow && document.getElementById(eyebrow.getAttribute("aria-describedby"));
-      if (!fogLine?.classList.contains("explain") || eyebrow.nextElementSibling !== fogLine) log("snap:fail the catch-up card's line");
+      // The catch-up card (#1015) carries no explanation line: its labels speak for themselves.
+      if (sheet.querySelector(".catch-up-card .explain")) log("snap:fail the catch-up card has an explanation line");
       const tier = sheet.querySelector('.sheet-tiers [aria-pressed="true"]');
       if (document.getElementById(tier.getAttribute("aria-describedby"))?.textContent.startsWith(tier.textContent + ":") !== true) log("snap:fail the selected tier's meaning");
       const notes = [...sheet.querySelectorAll(".sheet-link .explain-link")].map((note) => note.closest(".sheet-link").dataset.link + "=" + note.textContent.split(":")[0]);

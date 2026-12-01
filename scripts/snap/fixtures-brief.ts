@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import type { BriefChapter, BriefFigure, BriefStep, BriefView, CatchUpStage, MapDiff, PrBrief, RatifyRow, StoredCatchUp } from "../../ui/types.ts";
 import type { Fixture } from "./base.ts";
 import { railFixtures } from "./rail-fixtures.ts";
-import { brief, briefOf, figure, mapBrief, mapOpened, mapState, openBrief, runAt, step, storySteps } from "./fixtures-shared.ts";
+import { brief, briefOf, figure, mapBrief, mapFile, mapOpened, mapState, openBrief, runAt, step, storySteps } from "./fixtures-shared.ts";
 
 const escBrief = `
       const before = document.querySelector(".brief-dots i.at") && [...document.querySelectorAll(".brief-dots i")].findIndex((d) => d.classList.contains("at"));
@@ -862,7 +862,7 @@ export const mapBriefWriting = (): Fixture => ({
   snapDone: "writing ok",
 });
 // A part catch-up (#391): Understanding was fogged by two PRs and a direct push, so its sheet offers the part catch-up as the main button, with
-// "I know this" quiet beside it; pressing it plays one story of the part in the brief's reader, with no "See the code" and no PR number.
+// "Clear fog" quiet beside it; pressing it plays one story of the part in the brief's reader, with no "See the code" and no PR number.
 const catchUpSteps = (): BriefStep[] => [
   step("Where", "Understanding writes what each turn and PR changed", "It turns a session's events into cards and a ready PR into its brief, with a sandboxed writer that has no tools.", ["understanding"], {
     cites: [{ from: "ENTRIES", quote: "writes the PR brief in the background" }],
@@ -889,7 +889,7 @@ export const mapCatchUp = (): Fixture => ({
       document.querySelector("#map .plate[data-id=understanding]").click();
       await wait(150);
       const buttons = [...document.querySelectorAll(".sheet .catch-up-card button")].map((b) => b.textContent);
-      if (buttons.join("|") !== "Catch up|I know this") return log("snap:fail the catch-up card's buttons: " + buttons.join("|"));
+      if (buttons.join("|") !== "Catch up|Clear fog") return log("snap:fail the catch-up card's buttons: " + buttons.join("|"));
       if (!document.querySelector(".sheet .sheet-catch-up").classList.contains("primary")) log("snap:fail the part catch-up is not the main button");
       document.querySelector(".sheet .sheet-catch-up").click();
       await wait(350);
@@ -914,15 +914,17 @@ export const mapCatchUp = (): Fixture => ({
   snapDone: "catch-up ok",
 });
 /**
- * The catch-up card (#636) leads Understanding's sheet, fogged by three changes, under its name, caption and marks: how many changes landed,
- * the stored catch-up's outline (its title and each step's kind and headline, never its gist) and "Catch up · 4 steps" beside "I know
- * this". The Fog section is gone.
+ * The Decide card (#636, spec #1011, ticket #1015) leads Understanding's sheet, fogged by three changes, under its name, caption and status
+ * row: how many changes landed, the source line (the newest thick change, its law "the law below"), the stored catch-up's title, its Must
+ * stay true row with the law's mark, and "Catch up · 4 steps" beside "Clear fog". Before and Now are the reader's; the purpose is whole.
  */
 export const mapCatchUpCard = (): Fixture => {
   const stored = storedCatchUp();
-  const outline = { title: stored.brief.title, steps: catchUpSteps().map((s) => ({ k: s.k, h: s.h })) };
-  const entry = (c: string, pr: number) => ({ commit: c.repeat(40), strength: "thick" as const, pr, why: ["paths"] });
+  const outline = { title: stored.brief.title, steps: catchUpSteps().map((s) => ({ k: s.k, h: s.h, ...(s.law ? { law: s.law } : {}) })) };
+  const entry = (c: string, pr: number, why: string[]) => ({ commit: c.repeat(40), strength: "thick" as const, pr, why });
   const user = mapState().user;
+  const file = JSON.parse(mapFile);
+  file.parts.find((part: { id: string }) => part.id === "understanding").purpose = "Turns a session's events into cards and a ready PR into its brief, with a sandboxed writer that has no tools, so a turn is written once and a brief lands on the map when its writer is done.";
   return {
     ...mapOpened(`
       document.querySelector("#map .plate[data-id=understanding]").click();
@@ -930,20 +932,27 @@ export const mapCatchUpCard = (): Fixture => {
       const sheet = document.querySelector("#map-sheet .sheet");
       const card = sheet.querySelector(".catch-up-card");
       if (!card) return log("snap:fail no catch-up card");
-      if (card.previousElementSibling?.className !== "sheet-marks") log("snap:fail the card does not follow the marks: " + card.previousElementSibling?.className);
+      if (card.previousElementSibling?.className !== "sheet-tier-panel" || card.previousElementSibling.previousElementSibling?.className !== "sheet-status") log("snap:fail the card does not follow the status row");
+      if (sheet.querySelector(".sheet-marks")) log("snap:fail the marks list is drawn");
       if (card.tagName !== "ARTICLE") log("snap:fail the card is not an article");
-      if (card.querySelector(".catch-up-eyebrow")?.textContent !== "3 changes since you last caught up") log("snap:fail the eyebrow: " + card.querySelector(".catch-up-eyebrow")?.textContent);
-      if (card.querySelector(".catch-up-title")?.textContent !== ${JSON.stringify(outline.title)}) log("snap:fail the outline's title");
-      const rows = [...card.querySelectorAll(".catch-up-steps .catch-up-step")].map((row) => row.querySelector(".catch-up-kind").textContent + ": " + row.querySelector(".catch-up-headline").textContent);
-      if (rows.join("|") !== ${JSON.stringify(outline.steps.map((s) => `${s.k}: ${s.h}`).join("|"))}) log("snap:fail the outline's steps: " + rows.join("|"));
+      const order = [...card.children].map((child) => child.className.split(" ")[0]).join("|");
+      if (order !== "catch-up-eyebrow|catch-up-source|catch-up-title|catch-up-law|catch-up-actions") log("snap:fail the card's order: " + order);
+      const said = (selector) => card.querySelector(selector)?.textContent;
+      if (said(".catch-up-eyebrow") !== "3 changes since you caught up") log("snap:fail the count: " + said(".catch-up-eyebrow"));
+      if (said(".catch-up-source") !== "Latest thick change: #612 · the law below, paths") log("snap:fail the source line: " + said(".catch-up-source"));
+      if (said(".catch-up-title") !== ${JSON.stringify(outline.title)}) log("snap:fail the outline's title");
+      if (!said(".catch-up-law").startsWith("Must stay true")) log("snap:fail the law row: " + said(".catch-up-law"));
+      if (card.querySelector(".catch-up-steps")) log("snap:fail the card still lists the steps");
       const buttons = [...card.querySelectorAll("button")].map((b) => b.textContent);
-      if (buttons.join("|") !== "Catch up · 4 steps|I know this") log("snap:fail the card's buttons: " + buttons.join("|"));
-      if ([...sheet.querySelectorAll(".sheet-heading")].some((h) => h.textContent === "Fog") || sheet.querySelector(".sheet-fog")) log("snap:fail the Fog section is still drawn");
+      if (buttons.join("|") !== "Catch up · 4 steps|Clear fog") log("snap:fail the card's buttons: " + buttons.join("|"));
+      const purpose = sheet.querySelector(".sheet-purpose");
+      if (!purpose || purpose.classList.contains("clamped") || sheet.querySelector(".sheet-more")) log("snap:fail the purpose is not whole");
       if (card.getBoundingClientRect().right > sheet.getBoundingClientRect().right + 1) log("snap:fail the card overflows the sheet");
       log("catch-up card ok");`, {
       map_state: mapState({
+        source: JSON.stringify(file),
         fog: { understanding: "thick" },
-        user: { ...user, fog: { first: null, processed: null, reads: {}, parts: { understanding: [entry("c", 612), entry("d", 605), entry("e", 598)] } } },
+        user: { ...user, fog: { first: null, processed: null, reads: {}, parts: { understanding: [entry("e", 598, ["paths"]), entry("d", 605, ["paths"]), entry("c", 612, ["law understanding-asked", "paths"])] } } },
         catch_ups: { understanding: { kind: "catch-up", ready: true, writing: false, failed: false, outline } },
       }),
     }),

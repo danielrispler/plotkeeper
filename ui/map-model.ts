@@ -408,22 +408,20 @@ export function sheetOf(part: Part, laws: Law[], tier: Tier, fog: Fog | undefine
 }
 
 /**
- * Why a part's plate carries its marks, at the top of its sheet (#495), from the facts of this case: its newest thick fog entry (else its
- * newest) with its PR and why, and how many more; its staleness band with its last engagement (the server's line). A broken law is not
- * here: the status row's CI chip says it (#1014). Null where the part has no such mark.
+ * The fog card's source line (spec #1011, ticket #1015), from the part's fog entries (filed oldest first) and the law the catch-up's Must
+ * stay true step names (`stepLaw`): `Latest thick change: #PR · <why>`, or `Latest change:` when no entry is thick, the newest one of its
+ * strength. An entry with no PR gives its short commit; `<why>` is its why list with the step's own law written "the law below", first.
+ * Null where there is no entry. The ids it names are code tokens.
  */
-export type SheetMarks = { fog: { line: string; more: number } | null; stale: string | null };
-export function sheetMarks(fog: Fog | undefined, entries: FogEntry[], stale: string | undefined): SheetMarks {
-  // Entries are filed oldest first.
+export function fogSource(entries: FogEntry[], stepLaw?: string): string | null {
   const newest = [...entries].reverse();
   const shown = newest.find((entry) => entry.strength === "thick") ?? newest[0];
-  const strength = (entry: FogEntry) => (entry.strength === "thick" ? "Thick" : "Thin");
-  const from = (entry: FogEntry) => (entry.pr ? `#${entry.pr}` : `commit ${entry.commit.slice(0, 7)}`);
-  const why = (entry: FogEntry) => (entry.why?.length ? `: ${entry.why.join(", ")}` : "");
-  return {
-    fog: fog && shown ? { line: `${strength(shown)} fog from ${from(shown)}${why(shown)}`, more: entries.length - 1 } : null,
-    stale: stale ?? null,
-  };
+  if (!shown) return null;
+  const own = `law ${stepLaw}`;
+  const why = shown.why ?? [];
+  const items = stepLaw && why.includes(own) ? ["the law below", ...why.filter((item) => item !== own)] : why;
+  const from = shown.pr ? `#${shown.pr}` : shown.commit.slice(0, 7);
+  return [`${shown.strength === "thick" ? "Latest thick change" : "Latest change"}: ${from}`, ...(items.length ? [items.join(", ")] : [])].join(" · ");
 }
 
 /**

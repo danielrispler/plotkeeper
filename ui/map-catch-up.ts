@@ -7,13 +7,13 @@ import type { CatchUpOffer, CatchUpStage, Fog, FogEntry, FogListEntry } from "./
 
 /**
  * The catch-up card's buttons (#636), the main one first: the part catch-up (or, for a part fogged by one PR whose brief lights it, that
- * chapter), then the quiet "I know this". A ready catch-up's says how many steps its outline has. A catch-up being written stays pressable:
+ * chapter), then the quiet "Clear fog". A ready catch-up's says how many steps its outline has. A catch-up being written stays pressable:
  * the call that runs now (`stageLabel`) never blocks the sheet or the map.
  */
 export type FogAction = { label: string; title: string; note: string | null; disabled: boolean; open: { kind: "catch-up" } | { kind: "chapter"; pr: number; chapter: number } };
-export function fogActions(fog: Fog | undefined, offer: CatchUpOffer | undefined): { main: FogAction | null; second: "I know this" | null } {
+export function fogActions(fog: Fog | undefined, offer: CatchUpOffer | undefined): { main: FogAction | null; second: "Clear fog" | null } {
   if (!fog) return { main: null, second: null };
-  if (!offer) return { main: null, second: "I know this" };
+  if (!offer) return { main: null, second: "Clear fog" };
   const main: FogAction =
     offer.kind === "chapter"
       ? { label: `Read #${offer.pr}'s brief`, title: "Open the chapter of this PR's brief that covers this part", note: null, disabled: false, open: { kind: "chapter", pr: offer.pr, chapter: offer.chapter } }
@@ -24,7 +24,7 @@ export function fogActions(fog: Fog | undefined, offer: CatchUpOffer | undefined
           disabled: false,
           open: { kind: "catch-up" },
         };
-  return { main, second: "I know this" };
+  return { main, second: "Clear fog" };
 }
 
 /**
@@ -37,8 +37,8 @@ export function awaitedCatchUp(offer: CatchUpOffer | undefined): "open" | "stop"
   return offer.ready ? "open" : "stop";
 }
 
-/** The catch-up card's eyebrow (#636): how many fog entries landed since Daniel last caught up on the part. */
-export const changesLine = (n: number): string => `${counted(n, "change", "changes")} since you last caught up`;
+/** The catch-up card's count line (#636): how many fog entries landed since Daniel caught up on the part. */
+export const changesLine = (n: number): string => `${counted(n, "change", "changes")} since you caught up`;
 
 /**
  * What "Read the one you have" (#638) says the older catch-up covers, of the part's fog entries (`entries`): how many of them, then each, a PR

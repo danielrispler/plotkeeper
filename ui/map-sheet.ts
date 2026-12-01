@@ -2,14 +2,13 @@
 // side area's `sheet` slot, in the glass the left panel shares (#385). `map-model.ts`'s `sheetOf` is what it shows; Esc closes it (the
 // `sheet` layer). Under its name and caption it has the status row (spec #1011, ticket #1014): the tier as `Core ▾`, which opens the tier
 // buttons in place, and the CI chip, which turns into one red row when a run breaks one of the part's laws. Then why its plate carries its
-// marks (#495: fog, staleness; `sheetMarks`), then the catch-up card (#636), then the part's purpose, clamped to two lines until More shows
-// it whole (#637), then the folds (#637, `foldOrder`): Laws, Talks to (its links), This session here, Holds (the named things it holds, each
+// card (#636, #1015), then the part's purpose, whole and muted, then the folds (#637, `foldOrder`): Laws, Talks to (its links), This session here, Holds (the named things it holds, each
 // with its key files, spec #473) and History (the history strip, `map-history.ts`, #313).
 //
-// A fogged part's catch-up card says how many changes landed and shows the waiting catch-up's outline; its main button is its part
-// catch-up (#391), or the one PR brief chapter that lights it (`fogActions`), and "I know this", which lifts the mist, is the quiet
-// second. While a newer one is written, "Read the one you have" opens the older one (#638). A part with no fog's card says "Caught up"
-// and holds the Refresher (#392).
+// A fogged part's card is the Decide card (spec #1011, ticket #1015): how many changes landed, where the fog came from (`fogSource`), the
+// waiting catch-up's title and its Must stay true step; its main button is its part catch-up (#391), or the one PR brief chapter that
+// lights it (`fogActions`), and "Clear fog", which lifts the mist, is the quiet second. While a newer one is written, "Read the one you
+// have" opens the older one (#638). A part with no fog's card is one row: "Caught up", how long since Daniel engaged, and the Refresher (#392).
 //
 // "See the proof" (`.sheet-law-actions` of a law a check backs) and the CI chip, or the red row's Log, open the drawer (`map-drawer.ts`).
 // A law on trust has Back a law there instead, or its run's patch (`patch-review.ts`, #398). While a past commit is shown the sheet is
@@ -18,7 +17,7 @@
 // The sheet's left edge resizes it (#445), and a click on the empty map closes it and its drawer (`map.ts`'s `pan`).
 
 import { logStop } from "./stop-rules.js";
-import { age, cut, element, failure, hint, invoke, pageStore, pressable, text } from "./dom.js";
+import { age, cut, element, failure, hint, invoke, pageStore, pressable, prose, text } from "./dom.js";
 import { currentMap, lawMark, nameIn, onDraw, onPlateClick, onZoneClick, openZone, openZones, reloadMap, registerLayer, syncSide, type MapView } from "./map.js";
 import { zoneSheetCard } from "./map-zone-sheet.js";
 import { openDrawer } from "./map-drawer.js";
@@ -28,15 +27,15 @@ import { sheetLinkItem, sheetPending, statusWords } from "./ratify.js";
 import { currentPlacement } from "./map-agents.js";
 import { sessionHere } from "./map-live.js";
 import { studio } from "./state.js";
-import type { CatchUpOutline, Session } from "./types.js";
+import type { Session } from "./types.js";
 import { enterRefresher, refresherNode, staleWhy } from "./map-stale.js";
 import { changesLine, fogActions, olderLine } from "./map-catch-up.js";
-import { type Fold, fitPurpose, fold, purposeNodes } from "./map-sheet-folds.js";
+import { type Fold, fitPurpose, fold } from "./map-sheet-folds.js";
 import { pathLink } from "./editor-link.js";
-import { ciDrawer, ciWord, effectiveTier, type FoldKey, foldOrder, type PanelContent, type Part, own, proofDrawer, type Sheet, sheetCi, sheetGlances, sheetMarks, sheetOf, talksTo, type Tier, type Zone } from "./map-model.js";
+import { ciDrawer, ciWord, effectiveTier, type FoldKey, foldOrder, fogSource, type PanelContent, type Part, own, proofDrawer, type Sheet, sheetCi, sheetGlances, sheetOf, talksTo, type Tier, type Zone } from "./map-model.js";
 import { openCatchUpOf } from "./map-brief.js";
 import { lawAction, lawActionNodes, patchActs } from "./patch-review.js";
-import { explained, explainedChoice, explainedLinks, explainLine, explanationsOn, explainToggle, onExplanations, SHEET } from "./explanations.js";
+import { explainedChoice, explainedLinks, explanationsOn, explainToggle, onExplanations, SHEET } from "./explanations.js";
 
 // The part whose sheet is open, and the project it is in; a sheet never carries over to another project's map.
 let open: { project: string; part: string } | null = null;
@@ -178,6 +177,9 @@ function drawSheet(view: MapView) {
   fitPurpose(slot);
 }
 
+// The zone whose purpose shows whole (#637), kept across the sheet's draws; another zone's sheet starts clamped.
+let purposeOpen: string | null = null;
+
 // The zone's sheet in the sheet slot, its plate or frame marked open.
 function drawZoneSheet(view: MapView, zone: Zone) {
   const slot = view.slots.sheet;
@@ -223,7 +225,7 @@ export function sheetCard(view: MapView, part: Part): { card: HTMLElement; extra
   hint(closer, "Close the sheet (Esc)");
   closer.addEventListener("click", closeSheet);
   // Explanations (#522): a line inside each fold, the selected tier's meaning under the tiers, a link kind's and "not yet ratified"'s
-  // at their first link, and the fog's and the fog actions' in the catch-up card. The `?` beside the × shows or hides them all.
+  // at their first link. The `?` beside the × shows or hides them all.
   // The tier's panel is kept open only for its own part's sheet.
   const explain = explanationsOn();
   const header = text("div", "", "sheet-header");
@@ -240,12 +242,9 @@ export function sheetCard(view: MapView, part: Part): { card: HTMLElement; extra
     text("h2", sheet.name, "sheet-name"),
     text("p", sheet.caption, "sheet-caption"),
     ...statusRow(view, part, sheet, ci, explain),
-    ...(view.scrub ? [] : marksList(view, part.id)),
-    ...(view.scrub ? [] : [catchUpCard(view, part.id, sheet, explain)]),
+    ...(view.scrub ? [] : [catchUpCard(view, part.id, sheet)]),
     // A converted version 1 map may have had an empty description: no empty paragraph for it.
-    ...(sheet.purpose ? purposeNodes(sheet.purpose, purposeOpen === part.id, (whole) => {
-      purposeOpen = whole ? part.id : null;
-    }) : []),
+    ...(sheet.purpose ? [Object.assign(prose("p", sheet.purpose), { className: "sheet-purpose whole" })] : []),
     folds,
   );
   const overturned = overturnNote(view.project, (item) =>
@@ -256,9 +255,6 @@ export function sheetCard(view: MapView, part: Part): { card: HTMLElement; extra
 }
 
 type Unratified = ReturnType<typeof sheetPending>;
-
-// The part whose purpose shows whole (#637), kept across the sheet's draws; another part's sheet starts clamped.
-let purposeOpen: string | null = null;
 
 // The folds in their order (`foldOrder`), each with its glance and, with the explanations on, its line; and the History fold's body, which
 // the strip fills.
@@ -414,62 +410,73 @@ function talksRows(view: MapView, part: string, unratified: Unratified, explain:
   return explainedLinks(rows, talks.map((talk) => ({ kind: talk.kind, unratified: pending.has(talk.link) })), explain);
 }
 
-// The catch-up card (spec #633, ticket #636), of now only. A fogged part's says how many changes landed since Daniel last caught up and, once
-// the catch-up is stored, its outline: its title and each step's kind and headline, never its gist, which stays behind Explain-back. Under
-// them the main button and "I know this", with the write's stage or failure, and, while none is stored for the current fog list, "Read the one
-// you have" (#638) with what the one stored for an earlier list covers. A part with no fog's says "Caught up" and holds the Refresher, which
-// opens inside it.
-function catchUpCard(view: MapView, part: string, sheet: Sheet, explain: boolean): HTMLElement {
+// The catch-up card (spec #633, ticket #636; the Decide card, spec #1011, ticket #1015), of now only. A fogged part's says how many changes
+// landed since Daniel caught up and where the fog came from (`fogSource`); once the catch-up is stored, its title and its Must stay true
+// step, never its gist, which stays behind Explain-back. Under them the main button and "Clear fog", with the write's stage or failure,
+// and, while none is stored for the current fog list, "Read the one you have" (#638) with what the one stored for an earlier list covers.
+// A part with no fog's is one row, see `caughtUp`.
+function catchUpCard(view: MapView, part: string, sheet: Sheet): HTMLElement {
   const shown = own(view.state.fog, part);
-  const card = text("article", "", `catch-up-card ${shown ?? "clear"}`);
-  const changes = own(view.state.user.fog?.parts, part)?.length ?? 0;
-  const eyebrow = text("p", shown ? changesLine(Math.max(1, changes)) : "Caught up", "catch-up-eyebrow");
-  card.append(...explained(eyebrow, SHEET.fog, explain));
-  if (!shown) {
-    caughtUp(view, part, sheet, card);
-    return card;
-  }
+  if (!shown) return caughtUp(view, part, sheet);
+  const card = text("article", "", `catch-up-card ${shown}`);
+  const entries = own(view.state.user.fog?.parts, part) ?? [];
   const offer = own(view.state.catch_ups, part);
-  const outline = offer?.kind === "catch-up" ? offer.outline : undefined;
-  if (outline) card.append(...outlineNodes(outline));
-  card.append(...catchUpActions(view, part, fogActions(shown, offer), explain));
+  // The outline is the card's middle only once the catch-up is stored for this fog list.
+  const outline = offer?.kind === "catch-up" && offer.ready ? offer.outline : undefined;
+  const law = outline?.steps.find((step) => step.k === "Must stay true");
+  const source = fogSource(entries, law?.law);
+  card.append(text("p", changesLine(Math.max(1, entries.length)), "catch-up-eyebrow"));
+  // The line names ids (laws, a commit): code tokens, never machine-translated.
+  if (source) card.append(Object.assign(text("p", source, "catch-up-source"), { translate: false }));
+  if (outline) card.append(text("h3", outline.title, "catch-up-title"), ...(law ? [lawRow(sheet, law)] : []));
+  card.append(...catchUpActions(view, part, fogActions(shown, offer)));
   const older = offer?.kind === "catch-up" && !offer.ready ? offer.older : undefined;
   if (older) card.append(olderNodes(view, part, older));
   return card;
 }
 
-// A part with no fog's card: a part that never fogs, or fogs only on its laws, links or flows, says so; then the Refresher, or the
-// refresher once entered.
-function caughtUp(view: MapView, part: string, sheet: Sheet, card: HTMLElement) {
-  if (sheet.tier !== "core") card.append(text("p", sheet.fogLine, "catch-up-line"));
+// The "Must stay true" row: its label always, then the step's headline; the law's own mark (filled when a check backs it, hollow on trust)
+// only when the step names a law that is on this part, so a mark never claims a backing the card does not know.
+function lawRow(sheet: Sheet, step: { h: string; law?: string }): HTMLElement {
+  const row = text("p", "", "catch-up-law");
+  const on = step.law ? sheet.laws.find((each) => each.id === step.law) : undefined;
+  row.append(text("span", "Must stay true", "catch-up-law-label"));
+  if (on && step.law) row.append(lawMark({ id: on.id, on: "", backing: on.backing, text: on.text }, `catch-up-${step.law}`));
+  row.append(text("span", step.h, "catch-up-law-text"));
+  return row;
+}
+
+// A part with no fog's card, one row: "Caught up", then ` · ` and how long since Daniel engaged when the part has a band, and the Refresher
+// on the right, which opens in the row's place. A part that never fogs, or fogs only on its laws, links or flows, says so under it.
+// (A fogged part shows no staleness: catching up or clearing the fog clears the band.)
+function caughtUp(view: MapView, part: string, sheet: Sheet): HTMLElement {
+  const card = text("article", "", "catch-up-card clear");
   const refresher = refreshing === part ? refresherNode(view, part) : null;
-  if (refresher) return void card.append(refresher);
+  if (refresher) {
+    card.append(refresher);
+    return card;
+  }
+  const stale = staleWhy(view, part);
+  const said = text("p", "", "catch-up-caught");
+  said.append(text("span", "Caught up", "catch-up-word"), ...(stale ? [text("span", ` · ${stale.line}`, "sheet-stale")] : []));
   const enter = pressable(text("button", "Refresher", "btn quiet sheet-refresher"), null);
   hint(enter, "The flows through this part, hop by hop");
-  // It shows at once in the button's place, drawn from the map; the server records the activity behind it, and the reload, which draws
+  // It shows at once in the row's place, drawn from the map; the server records the activity behind it, and the reload, which draws
   // the sheet again with it open, drops the band.
   enter.addEventListener("click", () => {
     refreshing = part;
     const opened = refresherNode(view, part);
-    if (opened) card.replaceChild(opened, enter);
+    if (opened) card.replaceChildren(opened);
     enterRefresher(view, part).catch(failure("map_refresher"));
   });
-  card.append(enter);
+  const row = text("div", "", "catch-up-row");
+  row.append(said, enter);
+  card.append(row, ...(sheet.tier !== "core" ? [text("p", sheet.fogLine, "catch-up-line")] : []));
+  return card;
 }
 
-// A stored catch-up's outline: its title, then one row per step, its kind and headline.
-function outlineNodes(outline: CatchUpOutline): HTMLElement[] {
-  const rows = outline.steps.map((step) => {
-    const row = text("li", "", "catch-up-step");
-    row.append(text("span", step.k, "catch-up-kind"), text("span", step.h, "catch-up-headline"));
-    return row;
-  });
-  return [text("h3", outline.title, "catch-up-title"), listOf("catch-up-steps", rows, "ol")];
-}
-
-// The card's buttons in a row, the write's stage or failure under them, and, with the explanations on, the fog actions' line, which each
-// button is described by.
-function catchUpActions(view: MapView, part: string, actions: ReturnType<typeof fogActions>, explain: boolean): HTMLElement[] {
+// The card's buttons in a row, and the write's stage or failure under them.
+function catchUpActions(view: MapView, part: string, actions: ReturnType<typeof fogActions>): HTMLElement[] {
   const buttons: HTMLElement[] = [];
   if (actions.main) {
     const { open: opens, label, title } = actions.main;
@@ -488,7 +495,7 @@ function catchUpActions(view: MapView, part: string, actions: ReturnType<typeof 
   }
   if (actions.second) {
     const clear = pressable(text("button", actions.second, "btn quiet sheet-know"), null);
-    hint(clear, "Clear this part's fog: you have caught up with what changed");
+    hint(clear, "Clears this part's fog without reading what changed");
     clear.addEventListener("click", () => {
       clear.disabled = true;
       know(view, part).catch(failure("map_know"));
@@ -497,14 +504,7 @@ function catchUpActions(view: MapView, part: string, actions: ReturnType<typeof 
   }
   const row = text("div", "", "catch-up-actions");
   row.append(...buttons);
-  const nodes: HTMLElement[] = [row, ...(actions.main?.note ? [text("p", actions.main.note, "sheet-catch-up-note")] : [])];
-  if (explain) {
-    const kind = actions.main ? (actions.main.open.kind === "chapter" ? "chapter" : "catchUp") : "know";
-    const line = explainLine(SHEET.fogActions[kind], "explain-choice");
-    for (const button of buttons) button.setAttribute("aria-describedby", line.id);
-    nodes.push(line);
-  }
-  return nodes;
+  return [row, ...(actions.main?.note ? [text("p", actions.main.note, "sheet-catch-up-note")] : [])];
 }
 
 // "Read the one you have" (#638): the stored catch-up of an earlier fog list, played under its own list, so reading it to the end clears only
@@ -605,29 +605,6 @@ export function refreshHere() {
   const fold = view?.slots.sheet.querySelector<HTMLElement>(".sheet-fold-here");
   const part = fold?.closest<HTMLElement>(".sheet")?.dataset.part;
   if (view && fold && part) fillHere(fold, part, !view.scrub, explanationsOn());
-}
-
-// Why the part's plate carries its marks (#495), under the status row: its fog and its staleness band, each from this case's facts;
-// nothing when it carries none.
-function marksList(view: MapView, part: string): HTMLElement[] {
-  const shown = own(view.state.fog, part);
-  const stale = staleWhy(view, part);
-  const marks = sheetMarks(shown, own(view.state.user.fog?.parts, part) ?? [], stale?.line);
-  const rows: HTMLElement[] = [];
-  if (marks.fog) {
-    const row = text("li", "", `sheet-mark sheet-mark-fog ${shown}`);
-    // The line names ids (laws, links, flows, a commit): code tokens, never machine-translated.
-    row.append(Object.assign(text("span", marks.fog.line), { translate: false }));
-    if (marks.fog.more) row.append(text("span", `+${marks.fog.more} more`, "sheet-mark-more"));
-    rows.push(row);
-  }
-  if (marks.stale && stale) rows.push(text("li", marks.stale, `sheet-mark sheet-stale stale-${stale.band}`));
-  if (!rows.length) return [];
-  const list = text("ul", "", "sheet-marks");
-  // Safari drops a list's semantics under `list-style: none`; the role brings them back.
-  list.setAttribute("role", "list");
-  list.append(...rows);
-  return [list];
 }
 
 /**

@@ -1235,7 +1235,9 @@ body.narrow .map-scan-card { max-block-size: none; padding-inline: var(--sp-6); 
 .sheet-caption { margin: 0; font-size: var(--size-small); color: var(--muted); }
 .sheet-purpose code { white-space: normal; overflow-wrap: anywhere; }
 .sheet-purpose { margin: var(--sp-3) 0 0; font-size: var(--size-read); line-height: 1.5; text-wrap: pretty; }
-/* Under the catch-up card (#637): the purpose in two lines until More shows it whole, then the folds. */
+/* A part's purpose (#1015): whole, muted and small; the zone's sheet keeps its clamp and More. */
+.sheet-purpose.whole { font-size: var(--size-small); color: var(--muted); }
+/* A zone's purpose (#637): two lines until More shows it whole. */
 .sheet-purpose.clamped { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
 .btn.sheet-more { align-self: flex-start; margin-top: calc(-1 * var(--sp-2)); padding: 0 var(--sp-2); min-block-size: var(--control); font-size: var(--size-small); color: var(--muted); }
 /* The status row (spec #1011): the tier and the CI chip on one line, nowrap so a failing run's red row, which fills the rest of the line,
@@ -1351,28 +1353,26 @@ body.narrow .map-scan-card { max-block-size: none; padding-inline: var(--sp-6); 
 .catch-up-card.clear { box-shadow: inset 0 0 0 var(--hair) var(--edge); }
 .catch-up-eyebrow { display: flex; align-items: center; gap: var(--sp-3); margin: 0; font-size: var(--size-xs); letter-spacing: .1em; text-transform: uppercase; color: var(--mist); }
 .catch-up-eyebrow::before { content: ""; flex: none; inline-size: var(--catch-up-dot); block-size: var(--catch-up-dot); border-radius: 50%; background: currentColor; }
-.catch-up-card.clear .catch-up-eyebrow { color: var(--faint); }
-.catch-up-card > .explain { margin-top: calc(-1 * var(--sp-3)); }
 .catch-up-title { margin: 0; font-size: var(--size-read); font-weight: 600; line-height: 1.35; text-wrap: balance; overflow-wrap: anywhere; }
-/* One kind column for every step, as wide as the longest kind: each row takes the list's columns. */
-.catch-up-steps { margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: max-content 1fr; gap: var(--sp-2) var(--sp-4); font-size: var(--size-small); line-height: 1.4; }
-.catch-up-step { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: baseline; }
-.catch-up-kind { font-size: var(--size-xs); color: var(--faint); }
-.catch-up-headline { min-width: 0; overflow-wrap: anywhere; text-wrap: pretty; }
+/* The Must stay true row (#1015): its label, the law's own mark when the card knows the law, and the step's headline. */
+.catch-up-law { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-2) var(--sp-3); margin: 0; font-size: var(--size-small); line-height: 1.4; }
+.catch-up-law-label { font-size: var(--size-xs); color: var(--faint); }
+.catch-up-law-text { min-width: 0; overflow-wrap: anywhere; text-wrap: pretty; }
+/* One muted line under the count: the newest thick change's PR and why. */
+.catch-up-source { margin: calc(-1 * var(--sp-2)) 0 0; font-size: var(--size-small); color: var(--muted); overflow-wrap: anywhere; }
 .catch-up-line { margin: 0; font-size: var(--size-small); color: var(--muted); }
 .catch-up-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); }
-/* At rest a step under `.btn:hover`'s `--pressed`, so a hover still shows. */
-.catch-up-actions .sheet-catch-up { flex: 1 1 auto; text-align: center; background: var(--selected); font-weight: 600; }
-.catch-up-card .sheet-refresher { align-self: flex-start; }
+/* The light primary: the page's foreground as fill, a step darker on hover. */
+.catch-up-actions .sheet-catch-up { flex: 1 1 auto; text-align: center; background: var(--fg); color: var(--bg); font-weight: 600; }
+.catch-up-actions .sheet-catch-up:hover:not(:disabled, [aria-disabled="true"]) { background: var(--muted); }
+/* A part with no fog's one row (#1015): "Caught up" and the staleness line, the Refresher on the right. */
+.catch-up-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-3); }
+.catch-up-caught { margin: 0; min-width: 0; font-size: var(--size-small); color: var(--muted); overflow-wrap: anywhere; }
+.catch-up-word { color: var(--fg); }
 .sheet-catch-up-note { margin: calc(-1 * var(--sp-2)) 0 0; font-size: var(--size-small); color: var(--muted); }
 /* "Read the one you have" (#638), while a newer catch-up is written: the older one's button and the changes it covers. */
 .catch-up-older { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-2); padding-top: var(--sp-4); border-top: var(--hair) solid var(--edge); }
 .catch-up-older-line { margin: 0; font-size: var(--size-small); color: var(--muted); overflow-wrap: anywhere; }
-/* Why the plate carries its marks (#495), first on the sheet: one quiet line per mark, in the tone its mark has on the plate. */
-.sheet-marks { list-style: none; margin: var(--sp-3) 0 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-2); font-size: var(--size-small); color: var(--muted); }
-.sheet-mark { overflow-wrap: anywhere; }
-.sheet-mark-fog { color: var(--mist); }
-.sheet-mark-more { margin-left: var(--sp-2); color: var(--muted); white-space: nowrap; }
 /* The history strip (#313): a commit per row, oldest first. A commit Daniel has not caught up on has a filled mist dot; an older one a
    hollow dot. The one being viewed is raised. The strip scrolls; its labels wrap, so none is cut. */
 .hist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-2); max-height: var(--strip-height); overflow-y: auto; }

@@ -112,38 +112,15 @@ test("off: no line is drawn, nothing points at one, and the ? is not pressed", (
   assert.equal(classed(card, "sheet-held-note").length, 1, "a note is a note either way");
 });
 
-// The line under the fog buttons, in the catch-up card (#636), and the buttons it sits under, for a fogged part with `offer`.
-const fogLine = (offer) => {
+test("on: the fog card has no explanation line under its count or its buttons, whatever the buttons are; its labels speak for themselves", () => {
   explanations(true);
-  const { card } = sheetCard(view({ fog: { plugins: "thick" }, catch_ups: offer ? { plugins: offer } : {} }), plugins);
-  const fog = classed(card, "catch-up-card")[0];
-  const row = classed(fog, "catch-up-actions")[0];
-  const buttons = row.childNodes.filter((child) => child instanceof El && child.tag === "button");
-  const line = fog.childNodes[fog.childNodes.indexOf(row) + 1];
-  return { line, buttons, card };
-};
-
-test("on: a line sits under the fog buttons whatever they are, saying what the buttons shown do, and the buttons point at it", () => {
-  const catchUp = fogLine({ kind: "catch-up", ready: false, writing: false, failed: false });
-  assert.deepEqual(catchUp.buttons.map((b) => b.text), ["Catch up", "I know this"]);
-  assert.equal(catchUp.line?.text, SHEET.fogActions.catchUp);
-
-  const chapter = fogLine({ kind: "chapter", pr: 12, chapter: 1 });
-  assert.deepEqual(chapter.buttons.map((b) => b.text), ["Read #12's brief", "I know this"]);
-  assert.equal(chapter.line?.text, SHEET.fogActions.chapter);
-
-  const alone = fogLine(null);
-  assert.deepEqual(alone.buttons.map((b) => b.text), ["I know this"]);
-  assert.equal(alone.line?.text, SHEET.fogActions.know);
-
-  for (const { line, buttons } of [catchUp, chapter, alone]) {
-    assert.ok(line.id, "the line has an id");
-    for (const button of buttons) assert.equal(button.getAttribute("aria-describedby"), line.id);
+  for (const offer of [{ kind: "catch-up", ready: false, writing: false, failed: false }, { kind: "chapter", pr: 12, chapter: 1 }, null]) {
+    const { card } = sheetCard(view({ fog: { plugins: "thick" }, catch_ups: offer ? { plugins: offer } : {} }), plugins);
+    const fog = classed(card, "catch-up-card")[0];
+    assert.equal(classed(fog, "explain").length, 0);
+    assert.deepEqual(described(fog), []);
   }
   explanations(false);
-  const { card } = sheetCard(view({ fog: { plugins: "thick" } }), plugins);
-  assert.deepEqual(lines(card), []);
-  assert.deepEqual(described(card), []);
 });
 
 test("a law's mark on the sheet is a mark, its hint the law's backing and text as the row's title said, keyed apart from the plate's", () => {

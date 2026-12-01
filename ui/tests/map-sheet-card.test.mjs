@@ -1,6 +1,7 @@
-// The catch-up card that leads the part sheet (spec #633, ticket #636), run on the `tsc` output through `sheetCard` on the stand-in DOM:
-// under the part's name, caption and marks, a fogged part's card says how many changes landed and shows the waiting catch-up's outline
-// (never its gist), with "Catch up · N steps" and "I know this"; a part with no fog shows "Caught up" and the Refresher. Run: `npm test`.
+// The catch-up card that leads the part sheet (spec #633, ticket #636; the Decide card, spec #1011, ticket #1015), run on the `tsc` output
+// through `sheetCard` on the stand-in DOM: under the part's name, caption and status row, a fogged part's card says how many changes landed,
+// where the fog came from, the waiting catch-up's title and its Must stay true row (never its gist), with "Catch up · N steps" and "Clear
+// fog"; a part with no fog is one row, "Caught up", with the Refresher. The purpose is whole under it. Run: `npm test`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { El, fakeDocument, tauri } from "./dom.mjs";
@@ -10,7 +11,6 @@ globalThis.document = fakeDocument({ body: new El("body") });
 // The stand-in media query: never reduced motion.
 globalThis.matchMedia = () => /** @type {any} */ ({ matches: false, addEventListener() {} });
 const { sheetCard } = await import("../../dist/map-sheet.js");
-const { SHEET } = await import("../../dist/explanations.js");
 const { studio } = await import("../../dist/state.js");
 
 const all = (node) => [node, ...node.childNodes.filter((child) => child instanceof El).flatMap(all)];
@@ -21,36 +21,38 @@ const buttons = (node) => all(node).filter((each) => each.tag === "button").map(
 
 /** @type {import("../../dist/map-model.js").Part} */
 const store = { id: "store", name: "Store", caption: "Keeps the map state", purpose: "Reads and writes each project's state.", tier: "core", paths: ["store/**"], holds: [] };
-const entry = (n) => ({ commit: String(n).repeat(40), strength: "thin", pr: 600 + n, why: ["paths"] });
-const outline = {
-  title: "Store writes go atomic",
-  steps: [
-    { k: "Where", h: "The store keeps each project's map state" },
-    { k: "Before", h: "Writes went straight to the state file" },
-    { k: "Now", h: "Each write goes to a temp file, then a rename" },
-  ],
-};
+const entry = (n, extra = {}) => ({ commit: String(n).repeat(40), strength: "thin", pr: 600 + n, why: ["paths"], ...extra });
+const steps = [
+  { k: "Where", h: "The store keeps each project's map state" },
+  { k: "Before", h: "Writes went straight to the state file" },
+  { k: "Now", h: "Each write goes to a temp file, then a rename" },
+];
+const outline = { title: "Store writes go atomic", steps: [...steps, { k: "Must stay true", h: "A half-written file is never read", law: "atomic" }] };
 /** @type {import("../../dist/types.js").CatchUpOffer} */
 const ready = { kind: "catch-up", ready: true, writing: false, failed: false, outline };
+const laws = [{ id: "atomic", on: "store", text: "A write is atomic", backing: "check" }, { id: "trusted", on: "store", text: "Reads see one state", backing: "trust" }];
+const fogEntries = [entry(1), entry(2, { strength: "thick", why: ["law atomic", "paths"] }), entry(3)];
 // The view with only what the sheet reads; `fogged` gives the part three fog entries.
 /**
- * @param {{ fogged?: boolean, offer?: any, scrub?: any, source?: string | null }} [given]
+ * @param {{ fogged?: boolean, offer?: any, scrub?: any, source?: string | null, entries?: any[], stale?: number }} [given]
  * @returns {import("../../dist/map.js").MapView}
  */
-const view = ({ fogged = true, offer = ready, scrub = null, source = null } = {}) => /** @type {any} */ ({
+const view = ({ fogged = true, offer = ready, scrub = null, source = null, entries = fogEntries, stale } = {}) => /** @type {any} */ ({
   project: "/w/app",
   scrub,
   positions: {},
   slots: {},
-  doc: { parts: [store], actors: [], links: [], laws: [] },
+  doc: { parts: [store], actors: [], links: [], laws },
   state: {
     source,
-    user: { tiers: {}, fog: { parts: fogged ? { store: [entry(1), entry(2), entry(3)] } : {} } },
+    user: { tiers: {}, fog: { parts: fogged ? { store: entries } : {} } },
     ratify: [],
     ci: null,
     fog: fogged ? { store: "thin" } : {},
     catch_ups: fogged && offer ? { store: offer } : {},
     law_patches: [],
+    stale: stale ? { store: stale } : {},
+    stale_why: stale ? { store: "3 weeks or more: not engaged since tracking began on 2026-10-01" } : {},
   },
 });
 const explanations = (on) => {
@@ -61,47 +63,69 @@ const cardOf = (v) => {
   const found = classed(card, "catch-up-card");
   return { sheet: card, card: found[0], count: found.length };
 };
+const stored = (steps) => ({ ...ready, outline: { title: outline.title, steps } });
 
-test("a ready catch-up's card comes first after the name, caption and marks, with the outline and Catch up · 3 steps", () => {
+test("a fogged part's card comes after the status row, with no marks list, in order: count, source, title, Must stay true row, buttons", () => {
   explanations(false);
   const { sheet, card, count } = cardOf(view());
   assert.equal(count, 1);
   const order = kids(sheet).map((each) => each.className.split(" ")[0]);
-  assert.deepEqual(order.slice(0, 7), ["sheet-header", "sheet-name", "sheet-caption", "sheet-status", "sheet-tier-panel", "sheet-marks", "catch-up-card"]);
-  assert.equal(classed(card, "catch-up-eyebrow")[0].text, "3 changes since you last caught up");
+  assert.deepEqual(order.slice(0, 6), ["sheet-header", "sheet-name", "sheet-caption", "sheet-status", "sheet-tier-panel", "catch-up-card"]);
+  assert.equal(classed(sheet, "sheet-marks").length, 0);
+  assert.deepEqual(kids(card).map((each) => each.className.split(" ")[0]), ["catch-up-eyebrow", "catch-up-source", "catch-up-title", "catch-up-law", "catch-up-actions"]);
+  assert.equal(classed(card, "catch-up-eyebrow")[0].text, "3 changes since you caught up");
+  assert.equal(classed(card, "catch-up-source")[0].text, "Latest thick change: #602 · the law below, paths");
   assert.equal(classed(card, "catch-up-title")[0].text, "Store writes go atomic");
-  const rows = classed(card, "catch-up-step").map((row) => [classed(row, "catch-up-kind")[0].text, classed(row, "catch-up-headline")[0].text]);
-  assert.deepEqual(rows, [
-    ["Where", "The store keeps each project's map state"],
-    ["Before", "Writes went straight to the state file"],
-    ["Now", "Each write goes to a temp file, then a rename"],
-  ]);
-  assert.deepEqual(buttons(card), ["Catch up · 3 steps", "I know this"]);
+  assert.deepEqual(buttons(card), ["Catch up · 4 steps", "Clear fog"]);
   assert.ok(classed(card, "sheet-catch-up")[0].className.includes("primary"), "the catch-up is the main button");
-  // The Fog section is gone: the card holds what it held.
-  assert.ok(!classed(sheet, "sheet-heading").some((h) => h.text === "Fog"));
-  assert.equal(classed(sheet, "sheet-fog").length, 0);
+  // Before, Now and Where are the reader's, and the card shows no gist or step body.
+  for (const left of ["The store keeps", "Writes went straight", "temp file"]) assert.ok(!card.textContent.includes(left), left);
 });
 
-test("the card shows only the outline's title and headlines: no step body and no gist, which stays behind Explain-back", () => {
+test("the Must stay true row's words and mark, over the five cases of the step's law and the fog's", () => {
   explanations(false);
-  // A payload that carried more than the outline: none of it reaches the sheet.
-  const steps = outline.steps.map((step) => ({ ...step, b: "the step's body" }));
-  const { sheet } = cardOf(view({ offer: { ...ready, outline: { ...outline, steps, gist: "the whole story in one sentence" } } }));
+  const fromAnother = [entry(1, { strength: "thick", why: ["law other"] })];
+  const noLawFog = [entry(1, { strength: "thick", why: ["paths"] })];
+  const must = (law) => ({ k: "Must stay true", h: "A half-written file is never read", ...(law ? { law } : {}) });
+  /** @type {any[][]} */
+  const cases = [
+    ["fog from the step's law", fogEntries, [...steps, must("atomic")], "Latest thick change: #602 · the law below, paths", "Must stay true", "check"],
+    ["fog from another law", fromAnother, [...steps, must("atomic")], "Latest thick change: #601 · law other", "Must stay true", "check"],
+    ["no law changed", noLawFog, [...steps, must("trusted")], "Latest thick change: #601 · paths", "Must stay true", "trust"],
+    ["the step names no law", noLawFog, [...steps, must()], "Latest thick change: #601 · paths", "Must stay true", null],
+    ["no Must stay true step", noLawFog, steps, "Latest thick change: #601 · paths", null, null],
+    ["a law of another part", noLawFog, [...steps, must("elsewhere")], "Latest thick change: #601 · paths", "Must stay true", null],
+  ];
+  for (const [name, entries, given, source, label, backing] of cases) {
+    const { card } = cardOf(view({ entries, offer: stored(given) }));
+    assert.equal(classed(card, "catch-up-source")[0].text, source, name);
+    const row = classed(card, "catch-up-law")[0];
+    assert.equal(row?.childNodes.find((n) => n.className === "catch-up-law-label")?.text, label ?? undefined, name);
+    if (label) assert.equal(classed(row, "catch-up-law-text")[0].text, "A half-written file is never read", name);
+    const mark = classed(row ?? card, "law-mark")[0];
+    assert.equal(mark ? mark.className.split(" ")[1] : null, backing, `${name}: the mark`);
+  }
+});
+
+test("the card shows only the outline's title and its law row: no step body and no gist, which stays behind Explain-back", () => {
+  explanations(false);
+  const given = outline.steps.map((step) => ({ ...step, b: "the step's body" }));
+  const { sheet } = cardOf(view({ offer: { ...ready, outline: { ...outline, steps: given, gist: "the whole story in one sentence" } } }));
   assert.ok(!sheet.textContent.includes("the whole story"), "no gist");
   assert.ok(!sheet.textContent.includes("the step's body"), "no step body");
 });
 
-test("a catch-up being written says the call that runs on its card, with no outline, and a failed one says to press again", () => {
+test("a catch-up being written says the call that runs on its card, with no title or law row, and a failed one says to press again", () => {
   explanations(false);
   const writing = cardOf(view({ offer: { kind: "catch-up", ready: false, writing: true, failed: false, stage: { kind: "checking" } } })).card;
-  assert.equal(classed(writing, "catch-up-eyebrow")[0].text, "3 changes since you last caught up");
+  assert.equal(classed(writing, "catch-up-eyebrow")[0].text, "3 changes since you caught up");
+  assert.equal(classed(writing, "catch-up-source")[0].text, "Latest thick change: #602 · law atomic, paths");
   assert.equal(classed(writing, "sheet-catch-up-note")[0].text, "Checking claims…");
-  assert.equal(classed(writing, "catch-up-steps").length, 0);
-  assert.deepEqual(buttons(writing), ["Catch up", "I know this"]);
+  assert.equal(classed(writing, "catch-up-title").length + classed(writing, "catch-up-law").length, 0);
+  assert.deepEqual(buttons(writing), ["Catch up", "Clear fog"]);
   const failed = cardOf(view({ offer: { kind: "catch-up", ready: false, writing: false, failed: true } })).card;
   assert.equal(classed(failed, "sheet-catch-up-note")[0].text, "The last write failed; press to try again");
-  assert.deepEqual(buttons(failed), ["Catch up", "I know this"]);
+  assert.deepEqual(buttons(failed), ["Catch up", "Clear fog"]);
 });
 
 test("while a newer catch-up is written, the card offers the one Daniel has, saying what it covers, and pressing it asks for that one", async () => {
@@ -109,12 +133,12 @@ test("while a newer catch-up is written, the card offers the one Daniel has, say
   const older = { outline, fog: [entry(1).commit, entry(2).commit] };
   const writing = { kind: "catch-up", ready: false, writing: true, failed: false, older };
   const { card } = cardOf(view({ offer: writing }));
-  assert.deepEqual(buttons(card), ["Catch up", "I know this", "Read the one you have"]);
+  assert.deepEqual(buttons(card), ["Catch up", "Clear fog", "Read the one you have"]);
   const read = all(card).find((each) => each.tag === "button" && each.text === "Read the one you have");
   const line = byId(card, read.getAttribute("aria-describedby"));
   assert.equal(line?.text, "Covers 2 of 3 changes: #601, #602");
-  // The older one's outline stays off the card: its title and steps are the ready one's place.
-  assert.equal(classed(card, "catch-up-steps").length, 0);
+  // The older one's title is the ready one's place.
+  assert.equal(classed(card, "catch-up-title").length, 0);
   const calls = [];
   tauri(calls);
   // The open's slow timer; the answer is no catch-up, so nothing plays.
@@ -125,31 +149,59 @@ test("while a newer catch-up is written, the card offers the one Daniel has, say
   tauri([]);
   // No older one stored: no such button.
   const alone = cardOf(view({ offer: { ...writing, older: undefined } })).card;
-  assert.deepEqual(buttons(alone), ["Catch up", "I know this"]);
+  assert.deepEqual(buttons(alone), ["Catch up", "Clear fog"]);
 });
 
-test("a part fogged by one PR whose brief lights it opens that chapter from the card", () => {
+test("a part fogged by one PR whose brief lights it opens that chapter from the card, with the count and source line but no title", () => {
   explanations(false);
   const { card } = cardOf(view({ offer: { kind: "chapter", pr: 612, chapter: 1 } }));
-  assert.deepEqual(buttons(card), ["Read #612's brief", "I know this"]);
-  assert.equal(classed(card, "catch-up-steps").length, 0);
+  assert.deepEqual(buttons(card), ["Read #612's brief", "Clear fog"]);
+  assert.equal(classed(card, "catch-up-eyebrow").length + classed(card, "catch-up-source").length, 2);
+  assert.equal(classed(card, "catch-up-title").length + classed(card, "catch-up-law").length, 0);
 });
 
-test("a part with no fog shows Caught up and the Refresher in the card, and the refresher opens inside it", () => {
+test("Clear fog says what it does on hover, and the card has no explanation line, with explanations on or off", () => {
+  for (const on of [true, false]) {
+    explanations(on);
+    const { card } = cardOf(view());
+    const clear = classed(card, "sheet-know")[0];
+    assert.equal(clear.text, "Clear fog");
+    assert.equal(all(clear).length, 1);
+    assert.equal(classed(card, "explain").length, 0, "no explanation line in the card");
+    assert.ok(!card.textContent.includes("just clears it"));
+  }
+  explanations(false);
+});
+
+test("a part with no fog is one row: Caught up, the staleness words only when it has a band, and the Refresher", () => {
   explanations(false);
   const source = JSON.stringify({ parts: [store], links: [], flows: [] });
-  const v = view({ fogged: false, source });
+  const plain = cardOf(view({ fogged: false, source })).card;
+  assert.equal(classed(plain, "catch-up-caught")[0].textContent, "Caught up");
+  assert.deepEqual(buttons(plain), ["Refresher"]);
+  const stale = cardOf(view({ fogged: false, source, stale: 2 })).card;
+  assert.equal(classed(stale, "catch-up-caught")[0].textContent, "Caught up · 3 weeks or more: not engaged since tracking began on 2026-10-01");
+  // A fogged part shows no staleness words: the catch-up clears the band.
+  assert.ok(!cardOf(view({ stale: 2 })).sheet.textContent.includes("not engaged since"));
+});
+
+test("an Interface-only part's caught-up row keeps its one line", () => {
+  explanations(false);
+  const { card } = cardOf({ ...view({ fogged: false }), state: { ...view({ fogged: false }).state, user: { tiers: { store: "interface" }, fog: { parts: {} } } } });
+  assert.equal(classed(card, "catch-up-line")[0].text, "Fogs only when its laws, links or flows change");
+});
+
+test("the Refresher opens in the row's place, and a redraw keeps it open", () => {
+  explanations(false);
+  const source = JSON.stringify({ parts: [store], links: [], flows: [] });
+  const v = view({ fogged: false, source, stale: 1 });
   const { card } = cardOf(v);
-  assert.equal(classed(card, "catch-up-eyebrow")[0].text, "Caught up");
-  assert.deepEqual(buttons(card), ["Refresher"]);
-  // Pressed, the refresher opens in the card, in the button's place.
   classed(card, "sheet-refresher")[0].listeners.click();
   assert.equal(classed(card, "refresher").length, 1, "the refresher is in the card");
-  assert.equal(classed(card, "sheet-refresher").length, 0, "its button goes once it shows");
-  // The reload draws the sheet again with it open, still in the card.
+  assert.equal(classed(card, "catch-up-row").length + classed(card, "sheet-refresher").length, 0, "the row goes while it shows");
   const again = cardOf(v).card;
   assert.equal(classed(again, "refresher").length, 1);
-  assert.equal(classed(again, "sheet-refresher").length, 0);
+  assert.equal(classed(again, "catch-up-caught").length, 0);
 });
 
 test("a past commit's sheet has no card", () => {
@@ -158,14 +210,15 @@ test("a past commit's sheet has no card", () => {
   assert.equal(cardOf(view({ fogged: false, scrub: { commit: "abc" } })).count, 0);
 });
 
-test("with explanations on, the card carries the fog's line under its eyebrow and the fog actions' line under its buttons", () => {
-  explanations(true);
-  const { card } = cardOf(view());
-  const eyebrow = classed(card, "catch-up-eyebrow")[0];
-  assert.equal(byId(card, eyebrow.getAttribute("aria-describedby"))?.text, SHEET.fog);
-  const main = classed(card, "sheet-catch-up")[0];
-  assert.equal(byId(card, main.getAttribute("aria-describedby"))?.text, SHEET.fogActions.catchUp);
+test("a part's purpose shows whole under the card, with no More; a zone's keeps its clamp", () => {
   explanations(false);
+  const { sheet } = cardOf(view());
+  const purpose = classed(sheet, "sheet-purpose")[0];
+  assert.equal(purpose.text, "Reads and writes each project's state.");
+  assert.ok(!purpose.className.includes("clamped"));
+  assert.equal(classed(sheet, "sheet-more").length, 0);
+  const order = kids(sheet).map((each) => each.className.split(" ")[0]);
+  assert.ok(order.indexOf("catch-up-card") < order.indexOf("sheet-purpose") && order.indexOf("sheet-purpose") < order.indexOf("sheet-folds"));
 });
 
 // The zone's sheet (spec #834, ticket #842): name, caption and purpose, then Parts, Talks to (per other end as the top level draws it)
@@ -205,6 +258,8 @@ test("the zone's sheet: name, caption, purpose and its three lists, and no part'
   assert.equal(classed(card, "sheet-name")[0].text, "Engine");
   assert.equal(classed(card, "sheet-caption")[0].text, "Turns events into state");
   assert.equal(classed(card, "sheet-purpose")[0].text, "Reads events and writes the state you read.");
+  assert.ok(classed(card, "sheet-purpose")[0].className.includes("clamped"), "the zone's purpose keeps its clamp and More");
+  assert.equal(classed(card, "sheet-more").length, 1);
   assert.deepEqual(all(card).filter((n) => n.tag === "h3").map((n) => n.text), ["Parts", "Talks to", "Inside"]);
   for (const gone of ["sheet-tiers", "sheet-laws", "sheet-catch-up", "sheet-folds", "sheet-extra"]) assert.equal(classed(card, gone).length, 0, gone);
 });
