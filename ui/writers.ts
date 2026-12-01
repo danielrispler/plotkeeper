@@ -212,16 +212,7 @@ function keyRow(panel: HTMLElement, hooks: Hooks, known: Writers): HTMLElement[]
     remove.addEventListener("click", async () => {
       const lost = `The Anthropic API key is deleted from ${known.key_store}; the API-key writer cannot write until a key is pasted again.`;
       if (!(await confirmed({ heading: "Remove the API key?", lost, verb: "Remove key" }))) return;
-      invoke("remove_api_key", { writer: "anthropic", expected: null })
-        .then(() => {
-          delete keyErrors.anthropic;
-          outcome = null;
-        })
-        .catch((e: unknown) => {
-          keyErrors.anthropic = `The key could not be removed: ${messageOf(e)}`;
-          failure("remove_api_key")(e);
-        })
-        .finally(() => void refresh(panel, hooks, true));
+      removeKey("anthropic", null, panel, hooks);
     });
     row.append(remove);
   }
@@ -326,17 +317,7 @@ function openaiRow(panel: HTMLElement, hooks: Hooks, known: Writers): HTMLElemen
       const url = known.base_url ? `The base URL ${known.base_url}` : "The base URL";
       const lost = `${url} is removed from settings.json, and the endpoint's key, if one is set, from ${known.key_store}.`;
       if (!(await confirmed({ heading: "Remove the OpenAI-compatible API?", lost, verb: "Remove" }))) return;
-      invoke("remove_api_key", { writer: "openai", expected: hooks.texts().settings })
-        .then((settings) => {
-          delete keyErrors.openai;
-          if (settings !== null) hooks.saved(settings);
-          outcome = null;
-        })
-        .catch((e: unknown) => {
-          keyErrors.openai = `The key could not be removed: ${messageOf(e)}`;
-          failure("remove_api_key")(e);
-        })
-        .finally(() => void refresh(panel, hooks, true));
+      removeKey("openai", hooks.texts().settings, panel, hooks);
     });
     keyRow.append(remove);
   }
@@ -345,6 +326,22 @@ function openaiRow(panel: HTMLElement, hooks: Hooks, known: Writers): HTMLElemen
     nodes.push(keyError(keyErrors.openai, "writer-openai-error", [base, input]));
   }
   return nodes;
+}
+
+// Removes `writer`'s key (and, for the OpenAI-compatible API, its base URL from the settings `expected`, which then apply); a failure is said
+// on the key's line, as a save's is (spec #1035, story 31). The section is drawn again either way.
+function removeKey(writer: WriterKind, expected: string | null, panel: HTMLElement, hooks: Hooks) {
+  invoke("remove_api_key", { writer, expected })
+    .then((settings) => {
+      delete keyErrors[writer];
+      if (settings !== null) hooks.saved(settings);
+      outcome = null;
+    })
+    .catch((e: unknown) => {
+      keyErrors[writer] = `The key could not be removed: ${messageOf(e)}`;
+      failure("remove_api_key")(e);
+    })
+    .finally(() => void refresh(panel, hooks, true));
 }
 
 // Asks for the list; the first time, or with `again`, presets the choice from it.
