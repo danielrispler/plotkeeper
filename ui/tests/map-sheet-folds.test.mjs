@@ -283,3 +283,60 @@ test("the part's purpose sits under the card whole and muted, with no More, and 
     assert.equal(classed(card, "sheet-more").length, 0);
   }
 });
+
+// The fold module serves a fold family (spec #1029, ticket #1031): its page store, titles, hover lines and the keys open at first.
+const { fold: drawFold } = await import("../../dist/map-sheet-folds.js");
+const family = (store, open = []) => ({ store, titles: { a: "Alpha", b: "Beta" }, hints: { a: "About alpha", b: "About beta" }, open });
+/** Opens or closes a drawn fold the way Daniel does: the node's own toggle. */
+const flip = (drawn, open) => {
+  drawn.node.open = open;
+  drawn.node.listeners.toggle();
+};
+const isOpen = (fam, key) => drawFold(fam, key, "", false, []).node.open;
+// A browser that keeps nothing: reads find nothing and writes are dropped.
+const keepsNothing = (run) => {
+  const real = globalThis.localStorage;
+  globalThis.localStorage = /** @type {any} */ ({ getItem: () => null, setItem() {}, removeItem() {} });
+  try {
+    run();
+  } finally {
+    globalThis.localStorage = real;
+  }
+};
+
+test("a fold family's titles and hover lines are its own, and two families keep their open states apart in the page store", () => {
+  const one = family("fam-one-store");
+  const two = family("fam-two-store");
+  const drawn = drawFold(one, "a", "3", false, []);
+  assert.equal(classed(drawn.node, "sheet-fold-title")[0].text, "Alpha");
+  assert.equal(hintOf(drawn.summary)?.textContent, "About alpha");
+  flip(drawn, true);
+  assert.equal(stored.get("fam-one-store"), '["a"]');
+  assert.equal(stored.has("fam-two-store"), false);
+  assert.equal(isOpen(one, "a"), true);
+  assert.equal(isOpen(two, "a"), false);
+});
+
+test("with no page store, each family keeps its own open state for the page's life", () => {
+  keepsNothing(() => {
+    const one = family("fam-one-fallback");
+    const two = family("fam-two-fallback");
+    flip(drawFold(one, "a", "", false, []), true);
+    assert.equal(isOpen(one, "a"), true);
+    assert.equal(isOpen(two, "a"), false);
+    flip(drawFold(two, "b", "", false, []), true);
+    assert.equal(isOpen(one, "b"), false);
+    assert.equal(isOpen(two, "b"), true);
+  });
+});
+
+test("a family's open-at-first key opens when nothing is kept, and a kept state overrides it", () => {
+  keepsNothing(() => assert.equal(isOpen(family("fam-first-none", ["a"]), "a"), true));
+  const fam = family("fam-first-store", ["a"]);
+  assert.equal(isOpen(fam, "a"), true);
+  assert.equal(isOpen(fam, "b"), false);
+  stored.set("fam-first-store", "[]");
+  assert.equal(isOpen(fam, "a"), false, "a kept empty set closes it");
+  stored.set("fam-first-store", '["b"]');
+  assert.deepEqual([isOpen(fam, "a"), isOpen(fam, "b")], [false, true]);
+});
