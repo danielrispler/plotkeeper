@@ -2,7 +2,7 @@
 <!--
   PROTOTYPE, throwaway (branch prototype/part-sheet-calm). Not built, not embedded, not linked from the app.
   Question: how should the part sheet (map-sheet.ts) breathe with a fogged part's catch-up card?
-  Four columns, same data: the current sheet, A (conservative cleanup), B (status line + 4 folds), C (catch-up first, tabs).
+  Round 2: B only, in four states. Round 1 (current, A, B, C side by side) is the previous commit on this branch.
   Run: open this file in a browser. The bar at the bottom flips CI between passing and failing for every column.
 -->
 <html lang="en">
@@ -118,6 +118,17 @@
   .b .steps .now { color: var(--fg); }
   .b .purpose { margin: var(--sp-5) 0 0; font-size: var(--size-small); line-height: 1.5; color: var(--muted); }
 
+
+  /* ---- B round 2. */
+  .b .head h2 { text-wrap: balance; }
+  .b .card-head { display: flex; flex-direction: column; gap: var(--sp-1); }
+  .b .src-line { margin: 0; font-size: var(--size-xs); color: var(--faint); line-height: 1.45; }
+  .b .src-line code { color: var(--muted); }
+  .b .status .ci-fail { flex-basis: 100%; display: flex; align-items: baseline; gap: var(--sp-4); padding: var(--sp-3) var(--sp-4); border-radius: var(--radius); background: color-mix(in srgb, var(--conflict) 12%, transparent); color: var(--conflict); }
+  .b .status .ci-fail .btn { margin-inline-start: auto; padding: 0 var(--sp-2); background: none; color: var(--conflict); text-decoration: underline; }
+  .b .clear-row { margin-top: var(--sp-5); display: flex; align-items: center; gap: var(--sp-4); padding: var(--sp-3) var(--sp-3) var(--sp-3) var(--sp-5); border-radius: var(--radius-pane); box-shadow: inset 0 0 0 var(--hair) var(--edge); font-size: var(--size-small); color: var(--muted); }
+  .b .clear-row .btn { margin-inline-start: auto; }
+  .b .clear-row .stale { color: var(--faint); }
   /* ---- C: the change is the panel; a sticky action bar; tabs below. */
   .c { display: flex; flex-direction: column; max-height: 760px; padding: 0; overflow: hidden; }
   .c .scroll { overflow-y: auto; padding: var(--sp-6) var(--sp-6) var(--sp-5); }
@@ -249,27 +260,29 @@ function variantA() {
     <div class="folds">${folds.join("")}${fold("History", "", histBody())}</div></div>`;
 }
 
-// ---- B: tighter. Tier and CI move up into one status line beside the fog count; the card says the count once, its provenance behind "Why";
-// four folds of real content. Failing CI turns its status loud and adds one red line under the name.
+// ---- B, round 2 (Daniel's notes of 2026-12-01): no counts on the status line; A's muted `?`; the fog source as a muted line under the count
+// ("line") or behind "Why it's fogged" under the buttons ("toggle"); a caught-up state; a long name; failing CI as the CI chip itself grown
+// into one red row, so the failure is said once.
 let bTierOpen = false;
-function variantB() {
-  return `<div class="glass b">${head()}
-    <div class="status">
-      <button class="btn" type="button" data-b-tier aria-expanded="${bTierOpen}">${TIERS[D.tier][0]} ▾</button>
-      <button class="btn ${ci === "broken" ? "bad" : ""}" type="button">${ci === "passed" ? "✓ CI passing" : "✕ CI failing"}</button>
-      <span>${D.laws.length} laws · ${D.links.length} links</span>
-    </div>
-    ${bTierOpen ? `<div class="tier-row">${tierBody()}</div>` : ""}
-    ${ci === "broken" ? `<div class="alarm" role="status">A test behind a law here failed on main <button class="btn" type="button">CI log</button></div>` : ""}
-    <article class="card">
-      <p class="count">${D.fog.changes} changes since you caught up</p>
+function variantB({ why = "line", fogged = true, name = D.name, stale = false } = {}) {
+  const ciChip = ci === "passed"
+    ? `<button class="btn" type="button">✓ CI passing</button>`
+    : `<span class="ci-fail" role="status">✕ A test behind a law here failed on main <button class="btn" type="button">CI log</button></span>`;
+  const source = `<a href="#" style="color:inherit" title="${D.fog.law}">#${D.fog.pr}</a> · ${D.fog.files} files · changed the law below`;
+  const card = fogged ? `<article class="card">
+      <div class="card-head"><p class="count">${D.fog.changes} changes since you caught up</p>${why === "line" ? `<p class="src-line">Mostly ${source}</p>` : ""}</div>
       <h3>${D.outline.title}</h3>
       <ol class="steps" role="list"><li><span class="k">Before</span><span>${D.outline.before}</span></li><li><span class="k">Now</span><span class="now">${D.outline.now}</span></li><li><span class="k">Must stay true</span><span>${D.outline.keep}</span></li></ol>
-      <div class="actions"><button class="btn primary" type="button">Catch up · ${D.outline.steps} steps</button><button class="btn quiet" type="button" title="Clears the fog without reading what changed">Mark as caught up</button></div>
-      <details class="why"><summary>Why it's fogged</summary><ul role="list"><li>Thick: #${D.fog.pr} changed law <code>${D.fog.law}</code></li><li>${D.fog.files} files in #${D.fog.pr}; ${D.fog.more} more changes since</li></ul></details>
-    </article>
-    ${purpose("", false)}
-    <div class="folds">${fold("Laws", `${D.laws.length} · ${tested} tested`, lawsBody())}${fold("Talks to", `${D.links.length}`, linksBody())}${fold("Holds", `${D.holds.length}`, holdsBody())}${fold("History", `${D.history.filter((h) => h[2]).length} new`, histBody())}</div></div>`;
+      <div class="actions"><button class="btn primary" type="button">Catch up · ${D.outline.steps} steps</button><button class="btn quiet" type="button" title="Clears this part's fog without reading what changed">Clear fog</button></div>
+      ${why === "toggle" ? `<details class="why"><summary>Why it's fogged</summary><ul role="list"><li>Mostly ${source}</li><li>${D.fog.more} more changes since</li></ul></details>` : ""}
+    </article>`
+    : `<div class="clear-row"><span>✓ Caught up${stale ? ` · <span class="stale">not opened in 6 weeks</span>` : ""}</span><button class="btn quiet" type="button" title="The flows through this part, hop by hop">Refresher</button></div>`;
+  return `<div class="glass b"><div class="head"><h2>${name}</h2><button class="btn icon-btn" type="button" aria-label="Show explanations" aria-pressed="false" style="box-shadow:inset 0 0 0 1px var(--edge)">?</button><button class="btn icon-btn" type="button" aria-label="Close">×</button></div><p class="caption">${D.caption}</p>
+    <div class="status"><button class="btn" type="button" data-b-tier aria-expanded="${bTierOpen}">${TIERS[D.tier][0]} ▾</button>${ciChip}</div>
+    ${bTierOpen ? `<div class="tier-row">${tierBody()}</div>` : ""}
+    ${card}
+    <p class="purpose">${D.purpose}</p>
+    <div class="folds">${fold("Laws", `${D.laws.length} · ${tested} tested`, lawsBody())}${fold("Talks to", `${D.links.length}`, linksBody())}${fold("Holds", `${D.holds.length}`, holdsBody())}${fold("History", fogged ? `${D.history.filter((h) => h[2]).length} new` : "", histBody())}</div></div>`;
 }
 
 // ---- C: bolder. While fogged, the change is the panel: Before struck through above Now, the law that must hold in its own box, the source as a
@@ -291,11 +304,12 @@ function variantC() {
     <div class="bar"><button class="btn primary" type="button">Catch up · ${D.outline.steps} steps</button><button class="btn quiet" type="button" title="Clears the fog without reading what changed">Mark as caught up</button></div></div>`;
 }
 
+const LONG = "Understanding writer queue";
 const COLS = [
-  ["Current", "Today's sheet, explanations on (the fresh-install default).", current],
-  ["A · Conservative cleanup", "Same order. Fog said once inside the card, no Where row, no chips, values recede, quiet purpose.", variantA],
-  ["B · Status line", "Tier and CI up beside the name; fog count once, provenance behind Why; four folds of real content.", variantB],
-  ["C · The change first", "While fogged the change is the panel; actions pinned; details in tabs; tier and CI a meta line.", variantC],
+  ["B · source as a line", "Fogged. The source sits under the count, muted.", () => variantB({ why: "line" })],
+  ["B · source behind Why", "Fogged. The source behind \"Why it's fogged\" under the buttons.", () => variantB({ why: "toggle" })],
+  ["B · caught up", "No fog: the card shrinks to one row that keeps the Refresher; here the part also has a staleness band.", () => variantB({ fogged: false, stale: true })],
+  ["B · long name, CI failing", "A three-word name, CI failing whatever the bar says.", () => { const was = ci; ci = "broken"; const html = variantB({ name: LONG }); ci = was; return html; }],
 ];
 function draw() {
   document.getElementById("board").innerHTML = COLS.map(([t, n, f]) => `<section class="col" aria-label="${t}"><h1>${t}</h1><p class="note">${n}</p>${f()}</section>`).join("");
