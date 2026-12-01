@@ -9,7 +9,8 @@ fn mixed(n: usize) -> String {
 fn a_name_is_trimmed_and_refused_past_200_characters() {
     let longest = mixed(NAME_LIMIT);
     let too_long = mixed(NAME_LIMIT + 1);
-    let cases: [(&str, &str, Result<&str, String>); 4] = [
+    let padded = format!("  \u{85}{longest}\u{85}  ");
+    let cases: [(&str, &str, Result<&str, String>); 5] = [
         (
             "200 characters of Hebrew and emoji",
             longest.as_str(),
@@ -22,6 +23,11 @@ fn a_name_is_trimmed_and_refused_past_200_characters() {
         ),
         ("whitespace only", " \t\n ", Ok("")),
         ("surrounding spaces", "  my session  ", Ok("my session")),
+        (
+            "200 characters with surrounding spaces and next-line characters, trimmed before the count",
+            padded.as_str(),
+            Ok(longest.as_str()),
+        ),
     ];
     for (case, name, expected) in cases {
         assert_eq!(checked_name(name), expected, "{case}");
@@ -36,6 +42,7 @@ fn a_refused_rename_appends_nothing_to_the_event_log() {
         std::env::set_var("HOME", home.path());
         std::env::set_var("USERPROFILE", home.path());
         std::env::remove_var("XDG_DATA_HOME");
+        std::env::remove_var("XDG_CACHE_HOME");
     }
     let log = studio_hook::event_log(home.path());
     std::fs::create_dir_all(log.parent().unwrap()).unwrap();

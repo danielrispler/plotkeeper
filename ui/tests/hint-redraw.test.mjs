@@ -69,25 +69,6 @@ test("an unkeyed span drawn again leaves no hint of its first draw in #hints", (
   assert.ok(inHints(line.childNodes[0].getAttribute("data-hint")));
 });
 
-test("an unkeyed summary drawn again while its hint is open keeps that hint until it closes", () => {
-  const line = row();
-  const draw = () => [hint(document.createElement("summary"), "Show or hide the sessions")];
-  patch(line, draw());
-  const [kept] = line.childNodes;
-  kept.listeners.pointerenter({});
-  mock.timers.tick(501);
-  const [shown] = open();
-  const id = shown.getAttribute("id");
-  patch(line, draw());
-  mock.timers.tick(300);
-  assert.ok(inHints(id), "the open hint stays while the pointer rests on its trigger");
-  assert.ok(shown.popoverOpen);
-  kept.listeners.pointerleave({});
-  mock.timers.tick(200);
-  mock.timers.tick(300);
-  assert.equal(inHints(id), false);
-});
-
 test("a keyed span drawn again ten times keeps one set of listeners on its hint", () => {
   const line = row();
   const draw = () => [hint(keyed(document.createElement("span"), "mark-redrawn"), "A plain terminal")];
@@ -139,54 +120,70 @@ test("the step's detail drawn without a shortened path opens no hint left from t
   assert.deepEqual(open(), []);
 });
 
-// A hint whose trigger left the page closes (#1044): no trigger on the page names it any more, and no further `hint()` call or redraw
-// is needed, as when closing the left panel clears History under an open row hint.
-test("an open listener-path hint whose trigger is removed closes within one prune tick", () => {
-  const line = row();
-  patch(line, [hint(keyed(document.createElement("span"), "name-removed"), "Map view drawer · plotkeeper")]);
-  const [trigger] = line.childNodes;
-  trigger.listeners.pointerenter({});
-  mock.timers.tick(501);
-  mock.timers.tick(1000);
-  assert.equal(open().length, 1, "the hint opened");
-  line.replaceChildren();
-  mock.timers.tick(300);
-  assert.deepEqual(open().map((node) => node.textContent), []);
-});
-
-// A redraw hands `hint()` a new trigger, which `patch` drops for the one on the page: the open hint stays, by either path.
-for (const tag of ["span", "button"]) {
-  test(`an open hint whose ${tag} patch() kept across a redraw stays open`, () => {
-    const line = row();
-    const draw = () => [hint(keyed(document.createElement(tag), `kept-${tag}`), "Kept words")];
-    patch(line, draw());
-    const [trigger] = line.childNodes;
-    if (tag === "span") {
+// An open hint across a change to the page: it shows only while a trigger on the page names it (#1044). A trigger that left the page
+// gets no pointerleave, so its hint closes within one prune tick, with no further `hint()` call or redraw, as when closing the left panel
+// clears History under an open row hint; a trigger `patch()` kept across a redraw keeps it open, by either path. `open` is how the hint
+// opens: "pointer", the listener path's hover; "interest", the browser's `interestfor` opening it with no call of the page's, after the
+// prunes `hint()` queued have ended. `then` checks what follows.
+const keyedDraw = (/** @type {string} */ tag, /** @type {string} */ key) => () => [hint(keyed(document.createElement(tag), key), "Kept words")];
+/** @type {{ name: string, draw: () => any[], open: "pointer" | "interest", change: (line: any, draw: () => any[]) => void, shows: string[], then?: (line: any, trigger: any, shown: any) => void }[]} */
+const openAcross = [
+  { name: "an open listener-path hint whose trigger is removed closes within one prune tick", draw: keyedDraw("span", "name-removed"), open: "pointer", change: (line) => line.replaceChildren(), shows: [] },
+  { name: "an open hint whose span patch() kept across a redraw stays open", draw: keyedDraw("span", "kept-span"), open: "pointer", change: (line, draw) => patch(line, draw()), shows: ["Kept words"] },
+  { name: "an open hint whose button patch() kept across a redraw stays open", draw: keyedDraw("button", "kept-button"), open: "interest", change: (line, draw) => patch(line, draw()), shows: ["Kept words"] },
+  { name: "an open listener-path hint whose trigger is replaced by a new one with the same key closes", draw: keyedDraw("span", "probe-row"), open: "pointer", change: (line, draw) => line.replaceChildren(...draw()), shows: [] },
+  { name: "an open interestfor hint whose button is removed closes within one prune tick", draw: keyedDraw("button", "interest-removed"), open: "interest", change: (line) => line.replaceChildren(), shows: [] },
+  {
+    name: "an unkeyed summary drawn again while its hint is open keeps that hint until it closes",
+    draw: () => [hint(document.createElement("summary"), "Show or hide the sessions")],
+    open: "pointer",
+    change: (line, draw) => patch(line, draw()),
+    shows: ["Show or hide the sessions"],
+    then: (line, trigger, shown) => {
+      assert.equal(line.childNodes[0], trigger, "patch keeps the summary");
+      trigger.listeners.pointerleave({});
+      mock.timers.tick(200);
+      mock.timers.tick(300);
+      assert.equal(inHints(shown.getAttribute("id")), false, "the old hint goes once it closed");
+    },
+  },
+  {
+    name: "a trigger set aside and put back keeps its hint node, closed while it was away",
+    draw: keyedDraw("span", "set-aside"),
+    open: "pointer",
+    change: (line) => line.replaceChildren(),
+    shows: [],
+    then: (line, trigger, shown) => {
+      mock.timers.tick(600);
+      assert.ok(inHints(shown.getAttribute("id")), "the hint stays in #hints while its trigger is kept off the page");
+      patch(line, [trigger]);
+      assert.equal(hintOf(trigger), shown);
+      trigger.listeners.pointerleave({});
       trigger.listeners.pointerenter({});
       mock.timers.tick(501);
-    } else hintOf(trigger).showPopover();
+      assert.ok(shown.popoverOpen, "the kept hint opens again once its trigger is back");
+    },
+  },
+];
+for (const { name, draw, open: how, change, shows, then } of openAcross) {
+  test(name, () => {
+    const line = row();
     patch(line, draw());
-    assert.equal(line.childNodes[0], trigger, "patch keeps the trigger");
-    mock.timers.tick(900);
-    assert.deepEqual(open().map((node) => node.textContent), ["Kept words"]);
+    const [trigger] = line.childNodes;
+    const shown = hintOf(trigger);
+    if (how === "pointer") {
+      trigger.listeners.pointerenter({});
+      mock.timers.tick(501);
+    } else {
+      mock.timers.tick(300);
+      shown.showPopover();
+      shown.listeners.toggle({ newState: "open" });
+    }
+    mock.timers.tick(1000);
+    assert.deepEqual(open().map((node) => node.textContent), [shown.textContent], "the hint opened");
+    change(line, draw);
+    mock.timers.tick(300);
+    assert.deepEqual(open().map((node) => node.textContent), shows, "within one prune tick");
+    then?.(line, trigger, shown);
   });
 }
-
-test("a trigger set aside and put back keeps its hint node, closed while it was away", () => {
-  const line = row();
-  patch(line, [hint(keyed(document.createElement("span"), "set-aside"), "Set aside words")]);
-  const [trigger] = line.childNodes;
-  const shown = hintOf(trigger);
-  trigger.listeners.pointerenter({});
-  mock.timers.tick(501);
-  line.replaceChildren();
-  mock.timers.tick(600);
-  assert.ok(inHints(shown.getAttribute("id")), "the hint stays in #hints while its trigger is kept off the page");
-  assert.equal(shown.popoverOpen, false, "the hint closed while its trigger was off the page");
-  patch(line, [trigger]);
-  assert.equal(hintOf(trigger), shown);
-  trigger.listeners.pointerleave({});
-  trigger.listeners.pointerenter({});
-  mock.timers.tick(501);
-  assert.ok(shown.popoverOpen, "the kept hint opens again once its trigger is back");
-});

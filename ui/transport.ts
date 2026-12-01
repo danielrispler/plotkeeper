@@ -2,8 +2,10 @@
 // `POST /api/<command>` with its arguments as JSON, an event comes on the one `EventSource` at `/events`, and a log line is posted to
 // `/api/log`. It installs the seam `dom.ts` reads, so nothing else in the page knows the transport.
 
-import { UNREACHABLE } from "./notice.js";
 import type { Command } from "./types.js";
+
+/** What a command rejects with when plotkeeper cannot be reached (#1046): the one message for it, which the notice line reads. */
+export const UNREACHABLE = "plotkeeper is not reachable";
 
 // The seam: commands, events and log lines. Its global keeps the name the Tauri shell gave it (#332 archived the shell), since the node
 // tests stand in for it under that name; only this file and `dom.ts`'s one reader name it.
@@ -92,4 +94,5 @@ export function transport(): Seam {
   };
 }
 
-window.__TAURI__ ??= transport();
+// A test's page that imports the notice line may have no window.
+if (globalThis.window) window.__TAURI__ ??= transport();

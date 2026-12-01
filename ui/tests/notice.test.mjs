@@ -9,7 +9,7 @@ let present = true;
 globalThis.document = /** @type {any} */ ({ getElementById: (id) => (id === "connection" ? connection : present ? line : null) });
 const logged = [];
 globalThis.window = /** @type {any} */ ({ __TAURI__: { log: { warn: async (m) => logged.push(["warn", m]), error: async (m) => logged.push(["error", m]) } } });
-const { showError, dismissNotice, setSettingsErrors, showNotice } = await import("../../dist/notice.js");
+const { showError, dismissNotice, dropUnreachable, setSettingsErrors, showNotice } = await import("../../dist/notice.js");
 const { failure, logLine } = await import("../../dist/dom.js");
 // What the page does with a `server-error` event (`main.ts`), whose payload is the error's message.
 const serverError = showError;
@@ -125,4 +125,22 @@ test("an unreachable error draws nothing while the connection line shows, and dr
   dismissNotice();
   serverError(unreachable);
   assert.deepEqual(lines(), []);
+});
+
+// An unreachable error drawn before the connection line showed is stale once the connection changes (#1046): the line says it, or
+// plotkeeper is back. The page drops it whenever the stream's state changes (`main.ts`); the other lines stay.
+test("a drawn unreachable error goes when the connection changes, and the other lines stay", () => {
+  showNotice("Claude Code 3 changed.");
+  serverError("rename: not a session id");
+  serverError("select: plotkeeper is not reachable");
+  dropUnreachable();
+  assert.deepEqual(lines(), ["Claude Code 3 changed.", "rename: not a session id"]);
+  assert.equal(line.hidden, false);
+  dismissNotice();
+  assert.deepEqual(lines(), ["Claude Code 3 changed."], "a dismiss still removes the error that stayed");
+  line.textContent = "";
+  serverError("select: plotkeeper is not reachable");
+  dropUnreachable();
+  assert.deepEqual(lines(), []);
+  assert.equal(line.hidden, true, "a line left empty hides");
 });

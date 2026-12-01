@@ -4,7 +4,7 @@
 // server's events to the regions and lays the list out by the width rule in `layout.ts`.
 
 import "./transport.js";
-import { dismissNotice, NOT_RECORDING, setSettingsErrors, showError, showNotice } from "./notice.js";
+import { dismissNotice, dropUnreachable, NOT_RECORDING, setSettingsErrors, showError, showNotice } from "./notice.js";
 import { withGateNotice, withWriterNotice } from "./writer-notice.js";
 import { startWatching } from "./answer.js";
 import { forgetAsks } from "./ask.js";
@@ -507,6 +507,8 @@ function restarted() {
 }
 watchConnection((state) => {
   if (outOfDate) return;
+  // An unreachable error drawn while the stream was live is stale now: the line says it, or plotkeeper is back (#1046).
+  dropUnreachable();
   cut(connection, state === "retrying" ? RETRYING : "");
   if (state === "closed") return restarted();
   if (state !== "reopened") return;

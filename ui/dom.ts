@@ -276,7 +276,8 @@ const named = (trigger: Element) => trigger.getAttribute("interestfor") ?? trigg
 // other words, as an unkeyed one is, names a new hint, so the old one goes, once it is closed: an open one waits for the next prune.
 // A hint shows only while a trigger on the page names it (#1044): one whose trigger left the page, which gets no pointerleave, closes.
 // Its recorded owner is not read for that, as `hint()` records each new trigger before `patch` may keep the older one. The listener
-// path's open hint also stays with the trigger that opened it while that trigger is on the page, though a redraw gave it other words.
+// path's open hint stays with the trigger that opened it while that trigger is on the page, though a redraw gave it other words, and
+// closes once that trigger left it, though a new trigger with the same key names it.
 // While a hint shows, the prune runs again each tick, so one stranded by a page change that calls no `hint()` closes within a tick.
 function pruneHints() {
   pruneQueued = false;
@@ -286,8 +287,10 @@ function pruneHints() {
   let showing = false;
   for (const [id, node] of hints) {
     const open = node.matches(":popover-open");
-    const opener = open && node === openHint && openTrigger !== null && triggers.includes(openTrigger);
-    if (wired.has(id) || opener) {
+    // The listener path's open hint is held by the trigger that opened it, alone: once that one left the page, a new trigger with the
+    // same key, which got no pointerenter, does not hold it, or it would stay drawn over the window's corner.
+    const opener = open && node === openHint ? openTrigger : null;
+    if (opener ? triggers.includes(opener) : wired.has(id)) {
       showing ||= open;
       continue;
     }

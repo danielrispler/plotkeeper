@@ -546,7 +546,7 @@ ${body}`;
 /**
  * The stream drops and comes back to the same start (#909): the top bar says it is retrying, the line clears on the reopen, and the page
  * reads its data again with no word, leaving the view where it was: the story closed stays closed, and the store notice dismissed (#912)
- * stays dismissed. An error before the first open says it is retrying too, and the first open clears the line with no read. It drops again,
+ * stays dismissed. An unreachable error drawn while the stream was live goes when it drops (#1046). An error before the first open says it is retrying too, and the first open clears the line with no read. It drops again,
  * for the picture.
  */
 export const streamRetrying = (): Fixture => ({
@@ -559,7 +559,12 @@ export const streamRetrying = (): Fixture => ({
     const notice = document.getElementById("notice");
     if (notice.hidden) log("snap:fail no store notice at the load");
     document.getElementById("notice-dismiss").click();
+    // An unreachable error drawn before the line showed goes once the connection changes (#1046), and stays gone after the reopen.
+    __snapEmit("server-error", "select: plotkeeper is not reachable");
+    await wait(50);
+    if (notice.textContent !== "select: plotkeeper is not reachable") log("snap:fail the unreachable error before the drop: " + notice.textContent);
     __snapStream("error");
+    if (notice.textContent.includes("not reachable")) log("snap:fail the unreachable error stays beside the retrying line: " + notice.textContent);
     if (!line.checkVisibility() || line.textContent !== "Lost connection to plotkeeper — retrying") log("snap:fail the retrying line: " + line.textContent);
     if (!reload.hidden) log("snap:fail Reload shows while the stream retries");
     document.getElementById("panel-close").click();
@@ -1105,7 +1110,8 @@ export const listEscNarrow = (): Fixture => escList(true);
 
 /**
  * The top bar keeps its buttons in a narrow window (#1047): with the install hint, a restart notice with Reload and Needs you showing,
- * every button lies wholly inside the window and is the element at its own centre; the text gives way and ends in "…". `…Phone` is drawn at
+ * every button lies wholly inside the window and is the element at its own centre; the text gives way and ends in "…". Before the restart,
+ * while the stream retries, the connection line is the text that gives way last, so it still reads "Lost connection…". `…Phone` is drawn at
  * 390x800, `…Small` at 640x800 and `…Narrow` at 1000x800 (snap:all's sizes for those suffixes).
  */
 const topBar = (): Fixture => ({
@@ -1117,9 +1123,20 @@ const topBar = (): Fixture => ({
       window.fetch = (url, init) =>
         String(url) === "/api/about" ? Promise.resolve({ ok: true, status: 200, json: async () => ({ version: "0.2.0", start: 2 }) }) : answered(url, init);
       __snapStream("open");
-      __snapStream("error");
-      __snapStream("open");
       window.dispatchEvent(Object.assign(new Event("beforeinstallprompt", { cancelable: true }), { prompt: async () => {} }));
+      __snapStream("error");
+      await wait(300);
+      // The connection line, which quiets the unreachable notice while it shows (#1046), stays readable: the text beside it gives way
+      // first, so it keeps at least "Lost connection" and its "…" in view.
+      const connection = document.getElementById("connection");
+      const words = connection.firstElementChild?.firstChild;
+      if (!words || words.textContent !== "Lost connection to plotkeeper — retrying") return log("snap:fail no retrying line: " + connection.textContent);
+      const head = document.createRange();
+      head.setStart(words, 0);
+      head.setEnd(words, "Lost connection".length);
+      const need = head.getBoundingClientRect().width + 12;
+      if (connection.clientWidth < need) log("snap:fail the retrying line is " + connection.clientWidth + " px wide, under the " + Math.round(need) + " px 'Lost connection…' takes");
+      __snapStream("open");
       await wait(300);
       const bar = document.querySelector(".top");
       const buttons = [...bar.querySelectorAll("button")].filter((b) => b.checkVisibility());
@@ -1143,7 +1160,7 @@ export const topBarPhone = (): Fixture => topBar();
 export const topBarSmall = (): Fixture => topBar();
 export const topBarNarrow = (): Fixture => topBar();
 
-/** The selected session `id` of `list()`, its story open, and `extra` over it. */
+/** `list()` with its session s3 selected and its story open, `extra` over it; `name` and `change`, when given, change s3. */
 const storyOf = (extra: Partial<Fixture> = {}, name?: string, change: Partial<Session> = {}): Fixture => {
   const sessions = (list().sessions as Session[]).map((s) => (s.id === "s3" ? { ...s, ...(name !== undefined && { name }), ...change } : s));
   const own = sessions.find((s) => s.id === "s3") as Session;
@@ -1185,15 +1202,17 @@ export const permissionCommand = (): Fixture => {
         if (box.scrollWidth > box.clientWidth + 1) log("snap:fail command " + i + " scrolls sideways");
         if (allow.top < b.bottom - 0.5) log("snap:fail Allow is not below command " + i);
         if (i === 0 && lines < 2) log("snap:fail the two-line command is " + lines + " lines tall");
-        if (i === 0 && box.nextElementSibling === null && !card.querySelector(".description")) log("snap:fail the description is missing");
         if (i === 1 && lines < 2) log("snap:fail the 300-character command is " + lines + " lines tall");
         if (i === 2) {
           if (b.height > rowHeight(box) * 14) log("snap:fail the 30-line command is " + b.height + " px tall, not capped");
           if (box.scrollHeight <= box.clientHeight + 1) log("snap:fail the capped command does not scroll");
         }
       });
-      const description = cards[0].querySelector(".description");
-      if (description && description.getBoundingClientRect().top < cards[0].querySelector("code").getBoundingClientRect().bottom - 0.5) log("snap:fail the description is not under the command");
+      // The description is the element right after the command, drawn under it.
+      const command = cards[0].querySelector("code");
+      const description = command.nextElementSibling;
+      if (!description?.classList.contains("description") || description.textContent !== "Say it is done") log("snap:fail the command is not followed by its description: " + description?.outerHTML.slice(0, 80));
+      else if (description.getBoundingClientRect().top < command.getBoundingClientRect().bottom - 0.5) log("snap:fail the description is not under the command");
       const fold = document.getElementById("decisions");
       if (fold.hidden) return log("snap:fail the decision history is not shown");
       fold.open = true;
@@ -1210,7 +1229,9 @@ export const permissionCommand = (): Fixture => {
 
 /**
  * The rename dialog counts characters as the server does (#1049, #1048): 201 emoji are 201 characters, though 402 UTF-16 units, so Save is
- * unavailable (`aria-disabled`, never `disabled`) and a note gives the limit; 200 are accepted, and the field has no `maxlength`.
+ * unavailable (`aria-disabled`, never `disabled`) and a note gives the limit; 200 are accepted, and the field has no `maxlength`. It trims
+ * as the server's `str::trim` does, Unicode White_Space, before it counts: the spaces and next-line characters (U+0085) around 200 emoji
+ * go, and a byte-order mark (U+FEFF), which the server keeps, counts.
  */
 export const renameCap = (): Fixture =>
   storyOf({
@@ -1225,15 +1246,24 @@ export const renameCap = (): Fixture =>
       const type = async (words) => { field.value = words; field.dispatchEvent(new Event("input", { bubbles: true })); await wait(50); };
       if (!dialog.open) return log("snap:fail the rename dialog did not open");
       if (field.hasAttribute("maxlength")) log("snap:fail the field has a maxlength");
-      await type("😀".repeat(201));
-      if (field.value !== "😀".repeat(201)) log("snap:fail the field cut the 201 emoji to " + [...field.value].length);
-      if (save.getAttribute("aria-disabled") !== "true") log("snap:fail Save is available with 201 emoji");
-      if (save.disabled) log("snap:fail Save is disabled, not aria-disabled");
-      if (!note()) log("snap:fail no note with 201 emoji");
-      await type("😀".repeat(200));
-      if (save.hasAttribute("aria-disabled")) log("snap:fail Save is unavailable with 200 emoji");
-      if (note()) log("snap:fail the note shows with 200 emoji");
-      await type("😀".repeat(201));
+      const most = "😀".repeat(200);
+      // Each name typed, and whether Save takes it.
+      const cases = [
+        ["201 emoji", most + "😀", false],
+        ["200 emoji", most, true],
+        ["200 emoji with spaces around them", "  " + most + "  ", true],
+        ["200 emoji and a next-line character", most + "\u0085", true],
+        ["200 emoji and a byte-order mark", most + "\ufeff", false],
+      ];
+      for (const [what, words, takes] of cases) {
+        await type(words);
+        if (field.value !== words) log("snap:fail the field cut " + what + " to " + [...field.value].length);
+        if (takes && save.hasAttribute("aria-disabled")) log("snap:fail Save is unavailable with " + what);
+        if (!takes && save.getAttribute("aria-disabled") !== "true") log("snap:fail Save is available with " + what);
+        if (save.disabled) log("snap:fail Save is disabled, not aria-disabled, with " + what);
+        if (takes === Boolean(note())) log("snap:fail the note " + (takes ? "shows" : "is missing") + " with " + what);
+      }
+      await type(most + "😀");
       save.click();
       await wait(100);
       if (!dialog.open) log("snap:fail a press on the unavailable Save closed the dialog");

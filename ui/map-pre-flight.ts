@@ -63,6 +63,16 @@ export async function settle(asked: Promise<PreFlight>): Promise<Phase> {
   }
 }
 
+/** The open issues `read` answers, or why it could not read them: its reason's first line, as `gh`'s own reason may run on (#1046). */
+export async function issuesOf(read: Promise<OpenIssue[]>): Promise<Issues> {
+  try {
+    return await read;
+  } catch (e) {
+    failure("pre_flight_issues")(e);
+    return { failed: messageOf(e).split("\n")[0] ?? "" };
+  }
+}
+
 /** A matched brief's line: "You expected Hook, Core; it touched Window, Hook", by the parts' names on `doc`; null for a brief with none. */
 export function expectedLine(expected: Expected | undefined | null, doc: LoadedMap | null): string | null {
   if (!expected) return null;
@@ -258,14 +268,9 @@ export function openPreFlight(fresh = false) {
   const pre = view.state.pre_flight;
   if (pre && !fresh) return show({ kind: "result", pre });
   show({ kind: "start", issues: null });
-  invoke("pre_flight_issues", { project })
-    .then((issues) => {
-      if (phase?.kind === "start" && shownProject() === project) show({ kind: "start", issues });
-    })
-    .catch((e) => {
-      failure("pre_flight_issues")(e);
-      if (phase?.kind === "start" && shownProject() === project) show({ kind: "start", issues: { failed: messageOf(e).split("\n")[0] ?? "" } });
-    });
+  void issuesOf(invoke("pre_flight_issues", { project })).then((issues) => {
+    if (phase?.kind === "start" && shownProject() === project) show({ kind: "start", issues });
+  });
 }
 
 /**

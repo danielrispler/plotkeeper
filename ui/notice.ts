@@ -2,6 +2,8 @@
 // as a `server-error` event (`main.ts`) and from the UI's own helper (`logLine` in dom.ts), once per distinct message
 // until Daniel dismisses it. Settings errors and the Claude Code version notice share the line and keep their rules.
 
+import { UNREACHABLE } from "./transport.js";
+
 // The error lines this module added, so a dismiss removes them and nothing else.
 let errors: string[] = [];
 
@@ -24,8 +26,6 @@ function add(text: string) {
   return message;
 }
 
-/** What the transport says when plotkeeper cannot be reached (#1046). */
-export const UNREACHABLE = "plotkeeper is not reachable";
 
 // Whether the top bar's connection line shows (retrying, or restarted with Reload), which already says plotkeeper is unreachable.
 const connectionShows = () => Boolean(globalThis.document?.getElementById?.("connection")?.textContent);
@@ -36,6 +36,17 @@ export function showError(message: string) {
   if (message.includes(UNREACHABLE) && connectionShows()) return;
   const added = add(message);
   if (added) errors.push(added);
+}
+
+// Drops a drawn unreachable error once the connection changes (#1046): the top bar's line says it now, or plotkeeper is back. One drawn
+// before the line showed would otherwise stay after the reconnect. The other lines stay.
+export function dropUnreachable() {
+  const notice = line();
+  const stale = errors.filter((l) => l.includes(UNREACHABLE));
+  if (!notice || !stale.length) return;
+  const rest = linesOf(notice.textContent).filter((l) => !stale.includes(l));
+  notice.textContent = rest.join("\n");
+  notice.hidden = !rest.length;
 }
 
 // A plain notice, such as Claude Code's version changing: it joins the line and no dismiss removes it.
