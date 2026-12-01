@@ -2,7 +2,7 @@
 <!--
   PROTOTYPE, throwaway (branch prototype/part-sheet-calm). Not built, not embedded, not linked from the app.
   Question: how should the part sheet (map-sheet.ts) breathe with a fogged part's catch-up card?
-  Round 3: B only, polished, in three states. Rounds 1 (current, A, B, C) and 2 (B in four states) are earlier commits on this branch.
+  Round 4: B fogged with three catch-up cards; the sheet around them is round 3's. Rounds 1 to 3 are earlier commits on this branch.
   Run: open this file in a browser. The bar at the bottom flips CI between passing and failing for every column.
 -->
 <html lang="en">
@@ -140,6 +140,19 @@
   .b .status .ci-fail { flex: 1 1 auto; min-width: 0; padding: var(--sp-1) var(--sp-2) var(--sp-1) var(--sp-4); align-items: center; }
   .b .purpose-line { display: block; inline-size: 100%; margin: var(--sp-5) 0 0; padding: 0; background: none; border: 0; text-align: start; font-size: var(--size-small); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
   .b .purpose-line:hover { color: var(--fg); }
+
+  /* ---- Round 4 card middles. */
+  .b .diff { display: flex; flex-direction: column; gap: var(--sp-3); padding-inline-start: var(--sp-5); border-inline-start: var(--mark) solid var(--edge); font-size: var(--size-small); line-height: 1.45; text-wrap: pretty; }
+  .b .diff p { margin: 0; display: grid; grid-template-columns: 6ch 1fr; align-items: baseline; }
+  .b .diff .tag { font-size: var(--size-xs); color: var(--faint); }
+  .b .diff .was { color: var(--faint); }
+  .b .diff .is { color: var(--muted); }
+  .b .keep-row { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: var(--sp-4); align-items: baseline; font-size: var(--size-small); color: var(--muted); line-height: 1.45; }
+  .b .toc { display: flex; flex-direction: column; gap: var(--sp-2); font-size: var(--size-small); }
+  .b .toc li { display: grid; grid-template-columns: 2ch 1fr; gap: var(--sp-3); align-items: baseline; }
+  .b .toc .n { color: var(--faint); font-variant-numeric: tabular-nums; font-size: var(--size-xs); }
+  .b .toc .h { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
+  .b .toc .k { color: var(--faint); font-size: var(--size-xs); }
   /* ---- C: the change is the panel; a sticky action bar; tabs below. */
   .c { display: flex; flex-direction: column; max-height: 760px; padding: 0; overflow: hidden; }
   .c .scroll { overflow-y: auto; padding: var(--sp-6) var(--sp-6) var(--sp-5); }
@@ -271,12 +284,30 @@ function variantA() {
     <div class="folds">${folds.join("")}${fold("History", "", histBody())}</div></div>`;
 }
 
+// ---- Round 4: three ways to fill the catch-up card between its count line and its buttons; the rest of the sheet is round 3's.
+const lawRow = () => `<p class="keep-row"><span class="law-mark" aria-hidden="true"></span><span>${D.outline.keep}</span></p>`;
+const CARD_MIDDLE = {
+  // 1 · Scan: everything stays, but the change reads as a change: Before recedes, Now is the only bright prose under the title, the law is a
+  // marked row like the Laws fold's rather than a third paragraph.
+  scan: () => `<h3>${D.outline.title}</h3>
+      <div class="diff"><p class="was"><span class="tag">Before</span>${D.outline.before}</p><p class="is"><span class="tag">Now</span>${D.outline.now}</p></div>
+      ${lawRow()}`,
+  // 2 · Outline: the card is the reader's table of contents. The title stands in for Now; each step is one numbered line, cut with an
+  // ellipsis, so "4 steps" on the button is the list right above it.
+  outline: () => `<h3>${D.outline.title}</h3>
+      <ol class="toc" role="list">${[["Where", D.outline.where], ["Before", D.outline.before], ["Now", D.outline.now], ["Must stay true", D.outline.keep]].map(([k, h], i) => `<li><span class="n">${i + 1}</span><span class="h" title="${h}"><span class="k">${k}</span> ${h}</span></li>`).join("")}</ol>`,
+  // 3 · Decide: the card's job is "do you already know this?" The title is the claim to recognise, the law what is at stake; Before and Now
+  // are the reader's.
+  decide: () => `<h3>${D.outline.title}</h3>
+      ${lawRow()}`,
+};
+
 // ---- B, round 3 (Daniel's notes of 2026-12-01): the source as a line, naming the law when it is not the one under "Must stay true"; stacked
 // step labels so the prose takes the card's width; the purpose one line while fogged; Core and CI on one row in every state; a light
 // primary button; "Caught up" without a check, beside CI's.
 let bTierOpen = false;
 const bPurposeOpen = new Set();
-function variantB({ id, fogged = true, name = D.name, stale = false, sourceLaw = D.fog.law } = {}) {
+function variantB({ id, inner = "scan", fogged = true, name = D.name, stale = false, sourceLaw = D.fog.law } = {}) {
   const ciChip = ci === "passed"
     ? `<button class="btn" type="button">✓ CI passing</button>`
     : `<span class="ci-fail" role="status">✕ A law's test failed on main <button class="btn" type="button">Log</button></span>`;
@@ -284,8 +315,7 @@ function variantB({ id, fogged = true, name = D.name, stale = false, sourceLaw =
   const source = `<a href="#" style="color:inherit">#${D.fog.pr}</a> · ${D.fog.files} files · ${lawPart}`;
   const card = fogged ? `<article class="card">
       <div class="card-head"><p class="count">${D.fog.changes} changes since you caught up</p><p class="src-line">Mostly ${source}</p></div>
-      <h3>${D.outline.title}</h3>
-      <ol class="steps stacked" role="list"><li><span class="k">Before</span><span>${D.outline.before}</span></li><li><span class="k">Now</span><span class="now">${D.outline.now}</span></li><li><span class="k">Must stay true</span><span>${D.outline.keep}</span></li></ol>
+      ${CARD_MIDDLE[inner]()}
       <div class="actions"><button class="btn primary" type="button">Catch up · ${D.outline.steps} steps</button><button class="btn quiet" type="button" title="Clears this part's fog without reading what changed">Clear fog</button></div>
     </article>`
     : `<div class="clear-row"><span>Caught up${stale ? ` · <span class="stale">not opened in 6 weeks</span>` : ""}</span><button class="btn quiet" type="button" title="The flows through this part, hop by hop">Refresher</button></div>`;
@@ -323,9 +353,9 @@ function variantC() {
 
 const LONG = "Understanding writer queue";
 const COLS = [
-  ["B · fogged", "The source names \"the law below\" when it is the one under Must stay true. The purpose is one line; press it to show it whole.", () => variantB({ id: "fogged" })],
-  ["B · caught up", "No fog: one row that keeps the Refresher, no check of its own; the purpose whole.", () => variantB({ id: "clear", fogged: false, stale: true })],
-  ["B · long name, CI failing, another law", "CI failing whatever the bar says; Core stays on the same row. The fog came from a law other than the one below, so the source names it.", () => { const was = ci; ci = "broken"; const html = variantB({ id: "long", name: LONG, sourceLaw: "hook-exits-inside-its-timeout" }); ci = was; return html; }],
+  ["1 · Scan: keep it all, fix the hierarchy", "Before recedes, Now is the one bright line, the law is a marked row. Nothing cut.", () => variantB({ id: "scan", inner: "scan" })],
+  ["2 · Outline: the reader's contents", "Title stands in for Now; the 4 steps as one numbered line each, so the button's \"4 steps\" is visible.", () => variantB({ id: "outline", inner: "outline" })],
+  ["3 · Decide: do you know this?", "Title is the claim to recognise, the law what's at stake. Before and Now live in the reader.", () => variantB({ id: "decide", inner: "decide" })],
 ];
 function draw() {
   document.getElementById("board").innerHTML = COLS.map(([t, n, f]) => `<section class="col" aria-label="${t}"><h1>${t}</h1><p class="note">${n}</p>${f()}</section>`).join("");
