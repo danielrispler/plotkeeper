@@ -1,6 +1,6 @@
 // The listener path's hints across redraws (spec #582's review): a view drawn again through `patch` hands `hint()` a new trigger each
 // time. The trigger the page keeps opens the hint its current `data-hint` names, with the current words; the hint gains no listeners per
-// draw; a hint no trigger on the page names any more, its trigger dropped, leaves `#hints`; and a trigger whose hint was taken away opens nothing. Run: `npm test`.
+// draw; a hint no trigger on the page names any more, its trigger dropped, leaves `#hints`; a trigger whose hint was taken away opens nothing; and an open hint whose trigger left the page closes (#1044). Run: `npm test`.
 import { test, mock, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import v8 from "node:v8";
@@ -28,10 +28,11 @@ const inHints = (id) => hints.childNodes.some((node) => node.getAttribute?.("id"
 const open = () => hints.childNodes.filter((node) => node.popoverOpen);
 
 beforeEach(() => mock.timers.enable({ apis: ["setTimeout"] }));
-// Every queued prune runs before the clock goes, so the next test's `hint()` queues its own.
+// Every queued prune runs before the clock goes, so the next test's `hint()` queues its own: the hints close first, as a prune queues
+// the next one while a hint shows.
 afterEach(() => {
-  mock.timers.tick(1000);
   for (const node of open()) node.hidePopover();
+  mock.timers.tick(1000);
   mock.timers.reset();
 });
 
@@ -136,4 +137,56 @@ test("the step's detail drawn without a shortened path opens no hint left from t
   detail.listeners.pointerenter?.({});
   mock.timers.tick(501);
   assert.deepEqual(open(), []);
+});
+
+// A hint whose trigger left the page closes (#1044): no trigger on the page names it any more, and no further `hint()` call or redraw
+// is needed, as when closing the left panel clears History under an open row hint.
+test("an open listener-path hint whose trigger is removed closes within one prune tick", () => {
+  const line = row();
+  patch(line, [hint(keyed(document.createElement("span"), "name-removed"), "Map view drawer · plotkeeper")]);
+  const [trigger] = line.childNodes;
+  trigger.listeners.pointerenter({});
+  mock.timers.tick(501);
+  mock.timers.tick(1000);
+  assert.equal(open().length, 1, "the hint opened");
+  line.replaceChildren();
+  mock.timers.tick(300);
+  assert.deepEqual(open().map((node) => node.textContent), []);
+});
+
+// A redraw hands `hint()` a new trigger, which `patch` drops for the one on the page: the open hint stays, by either path.
+for (const tag of ["span", "button"]) {
+  test(`an open hint whose ${tag} patch() kept across a redraw stays open`, () => {
+    const line = row();
+    const draw = () => [hint(keyed(document.createElement(tag), `kept-${tag}`), "Kept words")];
+    patch(line, draw());
+    const [trigger] = line.childNodes;
+    if (tag === "span") {
+      trigger.listeners.pointerenter({});
+      mock.timers.tick(501);
+    } else hintOf(trigger).showPopover();
+    patch(line, draw());
+    assert.equal(line.childNodes[0], trigger, "patch keeps the trigger");
+    mock.timers.tick(900);
+    assert.deepEqual(open().map((node) => node.textContent), ["Kept words"]);
+  });
+}
+
+test("a trigger set aside and put back keeps its hint node, closed while it was away", () => {
+  const line = row();
+  patch(line, [hint(keyed(document.createElement("span"), "set-aside"), "Set aside words")]);
+  const [trigger] = line.childNodes;
+  const shown = hintOf(trigger);
+  trigger.listeners.pointerenter({});
+  mock.timers.tick(501);
+  line.replaceChildren();
+  mock.timers.tick(600);
+  assert.ok(inHints(shown.getAttribute("id")), "the hint stays in #hints while its trigger is kept off the page");
+  assert.equal(shown.popoverOpen, false, "the hint closed while its trigger was off the page");
+  patch(line, [trigger]);
+  assert.equal(hintOf(trigger), shown);
+  trigger.listeners.pointerleave({});
+  trigger.listeners.pointerenter({});
+  mock.timers.tick(501);
+  assert.ok(shown.popoverOpen, "the kept hint opens again once its trigger is back");
 });
