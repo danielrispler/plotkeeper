@@ -105,10 +105,22 @@ function showHeader(session: Session, agent: Subagent | null) {
   // The chip and the linked issue (spec #967, Q23, Q41): the planning or triage state over the kind of work, and the issue as a link to
   // its page once the server has it.
   element("chip").textContent = agent === null ? (chipOf(session.work) ?? "") : "";
-  showIssue(session, agent);
-  const name = sessionName(session);
-  // The name, the block's kind and the estimate may be cut at a narrow rail: each scrolls in place on hover.
-  cut(element("session-name"), name);
+  // The issue shows once (spec #998): in the title when the name leads with "#N · ", as its link there, else on line 2. The name, the
+  // block's kind and the estimate may be cut at a narrow rail: each scrolls in place on hover.
+  const issue = agent === null ? session.identity.issue : null;
+  const lead = `#${issue} · `;
+  const whole = sessionName(session);
+  const titled = issue !== null && whole.startsWith(lead);
+  const slot = element("issue");
+  const named = element("session-name");
+  if (issue !== null && titled) {
+    slot.replaceChildren();
+    named.replaceChildren(issueNode(session, issue), text("span", ` · ${whole.slice(lead.length)}`));
+    cut(named);
+  } else {
+    slot.replaceChildren(...(issue === null ? [] : [issueNode(session, issue)]));
+    cut(named, whole);
+  }
   const estimate = agent === null && state === "running" ? estimateText(session.work) : "";
   cut(element("phase"), estimate);
   // The model and effort the session runs at (danielrispler/Falinks#517, decision 8); none for a subagent, whose transcript the studio does not read.
@@ -121,19 +133,16 @@ function showHeader(session: Session, agent: Subagent | null) {
   showJump(session);
 }
 
-// The linked issue on the header's second line: "#935", a link to its page once `gh` gave it, with its title in its hint.
-function showIssue(session: Session, agent: Subagent | null) {
-  const slot = element("issue");
-  const issue = agent === null ? session.identity.issue : null;
-  if (issue === null) return void slot.replaceChildren();
+// The session's linked issue in the header: "#935", a link to its page once `gh` gave it, with its title in its hint.
+function issueNode(session: Session, issue: number): HTMLElement {
   const title = issueTitle(session.project, issue, redrawSelected);
-  if (title === null) return void slot.replaceChildren(text("span", `#${issue}`));
+  if (title === null) return text("span", `#${issue}`);
   const link = text("a", `#${issue}`, "issue-link");
   link.setAttribute("href", title.url);
   link.setAttribute("target", "_blank");
   link.setAttribute("rel", "noreferrer");
   hint(link, `#${issue} ${title.title}, on GitHub`);
-  slot.replaceChildren(link);
+  return link;
 }
 
 // Draws the selected session again, as an answer it waited on arrived.

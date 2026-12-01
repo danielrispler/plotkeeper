@@ -149,7 +149,7 @@ export function drawPlanView(selected: Selection | null) {
   const view = element("plan-view");
   const shown = shownPlan(selected);
   if (shown === null) return drawNoPlan(view, selected);
-  leaveRoundView();
+  leaveRoundView(selected);
   view.hidden = false;
   syncDock(keyOf(shown.session.id, shown.plan));
   element("plan-link").hidden = true;

@@ -1,16 +1,20 @@
 // The planning view (spec #967, "The rail (page)"; ticket #978): the round of questions a planning or triage turn's reply asks Daniel,
-// extracted by the server (`rounds`), opens in the plan view's place (#899) and reuses its parts: "Back to the story", the stepper with one
-// number per question (the agent's label, or its position), the step, one D2 block per question, and the bar, whose buttons answer the
-// whole round from any step. It opens as a waiting plan does (Q35): at once when the rail is in Decision mode or the round was there when
-// the session was selected, else under the hold as the dock's row "N questions waiting: open the planning view". While the round is being
-// read the step is the agent's message folded by its own headings; a failed read shows the message and why. The reply is the server's
-// (`round_reply`), asked again with each change of the form, so the clipboard write happens inside the click, on the copy button's path.
+// extracted by the server (`rounds`), shows in the plan view's place (#899). It shows as a waiting plan does (Q35): at once when the rail
+// is in Decision mode or the round was there when the session was selected, else under the hold as the dock's row "N questions waiting:
+// open the planning view". There it is the minimized view (spec #998, ticket #1005): one line per question with its current answer, and the
+// footer, which answers the whole round. Only Daniel opens it full size, a modal dialog over the map (⤢, a line, the dock's row, a press
+// on its session: its row or Needs you, the top bar's Needs you), which reuses the plan view's parts: the stepper with one number per
+// question (the agent's label, or its position), the step, card B per question, and the footer; Esc or a click outside closes it to the
+// minimized view. While the round is being read the panel shows the agent's message folded by its own headings; a failed read shows the
+// message and why. The reply is the server's (`round_reply`), asked again with each change of the form, so the clipboard write happens
+// inside the click, on the copy button's path.
 
 import { releaseMode, shownHold } from "./banner.js";
 import { copyText } from "./copy-button.js";
-import { availability, element, failure, glyphOnly, hint, invoke, isUnavailable, keyed, pressable, prose, text } from "./dom.js";
+import { availability, cut, element, failure, glyphOnly, hint, invoke, isUnavailable, keyed, logLine, messageOf, pressable, prose, text } from "./dom.js";
 import { jump, jumpLabel, jumpReason } from "./jump.js";
-import { rendered } from "./markdown.js";
+import { sessionName } from "./list-model.js";
+import { rendered, renderedInline } from "./markdown.js";
 import { studio } from "./state.js";
 import type { Hold } from "./banner.js";
 import type { Round, RoundPick, RoundQuestion, SendGuard, Selection, Session } from "./types.js";
@@ -30,6 +34,7 @@ export function askRounds(session: string, arrived: () => void, selected = false
       fresh.add(session);
       if (known && JSON.stringify(given) === JSON.stringify(rounds.get(session))) return;
       rounds.set(session, given);
+      carryJoins(given);
       arrived();
     })
     .catch(failure("rounds"));
@@ -60,7 +65,8 @@ const keyOf = (round: Pick<Round, "session_id" | "turn">) => `${round.session_id
 // option whose trade-off is open, whether "write my own" is open and what it holds; the step on screen; whether "why?" is open; the
 // reply the server made of the picks last asked, and those picks.
 type Answer = { pick: RoundPick | null; open: number | null; writing: boolean; text: string };
-type Form = { answers: Answer[]; step: number; why: boolean; reply: string | null; asked: string; sending: boolean; copied: boolean; guard: SendGuard | null };
+// `error`: the last failed send, copy or reply, shown on the footer's status line until the next one is tried.
+type Form = { answers: Answer[]; step: number; why: boolean; reply: string | null; asked: string; sending: boolean; copied: boolean; guard: SendGuard | null; error: string | null };
 const forms = new Map<string, Form>();
 // The rounds Daniel went back to the story from, the one the dock's row opened last, the ones the page sent, and the one the view shows.
 const back = new Set<string>();
@@ -71,13 +77,103 @@ let showing: string | null = null;
 let seenHold: Hold | null = null;
 let atSelection: string | null = null;
 let heldWithRounds = false;
-// What the view drew last, so a draw that changes nothing keeps its nodes, the focus and a typed answer.
+// The round open full size, by key: only Daniel opens it, and it stays open through every redraw until he closes it, sends, or the round
+// leaves the view. `wanted`: the session Daniel pressed (its row, its Needs you, the top bar's Needs you), whose open round opens full size
+// once its rounds are known; settled then, or dropped once another session shows with no press waiting.
+let full: string | null = null;
+let wanted: string | null = null;
+// What the panel and the full-size view drew last, so a draw that changes nothing keeps their nodes, the focus and a typed answer.
 let drawn = "";
+let drawnFull = "";
 let redraw = () => {};
 
-/** Starts the planning view: `again` draws the selected session again (the story, its dock and this view). */
+// The full-size view's `<dialog>` (`index.html`), modal over the map.
+const dialogOf = () => element("round-full") as HTMLDialogElement;
+
+/** Starts the planning view: `again` draws the selected session again (the story, its dock and this view). The full-size view's close,
+ * by Esc, a click outside or ⤡, is bound here once, so no redraw binds it again. */
 export function startRounds(again: () => void) {
   redraw = again;
+  const dialog = dialogOf();
+  dialog.addEventListener("close", closed);
+  lightDismiss(dialog);
+}
+
+// Daniel closed the full-size view: the minimized view is back, the focus on the line of the question it showed, since the control that
+// opened it may have been drawn again since. A close the view made itself (`shut`) has already let go of it.
+function closed() {
+  const dialog = dialogOf();
+  if (dialog.open || full === null) return;
+  const step = forms.get(full)?.step ?? 0;
+  full = null;
+  drawnFull = "";
+  dialog.replaceChildren();
+  redraw();
+  const away = document.activeElement === null || document.activeElement === document.body;
+  if (away) element("plan-view").querySelector<HTMLElement>(`[data-key="round-line-${step}"]`)?.focus({ preventScroll: true });
+}
+
+// The view lets go of the full-size view: the round left, or another took it.
+function shut(dialog: HTMLDialogElement) {
+  full = null;
+  drawnFull = "";
+  if (dialog.open) dialog.close();
+  dialog.replaceChildren();
+}
+
+// A press and a release both outside the dialog close it, where the browser lacks `closedby` (Safari); `closedby="any"` does it elsewhere.
+function lightDismiss(dialog: HTMLDialogElement) {
+  if (typeof HTMLDialogElement === "undefined" || "closedBy" in HTMLDialogElement.prototype) return;
+  const outside = (event: PointerEvent) => {
+    const box = dialog.getBoundingClientRect();
+    return event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom;
+  };
+  let pressed = false;
+  dialog.addEventListener("pointerdown", (event) => {
+    pressed = outside(event);
+  });
+  dialog.addEventListener("pointerup", (event) => {
+    if (pressed && outside(event)) dialog.close();
+    pressed = false;
+  });
+}
+
+/** Daniel pressed session `id` (its row, its Needs you, the top bar's Needs you): its open round opens full size once its rounds are known,
+ * even under the rail's Context mode, as the dock's row opens it. With no open round the press asks nothing more. */
+export function wantRoundFull(id: string) {
+  wanted = id;
+}
+
+// Settles Daniel's press on `wanted` on the first draw of that session once its rounds are known: its open round opens full size, else
+// nothing does. A draw of another session with no press waiting drops it, so no round opens full size later by itself (user story 16).
+function settleWanted(selected: Selection | null) {
+  if (wanted === null) return;
+  const session = selected?.agent === null ? selected.session : null;
+  if (session?.id !== wanted) {
+    if (studio.pending === null) wanted = null;
+    return;
+  }
+  if (!roundsKnown(session.id)) return;
+  wanted = null;
+  const live = liveRound(session);
+  if (live?.status === "open" && live.questions.length > 0) openFromSession(live);
+}
+
+// Opens `round` full size from its session (the dock's row, a press on the session): shown in the panel though Daniel went back to the
+// story from it or Context mode holds it, which the act releases.
+function openFromSession(round: Round) {
+  const key = keyOf(round);
+  back.delete(key);
+  preferred = key;
+  if (round.questions.length > 0) full = key;
+  releaseMode();
+}
+
+// Opens `round` full size at question `step`.
+function openFull(round: Round, form: Form, step: number) {
+  form.step = step;
+  full = keyOf(round);
+  redraw();
 }
 
 // The round's form, made when the view first draws the round; a round drawn while it was read gains its questions' answers once they come.
@@ -85,19 +181,73 @@ const formOf = (round: Round): Form => {
   const key = keyOf(round);
   let form = forms.get(key);
   if (!form) {
-    form = { answers: [], step: 0, why: false, reply: null, asked: "", sending: false, copied: false, guard: null };
+    form = { answers: [], step: 0, why: false, reply: null, asked: "", sending: false, copied: false, guard: null, error: null };
     forms.set(key, form);
   }
   while (form.answers.length < round.questions.length) form.answers.push({ pick: null, open: null, writing: false, text: "" });
   return form;
 };
 
-// The round being answered: the session's newest, from its newest turn (a later prompt ends it), while it is read, open or failed.
+// The round being answered: the session's newest while it is read, open or failed, from its newest turn (a later prompt of Daniel's ends
+// it). An open one stays live through the turns wake-ups opened after it, whose questions join it (spec #998).
 function liveRound(session: Session): Round | null {
   const round = roundsOf(session.id).at(-1);
-  const last = session.turns.at(-1)?.id ?? null;
-  if (!round || round.turn !== last || sent.has(keyOf(round))) return null;
-  return ["extracting", "open", "failed"].includes(round.status) ? round : null;
+  if (!round || sent.has(keyOf(round)) || !["extracting", "open", "failed"].includes(round.status)) return null;
+  const at = session.turns.map((turn) => turn.id).lastIndexOf(round.turn);
+  if (at < 0) return null;
+  const later = session.turns.slice(at + 1);
+  return later.length === 0 || (round.status === "open" && later.every((turn) => turn.wake_up === true)) ? round : null;
+}
+
+// A wake-up's turn joined a round into the next one (spec #998): the newer round takes the older's form and its place in the view.
+function carryJoins(given: Round[]) {
+  given.forEach((older, i) => {
+    const newer = given[i + 1];
+    if (!older.joined || newer === undefined) return;
+    const [from, to] = [keyOf(older), keyOf(newer)];
+    const form = forms.get(from);
+    if (form && !forms.has(to)) forms.set(to, carried(form, older, newer));
+    if (showing === from) showing = to;
+    if (full === from) full = to;
+    if (preferred === from) preferred = to;
+    if (atSelection === from) atSelection = to;
+    if (back.has(from)) back.add(to);
+  });
+}
+
+// Whether two questions are one, as the server joins them (`repeats`): the same label, or the same text with case and markdown set aside.
+const labelKey = (question: RoundQuestion) => (question.label ?? "").trim().replace(/[.:]+$/, "").toLowerCase();
+const sameQuestion = (a: RoundQuestion, b: RoundQuestion) => (labelKey(a) !== "" && labelKey(a) === labelKey(b)) || bare(a.question) === bare(b.question);
+
+// `text` lower-cased as the server's `bare` makes it: each line's list, heading or quote marker removed, then every markdown mark (`*`, `_`,
+// a backtick, a table's `|`) and all whitespace.
+function bare(text: string): string {
+  const marker = (line: string) => {
+    const head = line.trimStart().replace(/^[#>]+/, "").trimStart();
+    const rest = /^(?:[-*+]|\d+[.)])(\s[\s\S]*)$/.exec(head)?.[1];
+    return rest ?? head;
+  };
+  return text.split("\n").map(marker).join("").replace(/[\s*_`|]/g, "").toLowerCase();
+}
+
+// `form` of round `older` as `newer`'s: each question's answer by its label or text; an option pick, or a pick of the recommendation, by
+// the name of the option it answered, and a pick of a recommendation no option held while the agent's words are the same; back to
+// untouched when they are gone (the server's `carried` is the same). The send guard is asked again.
+function carried(form: Form, older: Round, newer: Round): Form {
+  const answers = newer.questions.map((question): Answer => {
+    const at = older.questions.findIndex((was) => sameQuestion(was, question));
+    const answer = form.answers[at];
+    const was = older.questions[at];
+    if (answer === undefined || was === undefined) return { pick: null, open: null, writing: false, text: "" };
+    const picked = answer.pick;
+    if (picked?.kind !== "option" && picked?.kind !== "recommended") return { ...answer, open: null };
+    const words = pickWords(was, picked);
+    const option = question.options.findIndex((one) => one.name === words);
+    const same = picked.kind === "recommended" && option < 0 && pickWords(question, picked) === words;
+    const pick: RoundPick | null = same ? picked : option < 0 ? null : option === question.recommended ? { kind: "recommended" } : { kind: "option", option };
+    return { ...answer, open: null, pick };
+  });
+  return { ...form, answers, reply: null, asked: "", sending: false, guard: null, error: null };
 }
 
 // The round the view shows for `selected`: the live one, unless Daniel went back to the story from it, or the rail's Context mode is held
@@ -139,10 +289,9 @@ export function roundRows(session: Session): HTMLElement[] {
   const words =
     round.status === "open" ? `${n} ${n === 1 ? "question" : "questions"} waiting: open the planning view` : round.status === "extracting" ? "Reading the questions: open the planning view" : "The questions couldn't be read: open the planning view";
   const row = pressable(text("button", words, "plan-row round-row"), null, () => {
-    back.delete(key);
-    preferred = key;
-    // Opening it is an act in the view: the rail's mode is decided again.
-    releaseMode();
+    // The row opens the round full size; one still read shows in the panel. Opening it is an act in the view: the rail's mode is decided
+    // again.
+    openFromSession(round);
     redraw();
   });
   row.dataset.plan = key;
@@ -155,9 +304,12 @@ export const roundRowState = (session: Session): string => {
   return round === null ? "" : `${keyOf(round)} ${round.status} ${round.questions.length}`;
 };
 
-/** The view forgets what it drew: the plan view took it. */
-export function leaveRoundView() {
+/** The view forgets what it drew, and the minimized view's layout: the plan view took it, which answers a press on the session it shows. */
+export function leaveRoundView(selected: Selection | null) {
   drawn = "";
+  element("plan-view").classList.remove("round-mini");
+  shut(dialogOf());
+  if (wanted !== null && wanted === selected?.session.id) wanted = null;
 }
 
 // ---- The form's answers
@@ -168,20 +320,18 @@ function numberOf(question: RoundQuestion, i: number): string {
   return label && label.length <= 3 ? label : String(i + 1);
 }
 
-/** An option row: its name and hint, the agent's words it quotes, the pick it makes, and whether it is the agent's recommendation. */
-type Row = { name: string; hint: string; quote: string; pick: RoundPick; recommended: boolean };
-const cut = (words: string[], n: number) => words.slice(0, n).join(" ") + (words.length > n ? "…" : "");
-/** The question's rows: its options, the recommended one marked; a recommendation no option holds is a row of its own, first. */
+/** An option column: its name, what it does, what happens in the example, the agent's words it quotes, the pick it makes, and whether it is
+ * the agent's recommendation. */
+type Row = { name: string; hint: string; outcome: string; quote: string; pick: RoundPick; recommended: boolean };
+/** The question's rows: one per option, the recommended one marked. A recommendation no option holds is no row (see `unmatched`). */
 function rowsOf(question: RoundQuestion): Row[] {
   const recommended = question.recommended ?? -1;
-  const rows = question.options.map(
-    (option, i): Row => ({ ...option, pick: i === recommended ? { kind: "recommended" } : { kind: "option", option: i }, recommended: i === recommended }),
+  return question.options.map(
+    (option, i): Row => ({ ...option, outcome: option.outcome ?? "", pick: i === recommended ? { kind: "recommended" } : { kind: "option", option: i }, recommended: i === recommended }),
   );
-  const said = question.recommendation;
-  if (said === null || recommended >= 0) return rows;
-  const words = said.replace(/[*_`]/g, "").split(/\s+/).filter(Boolean);
-  return [{ name: cut(words, 4), hint: words.length > 4 ? cut(words.slice(4), 5) : "", quote: said, pick: { kind: "recommended" }, recommended: true }, ...rows];
 }
+/** The agent's recommendation when no option holds it: shown as one line of its own, with its own Pick. */
+const unmatched = (question: RoundQuestion): string | null => (question.recommended === null || question.recommended < 0 ? question.recommendation : null);
 
 // What question `i` answers as the form stands: the terminal's own (skipped here), Daniel's pick, else the default: the recommendation,
 // or skipped when there is none. "Write my own" with nothing written is skipped.
@@ -231,12 +381,17 @@ const inHerdr = (session: Session) => Boolean(session.terminal?.herdr);
 
 /**
  * Draws the planning view into the plan view's element for `selected`, when it has a round to show, and says which (its key, which the
- * dock hides the row of); null leaves the element to the caller. It is drawn again only when what it shows changed.
+ * dock hides the row of); null leaves the element to the caller. The panel shows the minimized view of a round with questions, else the
+ * message while it is read; the full-size view shows over the map while Daniel has it open. Each is drawn again only when what it shows
+ * changed, and a redraw never closes the full-size view.
  */
 export function drawRoundView(selected: Selection | null): string | null {
+  settleWanted(selected);
   const round = shownRound(selected);
+  const dialog = dialogOf();
   if (round === null || selected === null) {
     drawn = "";
+    shut(dialog);
     return null;
   }
   const session = selected.session;
@@ -246,29 +401,103 @@ export function drawRoundView(selected: Selection | null): string | null {
     askReply(round, form);
     askGuard(round, form, session);
   }
+  const asks = round.questions.length > 0;
+  if (full !== null && (full !== key || !asks)) shut(dialog);
   const message = session.transcript.responses.at(-1) ?? "";
   const copied = form.copied || round.copied !== null;
-  const signature = JSON.stringify([key, round, form.answers, form.step, form.why, form.sending, copied, form.guard, message, session.terminal, round.status === "open" ? null : message]);
+  const state = JSON.stringify([key, round, form.answers, form.step, form.why, form.sending, form.error, copied, form.guard, message, session.terminal, sessionName(session), session.work.planning]);
   const view = element("plan-view");
   view.setAttribute("aria-label", "Questions");
-  if (signature === drawn) return key;
-  drawn = signature;
+  view.classList.toggle("round-mini", asks);
+  if (state !== drawn) {
+    drawn = state;
+    swap(view, asks ? miniOf(round, form, session, copied) : [toStoryOf(key, round), bodyOf(round, form, session, message), barOf(round, form, session, copied)]);
+  }
+  if (full === key) {
+    if (state !== drawnFull) {
+      drawnFull = state;
+      swap(dialog, [fullHeadOf(round, session), bodyOf(round, form, session, message), barOf(round, form, session, copied)]);
+    }
+    if (!dialog.open) dialog.showModal();
+  }
+  return key;
+}
+
+// Puts `nodes` in `host` in place of what it held; the focus, and a typed answer's caret, stay on the control that had them.
+function swap(host: HTMLElement, nodes: HTMLElement[]) {
+  const active = host.contains(document.activeElement) ? (document.activeElement as HTMLElement | null) : null;
+  const focused = active?.getAttribute("data-key") ?? null;
+  const field = active?.tagName === "TEXTAREA" ? (active as HTMLTextAreaElement) : null;
+  const caret = field ? ([field.selectionStart, field.selectionEnd] as const) : null;
+  host.replaceChildren(...nodes);
+  const again = focused === null ? null : ([...host.querySelectorAll<HTMLElement>("[data-key]")].find((node) => node.getAttribute("data-key") === focused) ?? null);
+  again?.focus({ preventScroll: true });
+  if (caret && again?.tagName === "TEXTAREA") (again as HTMLTextAreaElement).setSelectionRange(caret[0], caret[1]);
+}
+
+// "Back to the story": the round waits in the dock.
+function toStoryOf(key: string, round: Round): HTMLElement {
   const toStory = pressable(text("button", "Back to the story", "plan-back small quiet"), null, () => {
     back.add(key);
     showing = null;
     redraw();
   });
-  hint(toStory, round.status === "answered" || round.status === "closed" ? "Show the session's story" : "Show the session's story; the questions wait in the dock");
-  // The focus, and a typed answer's caret, stay on the control that had them.
-  const active = view.contains(document.activeElement) ? (document.activeElement as HTMLElement | null) : null;
-  const focused = active?.getAttribute("data-key") ?? null;
-  const field = active?.tagName === "TEXTAREA" ? (active as HTMLTextAreaElement) : null;
-  const caret = field ? ([field.selectionStart, field.selectionEnd] as const) : null;
-  view.replaceChildren(toStory, bodyOf(round, form, session, message), barOf(round, form, session, copied));
-  const again = focused === null ? null : ([...view.querySelectorAll<HTMLElement>("[data-key]")].find((node) => node.getAttribute("data-key") === focused) ?? null);
-  again?.focus({ preventScroll: true });
-  if (caret && again?.tagName === "TEXTAREA") (again as HTMLTextAreaElement).setSelectionRange(caret[0], caret[1]);
-  return key;
+  return hint(toStory, round.status === "answered" || round.status === "closed" ? "Show the session's story" : "Show the session's story; the questions wait in the dock");
+}
+
+// The minimized view (prototype panel 3): "Back to the story" and ⤢ on one line, then one line per question (its number, its title, its
+// current answer, ★ on a recommendation Daniel hasn't touched), each opening the round full size at its question, then the footer. It is as
+// tall as what it holds, so it never scrolls.
+function miniOf(round: Round, form: Form, session: Session, copied: boolean): HTMLElement[] {
+  const key = keyOf(round);
+  const open = round.status === "open";
+  const n = round.questions.length;
+  const head = text("div", "", "round-mini-head");
+  const expand = keyed(pressable(text("button", "⤢", "round-expand quiet"), null, () => openFull(round, form, form.step)), "round-expand");
+  expand.setAttribute("aria-label", "Open the questions full size");
+  head.append(toStoryOf(key, round), text("p", `${n} ${n === 1 ? "question" : "questions"}${open ? " · ★ the agent's pick" : ""}`, "round-mini-count"), hint(expand, "Answer the questions in a large view over the map (Esc goes back)"));
+  const list = text("ol", "", "round-lines");
+  list.setAttribute("aria-label", "Questions");
+  list.append(
+    ...round.questions.map((question, i) => {
+      const [answer, star, mine] = lineAnswer(round, form, question, i);
+      const title = question.title?.trim() || question.question;
+      const line = keyed(pressable(text("button", "", `round-line${mine ? " mine" : ""}`), null, () => openFull(round, form, i)), `round-line-${i}`);
+      const said = text("span", "", "round-line-answer");
+      said.append(cut(text("span", answer, "round-line-said")), ...(star ? [glyphOnly(" ★", "round-star")] : []));
+      line.append(text("span", numberOf(question, i), "round-line-n"), cut(renderedInline("span", title, "round-line-title")), said);
+      line.setAttribute("aria-label", `${labelOf(question, i)} ${title}: ${answer}${star ? " (the agent's pick)" : ""}`);
+      const item = document.createElement("li");
+      item.append(hint(line, "Open this question full size"));
+      return item;
+    }),
+  );
+  return [head, list, barOf(round, form, session, copied)];
+}
+
+// A minimized line's answer: its words, whether it is a recommendation Daniel hasn't touched (★), and whether it is his own.
+function lineAnswer(round: Round, form: Form, question: RoundQuestion, i: number): [string, boolean, boolean] {
+  if (round.status !== "open") return [round.answer?.raw != null ? "Typed in the terminal" : (pickWords(question, answeredPick(round, i)) ?? "Not answered"), false, false];
+  if (question.terminal) return ["In the terminal", false, false];
+  const answer = form.answers[i] ?? { pick: null, open: null, writing: false, text: "" };
+  const pick = pickOf(question, answer);
+  if (pick.kind === "skipped") return [answer.pick?.kind === "skipped" ? "Skipped" : "No answer", false, answer.pick !== null];
+  const words = (pickWords(question, pick) ?? "").split("\n")[0] ?? "";
+  return [words, answer.pick === null && pick.kind === "recommended", answer.pick !== null];
+}
+
+// The full-size view's head: the session's name, which holds its issue once, its planning state and how many questions, and ⤡, which
+// closes it to the minimized view.
+function fullHeadOf(round: Round, session: Session): HTMLElement {
+  const head = text("header", "", "round-full-head");
+  const titles = text("div", "", "round-full-titles");
+  const title = cut(text("h2", sessionName(session), "round-full-title"));
+  const n = round.questions.length;
+  titles.append(title, text("p", [session.work.planning, `${n} ${n === 1 ? "question" : "questions"}`].filter(Boolean).join(" · "), "round-full-meta"));
+  const shrink = keyed(pressable(text("button", "⤡", "round-shrink quiet"), null, () => dialogOf().close()), "round-shrink");
+  shrink.setAttribute("aria-label", "Minimize the questions");
+  head.append(titles, hint(shrink, "Back to one line per question in the panel (Esc, or a click outside)"));
+  return head;
 }
 
 // The view's body: the stepper and the step for a round with questions; the message, by its headings, while it is read or once it failed.
@@ -321,13 +550,22 @@ function stepOf(round: Round, form: Form, session: Session, message: string): HT
   const question = round.questions[i] as RoundQuestion;
   const answer = form.answers[i] as Answer;
   const open = round.status === "open";
-  const node = text("article", "", "plan-step round-step");
+  const node = keyed(text("article", "", "plan-step round-step"), "round-step");
+  // The full-size view opens with the focus on the question, which reads it, not on a control whose hint would cover the head.
+  node.tabIndex = -1;
+  node.autofocus = true;
   const tags = text("p", "", "plan-tags");
   tags.append(text("span", `Question ${i + 1} of ${round.questions.length}`), ...(session.work.planning ? [text("span", session.work.planning, "tag")] : []));
   if (question.label) tags.append(text("span", question.label, "tag"));
-  const title = prose("h2", question.question);
-  title.className = "plan-title";
-  node.append(tags, title);
+  if (question.kind) tags.append(text("span", kinds[question.kind] ?? question.kind, "tag kind"));
+  if (question.added) tags.append(text("span", "new", "tag new"));
+  node.append(tags, renderedInline("h2", question.title?.trim() || question.question, "plan-title"));
+  if (open && question.dilemma) node.append(text("p", question.dilemma, "round-dilemma"));
+  if (open && question.example) {
+    const example = text("p", "", "round-example");
+    example.append(text("b", "Example:"), ` ${question.example}`);
+    node.append(example);
+  }
   if (round.status === "answered" || round.status === "closed") {
     node.append(answeredElement(round, i));
     node.append(movesOf(round, form));
@@ -341,6 +579,10 @@ function stepOf(round: Round, form: Form, session: Session, message: string): HT
     const pick = pickOf(question, answer);
     const rows = rowsOf(question);
     if (rows.length) node.append(rowsElement(form, i, rows, pick));
+    const said = unmatched(question);
+    if (said !== null) node.append(unmatchedElement(form, i, said, pick));
+    const reason = whyLine(question);
+    if (reason) node.append(reason);
     if (question.dropped) node.append(text("p", `${question.dropped} ${question.dropped === 1 ? "option" : "options"} couldn't be checked against the message and ${question.dropped === 1 ? "is" : "are"} left out.`, "plan-lead"));
     if (answer.writing || answer.pick?.kind === "own") node.append(ownField(form, i, labelOf(question, i)));
     if (answer.pick?.kind === "skipped") node.append(text("p", "Skipped: left out of the reply, so the agent asks again.", "plan-lead"));
@@ -366,8 +608,11 @@ function noticeOf(round: Round): HTMLElement | null {
   return text("p", `${parts.join("; ") || "Part of the round couldn't be checked"}.${off}`.replace(/^./, (c) => c.toUpperCase()), "round-notice");
 }
 
-// The option rows: each a dot, its name and the "recommended" pill, its hint, and a + that opens its trade-off, quoted from the agent.
-// The pick the form answers with is on; the untouched default reads apart from a row Daniel picked or confirmed (Q5).
+const kinds: Record<string, string> = { product: "Product", ux: "UX/UI", workflow: "Workflow", technical: "Technical", docs: "Docs", scope: "Scope" };
+
+// The options, side by side (prototype card B): each a column with its name and the "recommended" pill, what it does, "In the example" with
+// its outcome, Pick, and a + that opens its trade-off, quoted from the agent, under the column. The pick the form answers with is on; the
+// untouched default reads apart from a column Daniel picked or confirmed (Q5).
 function rowsElement(form: Form, i: number, rows: Row[], pick: RoundPick): HTMLElement {
   const answer = form.answers[i] as Answer;
   const list = text("ul", "", "round-rows");
@@ -377,14 +622,17 @@ function rowsElement(form: Form, i: number, rows: Row[], pick: RoundPick): HTMLE
       const on = samePick(row.pick, pick);
       const mine = on && answer.pick !== null;
       const item = text("li", "", ["round-option", on ? "on" : "", mine ? "mine" : on ? "default" : ""].filter(Boolean).join(" "));
-      const main = keyed(pressable(text("button", "", "round-pick"), on, () => {
-        form.answers[i] = { ...answer, pick: row.pick, writing: false, text: "" };
-        redraw();
-      }), `round-pick-${i}-${n}`);
       const name = text("span", "", "round-name");
       name.append(text("span", row.name, "nm"), ...(row.recommended ? [text("span", "recommended", "round-pill")] : []));
-      main.append(glyphOnly("", "round-dot"), name, ...(row.hint ? [text("span", row.hint, "round-hint")] : []));
-      hint(main, on && !mine ? "Pre-selected: the agent's recommendation. Pick it to confirm it" : "Answer with this option");
+      item.append(name);
+      if (row.hint) item.append(text("span", row.hint, "round-hint"));
+      if (row.outcome) {
+        const outcome = text("span", "", "round-outcome");
+        outcome.append(text("span", "In the example", "round-lead"), row.outcome);
+        item.append(outcome);
+      }
+      const foot = text("span", "", "round-foot");
+      foot.append(pickButton(form, i, `round-pick-${i}-${n}`, row.pick, on, mine, `Answer with ${row.name}`));
       const more = keyed(pressable(text("button", answer.open === n ? "−" : "+", "round-more"), null, () => {
         form.answers[i] = { ...answer, open: answer.open === n ? null : n };
         redraw();
@@ -392,15 +640,43 @@ function rowsElement(form: Form, i: number, rows: Row[], pick: RoundPick): HTMLE
       more.setAttribute("aria-expanded", String(answer.open === n));
       more.setAttribute("aria-label", `The trade-off of ${row.name}`);
       hint(more, "Read this option in the agent's words");
-      item.append(main, more);
-      if (answer.open === n) {
-        const quote = rendered("blockquote", row.quote, "round-quote");
-        item.append(quote);
-      }
+      foot.append(more);
+      item.append(foot);
+      if (answer.open === n) item.append(rendered("blockquote", row.quote, "round-quote"));
       return item;
     }),
   );
   return list;
+}
+
+// A Pick button: it answers with `pick`, and reads "Picked" once it is Daniel's own answer.
+function pickButton(form: Form, i: number, key: string, pick: RoundPick, on: boolean, mine: boolean, hover: string): HTMLElement {
+  const button = keyed(pressable(text("button", mine ? "Picked" : "Pick", "round-pick"), on, () => {
+    form.answers[i] = { ...(form.answers[i] as Answer), pick, writing: false, text: "" };
+    redraw();
+  }), key);
+  // Each Pick says whose it is to a screen reader, which hears the columns' buttons one after another.
+  button.setAttribute("aria-label", `${mine ? "Picked" : "Pick"}: ${hover.replace(/^Answer with /, "")}`);
+  return hint(button, hover);
+}
+
+// A recommendation no option holds: "Agent recommends: …" in full on one line, with its own Pick (decisions comment on #998, 3).
+function unmatchedElement(form: Form, i: number, said: string, pick: RoundPick): HTMLElement {
+  const on = pick.kind === "recommended";
+  const mine = on && (form.answers[i] as Answer).pick !== null;
+  const line = text("p", "", ["round-agent-says", on ? "on" : "", mine ? "mine" : on ? "default" : ""].filter(Boolean).join(" "));
+  const words = renderedInline("span", said, "round-said");
+  words.prepend(text("b", "Agent recommends: "));
+  line.append(words, pickButton(form, i, `round-pick-${i}-agent`, { kind: "recommended" }, on, mine, "Answer with the agent's recommendation"));
+  return line;
+}
+
+// "Why <option>: <why>", the agent's reason for its recommendation, when the writer gave one and the question recommends something: an
+// option, or a recommendation no option holds ("Why: <why>").
+function whyLine(question: RoundQuestion): HTMLElement | null {
+  const named = question.options[question.recommended ?? -1]?.name;
+  if (!question.why || (named === undefined && unmatched(question) === null)) return null;
+  return text("p", `${named ? `Why ${named}` : "Why"}: ${question.why}`, "round-why-line");
 }
 
 // "Write my own": a box whose text is the answer, newlines kept.
@@ -417,7 +693,7 @@ function ownField(form: Form, i: number, label: string): HTMLElement {
     const now = form.answers[i] as Answer;
     form.answers[i] = { ...now, text: field.value, writing: true, pick: field.value.trim() ? { kind: "own", text: field.value } : null };
     // The stepper's ring follows without drawing the box again, which keeps the caret; the reply is asked for again.
-    element("plan-view").querySelector(".plan-steps")?.children[i]?.classList.toggle("answered", field.value.trim() !== "");
+    dialogOf().querySelector(".plan-steps")?.children[i]?.classList.toggle("answered", field.value.trim() !== "");
     const round = roundsOf(studio.selection?.session.id ?? "").find((one) => forms.get(keyOf(one)) === form);
     if (round) askReply(round, form);
   });
@@ -496,8 +772,20 @@ function barOf(round: Round, form: Form, session: Session, copied: boolean): HTM
     bar.append(statusOf("Answer in the terminal"), ...jumpButtons(session));
     return bar;
   }
-  bar.append(statusOf(form.sending ? "Sending…" : copied ? "Copied: paste it in the terminal" : "Waiting for your answers"), ...answersOf(round, form, session));
+  bar.append(statusOf(statusWords(round, form, session, copied)), answersOf(round, form, session));
   return bar;
+}
+
+// The footer's one status line: the last failed send, copy or reply, then what is under way, why Send is off or why there is no Jump,
+// else how many questions Daniel answered himself.
+function statusWords(round: Round, form: Form, session: Session, copied: boolean): string {
+  if (form.error !== null) return form.error;
+  if (form.sending) return "Sending…";
+  if (copied) return "Copied: paste it in the terminal";
+  if (inHerdr(session) && form.guard?.passes !== true) return `Send is off: ${form.guard?.reason ?? "the terminal isn't checked yet"}`;
+  if (!inHerdr(session) && jumpLabel(session.terminal) === null) return `No Jump: ${jumpReason()}`;
+  const picked = round.questions.filter((_, i) => !untouched(form, i)).length;
+  return picked === 0 ? "Waiting for your answers" : `${picked} of ${round.questions.length} answered`;
 }
 
 const statusOf = (words: string) => {
@@ -514,10 +802,10 @@ function jumpButtons(session: Session): HTMLElement[] {
   return [hint(pressable(text("button", label, "btn"), null, () => jump(session.id)), "Bring this session's terminal to the front")];
 }
 
-// The bar's answers, by where the session runs (spec #967, "Which buttons show"): in Herdr.app, Send (disabled with the guard's reason)
-// and Copy & Jump; in another terminal the Jump knows, Copy & Jump; elsewhere Copy reply, with why there is no Jump. Then Accept all,
+// The bar's answers, by where the session runs (spec #967, "Which buttons show"): in Herdr.app, Copy & Jump and Send (disabled with the
+// guard's reason, which the status line says too); in another terminal the Jump knows, Copy & Jump; elsewhere Copy reply. Then Accept all,
 // which confirms every untouched recommendation and answers as the bar's main button does; off when part of the round couldn't be read.
-function answersOf(round: Round, form: Form, session: Session): HTMLElement[] {
+function answersOf(round: Round, form: Form, session: Session): HTMLElement {
   const row = text("p", "", "answer-buttons");
   const herdr = inHerdr(session);
   const canJump = jumpLabel(session.terminal) !== null;
@@ -533,8 +821,8 @@ function answersOf(round: Round, form: Form, session: Session): HTMLElement[] {
   };
   const copy = () => copyReply(round, form, session, canJump);
   const main = () => (sendable ? send(round, form, session) : copy());
-  if (herdr) row.append(button("Send in Herdr", sendable, "Type the reply into the session's terminal in Herdr", sendable ? null : (guard?.reason ?? "Checking the terminal…"), () => send(round, form, session)));
   row.append(button(canJump ? "Copy & Jump" : "Copy reply", !sendable, canJump ? "Copy the reply and bring the session's terminal to the front" : "Copy the reply to paste in the session's terminal", null, copy));
+  if (herdr) row.append(button("Send in Herdr", sendable, "Type the reply into the session's terminal in Herdr", sendable ? null : (guard?.reason ?? "Checking the terminal…"), () => send(round, form, session)));
   row.append(
     button("Accept all", false, "Take every recommendation you haven't changed, then answer", round.accept_all ? null : "Part of the round couldn't be read: answer it in the terminal", () => {
       round.questions.forEach((question, i) => {
@@ -544,9 +832,19 @@ function answersOf(round: Round, form: Form, session: Session): HTMLElement[] {
       main();
     }),
   );
-  const why = herdr && !sendable && guard ? [text("p", `Send is off: ${guard.reason ?? "the terminal isn't checked yet"}`, "round-why")] : canJump ? [] : [text("p", `No Jump: ${jumpReason()}`, "round-why")];
-  return [row, ...why];
+  return row;
 }
+
+// A failed send, copy or reply: on the status line while the full-size view is open, as the notice line is inert behind it (still logged),
+// else on the notice line.
+const failedOn = (form: Form, command: string) => (e: unknown) => {
+  if (full === null) return failure(command, "error")(e);
+  const reason = messageOf(e);
+  form.error = `${failedWords[command] ?? "Failed"}: ${reason}`;
+  logLine("error", `${command}: ${reason}`, false);
+  redraw();
+};
+const failedWords: Record<string, string> = { round_send: "Not sent", round_reply: "Not copied", round_copied: "Not kept as copied", jump: "No Jump" };
 
 // Copy & Jump, or Copy reply: the reply held from the server goes on the clipboard inside the click, on the copy button's path, is kept
 // as the copied one (`round_copied`), and the Jump brings the terminal forward.
@@ -554,11 +852,12 @@ function copyReply(round: Round, form: Form, session: Session, andJump: boolean)
   const picks = picksOf(round, form);
   const held = form.asked === JSON.stringify(picks) ? form.reply : null;
   const copying = held === null ? invoke("round_reply", { session: round.session_id, turn: round.turn, picks, note: null }) : held;
+  form.error = null;
   if (typeof copying === "string") copyText(copying);
-  else void copying.then(copyText).catch(failure("round_reply", "error"));
-  invoke("round_copied", { session: round.session_id, turn: round.turn, picks, note: null }).catch(failure("round_copied", "error"));
+  else void copying.then(copyText).catch(failedOn(form, "round_reply"));
+  invoke("round_copied", { session: round.session_id, turn: round.turn, picks, note: null }).catch(failedOn(form, "round_copied"));
   form.copied = true;
-  if (andJump) jump(session.id);
+  if (andJump) jump(session.id, failedOn(form, "jump"));
   releaseMode();
   redraw();
 }
@@ -567,6 +866,7 @@ function copyReply(round: Round, form: Form, session: Session, andJump: boolean)
 function send(round: Round, form: Form, session: Session) {
   const picks = picksOf(round, form);
   form.sending = true;
+  form.error = null;
   redraw();
   invoke("round_send", { session: session.id, turn: round.turn, picks, note: null })
     .then(() => {
@@ -575,9 +875,9 @@ function send(round: Round, form: Form, session: Session) {
       releaseMode();
     })
     .catch((e: unknown) => {
-      failure("round_send", "error")(e);
       // The guard may have changed: it is asked again.
       form.guard = null;
+      failedOn(form, "round_send")(e);
     })
     .finally(() => {
       form.sending = false;

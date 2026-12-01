@@ -1245,10 +1245,12 @@ fn open_round(app: &App) {
                 name: (*name).into(),
                 hint: String::new(),
                 quote: String::new(),
+                ..RoundOption::default()
             })
             .collect(),
         terminal: false,
         dropped: 0,
+        ..RoundQuestion::default()
     };
     let round = Round {
         session_id: "s1".into(),
@@ -1263,6 +1265,7 @@ fn open_round(app: &App) {
         copied: None,
         copied_form: None,
         added_at: 1_793_261_200_000,
+        joined: false,
     };
     app.cards().put_round(round).unwrap();
 }

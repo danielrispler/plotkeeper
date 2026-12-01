@@ -1480,13 +1480,16 @@ impl Session {
     /// Ends its turn at `at`, with the change since the turn's base: a card on it, else on its
     /// workers' cards since its last card, or only its brief when a wake-up opened the turn.
     pub(crate) fn end_turn(&mut self, change: Option<Change>, at: u64) -> Option<Output> {
-        // A blocked command outlasts the turn it stopped: it waits on Daniel until his next prompt (#572).
-        let denied: Vec<Block> = (self.blocks.iter())
-            .filter(|w| w.cause == Cause::Denied && w.agent.is_none())
-            .cloned()
-            .collect();
+        // A blocked command outlasts the turn it stopped: it waits on Daniel until his next prompt (#572). So does a
+        // round through the turn a wake-up opened, which Daniel has not answered (spec #998).
+        let kept = |w: &Block| match w.cause {
+            Cause::Denied => w.agent.is_none(),
+            Cause::Round => self.woken,
+            _ => false,
+        };
+        let kept: Vec<Block> = self.blocks.iter().filter(|w| kept(w)).cloned().collect();
         self.unblock();
-        self.blocks.extend(denied);
+        self.blocks.extend(kept);
         self.close_spans(at);
         if let Some(turn) = self.turns.last_mut().filter(|t| t.ended_at.is_none()) {
             turn.ended_at = Some(at);
@@ -1604,6 +1607,18 @@ impl Session {
 
     pub fn needs_you(&self) -> bool {
         !self.blocks.is_empty()
+    }
+
+    /// Daniel's first prompt that the agent reads after the turn that ended at `after`: one a turn that started after it
+    /// took, or else one queued for the next turn, which starts after every ended turn (spec #998). A prompt queued
+    /// during a turn is read when the turn that takes it starts, not when it was typed.
+    pub fn daniels_prompt_after(&self, after: u64) -> Option<&Prompt> {
+        let read_at = |p: &Prompt| {
+            let turn = p.turn.and_then(|t| self.turns.get(t));
+            p.at.max(turn.map_or(0, |t| t.started_at))
+        };
+        let taken = (self.prompts.iter()).find(|p| p.sender.is_daniels() && read_at(p) > after);
+        taken.or_else(|| self.queued.iter().find(|p| p.sender.is_daniels()))
     }
 
     /// Where the call an ask written at `asked_ms` names stands, matched as `Block::asks` matches it (#892). A block
@@ -1727,10 +1742,12 @@ impl Session {
 
     /// Opens the block of the round its `StudioRound` line at `at` names (spec #967), in place of an older round's: only
     /// while turn `turn` (`RoundRequest::id`) is its latest and has ended, so a line that lands after Daniel's next prompt
-    /// opens none. Returns whether it opened one.
+    /// opens none, and while no prompt of his waits queued for the next turn, which answers it (spec #998). Returns whether
+    /// it opened one.
     pub(crate) fn ask_round(&mut self, turn: &str, at: u64) -> bool {
         let ended = self.turns.last().and_then(|t| t.ended_at);
-        if self.ended || !self.turn_ended || ended != Some(card_time(turn)) {
+        let answered = self.queued.iter().any(|p| p.sender.is_daniels());
+        if self.ended || !self.turn_ended || ended != Some(card_time(turn)) || answered {
             return false;
         }
         self.blocks.retain(|b| b.cause != Cause::Round);

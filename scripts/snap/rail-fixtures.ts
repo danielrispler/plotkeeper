@@ -4,7 +4,7 @@
 // subagents, checks, a permission mode, a model, an estimate, a brief and decision history, and a
 // Git line with several tokens. Times are relative to the moment a fixture renders.
 
-import type { Ask, ListedCheck, CheckStatus, Decision, OpenItem, Round, Session, SessionState, Subagent, Turn, TurnFile, TurnSummary } from "../../ui/types.ts";
+import type { Ask, ListedCheck, CheckStatus, Decision, OpenItem, Round, RoundQuestion, Session, SessionState, Subagent, Turn, TurnFile, TurnSummary } from "../../ui/types.ts";
 import { base, type Fixture } from "./base.ts";
 import { mapState } from "./fixtures-shared.ts";
 
@@ -459,11 +459,13 @@ const seen = (fixture: ReturnType<typeof build>) => {
 // Spec #967, ticket #977: Context mode, in place of Where we were and the folded Brief, and the header's chip and issue link. #56's issue
 // title comes from the server's `gh`; one round of the session's was answered on the page.
 const issueTitles = { __by: "issue", values: { 56: { title: "Studio: row controls, a fold toggle and a delete on each row", url: "https://github.com/danielrispler/plotkeeper/issues/56" } } };
+// The writer's own words, which a round stored before spec #998 has empty.
+const unwritten = { title: "", kind: "", dilemma: "", example: "", why: "", added: false };
 const answeredRound: Round = {
-  session_id: "s1", turn: "s1@1", added_at: Date.now() - 100 * MIN, accept_all: true, copied: null, copied_form: null, status: "answered",
+  session_id: "s1", turn: "s1@1", added_at: Date.now() - 100 * MIN, accept_all: true, copied: null, copied_form: null, status: "answered", joined: false,
   questions: [
-    { label: "Q3", question: "Should the strip draw a delete too?", recommendation: "No: the strip's rows are too narrow.", recommended: null, options: [{ name: "No delete in the strip", hint: "Rows stay 52px", quote: "No delete in the strip." }, { name: "A delete in the strip", hint: "Wider rows", quote: "A delete in the strip." }], terminal: false, dropped: 0 },
-    { label: "Q4", question: "Fold the subagents by default?", recommendation: null, recommended: null, options: [], terminal: false, dropped: 0 },
+    { label: "Q3", question: "Should the strip draw a delete too?", recommendation: "No: the strip's rows are too narrow.", recommended: null, options: [{ name: "No delete in the strip", hint: "Rows stay 52px", quote: "No delete in the strip.", outcome: "" }, { name: "A delete in the strip", hint: "Wider rows", quote: "A delete in the strip.", outcome: "" }], terminal: false, dropped: 0, ...unwritten },
+    { label: "Q4", question: "Fold the subagents by default?", recommendation: null, recommended: null, options: [], terminal: false, dropped: 0, ...unwritten },
   ],
   answer: { source: "form", picks: [{ kind: "recommended" }, { kind: "own", text: "Only past the third subagent." }], raw: null, note: null },
 };
@@ -482,7 +484,8 @@ const contextChecks = `
   if (context.scrollWidth > context.clientWidth + 1) log("snap:fail Context mode scrolls sideways");
   const said = (cls) => context.querySelector(":scope > ." + cls)?.textContent ?? null;
   const fold = context.querySelector(".context-fold");
-  const link = document.querySelector("#issue a");`;
+  // The issue shows once (spec #998): in the title when the name leads with "#N · ", else on line 2.
+  const link = document.querySelector("#session-name a") ?? document.querySelector("#issue a");`;
 const contextIdleScript = `${contextChecks}
   if (!said("context-goal")?.startsWith("Goal Give each session row")) log("snap:fail the Goal reads " + said("context-goal"));
   if (!said("context-now")?.startsWith("Now: Fixed the two failures")) log("snap:fail Now reads " + said("context-now"));
@@ -491,6 +494,7 @@ const contextIdleScript = `${contextChecks}
   // Started as /implement, now in triage: the chip says triage (Q41).
   if (document.getElementById("chip").textContent !== "triage") log("snap:fail the chip reads " + document.getElementById("chip").textContent);
   if (link?.textContent !== "#56" || link.href !== "https://github.com/danielrispler/plotkeeper/issues/56") log("snap:fail the issue link is " + link?.outerHTML);
+  if (!link.closest("#session-name") || document.getElementById("issue").textContent !== "") log("snap:fail the issue does not show once, in the title: " + document.getElementById("issue").outerHTML);
   const summary = fold.querySelector("summary");
   if (summary.textContent !== "4 decided · 19 facts · #56") log("snap:fail the fold reads " + summary.textContent);
   summary.click();
@@ -632,27 +636,112 @@ const roundChecks = `
   if (view.getAttribute("aria-label") !== "Questions") log("snap:fail the view is labelled " + view.getAttribute("aria-label"));
   if (view.scrollWidth > view.clientWidth + 1) log("snap:fail the planning view scrolls sideways: " + view.scrollWidth + " > " + view.clientWidth);
   const bar = () => [...view.querySelectorAll(".plan-bar .answer-buttons button")].map((b) => b.textContent + (b.getAttribute("aria-disabled") === "true" ? " (off)" : "") + (b.classList.contains("primary") ? " (main)" : ""));
-  const said = (selector) => view.querySelector(selector)?.textContent ?? null;`;
-// The two-question round on step 2: step 1 answered by a pick and ringed, the default of step 2 dashed, a row's + open, the bar's one Send.
-const roundStepScript = `${roundChecks}
-  const numbers = () => [...view.querySelectorAll(".plan-steps button")];
-  if (numbers().map((b) => b.textContent).join() !== "8,9") log("snap:fail the stepper holds " + numbers().map((b) => b.textContent).join());
-  view.querySelectorAll(".round-pick")[1].click();
+  const said = (selector) => view.querySelector(selector)?.textContent ?? null;
+  const status = () => said(".plan-bar .plan-status");
+  const dialog = document.getElementById("round-full");`;
+// The round opened full size with ⤢ (spec #998, ticket #1005): the card's checks read the modal dialog from then on.
+const fullChecks = `${roundChecks}
+  view.querySelector(".round-expand").click();
+  await wait(200);
+  const card = dialog;
+  if (!card.matches(":modal")) log("snap:fail ⤢ did not open the full-size view");
+  if (card.scrollWidth > card.clientWidth + 1) log("snap:fail the full-size view scrolls sideways: " + card.scrollWidth + " > " + card.clientWidth);
+  const inCard = (selector) => card.querySelector(selector)?.textContent ?? null;`;
+// Spec #998, ticket #1004: card B, "side by side". Four questions with the writer's own words, the fourth added by a wake-up turn.
+const written = (fields: Partial<RoundQuestion> & Pick<RoundQuestion, "label" | "question" | "options">): RoundQuestion =>
+  ({ recommendation: null, recommended: null, terminal: false, dropped: 0, ...unwritten, ...fields }) as RoundQuestion;
+const cardRound = (fields: Partial<Round> = {}): Round =>
+  grillRound({
+    questions: [
+      written({
+        label: "Q8", question: "Should the strip's rows get a delete too?", title: "A delete in the strip", kind: "ux", recommendation: "(a), the strip stays narrow.", recommended: 0,
+        dilemma: "The strip's rows are 52px; a delete button would make them wider.", example: "Daniel deletes a finished session straight from the strip.",
+        why: "Rows keep their size, and the list already deletes.",
+        options: [
+          { name: "No delete", hint: "Only the list deletes", outcome: "He opens the list and deletes it there.", quote: "(a) No delete in the strip. The strip's rows stay 52px and only the list deletes." },
+          { name: "Delete in strip", hint: "Rows widen to 72px", outcome: "One click deletes it, but fewer rows fit.", quote: "(b) A delete in the strip. Rows widen to 72px, so fewer fit." },
+        ],
+      }),
+      written({
+        label: "Q9", question: "Should a **delete** ask first?", title: "Does a **delete** ask first?", kind: "workflow", recommendation: "(b), an undo toast, since a dialog slows every delete.", recommended: 1,
+        dilemma: "A delete cannot be taken back once it is done.", example: "Daniel deletes the wrong session by mistake.",
+        why: "A dialog slows every delete; an undo costs nothing when he is right.",
+        options: [
+          { name: "Ask every time", hint: "A dialog names the session", outcome: "A dialog stops him; he cancels.", quote: "(a) Ask every time. A dialog names the session." },
+          { name: "Undo instead", hint: "A toast for 5 seconds", outcome: "The row goes; a toast offers Undo for 5 seconds.", quote: "(b) Undo instead. A toast offers Undo for 5 seconds." },
+          { name: "Both", hint: "Dialog, then toast", outcome: "He confirms, and still has 5 seconds to undo.", quote: "(c) Both." },
+        ],
+      }),
+      written({
+        label: "Q10", question: "Where does the fold toggle live?", title: "Fold toggle's place", kind: "product", recommendation: "(a), on the row.", recommended: 0,
+        dilemma: "The toggle can sit on each row or in the header.", example: "Daniel folds one session's subagents and leaves another open.",
+        why: "A toggle per row folds one session at a time.",
+        options: [
+          { name: "On the row", hint: "One toggle per row", outcome: "Only that row folds.", quote: "(a) On the row." },
+          { name: "In the header", hint: "One toggle for all", outcome: "Every row folds together.", quote: "(b) In the header." },
+        ],
+      }),
+      written({
+        label: "Q11", question: "Should the toggle remember its state?", title: "Remember the fold?", kind: "scope", added: true,
+        recommendation: "Remember it per session, and forget it after a restart of plotkeeper.", recommended: null,
+        dilemma: "A subagent finished and the agent raised this after the first round.", example: "Daniel restarts plotkeeper and opens the same session.",
+        why: "A per-session memory is small and never wrong.",
+        options: [
+          { name: "Remember", hint: "Kept across restarts", outcome: "The row opens as he left it.", quote: "(a) Remember." },
+          { name: "Forget", hint: "Opens folded", outcome: "The row opens folded again.", quote: "(b) Forget." },
+        ],
+      }),
+    ],
+    ...fields,
+  });
+const cardChecks = `${fullChecks}
+  const tags = () => [...card.querySelectorAll(".plan-tags .tag")].map((t) => t.textContent);
+  const cols = [...card.querySelectorAll(".round-option")];
+  for (const empty of card.querySelectorAll(".round-dilemma, .round-example, .round-outcome, .round-hint, .round-why-line")) if (!empty.textContent.trim()) log("snap:fail an empty line: " + empty.className);`;
+// Step 1 of the four, then step 4 (added, its recommendation held by no option).
+const cardBScript = `${cardChecks}
+  if (card.querySelector(".plan-title").textContent !== "A delete in the strip") log("snap:fail the title is " + card.querySelector(".plan-title").textContent);
+  if (tags().includes("new")) log("snap:fail step 1 is marked new");
+  if (cols.length !== 2 || cols.some((c) => !c.querySelector(".round-outcome"))) log("snap:fail a column has no outcome");
+  if (cols[0].querySelector(".round-pill")?.textContent !== "recommended") log("snap:fail the recommended chip is not on the first column");
+  if (!card.querySelector(".round-why-line")?.textContent.startsWith("Why No delete: ")) log("snap:fail the why line is " + inCard(".round-why-line"));
+  if (card.textContent.includes("Pre-selected")) log("snap:fail the Pre-selected hint is still there");
+  log("card B: " + tags().join(" | ") + "; " + cols.length + " columns");`;
+const cardUnmatchedScript = `${cardChecks}
+  [...card.querySelectorAll(".plan-steps button")][3].click();
   await wait(100);
-  if (!view.querySelectorAll(".round-option")[1].classList.contains("mine")) log("snap:fail a picked option is not marked as Daniel's");
-  [...view.querySelectorAll(".plan-moves button")].find((b) => b.textContent === "Next: Q9").click();
+  if (!tags().includes("new")) log("snap:fail the added question is not marked new: " + tags());
+  const line = card.querySelector(".round-agent-says");
+  if (!line?.textContent.startsWith("Agent recommends: Remember it per session")) log("snap:fail the unmatched line is " + line?.textContent);
+  if (card.querySelectorAll(".round-option").length !== 2) log("snap:fail the unmatched recommendation made a column");
+  if (card.querySelector(".round-agent-says").getBoundingClientRect().width < card.querySelector(".round-rows").getBoundingClientRect().width - 2) log("snap:fail the unmatched line is not one full line");
+  log("unmatched: " + tags().join(" | "));`;
+// A round stored before ticket 03: the question text and the hints, with no empty line.
+const cardEmptyScript = `${cardChecks}
+  if (card.querySelector(".plan-title").textContent !== "Should the strip's rows get a delete too?") log("snap:fail the title is " + card.querySelector(".plan-title").textContent);
+  if (card.querySelector(".round-dilemma, .round-example, .round-outcome, .round-why-line")) log("snap:fail an empty-fields round draws a line it has no words for");
+  if (!cols.every((c) => c.querySelector(".round-hint"))) log("snap:fail a column lacks its hint");
+  log("empty fields: " + tags().join(" | "));`;
+// The two-question round on step 2: step 1 answered by a pick and ringed, the default of step 2 dashed, a row's + open, the bar's one Send.
+const roundStepScript = `${fullChecks}
+  const numbers = () => [...card.querySelectorAll(".plan-steps button")];
+  if (numbers().map((b) => b.textContent).join() !== "8,9") log("snap:fail the stepper holds " + numbers().map((b) => b.textContent).join());
+  card.querySelectorAll(".round-pick")[1].click();
+  await wait(100);
+  if (!card.querySelectorAll(".round-option")[1].classList.contains("mine")) log("snap:fail a picked option is not marked as Daniel's");
+  [...card.querySelectorAll(".plan-moves button")].find((b) => b.textContent === "Next: Q9").click();
   await wait(100);
   if (!numbers()[0].classList.contains("answered") || numbers()[1].classList.contains("answered")) log("snap:fail step 1 is not ringed alone");
   if (numbers()[1].getAttribute("aria-current") !== "step") log("snap:fail step 2 is not the current one");
-  const rows = [...view.querySelectorAll(".round-option")];
+  const rows = [...card.querySelectorAll(".round-option")];
   if (!rows[1]?.classList.contains("default") || rows[1].classList.contains("mine")) log("snap:fail the recommendation is not the untouched default");
   if (rows[1]?.querySelector(".round-pill")?.textContent !== "recommended") log("snap:fail no recommended pill");
-  const outline = getComputedStyle(rows[1]).outlineStyle, edge = getComputedStyle(view.querySelectorAll(".round-option")[1]).boxShadow;
-  if (outline !== "dashed") log("snap:fail the default's outline is " + outline);
-  view.querySelectorAll(".round-more")[0].click();
+  const outline = getComputedStyle(rows[1]).borderStyle, edge = getComputedStyle(rows[1]).borderColor;
+  if (outline !== "dashed") log("snap:fail the default's border is " + outline);
+  card.querySelectorAll(".round-more")[0].click();
   await wait(100);
-  if (!said(".round-quote")?.includes("Ask every time. A dialog names the session.")) log("snap:fail the + does not open the agent's words");
-  if (bar().join("|") !== "Send in Herdr (main)|Copy & Jump|Accept all") log("snap:fail the bar is " + bar().join(", "));
+  if (!inCard(".round-quote")?.includes("Ask every time. A dialog names the session.")) log("snap:fail the + does not open the agent's words");
+  if (bar().join("|") !== "Copy & Jump|Send in Herdr (main)|Accept all") log("snap:fail the bar is " + bar().join(", "));
   log("round: " + bar().join(" | ") + "; default " + outline + ", " + edge);`;
 // Back to the story: the dock's one row for the round.
 const roundRowScript = `${roundChecks}
@@ -666,15 +755,15 @@ const roundStackScript = `${roundRowScript}
   const dock = document.getElementById("dock");
   if (!dock.querySelector(".decision")?.checkVisibility()) log("snap:fail the permission is not in the dock beside the round");
   log("dock: " + [...dock.children].filter((n) => n.checkVisibility()).map((n) => n.textContent.slice(0, 40)).join(" | "));`;
-const roundBarScript = (want: string, why: string | null) => `${roundChecks}
+const roundBarScript = (want: string, why: string) => `${roundChecks}
   await wait(100);
   if (bar().join("|") !== ${JSON.stringify(want)}) log("snap:fail the bar is " + bar().join(", "));
-  if (said(".round-why") !== ${JSON.stringify(why)}) log("snap:fail the bar's reason is " + said(".round-why"));
-  log("bar: " + bar().join(" | ") + (said(".round-why") ? " — " + said(".round-why") : ""));`;
-const roundPartialScript = `${roundChecks}
-  const notice = said(".round-notice");
+  if (status() !== ${JSON.stringify(why)}) log("snap:fail the status line is " + status());
+  log("bar: " + bar().join(" | ") + " — " + status());`;
+const roundPartialScript = `${fullChecks}
+  const notice = inCard(".round-notice");
   if (!notice?.startsWith("1 question couldn't be checked against the message")) log("snap:fail the partial notice is " + notice);
-  if (bar().join("|") !== "Send in Herdr (main)|Copy & Jump|Accept all (off)") log("snap:fail the bar is " + bar().join(", "));
+  if (bar().join("|") !== "Copy & Jump|Send in Herdr (main)|Accept all (off)") log("snap:fail the bar is " + bar().join(", "));
   log("partial: " + notice);`;
 const roundExtractingScript = `${roundChecks}
   const folds = [...view.querySelectorAll(".round-section")].map((f) => f.querySelector("summary").textContent + (f.open ? " (open)" : ""));
@@ -689,7 +778,7 @@ const roundFailedScript = `${roundChecks}
 const roundCopiedScript = `${roundChecks}
   [...view.querySelectorAll(".plan-bar button")].find((b) => b.textContent === "Copy & Jump").click();
   await wait(200);
-  if (said(".plan-status") !== "Copied: paste it in the terminal") log("snap:fail after Copy the status is " + said(".plan-status"));`;
+  if (status() !== "Copied: paste it in the terminal") log("snap:fail after Copy the status is " + status());`;
 // The round the view shows is closed by a later prompt: the server's rounds say so once the store changes.
 const roundClosedScript = `${roundChecks}
   const asked = window.fetch;
@@ -698,6 +787,64 @@ const roundClosedScript = `${roundChecks}
   await wait(300);
   if (said(".plan-answered") !== "Closed: a later prompt or round came first") log("snap:fail the closed round says " + said(".plan-answered"));
   if (view.querySelector(".answer-buttons")) log("snap:fail a closed round has answers");`;
+// Spec #998, ticket #1005: the minimized view and the full-size view. The minimized view of card B's four questions: one line each, its
+// current answer, ★ on an untouched recommendation, the footer, and no scroller: the panel ends under it.
+const roundMiniScript = `${roundChecks}
+  const lines = [...view.querySelectorAll(".round-line")];
+  if (lines.length !== 4) log("snap:fail the minimized view holds " + lines.length + " lines");
+  if (view.querySelector(".plan-steps, .round-option")) log("snap:fail the minimized view holds the card");
+  if (dialog.open) log("snap:fail the round opened full size by itself");
+  const answers = lines.map((l) => l.querySelector(".round-line-answer").textContent);
+  if (answers.join("|") !== "No delete ★|Undo instead ★|On the row ★|Remember it per session, and forget it after a restart of plotkeeper. ★") log("snap:fail the answers are " + answers.join(", "));
+  if (lines.some((l) => l.getBoundingClientRect().height > 40)) log("snap:fail a line wraps: " + lines.map((l) => Math.round(l.getBoundingClientRect().height)));
+  if (!view.querySelector(".plan-bar .answer-buttons")) log("snap:fail no footer in the minimized view");
+  // No scroller: the panel and the view hold all they show.
+  for (const box of [document.querySelector(".map-panel"), document.querySelector(".panel-body"), view]) {
+    if (box && box.scrollHeight > box.clientHeight + 1) log("snap:fail " + (box.id || box.className) + " scrolls: " + box.scrollHeight + " > " + box.clientHeight);
+  }
+  log("minimized: " + answers.join(" | ") + "; panel " + Math.round(document.querySelector(".map-panel").getBoundingClientRect().height) + " px");`;
+// Full size: ⤢ opens the modal over the map at the current question, the focus in it, the panel under it inert. Closed (Esc and a click
+// outside are the browser's), the minimized view is back.
+const roundFullScript = `${fullChecks}
+  if (card.querySelectorAll(".plan-steps button").length !== 4) log("snap:fail the stepper holds " + card.querySelectorAll(".plan-steps button").length);
+  if (document.activeElement?.closest("#round-full") === null) log("snap:fail the focus is not in the full-size view");
+  if (!view.closest("[inert]") && document.elementFromPoint(view.getBoundingClientRect().left + 5, view.getBoundingClientRect().bottom - 5)?.closest("#plan-view")) log("snap:fail the panel under the full-size view takes the pointer");
+  const box = card.getBoundingClientRect(), panel = document.querySelector(".map-panel").getBoundingClientRect();
+  if (box.width <= panel.width) log("snap:fail the full-size view is no wider than the panel: " + box.width);
+  if (inCard(".round-full-title") === null || !inCard(".round-full-meta")?.includes("4 questions")) log("snap:fail the head is " + inCard(".round-full-head"));
+  if (card.querySelector(".plan-bar .answer-buttons button") === null) log("snap:fail no footer full size");
+  log("full size: " + Math.round(box.width) + "x" + Math.round(box.height) + "; " + inCard(".round-full-meta"));`;
+const roundFullClosedScript = `${roundFullScript}
+  card.close();
+  await wait(200);
+  if (view.querySelectorAll(".round-line").length !== 4) log("snap:fail closed, the minimized view is not back");`;
+// A refused send while full size: its reason on the footer's status line, as the notice line is inert behind the modal.
+const roundFullErrorScript = `${fullChecks}
+  [...card.querySelectorAll(".plan-bar button")].find((b) => b.textContent === "Send in Herdr").click();
+  await wait(300);
+  if (!card.open) log("snap:fail a refused send closed the full-size view");
+  if (inCard(".plan-bar .plan-status") !== "Not sent: The agent is busy") log("snap:fail the status line is " + inCard(".plan-bar .plan-status"));
+  if (document.getElementById("notice").checkVisibility()) log("snap:fail the notice line shows the error behind the modal");
+  log("send refused: " + inCard(".plan-bar .plan-status"));`;
+// A round that arrives while the session is selected in Decision mode shows the minimized view; nothing opens full size by itself. The
+// top bar's Needs you then opens it full size.
+const roundArrivesScript = `
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  await wait(200);
+  const view = document.getElementById("plan-view"), dialog = document.getElementById("round-full");
+  if (view.checkVisibility()) log("snap:fail a planning view before the round came");
+  const asked = window.fetch;
+  window.fetch = (url, init) => (String(url).endsWith("/api/rounds") ? Promise.resolve({ ok: true, status: 200, json: async () => [${JSON.stringify(cardRound())}] }) : asked(url, init));
+  __snapEmit("cards", ${JSON.stringify(base.cards)});
+  await wait(300);
+  if (!view.checkVisibility()) log("snap:fail the round that came shows no minimized view");
+  if (view.querySelectorAll(".round-line").length !== 4) log("snap:fail the minimized view holds " + view.querySelectorAll(".round-line").length + " lines");
+  if (dialog.open) log("snap:fail the round that came opened full size by itself");
+  log("arrived: minimized, " + view.querySelectorAll(".round-line").length + " lines");
+  document.getElementById("needs-you").click();
+  await wait(500);
+  if (!dialog.matches(":modal")) log("snap:fail the top bar's Needs you did not open the round full size");
+  log("Needs you: " + (dialog.open ? "full size" : "closed") + " on " + document.getElementById("session-name").textContent + "; lines " + view.querySelectorAll(".round-line").length);`;
 // The hold's release: Send (stubbed) or Accept all answers the round, and once the server moves the session on, Context mode shows, with no
 // form left. The session's turns are the same until the sent prompt lands, so only the release decides the mode again.
 const roundReleaseScript = (press: string, moved: Session) => `${roundChecks}
@@ -1000,14 +1147,17 @@ export const railFixtures = {
   railHoldToNeeds: holdToNeeds,
   railHoldToRunning: holdToRunning,
   railRoundStep: () => ({ ...grilling(), snapScript: roundStepScript }),
+  railRoundCardB: () => ({ ...grilling({ round: cardRound() }), snapScript: cardBScript }),
+  railRoundCardUnmatched: () => ({ ...grilling({ round: cardRound() }), snapScript: cardUnmatchedScript }),
+  railRoundCardEmpty: () => ({ ...grilling(), snapScript: cardEmptyScript }),
   railRoundRow: () => ({ ...grilling(), snapScript: roundRowScript }),
   railRoundWithPermission: () => ({ ...grilling({ ask: permissionAsk }), snapScript: roundStackScript }),
   railRoundPartial: () => ({
     ...grilling({ round: grillRound({ accept_all: false, questions: grillRound().questions.map((q, i) => (i === 1 ? { ...q, terminal: true } : { ...q, dropped: 1 })) }) }),
     snapScript: roundPartialScript,
   }),
-  railRoundBusy: () => ({ ...grilling({ guard: { passes: false, reason: "The agent is busy" } }), snapScript: roundBarScript("Send in Herdr (off)|Copy & Jump (main)|Accept all", "Send is off: The agent is busy") }),
-  railRoundJump: () => ({ ...grilling({ terminal: ghosttyTerminal }), snapScript: roundBarScript("Copy & Jump (main)|Accept all", null) }),
+  railRoundBusy: () => ({ ...grilling({ guard: { passes: false, reason: "The agent is busy" } }), snapScript: roundBarScript("Copy & Jump (main)|Send in Herdr (off)|Accept all", "Send is off: The agent is busy") }),
+  railRoundJump: () => ({ ...grilling({ terminal: ghosttyTerminal }), snapScript: roundBarScript("Copy & Jump (main)|Accept all", "Waiting for your answers") }),
   railRoundCopy: () => ({ ...grilling({ terminal: unknownTerminal }), snapScript: roundBarScript("Copy reply (main)|Accept all", "No Jump: plotkeeper doesn't know this session's terminal") }),
   railRoundExtracting: () => ({ ...grilling({ state: "your_turn", terminal: ghosttyTerminal, round: grillRound({ status: "extracting", questions: [] }) }), snapScript: roundExtractingScript }),
   railRoundFailed: () => ({
@@ -1017,6 +1167,15 @@ export const railFixtures = {
   railRoundCopied: () => ({ ...grilling({ terminal: ghosttyTerminal }), snapScript: roundCopiedScript }),
   railRoundClosed: () => ({ ...grilling(), snapScript: roundClosedScript }),
   railRoundSent: () => roundRelease("Send in Herdr"),
+  railRoundMini: () => ({ ...grilling({ round: cardRound() }), snapScript: roundMiniScript }),
+  railRoundFull: () => ({ ...grilling({ round: cardRound() }), snapScript: roundFullScript }),
+  railRoundFullClosed: () => ({ ...grilling({ round: cardRound() }), snapScript: roundFullClosedScript }),
+  railRoundFullSendError: () => ({ ...grilling({ round: cardRound() }), round_send: { __throw: "The agent is busy" } as never, snapScript: roundFullErrorScript }),
+  railRoundArrives: () => {
+    const fixture = grilling({ round: cardRound() });
+    // The top bar's Needs you selects the session again: the server answers with it.
+    return { ...fixture, rounds: [], select: fixture.selected, snapScript: roundArrivesScript };
+  },
   railRoundAcceptAll: () => roundRelease("Accept all"),
   railIdleScroll: () => ({ ...build("idle", { withBrief: true }), snapScript: scrollScript }),
   railIdleOpened: () => ({ ...build("idle", { withBrief: true }), snapScript: openTurnScript }),

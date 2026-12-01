@@ -805,19 +805,21 @@ impl Take<'_> {
             turn: session.current_turn(),
             text: prompt.to_owned(),
         };
+        // Daniel's prompt, queued too, answers a round's questions, as its form does (spec #967,
+        // Q18); a wake-up is not his, so the round stays open through its turn (spec #998).
+        if !wake_up {
+            session.blocks.retain(|b| b.cause != Cause::Round);
+        }
         // A prompt with its running turn's id is the next turn's (danielrispler/Falinks#434, decision 4).
         if self.event.prompt_id.is_some() && !self.starts && self.in_turn {
             session.queued.push(prompt);
         } else {
             session.take_prompt(prompt, self.starts || !self.in_turn);
-            // Daniel's prompt answers what asked him; a wake-up is not his, so it answers
-            // nothing.
+            // Daniel's prompt answers what asked him; a wake-up is not his, so it answers nothing.
             if !wake_up {
                 session.returned = None;
                 session.unblock();
             }
-            // A round's questions close on any next prompt, as its form does (spec #967, Q18).
-            session.blocks.retain(|b| b.cause != Cause::Round);
             session.reopen_turn();
             // Named after every task it took; Claude Code's wake-ups keep the name their markup gives.
             if told {
@@ -949,22 +951,24 @@ impl Take<'_> {
         self.outputs.extend(output);
         let mut ended = Vec::new();
         // A live turn of a Claude Code session in planning or triage asks for its round, unless it ended on a card of its
-        // own: a question or a plan (spec #967, "Extraction"; other agents follow, "Scope").
+        // own: a question or a plan (spec #967, "Extraction"; other agents follow, "Scope"). A wake-up's turn asks all the
+        // same, with no reply to read, so the open round its questions join is carried to it (spec #998).
         let claude = session.capabilities.agent == claude::CAPABILITIES.agent;
-        if !self.replay && in_turn && claude && session.work.planning.is_some() && !reply.is_empty()
-        {
+        if !self.replay && in_turn && claude && session.work.planning.is_some() {
             let own = session.turns.len().checked_sub(1).into_iter();
             let last = own
                 .flat_map(|turn| session.ledger.turn(turn))
                 .filter(|r| r.agent.is_none())
                 .last();
-            if !last.is_some_and(|r| {
+            let card = last.is_some_and(|r| {
                 [claude::QUESTION_TOOL, claude::PLAN_TOOL].contains(&r.tool.as_str())
-            }) {
+            });
+            let asks = !reply.is_empty() && !card;
+            if asks || session.turns.last().is_some_and(|t| t.wake_up) {
                 ended.push(Output::Round(RoundRequest {
                     session_id: session.agent.id.clone(),
                     id: card_id(&event.session_id, at),
-                    reply: reply.into(),
+                    reply: if asks { reply.into() } else { String::new() },
                 }));
             }
         }

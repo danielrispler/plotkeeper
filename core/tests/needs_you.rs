@@ -755,14 +755,50 @@ fn a_rounds_line_makes_its_session_need_you_live_and_after_a_replay() {
     assert_eq!(replayed.session("s1").unwrap().state, NeedsYou);
 }
 
-/// A round's block closes on the session's next prompt, a wake-up's too (spec #967, Q18), and a newer round's line
-/// replaces it; a line that lands after the turn it names was followed by a prompt opens none. A row is the lines after
-/// a first turn, which spawned worker `a1`, ended at 10, and `s1`'s state and since when it is asked, live and replayed.
-#[test]
-fn a_rounds_block_closes_on_the_next_prompt_and_a_newer_round_replaces_it() {
+/// A row of `a_rounds_block_closes_on_daniels_next_prompt_and_a_newer_round_replaces_it`: its case, the lines after the
+/// first turn, and `s1`'s state and since when it is asked.
+type RoundBlockRow = (&'static str, Vec<String>, State, Option<u64>);
+
+/// The rows of `a_rounds_block_closes_on_daniels_next_prompt_and_a_newer_round_replaces_it`.
+fn round_block_rows() -> Vec<RoundBlockRow> {
     let woken =
         serde_json::json!({ "prompt": crate::common::task_notification("a1", "completed") });
-    let rows: [(&str, Vec<String>, State, Option<u64>); 5] = [
+    let wake_up = || ev("UserPromptSubmit", 20, None, woken.clone());
+    let done = ev(
+        "Stop",
+        30,
+        None,
+        serde_json::json!({"last_assistant_message": "Done."}),
+    );
+    // The next turn's first step, which takes the prompts queued in the turn before.
+    let next = ev(
+        "PreToolUse",
+        35,
+        None,
+        serde_json::json!({"tool_name": "Read", "tool_input": {}, "tool_use_id": "r9", "prompt_id": "p2"}),
+    );
+    let queued = || vec![round(12, 10), wake_up(), prompt(25), done.clone()];
+    vec![
+        // A prompt of Daniel's queued for the next turn answers the wake-up turn's round too, whichever comes first: the
+        // round's line or the next turn.
+        (
+            "Daniel's prompt queued in the wake-up turn, then its round's line",
+            [queued(), vec![round(32, 30)]].concat(),
+            YourTurn,
+            None,
+        ),
+        (
+            "Daniel's prompt queued in the wake-up turn, its round's line, then the next turn",
+            [queued(), vec![round(32, 30), next.clone()]].concat(),
+            Running,
+            None,
+        ),
+        (
+            "Daniel's prompt queued in the wake-up turn, the next turn, then its round's line",
+            [queued(), vec![next, round(36, 30)]].concat(),
+            Running,
+            None,
+        ),
         (
             "the next prompt",
             vec![round(12, 10), prompt(20)],
@@ -771,9 +807,33 @@ fn a_rounds_block_closes_on_the_next_prompt_and_a_newer_round_replaces_it() {
         ),
         (
             "a wake-up",
-            vec![round(12, 10), ev("UserPromptSubmit", 20, None, woken)],
+            vec![round(12, 10), wake_up()],
+            NeedsYou,
+            Some(12),
+        ),
+        (
+            "the end of the turn a wake-up opened",
+            vec![round(12, 10), wake_up(), done.clone()],
+            NeedsYou,
+            Some(12),
+        ),
+        (
+            "Daniel's prompt queued in the wake-up turn",
+            vec![round(12, 10), wake_up(), prompt(25)],
             Running,
             None,
+        ),
+        (
+            "Daniel's prompt after the wake-up turn's end",
+            vec![round(12, 10), wake_up(), done.clone(), prompt(40)],
+            Running,
+            None,
+        ),
+        (
+            "the wake-up turn's round",
+            vec![round(12, 10), wake_up(), done, round(32, 30)],
+            NeedsYou,
+            Some(32),
         ),
         (
             "the next turn's round",
@@ -793,8 +853,16 @@ fn a_rounds_block_closes_on_the_next_prompt_and_a_newer_round_replaces_it() {
             YourTurn,
             None,
         ),
-    ];
-    for (case, after, state, since) in rows {
+    ]
+}
+
+/// A round's block closes on Daniel's next prompt (spec #967, Q18) and stays through a worker's wake-up and the end of
+/// the turn it opened (spec #998), and a newer round's line replaces it; a line that lands after the turn it names was
+/// followed by a prompt opens none. A row is the lines after a first turn, which spawned worker `a1`, ended at 10, and
+/// `s1`'s state and since when it is asked, live and replayed.
+#[test]
+fn a_rounds_block_closes_on_daniels_next_prompt_and_a_newer_round_replaces_it() {
+    for (case, after, state, since) in round_block_rows() {
         let spawned = serde_json::json!({"tool_name": "Agent", "tool_input": {},
             "tool_use_id": "toolu_a1", "tool_response": {"agentId": "a1"}});
         let mut lines = vec![

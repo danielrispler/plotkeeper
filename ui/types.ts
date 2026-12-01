@@ -864,12 +864,21 @@ export type SendGuard = { passes: boolean; reason: string | null };
 // reply asks Daniel, each quoted from it, and how he answered. `turn` names it (`<session>@<ms>`). `failed` has its `reason`.
 // `recommended` is the option its recommendation names, counting from 0, which the reply writes by name; null when it names none.
 // `terminal` marks a question whose text or recommendation failed the verbatim check, and `dropped` counts its dropped options.
-// `copied` is the reply the page copied and `copied_form` the answers that made it.
+// `copied` is the reply the page copied and `copied_form` the answers that made it. The writer's own words (spec #998): a question's
+// `title`, `kind` (product, ux, workflow, technical, docs or scope), `dilemma`, `example` and `why` (the recommended option's reason), and
+// an option's `outcome` in the example; empty in a round stored before them. `added` marks a question a wake-up's turn added to the
+// round it joined, and `joined` a closed round whose questions such a turn carried to a newer one.
 export type RoundPick = { kind: "option"; option: number } | { kind: "recommended" } | { kind: "own"; text: string } | { kind: "skipped" };
-export type RoundOption = { name: string; hint: string; quote: string };
+export type RoundOption = { name: string; hint: string; quote: string; outcome: string };
 export type RoundQuestion = {
   label: string | null;
   question: string;
+  title: string;
+  kind: string;
+  dilemma: string;
+  example: string;
+  why: string;
+  added: boolean;
   recommendation: string | null;
   recommended: number | null;
   options: RoundOption[];
@@ -888,6 +897,7 @@ export type Round = {
   copied: string | null;
   copied_form: RoundForm | null;
   added_at: number;
+  joined: boolean;
 } & ({ status: "extracting" | "open" | "answered" | "closed" } | { status: "failed"; reason: string });
 type RoundArgs = RoundForm & { session: string; turn: string };
 // A plan's candidate paths, placed (spec #892, "Placing the files"; `plan_files` in `server/src/map.rs`). `root` is the session's
