@@ -303,6 +303,35 @@ test("a file that is there opens in the editor in the session's checkout; a new 
   assert.deepEqual(buttons(fresh), [], "a new file is not pressable");
 });
 
+// Spec #1035, "Errors and loading": a plan whose files could not be read says so in its Files section, with Try again, and is not shown as
+// having none; Try again asks again, and the files the server then gives take the error's place.
+test("a plan whose files could not be read shows an error with Try again, not an empty plan, and Try again reads them again", async () => {
+  const session = sessionOf({ id: "s3", resume_id: "s3" });
+  const was = replies.plan_files;
+  let refused = true;
+  replies.plan_files = (args) => {
+    if (refused) throw new Error("the checkout is locked");
+    return was(args);
+  };
+  sendAsks([]);
+  draw(session);
+  sendAsks([planAsk("p5", sectioned)]);
+  await later();
+  const view = byId("plan-view");
+  const files = () => view.querySelectorAll(".plan-section").find((one) => one.querySelector(".label")?.text === "Files");
+  const alert = view.find("p").find((one) => one.getAttribute("role") === "alert");
+  assert.match(alert?.text ?? "", /^The plan's files could not be read\./);
+  assert.ok(files()?.text.includes("could not be read"), "the Files section holds the error");
+  refused = false;
+  calls.length = 0;
+  buttons(alert).find((button) => button.text === "Try again").click();
+  await later();
+  replies.plan_files = was;
+  assert.equal(calls.filter(([command]) => command === "plan_files").length, 1, "Try again asks the server again");
+  assert.equal(view.find("p").some((one) => one.getAttribute("role") === "alert"), false);
+  assert.ok(files()?.text.includes("ui/list.ts"), "the files take the error's place");
+});
+
 // #892: keys 1-3 answer the plan view's bar as the terminal's three answers do: approve in auto mode, approve and review each edit, or
 // tell Claude what to change in a box. They act on the bar, not the dock under it, and still do after a redraw while the view is open.
 const answers = () => calls.filter(([command]) => command === "answer").map(([, args]) => args);

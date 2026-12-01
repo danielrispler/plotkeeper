@@ -534,6 +534,23 @@ export function closeButton(words: string, close: (() => void) | null, className
 }
 
 /**
+ * The one status line of a view (spec #1035, "Errors and loading"): `loading`, `empty` or `error`, drawn alike in every view. An error line
+ * is an alert, so a screen reader announces it when it appears, and holds a Try again when `again` is given, which runs the read once more.
+ * `tag` is `li` where the line stands in a list.
+ */
+export type StatusKind = "loading" | "empty" | "error";
+export function statusLine(kind: StatusKind, words: string, again: (() => void) | null = null, tag: "p" | "li" = "p"): HTMLElement {
+  const line = text(tag, words, `empty status-${kind}`);
+  if (kind !== "error") return line;
+  line.setAttribute("role", "alert");
+  if (again) {
+    const retry = pressable(text("button", "Try again", "btn quiet small status-again"), null, () => again());
+    line.append(" ", hint(retry, "Read it again"));
+  }
+  return line;
+}
+
+/**
  * Makes `parent`'s children match `next`, keeping each node that stays, so the focused element and
  * the text selection survive an update (danielrispler/Falinks#570). A node stays when its tag and `data-key` match, and
  * takes the new one's attributes and text. A keyed node is found by its key wherever it was, so rows added or dropped before it

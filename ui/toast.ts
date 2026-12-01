@@ -9,7 +9,7 @@
 // text is announced with `ariaNotify`. A modal dialog holds them back until it closes. A toast closed with the focus in it hands
 // the focus to the next toast, else back to where it was before it entered the toasts.
 
-import { cut, element, hint, pressable, text } from "./dom.js";
+import { cut, element, hint, logLine, messageOf, pressable, statusLine, text } from "./dom.js";
 import { jump, jumpLabel } from "./jump.js";
 import type { LayoutMode } from "./layout.js";
 import { sessionName } from "./list-model.js";
@@ -40,9 +40,9 @@ export function toastFor(listed: Session[], focused: string | null, dismissed: S
 const dismissed = new Set<string>();
 let shown: Toast | null = null;
 
-// The toasts, in the region's order: the needs-you, the note, the copy (#493) and the what's-new (#527) toasts down its top-right
+// The toasts, in the region's order: the needs-you, the note, the copy (#493), the what's-new (#527) and the error toasts down its top-right
 // corner, the Clear toast at its bottom-left.
-const TOASTS = ["toast", "note-toast", "copy-toast", "whats-new-toast", "clear-toast"] as const;
+const TOASTS = ["toast", "note-toast", "copy-toast", "whats-new-toast", "error-toast", "clear-toast"] as const;
 const said = new Map<string, string>();
 let returnTo: HTMLElement | null = null;
 
@@ -105,8 +105,8 @@ export function stackToasts() {
 // the sheet (#666).
 // With none open, nothing is measured, so a resize or an update with no toast forces no layout; every size is read before any is set.
 function placeToasts(toasts: HTMLElement[]) {
-  const [needs, note, copy, whatsNew, clear] = toasts.map((toast) => (toast.matches(":popover-open") ? { toast, h: toast.offsetHeight } : null));
-  if (!needs && !note && !copy && !whatsNew && !clear) return;
+  const [needs, note, copy, whatsNew, failed, clear] = toasts.map((toast) => (toast.matches(":popover-open") ? { toast, h: toast.offsetHeight } : null));
+  if (!needs && !note && !copy && !whatsNew && !failed && !clear) return;
   const box = element("toasts").getBoundingClientRect();
   const side = element("map-side").getBoundingClientRect();
   // Placed by their right edge, so a toast's width never depends on where it was before.
@@ -114,7 +114,7 @@ function placeToasts(toasts: HTMLElement[]) {
   const right = side.width > 0 ? `calc(${page - side.left}px + var(--sp-5))` : `${page - box.right}px`;
   let top = 0;
   let above = 0;
-  for (const open of [needs, note, copy, whatsNew]) {
+  for (const open of [needs, note, copy, whatsNew, failed]) {
     if (!open) continue;
     open.toast.style.top = `calc(${box.top + top}px + ${above} * var(--sp-3))`;
     open.toast.style.right = right;
@@ -273,3 +273,35 @@ function hideWhatsNewToast() {
   element("whats-new-toast").hidden = true;
   stackToasts();
 }
+
+// The error toast (spec #1035, "Errors and loading"): a write Daniel made on the map that failed, over the map, so a drag on the bare map says
+// so too (the notice line lives in the rail, which is not drawn without a story). Not a fade: it stays until its ×, and a newer failure
+// replaces its words. Its line is an alert, so a screen reader says it when it appears.
+let errorLine: HTMLElement | null = null;
+const hideErrorToast = () => {
+  element("error-toast").hidden = true;
+  stackToasts();
+};
+
+/** Shows `words` in the error toast, which stays until dismissed. */
+function showErrorToast(words: string) {
+  const toast = element("error-toast");
+  const line = statusLine("error", words);
+  line.className = "name";
+  if (!errorLine) {
+    errorLine = line;
+    toastButtons(toast, () => line, hideErrorToast, "Hide this message");
+  }
+  errorLine.textContent = words;
+  toast.hidden = false;
+  stackToasts();
+}
+
+/**
+ * The catch of a write Daniel made on the map (a dragged position, a zone opened or closed): logged at `error`, and `words`, what was not
+ * saved, shown in the error toast. An automatic write (auto-placement) keeps `failure`'s warn.
+ */
+export const unsaved = (command: string, words: string) => (e: unknown) => {
+  logLine("error", `${command}: ${messageOf(e)}`, false);
+  showErrorToast(words);
+};

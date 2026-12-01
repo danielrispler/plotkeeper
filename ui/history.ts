@@ -1,7 +1,7 @@
 // History (#94, spec #90): the view in the terminal column that holds the ended sessions, newest first, with one search box
 // over session name, project and branch. The functions are content functions over the studio state.
 
-import { cut, patch, text } from "./dom.js";
+import { cut, patch, statusLine, text } from "./dom.js";
 import { deleting, item, row } from "./list.js";
 import { childrenOf, sessionName } from "./list-model.js";
 import { studio } from "./state.js";
@@ -49,7 +49,7 @@ export function drawHistory(box: HTMLElement, sessions: Session[]) {
     drawHistory(box, studio.listed);
   };
   const rows = historyRows(sessions, query);
-  const empty = text("p", query.trim() ? "No ended session matches." : "No ended sessions.", "empty");
+  const empty = statusLine("empty", query.trim() ? "No ended session matches." : "No ended sessions.");
   empty.dataset.key = "none";
   patch(box, [
     search,

@@ -5,7 +5,7 @@
 // layer Esc closes (`layerOrder`), and its field is a text field, so single-key shortcuts do not fire while Daniel types (`windowBinding`).
 // A brief of a PR that closes the pre-flighted issue, or a ticket under it, carries `expectedLine` (`map-brief.ts`).
 
-import { drawWithStatus, element, failure, hint, invoke, messageOf, pressable, text } from "./dom.js";
+import { drawWithStatus, element, failure, hint, invoke, messageOf, pressable, statusLine, text } from "./dom.js";
 import { currentMap, onDraw, onPlate, onZone, registerLayer, reloadMap, shownProject, type LoadedMap } from "./map.js";
 import { own } from "./map-model.js";
 import { staleWords } from "./refresher.js";
@@ -87,8 +87,8 @@ function statusWords(phase: Phase): string {
 
 function startNodes(issues: OpenIssue[] | null, act: PreFlightActs): HTMLElement[] {
   const list = text("div", "", "pre-flight-issues");
-  if (issues === null) list.append(text("p", statusWords({ kind: "start", issues }), "empty"));
-  else if (!issues.length) list.append(text("p", "No open issues.", "empty"));
+  if (issues === null) list.append(statusLine("loading", statusWords({ kind: "start", issues })));
+  else if (!issues.length) list.append(statusLine("empty", "No open issues."));
   else list.append(...issues.map((issue) => button(`#${issue.number} ${issue.title}`, "Predict the parts this issue will cross", () => act.predict(issue.number, ""), "quiet pre-flight-issue")));
   const field = document.createElement("textarea");
   field.className = "pre-flight-text";

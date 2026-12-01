@@ -1075,6 +1075,36 @@ export const mapScrubbed = (): Fixture => {
   return { ...f, sessions: busySessions(), selected: { session: busySessions()[6], agent: null } };
 };
 
+/** The map's read fails (spec #1035, "Errors and loading"): "The map could not be read." with Try again in the map's place, never "Reading the map…". */
+export const mapUnread = (): Fixture =>
+  mapOpened(`
+    await wait(200);
+    const line = document.querySelector("#map-body [role=alert]");
+    if (!line?.textContent.startsWith("The map could not be read.")) return log("snap:fail no failed-read line: " + document.getElementById("map-body").textContent);
+    if (document.getElementById("map-body").textContent.includes("Reading the map")) log("snap:fail the loading line stays beside the error");
+    if (![...line.querySelectorAll("button")].some((b) => b.textContent === "Try again")) log("snap:fail the failed read has no Try again");
+    log("map unread ok");`, {
+    map_state: { __throw: "the server is down" } as never,
+    snapDone: "map unread ok",
+  });
+/** A part's History fold whose read fails: its place says so, with Try again, never "Reading the history…". */
+export const mapHistoryUnread = (): Fixture =>
+  mapOpened(`
+    await wait(200);
+    document.querySelector("#map .plate[data-id=shell]").click();
+    await wait(300);
+    const line = document.querySelector("#map-sheet .hist [role=alert]");
+    if (!line?.textContent.startsWith("The history could not be read.")) return log("snap:fail no failed-read line in History: " + document.querySelector("#map-sheet .hist")?.textContent);
+    if (document.querySelector("#map-sheet .hist").textContent.includes("Reading the history")) log("snap:fail the loading line stays beside the error");
+    if (![...line.querySelectorAll("button")].some((b) => b.textContent === "Try again")) log("snap:fail History's failed read has no Try again");
+    log("history unread ok");`, {
+    map_state: mapState({ fog: { shell: "thick" } }),
+    map_place: busyPlace(),
+    map_history: { __throw: "git failed" } as never,
+    storage: { "map-sheet-folds": JSON.stringify(["history"]) },
+    snapDone: "history unread ok",
+  });
+
 // The busy map with a session selected by a press, as the shell answers it.
 // The map as the page's base (#386), each drawn at 1900x1180 and, as `…Narrow`, at 1000x800, to review beside the prototype's scenes `bare`,
 // `zero`, `nomap`, `fresh` and `narrow`. Each script fails when a colour other than Needs you orange or broken-law red shows, or when a layer

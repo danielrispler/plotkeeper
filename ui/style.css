@@ -250,6 +250,12 @@ h1 { margin: 0 0 var(--sp-4); }
 /* The note toast: a turn that ended off screen; not in colour. */
 .toast.note { background: var(--raised); box-shadow: inset 0 0 0 var(--hair) var(--edge), var(--shadow); }
 .toast.note .name { color: var(--fg); }
+/* The error toast (#1035): a failed write on the map, in the failure red, until its ×. */
+.toast.error { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+.toast.error .name { color: var(--conflict); padding: var(--sp-4) var(--sp-2) var(--sp-4) var(--sp-5); white-space: normal; }
+/* The page's status line (#1035): an error line is in the failure red, its Try again beside its words. */
+.status-error { color: var(--conflict); }
+.status-error .status-again { margin-left: var(--sp-2); }
 /* The what's-new toast (#527): its message, the "What's new" link and ×, on one line, as the Clear toast's. */
 .toast.whats-new { grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: var(--sp-4); padding: var(--sp-4) var(--sp-3) var(--sp-4) var(--sp-5); }
 .toast.whats-new > .btn.quiet.small { margin: 0; }

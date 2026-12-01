@@ -3,7 +3,7 @@
 // it collapses to a strip of glyphs and labels, which opens the full list on hover, on click or on `[`. Its pure parts are `list-model.ts`.
 
 import { logStop } from "./stop-rules.js";
-import { age, cut, element, failure, glyphOnly, hint, invoke, keepOnly, keyed, mark, newest, patch, pressable, prose, stepText, text } from "./dom.js";
+import { age, cut, element, failure, glyphOnly, hint, invoke, keepOnly, keyed, mark, newest, patch, pressable, prose, statusLine, stepText, text } from "./dom.js";
 import { setBadge } from "./install-hint.js";
 import { hideClearToast, showClearToast } from "./toast.js";
 import { counts } from "./times.js";
@@ -495,6 +495,15 @@ export function holdList(held: boolean) {
 /** The listed sessions in the order the list shows them, held or not, for the keys that step through them. */
 export const listOrder = (): Session[] => shownGroups.flatMap((group) => group.states.flatMap(({ sessions }) => sessions));
 
+// What the list's Try again runs while the sessions' read failed, else null.
+let unreadAgain: (() => void) | null = null;
+
+/** The sessions' read failed (`again` re-reads them) or went well (null), and the list says which. */
+export function listUnread(again: (() => void) | null) {
+  unreadAgain = again;
+  drawSidebar();
+}
+
 /**
  * The project groups (#97): one per repository, in the order its sessions are listed, then the saved projects with none (#381).
  * Patched, not rebuilt, so focus and text selection survive the update (danielrispler/Falinks#570).
@@ -504,7 +513,9 @@ export function drawSidebar() {
   const groups = projectGroups(studio.listed, studio.projects, landedClear.hidden);
   shownGroups = holding ? holdGroups(shownGroups, groups) : groups;
   if (!holding) knownAgents = new Set(studio.listed.flatMap((session) => session.agents.map((agent) => rowKey(session, agent.id))));
-  patch(element("groups"), shownGroups.map(projectNode));
+  // A first read that failed says so, with Try again, above what is there; no session and no saved project says so in one line (spec #1035).
+  const line = unreadAgain ? statusLine("error", "The sessions could not be read.", unreadAgain) : shownGroups.length ? null : statusLine("empty", "No sessions");
+  patch(element("groups"), [...(line ? [keyed(line, "status")] : []), ...shownGroups.map(projectNode)]);
   patch(element("history-link"), [...historyLink(studio.listed), ...clearLanded(landedToClear(studio.listed, landedClear.hidden))]);
 }
 

@@ -23,7 +23,7 @@ import { startMicroWorld } from "./micro-world.js";
 import { briefOpen } from "./map-brief-player.js";
 import { openPreFlight, startPreFlight } from "./map-pre-flight.js";
 import { startMapAgents } from "./map-agents.js";
-import { drawSidebar, holdList, listOrder, showSessions, staleDots, startList } from "./list.js";
+import { drawSidebar, holdList, listOrder, listUnread, showSessions, staleDots, startList } from "./list.js";
 import { listSpace, secondLine, sessionName } from "./list-model.js";
 import { deselect, pressSession, select, show } from "./selection.js";
 import { diffIn, historyIn, logIn, startPanes } from "./panes.js";
@@ -460,10 +460,21 @@ startWatching(() => showView(studio.selection));
 // happened meanwhile: the settings, the saved projects, the sessions, the selection, the writer's notice (a page opened after the writer failed
 // has missed its event, danielrispler/plotkeeper#328), whether a harness is wired and the cards. The selection is returned for the load, which
 // alone opens its panel and map, as it alone shows What's new and the store notice: a re-read leaves the view where Daniel left it.
+function readSessions(): Promise<void> {
+  return invoke("sessions")
+    .then((listed) => {
+      listUnread(null);
+      showList(listed);
+    })
+    .catch((e: unknown) => {
+      failure("sessions")(e);
+      listUnread(() => void readSessions());
+    });
+}
 function readData(): Promise<Selection | null> {
   invoke("settings_files").then(applySettings).catch(failure("settings_files"));
   invoke("projects").then(showProjects).catch(failure("projects"));
-  const sessions = invoke("sessions").then(showList).catch(failure("sessions"));
+  const sessions = readSessions();
   const selected = invoke("selected").then((selected) => {
     showSelected(selected);
     return selected;

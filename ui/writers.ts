@@ -9,7 +9,7 @@
 // listed, first, once it is. Below it, the OpenAI-compatible API (ticket #367): a base URL, kept in `settings.json` as
 // `summaries.base_url` (none: OpenAI's own), and an optional key, kept in the same store, as a local Ollama needs none.
 
-import { confirmed, drawWithStatus, failure, hint, invoke, messageOf, pressable, text } from "./dom.js";
+import { confirmed, drawWithStatus, failure, hint, invoke, messageOf, pressable, statusLine, text } from "./dom.js";
 import { type SwitchboardHooks, switchboardSection } from "./switchboard.js";
 import type { Settings } from "./settings.js";
 import type { Writers, WriterKind, WriterTest } from "./types.js";
@@ -72,6 +72,8 @@ let list: Writers | null = null;
 let choice: Choice = { writer: "claude", model: "", effort: "" };
 let outcome: WriterTest | null = null;
 let testing = false;
+// Whether the first read of the list failed: the section then says so, with Try again, in place of its rows.
+let unread = false;
 // Each key row's last refusal, such as a pasted text that is no key.
 const keyErrors: Partial<Record<WriterKind, string>> = {};
 
@@ -109,7 +111,14 @@ export type Hooks = SwitchboardHooks & {
 };
 
 function draw(panel: HTMLElement, hooks: Hooks) {
-  if (!list) return drawWithStatus(panel, [text("p", "Looking for writers…", "writer-hint")], "");
+  if (!list) {
+    const again = () => {
+      unread = false;
+      draw(panel, hooks);
+      void refresh(panel, hooks);
+    };
+    return drawWithStatus(panel, [unread ? statusLine("error", "The writers could not be read.", again) : statusLine("loading", "Looking for writers…")], "");
+  }
   const known = list;
   const writer = known.writers.find((w) => w.kind === choice.writer);
   const models = writer?.models ?? [];
@@ -208,7 +217,10 @@ function keyRow(panel: HTMLElement, hooks: Hooks, known: Writers): HTMLElement[]
           delete keyErrors.anthropic;
           outcome = null;
         })
-        .catch(failure("remove_api_key"))
+        .catch((e: unknown) => {
+          keyErrors.anthropic = `The key could not be removed: ${messageOf(e)}`;
+          failure("remove_api_key")(e);
+        })
         .finally(() => void refresh(panel, hooks, true));
     });
     row.append(remove);
@@ -320,7 +332,10 @@ function openaiRow(panel: HTMLElement, hooks: Hooks, known: Writers): HTMLElemen
           if (settings !== null) hooks.saved(settings);
           outcome = null;
         })
-        .catch(failure("remove_api_key"))
+        .catch((e: unknown) => {
+          keyErrors.openai = `The key could not be removed: ${messageOf(e)}`;
+          failure("remove_api_key")(e);
+        })
         .finally(() => void refresh(panel, hooks, true));
     });
     keyRow.append(remove);
@@ -343,7 +358,13 @@ function refresh(panel: HTMLElement, hooks: Hooks, again = false) {
       draw(panel, hooks);
       window.dispatchEvent(new Event("writers"));
     })
-    .catch(failure("writers"));
+    .catch((e: unknown) => {
+      failure("writers")(e);
+      if (list === null) {
+        unread = true;
+        draw(panel, hooks);
+      }
+    });
 }
 
 function run(panel: HTMLElement, hooks: Hooks) {
@@ -355,7 +376,10 @@ function run(panel: HTMLElement, hooks: Hooks) {
       outcome = test;
       if (test.settings !== null) hooks.saved(test.settings);
     })
-    .catch(failure("test_writer"))
+    .catch((e: unknown) => {
+      outcome = { outcome: "other", line: `The Test could not run: ${messageOf(e)}`, settings: null };
+      failure("test_writer")(e);
+    })
     .finally(() => {
       testing = false;
       draw(panel, hooks);

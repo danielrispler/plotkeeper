@@ -549,6 +549,35 @@ ${body}`;
  * stays dismissed. An error before the first open says it is retrying too, and the first open clears the line with no read. It drops again,
  * for the picture.
  */
+/** The sessions' first read fails (spec #1035, "Errors and loading"): the list says so, with Try again, not as if there were none. */
+export const listUnread = (): Fixture => ({
+  ...base,
+  sessions: { __throw: "the server is down" } as never,
+  selected: null,
+  snapScript: `
+    const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+    await wait(300);
+    const line = document.querySelector("#groups [role=alert]");
+    if (!line?.textContent.startsWith("The sessions could not be read.")) return log("snap:fail no failed-read line: " + document.getElementById("groups").textContent);
+    if (![...line.querySelectorAll("button")].some((b) => b.textContent === "Try again")) log("snap:fail the failed read has no Try again");
+    log("list unread ok");`,
+  snapDone: "list unread ok",
+});
+/** No session and no saved project: the list says so in one line. */
+export const listEmpty = (): Fixture => ({
+  ...base,
+  sessions: [],
+  projects: [],
+  selected: null,
+  snapScript: `
+    const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+    await wait(300);
+    const line = document.querySelector("#groups .status-empty");
+    if (line?.textContent !== "No sessions") return log("snap:fail no empty line: " + document.getElementById("groups").textContent);
+    if (document.querySelector("#groups [role=alert]")) log("snap:fail an empty list shows an error");
+    log("list empty ok");`,
+  snapDone: "list empty ok",
+});
 export const streamRetrying = (): Fixture => ({
   ...list(),
   store_notice: "plotkeeper could not read a store file and started with it empty.",

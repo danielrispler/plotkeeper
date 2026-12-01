@@ -122,6 +122,21 @@ export const writersBriefsNeedClaude = () =>
   }, `
     if (!document.getElementById("writer-briefs")?.textContent.includes("briefs need Claude")) log("snap:fail no briefs need Claude line");
     if (document.getElementById("writer-model").value !== "gemini-4-neon-high") log("snap:fail the model in effect is not shown");`);
+/** The writer list cannot be read (spec #1035): the section says so, with Try again, in place of "Looking for writers…". */
+export const writersUnread = () =>
+  writersOpen({ writers: { __throw: "the server is down" } as never }, `
+    const line = document.querySelector("#writers [role=alert]");
+    if (!line?.textContent.startsWith("The writers could not be read.")) return log("snap:fail no failed-read line: " + document.getElementById("writers").textContent);
+    if (document.getElementById("writers").textContent.includes("Looking for writers")) log("snap:fail the loading line stays beside the error");
+    if (![...line.querySelectorAll("button")].some((b) => b.textContent === "Try again")) log("snap:fail the failed read has no Try again");`);
+/** A Test that cannot run: its outcome line says so (spec #1035). */
+export const writersTestUnrun = () =>
+  writersOpen({
+    writers: { writers: [claudeWriter, agyWriter], summaries_on: false, briefs: true, keys: [], base_url: null, key_store: "the macOS Keychain" },
+    test_writer: { __throw: "the server is down" } as never,
+  }, `
+    const outcome = document.getElementById("writer-outcome");
+    if (!outcome?.textContent.includes("could not run")) log("snap:fail a Test that could not run says nothing: " + outcome?.textContent);`, true);
 /** #456: a key the Keychain refuses: its error is said in the section's status region, and tied to the key's field. */
 export const writersKeyError = () =>
   writersOpen({

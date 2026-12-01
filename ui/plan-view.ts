@@ -8,7 +8,7 @@
 import { asksKnown, openDecisions, sentTo, timedOutPlans } from "./answer.js";
 import { releaseMode, shownMode } from "./banner.js";
 import { planLine } from "./decisions.js";
-import { code, element, failure, glyphOnly, hint, invoke, keyed, pressable, prose, text } from "./dom.js";
+import { code, element, failure, glyphOnly, hint, invoke, keyed, pressable, prose, statusLine, text } from "./dom.js";
 import { pathLink } from "./editor-link.js";
 import type { Law, Part } from "./map-model.js";
 import { namedInStep, planRules } from "./plan-rules.js";
@@ -42,8 +42,9 @@ let open: { key: string; step: number; seen: Set<number> } | null = null;
 // What the view drew last, so a redraw that changes nothing keeps its nodes.
 let drawn = "";
 // Each plan's files as the server placed them, by key, with the checkout the rules read its paths against; "asking" while the server
-// has not answered, and no files when it refused (a session's folder outside git, say).
-const placements = new Map<string, "asking" | { root: string; files: Placed[] }>();
+// has not answered, and "failed" when it could not be asked, which says so and is asked again by Try again; a refusal that the server answers
+// (a session's folder outside git, say) is no files.
+const placements = new Map<string, "asking" | "failed" | { root: string; files: Placed[] }>();
 let deps: PlanViewDeps = { mapOf: () => null };
 
 export function startPlanView(given: PlanViewDeps) {
@@ -161,22 +162,28 @@ export function drawPlanView(selected: Selection | null) {
     placements.set(key, "asking");
     void place(key, session, plan)
       .catch((e: unknown) => {
-        placements.set(key, { root: session.cwd, files: [] });
+        placements.set(key, "failed");
         failure("plan_files")(e);
       })
       .then(redraw);
   }
   const placed = placements.get(key);
-  const files = placed === undefined || placed === "asking" ? null : placed;
+  const files = placed === undefined || placed === "asking" || placed === "failed" ? null : placed;
+  const failed = placed === "failed";
   const map = deps.mapOf(session.project);
   const { step: at, seen } = open;
   const names = map?.parts.map((part) => [part.id, part.name]) ?? null;
   const line = shown.answered;
-  const signature = JSON.stringify([key, shown.ask?.nonce ?? null, line, at, [...seen], files !== null, names, map?.laws ?? null]);
+  const signature = JSON.stringify([key, shown.ask?.nonce ?? null, line, at, [...seen], files !== null, failed, names, map?.laws ?? null]);
   if (signature === drawn) return;
   drawn = signature;
   const rules = rulesOf(plan, files?.root ?? session.cwd);
-  const context: Context = { session, map, files, steps: rules.steps, alsoNamed: rules.alsoNamed };
+  const unread = () => {
+    placements.delete(key);
+    drawn = "";
+    redraw();
+  };
+  const context: Context = { session, map, files, unread: failed ? unread : null, steps: rules.steps, alsoNamed: rules.alsoNamed };
   setPlan({ session: session.id, project: session.project, step: at, steps: rules.steps.map((step, i) => ({ title: step.title, parts: lightOf(stepFiles(context, i)) })) });
   const toStory = pressable(text("button", "Back to the story", "plan-back small quiet"), null, () => {
     if (line !== null) pinned = null;
@@ -213,6 +220,8 @@ type Context = {
   session: Session;
   map: { parts: Part[]; laws: Law[] } | null;
   files: { root: string; files: Placed[] } | null;
+  // Set when the server could not be asked for them: what Try again runs.
+  unread: (() => void) | null;
   steps: Step[];
   alsoNamed: string[];
 };
@@ -303,7 +312,11 @@ function stepElement(context: Context, at: number): HTMLElement {
   if (changes.length) node.append(section("What changes", ...changes));
   if (step.runs.length) node.append(section("Runs", runsOf(step.runs)));
   if (step.checks.length) node.append(section("Checks", list(step.checks, "plan-checks")));
-  const lines = [...filesByPart(context, own), ...(also.length ? [fileLine(context, "Also named", also)] : [])];
+  // A plan whose files could not be read says so, in the place of its files, rather than showing none.
+  const names = step.files.length > 0 || (at === steps.length - 1 && context.alsoNamed.length > 0);
+  const lines = context.unread
+    ? names ? [statusLine("error", "The plan's files could not be read.", context.unread)] : []
+    : [...filesByPart(context, own), ...(also.length ? [fileLine(context, "Also named", also)] : [])];
   if (lines.length) node.append(section("Files", ...lines));
   const laws = (context.map?.laws ?? []).filter((law) => parts.includes(law.on));
   if (laws.length) node.append(section("Laws on these parts", ...laws.map((law) => lawElement(context, law, namedInStep(law.text, step.text)))));

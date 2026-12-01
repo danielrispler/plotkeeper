@@ -24,7 +24,7 @@
 //   a PR brief borrows the camera with `lendCamera` and `giveCameraBack` shows Daniel's view again (`cameraRig` in `map-camera.ts`).
 
 import { logStop, reviewNode, reviewOf } from "./stop-rules.js";
-import { availability, confirmed, element, failure, hint, invoke, isUnavailable, keyed, listen, mark, messageOf, newest, pageStore, patch, pressable, svg, text } from "./dom.js";
+import { availability, confirmed, element, failure, hint, invoke, isUnavailable, keyed, listen, mark, messageOf, newest, pageStore, patch, pressable, statusLine, svg, text } from "./dom.js";
 import { cameraRig, type CameraRig, fitCamera, panTo, revealPan, zoomAt } from "./map-camera.js";
 import { type Box, brokenParts, clickSlop, brokenText, counted, draftPrompt, dragMove, dragStart, effectiveTier, escapeMap, type Drag, arrangeInside, drawnAs, flights, focusLines, frameSize, insideSpots, openAt, openSpots, own, put, type Law, type Layer, type LayerName, type MapDoc, type MapLink, addressedSession, askedAddress, type Asked, startProject, switchProject, wasRemoved, parseMap, type Part, type Point, placement, plateSize, plateTitle, type Size, sizeOf, lineTag, markPoints, readingOrder, rimPoint, rolledLines, type Scrub, tagWord, type Tier, type Zone, zoneOf, type BriefNeeds, briefZones } from "./map-model.js";
 import { copyButton } from "./copy-button.js";
@@ -34,6 +34,7 @@ import { drawScan } from "./map-scan.js";
 import { recheckSeen } from "./seen.js";
 import { knownProjects, listedProjects, projectGone } from "./projects.js";
 import { studio } from "./state.js";
+import { unsaved } from "./toast.js";
 import type { Camera, MapDiff, MapDraft, MapScan, MapState, MapTag, ScanEdit } from "./types.js";
 
 export type LoadedMap = Extract<MapDoc, { ok: true }>;
@@ -99,6 +100,8 @@ export type MapDeps = {
 let deps: MapDeps;
 let project: string | null = null;
 let loaded: MapState | null = null;
+// Whether the first read of the shown project's map failed: the map's place then says so, with Try again, in place of "Reading the map…".
+let unread = false;
 let view: MapView | null = null;
 let drawn = "";
 // The past commit shown instead of the default branch's map, in `project`; `openMap` of another project drops it.
@@ -164,7 +167,14 @@ const latest = newest();
 // Reads the project's map; `fetch` asks `origin` first, within the server's cooldown. A reply for a project no longer shown, or older than the
 // newest, is dropped; one that changes nothing draws nothing.
 async function load(path: string, fetch: boolean) {
-  const state = await latest(invoke("map_state", { project: path, fetch }));
+  const state = await latest(invoke("map_state", { project: path, fetch })).catch((e: unknown) => {
+    // Only a map not yet shown has its place to say it; one on the screen stays, and the failure is logged.
+    if (path === project && loaded === null) {
+      unread = true;
+      draw();
+    }
+    throw e;
+  });
   if (!state || path !== project || !mapShown()) return;
   const key = JSON.stringify(state);
   // A scan screen is kept too, so a focus that changes nothing never resets its panel's scroll (#760).
@@ -229,6 +239,7 @@ export function openMap(path: string | null) {
   }
   project = path;
   loaded = null;
+  unread = false;
   view = null;
   drawn = "";
   scanned = null;
@@ -759,7 +770,12 @@ function drawEmpty(body: HTMLElement, state: MapState | null) {
       install,
     );
   } else if (state === null) {
-    box.append(text("p", "Reading the map…", "empty"));
+    const again = () => {
+      unread = false;
+      draw();
+      if (project !== null) load(project, true).catch(failure("map"));
+    };
+    box.append(unread ? statusLine("error", "The map could not be read.", again) : statusLine("loading", "Reading the map…"));
   } else if (scanFor(state) === "asking" || (state.status === "none" && draftFor(state) === "asking")) {
     box.append(text("p", "Scanning this repository's folders…", "empty"));
   } else if (state.status === "not-git") {
@@ -1094,9 +1110,9 @@ function arrangement(current: MapView, zone: string, part: string, frame: () => 
       const [spot, at] = [current.positions[zone], current.inside[zone]?.[part]];
       if (current.scrub || !spot || !at) return;
       current.state.user.positions = { ...current.state.user.positions, [zone]: [spot.x, spot.y] };
-      invoke("map_save_positions", { project: current.project, positions: { [zone]: [spot.x, spot.y] } }).catch(failure("map_save_positions"));
+      invoke("map_save_positions", { project: current.project, positions: { [zone]: [spot.x, spot.y] } }).catch(unsaved("map_save_positions", "The new position of the zone was not saved."));
       current.state.user.inside = { ...current.state.user.inside, [zone]: { ...own(current.state.user.inside, zone), [part]: [at.x, at.y] } };
-      invoke("map_save_inside", { project: current.project, inside: { [zone]: { [part]: [at.x, at.y] } } }).catch(failure("map_save_inside"));
+      invoke("map_save_inside", { project: current.project, inside: { [zone]: { [part]: [at.x, at.y] } } }).catch(unsaved("map_save_inside", "The part's new place in its zone was not saved."));
     },
   };
 }
@@ -1303,7 +1319,7 @@ function grab(node: HTMLElement, id: string, current: MapView, links: Element, f
     const at = current.positions[id];
     if (!at) return;
     current.state.user.positions = { ...current.state.user.positions, [id]: [at.x, at.y] };
-    invoke("map_save_positions", { project: current.project, positions: { [id]: [at.x, at.y] } }).catch(failure("map_save_positions"));
+    invoke("map_save_positions", { project: current.project, positions: { [id]: [at.x, at.y] } }).catch(unsaved("map_save_positions", `The new position of the ${current.doc.zones.some((zone) => zone.id === id) ? "zone" : "part"} was not saved.`));
   };
   node.addEventListener("pointerup", end);
   node.addEventListener("pointercancel", end);
@@ -1330,7 +1346,7 @@ function setOpen(zone: string, opening: boolean) {
   if (!opening && !savedOpen(current, zone)) return;
   const user = current.state.user;
   user.open = opening ? [...new Set([...(user.open ?? []), zone])] : (user.open ?? []).filter((id) => id !== zone);
-  invoke("map_set_open", { project: current.project, zone, open: opening }).catch(failure("map_set_open"));
+  invoke("map_set_open", { project: current.project, zone, open: opening }).catch(unsaved("map_set_open", "The zone's open or closed state was not saved."));
   flying = { zone, opening };
   draw();
 }

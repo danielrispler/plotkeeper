@@ -2,6 +2,7 @@
 // `tsc` output. The list itself comes from the login shell's `command -v` (`understanding/tests/contract.rs` fakes its PATH).
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { fakeDocument, Field, tauri } from "./dom.mjs";
 import { briefsLine, choiceOptions, keyLine, keySet, preset, testLine } from "../../dist/writers.js";
 
 const claude = (found) => ({ kind: "claude", name: "Claude", found, models: ["haiku", "sonnet", "opus", "fable"], efforts: ["", "low", "medium", "high"] });
@@ -124,4 +125,66 @@ test("the top bar has no Writer entry: the section is in the Settings panel", as
   assert.ok(bar.length > 0, "the top bar is found");
   assert.doesNotMatch(bar, />Writer</);
   assert.doesNotMatch(bar, /id="writers"/);
+});
+
+// Failed reads and runs (spec #1035, "Errors and loading"): each says so where its answer would be, so "Looking for writers…" never stays
+// for good and a Test or Remove key never ends without a word. Drawn into the Settings panel's box on the tests' small DOM.
+const later = () => new Promise((resolve) => setImmediate(resolve));
+const under = (node, tag, id) => node.find(tag).find((one) => one.id === id);
+const lineOf = (node) => node.find("p").map((one) => one.text).join("\n");
+
+async function section(reply) {
+  const calls = [];
+  tauri(calls, reply);
+  Object.assign(globalThis.window, { dispatchEvent: () => true, addEventListener() {}, removeEventListener() {} });
+  /** @type {any} */
+  const Dialog = class Dialog extends Field {};
+  globalThis.HTMLDialogElement = Dialog;
+  const form = { onsubmit: null };
+  const dialog = Object.assign(new Dialog("dialog"), { open: false, querySelector: () => form, showModal: () => (dialog.open = true) });
+  globalThis.document = fakeDocument({ visibilityState: "visible", hasFocus: () => true, getElementById: (id) => (id === "confirm-dialog" ? dialog : new Field("div")) }, Field);
+  const { startWriters, writersIn } = await import("../../dist/writers.js");
+  /** @type {import("../../dist/types.js").WriterKind} */
+  const kind = "claude";
+  const settings = { model: "haiku", effort: "", on_open: false, writer: kind };
+  startWriters({ summaries: () => settings, gate() {}, saved() {}, openFilesIn: () => "auto", texts: () => ({ settings: "{}", keymap: null }) });
+  const box = new Field("div");
+  writersIn(box);
+  return { box, calls, confirm: () => form.onsubmit({ submitter: { value: "confirm" } }), dialog };
+}
+
+test("a writer list that could not be read says so with Try again, and Try again reads it again", async () => {
+  let asked = 0;
+  const { box } = await section((command) => {
+    if (command !== "writers") return null;
+    if (asked++ === 0) throw new Error("connection refused");
+    return list([claude(true)]);
+  });
+  await later();
+  const failed = box.find("p").find((one) => one.getAttribute("role") === "alert");
+  assert.equal(failed.text.startsWith("The writers could not be read."), true);
+  assert.doesNotMatch(lineOf(box), /Looking for writers/);
+  failed.find("button")[0].listeners.click();
+  await later();
+  assert.equal(box.find("p").some((one) => one.getAttribute("role") === "alert"), false);
+  assert.ok(under(box, "button", "writer-test"), "the section has its Test");
+});
+
+test("a Test that could not run gives its outcome line, and a Remove key that failed gives the key's", async () => {
+  let reading = true;
+  const { box, confirm } = await section((command) => {
+    if (command === "writers") return list([anthropic(true), claude(true)]);
+    reading = false;
+    throw new Error("the Keychain is locked");
+  });
+  await later();
+  assert.equal(reading, true);
+  under(box, "button", "writer-test").listeners.click();
+  await later();
+  assert.match(under(box, "p", "writer-outcome").text, /^Failed: .*could not run.*the Keychain is locked/);
+  under(box, "button", "writer-key-remove").listeners.click();
+  await later();
+  confirm();
+  await later();
+  assert.match(under(box, "p", "writer-key-error").text, /could not be removed.*the Keychain is locked/);
 });

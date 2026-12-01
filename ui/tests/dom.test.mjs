@@ -141,3 +141,31 @@ test("cut given no words leaves its node empty, so the header's :empty rule hide
   assert.equal(parent.childNodes.length, 1);
   assert.equal(parent.childNodes[0].textContent, "Edit a file");
 });
+
+// The page's one status line (spec #1035, "Errors and loading"): loading, empty and error look alike in every view, and only the error one is
+// announced, with a Try again when the read can be run again.
+test("a status line is loading, empty or error; the error one is an alert with Try again", async () => {
+  const { statusLine } = await import("../../dist/dom.js");
+  /** @type {any} */
+  const loading = statusLine("loading", "Reading the map…");
+  /** @type {any} */
+  const empty = statusLine("empty", "No sessions");
+  assert.deepEqual([loading.text, empty.text], ["Reading the map…", "No sessions"]);
+  assert.deepEqual([loading.getAttribute("role"), empty.getAttribute("role")], [null, null]);
+  assert.ok(loading.className.includes("status-loading") && empty.className.includes("status-empty"));
+  // An error line without a read to run says only what failed.
+  /** @type {any} */
+  const plain = statusLine("error", "The map could not be read.");
+  assert.equal(plain.getAttribute("role"), "alert");
+  assert.deepEqual(plain.find("button"), []);
+  // With one, Try again runs it.
+  let ran = 0;
+  /** @type {any} */
+  const again = statusLine("error", "The map could not be read.", () => ran++);
+  assert.equal(again.getAttribute("role"), "alert");
+  const [button] = again.find("button");
+  assert.equal(button.text, "Try again");
+  button.listeners.click();
+  assert.equal(ran, 1);
+  assert.ok(again.className.includes("status-error"));
+});
