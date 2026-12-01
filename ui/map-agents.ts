@@ -157,7 +157,9 @@ function closeBadgeList() {
   if (badgeList().matches(":popover-open")) badgeList().hidePopover();
 }
 
-// The list closed, by a press outside, Esc or any of the cases above: its badge says so, and a focus inside it goes back to the badge.
+// The list closed, by a press outside, Esc or any of the cases above: its badge says so, and a focus inside it goes back to the badge. A
+// badge gone with the redraw that closed the list (its sessions' turns left the part) gives that focus to the plate's open button instead,
+// as `paint` does for a focused badge that a chip replaced: the part's, or the closed zone's sheet button.
 function listClosed() {
   endHoverIn(badgeList());
   const part = listPart;
@@ -166,7 +168,8 @@ function listClosed() {
   if (part === null) return;
   const badge = badgeOn(part);
   badge?.setAttribute("aria-expanded", "false");
-  if (badge && (document.activeElement === document.body || badgeList().contains(document.activeElement))) badge.focus({ preventScroll: true });
+  if (document.activeElement !== document.body && !badgeList().contains(document.activeElement)) return;
+  (badge ?? currentMap()?.slots.canvas.querySelector<HTMLElement>(`.plate[data-id="${CSS.escape(part)}"] .plate-open`))?.focus({ preventScroll: true });
 }
 
 function openList(part: string, badge: HTMLElement, rows: Badge["rows"], byKeyboard: boolean) {
