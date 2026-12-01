@@ -475,7 +475,7 @@ function panelOf(state: MapState, doc: Doc, scan: MapScan, acts: ScanActs): HTML
   panel.setAttribute("aria-label", "Free scan");
   const count = doc.parts.length;
   const id = (what: string) => `map-scan-${what}-${state.project.replace(/[^a-z0-9]/gi, "-")}`;
-  const lead = text("p", !count ? "The scan found no code to propose parts from." : scan.claude ? `Claude can draft it from these ${count === 1 ? "part" : `${count} parts`}.` : "Give the prompt to your own agent.", "empty");
+  const lead = text("p", !count ? "The scan found no code to propose parts from" : scan.claude ? `Claude can draft it from these ${count === 1 ? "part" : `${count} parts`}.` : "Give the prompt to your own agent.", "empty");
   lead.dataset.key = "scan lead";
   const title = text("p", "No map yet", "map-empty-title");
   title.dataset.key = "scan title";

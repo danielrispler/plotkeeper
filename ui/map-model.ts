@@ -572,7 +572,7 @@ export function proofDrawer(law: string, proofs: Proof[]): Drawer {
   }));
   return {
     title: `The proof of ${law}`,
-    blocks: blocks.length ? blocks : [{ code: "No test is tagged for this law on the default branch.", jumps: [] }],
+    blocks: blocks.length ? blocks : [{ code: "No test is tagged for this law on the default branch", jumps: [] }],
     jumps: [],
   };
 }
@@ -615,7 +615,7 @@ export function commitDrawer(found: CommitFiles): Drawer {
   return {
     title: found.label,
     note: `${found.short} · ${count}`,
-    blocks: found.files.length ? found.files.map((file) => ({ label: file.path, code: file.diff, jumps: [] })) : [{ code: "No files changed.", jumps: [] }],
+    blocks: found.files.length ? found.files.map((file) => ({ label: file.path, code: file.diff, jumps: [] })) : [{ code: "No files changed", jumps: [] }],
     jumps: found.url ? [{ label: "Open on GitHub", title: "Open this commit on GitHub", to: { url: found.url } }] : [],
   };
 }

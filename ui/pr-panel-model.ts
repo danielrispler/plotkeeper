@@ -79,7 +79,7 @@ function waitOf(info: BriefInfo | null, briefs: boolean, asking: boolean, stored
   if (stored) return null;
   if (info?.quiet) return { kind: "none", line: "Nothing you track changed in this PR, so it has no brief." };
   if (info && !briefs) return { kind: "needs-claude", line: "PR briefs need Claude: they are written by `claude`, which was not found." };
-  return { kind: "none", line: "No brief is stored for this PR." };
+  return { kind: "none", line: "No brief is stored for this PR" };
 }
 
 export function prPanelView({ panel, brief, rows, review, playing, nameOf, info, briefs, asking }: PrPanelInput): PrPanelView {
