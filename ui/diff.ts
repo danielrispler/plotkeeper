@@ -49,7 +49,8 @@ function fileFold(session: string, index: number, file: TurnFile): HTMLElement {
     if (fold.open) folded.delete(key);
     else folded.add(key);
   });
-  const body = text("div", "Reading the hunk…", "diff-body");
+  const body = text("div", "", "diff-body");
+  body.append(statusLine("loading", "Reading the hunk…"));
   fold.append(hint(text("summary", `${file.from ? `${file.from} → ` : ""}${file.path}${counts(file)}`), `Show or hide this file's change: ${file.path}`), body);
   invoke("turn_file_hunk", { session, turn: index, root: file.root, path: file.path, from: file.from, all: true })
     .then((hunk) => {

@@ -393,7 +393,7 @@ test("while the questions are read, the message folds by its headings with the a
   assert.equal(view().hidden, false, "the round there at the selection opens at once");
   const folds = view().querySelectorAll(".round-section").map((fold) => [fold.querySelector("summary")?.text, fold.open]);
   assert.deepEqual(folds, [["Where it stands", false], ["Q6: Memory", false], ["Q7: Name", true]]);
-  assert.equal(view().querySelector(".plan-status")?.text, "Reading the questions…");
+  assert.equal(view().querySelector(".status-loading")?.text, "Reading the questions…");
   assert.equal(view().querySelector(".plan-steps"), null, "no steps yet");
 
   await draw(sessionOf({ id: "x2", resume_id: "x2", state: "your_turn", terminal: ghostty }), [roundOf({ session_id: "x2", status: "failed", reason: "The writer timed out", questions: [] })]);
@@ -469,7 +469,7 @@ const storeChanged = async (rounds) => {
 test("a round the view showed while it was read draws its questions once they come", async () => {
   const session = sessionOf({ id: "r1", resume_id: "r1", state: "your_turn", terminal: ghostty });
   await draw(session, [roundOf({ session_id: "r1", status: "extracting", questions: [] })]);
-  assert.equal(view().querySelector(".plan-status")?.text, "Reading the questions…");
+  assert.equal(view().querySelector(".status-loading")?.text, "Reading the questions…");
   await storeChanged([roundOf({ session_id: "r1" })]);
   assert.equal(lines().length, 2, "the minimized view, a line per question");
   openFull();
@@ -491,7 +491,7 @@ test("a round read again on coming back to a session opens at once, as one there
   await draw(sessionOf({ id: "v2", resume_id: "v2", state: "idle" }), []);
   await draw(sessionOf({ id: "v1", resume_id: "v1", state: "your_turn", terminal: ghostty }), [roundOf({ session_id: "v1", status: "extracting", questions: [] })]);
   assert.equal(view().hidden, false, "the planning view opens at once");
-  assert.equal(view().querySelector(".plan-status")?.text, "Reading the questions…");
+  assert.equal(view().querySelector(".status-loading")?.text, "Reading the questions…");
 });
 
 // Wake-ups (spec #998): a worker's wake-up opens a turn that is not Daniel's, so the open round stays live through it, and the round

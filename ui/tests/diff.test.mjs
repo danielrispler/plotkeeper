@@ -34,6 +34,8 @@ test("the pane lists the agent's files with counts, each hunk read whole, and no
   const place = new El("div");
   let back = 0;
   drawDiff(place, { id: "s", turns: [turn([file("a.rs", 1, 0), file("img.png", null, null)])] }, 0, () => back++);
+  // While each hunk is read, its file says so in the page's one loading line (spec #1035, story 35).
+  assert.deepEqual(place.querySelectorAll(".status-loading").map((line) => line.text), ["Reading the hunk…", "Reading the hunk…"]);
   await new Promise((resolve) => setTimeout(resolve));
   assert.deepEqual(calls.filter(([c]) => c === "turn_file_hunk").map(([c, a]) => [c, a.all, a.turn, a.path]), [["turn_file_hunk", true, 0, "a.rs"], ["turn_file_hunk", true, 0, "img.png"]]);
   // The self-test that was told of an opened hunk is retired (#348).

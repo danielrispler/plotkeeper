@@ -781,7 +781,7 @@ const roundPartialScript = `${fullChecks}
 const roundExtractingScript = `${roundChecks}
   const folds = [...view.querySelectorAll(".round-section")].map((f) => f.querySelector("summary").textContent + (f.open ? " (open)" : ""));
   if (folds.join("|") !== "Where it stands|Q8: Delete in the strip|Q9: Confirm (open)") log("snap:fail the folds are " + folds.join(", "));
-  if (said(".plan-status") !== "Reading the questions…") log("snap:fail the status is " + said(".plan-status"));
+  if (said(".plan-bar .status-loading") !== "Reading the questions…") log("snap:fail the status is " + said(".plan-bar .status-loading"));
   if (view.querySelector(".plan-steps")) log("snap:fail a stepper while the questions are read");
   log("extracting: " + folds.join(" | "));`;
 const roundFailedScript = `${roundChecks}

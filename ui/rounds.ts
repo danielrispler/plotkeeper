@@ -11,7 +11,7 @@
 
 import { releaseMode, shownHold } from "./banner.js";
 import { copyText } from "./copy-button.js";
-import { availability, cut, element, failure, glyphOnly, hint, invoke, isUnavailable, keyed, logLine, messageOf, pressable, prose, text } from "./dom.js";
+import { availability, cut, element, failure, glyphOnly, hint, invoke, isUnavailable, keyed, logLine, messageOf, pressable, prose, statusLine, text } from "./dom.js";
 import { jump, jumpLabel, jumpReason } from "./jump.js";
 import { sessionName } from "./list-model.js";
 import { rendered, renderedInline } from "./markdown.js";
@@ -775,7 +775,7 @@ function barOf(round: Round, form: Form, session: Session, copied: boolean): HTM
     return bar;
   }
   if (round.status === "extracting") {
-    bar.append(statusOf("Reading the questions…"));
+    bar.append(statusLine("loading", "Reading the questions…"));
     return bar;
   }
   if (round.status === "failed") {
