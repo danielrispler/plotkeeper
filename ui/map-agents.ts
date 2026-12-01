@@ -266,7 +266,7 @@ export function lightTurn(turn: LitTurn | null, on = true) {
   if (view) paintTurn(view);
 }
 
-// ▶ play's step (#1026), lit while no turn is hovered: a hover lights over it, and leaving, or a draw that drops the hovered node, gives it back.
+// ▶ replay's step (#1026), lit while no turn is hovered: a hover lights over it, and leaving, or a draw that drops the hovered node, gives it back.
 let heldTurn: LitTurn | null = null;
 export function holdTurn(turn: LitTurn | null) {
   if (turn === heldTurn) return;

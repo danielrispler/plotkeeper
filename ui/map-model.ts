@@ -34,10 +34,10 @@ export const sizeOf = (doc: { actors: { id: string }[] }, id: string): Size => (
 export const dragThreshold = 6;
 /**
  * The layers Esc peels, first to last (user story 5, spec #334 and spec #380): an overlay over the map (a micro-world, #399, then the pre-flight,
- * #394; spec #378, "Layers and keys"), the patch review (#398), a session badge's list (#562), a drawer, a brief's "not confirmed" popover (#491), a PR brief (closing it keeps its step), a scrubbed past commit (back to now), a part's sheet, ▶ play in the session panel (#1026), then the left panel (#385). The
+ * #394; spec #378, "Layers and keys"), the patch review (#398), a session badge's list (#562), a drawer, a brief's "not confirmed" popover (#491), a PR brief (closing it keeps its step), a scrubbed past commit (back to now), a part's sheet, ▶ replay in the session panel (#1026), then the left panel (#385). The
  * tickets that add them register a `Layer` under its name in `map.ts`; the Map view itself is left only when none is open.
  */
-export const layerOrder = ["micro-world", "pre-flight", "patch-review", "badges", "drawer", "popover", "brief", "scrubbed", "sheet", "play", "panel"] as const;
+export const layerOrder = ["micro-world", "pre-flight", "patch-review", "badges", "drawer", "popover", "brief", "scrubbed", "sheet", "replay", "panel"] as const;
 export type LayerName = (typeof layerOrder)[number];
 export type Layer = { open: () => boolean; close: () => void };
 

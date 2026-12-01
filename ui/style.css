@@ -776,11 +776,11 @@ h1 { margin: 0 0 var(--sp-4); }
 .since-turn.open .since-h { -webkit-line-clamp: unset; line-clamp: none; }
 /* ▶ play (#1026): ‹ 2/4 › ■ in the header, and the row being played in the selected row's fill with a mark at its start; forced colours,
    which drop the mark's box-shadow, get an outline in the system's highlight. */
-.since-player { display: inline-flex; align-items: center; gap: var(--sp-1); }
-.play-at { min-width: 4ch; color: var(--muted); font: var(--size-xs) var(--mono); font-variant-numeric: tabular-nums; text-align: center; }
-.since-turn.played { background: var(--selected); box-shadow: inset var(--mark) 0 0 var(--fg); }
-.since-turn.played :is(.since-n, .since-h) { color: var(--fg); }
-@media (forced-colors: active) { .since-turn.played { outline: var(--mark) solid Highlight; outline-offset: calc(-1 * var(--mark)); } }
+.since-replayer { display: inline-flex; align-items: center; gap: var(--sp-1); }
+.replay-at { min-width: 4ch; color: var(--muted); font: var(--size-xs) var(--mono); font-variant-numeric: tabular-nums; text-align: center; }
+.since-turn.replayed { background: var(--selected); box-shadow: inset var(--mark) 0 0 var(--fg); }
+.since-turn.replayed :is(.since-n, .since-h) { color: var(--fg); }
+@media (forced-colors: active) { .since-turn.replayed { outline: var(--mark) solid Highlight; outline-offset: calc(-1 * var(--mark)); } }
 .since-fail { margin: 0; color: var(--fg); font-size: var(--size-xs); font-weight: 700; white-space: nowrap; }
 .since-step { margin: 0; padding: 0 var(--sp-3) var(--sp-2) calc(var(--sp-7) + 2 * var(--sp-3)); color: var(--muted); font-size: var(--size-small);
               white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
