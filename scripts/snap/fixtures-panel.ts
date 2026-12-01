@@ -1545,6 +1545,31 @@ export const panelNeedsYou = (): Fixture => {
       if (up.getAttribute("aria-label") !== "Go to the questions") log("snap:fail ↑ is named " + up.getAttribute("aria-label"));`);
 };
 
+/**
+ * `[why?]` open (#1025): a press on Shell's row asks the writer once, with Shell's anchor over the one turn that changed it and the part's
+ * question, and opens under the row "Why Shell?", the answer and the part's files; the row's why? reads "close".
+ */
+export const panelWhy = (): Fixture =>
+  sessionPanel(panelSession(), `
+      const asked = [];
+      const fetched = window.fetch;
+      window.fetch = (url, init) => (String(url).endsWith("/api/ask_anchor") && asked.push(JSON.parse(init.body)), fetched(url, init));
+      const shell = () => [...panelNode.querySelectorAll(".card-part")].find((b) => b.querySelector(".part-name").textContent === "Shell");
+      shell().click();
+      await wait(300);
+      window.fetch = fetched;
+      const sent = asked.map((one) => JSON.stringify([one.anchor, one.question, one.what])).join("|");
+      if (sent !== JSON.stringify([{ kind: "part", part: "shell", from: 5, to: 5 }, "Why did the session go into this part?", "Shell"])) log("snap:fail the press asked " + sent);
+      if (shell().getAttribute("aria-expanded") !== "true" || shell().querySelector(".part-why").textContent !== "close") log("snap:fail the open row does not say close");
+      const box = shell().closest("li").querySelector(".part-files");
+      if (!box?.checkVisibility()) return log("snap:fail [why?] did not open under the row");
+      if (box.querySelector(".part-why-box .label")?.textContent !== "Why Shell?") log("snap:fail the label: " + box.querySelector(".part-why-box .label")?.textContent);
+      if (!box.querySelector(".why-answer")?.textContent.includes("so the worker moved how a check finds its target")) log("snap:fail the answer: " + box.querySelector(".why-answer")?.textContent);
+      if ([...box.querySelectorAll(".panel-files li")].map((li) => li.textContent).join() !== "shell/run.rs") log("snap:fail the files: " + texts(".part-files .panel-files li"));
+      if (box.querySelector(".why-earlier")) log("snap:fail a fresh answer says it is earlier");`, {
+    ask_anchor: "Turn 5's `cargo test` failed in a worktree that had no build of its own, so the worker moved how a check finds its target into the shell's runner.",
+  });
+
 /** An agent with no turn trees (#1023): the timeline only, with no part rows, ◆, why? or Show on map. */
 export const panelNoTrees = (): Fixture => {
   const agy = { ...panelSession().capabilities, agent: "agy", turn_trees: false };

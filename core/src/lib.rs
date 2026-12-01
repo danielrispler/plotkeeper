@@ -26,7 +26,7 @@ mod transcript;
 mod turn_files;
 mod work;
 pub use agy::{CAPABILITIES as AGY_CAPABILITIES, Drift as AgyDrift, DriftKind as AgyDriftKind};
-pub use ask::{Anchor, AskFact, AskFacts, AskRecorded, AskSection};
+pub use ask::{Anchor, AskFact, AskFacts, AskRecorded, AskSection, TurnPath};
 pub use checks::{
     Check, CheckLists, Listed, Output as CheckOutput, Run as CheckRun, Status as CheckStatus,
     output as check_output,

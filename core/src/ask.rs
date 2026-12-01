@@ -10,8 +10,8 @@ use std::path::Path;
 const BEFORE: usize = 8;
 const STEPS: usize = 30;
 
-/// A thing Daniel asks about.
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+/// A thing Daniel asks about, as the page sends it: untrusted, so each kind is checked against what the studio holds.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Anchor {
     /// A file a turn changed, in worktree `root`.
@@ -29,6 +29,22 @@ pub enum Anchor {
     Subagent { agent: String },
     /// A turn's Headline.
     Headline { turn: usize },
+    /// A part of the map the session changed (spec #1019, "`[why?]` on a part"): its changed files over turns `from..=to`, `to` the
+    /// last turn that changed it. Core has no map, so the shell places the turns' files (`Studio::turn_paths`) and asks with the
+    /// part's (`Studio::ask_part`).
+    Part {
+        part: String,
+        from: usize,
+        to: usize,
+    },
+}
+
+/// A file turn `turn` changed, in worktree `root`: what an [`Anchor::Part`] covers, once the shell placed it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TurnPath {
+    pub turn: usize,
+    pub root: String,
+    pub path: String,
 }
 
 /// One recorded fact: when it happened, in Unix milliseconds, when that is known.
@@ -159,6 +175,82 @@ impl Studio {
         Some(facts)
     }
 
+    /// The files turns `from..=to` of session `session` changed, which the shell places to resolve an [`Anchor::Part`]. `None` when the
+    /// session is not known or the turns are not its: `from` after `to`, or `to` past its last turn.
+    pub fn turn_paths(&self, session: &str, from: usize, to: usize) -> Option<Vec<TurnPath>> {
+        let session = self.session(session)?;
+        let turns = session.turns.get(from..=to)?;
+        let changed = turns.iter().zip(from..).flat_map(|(turn_, turn)| {
+            let files = turn_.files.iter().flat_map(|f| &f.files);
+            files.map(move |f| TurnPath {
+                turn,
+                root: f.root.clone(),
+                path: f.path.clone(),
+            })
+        });
+        Some(changed.collect())
+    }
+
+    /// The facts of a part's changed files, `files`, which the shell resolved from an [`Anchor::Part`]: the prompts of the turns that
+    /// changed them, each file once with those turns, and the steps that edited them. `None` when the session is not known or there are
+    /// no files.
+    pub fn ask_part(&self, session: &str, files: &[TurnPath]) -> Option<AskRecorded> {
+        let session = self.session(session)?;
+        if files.is_empty() {
+            return None;
+        }
+        let mut turns: Vec<usize> = files.iter().map(|f| f.turn).collect();
+        turns.sort_unstable();
+        turns.dedup();
+        let mut facts = AskFacts::default();
+        facts.add(
+            "Daniel asked",
+            (turns.iter())
+                .filter_map(|t| session.turns.get(*t))
+                .map(|t| AskFact {
+                    at: Some(t.started_at),
+                    text: t.prompt.clone(),
+                })
+                .collect(),
+        );
+        // Each file once, in the order a turn first changed it, with the turns that changed it, as the page numbers them.
+        let mut paths: Vec<(&str, Vec<usize>)> = Vec::new();
+        let mut sorted: Vec<&TurnPath> = files.iter().collect();
+        sorted.sort_by(|a, b| (a.turn, &a.path).cmp(&(b.turn, &b.path)));
+        for file in sorted {
+            match paths.iter_mut().find(|(p, _)| *p == file.path) {
+                Some((_, turns)) => turns.push(file.turn + 1),
+                None => paths.push((&file.path, vec![file.turn + 1])),
+            }
+        }
+        facts.add(
+            "Files it changed",
+            (paths.into_iter())
+                .map(|(path, turns)| {
+                    let list = turns.iter().map(ToString::to_string).collect::<Vec<_>>();
+                    let word = if turns.len() == 1 { "turn" } else { "turns" };
+                    AskFact {
+                        at: None,
+                        text: format!("{path} ({word} {})", list.join(", ")),
+                    }
+                })
+                .collect(),
+        );
+        let edited = (turns.iter())
+            .flat_map(|t| session.ledger.turn(*t).map(move |r| (*t, r)))
+            .filter(|(t, r)| {
+                r.edits() && (files.iter()).any(|f| f.turn == *t && on_file(r, &f.root, &f.path))
+            })
+            .take(STEPS)
+            .map(|(_, r)| AskFact {
+                at: r.started_at,
+                text: describe(r),
+            })
+            .collect();
+        facts.add("Steps that edited them", edited);
+        Some(AskRecorded { facts, check: None })
+    }
+
     /// The recorded facts of `anchor` in session `session`: from its ledger, and from the event log at `log` through the
     /// ledger's offsets. `None` when the session or the thing is not known. It reads the log, so a caller that holds a
     /// lock on the studio takes `ask_recorded` and reads after.
@@ -265,6 +357,8 @@ impl Studio {
                         .collect(),
                 );
             }
+            // Core cannot place files in parts: the shell resolves a part to its files and asks `ask_part`.
+            Anchor::Part { .. } => return None,
             Anchor::Headline { turn } => {
                 let turn_ = session.turns.get(*turn)?;
                 facts.line("Daniel asked", turn_.prompt.clone());
