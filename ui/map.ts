@@ -539,6 +539,14 @@ const lawWords = (law: Law) => `${law.backing === "check" ? "Backed by a check" 
 /** A law's mark: a swatch by its backing, named and hinted by what it says; `key` tells this one from the same law's mark elsewhere. */
 export const lawMark = (law: Law, key: string) => mark(keyed(text("span", "", `law-mark ${law.backing}`), key), lawWords(law));
 
+/** A law's row in a sheet's Laws, the part's or the zone's: its mark, keyed by `key`, and its text. */
+export function sheetLawRow(law: Law, key: string): HTMLElement {
+  const row = text("li", "", "sheet-law");
+  row.dataset.law = law.id;
+  row.append(lawMark(law, key), text("span", law.text, "sheet-law-text"));
+  return row;
+}
+
 /** The one coarse mark of a part whose backing test failed on main; it names no law. */
 export const brokenMark = (part: string) => mark(keyed(text("span", "", "law-broken"), `broken-${part}`), brokenText);
 

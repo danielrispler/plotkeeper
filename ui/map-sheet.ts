@@ -18,7 +18,7 @@
 
 import { logStop } from "./stop-rules.js";
 import { age, cut, element, failure, hint, invoke, pageStore, pressable, prose, text } from "./dom.js";
-import { currentMap, lawMark, nameIn, onDraw, onPlateClick, onZoneClick, openZone, openZones, reloadMap, registerLayer, syncSide, type MapView } from "./map.js";
+import { currentMap, lawMark, nameIn, onDraw, onPlateClick, onZoneClick, openZone, openZones, reloadMap, registerLayer, sheetLawRow, syncSide, type MapView } from "./map.js";
 import { zoneSheetCard } from "./map-zone-sheet.js";
 import { openDrawer } from "./map-drawer.js";
 import { drawStrip } from "./map-history.js";
@@ -29,7 +29,7 @@ import { sessionHere } from "./map-live.js";
 import { studio } from "./state.js";
 import type { Session } from "./types.js";
 import { enterRefresher, refresherNode, staleWhy } from "./map-stale.js";
-import { changesLine, fogActions, olderLine } from "./map-catch-up.js";
+import { changesLine, fogActions, fogChanges, olderLine } from "./map-catch-up.js";
 import { type Fold, fold, partFolds } from "./map-sheet-folds.js";
 import { pathLink } from "./editor-link.js";
 import { ciDrawer, ciWord, effectiveTier, type FoldKey, foldOrder, fogSource, type PanelContent, type Part, own, proofDrawer, type Sheet, sheetCi, sheetGlances, sheetOf, talksTo, type Tier, type Zone } from "./map-model.js";
@@ -355,11 +355,9 @@ function lawsBody(view: MapView, part: string, sheet: Sheet, unratified: Unratif
   const ratified = () => void reloadMap().catch(failure("map_state"));
   const rows = sheet.laws.map((law) => {
     // The law's mark says its backing and text on the pointer, as the row's title did; keyed apart from the plate's own mark of it.
-    const mark = lawMark({ id: law.id, on: part, backing: law.backing, text: law.text }, `sheet-${part}-${law.id}`);
-    const row = text("li", "", "sheet-law");
-    row.dataset.law = law.id;
+    const row = sheetLawRow({ id: law.id, on: part, backing: law.backing, text: law.text }, `sheet-${part}-${law.id}`);
     const acts = text("span", "", "sheet-law-actions");
-    row.append(mark, text("span", law.text, "sheet-law-text"), text("span", law.label, "sheet-law-backing"), acts);
+    row.append(text("span", law.label, "sheet-law-backing"), acts);
     if (law.backing === "check" && !view.scrub) {
       const proof = pressable(text("button", "See the proof", "btn quiet"), null);
       hint(proof, "Show the test that stands behind this law, read from the default branch");
@@ -423,7 +421,7 @@ function catchUpCard(view: MapView, part: string, sheet: Sheet): HTMLElement {
   const outline = offer?.kind === "catch-up" && offer.ready ? offer.outline : undefined;
   const law = outline?.steps.find((step) => step.k === "Must stay true");
   const source = fogSource(entries, law?.law);
-  card.append(text("p", changesLine(Math.max(1, entries.length)), "catch-up-eyebrow"));
+  card.append(text("p", changesLine(fogChanges(view.state, part)), "catch-up-eyebrow"));
   // The line names ids (laws, a commit): code tokens, never machine-translated.
   if (source) card.append(Object.assign(text("p", source, "catch-up-source"), { translate: false }));
   if (outline) card.append(text("h3", outline.title, "catch-up-title"), ...(law ? [lawRow(sheet, law)] : []));

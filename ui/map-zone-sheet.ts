@@ -6,26 +6,37 @@
 
 import { hint, pressable, prose, text } from "./dom.js";
 import { ZONE_FOLDS } from "./explanations.js";
-import { lawMark, type MapView, nameIn, zoneParts } from "./map.js";
+import { type MapView, nameIn, sheetLawRow, zoneParts } from "./map.js";
+import { fogChanges } from "./map-catch-up.js";
 import { brokenParts, counted, type LinkKind, type MapLink, own, type Part, type Zone, type ZoneFoldKey, zoneFoldTitles } from "./map-model.js";
-import { type Fold, fold, type FoldFamily } from "./map-sheet-folds.js";
+import { type Fold, fold, type FoldFamily, openAsKept } from "./map-sheet-folds.js";
 
 /** The zone sheet's folds: its own page store, and Parts open the first time. */
 const zoneFolds: FoldFamily<ZoneFoldKey> = { store: "map-zone-sheet-folds", titles: zoneFoldTitles, hints: ZONE_FOLDS, open: ["parts"] };
 
-// A link's verb (spec #1029, "Talks to's model"), by its kind and whether it leaves the zone, in the order the sentences are read; a link
-// with no kind (a version 1 map's) reads "Linked with", last.
-const VERBS: Record<LinkKind, [out: string, into: string]> = { import: ["Imports", "Imported by"], spawn: ["Starts", "Started by"], file: ["Writes for", "Reads from"], http: ["Serves", "Served by"] };
-const ORDER = ["Started by", "Reads from", "Serves", "Starts", "Writes for", "Imports", "Imported by", "Served by", "Linked with"];
-const verbOf = (link: MapLink, out: boolean) => (link.kind ? VERBS[link.kind][out ? 0 : 1] : "Linked with");
+// A link's verb (spec #1029, "Talks to's model"), by its kind and whether it leaves the zone, in the order the sentences are read.
+const VERBS: readonly (readonly [verb: string, kind: LinkKind, out: boolean])[] = [
+  ["Started by", "spawn", false],
+  ["Reads from", "file", false],
+  ["Serves", "http", true],
+  ["Starts", "spawn", true],
+  ["Writes for", "file", true],
+  ["Imports", "import", true],
+  ["Imported by", "import", false],
+  ["Served by", "http", false],
+];
+// A link with no kind (a version 1 map's) reads "Linked with", last.
+const LINKED = "Linked with";
+const verbOf = (link: MapLink, out: boolean) => VERBS.find(([, kind, leaves]) => kind === link.kind && leaves === out)?.[0] ?? LINKED;
+const rank = (verb: string) => (verb === LINKED ? VERBS.length : VERBS.findIndex(([each]) => each === verb));
 
 /** A link that gives a reason: its two ends' own names, in its direction, and the reason. */
 type ZoneReason = { first: string; second: string; reason: string };
 /**
- * One sentence: its key (`talks:<verb>`, or `inside:<part>:<verb>`), the part it is said of (Inside's; its name once drawn), its verb,
- * the other ends named once each in the map's link order, its links' ids and those of them that give a reason.
+ * One sentence: its key (`talks:<verb>`, or `inside:<part>:<verb>`), the part it is said of (Inside's), its verb, the other ends named
+ * once each in the map's link order, its links' ids and those of them that give a reason.
  */
-type ZoneSentence = { key: string; by?: string; verb: string; ends: string[]; links: string[]; reasons: ZoneReason[] };
+type ZoneSentence = { key: string; part?: { id: string; name: string }; verb: string; ends: string[]; links: string[]; reasons: ZoneReason[] };
 
 /**
  * The zone's sentences (spec #1029): Talks to's, from the links with exactly one end in `zone`, one per verb, each other end named as the
@@ -45,7 +56,7 @@ function zoneVerbs(view: MapView, zone: string): { talks: ZoneSentence[]; inside
     const drawn = inside ? other : (view.zoneOf[other] ?? other);
     if (inside && !parts.includes(link.from)) parts.push(link.from);
     const key = inside ? `inside:${link.from}:${verb}` : `talks:${verb}`;
-    const group = groups.get(key) ?? { key, verb, ends: [], links: [], reasons: [], ...(inside ? { by: link.from } : {}) };
+    const group = groups.get(key) ?? { key, verb, ends: [], links: [], reasons: [], ...(inside ? { part: { id: link.from, name: nameIn(view, link.from) } } : {}) };
     const ends = seen.get(key) ?? new Set<string>();
     if (!ends.has(drawn)) group.ends.push(view.doc.zones.find((z) => z.id === drawn)?.name ?? nameIn(view, drawn));
     ends.add(drawn);
@@ -54,14 +65,11 @@ function zoneVerbs(view: MapView, zone: string): { talks: ZoneSentence[]; inside
     if (link.reason) group.reasons.push({ first: nameIn(view, link.from), second: nameIn(view, link.to), reason: link.reason });
     groups.set(key, group);
   }
-  const verbs = (a: ZoneSentence, b: ZoneSentence) => ORDER.indexOf(a.verb) - ORDER.indexOf(b.verb);
+  const verbs = (a: ZoneSentence, b: ZoneSentence) => rank(a.verb) - rank(b.verb);
   const all = [...groups.values()];
   return {
-    talks: all.filter((each) => each.by === undefined).sort(verbs),
-    inside: all
-      .filter((each) => each.by !== undefined)
-      .sort((a, b) => parts.indexOf(a.by ?? "") - parts.indexOf(b.by ?? "") || verbs(a, b))
-      .map((each) => ({ ...each, by: nameIn(view, each.by ?? "") })),
+    talks: all.filter((each) => each.part === undefined).sort(verbs),
+    inside: all.filter((each) => each.part !== undefined).sort((a, b) => parts.indexOf(a.part?.id ?? "") - parts.indexOf(b.part?.id ?? "") || verbs(a, b)),
   };
 }
 
@@ -74,8 +82,8 @@ const said = (names: string[]) => (names.length < 3 ? names.join(" and ") : `${n
 // A sentence as a row: its key (the verb, or Inside's part) and the rest of it. With a reason among its links it opens (›, before the key)
 // to one line per such link; with none it is a plain row, lined up with the others.
 function sentenceRow(sentence: ZoneSentence, kept: Kept): HTMLElement {
-  const key = text("span", sentence.by ?? sentence.verb, "sheet-sentence-key");
-  const ends = text("span", sentence.by === undefined ? said(sentence.ends) : `${sentence.verb.toLowerCase()} ${said(sentence.ends)}`, "sheet-sentence-ends");
+  const key = text("span", sentence.part?.name ?? sentence.verb, "sheet-sentence-key");
+  const ends = text("span", sentence.part === undefined ? said(sentence.ends) : `${sentence.verb.toLowerCase()} ${said(sentence.ends)}`, "sheet-sentence-ends");
   if (!sentence.reasons.length) {
     const row = text("div", "", "sheet-sentence plain");
     row.append(key, ends);
@@ -98,14 +106,7 @@ function sentenceRow(sentence: ZoneSentence, kept: Kept): HTMLElement {
     why.append(line);
   }
   row.append(summary, why);
-  let drawn = kept.opened.has(sentence.key);
-  row.open = drawn;
-  // Only Daniel's own opening and closing is kept: the toggle the drawn state fires is not.
-  row.addEventListener("toggle", () => {
-    if (row.open === drawn) return;
-    drawn = row.open;
-    kept.flipped(sentence.key, row.open);
-  });
+  openAsKept(row, kept.opened.has(sentence.key), (open) => kept.flipped(sentence.key, open));
   return row;
 }
 
@@ -116,19 +117,16 @@ const listOf = (className: string, rows: HTMLElement[]): HTMLElement => {
   return list;
 };
 
-// A part's row: one button holding its name, caption and, on today's map, its fog, "N changes" in the mist's colour or "Caught up".
-function partRow(view: MapView, part: Part, show: (part: Part) => void): HTMLElement {
+// A part's row: one button holding its name, caption and, on today's map, its fog (`changes`, 0 for none), "N changes" in the mist's colour
+// or "Caught up".
+function partRow(part: Part, changes: number | undefined, show: (part: Part) => void): HTMLElement {
   const row = text("li", "", "sheet-zone-part");
   const button = pressable(text("button", "", "btn quiet"), null);
   button.dataset.part = part.id;
   hint(button, `Open ${part.name}'s sheet`);
   button.addEventListener("click", () => show(part));
   button.append(text("span", part.name, "sheet-zone-name"), text("span", part.caption, "sheet-zone-caption"));
-  if (!view.scrub) {
-    const fogged = own(view.state.fog, part.id) !== undefined;
-    const n = Math.max(1, own(view.state.user.fog?.parts, part.id)?.length ?? 0);
-    button.append(text("span", fogged ? counted(n, "change", "changes") : "Caught up", `sheet-zone-state${fogged ? " fogged" : ""}`));
-  }
+  if (changes !== undefined) button.append(text("span", changes ? counted(changes, "change", "changes") : "Caught up", `sheet-zone-state${changes ? " fogged" : ""}`));
   row.append(button);
   return row;
 }
@@ -156,10 +154,7 @@ function lawsFold(view: MapView, zone: Zone, parts: Part[]): Fold {
       found = { group, list };
       groups.set(law.on, found);
     }
-    const row = text("li", "", "sheet-law");
-    row.dataset.law = law.id;
-    row.append(lawMark(law, `zone-sheet-${zone.id}-${law.id}`), text("span", law.text, "sheet-law-text"));
-    found.list.append(row);
+    found.list.append(sheetLawRow(law, `zone-sheet-${zone.id}-${law.id}`));
   }
   const broken = view.scrub ? [] : parts.filter((part) => brokenParts(view.state.ci).has(part.id));
   const glance = total ? `${total} · ${tested} tested` : "None";
@@ -192,7 +187,9 @@ export function zoneSheetCard(view: MapView, zone: Zone, give: { show: (part: Pa
   const header = text("div", "", "sheet-header");
   header.append(closer);
   const parts = zoneParts(view, zone.id);
-  const fogged = view.scrub ? 0 : parts.filter((part) => own(view.state.fog, part.id) !== undefined).length;
+  // Each part's fog on today's map, the changes that fog it or 0 for none; a past commit's sheet shows none.
+  const changes = view.scrub ? undefined : parts.map((part) => (own(view.state.fog, part.id) === undefined ? 0 : fogChanges(view.state, part.id)));
+  const fogged = changes?.filter((n) => n > 0).length ?? 0;
   const { talks, inside } = zoneVerbs(view, zone.id);
   const card = text("div", "", "sheet zone-sheet");
   card.dataset.zone = zone.id;
@@ -204,7 +201,7 @@ export function zoneSheetCard(view: MapView, zone: Zone, give: { show: (part: Pa
   );
   const folds = text("div", "", "sheet-folds");
   folds.append(
-    fold(zoneFolds, "parts", `${fogged ? `${fogged} fogged · ` : ""}${parts.length}`, false, [listOf("sheet-zone-parts", parts.map((part) => partRow(view, part, give.show)))]).node,
+    fold(zoneFolds, "parts", `${fogged ? `${fogged} fogged · ` : ""}${parts.length}`, false, [listOf("sheet-zone-parts", parts.map((part, i) => partRow(part, changes?.[i], give.show)))]).node,
     lawsFold(view, zone, parts).node,
     sentencesFold("talks", talks, "No link out of this zone", give),
     sentencesFold("inside", inside, "No link between its parts", give),
