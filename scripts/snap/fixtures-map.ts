@@ -1617,7 +1617,7 @@ const written: Record<string, { name: string; caption: string; purpose: string }
 const draftOf = (landed: string[], extra: Partial<MapDraft> = {}, edits: Record<string, Record<string, string>> = {}): MapDraft => {
   const map = JSON.parse(mapScanOf().map);
   for (const part of map.parts) Object.assign(part, landed.includes(part.id) ? written[part.id] : {}, edits[part.id] ?? {});
-  return { map: JSON.stringify(map), groups: [], verdicts: {}, rewritten: {}, settled: [], not_written: [], ready: false, path: "/w/plotkeeper/system-map.json", pr_muted: null, ...extra };
+  return { map: JSON.stringify(map), groups: [], verdicts: {}, rewritten: {}, settled: [], not_written: [], loose: [], ready: false, path: "/w/plotkeeper/system-map.json", pr_muted: null, ...extra };
 };
 export const group = (parts: string[], state: MapDraftState, why: string | null = null, redraft = false, undone = false) => ({ parts, zones: [], state, why, redraft, undone });
 export const verdict = (id: string, flag: MapReviewItem["verdict"] = "supported", why = "", cites: string[] = [], summary: string | null = null): MapReviewItem => ({ id: `part:${id}/purpose`, verdict: flag, why, summary, cites, flagged: flag !== "supported" });
@@ -1636,6 +1636,8 @@ const draftHarness = `
     window.fetch = async (url, init) => {
       const command = /\\/api\\/(\\w+)$/.exec(String(url))?.[1];
       sent.push([command, init?.body ? JSON.parse(init.body) : null]);
+      // An answer \`{ refuse: why }\` is a refusal, as the server's \`Err\`.
+      if (command in answers && answers[command]?.refuse) return { ok: false, status: 400, json: async () => answers[command].refuse };
       if (command in answers) return { ok: true, status: 200, json: async () => answers[command] };
       return real(url, init);
     };
@@ -1744,15 +1746,28 @@ export const mapDrafting = (): Fixture =>
     const ways = ["draft accept", "draft pr"].map((key) => screen.querySelector('[data-key="' + key + '"]')?.getAttribute("aria-disabled"));
     if (JSON.stringify(ways) !== JSON.stringify(["true", "true"])) log("snap:fail Accept's ways out are not locked while drafting: " + JSON.stringify(ways));
     for (const pick of screen.querySelectorAll("input, textarea, select")) if (!pick.labels?.length) log("snap:fail a field has no label: " + pick.name);
+    // The bar: a segment a part, each looking as its part stands, and the one being checked filling slowly, so a long check never looks stuck.
+    const segs = [...screen.querySelectorAll(".map-drafting-seg")];
+    const looks = segs.map((seg) => getComputedStyle(seg).backgroundColor);
+    if (new Set(looks).size !== 3) log("snap:fail the bar's checked, checking and failed segments look alike: " + JSON.stringify(looks));
+    // The harness stills animations, so the fill is read by its layer: the segment being checked has one, a checked segment none.
+    const fills = segs.slice(0, 2).map((seg) => getComputedStyle(seg, "::before").content);
+    if (JSON.stringify(fills) !== JSON.stringify(["none", '""'])) log("snap:fail the segment being checked does not fill: " + JSON.stringify(fills));
+    // The step line's time counts up while it runs.
+    const step = () => screen.querySelector(".map-drafting-step")?.textContent;
+    const stepAt = step();
+    await wait(2200);
+    if (!stepAt?.startsWith("Now: a reviewer is checking 1 part") || step() === stepAt) log("snap:fail the step line does not count: " + JSON.stringify([stepAt, step()]));
     frame("while drafting");
     checkColours("while drafting");
     log("base ok");`, {
     map_state: mapState({ status: "none", source: null, from: null }),
     map_draft: draftOf(["app", "cli"], { groups: [group(["app"], "done"), group(["cli"], "checking"), group(["lib"], "writer-failed", "The writer hit the rate limit; it will retry after Resume.")], verdicts: { app: verdict("app") } }),
+    budget: 9000,
   });
 /**
  * The review screen (#753, stories 19 and 21) after the redraft round: Cli's purpose, still flagged, opens by itself with "Needs review", why
- * in a line and Edit before Keep Current, without locking Accept; a supported purpose has no box. Every part starts Interface, with a tier
+ * in a line and Edit before Keep this text, without locking Accept; a supported purpose has no box. Every part starts Interface, with a tier
  * picker in each part.
  */
 export const mapDraftReview = (): Fixture =>
@@ -1766,7 +1781,8 @@ export const mapDraftReview = (): Fixture =>
     const box = item("cli")?.querySelector(".map-drafting-box.review");
     if (!box?.textContent.includes("Why: It parses the flags") || !box.querySelector(".map-drafting-why.clamp")) log("snap:fail Cli's box says " + box?.textContent);
     const choices = [...(box?.querySelectorAll(".map-drafting-choices button") ?? [])].map((b) => b.textContent);
-    if (JSON.stringify(choices) !== JSON.stringify(["Edit", "Keep Current"])) log("snap:fail Cli's box offers " + JSON.stringify(choices));
+    if (JSON.stringify(choices) !== JSON.stringify(["Edit", "Keep this text"])) log("snap:fail Cli's box offers " + JSON.stringify(choices));
+    if (box?.querySelector(".map-drafting-again")) log("snap:fail Cli's first text says it is a rewrite");
     if (item("app")?.querySelector(".map-drafting-box")) log("snap:fail a supported purpose shows a box");
     if (!screen.querySelector('.plate[data-id="cli"]')?.classList.contains("flagged")) log("snap:fail Cli's plate is not marked flagged");
     for (const each of screen.querySelectorAll(".map-drafting-part details:not([open]) > summary")) each.click();
@@ -1791,7 +1807,7 @@ const roundDraft = draftOf(["app", "cli", "lib"], {
 });
 /**
  * The redraft round's two outcomes and Discard (#753, story 22), from a Map draft kept across a restart: Cli, rewritten after check, says so
- * quietly, and opened shows why, the text before and Undo, which sends its part; Lib, still flagged, opens by itself, and Keep Current settles
+ * quietly, and opened shows why, the text before and Undo, which sends its part; Lib, its rewrite still flagged, opens by itself saying so, and Keep this text settles
  * it, its plate then saying the person reviewed it. Edit on a flag opens the part's fields, its purpose focused. Discard asks first, then
  * returns to the scan.
  */
@@ -1806,6 +1822,9 @@ export const mapDraftRound = (): Fixture =>
     const count = document.querySelector("#map .map-drafting-panel .pr-section .pr-count")?.textContent;
     if (count !== "1 rewritten · 1 to review") log("snap:fail the Parts count says " + JSON.stringify(count));
     if (!item("lib")?.querySelector(".map-drafting-box.review")?.textContent.includes("Why: Records are grouped by day, not one file each.")) log("snap:fail Lib's box does not give its summary");
+    // Lib's flagged text is its rewrite: the box says so, so its Keep keeps the new text, not an older one.
+    const again = item("lib")?.querySelector(".map-drafting-box.review .map-drafting-again")?.textContent;
+    if (again !== "This is the rewritten text: the reviewer flagged the first one, then this.") log("snap:fail Lib's box does not say its text is the rewrite: " + JSON.stringify(again));
     openCard("cli");
     const rewrite = item("cli")?.querySelector(".map-drafting-box.rewritten");
     if (!rewrite?.textContent.includes("Why: The app is started elsewhere.") || rewrite.querySelector("s")?.textContent !== "Parses the flags and starts the app.") log("snap:fail Cli's rewrite says " + rewrite?.textContent);
@@ -1814,10 +1833,10 @@ export const mapDraftRound = (): Fixture =>
     await wait(300);
     if (JSON.stringify(sentOf("map_draft_undo")) !== JSON.stringify([{ project: "/w/plotkeeper", part: "cli" }])) log("snap:fail Undo sent " + JSON.stringify(sentOf("map_draft_undo")));
     answer("map_draft_keep", ${JSON.stringify({ ...roundDraft, settled: ["lib"] })});
-    button(item("lib")?.querySelector(".map-drafting-box"), "Keep Current")?.click();
+    button(item("lib")?.querySelector(".map-drafting-box"), "Keep this text")?.click();
     await wait(300);
-    if (JSON.stringify(sentOf("map_draft_keep")) !== JSON.stringify([{ project: "/w/plotkeeper", part: "lib" }])) log("snap:fail Keep Current sent " + JSON.stringify(sentOf("map_draft_keep")));
-    if (item("lib")?.querySelector(".map-drafting-box.review") || item("lib")?.textContent.includes("Needs review")) log("snap:fail Lib still asks after Keep Current");
+    if (JSON.stringify(sentOf("map_draft_keep")) !== JSON.stringify([{ project: "/w/plotkeeper", part: "lib" }])) log("snap:fail Keep this text sent " + JSON.stringify(sentOf("map_draft_keep")));
+    if (item("lib")?.querySelector(".map-drafting-box.review") || item("lib")?.textContent.includes("Needs review")) log("snap:fail Lib still asks after Keep this text");
     if (plate("lib")?.querySelector(".plate-state")?.textContent !== "Reviewed by you") log("snap:fail Lib's plate says " + plate("lib")?.textContent);
     await land(${JSON.stringify(roundDraft)});
     button(item("lib")?.querySelector(".map-drafting-box"), "Edit")?.click();
@@ -1847,7 +1866,7 @@ const zonedWritten: Record<string, { name?: string; caption: string; purpose: st
 const zonedDraftOf = (landed: string[], extra: Partial<MapDraft> = {}, edits: Record<string, Record<string, string>> = {}): MapDraft => {
   const map = structuredClone(zonedSkeleton);
   for (const item of [...map.parts, ...map.zones]) Object.assign(item, landed.includes(item.id) ? zonedWritten[item.id] : {}, edits[item.id] ?? {});
-  return { map: JSON.stringify(map), groups: [], verdicts: {}, rewritten: {}, settled: [], not_written: [], ready: false, path: "/w/plotkeeper/system-map.json", pr_muted: null, ...extra };
+  return { map: JSON.stringify(map), groups: [], verdicts: {}, rewritten: {}, settled: [], not_written: [], loose: [], ready: false, path: "/w/plotkeeper/system-map.json", pr_muted: null, ...extra };
 };
 const zoneGroups = (writers: MapDraftState, zone: MapDraftState, why: string | null = null) => [group(["app", "cli"], writers), group(["lib", "core", "net"], writers), { parts: [], zones: ["src-lib"], state: zone, why, redraft: false, undone: false }];
 const zonedParts = ["app", "cli", "lib", "core", "net"];
@@ -2043,6 +2062,68 @@ export const mapDraftPr = (): Fixture =>
     budget: 9000,
     snapDone: "draft pr ok",
   });
+// Every reviewer answered, but three tracked files are in no part, as on a repository whose scan was drafted with its loose files as they were.
+const looseDraft = { ...reviewDraft, loose: ["README.md", "docs/a.md", "docs/b.md", "tools/run.ts"], ready: false, not_written: [{ what: "What each skill does", why: "I opened only one SKILL.md" }] };
+/**
+ * Files in no part: the panel lists them first, a row a top-level folder with where it goes (a part, or off the map), the step line says
+ * they need a home, and Write is muted saying so. Apply sends each row's choice as \`map_draft_place\` and Write unlocks. A Write the
+ * server refuses says why beside the ways out, and the line stays while a group lands, until a press goes through.
+ */
+export const mapDraftLoose = (): Fixture =>
+  mapOpened(`
+    ${draftHarness}
+    const panel = () => document.querySelector("#map .map-drafting-panel");
+    const loose = () => panel()?.querySelector('[data-key="draft loose"]');
+    if (!loose()) return log("snap:fail no files in no part: " + document.getElementById("map-body").textContent.replace(/\\s+/g, " ").slice(0, 300));
+    // It is what Write waits for, so it comes first, right under the head, before the parts and what the writers left out.
+    const sections = [...panel().querySelectorAll(":scope > .pr-section")].map((each) => each.querySelector(".pr-section-title")?.textContent);
+    if (sections[0] !== "Not in any part") log("snap:fail the files in no part are not first: " + JSON.stringify(sections));
+    // What the writers left out is folded away under a line saying how much, and opens on a press.
+    const left = panel().querySelector('[data-key="draft left out"]');
+    if (left?.tagName !== "DETAILS" || left.open || left.querySelector("summary")?.textContent !== "Left out rather than guessed · 1") log("snap:fail what the writers left out is not folded: " + left?.outerHTML.slice(0, 200));
+    left?.querySelector("summary")?.click();
+    await wait(100);
+    if (!left?.open || !left.textContent.includes("What each skill does: I opened only one SKILL.md")) log("snap:fail what the writers left out does not open");
+    await land(${JSON.stringify(looseDraft)});
+    if (!panel().querySelector('[data-key="draft left out"]')?.open) log("snap:fail what the writers left out closed when a group landed");
+    // A row a top-level folder, the root's own files one row, each with where it goes: a folder with no code starts off the map, one
+    // with code waits for a part.
+    const picks = [...loose().querySelectorAll("select")];
+    const rows = picks.map((pick) => [pick.labels?.[0]?.textContent, pick.value]);
+    if (JSON.stringify(rows) !== JSON.stringify([["Where Root files go", "off"], ["Where docs go", "off"], ["Where tools go", ""]])) log("snap:fail the loose rows are " + JSON.stringify(rows));
+    const offered = [...picks[2].options].map((option) => option.textContent);
+    if (JSON.stringify(offered) !== JSON.stringify(["Choose a part…", "App shell", "Command line", "Store", "Not on the map"])) log("snap:fail a row offers " + JSON.stringify(offered));
+    const step = panel().querySelector(".map-drafting-step")?.textContent;
+    if (step !== "Checked · 4 files need a home before Write") log("snap:fail the step line says " + JSON.stringify(step));
+    if (accept()?.getAttribute("aria-disabled") !== "true") log("snap:fail Write is not muted while files are in no part");
+    if (hintText(accept()) !== "Write unlocks once every file has a part or is off the map") log("snap:fail muted Write's hint says " + JSON.stringify(hintText(accept())));
+    answer("map_draft_place", ${JSON.stringify(reviewDraft)});
+    picks[2].value = "app";
+    picks[2].dispatchEvent(new Event("change", { bubbles: true }));
+    button(loose(), "Apply").click();
+    await wait(400);
+    const rowsSent = [{ files: ["README.md"], part: null }, { files: ["docs/a.md", "docs/b.md"], part: null }, { files: ["tools/run.ts"], part: "app" }];
+    if (JSON.stringify(sentOf("map_draft_place")) !== JSON.stringify([{ project: "/w/plotkeeper", rows: rowsSent }])) log("snap:fail Apply sent " + JSON.stringify(sentOf("map_draft_place")));
+    if (loose()) log("snap:fail the files stay listed once placed");
+    if (accept()?.hasAttribute("aria-disabled")) log("snap:fail Write stays muted once the files are placed");
+    if (panel().querySelector(".map-drafting-step")?.textContent !== "Ready to write") log("snap:fail the step line says " + panel().querySelector(".map-drafting-step")?.textContent);
+    const why = "The map does not pass its check: tools/x.ts: tracked, but no part owns it";
+    answer("map_draft_accept", { refuse: why });
+    accept().click();
+    await wait(400);
+    const note = () => panel().querySelector('.map-drafting-actions [data-key="draft note"]');
+    if (note()?.textContent !== "That did not go through: " + why) log("snap:fail the refusal beside Write says " + JSON.stringify(note()?.textContent));
+    if (accept()?.getAttribute("aria-describedby") !== note()?.id) log("snap:fail Write is not described by the refusal");
+    await land(${JSON.stringify(reviewDraft)});
+    if (!note()) log("snap:fail the refusal went when a group landed");
+    // A press that goes through clears it, though a group's read, asked after it, is the answer drawn, as when the server tells of the
+    // change before it answers.
+    openCard("cli");
+    button(card("cli"), "Keep this text").click();
+    await land(${JSON.stringify(reviewDraft)});
+    await wait(600);
+    if (note()) log("snap:fail the refusal stays after a press that went through");
+    log("base ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_draft: looseDraft, map_draft_keep: { __delay: 300, value: reviewDraft } as never, budget: 9000, snapDone: "base ok" });
 // A checkout system-map.json that does not read, with a Map draft kept from before it came: its first problem, as the Map view says it.
 const brokenFile = "expected `,` or `}` at line 1 column 13";
 /**

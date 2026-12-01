@@ -805,6 +805,7 @@ export type MapDraft = {
   rewritten: Record<string, { before: string; why: string; summary: string | null }>;
   settled: string[];
   not_written: { what: string; why: string }[];
+  loose: string[];
   ready: boolean;
   path: string;
   pr_muted: string | null;
@@ -970,6 +971,7 @@ export interface Commands {
   map_draft_retry: { args: Project & { group: number }; reply: MapDraft };
   map_draft_undo: { args: InPart; reply: MapDraft };
   map_draft_keep: { args: InPart; reply: MapDraft };
+  map_draft_place: { args: Project & { rows: { files: string[]; part: string | null }[] }; reply: MapDraft };
   map_draft_edit: { args: InPart & { name?: string | null; caption?: string | null; purpose?: string | null; tier?: string | null }; reply: MapDraft };
   map_draft_discard: { args: Project; reply: void };
   map_draft_accept: { args: Project & { replace?: string | null }; reply: MapAccepted };

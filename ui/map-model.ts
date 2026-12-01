@@ -4,7 +4,7 @@
 
 import { messageOf } from "./dom.js";
 import { isObject } from "./settings.js";
-import type { Ci, CommitFiles, Fog, FogEntry, HistoricalMap, HistoryEntry, MapDiff, MapTag, Proof, MapDraft } from "./types.js";
+import type { Ci, CommitFiles, Fog, FogEntry, HistoricalMap, HistoryEntry, MapDiff, MapTag, Proof, MapDraft, MapDraftState } from "./types.js";
 
 export type Tier = "core" | "interface" | "black-box";
 export type Point = { x: number; y: number };
@@ -821,6 +821,32 @@ export function partStage(draft: MapDraft, id: string): DraftStage {
   if (!group || group.state === "writing") return group?.redraft ? "redrafting" : "writing";
   if (group.state === "done") return own(draft.verdicts, id)?.flagged ? "flagged" : "checked";
   return group.state;
+}
+
+/**
+ * The Map draft's step line, under its progress: what runs now ("Now: a reviewer is checking 4 parts against the code"), named for a
+ * rewrite by `names`, a part's name by id; once nothing runs, that loose files need a home before Write, or "Ready to write". Null while
+ * a failure or the zones' wait holds it, which the panel says already.
+ */
+export function draftStep(draft: MapDraft, names: Record<string, string>): string | null {
+  const running = draft.groups.filter((group) => !group.undone && (group.state === "writing" || group.state === "checking"));
+  if (running.length) {
+    const parts = (n: number) => `${n} ${n === 1 ? "part" : "parts"}`;
+    const named = (ids: string[]) => listed(ids.map((id) => own(names, id) ?? id));
+    const count = (state: MapDraftState) => running.filter((group) => group.state === state && !group.redraft && !group.zones.length).reduce((n, group) => n + group.parts.length, 0);
+    const [checking, writing] = [count("checking"), count("writing")];
+    const steps = [
+      checking ? `a reviewer is checking ${parts(checking)} against the code` : "",
+      writing ? `writing ${parts(writing)}` : "",
+      ...running.filter((group) => group.redraft).map((group) => (group.state === "writing" ? `rewriting ${named(group.parts)}, which a reviewer flagged` : `a reviewer is checking the rewrite of ${named(group.parts)}`)),
+      ...running.filter((group) => group.zones.length).map((group) => (group.state === "writing" ? "writing the zones" : "a reviewer is checking the zones")),
+    ];
+    return `Now: ${steps.filter(Boolean).join(" · ")}`;
+  }
+  if (draft.groups.some((group) => !group.undone && group.state !== "done")) return null;
+  const n = draft.loose.length;
+  if (n) return `Checked · ${n} ${n === 1 ? "file needs" : "files need"} a home before Write`;
+  return draft.ready ? "Ready to write" : null;
 }
 
 /**

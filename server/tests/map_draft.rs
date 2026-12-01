@@ -18,7 +18,7 @@ use std::{
     time::{Duration, Instant},
 };
 use studio_server::map_draft::{
-    Accepted, Config as DraftConfig, Edit, GroupState, MapDraftView, MapDrafts,
+    Accepted, Config as DraftConfig, Edit, GroupState, MapDraftView, MapDrafts, Place,
 };
 use studio_server::runner::{
     Config, Harness, HarnessCommand, Kind, Limits, Plan, Request, RunState, Runner,
@@ -1514,6 +1514,67 @@ fn accept_writes_the_map_with_its_import_links_into_the_checkout_uncommitted_and
     assert!(!bench.file().exists());
     let again = bench.drafts.accept(&bench.project(), None);
     assert_eq!(again.unwrap_err(), "There is no Map draft to accept");
+}
+
+#[test]
+fn a_draft_that_leaves_files_in_no_part_keeps_accept_locked_until_each_has_a_part_or_is_off_the_map()
+ {
+    let bench = bench();
+    // Tracked files no part owns, as the scan calls loose; `vendor/` is ignored already.
+    for file in ["README.md", "docs/x.md", "docs/y.md", "vendor/notes.md"] {
+        write(&bench.work, file, "text\n");
+    }
+    git(&bench.work, &["add", "-A"]);
+    git(&bench.work, &["commit", "-qm", "loose"]);
+    bench.answer("writer-a", &wrote(&["a"]));
+    bench.answer("writer-b", &wrote(&["b", "c"]));
+    bench.answer("reviewer-a", &judged(&[("a", "supported")]));
+    bench.answer(
+        "reviewer-b",
+        &judged(&[("b", "supported"), ("c", "supported")]),
+    );
+    bench.start();
+    let view = bench.until(|view| states(view).iter().all(|s| *s == GroupState::Done));
+    assert_eq!(view.loose, ["README.md", "docs/x.md", "docs/y.md"]);
+    assert!(!view.ready);
+    let refused = bench.drafts.accept(&bench.project(), None).unwrap_err();
+    assert_eq!(
+        refused,
+        "Write unlocks once every file has a part or is off the map: 3 files are in no part"
+    );
+    assert!(!bench.map_file().exists());
+
+    // Each row of files goes to a part or off the map: a folder whose every file is loose goes whole, a root file by its own path. A row
+    // of files that are not loose is refused, changing nothing.
+    let place = |files: &[&str], part: Option<&str>| Place {
+        files: files.iter().map(ToString::to_string).collect(),
+        part: part.map(String::from),
+    };
+    let refused = bench
+        .drafts
+        .place(&bench.project(), vec![place(&["a/x.ts"], None)])
+        .unwrap_err();
+    assert_eq!(refused, "a/x.ts is not a file in no part");
+    let view = bench
+        .drafts
+        .place(
+            &bench.project(),
+            vec![
+                place(&["docs/x.md", "docs/y.md"], Some("a")),
+                place(&["README.md"], None),
+            ],
+        )
+        .unwrap();
+    assert_eq!(view.loose, Vec::<String>::new());
+    assert!(view.ready);
+    let accepted = bench.drafts.accept(&bench.project(), None).unwrap();
+    assert!(matches!(accepted, Accepted::Written { .. }));
+    let map: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(bench.map_file()).unwrap()).unwrap();
+    assert_eq!(map["ignored"], serde_json::json!(["README.md", "vendor/"]));
+    assert_eq!(map["parts"][0]["paths"], serde_json::json!(["a/", "docs/"]));
+    let report = system_map::check(Path::new(&bench.main()));
+    assert_eq!(report.problems, Vec::<String>::new());
 }
 
 #[test]

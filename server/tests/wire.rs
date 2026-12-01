@@ -1555,6 +1555,7 @@ fn map_draft() -> studio_server::map_draft::MapDraftView {
             what: "c: rotates its logs".into(),
             why: "No code shows it.".into(),
         }],
+        loose: vec!["README.md".into()],
         ready: false,
         path: "/w/app/system-map.json".into(),
         pr_muted: None,
