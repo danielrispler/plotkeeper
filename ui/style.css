@@ -1555,11 +1555,18 @@ mark.drawer-line .drawer-n::before { content: "→ " / ""; color: var(--fg); }
 .spot-chip-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .spot-chip-line { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
 .spot-chip-line::before { content: "· " / ""; }
-/* A badge's list: a popover in the top layer, placed by its badge's on-screen box when it opens (`map-agents.ts`). Each session is a row of
-   its logo, full name, state and line; its Workers on the part follow, indented. */
+/* A badge's list: a popover in the top layer, anchored to its part's chip row, the badge's place (`.list-anchor`, `map-agents.ts`). Each
+   session is a row of its logo, full name, state and line; its Workers on the part follow, indented. */
 .badge-list { position: fixed; inset: auto; margin: 0; border: 0; width: var(--badge-list); max-height: calc(100vh - 2 * var(--sp-5)); overflow-y: auto; overscroll-behavior: contain; padding: var(--sp-3);
-              border-radius: var(--radius); color: var(--fg); background: var(--surface); box-shadow: inset 0 0 0 var(--hair) var(--edge), var(--shadow); }
+              border-radius: var(--radius); color: var(--fg); background: var(--surface); box-shadow: inset 0 0 0 var(--hair) var(--edge), var(--shadow); position-anchor: --badge-list; }
 .badge-list:popover-open { display: grid; gap: var(--sp-1); }
+.plate-chips.list-anchor { anchor-name: --badge-list; }
+/* The Map draft's plate menu is anchored to the plate, or the frame's header, whose button opened it (`aria-expanded`). */
+.map-scan .plate.draft:has(> .plate-open[aria-expanded="true"]), .map-scan .zone-head:has(> .plate-open[aria-expanded="true"]) { anchor-name: --plate-menu; }
+.menu.map-scan-actions { position-anchor: --plate-menu; }
+/* The badge's list and the plate menu open by one rule (spec #1035): under what opened them, their end edge at its end, flipping over it,
+   or to its other side, when they would leave the window. Chrome 157+. */
+.badge-list, .menu.map-scan-actions { margin-block: var(--sp-4); position-area: block-end span-inline-start; position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline; }
 .btn.session-pick { display: grid; grid-template-columns: var(--logo) minmax(0, 1fr); align-items: baseline; gap: 0 var(--sp-3); padding: var(--sp-3) var(--sp-4);
                     text-align: start; white-space: normal; overflow-wrap: anywhere; }
 .btn.session-pick { background: none; }

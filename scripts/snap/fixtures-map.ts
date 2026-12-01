@@ -669,6 +669,19 @@ export const mapBadgeList = (): Fixture =>
       if (list.querySelectorAll(".session-pick .logo").length !== 3) log("snap:fail a row lacks its logo");
       const [b, l] = [badge("core").getBoundingClientRect(), list.getBoundingClientRect()];
       if (Math.abs(l.right - b.right) > 1 || l.top < b.bottom || l.top - b.bottom > 12) log("snap:fail the list is not under its badge: " + JSON.stringify([b, l]));
+      // A live paint replaces every badge (spec #1035): a session list row's hover puts #311's chip in Core's badge's place, and the hover's
+      // end a new copy of the badge. The list stays where it was, under the badge's new copy.
+      const opened = badge("core");
+      const hovered = document.querySelector('#groups .session-row[data-key="s1 "]');
+      hovered.dispatchEvent(new PointerEvent("pointerenter"));
+      await wait(100);
+      const during = list.getBoundingClientRect();
+      if (badge("core") || !listOpen() || Math.abs(during.top - l.top) > 1 || Math.abs(during.right - l.right) > 1) log("snap:fail the list moved while a chip stood in its badge's place: " + JSON.stringify([l, during]));
+      hovered.dispatchEvent(new PointerEvent("pointerleave"));
+      await wait(100);
+      const [b2, l2] = [badge("core").getBoundingClientRect(), list.getBoundingClientRect()];
+      if (badge("core") === opened) log("snap:fail the paint did not replace Core's badge");
+      if (!listOpen() || Math.abs(l2.right - b2.right) > 1 || l2.top < b2.bottom || l2.top - b2.bottom > 12) log("snap:fail after a paint the list is not under the badge's new copy: " + JSON.stringify([b2, l2]));
       // Esc closes the list alone, and the keyboard is back on the badge.
       await __snapKey("Escape");
       await wait(60);
@@ -1262,7 +1275,9 @@ export const mapScanMerge = (): Fixture =>
     if (!menu?.matches(":popover-open")) return log("snap:fail App's press opens no actions");
     if (app.getAttribute("aria-expanded") !== "true") log("snap:fail App's plate does not say its actions are open");
     const [plateBox, menuBox] = [app.closest(".plate").getBoundingClientRect(), menu.getBoundingClientRect()];
-    if (Math.abs(menuBox.top - plateBox.bottom) > 16 && Math.abs(plateBox.top - menuBox.bottom) > 16) log("snap:fail the actions are not beside App's plate");
+    if (Math.abs(menuBox.top - plateBox.bottom) > 16 && Math.abs(plateBox.top - menuBox.bottom) > 16) log("snap:fail the actions are not beside App's plate: " + JSON.stringify([plateBox, menuBox]));
+    // Placed by the badge list's rule (spec #1035): under the plate, their end edges together.
+    if (Math.abs(menuBox.right - plateBox.right) > 1 || menuBox.top < plateBox.bottom) log("snap:fail App's actions are not under its plate, end to end: " + JSON.stringify([plateBox, menuBox]));
     const options = [...menu.querySelectorAll("select option")].map((o) => o.textContent);
     if (JSON.stringify(options) !== JSON.stringify(["Cli", "Lib"])) log("snap:fail Merge into offers " + JSON.stringify(options));
     const split = [...menu.querySelectorAll("button")].find((b) => b.textContent === "Split by subfolders");

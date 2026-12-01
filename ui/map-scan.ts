@@ -97,15 +97,15 @@ function zoneActions(menu: HTMLElement, zone: Zone, parts: Part[], acts: ScanAct
   menu.replaceChildren(text("p", zone.name, "map-scan-actions-title"), fold);
 }
 
-// A press that opens actions beside `anchor`: the opener pressed and the press itself.
-type Press = (anchor: HTMLElement, open: HTMLElement, event: MouseEvent) => void;
+// A press that opens actions beside the opener pressed: the opener and the press itself.
+type Press = (open: HTMLElement, event: MouseEvent) => void;
 
 // A grey plate: its name, its folder (and how many more a merged part has) and file count, on a button that opens its actions.
 function plateOf(part: Part, files: number, press: Press): HTMLElement {
   const plate = text("div", "", "plate draft");
   plate.dataset.id = part.id;
   const where = part.paths.length > 1 ? `${part.paths[0]} +${part.paths.length - 1}` : (part.paths[0] ?? "");
-  const open: HTMLButtonElement = pressable(text("button", "", "btn plate-open"), null, (event) => press(plate, open, event));
+  const open: HTMLButtonElement = pressable(text("button", "", "btn plate-open"), null, (event) => press(open, event));
   open.append(text("span", part.name, "plate-name"), text("span", `${where} · ${filesWord(files)}`, "plate-caption"));
   open.setAttribute("aria-expanded", "false");
   // A long folder is cut on the plate: its hint holds it whole, with every folder of a merged part.
@@ -118,23 +118,13 @@ function plateOf(part: Part, files: number, press: Press): HTMLElement {
 // A zone's frame header (spec #855): its name and part count, on a button that opens its actions.
 function frameHead(zone: Zone, parts: Part[], press: Press): HTMLElement {
   const head = text("div", "", "zone-head");
-  const open: HTMLButtonElement = pressable(text("button", "", "btn plate-open"), null, (event) => press(head, open, event));
+  const open: HTMLButtonElement = pressable(text("button", "", "btn plate-open"), null, (event) => press(open, event));
   open.append(text("span", zone.name, "plate-name"), text("span", counted(parts.length, "part", "parts"), "plate-count"));
   open.setAttribute("aria-expanded", "false");
   open.dataset.key = `scan zone ${zone.id}`;
   hint(open, `${zone.name}: a zone of ${listed(parts.map((part) => part.name))}\nPut it back as one part`);
   head.append(open);
   return head;
-}
-
-// Places an open `menu` under `anchor`'s box on the screen (a plate's, or a frame's header), over it when there is no room below, always
-// inside the window.
-function placeBeside(menu: HTMLElement, anchor: HTMLElement) {
-  const box = anchor.getBoundingClientRect();
-  const [w, h, room] = [menu.offsetWidth, menu.offsetHeight, 8];
-  const below = box.bottom + room + h <= window.innerHeight - room;
-  menu.style.left = `${Math.max(room, Math.min(box.left, window.innerWidth - w - room))}px`;
-  menu.style.top = `${Math.max(room, below ? box.bottom + room : box.top - room - h)}px`;
 }
 
 // Where `doc` is drawn, afresh: each zone open, its parts on its grid (`zoneGrid`) and its frame placed as a top-level item, as the Map view
@@ -235,7 +225,7 @@ export function plateCanvas(doc: Doc, plateOf: (part: Part) => HTMLElement, fram
 
 // The grey plates, the zones' frames and the lines; a plate's press, or a frame header's, opens its actions.
 function drawCanvas(doc: Doc, scan: MapScan, acts: ScanActs): HTMLElement {
-  // The actions of the plate last pressed: one popover in the top layer, placed by the plate's box on the screen, as the badges' list is.
+  // The actions of the plate last pressed: one popover in the top layer, beside its opener by the rule the badges' list follows (`style.css`).
   const menu = text("div", "", "menu map-scan-actions");
   menu.setAttribute("popover", "auto");
   menu.setAttribute("aria-label", "Change this part");
@@ -243,13 +233,14 @@ function drawCanvas(doc: Doc, scan: MapScan, acts: ScanActs): HTMLElement {
   menu.addEventListener("toggle", (event) => {
     if ((event as ToggleEvent).newState === "closed") opener?.setAttribute("aria-expanded", "false");
   });
-  const press = (fill: () => void): Press => (anchor, open, event) => {
+  const press = (fill: () => void): Press => (open, event) => {
     if (opener === open && menu.matches(":popover-open")) return menu.hidePopover();
     fill();
+    // One opener says its actions are open, and anchors them (`style.css`): one a light dismiss closed may not have heard it yet.
+    if (opener !== open) opener?.setAttribute("aria-expanded", "false");
     opener = open;
     menu.showPopover({ source: open });
     open.setAttribute("aria-expanded", "true");
-    placeBeside(menu, anchor);
     // A keyboard press (no pointer, `detail` 0) goes into the actions.
     if (event.detail === 0) menu.querySelector<HTMLElement>("select, button")?.focus();
   };
