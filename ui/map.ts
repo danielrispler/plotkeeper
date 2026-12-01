@@ -26,7 +26,7 @@
 import { logStop, reviewNode, reviewOf } from "./stop-rules.js";
 import { availability, confirmed, element, failure, hint, invoke, isUnavailable, keyed, listen, mark, messageOf, newest, pageStore, patch, pressable, svg, text } from "./dom.js";
 import { cameraRig, type CameraRig, fitCamera, panTo, revealPan, zoomAt } from "./map-camera.js";
-import { type Box, brokenParts, brokenText, counted, draftPrompt, dragMove, dragStart, effectiveTier, escapeMap, type Drag, arrangeInside, drawnAs, flights, focusLines, frameSize, insideSpots, openAt, openSpots, own, put, type Law, type Layer, type LayerName, type MapDoc, type MapLink, addressedSession, askedAddress, type Asked, startProject, switchProject, wasRemoved, parseMap, type Part, type Point, placement, plateSize, plateTitle, type Size, sizeOf, lineTag, markPoints, readingOrder, rimPoint, rolledLines, type Scrub, tagWord, type Tier, type Zone, zoneOf, type BriefNeeds, briefZones } from "./map-model.js";
+import { type Box, brokenParts, clickSlop, brokenText, counted, draftPrompt, dragMove, dragStart, effectiveTier, escapeMap, type Drag, arrangeInside, drawnAs, flights, focusLines, frameSize, insideSpots, openAt, openSpots, own, put, type Law, type Layer, type LayerName, type MapDoc, type MapLink, addressedSession, askedAddress, type Asked, startProject, switchProject, wasRemoved, parseMap, type Part, type Point, placement, plateSize, plateTitle, type Size, sizeOf, lineTag, markPoints, readingOrder, rimPoint, rolledLines, type Scrub, tagWord, type Tier, type Zone, zoneOf, type BriefNeeds, briefZones } from "./map-model.js";
 import { copyButton } from "./copy-button.js";
 import { askKeep, drawKeep, startKeep } from "./map-keep.js";
 import { type DraftField, drawDraft, openingWords, replaceAsked } from "./map-draft.js";
@@ -1207,9 +1207,6 @@ function keepBadgeFocus(plate: HTMLElement | undefined) {
     button.addEventListener("blur", () => delete button.dataset.wantsBadge, { once: true });
   }
 }
-
-// How far, in screen pixels, a press on the empty map may move and still be a click (#445, tldraw's threshold).
-const clickSlop = 4;
 
 // The map area's own input: a drag of the empty background pans Daniel's view, and a wheel, a two-finger scroll or a pinch (a wheel
 // with Ctrl held, as Chrome reports it) zooms around the pointer and never scrolls the page.

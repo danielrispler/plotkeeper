@@ -1,0 +1,84 @@
+// Where the keyboard's focus goes as the Map view's overlays open and close (spec #1035, "Overlays and Esc"). An overlay opened from the
+// keyboard takes the focus, so Daniel never Tabs past every later part to reach it; one opened with the pointer leaves the focus where it
+// is, so rings do not jump under the pointer. Closing gives the focus back to what opened it when the focus was inside the overlay or
+// lost, so the next Tab carries on from where he was. The part and zone sheets, the drawer, the left panel, a PR brief, the pre-flight,
+// the micro-world and the patch review call `overlayFocus` at each paint; a session badge's list does the same on its own
+// (`map-agents.ts`). Esc prefers the layer holding the focus (`escapeMap`), which only works because opening takes it.
+
+// Whether Daniel is on the keyboard: the last press was a key's (a shortcut, or Enter or Space on a button) rather than the pointer's. Esc
+// itself does not count, so an Esc after a click still reads the click; nor does a key the page made up, which no one pressed.
+let byKeyboard = false;
+globalThis.document?.addEventListener?.("keydown", (event) => {
+  if (event.isTrusted && event.key !== "Escape") byKeyboard = true;
+}, true);
+globalThis.document?.addEventListener?.("pointerdown", () => {
+  byKeyboard = false;
+}, true);
+
+// Each overlay's subject (what it shows, null while closed) and what opened it. A map redraw replaces the parts' buttons, so an opener on
+// a part is found again by its part's id.
+type Opener = { node: HTMLElement; plate: string | null };
+const shown = new Map<string, { subject: string; opener: Opener | null }>();
+
+function openerOf(node: HTMLElement): Opener {
+  const plate = node.matches(".plate-open, .session-badge") ? (node.closest<HTMLElement>(".plate[data-id], .zone-frame[data-id]")?.dataset.id ?? null) : null;
+  return { node, plate };
+}
+
+function stillThere({ node, plate }: Opener): HTMLElement | null {
+  if (node.isConnected) return node;
+  if (plate === null) return null;
+  const kind = node.matches(".session-badge") ? ".session-badge" : ".plate-open";
+  return document.querySelector<HTMLElement>(`.plate[data-id="${CSS.escape(plate)}"] ${kind}, .zone-frame[data-id="${CSS.escape(plate)}"] ${kind}`);
+}
+
+/** An overlay's close button, named "Close" (`closeButton`), which takes the focus by default. */
+const closerIn = (box: HTMLElement): HTMLElement | null => box.querySelector<HTMLElement>('button[aria-label="Close"]');
+
+/**
+ * Overlay `name`, drawn in `box`, now shows `subject` (null: it is closed). A paint that shows the same subject is a redraw and changes
+ * nothing. A new subject records the focused control outside `box` as the opener and, when a key opened it, moves the focus to `into`
+ * (its close button by default; null keeps the focus). Closing puts the focus back on the opener when it was inside `box` or lost.
+ */
+export function overlayFocus(name: string, box: HTMLElement, subject: string | null, into: () => HTMLElement | null = () => closerIn(box)) {
+  const was = shown.get(name);
+  if ((was?.subject ?? null) === subject) return;
+  const active = (document.activeElement as HTMLElement | null) ?? null;
+  const lost = active === null || active === document.body;
+  if (subject === null) {
+    shown.delete(name);
+    if (was?.opener && (lost || box.contains(active))) stillThere(was.opener)?.focus({ preventScroll: true });
+    return;
+  }
+  const opener = !lost && !box.contains(active) ? openerOf(active) : (was?.opener ?? null);
+  shown.set(name, { subject, opener });
+  if (byKeyboard) into()?.focus({ preventScroll: true });
+}
+
+/**
+ * Whether the keyboard's focus is inside `box`, the layer Esc then closes first (`escapeMap`): only while Daniel is on the keyboard, where
+ * opening an overlay moved the focus into it. After a click the focus stays on what was clicked (Chrome focuses a pressed button), so a
+ * chapter pressed in the PR panel would make the panel, not the brief it opened, Esc's first; the layer order decides then.
+ */
+export const holdsFocus = (box: HTMLElement | null): boolean => byKeyboard && !!box && document.activeElement !== document.body && box.contains(document.activeElement);
+
+// A control as a redraw knows it: its `data-key`, else its name (its `aria-label`, else its words), and its classes.
+const signOf = (node: Element) => `${node.nodeName}|${node.getAttribute("data-key") ?? node.getAttribute("aria-label") ?? node.textContent ?? ""}|${node.className}`;
+
+/**
+ * Before `box` is drawn afresh (a map redraw: a commit landing, a write's stage), notes the focused control inside it; the function it
+ * returns, called once the new nodes are in, puts the focus on the control at the same place among the ones named alike (spec #1035), so a
+ * live update never throws the focus to the top of the page. The nodes are built afresh, not patched: their listeners close over the draw
+ * that made them, which a kept node would not.
+ */
+export function keepFocusIn(box: HTMLElement): () => void {
+  const active = document.activeElement;
+  if (!active || active === document.body || !box.contains(active)) return () => {};
+  const sign = signOf(active);
+  const alike = (within: HTMLElement) => [...within.querySelectorAll(active.nodeName.toLowerCase())].filter((node) => signOf(node) === sign);
+  const at = alike(box).indexOf(active);
+  return () => {
+    if (active.isConnected && box.contains(active)) return;
+    (alike(box)[at] as HTMLElement | undefined)?.focus({ preventScroll: true });
+  };
+}

@@ -6,10 +6,11 @@
 // `frame-src 'none'` (`server/src/web.rs`): no frame of it loads a URL. The frame sits in an overlay in the glass the size of the settings
 // dialog, the first layer Esc closes.
 
-import { availability, element, failure, hint, invoke, pressable, promptBox, sayAction, text } from "./dom.js";
+import { availability, closeButton, element, failure, hint, invoke, pressable, promptBox, sayAction, text } from "./dom.js";
 import { onDraw, registerLayer, reloadMap, shownProject } from "./map.js";
 import { copyOverturn, overturnReport } from "./ratify.js";
 import { logStop } from "./stop-rules.js";
+import { holdsFocus, overlayFocus } from "./overlay-focus.js";
 import type { MicroWorldView, MicroWorlds } from "./types.js";
 
 /** What a world's row offers: its words, and what a click does; `act` null is a word with no click, such as "Building…". */
@@ -85,10 +86,8 @@ export function worldNodes(name: string, html: string, world: MicroWorldView | u
   const head = text("div", "", "micro-world-head");
   head.append(text("h2", name, "micro-world-title"));
   if (world?.stale) head.append(text("span", staleWords, "micro-world-stale"), button("Rebuild", "Build it again from the code as it is now", act.rebuild));
-  // A corner closer is ×, as the sheet's and the panel's (#571).
-  const close = button("×", "Close the micro-world (Esc)", act.close);
-  close.setAttribute("aria-label", "Close");
-  head.append(close);
+  // A corner closer is ×, as the sheet's and the panel's (#571, spec #1035).
+  head.append(closeButton("Close the micro-world", act.close));
   return [head, frameNode(html)];
 }
 
@@ -110,6 +109,7 @@ function paint(worlds?: MicroWorlds) {
   if (!shown) {
     box.hidden = true;
     box.replaceChildren();
+    overlayFocus("micro-world", box, null);
     return;
   }
   const now = shown;
@@ -121,6 +121,7 @@ function paint(worlds?: MicroWorlds) {
     close,
   });
   box.hidden = false;
+  overlayFocus("micro-world", box, `${now.project} ${now.key}`);
 }
 
 function close() {
@@ -186,7 +187,7 @@ export function exploreRow(project: string, worlds: MicroWorlds | undefined, key
 
 /** Hooks the overlay into Esc's `micro-world` layer and the map's draws. */
 export function startMicroWorld() {
-  registerLayer("micro-world", { open: () => shown !== null, close });
+  registerLayer("micro-world", { open: () => shown !== null, close, holdsFocus: () => holdsFocus(overlay()) });
   // Another project closes the overlay; otherwise its head is drawn again over the new payload, so "may be out of date" follows the
   // map, and its frame stays.
   onDraw((view) => {

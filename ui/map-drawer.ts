@@ -7,17 +7,20 @@
 // different project's map closes it.
 
 import { logStop } from "./stop-rules.js";
-import { hint, pressable, scrollingPre, text } from "./dom.js";
+import { closeButton, hint, scrollingPre, text } from "./dom.js";
 import { currentMap, onDraw, registerLayer, syncSide, type MapView } from "./map.js";
 import type { Drawer, Jump } from "./map-model.js";
+import { holdsFocus, keepFocusIn, overlayFocus } from "./overlay-focus.js";
 
-let open: { project: string; drawer: Drawer } | null = null;
+// `opened` counts the openings, so each is a new subject for the focus (`overlayFocus`) and a redraw is not.
+let open: { project: string; drawer: Drawer; opened: number } | null = null;
+let openings = 0;
 
 /** Opens the drawer on the current map's project with `drawer`, replacing what it held. */
 export function openDrawer(drawer: Drawer) {
   const view = currentMap();
   if (!view) return;
-  open = { project: view.project, drawer };
+  open = { project: view.project, drawer, opened: ++openings };
   logStop("proof", view.project);
   drawDrawer(view);
 }
@@ -65,13 +68,12 @@ function drawDrawer(view: MapView) {
   if (!open || open.project !== view.project) {
     open = null;
     slot.replaceChildren();
+    overlayFocus("drawer", slot, null);
     return syncSide(view.slots);
   }
   const { drawer } = open;
-  const closer = pressable(text("button", "×", "btn quiet sheet-close"), null);
-  hint(closer, "Close the drawer");
-  closer.setAttribute("aria-label", "Close");
-  closer.addEventListener("click", closeDrawer);
+  const refocus = keepFocusIn(slot);
+  const closer = closeButton("Close the drawer", closeDrawer, "sheet-close");
   const card = text("div", "", "drawer");
   card.append(closer, text("h2", drawer.title, "drawer-title"));
   if (drawer.note) card.append(text("p", drawer.note, "drawer-note"));
@@ -101,8 +103,10 @@ function drawDrawer(view: MapView) {
   }
   if (drawer.jumps.length) card.append(...drawer.jumps.map(jumpLink));
   slot.replaceChildren(card);
+  refocus();
   syncSide(view.slots);
+  overlayFocus("drawer", slot, String(open.opened));
 }
 
 onDraw(drawDrawer);
-registerLayer("drawer", { open: drawerOpen, close: closeDrawer });
+registerLayer("drawer", { open: drawerOpen, close: closeDrawer, holdsFocus: () => holdsFocus(currentMap()?.slots.drawer ?? null) });

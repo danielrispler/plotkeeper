@@ -8,7 +8,7 @@
 // plates and lines and patches the panel in place, so the panel keeps its scroll and its focus. Nothing here is saved: the skeleton is the
 // value `map.ts` holds, the plates are placed afresh on each draw, and the camera only fits them in the canvas. `map-model.ts` holds its words.
 
-import { availability, hint, isUnavailable, patch, pressable, svg, text } from "./dom.js";
+import { availability, closeButton, hint, isUnavailable, patch, pressable, svg, text } from "./dom.js";
 import { fitCamera } from "./map-camera.js";
 import { counted, draftTime, frameSize, ignoredFolders, languagesLine, looseAreas, type LooseArea, type MapDoc, openAt, own, parseMap, placement, type Point, type Size, plateSize, rimPoint, rolledLines, scanPrompt, zoneGrid, zoneOf } from "./map-model.js";
 import { copyButton } from "./copy-button.js";
@@ -309,12 +309,10 @@ function drawer(id: string, title: string, body: Node[]): HTMLElement {
   pane.setAttribute("popover", "auto");
   pane.setAttribute("aria-label", title);
   const head = text("div", "", "map-scan-drawer-head");
-  const close = pressable(text("button", "✕", "btn quiet map-scan-close"), null);
+  const close = closeButton("Close this drawer; Draft the map stays on the card", null, "map-scan-close");
   close.dataset.key = `${id} close`;
   close.setAttribute("popovertarget", id);
   close.setAttribute("popovertargetaction", "hide");
-  close.setAttribute("aria-label", `Close ${title}`);
-  hint(close, "Close this drawer; Draft the map stays on the card");
   head.append(text("h2", title, "map-scan-drawer-title"), close);
   pane.append(head, ...body);
   return pane;

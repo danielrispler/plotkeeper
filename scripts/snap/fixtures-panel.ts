@@ -2,6 +2,7 @@
 
 import type { Fixture } from "./base.ts";
 import { briefOf, busyPlace, busySessions, mapFile, mapOpened, mapState, openBrief, pairFile, panelChecks, session, step, storySteps, subagent } from "./fixtures-shared.ts";
+import { planWaiting } from "./rail-fixtures.ts";
 import type { BriefChapter, BriefView, Check, PrPanel, RatifyRow, ReadyPr, Round, Session, Turn } from "../../ui/types.ts";
 
 /** The part sheet with one law not yet ratified (#343): it says so, with Accept and Overturn. */
@@ -467,6 +468,117 @@ export const mapPanelPeel = (): Fixture =>
       if (document.getElementById("map").hidden) log("snap:fail Esc left the Map view while a layer was open");
       checkAll("after Esc");
       log("panel ok");`);
+/**
+ * One Esc per layer (spec #1035), with real keys: Esc with the rail's ⋯ menu open over the story closes the menu alone, the story and its
+ * session kept; Rename's dialog, closed with Esc, gives the focus back to ⋯; a second Esc closes the panel.
+ */
+export const mapPanelMenuEsc = (): Fixture => ({
+  ...mapPanel(`
+      await press(row("s2"));
+      if (!panelOpen()) return log("snap:fail the row's press did not open its story");
+      const menu = document.getElementById("rail-actions");
+      document.getElementById("rail-more").click();
+      await wait(100);
+      if (!menu.matches(":popover-open")) return log("snap:fail ⋯ did not open its menu");
+      await __snapKey("Escape");
+      await wait(150);
+      if (menu.matches(":popover-open")) log("snap:fail Esc left the ⋯ menu open");
+      if (!panelOpen()) log("snap:fail Esc with the ⋯ menu open also closed the panel");
+      if (row("s2").getAttribute("aria-pressed") !== "true") log("snap:fail Esc with the ⋯ menu open deselected the session");
+      // Rename from the menu: its dialog closed with Esc gives the focus back to ⋯, and the panel stays.
+      document.getElementById("rail-more").click();
+      await wait(100);
+      document.getElementById("rename").click();
+      await wait(150);
+      if (!document.getElementById("rename-dialog").open) return log("snap:fail Rename did not open its dialog");
+      await __snapKey("Escape");
+      await wait(150);
+      if (document.getElementById("rename-dialog").open) log("snap:fail Esc left the rename dialog open");
+      if (document.activeElement !== document.getElementById("rail-more")) log("snap:fail after Rename the focus is on " + document.activeElement?.id + ", not ⋯");
+      if (!panelOpen()) log("snap:fail Esc in the rename dialog closed the panel");
+      await __snapKey("Escape");
+      await wait(300);
+      if (panelOpen()) log("snap:fail the second Esc did not close the panel");
+      log("panel ok");`),
+  realKeys: true,
+});
+/**
+ * Esc in the plan's Change… box (spec #1035), with real keys: it collapses the box, keeps what was typed and puts the focus on Change…;
+ * the part sheet open on the far side stays, and so does the panel.
+ */
+export const mapPanelChangeEsc = (): Fixture => {
+  const text = ["# Row folds", "", "## Fold toggle", "Add a fold toggle to each row in `ui/list.ts`.", "", "## Verification", "- Run `npm run check`."].join("\n");
+  const fixture = planWaiting(text, [["ui/list.ts", "window", true]]);
+  return {
+    ...fixture,
+    snapScript: `
+      const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+      await wait(400);
+      const view = document.getElementById("plan-view");
+      if (!view.checkVisibility()) return log("snap:fail no plan view");
+      document.querySelector("#map .plate[data-id=core]").click();
+      await wait(300);
+      const sheetOpen = () => !!document.querySelector("#map-sheet .sheet");
+      if (!sheetOpen()) return log("snap:fail the part sheet did not open");
+      const change = [...view.querySelectorAll(".plan-bar .answer-buttons button")].find((b) => b.textContent === "Change…");
+      if (!change) return log("snap:fail no Change… button");
+      change.click();
+      await wait(100);
+      const box = view.querySelector(".plan-bar .change");
+      const field = box?.querySelector("textarea");
+      if (!field?.checkVisibility() || document.activeElement !== field) return log("snap:fail Change… did not open its box with the focus in it");
+      field.value = "Smaller steps";
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+      await __snapKey("Escape");
+      await wait(150);
+      if (box.checkVisibility()) log("snap:fail Esc left the Change box open");
+      if (document.activeElement !== change) log("snap:fail the focus is not on Change… but on " + document.activeElement?.outerHTML.slice(0, 80));
+      if (change.getAttribute("aria-expanded") !== "false") log("snap:fail Change… still says its box is open");
+      if (!sheetOpen()) log("snap:fail Esc in the Change box closed the part sheet");
+      if (!view.checkVisibility()) log("snap:fail Esc in the Change box closed the plan's panel");
+      change.click();
+      await wait(100);
+      if (box.querySelector("textarea").value !== "Smaller steps") log("snap:fail the typed words went: " + JSON.stringify(box.querySelector("textarea").value));
+      log("change esc ok");`,
+    realKeys: true,
+    snapDone: "change esc ok",
+  };
+};
+/**
+ * The panel closes as the part sheet does (spec #1035), with the real pointer: a drag of the empty map pans it and leaves the panel open; a
+ * press on a part's session badge keeps the panel and opens the badge's list; a click without a drag on the empty map closes it.
+ */
+export const mapPanelLightDismiss = (): Fixture => ({
+  ...mapPanel(`
+      await press(row("s2"));
+      if (!panelOpen()) return log("snap:fail the row's press did not open its story");
+      const side = document.getElementById("map-side").getBoundingClientRect();
+      const edge = panel.getBoundingClientRect().right;
+      let spot = null;
+      for (let y = 120; y < innerHeight - 160 && !spot; y += 40) for (let x = edge + 60; x < side.left - 80 && !spot; x += 40) {
+        const hit = document.elementFromPoint(x, y);
+        if (hit && (hit.classList.contains("map-world") || hit.classList.contains("map-canvas"))) spot = { getBoundingClientRect: () => ({ left: x - 1, top: y - 1, width: 2, height: 2 }) };
+      }
+      if (!spot) return log("snap:fail no empty spot of the map found");
+      await __snapDrag(spot, 40, 0);
+      await wait(150);
+      if (!panelOpen()) log("snap:fail a drag of the empty map closed the panel");
+      const badge = document.querySelector("#map .plate .session-badge");
+      if (!badge) return log("snap:fail no session badge on the map");
+      await __snapClick(badge);
+      await wait(150);
+      if (!panelOpen()) log("snap:fail a press on a session badge closed the panel");
+      if (!document.getElementById("map-badge-list").matches(":popover-open")) log("snap:fail the badge's press did not open its list");
+      await __snapKey("Escape");
+      await wait(150);
+      if (!panelOpen()) log("snap:fail Esc on the badge's list closed the panel");
+      await __snapClick(spot);
+      await wait(300);
+      if (panelOpen()) log("snap:fail a click on the empty map left the panel open");
+      log("panel ok");`),
+  realPointer: true,
+  realKeys: true,
+});
 /** `]` closes the selected session's story and opens it again: the session stays selected while it is closed. */
 export const mapPanelToggle = (): Fixture =>
   mapPanel(`

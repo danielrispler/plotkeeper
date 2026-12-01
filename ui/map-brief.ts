@@ -17,6 +17,7 @@
 import { failure, hint, invoke, keyed, listen, messageOf, pressable, sayAction, svg, text } from "./dom.js";
 import { currentMap, nameIn, onDraw, registerLayer, setBrief, type MapView } from "./map.js";
 import { closeDrawer, openDrawer } from "./map-drawer.js";
+import { holdsFocus, overlayFocus } from "./overlay-focus.js";
 import { paint as paintBadges } from "./map-agents.js";
 import { pathLink } from "./editor-link.js";
 import { watchSeen } from "./seen.js";
@@ -377,6 +378,7 @@ function closeBrief() {
   document.body.classList.remove("brief-open");
   if (view) unlight(view);
   closeDrawer();
+  overlayFocus("brief", panel(), null);
   // The spotlit session's footprint comes back (#559).
   paintBadges();
 }
@@ -761,6 +763,8 @@ function gistOf(chapter: number): string | undefined {
 function buildPanel(view: MapView, list: BriefStep[]) {
   const playing = playingBrief();
   const box = panel();
+  // Closing gives the focus back to what opened the brief (spec #1035); opening leaves it, as the panel's does.
+  overlayFocus("brief", box, String(player.current()?.pr ?? ""), () => null);
   const leave = pressable(text("button", "Leave", "btn quiet brief-leave"), null);
   hint(leave, "Close the brief; it opens again at this step");
   leave.addEventListener("click", closeBrief);
@@ -935,4 +939,4 @@ onExplanations(() => {
 });
 
 registerLayer("popover", { open: popoverOpen, close: closePopover });
-registerLayer("brief", { open: briefOpen, close: closeBrief });
+registerLayer("brief", { open: briefOpen, close: closeBrief, holdsFocus: () => holdsFocus(panel()) });

@@ -11,7 +11,7 @@ import { forgetAsks } from "./ask.js";
 import { recheckSeen } from "./seen.js";
 import { diffRequest, newestDiff } from "./diff.js";
 import { element, failure, hint, invoke, listen, logUncaught, stopEvents, watchConnection } from "./dom.js";
-import { type Actions, newestUnseen, nextNeedsYou, paletteEntries, run, stepLine, stepSession, titled, windowBinding } from "./keys.js";
+import { type Actions, dismiss, newestUnseen, nextNeedsYou, paletteEntries, run, stepLine, stepSession, titled, windowBinding } from "./keys.js";
 import { hover, realClock } from "./hover.js";
 import { arrange } from "./layout.js";
 import { currentMap, fitMap, listRead, mapEscape, onDraw, openMap, projectsChanged, shownProject, startMap } from "./map.js";
@@ -140,6 +140,14 @@ const answerable = () => {
   );
 };
 
+// Dismiss with no hint or menu open (`dismiss`, spec #1035): Esc peels the map's layers (`map.ts`) and on the bare map does nothing (#386),
+// the list open over it closing first. The palette and a modal dialog close on Esc themselves (#458).
+function peelLayers() {
+  const overlaid = ["list-open", "list-peek"].some((name) => document.body.classList.contains(name));
+  if (!overlaid) return mapEscape();
+  document.body.classList.remove("list-open", "list-peek");
+}
+
 const named: Record<string, (arg?: string) => void> = {
   // Wide, the full list and its strip swap, and the overlay's classes go, so the full list never stays fixed over the map (spec #658);
   // the strip then opens over the map as at narrow widths. Narrow, or in focus mode, the list opens over the map or closes.
@@ -163,15 +171,7 @@ const named: Record<string, (arg?: string) => void> = {
     showPanel({ kind: "story", session });
     askAboutNewest();
   },
-  "studio::Dismiss": () => {
-    // Esc peels the map's layers (`map.ts`) and on the bare map does nothing (#386); the list open over it closes first. The palette, a
-    // popover, and a modal dialog close on Esc themselves (#458). An open hint is among them, and Esc closes it alone: the layers under
-    // it stay (spec #582, user story 5).
-    if (document.querySelector("#hints :popover-open")) return;
-    const overlaid = ["list-open", "list-peek"].some((name) => document.body.classList.contains(name));
-    if (!overlaid) return mapEscape();
-    document.body.classList.remove("list-open", "list-peek");
-  },
+  "studio::Dismiss": () => void dismiss(document, peelLayers),
   "studio::ToggleFocus": () => {
     setFocus(!studio.focus);
     document.body.classList.remove("list-open", "list-peek");
@@ -230,8 +230,13 @@ window.addEventListener("keydown", (event) => {
   const choosing = target.matches?.('input[type="radio"], input[type="checkbox"]') === true;
   if (!answerable() && barKeyDown(event, typing && !choosing)) return void event.preventDefault();
   const action = windowBinding(studio.files.keymap, event, typing, inList, !typing && answerable());
+  // A popover Dismiss hid takes the key whole: the browser's own Esc then closes nothing under it.
+  if (action === "studio::Dismiss") {
+    if (dismiss(document, peelLayers) === "popover") event.preventDefault();
+    return;
+  }
   if (!run(actions, action)) return;
-  if (action !== "studio::Dismiss") event.preventDefault();
+  event.preventDefault();
 });
 
 // `settings.json` and `keymap.json`, at start and each time one is saved. A file that does not parse
@@ -330,7 +335,6 @@ for (const [id, words] of [
   ["notice-dismiss", "Hide this notice"],
   ["keep-current-button", "Snippets for your agent instructions and CI that keep the map true"],
   ["pre-flight-button", "Before you start: the parts this work will likely cross"],
-  ["panel-close", "Close the panel (Esc)"],
   ["rename-dialog-save", "Save this name (↩)"],
   ["rename-dialog-cancel", "Keep the old name (Esc)"],
   ["delete-dialog-delete", "Remove it from the list"],

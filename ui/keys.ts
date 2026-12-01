@@ -145,3 +145,20 @@ export function paletteEntries(keymap: Keymap, actions: string[], on: Platform =
   for (const name of actions) if (!named.has(name)) add(name);
   return [...entries.values()];
 }
+
+/**
+ * Dismiss (`studio::Dismiss`, Esc by default; spec #1035, Q13): one thing closes a press. An open hint first, alone (spec #582), then the
+ * topmost open menu, an auto popover (the rail's or a project header's ⋯, the Map draft's plate menu and drawers, a badge's list), hidden
+ * here rather than left to the browser's Esc, so a rebound key or the palette closes it too; only with neither open does `peel` close the
+ * map's layers. The menu under a nested one comes earlier in the page, so the last open is the top. Says which it did.
+ */
+export function dismiss(root: ParentNode, peel: () => void): "popover" | "layers" {
+  const open = [...root.querySelectorAll<HTMLElement>("[popover]")].filter((node) => node.matches(":popover-open"));
+  const top = open.find((node) => node.getAttribute("popover") === "hint") ?? open.filter((node) => ["", "auto"].includes(node.getAttribute("popover") ?? "")).at(-1);
+  if (top) {
+    top.hidePopover();
+    return "popover";
+  }
+  peel();
+  return "layers";
+}

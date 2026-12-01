@@ -883,6 +883,49 @@ export const mapPartRedraw = (): Fixture => {
   };
 };
 
+/**
+ * A part's sheet and the focus (spec #1035), with real keys and the real pointer: a sheet opened by Enter on a part's button takes the
+ * focus; a landed push that draws the map and the sheet again keeps it on the same control in the sheet (drawn afresh: the × again); Esc
+ * closes the sheet and the focus goes back to
+ * the part's button. A sheet opened by a click leaves the focus where it was.
+ */
+export const mapSheetFocus = (): Fixture => {
+  const f = mapBusy();
+  return {
+    ...f,
+    map_state: { __by: "fetch", values: { true: mapState(), false: mapState({ fog: { core: "thin" } }) } } as never,
+    snapScript: (f.snapScript ?? "").replace(/log\("badges ok, not placed " \+ rest\.length\);/, `
+      const press = async (key) => { await __snapKey(key); await wait(150); };
+      const sheetPart = () => document.querySelector("#map-sheet .sheet")?.dataset.part;
+      const openOf = (id) => document.querySelector("#map .plate[data-id=" + id + "] > .plate-open");
+      const inSheet = () => !!document.activeElement?.closest("#map-sheet");
+      const named = (node) => node ? node.tagName + " " + JSON.stringify((node.getAttribute("aria-label") || node.textContent || "").slice(0, 30)) + (node.closest("#map-sheet") ? " in the sheet" : "") : "nothing";
+      openOf("hook").focus();
+      await press("Enter");
+      if (sheetPart() !== "hook") return log("snap:fail Enter did not open hook's sheet: " + sheetPart());
+      if (!inSheet()) log("snap:fail a sheet opened by Enter left the focus on " + named(document.activeElement));
+      const held = document.activeElement;
+      const button = openOf("hook");
+      const was = named(held);
+      __snapEmit("map-landed", "/w/plotkeeper");
+      await wait(400);
+      if (button.isConnected) log("snap:fail the landed push did not draw the map again");
+      if (held.isConnected) log("snap:fail the landed push did not draw the sheet again");
+      if (named(document.activeElement) !== was || !inSheet()) log("snap:fail after a map redraw the focus is on " + named(document.activeElement) + ", not " + was);
+      await press("Escape");
+      if (sheetPart()) log("snap:fail Esc left the sheet open");
+      if (document.activeElement !== openOf("hook")) log("snap:fail closing the sheet put the focus on " + named(document.activeElement) + ", not hook's button");
+      await __snapClick(openOf("core"));
+      await wait(200);
+      if (sheetPart() !== "core") return log("snap:fail a click did not open core's sheet: " + sheetPart());
+      if (inSheet()) log("snap:fail a sheet opened by a click took the focus: " + named(document.activeElement));
+      log("sheet focus ok");`),
+    realKeys: true,
+    realPointer: true,
+    snapDone: "sheet focus ok",
+  };
+};
+
 // A map whose default branch's CI failed in a test that backs a law of the shell (#312): the red mark beside a Needs-you badge, at the
 // size of the busy fixture; `drawer` opens the proof of a law, `log` the broken-law drill-down.
 const brokenCi: Ci = {

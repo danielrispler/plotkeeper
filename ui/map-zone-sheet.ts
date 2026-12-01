@@ -4,7 +4,7 @@
 // it), Talks to (one sentence per verb, ticket #1033) and Inside (one sentence per part and verb). It has no tier, card, status row or
 // History fold: it owns no files.
 
-import { hint, pressable, prose, text } from "./dom.js";
+import { closeButton, hint, pressable, prose, text } from "./dom.js";
 import { ZONE_FOLDS } from "./explanations.js";
 import { type MapView, nameIn, sheetLawRow, zoneParts } from "./map.js";
 import { fogChanges } from "./map-catch-up.js";
@@ -180,10 +180,7 @@ function sentencesFold(key: "talks" | "inside", sentences: ZoneSentence[], empty
  * open, and `flipped` hears Daniel open or close one.
  */
 export function zoneSheetCard(view: MapView, zone: Zone, give: { show: (part: Part) => void; close: () => void } & Kept): HTMLElement {
-  const closer = pressable(text("button", "×", "btn quiet sheet-close"), null);
-  closer.setAttribute("aria-label", "Close");
-  hint(closer, "Close the sheet (Esc)");
-  closer.addEventListener("click", give.close);
+  const closer = closeButton("Close the sheet", give.close, "sheet-close");
   const header = text("div", "", "sheet-header");
   header.append(closer);
   const parts = zoneParts(view, zone.id);

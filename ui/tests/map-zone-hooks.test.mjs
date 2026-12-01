@@ -368,3 +368,46 @@ test("an opened sentence on a zone's sheet stays open across the map's redraws a
   press("srv");
   assert.equal(opened(), false, "forgotten on another zone's sheet");
 });
+
+// A map redraw (a commit landing, spec #1035) keeps the keyboard's focus on the same control inside the open sheet or drawer: the control
+// with its name at its place among the ones named alike, so a live update never throws the focus to the top of the page.
+test("a map redraw at map-landed keeps the focus on the same control in an open part sheet, zone sheet or drawer", async () => {
+  const sheet = await import("../../dist/map-sheet.js");
+  const { openDrawer, closeDrawer } = await import("../../dist/map-drawer.js");
+  const page = /** @type {any} */ (globalThis.document);
+  const { focus } = El.prototype;
+  El.prototype.focus = function () {
+    page.activeElement = this;
+  };
+  const press = (id) => get("map-body").querySelector(`.plate[data-id="${id}"]`).listeners.click();
+  const pick = (label) => ({ label, title: label, open() {} });
+  const buttons = (slot) => slot.querySelectorAll("button");
+  /** @type {[string, () => void, string, (slot: any) => any][]} */
+  const rows = [
+    ["a part's sheet: its tier button", () => press("page"), "map-sheet", (slot) => slot.querySelector(".sheet-tier")],
+    ["a zone's sheet: its second part's button", () => press("srv"), "map-sheet", (slot) => slot.querySelectorAll(".sheet-zone-part")[1].querySelector("button")],
+    ["the drawer: the second of two picks named alike", () => openDrawer({ title: "Files", blocks: [], jumps: [], picks: [pick("a.rs"), pick("a.rs")] }), "map-drawer", (slot) => buttons(slot).filter((b) => b.text === "a.rs")[1]],
+  ];
+  for (const [name, open, slotId, control] of rows) {
+    await showZones({});
+    sheet.closeSheet();
+    closeDrawer();
+    open();
+    const slot = get(slotId);
+    const held = control(slot);
+    assert.ok(held, `${name}: the control is drawn`);
+    held.focus();
+    const at = buttons(slot).indexOf(held);
+    // A write lands: the map is read again with a new state (one no earlier draw had), and drawn with it.
+    shown = { ...shown, stale_why: { landed: name } };
+    heard["map-landed"]({ payload: "/z" });
+    await new Promise((done) => setTimeout(done, 20));
+    assert.ok(!slot.contains(held), `${name}: drawn again`);
+    assert.ok(slot.contains(page.activeElement), `${name}: the focus is in the slot`);
+    assert.deepEqual([buttons(slot).indexOf(page.activeElement), page.activeElement.text], [at, held.text], name);
+  }
+  sheet.closeSheet();
+  closeDrawer();
+  page.activeElement = null;
+  El.prototype.focus = focus;
+});

@@ -17,10 +17,11 @@
 // The sheet's left edge resizes it (#445), and a click on the empty map closes it and its drawer (`map.ts`'s `pan`).
 
 import { logStop } from "./stop-rules.js";
-import { age, cut, element, failure, hint, invoke, pageStore, pressable, prose, text } from "./dom.js";
+import { age, closeButton, cut, element, failure, hint, invoke, pageStore, pressable, prose, text } from "./dom.js";
 import { currentMap, lawMark, nameIn, onDraw, onPlateClick, onZoneClick, openZone, openZones, reloadMap, registerLayer, sheetLawRow, syncSide, type MapView } from "./map.js";
 import { zoneSheetCard } from "./map-zone-sheet.js";
 import { openDrawer } from "./map-drawer.js";
+import { holdsFocus, keepFocusIn, overlayFocus } from "./overlay-focus.js";
 import { drawStrip } from "./map-history.js";
 import { overturnNote, ratifyActions } from "./map-ratify.js";
 import { sheetLinkItem, sheetPending, statusWords } from "./ratify.js";
@@ -164,12 +165,14 @@ function drawSheet(view: MapView) {
     open = null;
     tierOpen = null;
     slot.replaceChildren();
+    overlayFocus("sheet", slot, null);
     return syncSide(view.slots);
   }
   view.slots.canvas.querySelector(`.plate[data-id="${CSS.escape(part.id)}"]`)?.classList.add("open");
   // The `?` keeps the focus across a draw (a click on it draws the sheet again with or without the explanations): the new one takes it.
   const focused = document.activeElement;
   const keepFocus = focused instanceof HTMLElement && focused.classList.contains("explain-toggle") && slot.contains(focused);
+  const refocus = keepFocusIn(slot);
   const { card, extra, toggle } = sheetCard(view, part);
   showWidth(keptWidth());
   // The handle stays in the slot across draws: moving it out, even to put it back, drops its pointer capture and ends a drag, and the
@@ -180,7 +183,9 @@ function drawSheet(view: MapView) {
   slot.append(card);
   if (keepFocus) toggle.focus();
   drawStrip(view, part.id, extra);
+  refocus();
   syncSide(view.slots);
+  overlayFocus("sheet", slot, `part ${part.id}`);
 }
 
 // The zone's sheet in the sheet slot, its plate or frame marked open.
@@ -189,13 +194,16 @@ function drawZoneSheet(view: MapView, zone: Zone) {
   view.slots.canvas.querySelector(`.plate[data-id="${CSS.escape(zone.id)}"], .zone-frame[data-id="${CSS.escape(zone.id)}"]`)?.classList.add("open");
   if (openSentences?.project !== view.project || openSentences.zone !== zone.id) openSentences = { project: view.project, zone: zone.id, keys: new Set() };
   const { keys } = openSentences;
+  const refocus = keepFocusIn(slot);
   const card = zoneSheetCard(view, zone, { show: showPart, close: closeSheet, opened: keys, flipped: (key, open) => (open ? keys.add(key) : keys.delete(key)) });
   showWidth(keptWidth());
   const bar = handle();
   if (bar.parentElement === slot) [...slot.children].forEach((child) => child !== bar && child.remove());
   else slot.replaceChildren(bar);
   slot.append(card);
+  refocus();
   syncSide(view.slots);
+  overlayFocus("sheet", slot, `zone ${zone.id}`);
 }
 
 // A part's sheet from the zone's sheet: its zone opens first when it is closed, so the part's plate is there to mark.
@@ -217,10 +225,7 @@ function showPart(part: Part) {
 export function sheetCard(view: MapView, part: Part): { card: HTMLElement; extra: HTMLElement; toggle: HTMLElement } {
   const tier = effectiveTier(part, view.state.user.tiers);
   const sheet = sheetOf(part, view.doc.laws, tier, view.scrub ? undefined : own(view.state.fog, part.id));
-  const closer = pressable(text("button", "×", "btn quiet sheet-close"), null);
-  closer.setAttribute("aria-label", "Close");
-  hint(closer, "Close the sheet (Esc)");
-  closer.addEventListener("click", closeSheet);
+  const closer = closeButton("Close the sheet", closeSheet, "sheet-close");
   // Explanations (#522): a line inside each fold, the selected tier's meaning under the tiers, a link kind's and "not yet ratified"'s
   // at their first link. The `?` beside the × shows or hides them all.
   const explain = explanationsOn();
@@ -657,5 +662,9 @@ export function startMapSheet(given: SheetDeps) {
     const view = currentMap();
     if (view && open) drawSheet(view);
   });
-  registerLayer("sheet", { open: () => (open !== null || openedZone !== null) && currentMap() !== null, close: closeSheet });
+  registerLayer("sheet", {
+    open: () => (open !== null || openedZone !== null) && currentMap() !== null,
+    close: closeSheet,
+    holdsFocus: () => holdsFocus(currentMap()?.slots.sheet ?? null),
+  });
 }

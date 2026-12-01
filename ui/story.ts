@@ -174,12 +174,18 @@ function showJump(session: Session) {
 // The "⋯" menu's actions, for a session's own view.
 function showActions(session: Session, agent: Subagent | null) {
   const own = agent === null;
+  // Rename and Delete give the focus back to ⋯ when their dialog closes (spec #1035): it is focused before the dialog opens, and a
+  // closing modal dialog puts the focus back where it was.
+  const fromMenu = (ask: () => unknown) => () => {
+    element("rail-more").focus();
+    return ask();
+  };
   element("rename").hidden = !own;
-  element("rename").onclick = () => askName(session);
+  element("rename").onclick = fromMenu(() => askName(session));
   element("mark-unseen").hidden = !own || session.state !== "your_turn" || session.unseen === true;
   element("mark-unseen").onclick = () => void invoke("mark_unseen", { id: session.id }).catch(failure("mark_unseen", "error"));
   element("delete").hidden = !own;
-  element("delete").onclick = () => askDelete(session).catch(report);
+  element("delete").onclick = fromMenu(() => askDelete(session).catch(report));
 }
 
 // The step the agent is on: its tool, its detail with long paths shortened, and its full command, folded.

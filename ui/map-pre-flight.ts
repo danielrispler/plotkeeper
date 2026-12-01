@@ -10,6 +10,7 @@ import { currentMap, onDraw, onPlate, onZone, registerLayer, reloadMap, shownPro
 import { own } from "./map-model.js";
 import { staleWords } from "./refresher.js";
 import { logStop } from "./stop-rules.js";
+import { holdsFocus, overlayFocus } from "./overlay-focus.js";
 import type { Expected, Fog, MapState, OpenIssue, PreFlight } from "./types.js";
 
 /** A predicted part as the overlay lists it: its name, the texts of its laws on trust, its fog, and its staleness band. */
@@ -198,9 +199,12 @@ function paint() {
     box.hidden = true;
     box.replaceChildren();
     painted.delete(box);
+    overlayFocus("pre-flight", box, null);
     return;
   }
   paintPreFlight(box, phase, view.doc, view.state, acts);
+  // From the keyboard (`studio::PreFlight`, or Enter on its button) the focus goes to its first field or button.
+  overlayFocus("pre-flight", box, "open", () => box.querySelector<HTMLElement>("textarea, input, button"));
 }
 
 function show(next: Phase | null) {
@@ -300,4 +304,4 @@ onDraw((view) => {
   drawnFor = view.project;
   paint();
 });
-registerLayer("pre-flight", { open: () => phase !== null, close: () => show(null) });
+registerLayer("pre-flight", { open: () => phase !== null, close: () => show(null), holdsFocus: () => holdsFocus(overlay()) });
