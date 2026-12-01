@@ -23,6 +23,9 @@ El.prototype.animate = function (/** @type {Keyframe[]} */ keyframes, /** @type 
   flown.push([this.getAttribute("data-id"), keyframes, options.duration]);
 };
 let reduce = false;
+// The server's events the map listens to, by name, as `startMap` hooks them in the first test.
+/** @type {Record<string, (event: { payload: unknown }) => void>} */
+const heard = {};
 globalThis.matchMedia = /** @type {any} */ ((/** @type {string} */ query) => ({ matches: reduce && query.includes("reduce") }));
 
 test("a zone draws one closed plate in its parts' place, handed to onZone with its parts and slots, and a press on it runs onZoneClick", async () => {
@@ -41,7 +44,12 @@ test("a zone draws one closed plate in its parts' place, handed to onZone with i
   tauri(calls, (command) => (command === "map_state" ? state : null));
   const page = /** @type {any} */ (globalThis.window);
   Object.assign(page, { addEventListener() {} });
-  page.__TAURI__.event = { listen: async () => () => {} };
+  page.__TAURI__.event = {
+    listen: (name, handler) => {
+      heard[name] = handler;
+      return Promise.resolve(() => {});
+    },
+  };
   const { onZone, onZoneClick, openMap, startMap } = await import("../../dist/map.js");
   /** @type {import("../../dist/map.js").ZoneContext[]} */
   const drawn = [];
@@ -334,4 +342,29 @@ test("a zone's sheet stands among the overlays as a part's does: it takes the le
   assert.deepEqual([sheet.sheetPlate(), moves > 0], ["server", true], "server is brought into view");
   delete El.prototype.clientWidth;
   El.prototype.getBoundingClientRect = getBoundingClientRect;
+});
+
+test("an opened sentence on a zone's sheet stays open across the map's redraws at map-landed, and is closed on the next zone's sheet", async () => {
+  // The sheet hooked in by the test above. srv is served by the page (with a reason) and win has no link: its sheet shows between.
+  await showZones({});
+  const press = (zone) => get("map-body").querySelector(`.plate.zone[data-id="${zone}"]`).listeners.click();
+  const sentence = () => get("map-sheet").querySelectorAll("details.sheet-sentence")[0];
+  const card = () => get("map-sheet").querySelectorAll(".zone-sheet")[0];
+  const opened = () => sentence().open === true;
+  press("srv");
+  assert.equal(opened(), false, "closed at first");
+  sentence().open = true;
+  sentence().listeners.toggle?.();
+  // A write lands: the map is read again and drawn with its new state, and the sheet with it.
+  const drawn = card();
+  shown = { ...shown, fog: { server: "thin" } };
+  heard["map-landed"]({ payload: "/z" });
+  await new Promise((done) => setTimeout(done, 20));
+  assert.notEqual(card(), drawn, "the sheet was drawn again");
+  assert.equal(card().dataset.zone, "srv");
+  assert.equal(opened(), true, "open across the redraw");
+  press("win");
+  assert.equal(card().dataset.zone, "win");
+  press("srv");
+  assert.equal(opened(), false, "forgotten on another zone's sheet");
 });

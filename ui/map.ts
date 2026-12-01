@@ -539,6 +539,14 @@ const lawWords = (law: Law) => `${law.backing === "check" ? "Backed by a check" 
 /** A law's mark: a swatch by its backing, named and hinted by what it says; `key` tells this one from the same law's mark elsewhere. */
 export const lawMark = (law: Law, key: string) => mark(keyed(text("span", "", `law-mark ${law.backing}`), key), lawWords(law));
 
+/** A law's row in a sheet's Laws, the part's or the zone's: its mark, keyed by `key`, and its text. */
+export function sheetLawRow(law: Law, key: string): HTMLElement {
+  const row = text("li", "", "sheet-law");
+  row.dataset.law = law.id;
+  row.append(lawMark(law, key), text("span", law.text, "sheet-law-text"));
+  return row;
+}
+
 /** The one coarse mark of a part whose backing test failed on main; it names no law. */
 export const brokenMark = (part: string) => mark(keyed(text("span", "", "law-broken"), `broken-${part}`), brokenText);
 
@@ -600,23 +608,35 @@ function editScan(edit: ScanEdit) {
 // The Map draft of a project that may hold one, once `scanFor` asked it.
 const draftFor = (state: MapState | null) => (draftable(state) && scanned?.project === project ? scanned.draft : null);
 
-// Draws `request`'s Map draft when it is the newest asked and its project still shows; a failure says why, and a first read that failed
-// leaves the scan.
+// Draws `request`'s Map draft when it is the newest asked and its project still shows; a first read that failed leaves the scan. Why a press
+// failed shows beside the buttons until a press goes through: a read the page makes on its own, after a group lands, neither sets nor
+// clears it, and a press that goes through clears it even when such a read, asked after it, is the answer drawn (the server tells of the
+// change before it answers).
 function settleDraft(asked: Scanned, command: string, request: Promise<MapDraft | null>) {
+  const pressed = command !== "map_draft";
   const drawn = () => {
     if (scanned === asked && mapShown()) draw();
   };
+  if (pressed) {
+    request.then(
+      () => {
+        if (asked.draftNote === null) return;
+        asked.draftNote = null;
+        drawn();
+      },
+      () => {},
+    );
+  }
   latestDraft(request).then(
     (draft) => {
       if (draft === undefined) return;
       asked.draft = draft;
-      asked.draftNote = null;
       drawn();
     },
     (why: unknown) => {
       failure(command)(why);
       if (asked.draft === "asking") asked.draft = null;
-      else asked.draftNote = messageOf(why);
+      else if (pressed) asked.draftNote = messageOf(why);
       drawn();
     },
   );
@@ -671,6 +691,7 @@ function draftActs(asked: Scanned) {
       draw();
       settleDraft(asked, "map_draft_pr", openPr(project).finally(() => ([writing, opening] = [false, false])));
     },
+    place: (rows: { files: string[]; part: string | null }[]) => settleDraft(asked, "map_draft_place", invoke("map_draft_place", { project, rows })),
     discard: () => settleDraft(asked, "map_draft_discard", invoke("map_draft_discard", { project }).then(() => null)),
     note: asked.draftNote,
     opening,

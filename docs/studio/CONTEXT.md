@@ -411,7 +411,7 @@ One of 6 to 15 named pieces of a system on its system map, owning a set of file 
 _Avoid_: Module, component, crate (a part may hold several, or sit inside one)
 
 **Zone**:
-A named group of parts on the system map, drawn closed (one plate) or open (a frame with its parts), opened and folded by its corner button. It owns no files and has no tier or laws; a part names its zone by id.
+A named group of parts on the system map, drawn closed (one plate) or open (a frame with its parts), opened and folded by its corner button. It owns no files and has no tier and no laws of its own; its sheet shows its parts' laws and fog. A part names its zone by id.
 _Avoid_: Group (already names the imports report's groups and First map's writer groups), Zoom (the camera's word only)
 
 **Outside actor**:

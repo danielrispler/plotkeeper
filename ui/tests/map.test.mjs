@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { actorSize, autoPlace, draftPrompt, draftProgress, draftTime, partStage, languagesLine, looseAreas, ignoredFolders, scanPrompt, dragMove, dragStart, dragThreshold, effectiveTier, escapeMap, layerOrder, parseMap, plateSize, plateTitle, rimPoint, scrubTickets, sheetOf, fogSource, narrowBelow, withPanel, withSheet, pressRow, pressClosesPanel, panelSession, switchProject, talksTo, linkLines, readingOrder, markPoints, placement, lineTag, tagWord, zoneOf, rolledLines, focusLines, zoneGrid, frameSize, insideSpots, openSpots, openAt, flights, arrangeInside } from "../../dist/map-model.js";
+import { actorSize, autoPlace, draftPrompt, draftProgress, draftStep, draftTime, partStage, languagesLine, looseAreas, ignoredFolders, scanPrompt, dragMove, dragStart, dragThreshold, effectiveTier, escapeMap, layerOrder, parseMap, plateSize, plateTitle, rimPoint, scrubTickets, sheetOf, fogSource, narrowBelow, withPanel, withSheet, pressRow, pressClosesPanel, panelSession, switchProject, talksTo, linkLines, readingOrder, markPoints, placement, lineTag, tagWord, zoneOf, rolledLines, focusLines, zoneGrid, frameSize, insideSpots, openSpots, openAt, flights, arrangeInside } from "../../dist/map-model.js";
 import { cameraRig, revealPan } from "../../dist/map-camera.js";
 import { sessionBadges } from "../../dist/map-live.js";
 import { El, fakeDocument } from "./dom.mjs";
@@ -453,10 +453,36 @@ test("a Map draft's part stands where its latest group not set aside does, a zon
     [[group(["a", "b", "c"], "done"), group([], "done", false, ["web"])], { a: verdict("a", "supported"), b: verdict("b", "supported"), c: verdict("c", "supported"), web: { ...verdict("web", "overreach"), id: "zone:web/purpose" } }, ["checked", "checked", "checked"], "3 of 3 parts checked", "flagged"],
   ];
   for (const [groups, verdicts, stages, line, zone] of cases) {
-    const draft = { map: "", groups, verdicts, rewritten: {}, settled: [], not_written: [], ready: false, path: "/w/app/system-map.json", pr_muted: null };
+    const draft = { map: "", groups, verdicts, rewritten: {}, settled: [], not_written: [], loose: [], ready: false, path: "/w/app/system-map.json", pr_muted: null };
     assert.deepEqual(["a", "b", "c"].map((id) => partStage(draft, id)), stages, JSON.stringify(groups));
     assert.equal(draftProgress(draft, ["a", "b", "c"]), line, JSON.stringify(groups));
     if (zone) assert.equal(partStage(draft, "web"), zone, JSON.stringify(groups));
+  }
+});
+
+test("a Map draft's step line says what runs now, then that files need a home, then that it is ready to write", () => {
+  const group = (parts, state, redraft = false, zones = [], undone = false) => ({ parts, zones, state, why: null, redraft, undone });
+  const names = { a: "Alpha", b: "Beta", c: "Gamma" };
+  // (groups, loose files, ready, the step line).
+  /** @type {[ReturnType<typeof group>[], string[], boolean, string | null][]} */
+  const cases = [
+    [[group(["a", "b"], "writing"), group(["c"], "writing")], [], false, "Now: writing 3 parts"],
+    [[group(["a", "b", "c"], "checking")], [], false, "Now: a reviewer is checking 3 parts against the code"],
+    [[group(["a", "b"], "checking"), group(["c"], "writing")], [], false, "Now: a reviewer is checking 2 parts against the code · writing 1 part"],
+    [[group(["a", "b", "c"], "done"), group(["b"], "writing", true)], [], false, "Now: rewriting Beta, which a reviewer flagged"],
+    [[group(["a", "b", "c"], "done"), group(["b"], "checking", true)], [], false, "Now: a reviewer is checking the rewrite of Beta"],
+    [[group(["a", "b", "c"], "done"), group([], "writing", false, ["web"])], [], false, "Now: writing the zones"],
+    [[group(["a", "b", "c"], "done"), group([], "checking", false, ["web"])], [], false, "Now: a reviewer is checking the zones"],
+    // A redraft set aside no longer runs.
+    [[group(["a", "b", "c"], "done"), group(["b"], "writing", true, [], true)], [], true, "Ready to write"],
+    [[group(["a", "b"], "done"), group(["c"], "writer-failed")], [], false, null],
+    [[group(["a", "b", "c"], "done")], ["README.md", "docs/x.md"], false, "Checked · 2 files need a home before Write"],
+    [[group(["a", "b", "c"], "done")], ["README.md"], false, "Checked · 1 file needs a home before Write"],
+    [[group(["a", "b", "c"], "done")], [], true, "Ready to write"],
+  ];
+  for (const [groups, loose, ready, line] of cases) {
+    const draft = { map: "", groups, verdicts: {}, rewritten: {}, settled: [], not_written: [], loose, ready, path: "/w/app/system-map.json", pr_muted: null };
+    assert.equal(draftStep(draft, names), line, JSON.stringify(groups));
   }
 });
 

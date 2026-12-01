@@ -1197,16 +1197,24 @@ body.panel-open .map-empty { inset-inline-start: calc(var(--inset) + var(--panel
 /* The Map draft's panel wears the PR panel's head, sections and rows; a segment a part says how far the draft is, and the rows open their editors. */
 .map-drafting-panel .pr-head { padding-inline-end: 0; }
 .map-drafting-eta::before { content: "·"; margin-inline-end: var(--sp-4); }
+/* The step line, its own line under the progress: what runs now and for how long, or what Write waits for. */
+.map-drafting-step { flex: 1 1 100%; color: var(--fg); }
 .map-drafting-bar { display: flex; gap: var(--sp-2); }
-.map-drafting-seg { flex: 1; block-size: var(--sp-2); border-radius: var(--radius-pane); background: var(--selected); transition: background var(--motion); }
-.map-drafting-seg:is(.writing, .redrafting) { background: linear-gradient(90deg, var(--selected), var(--muted), var(--selected)) 0 0 / 200% 100%; animation: seg-shimmer 1.6s linear infinite; }
-.map-drafting-seg.checking { background: var(--muted); }
-.map-drafting-seg:is(.checked) { background: var(--fg); }
-.map-drafting-seg:is(.flagged, .writer-failed, .reviewer-failed) { background: var(--needs-you); }
+.map-drafting-seg { position: relative; flex: 1; block-size: var(--sp-2); border-radius: var(--radius-pane); background: var(--selected); transition: background var(--motion); }
+.map-drafting-seg:is(.st-writing, .st-redrafting) { background: linear-gradient(90deg, var(--selected), var(--muted), var(--selected)) 0 0 / 200% 100%; animation: seg-shimmer 1.6s linear infinite; }
+.map-drafting-seg.st-checked { background: var(--fg); }
+.map-drafting-seg:is(.st-flagged, .st-writer-failed, .st-reviewer-failed) { background: var(--needs-you); }
+/* A part being written or checked fills its segment slowly toward nine tenths, an estimate that never stops short of moving, so a long
+   run does not look stuck; it fills from empty again when the part's stage changes, as the animation's name does. */
+.map-drafting-seg:is(.st-writing, .st-redrafting, .st-checking)::before { content: ""; position: absolute; inset: 0; border-radius: inherit; transform-origin: left; transform: scaleX(.9);
+  background: var(--muted); animation: seg-creep-write 40s cubic-bezier(.15, .7, .3, 1) both; }
+.map-drafting-seg.st-checking::before { background: var(--fg); opacity: .55; animation-name: seg-creep-check; animation-duration: 30s; }
+@keyframes seg-creep-write { from { transform: scaleX(0); } }
+@keyframes seg-creep-check { from { transform: scaleX(0); } }
 @keyframes seg-shimmer { to { background-position: -200% 0; } }
 .map-drafting-failed { display: flex; align-items: start; justify-content: space-between; gap: var(--sp-3); padding: var(--sp-3) var(--sp-4); border-radius: var(--radius-small); background: var(--needs-you-bg); }
 .map-drafting-part { display: flex; flex-direction: column; }
-@media (prefers-reduced-motion: reduce) { .map-drafting-seg { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .map-drafting-seg, .map-drafting-seg::before { animation: none; } .map-drafting-seg::before { transform: scaleX(.5); } }
 /* A part opens and closes from its header, its marker right before its name (the accordion guide). */
 .map-drafting-head { list-style: none; display: grid; grid-template-columns: var(--sp-6) minmax(0, 1fr); column-gap: var(--sp-3); padding: var(--sp-3) var(--sp-4);
                      border-radius: var(--radius-small); cursor: pointer; touch-action: manipulation; }
@@ -1254,6 +1262,7 @@ code.map-drafting-name { font-family: var(--mono); font-weight: 400; }
 /* The purpose grows with its words, between three lines and twelve. */
 textarea.map-drafting-in { field-sizing: content; height: auto; min-block-size: 3lh; max-block-size: 12lh; resize: vertical; font-size: var(--size-small); }
 .map-drafting-why { margin: 0; font-size: var(--size-small); }
+.map-drafting-again { margin: 0; font-size: var(--size-small); color: var(--muted); }
 .map-drafting-cites { margin: 0; padding-inline-start: var(--sp-6); font-size: var(--size-small); color: var(--muted); }
 .map-drafting-left { display: flex; flex-direction: column; gap: var(--sp-2); }
 .map-drafting-tiers { align-self: flex-start; display: flex; gap: var(--sp-1); padding: var(--sp-1); border-radius: var(--radius); background: var(--chrome); }
@@ -1266,6 +1275,9 @@ textarea.map-drafting-in { field-sizing: content; height: auto; min-block-size: 
 .map-drafting-write:not([aria-disabled="true"]) { background: var(--brief-light); color: var(--bg); font-weight: 600; }
 .map-drafting-write[aria-disabled="true"] { background: var(--selected); color: var(--muted); opacity: 1; }
 .map-drafting-path { font-family: var(--mono); overflow-wrap: anywhere; }
+/* Why the last press did not go through, beside the buttons, marked as needing the person. */
+.map-drafting-note { flex: 1 1 100%; padding: var(--sp-3) var(--sp-4); border-inline-start: var(--link-width) solid var(--needs-you); border-radius: var(--radius-small);
+                     background: var(--needs-you-bg); color: var(--fg); overflow-wrap: anywhere; }
 /* With the left panel open, the scan takes the room the panel leaves, as the empty map does (#462). */
 body.panel-open .map-scan { inset-inline-start: calc(var(--inset) + var(--panel-w)); }
 body.narrow .map-scan { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
@@ -1328,11 +1340,8 @@ body.narrow .map-scan-card { max-block-size: none; padding-inline: var(--sp-6); 
 .sheet-caption { margin: 0; font-size: var(--size-small); color: var(--muted); }
 .sheet-purpose code { white-space: normal; overflow-wrap: anywhere; }
 .sheet-purpose { margin: var(--sp-3) 0 0; font-size: var(--size-read); line-height: 1.5; text-wrap: pretty; }
-/* A part's purpose (#1015): whole, muted and small; the zone's sheet keeps its clamp and More. */
+/* A part's or a zone's purpose (#1015, #1032): whole, muted and small. */
 .sheet-purpose.whole { font-size: var(--size-small); color: var(--muted); }
-/* A zone's purpose (#637): two lines until More shows it whole. */
-.sheet-purpose.clamped { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
-.btn.sheet-more { align-self: flex-start; margin-top: calc(-1 * var(--sp-2)); padding: 0 var(--sp-2); min-block-size: var(--control); font-size: var(--size-small); color: var(--muted); }
 /* The status row (spec #1011): the tier and the CI chip on one line, nowrap so a failing run's red row, which fills the rest of the line,
    stays beside the tier at the sheet's first width. The tier's buttons open in place under it. */
 .sheet-status { display: flex; align-items: stretch; gap: var(--sp-3); font-size: var(--size-small); color: var(--muted); }
@@ -1380,15 +1389,40 @@ body.narrow .map-scan-card { max-block-size: none; padding-inline: var(--sp-6); 
 .sheet-link-text { min-width: 0; overflow-wrap: anywhere; }
 .sheet-link-kind { font-size: var(--size-xs); color: var(--faint); }
 .sheet-link-reason { color: var(--muted); text-wrap: pretty; overflow-wrap: anywhere; }
-/* The zone's sheet (spec #834, ticket #842): Parts, Talks to and Inside as plain sections under the purpose, links grouped per other end. */
-.sheet-zone-section { display: flex; flex-direction: column; gap: var(--sp-3); margin-top: var(--sp-4); padding-top: var(--sp-3); border-top: var(--hair) solid var(--edge); }
-.sheet-zone-section > .sheet-fold-title { margin: 0; }
-.sheet-zone-parts { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--sp-2); }
-.sheet-zone-part { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-1) var(--sp-3); font-size: var(--size-small); }
-.sheet-zone-caption { min-width: 0; color: var(--muted); overflow-wrap: anywhere; }
-.sheet-zone-end { display: flex; flex-direction: column; gap: var(--sp-2); }
-.sheet-zone-other { margin: 0; font-size: var(--size-small); font-weight: 600; overflow-wrap: anywhere; }
-.sheet-link-laws { display: flex; gap: var(--sp-2); }
+/* The zone's sheet (spec #834, ticket #842; spec #1029): Parts' rows, its laws grouped by where each is on, and its sentences. */
+.sheet-zone-parts { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--sp-1); }
+.sheet-zone-part > .btn { inline-size: 100%; display: grid; grid-template-columns: 1fr auto; column-gap: var(--sp-4); row-gap: var(--sp-1); align-items: baseline; padding: var(--sp-2); text-align: start; font-size: var(--size-small); line-height: 1.45; }
+.sheet-zone-name { min-width: 0; overflow-wrap: anywhere; }
+.sheet-zone-caption { grid-column: 1; min-width: 0; color: var(--muted); font-weight: 400; overflow-wrap: anywhere; }
+.sheet-zone-state { grid-column: 2; grid-row: 1; min-width: 0; font-size: var(--size-xs); color: var(--faint); text-align: end; }
+.sheet-zone-state.fogged { color: var(--mist); }
+.sheet-fold-value.broken { color: var(--conflict); }
+.sheet-law-group { display: flex; flex-direction: column; gap: var(--sp-2); }
+.sheet-law-group + .sheet-law-group { margin-top: var(--sp-3); }
+.sheet-law-on { margin: 0; font-size: var(--size-small); font-weight: 600; overflow-wrap: anywhere; }
+.sheet-law-text { min-width: 0; overflow-wrap: anywhere; }
+/* A zone's sentences (spec #1029, ticket #1033): the key (Talks to's verb, or Inside's part) in a column of its own, then the rest of the
+   sentence, which wraps anywhere. One whose links give reasons opens, its marker before the key as the folds draw theirs, to one line per
+   such link; a plain row keeps the marker's column empty, so the keys line up. */
+.sheet-sentences { display: flex; flex-direction: column; }
+.sheet-sentence-summary, .sheet-sentence.plain { display: grid; grid-template-columns: var(--glyph) minmax(6.5em, auto) minmax(0, 1fr); column-gap: var(--sp-3);
+                                                 align-items: baseline; margin-inline: calc(-1 * var(--sp-2)); padding: var(--sp-2); border-radius: var(--radius-small);
+                                                 font-size: var(--size-small); line-height: 1.45; }
+.sheet-sentence-summary { list-style: none; cursor: pointer; }
+.sheet-sentence-summary::-webkit-details-marker { display: none; }
+.sheet-sentence-summary:hover { background: var(--hover); }
+.sheet-sentence-summary::before { content: "›" / ""; color: var(--faint); transition: rotate var(--motion); }
+.sheet-sentence[open] > .sheet-sentence-summary::before { rotate: 90deg; }
+.sheet-sentence-summary:dir(rtl)::before { scale: -1 1; }
+.sheet-sentence.plain > .sheet-sentence-key { grid-column: 2; }
+.sheet-sentence-key { max-inline-size: 11em; font-size: var(--size-xs); color: var(--faint); overflow-wrap: anywhere; }
+.sheet-sentence-ends { min-width: 0; overflow-wrap: anywhere; }
+.sheet-sentence-why { display: flex; flex-direction: column; gap: var(--sp-2); margin: var(--sp-1) 0 var(--sp-3) calc(var(--glyph) + var(--sp-3));
+                      padding-inline-start: var(--sp-4); border-inline-start: var(--mark) solid var(--edge); }
+.sheet-sentence-reason { margin: 0; font-size: var(--size-small); line-height: 1.45; color: var(--muted); text-wrap: pretty; overflow-wrap: anywhere; }
+.sheet-sentence-reason code { white-space: normal; overflow-wrap: anywhere; }
+.sheet-sentence-pair { color: var(--fg); }
+@media (prefers-reduced-motion: reduce) { .sheet-sentence-summary::before { transition: none; } }
 /* "This session here" (#561): the open session's turns that changed the part, each its number, Headline and age, a press going to the turn. */
 .sheet-here { display: contents; }
 .sheet-here-turns { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-1); }
