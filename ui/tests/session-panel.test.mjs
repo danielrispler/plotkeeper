@@ -2,7 +2,7 @@
 // Run: `npm test`.
 import { mock, test } from "node:test";
 import assert from "node:assert/strict";
-import { cameBack, groupsOf, partRows, rowLine, snapshotOf, wakeName } from "../../dist/session-panel-model.js";
+import { cameBack, groupsOf, partAnchor, partRows, rowLine, snapshotOf, wakeName } from "../../dist/session-panel-model.js";
 
 /** @param {any[][]} table */
 const rows = (table) => table;
@@ -98,6 +98,16 @@ test("a part's line is its behaviour line, stale once a later turn changed the p
   assert.deepEqual([none.core.line, none.core.made, none.core.stale], ["3 files changed: a.rs, b.rs, …", true, false]);
   assert.deepEqual(none.core.files, ["core/a.rs", "core/sub/b.rs", "core/c.rs"]);
   assert.equal(partRows([turn(0, ["core/a.rs"])], 0, lit, []).rows[0].line, "1 file changed: a.rs");
+});
+
+test("a part's [why?] anchor covers its turns from the first to the last that changed it; a later change moves `to`", () => {
+  const turns = [turn(0, ["core/a.rs"]), turn(1, ["ui/x.ts"]), turn(2, ["core/b.rs", "ui/y.ts"])];
+  const anchors = (all) => Object.fromEntries(partRows(all, 0, lit, []).rows.map((r) => [r.part, partAnchor(r)]));
+  const before = anchors(turns);
+  assert.deepEqual(before, { core: { kind: "part", part: "core", from: 0, to: 2 }, ui: { kind: "part", part: "ui", from: 1, to: 2 } });
+  const after = anchors([...turns, turn(3, ["core/a.rs"])]);
+  assert.deepEqual(after.core, { kind: "part", part: "core", from: 0, to: 3 });
+  assert.deepEqual(after.ui, before.ui, "a part the later turn left alone keeps its anchor");
 });
 
 test("the row line: headline, a wake-up's came back, Changed parts, then the prompt, the last made", () => {
@@ -202,4 +212,51 @@ test("Needs you's ↑ opens the round, as the dock's row does", async () => {
   assert.equal(byId("plan-view").hidden, false, "↑ opens the planning view");
   assert.equal(byId("round-full").open, true, "full size, as the dock's row opens it");
   byId("round-full").close();
+});
+
+test("[why?] asks once per anchor and keeps its answer in page memory; a later turn's anchor asks afresh, never showing the old answer", async () => {
+  const { whyAnswer } = await import("../../dist/ask.js");
+  /** @type {any[]} */
+  const asked = [];
+  let answer = (/** @type {number} */ to) => `It went in at turn ${to}.`;
+  replies.ask_anchor = ({ anchor, question }) => {
+    asked.push([anchor.to, question]);
+    return answer(anchor.to);
+  };
+  const part = (/** @type {number} */ to) => partAnchor({ part: "core", from: 0, to });
+  const said = (node) => node.querySelector(".why-answer").text;
+  const first = whyAnswer("p1", part(2), "Core");
+  await later();
+  assert.match(said(first), /It went in at turn 2\./);
+  assert.deepEqual(asked, [[2, "Why did the session go into this part?"]]);
+  // Closed and opened again: the same answer, with no second call.
+  const again = whyAnswer("p1", part(2), "Core");
+  await later();
+  assert.match(said(again), /It went in at turn 2\./);
+  assert.equal(asked.length, 1);
+  // A later turn changed the part: a new key, a fresh ask, and the old answer is not shown while it waits.
+  let reply = () => {};
+  replies.ask_anchor = ({ anchor }) => {
+    asked.push([anchor.to]);
+    return new Promise((done) => {
+      reply = () => done(answer(anchor.to));
+    });
+  };
+  const fresh = whyAnswer("p1", part(3), "Core");
+  await later();
+  assert.equal(asked.length, 2);
+  assert.doesNotMatch(said(fresh), /turn 2/);
+  reply();
+  await later();
+  assert.match(said(fresh), /It went in at turn 3\./);
+  // A failed ask says why, with a retry that asks again.
+  replies.ask_anchor = () => Promise.reject(new Error("the writer is off"));
+  const failed = whyAnswer("p1", part(4), "Core");
+  await later();
+  assert.match(said(failed), /No answer: the writer is off/);
+  answer = () => "Now it answers.";
+  replies.ask_anchor = () => answer(4);
+  /** @type {any} */ (failed.querySelector(".why-retry")).click();
+  await later();
+  assert.match(said(failed), /Now it answers\./);
 });

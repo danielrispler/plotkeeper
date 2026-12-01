@@ -219,6 +219,43 @@ pub fn check_output(
         .map_err(|e| e.to_string())
 }
 
+/// What the studio holds of `anchor` in session `session` (`Studio::ask_recorded`). A part (spec #1019, "`[why?]` on a part"; #1025),
+/// which core cannot place, is resolved here first: the files its turns `from..=to` changed are placed by `place` (`part_lines::placed`,
+/// the map's placement, which reads the map) with the studio's lock freed, and the part's are asked about. The anchor comes from the
+/// page, so a part the turns never changed, or turns the session doesn't have, has nothing recorded.
+pub fn recorded(
+    core: &std::sync::Mutex<studio_core::Studio>,
+    session: &str,
+    anchor: &studio_core::Anchor,
+    place: impl Fn(&str, &[String]) -> std::collections::BTreeMap<String, Vec<String>>,
+) -> Option<studio_core::AskRecorded> {
+    let studio_core::Anchor::Part { part, from, to } = anchor else {
+        return core.lock().unwrap().ask_recorded(session, anchor);
+    };
+    // The lock ends with the statement, before the map is read.
+    let changed = core.lock().unwrap().turn_paths(session, *from, *to)?;
+    let mut by_turn: Vec<studio_understanding::TurnPaths> = Vec::new();
+    for file in &changed {
+        match by_turn.last_mut() {
+            Some(last) if last.turn == file.turn && last.root == file.root => {
+                last.paths.push(file.path.clone());
+            }
+            _ => by_turn.push(studio_understanding::TurnPaths {
+                turn: file.turn,
+                root: file.root.clone(),
+                paths: vec![file.path.clone()],
+            }),
+        }
+    }
+    let groups = crate::part_lines::groups(&by_turn, place);
+    let group = groups.into_iter().find(|g| &g.part == part)?;
+    // A file is the part's by its path: the same path in two worktrees of one project places the same, by the main checkout's map.
+    let kept: Vec<studio_core::TurnPath> = (changed.into_iter())
+        .filter(|f| group.turns.contains(&f.turn) && group.paths.contains(&f.path))
+        .collect();
+    core.lock().unwrap().ask_part(session, &kept)
+}
+
 /// The recorded facts of an Ask anchor (danielrispler/plotkeeper#125): from the ledger and the event log through its
 /// offsets, with no writer in the call. `None` when the session or the thing is not known.
 pub fn ask_facts(
@@ -227,8 +264,8 @@ pub fn ask_facts(
     anchor: studio_core::Anchor,
 ) -> Result<Option<studio_core::AskFacts>, String> {
     let log = studio_hook::event_log(&std::env::home_dir().ok_or("no home folder")?);
-    // The lock is held only to copy what the studio holds: the log is read after it is freed.
-    let recorded = app.core().ask_recorded(&session, &anchor);
+    // The lock is held only to copy what the studio holds: the map and the log are read after it is freed.
+    let recorded = recorded(&app.core, &session, &anchor, crate::part_lines::placed);
     Ok(recorded.map(|r| r.read(&log)))
 }
 
@@ -314,7 +351,7 @@ pub fn ask(app: &App, session: String, item: String, question: String) -> Result
 }
 
 /// Daniel's `question` on an Ask anchor (danielrispler/plotkeeper#126): the writer's answer, read with the anchor's recorded
-/// facts and, for a file, its hunk. The facts stay above it in the window; this is the interpretation.
+/// facts (a part's resolved with the map's placement, #1025) and, for a file, its hunk. The facts stay above it in the window; this is the interpretation.
 pub fn ask_anchor(
     app: &App,
     session: String,
@@ -323,7 +360,7 @@ pub fn ask_anchor(
     question: String,
 ) -> Result<String, String> {
     let log = studio_hook::event_log(&std::env::home_dir().ok_or("no home folder")?);
-    let (recorded, transcript, trees) = {
+    let (transcript, trees) = {
         let studio = app.core();
         let trees = match &anchor {
             studio_core::Anchor::File { turn, root, .. } => {
@@ -332,8 +369,10 @@ pub fn ask_anchor(
             _ => None,
         };
         let transcript = studio.session(&session).map(|s| s.transcript.clone());
-        (studio.ask_recorded(&session, &anchor), transcript, trees)
+        drop(studio);
+        (transcript, trees)
     };
+    let recorded = recorded(&app.core, &session, &anchor, crate::part_lines::placed);
     // The event log is read with the studio's lock freed.
     let facts = recorded.ok_or("nothing is recorded about this")?.read(&log);
     let hunk = match (&anchor, trees) {

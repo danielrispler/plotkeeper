@@ -5,10 +5,10 @@
 // base is kept for the panel's life, so a redraw never recomputes it: a new turn is added at the top, and nothing shown loses its ◆ until
 // Daniel leaves. An agent that reports no turn trees has no part rows, ◆, `why?` or Show on map.
 
-import { askAnchor } from "./ask.js";
+import { askAnchor, whyAnswer } from "./ask.js";
 import { age, code, cut, failure as failed, hint, invoke, keyed, pressable, stamp, text } from "./dom.js";
 import { shortPaths } from "./paths.js";
-import { cameBack, groupsOf, partRows, rowLine, snapshotOf, type Group, type PartsOf } from "./session-panel-model.js";
+import { cameBack, groupsOf, partAnchor, partRows, rowLine, snapshotOf, type Group, type PartAnchor, type PartRows, type PartsOf } from "./session-panel-model.js";
 import { stateLabels, type PartLine, type Session, type Subagent, type SummaryLine, type Turn, type TurnFile } from "./types.js";
 
 type Lit = Pick<Turn, "files" | "started_at" | "ended_at">;
@@ -41,9 +41,9 @@ export type PanelInput = {
   now: number;
 };
 
-// What the panel holds for the session it shows, for its life: the snapshot's base and what Daniel opened. Another session drawn, or
-// `forgetPanel` at a selection, starts afresh.
-type Held = { session: string; base: number; purpose: boolean; why: string | null; earlier: boolean; rows: Set<number> };
+// What the panel holds for the session it shows, for its life: the snapshot's base and what Daniel opened, `why` the anchor of the part
+// whose `[why?]` is open, as it was at the press. Another session drawn, or `forgetPanel` at a selection, starts afresh.
+type Held = { session: string; base: number; purpose: boolean; why: PartAnchor | null; earlier: boolean; rows: Set<number> };
 let held: Held | null = null;
 
 /** Daniel selected a session, or none: the next draw takes the snapshot's base from the selection again, with nothing open. */
@@ -187,8 +187,9 @@ function partLit(turns: Turn[], paths: string[]): Lit {
 }
 
 // The touched parts, at most 3 calm rows, then "+ N more parts" and Show on map. A row's line is its behaviour line, muted after
-// "(earlier)" once a later turn changed the part, else its files, in italics. A press opens its files under it, the place `[why?]` will
-// answer in.
+// "(earlier)" once a later turn changed the part, else its files, in italics. A press opens `[why?]` under it (#1025): the writer's short
+// answer to why the session went there, then the part's files. The answer is asked with the anchor of the press, so a turn that changes
+// the part while it is open asks nothing and says the answer is earlier; the next press asks afresh.
 function partNodes(input: PanelInput, kept: Held, base: number): HTMLElement[] {
   const { session } = input;
   const { rows, more } = partRows(session.turns, base, input.lit, partLines.get(session.id) ?? []);
@@ -196,12 +197,12 @@ function partNodes(input: PanelInput, kept: Held, base: number): HTMLElement[] {
   const list = text("ul", "", "card-parts");
   list.setAttribute("aria-label", "Parts this session changed");
   for (const row of rows) {
-    const open = kept.why === row.part;
+    const open = kept.why?.part === row.part;
     const name = input.name(row.part);
     const key = `${session.id} ${row.part} ${stamp(JSON.stringify(row.files))}`;
     const item = keyed(document.createElement("li"), `card-part-item ${key}`);
     const button = keyed(pressable(text("button", "", `card-part${row.recent ? " recent" : ""}`), null, () => change(session.id, input.redraw, (now) => {
-      now.why = now.why === row.part ? null : row.part;
+      now.why = now.why?.part === row.part ? null : partAnchor(row);
     })), `card-part ${key}`);
     button.setAttribute("aria-expanded", String(open));
     const since = row.mark === "◆" ? ", new since you looked" : row.recent ? ", changed since you looked" : "";
@@ -215,9 +216,9 @@ function partNodes(input: PanelInput, kept: Held, base: number): HTMLElement[] {
     if (row.stale) does.prepend(text("span", "(earlier)", "part-earlier"), " ");
     button.append(dot, text("span", name, "part-name"), why, does);
     // Beside the panel, to the row's right, so the hint covers none of the rows above.
-    hint(button, open ? `Hide the files this session changed in ${name}` : `Show the files this session changed in ${name}`, "end");
+    hint(button, open ? `Hide why the session went into ${name}` : `Ask why the session went into ${name}, and show its files`, "end");
     item.append(button);
-    if (open) item.append(filesOf(row.files, "part-files"));
+    if (open && kept.why) item.append(whyOf(session.id, kept.why, row, name));
     input.lights(item, partLit(session.turns, row.files));
     list.append(item);
   }
@@ -230,6 +231,15 @@ function partNodes(input: PanelInput, kept: Held, base: number): HTMLElement[] {
   foot.append(hint(show, "Pan the map so the parts this session changed show beside the story"));
   nodes.push(foot);
   return nodes;
+}
+
+// `[why?]` open under a part row: the answer to `asked`, the anchor of the press, said to be earlier once a later turn changed the part, then
+// the part's files.
+function whyOf(session: string, asked: PartAnchor, row: PartRows["rows"][number], name: string): HTMLElement {
+  const box = filesOf(row.files, "part-files");
+  const later = row.to !== asked.to ? [text("p", "(earlier) The part changed since this answer: close and open it for a fresh one.", "why-earlier")] : [];
+  box.prepend(whyAnswer(session, asked, name), ...later);
+  return box;
 }
 
 // A list of changed files, 8, then "+ N more".

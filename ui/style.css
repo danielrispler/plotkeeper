@@ -743,6 +743,14 @@ h1 { margin: 0 0 var(--sp-4); }
 .card-part.recent .part-dot:not(.new) { color: var(--muted); }
 .part-files { margin: var(--sp-1) var(--sp-3) var(--sp-3) calc(var(--sp-5) + 2 * var(--sp-3)); padding-inline-start: var(--sp-4);
               border-inline-start: var(--mark) solid var(--line); color: var(--muted); font-size: var(--size-small); }
+/* [why?] open under a part row (#1025): its uppercase label, the writer's answer in full-size text, then the part's files. */
+.part-why-box { margin-block-end: var(--sp-3); color: var(--fg); }
+.part-why-box > .label { margin: 0 0 var(--sp-1); color: var(--faint); font-size: var(--size-xs); letter-spacing: .02em; text-transform: uppercase; }
+.why-answer .markdown { font-size: var(--size-small); line-height: 1.45; text-wrap: pretty; }
+.why-answer .markdown :is(p, ul, ol) { margin: 0 0 var(--sp-2); }
+.why-answer > p { margin: 0 0 var(--sp-2); font-size: var(--size-small); }
+.why-answer :is(.asking, .ask-error) { color: var(--muted); font-style: italic; }
+.why-earlier { margin: 0 0 var(--sp-3); color: var(--faint); font-size: var(--size-xs); }
 .panel-files { margin: 0; padding: 0; list-style: none; }
 .panel-files code { overflow-wrap: anywhere; }
 .panel-k { margin: 0; color: var(--faint); font-size: var(--size-small); }

@@ -4,7 +4,7 @@
 
 use crate::samples::{Sample, json, write};
 use std::path::PathBuf;
-use studio_core::{AskFact, AskFacts, AskSection, CheckOutput, Studio};
+use studio_core::{Anchor, AskFact, AskFacts, AskSection, CheckOutput, Studio};
 
 /// The fixtures whose sessions are the samples: every log in `tests/fixtures/` but the two day-long ones, which would
 /// make the file megabytes long.
@@ -23,6 +23,31 @@ fn logs() -> Vec<String> {
         .collect();
     assert!(logs.len() > 10, "the fixtures");
     logs
+}
+
+/// One anchor of each kind.
+fn anchors() -> Vec<Anchor> {
+    vec![
+        Anchor::File {
+            turn: 2,
+            root: "/w/repo".into(),
+            path: "src/new.rs".into(),
+            from: Some("src/old.rs".into()),
+        },
+        Anchor::Check {
+            agent: None,
+            call: "toolu_1".into(),
+        },
+        Anchor::Subagent {
+            agent: "a7e2c4f6".into(),
+        },
+        Anchor::Headline { turn: 3 },
+        Anchor::Part {
+            part: "core".into(),
+            from: 1,
+            to: 4,
+        },
+    ]
 }
 
 /// The recorded agy run, read from its brain folder.
@@ -152,6 +177,8 @@ fn the_wire_samples_of_the_core_are_written_for_tsc() {
         }],
     };
     samples.push(("Facts", json(facts)));
+    // Every kind of thing Ask is opened on, as the page sends it to `ask_facts` and `ask_anchor` (#1025).
+    samples.extend(anchors().into_iter().map(|a| ("Anchor", json(a))));
     let types = [
         "Session",
         "Selection",
@@ -159,6 +186,7 @@ fn the_wire_samples_of_the_core_are_written_for_tsc() {
         "SubagentLog",
         "CheckOutput",
         "Facts",
+        "Anchor",
     ];
     write(env!("CARGO_MANIFEST_DIR"), "core", &types, &samples);
 }

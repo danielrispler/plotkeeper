@@ -25,7 +25,9 @@ export type Anchor =
   | { kind: "file"; turn: number; root: string; path: string; from?: string | null }
   | { kind: "check"; agent: string | null; call: string }
   | { kind: "subagent"; agent: string }
-  | { kind: "headline"; turn: number };
+  | { kind: "headline"; turn: number }
+  // A part's changed files over turns `from` to `to`, the last turn that changed it (#1025): a later change gives a new `to`.
+  | { kind: "part"; part: string; from: number; to: number };
 
 /** The recorded facts, in sections: `at` is Unix milliseconds when known. */
 export type Facts = { sections: { label: string; facts: { at: number | null; text: string }[] }[] };

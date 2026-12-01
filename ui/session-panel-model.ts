@@ -1,15 +1,17 @@
 // The session panel's rules (spec #1019, ticket #1021): pure functions over a session's turns, with no DOM. The page's placement is
 // passed in as `lit`, so the module touches nothing of the map's drawing.
 
-import type { PartLine, Subagent, Turn } from "./types.js";
+import type { Anchor, PartLine, Subagent, Turn } from "./types.js";
 
 type Lit = Pick<Turn, "files" | "started_at" | "ended_at">;
 // The parts a turn lights by the map's placement, cut at 7 days (`turnLit`).
 export type PartsOf = (turn: Lit) => string[];
 export type Group = { lead: number; wakes: number[] };
 export type Snapshot = { shown: number[]; earlier: number[]; recent: boolean };
-type PartRow = { part: string; mark: "◆" | "●"; recent: boolean; files: string[]; line: string; made: boolean; stale: boolean };
+// `from` and `to`: the first and the last turn that changed the part, by index.
+type PartRow = { part: string; mark: "◆" | "●"; recent: boolean; files: string[]; line: string; made: boolean; stale: boolean; from: number; to: number };
 export type PartRows = { rows: PartRow[]; more: number };
+export type PartAnchor = Extract<Anchor, { kind: "part" }>;
 
 const BACKGROUND = "a background command";
 const RECENT = 5;
@@ -92,10 +94,16 @@ export function partRows(turns: Turn[], base: number, lit: PartsOf, lines: Pick<
       line: said || `${plural(files.length, "file")} changed: ${names.join(", ")}${files.length > 2 ? ", …" : ""}`,
       made: !said,
       stale: Boolean(said) && last(part) > (written?.turn ?? 0),
+      from: Math.min(...found.map((f) => f.index)),
+      to: last(part),
     };
   });
   return { rows: rows.slice(0, MAX_PARTS), more: Math.max(0, rows.length - MAX_PARTS) };
 }
+
+// A part row's `[why?]` anchor (#1025): its changed files over the turns from the first to the last that changed it. A later change gives
+// a new `to`, so a new key in Ask's page memory, and a fresh answer.
+export const partAnchor = (row: Pick<PartRow, "part" | "from" | "to">): PartAnchor => ({ kind: "part", part: row.part, from: row.from, to: row.to });
 
 // A group's row line, by precedence: the writer's headline; a wake-up group's "<what came back> came back" (with the parts it changed);
 // "Changed <parts> · N files"; else what Daniel asked. `made` is true for all but the writer's.
