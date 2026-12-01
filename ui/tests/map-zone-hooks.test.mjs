@@ -370,7 +370,8 @@ test("an opened sentence on a zone's sheet stays open across the map's redraws a
 });
 
 // A map redraw (a commit landing, spec #1035) keeps the keyboard's focus on the same control inside the open sheet or drawer: the control
-// with its name at its place among the ones named alike, so a live update never throws the focus to the top of the page.
+// with its name at its place among the ones named alike, else, when the redraw renamed it, the one at its place among its kind, so a live
+// update never throws the focus to the top of the page.
 test("a map redraw at map-landed keeps the focus on the same control in an open part sheet, zone sheet or drawer", async () => {
   const sheet = await import("../../dist/map-sheet.js");
   const { openDrawer, closeDrawer } = await import("../../dist/map-drawer.js");
@@ -382,13 +383,20 @@ test("a map redraw at map-landed keeps the focus on the same control in an open 
   const press = (id) => get("map-body").querySelector(`.plate[data-id="${id}"]`).listeners.click();
   const pick = (label) => ({ label, title: label, open() {} });
   const buttons = (slot) => slot.querySelectorAll("button");
-  /** @type {[string, () => void, string, (slot: any) => any][]} */
+  // The commit that lands: by default a new state no earlier draw had; or a new link at the page, which recounts its sheet's links.
+  const landed = (name) => ({ ...shown, stale_why: { landed: name } });
+  const linked = () => {
+    const doc = JSON.parse(shown.source);
+    return { ...shown, source: JSON.stringify({ ...doc, links: [...doc.links, { id: "page-hook", from: "page", to: "hook", kind: "import" }] }) };
+  };
+  /** @type {[string, () => void, string, (slot: any) => any, ((name: string) => any)?][]} */
   const rows = [
     ["a part's sheet: its tier button", () => press("page"), "map-sheet", (slot) => slot.querySelector(".sheet-tier")],
     ["a zone's sheet: its second part's button", () => press("srv"), "map-sheet", (slot) => slot.querySelectorAll(".sheet-zone-part")[1].querySelector("button")],
     ["the drawer: the second of two picks named alike", () => openDrawer({ title: "Files", blocks: [], jumps: [], picks: [pick("a.rs"), pick("a.rs")] }), "map-drawer", (slot) => buttons(slot).filter((b) => b.text === "a.rs")[1]],
+    ["a part's sheet: its links fold, whose count the commit changes", () => press("page"), "map-sheet", (slot) => slot.querySelector(".sheet-fold-talks")?.querySelector("summary"), linked],
   ];
-  for (const [name, open, slotId, control] of rows) {
+  for (const [name, open, slotId, control, land = landed] of rows) {
     await showZones({});
     sheet.closeSheet();
     closeDrawer();
@@ -397,14 +405,15 @@ test("a map redraw at map-landed keeps the focus on the same control in an open 
     const held = control(slot);
     assert.ok(held, `${name}: the control is drawn`);
     held.focus();
-    const at = buttons(slot).indexOf(held);
-    // A write lands: the map is read again with a new state (one no earlier draw had), and drawn with it.
-    shown = { ...shown, stale_why: { landed: name } };
+    const was = held.text;
+    // A write lands: the map is read again with a new state, and drawn with it.
+    shown = land(name);
     heard["map-landed"]({ payload: "/z" });
     await new Promise((done) => setTimeout(done, 20));
     assert.ok(!slot.contains(held), `${name}: drawn again`);
+    if (land === linked) assert.notEqual(control(slot).text, was, `${name}: the redraw renamed it`);
     assert.ok(slot.contains(page.activeElement), `${name}: the focus is in the slot`);
-    assert.deepEqual([buttons(slot).indexOf(page.activeElement), page.activeElement.text], [at, held.text], name);
+    assert.equal(page.activeElement, control(slot), `${name}: the focus is on the same control, drawn anew`);
   }
   sheet.closeSheet();
   closeDrawer();

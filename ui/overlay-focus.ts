@@ -68,17 +68,19 @@ const signOf = (node: Element) => `${node.nodeName}|${node.getAttribute("data-ke
 /**
  * Before `box` is drawn afresh (a map redraw: a commit landing, a write's stage), notes the focused control inside it; the function it
  * returns, called once the new nodes are in, puts the focus on the control at the same place among the ones named alike (spec #1035), so a
- * live update never throws the focus to the top of the page. The nodes are built afresh, not patched: their listeners close over the draw
- * that made them, which a kept node would not.
+ * live update never throws the focus to the top of the page. A control the redraw renamed (a fold whose count changed) is found at its
+ * place among the controls of its kind instead. The nodes are built afresh, not patched: their listeners close over the draw that made
+ * them, which a kept node would not.
  */
 export function keepFocusIn(box: HTMLElement): () => void {
   const active = document.activeElement;
   if (!active || active === document.body || !box.contains(active)) return () => {};
   const sign = signOf(active);
-  const alike = (within: HTMLElement) => [...within.querySelectorAll(active.nodeName.toLowerCase())].filter((node) => signOf(node) === sign);
-  const at = alike(box).indexOf(active);
+  const kind = (within: HTMLElement) => [...within.querySelectorAll(active.nodeName.toLowerCase())];
+  const alike = (within: HTMLElement) => kind(within).filter((node) => signOf(node) === sign);
+  const [at, place] = [alike(box).indexOf(active), kind(box).indexOf(active)];
   return () => {
     if (active.isConnected && box.contains(active)) return;
-    (alike(box)[at] as HTMLElement | undefined)?.focus({ preventScroll: true });
+    ((alike(box)[at] ?? kind(box)[place]) as HTMLElement | undefined)?.focus({ preventScroll: true });
   };
 }
