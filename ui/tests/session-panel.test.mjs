@@ -345,7 +345,7 @@ test("▶ replay steps the map through the since rows that changed parts, oldest
   assert.ok(p.button("since-replay"), "four steps show ▶");
   // ▶ replay (#1019, D1), named for what it does: what Daniel missed, said in its words, its hint and its controls.
   assert.equal(p.button("since-replay").text, "▶ replay");
-  assert.equal(hintOf(p.button("since-replay"))?.text, "Replay what you missed on the map: 4 turns, oldest first; ← → step, Esc stops");
+  assert.equal(/** @type {any} */ (hintOf(p.button("since-replay")))?.text, "Replay what you missed on the map: 4 turns, oldest first; ← → step, Esc stops");
   p.button("since-replay").click();
   assert.equal(p.at(), "1/4");
   assert.deepEqual([p.node.querySelector(".since-replayer").getAttribute("aria-label"), p.button("replay-stop").getAttribute("aria-label")], ["Replay", "Stop replaying (Esc)"]);
