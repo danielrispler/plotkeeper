@@ -23,6 +23,17 @@ pub struct Behaviour {
     pub wait: Duration,
     /// Whether it appends the call to its record, read back with [`calls`].
     pub record: bool,
+    /// A program it starts before printing and leaves running, with no input: a credential helper or a daemon that
+    /// outlives the command. Its id is read back with [`helper_pid`].
+    pub helper: Option<Helper>,
+}
+
+/// A fake's [`Behaviour::helper`].
+#[derive(Clone, Debug)]
+pub struct Helper {
+    pub program: PathBuf,
+    /// Whether it gets the fake's own stdout and stderr, and so holds them open while it runs.
+    pub holds_output: bool,
 }
 
 /// One recorded call of a fake.
@@ -46,6 +57,10 @@ fn behaviour_file(fake: &Path) -> PathBuf {
 
 fn record_file(fake: &Path) -> PathBuf {
     beside(fake, ".record.json")
+}
+
+fn helper_pid_file(fake: &Path) -> PathBuf {
+    beside(fake, ".helper.pid")
 }
 
 /// A name for a temporary file beside `file`, unique to this process, thread and call.
@@ -108,9 +123,92 @@ pub fn fake(dir: &Path, name: &str, behaviour: &Behaviour) -> PathBuf {
         "code": behaviour.code,
         "wait_ms": behaviour.wait.as_millis() as u64,
         "record": behaviour.record,
+        "helper": behaviour.helper.as_ref().map(|h| json!({
+            "program": h.program.display().to_string(),
+            "holds_output": h.holds_output,
+        })),
     });
     write_whole(&behaviour_file(&file), &spec.to_string());
     file
+}
+
+/// The id of the helper the fake at `fake` started last, once it has started one.
+pub fn helper_pid(fake: &Path) -> Option<u32> {
+    fs::read_to_string(helper_pid_file(fake)).ok()?.parse().ok()
+}
+
+/// Whether process `pid` is still running. A killed process counts as gone once it has exited, though nobody has
+/// reaped it yet on Windows; on Unix only once its parent reaps it, `launchd` or `init` for an orphan, in a moment.
+#[cfg(unix)]
+pub fn running(pid: u32) -> bool {
+    let Ok(pid) = libc::pid_t::try_from(pid) else {
+        return false;
+    };
+    // SAFETY: signal 0 only checks, and `kill` takes no pointers.
+    unsafe { libc::kill(pid, 0) == 0 }
+}
+
+/// Whether process `pid` is still running. A killed process counts as gone once it has exited, though nobody has
+/// reaped it yet on Windows; on Unix only once its parent reaps it, `launchd` or `init` for an orphan, in a moment.
+#[cfg(windows)]
+pub fn running(pid: u32) -> bool {
+    use windows_sys::Win32::{
+        Foundation::{CloseHandle, WAIT_TIMEOUT},
+        System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject},
+    };
+    // SAFETY: `OpenProcess` takes plain values; a null handle means no such process.
+    let handle = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
+    if handle.is_null() {
+        return false;
+    }
+    // SAFETY: `handle` was opened above with `SYNCHRONIZE`, and is closed once, here.
+    unsafe {
+        let still = WaitForSingleObject(handle, 0) == WAIT_TIMEOUT;
+        CloseHandle(handle);
+        still
+    }
+}
+
+/// Starts the helper `spec` names, and writes its id beside `exe`.
+fn start_helper(exe: &Path, spec: &Value) {
+    let holds = spec["holds_output"].as_bool() == Some(true);
+    if !holds {
+        keep_output_from_children();
+    }
+    let output = || {
+        if holds {
+            std::process::Stdio::inherit()
+        } else {
+            std::process::Stdio::null()
+        }
+    };
+    let helper = std::process::Command::new(spec["program"].as_str().unwrap())
+        .stdin(std::process::Stdio::null())
+        .stdout(output())
+        .stderr(output())
+        .spawn()
+        .unwrap();
+    write_whole(&helper_pid_file(exe), &helper.id().to_string());
+}
+
+/// Unix: a child's stdout and stderr are only the ones it is given, so there is nothing to do.
+#[cfg(unix)]
+fn keep_output_from_children() {}
+
+/// Windows: std starts every child with all inheritable handles (its opt-out is unstable), so a child given no output
+/// would still hold the fake's own stdout and stderr open; they stop being inheritable.
+#[cfg(windows)]
+fn keep_output_from_children() {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation};
+    for handle in [
+        std::io::stdout().as_raw_handle(),
+        std::io::stderr().as_raw_handle(),
+    ] {
+        // SAFETY: `handle` is this process's own stdout or stderr, open for its lifetime; only its inherit flag changes.
+        // A stream with no handle fails here, and then has nothing to hold.
+        unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0) };
+    }
 }
 
 /// The calls a fake recorded, oldest first.
@@ -166,6 +264,9 @@ fn act_as_a_fake_when_started_as_one() {
         all.push(entry);
         write_whole(&file, &serde_json::to_string(&all).unwrap());
         drop(lock);
+    }
+    if spec["helper"].is_object() {
+        start_helper(&exe, &spec["helper"]);
     }
     std::io::stdout()
         .write_all(spec["stdout"].as_str().unwrap().as_bytes())

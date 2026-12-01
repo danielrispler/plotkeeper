@@ -11,5 +11,9 @@ libc = "0.2"
 serde_json = "1"
 tempfile = "3"
 
+# The fake's helper: whether a process still runs, and the fake's own output kept from a helper given none (#940).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading"] }
+
 [lints]
 workspace = true

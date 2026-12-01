@@ -1,17 +1,24 @@
 //! Seam 4 (#548, Testing Decisions): the process runner, with real children. A fake `git` on `PATH` records what it was
-//! started with; `sh` scripts stand in for a command that hangs, fails or leaves a helper behind.
+//! started with; the Rust fake stands in for a command that hangs, fails or leaves a helper behind, on every platform
+//! (#940). The logged runs, refused on Windows, still start `sh` scripts.
 
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+    time::{Duration, Instant},
+};
+use studio_test_support::{Behaviour, Helper, helper_pid, running};
 #[cfg(unix)]
-use std::time::Instant;
-use std::{path::Path, process::Command, time::Duration};
-use studio_workbench::run::{RunError, gh_at, git, run_logged, run_until, run_until_with_input};
-#[cfg(unix)]
-use studio_workbench::run::{run_logged_telling, run_until_unless};
+use studio_workbench::run::run_logged_telling;
+use studio_workbench::run::{
+    RunError, gh_at, git, run_logged, run_until, run_until_unless, run_until_with_input,
+};
 
-/// Long enough for a loaded machine to start a script; far short of the scripts' own sleeps.
-#[cfg(unix)]
+/// Long enough for a loaded machine to start a fake; far short of [`LONG`].
 const SOON: Duration = Duration::from_secs(2);
 const AMPLE: Duration = Duration::from_secs(30);
+/// Far past every deadline here: a command or helper that waits this long ends in time only when it is killed.
+const LONG: Duration = Duration::from_secs(20);
 
 /// A program `name` in `dir` that records its arguments, folder, environment and stdin.
 fn fake(dir: &Path, name: &str) -> std::path::PathBuf {
@@ -31,18 +38,53 @@ fn only_call(fake: &Path) -> studio_test_support::Call {
     calls.remove(0)
 }
 
-#[cfg(unix)]
-fn sh(script: &str) -> Command {
-    let mut command = Command::new("sh");
-    command.args(["-c", script]);
-    command
+/// A program `name` in `dir` that acts out `behaviour`.
+fn acting(dir: &Path, name: &str, behaviour: &Behaviour) -> PathBuf {
+    studio_test_support::fake(dir, name, behaviour)
 }
 
-/// Whether process `pid` is still there.
-#[cfg(unix)]
-fn alive(pid: &str) -> bool {
-    let probe = Command::new("kill").args(["-0", pid]).output().unwrap();
-    probe.status.success()
+/// A command in `dir` that starts a helper waiting `helper_waits`, which holds the command's output or not, then waits
+/// `waits` itself and exits 0.
+fn leaving_a_helper(
+    dir: &Path,
+    holds_output: bool,
+    helper_waits: Duration,
+    waits: Duration,
+) -> PathBuf {
+    let helper = acting(
+        dir,
+        "helper",
+        &Behaviour {
+            wait: helper_waits,
+            ..Default::default()
+        },
+    );
+    acting(
+        dir,
+        "command",
+        &Behaviour {
+            wait: waits,
+            helper: Some(Helper {
+                program: helper,
+                holds_output,
+            }),
+            ..Default::default()
+        },
+    )
+}
+
+/// The id of the helper `command` started, which it writes down right after starting it.
+fn helper_of(command: &Path) -> u32 {
+    helper_pid(command).expect("the command started no helper")
+}
+
+/// Whether process `pid` is gone within two seconds: a killed process is gone once it has exited, or on Unix once its
+/// parent reaps it.
+fn goes(pid: u32) -> bool {
+    (0..200).any(|_| {
+        std::thread::sleep(Duration::from_millis(10));
+        !running(pid)
+    })
 }
 
 #[test]
@@ -98,70 +140,88 @@ fn input_reaches_the_commands_stdin() {
     assert_eq!(only_call(&gh).stdin, "the body\n");
 }
 
-// Unix only: an `sh` script stands in for the command (#940 twins it with the Rust fake).
-#[cfg(unix)]
 #[test]
-fn a_deadline_kills_the_whole_process_group() {
+fn a_deadline_kills_the_whole_process_tree() {
     let dir = tempfile::tempdir().unwrap();
-    let pid_file = dir.path().join("helper.pid");
     // The helper holds the command's output open, as a credential helper or a filter would.
-    let script = format!("sleep 20 & echo $! > {}; sleep 20", pid_file.display());
+    let command = leaving_a_helper(dir.path(), true, LONG, LONG);
     let started = Instant::now();
 
-    let ended = run_until(&mut sh(&script), SOON);
+    let ended = run_until(&mut Command::new(&command), SOON);
 
     assert!(
         matches!(ended, Err(RunError::TimedOut(limit)) if limit == SOON),
         "{ended:?}"
     );
     assert!(started.elapsed() < Duration::from_secs(10));
-    let helper = std::fs::read_to_string(&pid_file).unwrap();
-    let helper = helper.trim();
-    assert!(!helper.is_empty());
-    // A killed process is gone once its parent reaps it: `launchd` or `init` here, in a moment.
-    let gone = (0..200).any(|_| {
-        std::thread::sleep(Duration::from_millis(10));
-        !alive(helper)
-    });
-    assert!(gone, "the helper {helper} outlived the deadline");
+    let helper = helper_of(&command);
+    assert!(goes(helper), "the helper {helper} outlived the deadline");
 }
 
-// Unix only: an `sh` script stands in for the command (#940 twins it with the Rust fake).
-#[cfg(unix)]
 #[test]
 fn a_helper_that_outlives_the_command_cannot_hold_the_run_past_its_deadline() {
+    let dir = tempfile::tempdir().unwrap();
+    let command = leaving_a_helper(dir.path(), true, LONG, Duration::ZERO);
     let started = Instant::now();
 
-    let ended = run_until(&mut sh("sleep 20 & exit 0"), SOON);
+    let ended = run_until(&mut Command::new(&command), SOON);
 
     assert!(matches!(ended, Err(RunError::TimedOut(_))), "{ended:?}");
     assert!(started.elapsed() < Duration::from_secs(10));
+    let helper = helper_of(&command);
+    assert!(goes(helper), "the helper {helper} outlived the deadline");
 }
 
-// Unix only: an `sh` script stands in for the command (#940 twins it with the Rust fake).
-#[cfg(unix)]
+#[test]
+fn a_helper_left_behind_by_a_clean_exit_is_left_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    // Long enough to outlive the run on a loaded machine; short, since nothing kills it.
+    let command = leaving_a_helper(dir.path(), false, Duration::from_secs(5), Duration::ZERO);
+
+    let ended = run_until(&mut Command::new(&command), AMPLE);
+
+    assert!(ended.is_ok(), "{ended:?}");
+    let helper = helper_of(&command);
+    // Watched as long as a killed one takes to go: until reaped, a killed one still counts as running.
+    assert!(
+        !goes(helper),
+        "the helper {helper} was killed after a clean exit"
+    );
+}
+
 #[test]
 fn a_run_given_up_ends_at_once_as_timed_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let command = acting(
+        dir.path(),
+        "command",
+        &Behaviour {
+            wait: LONG,
+            ..Default::default()
+        },
+    );
     let started = Instant::now();
 
-    let ended = run_until_unless(&mut sh("sleep 20"), AMPLE, &|| true);
+    let ended = run_until_unless(&mut Command::new(command), AMPLE, &|| true);
 
     assert!(matches!(ended, Err(RunError::TimedOut(_))), "{ended:?}");
     assert!(started.elapsed() < Duration::from_secs(10));
 }
 
-// Unix only: an `sh` script stands in for the command (#940 twins it with the Rust fake).
-#[cfg(unix)]
 #[test]
 fn a_run_given_up_while_a_helper_holds_its_output_ends_before_its_deadline() {
-    let started = Instant::now();
+    let dir = tempfile::tempdir().unwrap();
     // The command exits at once; its helper holds the pipes until it is killed.
+    let command = leaving_a_helper(dir.path(), true, LONG, Duration::ZERO);
+    let started = Instant::now();
     let given_up = || started.elapsed() > Duration::from_millis(300);
 
-    let ended = run_until_unless(&mut sh("sleep 20 & exit 0"), AMPLE, &given_up);
+    let ended = run_until_unless(&mut Command::new(&command), AMPLE, &given_up);
 
     assert!(matches!(ended, Err(RunError::TimedOut(_))), "{ended:?}");
     assert!(started.elapsed() < Duration::from_secs(10));
+    let helper = helper_of(&command);
+    assert!(goes(helper), "the helper {helper} outlived the run");
 }
 
 #[test]
@@ -176,13 +236,20 @@ fn a_program_that_is_not_there_failed_to_start() {
     assert!(said.starts_with("did not start: "), "{said}");
 }
 
-// Unix only: an `sh` script stands in for the command (#940 twins it with the Rust fake).
-#[cfg(unix)]
 #[test]
 fn a_run_past_its_deadline_timed_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let command = acting(
+        dir.path(),
+        "command",
+        &Behaviour {
+            wait: LONG,
+            ..Default::default()
+        },
+    );
     let limit = Duration::from_millis(200);
 
-    let ended = run_until(&mut sh("sleep 20"), limit);
+    let ended = run_until(&mut Command::new(command), limit);
 
     assert!(
         matches!(ended, Err(RunError::TimedOut(l)) if l == limit),
@@ -191,14 +258,21 @@ fn a_run_past_its_deadline_timed_out() {
     assert_eq!(ended.unwrap_err().to_string(), "ran past 200ms");
 }
 
-// Unix only: an `sh` script stands in for the command (#940 twins it with the Rust fake).
-#[cfg(unix)]
 #[test]
 fn a_non_zero_exit_failed_with_its_status_and_what_it_printed() {
-    let ended = run_until(
-        &mut sh("echo partial; echo ' the reason ' >&2; exit 3"),
-        AMPLE,
+    let dir = tempfile::tempdir().unwrap();
+    let command = acting(
+        dir.path(),
+        "command",
+        &Behaviour {
+            stdout: "partial\n".into(),
+            stderr: " the reason \n".into(),
+            code: 3,
+            ..Default::default()
+        },
     );
+
+    let ended = run_until(&mut Command::new(command), AMPLE);
 
     let Err(RunError::Failed(output)) = &ended else {
         panic!("{ended:?}");
@@ -209,25 +283,53 @@ fn a_non_zero_exit_failed_with_its_status_and_what_it_printed() {
     assert_eq!(ended.unwrap_err().to_string(), "the reason");
 }
 
-// Unix only: an `sh` script stands in for the command (#940 twins it with the Rust fake).
-#[cfg(unix)]
 #[test]
 fn a_silent_non_zero_exit_says_its_status() {
-    let ended = run_until(&mut sh("exit 3"), AMPLE);
+    let dir = tempfile::tempdir().unwrap();
+    let command = acting(
+        dir.path(),
+        "command",
+        &Behaviour {
+            code: 3,
+            ..Default::default()
+        },
+    );
 
-    assert_eq!(ended.unwrap_err().to_string(), "exit status: 3");
+    let ended = run_until(&mut Command::new(command), AMPLE);
+
+    // std's own words for the status on each platform.
+    let status = if cfg!(windows) {
+        "exit code: 3"
+    } else {
+        "exit status: 3"
+    };
+    assert_eq!(ended.unwrap_err().to_string(), status);
 }
 
-// Unix only: an `sh` script stands in for the command (#940 twins it with the Rust fake).
-#[cfg(unix)]
 #[test]
 fn a_zero_exit_gives_both_streams_however_much_they_hold() {
+    let dir = tempfile::tempdir().unwrap();
     // More than a pipe holds on each stream: neither stalls the other.
-    let script = "head -c 300000 /dev/zero; head -c 300000 /dev/zero >&2";
+    let command = acting(
+        dir.path(),
+        "command",
+        &Behaviour {
+            stdout: "o".repeat(300_000),
+            stderr: "e".repeat(300_000),
+            ..Default::default()
+        },
+    );
 
-    let out = run_until(&mut sh(script), AMPLE).unwrap();
+    let out = run_until(&mut Command::new(command), AMPLE).unwrap();
 
     assert_eq!((out.stdout.len(), out.stderr.len()), (300_000, 300_000));
+}
+
+#[cfg(unix)]
+fn sh(script: &str) -> Command {
+    let mut command = Command::new("sh");
+    command.args(["-c", script]);
+    command
 }
 
 /// `sh -c script` with both streams in `log`.
@@ -237,15 +339,6 @@ fn logged(script: &str, log: &Path) -> Command {
     let mut command = sh(script);
     command.stderr(out.try_clone().unwrap()).stdout(out);
     command
-}
-
-/// Whether process `pid` is gone within two seconds: a killed process is gone once its parent reaps it.
-#[cfg(unix)]
-fn goes(pid: &str) -> bool {
-    (0..200).any(|_| {
-        std::thread::sleep(Duration::from_millis(10));
-        !alive(pid)
-    })
 }
 
 // Unix only: logged runs are refused on Windows (#936), and it starts `sh`.
@@ -285,7 +378,7 @@ fn a_logged_run_past_its_deadline_leaves_no_process_behind() {
     assert!(started.elapsed() < Duration::from_secs(10));
     let helper = std::fs::read_to_string(&pid_file).unwrap();
     assert!(
-        goes(helper.trim()),
+        goes(helper.trim().parse().unwrap()),
         "the helper {helper} outlived the deadline"
     );
 }
@@ -309,7 +402,10 @@ fn a_logged_run_given_up_ends_at_once_and_leaves_no_process_behind() {
     assert!(matches!(ended, Err(RunError::TimedOut(_))), "{ended:?}");
     assert!(started.elapsed() < Duration::from_secs(10));
     let helper = std::fs::read_to_string(&pid_file).unwrap();
-    assert!(goes(helper.trim()), "the helper {helper} outlived the run");
+    assert!(
+        goes(helper.trim().parse().unwrap()),
+        "the helper {helper} outlived the run"
+    );
 }
 
 // Unix only: logged runs are refused on Windows (#936), and it starts `sh`.
@@ -330,7 +426,10 @@ fn a_helper_a_logged_run_left_behind_is_killed_when_it_exits() {
     assert!(status.unwrap().success());
     assert!(started.elapsed() < Duration::from_secs(10));
     let helper = std::fs::read_to_string(&pid_file).unwrap();
-    assert!(goes(helper.trim()), "the helper {helper} outlived the run");
+    assert!(
+        goes(helper.trim().parse().unwrap()),
+        "the helper {helper} outlived the run"
+    );
 }
 
 /// A logged run's caller is told the child's id at its start, while it runs as the leader of its own group, so a caller
