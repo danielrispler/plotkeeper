@@ -254,16 +254,7 @@ impl TurnWriting {
             return;
         };
         let row = session.agent.id.clone();
-        // A turn a stored line covers was sent already: its parts keep their lines until a later turn changes them.
-        let covered = (self.state.store.lock().unwrap().part_lines(&row).iter())
-            .map(|line| line.turn + 1)
-            .max()
-            .unwrap_or(0);
-        let new = session
-            .turns
-            .iter()
-            .enumerate()
-            .skip(session.seen().max(covered));
+        let new = session.turns.iter().enumerate().skip(session.seen());
         let turns: Vec<(usize, String)> = new
             .filter_map(|(index, turn)| Some((index, turn.id.clone()?)))
             .collect();
@@ -409,13 +400,26 @@ impl State {
         request.wanted || (self.on.load(Ordering::Acquire) && !request.facts.files.is_empty())
     }
 
-    /// The behaviour-lines job of session `row`'s `turns`: their changed paths placed by the shell, then one writer call when they
-    /// changed a part.
+    /// The behaviour-lines job of session `row`'s `turns`: those after the last turn a stored line covers, read when the job runs, so a
+    /// job queued behind another that wrote lines sends none of its turns again; their changed paths placed by the shell, then one writer
+    /// call when they changed a part.
     fn write_part_lines(&self, row: String, turns: &[(usize, String)]) {
         if self.present(&row).is_none() {
             return;
         }
-        let (changed, hunks) = changed_in(&self.core, turns, &mut |w| self.effects.log(w));
+        // A turn a stored line covers was sent already: its parts keep their lines until a later turn changes them.
+        let covered = (self.store.lock().unwrap().part_lines(&row).iter())
+            .map(|line| line.turn + 1)
+            .max()
+            .unwrap_or(0);
+        let turns: Vec<(usize, String)> = (turns.iter())
+            .filter(|(index, _)| *index >= covered)
+            .cloned()
+            .collect();
+        if turns.is_empty() {
+            return;
+        }
+        let (changed, hunks) = changed_in(&self.core, &turns, &mut |w| self.effects.log(w));
         if changed.is_empty() {
             return;
         }

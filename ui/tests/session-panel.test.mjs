@@ -2,7 +2,7 @@
 // Run: `npm test`.
 import { mock, test } from "node:test";
 import assert from "node:assert/strict";
-import { cameBack, groupsOf, partAnchor, partRows, replaySteps, rowLine, snapshotOf, wakeNames } from "../../dist/session-panel-model.js";
+import { cameBack, groupsOf, litOf, partAnchor, partRows, replaySteps, rowLine, snapshotOf, wakeNames } from "../../dist/session-panel-model.js";
 
 /** @param {any[][]} table */
 const rows = (table) => table;
@@ -116,6 +116,17 @@ test("a part's [why?] anchor covers its turns from the first to the last that ch
   assert.deepEqual(after.ui, before.ui, "a part the later turn left alone keeps its anchor");
 });
 
+test("turns lit together are dated by the last: a running last turn lights them however long ago the first started", () => {
+  const at = (n, started, ended) => turn(n, [`core/${n}.rs`], { started_at: NOW - started, ended_at: ended === null ? null : NOW - ended });
+  const parts = (turns) => lit(litOf(turns));
+  for (const [name, turns, want] of rows([
+    ["the first ended 10 days ago, the last runs", [at(0, 10 * DAY, 10 * DAY), at(1, 60_000, null)], ["core"]],
+    ["the first started 8 days ago and ended 6 days ago, the last runs", [at(0, 8 * DAY, 6 * DAY), at(1, 60_000, null)], ["core"]],
+    ["the last ended within the cut", [at(0, 10 * DAY, 10 * DAY), at(1, 60_000, 1000)], ["core"]],
+    ["all past the cut", [at(0, 10 * DAY, 10 * DAY), at(1, 9 * DAY, 9 * DAY)], []],
+  ])) assert.deepEqual(parts(turns), want, name);
+});
+
 test("replay's steps: the shown groups whose last turn ended and that changed parts, oldest first, each lighting its whole group; none under 2 or on a first open", () => {
   const open = (t) => ({ ...t, ended_at: null });
   const wakeOf = (n, paths) => turn(n, paths, { wake_up: true, prompt: "worker bv498 returned" });
@@ -214,19 +225,27 @@ const panel = () => byId("context-slot").querySelector(".session-panel");
 const lead = () => panel()?.querySelector(".since-lead")?.text ?? null;
 const since = () => panel().querySelector(".since-turns").querySelectorAll(".since-line").map((line) => line.querySelector(".since-n").text);
 
-test("the snapshot's base is kept for the panel's life: a redraw with a new turn and a moved read point adds the turn at the top", async () => {
+test("the snapshot's base is kept for the panel's life: a redraw with a new turn and a moved read point adds the turn at the top; Mark unseen moves it", async () => {
   const session = sessionOf();
   await draw(session);
   assert.equal(lead(), "Since you looked · 2");
   assert.deepEqual(since(), ["4", "3"]);
-  // The read point moves (an act of Daniel's) and a new turn comes: the base stays, the new turn is added at the top.
-  await draw({ ...session, seen: 5, seen_at_selection: 5, turns: [...session.turns, turn(5, null)] });
+  // The read point moves (`see_session`, which leaves `seen_at_selection`) and a new turn comes: the base stays, the new turn is added at the top.
+  await draw({ ...session, seen: 5, turns: [...session.turns, turn(5, null)] });
   assert.equal(lead(), "Since you looked · 3");
   assert.deepEqual(since(), ["5", "4", "3"]);
   // Daniel leaves and comes back: the base is the selection's again.
   await draw(sessionOf({ id: "p2", resume_id: "p2" }));
-  await draw({ ...session, seen: 5, seen_at_selection: 5, turns: [...session.turns, turn(5, null)] });
+  const back = { ...session, seen: 5, seen_at_selection: 5, turns: [...session.turns, turn(5, null)] };
+  await draw(back);
   assert.equal(lead(), "Since you looked · 0");
+  // Daniel marks it unseen, which moves `seen_at_selection` to its last turn: the base moves with it at once, and the read point moving
+  // again after leaves it there.
+  await draw({ ...back, seen: 4, seen_at_selection: 4 });
+  assert.equal(lead(), "Since you looked · 1");
+  assert.deepEqual(since(), ["5"]);
+  await draw({ ...back, seen: 5, seen_at_selection: 4 });
+  assert.equal(lead(), "Since you looked · 1");
 });
 
 test("Needs you's ↑ opens the round, as the dock's row does", async () => {
@@ -294,6 +313,39 @@ test("[why?] asks once per anchor and keeps its answer in page memory; a later t
   /** @type {any} */ (failed.querySelector(".why-retry")).click();
   await later();
   assert.match(said(failed), /Now it answers\./);
+});
+
+test("a part row's [why?] after a later turn changed the part asks with the new anchor, as the rail's patch keeps the row", async () => {
+  const { forgetPanel, panelElement } = await import("../../dist/session-panel.js");
+  const { patch } = await import("../../dist/dom.js");
+  /** @type {number[]} */
+  const asked = [];
+  replies.ask_anchor = ({ anchor }) => {
+    asked.push(anchor.to);
+    return `It went in at turn ${anchor.to}.`;
+  };
+  forgetPanel();
+  const box = connect(document.createElement("div"));
+  let session = sessionOf({ id: "w1", resume_id: "w1", seen: 1, seen_at_selection: 1, turns: [turn(0, ["core/a.rs"])] });
+  const input = () => ({
+    session, read: () => ({ headline: null, body: [] }), purpose: "Why", opened: [], up: { questions: null, open() {} }, lit, name: (part) => part,
+    lights() {}, reveal() {}, hold() {}, select() {}, foot: [], flash: null, redraw, now: NOW,
+  });
+  const redraw = () => patch(box, [panelElement(input())]);
+  const part = () => box.querySelector(".card-part");
+  redraw();
+  part().click();
+  await later();
+  // A later turn changes the same file: the row keeps its files, and a close and an open ask afresh, with nothing said to be earlier.
+  session = { ...session, turns: [...session.turns, turn(1, ["core/a.rs"])] };
+  redraw();
+  part().click();
+  part().click();
+  await later();
+  assert.deepEqual(asked, [0, 1]);
+  assert.equal(box.querySelector(".why-earlier"), null);
+  delete replies.ask_anchor;
+  forgetPanel();
 });
 
 // ---- ▶ replay (ticket #1026): the panel drawn on its own, its map calls recorded: `hold` is the step's light, `reveal` its pan.
@@ -379,7 +431,16 @@ test("▶ replay steps the map through the since rows that changed parts, oldest
   delete replies.see_session;
 });
 
-test("← → step only while replay is on and its key handler outlives redraws; Esc stops replay before it closes the panel, and leaving the session unbinds the keys", () => {
+// The left panel (`panel.ts`) on the tests' page, its `.rail` found by id; says its `showPanel`.
+const leftPanel = async () => {
+  const { showPanel, startPanel } = await import("../../dist/panel.js");
+  document.querySelector = /** @type {any} */ ((selector) => byId(selector));
+  globalThis.requestAnimationFrame = /** @type {any} */ (() => 0);
+  startPanel({ history() {}, diff() {}, log: async () => {}, pr() {}, deselect() {} });
+  return showPanel;
+};
+
+test("← → step only while replay is on and its key handler outlives redraws; Esc stops replay before it closes the panel, and leaving the session or its panel unbinds the keys", async () => {
   forgetPanel();
   const before = keys();
   const p = player(played());
@@ -413,4 +474,21 @@ test("← → step only while replay is on and its key handler outlives redraws;
   assert.equal(keys(), before + 1);
   forgetPanel();
   assert.deepEqual([keys(), p.held.at(-1)], [before, null]);
+  // The left panel turning away from the story (History, Settings, a diff, a log, a PR) or closing with `]` hides the panel: replay
+  // stops with it, its keys and its light, and Esc has no hidden layer to peel.
+  const lookUp = document.querySelector;
+  const showPanel = await leftPanel();
+  for (const [name, content] of rows([
+    ["History", { kind: "history" }],
+    ["a diff", { kind: "diff", session: "y1", turn: 3 }],
+    ["closed with ]", null],
+  ])) {
+    showPanel({ kind: "story", session: "y1" });
+    forgetPanel();
+    const q = player(played());
+    q.button("since-replay").click();
+    showPanel(content, true);
+    assert.deepEqual([keys(), q.held.at(-1), q.at()], [before, null, null], name);
+  }
+  document.querySelector = lookUp;
 });

@@ -3,12 +3,13 @@
 // map; the timeline is one row per group of turns since the read point, newest first, each opening in place to a compact detail, then
 // the earlier turns, grouped the same way. Hover tints a row and lights its parts on the map, and never inserts content. The snapshot's
 // base is kept for the panel's life, so a redraw never recomputes it: a new turn is added at the top, and nothing shown loses its ◆ until
-// Daniel leaves. An agent that reports no turn trees has no part rows, ◆, `why?`, Show on map or ▶ replay.
+// Daniel leaves or marks the session unseen. An agent that reports no turn trees has no part rows, ◆, `why?`, Show on map or ▶ replay.
 //
 // ▶ replay (#1026) steps the map through the since rows that changed parts, oldest first, with the turn lighting (#560), not the PR brief
 // player: each step holds its group's light and pans its parts clear of the panel. Its steps are fixed at the press, its controls sit in
 // the "since you looked" header and ← → step only while it is on. Esc stops it through its own layer (`replay`, before `panel`), and so does
-// leaving the session. Reaching the last step sends `see_session`; Stop leaves the read point where it was.
+// leaving the session or its panel (the left panel turning to other content, or closing). Reaching the last step sends `see_session`; Stop
+// leaves the read point where it was.
 
 import { askAnchor, whyAnswer } from "./ask.js";
 import { age, code, cut, failure as failed, glyphOnly, hint, invoke, isUnavailable, keyed, pressable, stamp, text, unseenWords } from "./dom.js";
@@ -48,9 +49,10 @@ export type PanelInput = {
   now: number;
 };
 
-// What the panel holds for the session it shows, for its life: the snapshot's base and what Daniel opened, `why` the anchor of the part
-// whose `[why?]` is open, as it was at the press. Another session drawn, or `forgetPanel` at a selection, starts afresh.
-type Held = { session: string; base: number; purpose: boolean; why: PartAnchor | null; earlier: boolean; rows: Set<number> };
+// What the panel holds for the session it shows, for its life: the snapshot's base, the `seen_at_selection` it was taken from (`from`),
+// and what Daniel opened, `why` the anchor of the part whose `[why?]` is open, as it was at the press. Another session drawn, or
+// `forgetPanel` at a selection, starts afresh.
+type Held = { session: string; base: number; from: number | undefined; purpose: boolean; why: PartAnchor | null; earlier: boolean; rows: Set<number> };
 let held: Held | null = null;
 
 /** Daniel selected a session, or none: the next draw takes the snapshot's base from the selection again, with nothing open, and replay stops. */
@@ -114,8 +116,12 @@ registerLayer("replay", { open: () => replay !== null, close: () => stopReplay()
 // The press's button left with the draw (▶ for the controls, ■ for ▶): the focus goes to the control that took its place.
 const focusOn = (selector: string) => document.getElementById("session-panel")?.querySelector<HTMLElement>(selector)?.focus();
 
+// The base moves only with `seen_at_selection`, which only Daniel's acts move: a selection, or his marking the session unseen (#1019, "The
+// read point"). The read point (`seen`, `see_session`) never moves it, so what is on screen stays put while he reads.
 function heldFor(session: Pick<Session, "id" | "seen" | "seen_at_selection">): Held {
-  if (held?.session !== session.id) held = { session: session.id, base: session.seen_at_selection ?? session.seen, purpose: false, why: null, earlier: false, rows: new Set() };
+  const from = session.seen_at_selection;
+  if (held?.session !== session.id) held = { session: session.id, base: from ?? session.seen, from, purpose: false, why: null, earlier: false, rows: new Set() };
+  else if (from !== undefined && from !== held.from) Object.assign(held, { base: from, from });
   return held;
 }
 
@@ -250,7 +256,8 @@ function partNodes(input: PanelInput, kept: Held, base: number): HTMLElement[] {
   for (const row of rows) {
     const open = kept.why?.part === row.part;
     const name = input.name(row.part);
-    const key = `${session.id} ${row.part} ${stamp(JSON.stringify(row.files))}`;
+    // The press's anchor is the row's at the draw, so the key pins it: a later turn that changes the part gives a new row and listener.
+    const key = `${session.id} ${row.part} ${row.from} ${row.to} ${stamp(JSON.stringify(row.files))}`;
     const item = keyed(document.createElement("li"), `card-part-item ${key}`);
     const button = keyed(pressable(text("button", "", `card-part${row.recent ? " recent" : ""}`), null, () => change(session.id, input.redraw, (now) => {
       now.why = now.why?.part === row.part ? null : partAnchor(row);

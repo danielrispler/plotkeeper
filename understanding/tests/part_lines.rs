@@ -141,6 +141,12 @@ impl Day {
 
     /// A turn that writes `files`, then its `Stop`; Your turn reaches Turn writing as the shell passes it, and its jobs run.
     fn turn(&mut self, files: &[&str]) {
+        self.turn_queued(files);
+        self.writing.run_queued();
+    }
+
+    /// [`Day::turn`], its jobs left queued, as they wait behind slow writer calls.
+    fn turn_queued(&mut self, files: &[&str]) {
         self.turns += 1;
         let prompt_id = format!("p{}", self.turns);
         let start = self.trees();
@@ -165,7 +171,6 @@ impl Day {
                 self.writing.your_turn(session_id);
             }
         }
-        self.writing.run_queued();
     }
 
     /// Daniel selects the session and sees it: its ended turns count as seen.
@@ -177,9 +182,14 @@ impl Day {
 
     /// Daniel opens (selects) the session, as the shell passes it to Turn writing, and its jobs run.
     fn open(&self) {
+        self.open_queued();
+        self.writing.run_queued();
+    }
+
+    /// [`Day::open`], its jobs left queued.
+    fn open_queued(&self) {
         self.core.lock().unwrap().select("s1");
         self.writing.selected("s1");
-        self.writing.run_queued();
     }
 
     fn calls(&self) -> usize {
@@ -254,6 +264,48 @@ fn with_summaries_on_open_the_lines_are_written_when_daniel_opens_the_session() 
         assert_eq!(day.lines(), [line("core", 0)], "{what}");
         day.open();
         assert_eq!(day.calls(), at_open, "{what}: opened again, nothing new");
+    }
+}
+
+/// A job reads the lines stored when it runs, not when it is queued: two Your turns, or two openings while summaries are written on open,
+/// queued before the first job stores its lines, send each turn once (#1019's outside review).
+#[test]
+fn jobs_queued_before_the_first_stores_its_lines_send_each_turn_once() {
+    // (what, summaries written on open, each call's groups)
+    let rows = [
+        (
+            "two Your turns",
+            false,
+            vec![
+                vec![group("core", &["core/a.rs"], &[0])],
+                vec![group("ui", &["ui/x.ts"], &[1])],
+            ],
+        ),
+        (
+            "two openings",
+            true,
+            vec![vec![
+                group("core", &["core/a.rs"], &[0]),
+                group("ui", &["ui/x.ts"], &[1]),
+            ]],
+        ),
+    ];
+    for (what, on_open, want) in rows {
+        let mut day = Day::new();
+        let setup = day.writing.setup();
+        day.writing.settings(setup, on_open);
+        day.turn_queued(&["core/a.rs"]);
+        day.turn_queued(&["ui/x.ts"]);
+        if on_open {
+            day.open_queued();
+            day.open_queued();
+        }
+        day.writing.run_queued();
+        let asked: Vec<_> = (day.asked.lock().unwrap().iter())
+            .map(|(groups, _)| groups.clone())
+            .collect();
+        assert_eq!(asked, want, "{what}");
+        assert_eq!(day.lines(), [line("core", 0), line("ui", 1)], "{what}");
     }
 }
 

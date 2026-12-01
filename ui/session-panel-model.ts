@@ -130,12 +130,14 @@ export function rowLine(given: { headline: string | null; prompt: string; wake: 
 // A replay step (#1026): a group's lead and its whole set of files, as one lit turn.
 export type ReplayStep = { lead: number; lit: Lit };
 
-// `turns`' changed files as one lit turn, each path once (its latest), those `keep` keeps, from the first turn's start to the last's end:
-// what a group, a part row or Show on map lights.
+// `turns`' changed files as one lit turn, each path once (its latest), those `keep` keeps, dated by the last turn, its start and its end,
+// so the 7-day cut reads the last: a running last turn lights them however long ago the first started. What a group, a part row or Show on
+// map lights.
 export function litOf(turns: Lit[], keep: (path: string) => boolean = () => true): Lit {
   const files = new Map<string, TurnFile>();
   for (const turn of turns) for (const file of turn.files?.files ?? []) if (keep(file.path)) files.set(file.path, file);
-  return { files: { files: [...files.values()], merged: 0 }, started_at: turns[0]?.started_at ?? 0, ended_at: turns.at(-1)?.ended_at ?? null };
+  const last = turns.at(-1);
+  return { files: { files: [...files.values()], merged: 0 }, started_at: last?.started_at ?? 0, ended_at: last?.ended_at ?? null };
 }
 
 // The union of a group's changed files, as one lit turn.

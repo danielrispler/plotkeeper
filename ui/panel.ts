@@ -11,6 +11,7 @@ import { element, failure, text } from "./dom.js";
 import { mapShown, onDraw, registerLayer, revealParts } from "./map.js";
 import { openAgents, spotlitParts } from "./map-agents.js";
 import { closeSheet, refreshHere, sheetPlate } from "./map-sheet.js";
+import { stopReplay } from "./session-panel.js";
 import { panelSession, pressClosesPanel, type PanelContent, withPanel, withSheet } from "./map-model.js";
 import { writersIn } from "./writers.js";
 
@@ -46,6 +47,8 @@ function draw() {
   const panel = element("map-panel");
   const content = mapShown() ? shown : null;
   placeRail(content?.kind === "story");
+  // ▶ replay lives in the story's session panel (#1026): the panel turning to other content, or closing, stops it, its keys and its light.
+  if (content?.kind !== "story") stopReplay();
   panel.hidden = content === null;
   panel.classList.toggle("wide", content?.kind === "diff");
   panel.dataset.kind = content?.kind ?? "";
