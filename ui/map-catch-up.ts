@@ -1,7 +1,7 @@
 // The part catch-up's pure logic (spec #378, ticket #391; spec #548 Group 4). Split from `map-model.ts` by concern.
 
-import { counted } from "./map-model.js";
-import type { CatchUpOffer, CatchUpStage, Fog, FogEntry, FogListEntry } from "./types.js";
+import { counted, own } from "./map-model.js";
+import type { CatchUpOffer, CatchUpStage, Fog, FogEntry, FogListEntry, MapState } from "./types.js";
 
 // ---- The part catch-up (spec #378, ticket #391): what a fogged part's sheet offers, from the server's `catch_ups`.
 
@@ -39,6 +39,9 @@ export function awaitedCatchUp(offer: CatchUpOffer | undefined): "open" | "stop"
 
 /** The catch-up card's count line (#636): how many fog entries landed since Daniel caught up on the part. */
 export const changesLine = (n: number): string => `${counted(n, "change", "changes")} since you caught up`;
+
+/** How many changes a fogged `part` shows on `state`, its fog entries, at least one; the part sheet's card and the zone sheet's Parts say it. */
+export const fogChanges = (state: MapState, part: string): number => Math.max(1, own(state.user.fog?.parts, part)?.length ?? 0);
 
 /**
  * What "Read the one you have" (#638) says the older catch-up covers, of the part's fog entries (`entries`): how many of them, then each, a PR

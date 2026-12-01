@@ -1,6 +1,8 @@
-// The part sheet's folds (spec #633, ticket #637): the sections under the part's purpose (spec #1011). The sections are each a `<details>` that opens on its own (no shared `name`: Laws
-// and Talks to read side by side) with a short value beside its title. Which folds are open is kept in this browser's page store, as the sheet's width is;
-// a browser that keeps nothing starts with the family's first-open keys and keeps them for as long as the page lives. `map-sheet.ts` fills each fold.
+// A sheet's folds by family (spec #633, ticket #637; spec #1029): the part sheet's sections under its purpose (spec #1011) and the zone
+// sheet's. Each is a `<details>` that opens on its own (no shared `name`: Laws and Talks to read side by side) with a short value beside
+// its title. Which folds are open is kept in this browser's page store, one per family, as the sheet's width is; a browser that keeps
+// nothing starts with the family's first-open keys and keeps them for as long as the page lives. `map-sheet.ts` and `map-zone-sheet.ts`
+// fill each fold.
 
 import { hint, pageStore, text } from "./dom.js";
 import { explainLine, SHEET_FOLDS } from "./explanations.js";
@@ -58,13 +60,18 @@ export function fold<K extends string>(family: FoldFamily<K>, key: K, glance: st
   }
   body.append(...content);
   node.append(summary, body);
-  let drawn = keptOpen(family).has(key);
+  openAsKept(node, keptOpen(family).has(key), (open) => keep(family, key, open));
+  return { node, summary, value, body };
+}
+
+/** Draws `node` open or not as `open` says, and tells `flipped` when Daniel opens or closes it. */
+export function openAsKept(node: HTMLDetailsElement, open: boolean, flipped: (open: boolean) => void): void {
+  let drawn = open;
   node.open = drawn;
   // Only Daniel's own opening and closing is kept: the toggle the drawn state fires is not.
   node.addEventListener("toggle", () => {
     if (node.open === drawn) return;
     drawn = node.open;
-    keep(family, key, node.open);
+    flipped(node.open);
   });
-  return { node, summary, value, body };
 }

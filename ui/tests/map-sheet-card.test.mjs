@@ -412,6 +412,7 @@ test("Inside: one sentence per part and verb, its links between the zone's own p
       said: [["Core", "writes for Store"], ["Core", "imports Store", ["Core → Store · reads the state"]], ["Store", "imports Core"]],
       value: "4 links",
     },
+    { name: "parts in the order first seen, before the verb's order", links: [["store", "core", "import"], ["core", "store", "file"]], said: [["Store", "imports Core"], ["Core", "writes for Store"]], value: "2 links" },
     { name: "none", links: [["core", "shell", "import"]], said: [], value: "None", empty: "No link between its parts" },
   ];
   for (const { name, links, said, value, empty } of rows) {

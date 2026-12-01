@@ -194,34 +194,71 @@ test("Core ▾ opens the tier buttons in place and closes them; they stay open a
   assert.equal(open(sheetCard(view(), store).card), "false");
 });
 
-test("each fold opens on its own, and the folds Daniel opened are open again on the next sheet, from the page store", () => {
+// The two fold families (spec #1029, ticket #1031), each drawn by its sheet: the part sheet's and the zone sheet's, each its own titles,
+// hover lines, first-open folds and page store.
+const { zoneSheetCard } = await import("../../dist/map-zone-sheet.js");
+const { SHEET_FOLDS, ZONE_FOLDS } = await import("../../dist/explanations.js");
+const zone = { id: "z", name: "Z", caption: "c", purpose: "" };
+const zoneView = { ...view(), zoneOf: { store: "z" }, doc: { ...view().doc, zones: [zone] } };
+const sheets = [
+  {
+    name: "the part sheet",
+    store: "map-sheet-folds",
+    draw: () => folds(sheetCard(view({ ci: ciOf("passed") }), store).card),
+    // Nothing kept is an empty store here: a browser that keeps nothing reads as empty, and the page then keeps what was opened.
+    reset: fresh,
+    titles: [["laws", "Laws"], ["talks", "Talks to"], ["holds", "Holds"], ["history", "History"]],
+    hints: SHEET_FOLDS,
+    first: [],
+    opened: ["laws", "talks"],
+  },
+  {
+    name: "the zone sheet",
+    store: "map-zone-sheet-folds",
+    draw: () => classed(zoneSheetCard(zoneView, zone, { show() {}, close() {}, opened: new Set(), flipped() {} }), "sheet-fold"),
+    reset: () => void stored.delete("map-zone-sheet-folds"),
+    titles: [["parts", "Parts"], ["laws", "Laws"], ["talks", "Talks to"], ["inside", "Inside"]],
+    hints: ZONE_FOLDS,
+    first: ["parts"],
+    opened: ["parts", "laws", "talks"],
+  },
+];
+const openKeys = (drawn) => drawn.filter((each) => each.open).map((each) => each.dataset.fold);
+
+test("each sheet's folds open on their own, with its own titles and hover lines, and the ones Daniel opened open again from its own page store", () => {
   explanations(false);
-  fresh();
-  // Nothing kept: all folded.
-  const first = sheetCard(view({ ci: ciOf("passed") }), store).card;
-  assert.ok(folds(first).every((each) => !each.open), "all folded");
-  // No fold belongs to a group that closes the others.
-  assert.ok(folds(first).every((each) => !each.hasAttribute("name")));
-  // He opens Laws, then Talks to: both stay open.
-  for (const title of ["Laws", "Talks to"]) {
-    const each = fold(first, title);
-    each.open = true;
-    each.listeners.toggle();
+  for (const sheet of sheets) {
+    const other = sheets.find((each) => each !== sheet);
+    sheet.reset();
+    const first = sheet.draw();
+    assert.deepEqual(first.map((each) => [each.dataset.fold, classed(each, "sheet-fold-title")[0].text]), sheet.titles, `${sheet.name}: titles`);
+    for (const each of first) assert.equal(hintOf(classed(each, "sheet-fold-summary")[0])?.textContent, sheet.hints[each.dataset.fold], `${sheet.name}: ${each.dataset.fold}'s hover`);
+    assert.deepEqual(openKeys(first), sheet.first, `${sheet.name}: open at first`);
+    // No fold belongs to a group that closes the others.
+    assert.ok(first.every((each) => !each.hasAttribute("name")), `${sheet.name}: no name`);
+    const [otherStore, otherOpen] = [stored.get(other.store), openKeys(other.draw())];
+    // He opens Laws, then Talks to: both stay open, kept in this sheet's store alone.
+    for (const key of ["laws", "talks"]) {
+      const each = first.find((fold) => fold.dataset.fold === key);
+      each.open = true;
+      each.listeners.toggle();
+    }
+    assert.deepEqual(openKeys(first), sheet.opened, `${sheet.name}: both open`);
+    assert.deepEqual(JSON.parse(stored.get(sheet.store)), sheet.opened, `${sheet.name}: kept`);
+    assert.equal(stored.get(other.store), otherStore, `${sheet.name}: ${other.name}'s store untouched`);
+    // Another sheet, or a reload: the same folds open, and the other family's sheet opens as it did.
+    const again = sheet.draw();
+    assert.deepEqual(openKeys(again), sheet.opened, `${sheet.name}: open again`);
+    assert.deepEqual(openKeys(other.draw()), otherOpen, `${sheet.name}: ${other.name} as it was`);
+    // He closes Laws: it is no longer kept.
+    const laws = again.find((fold) => fold.dataset.fold === "laws");
+    laws.open = false;
+    laws.listeners.toggle();
+    assert.deepEqual(JSON.parse(stored.get(sheet.store)), sheet.opened.filter((key) => key !== "laws"), `${sheet.name}: closed`);
   }
-  assert.deepEqual(folds(first).filter((each) => each.open).map((each) => classed(each, "sheet-fold-title")[0].text), ["Laws", "Talks to"]);
-  // Another part's sheet, or a reload: the same folds open.
-  const again = sheetCard(view({ ci: ciOf("passed") }), store).card;
-  assert.deepEqual(folds(again).filter((each) => each.open).map((each) => classed(each, "sheet-fold-title")[0].text), ["Laws", "Talks to"]);
-  // He closes Laws: only Talks to is kept.
-  const laws = fold(again, "Laws");
-  laws.open = false;
-  laws.listeners.toggle();
-  assert.deepEqual(JSON.parse(stored.get("map-sheet-folds")), ["talks"]);
-  // What a page store holds from before is what opens.
-  // The Tier and CI on main folds are gone: their old keys open nothing.
+  // What a page store holds from before is what opens: the part sheet's Tier and CI on main folds are gone, and their old keys open nothing.
   stored.set("map-sheet-folds", JSON.stringify(["history", "tier", "ci"]));
-  const kept = sheetCard(view({ ci: ciOf("passed") }), store).card;
-  assert.deepEqual(folds(kept).filter((each) => each.open).map((each) => classed(each, "sheet-fold-title")[0].text), ["History"]);
+  assert.deepEqual(openKeys(sheets[0].draw()), ["history"]);
   fresh();
 });
 
@@ -290,7 +327,7 @@ const family = (store, open = []) => ({ store, titles: { a: "Alpha", b: "Beta" }
 /** Opens or closes a drawn fold the way Daniel does: the node's own toggle. */
 const flip = (drawn, open) => {
   drawn.node.open = open;
-  drawn.node.listeners.toggle();
+  /** @type {any} */ (drawn.node).listeners.toggle();
 };
 const isOpen = (fam, key) => drawFold(fam, key, "", false, []).node.open;
 // A browser that keeps nothing: reads find nothing and writes are dropped.
@@ -303,19 +340,6 @@ const keepsNothing = (run) => {
     globalThis.localStorage = real;
   }
 };
-
-test("a fold family's titles and hover lines are its own, and two families keep their open states apart in the page store", () => {
-  const one = family("fam-one-store");
-  const two = family("fam-two-store");
-  const drawn = drawFold(one, "a", "3", false, []);
-  assert.equal(classed(drawn.node, "sheet-fold-title")[0].text, "Alpha");
-  assert.equal(hintOf(drawn.summary)?.textContent, "About alpha");
-  flip(drawn, true);
-  assert.equal(stored.get("fam-one-store"), '["a"]');
-  assert.equal(stored.has("fam-two-store"), false);
-  assert.equal(isOpen(one, "a"), true);
-  assert.equal(isOpen(two, "a"), false);
-});
 
 test("with no page store, each family keeps its own open state for the page's life", () => {
   keepsNothing(() => {
@@ -339,22 +363,8 @@ test("a family's open-at-first key opens when nothing is kept, and a kept state 
   assert.equal(isOpen(fam, "a"), false, "a kept empty set closes it");
   stored.set("fam-first-store", '["b"]');
   assert.deepEqual([isOpen(fam, "a"), isOpen(fam, "b")], [false, true]);
-});
-
-test("the zone sheet's open folds are kept apart from the part sheet's: opening Talks to on one never opens it on the other", async () => {
-  const { zoneSheetCard } = await import("../../dist/map-zone-sheet.js");
-  explanations(false);
-  stored.delete("map-zone-sheet-folds");
-  fresh();
-  const zone = { id: "z", name: "Z", caption: "c", purpose: "" };
-  const zview = { ...view(), zoneOf: { store: "z" }, doc: { ...view().doc, zones: [zone] } };
-  const zoneFolds = () => classed(zoneSheetCard(zview, zone, { show() {}, close() {}, opened: new Set(), flipped() {} }), "sheet-fold");
-  assert.deepEqual(zoneFolds().map((f) => [f.dataset.fold, f.open]), [["parts", true], ["laws", false], ["talks", false], ["inside", false]]);
-  const talks = zoneFolds().find((f) => f.dataset.fold === "talks");
-  talks.open = true;
-  talks.listeners.toggle();
-  assert.equal(stored.get("map-zone-sheet-folds"), '["parts","talks"]');
-  assert.equal(stored.get("map-sheet-folds"), "[]");
-  assert.deepEqual(zoneFolds().map((f) => f.open), [true, false, true, false]);
-  assert.equal(fold(sheetCard(view(), store).card, "Talks to").open, false);
+  // The toggle a fold drawn open fires keeps nothing: only Daniel's own flip is kept.
+  const drawn = drawFold(family("fam-first-toggle", ["a"]), "a", "", false, []);
+  /** @type {any} */ (drawn.node).listeners.toggle();
+  assert.equal(stored.has("fam-first-toggle"), false, "the drawn state's toggle wrote the page store");
 });
