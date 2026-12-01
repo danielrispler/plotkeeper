@@ -82,12 +82,11 @@ test("on: each fold, the selected tier and the links carry their lines, kinds an
   // Each fold's summary is its heading (#637); the Fog section's line is the catch-up card's (#636).
   const folds = classed(card, "sheet-fold").filter((fold) => !fold.hidden);
   const summaries = folds.map((fold) => classed(fold, "sheet-fold-summary")[0]);
-  assert.deepEqual(summaries.map((s) => classed(s, "sheet-fold-title")[0].text), ["Laws", "Talks to", "Holds", "Tier", "CI on main", "History"]);
+  assert.deepEqual(summaries.map((s) => classed(s, "sheet-fold-title")[0].text), ["Laws", "Talks to", "Holds", "History"]);
   for (const summary of summaries) {
     const line = byId(card, summary.getAttribute("aria-describedby"));
     assert.ok(line, `"${summary.text}" points at its line`);
   }
-  assert.equal(byId(card, summaries[3].getAttribute("aria-describedby")).text, SHEET.tier);
   // The selected tier, Core, is described by its meaning; the others are not.
   const tiers = classed(card, "sheet-tiers")[0].childNodes.filter((child) => child instanceof El);
   const pressed = tiers.find((button) => button.getAttribute("aria-pressed") === "true");

@@ -1,6 +1,6 @@
 // The part sheet's folds under the catch-up card (spec #633, ticket #637), run on the `tsc` output through `sheetCard` on the stand-in DOM:
-// the purpose clamped with More/Less, the chips, and the sections folded, each on its own, ordered Laws, Talks to, This session here, Holds,
-// Tier, CI on main, History, with CI on main first and open when a run breaks one of the part's laws. Run: `npm test`.
+// the purpose clamped with More/Less, the status row (the tier in place, the CI chip; spec #1011, ticket #1014), and the sections folded,
+// each on its own, ordered Laws, Talks to, This session here, Holds, History. Run: `npm test`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { El, fakeDocument, tauri } from "./dom.mjs";
@@ -18,6 +18,7 @@ globalThis.localStorage = /** @type {any} */ ({
 });
 const { sheetCard, startMapSheet } = await import("../../dist/map-sheet.js");
 const { SHEET } = await import("../../dist/explanations.js");
+const { hintOf } = await import("../../dist/dom.js");
 const { drawStrip } = await import("../../dist/map-history.js");
 const { studio } = await import("../../dist/state.js");
 
@@ -69,47 +70,120 @@ let story = false;
 const session = { id: "s1", turns: [] };
 startMapSheet({ besideSheet() {}, panelShown: () => (story ? { kind: "story", session: "s1" } : null), headline: () => null, show() {}, openPrPanel() {} });
 
-test("the folds run Laws, Talks to, Holds, Tier, CI on main, History; with a story open This session here comes third", () => {
+test("the folds run Laws, Talks to, Holds, History, with This session here third while a story is open, and no chips row", () => {
   explanations(false);
   story = false;
-  assert.deepEqual(titles(sheetCard(view({ ci: ciOf("passed") }), store).card), ["Laws", "Talks to", "Holds", "Tier", "CI on main", "History"]);
+  const plain = sheetCard(view({ ci: ciOf("passed") }), store).card;
+  assert.deepEqual(titles(plain), ["Laws", "Talks to", "Holds", "History"]);
+  assert.equal(classed(plain, "sheet-chips").length, 0, "no chips row");
   story = true;
   studio.selection = /** @type {any} */ ({ session, agent: null });
-  assert.deepEqual(titles(sheetCard(view({ ci: ciOf("passed") }), store).card), ["Laws", "Talks to", "This session here", "Holds", "Tier", "CI on main", "History"]);
+  assert.deepEqual(titles(sheetCard(view({ ci: ciOf("passed") }), store).card), ["Laws", "Talks to", "This session here", "Holds", "History"]);
   story = false;
   studio.selection = null;
 });
 
-test("a run that breaks one of the part's laws moves CI on main first, open, and the other folds stay folded", () => {
+// The status row's CI chip, one row per `sheetCi` state: its words, its hint (the run's `ciLine`) and whether pressing it can open the drawer.
+test("the CI chip, by what main's last run said: its words, its hint the run's line, and a press only where there is something to show", () => {
+  explanations(false);
+  const earlier = { ...ciOf("passed"), earlier: true };
+  const elsewhere = { ...ciOf("broken"), parts: ["server"] };
+  const rows = [
+    { name: "none: no check-backed law here", ci: ciOf("passed"), part: { ...store, id: "trusted" }, chip: null },
+    { name: "passing", ci: ciOf("passed"), chip: "✓ CI passing", hint: "CI on main passed", press: true },
+    { name: "failing elsewhere", ci: elsewhere, chip: "CI failing", hint: "A test that backs laws here failed on main", press: true },
+    { name: "not run", ci: ciOf("not-run"), chip: "CI failed", hint: "CI on main failed, but the law tests did not run", press: true },
+    { name: "unreadable", ci: ciOf("unreadable"), chip: "CI failed", hint: "CI on main failed and its log cannot be read", press: true },
+    { name: "not read yet", ci: null, chip: "CI not read", hint: "CI on main has not been read", press: false },
+    { name: "an earlier commit's", ci: earlier, chip: "✓ CI passing", hint: "CI on main passed (for an earlier commit; a newer run is going)", press: true },
+  ];
+  for (const { name, ci, part = store, chip, hint, press } of rows) {
+    const { card } = sheetCard(view({ ci }), part);
+    const found = classed(card, "sheet-ci-chip");
+    if (chip === null) {
+      assert.equal(found.length, 0, name);
+      continue;
+    }
+    assert.equal(found.length, 1, name);
+    assert.equal(found[0].text, chip, name);
+    assert.equal(hintOf(found[0])?.textContent, hint, `${name}: hint`);
+    assert.equal(found[0].tag === "button", press, `${name}: pressable`);
+    assert.equal(classed(card, "sheet-ci-fail").length, 0, `${name}: not the red row`);
+    // The chip sits in the status row, after the tier.
+    assert.deepEqual(classed(card, "sheet-status")[0].childNodes.filter((child) => child instanceof El).map((each) => each.className.split(" ").at(-1)), ["sheet-tier", "sheet-ci-chip"], name);
+  }
+  // The CI fold and the broken-law line above the card are gone.
+  const { card } = sheetCard(view({ ci: ciOf("broken") }), store);
+  assert.ok(!titles(card).includes("CI on main"));
+  assert.equal(classed(card, "sheet-mark-broken").length, 0);
+  assert.equal(classed(card, "sheet-ci").length, 0);
+});
+
+test("a run that breaks one of this part's laws makes the chip one red row, \"✕ A law's test failed on main\" with a quiet Log, beside the tier", () => {
   explanations(false);
   fresh();
   const { card } = sheetCard(view({ ci: ciOf("broken") }), store);
-  assert.deepEqual(titles(card), ["CI on main", "Laws", "Talks to", "Holds", "Tier", "History"]);
-  assert.deepEqual(folds(card).map((each) => each.open), [true, false, false, false, false, false]);
-  assert.ok(classed(fold(card, "CI on main"), "sheet-fold-value")[0].className.includes("bad"));
+  const row = classed(card, "sheet-ci-fail")[0];
+  assert.ok(row, "the red row");
+  assert.equal(row.getAttribute("role"), "status");
+  assert.equal(classed(row, "sheet-ci-words")[0].text, "✕ A law's test failed on main");
+  assert.deepEqual(all(row).filter((each) => each.tag === "button").map((each) => each.text), ["Log"]);
+  assert.equal(hintOf(all(row).find((each) => each.tag === "button"))?.textContent, "A test that backs laws here failed on main");
+  assert.equal(classed(card, "sheet-ci-chip").length, 0, "no second chip");
+  assert.deepEqual(classed(card, "sheet-status")[0].childNodes.filter((child) => child instanceof El).map((each) => each.className.split(" ").at(-1)), ["sheet-tier", "sheet-ci-fail"]);
+  // The folds stay folded: nothing leads, nothing is forced open.
+  assert.deepEqual(titles(card), ["Laws", "Talks to", "Holds", "History"]);
+  assert.ok(folds(card).every((each) => !each.open));
 });
 
-test("CI on main keeps its line and See the CI log for every run status it shows, and a part with no check-backed law and no break has none", () => {
+test("a past commit's sheet shows the tier as text, no tier buttons to press and no CI chip", () => {
   explanations(false);
-  const cases = {
-    passed: "CI on main passed",
-    broken: "A test that backs laws here failed on main",
-    "not-run": "CI on main failed, but the law tests did not run",
-    unreadable: "CI on main failed and its log cannot be read",
-  };
-  for (const [status, line] of Object.entries(cases)) {
-    const ci = fold(sheetCard(view({ ci: ciOf(status) }), store).card, "CI on main");
-    assert.equal(classed(ci, "sheet-ci-line")[0]?.text, line, status);
-    assert.ok(all(ci).some((each) => each.tag === "button" && each.text === "See the CI log"), `${status} drills`);
-  }
-  // CI not read yet: its line, nothing to drill into.
-  const unread = fold(sheetCard(view({ ci: null }), store).card, "CI on main");
-  assert.equal(classed(unread, "sheet-ci-line")[0]?.text, "CI on main has not been read");
-  assert.ok(!all(unread).some((each) => each.text === "See the CI log"));
-  const trusted = { ...store, id: "trusted" };
-  assert.ok(!titles(sheetCard(view({ ci: ciOf("passed") }), trusted).card).includes("CI on main"));
-  // A past commit's sheet shows no CI.
-  assert.ok(!titles(sheetCard(view({ ci: ciOf("passed"), scrub: { commit: "abc" } }), store).card).includes("CI on main"));
+  const { card } = sheetCard(view({ ci: ciOf("broken"), scrub: { commit: "abc" } }), store);
+  const tier = classed(card, "sheet-tier")[0];
+  assert.equal(tier.tag, "span");
+  assert.equal(tier.text, "Core");
+  assert.equal(classed(card, "sheet-tier-panel").length, 0);
+  assert.equal(classed(card, "sheet-ci-chip").length + classed(card, "sheet-ci-fail").length, 0);
+});
+
+test("Core ▾ opens the tier buttons in place and closes them; they stay open after a tier press and a ? flip, and a part's sheet starts closed", () => {
+  explanations(false);
+  const open = (card) => classed(card, "sheet-tier")[0].getAttribute("aria-expanded");
+  const panel = (card) => classed(card, "sheet-tier-panel")[0];
+  const first = sheetCard(view(), store).card;
+  const button = classed(first, "sheet-tier")[0];
+  assert.equal(button.tag, "button");
+  assert.equal(button.text, "Core");
+  assert.equal(hintOf(button)?.textContent, SHEET.tier);
+  assert.equal(open(first), "false");
+  assert.equal(panel(first).hidden, true);
+  button.listeners.click();
+  assert.equal(open(first), "true");
+  assert.equal(panel(first).hidden, false);
+  assert.deepEqual(classed(panel(first), "btn").map((each) => each.text), ["Core", "Interface-only", "Black box"]);
+  // A tier press, then a ? flip, each draw the sheet again: it stays open.
+  classed(panel(first), "btn")[1].listeners.click();
+  assert.equal(open(sheetCard(view(), store).card), "true", "after a tier press");
+  explanations(true);
+  const flipped = sheetCard(view(), store).card;
+  assert.equal(open(flipped), "true", "after a ? flip");
+  assert.equal(panel(flipped).hidden, false);
+  // The selected tier's meaning shows under the buttons while the explanations are on.
+  assert.equal(classed(panel(flipped), "explain-choice")[0].text, SHEET.tiers.core);
+  explanations(false);
+  // Another part's sheet starts closed; coming back does not find it still open.
+  /** @type {import("../../dist/map-model.js").Part} */
+  const server = { id: "server", name: "Server", caption: "", purpose: "", holds: [], tier: "core", paths: [] };
+  const other = sheetCard(view(), server).card;
+  assert.equal(open(other), "false");
+  assert.equal(open(sheetCard(view(), store).card), "false");
+  // Pressing again closes it.
+  const again = sheetCard(view(), store).card;
+  classed(again, "sheet-tier")[0].listeners.click();
+  classed(again, "sheet-tier")[0].listeners.click();
+  assert.equal(open(again), "false");
+  assert.equal(panel(again).hidden, true);
+  assert.equal(open(sheetCard(view(), store).card), "false");
 });
 
 test("each fold opens on its own, and the folds Daniel opened are open again on the next sheet, from the page store", () => {
@@ -136,37 +210,10 @@ test("each fold opens on its own, and the folds Daniel opened are open again on 
   laws.listeners.toggle();
   assert.deepEqual(JSON.parse(stored.get("map-sheet-folds")), ["talks"]);
   // What a page store holds from before is what opens.
-  stored.set("map-sheet-folds", JSON.stringify(["history", "tier"]));
+  // The Tier and CI on main folds are gone: their old keys open nothing.
+  stored.set("map-sheet-folds", JSON.stringify(["history", "tier", "ci"]));
   const kept = sheetCard(view({ ci: ciOf("passed") }), store).card;
-  assert.deepEqual(folds(kept).filter((each) => each.open).map((each) => classed(each, "sheet-fold-title")[0].text), ["Tier", "History"]);
-  fresh();
-});
-
-test("CI on main opened because a run broke a law is not kept open for later sheets", () => {
-  explanations(false);
-  fresh();
-  const ci = fold(sheetCard(view({ ci: ciOf("broken") }), store).card, "CI on main");
-  // The toggle the drawn open state fires.
-  ci.listeners.toggle();
-  assert.equal(fold(sheetCard(view({ ci: ciOf("passed") }), store).card, "CI on main").open, false);
-});
-
-test("the chips name the tier, the laws, the links and CI, and a chip's press opens its fold and brings it into view", () => {
-  explanations(false);
-  fresh();
-  const { card } = sheetCard(view({ ci: ciOf("passed") }), store);
-  const chips = classed(card, "sheet-chip");
-  assert.deepEqual(chips.map((each) => each.text), ["Core", "2 laws", "1 link", "CI passing"]);
-  const target = { "Core": "Tier", "2 laws": "Laws", "1 link": "Talks to", "CI passing": "CI on main" };
-  for (const each of chips) {
-    const opened = fold(card, target[each.text]);
-    assert.equal(opened.open, false);
-    each.listeners.click();
-    assert.equal(opened.open, true, `${each.text} opens ${target[each.text]}`);
-    assert.ok(opened.scrolledIntoView, `${each.text} brings ${target[each.text]} into view`);
-  }
-  // A part with no check-backed law and no break shows no CI chip.
-  assert.deepEqual(classed(sheetCard(view({ ci: ciOf("passed") }), { ...store, id: "trusted" }).card, "sheet-chip").map((each) => each.text), ["Core", "No laws", "No links"]);
+  assert.deepEqual(folds(kept).filter((each) => each.open).map((each) => classed(each, "sheet-fold-title")[0].text), ["History"]);
   fresh();
 });
 
@@ -194,7 +241,7 @@ test("with explanations on, each fold's line is the first thing in its body, the
   explanations(true);
   fresh();
   const { card } = sheetCard(view({ ci: ciOf("passed") }), store);
-  const lines = { Laws: SHEET.laws, "Talks to": SHEET.talksTo, Holds: SHEET.holds, Tier: SHEET.tier, "CI on main": SHEET.ci, History: SHEET.history };
+  const lines = { Laws: SHEET.laws, "Talks to": SHEET.talksTo, Holds: SHEET.holds, History: SHEET.history };
   for (const [title, words] of Object.entries(lines)) {
     const each = fold(card, title);
     const body = classed(each, "sheet-fold-body")[0];
@@ -223,7 +270,7 @@ test("the purpose sits under the card clamped to two lines with More, which show
   ];
   for (const { part, words, code } of rows) {
     const { card } = sheetCard(view(), part);
-    assert.deepEqual(kids(card).slice(3), ["clear", "clamped", "sheet-more", "sheet-chips", "sheet-folds"]);
+    assert.deepEqual(kids(card).slice(3), ["sheet-status", "sheet-tier-panel", "clear", "clamped", "sheet-more", "sheet-folds"]);
     const purpose = classed(card, "sheet-purpose")[0];
     const more = classed(card, "sheet-more")[0];
     assert.equal(purpose.text, words);

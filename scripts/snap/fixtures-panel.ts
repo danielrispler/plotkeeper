@@ -60,7 +60,7 @@ export const mapSheetExplained = (on: boolean): Fixture =>
       log("explained ok");`, {
     map_state: mapState({ source: pairFile, ratify: [{ pr: 334, kind: "link", id: "understanding-shell" }, { pr: 334, kind: "link", id: "shell-daemon" }] }),
     ...(on ? {} : { settings_files: { settings: '{ "explanations": false }', keymap: null } }),
-    storage: { "map-sheet-folds": JSON.stringify(["laws", "talks", "here", "holds", "tier", "ci", "history"]) },
+    storage: { "map-sheet-folds": JSON.stringify(["laws", "talks", "here", "holds", "history"]) },
     snapDone: "explained ok",
   });
 const mapPanel = (check: string, extra: Fixture = {}): Fixture => {
@@ -919,7 +919,7 @@ export const mapSheetScrollShort = (): Fixture =>
       if (code.scrollHeight <= code.clientHeight) log("snap:fail the drawer's code block does not scroll on its own");
       // The glass's rise ends before the picture is taken.
       await wait(400);
-      log("sheet scroll ok");`, { map_state: mapState({ source: longSheet }), map_proof: longProof, storage: { "map-sheet-folds": JSON.stringify(["laws", "talks", "here", "holds", "tier", "ci", "history"]) } });
+      log("sheet scroll ok");`, { map_state: mapState({ source: longSheet }), map_proof: longProof, storage: { "map-sheet-folds": JSON.stringify(["laws", "talks", "here", "holds", "history"]) } });
 /**
  * The sheet's width (#445): a real drag of its left edge, within 300 px and half the map, arrow keys on the focused handle, a double-click
  * back to 360, and the width kept in this browser.

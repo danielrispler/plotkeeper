@@ -1217,7 +1217,7 @@ body.narrow .map-scan-card { max-block-size: none; padding-inline: var(--sp-6); 
 /* The sheet's header (#522): the explanations' `?` beside the ×, at the sheet's top right. */
 .sheet-header { position: absolute; top: 0; right: 0; display: flex; align-items: center; gap: var(--sp-2); }
 .sheet-header .sheet-close { position: static; }
-.sheet-name { margin: 0; font-size: var(--size-large); font-weight: 600; padding-right: calc(2 * var(--sp-7) + var(--sp-4)); }
+.sheet-name { margin: 0; font-size: var(--size-large); font-weight: 600; padding-right: calc(2 * var(--sp-7) + var(--sp-4)); text-wrap: balance; }
 /* The `?` toggle: filled while the explanations show, a muted ring while they don't, so it reads as a switch. */
 .btn.explain-toggle { display: grid; place-items: center; width: calc(var(--sp-6) + var(--sp-2)); height: calc(var(--sp-6) + var(--sp-2)); padding: 0;
                       border-radius: 50%; font-size: var(--size-xs); font-weight: 600; line-height: 1; color: var(--muted); box-shadow: inset 0 0 0 var(--hair) var(--muted); }
@@ -1235,14 +1235,19 @@ body.narrow .map-scan-card { max-block-size: none; padding-inline: var(--sp-6); 
 .sheet-caption { margin: 0; font-size: var(--size-small); color: var(--muted); }
 .sheet-purpose code { white-space: normal; overflow-wrap: anywhere; }
 .sheet-purpose { margin: var(--sp-3) 0 0; font-size: var(--size-read); line-height: 1.5; text-wrap: pretty; }
-/* Under the catch-up card (#637): the purpose in two lines until More shows it whole, then the chips, the part's shape at a glance, each
-   opening its fold, then the folds. */
+/* Under the catch-up card (#637): the purpose in two lines until More shows it whole, then the folds. */
 .sheet-purpose.clamped { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
 .btn.sheet-more { align-self: flex-start; margin-top: calc(-1 * var(--sp-2)); padding: 0 var(--sp-2); min-block-size: var(--control); font-size: var(--size-small); color: var(--muted); }
-.sheet-chips { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-top: var(--sp-2); }
-.btn.sheet-chip { min-block-size: var(--control); padding: 0 var(--sp-4); border-radius: var(--radius-pane); background: var(--hover); font-size: var(--size-xs); color: var(--muted); }
-.btn.sheet-chip:hover:not(:disabled, [aria-disabled="true"]) { background: var(--pressed); color: var(--fg); }
-.btn.sheet-chip.bad { color: var(--conflict); }
+/* The status row (spec #1011): the tier and the CI chip on one line, nowrap so a failing run's red row, which fills the rest of the line,
+   stays beside the tier at the sheet's first width. The tier's buttons open in place under it. */
+.sheet-status { display: flex; align-items: stretch; gap: var(--sp-3); font-size: var(--size-small); color: var(--muted); }
+.sheet-status > .btn, .sheet-status > .sheet-tier, .sheet-ci-chip { display: inline-flex; align-items: center; min-block-size: var(--control); padding: 0 var(--sp-4); border-radius: var(--radius-pane); background: var(--hover); font-size: var(--size-small); color: var(--muted); white-space: nowrap; }
+.sheet-status > .btn:hover:not(:disabled, [aria-disabled="true"]) { background: var(--pressed); color: var(--fg); }
+.btn.sheet-tier::after { content: "▾" / ""; margin-inline-start: var(--sp-2); }
+.sheet-ci-fail { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: var(--sp-3); padding: 0 var(--sp-2) 0 var(--sp-4); border-radius: var(--radius-pane); background: color-mix(in srgb, var(--conflict) 12%, transparent); color: var(--conflict); }
+.sheet-ci-words { min-width: 0; overflow-wrap: anywhere; }
+.btn.sheet-ci-log { flex: none; margin-inline-start: auto; padding: 0 var(--sp-3); min-block-size: var(--control); color: var(--conflict); text-decoration: underline; }
+.sheet-tier-panel { display: flex; flex-direction: column; gap: var(--sp-3); }
 /* Each fold opens on its own: its marker before its title, which turns open, and a short value at the line's end. */
 .sheet-folds { display: flex; flex-direction: column; margin-top: var(--sp-4); border-top: var(--hair) solid var(--edge); }
 .sheet-fold { border-bottom: var(--hair) solid var(--edge); scroll-margin-block: var(--sp-6); }
@@ -1254,7 +1259,6 @@ body.narrow .map-scan-card { max-block-size: none; padding-inline: var(--sp-6); 
 .sheet-fold-summary:dir(rtl)::before { scale: -1 1; }
 .sheet-fold-title { font-size: var(--size-xs); letter-spacing: .12em; text-transform: uppercase; color: var(--faint); font-weight: 500; }
 .sheet-fold-value { margin-inline-start: auto; min-width: 0; font-size: var(--size-small); color: var(--muted); text-align: end; font-variant-numeric: tabular-nums; }
-.sheet-fold-value.bad { color: var(--conflict); }
 .sheet-fold-body { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-2) var(--sp-2) var(--sp-5) calc(var(--glyph) + var(--sp-2) + var(--sp-3)); }
 .sheet-fold-body > .explain { margin: 0; }
 @media (prefers-reduced-motion: reduce) { .sheet-fold-summary::before { transition: none; } }
@@ -1364,15 +1368,11 @@ body.narrow .map-scan-card { max-block-size: none; padding-inline: var(--sp-6); 
 /* "Read the one you have" (#638), while a newer catch-up is written: the older one's button and the changes it covers. */
 .catch-up-older { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-2); padding-top: var(--sp-4); border-top: var(--hair) solid var(--edge); }
 .catch-up-older-line { margin: 0; font-size: var(--size-small); color: var(--muted); overflow-wrap: anywhere; }
-.sheet-ci { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-3); }
-.sheet-ci-line { margin: 0; font-size: var(--size-small); color: var(--muted); }
-.sheet-ci.broken .sheet-ci-line { color: var(--conflict); }
 /* Why the plate carries its marks (#495), first on the sheet: one quiet line per mark, in the tone its mark has on the plate. */
 .sheet-marks { list-style: none; margin: var(--sp-3) 0 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-2); font-size: var(--size-small); color: var(--muted); }
 .sheet-mark { overflow-wrap: anywhere; }
 .sheet-mark-fog { color: var(--mist); }
 .sheet-mark-more { margin-left: var(--sp-2); color: var(--muted); white-space: nowrap; }
-.sheet-mark-broken { color: var(--conflict); }
 /* The history strip (#313): a commit per row, oldest first. A commit Daniel has not caught up on has a filled mist dot; an older one a
    hollow dot. The one being viewed is raised. The strip scrolls; its labels wrap, so none is cut. */
 .hist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-2); max-height: var(--strip-height); overflow-y: auto; }

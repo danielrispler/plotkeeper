@@ -67,7 +67,7 @@ test("a ready catch-up's card comes first after the name, caption and marks, wit
   const { sheet, card, count } = cardOf(view());
   assert.equal(count, 1);
   const order = kids(sheet).map((each) => each.className.split(" ")[0]);
-  assert.deepEqual(order.slice(0, 5), ["sheet-header", "sheet-name", "sheet-caption", "sheet-marks", "catch-up-card"]);
+  assert.deepEqual(order.slice(0, 7), ["sheet-header", "sheet-name", "sheet-caption", "sheet-status", "sheet-tier-panel", "sheet-marks", "catch-up-card"]);
   assert.equal(classed(card, "catch-up-eyebrow")[0].text, "3 changes since you last caught up");
   assert.equal(classed(card, "catch-up-title")[0].text, "Store writes go atomic");
   const rows = classed(card, "catch-up-step").map((row) => [classed(row, "catch-up-kind")[0].text, classed(row, "catch-up-headline")[0].text]);

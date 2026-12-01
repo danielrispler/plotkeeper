@@ -24,7 +24,7 @@ const later = () => new Promise((done) => setTimeout(done, 10));
 
 test("every fold the sheet draws has a line, and every text is at most 12 words, to you", () => {
   // The folds, by `foldOrder`'s keys (#637).
-  assert.deepEqual(Object.keys(SHEET_FOLDS).sort(), ["ci", "here", "history", "holds", "laws", "talks", "tier"]);
+  assert.deepEqual(Object.keys(SHEET_FOLDS).sort(), ["here", "history", "holds", "laws", "talks"]);
   for (const [fold, line] of Object.entries(SHEET_FOLDS)) assert.ok(line, `the fold "${fold}" has no line`);
   for (const line of every(SHEET)) {
     assert.ok(words(line) <= 12, `over 12 words: ${line}`);

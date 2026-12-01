@@ -33,7 +33,6 @@ export const SHEET = {
     chapter: "The brief shows what changed; I know this just clears it.",
     know: "I know this clears the fog without reading what changed.",
   },
-  ci: "The last CI run on main, for this part's laws.",
   history: "Commits on main that changed this part, newest last.",
   // "This session here" (#561), shown while a session's story is open beside the sheet.
   here: "The open session's turns that changed this part, newest first.",
@@ -45,8 +44,6 @@ export const SHEET_FOLDS = {
   talks: SHEET.talksTo,
   here: SHEET.here,
   holds: SHEET.holds,
-  tier: SHEET.tier,
-  ci: SHEET.ci,
   history: SHEET.history,
 } satisfies Record<FoldKey, string>;
 

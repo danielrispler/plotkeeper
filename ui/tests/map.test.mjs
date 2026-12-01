@@ -266,31 +266,23 @@ test("a sheet says how the part's fog stands and offers I know this only while i
   assert.match(line("interface", undefined).fogLine, /only when/i);
 });
 
-test("a sheet's marks explain themselves: the newest thick fog entry with its PR and why, staleness by the server's line, a broken law unnamed", () => {
+test("a sheet's marks explain themselves: the newest thick fog entry with its PR and why, and staleness by the server's line; a broken law is the status row's, not a mark", () => {
   const entry = (commit, strength, pr, why) => ({ commit: commit.repeat(40), strength, pr, why });
   const entries = [entry("1", "thick", 410, ["law wire-types-agree", "paths"]), entry("2", "thin", 412, ["3 files"]), entry("3", "thin", null, ["1 file"])];
-  assert.deepEqual(sheetMarks("core", "thick", entries, undefined, null), {
+  assert.deepEqual(sheetMarks("thick", entries, undefined), {
     fog: { line: "Thick fog from #410: law wire-types-agree, paths", more: 2 },
     stale: null,
-    broken: null,
   });
   // Thin fog: the newest entry; one with no PR names its commit.
-  assert.deepEqual(sheetMarks("core", "thin", entries.slice(1), undefined, null).fog, { line: "Thin fog from commit 3333333: 1 file", more: 1 });
+  assert.deepEqual(sheetMarks("thin", entries.slice(1), undefined).fog, { line: "Thin fog from commit 3333333: 1 file", more: 1 });
   // An entry filed before #495 has neither PR nor why: its strength and commit.
   // @ts-expect-error an entry of an older shape, without the fields #495 added
-  assert.deepEqual(sheetMarks("core", "thin", [{ commit: "4".repeat(40), strength: "thin" }], undefined, null).fog, { line: "Thin fog from commit 4444444", more: 0 });
+  assert.deepEqual(sheetMarks("thin", [{ commit: "4".repeat(40), strength: "thin" }], undefined).fog, { line: "Thin fog from commit 4444444", more: 0 });
   // A part whose fog does not show at its tier says nothing of it.
-  assert.equal(sheetMarks("core", undefined, entries, undefined, null).fog, null);
+  assert.equal(sheetMarks(undefined, entries, undefined).fog, null);
   const line = "3 weeks or more: not engaged since tracking began on 2026-10-01";
-  assert.equal(sheetMarks("core", undefined, [], line, null).stale, line);
-  /** @type {import("../../dist/types.js").Ci} */
-  const ci = { status: "broken", run_url: null, commit: null, earlier: false, parts: ["core"], laws: ["wire-types-agree"], tail: "", note: null, at: "2026-11-24T10:00:00Z" };
-  const broken = sheetMarks("core", undefined, [], undefined, ci).broken;
-  assert.equal(broken, "A check behind a law of this part failed in main's latest CI, 2026-11-24");
-  assert.doesNotMatch(broken, /wire-types-agree/);
-  assert.equal(sheetMarks("core", undefined, [], undefined, { ...ci, at: null }).broken, "A check behind a law of this part failed in main's latest CI");
-  assert.equal(sheetMarks("shell", undefined, [], undefined, ci).broken, null);
-  assert.equal(sheetMarks("core", undefined, [], undefined, { ...ci, status: "passed" }).broken, null);
+  assert.equal(sheetMarks(undefined, [], line).stale, line);
+  assert.ok(!("broken" in sheetMarks(undefined, [], undefined)));
 });
 
 test("a scrub that reads slowly is dropped after Back to now or a later click", () => {

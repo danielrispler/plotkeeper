@@ -409,22 +409,20 @@ export function sheetOf(part: Part, laws: Law[], tier: Tier, fog: Fog | undefine
 
 /**
  * Why a part's plate carries its marks, at the top of its sheet (#495), from the facts of this case: its newest thick fog entry (else its
- * newest) with its PR and why, and how many more; its staleness band with its last engagement (the server's line); a broken law, never
- * named. Null where the part has no such mark.
+ * newest) with its PR and why, and how many more; its staleness band with its last engagement (the server's line). A broken law is not
+ * here: the status row's CI chip says it (#1014). Null where the part has no such mark.
  */
-export type SheetMarks = { fog: { line: string; more: number } | null; stale: string | null; broken: string | null };
-export function sheetMarks(part: string, fog: Fog | undefined, entries: FogEntry[], stale: string | undefined, ci: Ci | null): SheetMarks {
+export type SheetMarks = { fog: { line: string; more: number } | null; stale: string | null };
+export function sheetMarks(fog: Fog | undefined, entries: FogEntry[], stale: string | undefined): SheetMarks {
   // Entries are filed oldest first.
   const newest = [...entries].reverse();
   const shown = newest.find((entry) => entry.strength === "thick") ?? newest[0];
   const strength = (entry: FogEntry) => (entry.strength === "thick" ? "Thick" : "Thin");
   const from = (entry: FogEntry) => (entry.pr ? `#${entry.pr}` : `commit ${entry.commit.slice(0, 7)}`);
   const why = (entry: FogEntry) => (entry.why?.length ? `: ${entry.why.join(", ")}` : "");
-  const date = ci?.at ? `, ${ci.at.slice(0, 10)}` : "";
   return {
     fog: fog && shown ? { line: `${strength(shown)} fog from ${from(shown)}${why(shown)}`, more: entries.length - 1 } : null,
     stale: stale ?? null,
-    broken: brokenParts(ci).has(part) ? `A check behind a law of this part failed in main's latest CI${date}` : null,
   };
 }
 
@@ -531,21 +529,17 @@ export function sheetCi(ci: Ci | null, part: string, backed: boolean): { line: s
 }
 
 /**
- * The part sheet's folds (spec #633, ticket #637), from most to least used: Laws, Talks to, This session here (hidden while no session's
- * story is open beside the sheet), Holds (none when the part holds nothing), Tier, CI on main (when `ci` is shown at all) and History; CI on
- * main leads when a run breaks one of the part's laws.
+ * The part sheet's folds (spec #633, ticket #637; spec #1011), from most to least used: Laws, Talks to, This session here (hidden while no
+ * session's story is open beside the sheet), Holds (none when the part holds nothing) and History. The tier and CI are the status row's.
  */
-export type FoldKey = "laws" | "talks" | "here" | "holds" | "tier" | "ci" | "history";
-export const foldTitles: Record<FoldKey, string> = { laws: "Laws", talks: "Talks to", here: "This session here", holds: "Holds", tier: "Tier", ci: "CI on main", history: "History" };
-export function foldOrder(ci: { broken: boolean } | null, holds: boolean): FoldKey[] {
-  const order: FoldKey[] = ["laws", "talks", "here", ...(holds ? (["holds"] as const) : []), "tier", ...(ci && !ci.broken ? (["ci"] as const) : []), "history"];
-  return ci?.broken ? ["ci", ...order] : order;
-}
+export type FoldKey = "laws" | "talks" | "here" | "holds" | "history";
+export const foldTitles: Record<FoldKey, string> = { laws: "Laws", talks: "Talks to", here: "This session here", holds: "Holds", history: "History" };
+export const foldOrder = (holds: boolean): FoldKey[] => ["laws", "talks", "here", ...(holds ? (["holds"] as const) : []), "history"];
 
 /** `n` and the word for it, `one` or `many`. */
 export const counted = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
-// CI on main in a word, beside its fold's title and on its chip.
-const ciWord = (ci: Ci | null): string => {
+// CI on main in a word, on the status row's chip.
+export const ciWord = (ci: Ci | null): string => {
   switch (ci?.status) {
     case "passed": return "passing";
     case "broken": return "failing";
@@ -554,27 +548,13 @@ const ciWord = (ci: Ci | null): string => {
     default: return "not read";
   }
 };
-/**
- * The short values beside the folds' titles that are known when the sheet is drawn (History's rows load after, so it has none), and the
- * chips' words.
- */
-export function sheetGlances(sheet: Sheet, links: number, ci: Ci | null) {
+/** The short values beside the folds' titles that are known when the sheet is drawn (History's rows load after, so it has none). */
+export function sheetGlances(sheet: Sheet, links: number) {
   const tested = sheet.laws.filter((law) => law.backing === "check").length;
-  const tier = sheet.tiers.find((each) => each.pressed)?.label ?? "";
   return {
-    folds: {
-      laws: sheet.laws.length ? `${sheet.laws.length} · ${tested} tested` : "None",
-      talks: links ? counted(links, "link", "links") : "None",
-      holds: counted(sheet.holds.length, "thing", "things"),
-      tier,
-      ci: ciWord(ci),
-    },
-    chips: {
-      tier,
-      laws: sheet.laws.length ? counted(sheet.laws.length, "law", "laws") : "No laws",
-      talks: links ? counted(links, "link", "links") : "No links",
-      ci: `CI ${ciWord(ci)}`,
-    },
+    laws: sheet.laws.length ? `${sheet.laws.length} · ${tested} tested` : "None",
+    talks: links ? counted(links, "link", "links") : "None",
+    holds: counted(sheet.holds.length, "thing", "things"),
   };
 }
 
