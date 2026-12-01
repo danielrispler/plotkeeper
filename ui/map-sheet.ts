@@ -172,7 +172,7 @@ function drawSheet(view: MapView) {
   // The `?` keeps the focus across a draw (a click on it draws the sheet again with or without the explanations): the new one takes it.
   const focused = document.activeElement;
   const keepFocus = focused instanceof HTMLElement && focused.classList.contains("explain-toggle") && slot.contains(focused);
-  const refocus = keepFocusIn(slot);
+  const refocus = keepFocusIn("sheet", slot, `part ${part.id}`);
   const { card, extra, toggle } = sheetCard(view, part);
   showWidth(keptWidth());
   // The handle stays in the slot across draws: moving it out, even to put it back, drops its pointer capture and ends a drag, and the
@@ -194,7 +194,7 @@ function drawZoneSheet(view: MapView, zone: Zone) {
   view.slots.canvas.querySelector(`.plate[data-id="${CSS.escape(zone.id)}"], .zone-frame[data-id="${CSS.escape(zone.id)}"]`)?.classList.add("open");
   if (openSentences?.project !== view.project || openSentences.zone !== zone.id) openSentences = { project: view.project, zone: zone.id, keys: new Set() };
   const { keys } = openSentences;
-  const refocus = keepFocusIn(slot);
+  const refocus = keepFocusIn("sheet", slot, `zone ${zone.id}`);
   const card = zoneSheetCard(view, zone, { show: showPart, close: closeSheet, opened: keys, flipped: (key, open) => (open ? keys.add(key) : keys.delete(key)) });
   showWidth(keptWidth());
   const bar = handle();

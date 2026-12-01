@@ -66,15 +66,16 @@ export const holdsFocus = (box: HTMLElement | null): boolean => byKeyboard && !!
 const signOf = (node: Element) => `${node.nodeName}|${node.getAttribute("data-key") ?? node.getAttribute("aria-label") ?? node.textContent ?? ""}|${node.className}`;
 
 /**
- * Before `box` is drawn afresh (a map redraw: a commit landing, a write's stage), notes the focused control inside it; the function it
- * returns, called once the new nodes are in, puts the focus on the control at the same place among the ones named alike (spec #1035), so a
- * live update never throws the focus to the top of the page. A control the redraw renamed (a fold whose count changed) is found at its
- * place among the controls of its kind instead. The nodes are built afresh, not patched: their listeners close over the draw that made
- * them, which a kept node would not.
+ * Before overlay `name`'s `box` is drawn afresh showing `subject`, notes the focused control inside it; the function it returns, called once
+ * the new nodes are in, puts the focus on the control at the same place among the ones named alike (spec #1035), so a live update (a commit
+ * landing, a write's stage) never throws the focus to the top of the page. A control the redraw renamed (a fold whose count changed) is
+ * found at its place among the controls of its kind instead. Only a redraw of the subject shown keeps it: another subject (a zone's part,
+ * another drawer) has other controls, and `overlayFocus` decides. The nodes are built afresh, not patched: their listeners close over the
+ * draw that made them, which a kept node would not.
  */
-export function keepFocusIn(box: HTMLElement): () => void {
+export function keepFocusIn(name: string, box: HTMLElement, subject: string): () => void {
   const active = document.activeElement;
-  if (!active || active === document.body || !box.contains(active)) return () => {};
+  if (shown.get(name)?.subject !== subject || !active || active === document.body || !box.contains(active)) return () => {};
   const sign = signOf(active);
   const kind = (within: HTMLElement) => [...within.querySelectorAll(active.nodeName.toLowerCase())];
   const alike = (within: HTMLElement) => kind(within).filter((node) => signOf(node) === sign);

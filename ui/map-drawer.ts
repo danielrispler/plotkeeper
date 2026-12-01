@@ -72,7 +72,7 @@ function drawDrawer(view: MapView) {
     return syncSide(view.slots);
   }
   const { drawer } = open;
-  const refocus = keepFocusIn(slot);
+  const refocus = keepFocusIn("drawer", slot, String(open.opened));
   const closer = closeButton("Close the drawer", closeDrawer, "sheet-close");
   const card = text("div", "", "drawer");
   card.append(closer, text("h2", drawer.title, "drawer-title"));

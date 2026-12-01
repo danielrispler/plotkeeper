@@ -420,3 +420,41 @@ test("a map redraw at map-landed keeps the focus on the same control in an open 
   page.activeElement = null;
   El.prototype.focus = focus;
 });
+
+// A press that shows another subject in the sheet or the drawer (a zone's part, another drawer) is no redraw: the focus is never put on a
+// control of the new subject that only sits where the pressed one sat (outside review of spec #1035). A pointer press leaves it alone.
+test("showing another subject in the sheet or the drawer puts the focus on none of its controls", async () => {
+  const sheet = await import("../../dist/map-sheet.js");
+  const { openDrawer, closeDrawer } = await import("../../dist/map-drawer.js");
+  const page = /** @type {any} */ (globalThis.document);
+  const { focus } = El.prototype;
+  El.prototype.focus = function () {
+    page.activeElement = this;
+  };
+  const pick = (label, open = () => {}) => ({ label, title: label, open });
+  /** @type {[string, () => void, string, (slot: any) => any][]} */
+  const rows = [
+    ["a zone's sheet, then its second part's sheet from it", () => get("map-body").querySelector('.plate[data-id="srv"]').listeners.click(), "map-sheet",
+      (slot) => slot.querySelectorAll(".sheet-zone-part")[1].querySelector("button")],
+    ["a drawer, then another from its second pick", () => openDrawer({ title: "Files", blocks: [], jumps: [], picks: [pick("a.rs"), pick("b.rs", () => openDrawer({ title: "b.rs", blocks: [], jumps: [], picks: [pick("c.rs"), pick("d.rs"), pick("e.rs")] }))] }), "map-drawer",
+      (slot) => slot.querySelectorAll("button").find((b) => b.text === "b.rs")],
+  ];
+  for (const [name, open, slotId, control] of rows) {
+    await showZones({});
+    sheet.closeSheet();
+    closeDrawer();
+    open();
+    const slot = get(slotId);
+    const pressed = control(slot);
+    assert.ok(pressed, `${name}: the control is drawn`);
+    pressed.focus();
+    pressed.listeners.click();
+    await new Promise((done) => setTimeout(done, 20));
+    assert.ok(!slot.contains(pressed), `${name}: the new subject is drawn`);
+    assert.ok(!slot.contains(page.activeElement), `${name}: the focus is on none of the new subject's controls: ${page.activeElement?.text}`);
+  }
+  sheet.closeSheet();
+  closeDrawer();
+  page.activeElement = null;
+  El.prototype.focus = focus;
+});
