@@ -58,8 +58,14 @@ body[data-layout="focus"] .list { visibility: hidden; }
 .top { grid-column: 1 / -1; display: flex; align-items: center; gap: var(--sp-5); padding: 0 var(--sp-5) 0 var(--sp-6);
        white-space: nowrap; overflow: hidden; }
 .bar-project { font-size: var(--size-small); font-weight: 600; color: var(--fg); overflow: hidden; text-overflow: ellipsis; }
-/* The top bar's items never shrink (danielrispler/plotkeeper#127). The spacer takes the rest. */
+/* The top bar's buttons never shrink (danielrispler/plotkeeper#127), and its text gives way to them (#1047): the project name, the install
+   hint's sentence, the connection line and the port line shrink to nothing and end in "…", so every button stays inside the window. The
+   spacer takes the rest. */
 .top > :not(.sp):not(.menu) { flex: none; }
+.top > :is(.bar-project, .connection, #port-line):not(.sp):not(.menu) { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* The install hint's line gives its sentence and buttons to the bar as items of their own, so the sentence shrinks and the buttons do not. */
+#install-hint:not([hidden]) { display: contents; }
+#install-hint > span { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .top .sp { flex: 1; }
 .top .menu[popover] { top: var(--bar); right: var(--sp-5); left: auto; width: max-content; max-width: calc(100vw - 2 * var(--sp-5)); }
 .top .menu .chip { text-align: start; }
