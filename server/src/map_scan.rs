@@ -218,6 +218,47 @@ fn owner<'a>(map: &'a Value, file: &str) -> Option<&'a str> {
     part["id"].as_str()
 }
 
+/// The tracked `files` that no part of `map` owns and its `ignored` does not hold, tests among them: the files `check` asks a home for.
+pub(crate) fn loose_of(map: &Value, files: &[String]) -> Vec<String> {
+    files
+        .iter()
+        .filter(|file| !ignored(map, file) && owner(map, file).is_none())
+        .cloned()
+        .collect()
+}
+
+/// Leaves every loose file of `map` out of it, adding to its `ignored`: a top-level folder whose every tracked file is loose or ignored
+/// by the folder, so the patterns inside it go, and any other loose file by its own path.
+pub(crate) fn leave_out_loose(map: &mut Value, files: &[String]) {
+    let loose: std::collections::HashSet<String> = loose_of(map, files).into_iter().collect();
+    let whole = |folder: &str| {
+        files
+            .iter()
+            .filter(|file| file.starts_with(folder))
+            .all(|file| loose.contains(file) || ignored(map, file))
+    };
+    let mut added: Vec<String> = loose
+        .iter()
+        .map(|file| match file.split_once('/') {
+            Some((top, _)) if whole(&format!("{top}/")) => format!("{top}/"),
+            _ => file.clone(),
+        })
+        .collect();
+    let mut list: Vec<String> = strings(&map["ignored"])
+        .filter(|pattern| {
+            !added.iter().any(|folder| {
+                folder.ends_with('/') && pattern.starts_with(folder.as_str()) && pattern != folder
+            })
+        })
+        .map(String::from)
+        .collect();
+    added.retain(|pattern| !list.contains(pattern));
+    list.extend(added);
+    list.sort();
+    list.dedup();
+    map["ignored"] = list.into();
+}
+
 /// An id for a new part or zone at `path`, as the scan gives one: its last folder's words, with its parents' added while the id is
 /// taken by a part, zone or link of `map` or a part of `new`, then a number.
 fn fresh_id(map: &Value, new: &[Value], path: &str) -> String {
@@ -1330,6 +1371,35 @@ mod tests {
         let mut map = serde_json::json!({ "ignored": ["a/"] });
         ignore_folder(&mut map, "a/", false, &files).unwrap();
         assert_eq!(map["ignored"], serde_json::json!([]));
+    }
+
+    #[test]
+    fn leaving_out_the_loose_files_ignores_a_wholly_loose_folder_whole_and_any_other_file_alone() {
+        let files: Vec<String> = [
+            "README.md",
+            "docs/x.md",
+            "docs/old/y.md",
+            "src/a.ts",
+            "src/notes.md",
+            "vendor/v.ts",
+        ]
+        .map(String::from)
+        .to_vec();
+        let mut map = serde_json::json!({
+            "parts": [{ "id": "a", "paths": ["src/a.ts"] }],
+            "ignored": ["docs/old/", "vendor/"],
+        });
+        assert_eq!(
+            loose_of(&map, &files),
+            ["README.md", "docs/x.md", "src/notes.md"]
+        );
+        leave_out_loose(&mut map, &files);
+        // `docs/` holds `docs/old/`, which goes; `src/` holds a part's file, so its loose file goes alone.
+        assert_eq!(
+            map["ignored"],
+            serde_json::json!(["README.md", "docs/", "src/notes.md", "vendor/"])
+        );
+        assert_eq!(loose_of(&map, &files), Vec::<String>::new());
     }
 
     #[test]

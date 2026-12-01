@@ -610,7 +610,8 @@ function settleDraft(asked: Scanned, command: string, request: Promise<MapDraft 
     (draft) => {
       if (draft === undefined) return;
       asked.draft = draft;
-      asked.draftNote = null;
+      // A read the page makes on its own, after a group lands, keeps why the last press failed: only a press's answer clears it.
+      if (command !== "map_draft") asked.draftNote = null;
       drawn();
     },
     (why: unknown) => {
@@ -671,6 +672,7 @@ function draftActs(asked: Scanned) {
       draw();
       settleDraft(asked, "map_draft_pr", openPr(project).finally(() => ([writing, opening] = [false, false])));
     },
+    leaveOut: () => settleDraft(asked, "map_draft_leave_out", invoke("map_draft_leave_out", { project })),
     discard: () => settleDraft(asked, "map_draft_discard", invoke("map_draft_discard", { project }).then(() => null)),
     note: asked.draftNote,
     opening,

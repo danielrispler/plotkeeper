@@ -245,7 +245,10 @@ pub struct MapDraftView {
     pub settled: Vec<String>,
     /// What the writers left out as ungrounded.
     pub not_written: Vec<NotWritten>,
-    /// Whether every group is done with each zone written, so Accept may unlock.
+    /// The tracked files no part of the skeleton owns and its `ignored` does not hold: the check refuses a map that leaves any, so
+    /// Accept stays locked until Leave them out (`map_draft_leave_out`) or none is left.
+    pub loose: Vec<String>,
+    /// Whether every group is done with each zone written and no file is loose, so Accept may unlock.
     pub ready: bool,
     /// Where Accept writes the map: `system-map.json` at the main checkout's root.
     pub path: String,
@@ -529,6 +532,16 @@ impl MapDrafts {
     fn read_view(&self, main: &str) -> Option<MapDraftView> {
         let draft = self.read(main)?;
         let (map, verdicts) = shown_map(&draft)?;
+        // A list git cannot give leaves none loose here; Accept's own check still refuses the map.
+        let loose = skeleton_of(&draft.skeleton)
+            .ok()
+            .zip(system_map::tracked_files(Path::new(main)).ok())
+            .map(|(skeleton, files)| crate::map_scan::loose_of(&skeleton, &files))
+            .unwrap_or_default();
+        let done = draft
+            .groups
+            .iter()
+            .all(|group| group.undone || group.state == GroupState::Done);
         Some(MapDraftView {
             map: map.to_string(),
             groups: draft
@@ -551,10 +564,8 @@ impl MapDrafts {
                 .iter()
                 .flat_map(|group| group.not_written.iter().cloned())
                 .collect(),
-            ready: draft
-                .groups
-                .iter()
-                .all(|group| group.undone || group.state == GroupState::Done),
+            ready: done && loose.is_empty(),
+            loose,
             path: Path::new(main)
                 .join(system_map::MAP_FILE)
                 .display()
@@ -901,6 +912,23 @@ impl MapDrafts {
             return Err(format!("The skeleton has no part {id}"));
         }
         draft.settled.insert(id.to_string());
+        self.write(&draft)?;
+        drop(guard);
+        self.changed.tell(&main);
+        self.view_of(&main)
+            .ok_or_else(|| "The Map draft is gone".into())
+    }
+
+    /// Leave them out: every loose file of the skeleton goes into its `ignored` (`map_scan::leave_out_loose`), so the check asks no
+    /// home for it and Accept may unlock. The written text stands; nothing is redrafted.
+    pub fn leave_out(&self, project: &str) -> Result<MapDraftView, String> {
+        let main = studio_workbench::main_checkout(Path::new(project))?;
+        let guard = self.lock();
+        let mut draft = self.read(&main).ok_or("There is no Map draft")?;
+        let mut map = skeleton_of(&draft.skeleton)?;
+        let files = system_map::tracked_files(Path::new(&main))?;
+        crate::map_scan::leave_out_loose(&mut map, &files);
+        draft.skeleton = map.to_string();
         self.write(&draft)?;
         drop(guard);
         self.changed.tell(&main);
@@ -1559,6 +1587,21 @@ fn items_of(group: &Group) -> Vec<ReviewItem> {
 
 /// Why Accept is locked: the zones are named when the draft has them.
 fn locked(view: &MapDraftView) -> String {
+    let done = view
+        .groups
+        .iter()
+        .all(|group| group.undone || group.state == GroupState::Done);
+    if done && !view.loose.is_empty() {
+        let n = view.loose.len();
+        let files = if n == 1 {
+            "1 file is"
+        } else {
+            &format!("{n} files are")
+        };
+        return format!(
+            "Write unlocks once every file has a part or is left out: {files} in no part"
+        );
+    }
     if view.groups.iter().any(|group| !group.zones.is_empty()) {
         "Accept unlocks once a reviewer has checked every part and zone".into()
     } else {

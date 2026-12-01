@@ -185,6 +185,7 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
         "map_draft_undo" => res(app
             .drafts
             .undo(&arg::<String>(a, "project")?, &arg::<String>(a, "part")?)),
+        "map_draft_leave_out" => res(app.drafts.leave_out(&arg::<String>(a, "project")?)),
         "map_draft_keep" => res(app
             .drafts
             .keep(&arg::<String>(a, "project")?, &arg::<String>(a, "part")?)),

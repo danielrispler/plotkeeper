@@ -1104,6 +1104,8 @@ body.panel-open .map-empty { inset-inline-start: calc(var(--inset) + var(--panel
 /* The Map draft's panel wears the PR panel's head, sections and rows; a segment a part says how far the draft is, and the rows open their editors. */
 .map-drafting-panel .pr-head { padding-inline-end: 0; }
 .map-drafting-eta::before { content: "·"; margin-inline-end: var(--sp-4); }
+/* The step line, its own line under the progress: what runs now and for how long, or what Write waits for. */
+.map-drafting-step { flex: 1 1 100%; color: var(--fg); }
 .map-drafting-bar { display: flex; gap: var(--sp-2); }
 .map-drafting-seg { flex: 1; block-size: var(--sp-2); border-radius: var(--radius-pane); background: var(--selected); transition: background var(--motion); }
 .map-drafting-seg:is(.writing, .redrafting) { background: linear-gradient(90deg, var(--selected), var(--muted), var(--selected)) 0 0 / 200% 100%; animation: seg-shimmer 1.6s linear infinite; }
@@ -1173,6 +1175,9 @@ textarea.map-drafting-in { field-sizing: content; height: auto; min-block-size: 
 .map-drafting-write:not([aria-disabled="true"]) { background: var(--brief-light); color: var(--bg); font-weight: 600; }
 .map-drafting-write[aria-disabled="true"] { background: var(--selected); color: var(--muted); opacity: 1; }
 .map-drafting-path { font-family: var(--mono); overflow-wrap: anywhere; }
+/* Why the last press did not go through, beside the buttons, marked as needing the person. */
+.map-drafting-note { flex: 1 1 100%; padding: var(--sp-3) var(--sp-4); border-inline-start: var(--link-width) solid var(--needs-you); border-radius: var(--radius-small);
+                     background: var(--needs-you-bg); color: var(--fg); overflow-wrap: anywhere; }
 /* With the left panel open, the scan takes the room the panel leaves, as the empty map does (#462). */
 body.panel-open .map-scan { inset-inline-start: calc(var(--inset) + var(--panel-w)); }
 body.narrow .map-scan { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }

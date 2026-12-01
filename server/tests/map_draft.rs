@@ -1517,6 +1517,49 @@ fn accept_writes_the_map_with_its_import_links_into_the_checkout_uncommitted_and
 }
 
 #[test]
+fn a_draft_that_leaves_files_in_no_part_keeps_accept_locked_until_they_are_left_out() {
+    let bench = bench();
+    // Tracked files no part owns, as the scan calls loose; `vendor/` is ignored already.
+    for file in ["README.md", "docs/x.md", "docs/y.md", "vendor/notes.md"] {
+        write(&bench.work, file, "text\n");
+    }
+    git(&bench.work, &["add", "-A"]);
+    git(&bench.work, &["commit", "-qm", "loose"]);
+    bench.answer("writer-a", &wrote(&["a"]));
+    bench.answer("writer-b", &wrote(&["b", "c"]));
+    bench.answer("reviewer-a", &judged(&[("a", "supported")]));
+    bench.answer(
+        "reviewer-b",
+        &judged(&[("b", "supported"), ("c", "supported")]),
+    );
+    bench.start();
+    let view = bench.until(|view| states(view).iter().all(|s| *s == GroupState::Done));
+    assert_eq!(view.loose, ["README.md", "docs/x.md", "docs/y.md"]);
+    assert!(!view.ready);
+    let refused = bench.drafts.accept(&bench.project(), None).unwrap_err();
+    assert_eq!(
+        refused,
+        "Write unlocks once every file has a part or is left out: 3 files are in no part"
+    );
+    assert!(!bench.map_file().exists());
+
+    // A folder whose every file is loose is left out whole, a root file by its own path.
+    let view = bench.drafts.leave_out(&bench.project()).unwrap();
+    assert_eq!(view.loose, Vec::<String>::new());
+    assert!(view.ready);
+    let accepted = bench.drafts.accept(&bench.project(), None).unwrap();
+    assert!(matches!(accepted, Accepted::Written { .. }));
+    let map: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(bench.map_file()).unwrap()).unwrap();
+    assert_eq!(
+        map["ignored"],
+        serde_json::json!(["README.md", "docs/", "vendor/"])
+    );
+    let report = system_map::check(Path::new(&bench.main()));
+    assert_eq!(report.problems, Vec::<String>::new());
+}
+
+#[test]
 fn accept_is_refused_with_why_writing_nothing_and_keeping_the_draft() {
     /// A case: its name, what is done to the checkout once the draft is ready, the file it leaves to stay as it is, and the refusal.
     type Case = (&'static str, fn(&Bench) -> PathBuf, &'static str);

@@ -1533,7 +1533,7 @@ const written: Record<string, { name: string; caption: string; purpose: string }
 const draftOf = (landed: string[], extra: Partial<MapDraft> = {}, edits: Record<string, Record<string, string>> = {}): MapDraft => {
   const map = JSON.parse(mapScanOf().map);
   for (const part of map.parts) Object.assign(part, landed.includes(part.id) ? written[part.id] : {}, edits[part.id] ?? {});
-  return { map: JSON.stringify(map), groups: [], verdicts: {}, rewritten: {}, settled: [], not_written: [], ready: false, path: "/w/plotkeeper/system-map.json", pr_muted: null, ...extra };
+  return { map: JSON.stringify(map), groups: [], verdicts: {}, rewritten: {}, settled: [], not_written: [], loose: [], ready: false, path: "/w/plotkeeper/system-map.json", pr_muted: null, ...extra };
 };
 export const group = (parts: string[], state: MapDraftState, why: string | null = null, redraft = false, undone = false) => ({ parts, zones: [], state, why, redraft, undone });
 export const verdict = (id: string, flag: MapReviewItem["verdict"] = "supported", why = "", cites: string[] = [], summary: string | null = null): MapReviewItem => ({ id: `part:${id}/purpose`, verdict: flag, why, summary, cites, flagged: flag !== "supported" });
@@ -1552,6 +1552,8 @@ const draftHarness = `
     window.fetch = async (url, init) => {
       const command = /\\/api\\/(\\w+)$/.exec(String(url))?.[1];
       sent.push([command, init?.body ? JSON.parse(init.body) : null]);
+      // An answer \`{ refuse: why }\` is a refusal, as the server's \`Err\`.
+      if (command in answers && answers[command]?.refuse) return { ok: false, status: 400, json: async () => answers[command].refuse };
       if (command in answers) return { ok: true, status: 200, json: async () => answers[command] };
       return real(url, init);
     };
@@ -1763,7 +1765,7 @@ const zonedWritten: Record<string, { name?: string; caption: string; purpose: st
 const zonedDraftOf = (landed: string[], extra: Partial<MapDraft> = {}, edits: Record<string, Record<string, string>> = {}): MapDraft => {
   const map = structuredClone(zonedSkeleton);
   for (const item of [...map.parts, ...map.zones]) Object.assign(item, landed.includes(item.id) ? zonedWritten[item.id] : {}, edits[item.id] ?? {});
-  return { map: JSON.stringify(map), groups: [], verdicts: {}, rewritten: {}, settled: [], not_written: [], ready: false, path: "/w/plotkeeper/system-map.json", pr_muted: null, ...extra };
+  return { map: JSON.stringify(map), groups: [], verdicts: {}, rewritten: {}, settled: [], not_written: [], loose: [], ready: false, path: "/w/plotkeeper/system-map.json", pr_muted: null, ...extra };
 };
 const zoneGroups = (writers: MapDraftState, zone: MapDraftState, why: string | null = null) => [group(["app", "cli"], writers), group(["lib", "core", "net"], writers), { parts: [], zones: ["src-lib"], state: zone, why, redraft: false, undone: false }];
 const zonedParts = ["app", "cli", "lib", "core", "net"];
@@ -1959,6 +1961,42 @@ export const mapDraftPr = (): Fixture =>
     budget: 9000,
     snapDone: "draft pr ok",
   });
+// Every reviewer answered, but three tracked files are in no part, as on a repository whose scan was drafted with its loose files as they were.
+const looseDraft = { ...reviewDraft, loose: ["README.md", "docs/a.md", "docs/b.md"], ready: false };
+/**
+ * Files in no part: the panel lists them by folder above the ways out, the step line says they need a home, and Write is muted saying so.
+ * Leave these out of the map sends \`map_draft_leave_out\` and Write unlocks. A Write the server refuses says why beside the ways out, and the
+ * line stays while a group lands.
+ */
+export const mapDraftLoose = (): Fixture =>
+  mapOpened(`
+    ${draftHarness}
+    const panel = () => document.querySelector("#map .map-drafting-panel");
+    const loose = () => panel()?.querySelector('[data-key="draft loose"]');
+    if (!loose()) return log("snap:fail no files in no part: " + document.getElementById("map-body").textContent.replace(/\\s+/g, " ").slice(0, 300));
+    const rows = [...loose().querySelectorAll("li")].map((li) => li.textContent);
+    if (JSON.stringify(rows) !== JSON.stringify(["docs/ (2 files)", "README.md"])) log("snap:fail the loose rows are " + JSON.stringify(rows));
+    const step = panel().querySelector(".map-drafting-step")?.textContent;
+    if (step !== "Checked · 3 files need a home before Write") log("snap:fail the step line says " + JSON.stringify(step));
+    if (accept()?.getAttribute("aria-disabled") !== "true") log("snap:fail Write is not muted while files are in no part");
+    if (hintText(accept()) !== "Write unlocks once every file has a part or is left out") log("snap:fail muted Write's hint says " + JSON.stringify(hintText(accept())));
+    answer("map_draft_leave_out", ${JSON.stringify(reviewDraft)});
+    button(loose(), "Leave these out of the map").click();
+    await wait(400);
+    if (JSON.stringify(sentOf("map_draft_leave_out")) !== JSON.stringify([{ project: "/w/plotkeeper" }])) log("snap:fail Leave these out sent " + JSON.stringify(sentOf("map_draft_leave_out")));
+    if (loose()) log("snap:fail the files stay listed once left out");
+    if (accept()?.hasAttribute("aria-disabled")) log("snap:fail Write stays muted once the files are left out");
+    if (panel().querySelector(".map-drafting-step")?.textContent !== "Ready to write") log("snap:fail the step line says " + panel().querySelector(".map-drafting-step")?.textContent);
+    const why = "The map does not pass its check: tools/x.ts: tracked, but no part owns it";
+    answer("map_draft_accept", { refuse: why });
+    accept().click();
+    await wait(400);
+    const note = () => panel().querySelector('.map-drafting-actions [data-key="draft note"]');
+    if (note()?.textContent !== "That did not go through: " + why) log("snap:fail the refusal beside Write says " + JSON.stringify(note()?.textContent));
+    if (accept()?.getAttribute("aria-describedby") !== note()?.id) log("snap:fail Write is not described by the refusal");
+    await land(${JSON.stringify(reviewDraft)});
+    if (!note()) log("snap:fail the refusal went when a group landed");
+    log("base ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_draft: looseDraft });
 // A checkout system-map.json that does not read, with a Map draft kept from before it came: its first problem, as the Map view says it.
 const brokenFile = "expected `,` or `}` at line 1 column 13";
 /**
