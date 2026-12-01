@@ -7,7 +7,7 @@ import "./transport.js";
 import { dismissNotice, NOT_RECORDING, setSettingsErrors, showError, showNotice } from "./notice.js";
 import { withGateNotice, withWriterNotice } from "./writer-notice.js";
 import { startWatching } from "./answer.js";
-import { forgetAsks, openAsk } from "./ask.js";
+import { forgetAsks } from "./ask.js";
 import { recheckSeen } from "./seen.js";
 import { diffRequest, newestDiff } from "./diff.js";
 import { element, failure, hint, invoke, listen, logUncaught, stopEvents, watchConnection } from "./dom.js";
@@ -38,7 +38,7 @@ import { wantRoundFull } from "./rounds.js";
 import { startPlanLight } from "./map-plan-light.js";
 import { reload } from "./settings.js";
 import { setFocus, setMissed, setProjects, setSettings, studio } from "./state.js";
-import { askDelete, drawFeed, forgetStories, lastHeadline, showCards, showTurn, showView, startStory, turnHeadline } from "./story.js";
+import { askAboutNewest, askDelete, drawFeed, forgetStories, lastHeadline, showCards, showTurn, showView, startStory, turnHeadline } from "./story.js";
 import { startRailBriefs } from "./rail-brief.js";
 import { barKeyDown } from "./story-bar.js";
 import { startWriters } from "./writers.js";
@@ -158,11 +158,10 @@ const named: Record<string, (arg?: string) => void> = {
   },
   // Ask (danielrispler/plotkeeper#125) on the selected session's newest turn: its Headline's box, in the rail, opened.
   "studio::AskAbout": () => {
-    const turn = (studio.selection?.session.turns.length ?? 0) - 1;
     const session = selectedId();
-    if (turn < 0 || session === null) return;
+    if (!studio.selection?.session.turns.length || session === null) return;
     showPanel({ kind: "story", session });
-    openAsk(session, { kind: "headline", turn });
+    askAboutNewest();
   },
   "studio::Dismiss": () => {
     // Esc peels the map's layers (`map.ts`) and on the bare map does nothing (#386); the list open over it closes first. The palette, a

@@ -1,6 +1,6 @@
 // The session panel's rules (spec #1019, ticket #1021): grouping, wake-up names, the snapshot, part rows and the row line.
 // Run: `npm test`.
-import { test } from "node:test";
+import { mock, test } from "node:test";
 import assert from "node:assert/strict";
 import { cameBack, groupsOf, partRows, rowLine, snapshotOf, wakeName } from "../../dist/session-panel-model.js";
 
@@ -105,4 +105,95 @@ test("the row line: headline, a wake-up's came back, Changed parts, then the pro
     [base, { words: "You: “Fix”", made: true }],
     [{ ...base, prompt: "" }, { words: "No changes", made: true }],
   ])) assert.deepEqual(rowLine(given), want, JSON.stringify(given));
+});
+
+// ---- The panel on the page (ticket #1023): drawn through the story's own redraw (`showView`) on the tests' small DOM (`dom.mjs`), the
+// server played by `replies`, as `rounds.test.mjs` does.
+import { connect, fakeDocument, Live } from "./dom.mjs";
+import { createRequire } from "node:module";
+
+// The story counts its times once a second from load: held still, so the run ends.
+mock.timers.enable({ apis: ["setInterval"] });
+const page = new Map();
+const byId = (id) => page.get(id) ?? page.set(id, connect(document.createElement("div"))).get(id);
+globalThis.document = fakeDocument(
+  { getElementById: byId, body: { dataset: { panel: "story" }, classList: { contains: () => true, add() {}, remove() {}, toggle() {} } }, visibilityState: "visible", addEventListener() {} },
+  Live,
+);
+globalThis.marked = createRequire(import.meta.url)("marked");
+/** @type {Record<string, (args: any) => unknown>} */
+const replies = {};
+globalThis.window = /** @type {any} */ ({
+  addEventListener() {},
+  dispatchEvent() {},
+  __TAURI__: {
+    core: { invoke: (command, args) => Promise.resolve(replies[command]?.(args) ?? null) },
+    event: { listen: () => Promise.resolve(() => {}) },
+  },
+});
+const { showCards, showView, startStory } = await import("../../dist/story.js");
+const { startWatching } = await import("../../dist/answer.js");
+const { startPlanView } = await import("../../dist/plan-view.js");
+const { setSelection, studio } = await import("../../dist/state.js");
+startStory(() => {});
+startWatching(() => showView(studio.selection));
+startPlanView({ mapOf: () => null });
+const later = () => new Promise((done) => setImmediate(done));
+
+/** @returns {any} */
+const sessionOf = (fields = {}) => ({
+  id: "p1", capabilities: { agent: "claude", asks: true, replies: true, turn_trees: true, permission_mode: true }, model: null, cwd: "/w/p", folder_name: "p",
+  project: "/w/p", name: "Panel", prompt_name: null, resume_id: "p1", permission_mode: null, cleared: [],
+  landed: false, last_step: null, started_at: NOW - 3600e3, last_event_at: NOW, turn_span: null, step_span: null, state: "your_turn",
+  agents: [], asker: null, prompts: [], turns: [turn(1, null), turn(2, null), turn(3, null), turn(4, null)], questions: [], blocked_commands: [], returned: null,
+  transcript: { intention: null, steps_ago: 0, unavailable: null, responses: ["Done."], effort: null, context: null },
+  identity: { issue: null, pr: null, name: "p" }, work: { kind: null, phases: [], agent_ms: 0, estimate: { range: null, depends_on_you: false } },
+  seen: 2, seen_at_selection: 2, since_looked: { turns: 0 }, terminal: null, stopped_waiting: [],
+  ...fields,
+});
+const draw = async (session, rounds = []) => {
+  replies.rounds = () => rounds;
+  const selected = { session, agent: null };
+  setSelection(selected);
+  showView(selected);
+  await later();
+  await later();
+};
+const panel = () => byId("context-slot").querySelector(".session-panel");
+const lead = () => panel()?.querySelector(".since-lead")?.text ?? null;
+const since = () => panel().querySelector(".since-turns").querySelectorAll(".since-line").map((line) => line.querySelector(".since-n").text);
+
+test("the snapshot's base is kept for the panel's life: a redraw with a new turn and a moved read point adds the turn at the top", async () => {
+  const session = sessionOf();
+  await draw(session);
+  assert.equal(lead(), "Since you looked · 2");
+  assert.deepEqual(since(), ["4", "3"]);
+  // The read point moves (an act of Daniel's) and a new turn comes: the base stays, the new turn is added at the top.
+  await draw({ ...session, seen: 5, seen_at_selection: 5, turns: [...session.turns, turn(5, null)] });
+  assert.equal(lead(), "Since you looked · 3");
+  assert.deepEqual(since(), ["5", "4", "3"]);
+  // Daniel leaves and comes back: the base is the selection's again.
+  await draw(sessionOf({ id: "p2", resume_id: "p2" }));
+  await draw({ ...session, seen: 5, seen_at_selection: 5, turns: [...session.turns, turn(5, null)] });
+  assert.equal(lead(), "Since you looked · 0");
+});
+
+test("Needs you's ↑ opens the round, as the dock's row does", async () => {
+  const memory = { label: "Q1", question: "Memory or disk?", recommendation: null, recommended: null, terminal: false, dropped: 0, options: [] };
+  const round = { session_id: "n1", turn: "t4", status: "open", questions: [memory, { ...memory, label: "Q2" }], accept_all: true, answer: null, copied: null, copied_form: null, added_at: NOW - 60e3 };
+  // Context mode is held while the session comes to need Daniel.
+  await draw(sessionOf({ id: "n1", resume_id: "n1", state: "running" }));
+  setSelection({ session: sessionOf({ id: "n1", resume_id: "n1", state: "needs_you" }), agent: null });
+  // The round's turn ends: the store tells the page, which asks for the rounds again.
+  replies.rounds = () => [round];
+  showCards({ brief: null, goal: null, answers: [], open: [], design: [], decisions: [], risk_notes: [], decision_notes: [] });
+  await later();
+  await later();
+  const state = panel()?.querySelector(".card-state");
+  assert.equal(state?.text, "Needs you · 2 questions ↑");
+  assert.equal(byId("plan-view").hidden, true, "the round waits");
+  state.querySelector(".card-up").click();
+  assert.equal(byId("plan-view").hidden, false, "↑ opens the planning view");
+  assert.equal(byId("round-full").open, true, "full size, as the dock's row opens it");
+  byId("round-full").close();
 });

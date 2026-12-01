@@ -411,8 +411,8 @@ function listenForHint(trigger: Element, keyboard: boolean) {
   });
 }
 
-/** Where a hint opens beside its trigger, given to `hint`: "start", at its inline start. */
-export type Place = "start";
+/** Where a hint opens beside its trigger, given to `hint`: "start", at its inline start; "end", at its inline end. */
+export type Place = "start" | "end";
 
 /**
  * `trigger`, an enabled `<button>` or `<a>`, or a `<summary>`, `<input>` or `<select>` (the listener path), with its own hint of `words`, the one hover of the page: it shows on hover and on focus,
@@ -422,7 +422,8 @@ export type Place = "start";
  * read twice. Any `title` goes. The trigger's `data-key` or `id` pins its hint across draws; give a trigger one. A trigger this has
  * already wired keeps its hint when drawn again. `place` "start" sets the hint at the trigger's inline start, flipping to its end when
  * there is no room, as the session list's hints are, so they leave the rows above and below in view (spec #658); without it the hint
- * sits above the trigger and flips below. A placement, not a check for the list, as a trigger is often hinted before it is attached.
+ * sits above the trigger and flips below. "end" sets it at the trigger's inline end, beside the left panel, as the session panel's part rows
+ * are (#1023), so it covers none of the rows above. A placement, not a check for the list, as a trigger is often hinted before it is attached.
  */
 export function hint<T extends Element>(trigger: T, words: string, place?: Place): T {
   const id = named(trigger) ?? hintId(trigger.getAttribute("data-key") ?? trigger.getAttribute("id") ?? `n${++loose}`);
@@ -494,6 +495,13 @@ export const isUnavailable = (button: HTMLElement) => button.getAttribute("aria-
 export const hintOf = (trigger: HTMLElement): HTMLElement | null => hints.get(trigger.getAttribute("interestfor") ?? trigger.getAttribute("data-hint") ?? "") ?? null;
 
 export const stepText = (step: Step | null) => (step ? `${step.tool} ${step.detail ?? ""}` : "No step yet");
+
+/** A short stamp of `words` (FNV-1a), so a key stays short however long what it stamps. */
+export function stamp(words: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < words.length; i++) hash = Math.imul(hash ^ words.charCodeAt(i), 0x01000193);
+  return (hash >>> 0).toString(36);
+}
 
 /** The time from `from` to `to`, such as "3m". */
 export function age(from: number, to = Date.now()): string {

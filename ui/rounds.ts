@@ -288,14 +288,24 @@ export function roundRows(session: Session): HTMLElement[] {
   const n = round.questions.length;
   const words =
     round.status === "open" ? `${n} ${n === 1 ? "question" : "questions"} waiting: open the planning view` : round.status === "extracting" ? "Reading the questions: open the planning view" : "The questions couldn't be read: open the planning view";
-  const row = pressable(text("button", words, "plan-row round-row"), null, () => {
-    // The row opens the round full size; one still read shows in the panel. Opening it is an act in the view: the rail's mode is decided
-    // again.
-    openFromSession(round);
-    redraw();
-  });
+  const row = pressable(text("button", words, "plan-row round-row"), null, () => openLive(round));
   row.dataset.plan = key;
   return [hint(row, "Answer the agent's questions one by one")];
+}
+
+// The round opens full size; one still read shows in the panel. Opening it is an act in the view: the rail's mode is decided again.
+function openLive(round: Round) {
+  openFromSession(round);
+  redraw();
+}
+
+/**
+ * `session`'s live round as the session panel's "Needs you · N questions ↑" reads it (#1023): its questions, and the press that opens it,
+ * the dock's row's own; null with none.
+ */
+export function liveRoundOf(session: Session): { questions: number; open: () => void } | null {
+  const round = liveRound(session);
+  return round === null ? null : { questions: round.questions.length, open: () => openLive(round) };
 }
 
 /** What the dock's round row shows for `session`, so the dock is drawn again when it changes. */

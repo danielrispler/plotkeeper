@@ -201,9 +201,11 @@ const sessionOf = (fields = {}) => ({
   landed: false, last_step: null, started_at: NOW - 3600e3, last_event_at: NOW, turn_span: null, step_span: null, state: "your_turn",
   agents: [], asker: null, prompts: [], turns: [ended(1), ended(2)], questions: [], blocked_commands: [], returned: null,
   transcript: { intention: null, steps_ago: 0, unavailable: null, responses: ["Reply 2.\nMore of reply 2."], effort: null, context: null },
-  identity: { issue: null, pr: null, name: "p" }, work: { kind: null, phases: [], agent_ms: 0, estimate: { range: null, depends_on_you: false } }, seen: 2, since_looked: { turns: 0 },
+  identity: { issue: null, pr: null, name: "p" }, work: { kind: null, phases: [], agent_ms: 0, estimate: { range: null, depends_on_you: false } }, seen: 2, seen_at_selection: 0, since_looked: { turns: 0 },
   ...fields,
 });
+// Decision mode, which keeps the feed; Context mode is the session panel (#1023).
+const deciding = (fields = {}) => sessionOf({ state: "needs_you", ...fields });
 const draw = (session) => {
   const selected = { session, agent: null };
   setSelection(selected);
@@ -211,6 +213,8 @@ const draw = (session) => {
 };
 /** @returns {any} */
 const feed = () => document.getElementById("feed");
+/** @returns {any} */
+const panel = () => document.getElementById("context-slot");
 const every = (node, out = []) => {
   out.push(node);
   for (const child of node.childNodes ?? []) if (child.nodeType === 1) every(child, out);
@@ -218,41 +222,48 @@ const every = (node, out = []) => {
 };
 const kept = (before, after) => before.filter((node, i) => node === after[i]).length;
 
-test("two draws of the same payload leave the feed's turns, folds and buttons the same nodes", () => {
-  draw(sessionOf());
-  const before = every(feed());
-  const turns = [...feed().childNodes];
-  assert.equal(turns.length, 2, "the newest turn and one folded turn");
-  draw(sessionOf());
-  const after = every(feed());
-  assert.deepEqual([...feed().childNodes], turns);
-  for (const tag of ["details", "button", "li"]) {
-    const was = before.filter((node) => node.tag === tag);
-    assert.ok(was.length > 0, `the feed draws a ${tag}`);
-    assert.deepEqual(after.filter((node) => node.tag === tag), was, `each ${tag} is the node it was`);
+test("two draws of the same payload leave the feed's, or the session panel's, turns, folds and buttons the same nodes", () => {
+  for (const [mode, session, slot, tags] of /** @type {const} */ ([
+    ["Decision mode's feed", deciding(), feed, ["details", "button", "li"]],
+    ["Context mode's session panel, a row open", sessionOf({ id: "s0" }), panel, ["details", "button", "li"]],
+  ])) {
+    draw(session);
+    panel().querySelector(".since-line")?.click();
+    const before = every(slot());
+    const turns = [...slot().childNodes];
+    assert.ok(turns.length > 0, `${mode} draws`);
+    draw(session);
+    const after = every(slot());
+    assert.deepEqual([...slot().childNodes], turns, mode);
+    for (const tag of tags) {
+      const was = before.filter((node) => node.tag === tag);
+      assert.ok(was.length > 0, `${mode} draws a ${tag}`);
+      assert.deepEqual(after.filter((node) => node.tag === tag), was, `${mode}: each ${tag} is the node it was`);
+    }
+    assert.equal(kept(before, after), before.length, mode);
   }
-  assert.equal(kept(before, after), before.length);
 });
 
 const settle = async () => {
   for (let n = 0; n < 5; n++) await new Promise((resolve) => setImmediate(resolve));
 };
 
-test("a draw after a turn's summary arrives swaps only that turn's node", async () => {
+test("a draw after a turn's summary arrives swaps only that turn's row", async () => {
   /** @type {(value: unknown) => void} */
   let arrive = () => {};
   replies.set("turn_summary", ({ id }) => (id === "u2" ? new Promise((resolve) => (arrive = resolve)) : null));
   const session = sessionOf({ id: "s2", turns: [ended(1, { id: "u1" }), ended(2, { id: "u2" })] });
   draw(session);
-  const [newest, past] = feed().childNodes;
+  const rows = () => panel().querySelectorAll(".since-turn");
+  const [newest, past] = rows();
   const pastButton = past.querySelector("button");
   await settle();
   arrive({ summary: { summary: "x", headline: "Fixed the parser.", lines: [], quiz: null } });
   await settle();
   draw(session);
-  assert.notEqual(feed().childNodes[0], newest, "the turn whose summary arrived is drawn anew");
-  assert.equal(feed().childNodes[0].querySelector("p.headline-text")?.innerHTML.includes("Fixed the parser."), true);
-  assert.equal(feed().childNodes[1], past, "the other turn is the node it was");
+  assert.notEqual(rows()[0], newest, "the turn whose summary arrived is drawn anew");
+  assert.equal(rows()[0].querySelector(".since-h")?.textContent, "Fixed the parser.");
+  assert.equal(rows()[1], past, "the other turn is the node it was");
   assert.equal(past.querySelector("button"), pastButton);
   replies.delete("turn_summary");
 });
@@ -260,7 +271,7 @@ test("a draw after a turn's summary arrives swaps only that turn's node", async 
 test("a counting time is the same node across draws, and keeps counting", () => {
   const running = (at) => ({ statement: "cargo test", status: "running", started_at: at, ended_at: null, typical_ms: null });
   const start = Date.now() - 30e3;
-  const session = sessionOf({ id: "s3", state: "running", turns: [ended(1, { id: "v1" }), ended(2, { id: "v2", ended_at: null, listed: [running(start)] })] });
+  const session = deciding({ id: "s3", turns: [ended(1, { id: "v1" }), ended(2, { id: "v2", ended_at: null, listed: [running(start)] })] });
   draw(session);
   const time = feed().querySelector("span.check-time");
   assert.equal(time?.textContent, "30s");
@@ -270,52 +281,59 @@ test("a counting time is the same node across draws, and keeps counting", () => 
   assert.equal(time.textContent, "31s", "the kept node counts on");
 });
 
-test("the focus in an Ask box, an open fold and Context mode's open fold survive a draw", () => {
+test("the focus in an open row's Ask box and the purpose's open fold survive a draw; so does Decision mode's open Full response", () => {
   const { setCards } = /** @type {any} */ (state);
   setCards({ brief: null, goal: "Ship the story panel", answers: [], open: [{ kind: "open", text: "Nobody looked." }], design: [], decisions: [], risk_notes: [], decision_notes: [] });
   const session = sessionOf({ id: "s4", state: "idle", turns: [ended(1, { id: "w1" }), ended(2, { id: "w2" })] });
   draw(session);
-  const box = feed().querySelector("details.ask-about");
-  assert.ok(box, "the newest turn's Headline has its Ask box");
+  panel().querySelector(".since-line").click();
+  const box = panel().querySelector("details.ask-about");
+  assert.ok(box, "the open row has its Ask box");
   box.open = true;
   const field = box.querySelector("textarea");
   field.focus();
   assert.equal(document.activeElement, field);
-  const response = feed().querySelector("details.fold");
-  response.open = true;
-  response.listeners.toggle?.({});
-  /** @type {any} */
-  const slot = document.getElementById("context-slot");
-  const fold = slot.querySelector("details.context-fold");
-  assert.ok(fold, "Context mode has its fold");
+  panel().querySelector(".card-purpose").click();
+  const fold = panel().querySelector("details.context-fold");
+  assert.ok(fold, "the purpose opens the facts' fold");
   fold.open = true;
   fold.listeners.toggle?.({});
   draw({ ...session, last_event_at: session.last_event_at + 1 });
   assert.equal(document.activeElement, field, "the focus stays in the question box");
   assert.ok(box.isConnected && box.open);
+  assert.equal(panel().querySelector("details.context-fold"), fold);
+  assert.ok(fold.open, "the fold stays open");
+  const deciding4 = deciding({ id: "s4d", turns: session.turns });
+  draw(deciding4);
+  const response = feed().querySelector("details.fold");
+  response.open = true;
+  response.listeners.toggle?.({});
+  draw({ ...deciding4, last_event_at: deciding4.last_event_at + 1 });
   assert.equal(feed().querySelector("details.fold"), response);
   assert.ok(response.open, "the open fold stays open");
-  assert.equal(slot.querySelector("details.context-fold"), fold);
-  assert.ok(fold.open, "Context mode's fold stays open");
 });
 
-// Spec #967, ticket #977: Context mode takes the place of Where we were and the folded Brief, above the newest turn.
-test("Context mode shows the Goal, Now, the last decision and since you looked, then one fold; the page has no Brief fold or banner", async () => {
+// Spec #967, ticket #977; #1023: Context mode is the session panel, whose purpose opens the Goal, the last decision and one fold.
+test("the session panel's purpose is the issue and its title, opening the Goal, the last decision and one fold; the page has no Brief fold or banner", async () => {
   const { setCards } = /** @type {any} */ (state);
   const asked = { call: "c1", agent: null, tool: "AskUserQuestion", input: { questions: [{ question: "Display or visibility?", options: [] }] }, answer: { "Display or visibility?": "visibility" }, at: NOW - 60e3, source: "card", mode: null, message: null };
   setCards({ brief: null, goal: "Give each row a delete.", answers: [], open: [{ kind: "open", text: "Nobody looked." }], design: [], decisions: [asked], risk_notes: [], decision_notes: [] });
   replies.set("rounds", () => []);
   replies.set("issue_title", ({ issue }) => ({ title: `Issue ${issue}'s title`, url: `https://github.com/o/r/issues/${issue}` }));
-  const since = { turns: 2, files: 3, passed: 1, failed: 0, ran: 0 };
-  const session = sessionOf({ id: "c1", state: "idle", project: "/w/p", identity: { issue: 935, pr: null, name: "p" }, since_looked: since, work: { kind: "implement", planning: "triage", phases: [], agent_ms: 0, estimate: { range: null, depends_on_you: false } } });
+  const session = sessionOf({ id: "c1", state: "idle", project: "/w/p", identity: { issue: 935, pr: null, name: "p" }, work: { kind: "implement", planning: "triage", phases: [], agent_ms: 0, estimate: { range: null, depends_on_you: false } } });
   draw(session);
   await settle();
   draw(session);
   /** @type {any} */
-  const context = document.getElementById("context-slot").querySelector(".context");
+  const context = panel().querySelector(".session-panel");
   assert.ok(context, "Context mode shows");
-  const lines = context.querySelectorAll("p").map((p) => p.textContent);
-  assert.deepEqual(lines.slice(0, 4), ["Goal Give each row a delete.", "Now: Reply 2. · 7m ago", "You decided: visibility · Display or visibility?", "Since you looked 2 turns · 3 files · checks passed"]);
+  const purpose = context.querySelector(".card-purpose");
+  assert.equal(purpose.querySelector(".card-purpose-text").textContent, "#935 · Issue 935's title");
+  assert.equal(context.querySelector(".context-fold"), null, "the purpose opens the rest");
+  purpose.click();
+  const lines = context.querySelector(".card-goal").querySelectorAll("p").map((p) => p.textContent);
+  assert.deepEqual(lines.slice(0, 2), ["Goal Give each row a delete.", "You decided: visibility · Display or visibility?"]);
+  assert.equal(context.querySelector(".card-state").textContent, "Idle · 7m ago");
   assert.equal(context.querySelector(".context-fold").querySelector("summary").textContent, "1 decided · 0 facts · #935");
   assert.ok(context.querySelector(".context-fold").textContent.includes("Issue 935's title"), "the fold holds the issue's title");
   assert.ok(!rail.includes('id="brief-fold"') && !rail.includes('id="banner-slot"'));
@@ -333,7 +351,7 @@ test("Context mode shows the Goal, Now, the last decision and since you looked, 
 // The hold (ticket #977): the mode decided at the selection stays while Daniel reads, both ways; another selection or an act decides again.
 test("the mode is held while the state changes, and switches once Daniel selects the session again or acts in the view", async () => {
   const { releaseMode } = await import("../../dist/banner.js");
-  const context = () => document.getElementById("context-slot").querySelector(".context");
+  const context = () => panel().querySelector(".session-panel");
   const idle = sessionOf({ id: "h1", state: "idle" });
   draw(idle);
   assert.ok(context(), "an idle session opens in Context mode");
@@ -378,59 +396,36 @@ const unfolded = (row) => lineOf(row).getAttribute("aria-expanded") === "true";
 const nextTurn = (session) => ({ ...session, state: "running", turns: [...session.turns, { ...ended(3, { id: `${session.id}-3` }), ended_at: null }] });
 const asking = (session) => sessionOf({ id: session, turns: [ended(1, { id: `${session}-1` }), ended(2, { id: `${session}-2` })] });
 
-test("an answered Ask on the newest turn shows in that turn's past row, unfolded, after a new turn starts", async () => {
-  replies.set("ask_anchor", () => "It changed the parser.");
+// In the session panel (#1023) a row's Ask is under its lead turn, so a new turn leaves the box, its question and its answer where they were.
+test("a row's Ask box keeps its question being typed, its focus and an answer that arrives later when a new turn starts", async () => {
+  /** @type {(value: unknown) => void} */
+  let arrive = () => {};
+  replies.set("ask_anchor", () => new Promise((resolve) => (arrive = resolve)));
   const session = asking("s5");
   draw(session);
-  const box = headlineBox(feed().childNodes[0]);
-  box.open = true;
+  const row = () => panel().querySelector('.since-turn[data-turn="1"]');
+  row().querySelector(".since-line").click();
+  const box = headlineBox(row());
   box.querySelector("div.ask-suggestions").querySelector("button").listeners.click({});
-  await settle();
-  box.open = false;
-  draw(nextTurn(session));
-  const row = feed().childNodes[1];
-  assert.ok(unfolded(row), "the past row starts unfolded");
-  assert.equal(headlineBox(row), box, "the past row holds the box asked in");
-  assert.match(answerIn(headlineBox(row)), /It changed the parser\./);
-  replies.delete("ask_anchor");
-});
-
-test("an open Ask box with a question being typed keeps it, and the focus, in the past row", () => {
-  const session = asking("s6");
-  draw(session);
-  const box = headlineBox(feed().childNodes[0]);
   box.open = true;
   const field = box.querySelector("textarea");
   field.value = "Why the lexer?";
   field.focus();
   draw(nextTurn(session));
-  const row = feed().childNodes[1];
-  assert.ok(unfolded(row));
-  assert.equal(headlineBox(row)?.querySelector("textarea").value, "Why the lexer?");
+  assert.equal(headlineBox(row()), box, "the row keeps its box");
+  assert.equal(row().querySelector(".since-line").getAttribute("aria-expanded"), "true", "the row stays open");
+  assert.equal(box.querySelector("textarea").value, "Why the lexer?");
   assert.equal(document.activeElement, field, "the focus stays in the question box");
-});
-
-test("an answer that arrives after the turn ended shows in the past row", async () => {
-  /** @type {(value: unknown) => void} */
-  let arrive = () => {};
-  replies.set("ask_anchor", () => new Promise((resolve) => (arrive = resolve)));
-  const session = asking("s7");
-  draw(session);
-  const box = headlineBox(feed().childNodes[0]);
-  box.querySelector("div.ask-suggestions").querySelector("button").listeners.click({});
-  draw(nextTurn(session));
-  const row = feed().childNodes[1];
-  assert.ok(unfolded(row), "a box waiting on its answer counts as asked");
   arrive("It was slow.");
   await settle();
-  assert.match(answerIn(headlineBox(feed().childNodes[1])), /It was slow\./);
+  assert.match(answerIn(headlineBox(row())), /It was slow\./);
   replies.delete("ask_anchor");
 });
 
-test("a past row with no Ask stays folded, and unfolded draws its Headline's Ask box", () => {
-  const session = asking("s8");
+test("a past row of Decision mode's feed with no Ask stays folded, and unfolded draws its Headline's Ask box", () => {
+  const session = { ...asking("s8"), state: "needs_you" };
   draw(session);
-  draw(nextTurn(session));
+  draw({ ...nextTurn(session), state: "needs_you" });
   const row = feed().childNodes[1];
   assert.ok(!unfolded(row));
   assert.equal(headlineBox(row), null);
@@ -438,13 +433,13 @@ test("a past row with no Ask stays folded, and unfolded draws its Headline's Ask
   assert.ok(headlineBox(feed().childNodes[1]), "an unfolded past row offers Ask on its Headline");
 });
 
-// Spec #661, Q32: a Headline taken from the reply's first line is not shown again at the top of Full response.
+// Spec #661, Q32: a Headline taken from the reply's first line is not shown again at the top of Full response, in Decision mode's feed.
 const responseOf = (turn) => [...turn.querySelectorAll("details.fold")].find((fold) => fold.querySelector("summary")?.textContent === "Full response") ?? null;
 const responseText = (fold) => fold.querySelectorAll("div.response").map((div) => div.innerHTML).join("\n");
 
 test("the newest turn's Full response leaves out the first line its Headline already shows", () => {
   const reply = "Fixed the parser.\n\nThe lexer now reads tabs.";
-  const session = sessionOf({ id: "f1", turns: [ended(1, { id: "x1" }), ended(2, { id: "x2", message: "Fixed the parser." })], transcript: { ...sessionOf().transcript, responses: ["Looking at the lexer first.", reply] } });
+  const session = deciding({ id: "f1", turns: [ended(1, { id: "x1" }), ended(2, { id: "x2", message: "Fixed the parser." })], transcript: { ...sessionOf().transcript, responses: ["Looking at the lexer first.", reply] } });
   draw(session);
   const fold = responseOf(feed().childNodes[0]);
   assert.ok(fold, "the newest turn has its Full response");
@@ -455,7 +450,7 @@ test("the newest turn's Full response leaves out the first line its Headline alr
 });
 
 test("the newest turn has no Full response when its reply was only its Headline", () => {
-  const session = sessionOf({ id: "f2", turns: [ended(1, { id: "y1" }), ended(2, { id: "y2", message: "Done." })], transcript: { ...sessionOf().transcript, responses: ["Done."] } });
+  const session = deciding({ id: "f2", turns: [ended(1, { id: "y1" }), ended(2, { id: "y2", message: "Done." })], transcript: { ...sessionOf().transcript, responses: ["Done."] } });
   draw(session);
   assert.equal(responseOf(feed().childNodes[0]), null);
 });
@@ -464,7 +459,7 @@ test("an older turn's Full response, fetched on opening, leaves out the Headline
   const fetched = { 0: "Renamed the flag.\nIt reads wake_up now.", 1: "Only this." };
   replies.set("turn_reply", ({ index }) => fetched[index]);
   const turns = [ended(1, { id: "z1", message: "Renamed the flag." }), ended(2, { id: "z2", message: "Only this." }), ended(3, { id: "z3" })];
-  const session = sessionOf({ id: "f3", turns, transcript: { ...sessionOf().transcript, responses: ["Reply 3."] } });
+  const session = deciding({ id: "f3", turns, transcript: { ...sessionOf().transcript, responses: ["Reply 3."] } });
   draw(session);
   for (const row of [...feed().childNodes].slice(1)) row.querySelector("button").listeners.click?.({});
   const open = (row) => {
@@ -485,7 +480,7 @@ test("an older turn's Full response, fetched on opening, leaves out the Headline
 
 test("a stored Headline leaves Full response whole", async () => {
   replies.set("turn_summary", ({ id }) => (id === "h2" ? { summary: { summary: "x", headline: "Parser fixed.", lines: [], quiz: null } } : null));
-  const session = sessionOf({ id: "f4", turns: [ended(1, { id: "h1" }), ended(2, { id: "h2", message: "Fixed the parser." })], transcript: { ...sessionOf().transcript, responses: ["Fixed the parser.\nThe lexer reads tabs."] } });
+  const session = deciding({ id: "f4", turns: [ended(1, { id: "h1" }), ended(2, { id: "h2", message: "Fixed the parser." })], transcript: { ...sessionOf().transcript, responses: ["Fixed the parser.\nThe lexer reads tabs."] } });
   draw(session);
   await settle();
   draw(session);
@@ -522,7 +517,7 @@ test("opening Decisions scrolls it into view, smoothly unless reduced motion is 
 // Spec #661: a turn's flash runs its 1 s whatever draws come meanwhile. A draw that keeps the flashing node leaves its animation as it
 // is, so it does not jump ahead; a node drawn anew mid-flash picks the flash up where it is.
 test("a draw during a turn's flash leaves a kept node's animation alone, and a new node resumes it", () => {
-  const session = sessionOf({ id: "s9", turns: [ended(1, { id: "f1" }), ended(2, { id: "f2" })] });
+  const session = deciding({ id: "s9", turns: [ended(1, { id: "f1" }), ended(2, { id: "f2" })] });
   draw(session);
   showTurn(0);
   const row = feed().childNodes[1];
