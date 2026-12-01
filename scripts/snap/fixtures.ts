@@ -6,7 +6,7 @@
 import type { Fixture } from "./base.ts";
 import { railFixtures } from "./rail-fixtures.ts";
 import { list, withSaved } from "./fixtures-shared.ts";
-import { alerts, cutText, cutTextStill, hints, installHint, listClearLanded, listHeld, listEsc, listEscNarrow, listHints, listNarrow, listSecondLines, logDone, logFixture, logos, noticeErrors, notRecording, paletteFocus, paletteOpen, portLine, projectChevron, projectMenuScript, projectsSaved, railJumpHerdr, recording, skipLink, snapFrames, snapRealKeys, storeMoved, streamAboutFailed, streamRefused, streamRestarted, streamRetrying, toastKeys, topBarNarrow, topBarPhone, topBarSmall, whatsNewToast } from "./fixtures-page.ts";
+import { alerts, cutText, cutTextStill, hints, installHint, listClearLanded, listHeld, listEsc, listEscNarrow, listHints, listNarrow, listSecondLines, logDone, longNameDialogs, longNameDialogsPhone, permissionCommand, renameCap, logFixture, logos, noticeErrors, notRecording, paletteFocus, paletteOpen, portLine, projectChevron, projectMenuScript, projectsSaved, railJumpHerdr, recording, skipLink, snapFrames, snapRealKeys, storeMoved, streamAboutFailed, streamRefused, streamRestarted, streamRetrying, toastKeys, topBarNarrow, topBarPhone, topBarSmall, whatsNewToast } from "./fixtures-page.ts";
 import { mapBadgeList, mapBadgeSwitch, mapNowSubagents, mapBase, mapCheckout, mapDefaultNoBanner, mapNotGit, mapBriefPairLight, mapBriefSwitch, mapBroken, mapBusy, mapCalm, mapCamera, mapDotsOrder, mapDotsRetry, mapEmpty, mapFog, mapFogPlates, mapFresh, mapGlassMotion, mapGoneFocus, mapHeaderDot, mapMarkHints, mapScan, mapScanIgnore, mapScanMerge, mapScanGive, mapScanNoClaude, mapScanSwitch, mapScanZone, mapScanDissolved, mapScanDissolvedNone, mapDraftSteps, mapDrafting, mapDraftReview, mapDraftRound, mapDraftZoneSteps, mapDraftZoneFailed, mapDraftAccept, mapDraftPr, mapDraftPrMuted, mapDraftLoose, mapDraftReplace, mapDraftWrite, mapKeepCurrent, mapPendingClosed, mapPendingOpen, mapPendingSteps, mapPartKeys, mapPartRedraw, mapProjectGone, mapProjectRemoved, mapRefresher, mapPurposeWhole, mapSheetLongName, mapCaughtUp, mapCatchUpOlder, mapReview, mapScrubbed, mapSmallGaps, mapSpotlight, mapStale, mapSwitchSavesViews, mapTalksTo, mapZones, mapZoneMarks, mapZoneOpen, mapPlanLight, mapZoneSheet, mapZoneSheetNarrow, mapDiffZones } from "./fixtures-map.ts";
 import { readmeFixtures } from "./fixtures-readme.ts";
 import { readmeBriefFixtures } from "./fixtures-readme-brief.ts";
@@ -51,6 +51,11 @@ export const fixtures = {
   topBarPhone,
   topBarSmall,
   topBarNarrow,
+  // Untrusted text has a bound (#1049).
+  permissionCommand,
+  renameCap,
+  longNameDialogs,
+  longNameDialogsPhone,
   // The page's structure: the skip link (#461).
   skipLink,
   // The hints (spec #582).

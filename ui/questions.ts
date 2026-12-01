@@ -103,10 +103,9 @@ export function decisionElement(ask: Ask): HTMLElement {
   // What the call does: a command, a path or a link; otherwise its whole input.
   const detail = input.command ?? input.file_path ?? input.url ?? JSON.stringify(input);
   block.append(text("p", "Permission", "header"), text("p", `Allow ${ask.tool_name}?`, "asked"));
-  const shown = document.createElement("p");
-  shown.append(code(String(detail)));
-  if (typeof input.description === "string") shown.append(text("span", ` ${input.description}`, "description"));
-  block.append(shown);
+  // The command whole, as a block (#1049); what the agent says it is for follows on its own line.
+  block.append(code(String(detail)));
+  if (typeof input.description === "string") block.append(text("p", input.description, "description"));
   block.append(answerButtons([["Allow", decide("allow")], ["Deny", decide("deny")]]));
   return block;
 }
