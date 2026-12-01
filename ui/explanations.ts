@@ -3,7 +3,7 @@
 // worded to "you" from `docs/studio/CONTEXT.md`, at most 12 words. One page-wide setting, `explanations`, shows or hides them all.
 
 import { failure, hint, invoke, pressable, text } from "./dom.js";
-import type { FoldKey, LinkKind, Tier } from "./map-model.js";
+import type { FoldKey, LinkKind, Tier, ZoneFoldKey } from "./map-model.js";
 import { studio } from "./state.js";
 
 export const SHEET = {
@@ -37,6 +37,14 @@ export const SHEET_FOLDS = {
   holds: SHEET.holds,
   history: SHEET.history,
 } satisfies Record<FoldKey, string>;
+
+// The line on each of the zone sheet's folds (#1032), the hover of its summary.
+export const ZONE_FOLDS = {
+  parts: "Its parts, and which have changes you haven't caught up on.",
+  laws: "What must stay true on its parts and links.",
+  talks: "Its links to parts and actors outside this zone.",
+  inside: "Its links between its own parts.",
+} satisfies Record<ZoneFoldKey, string>;
 
 // The PR brief's reader (#524): a line under each step's title, by the step's kind, and under Also touched. A part catch-up plays in
 // the same reader, so a kind's line holds for a PR and a catch-up alike.
