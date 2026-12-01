@@ -2,6 +2,7 @@
 <!--
   PROTOTYPE, throwaway (branch prototype/zone-sheet-calm). Not built, not embedded, not linked from the app.
   Question: how should the zone sheet (map-zone-sheet.ts) look beside the calm part sheet of spec #1011?
+  Round 2: A won round 1 (the part sheet's twin); this round compacts its Talks to, Inside and Laws bodies three ways.
   Data: the real Server crate zone from system-map.json; the fog on its parts is made up (the bar at the bottom flips it).
   Run: open this file in a browser.
 -->
@@ -98,6 +99,27 @@
   .c details.end-row .links { padding: var(--sp-2) 0 var(--sp-4) var(--sp-4); border-inline-start: var(--mark) solid var(--edge); margin-inline-start: var(--sp-1); }
   .c .imports { font-size: var(--size-xs); color: var(--faint); }
 
+
+  /* ---- Round 2 bodies. */
+  .rows { display: flex; flex-direction: column; }
+  details.row > summary, .row-flat { list-style: none; display: grid; grid-template-columns: minmax(7.5em, auto) 1fr; column-gap: var(--sp-4); align-items: baseline; padding: var(--sp-2) var(--sp-2); margin-inline: calc(-1 * var(--sp-2)); border-radius: var(--radius-small); }
+  details.row > summary { cursor: pointer; }
+  details.row > summary::-webkit-details-marker { display: none; }
+  details.row > summary:hover { background: var(--hover); }
+  .row-key { color: var(--faint); font-size: var(--size-xs); }
+  .row-key.strong { color: var(--fg); font-size: var(--size-small); font-weight: 600; }
+  .row-val { color: var(--fg); }
+  .row-val .via { color: var(--faint); font-size: var(--size-xs); }
+  .row-val .said::after { content: " ›" / ""; color: var(--faint); }
+  details.row[open] .row-val .said::after { content: " ⌄" / ""; }
+  .why { display: flex; flex-direction: column; gap: var(--sp-3); margin: var(--sp-1) 0 var(--sp-4); padding-inline-start: var(--sp-4); border-inline-start: var(--mark) solid var(--edge); color: var(--muted); font-size: var(--size-small); line-height: 1.45; text-wrap: pretty; }
+  .why b { color: var(--fg); font-weight: 500; }
+  .sub { margin: var(--sp-3) 0 var(--sp-1); font-size: var(--size-xs); color: var(--faint); }
+  .sub:first-child { margin-top: 0; }
+  .lawgroup { display: flex; flex-direction: column; gap: var(--sp-3); }
+  .lawgroup + .lawgroup { margin-top: var(--sp-4); }
+  .lawgroup .law { line-height: 1.45; }
+
   /* The bar: not part of the design. */
   .bar { position: fixed; inset-inline: 0; bottom: var(--sp-5); margin-inline: auto; inline-size: fit-content; display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-3) var(--sp-4); border-radius: 999px; background: #ffd400; color: #111; box-shadow: 0 4px 20px rgb(0 0 0 / .4); font-size: var(--size-small); }
   .bar .btn { background: none; color: #111; padding: var(--sp-2) var(--sp-4); border-radius: 999px; }
@@ -173,63 +195,84 @@ const insideBody = `<ul class="links">${inside.map(linkRow).join("")}</ul>`;
 const lawsValue = `${laws.length} · ${laws.length} tested`;
 const talksValue = `${ends.length} · ${out.length} links`;
 
-function today() {
-  return `<section class="col cur"><h1>Today</h1><p class="note">The zone sheet as it is: the clamped bright purpose with More, and Parts, Talks to and Inside always open. Talks to alone is ${out.length} links tall.</p>
-  <div class="glass">${head()}<p class="purpose clamp">${zone.purpose}</p><button class="btn quiet more">More</button>
-  <section><h3 class="fold-title">Parts</h3>${parts.map((p) => `<div class="part-row"><button class="btn quiet">${p.name}</button><span class="caption">${p.caption}</span></div>`).join("")}</section>
-  <section><h3 class="fold-title">Talks to</h3>${endsBody()}</section>
-  <section><h3 class="fold-title">Inside</h3>${insideBody}</section></div></section>`;
-}
-
-function a() {
+// Verbs, as the zone does it: a link out of the zone, or into it.
+const verb = (l) => {
+  const outward = inZone.has(l.from);
+  if (l.kind === "import") return outward ? "Imports" : "Imported by";
+  if (l.kind === "spawn") return outward ? "Starts" : "Started by";
+  if (l.kind === "file") return outward ? "Writes for" : "Reads from";
+  if (l.kind === "http") return outward ? "Serves" : "Served by";
+  return l.kind;
+};
+const ORDER = ["Started by", "Reads from", "Serves", "Starts", "Writes for", "Imports"];
+const own = (l) => (inZone.has(l.from) ? l.from : l.to);
+const other = (l) => (inZone.has(l.from) ? l.to : l.from);
+const list = (xs) => (xs.length < 3 ? xs.join(" and ") : `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}`);
+const uniq = (xs) => [...new Set(xs)];
+const reasons = (ls) => ls.filter((l) => l.reason).map((l) => `<p style="margin:0"><b>${names[l.from]} → ${names[l.to]}</b> · ${l.reason}</p>`).join("");
+// A row: a key, a value, and when any of its links says why, it opens to the reasons.
+const row = (key, value, ls, strong = false) => {
+  const why = reasons(ls);
+  const k = `<span class="row-key${strong ? " strong" : ""}">${key}</span>`;
+  return why
+    ? `<details class="row"><summary>${k}<span class="row-val"><span class="said">${value}</span></span></summary><div class="why">${why}</div></details>`
+    : `<div class="row-flat">${k}<span class="row-val">${value}</span></div>`;
+};
+const lawsByPart = () => {
+  const on = uniq(laws.map((l) => l.on));
+  return on.map((o) => `<div class="lawgroup"><p class="sub">${o}</p><ul class="links">${laws.filter((l) => l.on === o).map((l) => `<li class="law"><span class="law-mark" role="img" aria-label="Backed by a check"></span><span>${l.text}</span></li>`).join("")}</ul></div>`).join("");
+};
+const shell = (col, title, note, talks, insideB, talksValue) => {
   const f = fogged().length;
   const partsValue = f ? `<span class="fog">${f} fogged</span> · ${parts.length}` : `${parts.length}`;
-  return `<section class="col a"><h1>A · The part sheet's twin</h1><p class="note">Name, caption, the purpose whole and muted, then folds only: Parts, Laws, Talks to, Inside, each with its count. No card and no status row: a zone owns no files. Parts opens by default; fog shows only as its count.</p>
+  return `<section class="col"><h1>${title}</h1><p class="note">${note}</p>
   <div class="glass">${head()}<p class="purpose">${zone.purpose}</p><div class="folds">
-  ${fold("a", "parts", "Parts", partsValue, partRows())}
-  ${fold("a", "laws", "Laws", lawsValue, lawsBody)}
-  ${fold("a", "talks", "Talks to", talksValue, endsBody())}
-  ${fold("a", "inside", "Inside", `${inside.length} links`, insideBody)}
+  ${fold(col, "parts", "Parts", partsValue, partRows())}
+  ${fold(col, "laws", "Laws", lawsValue, lawsByPart())}
+  ${fold(col, "talks", "Talks to", talksValue, talks)}
+  ${fold(col, "inside", "Inside", `${inside.length} links`, insideB)}
   </div></div></section>`;
+};
+
+// Round 1's A, as it was: the old bodies.
+function a() {
+  return shell("a", "Round 1 · A as it was", "For comparison: A's shell with today's bodies. Open Talks to: 19 links, one block each.", endsBody(), insideBody, talksValue);
 }
 
-function b() {
-  const f = fogged();
-  const rollup = !f.length
-    ? `<div class="rollup">All ${parts.length} parts caught up</div>`
-    : `<div class="rollup fogged"><span class="fogdot"></span><span>${f.length === 1 ? `${f[0].name} has ${FOG[fog][f[0].id]} changes` : `${f.length} of ${parts.length} parts fogged`}</span><button class="btn">${f.length === 1 ? `Open ${f[0].name}` : `Open ${[...f].sort((x, y) => FOG[fog][y.id] - FOG[fog][x.id])[0].name}`}</button></div>`;
-  return `<section class="col b"><h1>B · Parts up front</h1><p class="note">A zone's job is to hold its parts, so they lead, always shown, each saying its fog. In the card's place, one roll-up row (as Caught up on a part) that opens the most fogged part. Then the purpose, and Laws, Talks to and Inside as folds.</p>
-  <div class="glass">${head()}${rollup}${partRows()}<p class="purpose">${zone.purpose}</p><div class="folds">
-  ${fold("b", "laws", "Laws", lawsValue, lawsBody)}
-  ${fold("b", "talks", "Talks to", talksValue, endsBody())}
-  ${fold("b", "inside", "Inside", `${inside.length} links`, insideBody)}
-  </div></div></section>`;
+// 1: one row per verb. "Imports  Hook, Core, ..." reads as a sentence.
+function byVerb() {
+  const verbs = ORDER.filter((v) => out.some((l) => verb(l) === v));
+  const talks = `<div class="rows">${verbs.map((v) => { const ls = out.filter((l) => verb(l) === v); return row(v, list(uniq(ls.map((l) => names[other(l)]))), ls); }).join("")}</div>`;
+  const ins = `<div class="rows">${uniq(inside.map((l) => l.from)).map((f) => row(names[f], `imports ${list(inside.filter((l) => l.from === f).map((l) => names[l.to]))}`, [])).join("")}</div>`;
+  return shell("v", "1 · By what it does", "Talks to is six sentences, one per verb: Started by, Reads from, Serves, Starts, Writes for, Imports. A row whose links say why opens (›) to those reasons, one line each. Inside is one sentence per part.", talks, ins, `${ends.length} parts and actors`);
 }
 
-function c() {
-  const f = fogged();
-  const endRow = (e) => {
-    const said = e.links.filter((l) => l.reason);
-    const bare = e.links.filter((l) => !l.reason);
-    const kinds = [...new Set(e.links.map((l) => l.kind))].join(", ");
-    return `<details class="end-row"><summary><span class="end-name">${e.name}</span><span class="end-sum">${e.links.length} · ${kinds}</span></summary><ul class="links">${said.map(linkRow).join("")}${bare.length ? `<li class="imports">${bare.map((l) => `${names[l.from]} → ${names[l.to]}`).join(", ")} (import)</li>` : ""}</ul></details>`;
-  };
-  return `<section class="col c"><h1>C · Ends at a glance</h1><p class="note">One glance line in the status row's place, the parts as pills that open their sheets. Talks to lists each other end on one line (how many links, which kinds); an end opens to its reasons, with the bare imports in one line.</p>
-  <div class="glass">${head()}<p class="glance"><span>${parts.length} parts</span><span>${laws.length} laws, all tested</span>${f.length ? `<span class="fog">● ${f.length} fogged</span>` : `<span>caught up</span>`}</p>
-  <div class="pills">${parts.map((p) => `<button class="pill">${FOG[fog][p.id] ? `<span class="fogdot" role="img" aria-label="Fogged"></span>` : ""}${p.name}</button>`).join("")}</div>
-  <p class="purpose">${zone.purpose}</p><div class="folds">
-  ${fold("c", "talks", "Talks to", `${ends.length} ends`, `<div>${ends.map(endRow).join("")}</div>`)}
-  ${fold("c", "laws", "Laws", lawsValue, lawsBody)}
-  ${fold("c", "inside", "Inside", `${inside.length} links`, insideBody)}
-  </div></div></section>`;
+// 2: one row per other end, with the verbs in a word.
+function byEnd() {
+  const said = (e) => e.links.some((l) => l.reason);
+  const sorted = [...ends].sort((x, y) => said(y) - said(x));
+  const talks = `<div class="rows">${sorted.map((e) => row(e.name, `${uniq(e.links.map(verb)).join(" · ").toLowerCase()} <span class="via">· ${list(uniq(e.links.map((l) => names[own(l)])))}</span>`, e.links, true)).join("")}</div>`;
+  const ins = `<div class="rows">${uniq(inside.map((l) => l.from)).map((f) => row(names[f], `imports ${list(inside.filter((l) => l.from === f).map((l) => names[l.to]))}`, [], true)).join("")}</div>`;
+  return shell("e", "2 · By who it talks to", "One row per other end, its name bright, then what passes in a word or two and, faint, which of the zone's parts does it. The ends whose links say why come first and open (›) to their reasons.", talks, ins, `${ends.length} parts and actors`);
+}
+
+// 3: one block per own part: which of the zone's parts talks to what.
+function byPart() {
+  const talks = parts.map((p) => {
+    const ls = out.filter((l) => own(l) === p.id);
+    const verbs = ORDER.filter((v) => ls.some((l) => verb(l) === v));
+    return `<div><p class="sub">${p.name}</p><div class="rows">${verbs.map((v) => { const vl = ls.filter((l) => verb(l) === v); return row(v, list(uniq(vl.map((l) => names[other(l)]))), vl); }).join("")}</div></div>`;
+  }).join("");
+  const ins = `<div class="rows">${uniq(inside.map((l) => l.from)).map((f) => row(names[f], `imports ${list(inside.filter((l) => l.from === f).map((l) => names[l.to]))}`, [])).join("")}</div>`;
+  return shell("p", "3 · By its own parts", "Talks to splits by the zone's own three parts, each with its verbs as in 1. Longer than 1, but it says which part to open when a link matters.", `<div class="ends">${talks}</div>`, ins, `${ends.length} parts and actors`);
 }
 
 function render() {
-  document.getElementById("board").innerHTML = today() + a() + b() + c();
+  document.getElementById("board").innerHTML = a() + byVerb() + byEnd() + byPart();
   for (const d of document.querySelectorAll("details.fold")) d.addEventListener("toggle", () => (open[d.dataset.col + d.dataset.key] = d.open));
   for (const btn of document.querySelectorAll(".bar .btn")) btn.setAttribute("aria-pressed", String(btn.dataset.fog === fog));
 }
-open.aparts = true;
+for (const c of ["a", "v", "e", "p"]) open[c + "talks"] = true;
 for (const btn of document.querySelectorAll(".bar .btn")) btn.addEventListener("click", () => {
   fog = btn.dataset.fog;
   history.replaceState(null, "", `?fog=${fog}`);
