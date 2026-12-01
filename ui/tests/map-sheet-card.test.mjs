@@ -236,7 +236,7 @@ test("a past commit's sheet has no card", () => {
 // The zone's sheet (spec #834, ticket #842; spec #1029, ticket #1032): the part sheet's twin. Under its name and caption the purpose whole and
 // muted, then four folds with a value each: Parts, Laws, Talks to and Inside; no card, status row, tier or History fold. Engine holds Core and
 // Store; Shell is a part outside, Cloud an actor.
-const { zoneSheetCard, zoneTalks, zoneInside } = await import("../../dist/map-zone-sheet.js");
+const { zoneSheetCard } = await import("../../dist/map-zone-sheet.js");
 const { ZONE_FOLDS } = await import("../../dist/explanations.js");
 const part = (id, name) => ({ id, name, caption: `${name} caption`, purpose: "p", tier: "core", paths: [], holds: [] });
 const zoned = /** @type {any} */ ({
@@ -271,7 +271,9 @@ const zview = ({ fog = {}, entries = {}, ci = null, scrub = null, laws = zoned.d
   state: { fog, user: { tiers: {}, fog: { parts: entries } }, ci },
   doc: { ...zoned.doc, laws },
 });
-const zoneCard = (view = zoned, zone = view.doc.zones[0], shown = []) => zoneSheetCard(view, zone, { show: (p) => shown.push(p.id), close() {} });
+/** @type {(view?: any, zone?: any, shown?: string[], opened?: Set<string>, flipped?: (key: string, open: boolean) => void) => any} */
+const zoneCard = (view = zoned, zone = view.doc.zones[0], shown = [], opened = new Set(), flipped = () => {}) =>
+  zoneSheetCard(view, zone, { show: (p) => shown.push(p.id), close() {}, opened, flipped });
 const zfold = (card, key) => {
   const found = classed(card, "sheet-fold").find((each) => each.dataset.fold === key);
   assert.ok(found, `the zone's sheet has no ${key} fold`);
@@ -350,31 +352,75 @@ test("Laws: those on its parts, on links inside it and on links out of it, in th
   }
 });
 
-test("Talks to: one group per other end as drawn, every link with its parts at both ends, kind and reason", () => {
-  assert.deepEqual(
-    zoneTalks(zoned, "engine").map((t) => [t.other, t.links.map((l) => [l.link, l.first, l.second, l.kind, l.reason])]),
-    [
-      ["Shell", [["shell-core", "Shell", "Core", "import", undefined], ["core-shell", "Core", "Shell", "http", "asks for a summary"]]],
-      ["Docs", [["store-writer", "Store", "Writer", "import", undefined], ["store-notes", "Store", "Notes", "import", "keeps notes"]]],
-      ["Cloud", [["core-cloud", "Core", "Cloud", "http", undefined]]],
-    ],
-  );
-  const rows = classed(classed(zfold(zoneCard(), "talks"), "sheet-zone-end")[1], "sheet-link");
-  assert.deepEqual(rows.map((r) => r.dataset.link), ["store-writer", "store-notes"]);
-  assert.equal(classed(rows[1], "sheet-link-text")[0].text, "Store · Notes");
-  assert.equal(classed(rows[1], "sheet-link-dir")[0].text, "→");
-  assert.equal(classed(rows[1], "sheet-link-kind")[0].text, "import");
-  assert.equal(classed(rows[1], "sheet-link-reason")[0].text, "keeps notes");
+// A zone's sentence rows (spec #1029, ticket #1033), as Daniel reads them: the key (a verb, or Inside's part), the rest of the sentence,
+// whether it opens, and its reasons' lines, with the summary's hover when it opens.
+const sentences = (card, key) =>
+  classed(zfold(card, key), "sheet-sentence").map((row) => {
+    const said = [classed(row, "sheet-sentence-key")[0].text, classed(row, "sheet-sentence-ends")[0].text];
+    if (row.tag !== "details") return said;
+    assert.equal(row.getAttribute("name"), null, "no sentence is exclusive");
+    assert.equal(hintOf(kids(row)[0])?.textContent, "Why these links exist");
+    return [...said, classed(row, "sheet-sentence-reason").map((line) => line.text)];
+  });
+const linksOf = (...links) => ({ ...zview(), doc: { ...zoned.doc, links: links.map(([from, to, kind, reason], i) => ({ id: `l${i}`, from, to, ...(kind ? { kind } : {}), ...(reason ? { reason } : {}) })) } });
+
+test("Talks to: one sentence per verb, in its order, naming each other end once as drawn, opening to its reasons when its links give any", () => {
+  const rows = [
+    { name: "each verb out", links: [["core", "shell", "import"], ["core", "shell", "spawn"], ["core", "shell", "file"], ["core", "shell", "http"]], said: [["Serves", "Shell"], ["Starts", "Shell"], ["Writes for", "Shell"], ["Imports", "Shell"]], value: "4 links" },
+    { name: "each verb in", links: [["shell", "core", "import"], ["shell", "core", "spawn"], ["shell", "core", "file"], ["shell", "core", "http"]], said: [["Started by", "Shell"], ["Reads from", "Shell"], ["Imported by", "Shell"], ["Served by", "Shell"]], value: "4 links" },
+    { name: "a link with no kind reads Linked with, last", links: [["shell", "core"], ["core", "cloud", "import"]], said: [["Imports", "Cloud"], ["Linked with", "Shell"]], value: "2 links" },
+    { name: "an end in another zone is named by its zone", links: [["store", "writer", "import"]], said: [["Imports", "Docs"]], value: "1 link" },
+    { name: "a repeated end named once, in the map's link order, with commas and a last and", links: [["store", "writer", "import"], ["core", "shell", "import"], ["store", "notes", "import"], ["core", "cloud", "import"], ["store", "shell", "import"]], said: [["Imports", "Docs, Shell and Cloud"]], value: "5 links" },
+    { name: "two ends joined by and", links: [["core", "shell", "import"], ["core", "cloud", "import"]], said: [["Imports", "Shell and Cloud"]], value: "2 links" },
+    {
+      name: "a group with reasons opens to one line per such link, one without is a plain row",
+      links: [["core", "shell", "http", "asks for a summary"], ["store", "notes", "import", "keeps notes"], ["store", "writer", "import"], ["shell", "core", "import"]],
+      said: [["Serves", "Shell", ["Core → Shell · asks for a summary"]], ["Imports", "Docs", ["Store → Notes · keeps notes"]], ["Imported by", "Shell"]],
+      value: "4 links",
+    },
+    { name: "links inside the zone or elsewhere are not Talks to's", links: [["core", "store", "import"], ["notes", "writer", "import"]], said: [], value: "None", empty: "No link out of this zone" },
+    { name: "none", links: [], said: [], value: "None", empty: "No link out of this zone" },
+  ];
+  for (const { name, links, said, value, empty } of rows) {
+    const card = zoneCard(linksOf(...links));
+    assert.deepEqual(sentences(card, "talks"), said, name);
+    assert.equal(zvalue(card, "talks").text, value, name);
+    assert.deepEqual(classed(zfold(card, "talks"), "empty").map((n) => n.text), empty ? [empty] : [], name);
+  }
+  // A reason's code is code, as in the purpose; the ends are plain text, not buttons.
+  const card = zoneCard(linksOf(["core", "shell", "spawn", "runs `claude plugin` once"]));
+  assert.deepEqual(all(classed(zfold(card, "talks"), "sheet-sentence-reason")[0]).filter((n) => n.tag === "code").map((n) => n.text), ["claude plugin"]);
+  assert.deepEqual(buttons(zfold(card, "talks")), []);
+  // A sentence the sheet kept open draws open; Daniel's closing it is heard, the drawn state's own toggle is not.
+  const flips = [];
+  const kept = zoneCard(linksOf(["core", "shell", "spawn", "why"], ["shell", "core", "import", "why not"]), undefined, [], new Set(["talks:Starts"]), (key, open) => {
+    flips.push([key, open]);
+  });
+  const [starts, imported] = classed(zfold(kept, "talks"), "sheet-sentence");
+  assert.deepEqual([starts.open, imported.open], [true, false]);
+  starts.listeners.toggle();
+  starts.open = false;
+  starts.listeners.toggle();
+  assert.deepEqual(flips, [["talks:Starts", false]]);
 });
 
-test("Inside: the links between the zone's own parts, and each fold's value and empty line when a zone has none", () => {
-  assert.deepEqual(zoneInside(zoned, "engine").map((l) => l.link), ["core-store"]);
-  const row = classed(zfold(zoneCard(), "inside"), "sheet-link")[0];
-  assert.equal(row.dataset.link, "core-store");
-  assert.equal(classed(row, "law-mark").length, 0, "its law is in Laws");
-  assert.equal(classed(row, "sheet-link-reason")[0].text, "reads the state");
-  const lonely = zview();
-  lonely.doc = { ...lonely.doc, links: [] };
-  const card = zoneCard(lonely);
-  assert.deepEqual(["talks", "inside"].map((key) => [zvalue(card, key).text, classed(zfold(card, key), "empty")[0].text]), [["None", "No link out of this zone"], ["None", "No link between its parts"]]);
+test("Inside: one sentence per part and verb, its links between the zone's own parts, opening to reasons as Talks to's, with no law marks", () => {
+  const rows = [
+    {
+      name: "a group",
+      links: [["core", "store", "import", "reads the state"], ["core", "store", "file"], ["store", "core", "import"], ["core", "notes", "import"], ["core", "store", "import"]],
+      said: [["Core", "writes for Store"], ["Core", "imports Store", ["Core → Store · reads the state"]], ["Store", "imports Core"]],
+      value: "4 links",
+    },
+    { name: "none", links: [["core", "shell", "import"]], said: [], value: "None", empty: "No link between its parts" },
+  ];
+  for (const { name, links, said, value, empty } of rows) {
+    const view = linksOf(...links);
+    view.doc.laws = [{ id: "reads-once", on: "l0", backing: "trust", text: "Core reads once." }];
+    const card = zoneCard(view);
+    assert.deepEqual(sentences(card, "inside"), said, name);
+    assert.equal(zvalue(card, "inside").text, value, name);
+    assert.equal(classed(zfold(card, "inside"), "law-mark").length, 0, `${name}: its laws are in Laws`);
+    assert.deepEqual(classed(zfold(card, "inside"), "empty").map((n) => n.text), empty ? [empty] : [], name);
+  }
 });

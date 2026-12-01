@@ -348,7 +348,7 @@ test("the zone sheet's open folds are kept apart from the part sheet's: opening 
   fresh();
   const zone = { id: "z", name: "Z", caption: "c", purpose: "" };
   const zview = { ...view(), zoneOf: { store: "z" }, doc: { ...view().doc, zones: [zone] } };
-  const zoneFolds = () => classed(zoneSheetCard(zview, zone, { show() {}, close() {} }), "sheet-fold");
+  const zoneFolds = () => classed(zoneSheetCard(zview, zone, { show() {}, close() {}, opened: new Set(), flipped() {} }), "sheet-fold");
   assert.deepEqual(zoneFolds().map((f) => [f.dataset.fold, f.open]), [["parts", true], ["laws", false], ["talks", false], ["inside", false]]);
   const talks = zoneFolds().find((f) => f.dataset.fold === "talks");
   talks.open = true;
