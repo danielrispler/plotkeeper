@@ -1,0 +1,106 @@
+// The session panel's rules (spec #1019, ticket #1021): pure functions over a session's turns, with no DOM. The page's placement is
+// passed in as `lit`, so the module touches nothing of the map's drawing.
+
+import type { Subagent, Turn } from "./types.js";
+
+type Lit = Pick<Turn, "files" | "started_at" | "ended_at">;
+// The parts a turn lights by the map's placement, cut at 7 days (`turnLit`).
+export type PartsOf = (turn: Lit) => string[];
+export type Group = { lead: number; wakes: number[] };
+export type Snapshot = { shown: number[]; earlier: number[]; recent: boolean };
+type PartRow = { part: string; mark: "◆" | "●"; recent: boolean; files: string[]; line: string; made: boolean };
+export type PartRows = { rows: PartRow[]; more: number };
+
+const BACKGROUND = "a background command";
+const RECENT = 5;
+const MAX_PARTS = 3;
+
+// Markdown and path noise out of a line: links keep their text, code marks and emphasis go.
+const plain = (words: string) =>
+  words.replace(/^agent says\b:?\s*/i, "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[`*_]+/g, "").replace(/^#+\s*/, "").replace(/\s+/g, " ").trim();
+
+// A group: a turn of Daniel's and the wake-up turns after it, which fold under it. The first of `indexes` leads even as a wake-up.
+export function groupsOf(turns: Pick<Turn, "wake_up">[], indexes: number[]): Group[] {
+  const out: Group[] = [];
+  for (const i of [...indexes].sort((a, b) => a - b)) {
+    const last = out.at(-1);
+    if (turns[i]?.wake_up && last) last.wakes.push(i);
+    else out.push({ lead: i, wakes: [] });
+  }
+  return out;
+}
+
+// A wake-up's sender: its subagent's own name ("worker <name> returned", the name often several words, matched whole), else a
+// background command: no agent, or one named by its id's first 5 characters.
+export function wakeName(agents: Pick<Subagent, "id" | "name">[], turn: Pick<Turn, "prompt">): string {
+  const name = /^workers? (.+) returned$/.exec(turn.prompt)?.[1] ?? "";
+  const agent = name ? agents.find((a) => a.name === name) : undefined;
+  return agent && agent.name !== agent.id.slice(0, 5) ? agent.name : BACKGROUND;
+}
+
+// What came back, once each: named subagents (×N when one came back more than once), then the background commands counted.
+export function cameBack(agents: Pick<Subagent, "id" | "name">[], turns: Pick<Turn, "prompt">[]): string[] {
+  const named = new Map<string, number>();
+  let commands = 0;
+  for (const turn of turns) {
+    const name = wakeName(agents, turn);
+    if (name === BACKGROUND) commands++;
+    else named.set(name, (named.get(name) ?? 0) + 1);
+  }
+  return [...[...named].map(([n, k]) => (k > 1 ? `${n} ×${k}` : n)), ...(commands ? [`${commands} background command${commands === 1 ? "" : "s"}`] : [])];
+}
+
+// The snapshot of `count` turns from `seenAtSelection`: the turns since it, and the earlier ones. At 0 (never opened) the last 5 are
+// "Recent", with no read point.
+export function snapshotOf(count: number, seenAtSelection: number): Snapshot {
+  const recent = seenAtSelection <= 0;
+  const from = recent ? Math.max(0, count - RECENT) : Math.min(seenAtSelection, count);
+  const range = (a: number, b: number) => Array.from({ length: b - a }, (_, i) => a + i);
+  return { shown: range(from, count), earlier: range(0, from), recent };
+}
+
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+// The parts the whole session changed, from the map's placement file by file: those changed since the read point first, then the most
+// recent change. ◆ is a part new since the read point (never without one), else ●. Each has its files and its line: the latest
+// headline of a turn that changed it, else "N files changed: a, b, …". At most 3 rows, with the count of the rest.
+export function partRows(turns: Turn[], base: number, lit: PartsOf, headline: (index: number) => string | null): PartRows {
+  const byPart = new Map<string, { index: number; path: string }[]>();
+  turns.forEach((turn, index) => {
+    for (const file of turn.files?.files ?? [])
+      for (const part of lit({ files: { files: [file], merged: 0 }, started_at: turn.started_at, ended_at: turn.ended_at }))
+        byPart.set(part, [...(byPart.get(part) ?? []), { index, path: file.path }]);
+  });
+  const hasBase = base > 0;
+  const changedSince = (part: string) => hasBase && (byPart.get(part) ?? []).some((f) => f.index >= base);
+  const before = (part: string) => (byPart.get(part) ?? []).some((f) => f.index < base);
+  const last = (part: string) => Math.max(...(byPart.get(part) ?? []).map((f) => f.index));
+  const order = [...byPart.keys()].sort((a, b) => Number(changedSince(b)) - Number(changedSince(a)) || last(b) - last(a));
+  const rows = order.map((part): PartRow => {
+    const found = byPart.get(part) ?? [];
+    const files = [...new Set(found.map((f) => f.path))];
+    const said = [...new Set(found.map((f) => f.index))].sort((a, b) => b - a).map(headline).find((h) => h);
+    const names = files.slice(0, 2).map((p) => p.split("/").at(-1) ?? p);
+    const recent = changedSince(part);
+    return {
+      part,
+      mark: recent && !before(part) ? "◆" : "●",
+      recent,
+      files,
+      line: said ? plain(said) : `${plural(files.length, "file")} changed: ${names.join(", ")}${files.length > 2 ? ", …" : ""}`,
+      made: !said,
+    };
+  });
+  return { rows: rows.slice(0, MAX_PARTS), more: Math.max(0, rows.length - MAX_PARTS) };
+}
+
+// A group's row line, by precedence: the writer's headline; a wake-up group's "<what came back> came back" (with the parts it changed);
+// "Changed <parts> · N files"; else what Daniel asked. `made` is true for all but the writer's.
+export function rowLine(given: { headline: string | null; prompt: string; wake: boolean; back: string[]; parts: string[]; files: number }): { words: string; made: boolean } {
+  const { headline, prompt, wake, back, parts, files } = given;
+  if (headline && plain(headline)) return { words: plain(headline), made: false };
+  if (wake) return { words: `${back.join(", ")} came back${parts.length ? ` · changed ${parts.join(", ")}` : ""}`, made: true };
+  if (parts.length) return { words: `Changed ${parts.join(", ")} · ${plural(files, "file")}`, made: true };
+  const asked = plain(prompt.split("\n")[0] ?? "");
+  return { words: asked ? `You: “${asked}”` : "No changes", made: true };
+}
