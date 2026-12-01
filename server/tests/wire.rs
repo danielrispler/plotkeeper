@@ -26,10 +26,18 @@ const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 fn outline() -> studio_server::part_catch_ups::Outline {
     studio_server::part_catch_ups::Outline {
         title: "Store writes go atomic".into(),
-        steps: vec![studio_server::part_catch_ups::OutlineStep {
-            k: "Where".into(),
-            h: "The store keeps each project's map state".into(),
-        }],
+        steps: vec![
+            studio_server::part_catch_ups::OutlineStep {
+                k: "Where".into(),
+                h: "The store keeps each project's map state".into(),
+                law: None,
+            },
+            studio_server::part_catch_ups::OutlineStep {
+                k: "Must stay true".into(),
+                h: "A crash never leaves half a state file".into(),
+                law: Some("atomic-writes".into()),
+            },
+        ],
     }
 }
 
