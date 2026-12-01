@@ -41,6 +41,9 @@ import { explainedChoice, explainedLinks, explanationsOn, explainToggle, onExpla
 let open: { project: string; part: string } | null = null;
 // The zone whose sheet is open (spec #834, ticket #842), in the same place; it and a part's sheet are never both open.
 let openedZone: { project: string; zone: string } | null = null;
+// The sentences opened on that zone's sheet (spec #1029, ticket #1033), by key, kept across its draws (the server's `map-landed` draws it
+// at every stage of a write); another zone's sheet, or none, starts them closed.
+let openSentences: { project: string; zone: string; keys: Set<string> } | null = null;
 // The parts whose part catch-up the sheet offered, told once per window.
 const offered = new Set<string>();
 // The part as the live map last had it, so the sheet of a part a past commit no longer has still draws.
@@ -152,6 +155,7 @@ function drawSheet(view: MapView) {
     return drawZoneSheet(view, zone);
   }
   openedZone = null;
+  openSentences = null;
   const asked = open && open.project === view.project ? open.part : null;
   const there = asked === null ? undefined : view.doc.parts.find((each) => each.id === asked);
   if (there && !view.scrub) remembered = there;
@@ -183,7 +187,9 @@ function drawSheet(view: MapView) {
 function drawZoneSheet(view: MapView, zone: Zone) {
   const slot = view.slots.sheet;
   view.slots.canvas.querySelector(`.plate[data-id="${CSS.escape(zone.id)}"], .zone-frame[data-id="${CSS.escape(zone.id)}"]`)?.classList.add("open");
-  const card = zoneSheetCard(view, zone, { show: showPart, close: closeSheet });
+  if (openSentences?.project !== view.project || openSentences.zone !== zone.id) openSentences = { project: view.project, zone: zone.id, keys: new Set() };
+  const { keys } = openSentences;
+  const card = zoneSheetCard(view, zone, { show: showPart, close: closeSheet, opened: keys, flipped: (key, open) => (open ? keys.add(key) : keys.delete(key)) });
   showWidth(keptWidth());
   const bar = handle();
   if (bar.parentElement === slot) [...slot.children].forEach((child) => child !== bar && child.remove());
