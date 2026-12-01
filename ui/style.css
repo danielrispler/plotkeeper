@@ -774,7 +774,7 @@ h1 { margin: 0 0 var(--sp-4); }
 .since-turn.live .since-n { color: var(--fg); }
 .since-h.made { font-style: italic; }
 .since-turn.open .since-h { -webkit-line-clamp: unset; line-clamp: none; }
-/* ▶ play (#1026): ‹ 2/4 › ■ in the header, and the row being played in the selected row's fill with a mark at its start; forced colours,
+/* ▶ replay (#1026): ‹ 2/4 › ■ in the header, and the row being replayed in the selected row's fill with a mark at its start; forced colours,
    which drop the mark's box-shadow, get an outline in the system's highlight. */
 .since-replayer { display: inline-flex; align-items: center; gap: var(--sp-1); }
 .replay-at { min-width: 4ch; color: var(--muted); font: var(--size-xs) var(--mono); font-variant-numeric: tabular-nums; text-align: center; }
