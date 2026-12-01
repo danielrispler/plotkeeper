@@ -572,6 +572,15 @@ export const mapPanelLightDismiss = (): Fixture => ({
       await __snapKey("Escape");
       await wait(150);
       if (!panelOpen()) log("snap:fail Esc on the badge's list closed the panel");
+      // A press in the panel whose node a redraw replaces before the release (a live update) is still a press in the panel: where it began
+      // decides, not what is left of it at the release.
+      const gone = document.getElementById("panel-body").appendChild(document.createElement("span"));
+      const at = { bubbles: true, clientX: edge - 20, clientY: 200, button: 0 };
+      gone.dispatchEvent(new PointerEvent("pointerdown", at));
+      gone.remove();
+      document.dispatchEvent(new PointerEvent("pointerup", at));
+      await wait(150);
+      if (!panelOpen()) log("snap:fail a press in the panel whose node was redrawn before its release closed the panel");
       await __snapClick(spot);
       await wait(300);
       if (panelOpen()) log("snap:fail a click on the empty map left the panel open");

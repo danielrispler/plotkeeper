@@ -150,11 +150,14 @@ export function startPanel(given: PanelDeps) {
   element("map-panel").prepend(close);
   // A click outside the panel closes it (light dismiss), read where the press began and how far it went before its release, as the map's
   // own click is (`map.ts`), so a drag of the map keeps it (spec #1035); the click that lands on a session's row or a part still does its
-  // own work.
-  let press: { target: Element | null; x: number; y: number; far: number } | null = null;
+  // own work. Where it began is the pressed node and its ancestors as they were at the press: a redraw before the release (a live update)
+  // takes the node out of the page, and it would match nothing then.
+  let press: { within: Element[]; x: number; y: number; far: number } | null = null;
   const went = (event: PointerEvent) => (press ? Math.max(press.far, Math.hypot(event.clientX - press.x, event.clientY - press.y)) : 0);
   document.addEventListener("pointerdown", (event) => {
-    press = { target: event.target instanceof Element ? event.target : null, x: event.clientX, y: event.clientY, far: 0 };
+    const within: Element[] = [];
+    for (let node = event.target instanceof Element ? event.target : null; node; node = node.parentElement) within.push(node);
+    press = { within, x: event.clientX, y: event.clientY, far: 0 };
   });
   document.addEventListener("pointermove", (event) => {
     if (press) press.far = went(event);
@@ -166,7 +169,7 @@ export function startPanel(given: PanelDeps) {
     const began = press;
     const moved = went(event);
     press = null;
-    if (began && pressClosesPanel(panelShown(), (selector) => began.target?.closest(selector) != null, moved)) closePanel();
+    if (began && pressClosesPanel(panelShown(), (selector) => began.within.some((node) => node.matches(selector)), moved)) closePanel();
   });
   // A redraw of the map draws its badges again: the open session stays spotlit.
   onDraw(() => openAgents(panelSession(panelShown())));
