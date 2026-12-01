@@ -495,13 +495,20 @@ export function holdList(held: boolean) {
 /** The listed sessions in the order the list shows them, held or not, for the keys that step through them. */
 export const listOrder = (): Session[] => shownGroups.flatMap((group) => group.states.flatMap(({ sessions }) => sessions));
 
-// What the list's Try again runs while the sessions' read failed, else null.
-let unreadAgain: (() => void) | null = null;
+// The sessions as the list has them: not read yet, read (by the first read or the stream), or a first read that failed, with the Try again
+// that reads them again. Only a list that was read can say it has none.
+let listRead: "waiting" | "read" | (() => void) = "waiting";
 
-/** The sessions' read failed (`again` re-reads them) or went well (null), and the list says which. */
+/**
+ * The sessions arrived (null), by a read or the stream, or their read failed (`again` reads them again): the list says so, unless it has
+ * its sessions already (spec #1035, story 33). An arrival is drawn by the `showSessions` that follows it.
+ */
 export function listUnread(again: (() => void) | null) {
-  unreadAgain = again;
-  drawSidebar();
+  if (again === null) listRead = "read";
+  else if (listRead !== "read") {
+    listRead = again;
+    drawSidebar();
+  }
 }
 
 /**
@@ -513,8 +520,9 @@ export function drawSidebar() {
   const groups = projectGroups(studio.listed, studio.projects, landedClear.hidden);
   shownGroups = holding ? holdGroups(shownGroups, groups) : groups;
   if (!holding) knownAgents = new Set(studio.listed.flatMap((session) => session.agents.map((agent) => rowKey(session, agent.id))));
-  // A first read that failed says so, with Try again, above what is there; no session and no saved project says so in one line (spec #1035).
-  const line = unreadAgain ? statusLine("error", "The sessions could not be read.", unreadAgain) : shownGroups.length ? null : statusLine("empty", "No sessions");
+  // A first read that failed says so, with Try again, above what is there; no session and no saved project, once read, says so in one line
+  // (spec #1035).
+  const line = typeof listRead === "function" ? statusLine("error", "The sessions could not be read.", listRead) : listRead === "read" && !shownGroups.length ? statusLine("empty", "No sessions") : null;
   patch(element("groups"), [...(line ? [keyed(line, "status")] : []), ...shownGroups.map(projectNode)]);
   patch(element("history-link"), [...historyLink(studio.listed), ...clearLanded(landedToClear(studio.listed, landedClear.hidden))]);
 }

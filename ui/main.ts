@@ -376,6 +376,7 @@ element("remove-project").addEventListener("click", () => {
 });
 
 const showList = (sessions: Session[]) => {
+  listUnread(null);
   showSessions(sessions);
   showToast();
 };
@@ -462,10 +463,7 @@ startWatching(() => showView(studio.selection));
 // alone opens its panel and map, as it alone shows What's new and the store notice: a re-read leaves the view where Daniel left it.
 function readSessions(): Promise<void> {
   return invoke("sessions")
-    .then((listed) => {
-      listUnread(null);
-      showList(listed);
-    })
+    .then(showList)
     .catch((e: unknown) => {
       failure("sessions")(e);
       listUnread(() => void readSessions());
