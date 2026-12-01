@@ -1570,6 +1570,40 @@ export const panelWhy = (): Fixture =>
     ask_anchor: "Turn 5's `cargo test` failed in a worktree that had no build of its own, so the worker moved how a check finds its target into the shell's runner.",
   });
 
+/**
+ * ▶ play at 2/4 (#1026): with turn 9 changing Hook too, four since rows changed parts (4, 5, 8 and 9). ▶ starts at the oldest, › steps to
+ * turn 5's row, highlighted in place while the list keeps its newest-first order, and the map lights the parts its group changed, Core
+ * and Shell; → and ← step through the window's keys, and the shot is at 2/4.
+ */
+export const panelPlay = (): Fixture => {
+  const turns = panelTurns().map((t, i, all) => (i === all.length - 1 ? panelTurn(5, t.prompt, ["hook/src/main.rs"]) : t));
+  return sessionPanel(panelSession({ turns }), `
+      const start = panelNode.querySelector(".since-play");
+      if (!start?.checkVisibility()) return log("snap:fail no ▶ with four steps");
+      start.click();
+      await wait(200);
+      if (texts(".play-n").join() !== "1/4") log("snap:fail play starts at " + texts(".play-n"));
+      document.querySelector("#session-panel .play-next").click();
+      await wait(200);
+      const key = (k) => window.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true }));
+      key("ArrowRight");
+      key("ArrowLeft");
+      await wait(200);
+      const panelNow = document.getElementById("session-panel");
+      const at = [...panelNow.querySelectorAll(".play-n")].map((n) => n.textContent).join();
+      if (panelNow.querySelector(".play-at")?.textContent !== "2/4Step 2 of 4") log("snap:fail the step's status says " + panelNow.querySelector(".play-at")?.textContent);
+      if (at !== "2/4") log("snap:fail play is at " + at);
+      const played = [...panelNow.querySelectorAll(".since-turn.played")].map((row) => row.dataset.turn).join();
+      if (played !== "4") log("snap:fail the played row is " + played);
+      if (panelNow.querySelector(".since-turn.played .since-line")?.getAttribute("aria-current") !== "step") log("snap:fail the played row is not the current step");
+      const order = [...panelNow.querySelectorAll(".since-turns:not(.earlier) .since-n")].map((n) => n.textContent).join();
+      if (order !== "9,8,5,4") log("snap:fail the rows moved: " + order);
+      const lit = [...document.querySelectorAll("#map .plate.turn-lit")].map((p) => p.dataset.id).sort().join();
+      if (lit !== "core,shell") log("snap:fail step 2 lights " + JSON.stringify(lit));
+      for (const name of ["play-back", "play-next", "play-stop"]) if (!panelNow.querySelector("." + name)?.checkVisibility()) log("snap:fail no " + name);
+      if (panelNow.querySelector(".since-play")) log("snap:fail ▶ shows while playing");`);
+};
+
 /** An agent with no turn trees (#1023): the timeline only, with no part rows, ◆, why? or Show on map. */
 export const panelNoTrees = (): Fixture => {
   const agy = { ...panelSession().capabilities, agent: "agy", turn_trees: false };

@@ -3,12 +3,18 @@
 // map; the timeline is one row per group of turns since the read point, newest first, each opening in place to a compact detail, then
 // the earlier turns, grouped the same way. Hover tints a row and lights its parts on the map, and never inserts content. The snapshot's
 // base is kept for the panel's life, so a redraw never recomputes it: a new turn is added at the top, and nothing shown loses its ◆ until
-// Daniel leaves. An agent that reports no turn trees has no part rows, ◆, `why?` or Show on map.
+// Daniel leaves. An agent that reports no turn trees has no part rows, ◆, `why?`, Show on map or ▶ play.
+//
+// ▶ play (#1026) steps the map through the since rows that changed parts, oldest first, with the turn lighting (#560), not the PR brief
+// player: each step holds its group's light and pans its parts clear of the panel. Its steps are fixed at the press, its controls sit in
+// the "since you looked" header and ← → step only while it is on. Esc stops it through its own layer (`play`, before `panel`), and so does
+// leaving the session. Reaching the last step sends `see_session`; Stop leaves the read point where it was.
 
 import { askAnchor, whyAnswer } from "./ask.js";
-import { age, code, cut, failure as failed, hint, invoke, keyed, pressable, stamp, text } from "./dom.js";
+import { age, code, cut, failure as failed, glyphOnly, hint, invoke, isUnavailable, keyed, pressable, stamp, text, unseenWords } from "./dom.js";
+import { registerLayer } from "./map.js";
 import { shortPaths } from "./paths.js";
-import { cameBack, groupsOf, partAnchor, partRows, rowLine, snapshotOf, type Group, type PartAnchor, type PartRows, type PartsOf } from "./session-panel-model.js";
+import { cameBack, groupLit, groupsOf, partAnchor, partRows, playSteps, rowLine, snapshotOf, type Group, type PartAnchor, type PartRows, type PartsOf, type PlayStep } from "./session-panel-model.js";
 import { stateLabels, type PartLine, type Session, type Subagent, type SummaryLine, type Turn, type TurnFile } from "./types.js";
 
 type Lit = Pick<Turn, "files" | "started_at" | "ended_at">;
@@ -31,6 +37,8 @@ export type PanelInput = {
   lights: (node: HTMLElement, lit: Lit) => void;
   // Pans `lit`'s parts clear of the panel.
   reveal: (lit: Lit) => void;
+  // Lights `lit`'s parts while no row is hovered, or none with null: ▶ play's step.
+  hold: (lit: Lit | null) => void;
   // Opens subagent `agent`'s own view.
   select: (agent: string) => void;
   // The card's last rows, such as "PR brief ready".
@@ -46,10 +54,66 @@ export type PanelInput = {
 type Held = { session: string; base: number; purpose: boolean; why: PartAnchor | null; earlier: boolean; rows: Set<number> };
 let held: Held | null = null;
 
-/** Daniel selected a session, or none: the next draw takes the snapshot's base from the selection again, with nothing open. */
+/** Daniel selected a session, or none: the next draw takes the snapshot's base from the selection again, with nothing open, and play stops. */
 export function forgetPanel() {
   held = null;
+  stopPlay(false);
 }
+
+// ---- ▶ play
+
+// The play on, for `session`: its steps as they were at the press, the step on the map, whether the last was reached (and `see_session`
+// sent), and the draw's `hold` and `redraw`, the latest draw's.
+type Play = { session: string; steps: PlayStep[]; at: number; ended: boolean; input: Pick<PanelInput, "hold" | "reveal" | "redraw"> };
+let play: Play | null = null;
+
+function startPlay(input: PanelInput, steps: PlayStep[]) {
+  stopPlay(false);
+  play = { session: input.session.id, steps, at: -1, ended: false, input };
+  window.addEventListener("keydown", playKey);
+  stepTo(0);
+}
+
+// Step `at`, held between the first and the last: its group's light held and its parts revealed. The last step sends `see_session` once.
+function stepTo(at: number) {
+  if (!play) return;
+  const next = Math.max(0, Math.min(play.steps.length - 1, at));
+  const step = play.steps[next];
+  if (next === play.at || !step) return;
+  play.at = next;
+  play.input.hold(step.lit);
+  play.input.reveal(step.lit);
+  if (next === play.steps.length - 1 && !play.ended) {
+    play.ended = true;
+    invoke("see_session", { id: play.session }).catch(failed("see_session"));
+  }
+  play.input.redraw();
+}
+
+/** Play stops: Stop, Esc, or Daniel leaving the session or its panel. Its keys unbind, its light goes and the read point stays. */
+export function stopPlay(redraw = true) {
+  if (!play) return;
+  const { input } = play;
+  play = null;
+  window.removeEventListener("keydown", playKey);
+  input.hold(null);
+  if (redraw) input.redraw();
+}
+
+// ← → while play is on, unless a field or a control of its own takes the arrows (a text field, the sheet's resize handle).
+function playKey(event: KeyboardEvent) {
+  const by = event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0;
+  if (!play || by === 0 || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  const target = event.target as HTMLElement | null;
+  if (target?.isContentEditable || target?.matches?.("input, textarea, select") === true) return;
+  event.preventDefault();
+  stepTo(play.at + by);
+}
+
+registerLayer("play", { open: () => play !== null, close: () => stopPlay() });
+
+// The press's button left with the draw (▶ for the player, ■ for ▶): the focus goes to the control that took its place.
+const focusOn = (selector: string) => document.getElementById("session-panel")?.querySelector<HTMLElement>(selector)?.focus();
 
 function heldFor(session: Pick<Session, "id" | "seen" | "seen_at_selection">): Held {
   if (held?.session !== session.id) held = { session: session.id, base: session.seen_at_selection ?? session.seen, purpose: false, why: null, earlier: false, rows: new Set() };
@@ -111,6 +175,8 @@ export function panelElement(input: PanelInput): HTMLElement {
   const { session } = input;
   const kept = heldFor(session);
   const snapshot = snapshotOf(session.turns.length, kept.base);
+  if (play && play.session !== session.id) stopPlay(false);
+  if (play) play.input = input;
   const node = keyed(document.createElement("section"), `session-panel ${session.id}`);
   node.id = "session-panel";
   node.className = "session-panel";
@@ -262,7 +328,7 @@ function timeline(input: PanelInput, kept: Held, snapshot: ReturnType<typeof sna
   const { session } = input;
   const groups = groupsOf(session.turns, snapshot.shown);
   const head = text("div", "", "since-head");
-  head.append(text("h3", snapshot.recent ? "Recent" : `Since you looked · ${groups.length}`, "since-lead"));
+  head.append(text("h3", snapshot.recent ? "Recent" : `Since you looked · ${groups.length}`, "since-lead"), ...playControls(input, snapshot.shown));
   const nodes: HTMLElement[] = [head];
   if (groups.length) nodes.push(rowsOf(input, kept, groups, "since-turns"));
   else if (!snapshot.recent) nodes.push(text("p", "Nothing new since you looked", "since-nothing"));
@@ -279,6 +345,49 @@ function timeline(input: PanelInput, kept: Held, snapshot: ReturnType<typeof sna
     if (kept.earlier) nodes.push(rowsOf(input, kept, earlier, "since-turns earlier"));
   }
   return nodes;
+}
+
+// ▶ while there are 2 steps or more, read at the draw and keyed by them, so a press starts with the steps on screen; while play is on,
+// `‹ 2/4 › ■`. ‹ and › are unavailable at the ends, and still focusable.
+function playControls(input: PanelInput, shown: number[]): HTMLElement[] {
+  const { session } = input;
+  if (play?.session === session.id) {
+    const { at, steps } = play;
+    const group = text("div", "", "since-player");
+    group.setAttribute("role", "group");
+    group.setAttribute("aria-label", "Play");
+    const control = (name: string, glyph: string, words: string, act: () => void, off = false) => {
+      const button = keyed(pressable(text("button", "", `${name} quiet small`), null, () => {
+        if (!isUnavailable(button)) act();
+      }), `${name} ${session.id}`);
+      button.append(glyphOnly(glyph));
+      button.setAttribute("aria-label", words);
+      if (off) button.setAttribute("aria-disabled", "true");
+      return hint(button, words, "end");
+    };
+    // "2/4" for the eye; a status says "Step 2 of 4" as a step changes it.
+    const where = text("span", "", "play-at");
+    where.setAttribute("role", "status");
+    where.append(glyphOnly(`${at + 1}/${steps.length}`, "play-n"), unseenWords(`Step ${at + 1} of ${steps.length}`));
+    group.append(
+      control("play-back", "‹", "Previous step (←)", () => stepTo((play?.at ?? 0) - 1), at === 0),
+      where,
+      control("play-next", "›", "Next step (→)", () => stepTo((play?.at ?? 0) + 1), at === steps.length - 1),
+      control("play-stop", "■", "Stop playing (Esc)", () => {
+        stopPlay();
+        focusOn(".since-play");
+      }),
+    );
+    return [group];
+  }
+  const steps = session.capabilities.turn_trees ? playSteps(session.turns, shown, input.lit) : [];
+  if (!steps.length) return [];
+  const start = keyed(pressable(text("button", "", "since-play quiet small"), null, () => {
+    startPlay(input, steps);
+    focusOn(".play-next");
+  }), `since-play ${session.id} ${stamp(JSON.stringify(steps))}`);
+  start.append(glyphOnly("▶ "), "play");
+  return [hint(start, `Step the map through the ${steps.length} turns that changed parts, oldest first; ← → step, Esc stops`, "end")];
 }
 
 function rowsOf(input: PanelInput, kept: Held, groups: Group[], className: string): HTMLElement {
@@ -303,8 +412,8 @@ function row(input: PanelInput, kept: Held, group: Group): HTMLElement {
   const lead = turns[0] as Turn;
   const last = turns.at(-1) as Turn;
   const live = session.state === "running" && members.includes(session.turns.length - 1) && last.ended_at === null;
-  const files = turns.flatMap((turn) => turn.files?.files ?? []);
-  const lit: Lit = { files: { files, merged: 0 }, started_at: lead.started_at, ended_at: last.ended_at };
+  const lit = groupLit(session.turns, group);
+  const files = lit.files?.files ?? [];
   const parts = session.capabilities.turn_trees ? input.lit(lit) : [];
   const said = input.read(group.lead);
   const back = cameBack(session.agents, lead.wake_up ? turns : []);
@@ -313,9 +422,10 @@ function row(input: PanelInput, kept: Held, group: Group): HTMLElement {
     : rowLine({ headline: said.headline, prompt: lead.prompt, wake: lead.wake_up === true, back, parts: parts.map(input.name), files: new Set(files.map((f) => f.path)).size });
   const failed = failedIn(turns).length;
   const open = kept.rows.has(group.lead);
+  const playing = play?.session === session.id && play.steps[play.at]?.lead === group.lead;
   const stamped = stamp(JSON.stringify([members, turns.map((turn) => [turn.files, turn.ended_at]), line, failed, live]));
   const item = keyed(document.createElement("li"), `since-turn ${session.id} ${group.lead} ${stamped}`);
-  item.className = `since-turn${live ? " live" : ""}${open ? " open" : ""}${input.flash !== null && members.includes(input.flash) ? " flash" : ""}`;
+  item.className = `since-turn${live ? " live" : ""}${open ? " open" : ""}${playing ? " played" : ""}${input.flash !== null && members.includes(input.flash) ? " flash" : ""}`;
   item.dataset.turn = String(group.lead);
   const button = keyed(pressable(text("button", "", "since-line"), null, () =>
     change(session.id, input.redraw, (now) => {
@@ -323,6 +433,7 @@ function row(input: PanelInput, kept: Held, group: Group): HTMLElement {
     }),
   ), `since-line ${session.id} ${group.lead}`);
   button.setAttribute("aria-expanded", String(open));
+  if (playing) button.setAttribute("aria-current", "step");
   button.append(text("span", String(group.lead + 1), "since-n"), text("span", line.words, `since-h${line.made ? " made" : ""}`));
   if (failed) button.append(failure("span", `${failed} failed`));
   item.append(hint(button, open ? "Hide this turn's detail" : "Show what was asked, said and changed in this turn", "end"));
