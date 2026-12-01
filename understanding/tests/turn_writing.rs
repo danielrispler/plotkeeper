@@ -341,7 +341,8 @@ struct SummaryCase {
 
 /// Spec #1019 (Q19 and Q36), ticket #1022: every turn that changed files gets a written summary, which the timeline
 /// row shows as its headline, and a turn whose reply is long or asks Daniel still gets one (#347), as today. A turn
-/// whose files never reached the writer, and any turn with summaries off, gets none.
+/// whose files never reached the writer gets none. With summaries off nothing changed from before: a turn that only
+/// changed files gets none, and a wanted one is still handed to the writer, whose own switch decides.
 #[test]
 fn a_turn_gets_a_summary_when_it_is_wanted_or_it_changed_files() {
     let rows = [
@@ -384,6 +385,16 @@ fn a_turn_gets_a_summary_when_it_is_wanted_or_it_changed_files() {
             summaries_off: true,
             written: false,
             wanted: false,
+        },
+        SummaryCase {
+            case: "summaries off, a turn the writer is wanted for",
+            prompt: "Explain the build",
+            reply: long_reply(),
+            files: &["a.rs"],
+            end_trees: true,
+            summaries_off: true,
+            written: true,
+            wanted: true,
         },
     ];
     for row in rows {
