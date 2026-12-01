@@ -27,11 +27,11 @@ import { setCards, studio } from "./state.js";
 import { jump, jumpLabel } from "./jump.js";
 import { keysOf, titled } from "./keys.js";
 import { currentMap, nameIn } from "./map.js";
-import { lightTurn, revealTurn, turnLit } from "./map-agents.js";
+import { holdTurn, lightTurn, revealTurn, turnLit } from "./map-agents.js";
 import { OLD_TURN, oldTurn } from "./map-live.js";
 import { refreshHere } from "./map-sheet.js";
 import { watchSeen } from "./seen.js";
-import { askPartLines, forgetPanel, panelElement, unfoldTurn } from "./session-panel.js";
+import { askPartLines, forgetPanel, panelElement, stopPlay, unfoldTurn } from "./session-panel.js";
 import { stretches, tipStore, tipText } from "./tips.js";
 import {
   askKind,
@@ -888,6 +888,8 @@ export function drawFeed() {
   const context = own && hold.mode === "context";
   element("view").toggleAttribute("data-session-panel", context);
   const now = drawNow(session, latest, context);
+  // Play lives in the panel: the panel gone (Decision mode, a subagent's view) stops it.
+  if (!context) stopPlay(false);
   patch(element("context-slot"), context ? [panelOf(selected.session)] : []);
   patch(element("feed"), context ? [] : blocks.map((block, i) => turnElement(session, block, own && i === 0 && block.index !== null ? now : null)));
   unlightGone();
@@ -941,6 +943,7 @@ function panelOf(session: Session): HTMLElement {
     name: (part) => nameIn(currentMap(), part),
     lights: lightsTurn,
     reveal: revealTurn,
+    hold: holdTurn,
     select: (agent) => void select(session.id, agent),
     foot: brief ? [brief] : [],
     flash: flashed && flashed.session === session.id && flashed.until > Date.now() ? flashed.index : null,

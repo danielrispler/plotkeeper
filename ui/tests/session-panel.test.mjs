@@ -2,7 +2,7 @@
 // Run: `npm test`.
 import { mock, test } from "node:test";
 import assert from "node:assert/strict";
-import { cameBack, groupsOf, partAnchor, partRows, rowLine, snapshotOf, wakeName } from "../../dist/session-panel-model.js";
+import { cameBack, groupsOf, partAnchor, partRows, playSteps, rowLine, snapshotOf, wakeName } from "../../dist/session-panel-model.js";
 
 /** @param {any[][]} table */
 const rows = (table) => table;
@@ -110,6 +110,25 @@ test("a part's [why?] anchor covers its turns from the first to the last that ch
   assert.deepEqual(after.ui, before.ui, "a part the later turn left alone keeps its anchor");
 });
 
+test("play's steps: the shown groups whose last turn ended and that changed parts, oldest first, each lighting its whole group; none under 2", () => {
+  const open = (t) => ({ ...t, ended_at: null });
+  const wakeOf = (n, paths) => turn(n, paths, { wake_up: true, prompt: "worker bv498 returned" });
+  const turns = [turn(0, ["core/a.rs"]), turn(1, null), wakeOf(2, ["ui/x.ts"]), turn(3, ["docs/d.md"]), turn(4, null), turn(5, ["core/b.rs"]), wakeOf(6, null), open(turn(7, ["server/s.rs"]))];
+  const leads = (shown, all = turns) => playSteps(all, shown, lit).map((step) => [step.lead, step.lit.files.files.map((f) => f.path)]);
+  for (const [name, shown, want] of rows([
+    // 1 changed no files itself, but its wake-up 2 did: the group plays its whole set. 4 changed none; 7 hasn't ended.
+    ["the shown groups with parts, oldest first", [0, 1, 2, 3, 4, 5, 6, 7], [[0, ["core/a.rs"]], [1, ["ui/x.ts"]], [3, ["docs/d.md"]], [5, ["core/b.rs"]]]],
+    ["only the shown ones", [3, 4, 5, 6, 7], [[3, ["docs/d.md"]], [5, ["core/b.rs"]]]],
+    ["one playable step is no play", [4, 5, 6, 7], []],
+    ["none", [], []],
+  ])) assert.deepEqual(leads(shown), want, name);
+  // A group whose wake-up still runs has not ended.
+  assert.deepEqual(leads([3, 4, 5, 6], [...turns.slice(0, 6), open(wakeOf(6, null))]), [], "5's wake-up runs");
+  // A turn past the 7-day cut lights no part, so it is no step.
+  const old = (t) => ({ ...t, started_at: NOW - 8 * DAY, ended_at: NOW - 8 * DAY });
+  assert.deepEqual(leads([0, 3, 5], [old(turns[0]), ...turns.slice(1)]), [[3, ["docs/d.md"]], [5, ["core/b.rs"]]]);
+});
+
 test("the row line: headline, a wake-up's came back, Changed parts, then the prompt, the last made", () => {
   const base = { headline: null, prompt: "Fix\nmore", wake: false, back: [], parts: [], files: 0 };
   for (const [given, want] of rows([
@@ -139,8 +158,16 @@ globalThis.document = fakeDocument(
 globalThis.marked = createRequire(import.meta.url)("marked");
 /** @type {Record<string, (args: any) => unknown>} */
 const replies = {};
+// The window's listeners by event, so a test can count play's key handler and press keys through it.
+/** @type {Record<string, Function[]>} */
+const on = {};
 globalThis.window = /** @type {any} */ ({
-  addEventListener() {},
+  addEventListener(type, run) {
+    on[type] = [...(on[type] ?? []), run];
+  },
+  removeEventListener(type, run) {
+    on[type] = (on[type] ?? []).filter((one) => one !== run);
+  },
   dispatchEvent() {},
   __TAURI__: {
     core: { invoke: (command, args) => Promise.resolve(replies[command]?.(args) ?? null) },
@@ -259,4 +286,115 @@ test("[why?] asks once per anchor and keeps its answer in page memory; a later t
   /** @type {any} */ (failed.querySelector(".why-retry")).click();
   await later();
   assert.match(said(failed), /Now it answers\./);
+});
+
+// ---- ▶ play (ticket #1026): the panel drawn on its own, its map calls recorded: `hold` is the step's light, `reveal` its pan.
+const { forgetPanel, panelElement } = await import("../../dist/session-panel.js");
+const { mapEscape, registerLayer } = await import("../../dist/map.js");
+const keys = () => (on.keydown ?? []).length;
+const press = (key, target = {}) => {
+  const event = { key, target, defaultPrevented: false, altKey: false, ctrlKey: false, metaKey: false, shiftKey: false, preventDefault() {
+    event.defaultPrevented = true;
+  } };
+  for (const run of [...(on.keydown ?? [])]) run(event);
+};
+// Turns 3 to 7 since the read point: 3, 5, 6 and 7 changed parts, 4 none.
+const played = () => sessionOf({ id: "y1", resume_id: "y1", seen: 2, seen_at_selection: 2, turns: [turn(0, ["core/a.rs"]), turn(1, ["ui/x.ts"]), turn(2, ["core/b.rs"]), turn(3, null), turn(4, ["ui/y.ts"]), turn(5, ["docs/d.md"]), turn(6, ["server/s.rs"])] });
+const player = (first) => {
+  const out = { node: /** @type {any} */ (null), held: /** @type {any[]} */ ([]), revealed: /** @type {any[]} */ ([]), session: first };
+  const input = () => ({
+    session: out.session, read: () => ({ headline: null, body: [] }), purpose: "Play", opened: [], up: { questions: null, open() {} }, lit, name: (part) => part,
+    lights() {}, reveal: (l) => out.revealed.push(l.files.files.map((f) => f.path)), hold: (l) => out.held.push(l?.files.files.map((f) => f.path) ?? null),
+    select() {}, foot: [], flash: null, redraw: () => {
+      out.node = panelElement(input());
+    }, now: NOW,
+  });
+  out.draw = (session = out.session) => {
+    out.session = session;
+    out.node = panelElement(input());
+  };
+  out.draw();
+  out.button = (name) => out.node.querySelector(`.${name}`);
+  out.at = () => out.node.querySelector(".play-n")?.text ?? null;
+  out.row = () => out.node.querySelectorAll(".since-turn.played").map((row) => row.dataset.turn);
+  return out;
+};
+
+test("▶ play steps the map through the since rows that changed parts, oldest first; a new turn leaves the steps; the last step sends see_session, Stop doesn't", async () => {
+  /** @type {string[]} */
+  const seen = [];
+  replies.see_session = ({ id }) => void seen.push(id);
+  forgetPanel();
+  // Under 2 steps there is no ▶: the session with only turn 7 since.
+  assert.equal(player(sessionOf({ id: "y0", resume_id: "y0", seen: 6, seen_at_selection: 6, turns: played().turns })).button("since-play"), null, "one step, no ▶");
+  forgetPanel();
+  const p = player(played());
+  assert.equal(p.at(), null);
+  assert.ok(p.button("since-play"), "four steps show ▶");
+  p.button("since-play").click();
+  assert.equal(p.at(), "1/4");
+  assert.deepEqual(p.row(), ["2"], "the oldest playable row is highlighted");
+  assert.deepEqual(p.node.querySelector(".since-turns").querySelectorAll(".since-n").map((n) => n.text), ["7", "6", "5", "4", "3"], "the list keeps its newest-first order");
+  assert.deepEqual([p.held.at(-1), p.revealed.at(-1)], [["core/b.rs"], ["core/b.rs"]], "the step lights and reveals its files");
+  // A new turn with parts arrives: the steps stay the four of the press.
+  p.draw({ ...p.session, turns: [...p.session.turns, turn(7, ["hook/h.rs"])] });
+  p.button("play-next").click();
+  assert.deepEqual([p.at(), p.row()], ["2/4", ["4"]]);
+  p.button("play-next").click();
+  assert.deepEqual(seen, [], "not yet at the last step");
+  p.button("play-next").click();
+  assert.deepEqual([p.at(), p.row(), p.held.at(-1)], ["4/4", ["6"], ["server/s.rs"]]);
+  await later();
+  assert.deepEqual(seen, ["y1"], "the last step is read");
+  p.button("play-next").click();
+  assert.equal(p.at(), "4/4", "› at the last step does nothing");
+  p.button("play-back").click();
+  p.button("play-next").click();
+  await later();
+  assert.deepEqual(seen, ["y1"], "sent once a play");
+  p.button("play-stop").click();
+  assert.deepEqual([p.at(), p.row(), p.held.at(-1)], [null, [], null], "Stop clears the step's light");
+  // Stop before the last step leaves the read point.
+  p.button("since-play").click();
+  p.button("play-next").click();
+  p.button("play-stop").click();
+  await later();
+  assert.deepEqual(seen, ["y1"], "Stop sends nothing");
+  delete replies.see_session;
+});
+
+test("← → step only while play is on and its key handler outlives redraws; Esc stops play before it closes the panel, and leaving the session unbinds the keys", () => {
+  forgetPanel();
+  const before = keys();
+  const p = player(played());
+  press("ArrowRight");
+  assert.equal(p.at(), null, "→ does nothing while play is off");
+  assert.equal(keys(), before, "nothing binds the arrows while play is off");
+  assert.ok(p.button("since-play"), "four steps show ▶");
+  p.button("since-play").click();
+  p.draw();
+  p.draw();
+  assert.equal(keys(), before + 1, "one handler across redraws");
+  press("ArrowRight");
+  press("ArrowRight");
+  press("ArrowLeft");
+  assert.equal(p.at(), "2/4");
+  press("ArrowRight", { matches: (selector) => selector.includes("input") });
+  assert.equal(p.at(), "2/4", "an arrow in a text field is the field's");
+  // Esc peels play first and leaves the panel open; a second Esc closes the panel.
+  let panelOpen = true;
+  registerLayer("panel", { open: () => panelOpen, close: () => {
+    panelOpen = false;
+  } });
+  mapEscape();
+  assert.deepEqual([p.at(), panelOpen, keys()], [null, true, before], "Esc stops play, unbinding the keys");
+  press("ArrowRight");
+  assert.equal(p.at(), null);
+  mapEscape();
+  assert.equal(panelOpen, false, "a second Esc closes the panel");
+  // Leaving the session ends play and its keys.
+  p.button("since-play").click();
+  assert.equal(keys(), before + 1);
+  forgetPanel();
+  assert.deepEqual([keys(), p.held.at(-1)], [before, null]);
 });

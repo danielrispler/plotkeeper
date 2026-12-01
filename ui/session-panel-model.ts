@@ -115,3 +115,21 @@ export function rowLine(given: { headline: string | null; prompt: string; wake: 
   const asked = plain(prompt.split("\n")[0] ?? "");
   return { words: asked ? `You: “${asked}”` : "No changes", made: true };
 }
+
+// A play step (#1026): a group's lead and its whole set of files, as one lit turn.
+export type PlayStep = { lead: number; lit: Lit };
+
+// The union of a group's changed files, as one lit turn, from its first turn's start to its last turn's end.
+export function groupLit(turns: Lit[], group: Group): Lit {
+  const members = [group.lead, ...group.wakes].map((i) => turns[i]).filter((turn): turn is Lit => turn !== undefined);
+  return { files: { files: members.flatMap((turn) => turn.files?.files ?? []), merged: 0 }, started_at: members[0]?.started_at ?? 0, ended_at: members.at(-1)?.ended_at ?? null };
+}
+
+// ▶ play's steps (#1019, "▶ play"): the groups of `shown` whose last turn has ended and that changed parts, oldest first, each lighting
+// its whole group. None under 2: one step is Show on map.
+export function playSteps(turns: (Lit & Pick<Turn, "wake_up">)[], shown: number[], lit: PartsOf): PlayStep[] {
+  const steps = groupsOf(turns, shown)
+    .map((group) => ({ lead: group.lead, lit: groupLit(turns, group) }))
+    .filter((step) => step.lit.ended_at !== null && lit(step.lit).length > 0);
+  return steps.length < 2 ? [] : steps;
+}

@@ -16,7 +16,7 @@
 //   `slots.sheet`, `slots.drawer`, `slots.runs`, shown by `syncSide`), the tray (`slots.tray`) and the banner (`slots.banner`).
 // - `onLinks(fn)`: runs each time the links' lines are drawn or the focus redraws its own (a draw, a drag, a plate pointed at), with
 //   their layer, so a light on lines (the plan's, #900) is put back on the new ones.
-// - `registerLayer(name, layer)`: Esc's layers, `badges` (#562), `drawer`, `popover` (#491), `brief`, `scrubbed`, `sheet` and `panel` (#385), peeled in that order; on the bare map Esc does nothing.
+// - `registerLayer(name, layer)`: Esc's layers, `badges` (#562), `drawer`, `popover` (#491), `brief`, `scrubbed`, `sheet`, `play` (#1026) and `panel` (#385), peeled in that order; on the bare map Esc does nothing.
 // - `onCamera(fn)`: runs when the camera moves (a pan, a zoom, a reveal, or a brief borrowing it), so what floats over the map can close.
 // - The left panel (`panel.ts`, #385) floats over the map's left; `revealParts` pans the camera so the parts in focus clear it and the sheet.
 // - `MapState` (`types.ts`, `map.rs`) is the one payload; `currentMap()` gives the view as drawn.
@@ -356,7 +356,7 @@ export function fitMap() {
 }
 
 /**
- * Esc in the Map view: the first open layer (a drawer, a brief, a scrubbed commit, the sheet, the left panel); on the bare map, nothing.
+ * Esc in the Map view: the first open layer (a drawer, a brief, a scrubbed commit, the sheet, ▶ play, the left panel); on the bare map, nothing.
  */
 export const mapEscape = () => void escapeMap(layers);
 
