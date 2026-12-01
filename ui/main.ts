@@ -12,7 +12,7 @@ import { recheckSeen } from "./seen.js";
 import { diffRequest, newestDiff } from "./diff.js";
 import { element, failure, hint, invoke, listen, logUncaught, stopEvents, watchConnection } from "./dom.js";
 import { type Actions, newestUnseen, nextNeedsYou, paletteEntries, run, stepLine, stepSession, titled, windowBinding } from "./keys.js";
-import { hover, realClock, shownGate } from "./hover.js";
+import { hover, realClock } from "./hover.js";
 import { arrange } from "./layout.js";
 import { currentMap, fitMap, listRead, mapEscape, onDraw, openMap, projectsChanged, shownProject, startMap } from "./map.js";
 import { startMapHistory } from "./map-history.js";
@@ -65,16 +65,13 @@ function layout() {
 }
 logUncaught(window);
 window.addEventListener("resize", layout);
-// The server counts a turn seen only while the story shows its session (danielrispler/Falinks#556): in the left panel over the map (#385, #386).
-const tellShown = shownGate(realClock, (shown) => invoke("rail_shown", { shown }).catch(failure("rail_shown")));
 // The list's strip opens over the map on a rest of the pointer (hover.ts); a click, `[` and Esc keep working. They change the body's classes,
 // which the observer below hands to the machine.
 const listHover = hover(realClock, (open) => document.body.classList.toggle("list-peek", open));
 const syncHover = () => {
-  const { classList, dataset } = document.body;
+  const { classList } = document.body;
   if (classList.contains("list-peek") !== listHover.open) classList.contains("list-peek") ? listHover.toggle() : listHover.dismiss();
   recheckSeen();
-  tellShown(dataset.panel === "story", false);
 };
 new MutationObserver(syncHover).observe(document.body, { attributes: true, attributeFilter: ["class", "data-layout", "data-panel"] });
 // A mouse button held down never opens an overlay, so a drag across the edge or a text selection leaves them be.

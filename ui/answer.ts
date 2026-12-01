@@ -148,8 +148,11 @@ export async function sendAnswer(ask: Ask, reply: Reply) {
   const { session } = current;
   sent.add(ask.nonce);
   lastSent = { nonce: ask.nonce, reply };
-  // An answer is an act in the view: the rail's mode is decided again (ticket #977).
+  // An answer is an act in the view: the rail's mode is decided again (ticket #977), and its session is seen (#1019, "The read point"), by
+  // its row's id.
   releaseMode();
+  const row = studio.selection?.session.id;
+  if (row !== undefined) invoke("see_session", { id: row }).catch(failure("see_session"));
   current = { session, asks: current.asks.filter((open) => open.nonce !== ask.nonce) };
   redraw();
   const args = { session, nonce: ask.nonce, answers: null, decision: null, mode: null, message: null, ...reply };

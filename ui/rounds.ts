@@ -863,11 +863,13 @@ function copyReply(round: Round, form: Form, session: Session, andJump: boolean)
 }
 
 // Send: types the reply into the session's terminal (`round_send`); once it is sent the view closes and the rail decides its mode again.
+// The answer is Daniel's act on the session, so it is seen (#1019, "The read point"), before the reply starts its next turn.
 function send(round: Round, form: Form, session: Session) {
   const picks = picksOf(round, form);
   form.sending = true;
   form.error = null;
   redraw();
+  invoke("see_session", { id: session.id }).catch(failure("see_session"));
   invoke("round_send", { session: session.id, turn: round.turn, picks, note: null })
     .then(() => {
       sent.add(keyOf(round));
