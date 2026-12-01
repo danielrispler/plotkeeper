@@ -80,11 +80,17 @@ export function counts(node: HTMLElement, draw: (now: number) => string, key: st
   node.dataset.key = `count ${key}`;
   counting.set(node, key);
   drawn.set(key, draw);
+  tickOn();
   return node;
 }
 
-if (typeof setInterval === "function" && typeof document === "object") {
-  setInterval(() => {
+// The once-a-second tick starts with the first count, not when this file loads: a test that imports a screen holding a count would
+// otherwise never exit. In Node it is `unref`ed for the same reason; a browser's timer has no `unref`.
+let ticking = false;
+function tickOn() {
+  if (ticking || typeof setInterval !== "function") return;
+  ticking = true;
+  const timer: unknown = setInterval(() => {
     const now = Date.now();
     for (const [node, key] of counting) {
       const next = drawn.get(key)?.(now) ?? "";
@@ -94,4 +100,5 @@ if (typeof setInterval === "function" && typeof document === "object") {
     const counted = new Set(counting.values());
     for (const key of [...drawn.keys()]) if (!counted.has(key)) drawn.delete(key);
   }, 1000);
+  (timer as { unref?: () => void }).unref?.();
 }
