@@ -329,7 +329,8 @@ function openaiRow(panel: HTMLElement, hooks: Hooks, known: Writers): HTMLElemen
 }
 
 // Removes `writer`'s key (and, for the OpenAI-compatible API, its base URL from the settings `expected`, which then apply); a failure is said
-// on the key's line, as a save's is (spec #1035, story 31). The section is drawn again either way.
+// on the key's line, as a save's is (spec #1035, story 31). The section is drawn at once, then the list is read again: a read that fails
+// too, plotkeeper being down, keeps the list it has and draws nothing.
 function removeKey(writer: WriterKind, expected: string | null, panel: HTMLElement, hooks: Hooks) {
   invoke("remove_api_key", { writer, expected })
     .then((settings) => {
@@ -341,7 +342,10 @@ function removeKey(writer: WriterKind, expected: string | null, panel: HTMLEleme
       keyErrors[writer] = `The key could not be removed: ${messageOf(e)}`;
       failure("remove_api_key")(e);
     })
-    .finally(() => void refresh(panel, hooks, true));
+    .finally(() => {
+      draw(panel, hooks);
+      void refresh(panel, hooks, true);
+    });
 }
 
 // Asks for the list; the first time, or with `again`, presets the choice from it.

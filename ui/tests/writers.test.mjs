@@ -170,21 +170,30 @@ test("a writer list that could not be read says so with Try again, and Try again
   assert.ok(under(box, "button", "writer-test"), "the section has its Test");
 });
 
-test("a Test that could not run gives its outcome line, and a Remove key that failed gives the key's", async () => {
-  let reading = true;
-  const { box, confirm } = await section((command) => {
-    if (command === "writers") return list([anthropic(true), claude(true)]);
-    reading = false;
-    throw new Error("the Keychain is locked");
+// Each row's failure has its own words, so a line left from an earlier row never passes for this one's: the writers module is one per run.
+/** @type {[string, string, boolean][]} */
+const unrun = [
+  ["the list read again", "the Keychain is locked", false],
+  ["plotkeeper down, so the list's read again fails too", "plotkeeper is down", true],
+];
+for (const [name, why, down] of unrun) {
+  test(`a Test that could not run gives its outcome line, and a Remove key that failed gives the key's: ${name}`, async () => {
+    let reading = true;
+    let reads = 0;
+    const { box, confirm } = await section((command) => {
+      if (command === "writers" && (!down || reads++ === 0)) return list([anthropic(true), claude(true)]);
+      if (command !== "writers") reading = false;
+      throw new Error(why);
+    });
+    await later();
+    assert.equal(reading, true);
+    under(box, "button", "writer-test").listeners.click();
+    await later();
+    assert.match(under(box, "p", "writer-outcome").text, new RegExp(`^Failed: .*could not run.*${why}`));
+    under(box, "button", "writer-key-remove").listeners.click();
+    await later();
+    confirm();
+    await later();
+    assert.match(under(box, "p", "writer-key-error")?.text ?? "", new RegExp(`could not be removed.*${why}`));
   });
-  await later();
-  assert.equal(reading, true);
-  under(box, "button", "writer-test").listeners.click();
-  await later();
-  assert.match(under(box, "p", "writer-outcome").text, /^Failed: .*could not run.*the Keychain is locked/);
-  under(box, "button", "writer-key-remove").listeners.click();
-  await later();
-  confirm();
-  await later();
-  assert.match(under(box, "p", "writer-key-error").text, /could not be removed.*the Keychain is locked/);
-});
+}
