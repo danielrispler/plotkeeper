@@ -340,3 +340,21 @@ test("a family's open-at-first key opens when nothing is kept, and a kept state 
   stored.set("fam-first-store", '["b"]');
   assert.deepEqual([isOpen(fam, "a"), isOpen(fam, "b")], [false, true]);
 });
+
+test("the zone sheet's open folds are kept apart from the part sheet's: opening Talks to on one never opens it on the other", async () => {
+  const { zoneSheetCard } = await import("../../dist/map-zone-sheet.js");
+  explanations(false);
+  stored.delete("map-zone-sheet-folds");
+  fresh();
+  const zone = { id: "z", name: "Z", caption: "c", purpose: "" };
+  const zview = { ...view(), zoneOf: { store: "z" }, doc: { ...view().doc, zones: [zone] } };
+  const zoneFolds = () => classed(zoneSheetCard(zview, zone, { show() {}, close() {} }), "sheet-fold");
+  assert.deepEqual(zoneFolds().map((f) => [f.dataset.fold, f.open]), [["parts", true], ["laws", false], ["talks", false], ["inside", false]]);
+  const talks = zoneFolds().find((f) => f.dataset.fold === "talks");
+  talks.open = true;
+  talks.listeners.toggle();
+  assert.equal(stored.get("map-zone-sheet-folds"), '["parts","talks"]');
+  assert.equal(stored.get("map-sheet-folds"), "[]");
+  assert.deepEqual(zoneFolds().map((f) => f.open), [true, false, true, false]);
+  assert.equal(fold(sheetCard(view(), store).card, "Talks to").open, false);
+});

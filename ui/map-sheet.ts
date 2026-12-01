@@ -30,7 +30,7 @@ import { studio } from "./state.js";
 import type { Session } from "./types.js";
 import { enterRefresher, refresherNode, staleWhy } from "./map-stale.js";
 import { changesLine, fogActions, olderLine } from "./map-catch-up.js";
-import { type Fold, fitPurpose, fold, partFolds } from "./map-sheet-folds.js";
+import { type Fold, fold, partFolds } from "./map-sheet-folds.js";
 import { pathLink } from "./editor-link.js";
 import { ciDrawer, ciWord, effectiveTier, type FoldKey, foldOrder, fogSource, type PanelContent, type Part, own, proofDrawer, type Sheet, sheetCi, sheetGlances, sheetOf, talksTo, type Tier, type Zone } from "./map-model.js";
 import { openCatchUpOf } from "./map-brief.js";
@@ -84,7 +84,6 @@ function resize(px: number | null) {
   const most = Math.max(leastWidth, (side.parentElement?.clientWidth ?? 0) / 2);
   const width = px === null ? firstWidth : Math.round(Math.min(most, Math.max(leastWidth, px)));
   showWidth(width);
-  fitPurpose(element("map-sheet"));
   // A browser that keeps nothing still resizes.
   if (px === null) kept.remove();
   else kept.set(String(width));
@@ -178,32 +177,19 @@ function drawSheet(view: MapView) {
   if (keepFocus) toggle.focus();
   drawStrip(view, part.id, extra);
   syncSide(view.slots);
-  // Measured once the side column shows: in a hidden one the purpose has no size.
-  fitPurpose(slot);
 }
-
-// The zone whose purpose shows whole (#637), kept across the sheet's draws; another zone's sheet starts clamped.
-let wholePurposeZone: string | null = null;
 
 // The zone's sheet in the sheet slot, its plate or frame marked open.
 function drawZoneSheet(view: MapView, zone: Zone) {
   const slot = view.slots.sheet;
   view.slots.canvas.querySelector(`.plate[data-id="${CSS.escape(zone.id)}"], .zone-frame[data-id="${CSS.escape(zone.id)}"]`)?.classList.add("open");
-  const card = zoneSheetCard(view, zone, {
-    show: showPart,
-    close: closeSheet,
-    whole: wholePurposeZone === zone.id,
-    flipped: (whole) => {
-      wholePurposeZone = whole ? zone.id : null;
-    },
-  });
+  const card = zoneSheetCard(view, zone, { show: showPart, close: closeSheet });
   showWidth(keptWidth());
   const bar = handle();
   if (bar.parentElement === slot) [...slot.children].forEach((child) => child !== bar && child.remove());
   else slot.replaceChildren(bar);
   slot.append(card);
   syncSide(view.slots);
-  fitPurpose(slot);
 }
 
 // A part's sheet from the zone's sheet: its zone opens first when it is closed, so the part's plate is there to mark.

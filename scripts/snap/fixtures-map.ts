@@ -267,15 +267,18 @@ export const mapZones = (): Fixture =>
     snapDone: "zones ok",
   });
 /**
- * The zone's sheet (spec #834, ticket #842): a press on closed Engine opens it in the part sheet's glass, with its name, caption and purpose,
- * Parts (Core and Understanding), Talks to (grouped per other end as the top level draws it: Shell with its two links, Writer with one) and
- * Inside (the one link between its own parts, with the diamond of its law); no tier, laws, fog or History. A part's button opens that part's
- * sheet, and the picture is taken with the zone's sheet open.
+ * The zone's sheet (spec #834, ticket #842; the part sheet's twin, spec #1029, ticket #1032): a press on closed Engine opens it in the part
+ * sheet's glass, with its name, caption and the purpose whole and muted, then four folds with a value each: Parts (open the first time;
+ * Core caught up, Understanding fogged with 3 changes), Laws, Talks to (grouped per other end as the top level draws it: Shell with its two
+ * links, Writer with one) and Inside (the one link between its own parts); no card, tier, status row or History fold. A part's button
+ * opens that part's sheet, and the picture is taken with the zone's sheet open.
  */
 export const mapZoneSheet = (): Fixture => {
   const file = JSON.parse(zonesFile());
   file.links.push({ id: "core-understanding", from: "core", to: "understanding", kind: "import", reason: "Core hands each turn's events over for summaries." });
   file.laws.push({ id: "events-once", on: "core-understanding", backing: "trust", text: "Core hands each event over once." });
+  const entry = (c: string, pr: number) => ({ commit: c.repeat(40), strength: "thick" as const, pr, why: ["paths"] });
+  const user = mapState().user;
   return mapOpened(`
       document.querySelector("#map .plate.zone[data-id=engine] .plate-open").click();
       await wait(300);
@@ -286,14 +289,27 @@ export const mapZoneSheet = (): Fixture => {
       if (document.querySelector("#map .zone-frame")) log("snap:fail pressing changed the layout");
       const words = (selector) => [...card.querySelectorAll(selector)].map((n) => n.textContent).join("|");
       if (card.querySelector(".sheet-name").textContent !== "Engine" || !card.querySelector(".sheet-caption").textContent.includes("Session state")) log("snap:fail name or caption");
-      if (!card.querySelector(".sheet-purpose")?.textContent.includes("writes what you read")) log("snap:fail purpose");
-      if (words(".sheet-zone-part button") !== "Core|Understanding") log("snap:fail Parts: " + words(".sheet-zone-part button"));
+      const purpose = card.querySelector(".sheet-purpose");
+      if (!purpose?.textContent.includes("writes what you read") || !purpose.classList.contains("whole") || card.querySelector(".sheet-more")) log("snap:fail purpose");
+      if (purpose.scrollHeight > purpose.clientHeight + 1) log("snap:fail the purpose is clamped");
+      const fold = (key) => card.querySelector('.sheet-fold[data-fold="' + key + '"]');
+      const value = (key) => fold(key).querySelector(".sheet-fold-value").textContent;
+      if (words(".sheet-fold-title") !== "Parts|Laws|Talks to|Inside") log("snap:fail the folds: " + words(".sheet-fold-title"));
+      if (!fold("parts").open || fold("laws").open || fold("talks").open || fold("inside").open) log("snap:fail only Parts is open at first");
+      if (value("parts") !== "1 fogged · 2") log("snap:fail Parts' value: " + value("parts"));
+      if (value("laws") !== "7 · 3 tested") log("snap:fail Laws' value: " + value("laws"));
+      if (value("talks") !== "3 links" || value("inside") !== "1 link") log("snap:fail link values: " + value("talks") + " / " + value("inside"));
+      if (words(".sheet-zone-name") !== "Core|Understanding") log("snap:fail Parts: " + words(".sheet-zone-name"));
+      if (words(".sheet-zone-state") !== "Caught up|3 changes") log("snap:fail Parts' fog: " + words(".sheet-zone-state"));
+      for (const key of ["laws", "talks", "inside"]) fold(key).open = true;
+      await wait(100);
+      if (words(".sheet-law-on") !== "Core|Understanding|Shell · Understanding|Core · Understanding") log("snap:fail Laws: " + words(".sheet-law-on"));
       if (words(".sheet-zone-other") !== "Shell|Writer") log("snap:fail Talks to ends: " + words(".sheet-zone-other"));
       const ids = (selector) => [...card.querySelectorAll(selector + " .sheet-link")].map((n) => n.dataset.link).join(" ");
       if (ids(".sheet-zone-end:nth-of-type(1)") !== "shell-core shell-understanding") log("snap:fail Shell's links: " + ids(".sheet-zone-end:nth-of-type(1)"));
-      const inside = [...card.querySelectorAll(".sheet-zone-section")].find((s) => s.querySelector(".sheet-fold-title").textContent === "Inside");
-      if ([...inside.querySelectorAll(".sheet-link")].map((n) => n.dataset.link).join() !== "core-understanding" || !inside.querySelector(".law-mark")) log("snap:fail Inside");
-      if (card.querySelector(".sheet-tiers, .sheet-laws, .sheet-folds, .sheet-status")) log("snap:fail a part's cards are on the zone's sheet");
+      if (ids(".sheet-fold-inside") !== "core-understanding") log("snap:fail Inside: " + ids(".sheet-fold-inside"));
+      if (card.querySelector(".sheet-tiers, .sheet-status, .catch-up-card, .sheet-more")) log("snap:fail a part's cards are on the zone's sheet");
+      if (card.scrollWidth > card.clientWidth + 1) log("snap:fail the sheet runs off its edge");
       for (const rowOf of card.querySelectorAll(".sheet-link")) if (!rowOf.querySelector(".sheet-link-dir")) log("snap:fail a link row lacks its arrow: " + rowOf.textContent);
       // A part's button opens that part's sheet, opening its zone first.
       card.querySelector('.sheet-zone-part button[data-part="core"]').click();
@@ -312,7 +328,11 @@ export const mapZoneSheet = (): Fixture => {
       document.querySelector("#map .zone-head .plate-open").click();
       await wait(300);
       log("zone sheet ok");`, {
-    map_state: mapState({ source: JSON.stringify(file) }),
+    map_state: mapState({
+      source: JSON.stringify(file),
+      fog: { understanding: "thick" },
+      user: { ...user, fog: { first: null, processed: null, reads: {}, parts: { understanding: [entry("e", 598), entry("d", 605), entry("c", 612)] } } },
+    }),
     motion: "reduce",
     snapDone: "zone sheet ok",
   });
