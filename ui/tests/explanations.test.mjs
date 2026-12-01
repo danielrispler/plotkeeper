@@ -8,7 +8,7 @@ import { El, fakeDocument, tauri } from "./dom.mjs";
 const calls = [];
 tauri(calls, (command) => (command === "set_explanations" ? '{ "explanations": false }' : null));
 globalThis.document = fakeDocument({ body: new El("body") });
-const { BRIEF, BRIEF_HEADINGS, RATIFY, RATIFY_HEADINGS, SHEET, SHEET_FOLDS, explained: explainedNodes, stepLine, explainedChoice, explainToggle: toggleNode, explainedLinks, explanationsApplied, onExplanations, startExplanations } = await import("../../dist/explanations.js");
+const { BRIEF, BRIEF_HEADINGS, RATIFY, RATIFY_HEADINGS, SHEET, SHEET_FOLDS, ZONE_FOLDS, explained: explainedNodes, stepLine, explainedChoice, explainToggle: toggleNode, explainedLinks, explanationsApplied, onExplanations, startExplanations } = await import("../../dist/explanations.js");
 // The page's nodes here are the stand-in DOM's, which the tests read as such.
 /** @param {Parameters<typeof explainedNodes>} args @returns {any[]} */
 const explained = (...args) => explainedNodes(...args);
@@ -26,6 +26,9 @@ test("every fold the sheet draws has a line, and every text is at most 12 words,
   // The folds, by `foldOrder`'s keys (#637).
   assert.deepEqual(Object.keys(SHEET_FOLDS).sort(), ["here", "history", "holds", "laws", "talks"]);
   for (const [fold, line] of Object.entries(SHEET_FOLDS)) assert.ok(line, `the fold "${fold}" has no line`);
+  // The zone sheet's four (#1032), each a line to you in at most 12 words.
+  assert.deepEqual(Object.keys(ZONE_FOLDS ?? {}).sort(), ["inside", "laws", "parts", "talks"]);
+  for (const line of Object.values(ZONE_FOLDS ?? {})) assert.ok(line && words(line) <= 12, `bad zone fold line: ${line}`);
   for (const line of every(SHEET)) {
     assert.ok(words(line) <= 12, `over 12 words: ${line}`);
     assert.doesNotMatch(line, /Daniel/);

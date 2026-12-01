@@ -557,9 +557,11 @@ test("a dock or Decisions draw that throws is drawn again on the next call with 
   failOnce("dock", () => draw(sessionOf({ id: "s10", questions: [open] })));
 });
 
-// The read point (#1019): an unseen session's story, on screen about 5 s while Daniel interacts with it, sees the session once. The rail's
-// redraws keep the one watch; a glance, or a session with nothing unseen, sends nothing. Last in the file: it mocks `setTimeout` too.
-test("the story sees an unseen session after 5 s of interaction on it, once, whatever the redraws", () => {
+// The read point (#1019): a session's story with turns ended past its read point, in any state, on screen about 5 s while Daniel interacts
+// with it, sees the session. The rail's redraws keep the one watch, which fires once; once its see has settled, a draw that still shows
+// ended turns past the read point (the see refused, or the session marked unseen and selected again) arms a new one. A glance, or a
+// session with no ended turn past it, sends nothing. Last in the file: it mocks `setTimeout` too.
+test("the story sees a session with ended turns past its read point after 5 s of interaction on it, once per watch, whatever the redraws", async () => {
   /** @type {{ run: (entries: unknown[]) => void }[]} */
   const observers = [];
   globalThis.IntersectionObserver = /** @type {any} */ (
@@ -580,6 +582,7 @@ test("the story sees an unseen session after 5 s of interaction on it, once, wha
   mock.timers.enable({ apis: ["setInterval", "Date", "setTimeout"], now: NOW });
   /** @type {any} */
   const story = document.getElementById("story");
+  const settled = () => new Promise((done) => setImmediate(done));
   const inView = () => observers.at(-1)?.run([{ intersectionRatio: 1, intersectionRect: { width: 100, height: 100 }, rootBounds: { width: 100, height: 100 } }]);
 
   const read = sessionOf({ id: "r0", unseen: false });
@@ -604,7 +607,34 @@ test("the story sees an unseen session after 5 s of interaction on it, once, wha
   draw({ ...unseen, last_event_at: NOW + 2 });
   inView();
   story.listeners.pointermove?.();
+  mock.timers.tick(4999);
+  assert.deepEqual(seen, ["r1"], "once per watch");
+  await settled();
+  // The see settled and the session still shows an ended turn past its read point (the studio refused it): a new watch.
+  draw({ ...unseen, last_event_at: NOW + 3 });
+  inView();
+  story.listeners.pointermove?.();
+  mock.timers.tick(5000);
+  assert.deepEqual(seen, ["r1", "r1"], "re-armed after the see settled");
+  await settled();
+  draw({ ...unseen, unseen: false, seen: 2, last_event_at: NOW + 4 });
+  inView();
+  story.listeners.pointermove?.();
   mock.timers.tick(60_000);
-  assert.deepEqual(seen, ["r1"], "once");
+  assert.deepEqual(seen, ["r1", "r1"], "seen: nothing more to watch");
+
+  // Any state (D3): a session that needs Daniel, never unseen, is seen over its ended turns; one whose only turn past the read point still
+  // runs is not watched.
+  const running = { ...ended(3), ended_at: null };
+  draw(sessionOf({ id: "r3", state: "running", seen: 2, turns: [ended(1), ended(2), running] }));
+  inView();
+  story.listeners.pointermove?.();
+  mock.timers.tick(60_000);
+  assert.deepEqual(seen, ["r1", "r1"], "a running turn is not seen");
+  draw(sessionOf({ id: "r2", state: "needs_you", seen: 1, turns: [ended(1), ended(2), running] }));
+  inView();
+  story.listeners.pointermove?.();
+  mock.timers.tick(5000);
+  assert.deepEqual(seen, ["r1", "r1", "r2"], "needs you: its ended turns are seen");
   replies.delete("see_session");
 });

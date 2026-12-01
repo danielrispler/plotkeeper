@@ -233,14 +233,17 @@ test("a past commit's sheet has no card", () => {
   assert.equal(cardOf(view({ fogged: false, scrub: { commit: "abc" } })).count, 0);
 });
 
-// The zone's sheet (spec #834, ticket #842): name, caption and purpose, then Parts, Talks to (per other end as the top level draws it)
-// and Inside; no tier, laws, fog card, catch-up or History fold. Engine holds Core and Store; Shell is a part outside, Cloud an actor.
-const { zoneSheetCard, zoneTalks, zoneInside } = await import("../../dist/map-zone-sheet.js");
+// The zone's sheet (spec #834, ticket #842; spec #1029, ticket #1032): the part sheet's twin. Under its name and caption the purpose whole and
+// muted, then four folds with a value each: Parts, Laws, Talks to and Inside; no card, status row, tier or History fold. Engine holds Core and
+// Store; Shell is a part outside, Cloud an actor.
+const { zoneSheetCard } = await import("../../dist/map-zone-sheet.js");
+const { ZONE_FOLDS } = await import("../../dist/explanations.js");
 const part = (id, name) => ({ id, name, caption: `${name} caption`, purpose: "p", tier: "core", paths: [], holds: [] });
 const zoned = /** @type {any} */ ({
   project: "/w/app",
   scrub: null,
   slots: {},
+  state: { fog: {}, user: { tiers: {}, fog: { parts: {} } }, ci: null },
   zoneOf: { core: "engine", store: "engine", writer: "docs", notes: "docs" },
   doc: {
     parts: ["core", "store", "shell", "writer", "notes"].map((id) => part(id, id[0].toUpperCase() + id.slice(1))),
@@ -261,56 +264,164 @@ const zoned = /** @type {any} */ ({
     laws: [{ id: "reads-once", on: "core-store", backing: "trust", text: "Core reads once." }],
   },
 });
-const zoneCard = (view = zoned, zone = view.doc.zones[0], shown = []) => zoneSheetCard(view, zone, { show: (p) => shown.push(p.id), close() {}, whole: false, flipped() {} });
+/** A zone view with `given`'s fog (`fog`: part to strength; `entries`: part to its fog entries), CI, scrub and laws. */
+const zview = ({ fog = {}, entries = {}, ci = null, scrub = null, laws = zoned.doc.laws } = {}) => ({
+  ...zoned,
+  scrub,
+  state: { fog, user: { tiers: {}, fog: { parts: entries } }, ci },
+  doc: { ...zoned.doc, laws },
+});
+/** @type {(view?: any, zone?: any, shown?: string[], opened?: Set<string>, flipped?: (key: string, open: boolean) => void) => any} */
+const zoneCard = (view = zoned, zone = view.doc.zones[0], shown = [], opened = new Set(), flipped = () => {}) =>
+  zoneSheetCard(view, zone, { show: (p) => shown.push(p.id), close() {}, opened, flipped });
+const zfold = (card, key) => {
+  const found = classed(card, "sheet-fold").find((each) => each.dataset.fold === key);
+  assert.ok(found, `the zone's sheet has no ${key} fold`);
+  return found;
+};
+const zvalue = (card, key) => classed(zfold(card, key), "sheet-fold-value")[0];
 
-test("the zone's sheet: name, caption, purpose and its three lists, and no part's cards", () => {
+test("the zone's sheet: name, caption, the purpose whole and muted, then Parts, Laws, Talks to and Inside, each with its value and hover line", () => {
   const card = zoneCard();
   assert.equal(card.dataset.zone, "engine");
   assert.equal(card.dataset.part, undefined);
   assert.equal(classed(card, "sheet-name")[0].text, "Engine");
   assert.equal(classed(card, "sheet-caption")[0].text, "Turns events into state");
-  assert.equal(classed(card, "sheet-purpose")[0].text, "Reads events and writes the state you read.");
-  // The zone's purpose keeps its two lines and More.
-  const more = classed(card, "sheet-more");
-  assert.deepEqual(more.map((each) => [each.text, each.getAttribute("aria-expanded")]), [["More", "false"]]);
-  assert.deepEqual(all(card).filter((n) => n.tag === "h3").map((n) => n.text), ["Parts", "Talks to", "Inside"]);
-  for (const gone of ["sheet-tiers", "sheet-laws", "sheet-catch-up", "sheet-folds", "sheet-extra"]) assert.equal(classed(card, gone).length, 0, gone);
+  const purpose = classed(card, "sheet-purpose");
+  assert.deepEqual(purpose.map((p) => [p.text, p.className]), [["Reads events and writes the state you read.", "sheet-purpose whole"]]);
+  assert.equal(classed(card, "sheet-more").length, 0, "no More");
+  const folds = classed(card, "sheet-fold");
+  assert.deepEqual(folds.map((f) => [f.dataset.fold, classed(f, "sheet-fold-title")[0].text, classed(f, "sheet-fold-value")[0].text]), [
+    ["parts", "Parts", "2"],
+    ["laws", "Laws", "1 · 0 tested"],
+    ["talks", "Talks to", "5 links"],
+    ["inside", "Inside", "1 link"],
+  ]);
+  // Parts is open the first time; the others are folded.
+  assert.deepEqual(folds.map((f) => f.open), [true, false, false, false]);
+  for (const f of folds) assert.equal(hintOf(classed(f, "sheet-fold-summary")[0])?.textContent, ZONE_FOLDS[f.dataset.fold]);
+  for (const gone of ["sheet-tiers", "sheet-laws-card", "sheet-catch-up", "catch-up-card", "sheet-status", "sheet-extra"]) assert.equal(classed(card, gone).length, 0, gone);
 });
 
-test("Parts: each part opens its sheet", () => {
+test("Parts: each row its name, caption and fog, \"N changes\" or \"Caught up\", no state on a past commit, and a press opens the part's sheet", () => {
+  const three = [entry(1), entry(2), entry(3)];
+  const rows = [
+    { name: "fogged thick", view: zview({ fog: { core: "thick" }, entries: { core: three } }), states: ["3 changes", "Caught up"], value: "1 fogged · 2" },
+    { name: "fogged thin", view: zview({ fog: { store: "thin" }, entries: { store: [entry(1)] } }), states: ["Caught up", "1 change"], value: "1 fogged · 2" },
+    { name: "fogged with no entries counts one", view: zview({ fog: { core: "thin" } }), states: ["1 change", "Caught up"], value: "1 fogged · 2" },
+    { name: "caught up", view: zview(), states: ["Caught up", "Caught up"], value: "2" },
+    { name: "a past commit", view: zview({ fog: { core: "thick" }, entries: { core: three }, scrub: { commit: "abc" } }), states: [undefined, undefined], value: "2" },
+  ];
+  for (const { name, view, states, value } of rows) {
+    const card = zoneCard(view);
+    const list = classed(card, "sheet-zone-part");
+    assert.deepEqual(list.map((row) => classed(row, "sheet-zone-state")[0]?.text), states, name);
+    assert.deepEqual(list.map((row) => [classed(row, "sheet-zone-name")[0].text, classed(row, "sheet-zone-caption")[0].text]), [["Core", "Core caption"], ["Store", "Store caption"]], name);
+    assert.equal(zvalue(card, "parts").text, value, name);
+  }
   const shown = [];
-  const card = zoneCard(zoned, zoned.doc.zones[0], shown);
-  const buttons = classed(card, "sheet-zone-part").map((row) => kids(row)[0]);
-  assert.deepEqual(buttons.map((b) => b.text), ["Core", "Store"]);
-  buttons[1].listeners.click();
+  const list = classed(zoneCard(zoned, zoned.doc.zones[0], shown), "sheet-zone-part");
+  assert.deepEqual(list.map((row) => kids(row).map((n) => n.tag)), [["button"], ["button"]], "one button a row");
+  kids(list[1])[0].listeners.click();
   assert.deepEqual(shown, ["store"]);
 });
 
-test("Talks to: one group per other end as drawn, every link with its parts at both ends, kind and reason", () => {
-  assert.deepEqual(
-    zoneTalks(zoned, "engine").map((t) => [t.other, t.links.map((l) => [l.link, l.first, l.second, l.kind, l.reason])]),
-    [
-      ["Shell", [["shell-core", "Shell", "Core", "import", undefined], ["core-shell", "Core", "Shell", "http", "asks for a summary"]]],
-      ["Docs", [["store-writer", "Store", "Writer", "import", undefined], ["store-notes", "Store", "Notes", "import", "keeps notes"]]],
-      ["Cloud", [["core-cloud", "Core", "Cloud", "http", undefined]]],
-    ],
-  );
-  const rows = classed(classed(zoneCard(), "sheet-zone-end")[1], "sheet-link");
-  assert.deepEqual(rows.map((r) => r.dataset.link), ["store-writer", "store-notes"]);
-  assert.equal(classed(rows[1], "sheet-link-text")[0].text, "Store · Notes");
-  assert.equal(classed(rows[1], "sheet-link-dir")[0].text, "→");
-  assert.equal(classed(rows[1], "sheet-link-kind")[0].text, "import");
-  assert.equal(classed(rows[1], "sheet-link-reason")[0].text, "keeps notes");
+test("Laws: those on its parts, on links inside it and on links out of it, in the map's order under where each is on, with a mark each and \"N · M tested\", red when a run broke one", () => {
+  const law = (id, on, backing = "trust") => ({ id, on, backing, text: `${id} text` });
+  const broken = { status: "broken", parts: ["store", "writer"], earlier: false, tail: null, run_url: "", at: "" };
+  const rows = [
+    { name: "on a part", laws: [law("a", "core", "check")], groups: [["Core", ["a"]]], value: "1 · 1 tested" },
+    { name: "on an inside link", laws: [law("a", "core-store")], groups: [["Core · Store", ["a"]]], value: "1 · 0 tested" },
+    { name: "on a link out", laws: [law("a", "core-shell"), law("b", "shell-core", "check")], groups: [["Core · Shell", ["a"]], ["Shell · Core", ["b"]]], value: "2 · 1 tested" },
+    { name: "the map's order, one group per place, and none for another zone", laws: [law("a", "store-notes"), law("b", "core"), law("c", "writer"), law("d", "notes-writer"), law("e", "store-notes")], groups: [["Store · Notes", ["a", "e"]], ["Core", ["b"]]], value: "3 · 0 tested" },
+    { name: "broken", laws: [law("a", "store", "check")], ci: broken, groups: [["Store", ["a"]]], value: "✕ 1 · 1 tested", red: "A law's test failed on main: Store" },
+    { name: "broken on a past commit", laws: [law("a", "store", "check")], ci: broken, scrub: { commit: "abc" }, groups: [["Store", ["a"]]], value: "1 · 1 tested" },
+    { name: "broken only elsewhere", laws: [law("a", "core", "check")], ci: { ...broken, parts: ["writer"] }, groups: [["Core", ["a"]]], value: "1 · 1 tested" },
+    { name: "none", laws: [], groups: [], value: "None", empty: "No law on its parts or links" },
+  ];
+  for (const { name, laws, ci = null, scrub = null, groups, value, red, empty } of rows) {
+    const card = zoneCard(zview({ laws, ci, scrub }));
+    const body = classed(zfold(card, "laws"), "sheet-fold-body")[0];
+    assert.deepEqual(classed(body, "sheet-law-group").map((g) => [kids(g)[0].text, classed(g, "sheet-law").map((l) => l.dataset.law)]), groups, name);
+    assert.deepEqual(classed(body, "sheet-law").map((l) => classed(l, "law-mark").length), groups.flatMap(([, ids]) => ids.map(() => 1)), `${name}: a mark each`);
+    assert.equal(zvalue(card, "laws").text, value, name);
+    assert.equal(zvalue(card, "laws").className.includes("broken"), red !== undefined, `${name}: red`);
+    const summary = classed(zfold(card, "laws"), "sheet-fold-summary")[0];
+    assert.equal(hintOf(summary)?.textContent, red ? `${ZONE_FOLDS.laws} ${red}` : ZONE_FOLDS.laws, `${name}: hover`);
+    assert.deepEqual(classed(body, "empty").map((n) => n.text), empty ? [empty] : [], name);
+  }
 });
 
-test("Inside: the links between the zone's own parts, with the diamonds of their laws", () => {
-  assert.deepEqual(zoneInside(zoned, "engine").map((l) => [l.link, l.laws.map((law) => law.id)]), [["core-store", ["reads-once"]]]);
-  const inside = classed(zoneCard(), "sheet-zone-section").find((s) => kids(s)[0].text === "Inside");
-  const row = classed(inside, "sheet-link")[0];
-  assert.equal(row.dataset.link, "core-store");
-  assert.equal(classed(row, "law-mark").length, 1);
-  assert.equal(classed(row, "sheet-link-reason")[0].text, "reads the state");
-  // A zone with no link between its parts and none out says so.
-  const lonely = { ...zoned, doc: { ...zoned.doc, links: [] } };
-  assert.match(all(zoneCard(lonely)).filter((n) => n.className.includes("empty")).map((n) => n.text).join("|"), /No link out of this zone\|No link between its parts/);
+// A zone's sentence rows (spec #1029, ticket #1033), as Daniel reads them: the key (a verb, or Inside's part), the rest of the sentence,
+// whether it opens, and its reasons' lines, with the summary's hover when it opens.
+const sentences = (card, key) =>
+  classed(zfold(card, key), "sheet-sentence").map((row) => {
+    const said = [classed(row, "sheet-sentence-key")[0].text, classed(row, "sheet-sentence-ends")[0].text];
+    if (row.tag !== "details") return said;
+    assert.equal(row.getAttribute("name"), null, "no sentence is exclusive");
+    assert.equal(hintOf(kids(row)[0])?.textContent, "Why these links exist");
+    return [...said, classed(row, "sheet-sentence-reason").map((line) => line.text)];
+  });
+const linksOf = (...links) => ({ ...zview(), doc: { ...zoned.doc, links: links.map(([from, to, kind, reason], i) => ({ id: `l${i}`, from, to, ...(kind ? { kind } : {}), ...(reason ? { reason } : {}) })) } });
+
+test("Talks to: one sentence per verb, in its order, naming each other end once as drawn, opening to its reasons when its links give any", () => {
+  const rows = [
+    { name: "each verb out", links: [["core", "shell", "import"], ["core", "shell", "spawn"], ["core", "shell", "file"], ["core", "shell", "http"]], said: [["Serves", "Shell"], ["Starts", "Shell"], ["Writes for", "Shell"], ["Imports", "Shell"]], value: "4 links" },
+    { name: "each verb in", links: [["shell", "core", "import"], ["shell", "core", "spawn"], ["shell", "core", "file"], ["shell", "core", "http"]], said: [["Started by", "Shell"], ["Reads from", "Shell"], ["Imported by", "Shell"], ["Served by", "Shell"]], value: "4 links" },
+    { name: "a link with no kind reads Linked with, last", links: [["shell", "core"], ["core", "cloud", "import"]], said: [["Imports", "Cloud"], ["Linked with", "Shell"]], value: "2 links" },
+    { name: "an end in another zone is named by its zone", links: [["store", "writer", "import"]], said: [["Imports", "Docs"]], value: "1 link" },
+    { name: "a repeated end named once, in the map's link order, with commas and a last and", links: [["store", "writer", "import"], ["core", "shell", "import"], ["store", "notes", "import"], ["core", "cloud", "import"], ["store", "shell", "import"]], said: [["Imports", "Docs, Shell and Cloud"]], value: "5 links" },
+    { name: "two ends joined by and", links: [["core", "shell", "import"], ["core", "cloud", "import"]], said: [["Imports", "Shell and Cloud"]], value: "2 links" },
+    {
+      name: "a group with reasons opens to one line per such link, one without is a plain row",
+      links: [["core", "shell", "http", "asks for a summary"], ["store", "notes", "import", "keeps notes"], ["store", "writer", "import"], ["shell", "core", "import"]],
+      said: [["Serves", "Shell", ["Core → Shell · asks for a summary"]], ["Imports", "Docs", ["Store → Notes · keeps notes"]], ["Imported by", "Shell"]],
+      value: "4 links",
+    },
+    { name: "links inside the zone or elsewhere are not Talks to's", links: [["core", "store", "import"], ["notes", "writer", "import"]], said: [], value: "None", empty: "No link out of this zone" },
+    { name: "none", links: [], said: [], value: "None", empty: "No link out of this zone" },
+  ];
+  for (const { name, links, said, value, empty } of rows) {
+    const card = zoneCard(linksOf(...links));
+    assert.deepEqual(sentences(card, "talks"), said, name);
+    assert.equal(zvalue(card, "talks").text, value, name);
+    assert.deepEqual(classed(zfold(card, "talks"), "empty").map((n) => n.text), empty ? [empty] : [], name);
+  }
+  // A reason's code is code, as in the purpose; the ends are plain text, not buttons.
+  const card = zoneCard(linksOf(["core", "shell", "spawn", "runs `claude plugin` once"]));
+  assert.deepEqual(all(classed(zfold(card, "talks"), "sheet-sentence-reason")[0]).filter((n) => n.tag === "code").map((n) => n.text), ["claude plugin"]);
+  assert.deepEqual(buttons(zfold(card, "talks")), []);
+  // A sentence the sheet kept open draws open; Daniel's closing it is heard, the drawn state's own toggle is not.
+  const flips = [];
+  const kept = zoneCard(linksOf(["core", "shell", "spawn", "why"], ["shell", "core", "import", "why not"]), undefined, [], new Set(["talks:Starts"]), (key, open) => {
+    flips.push([key, open]);
+  });
+  const [starts, imported] = classed(zfold(kept, "talks"), "sheet-sentence");
+  assert.deepEqual([starts.open, imported.open], [true, false]);
+  starts.listeners.toggle();
+  starts.open = false;
+  starts.listeners.toggle();
+  assert.deepEqual(flips, [["talks:Starts", false]]);
+});
+
+test("Inside: one sentence per part and verb, its links between the zone's own parts, opening to reasons as Talks to's, with no law marks", () => {
+  const rows = [
+    {
+      name: "a group",
+      links: [["core", "store", "import", "reads the state"], ["core", "store", "file"], ["store", "core", "import"], ["core", "notes", "import"], ["core", "store", "import"]],
+      said: [["Core", "writes for Store"], ["Core", "imports Store", ["Core → Store · reads the state"]], ["Store", "imports Core"]],
+      value: "4 links",
+    },
+    { name: "parts in the order first seen, before the verb's order", links: [["store", "core", "import"], ["core", "store", "file"]], said: [["Store", "imports Core"], ["Core", "writes for Store"]], value: "2 links" },
+    { name: "none", links: [["core", "shell", "import"]], said: [], value: "None", empty: "No link between its parts" },
+  ];
+  for (const { name, links, said, value, empty } of rows) {
+    const view = linksOf(...links);
+    view.doc.laws = [{ id: "reads-once", on: "l0", backing: "trust", text: "Core reads once." }];
+    const card = zoneCard(view);
+    assert.deepEqual(sentences(card, "inside"), said, name);
+    assert.equal(zvalue(card, "inside").text, value, name);
+    assert.equal(classed(zfold(card, "inside"), "law-mark").length, 0, `${name}: its laws are in Laws`);
+    assert.deepEqual(classed(zfold(card, "inside"), "empty").map((n) => n.text), empty ? [empty] : [], name);
+  }
 });

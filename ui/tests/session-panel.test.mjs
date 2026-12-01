@@ -2,7 +2,7 @@
 // Run: `npm test`.
 import { mock, test } from "node:test";
 import assert from "node:assert/strict";
-import { cameBack, groupsOf, partAnchor, partRows, playSteps, rowLine, snapshotOf, wakeName } from "../../dist/session-panel-model.js";
+import { cameBack, groupsOf, partAnchor, partRows, replaySteps, rowLine, snapshotOf, wakeNames } from "../../dist/session-panel-model.js";
 
 /** @param {any[][]} table */
 const rows = (table) => table;
@@ -12,6 +12,7 @@ const agents = [
   { id: "abcdefgh", name: "Check the parser" },
   { id: "bv498xyz", name: "bv498" },
   { id: "kkkkkzzz", name: "Fix it" },
+  { id: "mmmmmnnn", name: "Read and fix" },
 ];
 const wake = (prompt) => ({ prompt, wake_up: true });
 
@@ -25,16 +26,20 @@ test("groups: a turn of Daniel's leads and the wake-ups after it fold under it; 
   ])) assert.deepEqual(groupsOf(turns, indexes), want, JSON.stringify(indexes));
 });
 
-test("wake-up names match the whole name; an id's first 5 characters or no agent is a background command", () => {
+test("wake-up names: each sender by its whole name; an id's first 5 characters or no agent is a background command", () => {
+  const bg = "a background command";
   for (const [prompt, want] of rows([
-    ["worker Check the parser returned", "Check the parser"],
-    ["worker Check returned", "a background command"],
-    ["worker Check the parser and more returned", "a background command"],
-    ["worker bv498 returned", "a background command"],
-    ["worker nobody returned", "a background command"],
-    ["background job returned", "a background command"],
-    ["workers Fix it and Check the parser returned", "a background command"],
-  ])) assert.equal(wakeName(agents, { prompt }), want, prompt);
+    ["worker Check the parser returned", ["Check the parser"]],
+    ["worker Check returned", [bg]],
+    ["worker Check the parser and more returned", [bg]],
+    ["worker bv498 returned", [bg]],
+    ["worker nobody returned", [bg]],
+    ["background job returned", [bg]],
+    ["workers Fix it and Check the parser returned", ["Fix it", "Check the parser"]],
+    ["workers Fix it, bv498 and Check the parser returned", ["Fix it", bg, "Check the parser"]],
+    ["workers Read and fix and Fix it returned", ["Read and fix", "Fix it"]],
+    ["workers gone and nobody returned", [bg, bg]],
+  ])) assert.deepEqual(wakeNames(agents, { prompt }), want, prompt);
 });
 
 test("what came back is listed once each: names with ×N, then background commands counted", () => {
@@ -44,6 +49,7 @@ test("what came back is listed once each: names with ×N, then background comman
     [p("Fix it", "Fix it", "Check the parser"), ["Fix it ×2", "Check the parser"]],
     [p("bv498"), ["1 background command"]],
     [p("Fix it", "bv498", "gone", "Fix it"), ["Fix it ×2", "2 background commands"]],
+    [[{ prompt: "workers Fix it and bv498 returned" }, ...p("Fix it")], ["Fix it ×2", "1 background command"]],
     [[], []],
   ])) assert.deepEqual(cameBack(agents, turns), want);
 });
@@ -110,18 +116,20 @@ test("a part's [why?] anchor covers its turns from the first to the last that ch
   assert.deepEqual(after.ui, before.ui, "a part the later turn left alone keeps its anchor");
 });
 
-test("play's steps: the shown groups whose last turn ended and that changed parts, oldest first, each lighting its whole group; none under 2", () => {
+test("replay's steps: the shown groups whose last turn ended and that changed parts, oldest first, each lighting its whole group; none under 2 or on a first open", () => {
   const open = (t) => ({ ...t, ended_at: null });
   const wakeOf = (n, paths) => turn(n, paths, { wake_up: true, prompt: "worker bv498 returned" });
   const turns = [turn(0, ["core/a.rs"]), turn(1, null), wakeOf(2, ["ui/x.ts"]), turn(3, ["docs/d.md"]), turn(4, null), turn(5, ["core/b.rs"]), wakeOf(6, null), open(turn(7, ["server/s.rs"]))];
-  const leads = (shown, all = turns) => playSteps(all, shown, lit).map((step) => [step.lead, step.lit.files.files.map((f) => f.path)]);
+  const leads = (shown, all = turns, recent = false) => replaySteps(all, { shown, recent }, lit).map((step) => [step.lead, step.lit.files.files.map((f) => f.path)]);
   for (const [name, shown, want] of rows([
     // 1 changed no files itself, but its wake-up 2 did: the group plays its whole set. 4 changed none; 7 hasn't ended.
     ["the shown groups with parts, oldest first", [0, 1, 2, 3, 4, 5, 6, 7], [[0, ["core/a.rs"]], [1, ["ui/x.ts"]], [3, ["docs/d.md"]], [5, ["core/b.rs"]]]],
     ["only the shown ones", [3, 4, 5, 6, 7], [[3, ["docs/d.md"]], [5, ["core/b.rs"]]]],
-    ["one playable step is no play", [4, 5, 6, 7], []],
+    ["one playable step is no replay", [4, 5, 6, 7], []],
     ["none", [], []],
   ])) assert.deepEqual(leads(shown), want, name);
+  // A first open ("Recent", no read point) has nothing unseen to replay.
+  assert.deepEqual(leads([0, 1, 2, 3, 4, 5, 6, 7], turns, true), [], "first open");
   // A group whose wake-up still runs has not ended.
   assert.deepEqual(leads([3, 4, 5, 6], [...turns.slice(0, 6), open(wakeOf(6, null))]), [], "5's wake-up runs");
   // A turn past the 7-day cut lights no part, so it is no step.
@@ -158,7 +166,7 @@ globalThis.document = fakeDocument(
 globalThis.marked = createRequire(import.meta.url)("marked");
 /** @type {Record<string, (args: any) => unknown>} */
 const replies = {};
-// The window's listeners by event, so a test can count play's key handler and press keys through it.
+// The window's listeners by event, so a test can count replay's key handler and press keys through it.
 /** @type {Record<string, Function[]>} */
 const on = {};
 globalThis.window = /** @type {any} */ ({
@@ -288,8 +296,9 @@ test("[why?] asks once per anchor and keeps its answer in page memory; a later t
   assert.match(said(failed), /Now it answers\./);
 });
 
-// ---- ▶ play (ticket #1026): the panel drawn on its own, its map calls recorded: `hold` is the step's light, `reveal` its pan.
+// ---- ▶ replay (ticket #1026): the panel drawn on its own, its map calls recorded: `hold` is the step's light, `reveal` its pan.
 const { forgetPanel, panelElement } = await import("../../dist/session-panel.js");
+const { hintOf } = await import("../../dist/dom.js");
 const { mapEscape, registerLayer } = await import("../../dist/map.js");
 const keys = () => (on.keydown ?? []).length;
 const press = (key, target = {}) => {
@@ -315,63 +324,70 @@ const player = (first) => {
   };
   out.draw();
   out.button = (name) => out.node.querySelector(`.${name}`);
-  out.at = () => out.node.querySelector(".play-n")?.text ?? null;
-  out.row = () => out.node.querySelectorAll(".since-turn.played").map((row) => row.dataset.turn);
+  out.at = () => out.node.querySelector(".replay-n")?.text ?? null;
+  out.row = () => out.node.querySelectorAll(".since-turn.replayed").map((row) => row.dataset.turn);
   return out;
 };
 
-test("▶ play steps the map through the since rows that changed parts, oldest first; a new turn leaves the steps; the last step sends see_session, Stop doesn't", async () => {
+test("▶ replay steps the map through the since rows that changed parts, oldest first; a new turn leaves the steps; the last step sends see_session, Stop doesn't", async () => {
   /** @type {string[]} */
   const seen = [];
   replies.see_session = ({ id }) => void seen.push(id);
   forgetPanel();
   // Under 2 steps there is no ▶: the session with only turn 7 since.
-  assert.equal(player(sessionOf({ id: "y0", resume_id: "y0", seen: 6, seen_at_selection: 6, turns: played().turns })).button("since-play"), null, "one step, no ▶");
+  assert.equal(player(sessionOf({ id: "y0", resume_id: "y0", seen: 6, seen_at_selection: 6, turns: played().turns })).button("since-replay"), null, "one step, no ▶");
+  forgetPanel();
+  // On a session's first open (no read point) nothing is unseen, so there is nothing to replay (#1019, D2).
+  assert.equal(player({ ...played(), seen: 0, seen_at_selection: 0 }).button("since-replay"), null, "first open, no ▶");
   forgetPanel();
   const p = player(played());
   assert.equal(p.at(), null);
-  assert.ok(p.button("since-play"), "four steps show ▶");
-  p.button("since-play").click();
+  assert.ok(p.button("since-replay"), "four steps show ▶");
+  // ▶ replay (#1019, D1), named for what it does: what Daniel missed, said in its words, its hint and its controls.
+  assert.equal(p.button("since-replay").text, "▶ replay");
+  assert.equal(hintOf(p.button("since-replay"))?.text, "Replay what you missed on the map: 4 turns, oldest first; ← → step, Esc stops");
+  p.button("since-replay").click();
   assert.equal(p.at(), "1/4");
+  assert.deepEqual([p.node.querySelector(".since-replayer").getAttribute("aria-label"), p.button("replay-stop").getAttribute("aria-label")], ["Replay", "Stop replaying (Esc)"]);
   assert.deepEqual(p.row(), ["2"], "the oldest playable row is highlighted");
   assert.deepEqual(p.node.querySelector(".since-turns").querySelectorAll(".since-n").map((n) => n.text), ["7", "6", "5", "4", "3"], "the list keeps its newest-first order");
   assert.deepEqual([p.held.at(-1), p.revealed.at(-1)], [["core/b.rs"], ["core/b.rs"]], "the step lights and reveals its files");
   // A new turn with parts arrives: the steps stay the four of the press.
   p.draw({ ...p.session, turns: [...p.session.turns, turn(7, ["hook/h.rs"])] });
-  p.button("play-next").click();
+  p.button("replay-next").click();
   assert.deepEqual([p.at(), p.row()], ["2/4", ["4"]]);
-  p.button("play-next").click();
+  p.button("replay-next").click();
   assert.deepEqual(seen, [], "not yet at the last step");
-  p.button("play-next").click();
+  p.button("replay-next").click();
   assert.deepEqual([p.at(), p.row(), p.held.at(-1)], ["4/4", ["6"], ["server/s.rs"]]);
   await later();
   assert.deepEqual(seen, ["y1"], "the last step is read");
-  p.button("play-next").click();
+  p.button("replay-next").click();
   assert.equal(p.at(), "4/4", "› at the last step does nothing");
-  p.button("play-back").click();
-  p.button("play-next").click();
+  p.button("replay-back").click();
+  p.button("replay-next").click();
   await later();
-  assert.deepEqual(seen, ["y1"], "sent once a play");
-  p.button("play-stop").click();
+  assert.deepEqual(seen, ["y1"], "sent once a replay");
+  p.button("replay-stop").click();
   assert.deepEqual([p.at(), p.row(), p.held.at(-1)], [null, [], null], "Stop clears the step's light");
   // Stop before the last step leaves the read point.
-  p.button("since-play").click();
-  p.button("play-next").click();
-  p.button("play-stop").click();
+  p.button("since-replay").click();
+  p.button("replay-next").click();
+  p.button("replay-stop").click();
   await later();
   assert.deepEqual(seen, ["y1"], "Stop sends nothing");
   delete replies.see_session;
 });
 
-test("← → step only while play is on and its key handler outlives redraws; Esc stops play before it closes the panel, and leaving the session unbinds the keys", () => {
+test("← → step only while replay is on and its key handler outlives redraws; Esc stops replay before it closes the panel, and leaving the session unbinds the keys", () => {
   forgetPanel();
   const before = keys();
   const p = player(played());
   press("ArrowRight");
-  assert.equal(p.at(), null, "→ does nothing while play is off");
-  assert.equal(keys(), before, "nothing binds the arrows while play is off");
-  assert.ok(p.button("since-play"), "four steps show ▶");
-  p.button("since-play").click();
+  assert.equal(p.at(), null, "→ does nothing while replay is off");
+  assert.equal(keys(), before, "nothing binds the arrows while replay is off");
+  assert.ok(p.button("since-replay"), "four steps show ▶");
+  p.button("since-replay").click();
   p.draw();
   p.draw();
   assert.equal(keys(), before + 1, "one handler across redraws");
@@ -381,19 +397,19 @@ test("← → step only while play is on and its key handler outlives redraws; E
   assert.equal(p.at(), "2/4");
   press("ArrowRight", { matches: (selector) => selector.includes("input") });
   assert.equal(p.at(), "2/4", "an arrow in a text field is the field's");
-  // Esc peels play first and leaves the panel open; a second Esc closes the panel.
+  // Esc peels replay first and leaves the panel open; a second Esc closes the panel.
   let panelOpen = true;
   registerLayer("panel", { open: () => panelOpen, close: () => {
     panelOpen = false;
   } });
   mapEscape();
-  assert.deepEqual([p.at(), panelOpen, keys()], [null, true, before], "Esc stops play, unbinding the keys");
+  assert.deepEqual([p.at(), panelOpen, keys()], [null, true, before], "Esc stops replay, unbinding the keys");
   press("ArrowRight");
   assert.equal(p.at(), null);
   mapEscape();
   assert.equal(panelOpen, false, "a second Esc closes the panel");
-  // Leaving the session ends play and its keys.
-  p.button("since-play").click();
+  // Leaving the session ends replay and its keys.
+  p.button("since-replay").click();
   assert.equal(keys(), before + 1);
   forgetPanel();
   assert.deepEqual([keys(), p.held.at(-1)], [before, null]);

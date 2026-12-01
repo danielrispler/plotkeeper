@@ -218,6 +218,50 @@ fn owner<'a>(map: &'a Value, file: &str) -> Option<&'a str> {
     part["id"].as_str()
 }
 
+/// The tracked `files` that no part of `map` owns and its `ignored` does not hold, tests among them: the files `check` asks a home for.
+pub(crate) fn loose_of(map: &Value, files: &[String]) -> Vec<String> {
+    files
+        .iter()
+        .filter(|file| !ignored(map, file) && owner(map, file).is_none())
+        .cloned()
+        .collect()
+}
+
+/// Keeps the loose files of `map` among `chosen` off the map, adding to its `ignored`: a top-level folder whose every tracked file is
+/// chosen or ignored goes by the folder, so the patterns inside it go, and any other chosen file by its own path.
+pub(crate) fn leave_out_loose(map: &mut Value, files: &[String], chosen: &[String]) {
+    let loose: std::collections::HashSet<String> = loose_of(map, files)
+        .into_iter()
+        .filter(|file| chosen.contains(file))
+        .collect();
+    let whole = |folder: &str| {
+        files
+            .iter()
+            .filter(|file| file.starts_with(folder))
+            .all(|file| loose.contains(file) || ignored(map, file))
+    };
+    let mut added: Vec<String> = loose
+        .iter()
+        .map(|file| match file.split_once('/') {
+            Some((top, _)) if whole(&format!("{top}/")) => format!("{top}/"),
+            _ => file.clone(),
+        })
+        .collect();
+    let mut list: Vec<String> = strings(&map["ignored"])
+        .filter(|pattern| {
+            !added.iter().any(|folder| {
+                folder.ends_with('/') && pattern.starts_with(folder.as_str()) && pattern != folder
+            })
+        })
+        .map(String::from)
+        .collect();
+    added.retain(|pattern| !list.contains(pattern));
+    list.extend(added);
+    list.sort();
+    list.dedup();
+    map["ignored"] = list.into();
+}
+
 /// An id for a new part or zone at `path`, as the scan gives one: its last folder's words, with its parents' added while the id is
 /// taken by a part, zone or link of `map` or a part of `new`, then a number.
 fn fresh_id(map: &Value, new: &[Value], path: &str) -> String {
@@ -389,7 +433,7 @@ fn fold(map: &mut Value, zone: &str) -> Result<(), String> {
 
 /// Gives the loose files `loose` to the part `to`, or to a new part when it is none: their folder whole when they share one that no
 /// part's path is inside, else each by its own path.
-fn home(
+pub(crate) fn home(
     map: &mut Value,
     loose: &[String],
     to: Option<&str>,
@@ -1330,6 +1374,41 @@ mod tests {
         let mut map = serde_json::json!({ "ignored": ["a/"] });
         ignore_folder(&mut map, "a/", false, &files).unwrap();
         assert_eq!(map["ignored"], serde_json::json!([]));
+    }
+
+    #[test]
+    fn leaving_out_the_loose_files_ignores_a_wholly_loose_folder_whole_and_any_other_file_alone() {
+        let files: Vec<String> = [
+            "README.md",
+            "docs/x.md",
+            "docs/old/y.md",
+            "src/a.ts",
+            "src/notes.md",
+            "vendor/v.ts",
+        ]
+        .map(String::from)
+        .to_vec();
+        let mut map = serde_json::json!({
+            "parts": [{ "id": "a", "paths": ["src/a.ts"] }],
+            "ignored": ["docs/old/", "vendor/"],
+        });
+        assert_eq!(
+            loose_of(&map, &files),
+            ["README.md", "docs/x.md", "src/notes.md"]
+        );
+        // Only the files chosen go: README.md and src/notes.md stay loose.
+        let mut some = map.clone();
+        leave_out_loose(&mut some, &files, &["docs/x.md".to_string()]);
+        assert_eq!(some["ignored"], serde_json::json!(["docs/", "vendor/"]));
+        assert_eq!(loose_of(&some, &files), ["README.md", "src/notes.md"]);
+        let loose = loose_of(&map, &files);
+        leave_out_loose(&mut map, &files, &loose);
+        // `docs/` holds `docs/old/`, which goes; `src/` holds a part's file, so its loose file goes alone.
+        assert_eq!(
+            map["ignored"],
+            serde_json::json!(["README.md", "docs/", "src/notes.md", "vendor/"])
+        );
+        assert_eq!(loose_of(&map, &files), Vec::<String>::new());
     }
 
     #[test]

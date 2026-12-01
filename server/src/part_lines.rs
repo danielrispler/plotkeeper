@@ -4,14 +4,17 @@
 
 use crate::App;
 use std::{collections::BTreeMap, path::Path};
+use studio_core::TurnPath;
 use studio_understanding::{PartGroup, PartLine, TurnPaths};
+
+/// A placement: the parts that own each of a worktree's paths, given its root and the paths. The map's is [`placed`]; a test's may be
+/// fake.
+pub trait Place: Fn(&str, &[String]) -> BTreeMap<String, Vec<String>> {}
+impl<F: Fn(&str, &[String]) -> BTreeMap<String, Vec<String>>> Place for F {}
 
 /// Groups `changed` by part: each part with its changed paths and the turns that changed them, in order, parts by id. `place` gives
 /// the parts of each path of a worktree's root; a path no part owns is left out.
-pub fn groups(
-    changed: &[TurnPaths],
-    place: impl Fn(&str, &[String]) -> BTreeMap<String, Vec<String>>,
-) -> Vec<PartGroup> {
+pub fn groups(changed: &[TurnPaths], place: impl Place) -> Vec<PartGroup> {
     // Each root's paths are placed in one call.
     let mut by_root: BTreeMap<&str, Vec<String>> = BTreeMap::new();
     for turn in changed {
@@ -52,6 +55,32 @@ pub fn groups(
         group.turns.sort_unstable();
     }
     groups
+}
+
+/// The files of `changed`, one per turn, worktree and path in turn order, that part `part` owns by `place`; `None` when it owns none. A
+/// file is the part's by its path: the same path in two worktrees of one project places the same, by the main checkout's map.
+pub fn part_files(changed: Vec<TurnPath>, part: &str, place: impl Place) -> Option<Vec<TurnPath>> {
+    let mut by_turn: Vec<TurnPaths> = Vec::new();
+    for file in &changed {
+        match by_turn.last_mut() {
+            Some(last) if last.turn == file.turn && last.root == file.root => {
+                last.paths.push(file.path.clone());
+            }
+            _ => by_turn.push(TurnPaths {
+                turn: file.turn,
+                root: file.root.clone(),
+                paths: vec![file.path.clone()],
+            }),
+        }
+    }
+    let group = groups(&by_turn, place)
+        .into_iter()
+        .find(|g| g.part == part)?;
+    let kept = changed.into_iter();
+    Some(
+        kept.filter(|f| group.turns.contains(&f.turn) && group.paths.contains(&f.path))
+            .collect(),
+    )
 }
 
 /// The parts that own each of `paths`, relative to the worktree at `root`, by the map of its project's main checkout, the one the page

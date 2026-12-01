@@ -157,12 +157,8 @@ impl TurnWriting {
     }
 
     /// The summary of `request`'s turn, on its session's queue after the turn's Goal. While summaries are
-    /// written on open, the turn waits for Daniel instead ([`TurnWriting::opened`]). With summaries off there is
-    /// none, as for a round: no call, even for a turn that changed files (spec #1019).
+    /// written on open, the turn waits for Daniel instead ([`TurnWriting::opened`]).
     pub fn summary(&self, request: SummaryRequest) {
-        if !self.state.on.load(Ordering::Acquire) {
-            return;
-        }
         let on_open = self.state.core.lock().unwrap().summaries_on_open();
         let id = request.session_id.clone();
         let state = self.state.clone();
@@ -231,10 +227,25 @@ impl TurnWriting {
         }
     }
 
-    /// Session `session_id` reached Your turn: the behaviour lines of the parts its turns since `seen` changed.
-    /// One writer call covers them, on its queue; the turns are the ones unseen now, since Daniel may see the session before the job
-    /// runs. None for an agent with no turn trees, or with summaries off.
+    /// Session `session_id` reached Your turn: its behaviour lines ([`TurnWriting::selected`] instead while summaries are written on
+    /// open).
     pub fn your_turn(&self, session_id: String) {
+        if !self.state.core.lock().unwrap().summaries_on_open() {
+            self.part_lines(session_id);
+        }
+    }
+
+    /// Daniel opened (selected) session `session_id`: its behaviour lines, while summaries are written on open (#1019, D4).
+    pub fn selected(&self, session_id: &str) {
+        if self.state.core.lock().unwrap().summaries_on_open() {
+            self.part_lines(session_id.to_owned());
+        }
+    }
+
+    /// The behaviour lines of the parts session `session_id`'s new turns changed, those since `seen` after the last turn a stored line
+    /// covers, so no turn is sent twice. One writer call covers them, on its queue, and none when they changed no part. None for an
+    /// agent with no turn trees, or with summaries off.
+    fn part_lines(&self, session_id: String) {
         if !self.state.on.load(Ordering::Acquire) {
             return;
         }
@@ -242,11 +253,20 @@ impl TurnWriting {
         let Some(session) = session.filter(|s| s.capabilities.turn_trees) else {
             return;
         };
-        let unseen = session.turns.iter().enumerate().skip(session.seen());
-        let turns: Vec<(usize, String)> = unseen
+        let row = session.agent.id.clone();
+        // A turn a stored line covers was sent already: its parts keep their lines until a later turn changes them.
+        let covered = (self.state.store.lock().unwrap().part_lines(&row).iter())
+            .map(|line| line.turn + 1)
+            .max()
+            .unwrap_or(0);
+        let new = session
+            .turns
+            .iter()
+            .enumerate()
+            .skip(session.seen().max(covered));
+        let turns: Vec<(usize, String)> = new
             .filter_map(|(index, turn)| Some((index, turn.id.clone()?)))
             .collect();
-        let row = session.agent.id.clone();
         if turns.is_empty() {
             return;
         }
@@ -382,10 +402,11 @@ impl State {
     }
 
     /// Fills in `request`'s facts from its turn's trees. Returns whether the summary is written: one that is wanted for
-    /// itself, or one whose turn changed files, which a row shows as its headline (spec #1019, Q19 and Q36).
+    /// itself, or, with summaries on, one whose turn changed files, which a row shows as its headline (spec #1019, Q19
+    /// and Q36). With summaries off a wanted one is still handed to the writer, whose own switch decides, as before.
     fn settle(&self, request: &mut SummaryRequest) -> bool {
         request.facts = turn_facts(&self.core, &request.id, &mut |w| self.effects.log(w));
-        request.wanted || !request.facts.files.is_empty()
+        request.wanted || (self.on.load(Ordering::Acquire) && !request.facts.files.is_empty())
     }
 
     /// The behaviour-lines job of session `row`'s `turns`: their changed paths placed by the shell, then one writer call when they

@@ -1571,38 +1571,45 @@ export const panelWhy = (): Fixture =>
   });
 
 /**
- * ▶ play at 2/4 (#1026): with turn 9 changing Hook too, four since rows changed parts (4, 5, 8 and 9). ▶ starts at the oldest, › steps to
+ * ▶ replay at 2/4 (#1026): with turn 9 changing Hook too, four since rows changed parts (4, 5, 8 and 9). ▶ starts at the oldest, › steps to
  * turn 5's row, highlighted in place while the list keeps its newest-first order, and the map lights the parts its group changed, Core
  * and Shell; → and ← step through the window's keys, and the shot is at 2/4.
  */
-export const panelPlay = (): Fixture => {
+export const panelReplay = (): Fixture => {
   const turns = panelTurns().map((t, i, all) => (i === all.length - 1 ? panelTurn(5, t.prompt, ["hook/src/main.rs"]) : t));
   return sessionPanel(panelSession({ turns }), `
-      const start = panelNode.querySelector(".since-play");
+      const start = panelNode.querySelector(".since-replay");
       if (!start?.checkVisibility()) return log("snap:fail no ▶ with four steps");
       start.click();
       await wait(200);
-      if (texts(".play-n").join() !== "1/4") log("snap:fail play starts at " + texts(".play-n"));
-      document.querySelector("#session-panel .play-next").click();
+      if (texts(".replay-n").join() !== "1/4") log("snap:fail replay starts at " + texts(".replay-n"));
+      document.querySelector("#session-panel .replay-next").click();
       await wait(200);
       const key = (k) => window.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true }));
       key("ArrowRight");
       key("ArrowLeft");
       await wait(200);
       const panelNow = document.getElementById("session-panel");
-      const at = [...panelNow.querySelectorAll(".play-n")].map((n) => n.textContent).join();
-      if (panelNow.querySelector(".play-at")?.textContent !== "2/4Step 2 of 4") log("snap:fail the step's status says " + panelNow.querySelector(".play-at")?.textContent);
-      if (at !== "2/4") log("snap:fail play is at " + at);
-      const played = [...panelNow.querySelectorAll(".since-turn.played")].map((row) => row.dataset.turn).join();
+      const at = [...panelNow.querySelectorAll(".replay-n")].map((n) => n.textContent).join();
+      if (panelNow.querySelector(".replay-at")?.textContent !== "2/4Step 2 of 4") log("snap:fail the step's status says " + panelNow.querySelector(".replay-at")?.textContent);
+      if (at !== "2/4") log("snap:fail replay is at " + at);
+      const played = [...panelNow.querySelectorAll(".since-turn.replayed")].map((row) => row.dataset.turn).join();
       if (played !== "4") log("snap:fail the played row is " + played);
-      if (panelNow.querySelector(".since-turn.played .since-line")?.getAttribute("aria-current") !== "step") log("snap:fail the played row is not the current step");
+      if (panelNow.querySelector(".since-turn.replayed .since-line")?.getAttribute("aria-current") !== "step") log("snap:fail the played row is not the current step");
       const order = [...panelNow.querySelectorAll(".since-turns:not(.earlier) .since-n")].map((n) => n.textContent).join();
       if (order !== "9,8,5,4") log("snap:fail the rows moved: " + order);
       const lit = [...document.querySelectorAll("#map .plate.turn-lit")].map((p) => p.dataset.id).sort().join();
       if (lit !== "core,shell") log("snap:fail step 2 lights " + JSON.stringify(lit));
-      for (const name of ["play-back", "play-next", "play-stop"]) if (!panelNow.querySelector("." + name)?.checkVisibility()) log("snap:fail no " + name);
-      if (panelNow.querySelector(".since-play")) log("snap:fail ▶ shows while playing");`);
+      for (const name of ["replay-back", "replay-next", "replay-stop"]) if (!panelNow.querySelector("." + name)?.checkVisibility()) log("snap:fail no " + name);
+      if (panelNow.querySelector(".since-replay")) log("snap:fail ▶ shows while playing");`);
 };
+
+/** A session's first open (#1019, D2): no read point, so its last 5 turns show as Recent, with no ◆ and no ▶ replay: nothing is unseen. */
+export const panelFirstOpen = (): Fixture =>
+  sessionPanel(panelSession({ seen: 0, seen_at_selection: 0 }), `
+      if (panelNode.querySelector(".since-lead")?.textContent !== "Recent") log("snap:fail the first open's lead is " + panelNode.querySelector(".since-lead")?.textContent);
+      if (panelNode.querySelector(".since-replay")) log("snap:fail ▶ replay shows on a first open");
+      if (panelNode.querySelector(".part-dot.new")) log("snap:fail ◆ shows on a first open");`);
 
 /** An agent with no turn trees (#1023): the timeline only, with no part rows, ◆, why? or Show on map. */
 export const panelNoTrees = (): Fixture => {

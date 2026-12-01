@@ -410,6 +410,52 @@ mod since {
         );
     }
 
+    /// #1019 (D3): seeing the selected session marks the turns that have ended seen, in any state, not only at Your turn: an answer
+    /// sent from the dock while it needs Daniel moves the read point over the turns before the one asking, and never over a turn still
+    /// running. `seen_at_selection` stays.
+    #[test]
+    fn seeing_marks_the_ended_turns_seen_in_any_state() {
+        use studio_core::State;
+        let ask = json!({ "tool_name": "Write", "tool_input": { "file_path": format!("{ROOT}/c.rs"), "content": "c" }, "tool_use_id": "w4" });
+        let prompt = line("UserPromptSubmit", 4, 400_000, json!({ "prompt": "go" }));
+        let rows = [
+            (
+                "running its fourth turn",
+                vec![prompt.clone()],
+                State::Running,
+            ),
+            (
+                "asking permission in its fourth turn",
+                vec![
+                    prompt.clone(),
+                    line("PreToolUse", 4, 401_000, ask.clone()),
+                    line("PermissionRequest", 4, 402_000, ask),
+                ],
+                State::NeedsYou,
+            ),
+        ];
+        for (what, lines, state) in rows {
+            let mut studio = replayed();
+            for one in &lines {
+                studio.apply(one);
+            }
+            studio.select(ID);
+            assert_eq!(studio.session(ID).unwrap().state, state, "{what}");
+            assert_eq!(
+                studio.see_session(ID),
+                Some((ID.into(), 3)),
+                "{what}: the 3 ended turns"
+            );
+            let state = serde_json::to_value(studio.session(ID).unwrap()).unwrap();
+            assert_eq!(
+                (&state["seen"], &state["seen_at_selection"]),
+                (&json!(3), &json!(0)),
+                "{what}"
+            );
+            assert_eq!(studio.see_session(ID), None, "{what}: nothing more ended");
+        }
+    }
+
     #[test]
     fn the_seen_count_reaches_the_ui_state() {
         let mut studio = replayed();

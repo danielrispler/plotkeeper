@@ -311,11 +311,11 @@ One behaviour of a chaptered **PR brief**, the kind Daniel would name ("Fog", "B
 _Avoid_: Section, step (a step is one line of a chapter)
 
 **Read point**:
-How many of a session's turns Daniel has seen (spec #1019). The list's **Unseen** dot and the session panel's **Since you looked** both read it. It moves only on an act of his: an answer from the page (the dock's included), reaching **replay**'s last step, or about 5 seconds of the panel on screen in a focused window while he interacts with it. Selecting a session, or a glance, never moves it. The panel's snapshot keeps the read point as it was when he selected the session, so what he is reading doesn't change under him.
+How many of a session's turns Daniel has seen (spec #1019). The list's **Unseen** dot and the session panel's **Since you looked** both read it. It moves only on an act of his: an answer from the page (the dock's included), reaching **replay**'s last step, or about 5 seconds of the panel on screen in a focused window while he interacts with it; each moves it over the turns that have ended, in any state, never over one still running. Selecting a session, or a glance, never moves it. The panel's snapshot keeps the read point as it was when he selected the session, so what he is reading doesn't change under him.
 _Avoid_: Seen mark, last read
 
 **Behaviour line**:
-One line, written for a part of the program a session changed, saying what that part does differently now (present tense, about 14 words, no file names), not what the agent did. A writer call writes it when the session reaches Your turn (or, with summaries written on open, when Daniel opens it), from the part's changed files' hunks; it is kept with the last turn it covers, and a later turn that changes the part makes it stale ("(earlier)"). Until it is written, the part row shows its changed files in italics. Its row's `[why?]` answers why the session went into the part.
+One line, written for a part of the program a session changed, saying what that part does differently now (present tense, about 14 words, no file names), not what the agent did. A writer call writes it when the session reaches Your turn (or, with summaries written on open, when Daniel opens it), from the part's changed files' hunks in the turns no stored line covers yet; it is kept with the last turn it covers, and a later turn that changes the part makes it stale ("(earlier)"). Until it is written, the part row shows its changed files in italics. Its row's `[why?]` answers why the session went into the part.
 _Avoid_: Part summary, description
 
 **Ready for review**:
@@ -370,6 +370,10 @@ _Avoid_: Other changes, the rest of the diff
 The session panel's timeline (spec #1019), under the card: one row per turn after the **read point**, newest first, wake-ups folded under the turn they followed, each row's line the writer's headline, with "▸ N earlier turns" below. It replaces Context mode's count line. **Replay** steps the map through its rows. Not **Since you read**, which is a PR brief's.
 _Avoid_: What's new (a PR brief's), unread
 
+**Replay**:
+The session panel's ▶ replay (spec #1019): it steps the map through the **Since you looked** rows that changed parts, oldest first, lighting each row's parts with the turn lighting, as `‹ 2/4 › ■` in the timeline's header; ← → step and Esc stops. Reaching its last step moves the **read point**, stopping earlier leaves it. It is hidden under 2 steps and on a session's first open, which has nothing unseen to replay.
+_Avoid_: Play (a **PR brief**'s chapters play, in the brief player)
+
 **Since you read**:
 The short story of what a push changed since Daniel read a **PR brief** in full, written from the diff between the head he read and the new one. The PR panel lists it first, as What's new, before the full brief's chapters; reading it to its end carries his read over to the new head.
 _Avoid_: Delta brief, update, changelog
@@ -411,7 +415,7 @@ One of 6 to 15 named pieces of a system on its system map, owning a set of file 
 _Avoid_: Module, component, crate (a part may hold several, or sit inside one)
 
 **Zone**:
-A named group of parts on the system map, drawn closed (one plate) or open (a frame with its parts), opened and folded by its corner button. It owns no files and has no tier or laws; a part names its zone by id.
+A named group of parts on the system map, drawn closed (one plate) or open (a frame with its parts), opened and folded by its corner button. It owns no files and has no tier and no laws of its own; its sheet shows its parts' laws and fog. A part names its zone by id.
 _Avoid_: Group (already names the imports report's groups and First map's writer groups), Zoom (the camera's word only)
 
 **Outside actor**:

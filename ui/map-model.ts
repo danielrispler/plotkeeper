@@ -4,7 +4,7 @@
 
 import { messageOf } from "./dom.js";
 import { isObject } from "./settings.js";
-import type { Ci, CommitFiles, Fog, FogEntry, HistoricalMap, HistoryEntry, MapDiff, MapTag, Proof, MapDraft } from "./types.js";
+import type { Ci, CommitFiles, Fog, FogEntry, HistoricalMap, HistoryEntry, MapDiff, MapTag, Proof, MapDraft, MapDraftState } from "./types.js";
 
 export type Tier = "core" | "interface" | "black-box";
 export type Point = { x: number; y: number };
@@ -34,10 +34,10 @@ export const sizeOf = (doc: { actors: { id: string }[] }, id: string): Size => (
 export const dragThreshold = 6;
 /**
  * The layers Esc peels, first to last (user story 5, spec #334 and spec #380): an overlay over the map (a micro-world, #399, then the pre-flight,
- * #394; spec #378, "Layers and keys"), the patch review (#398), a session badge's list (#562), a drawer, a brief's "not confirmed" popover (#491), a PR brief (closing it keeps its step), a scrubbed past commit (back to now), a part's sheet, ▶ play in the session panel (#1026), then the left panel (#385). The
+ * #394; spec #378, "Layers and keys"), the patch review (#398), a session badge's list (#562), a drawer, a brief's "not confirmed" popover (#491), a PR brief (closing it keeps its step), a scrubbed past commit (back to now), a part's sheet, ▶ replay in the session panel (#1026), then the left panel (#385). The
  * tickets that add them register a `Layer` under its name in `map.ts`; the Map view itself is left only when none is open.
  */
-export const layerOrder = ["micro-world", "pre-flight", "patch-review", "badges", "drawer", "popover", "brief", "scrubbed", "sheet", "play", "panel"] as const;
+export const layerOrder = ["micro-world", "pre-flight", "patch-review", "badges", "drawer", "popover", "brief", "scrubbed", "sheet", "replay", "panel"] as const;
 export type LayerName = (typeof layerOrder)[number];
 export type Layer = { open: () => boolean; close: () => void };
 
@@ -532,6 +532,9 @@ export function sheetCi(ci: Ci | null, part: string, backed: boolean): { line: s
  */
 export type FoldKey = "laws" | "talks" | "here" | "holds" | "history";
 export const foldTitles: Record<FoldKey, string> = { laws: "Laws", talks: "Talks to", here: "This session here", holds: "Holds", history: "History" };
+/** The zone sheet's folds (spec #1029), from the way in to the links: Parts, Laws, Talks to, Inside. */
+export type ZoneFoldKey = "parts" | "laws" | "talks" | "inside";
+export const zoneFoldTitles: Record<ZoneFoldKey, string> = { parts: "Parts", laws: "Laws", talks: "Talks to", inside: "Inside" };
 export const foldOrder = (holds: boolean): FoldKey[] => ["laws", "talks", "here", ...(holds ? (["holds"] as const) : []), "history"];
 
 /** `n` and the word for it, `one` or `many`. */
@@ -818,6 +821,32 @@ export function partStage(draft: MapDraft, id: string): DraftStage {
   if (!group || group.state === "writing") return group?.redraft ? "redrafting" : "writing";
   if (group.state === "done") return own(draft.verdicts, id)?.flagged ? "flagged" : "checked";
   return group.state;
+}
+
+/**
+ * The Map draft's step line, under its progress: what runs now ("Now: a reviewer is checking 4 parts against the code"), named for a
+ * rewrite by `names`, a part's name by id; once nothing runs, that loose files need a home before Write, or "Ready to write". Null while
+ * a failure or the zones' wait holds it, which the panel says already.
+ */
+export function draftStep(draft: MapDraft, names: Record<string, string>): string | null {
+  const running = draft.groups.filter((group) => !group.undone && (group.state === "writing" || group.state === "checking"));
+  if (running.length) {
+    const parts = (n: number) => `${n} ${n === 1 ? "part" : "parts"}`;
+    const named = (ids: string[]) => listed(ids.map((id) => own(names, id) ?? id));
+    const count = (state: MapDraftState) => running.filter((group) => group.state === state && !group.redraft && !group.zones.length).reduce((n, group) => n + group.parts.length, 0);
+    const [checking, writing] = [count("checking"), count("writing")];
+    const steps = [
+      checking ? `a reviewer is checking ${parts(checking)} against the code` : "",
+      writing ? `writing ${parts(writing)}` : "",
+      ...running.filter((group) => group.redraft).map((group) => (group.state === "writing" ? `rewriting ${named(group.parts)}, which a reviewer flagged` : `a reviewer is checking the rewrite of ${named(group.parts)}`)),
+      ...running.filter((group) => group.zones.length).map((group) => (group.state === "writing" ? "writing the zones" : "a reviewer is checking the zones")),
+    ];
+    return `Now: ${steps.filter(Boolean).join(" · ")}`;
+  }
+  if (draft.groups.some((group) => !group.undone && group.state !== "done")) return null;
+  const n = draft.loose.length;
+  if (n) return `Checked · ${n} ${n === 1 ? "file needs" : "files need"} a home before Write`;
+  return draft.ready ? "Ready to write" : null;
 }
 
 /**

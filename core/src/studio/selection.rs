@@ -52,16 +52,23 @@ impl Studio {
     }
 
     /// The page saw session `id` on an act of Daniel's (#1019, "The read point"): about 5 s on screen while he interacts with it, or an
-    /// answer he sent. Only the selected session is seen, and only while it is unseen and not held by his marking it unseen (danielrispler/Falinks#556):
-    /// its ended turns count as seen. `seen_at_selection`, which "Since you looked" counts from, stays. Returns its row's id and the
-    /// turns seen when that changed, for the card store to keep.
+    /// answer he sent, from the dock too while it needs him. Only the selected session is seen, and not while held by his marking it
+    /// unseen (danielrispler/Falinks#556): its turns that have ended count as seen, in any state, never one still running.
+    /// `seen_at_selection`, which "Since you looked" counts from, stays. Returns its row's id and the turns seen when that changed, for
+    /// the card store to keep.
     pub fn see_session(&mut self, id: &str) -> Option<(String, usize)> {
         let row = self.session(id)?.agent.id.clone();
         if self.selected()?.agent.id != row || self.held.as_ref() == Some(&row) {
             return None;
         }
-        let session = self.sessions.get_mut(&row).filter(|s| s.unseen)?;
-        session.seen = session.turns.len();
+        let session = self.sessions.get_mut(&row)?;
+        let ended = (session.turns.iter())
+            .position(|t| t.ended_at.is_none())
+            .unwrap_or(session.turns.len());
+        if ended <= session.seen {
+            return None;
+        }
+        session.seen = ended;
         session.update_unseen();
         Some((row, session.seen))
     }

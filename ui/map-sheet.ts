@@ -18,7 +18,7 @@
 
 import { logStop } from "./stop-rules.js";
 import { age, cut, element, failure, hint, invoke, pageStore, pressable, prose, text } from "./dom.js";
-import { currentMap, lawMark, nameIn, onDraw, onPlateClick, onZoneClick, openZone, openZones, reloadMap, registerLayer, syncSide, type MapView } from "./map.js";
+import { currentMap, lawMark, nameIn, onDraw, onPlateClick, onZoneClick, openZone, openZones, reloadMap, registerLayer, sheetLawRow, syncSide, type MapView } from "./map.js";
 import { zoneSheetCard } from "./map-zone-sheet.js";
 import { openDrawer } from "./map-drawer.js";
 import { drawStrip } from "./map-history.js";
@@ -29,8 +29,8 @@ import { sessionHere } from "./map-live.js";
 import { studio } from "./state.js";
 import type { Session } from "./types.js";
 import { enterRefresher, refresherNode, staleWhy } from "./map-stale.js";
-import { changesLine, fogActions, olderLine } from "./map-catch-up.js";
-import { type Fold, fitPurpose, fold } from "./map-sheet-folds.js";
+import { changesLine, fogActions, fogChanges, olderLine } from "./map-catch-up.js";
+import { type Fold, fold, partFolds } from "./map-sheet-folds.js";
 import { pathLink } from "./editor-link.js";
 import { ciDrawer, ciWord, effectiveTier, type FoldKey, foldOrder, fogSource, type PanelContent, type Part, own, proofDrawer, type Sheet, sheetCi, sheetGlances, sheetOf, talksTo, type Tier, type Zone } from "./map-model.js";
 import { openCatchUpOf } from "./map-brief.js";
@@ -41,6 +41,9 @@ import { explainedChoice, explainedLinks, explanationsOn, explainToggle, onExpla
 let open: { project: string; part: string } | null = null;
 // The zone whose sheet is open (spec #834, ticket #842), in the same place; it and a part's sheet are never both open.
 let openedZone: { project: string; zone: string } | null = null;
+// The sentences opened on that zone's sheet (spec #1029, ticket #1033), by key, kept across its draws (the server's `map-landed` draws it
+// at every stage of a write); another zone's sheet, or none, starts them closed.
+let openSentences: { project: string; zone: string; keys: Set<string> } | null = null;
 // The parts whose part catch-up the sheet offered, told once per window.
 const offered = new Set<string>();
 // The part as the live map last had it, so the sheet of a part a past commit no longer has still draws.
@@ -84,7 +87,6 @@ function resize(px: number | null) {
   const most = Math.max(leastWidth, (side.parentElement?.clientWidth ?? 0) / 2);
   const width = px === null ? firstWidth : Math.round(Math.min(most, Math.max(leastWidth, px)));
   showWidth(width);
-  fitPurpose(element("map-sheet"));
   // A browser that keeps nothing still resizes.
   if (px === null) kept.remove();
   else kept.set(String(width));
@@ -153,6 +155,7 @@ function drawSheet(view: MapView) {
     return drawZoneSheet(view, zone);
   }
   openedZone = null;
+  openSentences = null;
   const asked = open && open.project === view.project ? open.part : null;
   const there = asked === null ? undefined : view.doc.parts.find((each) => each.id === asked);
   if (there && !view.scrub) remembered = there;
@@ -178,32 +181,21 @@ function drawSheet(view: MapView) {
   if (keepFocus) toggle.focus();
   drawStrip(view, part.id, extra);
   syncSide(view.slots);
-  // Measured once the side column shows: in a hidden one the purpose has no size.
-  fitPurpose(slot);
 }
-
-// The zone whose purpose shows whole (#637), kept across the sheet's draws; another zone's sheet starts clamped.
-let wholePurposeZone: string | null = null;
 
 // The zone's sheet in the sheet slot, its plate or frame marked open.
 function drawZoneSheet(view: MapView, zone: Zone) {
   const slot = view.slots.sheet;
   view.slots.canvas.querySelector(`.plate[data-id="${CSS.escape(zone.id)}"], .zone-frame[data-id="${CSS.escape(zone.id)}"]`)?.classList.add("open");
-  const card = zoneSheetCard(view, zone, {
-    show: showPart,
-    close: closeSheet,
-    whole: wholePurposeZone === zone.id,
-    flipped: (whole) => {
-      wholePurposeZone = whole ? zone.id : null;
-    },
-  });
+  if (openSentences?.project !== view.project || openSentences.zone !== zone.id) openSentences = { project: view.project, zone: zone.id, keys: new Set() };
+  const { keys } = openSentences;
+  const card = zoneSheetCard(view, zone, { show: showPart, close: closeSheet, opened: keys, flipped: (key, open) => (open ? keys.add(key) : keys.delete(key)) });
   showWidth(keptWidth());
   const bar = handle();
   if (bar.parentElement === slot) [...slot.children].forEach((child) => child !== bar && child.remove());
   else slot.replaceChildren(bar);
   slot.append(card);
   syncSide(view.slots);
-  fitPurpose(slot);
 }
 
 // A part's sheet from the zone's sheet: its zone opens first when it is closed, so the part's plate is there to mark.
@@ -271,11 +263,11 @@ function sheetFolds(view: MapView, part: Part, sheet: Sheet, explain: boolean) {
   const here = text("div", "", "sheet-here");
   const extra = text("div", "", "sheet-extra");
   const make: Record<FoldKey, () => Fold> = {
-    laws: () => fold("laws", glances.laws, explain, lawsBody(view, part.id, sheet, unratified)),
-    talks: () => fold("talks", glances.talks, explain, talks.length ? [listOf("sheet-links", talks)] : [text("p", "No link at this part", "empty")]),
-    here: () => fold("here", "", explain, [here]),
-    holds: () => fold("holds", glances.holds, explain, [heldList(view.project, sheet.holds)]),
-    history: () => fold("history", "", explain, [extra]),
+    laws: () => fold(partFolds, "laws", glances.laws, explain, lawsBody(view, part.id, sheet, unratified)),
+    talks: () => fold(partFolds, "talks", glances.talks, explain, talks.length ? [listOf("sheet-links", talks)] : [text("p", "No link at this part", "empty")]),
+    here: () => fold(partFolds, "here", "", explain, [here]),
+    holds: () => fold(partFolds, "holds", glances.holds, explain, [heldList(view.project, sheet.holds)]),
+    history: () => fold(partFolds, "history", "", explain, [extra]),
   };
   const drawn = new Map(foldOrder(sheet.holds.length > 0).map((key) => [key, make[key]()]));
   const herefold = drawn.get("here");
@@ -363,11 +355,9 @@ function lawsBody(view: MapView, part: string, sheet: Sheet, unratified: Unratif
   const ratified = () => void reloadMap().catch(failure("map_state"));
   const rows = sheet.laws.map((law) => {
     // The law's mark says its backing and text on the pointer, as the row's title did; keyed apart from the plate's own mark of it.
-    const mark = lawMark({ id: law.id, on: part, backing: law.backing, text: law.text }, `sheet-${part}-${law.id}`);
-    const row = text("li", "", "sheet-law");
-    row.dataset.law = law.id;
+    const row = sheetLawRow({ id: law.id, on: part, backing: law.backing, text: law.text }, `sheet-${part}-${law.id}`);
     const acts = text("span", "", "sheet-law-actions");
-    row.append(mark, text("span", law.text, "sheet-law-text"), text("span", law.label, "sheet-law-backing"), acts);
+    row.append(text("span", law.label, "sheet-law-backing"), acts);
     if (law.backing === "check" && !view.scrub) {
       const proof = pressable(text("button", "See the proof", "btn quiet"), null);
       hint(proof, "Show the test that stands behind this law, read from the default branch");
@@ -431,7 +421,7 @@ function catchUpCard(view: MapView, part: string, sheet: Sheet): HTMLElement {
   const outline = offer?.kind === "catch-up" && offer.ready ? offer.outline : undefined;
   const law = outline?.steps.find((step) => step.k === "Must stay true");
   const source = fogSource(entries, law?.law);
-  card.append(text("p", changesLine(Math.max(1, entries.length)), "catch-up-eyebrow"));
+  card.append(text("p", changesLine(fogChanges(view.state, part)), "catch-up-eyebrow"));
   // The line names ids (laws, a commit): code tokens, never machine-translated.
   if (source) card.append(Object.assign(text("p", source, "catch-up-source"), { translate: false }));
   if (outline) card.append(text("h3", outline.title, "catch-up-title"), ...(law ? [lawRow(sheet, law)] : []));

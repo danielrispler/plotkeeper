@@ -227,32 +227,14 @@ pub fn recorded(
     core: &std::sync::Mutex<studio_core::Studio>,
     session: &str,
     anchor: &studio_core::Anchor,
-    place: impl Fn(&str, &[String]) -> std::collections::BTreeMap<String, Vec<String>>,
+    place: impl crate::part_lines::Place,
 ) -> Option<studio_core::AskRecorded> {
     let studio_core::Anchor::Part { part, from, to } = anchor else {
         return core.lock().unwrap().ask_recorded(session, anchor);
     };
     // The lock ends with the statement, before the map is read.
     let changed = core.lock().unwrap().turn_paths(session, *from, *to)?;
-    let mut by_turn: Vec<studio_understanding::TurnPaths> = Vec::new();
-    for file in &changed {
-        match by_turn.last_mut() {
-            Some(last) if last.turn == file.turn && last.root == file.root => {
-                last.paths.push(file.path.clone());
-            }
-            _ => by_turn.push(studio_understanding::TurnPaths {
-                turn: file.turn,
-                root: file.root.clone(),
-                paths: vec![file.path.clone()],
-            }),
-        }
-    }
-    let groups = crate::part_lines::groups(&by_turn, place);
-    let group = groups.into_iter().find(|g| &g.part == part)?;
-    // A file is the part's by its path: the same path in two worktrees of one project places the same, by the main checkout's map.
-    let kept: Vec<studio_core::TurnPath> = (changed.into_iter())
-        .filter(|f| group.turns.contains(&f.turn) && group.paths.contains(&f.path))
-        .collect();
+    let kept = crate::part_lines::part_files(changed, part, place)?;
     core.lock().unwrap().ask_part(session, &kept)
 }
 

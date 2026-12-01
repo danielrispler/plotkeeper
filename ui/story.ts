@@ -31,7 +31,7 @@ import { holdTurn, lightTurn, revealTurn, turnLit } from "./map-agents.js";
 import { OLD_TURN, oldTurn } from "./map-live.js";
 import { refreshHere } from "./map-sheet.js";
 import { watchSeen } from "./seen.js";
-import { askPartLines, forgetPanel, panelElement, stopPlay, unfoldTurn } from "./session-panel.js";
+import { askPartLines, forgetPanel, panelElement, stopReplay, unfoldTurn } from "./session-panel.js";
 import { stretches, tipStore, tipText } from "./tips.js";
 import {
   askKind,
@@ -50,6 +50,7 @@ import {
   type SummaryLine,
   type TurnSummary,
 } from "./types.js";
+import { withoutAgentSays } from "./words.js";
 
 // What a press on a subagent's history line does: select it (`selection.ts`, given by `main.ts`).
 let select: (id: string, agent: string | null) => unknown = () => {};
@@ -239,20 +240,34 @@ export function showView(selected: Selection | null) {
   drawFeed();
 }
 
-// The read point (#1019, "The read point"): an unseen session is seen once its story has been on screen about 5 s while Daniel pointed at,
-// pressed, scrolled, typed in or focused it (`seen.ts`), never on a glance. One watch per unseen session, so the rail's redraws keep it; it
-// ends when the session is seen or another is selected.
+// The read point (#1019, "The read point"): a session whose turns ended past its read point, in any state (an answer from the dock while it
+// needs Daniel included), is seen once its story has been on screen about 5 s while Daniel pointed at, pressed, scrolled, typed in or
+// focused it (`seen.ts`), never on a glance. One watch per session, so the rail's redraws keep it; it ends when nothing ended is unseen or
+// another is selected. A watch fires once: when its see has settled and a draw still shows ended turns past the read point (the studio
+// refused it, or Daniel marked the session unseen and selected it again), a new watch starts.
 const readAfter = 5000;
-let reading: { session: string; stop: () => void } | null = null;
+let reading: { session: string; stop: () => void; settled: boolean } | null = null;
+// How many of the session's turns have ended: those before the first still running.
+const endedTurns = (turns: Turn[]) => {
+  const running = turns.findIndex((turn) => turn.ended_at === null);
+  return running < 0 ? turns.length : running;
+};
 function watchReading(session: Session | null) {
-  const id = session?.unseen === true ? session.id : null;
-  if (reading !== null && reading.session === id) return;
+  const id = session !== null && endedTurns(session.turns) > session.seen ? session.id : null;
+  if (reading !== null && reading.session === id && !reading.settled) return;
   reading?.stop();
   reading = null;
   if (id === null) return;
   const active = () => document.body.dataset.panel === "story" && studio.selection?.session.id === id;
-  const onSeen = () => void invoke("see_session", { id }).catch(failure("see_session"));
-  reading = { session: id, stop: watchSeen(element("story"), { active, onSeen, interaction: true, after: readAfter }) };
+  const watch = { session: id, stop: () => {}, settled: false };
+  const onSeen = () =>
+    void invoke("see_session", { id })
+      .catch(failure("see_session"))
+      .finally(() => {
+        watch.settled = true;
+      });
+  watch.stop = watchSeen(element("story"), { active, onSeen, interaction: true, after: readAfter });
+  reading = watch;
 }
 
 // The session's permission mode on the rail's line (danielrispler/Falinks#541), never only on hover, as it is a safety
@@ -337,7 +352,7 @@ export function blockKind(questions: Pick<Question, "answer">[], decisions: Pick
  */
 export type BodyLine = SummaryLine;
 /** A `reported` line's text with one "Agent says:" prefix, whether or not the writer wrote the phrase into the line. */
-export const reportedText = (text: string) => `Agent says: ${text.replace(/^agent says\b:?\s*/i, "")}`;
+export const reportedText = (text: string) => `Agent says: ${withoutAgentSays(text)}`;
 export function headlineOf(summary: TurnSummary | null, message: string | null): { headline: string | null; body: BodyLine[] } {
   const stored = summary?.summary;
   if (stored && stored.headline != null) {
@@ -888,8 +903,8 @@ export function drawFeed() {
   const context = own && hold.mode === "context";
   element("view").toggleAttribute("data-session-panel", context);
   const now = drawNow(session, latest, context);
-  // Play lives in the panel: the panel gone (Decision mode, a subagent's view) stops it.
-  if (!context) stopPlay(false);
+  // Replay lives in the panel: the panel gone (Decision mode, a subagent's view) stops it.
+  if (!context) stopReplay(false);
   patch(element("context-slot"), context ? [panelOf(selected.session)] : []);
   patch(element("feed"), context ? [] : blocks.map((block, i) => turnElement(session, block, own && i === 0 && block.index !== null ? now : null)));
   unlightGone();
