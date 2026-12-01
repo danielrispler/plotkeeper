@@ -17,3 +17,9 @@ export function arrange(window: number, { focus = false, folded = false } = {}):
   if (focus) return { mode: "focus", list: 0 };
   return window >= narrowBelow && !folded ? { mode: "full", list } : { mode: "strip", list: strip };
 }
+
+// Whether the session list is drawn over the map, which is when Esc closes it first: its overlay class is on the body and the layout is
+// not the full one, the stylesheet's own condition for fixing the full list over the map. In the full layout the list is a column.
+export function listOverlaid(classes: Iterable<string>, mode: LayoutMode): boolean {
+  return mode !== "full" && [...classes].some((name) => name === "list-open" || name === "list-peek");
+}

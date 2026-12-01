@@ -41,7 +41,13 @@ const site = mkdtempSync(join(tmpdir(), "snap-site-"));
 const profile = mkdtempSync(join(tmpdir(), "snap-chrome-"));
 cpSync(dist, site, { recursive: true });
 const fixture = fixtures[name]();
-writeFileSync(join(site, "index.html"), snapPage(readFileSync(join(dist, "index.html"), "utf8"), fixture, { bodyClasses, frames: !!framesFolder }));
+const page = snapPage(readFileSync(join(dist, "index.html"), "utf8"), fixture, { bodyClasses, frames: !!framesFolder });
+// Headless Chrome's window is never narrower than 500 px, so a `…Phone` fixture (390 px) draws the page in a frame of the asked width, which
+// is the page's own window (`innerWidth`) and keeps real input's coordinates, since the frame sits at the window's origin.
+if (Number(width) < 500) {
+  writeFileSync(join(site, "page.html"), page);
+  writeFileSync(join(site, "index.html"), `<!doctype html><meta charset="utf-8"><body style="margin:0"><iframe src="page.html" style="display:block;border:0;width:${Number(width)}px;height:${Number(height)}px"></iframe>`);
+} else writeFileSync(join(site, "index.html"), page);
 if (framesFolder) {
   rmSync(framesFolder, { recursive: true, force: true });
   mkdirSync(framesFolder, { recursive: true });

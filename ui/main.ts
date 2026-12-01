@@ -10,10 +10,10 @@ import { startWatching } from "./answer.js";
 import { forgetAsks } from "./ask.js";
 import { recheckSeen } from "./seen.js";
 import { diffRequest, newestDiff } from "./diff.js";
-import { element, failure, hint, invoke, listen, logUncaught, stopEvents, watchConnection } from "./dom.js";
+import { cut, element, failure, hint, invoke, listen, logUncaught, stopEvents, watchConnection } from "./dom.js";
 import { type Actions, newestUnseen, nextNeedsYou, paletteEntries, run, stepLine, stepSession, titled, windowBinding } from "./keys.js";
 import { hover, realClock } from "./hover.js";
-import { arrange } from "./layout.js";
+import { arrange, listOverlaid, type LayoutMode } from "./layout.js";
 import { currentMap, fitMap, listRead, mapEscape, onDraw, openMap, projectsChanged, shownProject, startMap } from "./map.js";
 import { startMapHistory } from "./map-history.js";
 import { startMapSheet } from "./map-sheet.js";
@@ -168,8 +168,8 @@ const named: Record<string, (arg?: string) => void> = {
     // popover, and a modal dialog close on Esc themselves (#458). An open hint is among them, and Esc closes it alone: the layers under
     // it stay (spec #582, user story 5).
     if (document.querySelector("#hints :popover-open")) return;
-    const overlaid = ["list-open", "list-peek"].some((name) => document.body.classList.contains(name));
-    if (!overlaid) return mapEscape();
+    // The list is overlaid only where it is drawn over the map; the full layout's column has nothing to close (#1047).
+    if (!listOverlaid(document.body.classList, document.body.dataset.layout as LayoutMode)) return mapEscape();
     document.body.classList.remove("list-open", "list-peek");
   },
   "studio::ToggleFocus": () => {
@@ -494,20 +494,20 @@ void readData()
 // what it showed, and its actions stay. A reopen whose `about` fails is not live yet, so the line says it is retrying again.
 const RETRYING = "Lost connection to plotkeeper — retrying";
 const RESTARTED = "plotkeeper restarted — this tab is out of date";
-const connection = element("connection");
+const connection = cut(element("connection"));
 const reloadButton = element("connection-reload");
 reloadButton.addEventListener("click", () => location.reload());
 let outOfDate = false;
 function restarted() {
   outOfDate = true;
   stopEvents();
-  connection.textContent = RESTARTED;
+  cut(connection, RESTARTED);
   connection.classList.add("restarted");
   reloadButton.hidden = false;
 }
 watchConnection((state) => {
   if (outOfDate) return;
-  connection.textContent = state === "retrying" ? RETRYING : "";
+  cut(connection, state === "retrying" ? RETRYING : "");
   if (state === "closed") return restarted();
   if (state !== "reopened") return;
   invoke("about")
@@ -518,7 +518,7 @@ watchConnection((state) => {
       else restarted();
     })
     .catch((why: unknown) => {
-      if (!outOfDate) connection.textContent = RETRYING;
+      if (!outOfDate) cut(connection, RETRYING);
       failure("about")(why);
     });
 });

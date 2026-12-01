@@ -1051,3 +1051,94 @@ export const railJumpHerdr = (): Fixture => {
     snapDone: "jump ok",
   };
 };
+
+/**
+ * Esc and the list (#1047), with the real pointer and keys. In the full layout the list is a column, so a story opened from a row with
+ * the pointer left on the list closes at the first Esc: the hover's peek class on the body is not an overlay there. `…Narrow` is the strip
+ * layout (snap:all draws it at 1000x800), where the list opened over the map is the first thing Esc closes, and the story stays.
+ */
+const escList = (narrow: boolean): Fixture => {
+  const sessions = list().sessions as Session[];
+  return {
+    ...list(),
+    select: { __by: "id", values: Object.fromEntries(sessions.map((s) => [s.id, { session: s, agent: null }])) },
+    snapScript: `
+      const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+      const panel = () => document.body.dataset.panel;
+      const layout = document.body.dataset.layout;
+      if (layout !== ${JSON.stringify(narrow ? "strip" : "full")}) return log("snap:fail the layout is " + layout);
+      await wait(300);
+      ${
+        narrow
+          ? `// The story is open; the strip's list opens over the map and Esc closes it first.
+      await __snapClick(document.querySelector("#strip .open"));
+      await wait(100);
+      if (!document.body.classList.contains("list-open")) return log("snap:fail the strip's button did not open the list: " + document.body.className);
+      await __snapKey("Escape");
+      await wait(100);
+      if (document.body.classList.contains("list-open") || document.body.classList.contains("list-peek")) log("snap:fail the first Esc left the list open: " + document.body.className);
+      if (panel() !== "story") log("snap:fail the first Esc also closed the story: panel " + panel());
+      await __snapKey("Escape");
+      await wait(100);
+      if (panel() === "story") log("snap:fail the second Esc left the story open");`
+          : `// A press on a row that is not selected opens its story, and the pointer stays on the list.
+      const row = document.querySelector('#groups .session-row[data-key="s3 "]');
+      await __snapClick(row);
+      // The pointer rests on the list's foot, which has no hint, since an open hint takes the first Esc alone (spec #582).
+      await __snapMove(document.querySelector(".list-foot"));
+      await wait(900);
+      if (document.querySelector("#hints :popover-open")) return log("snap:fail a hint is open, so Esc would close it alone");
+      if (!document.body.classList.contains("list-peek")) return log("snap:fail the pointer on the list did not peek it: " + document.body.className);
+      if (panel() !== "story") return log("snap:fail the row's press did not open a story: panel " + panel() + " body " + document.body.className);
+      await __snapKey("Escape");
+      await wait(100);
+      if (panel() === "story") log("snap:fail the first Esc left the story open: body " + document.body.className);`
+      }
+      log("esc list ok");`,
+    realKeys: true,
+    realPointer: true,
+    snapDone: "esc list ok",
+  };
+};
+export const listEsc = (): Fixture => escList(false);
+export const listEscNarrow = (): Fixture => escList(true);
+
+/**
+ * The top bar keeps its buttons in a narrow window (#1047): with the install hint, a restart notice with Reload and Needs you showing,
+ * every button lies wholly inside the window and is the element at its own centre; the text gives way and ends in "…". `…Phone` is drawn at
+ * 390x800, `…Small` at 640x800 and `…Narrow` at 1000x800 (snap:all's sizes for those suffixes).
+ */
+const topBar = (): Fixture => ({
+  ...list(),
+  snapScript: `
+      const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+      await wait(300);
+      const answered = window.fetch;
+      window.fetch = (url, init) =>
+        String(url) === "/api/about" ? Promise.resolve({ ok: true, status: 200, json: async () => ({ version: "0.2.0", start: 2 }) }) : answered(url, init);
+      __snapStream("open");
+      __snapStream("error");
+      __snapStream("open");
+      window.dispatchEvent(Object.assign(new Event("beforeinstallprompt", { cancelable: true }), { prompt: async () => {} }));
+      await wait(300);
+      const bar = document.querySelector(".top");
+      const buttons = [...bar.querySelectorAll("button")].filter((b) => b.checkVisibility());
+      const names = buttons.map((b) => b.id || b.textContent || b.getAttribute("aria-label"));
+      for (const want of ["Install", "×", "connection-reload", "needs-you", "settings-button"])
+        if (!names.some((n) => n.startsWith(want))) log("snap:fail the bar shows no " + want + ": " + names.join(", "));
+      const win = [innerWidth, innerHeight];
+      for (const b of buttons) {
+        const r = b.getBoundingClientRect();
+        const name = b.id || b.textContent;
+        if (r.left < 0 || r.top < 0 || r.right > win[0] || r.bottom > win[1]) log("snap:fail " + name + " is outside the window: " + JSON.stringify(r) + " in " + win);
+        const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        if (!b.contains(at)) log("snap:fail " + name + " is not at its own centre; " + (at?.id || at?.tagName) + " is");
+      }
+      if (bar.scrollWidth > bar.clientWidth) log("snap:fail the bar overflows: " + bar.scrollWidth + " over " + bar.clientWidth);
+      if (bar.getBoundingClientRect().height > 34) log("snap:fail the bar is " + bar.getBoundingClientRect().height + " px tall");
+      log("top bar ok");`,
+  snapDone: "top bar ok",
+});
+export const topBarPhone = (): Fixture => topBar();
+export const topBarSmall = (): Fixture => topBar();
+export const topBarNarrow = (): Fixture => topBar();
