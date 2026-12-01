@@ -2,7 +2,7 @@
 // Run: `npm test`.
 import { mock, test } from "node:test";
 import assert from "node:assert/strict";
-import { cameBack, groupsOf, partAnchor, partRows, playSteps, rowLine, snapshotOf, wakeName } from "../../dist/session-panel-model.js";
+import { cameBack, groupsOf, partAnchor, partRows, playSteps, rowLine, snapshotOf, wakeNames } from "../../dist/session-panel-model.js";
 
 /** @param {any[][]} table */
 const rows = (table) => table;
@@ -12,6 +12,7 @@ const agents = [
   { id: "abcdefgh", name: "Check the parser" },
   { id: "bv498xyz", name: "bv498" },
   { id: "kkkkkzzz", name: "Fix it" },
+  { id: "mmmmmnnn", name: "Read and fix" },
 ];
 const wake = (prompt) => ({ prompt, wake_up: true });
 
@@ -25,16 +26,20 @@ test("groups: a turn of Daniel's leads and the wake-ups after it fold under it; 
   ])) assert.deepEqual(groupsOf(turns, indexes), want, JSON.stringify(indexes));
 });
 
-test("wake-up names match the whole name; an id's first 5 characters or no agent is a background command", () => {
+test("wake-up names: each sender by its whole name; an id's first 5 characters or no agent is a background command", () => {
+  const bg = "a background command";
   for (const [prompt, want] of rows([
-    ["worker Check the parser returned", "Check the parser"],
-    ["worker Check returned", "a background command"],
-    ["worker Check the parser and more returned", "a background command"],
-    ["worker bv498 returned", "a background command"],
-    ["worker nobody returned", "a background command"],
-    ["background job returned", "a background command"],
-    ["workers Fix it and Check the parser returned", "a background command"],
-  ])) assert.equal(wakeName(agents, { prompt }), want, prompt);
+    ["worker Check the parser returned", ["Check the parser"]],
+    ["worker Check returned", [bg]],
+    ["worker Check the parser and more returned", [bg]],
+    ["worker bv498 returned", [bg]],
+    ["worker nobody returned", [bg]],
+    ["background job returned", [bg]],
+    ["workers Fix it and Check the parser returned", ["Fix it", "Check the parser"]],
+    ["workers Fix it, bv498 and Check the parser returned", ["Fix it", bg, "Check the parser"]],
+    ["workers Read and fix and Fix it returned", ["Read and fix", "Fix it"]],
+    ["workers gone and nobody returned", [bg, bg]],
+  ])) assert.deepEqual(wakeNames(agents, { prompt }), want, prompt);
 });
 
 test("what came back is listed once each: names with ×N, then background commands counted", () => {
@@ -44,6 +49,7 @@ test("what came back is listed once each: names with ×N, then background comman
     [p("Fix it", "Fix it", "Check the parser"), ["Fix it ×2", "Check the parser"]],
     [p("bv498"), ["1 background command"]],
     [p("Fix it", "bv498", "gone", "Fix it"), ["Fix it ×2", "2 background commands"]],
+    [[{ prompt: "workers Fix it and bv498 returned" }, ...p("Fix it")], ["Fix it ×2", "1 background command"]],
     [[], []],
   ])) assert.deepEqual(cameBack(agents, turns), want);
 });

@@ -32,23 +32,35 @@ export function groupsOf(turns: Pick<Turn, "wake_up">[], indexes: number[]): Gro
   return out;
 }
 
-// A wake-up's sender: its subagent's own name ("worker <name> returned", the name often several words, matched whole), else a
-// background command: no agent, or one named by its id's first 5 characters.
-export function wakeName(agents: Pick<Subagent, "id" | "name">[], turn: Pick<Turn, "prompt">): string {
-  const name = /^workers? (.+) returned$/.exec(turn.prompt)?.[1] ?? "";
-  const agent = name ? agents.find((a) => a.name === name) : undefined;
-  return agent && agent.name !== agent.id.slice(0, 5) ? agent.name : BACKGROUND;
+// A wake-up's senders: "worker <name> returned", or "workers A, B and C returned" (core's wording). Each is its subagent's own name
+// (often several words, "and" among them, matched whole), else a background command: no agent, or one named by its id's first 5
+// characters.
+export function wakeNames(agents: Pick<Subagent, "id" | "name">[], turn: Pick<Turn, "prompt">): string[] {
+  const [, many, list] = /^worker(s?) (.+) returned$/.exec(turn.prompt) ?? [];
+  if (!list) return [BACKGROUND];
+  const named = agents.filter((agent) => agent.name !== agent.id.slice(0, 5)).sort((a, b) => b.name.length - a.name.length);
+  if (!many) return [named.some((agent) => agent.name === list) ? list : BACKGROUND];
+  const out: string[] = [];
+  let rest = list;
+  while (rest) {
+    // The longest subagent name that ends at a separator, else the words up to the next separator.
+    const name = named.find((agent) => rest === agent.name || rest.startsWith(`${agent.name}, `) || rest.startsWith(`${agent.name} and `))?.name;
+    const end = name?.length ?? [", ", " and "].map((sep) => rest.indexOf(sep)).filter((at) => at >= 0).reduce((a, b) => Math.min(a, b), rest.length);
+    out.push(name ?? BACKGROUND);
+    rest = rest.slice(end).replace(/^(, | and )/, "");
+  }
+  return out;
 }
 
 // What came back, once each: named subagents (×N when one came back more than once), then the background commands counted.
 export function cameBack(agents: Pick<Subagent, "id" | "name">[], turns: Pick<Turn, "prompt">[]): string[] {
   const named = new Map<string, number>();
   let commands = 0;
-  for (const turn of turns) {
-    const name = wakeName(agents, turn);
-    if (name === BACKGROUND) commands++;
-    else named.set(name, (named.get(name) ?? 0) + 1);
-  }
+  for (const turn of turns)
+    for (const name of wakeNames(agents, turn)) {
+      if (name === BACKGROUND) commands++;
+      else named.set(name, (named.get(name) ?? 0) + 1);
+    }
   return [...[...named].map(([n, k]) => (k > 1 ? `${n} ×${k}` : n)), ...(commands ? [`${commands} background command${commands === 1 ? "" : "s"}`] : [])];
 }
 
