@@ -175,8 +175,9 @@ fn a_helper_that_outlives_the_command_cannot_hold_the_run_past_its_deadline() {
 #[test]
 fn a_helper_left_behind_by_a_clean_exit_is_left_alone() {
     let dir = tempfile::tempdir().unwrap();
-    // Long enough to outlive the run on a loaded machine; short, since nothing kills it.
-    let command = leaving_a_helper(dir.path(), false, Duration::from_secs(5), Duration::ZERO);
+    // Long enough to outlive the run and the watch on a loaded machine: a 5 s helper ran out on CI's macOS while
+    // the run was still ending. Nothing kills it; it holds no output, so it exits on its own later.
+    let command = leaving_a_helper(dir.path(), false, LONG, Duration::ZERO);
 
     let ended = run_until(&mut Command::new(&command), AMPLE);
 
