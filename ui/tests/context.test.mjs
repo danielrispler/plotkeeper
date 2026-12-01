@@ -51,12 +51,6 @@ const round = (added_at, fields = {}) => ({
   ...fields,
 });
 
-test("Now is the Intention while running, else the last Headline with its age", () => {
-  assert.deepEqual(contextOf({ session: session({ state: "running" }), cards: cards(), rounds: [], read, now: NOW }).now, { text: "Reading the parser", age: null });
-  assert.deepEqual(contextOf({ session: session(), cards: cards(), rounds: [], read, now: NOW }).now, { text: "Waiting on CI.", age: "48m" });
-  assert.equal(contextOf({ session: session({ turns: [] }), cards: cards(), rounds: [], read, now: NOW }).now, null);
-});
-
 test("Decisions are the history's questions and plans and the answered rounds, oldest first; the last is Daniel's last decision", () => {
   const plan = { ...question(NOW - 40 * MIN, "", ""), tool: "ExitPlanMode", input: { plan: "# Row controls\nAdd it." }, answer: "allow", mode: "auto" };
   const permission = { ...question(NOW - 5 * MIN, "", ""), tool: "Bash", input: { command: "git push" }, answer: "allow" };
@@ -70,7 +64,6 @@ test("Decisions are the history's questions and plans and the answered rounds, o
       round(NOW - 12 * MIN, { answer: { source: "terminal-rules", picks: [{ kind: "recommended" }, { kind: "skipped" }], raw: null, note: null } }),
     ],
     read,
-    now: NOW,
   });
   assert.deepEqual(given.decisions.map(({ question, answer, where }) => [question, answer, where]), [
     ["Display or visibility?", "visibility", "on the card"],
@@ -84,7 +77,7 @@ test("Decisions are the history's questions and plans and the answered rounds, o
 });
 
 test("each file and check result of the evidence line is a checked fact, and each reported Body line the agent's claim", () => {
-  const { facts } = contextOf({ session: session(), cards: cards(), rounds: [], read, now: NOW });
+  const { facts } = contextOf({ session: session(), cards: cards(), rounds: [], read });
   assert.deepEqual(facts, [
     { kind: "checked", text: "a.rs +1 −0", source: "Prompt 1" },
     { kind: "checked", text: "b.rs +1 −0", source: "Prompt 1" },
@@ -92,23 +85,23 @@ test("each file and check result of the evidence line is a checked fact, and eac
     { kind: "claim", text: "The lexer reads tabs.", source: "Prompt 1" },
   ]);
   // An agent that reports no trees has no evidence line, so no checked fact.
-  assert.deepEqual(contextOf({ session: session({ capabilities: { turn_trees: false } }), cards: cards(), rounds: [], read, now: NOW }).facts.map((f) => f.kind), ["claim"]);
+  assert.deepEqual(contextOf({ session: session({ capabilities: { turn_trees: false } }), cards: cards(), rounds: [], read }).facts.map((f) => f.kind), ["claim"]);
 });
 
 test("the fold's title counts the decisions and facts and names the issue; the Goal and Open come from the Brief", () => {
-  const given = contextOf({ session: session(), cards: cards({ decisions: [question(NOW - MIN, "A?", "a")] }), rounds: [], read, now: NOW });
+  const given = contextOf({ session: session(), cards: cards({ decisions: [question(NOW - MIN, "A?", "a")] }), rounds: [], read });
   assert.equal(given.fold, "1 decided · 4 facts · #935");
   assert.equal(given.goal, "Decide #935's depth fill.");
   assert.deepEqual(given.open, ["Nobody looked."]);
-  const none = contextOf({ session: session({ identity: { issue: null }, turns: [] }), cards: cards({ goal: null, brief: "A brief stored as prose." }), rounds: [], read, now: NOW });
+  const none = contextOf({ session: session({ identity: { issue: null }, turns: [] }), cards: cards({ goal: null, brief: "A brief stored as prose." }), rounds: [], read });
   assert.equal(none.fold, "0 decided · 0 facts");
   assert.equal(none.goal, "A brief stored as prose.");
   // A brief stored as prose shows until the session has a Goal.
-  assert.equal(contextOf({ session: session(), cards: cards({ brief: "A brief stored as prose." }), rounds: [], read, now: NOW }).goal, "Decide #935's depth fill.");
+  assert.equal(contextOf({ session: session(), cards: cards({ brief: "A brief stored as prose." }), rounds: [], read }).goal, "Decide #935's depth fill.");
 });
 
 test("Copy as Markdown writes one line per decision, with its answer and where it was given", () => {
-  const { decisions } = contextOf({ session: session(), cards: cards({ decisions: [question(NOW - 50 * MIN, "Display or visibility?", "visibility", "terminal")] }), rounds: [round(NOW - 20 * MIN)], read, now: NOW });
+  const { decisions } = contextOf({ session: session(), cards: cards({ decisions: [question(NOW - 50 * MIN, "Display or visibility?", "visibility", "terminal")] }), rounds: [round(NOW - 20 * MIN)], read });
   assert.equal(
     decisionsMarkdown(decisions),
     "## Decisions\n\n- Display or visibility?: **visibility** (in the terminal)\n- Q6 Plan the depth fill now, later or never?: **Later** (on the page)\n",

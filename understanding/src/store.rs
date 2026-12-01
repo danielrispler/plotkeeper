@@ -4,7 +4,7 @@
 
 use crate::risk::RiskView;
 use crate::{
-    Answered, Card, DesignLine, OpenItem, Quiz, Round, RoundStatus, TurnSummary, answered,
+    Answered, Card, DesignLine, OpenItem, PartLine, Quiz, Round, RoundStatus, TurnSummary, answered,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -281,6 +281,8 @@ pub struct CardStore {
     retests: Vec<Retest>,
     /// Each session's rounds, oldest first, by its row's id, in `rounds.json` beside the cards (spec #967).
     rounds: BTreeMap<String, Vec<Round>>,
+    /// Each session's behaviour lines, one per part, by its row's id, in `part-lines.json` beside the cards (spec #1019).
+    part_lines: BTreeMap<String, Vec<PartLine>>,
     /// The files that did not parse at open, by where they were moved aside (`read`), oldest first.
     moved: Vec<PathBuf>,
     /// Rises on every change, briefs included, so the shell sends the cards only when it moves.
@@ -357,6 +359,7 @@ impl CardStore {
                 };
             }
         }
+        let part_lines = read(&beside("part-lines.json"), &mut broken)?;
         let moved = broken
             .iter()
             .map(|path| move_aside(path))
@@ -366,6 +369,7 @@ impl CardStore {
             moved,
             retests,
             rounds,
+            part_lines,
             cards,
             briefs,
             facts,
@@ -626,6 +630,27 @@ impl CardStore {
         }
         self.revision += 1;
         write(&self.path.with_file_name("rounds.json"), &self.rounds)
+    }
+
+    /// Session `session`'s behaviour lines, one per part (spec #1019, "Behaviour lines").
+    pub fn part_lines(&self, session: &str) -> &[PartLine] {
+        self.part_lines.get(session).map_or(&[], Vec::as_slice)
+    }
+
+    /// Keeps `lines` of session `session`, each in place of its part's older line, and saves the behaviour lines.
+    pub fn put_part_lines(&mut self, session: &str, lines: &[PartLine]) -> io::Result<()> {
+        let kept = self.part_lines.entry(session.into()).or_default();
+        for line in lines {
+            match kept.iter_mut().find(|k| k.part == line.part) {
+                Some(same) => *same = line.clone(),
+                None => kept.push(line.clone()),
+            }
+        }
+        self.revision += 1;
+        write(
+            &self.path.with_file_name("part-lines.json"),
+            &self.part_lines,
+        )
     }
 
     /// The live-only facts kept so far.

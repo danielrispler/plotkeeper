@@ -51,18 +51,26 @@ impl Studio {
         self.held = None;
     }
 
-    /// Daniel looks at the selected session (danielrispler/Falinks#556): while it is unseen, and only if `shown`, the
-    /// window focused with the story rail showing it, its ended turns count as seen. Returns its row's id and the turns seen when that
-    /// changed, for the card store to keep.
-    pub fn see_selected(&mut self, shown: bool) -> Option<(String, usize)> {
-        let id = self.selected()?.agent.id.clone();
-        let session = self.sessions.get_mut(&id).filter(|s| s.unseen)?;
-        if !shown || self.held.as_ref() == Some(&id) {
+    /// The page saw session `id` on an act of Daniel's (#1019, "The read point"): about 5 s on screen while he interacts with it, or an
+    /// answer he sent, from the dock too while it needs him. Only the selected session is seen, and not while held by his marking it
+    /// unseen (danielrispler/Falinks#556): its turns that have ended count as seen, in any state, never one still running.
+    /// `seen_at_selection`, which "Since you looked" counts from, stays. Returns its row's id and the turns seen when that changed, for
+    /// the card store to keep.
+    pub fn see_session(&mut self, id: &str) -> Option<(String, usize)> {
+        let row = self.session(id)?.agent.id.clone();
+        if self.selected()?.agent.id != row || self.held.as_ref() == Some(&row) {
             return None;
         }
-        session.seen = session.turns.len();
+        let session = self.sessions.get_mut(&row)?;
+        let ended = (session.turns.iter())
+            .position(|t| t.ended_at.is_none())
+            .unwrap_or(session.turns.len());
+        if ended <= session.seen {
+            return None;
+        }
+        session.seen = ended;
         session.update_unseen();
-        Some((id, session.seen))
+        Some((row, session.seen))
     }
 
     /// Daniel marked session `id` unseen (danielrispler/Falinks#556): its last turn is unseen again, until he selects it

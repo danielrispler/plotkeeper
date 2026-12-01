@@ -25,6 +25,7 @@ mod grounding;
 pub mod http_writer;
 mod logic_file;
 pub mod part_catch_up;
+mod part_lines;
 pub mod pr_brief;
 pub mod pr_brief_check;
 pub mod pre_flight;
@@ -43,6 +44,9 @@ pub use drift::{
     AGY_FIXTURE_VERSION, AgyVersions, Drift, Versions, date as utc_date, drift, dropped_events,
 };
 pub use fingerprint::{Fingerprints, fingerprint_changes, live_roots, worktree_root};
+pub use part_lines::{
+    PartGroup, PartLine, PartLinesRequest, TurnHunk, TurnPaths, part_lines_input, write_part_lines,
+};
 pub use risk::{RISK_TIMEOUT, Risk, RiskLevel, RiskNote, RiskNotes, RiskRequest, RiskView, judge};
 pub use rounds::{
     AnswerSource, FormAnswers, Pick, Round, RoundAnswer, RoundOption, RoundQuestion, RoundStatus,
@@ -195,6 +199,16 @@ pub trait CardWriter {
     /// The writer's reply with the round of `request`'s turn, the questions its reply asks Daniel, at `setup`'s model
     /// and effort (spec #967, "Extraction"), or one line when it gave none. A writer that writes no summaries says so.
     fn round(&self, _setup: &SummarySetup, _request: &RoundRequest) -> Result<String, String> {
+        Err("this writer writes no summaries".into())
+    }
+
+    /// The writer's reply with the behaviour line of each part of `request`, what it does differently now, at `setup`'s model and
+    /// effort (spec #1019, "Behaviour lines"), or one line when it gave none. A writer that writes no summaries says so.
+    fn part_lines(
+        &self,
+        _setup: &SummarySetup,
+        _request: &PartLinesRequest,
+    ) -> Result<String, String> {
         Err("this writer writes no summaries".into())
     }
 
@@ -442,6 +456,14 @@ impl CardWriter for FakeWriter {
             .map(|question| serde_json::json!({"ask": question, "label": null, "options": [], "recommendation": null}))
             .collect();
         Ok(serde_json::json!({ "questions": questions }).to_string())
+    }
+
+    fn part_lines(&self, _: &SummarySetup, request: &PartLinesRequest) -> Result<String, String> {
+        let line = "A sample behaviour line from the fake writer, which does not read the change.";
+        let lines: Vec<_> = (request.groups.iter())
+            .map(|group| serde_json::json!({ "part": group.part, "line": line }))
+            .collect();
+        Ok(serde_json::json!({ "lines": lines }).to_string())
     }
 
     fn summarize_agent(&self, _: &SummarySetup, prompt: &str, _: &str) -> Result<String, String> {
@@ -1164,6 +1186,14 @@ impl CardWriter for ClaudeWriter {
 
     fn round(&self, setup: &SummarySetup, request: &RoundRequest) -> Result<String, String> {
         self.round_reply(setup, request)
+    }
+
+    fn part_lines(
+        &self,
+        setup: &SummarySetup,
+        request: &PartLinesRequest,
+    ) -> Result<String, String> {
+        self.text(self.part_lines_request(setup, request))
     }
 
     fn risk(&self, command: &str, folder: &str) -> Result<Risk, String> {

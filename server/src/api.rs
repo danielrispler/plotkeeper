@@ -119,7 +119,7 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
         )),
         "rename" => res(crate::rename(arg(a, "id")?, arg(a, "name")?)),
         "delete_session" => res(crate::delete_session(arg(a, "id")?)),
-        "rail_shown" => done!(crate::rail_shown(app, arg(a, "shown")?)),
+        "see_session" => done!(crate::see_session(app, arg(a, "id")?)),
         "mark_unseen" => done!(crate::mark_unseen(app, arg(a, "id")?)),
         "summary_settings" => done!(crate::summary_settings(
             app,
@@ -166,6 +166,7 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
             arg(a, "all")?,
         )),
         "turn_summary" => res(crate::turn_summary(app, arg(a, "id")?)),
+        "part_lines" => out(crate::part_lines::part_lines(app, &arg::<String>(a, "id")?)),
         "turn_reply" => out(crate::turn_reply(app, arg(a, "id")?, arg(a, "index")?)),
         "agent_summary" => out(crate::agent_summary(app, arg(a, "agent_id")?)),
         "map_state" => res(crate::map_state(arc, arg(a, "project")?, arg(a, "fetch")?)),

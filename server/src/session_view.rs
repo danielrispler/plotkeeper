@@ -26,15 +26,19 @@ pub fn sessions(app: &App) -> Vec<Row> {
 }
 
 /// Daniel clicked session `id`'s row, or, with no `id`, went back to the bare map; returns the selection,
-/// which no longer names a subagent, and is `null` with none selected.
+/// which no longer names a subagent, and is `null` with none selected. While summaries are written on open, opening a
+/// session writes its behaviour lines (#1019, D4), on its queue.
 pub fn select(app: &App, id: Option<String>) -> serde_json::Value {
     let mut studio = app.core();
-    match id {
-        Some(id) => studio.select(&id),
+    match &id {
+        Some(id) => studio.select(id),
         None => studio.select_none(),
     }
     let shown = selection(&studio);
     drop(studio);
+    if let Some(id) = id {
+        app.writing.selected(&id);
+    }
     shown
 }
 
@@ -153,9 +157,14 @@ pub fn mark_unseen(app: &App, id: String) {
     }
 }
 
-/// The UI's rail showed or hid.
-pub fn rail_shown(app: &App, shown: bool) {
-    app.rail_shown.store(shown, Ordering::Release);
+/// The page saw session `id` on an act of Daniel's (#1019, "The read point"): about 5 s on the story while he interacts with it, or an
+/// answer he sent. Only the selected session is seen; the list is sent again with its dot gone.
+pub fn see_session(app: &App, id: String) {
+    let seen = app.core().see_session(&id);
+    if let Some((id, turns)) = seen {
+        unsaved(app.cards().seen(&id, turns));
+        app.list_changed();
+    }
 }
 
 // The session's brief and its risk notes.

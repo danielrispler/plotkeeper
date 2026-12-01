@@ -112,7 +112,7 @@ fn the_replay_sends_the_list_once_and_a_live_line_sends_it_again() {
 }
 
 #[test]
-fn a_finished_turn_is_seen_only_while_the_sink_is_focused() {
+fn a_finished_turn_is_seen_only_when_the_page_sees_its_session() {
     let dir = tempfile::tempdir().unwrap();
     let log = dir.path().join("events.jsonl");
     std::fs::write(&log, LOG).unwrap();
@@ -135,17 +135,18 @@ fn a_finished_turn_is_seen_only_while_the_sink_is_focused() {
             .unwrap();
         row["unseen"].as_bool().unwrap()
     };
-    follower.pass();
-    assert!(
-        unseen(&sink),
-        "the window is not focused: the turn stays unseen"
-    );
+    // Selected in a focused window, the read loop no longer sees it on its own (#1019, "The read point").
     sink.focused.store(true, Ordering::Release);
     follower.pass();
+    assert!(unseen(&sink), "selected and focused: the turn stays unseen");
+    studio_server::see_session(&app, OTHER.into());
     assert!(
-        !unseen(&sink),
-        "the sink says it is focused: the turn is seen"
+        app.core().session(FIRST).unwrap().unseen,
+        "seeing another session does not see the selected one"
     );
+    studio_server::see_session(&app, FIRST.into());
+    follower.pass();
+    assert!(!unseen(&sink), "the page saw it: the turn is seen");
 }
 
 #[test]

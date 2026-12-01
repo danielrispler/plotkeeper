@@ -91,9 +91,10 @@ test("a link runs from rim to rim, not centre to centre", () => {
 // panel: Esc closes the brief and leaves the panel, then a part sheet if one is open, then the panel.
 /** @type {[string, string[], string[]][]} */
 const escapes = [
-  ["the overlays (a micro-world, the pre-flight, the patch review), then a badge's list, the drawer, the brief, a scrubbed commit back to now, the sheet, the left panel (#386, #394, #398, #399, #562)",
-    ["scrubbed", "drawer", "brief", "sheet", "panel", "pre-flight", "patch-review", "micro-world", "badges"],
-    ["micro-world", "pre-flight", "patch-review", "badges", "drawer", "brief", "scrubbed", "sheet", "panel"]],
+  ["the overlays (a micro-world, the pre-flight, the patch review), then a badge's list, the drawer, the brief, a scrubbed commit back to now, the sheet, ▶ replay, the left panel (#386, #394, #398, #399, #562, #1026)",
+    ["scrubbed", "drawer", "brief", "sheet", "panel", "replay", "pre-flight", "patch-review", "micro-world", "badges"],
+    ["micro-world", "pre-flight", "patch-review", "badges", "drawer", "brief", "scrubbed", "sheet", "replay", "panel"]],
+  ["▶ replay in the session panel: replay stops, then the panel closes (#1026)", ["replay", "panel"], ["replay", "panel"]],
   ["a chapter playing beside the PR panel: the brief, then the panel (#961)", ["brief", "panel"], ["brief", "panel"]],
   ["a chapter playing beside the PR panel and a part sheet: the brief, the sheet, then the panel (#961)", ["brief", "sheet", "panel"], ["brief", "sheet", "panel"]],
   ["its not-confirmed popover over a chapter beside the PR panel: the popover, the brief, then the panel (#961)", ["popover", "brief", "panel"], ["popover", "brief", "panel"]],
@@ -110,13 +111,13 @@ for (const [name, opened, order] of escapes) {
   });
 }
 
-test("a project switch closes the PR brief and its popover, the pre-flight, the patch review, a micro-world and a badge's list, and leaves the other layers", () => {
+test("a project switch closes the PR brief and its popover, the pre-flight, the patch review, a micro-world and a badge's list, and leaves the other layers, ▶ replay among them", () => {
   const open = Object.fromEntries(layerOrder.map((name) => [name, true]));
   const layers = Object.fromEntries(layerOrder.map((name) => [name, { open: () => open[name], close: () => {
     open[name] = false;
   } }]));
   switchProject(layers);
-  assert.deepEqual(open, { "micro-world": false, "pre-flight": false, "patch-review": false, badges: false, drawer: true, popover: false, brief: false, scrubbed: true, sheet: true, panel: true });
+  assert.deepEqual(open, { "micro-world": false, "pre-flight": false, "patch-review": false, badges: false, drawer: true, popover: false, brief: false, scrubbed: true, sheet: true, replay: true, panel: true });
 });
 
 // The left panel and the part's sheet (#385): what opens where.

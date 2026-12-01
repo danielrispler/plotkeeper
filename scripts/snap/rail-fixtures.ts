@@ -473,24 +473,32 @@ const withContext = (fixture: ReturnType<typeof build>, edit: (s: Session) => vo
   edit(fixture.selected.session);
   return { ...fixture, issue_title: issueTitles, rounds: [answeredRound] };
 };
-// What every Context mode fixture checks: the block at the story's top, nothing of the banner or the Brief fold, nothing cut sideways.
+// What every Context mode fixture checks: the session panel at the story's top (#1023), nothing of the banner or the Brief fold, nothing
+// cut sideways; its purpose opens the Goal, the last decision and the facts' fold.
 const contextChecks = `
   const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   await wait(200);
-  const context = document.getElementById("context");
+  const context = document.getElementById("session-panel");
   if (!context?.checkVisibility()) throw new Error("no Context mode");
   if (document.getElementById("banner") || document.getElementById("brief-fold")) log("snap:fail Where we were or the Brief fold is still drawn");
   if (context.parentElement.nextElementSibling?.id !== "now-asked") log("snap:fail Context mode is not at the story's top");
   if (context.scrollWidth > context.clientWidth + 1) log("snap:fail Context mode scrolls sideways");
-  const said = (cls) => context.querySelector(":scope > ." + cls)?.textContent ?? null;
+  if (document.getElementById("feed").checkVisibility() || document.getElementById("decisions").checkVisibility()) log("snap:fail the feed or the Decisions fold shows beside the session panel");
+  const purpose = context.querySelector(".card-purpose");
+  const state = context.querySelector(".card-state")?.textContent;
+  purpose.click();
+  await wait(100);
+  const said = (cls) => context.querySelector(".card-goal > ." + cls)?.textContent ?? null;
   const fold = context.querySelector(".context-fold");
   // The issue shows once (spec #998): in the title when the name leads with "#N · ", else on line 2.
   const link = document.querySelector("#session-name a") ?? document.querySelector("#issue a");`;
 const contextIdleScript = `${contextChecks}
+  if (purpose.querySelector(".card-purpose-text").textContent !== "#56 · Studio: row controls, a fold toggle and a delete on each row") log("snap:fail the purpose reads " + purpose.textContent);
+  if (purpose.getAttribute("aria-expanded") !== "true") log("snap:fail the purpose's press did not open it");
   if (!said("context-goal")?.startsWith("Goal Give each session row")) log("snap:fail the Goal reads " + said("context-goal"));
-  if (!said("context-now")?.startsWith("Now: Fixed the two failures")) log("snap:fail Now reads " + said("context-now"));
   if (said("context-decided") !== "You decided: Only past the third subagent. · Q4 Fold the subagents by default?") log("snap:fail the last decision reads " + said("context-decided"));
-  if (said("context-since") !== "Since you looked 2 turns · 3 files · checks 1 passed, 1 failed") log("snap:fail since you looked reads " + said("context-since"));
+  if (!/^Idle · \\d+m ago$/.test(state)) log("snap:fail the state reads " + state);
+  if (context.querySelector(".since-lead")?.textContent !== "Since you looked · 2") log("snap:fail the timeline's label reads " + context.querySelector(".since-lead")?.textContent);
   // Started as /implement, now in triage: the chip says triage (Q41).
   if (document.getElementById("chip").textContent !== "triage") log("snap:fail the chip reads " + document.getElementById("chip").textContent);
   if (link?.textContent !== "#56" || link.href !== "https://github.com/danielrispler/plotkeeper/issues/56") log("snap:fail the issue link is " + link?.outerHTML);
@@ -504,15 +512,17 @@ const contextIdleScript = `${contextChecks}
     if (!body.includes(words)) log("snap:fail the open fold lacks " + JSON.stringify(words));
   }
   if (fold.querySelector(".copy-icon")?.getAttribute("aria-label") !== "Copy the decisions as Markdown") log("snap:fail Decisions has no Copy as Markdown");
-  log("context: " + [...context.querySelectorAll(":scope > p")].map((p) => p.textContent).join(" | "));`;
+  log("context: " + [...context.querySelectorAll(".card-goal > p")].map((p) => p.textContent).join(" | "));`;
 const contextRunningScript = `${contextChecks}
-  if (said("context-now") !== "Now: Reading the delete handler to see why the fold toggle shares its column with the glyph.") log("snap:fail Now is not the Intention: " + said("context-now"));
-  if (said("context-since") !== null) log("snap:fail a running session shows since you looked");
-  if (document.getElementById("intention-line").checkVisibility()) log("snap:fail the Intention shows twice");
-  if (!document.getElementById("step").checkVisibility()) log("snap:fail the step line is gone");
+  if (!/^Running · \\d+[mh]( · \\d+ subagents?)?$/.test(state)) log("snap:fail the state reads " + state);
+  const live = context.querySelector(".since-turn.live");
+  if (live?.querySelector(".since-h")?.textContent !== "Reading the delete handler to see why the fold toggle shares its column with the glyph.") log("snap:fail the live row is not the Intention: " + live?.querySelector(".since-h")?.textContent);
+  if (!live?.querySelector(".since-step")?.textContent.startsWith("Edit · ")) log("snap:fail the live row has no step: " + live?.querySelector(".since-step")?.textContent);
+  if (document.getElementById("intention-line").checkVisibility() || document.getElementById("step").checkVisibility()) log("snap:fail the Intention or the step shows twice");
   if (document.getElementById("chip").textContent !== "implement") log("snap:fail the chip reads " + document.getElementById("chip").textContent);`;
 const contextNoIssueScript = `${contextChecks}
   if (link || document.getElementById("issue").textContent) log("snap:fail a session with no issue shows " + document.getElementById("issue").outerHTML);
+  if (!purpose.textContent.startsWith("Give each session row")) log("snap:fail with no issue the purpose is not the Goal: " + purpose.textContent);
   if (fold.querySelector("summary").textContent.includes("#")) log("snap:fail the fold names an issue: " + fold.querySelector("summary").textContent);`;
 
 // The hold (ticket #977): the mode decided when the session was selected stays while Daniel reads; only the layout waits, so a new ask
@@ -520,7 +530,7 @@ const contextNoIssueScript = `${contextChecks}
 const holdRead = `
   const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   await wait(200);
-  const context = () => document.getElementById("context");
+  const context = () => document.getElementById("session-panel");
   const shows = (id) => document.getElementById(id).checkVisibility();
   const update = async (session) => { __snapEmit("sessions", [session]); __snapEmit("selected", { session, agent: null }); await wait(200); };`;
 const holdToNeeds = () => {
@@ -536,6 +546,9 @@ const holdToNeeds = () => {
   await wait(200);
   if (!context()?.checkVisibility()) log("snap:fail a change to Needs you while Context mode shows left it");
   if (shows("intention-label")) log("snap:fail the layout went to Decision mode's Why it asks");
+  // The card says the session needs Daniel, with ↑ to what it asks (#1023).
+  const needsLine = context().querySelector(".card-state");
+  if (!needsLine?.textContent.startsWith("Needs you") || !needsLine.querySelector(".card-up")) log("snap:fail the card's state is not Needs you with ↑: " + needsLine?.textContent);
   const card = document.querySelector("#dock .decision");
   const answers = [...(card?.querySelectorAll(".answer-buttons button") ?? [])].map((b) => b.textContent);
   if (!shows("dock") || answers.join("|") !== "Allow|Deny") log("snap:fail the permission is not in the dock at once: " + answers.join(", "));
@@ -854,7 +867,7 @@ const roundReleaseScript = (press: string, moved: Session) => `${roundChecks}
   __snapEmit("selected", { session: ${JSON.stringify(moved)}, agent: null });
   await wait(300);
   if (view.checkVisibility()) log("snap:fail the planning view is left after ${press}");
-  if (!document.getElementById("context")?.checkVisibility()) log("snap:fail no Context mode after ${press}");
+  if (!document.getElementById("session-panel")?.checkVisibility()) log("snap:fail no Context mode after ${press}");
   if (document.querySelector("#dock .round-row")?.checkVisibility()) log("snap:fail the round is left in the dock after ${press}");
   log("released by ${press}: Context mode");`;
 const roundRelease = (press: string) => {
@@ -871,8 +884,18 @@ const scrollScript = `
   log("rail scrollTop " + story.scrollTop + " of " + (story.scrollHeight - story.clientHeight));`;
 const failScript = `log("snap:fail the sample script fails on purpose");`;
 
-// #117: opens the second earlier turn, as a click does, and logs what stands: one turn open of four folded.
+// #1023: the session panel opens its earlier turns in place, then the second of them, as a click does, and logs what stands.
 const openTurnScript = `
+  document.querySelector("#session-panel .since-earlier").click();
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  document.querySelectorAll("#session-panel .since-turns.earlier .since-line")[1].click();
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  const lines = [...document.querySelectorAll("#session-panel .since-turns.earlier .since-line")];
+  log("earlier turns " + lines.length + ", open " + lines.filter((l) => l.getAttribute("aria-expanded") === "true").length);
+  if (lines.length !== 3 || lines[1].getAttribute("aria-expanded") !== "true") log("snap:fail one earlier turn should be open of three");
+  if (!document.querySelector("#session-panel .since-turns.earlier .since-detail")) log("snap:fail the open earlier turn shows no detail");`;
+// #117: in Decision mode's feed, opens the second earlier turn, as a click does, and logs what stands: one turn open of four folded.
+const openFeedTurnScript = `
   document.querySelectorAll(".turn.past .turn-line")[1].click();
   const lines = [...document.querySelectorAll(".turn.past .turn-line")];
   log("folded turns " + lines.length + ", open " + lines.filter((l) => l.getAttribute("aria-expanded") === "true").length);
@@ -1105,31 +1128,34 @@ const chipScript = `
     log("chip: " + [...chip.children].map((c) => Math.round(c.getBoundingClientRect().width)).join(" "));
   }`;
 const withLongChip = () => {
-  const fixture = build("running");
+  const fixture = feed();
   for (const agent of fixture.selected.session.agents) if (agent.id === "a1" || agent.id === "a3") agent.name = "Review the whole diff on this branch against every token rule in the stylesheet and the tests that cover them";
   return { ...fixture, snapScript: chipScript };
 };
 
+// Decision mode, which keeps the feed of turns, its evidence line, file rows and subagent chips; Context mode is the session panel (#1023).
+const feed = () => build("needs_you");
+
 export const railFixtures = {
   railSubagentChip: withLongChip,
   railPlain: () => build("your_turn"),
-  railDiff: () => ({ ...build("your_turn"), snapScript: diffScript }),
-  railAsk: () => ({ ...build("your_turn"), snapScript: askScript([".evidence-file", ".evidence-check"]) }),
-  railAskCheck: () => ({ ...build("your_turn"), snapScript: askScript([".evidence-check"]) }),
-  railAskWhyNotIme: () => ({ ...build("your_turn"), snapScript: whyNotImeScript, realKeys: true, snapDone: "why-not ime ok" }),
-  railHunk: () => ({ ...build("your_turn"), snapScript: hunkScript }),
+  railDiff: () => ({ ...feed(), snapScript: diffScript }),
+  railAsk: () => ({ ...feed(), snapScript: askScript([".evidence-file", ".evidence-check"]) }),
+  railAskCheck: () => ({ ...feed(), snapScript: askScript([".evidence-check"]) }),
+  railAskWhyNotIme: () => ({ ...feed(), snapScript: whyNotImeScript, realKeys: true, snapDone: "why-not ime ok" }),
+  railHunk: () => ({ ...feed(), snapScript: hunkScript }),
   // The session's project is saved: the server opens files only of a saved one, so only then are the links drawn.
-  railEditorLinks: () => ({ ...build("your_turn"), projects: [{ path: "/Users/danielrispler/work/plotkeeper", gone: false, temporary: false }], snapScript: editorLinksScript }),
+  railEditorLinks: () => ({ ...feed(), projects: [{ path: "/Users/danielrispler/work/plotkeeper", gone: false, temporary: false }], snapScript: editorLinksScript }),
   railMerged: () => {
-    const fixture = build("your_turn");
+    const fixture = feed();
     const files = fixture.selected.session.turns[4]?.files;
     if (!files) throw new Error("the rail fixture's fifth turn has files");
     files.merged = 2;
     return { ...fixture, snapScript: mergedScript };
   },
-  railNamedFailure: () => ({ ...build("your_turn"), failed_check_name: "Window tests failed: delete keeps a live terminal (+1 more)", snapScript: namedFailureScript }),
-  railEvidence: () => ({ ...build("your_turn"), snapScript: evidenceScript }),
-  railEvidenceUnread: () => ({ ...build("your_turn"), check_output: { __throw: "the transcript is gone" } as never, turn_file_hunk: { __throw: "the tree is gone" } as never, snapScript: unreadScript }),
+  railNamedFailure: () => ({ ...feed(), failed_check_name: "Window tests failed: delete keeps a live terminal (+1 more)", snapScript: namedFailureScript }),
+  railEvidence: () => ({ ...feed(), snapScript: evidenceScript }),
+  railEvidenceUnread: () => ({ ...feed(), check_output: { __throw: "the transcript is gone" } as never, turn_file_hunk: { __throw: "the tree is gone" } as never, snapScript: unreadScript }),
   ...railStates,
   railHeaderNeeds: () => withHeader(build("needs_you", { ask: questionAsk }), false),
   railHeaderRunning: () => withHeader(build("running"), true),
@@ -1179,5 +1205,6 @@ export const railFixtures = {
   railRoundAcceptAll: () => roundRelease("Accept all"),
   railIdleScroll: () => ({ ...build("idle", { withBrief: true }), snapScript: scrollScript }),
   railIdleOpened: () => ({ ...build("idle", { withBrief: true }), snapScript: openTurnScript }),
+  railFeedOpened: () => ({ ...feed(), snapScript: openFeedTurnScript }),
   railIdleFail: () => ({ ...build("idle", { withBrief: true }), snapScript: failScript }),
 } satisfies Record<string, () => Fixture>;

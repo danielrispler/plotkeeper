@@ -46,6 +46,7 @@ pub mod map_review;
 pub mod map_scan;
 pub mod micro_worlds;
 pub mod part_catch_ups;
+pub mod part_lines;
 pub mod pr_briefs;
 pub mod pre_flight;
 pub mod projects;
@@ -148,11 +149,8 @@ pub struct App {
     store_notice: Option<String>,
     /// Whether summaries are written: off until a writer passes Test for a user who arrived with none (spec #320).
     pub summaries_on: AtomicBool,
-    /// The list changed outside the read loop since it last sent it: a PR was found, or Daniel marked a session unseen.
+    /// The list changed outside the read loop since it last sent it: a PR was found, or Daniel marked a session unseen or the page saw it.
     pub list_changed: AtomicBool,
-    /// Whether the story rail shows, as the UI last said: not in focus mode, behind a closed overlay or under the skills
-    /// browser, when a turn on it is not seen (danielrispler/Falinks#556).
-    pub rail_shown: AtomicBool,
     /// Where the API-key writers' keys are kept: the OS's store at start (`with_keys`, `settings::os_keys`), memory before; and the writers whose
     /// key is set, all the page learns of them.
     pub keys: Arc<dyn settings::ApiKeys>,
@@ -384,7 +382,6 @@ impl App {
             store_notice,
             summaries_on: AtomicBool::new(true),
             list_changed: AtomicBool::new(false),
-            rail_shown: AtomicBool::new(true),
             keys: Arc::new(settings::MemoryKeys::default()),
             key_set: Mutex::new(Vec::new()),
             runner,

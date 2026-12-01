@@ -695,14 +695,107 @@ h1 { margin: 0 0 var(--sp-4); }
 .brief-also-copy { margin: var(--sp-2) 0 0; }
 .brief-also-copy:empty { display: none; }
 
-/* Context mode (spec #967, ticket #977): the Goal, "Now:", the last decision and "since you looked", then one fold, at the story's top. */
-.context { margin: 0 0 var(--sp-5); padding: var(--sp-4) var(--sp-5); border: var(--hair) solid var(--line); border-radius: var(--radius); font-size: var(--size-small); }
-.context > p { margin: 0 0 var(--sp-3); overflow-wrap: anywhere; }
-.context > p .label { display: inline; margin: 0; }
-.context .context-goal { font-size: var(--size-read); }
-.context .answer { font-weight: 600; }
-.context .asked, .context .where { color: var(--muted); }
-.context code { white-space: normal; overflow-wrap: anywhere; }
+/* The session panel (spec #1019, ticket #1023): the rail's Context mode, a card, then the "since you looked" timeline, in #998's round
+   card's language: hairlines, its padding, uppercase small labels, muted small text. It takes the place of the feed and the Decisions fold;
+   the Intention's box keeps only a Wait tip or "Steps only". Colour stays for what needs Daniel: ◆ and a failed check stand out by glyph,
+   weight and --fg (law colour-only-for-needs-you). Hover only tints and lights the map: nothing it changes moves a row. */
+#view[data-session-panel] > :is(.feed, .decisions) { display: none; }
+.session-panel { display: grid; gap: var(--sp-4); margin: 0 0 var(--sp-5); }
+.session-card { display: grid; gap: var(--sp-3); padding: var(--sp-4) var(--sp-5); border: var(--hair) solid var(--line); border-radius: var(--radius); }
+.btn.card-purpose { display: flex; gap: var(--sp-3); align-items: baseline; width: 100%; padding: 0; background: none; color: var(--fg);
+                    font-size: var(--size-read); font-weight: 600; }
+.btn.card-purpose:hover:not([aria-disabled="true"]) { background: none; }
+.card-purpose-text { flex: 1; min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden;
+                     line-height: 1.4; text-wrap: pretty; overflow-wrap: anywhere; }
+.card-purpose[aria-expanded="true"] .card-purpose-text { -webkit-line-clamp: unset; line-clamp: none; }
+.card-caret { flex: none; color: var(--faint); font-size: var(--size-xs); }
+.card-purpose:is(:hover, :focus-visible) .card-caret { color: var(--fg); }
+.card-goal { display: grid; gap: var(--sp-3); padding: var(--sp-2) 0 var(--sp-2) var(--sp-5); border-inline-start: var(--mark) solid var(--line);
+             font-size: var(--size-small); line-height: 1.5; }
+.card-goal > p { margin: 0; overflow-wrap: anywhere; }
+.card-goal > p .label { display: inline; margin: 0; }
+.card-goal .answer { font-weight: 600; }
+.card-goal .asked, .card-goal .where { color: var(--muted); }
+.card-goal code { white-space: normal; overflow-wrap: anywhere; }
+.card-state { display: flex; align-items: center; gap: var(--sp-2); min-height: var(--control); margin: 0; color: var(--muted); font-size: var(--size-small); }
+.card-state[data-state="needs_you"] { color: var(--needs-you); font-weight: 600; }
+.btn.card-up { color: inherit; font-weight: 600; }
+/* A part row: its dot, its name, a quiet why? in a column of its own, then its line under the name. Hover tints the row and shows why? by
+   its opacity alone, so nothing moves or is covered. */
+.card-parts { display: grid; gap: var(--hair); margin: 0 calc(-1 * var(--sp-3)); padding: 0; list-style: none; }
+.btn.card-part { display: grid; grid-template-columns: var(--sp-5) minmax(0, 1fr) auto; column-gap: var(--sp-3); align-items: baseline; width: 100%;
+                 padding: var(--sp-2) var(--sp-3); background: none; color: var(--muted); }
+.btn.card-part:is(:hover, :focus-visible):not([aria-disabled="true"]), .btn.card-part[aria-expanded="true"] { background: var(--hover); }
+.part-dot { grid-row: span 2; color: var(--faint); font-size: var(--size-xs); }
+.part-dot.new { color: var(--fg); font-weight: 700; }
+.part-name { min-width: 0; font-size: var(--size-small); font-weight: 600; overflow-wrap: anywhere; }
+.part-why { color: var(--faint); font-size: var(--size-xs); opacity: 0; transition: opacity var(--motion); }
+.card-part:is(:hover, :focus-visible, [aria-expanded="true"]) .part-why { opacity: 1; }
+@media (hover: none) { .part-why { opacity: 1; } }
+.part-does { grid-column: 2 / -1; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden;
+             font-size: var(--size-small); line-height: 1.4; text-wrap: pretty; overflow-wrap: anywhere; }
+.part-does.made { font-style: italic; color: var(--faint); }
+/* A behaviour line a later turn made stale: muted, and "(earlier)" says why in words (#1024). */
+.part-does.stale { color: var(--faint); }
+.part-earlier { font-size: var(--size-xs); }
+.card-part[aria-expanded="true"] .part-does { -webkit-line-clamp: unset; line-clamp: none; }
+.card-part.recent :is(.part-name, .part-does:not(.made, .stale)) { color: var(--fg); }
+.card-part.recent .part-dot:not(.new) { color: var(--muted); }
+.part-files { margin: var(--sp-1) var(--sp-3) var(--sp-3) calc(var(--sp-5) + 2 * var(--sp-3)); padding-inline-start: var(--sp-4);
+              border-inline-start: var(--mark) solid var(--line); color: var(--muted); font-size: var(--size-small); }
+/* [why?] open under a part row (#1025): its uppercase label, the writer's answer in full-size text, then the part's files. */
+.part-why-box { margin-block-end: var(--sp-3); color: var(--fg); }
+.part-why-box > .label { margin: 0 0 var(--sp-1); color: var(--faint); font-size: var(--size-xs); letter-spacing: .02em; text-transform: uppercase; }
+.why-answer .markdown { font-size: var(--size-small); line-height: 1.45; text-wrap: pretty; }
+.why-answer .markdown :is(p, ul, ol) { margin: 0 0 var(--sp-2); }
+.why-answer > p { margin: 0 0 var(--sp-2); font-size: var(--size-small); }
+.why-answer :is(.asking, .ask-error) { color: var(--muted); font-style: italic; }
+.why-earlier { margin: 0 0 var(--sp-3); color: var(--faint); font-size: var(--size-xs); }
+.panel-files { margin: 0; padding: 0; list-style: none; }
+.panel-files code { overflow-wrap: anywhere; }
+.panel-k { margin: 0; color: var(--faint); font-size: var(--size-small); }
+.card-parts-foot, .card-foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); }
+.card-more { margin: 0; color: var(--faint); font-size: var(--size-small); }
+.btn.card-show { margin-inline-start: auto; }
+/* The timeline: its uppercase label, then one row per group of turns, newest first. */
+.since-head { display: flex; align-items: center; gap: var(--sp-3); min-height: var(--control); }
+.since-lead { flex: 1; margin: 0; color: var(--faint); font-size: var(--size-xs); font-weight: 400; letter-spacing: .02em; text-transform: uppercase; }
+.since-nothing { margin: 0; color: var(--faint); font-size: var(--size-small); }
+.since-turns { display: grid; gap: var(--hair); margin: 0; padding: 0; list-style: none; }
+.since-turn { border-radius: var(--radius); }
+.since-turn:is(:hover, :focus-within) { background: var(--hover); }
+.btn.since-line { display: grid; grid-template-columns: var(--sp-7) minmax(0, 1fr) auto; align-items: baseline; gap: var(--sp-3); width: 100%;
+                  padding: var(--sp-2) var(--sp-3); background: none; }
+.btn.since-line:hover:not([aria-disabled="true"]) { background: none; }
+.since-n { color: var(--faint); font: 600 var(--size-xs) var(--mono); font-variant-numeric: tabular-nums; }
+.since-h { min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; color: var(--muted);
+           font-size: var(--size-small); line-height: 1.4; text-wrap: pretty; overflow-wrap: anywhere; }
+.since-turns:not(.earlier) > .since-turn:first-child .since-h, .since-turn.live .since-h { color: var(--fg); }
+.since-turn.live .since-n { color: var(--fg); }
+.since-h.made { font-style: italic; }
+.since-turn.open .since-h { -webkit-line-clamp: unset; line-clamp: none; }
+/* ▶ replay (#1026): ‹ 2/4 › ■ in the header, and the row being replayed in the selected row's fill with a mark at its start; forced colours,
+   which drop the mark's box-shadow, get an outline in the system's highlight. */
+.since-replayer { display: inline-flex; align-items: center; gap: var(--sp-1); }
+.replay-at { min-width: 4ch; color: var(--muted); font: var(--size-xs) var(--mono); font-variant-numeric: tabular-nums; text-align: center; }
+.since-turn.replayed { background: var(--selected); box-shadow: inset var(--mark) 0 0 var(--fg); }
+.since-turn.replayed :is(.since-n, .since-h) { color: var(--fg); }
+@media (forced-colors: active) { .since-turn.replayed { outline: var(--mark) solid Highlight; outline-offset: calc(-1 * var(--mark)); } }
+.since-fail { margin: 0; color: var(--fg); font-size: var(--size-xs); font-weight: 700; white-space: nowrap; }
+.since-step { margin: 0; padding: 0 var(--sp-3) var(--sp-2) calc(var(--sp-7) + 2 * var(--sp-3)); color: var(--muted); font-size: var(--size-small);
+              white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.since-subs { margin: 0 var(--sp-3) var(--sp-3) calc(var(--sp-7) + 2 * var(--sp-3)); padding: 0 0 0 var(--sp-3); border-inline-start: var(--hair) solid var(--line);
+              list-style: none; }
+.since-detail .since-subs { margin: 0; }
+.btn.since-sub { display: flex; justify-content: space-between; gap: var(--sp-3); width: 100%; padding: var(--sp-1) var(--sp-2); background: none;
+                 font-size: var(--size-small); }
+.since-sub-name { min-width: 0; overflow-wrap: anywhere; }
+.since-detail { display: grid; gap: var(--sp-3); margin: 0 var(--sp-3) var(--sp-3) calc(var(--sp-7) + 2 * var(--sp-3)); color: var(--muted);
+                font-size: var(--size-small); line-height: 1.5; }
+.since-detail p { margin: 0; overflow-wrap: anywhere; }
+.since-said { margin: 0; padding-inline-start: var(--sp-5); }
+.since-said li { overflow-wrap: anywhere; }
+.btn.since-earlier { justify-self: start; }
 .context-fold > summary { cursor: pointer; color: var(--muted); font-variant-numeric: tabular-nums; }
 .context-fold > summary:hover { color: var(--fg); }
 .context-fold > div { margin-top: var(--sp-3); }
@@ -1340,7 +1433,7 @@ body.narrow .map-scan-card { max-block-size: none; padding-inline: var(--sp-6); 
 .sheet-here-age { flex: none; color: var(--faint); font-variant-numeric: tabular-nums; }
 .sheet-here-older { margin: 0; font-size: var(--size-xs); color: var(--faint); }
 /* Its press flashes the story's turn once, the warm ring fading; under reduced motion the ring holds still until the flash ends. */
-.turn.flash {
+.turn.flash, .since-turn.flash {
   outline: var(--mark) solid var(--ring-warm); outline-offset: var(--sp-1); border-radius: var(--radius-small);
   @media (prefers-reduced-motion: no-preference) { animation: turn-flash 1s ease-out forwards; }
 }
@@ -1777,6 +1870,9 @@ body[data-panel="pr"] .map-brief { margin-inline-start: max(0%, min(var(--inset)
 /* A hint given the start placement (`hint(…, "start")`, spec #658), as the session list's are: at its trigger's inline start, level with it,
    flipping to its end when the window leaves no room, so it covers none of the rows above and below. */
 .hint[data-place="start"] { position-area: inline-start; position-try-fallbacks: flip-inline; margin-block: 0; margin-inline: var(--hint-gap); }
+/* The end placement (`hint(…, "end")`, #1023), as the session panel's part rows' are: at the row's inline end, beside the panel, flipping to
+   its start when the window leaves no room, so it covers none of the rows above. */
+.hint[data-place="end"] { position-area: inline-end; position-try-fallbacks: flip-inline; margin-block: 0; margin-inline: var(--hint-gap); }
 
 /* Cut text scrolls in place (spec #582): a `.cut` element, made by `cut()` in dom.ts, is one line the layout ends in an ellipsis (its own rule
    above does that, with `overflow: hidden`) and keeps its text whole in an inner span. Its own inline scroll timeline sets --truncated only

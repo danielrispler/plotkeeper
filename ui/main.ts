@@ -7,12 +7,12 @@ import "./transport.js";
 import { dismissNotice, NOT_RECORDING, setSettingsErrors, showError, showNotice } from "./notice.js";
 import { withGateNotice, withWriterNotice } from "./writer-notice.js";
 import { startWatching } from "./answer.js";
-import { forgetAsks, openAsk } from "./ask.js";
+import { forgetAsks } from "./ask.js";
 import { recheckSeen } from "./seen.js";
 import { diffRequest, newestDiff } from "./diff.js";
 import { element, failure, hint, invoke, listen, logUncaught, stopEvents, watchConnection } from "./dom.js";
 import { type Actions, newestUnseen, nextNeedsYou, paletteEntries, run, stepLine, stepSession, titled, windowBinding } from "./keys.js";
-import { hover, realClock, shownGate } from "./hover.js";
+import { hover, realClock } from "./hover.js";
 import { arrange } from "./layout.js";
 import { currentMap, fitMap, listRead, mapEscape, onDraw, openMap, projectsChanged, shownProject, startMap } from "./map.js";
 import { startMapHistory } from "./map-history.js";
@@ -38,7 +38,7 @@ import { wantRoundFull } from "./rounds.js";
 import { startPlanLight } from "./map-plan-light.js";
 import { reload } from "./settings.js";
 import { setFocus, setMissed, setProjects, setSettings, studio } from "./state.js";
-import { askDelete, drawFeed, forgetStories, lastHeadline, showCards, showTurn, showView, startStory, turnHeadline } from "./story.js";
+import { askAboutNewest, askDelete, drawFeed, forgetStories, lastHeadline, showCards, showTurn, showView, startStory, turnHeadline } from "./story.js";
 import { startRailBriefs } from "./rail-brief.js";
 import { barKeyDown } from "./story-bar.js";
 import { startWriters } from "./writers.js";
@@ -65,16 +65,13 @@ function layout() {
 }
 logUncaught(window);
 window.addEventListener("resize", layout);
-// The server counts a turn seen only while the story shows its session (danielrispler/Falinks#556): in the left panel over the map (#385, #386).
-const tellShown = shownGate(realClock, (shown) => invoke("rail_shown", { shown }).catch(failure("rail_shown")));
 // The list's strip opens over the map on a rest of the pointer (hover.ts); a click, `[` and Esc keep working. They change the body's classes,
 // which the observer below hands to the machine.
 const listHover = hover(realClock, (open) => document.body.classList.toggle("list-peek", open));
 const syncHover = () => {
-  const { classList, dataset } = document.body;
+  const { classList } = document.body;
   if (classList.contains("list-peek") !== listHover.open) classList.contains("list-peek") ? listHover.toggle() : listHover.dismiss();
   recheckSeen();
-  tellShown(dataset.panel === "story", false);
 };
 new MutationObserver(syncHover).observe(document.body, { attributes: true, attributeFilter: ["class", "data-layout", "data-panel"] });
 // A mouse button held down never opens an overlay, so a drag across the edge or a text selection leaves them be.
@@ -161,11 +158,10 @@ const named: Record<string, (arg?: string) => void> = {
   },
   // Ask (danielrispler/plotkeeper#125) on the selected session's newest turn: its Headline's box, in the rail, opened.
   "studio::AskAbout": () => {
-    const turn = (studio.selection?.session.turns.length ?? 0) - 1;
     const session = selectedId();
-    if (turn < 0 || session === null) return;
+    if (!studio.selection?.session.turns.length || session === null) return;
     showPanel({ kind: "story", session });
-    openAsk(session, { kind: "headline", turn });
+    askAboutNewest();
   },
   "studio::Dismiss": () => {
     // Esc peels the map's layers (`map.ts`) and on the bare map does nothing (#386); the list open over it closes first. The palette, a

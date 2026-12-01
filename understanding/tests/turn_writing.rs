@@ -322,17 +322,100 @@ fn card_id(outputs: &[Output]) -> String {
     cards.next_back().expect("a card request")
 }
 
-#[test]
-fn a_code_only_turn_with_a_short_reply_gets_no_summary_and_its_row_shows_the_replys_first_line() {
-    let mut day = Day::new();
-    let outputs = day.turn_asking("Add two files", &[("a.rs", 3), ("b.rs", 3)], "Done.");
-    let id = card_id(&outputs);
-    day.pass(outputs);
+/// A case of `a_turn_gets_a_summary_when_it_is_wanted_or_it_changed_files`.
+struct SummaryCase {
+    case: &'static str,
+    /// Daniel's prompt.
+    prompt: &'static str,
+    reply: String,
+    /// The files the turn wrote.
+    files: &'static [&'static str],
+    /// Whether the `Stop` carries the hook's end trees, so the turn's files reach the writer.
+    end_trees: bool,
+    summaries_off: bool,
+    /// Whether the turn gets a summary: one writer call and the store's record.
+    written: bool,
+    /// Whether the turn's summary is wanted for itself (`SummaryRequest::wanted`).
+    wanted: bool,
+}
 
-    // A summary nobody wanted is not written (danielrispler/plotkeeper#347), and no card stands in for it.
-    assert_eq!(day.summary(&id), None);
-    assert_eq!(day.card_ids(), Vec::<String>::new());
-    assert_eq!(day.line(), "Done.");
+/// Spec #1019 (Q19 and Q36), ticket #1022: every turn that changed files gets a written summary, which the timeline
+/// row shows as its headline, and a turn whose reply is long or asks Daniel still gets one (#347), as today. A turn
+/// whose files never reached the writer gets none. With summaries off nothing changed from before: a turn that only
+/// changed files gets none, and a wanted one is still handed to the writer, whose own switch decides.
+#[test]
+fn a_turn_gets_a_summary_when_it_is_wanted_or_it_changed_files() {
+    let rows = [
+        SummaryCase {
+            case: "a turn that changed files and was not wanted",
+            prompt: "Add a file",
+            reply: "Done.".into(),
+            files: &["a.rs"],
+            end_trees: true,
+            summaries_off: false,
+            written: true,
+            wanted: false,
+        },
+        SummaryCase {
+            case: "a turn whose changed files never reached the writer",
+            prompt: "Add a file",
+            reply: "Done.".into(),
+            files: &["a.rs"],
+            end_trees: false,
+            summaries_off: false,
+            written: false,
+            wanted: false,
+        },
+        SummaryCase {
+            case: "a turn the writer is wanted for",
+            prompt: "Explain the build",
+            reply: long_reply(),
+            files: &[],
+            end_trees: true,
+            summaries_off: false,
+            written: true,
+            wanted: true,
+        },
+        SummaryCase {
+            case: "summaries off",
+            prompt: "Add a file",
+            reply: "Done.".into(),
+            files: &["a.rs"],
+            end_trees: true,
+            summaries_off: true,
+            written: false,
+            wanted: false,
+        },
+        SummaryCase {
+            case: "summaries off, a turn the writer is wanted for",
+            prompt: "Explain the build",
+            reply: long_reply(),
+            files: &["a.rs"],
+            end_trees: true,
+            summaries_off: true,
+            written: true,
+            wanted: true,
+        },
+    ];
+    for row in rows {
+        let case = row.case;
+        let mut day = Day::new();
+        day.end_trees = row.end_trees;
+        day.writing.summaries_on(!row.summaries_off);
+        let outputs = day.turn_with_files(row.prompt, &[], row.files, &row.reply);
+        day.pass(outputs);
+
+        assert_eq!(
+            day.summaries.load(Ordering::SeqCst),
+            usize::from(row.written),
+            "{case}: writer calls"
+        );
+        let kept = day.store.lock().unwrap().summaries().to_vec();
+        assert_eq!(kept.len(), usize::from(row.written), "{case}: stored");
+        if let Some(summary) = kept.first() {
+            assert_eq!(summary.request.wanted, row.wanted, "{case}");
+        }
+    }
 }
 
 // @law: session-pieces-in-order

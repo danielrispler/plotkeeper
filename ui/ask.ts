@@ -20,6 +20,7 @@ const questions: Record<Anchor["kind"], string[]> = {
   check: ["Why did this check fail?", "What would fix it?"],
   subagent: ["What did this worker do?", "Why was it started?", "Did it finish what it was asked?"],
   headline: ["What did this turn change?", "What is still open?", "What should I check first?"],
+  part: ["Why did the session go into this part?", "What does this part do differently now?", "What could these changes break?"],
 };
 export const suggestions = (anchor: Anchor): string[] => questions[anchor.kind];
 
@@ -34,7 +35,8 @@ const askedIn = new Map<string, string>();
 /** Drops the boxes of sessions no longer listed. */
 export function forgetAsks(listed: ReadonlySet<string>) {
   keepOnly(asks, (key) => listed.has(askedIn.get(key) ?? ""));
-  keepOnly(askedIn, (key) => asks.has(key));
+  keepOnly(whys, (key) => listed.has(askedIn.get(key) ?? ""));
+  keepOnly(askedIn, (key) => asks.has(key) || whys.has(key));
 }
 // `scope` keeps the boxes of one anchor drawn in two places apart, as a node has one parent.
 const keyOf = (session: string, anchor: Anchor, scope: string) => `${scope}${session}\n${JSON.stringify(anchor)}`;
@@ -66,6 +68,45 @@ export function openAsk(session: string, anchor: Anchor): boolean {
   node.scrollIntoView?.({ block: "nearest" });
   node.querySelector("textarea")?.focus();
   return true;
+}
+
+// `[why?]`'s answers (spec #1019, "`[why?]` on a part"; #1025), by the same key as the boxes, so a later turn that changed the part, a new
+// `to`, asks afresh and the old answer is never shown as current. Page memory only: a reload asks again (Q17).
+const whys = new Map<string, HTMLElement>();
+
+/**
+ * `[why?]` on `anchor`, labelled `what` ("Shell"): one short written answer to why the session went there, asked the first time it is drawn
+ * and kept, so closing and opening it again asks nothing. A failed ask says why, with a retry.
+ */
+export function whyAnswer(session: string, anchor: Anchor, what: string): HTMLElement {
+  const key = keyOf(session, anchor, "why ");
+  const node = whys.get(key) ?? whyNode(session, anchor, what);
+  node.setAttribute("data-key", `ask ${key}`);
+  whys.set(key, node);
+  askedIn.set(key, session);
+  return held(node);
+}
+
+function whyNode(session: string, anchor: Anchor, what: string): HTMLElement {
+  const node = text("div", "", "part-why-box");
+  const question = suggestions(anchor)[0] ?? "";
+  const answer = text("div", "", "why-answer");
+  // Announced once it holds the answer, not while it waits.
+  answer.setAttribute("aria-live", "polite");
+  const ask = async () => {
+    answer.setAttribute("aria-busy", "true");
+    answer.replaceChildren(text("p", "Asking…", "asking"));
+    try {
+      answer.replaceChildren(rendered("div", await invoke("ask_anchor", { session, anchor, what, question }), ""));
+    } catch (e) {
+      const retry = hint(pressable(text("button", "Retry", "why-retry"), null, ask), "Ask why again");
+      answer.replaceChildren(text("p", `No answer: ${messageOf(e)}.`, "ask-error"), retry);
+    }
+    answer.removeAttribute("aria-busy");
+  };
+  node.append(text("p", `Why ${what}?`, "label"), answer);
+  void ask();
+  return node;
 }
 
 // biome-ignore lint/complexity/noExcessiveLinesPerFunction: ratcheted at #554; split it rather than grow it

@@ -44,7 +44,7 @@
       "purpose": "The `plotkeeper` program: it holds the state, follows the event log and serves the page on 127.0.0.1, with one function for each of the page's commands.",
       "holds": [
         { "name": "Serving the page", "text": "The built page, a POST route per command and one event stream, which also carries logged errors, behind a token, a cookie and a Host check.", "paths": ["server/src/web.rs", "server/src/api.rs", "server/src/lock.rs"] },
-        { "name": "The commands", "text": "The functions behind the page's learning-layer and session-view commands.", "paths": ["server/src/learning.rs", "server/src/session_view.rs"] },
+        { "name": "The commands", "text": "The page's commands, and changed paths grouped by part (`map::place`) for the behaviour lines and Ask's `[why?]` on a part.", "paths": ["server/src/learning.rs", "server/src/session_view.rs", "server/src/part_lines.rs"] },
         { "name": "The read loop", "text": "Follows the event log, sends what changed (the list, the brief, notices, settings) to the page, removes the asks the terminal answered.", "paths": ["server/src/read_loop.rs", "server/src/asks.rs"] },
         { "name": "Settings and projects", "text": "The writer, its API keys in plotkeeper's own Keychain entries (the Secret Service's on Linux), the settings and the saved project list.", "paths": ["server/src/settings.rs", "server/src/settings/", "server/src/projects.rs", "server/src/projects/"] },
         { "name": "The switchboard", "text": "Jump raises a terminal; Open in editor opens a file inside its checkout; Send types into a Herdr.app session past a guard. Fixed programs.", "paths": ["server/src/switchboard.rs"] },
@@ -103,10 +103,10 @@
       "purpose": "Decides what a change is worth telling you, asks the writer for it and stores what comes back.",
       "holds": [
         { "name": "The writer contract", "text": "One call shape for every writer, run as a program or, for an API-key writer, over HTTP.", "paths": ["understanding/src/writer.rs", "understanding/src/http_writer.rs"] },
-        { "name": "Turn writing", "text": "What a turn's end writes: its summary, its brief and a planning turn's round, held to the facts and joined across wake-ups, and its answer.", "paths": ["understanding/src/turn_writing.rs", "understanding/src/summary.rs", "understanding/src/brief.rs", "understanding/src/grounding.rs", "understanding/src/rounds.rs"] },
+        { "name": "Turn writing", "text": "A turn's summary, brief and round, held to the facts and joined across wake-ups; at Your turn, each changed part's behaviour line.", "paths": ["understanding/src/turn_writing.rs", "understanding/src/part_lines.rs", "understanding/src/summary.rs", "understanding/src/brief.rs", "understanding/src/grounding.rs", "understanding/src/rounds.rs"] },
         { "name": "PR briefs and part catch-ups", "text": "Facts code assembles, the writer's story of them and the code checks on its reply.", "paths": ["understanding/src/pr_brief.rs", "understanding/src/pr_brief/build.rs", "understanding/src/pr_brief/checks.rs", "understanding/src/pr_brief_check.rs", "understanding/src/part_catch_up.rs"] },
         { "name": "Pre-flight", "text": "The parts of the map a piece of work will likely cross, predicted before it starts.", "paths": ["understanding/src/pre_flight.rs"] },
-        { "name": "The store", "text": "The briefs, summaries, rounds and risk notes on disk; retired cards stay readable, and a file broken at start is moved aside.", "paths": ["understanding/src/store.rs", "understanding/src/risk.rs"] }
+        { "name": "The store", "text": "Briefs, summaries, rounds, behaviour lines and risk notes on disk; retired cards stay readable, and a file broken at start is moved aside.", "paths": ["understanding/src/store.rs", "understanding/src/risk.rs"] }
       ],
       "tier": "core", "paths": ["understanding/"]
     },
@@ -116,7 +116,7 @@
       "holds": [
         { "name": "The Map view", "text": "Parts, zones, links, fog, free scan, Map draft, a part's sheet with history and ratify, PR brief, tray, plan light, explanations, overlays.", "paths": ["ui/map.ts", "ui/map-plan-light.ts", "ui/map-scan.ts", "ui/map-draft.ts", "ui/map-keep.ts", "ui/map-model.ts", "ui/map-camera.ts", "ui/map-live.ts", "ui/map-sheet.ts", "ui/map-sheet-folds.ts", "ui/map-zone-sheet.ts", "ui/map-brief.ts", "ui/map-tray.ts", "ui/copy-button.ts", "ui/map-brief-player.ts", "ui/map-brief-model.ts", "ui/map-catch-up.ts", "ui/explanations.ts"] },
         { "name": "The session list", "text": "A header for every project with a live session and every saved one whose folder is there and not temporary, whose headers switch the map.", "paths": ["ui/list.ts", "ui/list-model.ts", "ui/projects.ts"] },
-        { "name": "The left panel", "text": "A session's story, in Context or Decision mode, a plan's or round's view, History, a turn's diff, a worker's log, a PR's panel or Settings.", "paths": ["ui/panel.ts", "ui/pr-panel.ts", "ui/pr-panel-model.ts", "ui/story.ts", "ui/banner.ts", "ui/context.ts", "ui/diff.ts", "ui/plan-view.ts", "ui/plan-rules.ts", "ui/rounds.ts"] },
+        { "name": "The left panel", "text": "A session's story (Context mode's card and timeline, or Decision mode's feed), a plan or round, History, a diff, a log, a PR or Settings.", "paths": ["ui/panel.ts", "ui/pr-panel.ts", "ui/pr-panel-model.ts", "ui/story.ts", "ui/session-panel.ts", "ui/session-panel-model.ts", "ui/banner.ts", "ui/context.ts", "ui/diff.ts", "ui/plan-view.ts", "ui/plan-rules.ts", "ui/rounds.ts"] },
         { "name": "The writer's settings", "text": "Pick the program that writes the summaries, or set up an API-key writer, and test it with one tiny call.", "paths": ["ui/settings.ts", "ui/writers.ts"] },
         { "name": "Patch review", "text": "A back a law run's proven test patch, to open as a draft PR or discard.", "paths": ["ui/patch-review.ts"] },
         { "name": "Tips and what's new", "text": "A Wait tip teaches one feature while a session runs; after an update, one toast links to its Release.", "paths": ["ui/tips.ts", "ui/whats-new.ts"] },

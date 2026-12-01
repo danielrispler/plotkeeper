@@ -135,7 +135,8 @@ pub struct SummaryRequest {
     #[serde(default)]
     pub facts: Facts,
     /// Whether the turn's reply is long or asks Daniel something (`wants_summary`), so that its
-    /// summary is wanted for itself; a summary of a turn that only changed code is not written.
+    /// summary is wanted for itself. A turn that only changed code is not wanted, and its summary is
+    /// written for its headline all the same (spec #1019).
     #[serde(default = "wanted")]
     pub wanted: bool,
 }

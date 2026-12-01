@@ -269,3 +269,50 @@ fn a_passed_test_saves_the_choice_and_turns_summaries_on_and_a_failed_one_change
     fs::remove_file(&settings).unwrap();
     assert!(studio_server::settings::summaries_open(data));
 }
+
+/// Spec #1019, ticket #1024: the behaviour lines' request groups the turns' changed paths by part with the map's placement, here a fake
+/// one per worktree. A part keeps each path once and the turns that changed it in order; a path in two parts is in both; a path no part
+/// owns is in none.
+#[test]
+fn the_behaviour_lines_request_groups_paths_by_part_with_the_maps_placement() {
+    use studio_understanding::TurnPaths;
+    let turn = |turn: usize, root: &str, paths: &[&str]| TurnPaths {
+        turn,
+        root: root.into(),
+        paths: paths.iter().map(|p| (*p).to_string()).collect(),
+    };
+    let changed = [
+        turn(2, "/w/main", &["core/a.rs", "ui/x.ts", "notes.md"]),
+        turn(2, "/w/tree", &["core/b.rs"]),
+        turn(3, "/w/main", &["core/a.rs", "shared/both.rs"]),
+    ];
+    // The main checkout's map owns `core/` and `ui/`, the worktree's only `core/`; `shared/` belongs to both core and ui.
+    let place = |root: &str, paths: &[String]| {
+        let owner = |path: &str| -> Vec<String> {
+            let parts: &[&str] = match path.split_once('/').map(|(top, _)| top) {
+                Some("core") => &["core"],
+                Some("ui") if root == "/w/main" => &["ui"],
+                Some("shared") => &["core", "ui"],
+                _ => &[],
+            };
+            parts.iter().map(|p| (*p).to_string()).collect()
+        };
+        paths.iter().map(|p| (p.clone(), owner(p))).collect()
+    };
+    let groups = studio_server::part_lines::groups(&changed, place);
+    let got: Vec<_> = (groups.iter())
+        .map(|g| (g.part.as_str(), g.paths.clone(), g.turns.clone()))
+        .collect();
+    let strings = |paths: &[&str]| paths.iter().map(|p| (*p).to_string()).collect::<Vec<_>>();
+    assert_eq!(
+        got,
+        [
+            (
+                "core",
+                strings(&["core/a.rs", "core/b.rs", "shared/both.rs"]),
+                vec![2, 3]
+            ),
+            ("ui", strings(&["ui/x.ts", "shared/both.rs"]), vec![2, 3]),
+        ]
+    );
+}

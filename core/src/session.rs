@@ -106,8 +106,8 @@ pub struct Session {
     /// "Where we were" banner counts what happened after them (danielrispler/plotkeeper#124).
     #[serde(default)]
     pub(crate) seen: usize,
-    /// How many it had seen when Daniel selected it: the point "Since you looked" counts from, which the poll's looking
-    /// at the rail does not move (danielrispler/plotkeeper#124).
+    /// How many it had seen when Daniel selected it: the point "Since you looked" counts from, which the page seeing the
+    /// session (`Studio::see_session`, #1019) does not move (danielrispler/plotkeeper#124).
     #[serde(default)]
     pub(crate) seen_at_selection: usize,
     /// What happened after `seen_at_selection`, kept up to date by `update_unseen` for the banner.

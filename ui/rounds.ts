@@ -288,14 +288,24 @@ export function roundRows(session: Session): HTMLElement[] {
   const n = round.questions.length;
   const words =
     round.status === "open" ? `${n} ${n === 1 ? "question" : "questions"} waiting: open the planning view` : round.status === "extracting" ? "Reading the questions: open the planning view" : "The questions couldn't be read: open the planning view";
-  const row = pressable(text("button", words, "plan-row round-row"), null, () => {
-    // The row opens the round full size; one still read shows in the panel. Opening it is an act in the view: the rail's mode is decided
-    // again.
-    openFromSession(round);
-    redraw();
-  });
+  const row = pressable(text("button", words, "plan-row round-row"), null, () => openLive(round));
   row.dataset.plan = key;
   return [hint(row, "Answer the agent's questions one by one")];
+}
+
+// The round opens full size; one still read shows in the panel. Opening it is an act in the view: the rail's mode is decided again.
+function openLive(round: Round) {
+  openFromSession(round);
+  redraw();
+}
+
+/**
+ * `session`'s live round as the session panel's "Needs you · N questions ↑" reads it (#1023): its questions, and the press that opens it,
+ * the dock's row's own; null with none.
+ */
+export function liveRoundOf(session: Session): { questions: number; open: () => void } | null {
+  const round = liveRound(session);
+  return round === null ? null : { questions: round.questions.length, open: () => openLive(round) };
 }
 
 /** What the dock's round row shows for `session`, so the dock is drawn again when it changes. */
@@ -863,11 +873,13 @@ function copyReply(round: Round, form: Form, session: Session, andJump: boolean)
 }
 
 // Send: types the reply into the session's terminal (`round_send`); once it is sent the view closes and the rail decides its mode again.
+// The answer is Daniel's act on the session, so it is seen (#1019, "The read point"), before the reply starts its next turn.
 function send(round: Round, form: Form, session: Session) {
   const picks = picksOf(round, form);
   form.sending = true;
   form.error = null;
   redraw();
+  invoke("see_session", { id: session.id }).catch(failure("see_session"));
   invoke("round_send", { session: session.id, turn: round.turn, picks, note: null })
     .then(() => {
       sent.add(keyOf(round));

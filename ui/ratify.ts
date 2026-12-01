@@ -3,6 +3,7 @@
 
 import type { Drawer } from "./map-model.js";
 import type { BriefStep, BriefView, ImportSite, LinkSites, MapReview, MapReviewFlag, PendingItem, RatifyDetail, RatifyRow, SiteSnippet } from "./types.js";
+import { plural } from "./words.js";
 
 // The state of an item as the brief says it: nothing to ratify when it landed before the first run.
 export const statusWords: Record<RatifyRow["status"], string> = {
@@ -89,7 +90,6 @@ export function evidenceLine(evidence: LinkSites | undefined): { site: string; m
   return { site: siteLabel(first), more: rest.length ? `(+${counted(rest)})` : null };
 }
 
-const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 // "3 imports across 2 files".
 const counted = (sites: ImportSite[]) => `${plural(sites.length, "import")} across ${plural(new Set(sites.map((site) => site.file)).size, "file")}`;
 const short = (head: string) => head.slice(0, 7);

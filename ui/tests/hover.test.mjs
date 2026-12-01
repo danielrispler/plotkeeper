@@ -1,7 +1,7 @@
-// The overlays' hover and the seen rule (danielrispler/plotkeeper#128), on a clock the test moves.
+// The overlays' hover (danielrispler/plotkeeper#128), on a clock the test moves.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { hover, shownGate } from "../../dist/hover.js";
+import { hover } from "../../dist/hover.js";
 
 // A clock whose time moves by `tick`, running each timer that falls due.
 function clock() {
@@ -163,30 +163,4 @@ test("the key toggles it, and a toggled-open one is pinned", () => {
   h.toggle();
   assert.equal(h.open, false);
   assert.deepEqual(changes, [true, false]);
-});
-
-test("the shell is told the rail is shown only after 2 seconds open: a peek of 1.9 seconds leaves the turn unseen", () => {
-  const time = clock();
-  const told = [];
-  const gate = shownGate(time, (shown) => told.push(shown));
-  gate(true, true);
-  time.tick(1900);
-  gate(false, true);
-  time.tick(5000);
-  assert.deepEqual(told, [false]);
-  gate(true, true);
-  time.tick(1999);
-  assert.deepEqual(told, [false]);
-  time.tick(1);
-  assert.deepEqual(told, [false, true]);
-});
-
-test("a rail that is not an overlay is reported at once, and closing is too", () => {
-  const time = clock();
-  const told = [];
-  const gate = shownGate(time, (shown) => told.push(shown));
-  gate(true, false);
-  gate(true, false);
-  gate(false, true);
-  assert.deepEqual(told, [true, false]);
 });

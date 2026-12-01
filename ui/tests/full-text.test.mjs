@@ -222,6 +222,10 @@ const covered = {
   ".round-full-title": "rounds.ts: the full-size view's name scrolls in place (cut())",
   ".round-full[open]": "rounds.ts: the full-size view only rounds its corners; its step scrolls on its own",
   ".round-full::backdrop": "style.css: a dialog's backdrop holds no text; overflow hidden only makes it a scroll container that keeps its scroll",
+  ".card-purpose-text": "session-panel.ts: the purpose is clamped to 2 lines; its press shows it whole in place",
+  ".part-does": "session-panel.ts: a part row's line is clamped to 2 lines; its press shows it whole, and the row's label holds it",
+  ".since-h": "session-panel.ts: a row's line is clamped to 2 lines; its press shows it whole in place",
+  ".since-step": "session-panel.ts: the live row's step is cut text that scrolls in place on hover (cut())",
   code: "a check's command has its own title (story.ts); any other code span wraps or sits in a text that wraps",
 };
 

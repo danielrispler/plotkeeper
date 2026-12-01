@@ -25,7 +25,9 @@ export type Anchor =
   | { kind: "file"; turn: number; root: string; path: string; from?: string | null }
   | { kind: "check"; agent: string | null; call: string }
   | { kind: "subagent"; agent: string }
-  | { kind: "headline"; turn: number };
+  | { kind: "headline"; turn: number }
+  // A part's changed files over turns `from` to `to`, the last turn that changed it (#1025): a later change gives a new `to`.
+  | { kind: "part"; part: string; from: number; to: number };
 
 /** The recorded facts, in sections: `at` is Unix milliseconds when known. */
 export type Facts = { sections: { label: string; facts: { at: number | null; text: string }[] }[] };
@@ -340,6 +342,9 @@ export type TurnSummary = {
   // The self-test's arm (#130), kept in the store.
   arm?: "quiz_first" | "body_only" | null;
 };
+// A part's behaviour line (spec #1019, "Behaviour lines"): what the part does differently now, written at a Your turn, and `turn`, the
+// index of the last turn it covers. A later turn that changed the part makes it stale.
+export type PartLine = { part: string; line: string; turn: number };
 /**
  * The Brief's slots (danielrispler/plotkeeper#122): the Goal a model wrote, each answered question with Daniel's reply, and
  * the Open lines the server computed. `brief` is a brief stored as prose, which shows while there is no Goal.
@@ -1022,8 +1027,9 @@ export interface Commands {
   open_in_editor: { args: EditorArgs; reply: "worktree" | "main" | "head" };
   plan_files: { args: { session: string; paths: string[] }; reply: PlanFiles };
   mark_unseen: { args: { id: string }; reply: void };
+  // The page saw the selected session on Daniel's act (#1019, "The read point"): its ended turns count as seen. Another session is never seen.
+  see_session: { args: { id: string }; reply: void };
   open: { args: { agentId: string }; reply: Selection | null };
-  rail_shown: { args: { shown: boolean }; reply: void };
   refresh_landed_tasks: { args: None; reply: void };
   remove_api_key: { args: { writer: WriterKind } & Expecting; reply: string | null };
   rename: { args: { id: string; name: string }; reply: void };
@@ -1048,6 +1054,8 @@ export interface Commands {
   turn_file_hunk: { args: { session: string; turn: number; root: string; path: string; from?: string | null; all?: boolean | null }; reply: Hunk | null };
   turn_reply: { args: { id: string; index: number }; reply: string | null };
   turn_summary: { args: { id: string }; reply: TurnSummary | null };
+  // A session's behaviour lines, one per part (spec #1019): none before its first Your turn that changed a part.
+  part_lines: { args: { id: string }; reply: PartLine[] };
   watch: { args: { session?: string | null }; reply: Ask[] };
   wired: { args: None; reply: boolean };
   writer_notice: { args: None; reply: string | null };

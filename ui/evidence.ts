@@ -11,14 +11,13 @@ import type { Capabilities, Check, CheckOutput, Hunk, Session, Turn, TurnFile } 
 import { HOVERS } from "./hovers.js";
 import { pathLink } from "./editor-link.js";
 import { studio } from "./state.js";
+import { plural } from "./words.js";
 
 type Facts = Pick<Turn, "files" | "checks">;
 // The session a line is drawn for: its id, and its project, whose checkout a file opens from.
 type At = Pick<Session, "id" | "project">;
 type Ended = { ended_at: Turn["ended_at"] };
 export type EvidenceRow = { kind: "file" | "check" | "merged"; label: string; call?: string; agent?: string | null; file?: TurnFile };
-
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 const mergedLabel = (n: number) => `+${n} merged`;
 

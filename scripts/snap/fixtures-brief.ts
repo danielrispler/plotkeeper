@@ -1158,10 +1158,11 @@ export const railBriefReady = (press: boolean): Fixture => ({
   snapScript: `
     const wait = (ms) => new Promise((done) => setTimeout(done, ms));
     await wait(300);
-    const rows = [...document.querySelectorAll(".now-turn .brief-ready")];
-    if (rows.length !== 1) return log("snap:fail expected one PR brief row in the newest turn, saw " + rows.length);
+    // In the session panel's card (#1023), not in a turn's row.
+    const rows = [...document.querySelectorAll("#session-panel .session-card .brief-ready")];
+    if (rows.length !== 1) return log("snap:fail expected one PR brief row in the session card, saw " + rows.length);
     if (rows[0].textContent !== "PR brief ready") log("snap:fail the row says: " + rows[0].textContent);
-    if (document.querySelector(".turn.past .brief-ready")) log("snap:fail an earlier turn holds the row");
+    if (document.querySelector(".since-turn .brief-ready, .turn .brief-ready")) log("snap:fail a turn holds the row");
     document.getElementById("story").scrollTop = 0;
     if (${press}) {
       rows[0].click();

@@ -1,16 +1,16 @@
-// Context mode (spec #967, "The rail (page)"; ticket #977): what the story rail shows of a session that isn't waiting on Daniel, in
-// place of "Where we were" and the folded Brief, which it absorbs. The Goal, one "Now:" line, Daniel's last decision and, when he comes
-// back, "since you looked"; then one fold, "N decided · N facts · #issue", with the issue's title, Decisions, Open, Design so far and the
-// facts, each checked (a file or check result of the evidence line) or the agent's claim (a `reported` Body line). The header's chip is here too.
+// Context mode's facts (spec #967, "The rail (page)"; ticket #977), which the session panel's card opens under its purpose (#1023): the
+// Goal and Daniel's last decision, then one fold, "N decided · N facts · #issue", with the issue's title, Decisions, Open, Design so far
+// and the facts, each checked (a file or check result of the evidence line) or the agent's claim (a `reported` Body line). The header's
+// chip is here too.
 
-import { sinceText } from "./banner.js";
 import { briefNodes } from "./cards.js";
 import { copyButton } from "./copy-button.js";
-import { age, failure, hint, invoke, keyed, prose, text } from "./dom.js";
+import { failure, hint, invoke, keyed, prose, text } from "./dom.js";
 import { answerText, planLine, sourceText } from "./decisions.js";
 import { evidenceRows, hasEvidence } from "./evidence.js";
 import { labelOf, pickWords } from "./rounds.js";
-import { askKind, type IssueTitle, type Round, type Session, type SessionCards, type Since, type SummaryLine, type Turn, type Work } from "./types.js";
+import { askKind, type IssueTitle, type Round, type Session, type SessionCards, type SummaryLine, type Turn, type Work } from "./types.js";
+import { plural, withoutAgentSays } from "./words.js";
 
 // Kinds of work named by more than one command or skill, by the start of the name past any plugin's prefix (Q41).
 const kinds: [string, string][] = [
@@ -30,10 +30,9 @@ export function chipOf({ kind, planning }: Pick<Work, "kind" | "planning">): str
 /** A decision as Context mode lists it: what was asked, what Daniel answered, where, and when (the round's, for a round). */
 export type Decided = { question: string; answer: string; where: string; at: number };
 type Fact = { kind: "checked" | "claim"; text: string; source: string };
-/** What Context mode shows; `now` is null for a session with no turn and no Intention. */
+/** What Context mode shows. */
 export type ContextFacts = {
   goal: string | null;
-  now: { text: string; age: string | null } | null;
   last: Decided | null;
   decisions: Decided[];
   open: string[];
@@ -43,11 +42,10 @@ export type ContextFacts = {
 /** A turn's Headline and Body as the rail reads them (`headlineOf` in `story.ts`). */
 type Read = (turn: Turn) => { headline: string | null; body: SummaryLine[] };
 type Input = {
-  session: Pick<Session, "state" | "capabilities" | "transcript" | "turns" | "identity">;
+  session: Pick<Session, "capabilities" | "turns" | "identity">;
   cards: SessionCards;
   rounds: Round[];
   read: Read;
-  now: number;
 };
 
 // A plan's title: its first line, without the heading's marks.
@@ -87,26 +85,18 @@ function factsOf(session: Input["session"], read: Read): Fact[] {
   return [...session.turns].reverse().flatMap((turn): Fact[] => {
     const source = turn.prompt.split("\n").map((line) => line.trim()).find(Boolean) ?? "No prompt";
     const checked = hasEvidence(turn, session.capabilities) ? evidenceRows(turn).map((row): Fact => ({ kind: "checked", text: row.label, source })) : [];
-    const claims = read(turn).body.filter((line) => line.kind === "reported").map((line): Fact => ({ kind: "claim", text: line.text.replace(/^agent says\b:?\s*/i, ""), source }));
+    const claims = read(turn).body.filter((line) => line.kind === "reported").map((line): Fact => ({ kind: "claim", text: withoutAgentSays(line.text), source }));
     return [...checked, ...claims];
   });
 }
 
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
-
 /** Context mode's lines for `session`, from its cards (the Brief and the decision history), its rounds and its turns as `read` reads them. */
-export function contextOf({ session, cards, rounds, read, now }: Input): ContextFacts {
-  const last = session.turns.at(-1);
-  const intention = session.state === "running" ? session.transcript.intention : null;
-  // The Headline as one line: a turn's message, before its summary, may hold more.
-  const headline = last ? (read(last).headline?.split("\n")[0] ?? null) : null;
-  const nowLine = intention ? { text: intention, age: null } : headline && last ? { text: headline, age: last.ended_at === null ? null : age(last.ended_at, now) } : null;
+export function contextOf({ session, cards, rounds, read }: Input): ContextFacts {
   const decisions = [...fromHistory(cards), ...fromRounds(rounds)].sort((a, b) => a.at - b.at);
   const facts = factsOf(session, read);
   const issue = session.identity.issue;
   return {
     goal: cards.goal ?? cards.brief,
-    now: nowLine,
     last: decisions.at(-1) ?? null,
     decisions,
     open: cards.open.map((item) => item.text),
@@ -145,19 +135,15 @@ const line = (cls: string, label: string, ...content: (HTMLElement | string)[]) 
   return node;
 };
 
-type Shown = { session: string; facts: ContextFacts; since: Since | null; issue: { number: number; title: IssueTitle | null } | null; cards: SessionCards; cite: (id: string) => void };
+type Shown = { session: string; facts: ContextFacts; issue: { number: number; title: IssueTitle | null } | null; cards: SessionCards; cite: (id: string) => void };
 
-/** Context mode's block for `session`, keyed by it, so the rail's `patch` keeps it, and its fold's state, across draws. */
-export function contextElement({ session, facts, since, issue, cards, cite }: Shown): HTMLElement {
-  const node = keyed(document.createElement("section"), `context ${session}`);
-  node.id = "context";
-  node.className = "context";
-  node.setAttribute("aria-label", "Where the session stands");
-  const { goal, now, last } = facts;
-  if (goal) node.append(line("context-goal", "Goal", prose("span", goal)));
-  if (now) node.append(line("context-now", "Now:", prose("span", now.text), ...(now.age === null ? [] : [text("span", ` · ${now.age} ago`, "age")])));
-  if (last) node.append(line("context-decided", "You decided:", text("span", last.answer, "answer"), text("span", ` · ${last.question}`, "asked")));
-  if (since) node.append(line("context-since", "Since you looked", sinceText(since)));
+/** What the session panel's purpose opens (#1023): the Goal, Daniel's last decision and the fold, keyed by the session, so the panel's
+ * `patch` keeps the fold, and its state, across draws. */
+export function contextNodes({ session, facts, issue, cards, cite }: Shown): HTMLElement[] {
+  const { goal, last } = facts;
+  const nodes: HTMLElement[] = [];
+  if (goal) nodes.push(line("context-goal", "Goal", prose("span", goal)));
+  if (last) nodes.push(line("context-decided", "You decided:", text("span", last.answer, "answer"), text("span", ` · ${last.question}`, "asked")));
   const body = foldBody(facts, issue, cards, cite);
   if (body.length) {
     const fold = keyed(document.createElement("details"), `context-fold ${session}`);
@@ -167,9 +153,9 @@ export function contextElement({ session, facts, since, issue, cards, cite }: Sh
     const content = document.createElement("div");
     content.append(...body);
     fold.append(hint(text("summary", facts.fold), "Show or hide the issue, the decisions, what is open and the facts"), content);
-    node.append(fold);
+    nodes.push(fold);
   }
-  return node;
+  return nodes;
 }
 
 const slotTitle = (title: string, ...after: HTMLElement[]) => {

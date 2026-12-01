@@ -75,10 +75,10 @@ The line under a turn's Headline that states what the hooks and git recorded for
 What Daniel reads to resume an agent session he lost track of, in **Context mode**: the Goal above its fold, the other slots inside it. Slots, not prose. **Goal** is one or two lines a model writes from Daniel's prompts, again when a new prompt of his came; it is the only part a model writes. **Decisions** lists the decision history's questions and plans with Daniel's reply, and answered rounds, in order. **Open** is computed from facts, never written: the pending question, each check whose last run failed (its worktree named when it is not the session's own), files changed with no check run since, the latest turn's `open` and `ask` lines, and unpushed work or an unmerged PR; each drops out once it is settled. **Design so far** is at most five one-line design decisions with their reasons, which a model writes from the turns' `why` lines and the summaries of the cards stored before they were retired; each cites the turn or card it came from, a click on the citation opens it in the rail, and code drops a line that cites nothing or something not in the session. A session with no `why` line and no card has none. A brief stored before the slots, as prose, shows as it is until the session's next Goal.
 
 **Where we were**:
-The banner the rail opened on when Daniel returned to a session, retired into **Context mode** (spec #967, Q40), which keeps its "since you looked" line, shown when the banner would have: for an idle or ended session, and for one with unseen turns whose last turn ended 15 minutes ago or more, when it is selected. Its rule of being decided at the selection and kept while he reads is the rail's mode's hold.
+The banner the rail opened on when Daniel returned to a session, retired into **Context mode** (spec #967, Q40), whose "since you looked" line became the session panel's **Since you looked** timeline (spec #1019). The rail's mode is decided at the selection and kept while he reads, the mode's hold.
 
 **Context mode**:
-The story rail's mode while the session doesn't need Daniel, in every session (spec #967): one block at the story's top with the Goal, "Now:" (the Intention while running, else the last Headline with its age), his last decision and, when he comes back, "since you looked"; then one fold, "N decided · N facts · #issue", holding the issue's title, the decisions (the decision history's questions and plans, and answered rounds), Open, Design so far and the facts, each **checked** (a turn's evidence line) or **the agent's claim** (a `reported` Body line). The header's chip and linked issue go with it. It absorbs **Where we were** and the folded **Brief**.
+The story rail's mode while the session doesn't need Daniel, in every session (spec #967), drawn as the session panel (spec #1019): a card (purpose, state, the touched parts with their **behaviour lines**, Show on map) and the **Since you looked** timeline. Pressing the card's purpose opens the Goal, his last decision and one fold, "N decided · N facts · #issue", holding the issue's title, the decisions (the decision history's questions and plans, and answered rounds), Open, Design so far and the facts, each **checked** (a turn's evidence line) or **the agent's claim** (a `reported` Body line). The header's chip and linked issue go with it. It absorbs **Where we were** and the folded **Brief**.
 _Avoid_: Context view, status card
 
 **Decision mode**:
@@ -248,7 +248,7 @@ The state of an agent session that finished its turn with nothing blocked on Dan
 _Avoid_: Done (the turn ended, not the task)
 
 **Unseen**:
-A your-turn agent session whose last ended turn Daniel has not seen; going idle keeps the mark. A turn is seen when the session is selected while the window is focused and the story rail shows it; a window left open in an empty room does not count, nor does focus mode, a closed overlay or the skills browser over the rail. The row shows a filled dot and a bold name, and the strip the filled dot; "Mark unseen" in the rail's menu brings it back until he selects the session again. It is the cue for "finished, not seen", and it survives a restart.
+A your-turn agent session whose last ended turn Daniel has not seen; going idle keeps the mark. A turn is seen on an act of Daniel's, the **read point**'s: an answer, reaching **replay**'s last step, or about 5 seconds with the panel on screen in a focused window while he interacts with it; selecting the session is not one, and a window left open in an empty room does not count, nor does focus mode, a closed overlay or the skills browser over the rail. The row shows a filled dot and a bold name, and the strip the filled dot; "Mark unseen" in the rail's menu brings it back until he selects the session again. It is the cue for "finished, not seen", and it survives a restart.
 _Avoid_: Unread, new, done until seen
 
 **Idle**:
@@ -310,6 +310,14 @@ _Avoid_: Overview (a brief's own first steps), review mode
 One behaviour of a chaptered **PR brief**, the kind Daniel would name ("Fog", "Broken laws"), told in three or four steps. It lights every part its behaviour crosses; finishing it clears their fog.
 _Avoid_: Section, step (a step is one line of a chapter)
 
+**Read point**:
+How many of a session's turns Daniel has seen (spec #1019). The list's **Unseen** dot and the session panel's **Since you looked** both read it. It moves only on an act of his: an answer from the page (the dock's included), reaching **replay**'s last step, or about 5 seconds of the panel on screen in a focused window while he interacts with it; each moves it over the turns that have ended, in any state, never over one still running. Selecting a session, or a glance, never moves it. The panel's snapshot keeps the read point as it was when he selected the session, so what he is reading doesn't change under him.
+_Avoid_: Seen mark, last read
+
+**Behaviour line**:
+One line, written for a part of the program a session changed, saying what that part does differently now (present tense, about 14 words, no file names), not what the agent did. A writer call writes it when the session reaches Your turn (or, with summaries written on open, when Daniel opens it), from the part's changed files' hunks in the turns no stored line covers yet; it is kept with the last turn it covers, and a later turn that changes the part makes it stale ("(earlier)"). Until it is written, the part row shows its changed files in italics. Its row's `[why?]` answers why the session went into the part.
+_Avoid_: Part summary, description
+
 **Ready for review**:
 A pull request that is open and not a draft. The shell learns it from `gh pr view` at a turn's end, and at window focus and the Map view's opening within one per-repository cooldown; never on a timer. The Map view's "Ready for review" tray lists these PRs.
 _Avoid_: Open PR (a draft is open too), review requested
@@ -357,6 +365,14 @@ _Avoid_: Partial checks (a **Check** is a command run in a worktree), not the fu
 **Also touched**:
 The end of a **PR brief**'s last chapter: the files the PR changed that no chapter tells, in groups by kind (No part, Tests, Config/build, Docs, Ignored, Other), each with its counts, its files and a See the code of only them. A test file names the laws its `@law:` tags name.
 _Avoid_: Other changes, the rest of the diff
+
+**Since you looked**:
+The session panel's timeline (spec #1019), under the card: one row per turn after the **read point**, newest first, wake-ups folded under the turn they followed, each row's line the writer's headline, with "▸ N earlier turns" below. It replaces Context mode's count line. **Replay** steps the map through its rows. Not **Since you read**, which is a PR brief's.
+_Avoid_: What's new (a PR brief's), unread
+
+**Replay**:
+The session panel's ▶ replay (spec #1019): it steps the map through the **Since you looked** rows that changed parts, oldest first, lighting each row's parts with the turn lighting, as `‹ 2/4 › ■` in the timeline's header; ← → step and Esc stops. Reaching its last step moves the **read point**, stopping earlier leaves it. It is hidden under 2 steps and on a session's first open, which has nothing unseen to replay.
+_Avoid_: Play (a **PR brief**'s chapters play, in the brief player)
 
 **Since you read**:
 The short story of what a push changed since Daniel read a **PR brief** in full, written from the diff between the head he read and the new one. The PR panel lists it first, as What's new, before the full brief's chapters; reading it to its end carries his read over to the new head.

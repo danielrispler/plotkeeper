@@ -295,9 +295,9 @@ test("write my own and skip answer a question; the reply the server makes is cop
   assert.equal(dialog().querySelector(".plan-status")?.text, "Copied: paste it in the terminal");
 });
 
-const context = () => byId("context-slot").querySelector(".context");
+const context = () => byId("context-slot").querySelector(".session-panel");
 
-test("Send and Accept all answer the whole round, from the minimized view or full size, and release the hold: Context mode, no form left", async () => {
+test("Send and Accept all answer the whole round, from the minimized view or full size, see the session and release the hold: Context mode, no form left", async () => {
   /** @type {[string, boolean][]} */
   const cases = [["Send in Herdr", false], ["Accept all", false], ["Send in Herdr", true]];
   for (const [press, large] of cases) {
@@ -313,6 +313,8 @@ test("Send and Accept all answer the whole round, from the minimized view or ful
     await later();
     assert.equal(dialog().open, false, `${press}: sent, the full-size view is closed`);
     assert.deepEqual(calls.filter(([command]) => command === "round_send"), [["round_send", { session: id, turn: "s1@5", picks: [{ kind: "recommended" }, { kind: "skipped" }], note: null }]], press);
+    // An answer sees its session (#1019, "The read point").
+    assert.deepEqual(calls.filter(([command]) => command === "see_session"), [["see_session", { id }]], `${press}: seen`);
     // The server moves the session on; its turns are the same until the sent prompt lands.
     const moved = { ...session, state: "running" };
     setSelection({ session: moved, agent: null });

@@ -18,6 +18,7 @@ fn question(anchor: &Anchor) -> &'static str {
         Anchor::Check { .. } => "Why did this check fail?",
         Anchor::Subagent { .. } => "What did this worker do?",
         Anchor::Headline { .. } => "What did this turn change?",
+        Anchor::Part { .. } => "Why did the session go into this part?",
     }
 }
 

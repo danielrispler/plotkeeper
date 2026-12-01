@@ -1,5 +1,6 @@
 //! The asks pass (#892): it removes an ask once the core saw its call's block open and then close, so the answer hook
-//! ends a wait the terminal answered, and keeps every other ask.
+//! ends a wait the terminal answered, and keeps every other ask. And Ask's `[why?]` on a part (#1025): the shell resolves the part to
+//! its files with the map's placement, which core has none of.
 
 use serde_json::{Value, json};
 use studio_core::Studio;
@@ -201,5 +202,143 @@ fn the_pass_removes_an_ask_only_once_its_block_opened_and_closed() {
             .filter(|nonce| answer::answer_file(data.path(), SESSION, nonce).exists())
             .collect();
         assert_eq!(answers_kept, case.answers_kept, "{}: answers", case.name);
+    }
+}
+
+/// Session `SESSION`'s four turns, each with the files it changed in `/w/repo` and an `Edit` of each, as the hook and the turn's
+/// trees would leave them.
+fn four_turns() -> Studio {
+    let turns: [&[&str]; 4] = [
+        &["core/a.rs", "ui/x.ts"],
+        &["ui/y.ts"],
+        &["core/b.rs", "notes.md"],
+        &["core/a.rs"],
+    ];
+    let mut studio = Studio::default();
+    studio.apply(&line("SessionStart", 1_000, json!({ "source": "startup" })));
+    for (turn, paths) in turns.iter().enumerate() {
+        let at = 2_000 + turn as u64 * 1_000;
+        let prompt =
+            json!({ "prompt": format!("Turn {}", turn + 1), "prompt_id": format!("p-{turn}") });
+        studio.apply(&line("UserPromptSubmit", at, prompt));
+        for (n, path) in paths.iter().enumerate() {
+            let input = json!({ "file_path": format!("/w/repo/{path}") });
+            let id = format!("e{turn}-{n}");
+            studio.apply(&starts(("Edit", input.clone()), &id, at + 10));
+            studio.apply(&ends(("Edit", input), &id, at + 20));
+        }
+        studio.apply(&line("Stop", at + 500, json!({})));
+        let ask = studio_core::TurnDiff {
+            session_id: SESSION.into(),
+            turn,
+            ended: true,
+            trees: vec![],
+            window: (at, at + 500),
+        };
+        let files = (paths.iter())
+            .map(|path| studio_core::TurnFile {
+                root: "/w/repo".into(),
+                path: (*path).into(),
+                from: None,
+                added: Some(1),
+                removed: Some(0),
+                agent: None,
+            })
+            .collect();
+        studio.store_turn_files(&ask, Some(studio_core::TurnFiles { files, merged: 0 }));
+    }
+    studio
+}
+
+/// Spec #1019, "`[why?]` on a part"; ticket #1025: a `Part` anchor, which comes from the page, resolves to the part's files over turns
+/// `from..=to` by the map's placement, here faked by first folder, run with the studio's lock freed. What the writer reads lists those
+/// files and the prompts of the turns that changed them, and nothing of the others. An anchor the studio can't hold (another part, turns
+/// the wrong way round or past the session's, another session) has nothing recorded.
+#[test]
+fn a_part_anchor_resolves_to_the_parts_files_over_its_turns_by_the_maps_placement() {
+    use std::{collections::BTreeMap, sync::Mutex};
+    use studio_core::Anchor;
+    let core = Mutex::new(four_turns());
+    let place = |_root: &str, paths: &[String]| -> BTreeMap<String, Vec<String>> {
+        assert!(core.try_lock().is_ok(), "placed with the studio locked");
+        let part = |path: &str| path.split_once('/').map(|(top, _)| top.to_string());
+        paths
+            .iter()
+            .map(|p| (p.clone(), part(p).into_iter().collect()))
+            .collect()
+    };
+    let part = |part: &str, from: usize, to: usize| Anchor::Part {
+        part: part.into(),
+        from,
+        to,
+    };
+    let log = tempfile::NamedTempFile::new().unwrap();
+    type Want = Option<(&'static [&'static str], &'static [&'static str])>;
+    let cases: [(&str, &str, Anchor, Want); 8] = [
+        (
+            "the part's files over its turns",
+            SESSION,
+            part("core", 0, 2),
+            Some((
+                &["core/a.rs (turn 1)", "core/b.rs (turn 3)"],
+                &["Turn 1", "Turn 3"],
+            )),
+        ),
+        (
+            "a file changed twice, once each",
+            SESSION,
+            part("core", 0, 3),
+            Some((
+                &["core/a.rs (turns 1, 4)", "core/b.rs (turn 3)"],
+                &["Turn 1", "Turn 3", "Turn 4"],
+            )),
+        ),
+        (
+            "only the turns from..=to",
+            SESSION,
+            part("ui", 1, 3),
+            Some((&["ui/y.ts (turn 2)"], &["Turn 2"])),
+        ),
+        (
+            "a part the turns never changed",
+            SESSION,
+            part("docs", 0, 3),
+            None,
+        ),
+        (
+            "turns the wrong way round",
+            SESSION,
+            part("core", 3, 0),
+            None,
+        ),
+        (
+            "a turn past the session's",
+            SESSION,
+            part("core", 0, 9),
+            None,
+        ),
+        ("another session", "nope", part("core", 0, 3), None),
+        (
+            "a file no part owns is in none",
+            SESSION,
+            part("notes.md", 0, 3),
+            None,
+        ),
+    ];
+    for (name, session, anchor, want) in cases {
+        let recorded = studio_server::learning::recorded(&core, session, &anchor, place);
+        let facts = recorded.map(|r| r.read(log.path()));
+        let section = |facts: &studio_core::AskFacts, label: &str| -> Vec<String> {
+            let found = facts.sections.iter().find(|s| s.label == label);
+            found.map_or(vec![], |s| s.facts.iter().map(|f| f.text.clone()).collect())
+        };
+        let got = facts
+            .as_ref()
+            .map(|f| (section(f, "Files it changed"), section(f, "Daniel asked")));
+        let want = want.map(|(files, asked)| {
+            let strings = |v: &[&str]| v.iter().map(|s| (*s).to_string()).collect::<Vec<_>>();
+            (strings(files), strings(asked))
+        });
+        assert_eq!(got, want, "{name}");
     }
 }

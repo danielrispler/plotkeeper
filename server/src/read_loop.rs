@@ -1,7 +1,7 @@
 //! The read loop (danielrispler/plotkeeper#324, spec #319 "The server"): it reads the event log from its start, then from where
 //! it stopped, and sends what changed to the [`Sink`](crate::Sink) the shell set: the session list, the selection, the cards, the
-//! notices (a `notification` event). It holds no window: whether Daniel is looking comes from the sink's `focused`, and what he last said
-//! the page shows (`rail_shown`) from the [`App`].
+//! notices (a `notification` event). It holds no window: whether Daniel is looking comes from the sink's `focused`. It never marks a
+//! session seen: the page does, on Daniel's act (`see_session`, #1019).
 
 use crate::{
     App, CardsKey, PROCESS_CHECK, append_to, cards, current_cards_key, process_ends,
@@ -19,8 +19,8 @@ use std::{
 };
 use studio_core::{Output, State::NeedsYou, compute_turn_files};
 use studio_understanding::{
-    AGY_FIXTURE_VERSION, AgyVersions, Effects, Fingerprints, Versions, diff_turn,
-    fingerprint_changes, found_files, millis,
+    AGY_FIXTURE_VERSION, AgyVersions, Effects, Fingerprints, PartGroup, TurnPaths, Versions,
+    diff_turn, fingerprint_changes, found_files, millis,
 };
 
 /// What the read loop last sent, so it sends each again only when it changes.
@@ -138,6 +138,10 @@ impl Effects for ServerEffects {
 
     fn log(&self, line: String) {
         report(line);
+    }
+
+    fn part_groups(&self, changed: &[TurnPaths]) -> Vec<PartGroup> {
+        crate::part_lines::groups(changed, crate::part_lines::placed)
     }
 
     fn round(&self, session_id: &str, turn: &str, questions: usize) {
@@ -285,8 +289,7 @@ impl Follower {
         // Before the asks are sent, so the page drops an ask the terminal answered in the same pass.
         end_answered_waits(app);
         emit_watched(app);
-        let seen = see_selected(app);
-        if app.core().tick(millis()) || changed || seen {
+        if app.core().tick(millis()) || changed {
             self.sent.list(app);
         }
         notify(app);
@@ -395,6 +398,8 @@ impl Follower {
                 tell(app, Notice::NeedsYou, &session_id, agent.as_deref());
             }
             Output::YourTurn { session_id } => {
+                // The behaviour lines of the parts its new turns changed (spec #1019), unless they wait for Daniel's opening.
+                writing.your_turn(session_id.clone());
                 refresh_landed(&shared, Some(session_id.clone()));
                 crate::prs::ask_later(&shared, crate::prs::Trigger::TurnEnd, None);
                 // A merge that landed in the turn gets its part catch-ups written before the map is next shown.
@@ -479,20 +484,6 @@ fn emit_watched(app: &App) {
     {
         app.events.emit("ask", asks);
     }
-}
-
-/// Daniel sees the selected session in a focused window while the story rail shows it
-/// (danielrispler/Falinks#556); the sink is asked only while it is unseen, and not under the core's
-/// lock, which the main thread's commands take. Returns whether a turn was seen.
-fn see_selected(app: &App) -> bool {
-    let unseen = app.core().selected().is_some_and(|s| s.unseen);
-    // Asking for focus waits on the main thread, which never takes this lock.
-    let shown = unseen && app.rail_shown.load(Ordering::Acquire) && app.events.focused();
-    let seen = app.core().see_selected(shown);
-    if let Some((id, turns)) = &seen {
-        unsaved(app.cards().seen(id, *turns));
-    }
-    seen.is_some()
 }
 
 /// Shows the notices that are due, as one notification, and sends the sessions whose turn finished.
