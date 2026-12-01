@@ -110,6 +110,8 @@ function frameHead(zone: Zone, draft: MapDraft): HTMLElement {
 // The parts and zones open in the panel, by project; a press on a header opens it, a second closes it, and a plate's press opens it. The
 // part or zone whose fields are open to edit, by project. The projects whose first part needing review was opened already.
 const opened = new Map<string, Set<string>>();
+// The id under which `opened` remembers that what the writers left out is open; no part or zone has it, since ids have no spaces.
+const leftOut = "left out";
 const editing = new Map<string, string>();
 const firstOpened = new Set<string>();
 let last: { body: HTMLElement; state: MapState; draft: MapDraft; acts: DraftActs } | null = null;
@@ -434,12 +436,21 @@ function panelOf(draft: MapDraft, doc: Doc, acts: DraftActs, key: string, now: n
   if (loose) panel.append(loose);
   if (failed.length) panel.append(sectionOf("Needs you", String(failed.length), ...failed));
   panel.append(partsOf(draft, doc, acts, key));
+  // What the writers left out, folded under a line saying how much: it is for reading, not acting on, and can run long. It stays as the
+  // person left it across redraws, as a part does.
   if (draft.not_written.length) {
-    const left = text("div", "", "map-drafting-left");
+    const at = opened.get(key) ?? new Set<string>();
+    opened.set(key, at);
+    const left = text("details", "", "map-drafting-left");
     left.dataset.key = "draft left out";
+    left.open = at.has(leftOut);
+    left.addEventListener("toggle", () => (left.open ? at.add(leftOut) : at.delete(leftOut)));
+    const head = text("summary", "", "map-drafting-head");
+    head.append(text("span", `Left out rather than guessed · ${draft.not_written.length}`, "map-drafting-line"));
+    hint(head, "What the writers did not write because they could not ground it in the code they read");
     const list = text("ul", "", "map-drafting-cites");
     list.append(...draft.not_written.map((item) => text("li", `${item.what}: ${item.why}`)));
-    left.append(text("p", "The writers left these out rather than guess:", "pr-quiet"), list);
+    left.append(head, list);
     panel.append(left);
   }
   panel.append(actionsOf(draft, doc.zones.length > 0, acts));

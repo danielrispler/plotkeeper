@@ -1979,7 +1979,7 @@ export const mapDraftPr = (): Fixture =>
     snapDone: "draft pr ok",
   });
 // Every reviewer answered, but three tracked files are in no part, as on a repository whose scan was drafted with its loose files as they were.
-const looseDraft = { ...reviewDraft, loose: ["README.md", "docs/a.md", "docs/b.md"], ready: false };
+const looseDraft = { ...reviewDraft, loose: ["README.md", "docs/a.md", "docs/b.md"], ready: false, not_written: [{ what: "What each skill does", why: "I opened only one SKILL.md" }] };
 /**
  * Files in no part: the panel lists them by folder above the ways out, the step line says they need a home, and Write is muted saying so.
  * Leave these out of the map sends \`map_draft_leave_out\` and Write unlocks. A Write the server refuses says why beside the ways out, and the
@@ -1994,6 +1994,14 @@ export const mapDraftLoose = (): Fixture =>
     // It is what Write waits for, so it comes first, right under the head, before the parts and what the writers left out.
     const sections = [...panel().querySelectorAll(":scope > .pr-section")].map((each) => each.querySelector(".pr-section-title")?.textContent);
     if (sections[0] !== "Not in any part") log("snap:fail the files in no part are not first: " + JSON.stringify(sections));
+    // What the writers left out is folded away under a line saying how much, and opens on a press.
+    const left = panel().querySelector('[data-key="draft left out"]');
+    if (left?.tagName !== "DETAILS" || left.open || left.querySelector("summary")?.textContent !== "Left out rather than guessed · 1") log("snap:fail what the writers left out is not folded: " + left?.outerHTML.slice(0, 200));
+    left?.querySelector("summary")?.click();
+    await wait(100);
+    if (!left?.open || !left.textContent.includes("What each skill does: I opened only one SKILL.md")) log("snap:fail what the writers left out does not open");
+    await land(${JSON.stringify(looseDraft)});
+    if (!panel().querySelector('[data-key="draft left out"]')?.open) log("snap:fail what the writers left out closed when a group landed");
     const rows = [...loose().querySelectorAll("li")].map((li) => li.textContent);
     if (JSON.stringify(rows) !== JSON.stringify(["docs/ (2 files)", "README.md"])) log("snap:fail the loose rows are " + JSON.stringify(rows));
     const step = panel().querySelector(".map-drafting-step")?.textContent;
@@ -2023,7 +2031,7 @@ export const mapDraftLoose = (): Fixture =>
     await land(${JSON.stringify(reviewDraft)});
     await wait(600);
     if (note()) log("snap:fail the refusal stays after a press that went through");
-    log("base ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_draft: looseDraft, map_draft_keep: { __delay: 300, value: reviewDraft } as never });
+    log("base ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_draft: looseDraft, map_draft_keep: { __delay: 300, value: reviewDraft } as never, budget: 9000, snapDone: "base ok" });
 // A checkout system-map.json that does not read, with a Map draft kept from before it came: its first problem, as the Map view says it.
 const brokenFile = "expected `,` or `}` at line 1 column 13";
 /**
