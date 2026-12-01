@@ -50,6 +50,7 @@ import {
   type SummaryLine,
   type TurnSummary,
 } from "./types.js";
+import { withoutAgentSays } from "./words.js";
 
 // What a press on a subagent's history line does: select it (`selection.ts`, given by `main.ts`).
 let select: (id: string, agent: string | null) => unknown = () => {};
@@ -337,7 +338,7 @@ export function blockKind(questions: Pick<Question, "answer">[], decisions: Pick
  */
 export type BodyLine = SummaryLine;
 /** A `reported` line's text with one "Agent says:" prefix, whether or not the writer wrote the phrase into the line. */
-export const reportedText = (text: string) => `Agent says: ${text.replace(/^agent says\b:?\s*/i, "")}`;
+export const reportedText = (text: string) => `Agent says: ${withoutAgentSays(text)}`;
 export function headlineOf(summary: TurnSummary | null, message: string | null): { headline: string | null; body: BodyLine[] } {
   const stored = summary?.summary;
   if (stored && stored.headline != null) {

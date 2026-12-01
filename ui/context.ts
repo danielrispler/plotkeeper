@@ -10,6 +10,7 @@ import { answerText, planLine, sourceText } from "./decisions.js";
 import { evidenceRows, hasEvidence } from "./evidence.js";
 import { labelOf, pickWords } from "./rounds.js";
 import { askKind, type IssueTitle, type Round, type Session, type SessionCards, type SummaryLine, type Turn, type Work } from "./types.js";
+import { plural, withoutAgentSays } from "./words.js";
 
 // Kinds of work named by more than one command or skill, by the start of the name past any plugin's prefix (Q41).
 const kinds: [string, string][] = [
@@ -84,12 +85,10 @@ function factsOf(session: Input["session"], read: Read): Fact[] {
   return [...session.turns].reverse().flatMap((turn): Fact[] => {
     const source = turn.prompt.split("\n").map((line) => line.trim()).find(Boolean) ?? "No prompt";
     const checked = hasEvidence(turn, session.capabilities) ? evidenceRows(turn).map((row): Fact => ({ kind: "checked", text: row.label, source })) : [];
-    const claims = read(turn).body.filter((line) => line.kind === "reported").map((line): Fact => ({ kind: "claim", text: line.text.replace(/^agent says\b:?\s*/i, ""), source }));
+    const claims = read(turn).body.filter((line) => line.kind === "reported").map((line): Fact => ({ kind: "claim", text: withoutAgentSays(line.text), source }));
     return [...checked, ...claims];
   });
 }
-
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 /** Context mode's lines for `session`, from its cards (the Brief and the decision history), its rounds and its turns as `read` reads them. */
 export function contextOf({ session, cards, rounds, read }: Input): ContextFacts {

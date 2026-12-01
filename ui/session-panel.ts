@@ -14,10 +14,9 @@ import { askAnchor, whyAnswer } from "./ask.js";
 import { age, code, cut, failure as failed, glyphOnly, hint, invoke, isUnavailable, keyed, pressable, stamp, text, unseenWords } from "./dom.js";
 import { registerLayer } from "./map.js";
 import { shortPaths } from "./paths.js";
-import { cameBack, groupLit, groupsOf, partAnchor, partRows, playSteps, rowLine, snapshotOf, type Group, type PartAnchor, type PartRows, type PartsOf, type PlayStep } from "./session-panel-model.js";
-import { stateLabels, type PartLine, type Session, type Subagent, type SummaryLine, type Turn, type TurnFile } from "./types.js";
-
-type Lit = Pick<Turn, "files" | "started_at" | "ended_at">;
+import { cameBack, groupLit, groupsOf, litOf, partAnchor, partRows, playSteps, rowLine, snapshotOf, type Group, type Lit, type PartAnchor, type PartRows, type PartsOf, type PlayStep } from "./session-panel-model.js";
+import { stateLabels, type PartLine, type Session, type Subagent, type SummaryLine, type Turn } from "./types.js";
+import { plural, withoutAgentSays } from "./words.js";
 
 /** What the story gives the panel to draw `session`, the server's own, its state not the held mode's. */
 export type PanelInput = {
@@ -142,7 +141,6 @@ export function askPartLines(session: string, arrived: () => void) {
     .catch(failed("part_lines"));
 }
 
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const membersOf = (group: Group) => [group.lead, ...group.wakes];
 const turnsOf = (session: Session, indexes: number[]) => indexes.map((i) => session.turns[i]).filter((turn): turn is Turn => turn !== undefined);
 // A failure as it reads: ✗ for the eye, hidden from assistive tech, which hears "failed" once (#456).
@@ -239,19 +237,6 @@ function stateLine(input: PanelInput): HTMLElement {
   return line;
 }
 
-// A part's files across the session's turns, as one lit turn, so its hover lights the part, dated by the last turn that changed it.
-function partLit(turns: Turn[], paths: string[]): Lit {
-  const files = new Map<string, TurnFile>();
-  let last: Turn | undefined;
-  for (const turn of turns)
-    for (const file of turn.files?.files ?? [])
-      if (paths.includes(file.path)) {
-        files.set(file.path, file);
-        last = turn;
-      }
-  return { files: { files: [...files.values()], merged: 0 }, started_at: last?.started_at ?? 0, ended_at: last?.ended_at ?? null };
-}
-
 // The touched parts, at most 3 calm rows, then "+ N more parts" and Show on map. A row's line is its behaviour line, muted after
 // "(earlier)" once a later turn changed the part, else its files, in italics. A press opens `[why?]` under it (#1025): the writer's short
 // answer to why the session went there, then the part's files. The answer is asked with the anchor of the press, so a turn that changes
@@ -285,14 +270,14 @@ function partNodes(input: PanelInput, kept: Held, base: number): HTMLElement[] {
     hint(button, open ? `Hide why the session went into ${name}` : `Ask why the session went into ${name}, and show its files`, "end");
     item.append(button);
     if (open && kept.why) item.append(whyOf(session.id, kept.why, row, name));
-    input.lights(item, partLit(session.turns, row.files));
+    // The part's files across the turns that changed it, so its hover lights the part, dated by the last of them.
+    input.lights(item, litOf(session.turns.filter((turn) => turn.files?.files.some((file) => row.files.includes(file.path))), (path) => row.files.includes(path)));
     list.append(item);
   }
   const nodes: HTMLElement[] = [list];
   const foot = text("div", "", "card-parts-foot");
   if (more) foot.append(text("p", `+ ${plural(more, "more part")}`, "card-more"));
-  const all = session.turns.filter((turn) => input.lit(turn).length > 0);
-  const lit: Lit = { files: { files: all.flatMap((turn) => turn.files?.files ?? []), merged: 0 }, started_at: all.at(-1)?.started_at ?? 0, ended_at: all.at(-1)?.ended_at ?? null };
+  const lit = litOf(session.turns.filter((turn) => input.lit(turn).length > 0));
   const show = keyed(pressable(text("button", "Show on map", "quiet small card-show"), null, () => input.reveal(lit)), `card-show ${session.id} ${stamp(JSON.stringify(lit))}`);
   foot.append(hint(show, "Pan the map so the parts this session changed show beside the story"));
   nodes.push(foot);
@@ -479,7 +464,7 @@ function detail(input: PanelInput, group: Group, turns: Turn[], line: { words: s
   const lines = input.read(group.lead).body;
   if (lines.length) {
     const list = text("ul", "", "since-said");
-    list.append(...lines.map((one) => text("li", one.text.replace(/^agent says\b:?\s*/i, ""))));
+    list.append(...lines.map((one) => text("li", withoutAgentSays(one.text))));
     box.append(list);
   }
   const paths = [...new Set(turns.flatMap((turn) => (turn.files?.files ?? []).map((file) => file.path)))];
