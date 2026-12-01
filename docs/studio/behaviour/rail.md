@@ -25,7 +25,7 @@ The rail, on the window's left, tells the selected session's story, ranked by wh
 
 **Decisions**, the fold under the feed, scrolls itself into the panel's view when opened, to the nearest edge: smoothly, or at once when reduced motion is asked for (spec #661).
 
-**The turn summary.** When a turn ends, one `claude -p` call (the model and effort from `summaries` in `settings.json`; with `on_open` true, when you open the turn instead) writes a Headline and up to three Body lines, for a turn whose final response is about 150 words or more or that ends asking you something. Any other turn shows its response as it is: its Headline is the response's first line, which is also what the Headline is until the summary arrives.
+**The turn summary.** When a turn ends, one `claude -p` call (the model and effort from `summaries` in `settings.json`; with `on_open` true, when you open the turn instead) writes a Headline and up to three Body lines, for a turn whose final response is about 150 words or more, that ends asking you something, or that changed files, so its row has a written headline. Any other turn shows its response as it is: its Headline is the response's first line, which is also what the Headline is until the summary arrives. With summaries off there is no call.
 
 The writer is given the turn's recorded facts (its files with their line counts, hunks up to a cap, each check's command, result and retries) and told not to restate them. The Headline is at most 16 words, an outcome or what the turn waits on; for a turn that ends by asking you, the ask. A Body line is `why`, `reported`, `open` or `ask`, at most 20 words. The whole Body shows at once, since a turn's own Quiz is retired (danielrispler/plotkeeper#347); a `reported` line reads "Agent says:".
 

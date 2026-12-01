@@ -972,7 +972,8 @@ impl Take<'_> {
                 }));
             }
         }
-        // A turn that changed code has its summary requested, which is written only when it is wanted.
+        // A turn that changed code has its summary requested: written when it is wanted, and for its headline when it
+        // changed files.
         if !self.replay && (wanted || card.is_some()) {
             ended.push(Output::Summary(session.summary_request(
                 card_id(&event.session_id, at),
