@@ -170,6 +170,10 @@ pub fn running(pid: u32) -> bool {
 }
 
 /// Starts the helper `spec` names, and writes its id beside `exe`.
+#[expect(
+    clippy::zombie_processes,
+    reason = "the helper is left running, as a credential helper or daemon is; the fake exits without waiting on it"
+)]
 fn start_helper(exe: &Path, spec: &Value) {
     let holds = spec["holds_output"].as_bool() == Some(true);
     if !holds {
