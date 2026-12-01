@@ -2,7 +2,7 @@
 <!--
   PROTOTYPE, throwaway (branch prototype/part-sheet-calm). Not built, not embedded, not linked from the app.
   Question: how should the part sheet (map-sheet.ts) breathe with a fogged part's catch-up card?
-  Round 2: B only, in four states. Round 1 (current, A, B, C side by side) is the previous commit on this branch.
+  Round 3: B only, polished, in three states. Rounds 1 (current, A, B, C) and 2 (B in four states) are earlier commits on this branch.
   Run: open this file in a browser. The bar at the bottom flips CI between passing and failing for every column.
 -->
 <html lang="en">
@@ -129,6 +129,17 @@
   .b .clear-row { margin-top: var(--sp-5); display: flex; align-items: center; gap: var(--sp-4); padding: var(--sp-3) var(--sp-3) var(--sp-3) var(--sp-5); border-radius: var(--radius-pane); box-shadow: inset 0 0 0 var(--hair) var(--edge); font-size: var(--size-small); color: var(--muted); }
   .b .clear-row .btn { margin-inline-start: auto; }
   .b .clear-row .stale { color: var(--faint); }
+
+  /* ---- B round 3. */
+  .b .steps.stacked { display: flex; flex-direction: column; gap: var(--sp-4); }
+  .b .steps.stacked li { display: flex; flex-direction: column; gap: var(--sp-1); }
+  .b .steps.stacked > li > span:last-child { text-wrap: pretty; }
+  .b .card .actions .primary { background: var(--fg); color: var(--bg); }
+  .b .card .actions .primary:hover { background: color-mix(in srgb, var(--fg) 85%, var(--bg)); }
+  .b .status { flex-wrap: nowrap; align-items: stretch; }
+  .b .status .ci-fail { flex: 1 1 auto; min-width: 0; padding: var(--sp-1) var(--sp-2) var(--sp-1) var(--sp-4); align-items: center; }
+  .b .purpose-line { display: block; inline-size: 100%; margin: var(--sp-5) 0 0; padding: 0; background: none; border: 0; text-align: start; font-size: var(--size-small); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+  .b .purpose-line:hover { color: var(--fg); }
   /* ---- C: the change is the panel; a sticky action bar; tabs below. */
   .c { display: flex; flex-direction: column; max-height: 760px; padding: 0; overflow: hidden; }
   .c .scroll { overflow-y: auto; padding: var(--sp-6) var(--sp-6) var(--sp-5); }
@@ -260,28 +271,34 @@ function variantA() {
     <div class="folds">${folds.join("")}${fold("History", "", histBody())}</div></div>`;
 }
 
-// ---- B, round 2 (Daniel's notes of 2026-12-01): no counts on the status line; A's muted `?`; the fog source as a muted line under the count
-// ("line") or behind "Why it's fogged" under the buttons ("toggle"); a caught-up state; a long name; failing CI as the CI chip itself grown
-// into one red row, so the failure is said once.
+// ---- B, round 3 (Daniel's notes of 2026-12-01): the source as a line, naming the law when it is not the one under "Must stay true"; stacked
+// step labels so the prose takes the card's width; the purpose one line while fogged; Core and CI on one row in every state; a light
+// primary button; "Caught up" without a check, beside CI's.
 let bTierOpen = false;
-function variantB({ why = "line", fogged = true, name = D.name, stale = false } = {}) {
+const bPurposeOpen = new Set();
+function variantB({ id, fogged = true, name = D.name, stale = false, sourceLaw = D.fog.law } = {}) {
   const ciChip = ci === "passed"
     ? `<button class="btn" type="button">✓ CI passing</button>`
-    : `<span class="ci-fail" role="status">✕ A test behind a law here failed on main <button class="btn" type="button">CI log</button></span>`;
-  const source = `<a href="#" style="color:inherit" title="${D.fog.law}">#${D.fog.pr}</a> · ${D.fog.files} files · changed the law below`;
+    : `<span class="ci-fail" role="status">✕ A law's test failed on main <button class="btn" type="button">Log</button></span>`;
+  const lawPart = sourceLaw === D.fog.law ? "changed the law below" : `changed law <code>${sourceLaw}</code>`;
+  const source = `<a href="#" style="color:inherit">#${D.fog.pr}</a> · ${D.fog.files} files · ${lawPart}`;
   const card = fogged ? `<article class="card">
-      <div class="card-head"><p class="count">${D.fog.changes} changes since you caught up</p>${why === "line" ? `<p class="src-line">Mostly ${source}</p>` : ""}</div>
+      <div class="card-head"><p class="count">${D.fog.changes} changes since you caught up</p><p class="src-line">Mostly ${source}</p></div>
       <h3>${D.outline.title}</h3>
-      <ol class="steps" role="list"><li><span class="k">Before</span><span>${D.outline.before}</span></li><li><span class="k">Now</span><span class="now">${D.outline.now}</span></li><li><span class="k">Must stay true</span><span>${D.outline.keep}</span></li></ol>
+      <ol class="steps stacked" role="list"><li><span class="k">Before</span><span>${D.outline.before}</span></li><li><span class="k">Now</span><span class="now">${D.outline.now}</span></li><li><span class="k">Must stay true</span><span>${D.outline.keep}</span></li></ol>
       <div class="actions"><button class="btn primary" type="button">Catch up · ${D.outline.steps} steps</button><button class="btn quiet" type="button" title="Clears this part's fog without reading what changed">Clear fog</button></div>
-      ${why === "toggle" ? `<details class="why"><summary>Why it's fogged</summary><ul role="list"><li>Mostly ${source}</li><li>${D.fog.more} more changes since</li></ul></details>` : ""}
     </article>`
-    : `<div class="clear-row"><span>✓ Caught up${stale ? ` · <span class="stale">not opened in 6 weeks</span>` : ""}</span><button class="btn quiet" type="button" title="The flows through this part, hop by hop">Refresher</button></div>`;
+    : `<div class="clear-row"><span>Caught up${stale ? ` · <span class="stale">not opened in 6 weeks</span>` : ""}</span><button class="btn quiet" type="button" title="The flows through this part, hop by hop">Refresher</button></div>`;
+  // While fogged the purpose is one line, pressed to show whole; caught up it shows whole.
+  const open = !fogged || bPurposeOpen.has(id);
+  const purpose = open
+    ? `<p class="purpose">${D.purpose}</p>`
+    : `<button class="purpose-line" type="button" data-b-purpose="${id}" aria-expanded="false" title="Show what this part does">${D.purpose}</button>`;
   return `<div class="glass b"><div class="head"><h2>${name}</h2><button class="btn icon-btn" type="button" aria-label="Show explanations" aria-pressed="false" style="box-shadow:inset 0 0 0 1px var(--edge)">?</button><button class="btn icon-btn" type="button" aria-label="Close">×</button></div><p class="caption">${D.caption}</p>
     <div class="status"><button class="btn" type="button" data-b-tier aria-expanded="${bTierOpen}">${TIERS[D.tier][0]} ▾</button>${ciChip}</div>
     ${bTierOpen ? `<div class="tier-row">${tierBody()}</div>` : ""}
     ${card}
-    <p class="purpose">${D.purpose}</p>
+    ${purpose}
     <div class="folds">${fold("Laws", `${D.laws.length} · ${tested} tested`, lawsBody())}${fold("Talks to", `${D.links.length}`, linksBody())}${fold("Holds", `${D.holds.length}`, holdsBody())}${fold("History", fogged ? `${D.history.filter((h) => h[2]).length} new` : "", histBody())}</div></div>`;
 }
 
@@ -306,10 +323,9 @@ function variantC() {
 
 const LONG = "Understanding writer queue";
 const COLS = [
-  ["B · source as a line", "Fogged. The source sits under the count, muted.", () => variantB({ why: "line" })],
-  ["B · source behind Why", "Fogged. The source behind \"Why it's fogged\" under the buttons.", () => variantB({ why: "toggle" })],
-  ["B · caught up", "No fog: the card shrinks to one row that keeps the Refresher; here the part also has a staleness band.", () => variantB({ fogged: false, stale: true })],
-  ["B · long name, CI failing", "A three-word name, CI failing whatever the bar says.", () => { const was = ci; ci = "broken"; const html = variantB({ name: LONG }); ci = was; return html; }],
+  ["B · fogged", "The source names \"the law below\" when it is the one under Must stay true. The purpose is one line; press it to show it whole.", () => variantB({ id: "fogged" })],
+  ["B · caught up", "No fog: one row that keeps the Refresher, no check of its own; the purpose whole.", () => variantB({ id: "clear", fogged: false, stale: true })],
+  ["B · long name, CI failing, another law", "CI failing whatever the bar says; Core stays on the same row. The fog came from a law other than the one below, so the source names it.", () => { const was = ci; ci = "broken"; const html = variantB({ id: "long", name: LONG, sourceLaw: "hook-exits-inside-its-timeout" }); ci = was; return html; }],
 ];
 function draw() {
   document.getElementById("board").innerHTML = COLS.map(([t, n, f]) => `<section class="col" aria-label="${t}"><h1>${t}</h1><p class="note">${n}</p>${f()}</section>`).join("");
@@ -320,6 +336,7 @@ document.addEventListener("click", (e) => {
   if (t.matches("a")) return e.preventDefault();
   if (t.dataset.ci) { ci = t.dataset.ci; document.querySelectorAll("[data-ci]").forEach((b) => b.setAttribute("aria-pressed", b === t)); return draw(); }
   if (t.dataset.tier) { D.tier = t.dataset.tier; return draw(); }
+  if (t.dataset.bPurpose) { bPurposeOpen.add(t.dataset.bPurpose); return draw(); }
   if ("bTier" in t.dataset) { bTierOpen = !bTierOpen; return draw(); }
   if ("cTier" in t.dataset) { cTierOpen = !cTierOpen; return draw(); }
   if (t.dataset.cTab) { cTab = t.dataset.cTab; draw(); return document.getElementById(`c-tab-${cTab}`).focus(); }
