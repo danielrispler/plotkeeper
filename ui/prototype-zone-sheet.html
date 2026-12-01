@@ -1,0 +1,241 @@
+<!doctype html>
+<!--
+  PROTOTYPE, throwaway (branch prototype/zone-sheet-calm). Not built, not embedded, not linked from the app.
+  Question: how should the zone sheet (map-zone-sheet.ts) look beside the calm part sheet of spec #1011?
+  Data: the real Server crate zone from system-map.json; the fog on its parts is made up (the bar at the bottom flips it).
+  Run: open this file in a browser.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Zone sheet prototype</title>
+<link rel="stylesheet" href="tokens.css">
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--map-bg); color: var(--fg); font: var(--size)/1.4 var(--font); -webkit-font-smoothing: antialiased; }
+  .board { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: var(--sp-7); padding: var(--sp-7) var(--sp-6) 96px; align-items: start; }
+  .col > h1 { margin: 0 0 var(--sp-2); font-size: var(--size-small); font-weight: 600; }
+  .col > p.note { margin: 0 0 var(--sp-5); font-size: var(--size-xs); color: var(--muted); line-height: 1.45; min-height: 4.4em; }
+  .glass { background: var(--glass); border-radius: var(--glass-radius); box-shadow: var(--glass-shadow); padding: var(--sp-6); max-width: var(--map-sheet); }
+  button { font: inherit; color: inherit; }
+  .btn { background: var(--raised); border: 0; border-radius: var(--radius); padding: var(--sp-3) var(--sp-5); cursor: pointer; }
+  .btn:hover { background: var(--pressed); }
+  .btn.quiet { background: none; color: var(--muted); }
+  .btn.quiet:hover { background: var(--hover); color: var(--fg); }
+  .btn[aria-pressed="true"] { background: var(--selected); color: var(--fg); }
+  :focus-visible { outline: var(--mark) solid var(--focus); outline-offset: var(--mark); }
+  code { font-family: var(--mono); font-size: .92em; }
+  ul { list-style: none; margin: 0; padding: 0; }
+  .head { display: flex; align-items: flex-start; gap: var(--sp-4); }
+  .head h2 { margin: 0; font-size: var(--size-large); font-weight: 600; flex: 1; text-wrap: balance; }
+  .icon-btn { inline-size: var(--control); block-size: var(--control); padding: 0; border-radius: 50%; background: none; color: var(--muted); }
+  .caption { margin: var(--sp-1) 0 0; font-size: var(--size-small); color: var(--muted); }
+  .purpose { margin: var(--sp-5) 0 0; font-size: var(--size-small); line-height: 1.5; color: var(--muted); }
+
+  /* Folds, as the real sheet draws them. */
+  .folds { margin-top: var(--sp-5); border-top: var(--hair) solid var(--edge); }
+  details.fold { border-bottom: var(--hair) solid var(--edge); }
+  details.fold > summary { list-style: none; display: flex; align-items: baseline; gap: var(--sp-3); padding: var(--sp-4) var(--sp-2); border-radius: var(--radius-small); cursor: pointer; }
+  details.fold > summary::-webkit-details-marker { display: none; }
+  details.fold > summary:hover { background: var(--hover); }
+  details.fold > summary::before { content: "›" / ""; inline-size: var(--glyph); color: var(--faint); transition: rotate var(--motion); }
+  details.fold[open] > summary::before { rotate: 90deg; }
+  @media (prefers-reduced-motion: reduce) { details.fold > summary::before { transition: none; } }
+  .fold-title { font-size: var(--size-xs); letter-spacing: .12em; text-transform: uppercase; color: var(--faint); font-weight: 500; }
+  .fold-value { margin-inline-start: auto; font-size: var(--size-small); color: var(--muted); font-variant-numeric: tabular-nums; }
+  .fold-value .fog { color: var(--mist); }
+  .fold-body { display: flex; flex-direction: column; gap: var(--sp-4); padding: var(--sp-2) var(--sp-2) var(--sp-5) calc(var(--glyph) + var(--sp-5)); font-size: var(--size-small); }
+
+  /* Shared bodies. */
+  .law { display: grid; grid-template-columns: auto 1fr; column-gap: var(--sp-4); align-items: baseline; }
+  .law-mark { inline-size: var(--law-mark); block-size: var(--law-mark); border-radius: 50%; background: var(--law-check); translate: 0 -1px; }
+  .law-on { grid-column: 2; font-size: var(--size-xs); color: var(--faint); }
+  .links { display: flex; flex-direction: column; gap: var(--sp-4); }
+  .link { display: grid; grid-template-columns: auto 1fr; column-gap: var(--sp-3); }
+  .link > :not(.dir) { grid-column: 2; }
+  .dir { color: var(--muted); }
+  .kind { font-size: var(--size-xs); color: var(--faint); }
+  .reason { color: var(--muted); }
+  .end-name { margin: 0; font-size: var(--size-small); font-weight: 600; }
+  .ends { display: flex; flex-direction: column; gap: var(--sp-5); }
+  .end { display: flex; flex-direction: column; gap: var(--sp-3); }
+  .fogdot { display: inline-block; inline-size: var(--catch-up-dot); block-size: var(--catch-up-dot); border-radius: 50%; background: var(--mist); translate: 0 -1px; }
+
+  /* ---- Today. */
+  .cur .clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; color: var(--fg); font-size: var(--size-read); }
+  .cur .more { padding: 0 var(--sp-2); font-size: var(--size-small); }
+  .cur section { margin-top: var(--sp-5); padding-top: var(--sp-4); border-top: var(--hair) solid var(--edge); display: flex; flex-direction: column; gap: var(--sp-3); font-size: var(--size-small); }
+  .cur .part-row { display: flex; gap: var(--sp-4); align-items: baseline; }
+  .cur .part-row .btn { padding: var(--sp-1) var(--sp-3); }
+
+  /* Parts as rows that open the part's sheet (A, B). */
+  .parts { display: flex; flex-direction: column; gap: var(--sp-1); }
+  .part { display: grid; grid-template-columns: 1fr auto; align-items: baseline; column-gap: var(--sp-4); inline-size: 100%; padding: var(--sp-3) var(--sp-2); border: 0; border-radius: var(--radius-small); background: none; text-align: start; cursor: pointer; }
+  .part:hover { background: var(--hover); }
+  .part-name { font-weight: 600; }
+  .part-cap { grid-column: 1; font-size: var(--size-xs); color: var(--muted); }
+  .part-state { grid-row: 1 / span 2; grid-column: 2; align-self: center; font-size: var(--size-xs); color: var(--faint); white-space: nowrap; }
+  .part-state.fog { color: var(--mist); }
+
+  /* ---- B: a roll-up row in the card's place, the parts always shown. */
+  .b .rollup { margin-top: var(--sp-5); display: flex; align-items: center; gap: var(--sp-4); padding: var(--sp-3) var(--sp-3) var(--sp-3) var(--sp-5); border-radius: var(--radius-pane); box-shadow: inset 0 0 0 var(--hair) var(--edge); font-size: var(--size-small); color: var(--muted); }
+  .b .rollup.fogged { background: var(--raised); box-shadow: inset 0 0 0 var(--hair) var(--mist-thin); color: var(--mist); }
+  .b .rollup .btn { margin-inline-start: auto; }
+  .b .rollup.fogged .btn { background: var(--fg); color: var(--bg); font-weight: 600; }
+  .b .parts { margin-top: var(--sp-4); }
+
+  /* ---- C: one glance line, the parts as pills, each end one row. */
+  .c .glance { margin: var(--sp-4) 0 0; display: flex; flex-wrap: wrap; gap: var(--sp-2) var(--sp-4); font-size: var(--size-small); color: var(--muted); }
+  .c .glance .fog { color: var(--mist); }
+  .c .pills { margin-top: var(--sp-5); display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+  .c .pill { display: inline-flex; align-items: center; gap: var(--sp-3); min-block-size: var(--control); padding: 0 var(--sp-4); border: 0; border-radius: var(--radius-pane); background: var(--hover); color: var(--fg); font-size: var(--size-small); cursor: pointer; }
+  .c .pill:hover { background: var(--pressed); }
+  .c details.end-row > summary { list-style: none; display: grid; grid-template-columns: 1fr auto; gap: var(--sp-4); align-items: baseline; padding: var(--sp-2) 0; cursor: pointer; }
+  .c details.end-row > summary::-webkit-details-marker { display: none; }
+  .c details.end-row > summary:hover .end-name { text-decoration: underline; }
+  .c .end-sum { font-size: var(--size-xs); color: var(--faint); text-align: end; }
+  .c details.end-row .links { padding: var(--sp-2) 0 var(--sp-4) var(--sp-4); border-inline-start: var(--mark) solid var(--edge); margin-inline-start: var(--sp-1); }
+  .c .imports { font-size: var(--size-xs); color: var(--faint); }
+
+  /* The bar: not part of the design. */
+  .bar { position: fixed; inset-inline: 0; bottom: var(--sp-5); margin-inline: auto; inline-size: fit-content; display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-3) var(--sp-4); border-radius: 999px; background: #ffd400; color: #111; box-shadow: 0 4px 20px rgb(0 0 0 / .4); font-size: var(--size-small); }
+  .bar .btn { background: none; color: #111; padding: var(--sp-2) var(--sp-4); border-radius: 999px; }
+  .bar .btn[aria-pressed="true"] { background: #111; color: #ffd400; }
+</style>
+</head>
+<body>
+<main class="board" id="board"></main>
+<div class="bar" role="group" aria-label="Prototype controls">
+  <span>Fog on the zone's parts:</span>
+  <button class="btn" data-fog="none">None</button>
+  <button class="btn" data-fog="one">Server fogged</button>
+  <button class="btn" data-fog="all">All three</button>
+</div>
+<script>
+// The real Server crate zone (system-map.json @ b76c3aa03).
+const zone = { name: "Server crate", caption: "The server's three parts", purpose: "The <code>server/</code> crate, cut in three where its imports cut: the server itself, install, and the map, briefs and runs." };
+const parts = [
+  { id: "server", name: "Server", caption: "Holds the state, answers the commands", tier: "Core" },
+  { id: "install", name: "Install", caption: "Wires the agents to the hook", tier: "Core" },
+  { id: "map-briefs-runs", name: "Map, briefs and runs", caption: "Map data, briefs, agent runs", tier: "Core" },
+];
+const names = { "npm-package": "npm package", plugins: "Agent plugins", hook: "Hook", core: "Core", understanding: "Understanding", workbench: "Workbench", "map-engine": "Map engine", window: "Window", agents: "Agents", apps: "Desktop apps", server: "Server", install: "Install", "map-briefs-runs": "Map, briefs and runs" };
+const links = [
+  ["npm-package", "server", "spawn", "The launcher starts the platform package's <code>plotkeeper</code>, with the launcher's arguments, streams and signals."],
+  ["install", "plugins", "file", "Install embeds the plugins' hook files at build time and writes each agent's copy with the hook's path filled in."],
+  ["hook", "server", "file", "The hook appends each event to the event log, which the server follows."],
+  ["server", "hook", "import"], ["server", "core", "import"], ["server", "understanding", "import"], ["server", "workbench", "import"],
+  ["server", "install", "import"], ["server", "map-briefs-runs", "import"], ["map-briefs-runs", "server", "import"],
+  ["map-briefs-runs", "core", "import"], ["map-briefs-runs", "hook", "import"], ["map-briefs-runs", "understanding", "import"], ["map-briefs-runs", "workbench", "import"],
+  ["server", "map-engine", "import"], ["map-briefs-runs", "map-engine", "import"], ["install", "hook", "import"], ["install", "workbench", "import"],
+  ["server", "window", "http", "The server serves the page, a route per command and one event stream over HTTP on 127.0.0.1."],
+  ["map-briefs-runs", "agents", "spawn", "The runner starts headless agent runs, such as back a law and micro-worlds, in a sandbox."],
+  ["install", "agents", "spawn", "Install runs each agent's own install command, such as <code>claude plugin</code> or <code>qwen extensions</code>."],
+  ["server", "apps", "spawn", "The switchboard raises a terminal app with <code>open</code> and Herdr's command, opens a file in an editor, and types a reply with <code>hc send</code>."],
+].map(([from, to, kind, reason]) => ({ from, to, kind, reason }));
+const laws = [
+  ["install", "Install and uninstall reach Claude Code only through <code>claude plugin</code> and never open its settings file."],
+  ["install", "Install and uninstall reach Qwen Code only through <code>qwen extensions</code> and never open its settings file, which can hold API keys."],
+  ["install", "Install and uninstall touch only plotkeeper's own plugin file in OpenCode's plugins folder, and never open OpenCode's config or login."],
+  ["install", "Install and uninstall reach Cline only through <code>cline plugin</code> and never open a file in Cline's config folder."],
+  ["server", "The switchboard starts only <code>open</code>, Herdr, <code>hc</code>, the chosen editor's tool and <code>ps</code>, never through a shell."],
+  ["server", "A saved project stays after its sessions end or are deleted, and leaves only through Remove project."],
+  ["Server · Window", "The window's types and the Rust types of the server's replies agree, and each command's argument names are its handler's."],
+].map(([on, text]) => ({ on: names[on] ?? on, text }));
+
+const inZone = new Set(parts.map((p) => p.id));
+const inside = links.filter((l) => inZone.has(l.from) && inZone.has(l.to));
+const out = links.filter((l) => inZone.has(l.from) !== inZone.has(l.to));
+const ends = [];
+for (const l of out) {
+  const other = inZone.has(l.from) ? l.to : l.from;
+  let e = ends.find((x) => x.id === other);
+  if (!e) ends.push((e = { id: other, name: names[other], links: [] }));
+  e.links.push(l);
+}
+
+const FOG = { none: {}, one: { server: 5 }, all: { server: 5, install: 2, "map-briefs-runs": 9 } };
+let fog = new URLSearchParams(location.search).get("fog") ?? "one";
+const open = {}; // remembered open folds, per column
+
+const linkRow = (l) => `<li class="link"><span class="dir" role="img" aria-label="to">→</span><span>${names[l.from]} · ${names[l.to]}</span><span class="kind">${l.kind}</span>${l.reason ? `<span class="reason">${l.reason}</span>` : ""}</li>`;
+const lawRow = (law) => `<li class="law"><span class="law-mark" role="img" aria-label="Backed by a check"></span><span>${law.text}</span><span class="law-on">on ${law.on}</span></li>`;
+const head = () => `<div class="head"><h2>${zone.name}</h2><button class="btn icon-btn" aria-label="Close">×</button></div><p class="caption">${zone.caption}</p>`;
+const fold = (col, key, title, value, body) =>
+  `<details class="fold" data-col="${col}" data-key="${key}"${open[col + key] ? " open" : ""}><summary><span class="fold-title">${title}</span><span class="fold-value">${value}</span></summary><div class="fold-body">${body}</div></details>`;
+const fogged = () => parts.filter((p) => FOG[fog][p.id]);
+const partState = (p) => (FOG[fog][p.id] ? `<span class="part-state fog">${FOG[fog][p.id]} changes</span>` : `<span class="part-state">Caught up</span>`);
+const partRows = () => `<div class="parts">${parts.map((p) => `<button class="part"><span class="part-name">${p.name}</span><span class="part-cap">${p.caption}</span>${partState(p)}</button>`).join("")}</div>`;
+const endsBody = () => `<div class="ends">${ends.map((e) => `<div class="end"><h4 class="end-name">${e.name}</h4><ul class="links">${e.links.map(linkRow).join("")}</ul></div>`).join("")}</div>`;
+const lawsBody = `<ul class="links">${laws.map(lawRow).join("")}</ul>`;
+const insideBody = `<ul class="links">${inside.map(linkRow).join("")}</ul>`;
+const lawsValue = `${laws.length} · ${laws.length} tested`;
+const talksValue = `${ends.length} · ${out.length} links`;
+
+function today() {
+  return `<section class="col cur"><h1>Today</h1><p class="note">The zone sheet as it is: the clamped bright purpose with More, and Parts, Talks to and Inside always open. Talks to alone is ${out.length} links tall.</p>
+  <div class="glass">${head()}<p class="purpose clamp">${zone.purpose}</p><button class="btn quiet more">More</button>
+  <section><h3 class="fold-title">Parts</h3>${parts.map((p) => `<div class="part-row"><button class="btn quiet">${p.name}</button><span class="caption">${p.caption}</span></div>`).join("")}</section>
+  <section><h3 class="fold-title">Talks to</h3>${endsBody()}</section>
+  <section><h3 class="fold-title">Inside</h3>${insideBody}</section></div></section>`;
+}
+
+function a() {
+  const f = fogged().length;
+  const partsValue = f ? `<span class="fog">${f} fogged</span> · ${parts.length}` : `${parts.length}`;
+  return `<section class="col a"><h1>A · The part sheet's twin</h1><p class="note">Name, caption, the purpose whole and muted, then folds only: Parts, Laws, Talks to, Inside, each with its count. No card and no status row: a zone owns no files. Parts opens by default; fog shows only as its count.</p>
+  <div class="glass">${head()}<p class="purpose">${zone.purpose}</p><div class="folds">
+  ${fold("a", "parts", "Parts", partsValue, partRows())}
+  ${fold("a", "laws", "Laws", lawsValue, lawsBody)}
+  ${fold("a", "talks", "Talks to", talksValue, endsBody())}
+  ${fold("a", "inside", "Inside", `${inside.length} links`, insideBody)}
+  </div></div></section>`;
+}
+
+function b() {
+  const f = fogged();
+  const rollup = !f.length
+    ? `<div class="rollup">All ${parts.length} parts caught up</div>`
+    : `<div class="rollup fogged"><span class="fogdot"></span><span>${f.length === 1 ? `${f[0].name} has ${FOG[fog][f[0].id]} changes` : `${f.length} of ${parts.length} parts fogged`}</span><button class="btn">${f.length === 1 ? `Open ${f[0].name}` : `Open ${[...f].sort((x, y) => FOG[fog][y.id] - FOG[fog][x.id])[0].name}`}</button></div>`;
+  return `<section class="col b"><h1>B · Parts up front</h1><p class="note">A zone's job is to hold its parts, so they lead, always shown, each saying its fog. In the card's place, one roll-up row (as Caught up on a part) that opens the most fogged part. Then the purpose, and Laws, Talks to and Inside as folds.</p>
+  <div class="glass">${head()}${rollup}${partRows()}<p class="purpose">${zone.purpose}</p><div class="folds">
+  ${fold("b", "laws", "Laws", lawsValue, lawsBody)}
+  ${fold("b", "talks", "Talks to", talksValue, endsBody())}
+  ${fold("b", "inside", "Inside", `${inside.length} links`, insideBody)}
+  </div></div></section>`;
+}
+
+function c() {
+  const f = fogged();
+  const endRow = (e) => {
+    const said = e.links.filter((l) => l.reason);
+    const bare = e.links.filter((l) => !l.reason);
+    const kinds = [...new Set(e.links.map((l) => l.kind))].join(", ");
+    return `<details class="end-row"><summary><span class="end-name">${e.name}</span><span class="end-sum">${e.links.length} · ${kinds}</span></summary><ul class="links">${said.map(linkRow).join("")}${bare.length ? `<li class="imports">${bare.map((l) => `${names[l.from]} → ${names[l.to]}`).join(", ")} (import)</li>` : ""}</ul></details>`;
+  };
+  return `<section class="col c"><h1>C · Ends at a glance</h1><p class="note">One glance line in the status row's place, the parts as pills that open their sheets. Talks to lists each other end on one line (how many links, which kinds); an end opens to its reasons, with the bare imports in one line.</p>
+  <div class="glass">${head()}<p class="glance"><span>${parts.length} parts</span><span>${laws.length} laws, all tested</span>${f.length ? `<span class="fog">● ${f.length} fogged</span>` : `<span>caught up</span>`}</p>
+  <div class="pills">${parts.map((p) => `<button class="pill">${FOG[fog][p.id] ? `<span class="fogdot" role="img" aria-label="Fogged"></span>` : ""}${p.name}</button>`).join("")}</div>
+  <p class="purpose">${zone.purpose}</p><div class="folds">
+  ${fold("c", "talks", "Talks to", `${ends.length} ends`, `<div>${ends.map(endRow).join("")}</div>`)}
+  ${fold("c", "laws", "Laws", lawsValue, lawsBody)}
+  ${fold("c", "inside", "Inside", `${inside.length} links`, insideBody)}
+  </div></div></section>`;
+}
+
+function render() {
+  document.getElementById("board").innerHTML = today() + a() + b() + c();
+  for (const d of document.querySelectorAll("details.fold")) d.addEventListener("toggle", () => (open[d.dataset.col + d.dataset.key] = d.open));
+  for (const btn of document.querySelectorAll(".bar .btn")) btn.setAttribute("aria-pressed", String(btn.dataset.fog === fog));
+}
+open.aparts = true;
+for (const btn of document.querySelectorAll(".bar .btn")) btn.addEventListener("click", () => {
+  fog = btn.dataset.fog;
+  history.replaceState(null, "", `?fog=${fog}`);
+  render();
+});
+render();
+</script>
+</body>
+</html>
