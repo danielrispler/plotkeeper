@@ -146,3 +146,22 @@ test("an interaction in a hidden window does not make a card seen", () => {
   mock.timers.tick(5000);
   assert.equal(seen, 0);
 });
+
+// The read point (#1019): the story sees its session after about 5 s on screen (`after: 5000`), and only once Daniel pointed at, pressed,
+// typed in or focused it; a glance, with none of them, never.
+test("an `after` of 5 s holds for 5 s, and only after an interaction", () => {
+  for (const touch of ["pointermove", "pointerdown", "keydown", "focusin", null]) {
+    heard.length = 0;
+    seen = 0;
+    const stop = watchSeen(touchable(), { active: () => open, onSeen: () => seen++, interaction: true, after: 5000 });
+    report(observers.at(-1), 1, 1);
+    if (touch !== null) interact(touch);
+    mock.timers.tick(4999);
+    assert.equal(seen, 0, `${touch}: not before 5 s`);
+    mock.timers.tick(1);
+    assert.equal(seen, touch === null ? 0 : 1, `${touch ?? "no interaction"}`);
+    mock.timers.tick(60_000);
+    assert.equal(seen, touch === null ? 0 : 1, `${touch ?? "no interaction"}: once`);
+    stop();
+  }
+});

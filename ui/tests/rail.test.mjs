@@ -561,3 +561,55 @@ test("a dock or Decisions draw that throws is drawn again on the next call with 
   const open = question({ tool_use_id: "toolu_q9", agent: null, answer: "open", questions: [{ question: "Which?", header: "Which", options: [{ label: "A", description: "" }], multiSelect: false }] });
   failOnce("dock", () => draw(sessionOf({ id: "s10", questions: [open] })));
 });
+
+// The read point (#1019): an unseen session's story, on screen about 5 s while Daniel interacts with it, sees the session once. The rail's
+// redraws keep the one watch; a glance, or a session with nothing unseen, sends nothing. Last in the file: it mocks `setTimeout` too.
+test("the story sees an unseen session after 5 s of interaction on it, once, whatever the redraws", () => {
+  /** @type {{ run: (entries: unknown[]) => void }[]} */
+  const observers = [];
+  globalThis.IntersectionObserver = /** @type {any} */ (
+    class {
+      constructor(run) {
+        this.run = run;
+        observers.push(this);
+      }
+      observe() {}
+      disconnect() {}
+    }
+  );
+  Object.assign(document, { visibilityState: "visible", hasFocus: () => true });
+  document.body.dataset.panel = "story";
+  const seen = [];
+  replies.set("see_session", ({ id }) => void seen.push(id));
+  mock.timers.reset();
+  mock.timers.enable({ apis: ["setInterval", "Date", "setTimeout"], now: NOW });
+  /** @type {any} */
+  const story = document.getElementById("story");
+  const inView = () => observers.at(-1)?.run([{ intersectionRatio: 1, intersectionRect: { width: 100, height: 100 }, rootBounds: { width: 100, height: 100 } }]);
+
+  const read = sessionOf({ id: "r0", unseen: false });
+  draw(read);
+  inView();
+  story.listeners.pointermove?.();
+  mock.timers.tick(60_000);
+  assert.deepEqual(seen, [], "nothing unseen: nothing to see");
+
+  const unseen = sessionOf({ id: "r1", unseen: true, seen: 1 });
+  draw(unseen);
+  inView();
+  mock.timers.tick(60_000);
+  assert.deepEqual(seen, [], "a glance: on screen with no interaction sees nothing");
+  story.listeners.pointermove?.();
+  mock.timers.tick(3000);
+  draw({ ...unseen, last_event_at: NOW + 1 });
+  mock.timers.tick(1999);
+  assert.deepEqual(seen, [], "not before 5 s");
+  mock.timers.tick(1);
+  assert.deepEqual(seen, ["r1"], "a redraw in the hold keeps the watch");
+  draw({ ...unseen, last_event_at: NOW + 2 });
+  inView();
+  story.listeners.pointermove?.();
+  mock.timers.tick(60_000);
+  assert.deepEqual(seen, ["r1"], "once");
+  replies.delete("see_session");
+});

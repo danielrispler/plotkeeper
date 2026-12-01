@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { askFor, cardShown, openDecisions, startWatching, timedOutPlans } from "../../dist/answer.js";
+import { askFor, cardShown, openDecisions, sendAnswer, startWatching, timedOutPlans } from "../../dist/answer.js";
 import { decisionElement, questionElement } from "../../dist/questions.js";
 import { studio } from "../../dist/state.js";
 import { askKind } from "../../dist/types.js";
@@ -170,4 +170,20 @@ test("a non-Claude session's plans and questions show no controls", async () => 
   assert.deepEqual(labels(card), []);
   assert.equal(card.querySelector(".timed-out"), null);
   assert.deepEqual(page.calls.find(([command]) => command === "watch"), ["watch", { session: null }]);
+});
+
+// The read point (#1019): an answer is Daniel's act on the session, so the page sees it, by its row's id, which a `/clear` keeps while the
+// answer goes to the latest conversation.
+test("sending an answer sees its session", async () => {
+  const permission = ask("Bash", null, { command: "ls" }, "b2");
+  const page = await served(claude({ id: "row", resume_id: "latest" }), [permission]);
+  page.asks([permission]);
+  await sendAnswer(permission, { decision: "allow" });
+  assert.deepEqual(
+    page.calls.filter(([command]) => command === "answer" || command === "see_session").map(([command, args]) => [command, /** @type {any} */ (args).session ?? /** @type {any} */ (args).id]),
+    [
+      ["see_session", "row"],
+      ["answer", "latest"],
+    ],
+  );
 });

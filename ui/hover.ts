@@ -10,8 +10,6 @@ export const realClock: Clock = { set: (run, ms) => window.setTimeout(run, ms), 
 
 const openAfter = 300;
 const closeAfter = 400;
-// A peek marks its turn seen only once the rail has stayed open this long.
-const seenAfter = 2000;
 
 export type Hover = {
   /** The pointer came onto / left a zone: a target or the layer. */
@@ -85,24 +83,5 @@ export function hover(clock: Clock, change: (open: boolean) => void): Hover {
     get pinned() {
       return pinned;
     },
-  };
-}
-
-/**
- * Tells the server whether the rail shows its session. A rail that shows as an overlay (`delayed`) reports so only after it has
- * stayed `seenAfter` ms; closing, and any other layout, report at once. Each change is reported once.
- */
-export function shownGate(clock: Clock, report: (shown: boolean) => void) {
-  let last: boolean | null = null;
-  let timer: number | null = null;
-  const send = (shown: boolean) => {
-    if (shown !== last) report(shown);
-    last = shown;
-  };
-  return (shown: boolean, delayed: boolean) => {
-    if (timer !== null) clock.clear(timer);
-    timer = null;
-    if (shown && delayed && last !== true) timer = clock.set(() => send(true), seenAfter);
-    else if (!(shown && delayed && last === true)) send(shown);
   };
 }

@@ -1020,8 +1020,9 @@ export interface Commands {
   open_in_editor: { args: EditorArgs; reply: "worktree" | "main" | "head" };
   plan_files: { args: { session: string; paths: string[] }; reply: PlanFiles };
   mark_unseen: { args: { id: string }; reply: void };
+  // The page saw the selected session on Daniel's act (#1019, "The read point"): its ended turns count as seen. Another session is never seen.
+  see_session: { args: { id: string }; reply: void };
   open: { args: { agentId: string }; reply: Selection | null };
-  rail_shown: { args: { shown: boolean }; reply: void };
   refresh_landed_tasks: { args: None; reply: void };
   remove_api_key: { args: { writer: WriterKind } & Expecting; reply: string | null };
   rename: { args: { id: string; name: string }; reply: void };

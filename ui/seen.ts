@@ -2,7 +2,7 @@
 // and focused window, with the view that holds it open. One helper for the map's events.
 //
 // In the viewport means covering at least half of the element or at least half of the viewport (so a card taller than twice the
-// viewport can be seen), for `seenAfter` ms without a break.
+// viewport can be seen), for `seenAfter` ms without a break, or the caller's own `after`.
 
 const seenAfter = 500;
 
@@ -12,8 +12,9 @@ export const covers = ({ element, viewport }: Overlap) => element >= 0.5 || view
 
 // The caller's side: `active` says whether the view holding the element is open (the map's own);
 // `onSeen` runs once, when the element has been seen. With `interaction`, Daniel must also have pointed at, pressed, scrolled or
-// focused the element (#331), so a card in view on a second screen is not seen while he works elsewhere.
-export type SeenOptions = { active: () => boolean; onSeen: () => void; interaction?: boolean };
+// focused the element (#331), so a card in view on a second screen is not seen while he works elsewhere. `after` is the hold in ms, 500
+// by default; the story's read point holds 5 s (#1019).
+export type SeenOptions = { active: () => boolean; onSeen: () => void; interaction?: boolean; after?: number };
 
 const watchers = new Set<() => void>();
 
@@ -23,7 +24,7 @@ export const recheckSeen = () => watchers.forEach((check) => check());
 // Watches `node` until it is seen or the returned function stops it. Never fires twice.
 const interactions = ["pointermove", "pointerdown", "keydown", "wheel", "touchstart", "focusin"];
 
-export function watchSeen(node: Element, { active, onSeen, interaction = false }: SeenOptions): () => void {
+export function watchSeen(node: Element, { active, onSeen, interaction = false, after = seenAfter }: SeenOptions): () => void {
   let overlap: Overlap = { element: 0, viewport: 0 };
   let timer: ReturnType<typeof setTimeout> | null = null;
   let done = false;
@@ -50,7 +51,7 @@ export function watchSeen(node: Element, { active, onSeen, interaction = false }
         if (!holds()) return check();
         stop();
         onSeen();
-      }, seenAfter);
+      }, after);
     } else if (!ok && timer !== null) {
       clearTimeout(timer);
       timer = null;

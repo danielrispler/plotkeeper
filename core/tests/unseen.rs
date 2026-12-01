@@ -1,4 +1,4 @@
-//! Seam 1 for danielrispler/Falinks#556: a your-turn session stays unseen until Daniel looks at it in a focused window,
+//! Seam 1 for danielrispler/Falinks#556: a your-turn session stays unseen until the page sees it on Daniel's act (#1019),
 //! and the sounds that go with needs you and your turn.
 
 use crate::common::{FIRST, SECOND, TWO, stop};
@@ -17,13 +17,73 @@ fn second_stopped() -> Studio {
     studio
 }
 
+/// What Daniel does to the second session, in order.
+enum Act {
+    Select(&'static str),
+    See(&'static str),
+}
+
+/// The second session's read point (#1019, "The read point"): whether it is unseen, its turns seen, and the turns seen when it was
+/// selected, which "Since you looked" counts from.
+fn read_point(studio: &Studio) -> (bool, u64, u64) {
+    let state = serde_json::to_value(studio.session(SECOND).expect("the session")).unwrap();
+    let count = |key: &str| state[key].as_u64().expect("a count");
+    (
+        unseen(studio, SECOND),
+        count("seen"),
+        count("seen_at_selection"),
+    )
+}
+
 #[test]
-fn a_turn_ending_while_its_session_is_not_shown_leaves_it_unseen() {
-    let mut studio = second_stopped();
-    assert!(unseen(&studio, SECOND));
-    // Looking at another session does not see it.
-    assert_eq!(studio.see_selected(true), None);
-    assert!(unseen(&studio, SECOND));
+fn the_read_point_moves_only_when_the_page_sees_the_selected_session() {
+    use Act::{See, Select};
+    // (what, the acts after both replayed with the first selected and the second's turn ended, each `see_session`'s answer, the
+    // second's read point after them)
+    let rows = [
+        (
+            "a session that is not selected stays unseen",
+            vec![See(SECOND)],
+            vec![None],
+            (true, 0, 0),
+        ),
+        (
+            "selecting a session does not see it",
+            vec![Select(SECOND)],
+            vec![],
+            (true, 0, 0),
+        ),
+        (
+            "seeing the selected session marks its turns seen, once",
+            vec![Select(SECOND), See(SECOND), See(SECOND)],
+            vec![Some(1), None],
+            (false, 1, 0),
+        ),
+        (
+            "the turns seen when it was selected move only at the next selection",
+            vec![Select(SECOND), See(SECOND), Select(FIRST), Select(SECOND)],
+            vec![Some(1)],
+            (false, 1, 1),
+        ),
+    ];
+    for (what, acts, answers, after) in rows {
+        let mut studio = second_stopped();
+        let mut seen = Vec::new();
+        for act in acts {
+            match act {
+                Select(id) => studio.select(id),
+                See(id) => seen.push(studio.see_session(id).map(|(row, turns)| {
+                    assert_eq!(
+                        row, SECOND,
+                        "{what}: the store keeps the turns seen by the row's id"
+                    );
+                    turns
+                })),
+            }
+        }
+        assert_eq!(seen, answers, "{what}");
+        assert_eq!(read_point(&studio), after, "{what}");
+    }
 }
 
 #[test]
@@ -33,7 +93,7 @@ fn going_idle_keeps_the_mark_until_daniel_sees_it() {
     assert_eq!(studio.session(SECOND).unwrap().state, State::Idle);
     assert!(unseen(&studio, SECOND));
     studio.select(SECOND);
-    assert_eq!(studio.see_selected(true), Some((SECOND.into(), 1)));
+    assert_eq!(studio.see_session(SECOND), Some((SECOND.into(), 1)));
     assert!(!unseen(&studio, SECOND));
 }
 
@@ -44,48 +104,30 @@ fn a_running_session_is_never_unseen() {
 }
 
 #[test]
-fn showing_it_while_focused_sees_it() {
-    let mut studio = second_stopped();
-    studio.select(SECOND);
-    // The store keeps the turns seen, by the row's id.
-    assert_eq!(studio.see_selected(true), Some((SECOND.into(), 1)));
-    assert!(!unseen(&studio, SECOND));
-    assert_eq!(studio.see_selected(true), None);
-}
-
-#[test]
-fn showing_it_while_unfocused_does_not() {
-    let mut studio = second_stopped();
-    studio.select(SECOND);
-    assert_eq!(studio.see_selected(false), None);
-    assert!(unseen(&studio, SECOND));
-}
-
-#[test]
-fn a_turn_ending_while_shown_and_focused_is_seen_at_the_next_pass() {
+fn a_turn_ending_while_selected_is_seen_only_when_the_page_sees_it_after() {
     let mut studio = Studio::replayed(TWO.lines());
     studio.select(SECOND);
-    // Looking while it runs sees nothing, so the turn's end is not seen early.
-    assert_eq!(studio.see_selected(true), None);
+    // Seeing it while it runs sees nothing, so the turn's end is not seen early.
+    assert_eq!(studio.see_session(SECOND), None);
     studio.apply(&stop(SECOND));
     assert!(unseen(&studio, SECOND));
-    assert_eq!(studio.see_selected(true), Some((SECOND.into(), 1)));
+    assert_eq!(studio.see_session(SECOND), Some((SECOND.into(), 1)));
 }
 
 #[test]
 fn mark_unseen_brings_the_mark_back_until_the_session_is_selected_again() {
     let mut studio = second_stopped();
     studio.select(SECOND);
-    studio.see_selected(true);
+    studio.see_session(SECOND);
 
     assert_eq!(studio.mark_unseen(SECOND), Some((SECOND.into(), 0)));
     assert!(unseen(&studio, SECOND));
-    // Still shown and focused, it stays unseen until Daniel selects it again.
-    assert_eq!(studio.see_selected(true), None);
+    // Still on screen, it stays unseen until Daniel selects it again.
+    assert_eq!(studio.see_session(SECOND), None);
     assert!(unseen(&studio, SECOND));
     studio.select(FIRST);
     studio.select(SECOND);
-    assert_eq!(studio.see_selected(true), Some((SECOND.into(), 1)));
+    assert_eq!(studio.see_session(SECOND), Some((SECOND.into(), 1)));
 }
 
 #[test]
@@ -353,8 +395,8 @@ mod since {
     fn what_he_has_seen_is_left_out() {
         let mut studio = replayed();
         studio.select(ID);
-        assert_eq!(studio.see_selected(true), Some((ID.into(), 3)));
-        // Looking marked the turns seen, but "since you looked" counts from before this selection.
+        assert_eq!(studio.see_session(ID), Some((ID.into(), 3)));
+        // Seeing marked the turns seen, but "since you looked" counts from before this selection.
         assert_eq!(studio.session(ID).unwrap().since().turns, 3);
         // Selected again, nothing is new.
         studio.select(ID);
@@ -372,7 +414,7 @@ mod since {
     fn the_seen_count_reaches_the_ui_state() {
         let mut studio = replayed();
         studio.select(ID);
-        studio.see_selected(true);
+        studio.see_session(ID);
         let state = serde_json::to_value(studio.session(ID).unwrap()).unwrap();
         assert_eq!(state["seen"], 3);
         // The banner reads what happened since before the selection, not after the poll saw it.

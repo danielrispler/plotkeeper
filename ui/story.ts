@@ -30,6 +30,7 @@ import { currentMap } from "./map.js";
 import { lightTurn, revealTurn, turnLit } from "./map-agents.js";
 import { OLD_TURN, oldTurn } from "./map-live.js";
 import { refreshHere } from "./map-sheet.js";
+import { watchSeen } from "./seen.js";
 import { stretches, tipStore, tipText } from "./tips.js";
 import {
   askKind,
@@ -202,6 +203,7 @@ export function showView(selected: Selection | null) {
   element("empty").hidden = selected !== null;
   element("view").hidden = selected === null;
   element("rail-more").hidden = selected === null;
+  watchReading(selected?.session ?? null);
   if (selected === null) return clearView();
   const session = selected.session;
   const agent = session.agents.find((a) => a.id === selected.agent) ?? null;
@@ -233,6 +235,22 @@ export function showView(selected: Selection | null) {
     if (agent.ended_at !== null) summarize(agent.id);
   }
   drawFeed();
+}
+
+// The read point (#1019, "The read point"): an unseen session is seen once its story has been on screen about 5 s while Daniel pointed at,
+// pressed, scrolled, typed in or focused it (`seen.ts`), never on a glance. One watch per unseen session, so the rail's redraws keep it; it
+// ends when the session is seen or another is selected.
+const readAfter = 5000;
+let reading: { session: string; stop: () => void } | null = null;
+function watchReading(session: Session | null) {
+  const id = session?.unseen === true ? session.id : null;
+  if (reading !== null && reading.session === id) return;
+  reading?.stop();
+  reading = null;
+  if (id === null) return;
+  const active = () => document.body.dataset.panel === "story" && studio.selection?.session.id === id;
+  const onSeen = () => void invoke("see_session", { id }).catch(failure("see_session"));
+  reading = { session: id, stop: watchSeen(element("story"), { active, onSeen, interaction: true, after: readAfter }) };
 }
 
 // The session's permission mode on the rail's line (danielrispler/Falinks#541), never only on hover, as it is a safety
