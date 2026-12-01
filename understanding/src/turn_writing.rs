@@ -150,8 +150,12 @@ impl TurnWriting {
     }
 
     /// The summary of `request`'s turn, on its session's queue after the turn's Goal. While summaries are
-    /// written on open, the turn waits for Daniel instead ([`TurnWriting::opened`]).
+    /// written on open, the turn waits for Daniel instead ([`TurnWriting::opened`]). With summaries off there is
+    /// none, as for a round: no call, even for a turn that changed files (spec #1019).
     pub fn summary(&self, request: SummaryRequest) {
+        if !self.state.on.load(Ordering::Acquire) {
+            return;
+        }
         let on_open = self.state.core.lock().unwrap().summaries_on_open();
         let id = request.session_id.clone();
         let state = self.state.clone();
@@ -344,11 +348,11 @@ impl State {
         })
     }
 
-    /// Fills in `request`'s facts from its turn's trees. Returns whether the summary is written: only one that is wanted for
-    /// itself.
+    /// Fills in `request`'s facts from its turn's trees. Returns whether the summary is written: one that is wanted for
+    /// itself, or one whose turn changed files, which a row shows as its headline (spec #1019, Q19 and Q36).
     fn settle(&self, request: &mut SummaryRequest) -> bool {
         request.facts = turn_facts(&self.core, &request.id, &mut |w| self.effects.log(w));
-        request.wanted
+        request.wanted || !request.facts.files.is_empty()
     }
 
     /// The summary job of a summary written at the turn's end.
