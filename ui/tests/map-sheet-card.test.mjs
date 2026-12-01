@@ -19,6 +19,11 @@ const classed = (node, name) => all(node).filter((each) => each.className.split(
 const byId = (node, id) => all(node).find((each) => each.id === id);
 const kids = (node) => node.childNodes.filter((child) => child instanceof El);
 const buttons = (node) => all(node).filter((each) => each.tag === "button").map((b) => b.text);
+// What a node is described by besides its own hint (spec #582): an explanation line.
+const explainedBy = (each) => {
+  const described = each.getAttribute("aria-describedby");
+  return described !== null && described !== each.getAttribute("interestfor") && described !== each.getAttribute("data-hint");
+};
 
 /** @type {import("../../dist/map-model.js").Part} */
 const store = { id: "store", name: "Store", caption: "Keeps the map state", purpose: "Reads and writes each project's state.", tier: "core", paths: ["store/**"], holds: [] };
@@ -31,7 +36,12 @@ const steps = [
 const outline = { title: "Store writes go atomic", steps: [...steps, { k: "Must stay true", h: "A half-written file is never read", law: "atomic" }] };
 /** @type {import("../../dist/types.js").CatchUpOffer} */
 const ready = { kind: "catch-up", ready: true, writing: false, failed: false, outline };
-const laws = [{ id: "atomic", on: "store", text: "A write is atomic", backing: "check" }, { id: "trusted", on: "store", text: "Reads see one state", backing: "trust" }];
+// `elsewhere` is on the map but on another part: a Must stay true step naming it gets no mark.
+const laws = [
+  { id: "atomic", on: "store", text: "A write is atomic", backing: "check" },
+  { id: "trusted", on: "store", text: "Reads see one state", backing: "trust" },
+  { id: "elsewhere", on: "server", text: "A request is answered once", backing: "check" },
+];
 const fogEntries = [entry(1), entry(2, { strength: "thick", why: ["law atomic", "paths"] }), entry(3)];
 // The view with only what the sheet reads; `fogged` gives the part three fog entries.
 /**
@@ -83,28 +93,29 @@ test("a fogged part's card comes after the status row, with no marks list, in or
   for (const left of ["The store keeps", "Writes went straight", "temp file"]) assert.ok(!card.textContent.includes(left), left);
 });
 
-test("the Must stay true row's words and mark, over the five cases of the step's law and the fog's", () => {
+test("the Must stay true row's words and mark, over the cases of the step's law and the fog's", () => {
   explanations(false);
   const fromAnother = [entry(1, { strength: "thick", why: ["law other"] })];
   const noLawFog = [entry(1, { strength: "thick", why: ["paths"] })];
   const must = (law) => ({ k: "Must stay true", h: "A half-written file is never read", ...(law ? { law } : {}) });
   /** @type {any[][]} */
   const cases = [
-    ["fog from the step's law", fogEntries, [...steps, must("atomic")], "Latest thick change: #602 · the law below, paths", "Must stay true", "check"],
-    ["fog from another law", fromAnother, [...steps, must("atomic")], "Latest thick change: #601 · law other", "Must stay true", "check"],
-    ["no law changed", noLawFog, [...steps, must("trusted")], "Latest thick change: #601 · paths", "Must stay true", "trust"],
+    ["fog from the step's law", fogEntries, [...steps, must("atomic")], "Latest thick change: #602 · the law below, paths", "Must stay true", "Backed by a check: A write is atomic"],
+    ["fog from another law", fromAnother, [...steps, must("atomic")], "Latest thick change: #601 · law other", "Must stay true", "Backed by a check: A write is atomic"],
+    ["no law changed", noLawFog, [...steps, must("trusted")], "Latest thick change: #601 · paths", "Must stay true", "On trust: Reads see one state"],
     ["the step names no law", noLawFog, [...steps, must()], "Latest thick change: #601 · paths", "Must stay true", null],
     ["no Must stay true step", noLawFog, steps, "Latest thick change: #601 · paths", null, null],
     ["a law of another part", noLawFog, [...steps, must("elsewhere")], "Latest thick change: #601 · paths", "Must stay true", null],
   ];
-  for (const [name, entries, given, source, label, backing] of cases) {
+  for (const [name, entries, given, source, label, marked] of cases) {
     const { card } = cardOf(view({ entries, offer: stored(given) }));
     assert.equal(classed(card, "catch-up-source")[0].text, source, name);
     const row = classed(card, "catch-up-law")[0];
     assert.equal(row?.childNodes.find((n) => n.className === "catch-up-law-label")?.text, label ?? undefined, name);
     if (label) assert.equal(classed(row, "catch-up-law-text")[0].text, "A half-written file is never read", name);
     const mark = classed(row ?? card, "law-mark")[0];
-    assert.equal(mark ? mark.className.split(" ")[1] : null, backing, `${name}: the mark`);
+    // The mark says its backing and the law's text to a screen reader and on hover.
+    assert.equal(mark ? mark.getAttribute("aria-label") : null, marked, `${name}: the mark`);
   }
 });
 
@@ -161,15 +172,26 @@ test("a part fogged by one PR whose brief lights it opens that chapter from the 
   assert.equal(classed(card, "catch-up-title").length + classed(card, "catch-up-law").length, 0);
 });
 
-test("Clear fog says what it does on hover, and the card has no explanation line, with explanations on or off", () => {
+test("Clear fog says what it does on hover, and the card has no explanation line, with explanations on or off, whatever its buttons", () => {
+  /** @type {[string, any][]} */
+  const offers = [
+    ["ready", ready],
+    ["not written yet", { kind: "catch-up", ready: false, writing: false, failed: false }],
+    ["a chapter", { kind: "chapter", pr: 612, chapter: 1 }],
+    ["none", null],
+  ];
   for (const on of [true, false]) {
     explanations(on);
-    const { card } = cardOf(view());
-    const clear = classed(card, "sheet-know")[0];
-    assert.equal(clear.text, "Clear fog");
-    assert.equal(hintOf(clear)?.textContent, "Clears this part's fog without reading what changed");
-    assert.equal(classed(card, "explain").length, 0, "no explanation line in the card");
-    assert.ok(!card.textContent.includes("just clears it"));
+    for (const [name, offer] of offers) {
+      const { card } = cardOf(view({ offer }));
+      const clear = classed(card, "sheet-know")[0];
+      assert.equal(clear.text, "Clear fog", name);
+      assert.equal(hintOf(clear)?.textContent, "Clears this part's fog without reading what changed", name);
+      assert.equal(classed(card, "explain").length, 0, `${name}: no explanation line in the card`);
+      // Nothing in the card points at a line besides its own hint: its labels speak for themselves.
+      assert.deepEqual(all(card).filter(explainedBy).map((each) => each.text), [], name);
+      assert.ok(!card.textContent.includes("just clears it"), name);
+    }
   }
   explanations(false);
 });
@@ -211,17 +233,6 @@ test("a past commit's sheet has no card", () => {
   assert.equal(cardOf(view({ fogged: false, scrub: { commit: "abc" } })).count, 0);
 });
 
-test("a part's purpose shows whole under the card, with no More; a zone's keeps its clamp", () => {
-  explanations(false);
-  const { sheet } = cardOf(view());
-  const purpose = classed(sheet, "sheet-purpose")[0];
-  assert.equal(purpose.text, "Reads and writes each project's state.");
-  assert.ok(!purpose.className.includes("clamped"));
-  assert.equal(classed(sheet, "sheet-more").length, 0);
-  const order = kids(sheet).map((each) => each.className.split(" ")[0]);
-  assert.ok(order.indexOf("catch-up-card") < order.indexOf("sheet-purpose") && order.indexOf("sheet-purpose") < order.indexOf("sheet-folds"));
-});
-
 // The zone's sheet (spec #834, ticket #842): name, caption and purpose, then Parts, Talks to (per other end as the top level draws it)
 // and Inside; no tier, laws, fog card, catch-up or History fold. Engine holds Core and Store; Shell is a part outside, Cloud an actor.
 const { zoneSheetCard, zoneTalks, zoneInside } = await import("../../dist/map-zone-sheet.js");
@@ -259,8 +270,9 @@ test("the zone's sheet: name, caption, purpose and its three lists, and no part'
   assert.equal(classed(card, "sheet-name")[0].text, "Engine");
   assert.equal(classed(card, "sheet-caption")[0].text, "Turns events into state");
   assert.equal(classed(card, "sheet-purpose")[0].text, "Reads events and writes the state you read.");
-  assert.ok(classed(card, "sheet-purpose")[0].className.includes("clamped"), "the zone's purpose keeps its clamp and More");
-  assert.equal(classed(card, "sheet-more").length, 1);
+  // The zone's purpose keeps its two lines and More.
+  const more = classed(card, "sheet-more");
+  assert.deepEqual(more.map((each) => [each.text, each.getAttribute("aria-expanded")]), [["More", "false"]]);
   assert.deepEqual(all(card).filter((n) => n.tag === "h3").map((n) => n.text), ["Parts", "Talks to", "Inside"]);
   for (const gone of ["sheet-tiers", "sheet-laws", "sheet-catch-up", "sheet-folds", "sheet-extra"]) assert.equal(classed(card, gone).length, 0, gone);
 });

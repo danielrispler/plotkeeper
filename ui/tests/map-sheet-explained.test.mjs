@@ -112,17 +112,6 @@ test("off: no line is drawn, nothing points at one, and the ? is not pressed", (
   assert.equal(classed(card, "sheet-held-note").length, 1, "a note is a note either way");
 });
 
-test("on: the fog card has no explanation line under its count or its buttons, whatever the buttons are; its labels speak for themselves", () => {
-  explanations(true);
-  for (const offer of [{ kind: "catch-up", ready: false, writing: false, failed: false }, { kind: "chapter", pr: 12, chapter: 1 }, null]) {
-    const { card } = sheetCard(view({ fog: { plugins: "thick" }, catch_ups: offer ? { plugins: offer } : {} }), plugins);
-    const fog = classed(card, "catch-up-card")[0];
-    assert.equal(classed(fog, "explain").length, 0);
-    assert.deepEqual(described(fog), []);
-  }
-  explanations(false);
-});
-
 test("a law's mark on the sheet is a mark, its hint the law's backing and text as the row's title said, keyed apart from the plate's", () => {
   const { card } = sheetCard(view(), plugins);
   const [mark] = classed(card, "law-mark");

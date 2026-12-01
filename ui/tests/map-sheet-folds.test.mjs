@@ -44,11 +44,11 @@ const links = [{ id: "server-store", from: "server", to: "store", kind: "import"
 const ciOf = (status) => ({ status, parts: status === "broken" ? ["store"] : [], earlier: false, tail: status === "broken" ? "test failed" : null, run_url: "https://example.test/run/1", at: "2026-11-25T10:00:00Z" });
 // The view with only what the sheet reads; `ci` is main's last run, null for none read.
 /**
- * @param {{ ci?: any, scrub?: any }} [given]
+ * @param {{ ci?: any, scrub?: any, project?: string }} [given]
  * @returns {import("../../dist/map.js").MapView}
  */
-const view = ({ ci = null, scrub = null } = {}) => /** @type {any} */ ({
-  project: "/w/app",
+const view = ({ ci = null, scrub = null, project = "/w/app" } = {}) => /** @type {any} */ ({
+  project,
   scrub,
   positions: {},
   slots: {},
@@ -171,12 +171,20 @@ test("Core ▾ opens the tier buttons in place and closes them; they stay open a
   // The selected tier's meaning shows under the buttons while the explanations are on.
   assert.equal(classed(panel(flipped), "explain-choice")[0].text, SHEET.tiers.core);
   explanations(false);
-  // Another part's sheet starts closed; coming back does not find it still open.
+  // Another part's sheet starts closed, and so does another project's part of the same id; coming back does not find it still open.
   /** @type {import("../../dist/map-model.js").Part} */
   const server = { id: "server", name: "Server", caption: "", purpose: "", holds: [], tier: "core", paths: [] };
-  const other = sheetCard(view(), server).card;
-  assert.equal(open(other), "false");
-  assert.equal(open(sheetCard(view(), store).card), "false");
+  const others = [
+    { name: "another part", other: () => sheetCard(view(), server).card },
+    { name: "another project's part of the same id", other: () => sheetCard(view({ project: "/w/other" }), store).card },
+  ];
+  for (const { name, other } of others) {
+    const opened = sheetCard(view(), store).card;
+    if (open(opened) === "false") classed(opened, "sheet-tier")[0].listeners.click();
+    assert.equal(open(sheetCard(view(), store).card), "true", `${name}: open before`);
+    assert.equal(open(other()), "false", name);
+    assert.equal(open(sheetCard(view(), store).card), "false", `${name}: coming back`);
+  }
   // Pressing again closes it.
   const again = sheetCard(view(), store).card;
   classed(again, "sheet-tier")[0].listeners.click();
@@ -272,7 +280,6 @@ test("the part's purpose sits under the card whole and muted, with no More, and 
     const purpose = classed(card, "sheet-purpose")[0];
     assert.equal(purpose.text, words);
     assert.equal(all(purpose).filter((each) => each.nodeName === "CODE").map((each) => each.text).join(), code);
-    assert.ok(!purpose.className.includes("clamped"));
     assert.equal(classed(card, "sheet-more").length, 0);
   }
 });

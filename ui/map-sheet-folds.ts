@@ -1,6 +1,6 @@
-// The part sheet's folds (spec #633, ticket #637): under the catch-up card, the part's purpose clamped to two lines with More/Less
-// and the sections, each a `<details>` that opens on its own (no shared `name`: Laws and Talks to read
-// side by side) with a short value beside its title. Which folds are open is kept in this browser's page store, as the sheet's width is;
+// The part sheet's folds (spec #633, ticket #637): the sections under the part's purpose, and a zone's purpose clamped to two lines
+// with More/Less (a part's shows whole, spec #1011). The sections are each a `<details>` that opens on its own (no shared `name`: Laws
+// and Talks to read side by side) with a short value beside its title. Which folds are open is kept in this browser's page store, as the sheet's width is;
 // a browser that keeps nothing starts with all folded and keeps them for as long as the page lives. `map-sheet.ts` fills each fold.
 
 import { hint, pageStore, pressable, prose, text } from "./dom.js";

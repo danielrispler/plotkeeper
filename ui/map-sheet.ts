@@ -1,9 +1,9 @@
 // The part sheet of the Map view (spec danielrispler/plotkeeper#306, ticket #310): a click on a plate opens it over the map's right, in the
 // side area's `sheet` slot, in the glass the left panel shares (#385). `map-model.ts`'s `sheetOf` is what it shows; Esc closes it (the
 // `sheet` layer). Under its name and caption it has the status row (spec #1011, ticket #1014): the tier as `Core ▾`, which opens the tier
-// buttons in place, and the CI chip, which turns into one red row when a run breaks one of the part's laws. Then why its plate carries its
-// card (#636, #1015), then the part's purpose, whole and muted, then the folds (#637, `foldOrder`): Laws, Talks to (its links), This session here, Holds (the named things it holds, each
-// with its key files, spec #473) and History (the history strip, `map-history.ts`, #313).
+// buttons in place, and the CI chip, which turns into one red row when a run breaks one of the part's laws. Then the catch-up card (#636,
+// #1015), then the part's purpose, whole and muted, then the folds (#637, `foldOrder`): Laws, Talks to (its links), This session here,
+// Holds (the named things it holds, each with its key files, spec #473) and History (the history strip, `map-history.ts`, #313).
 //
 // A fogged part's card is the Decide card (spec #1011, ticket #1015): how many changes landed, where the fog came from (`fogSource`), the
 // waiting catch-up's title and its Must stay true step; its main button is its part catch-up (#391), or the one PR brief chapter that
@@ -178,7 +178,7 @@ function drawSheet(view: MapView) {
 }
 
 // The zone whose purpose shows whole (#637), kept across the sheet's draws; another zone's sheet starts clamped.
-let purposeOpen: string | null = null;
+let wholePurposeZone: string | null = null;
 
 // The zone's sheet in the sheet slot, its plate or frame marked open.
 function drawZoneSheet(view: MapView, zone: Zone) {
@@ -187,9 +187,9 @@ function drawZoneSheet(view: MapView, zone: Zone) {
   const card = zoneSheetCard(view, zone, {
     show: showPart,
     close: closeSheet,
-    whole: purposeOpen === `zone ${zone.id}`,
+    whole: wholePurposeZone === zone.id,
     flipped: (whole) => {
-      purposeOpen = whole ? `zone ${zone.id}` : null;
+      wholePurposeZone = whole ? zone.id : null;
     },
   });
   showWidth(keptWidth());
@@ -226,14 +226,14 @@ export function sheetCard(view: MapView, part: Part): { card: HTMLElement; extra
   closer.addEventListener("click", closeSheet);
   // Explanations (#522): a line inside each fold, the selected tier's meaning under the tiers, a link kind's and "not yet ratified"'s
   // at their first link. The `?` beside the × shows or hides them all.
-  // The tier's panel is kept open only for its own part's sheet.
   const explain = explanationsOn();
   const header = text("div", "", "sheet-header");
   const toggle = explainToggle(explain);
   header.append(toggle, closer);
   // CI is of now: a past commit shows none.
   const ci = view.scrub ? null : sheetCi(view.state.ci, part.id, sheet.laws.some((law) => law.backing === "check"));
-  if (tierOpen !== part.id) tierOpen = null;
+  // The tier's panel is kept open only for its own part's sheet.
+  if (!tierShown(view, part.id)) tierOpen = null;
   const { folds, extra } = sheetFolds(view, part, sheet, explain);
   const card = text("div", "", "sheet");
   card.dataset.part = part.id;
@@ -289,9 +289,10 @@ function listOf(className: string, rows: HTMLElement[], tag: "ul" | "ol" = "ul")
   return list;
 }
 
-// The part whose tier buttons show under the status row, kept across the sheet's draws (a tier press, a `?` flip, a map reload); another
-// part's sheet starts with them closed.
-let tierOpen: string | null = null;
+// The part whose tier buttons show under the status row, and its project, kept across the sheet's draws (a tier press, a `?` flip, a map
+// reload); another part's sheet, or another project's part of the same id, starts with them closed.
+let tierOpen: { project: string; part: string } | null = null;
+const tierShown = (view: MapView, part: string) => tierOpen?.project === view.project && tierOpen.part === part;
 
 // The status row (spec #1011, ticket #1014): the tier, `Core ▾`, which opens the tier buttons in place under the row, and the CI chip.
 // Of now: a past commit's tier is plain text, with no buttons and no CI.
@@ -310,10 +311,10 @@ function statusRow(view: MapView, part: Part, sheet: Sheet, ci: ReturnType<typeo
     tier.setAttribute("aria-expanded", String(opened));
     panel.hidden = !opened;
   };
-  show(tierOpen === part.id);
+  show(tierShown(view, part.id));
   tier.addEventListener("click", () => {
-    tierOpen = tierOpen === part.id ? null : part.id;
-    show(tierOpen === part.id);
+    tierOpen = tierShown(view, part.id) ? null : { project: view.project, part: part.id };
+    show(tierShown(view, part.id));
   });
   row.append(tier, ...(ci ? [ciChip(view, ci)] : []));
   return [row, panel];

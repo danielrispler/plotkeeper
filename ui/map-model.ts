@@ -381,7 +381,7 @@ export type Sheet = {
   tiers: { tier: Tier; label: string; pressed: boolean }[];
   laws: { id: string; text: string; backing: Law["backing"]; label: string }[];
   fogLine: string;
-  // "I know this" shows only while the part shows fog.
+  // Clear fog shows only while the part shows fog.
   canClear: boolean;
 };
 export function sheetOf(part: Part, laws: Law[], tier: Tier, fog: Fog | undefined): Sheet {

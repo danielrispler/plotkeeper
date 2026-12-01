@@ -1185,7 +1185,7 @@ body.narrow .map-scan-card { max-block-size: none; padding-inline: var(--sp-6); 
 .map-legend { display: flex; justify-content: flex-end; align-items: center; gap: var(--sp-3); padding: var(--sp-4) var(--map-gutter); font-size: var(--size-xs); color: var(--faint); }
 .map-legend .law-mark { margin-inline: var(--sp-2); }
 /* Fog (#310): a cool-grey mist around the plate, under its text. Thin is the plain halo; thick is the denser
-   halo with a rim and a slow drift, so the two read apart at a glance without a number. "I know this" lifts it. */
+   halo with a rim and a slow drift, so the two read apart at a glance without a number. Clear fog lifts it. */
 .plate.fog-thin .plate-fog, .plate.fog-thick .plate-fog { inset: calc(-1 * var(--sp-7)); border-radius: var(--sp-7); filter: blur(var(--sp-5)); }
 .plate.fog-thin .plate-fog { background: var(--mist-thin); }
 .plate.fog-thick .plate-fog { background: var(--mist-thick); animation: mist-drift var(--mist-drift) ease-in-out infinite alternate; }
