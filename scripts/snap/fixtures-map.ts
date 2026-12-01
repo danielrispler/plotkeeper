@@ -1107,7 +1107,7 @@ export const mapHistoryUnread = (): Fixture =>
 
 // The busy map with a session selected by a press, as the shell answers it.
 // The map as the page's base (#386), each drawn at 1900x1180 and, as `…Narrow`, at 1000x800, to review beside the prototype's scenes `bare`,
-// `zero`, `nomap`, `fresh` and `narrow`. Each script fails when a colour other than Needs you orange or broken-law red shows, or when a layer
+// `zero`, `nomap`, `fresh` and `narrow`. Each script fails when a colour other than Needs you orange or failure red shows, or when a layer
 // covers a map that is present (`panelChecks`), and checks Treatment C's frame: a 34 px top bar, the list at 252 px (its strip below 1007 px)
 // on the darkest tone, the map on `--bg` with a rounded corner, no border line between them, and no Home, centre column or unseen chip.
 const baseProjects = [{ path: "/w/plotkeeper", gone: false, temporary: false }, { path: "/w/falinks", gone: false, temporary: false }, { path: "/w/timburr", gone: false, temporary: false }];
@@ -1195,7 +1195,7 @@ export const mapFresh = (): Fixture =>
       if (!fresh) return log("snap:fail no fresh-install line: " + document.getElementById("map-body").textContent);
       if (fresh.querySelector(".map-empty-title").textContent !== "Run your agent in a repository; it appears here") log("snap:fail the fresh line says " + fresh.textContent);
       // The teaching sentence (#526) sits under the title, whatever the Explanations switch says.
-      if (fresh.querySelector(".map-empty-title + .empty")?.textContent !== "plotkeeper follows each agent session and maps what it changes.") log("snap:fail no teaching sentence under the fresh line: " + fresh.textContent);
+      if (fresh.querySelector(".map-empty-title + .empty")?.textContent !== "plotkeeper follows each agent session and maps what it changes") log("snap:fail no teaching sentence under the fresh line: " + fresh.textContent);
       const link = fresh.querySelector("a.map-install");
       if (!link || !link.href.includes("plugin.md")) log("snap:fail no link to the install docs");
       if (document.getElementById("bar-project").textContent !== "plotkeeper") log("snap:fail the top bar names a project");
