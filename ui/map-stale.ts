@@ -23,7 +23,7 @@ onPlate(({ view, part, plate }) => {
 export const staleMark = (part: string, band: number) => mark(keyed(text("div", "", "plate-stale"), `stale-${part}`), staleWords(band));
 
 /**
- * The band's line at the top of the sheet (#495): the server's, with the last engagement's date, else the band alone; null when the part
+ * The band's line on the sheet's Caught up row (#495, #1015): the server's, with the last engagement's date, else the band alone; null when the part
  * is not stale (or a past commit is shown).
  */
 export function staleWhy(view: MapView, part: string): { line: string; band: number } | null {

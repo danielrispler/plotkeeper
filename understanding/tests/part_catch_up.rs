@@ -191,6 +191,24 @@ fn the_prompt_is_the_catch_ups_and_keeps_the_briefs_step_rules() {
     assert!(p.contains("\"Must stay true\""), "the brief's step kinds");
     assert!(p.contains("\"kind\": \"pick\""), "the brief's checks");
     assert!(!p.contains("You write a PR brief"));
+
+    // The card shows the title alone as the claim Daniel must recognise (#1011, "The writer rule").
+    assert!(
+        p.contains("a specific behaviour this part now does"),
+        "the title asks for a specific behavioural claim"
+    );
+    assert!(
+        p.contains("never a generic summary such as") && p.contains("Changes to the hook"),
+        "the title forbids a generic summary and names the example"
+    );
+    assert!(
+        p.contains("never the same claim as the Now step's headline"),
+        "the title forbids repeating the Now step"
+    );
+    assert!(
+        p.contains("at most 9 words"),
+        "the title keeps its 9-word limit"
+    );
 }
 
 #[test]

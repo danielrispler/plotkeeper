@@ -39,7 +39,7 @@ test("the history strip needs 2 scrubs and the proof drawers 2 opens", () => {
   assert.deepEqual(unused(facts({ engaged_days: 4, scrubs: 2, proofs: 1 })), ["proof"]);
 });
 
-test("nothing is listed when every module passed, and \"I know this\" has no threshold", () => {
+test("nothing is listed when every module passed, and Clear fog has no threshold", () => {
   assert.equal(unused(facts({ engaged_days: 4, scrubs: 2, proofs: 2 })).length, 0);
   assert.equal(unused(facts({ engaged_days: 4, scrubs: 2, proofs: 2, knows: 0 })).includes("know"), false);
 });
@@ -151,7 +151,7 @@ test("PR briefs are listed when opened for under a quarter of the merged PRs tha
   assert.equal(unused(facts({ ...passed, active_days: 3, briefs_offered: 8 })), null);
 });
 
-test("the review notes when \"I know this\" cleared more fog than finished chapters, only where briefs exist", () => {
+test("the review notes when Clear fog cleared more fog than finished chapters, only where briefs exist", () => {
   const passed = { engaged_days: 4, scrubs: 2, proofs: 2, briefs_offered: 4, briefs_opened: 4 };
   assert.deepEqual(unused(facts({ ...passed, knows: 5, chapters_done: 2 })), ["skips"]);
   assert.deepEqual(unused(facts({ ...passed, knows: 2, chapters_done: 2 })), []);
@@ -159,7 +159,8 @@ test("the review notes when \"I know this\" cleared more fog than finished chapt
   assert.deepEqual(unused(facts({ ...passed, knows: 5, briefs_offered: 0, briefs_opened: 0 })), []);
   const words = reviewWords(["briefs", "skips"]);
   assert.match(words, /PR briefs/);
-  assert.match(words, /I know this/);
+  assert.match(words, /“Clear fog” cleared more fog/);
+  assert.doesNotMatch(words, /I know this/);
   assert.doesNotMatch(words, /\d/);
   assert.doesNotMatch(reviewWords(["skips"]), /Little used/);
 });
@@ -178,7 +179,7 @@ test("a brief offered or an unconfirmed mark seen is told once per PR, other bri
   assert.deepEqual(sent, ["brief-offered /a 7", "brief-offered /a 8", "brief-offered /b 7", "unconfirmed-seen /a 7", "brief-opened /a 7", "brief-opened /a 7"]);
 });
 
-test("part catch-ups are kept at 3 completed, counted apart from \"I know this\"", () => {
+test("part catch-ups are kept at 3 completed, counted apart from Clear fog", () => {
   const passed = { engaged_days: 4, scrubs: 2, proofs: 2 };
   assert.deepEqual(unused(facts({ ...passed, counts: { "catch-up-done": 2, "catch-up-opened": 9, know: 9, "pre-flight-run": 2, "explain-back-given": 3, "back-law-started": 1, "micro-world-opened": 2 } })), ["catch-ups"]);
   assert.deepEqual(unused(facts({ ...passed, counts: { "catch-up-done": 3, "pre-flight-run": 2, "explain-back-given": 3, "back-law-started": 1, "micro-world-opened": 2 } })), []);

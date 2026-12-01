@@ -6,11 +6,11 @@ import { awaitedCatchUp, changesLine, fogActions, fogListLines, olderLine, stage
 /** @returns {import("../../dist/types.js").CatchUpOffer} */
 const catchUp = (extra = {}) => ({ kind: "catch-up", ready: false, writing: false, failed: false, ...extra });
 
-test("a fogged part's sheet shows its part catch-up as the main button and \"I know this\" as the second", () => {
+test("a fogged part's sheet shows its part catch-up as the main button and \"Clear fog\" as the second", () => {
   const actions = fogActions("thin", catchUp());
   assert.equal(actions.main.label, "Catch up");
   assert.deepEqual(actions.main.open, { kind: "catch-up" });
-  assert.equal(actions.second, "I know this");
+  assert.equal(actions.second, "Clear fog");
 });
 
 // The catch-up card (#636): a ready catch-up's button says how many steps its outline has; the card's eyebrow how many changes landed.
@@ -29,8 +29,8 @@ test("a catch-up being written says the call that runs now on the card, and a fa
 });
 
 test("the card's eyebrow says how many changes landed since the last catch-up", () => {
-  assert.equal(changesLine(3), "3 changes since you last caught up");
-  assert.equal(changesLine(1), "1 change since you last caught up");
+  assert.equal(changesLine(3), "3 changes since you caught up");
+  assert.equal(changesLine(1), "1 change since you caught up");
 });
 
 // The older catch-up (#638): what "Read the one you have" says it covers, of the part's fog entries, oldest first.
@@ -42,23 +42,23 @@ test("the older catch-up's line says how many of the part's changes it covers an
   assert.equal(olderLine({ fog: ["a".repeat(40)] }, entries.slice(0, 2)), "Covers 1 of 2 changes: #612");
 });
 
-test("a part fogged by one PR whose brief lights it offers that chapter instead, with \"I know this\" second", () => {
+test("a part fogged by one PR whose brief lights it offers that chapter instead, with \"Clear fog\" second", () => {
   const actions = fogActions("thick", { kind: "chapter", pr: 7, chapter: 1 });
   assert.match(actions.main.label, /#7/);
   assert.deepEqual(actions.main.open, { kind: "chapter", pr: 7, chapter: 1 });
-  assert.equal(actions.second, "I know this");
+  assert.equal(actions.second, "Clear fog");
 });
 
-test("a clear part offers neither, and a fogged part the server has not judged still offers \"I know this\"", () => {
+test("a clear part offers neither, and a fogged part the server has not judged still offers \"Clear fog\"", () => {
   assert.deepEqual(fogActions(undefined, catchUp()), { main: null, second: null });
-  assert.deepEqual(fogActions("thin", undefined), { main: null, second: "I know this" });
+  assert.deepEqual(fogActions("thin", undefined), { main: null, second: "Clear fog" });
 });
 
 test("\"Writing…\" never blocks: the button stays pressable while the catch-up is written, and the open waits for it", () => {
   const writing = fogActions("thin", catchUp({ writing: true }));
   assert.equal(writing.main.disabled, false);
   assert.equal(writing.main.note, "Writing…");
-  assert.equal(writing.second, "I know this");
+  assert.equal(writing.second, "Clear fog");
   assert.equal(awaitedCatchUp(catchUp({ writing: true })), "wait");
   assert.equal(awaitedCatchUp(catchUp()), "stop", "neither stored nor being written: nothing is on its way");
   assert.equal(awaitedCatchUp(catchUp({ ready: true })), "open");

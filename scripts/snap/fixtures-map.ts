@@ -32,53 +32,10 @@ export const mapStale = (): Fixture =>
       log("stale ok");`, {
     map_state: mapState({ stale: { core: 1, shell: 2, understanding: 3 } }),
   });
-// A plate's marks explain themselves (#495): the sheet opens with this case's reasons. Thick fog shows the newest thick entry with its PR
-// and why, then "+N more"; thin fog an entry filed before #495, by its strength and commit; staleness the server's line with its date; a
-// broken law the run's date, never the law.
-const fogEntry = (commit: string, strength: "thin" | "thick", pr: number | null, why: string[]) => ({ commit: commit.repeat(40), strength, pr, why });
-export const mapMarks = (kind: "thick" | "thin" | "stale" | "broken"): Fixture => {
-  const part = { thick: "understanding", thin: "shell", stale: "core", broken: "shell" }[kind];
-  const user = mapState().user;
-  const fog = (entries: ReturnType<typeof fogEntry>[]) => ({ first: null, processed: null, reads: {}, parts: { [part]: entries } });
-  const states: Record<typeof kind, Partial<MapState>> = {
-    thick: {
-      fog: { understanding: "thick" },
-      user: { ...user, fog: fog([fogEntry("1", "thick", 410, ["law brief-cites-facts", "link shell-understanding"]), fogEntry("2", "thin", 412, ["3 files"]), fogEntry("3", "thick", 418, ["paths", "2 files"])]) },
-    },
-    thin: { fog: { shell: "thin" }, user: { ...user, fog: fog([{ commit: "4".repeat(40), strength: "thin" } as ReturnType<typeof fogEntry>]) } },
-    stale: { stale: { core: 2 }, stale_why: { core: "6 weeks or more: not engaged since tracking began on 2026-10-01" } },
-    broken: { ci: { ...brokenCi, at: "2026-11-24T10:00:00Z" } },
-  };
-  const want = {
-    thick: ["Thick fog from #418: paths, 2 files", "+2 more"],
-    thin: ["Thin fog from commit 4444444"],
-    stale: ["6 weeks or more: not engaged since tracking began on 2026-10-01"],
-    broken: ["A check behind a law of this part failed in main's latest CI, 2026-11-24"],
-  }[kind];
-  return mapOpened(`
-      document.querySelector("#map .plate[data-id=${part}]").click();
-      await wait(300);
-      const marks = document.querySelector("#map-sheet .sheet-marks");
-      if (!marks) return log("snap:fail the sheet has no marks list");
-      if (marks.previousElementSibling?.className !== "sheet-caption") log("snap:fail the marks are not at the sheet's top");
-      if (!marks.nextElementSibling?.classList.contains("catch-up-card")) log("snap:fail the catch-up card does not follow the marks");
-      const text = marks.textContent;
-      for (const want of ${JSON.stringify(want)}) if (!text.includes(want)) log("snap:fail the marks lack " + want + ": " + text);
-      if (text.includes("wire-types-agree")) log("snap:fail a broken law is named");
-      // Under the card (#637): the chips, then the folds, all folded but CI on main, which leads, open, when a run broke a law here.
-      const card = marks.nextElementSibling;
-      const after = [];
-      for (let node = card.nextElementSibling; node; node = node.nextElementSibling) after.push(node.className);
-      const shape = after.filter((name) => !name.startsWith("sheet-purpose") && !name.includes("sheet-more")).slice(0, 2).join("|");
-      if (shape !== "sheet-chips|sheet-folds") log("snap:fail the card is not followed by the purpose, the chips and the folds: " + after.join("|"));
-      const folds = [...document.querySelectorAll("#map-sheet .sheet-fold:not([hidden])")];
-      const open = folds.filter((f) => f.open).map((f) => f.dataset.fold).join();
-      if (open !== ${JSON.stringify(kind === "broken" ? "ci" : "")} || (${kind === "broken"} && folds[0].dataset.fold !== "ci")) log("snap:fail the folds: " + folds.map((f) => f.dataset.fold + (f.open ? "+" : "")).join());
-      log("marks ${kind} ok");`, { map_state: mapState(states[kind]) });
-};
 /**
- * The refresher (#392) on Shell's sheet, a stale part with no fog: drawn at once from the map file, the flows through it hop by hop (the
- * sheet already shows the rest, its links as "Talks to", spec #473), with no writer and no "Writing…".
+ * The refresher (#392) on Shell's sheet, a stale part with no fog: its one row says "Caught up" with the staleness words (spec #1011, ticket
+ * #1015); pressed, the Refresher opens in the row's place, drawn at once from the map file, the flows through it hop by hop (the sheet
+ * already shows the rest, its links as "Talks to", spec #473), with no writer and no "Writing…".
  */
 export const mapRefresher = (): Fixture => {
   const file = JSON.parse(mapFile);
@@ -94,6 +51,8 @@ export const mapRefresher = (): Fixture => {
       await wait(300);
       const enter = document.querySelector("#map-sheet .sheet-refresher");
       if (!enter) return log("snap:fail no refresher button");
+      const row = document.querySelector("#map-sheet .catch-up-caught")?.textContent;
+      if (row !== "Caught up · 6 weeks or more: not engaged since tracking began on 2026-10-01") log("snap:fail the caught-up row: " + row);
       enter.click();
       await wait(400);
       const node = document.querySelector("#map-sheet .refresher");
@@ -105,33 +64,55 @@ export const mapRefresher = (): Fixture => {
       }
       if (words.includes("Linked with") || node.querySelector(".refresher-links")) log("snap:fail the refresher still lists the links");
       if (words.includes("Understanding calls the writer.")) log("snap:fail a hop not at the part shows");
-      if (document.querySelector("#map-sheet .sheet-refresher")) log("snap:fail the button stays once the refresher shows");
+      if (document.querySelector("#map-sheet .sheet-refresher, #map-sheet .catch-up-row")) log("snap:fail the row stays once the refresher shows");
       if (document.body.textContent.includes("Writing")) log("snap:fail the refresher waits on a writer");
       log("refresher ok");`, {
-    map_state: mapState({ source: JSON.stringify(file), stale: { shell: 2 } }),
+    map_state: mapState({ source: JSON.stringify(file), stale: { shell: 2 }, stale_why: { shell: "6 weeks or more: not engaged since tracking began on 2026-10-01" } }),
   });
 };
 /**
- * A purpose longer than two lines, its sheet opened while the side column is hidden (#633's outside review): the purpose is measured
- * once the column shows, so it is clamped and its More shows.
+ * A purpose longer than two lines (spec #1011, ticket #1015), its sheet opened while the side column is hidden: a part's purpose shows whole
+ * and muted, with no clamp and no More.
  */
-export const mapPurposeMore = (): Fixture => {
+export const mapPurposeWhole = (): Fixture => {
   const file = JSON.parse(mapFile);
   file.parts.find((part: { id: string }) => part.id === "shell").purpose =
     "Reads the hook's log line by line, feeds each line to the core, writes the turn summaries through Understanding, keeps the sessions' state on disk and serves the Window the page and its events.";
   return mapOpened(`
-      if (!document.getElementById("map-side").hidden) return log("snap:fail the side column shows before the sheet opens: " + [...document.getElementById("map-side").children].map((c) => c.id + ":" + c.childElementCount + ":" + c.textContent.slice(0, 80)).join(" / "));
+      if (!document.getElementById("map-side").hidden) return log("snap:fail the side column shows before the sheet opens: " + [...document.getElementById("map-side").children].map((c) => c.id + ":" + c.childElementCount).join());
       document.querySelector("#map .plate[data-id=shell]").click();
       await wait(300);
       const words = document.querySelector("#map-sheet .sheet-purpose");
-      const more = document.querySelector("#map-sheet .sheet-more");
-      if (!words || !more) return log("snap:fail the sheet has no purpose or no More");
-      if (!words.classList.contains("clamped") || words.scrollHeight <= words.clientHeight) log("snap:fail the purpose is not clamped");
-      if (more.hidden) log("snap:fail the clamped purpose's More is hidden");
-      log("purpose more ok");`, { sessions: [], selected: null, projects: [{ path: "/w/plotkeeper", gone: false, temporary: false }], map_state: mapState({ source: JSON.stringify(file) }) });
+      if (!words) return log("snap:fail the sheet has no purpose");
+      if (words.classList.contains("clamped") || words.scrollHeight > words.clientHeight + 1) log("snap:fail the purpose is clamped");
+      if (document.querySelector("#map-sheet .sheet-more")) log("snap:fail the part's purpose has a More");
+      if (words.getBoundingClientRect().height < 3 * parseFloat(getComputedStyle(words).lineHeight) - 1) log("snap:fail the purpose is under three lines");
+      log("purpose whole ok");`, { sessions: [], selected: null, projects: [{ path: "/w/plotkeeper", gone: false, temporary: false }], map_state: mapState({ source: JSON.stringify(file) }) });
 };
 /**
- * A part with no fog (#636): Shell's catch-up card, right under its caption, says "Caught up" and holds the Refresher; no Fog section.
+ * A part named in three long words (spec #1011, ticket #1014): its name wraps in balanced lines beside the `?` and ×, and never runs under them.
+ */
+export const mapSheetLongName = (): Fixture => {
+  const file = JSON.parse(mapFile);
+  file.parts.find((part: { id: string }) => part.id === "shell").name = "Understanding summarisation writer";
+  return mapOpened(`
+      document.querySelector("#map .plate[data-id=shell]").click();
+      await wait(300);
+      const name = document.querySelector("#map-sheet .sheet-name");
+      const buttons = document.querySelector("#map-sheet .sheet-header").getBoundingClientRect();
+      if (name.textContent !== "Understanding summarisation writer") return log("snap:fail the name: " + name.textContent);
+      if (getComputedStyle(name).textWrap !== "balance") log("snap:fail the name does not wrap balanced: " + getComputedStyle(name).textWrap);
+      const range = document.createRange();
+      range.selectNodeContents(name);
+      const lines = new Set([...range.getClientRects()].map((r) => Math.round(r.top)));
+      if (lines.size < 2) log("snap:fail the long name stays on one line");
+      for (const r of range.getClientRects()) if (r.right > buttons.left + 1 && r.top < buttons.bottom) log("snap:fail the name runs under the ? and ×");
+      // The glass's rise ends before the picture is taken.
+      await wait(900);
+      log("sheet long name ok");`, { sessions: [], selected: null, projects: [{ path: "/w/plotkeeper", gone: false, temporary: false }], map_state: mapState({ source: JSON.stringify(file) }) });
+};
+/**
+ * A part with no fog (#636, #1015): Shell's card is one row under the status row, "Caught up" with the Refresher on its right.
  */
 export const mapCaughtUp = (): Fixture =>
   mapOpened(`
@@ -140,11 +121,11 @@ export const mapCaughtUp = (): Fixture =>
       const sheet = document.querySelector("#map-sheet .sheet");
       const card = sheet.querySelector(".catch-up-card");
       if (!card) return log("snap:fail no catch-up card");
-      if (card.previousElementSibling?.className !== "sheet-caption") log("snap:fail the card is not under the caption: " + card.previousElementSibling?.className);
+      if (card.previousElementSibling?.className !== "sheet-tier-panel" || card.previousElementSibling.previousElementSibling?.className !== "sheet-status") log("snap:fail the card does not follow the status row: " + card.previousElementSibling?.className);
       if (!card.classList.contains("clear")) log("snap:fail the card is not the clear one");
-      if (card.querySelector(".catch-up-eyebrow")?.textContent !== "Caught up") log("snap:fail the eyebrow: " + card.querySelector(".catch-up-eyebrow")?.textContent);
+      if (card.querySelector(".catch-up-caught")?.textContent !== "Caught up") log("snap:fail the row: " + card.querySelector(".catch-up-caught")?.textContent);
       if ([...card.querySelectorAll("button")].map((b) => b.textContent).join("|") !== "Refresher") log("snap:fail the card's buttons");
-      if (card.querySelector(".catch-up-steps, .sheet-know")) log("snap:fail a clear part offers a catch-up");
+      if (card.querySelector(".catch-up-title, .sheet-know")) log("snap:fail a clear part offers a catch-up");
       if ([...sheet.querySelectorAll(".sheet-heading")].some((h) => h.textContent === "Fog")) log("snap:fail the Fog section is still drawn");
       log("caught up ok");`, { map_state: mapState(), snapDone: "caught up ok" });
 /**
@@ -162,9 +143,9 @@ export const mapCatchUpOlder = (): Fixture => {
       const card = sheet.querySelector(".catch-up-card");
       if (!card) return log("snap:fail no catch-up card");
       const buttons = [...card.querySelectorAll("button")].map((b) => b.textContent);
-      if (buttons.join("|") !== "Catch up|I know this|Read the one you have") log("snap:fail the card's buttons: " + buttons.join("|"));
+      if (buttons.join("|") !== "Catch up|Clear fog|Read the one you have") log("snap:fail the card's buttons: " + buttons.join("|"));
       if (card.querySelector(".sheet-catch-up-note")?.textContent !== "Checking claims…") log("snap:fail the stage: " + card.querySelector(".sheet-catch-up-note")?.textContent);
-      if (card.querySelector(".catch-up-steps")) log("snap:fail the older one's outline is on the card");
+      if (card.querySelector(".catch-up-title")) log("snap:fail the older one's outline is on the card");
       const read = card.querySelector(".sheet-catch-up-older");
       const line = read && document.getElementById(read.getAttribute("aria-describedby"));
       if (line?.textContent !== "Covers 2 of 3 changes: #598, #605") log("snap:fail the older line: " + line?.textContent);
@@ -210,17 +191,14 @@ export const mapTalksTo = (): Fixture =>
       if (sheet.querySelectorAll("ul.sheet-links").length !== 1) log("snap:fail not one list of links");
       const rows = [...sheet.querySelectorAll(".sheet-links .sheet-link")];
       if (rows.length !== 7) return log("snap:fail Talks to rows: " + rows.length);
-      // Folded at first (#637); its chip opens it and brings it into view.
+      // Folded at first (#637); its summary opens it, and carries its value.
       const talks = sheet.querySelector(".sheet-fold-talks");
-      if (talks.open) log("snap:fail Talks to is open before its chip is pressed");
-      const chip = [...sheet.querySelectorAll(".sheet-chip")].find((b) => b.textContent === "7 links");
-      if (!chip) return log("snap:fail no links chip: " + [...sheet.querySelectorAll(".sheet-chip")].map((b) => b.textContent).join("|"));
-      chip.click();
-      await wait(600);
-      const side = document.getElementById("map-side").getBoundingClientRect(), at = talks.getBoundingClientRect();
-      if (!talks.open) log("snap:fail the chip did not open Talks to");
-      if (at.top < side.top || at.top > side.bottom) log("snap:fail Talks to is not in view: " + at.top + " in " + side.top + "–" + side.bottom);
-      if (document.activeElement !== talks.querySelector("summary")) log("snap:fail the focus is not on Talks to's summary");
+      if (talks.open) log("snap:fail Talks to is open before its summary is pressed");
+      if (talks.querySelector(".sheet-fold-value")?.textContent !== "7 links") log("snap:fail Talks to's value: " + talks.querySelector(".sheet-fold-value")?.textContent);
+      if (sheet.querySelector(".sheet-chips, .sheet-chip")) log("snap:fail the sheet still has chips");
+      talks.querySelector("summary").click();
+      await wait(300);
+      if (!talks.open) log("snap:fail the summary did not open Talks to");
       const row = (id) => rows.find((r) => r.dataset.link === id);
       const back = row("understanding-shell"), out = row("shell-understanding"), spawn = row("shell-daemon");
       if (back.querySelector(".sheet-link-dir").getAttribute("aria-label") !== "from" || out.querySelector(".sheet-link-dir").getAttribute("aria-label") !== "to") log("snap:fail the arrows' directions");
@@ -315,16 +293,24 @@ export const mapZoneSheet = (): Fixture => {
       if (ids(".sheet-zone-end:nth-of-type(1)") !== "shell-core shell-understanding") log("snap:fail Shell's links: " + ids(".sheet-zone-end:nth-of-type(1)"));
       const inside = [...card.querySelectorAll(".sheet-zone-section")].find((s) => s.querySelector(".sheet-fold-title").textContent === "Inside");
       if ([...inside.querySelectorAll(".sheet-link")].map((n) => n.dataset.link).join() !== "core-understanding" || !inside.querySelector(".law-mark")) log("snap:fail Inside");
-      if (card.querySelector(".sheet-tiers, .sheet-laws, .sheet-folds, .sheet-chips")) log("snap:fail a part's cards are on the zone's sheet");
+      if (card.querySelector(".sheet-tiers, .sheet-laws, .sheet-folds, .sheet-status")) log("snap:fail a part's cards are on the zone's sheet");
       for (const rowOf of card.querySelectorAll(".sheet-link")) if (!rowOf.querySelector(".sheet-link-dir")) log("snap:fail a link row lacks its arrow: " + rowOf.textContent);
       // A part's button opens that part's sheet, opening its zone first.
       card.querySelector('.sheet-zone-part button[data-part="core"]').click();
       await wait(300);
       if (!document.querySelector("#map-sheet .sheet[data-part=core]")) log("snap:fail the part's sheet did not open");
       if (!document.querySelector("#map .zone-frame[data-id=engine]")) log("snap:fail the part's zone did not open");
+      // Core's tier buttons, opened and then left for the zone's sheet, start closed when Core's sheet opens again.
+      document.querySelector("#map-sheet .sheet-tier").click();
+      if (document.querySelector("#map-sheet .sheet-tier").getAttribute("aria-expanded") !== "true") log("snap:fail Core ▾ did not open");
       document.querySelector("#map .zone-head .plate-open").click();
       await wait(300);
       if (!document.querySelector("#map-sheet .zone-sheet[data-zone=engine]")) log("snap:fail the open zone's header did not open its sheet");
+      document.querySelector('#map-sheet .sheet-zone-part button[data-part="core"]').click();
+      await wait(300);
+      if (document.querySelector("#map-sheet .sheet[data-part=core] .sheet-tier")?.getAttribute("aria-expanded") !== "false") log("snap:fail Core's tier buttons were still open after the zone's sheet");
+      document.querySelector("#map .zone-head .plate-open").click();
+      await wait(300);
       log("zone sheet ok");`, {
     map_state: mapState({ source: JSON.stringify(file) }),
     motion: "reduce",
@@ -824,21 +810,27 @@ export const mapBroken = (open: "none" | "sheet" | "proof" | "log"): Fixture => 
   const sessions = busySessions();
   const opened = {
     none: "",
-    // The shell's sheet (#637): CI on main leads its folds, open, its value and its chip in the broken tone; the others stay folded.
+    // The shell's sheet (spec #1011, ticket #1014): the status row holds the tier and the red row on one line, the folds stay folded and
+    // none is CI on main; no chips row and no broken-law line above the card.
     sheet: `document.querySelector("#map .plate[data-id=shell]").click();
       await wait(400);
-      const folds = [...document.querySelectorAll("#map-sheet .sheet-fold:not([hidden])")];
+      const sheet = document.querySelector("#map-sheet .sheet");
+      const folds = [...sheet.querySelectorAll(".sheet-fold:not([hidden])")];
       const order = folds.map((f) => f.querySelector(".sheet-fold-title").textContent + (f.open ? "+" : "")).join("|");
-      if (order !== "CI on main+|Laws|Talks to|Tier|History") log("snap:fail the folds: " + order);
-      const ci = folds[0];
-      if (ci.querySelector(".sheet-fold-value").textContent !== "failing" || !ci.querySelector(".sheet-fold-value").classList.contains("bad")) log("snap:fail CI on main's value");
-      if (!ci.querySelector(".sheet-ci.broken .sheet-ci-line")?.textContent.includes("A test that backs laws here failed on main")) log("snap:fail CI on main's line");
-      if (![...ci.querySelectorAll("button")].some((b) => b.textContent === "See the CI log")) log("snap:fail no See the CI log");
-      const chip = [...document.querySelectorAll("#map-sheet .sheet-chip")].find((b) => b.textContent === "CI failing");
-      if (!chip?.classList.contains("bad")) log("snap:fail no CI failing chip in the broken tone");
-      if (getComputedStyle(ci.querySelector(".sheet-fold-value")).color === getComputedStyle(folds[1].querySelector(".sheet-fold-value")).color) log("snap:fail the failing value reads as the others");
+      if (order !== "Laws|Talks to|History") log("snap:fail the folds: " + order);
+      if (sheet.querySelector(".sheet-chips, .sheet-mark-broken, .sheet-ci")) log("snap:fail an old CI or chips element is on the sheet");
+      const tier = sheet.querySelector(".sheet-tier"), row = sheet.querySelector(".sheet-ci-fail");
+      if (tier?.textContent !== "Core" || tier.getAttribute("aria-expanded") !== "false") log("snap:fail the tier: " + tier?.textContent);
+      if (row?.querySelector(".sheet-ci-words")?.textContent !== "✕ A law's test failed on main" || row.querySelector("button")?.textContent !== "Log") log("snap:fail the red row: " + row?.textContent);
+      if (row.textContent.includes("wire-types-agree")) log("snap:fail the red row names the law");
+      // One line at the sheet's first width: the tier and the red row share a top and the row is one line high.
+      const at = tier.getBoundingClientRect(), bar = row.getBoundingClientRect(), words = row.querySelector(".sheet-ci-words").getBoundingClientRect();
+      if (Math.abs(at.top - bar.top) > 2 || bar.height > at.height + 2 || words.height > 20) log("snap:fail the tier and the red row are not on one line: " + at.top + "/" + bar.top + " " + bar.height + " " + words.height);
+      if (getComputedStyle(row).color === getComputedStyle(sheet.querySelector(".sheet-caption")).color) log("snap:fail the red row reads as the caption");
+      const column = document.getElementById("map-side").getBoundingClientRect().width;
+      if (Math.abs(column - 360) > 2) log("snap:fail the sheet is not at its first width, 360 px: " + column);
       // The glass's rise ends before the picture is taken.
-      await wait(400);`,
+      await wait(900);`,
     proof: `document.querySelector("#map .plate[data-id=shell]").click();
       await wait(300);
       const see = [...document.querySelectorAll("#map-sheet .sheet-law button")].find((b) => b.textContent === "See the proof");
@@ -860,8 +852,8 @@ export const mapBroken = (open: "none" | "sheet" | "proof" | "log"): Fixture => 
       await wait(300);`,
     log: `document.querySelector("#map .plate[data-id=shell]").click();
       await wait(300);
-      const drill = [...document.querySelectorAll("#map-sheet .sheet-ci button")].find((b) => b.textContent === "See the CI log");
-      if (!drill) return log("snap:fail no broken-law drill-down");
+      const drill = [...document.querySelectorAll("#map-sheet .sheet-ci-fail button")].find((b) => b.textContent === "Log");
+      if (!drill) return log("snap:fail no broken-law Log");
       drill.click();
       await wait(300);
       if (!document.querySelector("#map-drawer .drawer-code")?.textContent.includes("wire_types_match")) return log("snap:fail the log tail is not shown");
@@ -2163,7 +2155,7 @@ export const mapSmallGaps = (): Fixture => ({
       }
       document.querySelector("#map .plate[data-id=shell]").click();
       await wait(300);
-      [...document.querySelectorAll("#map-sheet .sheet-ci button")].find((b) => b.textContent === "See the CI log")?.click();
+      [...document.querySelectorAll("#map-sheet .sheet-ci-fail button")].find((b) => b.textContent === "Log")?.click();
       await wait(300);
       const jumps = [...document.querySelectorAll("#map-drawer .drawer-jump")];
       if (!jumps.length) return log("snap:fail the CI log's drawer has no jump");
@@ -2313,7 +2305,7 @@ export const mapFog = () =>
     const pressed = [...sheet.querySelectorAll(".sheet-tiers [aria-pressed=true]")].map((b) => b.textContent);
     if (pressed.join() !== "Core") log("snap:fail the tier pressed is " + pressed);
     if (sheet.querySelectorAll(".sheet-law").length !== 2) log("snap:fail expected 2 laws on the sheet");
-    if (![...sheet.querySelectorAll("button")].some((b) => b.textContent === "I know this")) log("snap:fail no I know this");
+    if (![...sheet.querySelectorAll("button")].some((b) => b.textContent === "Clear fog")) log("snap:fail no Clear fog");
     document.dispatchEvent(new KeyboardEvent("keydown", { code: "Escape", key: "Escape", bubbles: true }));
     await wait(100);
     if (document.querySelector("#map-sheet .sheet")) log("snap:fail the first Esc did not close the sheet");

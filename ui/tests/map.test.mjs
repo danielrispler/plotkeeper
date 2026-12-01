@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { actorSize, autoPlace, draftPrompt, draftProgress, draftTime, partStage, languagesLine, looseAreas, ignoredFolders, scanPrompt, dragMove, dragStart, dragThreshold, effectiveTier, escapeMap, layerOrder, parseMap, plateSize, plateTitle, rimPoint, scrubTickets, sheetOf, sheetMarks, narrowBelow, withPanel, withSheet, pressRow, pressClosesPanel, panelSession, switchProject, talksTo, linkLines, readingOrder, markPoints, placement, lineTag, tagWord, zoneOf, rolledLines, focusLines, zoneGrid, frameSize, insideSpots, openSpots, openAt, flights, arrangeInside } from "../../dist/map-model.js";
+import { actorSize, autoPlace, draftPrompt, draftProgress, draftTime, partStage, languagesLine, looseAreas, ignoredFolders, scanPrompt, dragMove, dragStart, dragThreshold, effectiveTier, escapeMap, layerOrder, parseMap, plateSize, plateTitle, rimPoint, scrubTickets, sheetOf, fogSource, narrowBelow, withPanel, withSheet, pressRow, pressClosesPanel, panelSession, switchProject, talksTo, linkLines, readingOrder, markPoints, placement, lineTag, tagWord, zoneOf, rolledLines, focusLines, zoneGrid, frameSize, insideSpots, openSpots, openAt, flights, arrangeInside } from "../../dist/map-model.js";
 import { cameraRig, revealPan } from "../../dist/map-camera.js";
 import { sessionBadges } from "../../dist/map-live.js";
 import { El, fakeDocument } from "./dom.mjs";
@@ -253,7 +253,7 @@ test("a part's sheet names it, lists its laws by backing, and offers the three t
   assert.deepEqual(sheet.laws.map((l) => [l.id, l.label]), [["l1", "Backed by a check"], ["l2", "On trust"]]);
 });
 
-test("a sheet says how the part's fog stands and offers I know this only while it shows fog", () => {
+test("a sheet says how the part's fog stands and offers to clear the fog only while it shows fog", () => {
   const core = part("core");
   const line = (tier, fog) => sheetOf(core, [], tier, fog);
   assert.equal(line("core", undefined).canClear, false);
@@ -266,31 +266,24 @@ test("a sheet says how the part's fog stands and offers I know this only while i
   assert.match(line("interface", undefined).fogLine, /only when/i);
 });
 
-test("a sheet's marks explain themselves: the newest thick fog entry with its PR and why, staleness by the server's line, a broken law unnamed", () => {
+test("the fog card's source line names the newest thick entry's PR and why, the step's law as \"the law below\" and first", () => {
   const entry = (commit, strength, pr, why) => ({ commit: commit.repeat(40), strength, pr, why });
-  const entries = [entry("1", "thick", 410, ["law wire-types-agree", "paths"]), entry("2", "thin", 412, ["3 files"]), entry("3", "thin", null, ["1 file"])];
-  assert.deepEqual(sheetMarks("core", "thick", entries, undefined, null), {
-    fog: { line: "Thick fog from #410: law wire-types-agree, paths", more: 2 },
-    stale: null,
-    broken: null,
-  });
-  // Thin fog: the newest entry; one with no PR names its commit.
-  assert.deepEqual(sheetMarks("core", "thin", entries.slice(1), undefined, null).fog, { line: "Thin fog from commit 3333333: 1 file", more: 1 });
-  // An entry filed before #495 has neither PR nor why: its strength and commit.
-  // @ts-expect-error an entry of an older shape, without the fields #495 added
-  assert.deepEqual(sheetMarks("core", "thin", [{ commit: "4".repeat(40), strength: "thin" }], undefined, null).fog, { line: "Thin fog from commit 4444444", more: 0 });
-  // A part whose fog does not show at its tier says nothing of it.
-  assert.equal(sheetMarks("core", undefined, entries, undefined, null).fog, null);
-  const line = "3 weeks or more: not engaged since tracking began on 2026-10-01";
-  assert.equal(sheetMarks("core", undefined, [], line, null).stale, line);
-  /** @type {import("../../dist/types.js").Ci} */
-  const ci = { status: "broken", run_url: null, commit: null, earlier: false, parts: ["core"], laws: ["wire-types-agree"], tail: "", note: null, at: "2026-11-24T10:00:00Z" };
-  const broken = sheetMarks("core", undefined, [], undefined, ci).broken;
-  assert.equal(broken, "A check behind a law of this part failed in main's latest CI, 2026-11-24");
-  assert.doesNotMatch(broken, /wire-types-agree/);
-  assert.equal(sheetMarks("core", undefined, [], undefined, { ...ci, at: null }).broken, "A check behind a law of this part failed in main's latest CI");
-  assert.equal(sheetMarks("shell", undefined, [], undefined, ci).broken, null);
-  assert.equal(sheetMarks("core", undefined, [], undefined, { ...ci, status: "passed" }).broken, null);
+  const thick = entry("1", "thick", 410, ["paths", "law wire-types-agree", "link a-b"]);
+  const thin = entry("2", "thin", 412, ["3 files"]);
+  /** @type {any[][]} */
+  const cases = [
+    ["the newest thick entry, with a PR and its why", [thick, thin], undefined, "Latest thick change: #410 · paths, law wire-types-agree, link a-b"],
+    ["the step's law among the why items: the law below, first", [thick, thin], "wire-types-agree", "Latest thick change: #410 · the law below, paths, link a-b"],
+    ["another law than the step's: its id stays", [thick], "other-law", "Latest thick change: #410 · paths, law wire-types-agree, link a-b"],
+    ["no thick entry: the newest, called a change", [entry("1", "thin", 411, ["1 file"]), thin], undefined, "Latest change: #412 · 3 files"],
+    ["a thin entry with no PR: its short commit", [thin, entry("3", "thin", null, ["1 file"])], undefined, "Latest change: 3333333 · 1 file"],
+    ["a thick entry with no PR", [entry("4", "thick", null, ["law x"])], undefined, "Latest thick change: 4444444 · law x"],
+    ["an entry with no why", [entry("5", "thick", 500, [])], "x", "Latest thick change: #500"],
+    // An entry of an older shape, without the fields #495 added.
+    ["an entry filed before marks were recorded: its commit alone", [{ commit: "6".repeat(40), strength: "thin" }], undefined, "Latest change: 6666666"],
+    ["no entry: no line", [], undefined, null],
+  ];
+  for (const [name, entries, law, line] of cases) assert.equal(fogSource(entries, law), line, name);
 });
 
 test("a scrub that reads slowly is dropped after Back to now or a later click", () => {
@@ -570,8 +563,7 @@ test("the zone lookups hold only part ids, so a part named like an Object member
     }],
     ["a zone's grid", (id) => !spot(insideSpots([id]).added, id)],
     ["the session badges", (id) => { try { return badges(id)[id]?.rows.length !== 1; } catch { return true; } }],
-    ["the sheet's marks", (id) => { try { return classed(sheet(id), "sheet-mark").length !== 0; } catch { return true; } }],
-    ["the catch-up card", (id) => { try { return classed(sheet(id), "catch-up-eyebrow")[0]?.text !== "Caught up"; } catch { return true; } }],
+    ["the catch-up card", (id) => { try { return classed(sheet(id), "catch-up-word")[0]?.text !== "Caught up"; } catch { return true; } }],
   ];
   for (const [name, misread] of cases) for (const id of ids) assert.equal(misread(id), false, `${name}: ${id}`);
 });

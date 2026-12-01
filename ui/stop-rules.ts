@@ -1,7 +1,7 @@
 // Always-on stop-rule tracking (spec danielrispler/plotkeeper#306, ticket #314): the window tells the server what Daniel uses, the server
 // keeps the log in the data folder (`server/src/stop_rules.rs`) and counts it, and this file decides, with no number ever shown, whether
 // the one-time review is due and which modules fell below their threshold. Nothing here runs on a timer: the events are the ones that
-// already happen (a session list, the Map view opening, an entered action on the map, a scrub, a drawer, "I know this") and the evaluation
+// already happen (a session list, the Map view opening, an entered action on the map, a scrub, a drawer, Clear fog) and the evaluation
 // runs when the Map view opens. The review shows on the map only (spec #380, "Stop rules").
 
 import { failure, hint, invoke, pressable, text } from "./dom.js";
@@ -9,8 +9,8 @@ import type { StopFacts, StopKind } from "./types.js";
 
 export type Facts = StopFacts;
 /**
- * A module of the review: a row of `table` (or of a later ticket's rows). "skips" is a note, not a module: "I know this" cleared more fog
- * than finished brief chapters did.
+ * A module of the review: a row of `table` (or of a later ticket's rows). "skips" is a note, not a module: Clear fog cleared more fog than
+ * finished brief chapters did.
  */
 export type Module = string;
 
@@ -51,10 +51,10 @@ export const table: Row[] = [
   {
     module: "skips",
     name: "",
-    note: "“I know this” cleared more fog than finishing a brief's chapters did.",
+    note: "“Clear fog” cleared more fog than finishing a brief's chapters did.",
     kept: (f) => f.briefs_offered === 0 || f.knows <= f.chapters_done,
   },
-  // Part catch-ups (#391): completed at least 3 times; "I know this" is counted apart (`know`).
+  // Part catch-ups (#391): completed at least 3 times; Clear fog is counted apart (`know`).
   { module: "catch-ups", name: "part catch-ups", kept: (f) => (f.counts["catch-up-done"] ?? 0) >= 3 },
   // The refresher and staleness bands (#392): a part turns stale 3 weeks after rollout at the earliest, so neither is judged before 5
   // calendar weeks. "stale-entered" is a refresher or a part catch-up entered from a part with a band.

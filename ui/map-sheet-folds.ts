@@ -1,6 +1,6 @@
-// The part sheet's folds (spec #633, ticket #637): under the catch-up card, the part's purpose clamped to two lines with More/Less, a row
-// of chips that each open their fold, and the sections, each a `<details>` that opens on its own (no shared `name`: Laws and Talks to read
-// side by side) with a short value beside its title. Which folds are open is kept in this browser's page store, as the sheet's width is;
+// The part sheet's folds (spec #633, ticket #637): the sections under the part's purpose, and a zone's purpose clamped to two lines
+// with More/Less (a part's shows whole, spec #1011). The sections are each a `<details>` that opens on its own (no shared `name`: Laws
+// and Talks to read side by side) with a short value beside its title. Which folds are open is kept in this browser's page store, as the sheet's width is;
 // a browser that keeps nothing starts with all folded and keeps them for as long as the page lives. `map-sheet.ts` fills each fold.
 
 import { hint, pageStore, pressable, prose, text } from "./dom.js";
@@ -33,14 +33,13 @@ export type Fold = { node: HTMLDetailsElement; summary: HTMLElement; value: HTML
 
 /**
  * The fold `key`: its title and `glance` in the summary, then, inside, its explanation line while `explain` is on (the summary is
- * described by it) and `content`. Open as last left, or always when `forced` (CI on main while a run breaks this part's law); `bad` says
- * so in the value's tone.
+ * described by it) and `content`. Open as last left.
  */
-export function fold(key: FoldKey, glance: string, explain: boolean, content: (HTMLElement | string)[], { forced = false, bad = false } = {}): Fold {
+export function fold(key: FoldKey, glance: string, explain: boolean, content: (HTMLElement | string)[]): Fold {
   const node = text("details", "", `sheet-fold sheet-fold-${key}`);
   node.dataset.fold = key;
   const summary = text("summary", "", "sheet-fold-summary");
-  const value = text("span", glance, `sheet-fold-value${bad ? " bad" : ""}`);
+  const value = text("span", glance, "sheet-fold-value");
   summary.append(text("span", foldTitles[key], "sheet-fold-title"), value);
   // Its hover says what the fold holds, the words its explanation line shows.
   hint(summary, SHEET_FOLDS[key]);
@@ -52,7 +51,7 @@ export function fold(key: FoldKey, glance: string, explain: boolean, content: (H
   }
   body.append(...content);
   node.append(summary, body);
-  let drawn = forced || keptOpen().has(key);
+  let drawn = keptOpen().has(key);
   node.open = drawn;
   // Only Daniel's own opening and closing is kept: the toggle the drawn state fires is not.
   node.addEventListener("toggle", () => {
@@ -61,19 +60,6 @@ export function fold(key: FoldKey, glance: string, explain: boolean, content: (H
     keep(key, node.open);
   });
   return { node, summary, value, body };
-}
-
-/** A chip under the purpose: `label`, and a press that opens `target` and brings it into view. */
-export function chip(label: string, target: Fold, bad = false): HTMLElement {
-  const button = pressable(text("button", label, `btn quiet sheet-chip${bad ? " bad" : ""}`), null);
-  hint(button, `Open ${foldTitles[target.node.dataset.fold as FoldKey]}`);
-  button.addEventListener("click", () => {
-    target.node.open = true;
-    const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
-    target.node.scrollIntoView({ block: "nearest", behavior: still ? "auto" : "smooth" });
-    target.summary.focus({ preventScroll: true });
-  });
-  return button;
 }
 
 /**

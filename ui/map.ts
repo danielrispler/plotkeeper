@@ -283,7 +283,7 @@ export function projectsChanged() {
   if (projectGone(project) !== (element("map-body").querySelector(".map-gone") !== null)) openMap(project);
 }
 
-/** Reads the map again, for a change the view itself made (a tier, "I know this"); the payload decides whether it draws. */
+/** Reads the map again, for a change the view itself made (a tier, Clear fog); the payload decides whether it draws. */
 export const reloadMap = () => (project === null ? Promise.resolve() : load(project, false));
 
 // The gutter around the plates when the camera reveals or fits them: `--map-gutter` in tokens.css.
