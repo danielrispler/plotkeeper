@@ -215,7 +215,8 @@ impl Round {
             lines.push(format!("{}{answer}", key(question, at)));
         }
         lines.extend(
-            (form.note.as_deref())
+            form.note
+                .as_deref()
                 .filter(|n| !n.trim().is_empty())
                 .map(|n| format!("{NOTES}{n}")),
         );

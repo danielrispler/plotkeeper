@@ -373,10 +373,10 @@ function pickOf(question: RoundQuestion, answer: Answer): RoundPick {
 }
 const picksOf = (round: Round, form: Form) => round.questions.map((question, i) => pickOf(question, form.answers[i] ?? { pick: null, open: null, writing: false, text: "" }));
 const samePick = (a: RoundPick, b: RoundPick) => JSON.stringify(a) === JSON.stringify(b);
-// Whether question `i`'s answer is still the untouched default.
 // The round's extra notes as the reply takes them: none when empty.
 const noteOf = (form: Form): string | null => (form.notes.trim() === "" ? null : form.notes);
 const askedOf = (picks: RoundPick[], form: Form) => JSON.stringify([picks, noteOf(form)]);
+// Whether question `i`'s answer is still the untouched default.
 const untouched = (form: Form, i: number) => (form.answers[i]?.pick ?? null) === null;
 
 // Asks the server for the reply the picks make, when they changed since it last asked; the answer is kept for the next click.
