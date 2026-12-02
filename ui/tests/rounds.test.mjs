@@ -263,7 +263,13 @@ test("a question's quoted context shows above the options, folded to two lines w
     assert.equal(toggle !== undefined, what === "long", `${what}: a toggle only for a long one`);
     if (toggle) {
       assert.equal(step.querySelector(".round-context").classList.contains("whole"), false, "folded");
-      toggle.click();
+      // An answer typed since the last draw survives the toggle's redraw.
+      named(dialog(), "write my own").click();
+      const field = dialog().querySelector(".round-own");
+      field.value = "Both";
+      field.listeners.input?.();
+      named(dialog(), "Show more").click();
+      assert.equal(dialog().querySelector(".round-own")?.value, "Both", "the typed answer is kept");
       assert.equal(dialog().querySelector(".round-context").classList.contains("whole"), true, "unfolded");
       assert.ok(named(dialog(), "Show less"));
     }

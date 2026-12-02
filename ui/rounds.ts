@@ -716,7 +716,9 @@ function contextElement(form: Form, i: number, context: string): HTMLElement {
   node.append(quote);
   if (context.length > FOLD) {
     const more = keyed(pressable(text("button", answer.context ? "Show less" : "Show more", "link"), null, () => {
-      form.answers[i] = { ...answer, context: !answer.context };
+      // Read now: text typed since the last draw is in the form, not in the `answer` this draw held.
+      const now = form.answers[i] as Answer;
+      form.answers[i] = { ...now, context: !now.context };
       redraw();
     }), `round-context-${i}`);
     more.setAttribute("aria-expanded", String(answer.context === true));
@@ -737,6 +739,7 @@ function noRecommendation(round: Round, form: Form, session: Session, i: number)
   const canJump = jumpLabel(session.terminal) !== null;
   const named = labelOf(question, i).replace(/[:.]$/, "");
   const ask = keyed(pressable(text("button", "Ask for a recommendation", "link"), null, () => {
+    if (form.sending) return;
     const deliver = (prompt: string) => {
       form.error = null;
       if (sendable) {
