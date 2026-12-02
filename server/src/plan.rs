@@ -16,7 +16,7 @@
 use crate::{
     run_cost::{FACTORS, PRO_RATIO, PlanKind},
     runner::Runner,
-    settings::{Plan, detected_plan_in, plan_in},
+    settings::{Plan, detected_plan_in, plan_in, read_plan},
 };
 use serde::Serialize;
 use std::{
@@ -118,8 +118,13 @@ struct State {
     /// When the last pair started.
     started: Option<Instant>,
     pairs: u64,
-    /// Each pair's points moved and API price.
-    samples: Vec<(f64, f64)>,
+    samples: Vec<Sample>,
+}
+
+/// A closed pair: how far the 5-hour window moved, and the runs' API price.
+struct Sample {
+    points: f64,
+    cost: f64,
 }
 
 /// Detects the plan alongside the background runs ([`Detector::watch`]) and on Detect again.
@@ -157,10 +162,14 @@ impl Detector {
     /// Reads alongside `runner`'s runs: told when it goes busy and of each end, after every other module, so a run another
     /// module joins on an end keeps the pair open. Each reading runs on a thread of its own, so no run waits on it.
     pub fn watch(self: &Arc<Self>, runner: &Arc<Runner>) {
-        let me = Arc::downgrade(self);
+        let (me, watched): (Weak<Detector>, Weak<Runner>) =
+            (Arc::downgrade(self), Arc::downgrade(runner));
         runner.on_busy(move |_| {
             if let Some(me) = me.upgrade() {
-                thread::spawn(move || me.run_started());
+                let watched = watched.clone();
+                thread::spawn(move || {
+                    me.run_started(|| watched.upgrade().is_some_and(|r| r.busy()));
+                });
             }
         });
         let (me, watched): (Weak<Detector>, Weak<Runner>) =
@@ -176,15 +185,20 @@ impl Detector {
         });
     }
 
-    /// Whether detection still reads: the plan is neither confirmed nor detected.
-    fn wanted(&self) -> bool {
-        let text = std::fs::read_to_string(&self.config.settings).unwrap_or_default();
-        plan_in(&text) == Plan::default()
+    /// `settings.json`'s text now; empty when it cannot be read.
+    fn settings(&self) -> String {
+        std::fs::read_to_string(&self.config.settings).unwrap_or_default()
     }
 
-    /// A run was queued while none was queued or running: opens a pair with the "before" reading, unless one is open, one
+    /// Whether detection still reads: the plan is unset, neither confirmed, detected nor malformed.
+    fn wanted(&self) -> bool {
+        read_plan(&self.settings()) == Some(Plan::default())
+    }
+
+    /// A run was queued while none was queued or running: opens a pair with the "before" reading, unless the runs are no
+    /// longer `busy` when it takes the lock (they ended before this thread ran, and no end would close it), one is open, one
     /// started within `between_pairs`, or detection reads no more.
-    pub fn run_started(&self) {
+    pub fn run_started(&self, busy: impl Fn() -> bool) {
         if !self.wanted() {
             return;
         }
@@ -193,7 +207,7 @@ impl Detector {
             let recent = state
                 .started
                 .is_some_and(|at| at.elapsed() < self.config.between_pairs);
-            if state.pair.is_some() || recent {
+            if state.pair.is_some() || recent || !busy() {
                 return;
             }
             state.pairs += 1;
@@ -217,7 +231,7 @@ impl Detector {
         state.pair = None;
         drop(state);
         if let Ok(usage) = usage {
-            self.decide(usage).ok();
+            self.decide(usage, plan_in(&self.settings()).kind).ok();
         }
     }
 
@@ -247,34 +261,45 @@ impl Detector {
         if let Usage::Subscriber { five_hour } = usage
             && five_hour >= before
         {
-            self.state().samples.push((five_hour - before, pair.cost));
+            self.state().samples.push(Sample {
+                points: five_hour - before,
+                cost: pair.cost,
+            });
         }
-        self.decide(usage).ok();
+        self.decide(usage, plan_in(&self.settings()).kind).ok();
     }
 
-    /// Detect again: one reading, now, and what it found; nothing while the plan is confirmed.
+    /// Detect again: one reading, now, and what it found; nothing while the plan is confirmed or malformed.
     pub fn detect_again(&self) -> Detected {
-        let text = std::fs::read_to_string(&self.config.settings).unwrap_or_default();
-        let plan = plan_in(&text);
+        let text = self.settings();
+        let left = |plan, line: &str| Detected {
+            plan,
+            line: line.into(),
+            settings: None,
+        };
+        let Some(plan) = read_plan(&text) else {
+            return left(
+                Plan::default(),
+                "The plan in settings.json does not read; detection leaves it.",
+            );
+        };
         if plan.confirmed {
-            return Detected {
-                plan,
-                line: "Your plan is confirmed; detection leaves it.".into(),
-                settings: None,
-            };
+            return left(plan, "Your plan is confirmed; detection leaves it.");
         }
         let (line, settings) = match self.reading() {
             Err(why) => (format!("/usage could not be read: {why}"), None),
             Ok(usage) => {
-                let written = self.decide(usage);
-                let plan =
-                    plan_in(&std::fs::read_to_string(&self.config.settings).unwrap_or_default());
-                let line = match (usage, plan.kind) {
+                let written = self.decide(usage, plan.kind);
+                let kind = match &written {
+                    Ok(Some(text)) => plan_in(text).kind,
+                    _ => plan.kind,
+                };
+                let line = match (usage, kind) {
                     (Usage::Api, _) => "Found an API key.".into(),
                     (Usage::Ultra, _) => "Found Ultra: weekly limits, no 5-hour window.".into(),
                     (Usage::Subscriber { .. }, PlanKind::Pro | PlanKind::Max) => format!(
                         "Found a subscription; {} is guessed from your runs.",
-                        if plan.kind == PlanKind::Pro { "Pro" } else { "Max" }
+                        if kind == PlanKind::Pro { "Pro" } else { "Max" }
                     ),
                     (Usage::Subscriber { .. }, _) => {
                         "Found a subscription; Pro or Max is guessed from your next background runs."
@@ -288,19 +313,16 @@ impl Detector {
                 }
             }
         };
-        let plan = plan_in(&std::fs::read_to_string(&self.config.settings).unwrap_or_default());
         Detected {
-            plan,
+            plan: settings.as_deref().map_or(plan, plan_in),
             line,
             settings,
         }
     }
 
-    /// Writes what `usage` and the samples say, unconfirmed: an API key or Ultra; for a subscriber, Pro or Max once guessed,
-    /// a detected Pro or Max kept, and unknown over anything else detected. The new text when it wrote.
-    fn decide(&self, usage: Usage) -> Result<Option<String>, String> {
-        let text = std::fs::read_to_string(&self.config.settings).unwrap_or_default();
-        let now = plan_in(&text).kind;
+    /// Writes what `usage` and the samples say, unconfirmed, over the plan of kind `now`: an API key or Ultra; for a subscriber,
+    /// Pro or Max once guessed, a detected Pro or Max kept, and unknown over anything else detected. The new text when it wrote.
+    fn decide(&self, usage: Usage, now: PlanKind) -> Result<Option<String>, String> {
         let kind = match usage {
             Usage::Api => PlanKind::Api,
             Usage::Ultra => PlanKind::Ultra,
@@ -373,10 +395,10 @@ impl Detector {
 
 /// Pro or Max from the first three samples, none before: their API price over the points the 5-hour window moved, Max when
 /// it is nearer Max's factor than Pro's, a fifth of it, by ratio (above their geometric mean). A window that did not move is Max.
-fn guess(samples: &[(f64, f64)]) -> Option<PlanKind> {
+fn guess(samples: &[Sample]) -> Option<PlanKind> {
     let first = samples.get(..PAIRS)?;
-    let points: f64 = first.iter().map(|(points, _)| points).sum();
-    let cost: f64 = first.iter().map(|(_, cost)| cost).sum();
+    let points: f64 = first.iter().map(|sample| sample.points).sum();
+    let cost: f64 = first.iter().map(|sample| sample.cost).sum();
     let between = FACTORS.five_hour_per_percent * PRO_RATIO.sqrt();
     Some(if points <= 0.0 || cost / points >= between {
         PlanKind::Max

@@ -572,6 +572,7 @@ impl MapDrafts {
                     why: group.why.clone(),
                     redraft: group.redraft,
                     undone: group.undone,
+                    // The zone group covers no part: its Retry is figured as one part's.
                     estimate: costs
                         .as_ref()
                         .filter(|_| {
@@ -581,7 +582,8 @@ impl MapDrafts {
                             )
                         })
                         .map(|costs| {
-                            costs.estimate(Kind::FirstMap, units_of(&group.parts).unwrap_or(1))
+                            let parts = units_of(&group.parts).unwrap_or(1);
+                            costs.retry(parts, group.state == GroupState::ReviewerFailed)
                         }),
                 })
                 .collect(),
@@ -735,7 +737,7 @@ impl MapDrafts {
                     folder,
                     prompt: map_review::prompt(&items, Wording::DRAFT),
                     limits: Limits::of(Kind::FirstMap),
-                    units: units_of(&draft.groups[at].parts),
+                    units: None,
                     subject: draft.batch.clone(),
                 },
             )
@@ -815,7 +817,7 @@ impl MapDrafts {
                 folder,
                 prompt,
                 limits: Limits::of(Kind::FirstMap),
-                units: units_of(&group.parts),
+                units: None,
                 subject: draft.batch.clone(),
             },
         )
@@ -1497,7 +1499,8 @@ fn run_id(folder: &Path) -> Option<String> {
     Some(dir.file_name()?.to_string_lossy().into_owned())
 }
 
-/// The units a group's run records: its parts, none for the zone group's.
+/// A group's parts as a count, none for the zone group's. Only a draft's first writer groups record it on their runs, so its
+/// records sum to its parts once, for the estimate's figure per part of a whole draft (`run_cost.rs`).
 fn units_of(parts: &[String]) -> Option<u32> {
     u32::try_from(parts.len()).ok().filter(|n| *n > 0)
 }

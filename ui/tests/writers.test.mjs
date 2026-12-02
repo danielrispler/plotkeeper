@@ -133,10 +133,20 @@ const later = () => new Promise((resolve) => setImmediate(resolve));
 const under = (node, tag, id) => node.find(tag).find((one) => one.id === id);
 const lineOf = (node) => node.find("p").map((one) => one.text).join("\n");
 
-async function section(reply) {
+/**
+ * @param {(command: string, args?: any) => unknown} reply
+ * @param {() => import("../../dist/types.js").Plan} [plan]
+ */
+async function section(reply, plan = () => ({ kind: "unknown", confirmed: false })) {
   const calls = [];
   tauri(calls, reply);
-  Object.assign(globalThis.window, { dispatchEvent: () => true, addEventListener() {}, removeEventListener() {} });
+  // The window's listeners, so a test can send it the page's `settings` event, as a save from anywhere does.
+  const heard = {};
+  const addEventListener = (name, run) => {
+    heard[name] ??= [];
+    heard[name].push(run);
+  };
+  Object.assign(globalThis.window, { dispatchEvent: () => true, addEventListener, removeEventListener() {} });
   /** @type {any} */
   const Dialog = class Dialog extends Field {};
   globalThis.HTMLDialogElement = Dialog;
@@ -147,10 +157,11 @@ async function section(reply) {
   /** @type {import("../../dist/types.js").WriterKind} */
   const kind = "claude";
   const settings = { model: "haiku", effort: "", on_open: false, writer: kind };
-  startWriters({ summaries: () => settings, gate() {}, plan: () => ({ kind: "unknown", confirmed: false }), saved() {}, openFilesIn: () => "auto", texts: () => ({ settings: "{}", keymap: null }) });
+  startWriters({ summaries: () => settings, gate() {}, plan, saved() {}, openFilesIn: () => "auto", texts: () => ({ settings: "{}", keymap: null }) });
   const box = new Field("div");
   writersIn(box);
-  return { box, calls, confirm: () => form.onsubmit({ submitter: { value: "confirm" } }), dialog };
+  const fire = (name) => (heard[name] ?? []).forEach((run) => run());
+  return { box, calls, confirm: () => form.onsubmit({ submitter: { value: "confirm" } }), dialog, fire };
 }
 
 test("a writer list that could not be read says so with Try again, and Try again reads it again", async () => {
@@ -208,4 +219,17 @@ test("the plan row says the plan, and that it is detected until confirmed", () =
     [{ kind: "unknown", confirmed: true }, "Plan: not known, confirmed."],
   ];
   for (const [plan, line] of rows) assert.equal(planLine(plan), line);
+});
+
+test("a plan saved from anywhere, as detection writes it in the background, redraws the plan row, so Confirm confirms what it shows", async () => {
+  /** @type {import("../../dist/types.js").Plan} */
+  let plan = { kind: "unknown", confirmed: false };
+  const { box, calls, fire } = await section((command) => (command === "writers" ? list([claude(true)]) : "{}"), () => plan);
+  await later();
+  assert.equal(under(box, "p", "writer-plan-state")?.text, "Plan: not known, not confirmed.");
+  plan = { kind: "max", confirmed: false };
+  fire("settings");
+  assert.equal(under(box, "p", "writer-plan-state")?.text, "Plan: Max, detected, not confirmed.");
+  under(box, "button", "writer-plan-confirm").listeners.click();
+  assert.deepEqual(calls.at(-1), ["set_plan", { kind: "max", expected: "{}" }]);
 });

@@ -792,7 +792,8 @@ fn the_groups_land_in_order_and_each_reviewer_checks_its_groups_purposes_alone()
     // The ended runs are dismissed: their folders held only a copy of the repository.
     assert!(bench.runner.runs(&bench.main()).runs.is_empty());
     // Their cost is still found, by the draft's id on their records: 7 runs at $0.10, in API price while no plan is set
-    // (#1060). Each records the parts its group covered; the zone run and its reviewer cover none.
+    // (#1060). The first writer groups record the parts they covered, so the draft's records sum to its 3 parts (#1056's
+    // estimate per part of a whole draft); its reviewers, the redraft and the zone run record none.
     assert_eq!(
         view.cost.as_ref().map(|cost| cost.text.as_str()),
         Some("$0.70 API price")
@@ -807,10 +808,7 @@ fn the_groups_land_in_order_and_each_reviewer_checks_its_groups_purposes_alone()
     );
     let mut units: Vec<Option<u64>> = records.iter().map(|r| r["units"].as_u64()).collect();
     units.sort_unstable();
-    assert_eq!(
-        units,
-        [None, None, Some(1), Some(1), Some(1), Some(2), Some(2)]
-    );
+    assert_eq!(units, [None, None, None, None, None, Some(1), Some(2)]);
 
     // An edit shows over the writers' text, and is kept.
     let edit = Edit {
@@ -873,8 +871,9 @@ fn a_failed_group_is_kept_apart_and_retried_alone() {
         why.starts_with("The reviewer failed: the launcher") && why.contains("did not start"),
         "{why}"
     );
-    // Each failed group carries what its Retry is estimated to cost, by its parts: with under 3 First map records, from the
-    // trial's $0.034–0.051 a part (#1060). The waiting zone group has none.
+    // Each failed group carries what its Retry is estimated to cost, by its parts: with under 3 First map drafts recorded, from
+    // the trial's $0.034–0.051 a part (#1060). A writer's Retry runs its writer and reviewer again, its parts of a draft; a
+    // reviewer's, half that, the 2 parts costing as 1. The waiting zone group has none.
     let estimates: Vec<Option<&str>> = view
         .groups
         .iter()
@@ -884,7 +883,7 @@ fn a_failed_group_is_kept_apart_and_retried_alone() {
         estimates,
         [
             Some("$0.03–$0.05 API price"),
-            Some("$0.07–$0.10 API price"),
+            Some("$0.03–$0.05 API price"),
             None
         ]
     );

@@ -195,7 +195,9 @@ impl Bench {
     fn settled(&self, key: &str) -> studio_server::micro_worlds::View {
         let deadline = Instant::now() + Duration::from_secs(60);
         loop {
-            let state = self.worlds.state(&self.project(), Some(&self.head()));
+            let state =
+                self.worlds
+                    .state(&self.project(), Some(&self.head()), &self.runner.costs());
             if let Some(view) = state.worlds.get(key)
                 && view.phase != Phase::Building
             {
@@ -333,7 +335,9 @@ fn a_failing_page_is_rewritten_once_with_what_failed() {
         view.cost.map(|cost| cost.text).as_deref(),
         Some("$0.40 API price")
     );
-    let state = bench.worlds.state(&bench.project(), Some(&bench.head()));
+    let state = bench
+        .worlds
+        .state(&bench.project(), Some(&bench.head()), &bench.runner.costs());
     assert!(state.estimate.is_some(), "{state:?}");
 }
 
@@ -377,7 +381,9 @@ fn without_dsh_visual_explore_offers_only_the_prompt_to_copy() {
         bench.runner.runs(&bench.project()).runs.is_empty(),
         "no run starts"
     );
-    let state = bench.worlds.state(&bench.project(), Some(&bench.head()));
+    let state = bench
+        .worlds
+        .state(&bench.project(), Some(&bench.head()), &bench.runner.costs());
     assert!(!state.on && state.worlds.is_empty());
 }
 
@@ -468,7 +474,7 @@ fn a_host_check_plotkeeper_stopped_in_fails_with_why_at_the_next_start() {
     );
     runner.pick_up();
     worlds.pick_up();
-    let state = worlds.state(&bench.project(), Some(&bench.head()));
+    let state = worlds.state(&bench.project(), Some(&bench.head()), &runner.costs());
     let view = &state.worlds["flow:turn"];
     assert_eq!(view.phase, Phase::Failed, "{view:?}");
     assert!(
@@ -490,7 +496,11 @@ fn a_project_whose_path_differs_only_in_punctuation_has_worlds_of_its_own() {
     let at = project.rfind('/').unwrap();
     let other = format!("{}_{}", &project[..at], &project[at + 1..]);
     assert!(
-        bench.worlds.state(&other, None).worlds.is_empty(),
+        bench
+            .worlds
+            .state(&other, None, &bench.runner.costs())
+            .worlds
+            .is_empty(),
         "{other} shows none of {project}'s worlds"
     );
     assert!(bench.worlds.page(&other, "flow:turn").is_err());

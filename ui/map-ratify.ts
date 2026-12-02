@@ -7,7 +7,7 @@ import { failure, hint, invoke, pressable, promptBox, sayAction, text } from "./
 import { currentMap } from "./map.js";
 import { openDrawer } from "./map-drawer.js";
 import { copyOverturn, decideWith, detailLines, evidenceLine, mapCheckLine, noteFor, overturnPrompt, overturnReport, reviewLine, siteDrawer, sitesDrawer, type Overturned } from "./ratify.js";
-import { costLine, spentLine } from "./run-cost.js";
+import { estimateLine, spentLine } from "./run-cost.js";
 import { logStop } from "./stop-rules.js";
 import type { ImportSite, LinkSites, MapReview, RatifyRow } from "./types.js";
 
@@ -228,7 +228,7 @@ export function mapReviewNode(review: MapReview | null, start: () => Promise<unk
       });
     });
     node.append(button);
-    const costs = costLine(review?.estimate, "Costs", "ratify-review-cost", "span");
+    const costs = estimateLine(review?.estimate, "ratify-review-cost", "span");
     if (costs) node.append(costs);
   }
   return node;

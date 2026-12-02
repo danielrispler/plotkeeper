@@ -593,16 +593,18 @@ pub fn map_state(project: String, fetch: bool, app: &Arc<crate::App>) -> Result<
         .and_then(|file| crate::ratify::start(&file, &project, crate::ratify::now()))
         .map(|mine| crate::ratify::pending(&app.changes, repo, &mine))
         .unwrap_or_default();
-    state.runs = app.runner.runs(&project);
+    // The record of runs and the plan, read once for every cost figure the state carries.
+    let costs = app.runner.costs();
+    state.runs = app.runner.runs_with(&project, &costs);
     // A shown map starts the part catch-ups of up to eight fogged Core parts (#396, #450).
     if fetch && let Some(source) = &state.source {
         crate::part_catch_ups::shown(app, &project, &state.user, source);
     }
     state.catch_ups = crate::part_catch_ups::offers(app, &project, &state.user, &state.fog);
     state.pre_flight = crate::pre_flight::current(&project);
-    state.micro_worlds = app.worlds.state(&project, state.commit.as_deref());
-    state.law_patches = app.laws.patches(&project);
-    state.law_estimate = Some(app.runner.costs().estimate(crate::runner::Kind::BackLaw, 1));
+    state.micro_worlds = app.worlds.state(&project, state.commit.as_deref(), &costs);
+    state.law_patches = app.laws.patches(&project, &costs);
+    state.law_estimate = Some(costs.estimate(crate::runner::Kind::BackLaw, 1));
     Ok(state)
 }
 

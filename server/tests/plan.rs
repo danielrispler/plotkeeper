@@ -129,29 +129,40 @@ const TEN_MINUTES: Duration = Duration::from_secs(600);
 const UNSET: &str = "{ // mine\n}";
 
 #[test]
-fn detection_never_writes_over_a_confirmed_plan_nor_reads_for_one() {
-    let confirmed = r#"{ "plan": { "kind": "max", "confirmed": true } }"#;
-    for stream in [
-        fixture("api-key.jsonl"),
-        fixture("subscriber-ultra.jsonl"),
-        max_at(10),
-    ] {
-        let bench = bench(confirmed, &stream, Duration::ZERO);
-        for _ in 0..3 {
-            bench.detector.run_started();
-            bench.detector.run_ended(Some(0.4), true);
-        }
-        let detected = bench.detector.detect_again();
-        assert_eq!(bench.settings(), confirmed);
-        assert_eq!(
-            detected.plan,
+fn detection_never_writes_over_a_confirmed_or_malformed_plan_nor_reads_for_one() {
+    // (`settings.json`, the plan it reads as). A malformed `plan` reads as unknown, and is Daniel's to fix: one detection could
+    // not write over, and one it could.
+    let rows = [
+        (
+            r#"{ "plan": { "kind": "max", "confirmed": true } }"#,
             Plan {
                 kind: PlanKind::Max,
-                confirmed: true
+                confirmed: true,
+            },
+        ),
+        (r#"{ "plan": "max" }"#, Plan::default()),
+        (
+            r#"{ "plan": { "kind": "gold", "confirmed": true } }"#,
+            Plan::default(),
+        ),
+    ];
+    for (settings, plan) in rows {
+        for stream in [
+            fixture("api-key.jsonl"),
+            fixture("subscriber-ultra.jsonl"),
+            max_at(10),
+        ] {
+            let bench = bench(settings, &stream, Duration::ZERO);
+            for _ in 0..3 {
+                bench.detector.run_started(|| true);
+                bench.detector.run_ended(Some(0.4), true);
             }
-        );
-        assert_eq!(detected.settings, None);
-        assert_eq!(bench.calls(), 0, "a confirmed plan needs no reading");
+            let detected = bench.detector.detect_again();
+            assert_eq!(bench.settings(), settings);
+            assert_eq!(detected.plan, plan, "{settings}");
+            assert_eq!(detected.settings, None, "{settings}");
+            assert_eq!(bench.calls(), 0, "{settings} needs no reading");
+        }
     }
 }
 
@@ -165,13 +176,68 @@ impl Harness for NoHarness {
 }
 
 fn runner_in(dir: &Path) -> Arc<Runner> {
-    Runner::new(runner::Config {
+    Runner::new(runner_config(dir))
+}
+
+/// The runner's config in `dir`, with no launcher there.
+fn runner_config(dir: &Path) -> runner::Config {
+    runner::Config {
         data: dir.to_path_buf(),
         runs: dir.join("runs"),
         settings: dir.join("settings.json"),
         launcher: dir.join("no-launcher"),
         harness: Arc::new(NoHarness),
-    })
+    }
+}
+
+/// A harness that builds a command; with no launcher to start it, each run fails as it starts, inside its submit.
+// Unix only: its one test is, as background runs are refused on native Windows (#936).
+#[cfg(unix)]
+struct Builds;
+
+#[cfg(unix)]
+impl Harness for Builds {
+    fn command(&self, _: &runner::Plan) -> Result<HarnessCommand, String> {
+        Ok(HarnessCommand {
+            program: "claude".into(),
+            ..HarnessCommand::default()
+        })
+    }
+}
+
+// Unix only: background runs are refused on native Windows (#936).
+#[cfg(unix)]
+#[test]
+fn a_run_that_ended_before_its_before_reading_opens_no_pair() {
+    let bench = bench(UNSET, &max_at(24), Duration::ZERO);
+    let runner = Runner::new(runner::Config {
+        harness: Arc::new(Builds),
+        ..runner_config(bench.dir.path())
+    });
+    bench.detector.watch(&runner);
+    // The run is queued while none ran, so the runner tells it went busy, but it has ended by then: its launcher is missing.
+    let id = runner
+        .submit(runner::Request {
+            kind: runner::Kind::FirstMap,
+            project: "/p/app".into(),
+            folder: runner.new_folder().unwrap(),
+            prompt: "draft".into(),
+            limits: runner::Limits::of(runner::Kind::FirstMap),
+            units: None,
+            subject: None,
+        })
+        .unwrap();
+    assert_eq!(
+        runner.outcome(&id).map(|o| o.end),
+        Some(runner::End::Failed)
+    );
+    assert!(!runner.busy());
+    // The "before" reading's thread finds the runner idle: it opens no pair, so none waits for an end that came already.
+    let deadline = std::time::Instant::now() + Duration::from_secs(1);
+    while bench.calls() == 0 && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(bench.calls(), 0, "a pair opened with the runner idle");
 }
 
 #[test]
@@ -186,7 +252,7 @@ fn usage_is_read_only_around_runs_once_a_pair_and_on_detect_again_never_on_page_
     assert_eq!(bench.calls(), 0);
 
     // A run starts while none ran: the "before" reading, sent as the trial found it gives its figures.
-    bench.detector.run_started();
+    bench.detector.run_started(|| true);
     assert_eq!(bench.calls(), 1);
     let call = &fake::calls(&bench.claude)[0];
     assert_eq!(
@@ -204,7 +270,7 @@ fn usage_is_read_only_around_runs_once_a_pair_and_on_detect_again_never_on_page_
         Some("1")
     );
     // More runs start and end while the pair is open; none reads.
-    bench.detector.run_started();
+    bench.detector.run_started(|| true);
     bench.detector.run_ended(Some(0.2), false);
     assert_eq!(bench.calls(), 1);
     // The last one ends: the "after" reading.
@@ -212,7 +278,7 @@ fn usage_is_read_only_around_runs_once_a_pair_and_on_detect_again_never_on_page_
     bench.detector.run_ended(Some(0.2), true);
     assert_eq!(bench.calls(), 2);
     // A run within 10 minutes of the pair's start reads nothing.
-    bench.detector.run_started();
+    bench.detector.run_started(|| true);
     bench.detector.run_ended(Some(0.2), true);
     assert_eq!(bench.calls(), 2);
     // Detect again sends one.
@@ -284,7 +350,7 @@ fn detection_writes_what_it_finds_unconfirmed() {
         let bench = bench(UNSET, "", Duration::ZERO);
         for (before, after, cost) in &pairs {
             bench.says(before);
-            bench.detector.run_started();
+            bench.detector.run_started(|| true);
             bench.says(after);
             bench.detector.run_ended(Some(*cost), true);
         }

@@ -470,8 +470,16 @@ pub struct Plan {
 /// `plan` in `settings.json`'s `text`: unknown and not confirmed when it is unset or malformed, as the page reports it
 /// (`ui/settings.ts`).
 pub fn plan_in(text: &str) -> Plan {
+    read_plan(text).unwrap_or_default()
+}
+
+/// `plan` in `settings.json`'s `text`: unknown and not confirmed when it is unset; none when it is set but malformed, which is
+/// Daniel's to fix, so detection leaves it.
+pub fn read_plan(text: &str) -> Option<Plan> {
     let json: serde_json::Value = serde_json::from_str(&plain_json(text)).unwrap_or_default();
-    serde_json::from_value(json["plan"].clone()).unwrap_or_default()
+    json.get("plan").map_or(Some(Plan::default()), |plan| {
+        serde_json::from_value(plan.clone()).ok()
+    })
 }
 
 /// Saves Daniel's plan (spec #1056, "The plan"): Change writes his pick, Confirm the detected kind, each as `plan` with
@@ -484,15 +492,7 @@ pub fn save_plan(
     let _one_at_a_time = WRITING
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    save_plan_in(&settings, expected.as_deref(), kind)
-}
-
-fn save_plan_in(
-    settings: &Path,
-    expected: Option<&str>,
-    kind: crate::run_cost::PlanKind,
-) -> Result<String, String> {
-    write_plan(settings, expected, kind, true)
+    write_plan(&settings, expected.as_deref(), kind, true)
 }
 
 /// `plan` as `{ kind, confirmed }`, one key at a time, as `edit_text` writes only plain values.
@@ -518,8 +518,8 @@ fn write_plan(
 }
 
 /// Detection's write (`plan.rs`): the plan it found, as `plan` with `confirmed: false`, in the `settings.json` at `settings`,
-/// under the one lock of the page's writes. Never over a confirmed plan, and nothing when the file already names what it found:
-/// then none. Otherwise the new text.
+/// under the one lock of the page's writes. Never over a confirmed or malformed plan, and nothing when the file already names
+/// what it found: then none. Otherwise the new text.
 pub fn detected_plan_in(
     settings: &Path,
     kind: crate::run_cost::PlanKind,
@@ -532,7 +532,9 @@ pub fn detected_plan_in(
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(e.to_string()),
     };
-    let plan = plan_in(&text);
+    let Some(plan) = read_plan(&text) else {
+        return Ok(None);
+    };
     if plan.confirmed || plan.kind == kind {
         return Ok(None);
     }

@@ -241,7 +241,7 @@ impl Bench {
         loop {
             let patch = self
                 .laws
-                .patches(&self.project)
+                .patches(&self.project, &self.runner.costs())
                 .into_iter()
                 .find(|p| p.id == id);
             if let Some(patch) = patch.filter(|p| p.state != PatchState::Proving) {
@@ -521,7 +521,12 @@ fn discard_deletes_the_patch() {
     let id = bench.start();
     assert_eq!(bench.settled(&id).state, PatchState::Proven);
     bench.laws.discard(&bench.project, &id).unwrap();
-    assert!(bench.laws.patches(&bench.project).is_empty());
+    assert!(
+        bench
+            .laws
+            .patches(&bench.project, &bench.runner.costs())
+            .is_empty()
+    );
     assert!(
         !bench
             .dir
@@ -672,7 +677,7 @@ fn open_draft_pr_pushes_a_branch_from_the_default_one_and_opens_a_draft_in_a_tem
     // The patch says its PR, and the law change is accepted in ratify, so it is not offered again as unratified.
     let patch = bench
         .laws
-        .patches(&bench.project)
+        .patches(&bench.project, &bench.runner.costs())
         .into_iter()
         .find(|p| p.id == id)
         .unwrap();
@@ -709,7 +714,7 @@ fn a_patch_a_later_commit_made_stale_is_out_of_date() {
     );
     let patch = bench
         .laws
-        .patches(&bench.project)
+        .patches(&bench.project, &bench.runner.costs())
         .into_iter()
         .find(|p| p.id == id)
         .unwrap();
@@ -736,14 +741,19 @@ fn a_patch_a_later_commit_made_stale_is_out_of_date() {
     assert_eq!(tree(&bench.repo), files);
     // Discard still deletes it.
     bench.laws.discard(&bench.project, &id).unwrap();
-    assert!(bench.laws.patches(&bench.project).is_empty());
+    assert!(
+        bench
+            .laws
+            .patches(&bench.project, &bench.runner.costs())
+            .is_empty()
+    );
 }
 
 /// Run `id`'s patch, as the map shows it.
 fn patch_of(bench: &Bench, id: &str) -> back_a_law::LawPatch {
     bench
         .laws
-        .patches(&bench.project)
+        .patches(&bench.project, &bench.runner.costs())
         .into_iter()
         .find(|p| p.id == id)
         .unwrap()
@@ -850,7 +860,7 @@ impl Bench {
         let deadline = Instant::now() + Duration::from_secs(60);
         while !self
             .laws
-            .patches(&self.project)
+            .patches(&self.project, &self.runner.costs())
             .iter()
             .any(|p| p.id == id && p.state == PatchState::Proving)
         {
@@ -884,7 +894,7 @@ fn a_proof_plotkeeper_stopped_in_is_rejected_at_the_next_start_not_lost() {
     let root = bench.dir.path().canonicalize().unwrap();
     let (_runner, laws, _changes) = start_plotkeeper(&root, DONE);
     let patch = laws
-        .patches(&bench.project)
+        .patches(&bench.project, &bench.runner.costs())
         .into_iter()
         .find(|p| p.id == id);
     let patch = patch.expect("the patch is still shown");
