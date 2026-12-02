@@ -1562,7 +1562,8 @@ fn a_rounds_job_runs_before_its_turns_summary_and_while_a_summary_on_open_waits(
 type Check = fn(&Round);
 
 /// The verbatim check's cases: what the writer replies, what holds of the stored round, and whether its line is logged.
-fn verbatim_cases() -> [(&'static str, String, Check, bool); 7] {
+#[allow(clippy::too_many_lines, reason = "a table of cases, one per row")]
+fn verbatim_cases() -> [(&'static str, String, Check, bool); 9] {
     let q7 = |recommendation: &str, extra: Option<Value>| {
         let mut options = vec![
             json!({"name": "Summaries writer", "hint": "one switch", "quote": "(a) the summaries writer"}),
@@ -1574,6 +1575,12 @@ fn verbatim_cases() -> [(&'static str, String, Check, bool); 7] {
     };
     let q6 = |question: &str| json!({"label": "Q6", "ask": question, "recommendation": null, "options": []});
     let as_written = "Where do rounds live?";
+    // Spec #1054: the part of the reply a question builds on.
+    let with_context = |context: &str| {
+        let mut q6 = q6(as_written);
+        q6["context"] = json!(context);
+        q6
+    };
     let recommended = "Recommended: (a), so one switch turns both off.";
     [
         (
@@ -1624,6 +1631,28 @@ fn verbatim_cases() -> [(&'static str, String, Check, bool); 7] {
             json!({"questions": [q6("**Q6 - Where do rounds live?** Which do you pick?"), q7(recommended, None)]})
                 .to_string(),
             |round| {
+                assert!(round.questions.iter().all(|q| !q.terminal));
+                assert!(round.accept_all);
+            },
+            true,
+        ),
+        (
+            "a context quoted from the reply is kept",
+            json!({"questions": [with_context("The boundary is in."), q7(recommended, None)]}).to_string(),
+            |round| {
+                let kept: Vec<_> = round.questions.iter().map(|q| q.context.as_str()).collect();
+                assert_eq!(kept, ["The boundary is in.", ""]);
+                assert!(round.questions.iter().all(|q| !q.terminal));
+                assert!(round.accept_all);
+            },
+            true,
+        ),
+        (
+            "a made-up context is dropped and its question stays checked",
+            json!({"questions": [with_context("We agreed to ship it on Friday."), q7(recommended, None)]})
+                .to_string(),
+            |round| {
+                assert_eq!(round.questions[0].context, "");
                 assert!(round.questions.iter().all(|q| !q.terminal));
                 assert!(round.accept_all);
             },
@@ -1840,6 +1869,7 @@ struct PromptCase {
 }
 
 /// The cases of `the_next_prompt_records_how_the_open_round_was_answered`.
+#[allow(clippy::too_many_lines, reason = "a table of cases, one per row")]
 fn prompt_cases() -> Vec<PromptCase> {
     let own = |text: &str| Pick::Own { text: text.into() };
     let rules = |case, copied, prompt: &str, picks| PromptCase {
@@ -1921,6 +1951,26 @@ fn prompt_cases() -> Vec<PromptCase> {
                 vec![Pick::Recommended; 4],
             )
         },
+        // Ticket #1054: a follow-up that asks for a recommendation is not Daniel's answer, so the round stays open and his
+        // first prompt after it answers it (`follow_up_cases`).
+        PromptCase {
+            status: RoundStatus::Open,
+            ..rules(
+                "a follow-up asking for a recommendation",
+                false,
+                "What do you recommend for Q7?",
+                Vec::new(),
+            )
+        },
+        PromptCase {
+            status: RoundStatus::Open,
+            ..rules(
+                "a follow-up asking for a recommendation, sent by Herdr",
+                false,
+                "<hc from=\"t12\">What do you recommend for Q7?</hc>",
+                Vec::new(),
+            )
+        },
         // A prompt queued during the wake-up's turn is read by the next turn, so it answers the round, and the questions
         // the wake-up's turn added, whichever comes first: that turn or the wake-up's turn's round job.
         PromptCase {
@@ -1995,10 +2045,43 @@ fn the_next_prompt_records_how_the_open_round_was_answered() {
         };
         assert_eq!(
             round.answer,
-            (!row.prompt.is_empty()).then_some(answer),
+            (row.status != RoundStatus::Open).then_some(answer),
             "{case}"
         );
     }
+}
+
+/// Ticket #1054: the prompt that asks for a recommendation names its question by the agent's label, else its title, else its
+/// position; a prompt after it still answers the round.
+#[test]
+fn a_follow_up_names_its_question_and_leaves_the_round_open_for_the_answer() {
+    let mut day = Day::new();
+    let mut round = day.mixed();
+    let ask = |round: &Round, at| round.follow_up(at);
+    assert_eq!(
+        ask(&round, 1).as_deref(),
+        Ok("What do you recommend for Q7?")
+    );
+    round.questions[1].label = None;
+    round.questions[1].title = " Which writer ".into();
+    assert_eq!(
+        ask(&round, 1).as_deref(),
+        Ok("What do you recommend for Which writer?")
+    );
+    round.questions[1].title.clear();
+    assert_eq!(
+        ask(&round, 1).as_deref(),
+        Ok("What do you recommend for question 2?")
+    );
+    assert_eq!(ask(&round, 9), Err("No such question".into()));
+
+    let follow_up = day.rounds().pop().unwrap().follow_up(1).unwrap();
+    day.prompt(&follow_up);
+    assert_eq!(day.rounds().pop().unwrap().status, RoundStatus::Open);
+    day.prompt("go with your recommendations");
+    let round = day.rounds().pop().unwrap();
+    assert_eq!(round.status, RoundStatus::Answered);
+    assert_eq!(round.answer.unwrap().picks, vec![Pick::Recommended; 4]);
 }
 
 /// Spec #967, H1: Send records the round by the form the moment `hc send` succeeds, and the sent prompt that follows

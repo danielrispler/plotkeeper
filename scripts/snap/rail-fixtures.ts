@@ -460,7 +460,7 @@ const seen = (fixture: ReturnType<typeof build>) => {
 // title comes from the server's `gh`; one round of the session's was answered on the page.
 const issueTitles = { __by: "issue", values: { 56: { title: "Studio: row controls, a fold toggle and a delete on each row", url: "https://github.com/danielrispler/plotkeeper/issues/56" } } };
 // The writer's own words, which a round stored before spec #998 has empty.
-const unwritten = { title: "", kind: "", dilemma: "", example: "", why: "", added: false };
+const unwritten = { context: "", title: "", kind: "", dilemma: "", example: "", why: "", added: false };
 const answeredRound: Round = {
   session_id: "s1", turn: "s1@1", added_at: Date.now() - 100 * MIN, accept_all: true, copied: null, copied_form: null, status: "answered", joined: false,
   questions: [

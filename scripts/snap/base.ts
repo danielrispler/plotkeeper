@@ -114,6 +114,7 @@ export const base = {
   rounds: [],
   round_reply: "",
   round_copied: "",
+  round_follow_up: "What do you recommend for Q7?",
   plan_files: { root: "/w/plotkeeper", files: [] },
   settings_files: { settings: null, keymap: null },
   subagent_log: null,
