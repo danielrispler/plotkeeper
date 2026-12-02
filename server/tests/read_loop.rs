@@ -1,6 +1,6 @@
 //! The read loop over a recorded log into a fake sink (danielrispler/plotkeeper#324): what it sends, when it sends it again,
 //! and where its focus input comes from; where a start resumes the day files from, and how the loop reads them live
-//! (spec #1072).
+//! (spec #1072), and how the first start moves the old `events.jsonl` into them.
 
 mod isolated_home;
 use std::{
@@ -11,7 +11,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
 };
-use studio_server::{App, Follower, Notice, Sink, tell};
+use studio_server::{App, Follower, Notice, Sink, hook_copies, migrate, tell};
 use studio_understanding::{CardStore, Effects, FakeWriter, RiskNotes};
 
 const LOG: &str = include_str!("../../core/tests/fixtures/two-sessions.jsonl");
@@ -189,6 +189,7 @@ fn a_due_notice_goes_to_the_page_as_an_event_only_while_it_is_unfocused() {
 
 const MIDNIGHT: u64 = 1_796_169_600_000; // 2026-12-02T00:00:00Z
 const DAY_MS: u64 = 24 * 60 * 60 * 1000;
+const HOUR: u64 = 60 * 60 * 1000;
 
 /// A prompt line of session `session`, its prompt `prompt`, at `ms`.
 fn prompt(session: &str, prompt: &str, ms: u64) -> String {
@@ -208,13 +209,53 @@ fn append(file: &Path, text: &str) {
     file.write_all(text.as_bytes()).unwrap();
 }
 
-/// The ids of the sessions the core holds, sorted.
-fn sessions(app: &App) -> Vec<String> {
-    let mut ids: Vec<String> = (app.core().sessions().iter())
-        .map(|s| s.agent.id.clone())
+/// Each session's turns, sessions by id, each turn `session/prompt`.
+fn turns(app: &App) -> Vec<String> {
+    let core = app.core();
+    let mut sessions = core.sessions();
+    sessions.sort_by(|a, b| a.agent.id.cmp(&b.agent.id));
+    let turns = (sessions.iter())
+        .flat_map(|s| (s.turns.iter()).map(|t| format!("{}/{}", s.agent.id, t.prompt)))
         .collect();
-    ids.sort();
-    ids
+    drop(core);
+    turns
+}
+
+/// A line of the log from before the day files: a prompt of session `s`, `prompt` also its id, at `ms` when it is
+/// dated, and with a `bashEditDiff` the trim leaves out.
+fn old_line(prompt: &str, ms: Option<u64>) -> String {
+    let mut line = serde_json::json!({
+        "session_id": "s", "prompt_id": prompt, "cwd": "/nowhere", "hook_event_name": "UserPromptSubmit",
+        "prompt": prompt, "tool_response": { "bashEditDiff": "-a\n+b" },
+    });
+    if let Some(ms) = ms {
+        line["studio_received_ms"] = ms.into();
+    }
+    format!("{line}\n")
+}
+
+/// Every file in the log's folder, in read order, with its lines' prompts; a file there that is no day file fails.
+fn day_prompts(log: &Path) -> Vec<(String, Vec<String>)> {
+    let all = std::fs::read_dir(log).map_or(0, Iterator::count);
+    let files = studio_hook::day_files(log).unwrap();
+    assert_eq!(files.len(), all, "a file that is no day file in {log:?}");
+    (files.iter())
+        .map(|file| {
+            let text = std::fs::read_to_string(file).unwrap();
+            let prompts = (text.lines())
+                .map(|l| {
+                    serde_json::from_str::<serde_json::Value>(l).unwrap()["prompt"]
+                        .as_str()
+                        .unwrap()
+                        .to_owned()
+                })
+                .collect();
+            (
+                file.file_name().unwrap().to_string_lossy().into_owned(),
+                prompts,
+            )
+        })
+        .collect()
 }
 
 /// How the log changes between two starts.
@@ -231,94 +272,334 @@ enum Change {
     OldFormat,
 }
 
-/// A start takes the state the start before it saved when its day file is there to its position, and reads on from
-/// there, never from byte 0; a prune that deleted an older day changes nothing of that (the slow restarts, spec #1072).
-/// A state whose day file is gone or shorter, or of the old format, is refused and the log is read in full.
+/// What the data folder holds before a start.
+enum Before<'a> {
+    /// The state a start before saved, the log changed since.
+    Saved(Change),
+    /// The log from before the day files, `events.jsonl`, with its lines' prompts and times, a time missing on an undated
+    /// line, and that time's state and archive.
+    OldLog(&'a [(&'a str, Option<u64>)]),
+    /// A migration stopped in its second step: `events/legacy.jsonl` holds these lines, the first day's migrated part its
+    /// first line, untrimmed, and the last day's live file `live`, which a hook appended after the first step. While the
+    /// start runs, a hook holds the log's lock and appends `late`.
+    Stopped(&'a [(&'a str, u64)]),
+    /// The old log, `plotkeeper-answer` missing beside plotkeeper.
+    OldHooks,
+}
+
+/// What a start does.
+enum Then<'a> {
+    /// Reads these turns, each `session/prompt`.
+    Reads(&'a [&'a str]),
+    /// Moves the old log into these day files, each with its lines' prompts, trimmed, deletes `events.jsonl`, the state
+    /// and the archive, says so in one line, and reads these turns.
+    Migrates(&'a [(&'a str, &'a [&'a str])], &'a [&'a str]),
+    /// Stops before the migration, naming the missing binary, with `events.jsonl` untouched.
+    Stops,
+}
+
+/// A start runs the migration, when the old log is there, and then takes the state the start before it saved when its
+/// day file is there to its position, and reads on from there, never from byte 0; a prune that deleted an older day
+/// changes nothing of that (the slow restarts, spec #1072). A state whose day file is gone or shorter, or of the old
+/// format, is refused and the log is read in full. The migration moves the old log into migrated parts by its lines'
+/// days, trimmed, takes the lock only to set the old log aside, so a hook holding it never stops it, finishes one that
+/// stopped midway, and does not run while the hooks' copies are not this build's.
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one row per case: the table reads as one"
+)]
 fn a_start_resumes_from_the_saved_state_when_its_day_file_holds_its_position() {
+    use Before::{OldHooks, OldLog, Saved, Stopped};
+    use Then::{Migrates, Reads, Stops};
     let first_start = MIDNIGHT - 12 * DAY_MS + DAY_MS / 2; // 2026-11-20T12:00Z
     let after_prune = MIDNIGHT + 3 * DAY_MS + DAY_MS / 2; // 2026-12-05T12:00Z
+    let today = MIDNIGHT + DAY_MS / 2; // 2026-12-02T12:00Z
+    let (nov30, dec1, dec2) = (MIDNIGHT - 2 * DAY_MS, MIDNIGHT - DAY_MS, MIDNIGHT);
     let cases = [
         (
             "a plain start resumes",
-            Change::EmptyFirst,
+            Saved(Change::EmptyFirst),
             first_start,
-            &["kept", "new", "old"][..],
+            Reads(&["kept/p1", "new/p1", "old/p1"]),
         ),
         (
             "a start after a prune resumes",
-            Change::AppendNew,
+            Saved(Change::AppendNew),
             after_prune,
-            &["kept", "new", "old"],
+            Reads(&["kept/p1", "new/p1", "old/p1"]),
         ),
         (
             "a shorter day file is refused",
-            Change::ShortenSecond,
+            Saved(Change::ShortenSecond),
             first_start,
-            &["new", "old"],
+            Reads(&["new/p1", "old/p1"]),
         ),
         (
             "a deleted day file is refused",
-            Change::DeleteSecond,
+            Saved(Change::DeleteSecond),
             first_start,
-            &["new", "old"],
+            Reads(&["new/p1", "old/p1"]),
         ),
         (
             "the old format is ignored",
-            Change::OldFormat,
+            Saved(Change::OldFormat),
             first_start,
-            &["kept", "new"],
+            Reads(&["kept/p1", "new/p1"]),
         ),
+        (
+            "the old log of three days moves into three migrated parts",
+            OldLog(&[
+                ("p1", Some(nov30 + HOUR)),
+                ("p2", Some(dec1 + HOUR)),
+                ("p3", Some(dec1 + 2 * HOUR)),
+                ("p4", Some(dec2 + HOUR)),
+            ]),
+            today,
+            Migrates(
+                &[
+                    ("2026-11-30.migrated.jsonl", &["p1"]),
+                    ("2026-12-01.migrated.jsonl", &["p2", "p3"]),
+                    ("2026-12-02.migrated.jsonl", &["p4"]),
+                ],
+                &["s/p1", "s/p2", "s/p3", "s/p4"],
+            ),
+        ),
+        (
+            "an undated line goes with the line before, a leading one with the first dated",
+            OldLog(&[
+                ("p1", None),
+                ("p2", Some(nov30 + HOUR)),
+                ("p3", None),
+                ("p4", Some(dec1 + HOUR)),
+                ("p5", None),
+            ]),
+            today,
+            Migrates(
+                &[
+                    ("2026-11-30.migrated.jsonl", &["p1", "p2", "p3"]),
+                    ("2026-12-01.migrated.jsonl", &["p4", "p5"]),
+                ],
+                &["s/p1", "s/p2", "s/p3", "s/p4", "s/p5"],
+            ),
+        ),
+        (
+            "an old log with no dated line goes to today",
+            OldLog(&[("p1", None), ("p2", None)]),
+            today,
+            Migrates(
+                &[("2026-12-02.migrated.jsonl", &["p1", "p2"])],
+                &["s/p1", "s/p2"],
+            ),
+        ),
+        (
+            "a migration stopped midway finishes, a hook's lines read after it",
+            Stopped(&[
+                ("p1", nov30 + HOUR),
+                ("p2", dec1 + HOUR),
+                ("p3", dec2 + HOUR),
+            ]),
+            today,
+            Migrates(
+                &[
+                    ("2026-11-30.migrated.jsonl", &["p1"]),
+                    ("2026-12-01.migrated.jsonl", &["p2"]),
+                    ("2026-12-02.migrated.jsonl", &["p3"]),
+                    ("2026-12-02.jsonl", &["live", "late"]),
+                ],
+                &["s/p1", "s/p2", "s/p3", "s/live", "s/late"],
+            ),
+        ),
+        ("old hooks stop the migration", OldHooks, today, Stops),
     ];
-    for (name, change, second_start, expected) in cases {
-        let dir = tempfile::tempdir().unwrap();
-        let log = dir.path().join("events");
-        std::fs::create_dir_all(&log).unwrap();
-        let (first, second) = (log.join("2026-11-01.jsonl"), log.join("2026-11-20.jsonl"));
-        append(&first, &prompt("old", "p1", MIDNIGHT - 31 * DAY_MS));
-        append(&second, &prompt("kept", "p1", MIDNIGHT - 12 * DAY_MS));
-        let state = studio_hook::state_file(&log);
-        {
-            let (app, _sink) = app(&log);
-            Follower::start_at(&app, &log, first_start).pass();
-            let began = std::time::Instant::now();
-            while !state.exists() {
-                assert!(
-                    began.elapsed() < std::time::Duration::from_secs(10),
-                    "{name}: no state saved"
-                );
-                std::thread::sleep(std::time::Duration::from_millis(10));
-            }
-            // Its write is atomic, so the file is whole once it is there.
-        }
-        let new = prompt("new", "p1", MIDNIGHT - 11 * DAY_MS);
-        match change {
-            Change::EmptyFirst => {
-                std::fs::write(&first, "").unwrap();
-                append(&second, &new);
-            }
-            Change::AppendNew => append(&second, &new),
-            // Its line is one byte shorter than `kept`'s.
-            Change::ShortenSecond => std::fs::write(&second, &new).unwrap(),
-            Change::DeleteSecond => {
-                std::fs::remove_file(&second).unwrap();
-                append(&log.join("2026-11-21.jsonl"), &new);
-            }
-            Change::OldFormat => {
-                std::fs::write(&first, "").unwrap();
-                append(&second, &new);
-                let saved = std::fs::read(&state).unwrap();
-                let body = &saved[saved.iter().position(|b| *b == b'\n').unwrap()..];
-                std::fs::write(&state, [b"studio-state 14".as_slice(), body].concat()).unwrap();
-            }
-        }
+    for (name, before, now, then) in cases {
+        start(name, &before, now, then);
+    }
+}
 
-        let (app, _sink) = app(&log);
-        Follower::start_at(&app, &log, second_start).pass();
+/// A start of `name` at `now`, in Unix milliseconds, on a data folder that holds `before`, and what it does, `then`.
+fn start(name: &str, before: &Before, now: u64, then: Then) {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("events");
+    let (old, state) = (studio_hook::old_log(&log), studio_hook::state_file(&log));
+    let archive = dir.path().join("events-archive.jsonl");
+    let (copies, held) = make(dir.path(), before);
+    let old_text = std::fs::read(&old).ok();
 
-        assert_eq!(sessions(&app), expected, "{name}");
-        if second_start == after_prune {
-            assert!(!first.exists(), "{name}: the prune deleted the old day");
+    let migrating = {
+        let log = log.clone();
+        std::thread::spawn(move || {
+            let mut said = Vec::new();
+            let done = migrate::migrate(&log, copies, now, &mut said);
+            (done, String::from_utf8(said).unwrap())
+        })
+    };
+    if held.is_some() {
+        append(
+            &log.join("2026-12-02.jsonl"),
+            &prompt("s", "late", MIDNIGHT + 3 * HOUR),
+        );
+    }
+    // A hook waits 1 s for the lock at most.
+    let began = std::time::Instant::now();
+    while !migrating.is_finished() && began.elapsed() < std::time::Duration::from_secs(1) {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let finished = migrating.is_finished();
+    drop(held);
+    assert!(finished, "{name}: the migration waited on a hook's lock");
+    let (done, said) = migrating.join().unwrap();
+
+    let reads = match then {
+        Then::Stops => {
+            let line = done.unwrap_err();
+            assert!(
+                line.contains(studio_hook::HOOK_BINARIES[1]),
+                "{name}: {line}"
+            );
+            assert_eq!(
+                std::fs::read(&old).ok(),
+                old_text,
+                "{name}: events.jsonl touched"
+            );
+            assert_eq!(day_prompts(&log), [], "{name}");
+            return;
+        }
+        Then::Reads(reads) => {
+            done.unwrap();
+            assert_eq!(said, "", "{name}");
+            reads
+        }
+        Then::Migrates(files, reads) => {
+            done.unwrap();
+            assert_eq!(said.lines().count(), 1, "{name}: {said}");
+            let expected: Vec<(String, Vec<String>)> = (files.iter())
+                .map(|(f, p)| (f.to_string(), p.iter().map(ToString::to_string).collect()))
+                .collect();
+            assert_eq!(day_prompts(&log), expected, "{name}");
+            for file in studio_hook::day_files(&log).unwrap() {
+                let text = std::fs::read_to_string(&file).unwrap();
+                assert!(!text.contains("bashEditDiff"), "{name}: {file:?} untrimmed");
+            }
+            for gone in [&old, &state, &archive] {
+                assert!(!gone.exists(), "{name}: {gone:?} is still there");
+            }
+            reads
+        }
+    };
+
+    let (app, _sink) = app(&log);
+    Follower::start_at(&app, &log, now).pass();
+
+    assert_eq!(turns(&app), reads, "{name}");
+    if matches!(before, Before::Saved(Change::AppendNew)) {
+        assert!(
+            !log.join("2026-11-01.jsonl").exists(),
+            "{name}: the prune deleted the old day"
+        );
+    }
+}
+
+/// Makes the data folder `data` hold `before`; returns what the start knows of the hooks' copies, and the lock a hook
+/// holds while the start runs, if one does.
+fn make(data: &Path, before: &Before) -> (Result<(), String>, Option<std::fs::File>) {
+    let log = data.join("events");
+    match before {
+        Before::Saved(change) => saved(&log, change),
+        Before::OldLog(lines) => old_log(&log, lines),
+        Before::OldHooks => {
+            old_log(&log, &[("p1", Some(MIDNIGHT + HOUR))]);
+            let beside = data.join("beside");
+            std::fs::create_dir_all(&beside).unwrap();
+            std::fs::write(beside.join(studio_hook::HOOK_BINARIES[0]), "hook").unwrap();
+            let done = hook_copies::refresh(&beside, &data.join("bin")).unwrap();
+            return (
+                hook_copies::missing(&done, &beside).map_or(Ok(()), Err),
+                None,
+            );
+        }
+        Before::Stopped(lines) => {
+            std::fs::create_dir_all(&log).unwrap();
+            let text = lines.iter().map(|(p, ms)| old_line(p, Some(*ms)));
+            std::fs::write(log.join("legacy.jsonl"), text.collect::<String>()).unwrap();
+            let (first, ms) = lines[0];
+            std::fs::write(
+                log.join("2026-11-30.migrated.jsonl"),
+                old_line(first, Some(ms)),
+            )
+            .unwrap();
+            append(
+                &log.join("2026-12-02.jsonl"),
+                &prompt("s", "live", MIDNIGHT + 2 * HOUR),
+            );
+            // The lock alone, as a hook holds it.
+            let lock = std::fs::File::options()
+                .read(true)
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .open(studio_hook::lock_file(&log))
+                .unwrap();
+            lock.lock().unwrap();
+            return (Ok(()), Some(lock));
+        }
+    }
+    (Ok(()), None)
+}
+
+/// The log from before the day files beside `log`, `events.jsonl`, of `lines`, with a state and an archive of its time.
+fn old_log(log: &Path, lines: &[(&str, Option<u64>)]) {
+    let text: String = lines.iter().map(|(p, ms)| old_line(p, *ms)).collect();
+    std::fs::write(studio_hook::old_log(log), text).unwrap();
+    std::fs::write(studio_hook::state_file(log), "studio-state 14\n{}").unwrap();
+    std::fs::write(
+        log.with_file_name("events-archive.jsonl"),
+        old_line("archived", Some(MIDNIGHT - 2 * DAY_MS)),
+    )
+    .unwrap();
+}
+
+/// A log in `log` of two day files, `old` in 2026-11-01's and `kept` in 2026-11-20's, read by a start that saved its
+/// state, and then changed by `change`.
+fn saved(log: &Path, change: &Change) {
+    let first_start = MIDNIGHT - 12 * DAY_MS + DAY_MS / 2;
+    std::fs::create_dir_all(log).unwrap();
+    let (first, second) = (log.join("2026-11-01.jsonl"), log.join("2026-11-20.jsonl"));
+    append(&first, &prompt("old", "p1", MIDNIGHT - 31 * DAY_MS));
+    append(&second, &prompt("kept", "p1", MIDNIGHT - 12 * DAY_MS));
+    let state = studio_hook::state_file(log);
+    {
+        let (app, _sink) = app(log);
+        Follower::start_at(&app, log, first_start).pass();
+        let began = std::time::Instant::now();
+        while !state.exists() {
+            assert!(
+                began.elapsed() < std::time::Duration::from_secs(10),
+                "no state saved"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        // Its write is atomic, so the file is whole once it is there.
+    }
+    let new = prompt("new", "p1", MIDNIGHT - 11 * DAY_MS);
+    match change {
+        Change::EmptyFirst => {
+            std::fs::write(&first, "").unwrap();
+            append(&second, &new);
+        }
+        Change::AppendNew => append(&second, &new),
+        // Its line is one byte shorter than `kept`'s.
+        Change::ShortenSecond => std::fs::write(&second, &new).unwrap(),
+        Change::DeleteSecond => {
+            std::fs::remove_file(&second).unwrap();
+            append(&log.join("2026-11-21.jsonl"), &new);
+        }
+        Change::OldFormat => {
+            std::fs::write(&first, "").unwrap();
+            append(&second, &new);
+            let saved = std::fs::read(&state).unwrap();
+            let body = &saved[saved.iter().position(|b| *b == b'\n').unwrap()..];
+            std::fs::write(&state, [b"studio-state 14".as_slice(), body].concat()).unwrap();
         }
     }
 }

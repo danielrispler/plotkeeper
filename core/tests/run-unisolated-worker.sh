@@ -105,7 +105,7 @@ PROMPT
 
 echo "Session $session with Claude Code $(claude --version)"
 cd "$studio"
-python3 - "$data/events.jsonl" "$session" "$repo" "$worktree" <<'PY'
+python3 - "$data/events" "$session" "$repo" "$worktree" <<'PY'
 import json, subprocess, sys, time
 
 log, session, repo, worktree = sys.argv[1:]
@@ -123,16 +123,18 @@ def shown(event):
 def read_events():
     events = []
     try:
-        with open(log) as f:
-            for line in f:
-                if session not in line:
-                    continue
-                try:
-                    event = json.loads(line)
-                except ValueError:
-                    continue
-                if event.get("session_id") == session:
-                    events.append(event)
+        # The day files in read order, from the one function that lists them; the script runs from the checkout.
+        lines = subprocess.run(["cargo", "run", "-q", "-p", "studio-hook", "--example", "day_lines", "--", log],
+                               capture_output=True, text=True, errors="replace").stdout.splitlines()
+        for line in lines:
+            if session not in line:
+                continue
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            if event.get("session_id") == session:
+                events.append(event)
     except OSError:
         pass
     return events

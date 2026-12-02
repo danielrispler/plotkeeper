@@ -203,3 +203,53 @@ fn an_agy_version_equal_to_the_fixtures_gives_no_notice_and_a_different_one_give
     let kept = fs::read_to_string(data.path().join("agy-versions.txt")).unwrap();
     assert_eq!(kept, format!("{} 1.5.9\n{NOW} 1.6.0\n", NOW - DAY));
 }
+
+#[test]
+fn weekly_reads_a_data_folder_of_day_files_in_order_like_one_file() {
+    let home = tempfile::tempdir().unwrap();
+    let log = studio_hook::event_log(home.path());
+    fs::create_dir_all(&log).unwrap();
+    let now = studio_understanding::millis();
+    let at = |days: u64| {
+        let tasks = json!([
+            { "id": "bx7k2", "status": "running", "type": "shell" },
+            { "id": "by8m3", "status": "running", "type": "shell" },
+        ]);
+        let prompt = |id: &str| format!("<task-ref>{id}</task-ref>");
+        let base = json!({
+            "session_id": "5b9e3d71-0c2a-4f8e-b6d4-8a1c3e5f7092",
+            "cwd": "/Users/danielrispler/work/Falinks",
+            "studio_received_ms": now - days * DAY,
+        });
+        let with = |fields: serde_json::Value| {
+            let mut event = base.clone();
+            event
+                .as_object_mut()
+                .unwrap()
+                .extend(fields.as_object().unwrap().clone());
+            event.to_string() + "\n"
+        };
+        (
+            with(json!({ "hook_event_name": "Stop", "background_tasks": tasks })),
+            with(json!({ "hook_event_name": "UserPromptSubmit", "prompt": prompt("bx7k2") })),
+            with(json!({ "hook_event_name": "UserPromptSubmit", "prompt": prompt("by8m3") })),
+        )
+    };
+    // The task starts in a day's migrated part, and its wake-ups come in that day's live file and the next day's.
+    fs::write(log.join("2025-01-01.migrated.jsonl"), at(3).0).unwrap();
+    fs::write(log.join("2025-01-01.jsonl"), at(2).1).unwrap();
+    fs::write(log.join("2025-01-02.jsonl"), at(1).2).unwrap();
+
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_weekly"))
+        .env("HOME", home.path())
+        .env("USERPROFILE", home.path())
+        .env_remove("XDG_DATA_HOME")
+        .output()
+        .unwrap();
+
+    assert!(out.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "unrecognised wake-ups: 2\ndropped events: 0\n"
+    );
+}

@@ -148,6 +148,17 @@ pub fn day_files(log: &Path) -> io::Result<Vec<PathBuf>> {
     Ok(files.into_iter().map(|(_, file)| file).collect())
 }
 
+/// The lines of the event log `log`'s day files, in `day_files`' order, for a tool that reads the whole log by path. A
+/// file that cannot be read gives no lines; a line that is not UTF-8 is read lossily.
+pub fn day_lines(log: &Path) -> io::Result<Vec<String>> {
+    let mut lines = Vec::new();
+    for file in day_files(log)? {
+        let Ok(bytes) = fs::read(&file) else { continue };
+        lines.extend(String::from_utf8_lossy(&bytes).lines().map(str::to_owned));
+    }
+    Ok(lines)
+}
+
 /// How long the hook waits for the log's lock before it drops the event (#43, decision 11).
 pub const PATIENCE: Duration = Duration::from_secs(5);
 
@@ -346,6 +357,77 @@ pub fn prune(log: &Path, now: u64) -> io::Result<Vec<PathBuf>> {
         }
     }
     Ok(deleted)
+}
+
+/// The log from before the day files beside the log `log`: one file, `events.jsonl`, that the migration moves into the
+/// day files (spec #1072, "The migration").
+pub fn old_log(log: &Path) -> PathBuf {
+    log.with_file_name("events.jsonl")
+}
+
+/// The old log once the migration set it aside in the log's folder `log`, where no writer appends to it and no reader
+/// takes it, until its lines are in their days' migrated parts.
+pub fn legacy_file(log: &Path) -> PathBuf {
+    log.join("legacy.jsonl")
+}
+
+/// The migration's first step: moves the old log, [`old_log`], to [`legacy_file`] under the log's lock, which it waits
+/// up to 60 s for, so a writer that held the lock wrote its line before the move, and every writer after it writes a
+/// day file. A rename: it holds the lock for no longer than that.
+pub fn set_aside(log: &Path) -> io::Result<()> {
+    let _held = hold(log, Duration::from_secs(60))?.ok_or(io::ErrorKind::TimedOut)?;
+    fs::create_dir_all(log)?;
+    fs::rename(old_log(log), legacy_file(log))
+}
+
+/// The file a migrated part is written in before it is renamed in, in the log's folder; no day file's name.
+const MIGRATING: &str = "migrating.tmp";
+
+/// The migration's second step, with no lock: writes the lines of [`legacy_file`] into the migrated parts of their UTC
+/// days, `YYYY-MM-DD.migrated.jsonl`, by each line's `studio_received_ms`, each line [`lighten`]ed. A line with no time
+/// goes with the line before it; those before the first dated line go to its day, or to `now`'s when none is dated.
+/// A line dated before the line before it also goes with that line, so the parts keep the old log's order. Each part is
+/// written under a temporary name and renamed in, over a part a stopped migration left, so a redone step gives the same
+/// parts. No writer appends to a migrated part, so live lines stay in the live files.
+pub fn split_legacy(log: &Path, now: u64) -> io::Result<()> {
+    use std::io::Write;
+    let legacy = BufReader::new(fs::File::open(legacy_file(log))?);
+    let temp = log.join(MIGRATING);
+    let mut out = io::BufWriter::new(fs::File::create(&temp)?);
+    let mut day: Option<String> = None;
+    for line in legacy.split(b'\n') {
+        let mut line = line?;
+        let mut event = serde_json::from_slice::<serde_json::Value>(&line).ok();
+        let at = (event.as_ref())
+            .and_then(|e| e.get("studio_received_ms")?.as_u64())
+            .map(studio_workbench::clock::utc_date);
+        match (&day, at) {
+            (Some(open), Some(at)) if at > *open => {
+                migrated(out, &temp, log, open)?;
+                out = io::BufWriter::new(fs::File::create(&temp)?);
+                day = Some(at);
+            }
+            (None, Some(at)) => day = Some(at),
+            _ => {}
+        }
+        if let Some(event) = event.as_mut()
+            && lighten(event)
+        {
+            line = serde_json::to_vec(event)?;
+        }
+        line.push(b'\n');
+        out.write_all(&line)?;
+    }
+    let day = day.unwrap_or_else(|| studio_workbench::clock::utc_date(now));
+    migrated(out, &temp, log, &day)
+}
+
+/// Makes the file `out` writes, at `temp`, day `day`'s migrated part, once it is on disk.
+fn migrated(out: io::BufWriter<fs::File>, temp: &Path, log: &Path, day: &str) -> io::Result<()> {
+    let file = out.into_inner().map_err(io::IntoInnerError::into_error)?;
+    file.sync_all()?;
+    drop(file);
+    fs::rename(temp, log.join(format!("{day}{MIGRATED}")))
 }
 
 /// Notes in the drops file beside `log` that the hook dropped `event` at `at`, in Unix milliseconds,

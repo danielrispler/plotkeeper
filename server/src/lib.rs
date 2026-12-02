@@ -45,6 +45,7 @@ pub mod map_draft;
 pub mod map_review;
 pub mod map_scan;
 pub mod micro_worlds;
+pub mod migrate;
 pub mod part_catch_ups;
 pub mod part_lines;
 pub mod pr_briefs;

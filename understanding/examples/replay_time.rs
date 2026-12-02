@@ -4,7 +4,6 @@
 //! `cargo run --release -p studio-understanding --example replay_time`.
 
 use std::{
-    io::{BufRead, BufReader},
     sync::atomic::{AtomicUsize, Ordering},
     time::Instant,
 };
@@ -16,8 +15,7 @@ static LOOKUPS: AtomicUsize = AtomicUsize::new(0);
 fn main() {
     let log = studio_hook::event_log(&std::env::home_dir().expect("a home directory"));
     let start = Instant::now();
-    let file = std::fs::File::open(&log).expect("open the event log");
-    let lines: Vec<String> = BufReader::new(file).lines().map_while(Result::ok).collect();
+    let lines: Vec<String> = studio_hook::day_lines(&log).expect("read the event log");
     let read = start.elapsed();
 
     let start = Instant::now();

@@ -426,6 +426,36 @@ fn a_prune_deletes_old_days_only_while_it_holds_the_lock() {
     assert_eq!(logged(&log), [at("recent", now), at("late", now)]);
 }
 
+/// The migration sets the old log aside only while it holds the lock (spec #1072, "The migration"): it waits for a writer
+/// of the old log that holds it, and the line that writer appends meanwhile moves with the old log into `legacy.jsonl`.
+// @law: log-writers-hold-the-log-lock
+#[test]
+fn the_migration_sets_the_old_log_aside_only_while_it_holds_the_lock() {
+    let home = scratch("set-aside-held");
+    let log = studio_hook::event_log(&home);
+    let old = studio_hook::old_log(&log);
+    write(&old, &[at("before", NOW)]);
+    let held = hold(&log);
+    let moving = {
+        let log = log.clone();
+        thread::spawn(move || studio_hook::set_aside(&log))
+    };
+    thread::sleep(Duration::from_millis(300));
+    assert!(!moving.is_finished(), "the old log moved without the lock");
+    // An old hook that got the lock before the migration writes its line.
+    let mut file = fs::OpenOptions::new().append(true).open(&old).unwrap();
+    std::io::Write::write_all(&mut file, format!("{}\n", at("late", NOW)).as_bytes()).unwrap();
+    drop((file, held));
+
+    moving.join().unwrap().unwrap();
+
+    assert!(!old.exists());
+    assert_eq!(
+        lines(&studio_hook::legacy_file(&log)),
+        [at("before", NOW), at("late", NOW)]
+    );
+}
+
 /// Every writer of the log goes through the hook crate's log code, which takes the lock: outside it, `archive/` and the
 /// tests' own helpers, no source file names the event log, its `events/` folder or a day file, and opens a file to
 /// write.
