@@ -544,3 +544,40 @@ export const mapPreFlightPick = (): Fixture => ({
   snapDone: "dark page ok",
   contrast: true,
 });
+
+const share = (words: string) => ({ text: words, measured: "2026-12-01" });
+/**
+ * The runs list's costs (spec #1056): the 7-day total in its head, and each ended row's actual cost, a run that recorded none showing nothing.
+ */
+export const mapRunsCost = (): Fixture =>
+  mapOpened(`
+      const rows = [...document.querySelectorAll("#map-runs .run-row")];
+      const total = document.querySelector("#map-runs .runs-total");
+      if (total?.textContent !== "Last 7 days, all projects: about 4% of the week") log("snap:fail the total says " + total?.textContent);
+      if (document.querySelector("#map-runs .side-title")?.nextElementSibling !== total) log("snap:fail the total is not under the title");
+      const spent = rows.map((row) => row.querySelector(".run-cost")?.textContent ?? "");
+      if (JSON.stringify(spent) !== JSON.stringify(["", "Took about 2% of the 5-hour window, under 1% of the week", ""])) log("snap:fail the rows' costs: " + JSON.stringify(spent));
+      log("runs cost ok");`, {
+    map_state: mapState({
+      runs: {
+        paused: null,
+        total: share("about 4% of the week"),
+        runs: [
+          { id: "19a2f-1", kind: "back-law", state: "running", at: runAt, outcome: null, line: null, denials: [], prompt: null },
+          { id: "19a2f-0", kind: "back-law", state: "ended", at: runAt, outcome: "done", line: "Proven: a test for core-order", denials: [], prompt: null, cost: share("about 2% of the 5-hour window, under 1% of the week") },
+          { id: "19a2f-4", kind: "micro-world", state: "ended", at: runAt, outcome: "died", line: "The run died", denials: [], prompt: "Build a micro-world.", cost: null },
+        ],
+      },
+    }),
+    snapDone: "runs cost ok",
+  });
+/** With no run listed and the total not zero, the list still draws its head with the total (spec #1056, story 10). */
+export const mapRunsTotal = (): Fixture =>
+  mapOpened(`
+      if (document.querySelectorAll("#map-runs .run-row").length) return log("snap:fail a run is listed");
+      const total = document.querySelector("#map-runs .runs-total");
+      if (total?.textContent !== "Last 7 days, all projects: under 1% of the week") log("snap:fail the total says " + total?.textContent);
+      log("runs total ok");`, {
+    map_state: mapState({ runs: { paused: null, runs: [], total: share("under 1% of the week") } }),
+    snapDone: "runs total ok",
+  });

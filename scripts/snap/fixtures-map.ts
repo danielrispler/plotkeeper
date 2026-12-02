@@ -1315,6 +1315,15 @@ export const mapScan = (): Fixture =>
       frame("with the Adjust drawer open");
       checkColours("with the Adjust drawer open");
       log("base ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_scan: mapScanOf() });
+/** Draft the map's card shows what the run is estimated to cost under its time hint (spec #1056); without claude it shows none. */
+export const mapScanCost = (): Fixture =>
+  mapBaseOf(`
+      const screen = document.querySelector("#map .map-scan");
+      const lines = [...(screen?.querySelectorAll(".map-scan-draft .map-scan-time") ?? [])].map((node) => node.textContent);
+      if (JSON.stringify(lines) !== JSON.stringify(["Recommended · about 1 minute", "Costs about 2–4% of the 5-hour window, under 1% of the week"])) return log("snap:fail the card's lines: " + JSON.stringify(lines));
+      frame("with Draft the map's estimate");
+      checkColours("with Draft the map's estimate");
+      log("base ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_scan: mapScanOf({ estimate: { text: "about 2–4% of the 5-hour window, under 1% of the week", measured: "2026-12-01" } }) });
 // The base scan with App merged into Lib: Lib holds both folders, and Cli's line to Lib is the one left.
 const mergedScan = (() => {
   const map = JSON.parse(mapScanOf().map);
@@ -2144,6 +2153,16 @@ export const mapDraftAccept = (): Fixture =>
     frame("with Accept's ways out");
     checkColours("with Accept's ways out");
     log("base ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_draft: reviewDraft });
+/** The Map draft's status line says what the draft's runs took once it is ready (spec #1056), and says nothing while it is not. */
+export const mapDraftCost = (): Fixture =>
+  mapBaseOf(`
+    const status = document.querySelector('#map .map-drafting [data-key="draft status"]');
+    const took = status?.querySelector(".run-cost");
+    if (took?.textContent !== "Took about 3% of the 5-hour window") log("snap:fail the status line's cost: " + status?.textContent);
+    if (took && !document.getElementById(took.getAttribute("data-hint") ?? "")?.textContent.includes("measured on 2026-12-01")) log("snap:fail the hover does not say where the figure comes from");
+    frame("with what the draft took");
+    checkColours("with what the draft took");
+    log("base ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_draft: { ...reviewDraft, cost: { text: "about 3% of the 5-hour window", measured: "2026-12-01" } } });
 // Why Open a draft PR is muted when `gh` is not logged in, as the server says it.
 const ghLoggedOut = "`gh` is not logged in: run `gh auth login` to open a draft PR, or write the file instead";
 /** Open a draft PR muted with its reason when `gh` is not logged in (#753, story 27): a press sends nothing, and Write stays the way out. */

@@ -19,7 +19,8 @@ import { logStop } from "./stop-rules.js";
 import { holdsFocus, overlayFocus } from "./overlay-focus.js";
 import type { MapView } from "./map.js";
 import type { Law } from "./map-model.js";
-import type { BackLawStarted, Guard, LawPatch, LawPatchOpened, NewLaw } from "./types.js";
+import { costLine, estimateLine, spentLine } from "./run-cost.js";
+import type { BackLawStarted, Figure, Guard, LawPatch, LawPatchOpened, NewLaw } from "./types.js";
 
 /**
  * What a law's row offers: a new run, a patch being proven, a rejected one (its first line), a proven one to review, one whose draft PR
@@ -78,8 +79,12 @@ const button = (words: string, title: string, click: () => void, kind = "quiet")
  * The nodes of a law's action, for its row in the part's sheet. `again` is the words of the button that starts a run; none for a new law,
  * which the map does not have to back.
  */
-export function lawActionNodes(action: LawAction, act: Pick<PatchActs, "start" | "review" | "discard" | "confirm">, again: string | null = "Back a law"): HTMLElement[] {
-  const start = () => (again === null ? [] : [button(again, "Start a background run that writes a test for this law, then prove it here", () => act.start(action.law))]);
+export function lawActionNodes(action: LawAction, act: Pick<PatchActs, "start" | "review" | "discard" | "confirm">, again: string | null = "Back a law", estimate?: Figure | null): HTMLElement[] {
+  const start = () => {
+    if (again === null) return [];
+    const costs = costLine(estimate, "Costs", "law-patch-note", "span");
+    return [button(again, "Start a background run that writes a test for this law, then prove it here", () => act.start(action.law)), ...(costs ? [costs] : [])];
+  };
   switch (action.kind) {
     case "start":
       return start();
@@ -121,6 +126,7 @@ export function reviewNodes(patch: LawPatch, law: string, act: Pick<PatchActs, "
   return [
     text("h2", patch.text ? "A new law" : "Back a law", "patch-title"),
     text("p", law, "patch-law"),
+    ...[spentLine(patch.cost, "patch-test")].filter((node) => node !== null),
     ...(proof ? [text("p", `The new test: ${proof.test} in ${proof.file}`, "patch-test")] : []),
     text("h3", "The test patch", "patch-heading"),
     diff,
@@ -258,14 +264,14 @@ export type GuardActs = Pick<PatchActs, "review" | "discard" | "confirm"> & { ba
  * The guard's row: each on-trust law with Back this law (or where its patch stands), each new law with where its patch stands, and Add a
  * new law. `patches` are the project's, for the state of each law's newest one.
  */
-export function guardNodes(offer: GuardOffer, patches: LawPatch[] | null | undefined, act: GuardActs, adding: HTMLElement[] | null = null): HTMLElement {
+export function guardNodes(offer: GuardOffer, patches: LawPatch[] | null | undefined, act: GuardActs, adding: HTMLElement[] | null = null, estimate?: Figure | null): HTMLElement {
   const row = text("div", "", "guard-row");
   row.append(text("p", "Guard with a law", "guard-title"), text("p", "Back a law on trust of a part it touched, or add a new one.", "brief-quiet"));
   const list = text("ul", "", "guard-laws");
   for (const law of offer.back) {
     const item = text("li", "", "guard-law");
     item.dataset.law = law.id;
-    item.append(text("span", law.text, "guard-text"), ...lawActionNodes(lawAction(law.id, patches), { ...act, start: act.back }, "Back this law"));
+    item.append(text("span", law.text, "guard-text"), ...lawActionNodes(lawAction(law.id, patches), { ...act, start: act.back }, "Back this law", estimate));
     list.append(item);
   }
   for (const patch of offer.added) {
@@ -285,7 +291,7 @@ export function guardNodes(offer: GuardOffer, patches: LawPatch[] | null | undef
  * touched, and Start the run with what the fields hold, which are kept in `draft` as he types. `line` says why the writer gave no draft, so
  * he writes the law himself.
  */
-export function confirmNodes(draft: NewLaw | null, parts: { id: string; name: string }[], line: string | null, act: { start: (law: NewLaw) => void; cancel: () => void }): HTMLElement[] {
+export function confirmNodes(draft: NewLaw | null, parts: { id: string; name: string }[], line: string | null, act: { start: (law: NewLaw) => void; cancel: () => void }, estimate?: Figure | null): HTMLElement[] {
   const cancel = button("Cancel", "Leave the new law", act.cancel);
   if (!draft) return [text("p", "Drafting the law…", "brief-quiet guard-drafting"), cancel];
   const box = text("div", "", "guard-confirm");
@@ -318,6 +324,7 @@ export function confirmNodes(draft: NewLaw | null, parts: { id: string; name: st
   const foot = text("div", "", "guard-foot");
   foot.append(
     button("Start the run", "Start a background run that adds this law, as written here, with its test", () => act.start({ id: id.value.trim(), on: part.value, text: sentence.value.trim() }), "primary"),
+    ...[estimateLine(estimate, "brief-quiet")].filter((node) => node !== null),
     cancel,
   );
   box.append(text("p", "Confirm or edit the law. Only what you confirm here reaches the run.", "brief-quiet"), part, id, sentence, foot);
@@ -353,17 +360,23 @@ export function guardRow(view: MapView, pr: number, guard: Guard, redraw: () => 
   const parts = guard.parts.map((id) => ({ id, name: view.doc.parts.find((p) => p.id === id)?.name ?? id }));
   const asking = mine() ? confirming : null;
   const adding = asking
-    ? confirmNodes(asking.draft, parts, asking.line, {
-        start: (law) => {
-          confirming = null;
-          redraw();
-          invoke("new_law", { project, law, guards: pr }).then(started).catch(failure("new_law", "error"));
+    ? confirmNodes(
+        asking.draft,
+        parts,
+        asking.line,
+        {
+          start: (law) => {
+            confirming = null;
+            redraw();
+            invoke("new_law", { project, law, guards: pr }).then(started).catch(failure("new_law", "error"));
+          },
+          cancel: () => {
+            confirming = null;
+            redraw();
+          },
         },
-        cancel: () => {
-          confirming = null;
-          redraw();
-        },
-      })
+        view.state.law_estimate,
+      )
     : null;
-  return guardNodes(guardOffer(guard, pr, view.doc.laws, view.state.law_patches), view.state.law_patches, act, adding);
+  return guardNodes(guardOffer(guard, pr, view.doc.laws, view.state.law_patches), view.state.law_patches, act, adding, view.state.law_estimate);
 }

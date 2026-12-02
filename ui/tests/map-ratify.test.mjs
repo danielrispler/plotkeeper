@@ -145,3 +145,16 @@ test("the review's line says each state at Ratify's head, and its button starts 
   await later(10);
   assert.equal(retry.disabled, false);
 });
+
+test("the review's line shows what its run took, and Review map text and Run again show the estimate (#1056)", () => {
+  const figure = (words) => ({ text: words, measured: "2026-12-01" });
+  const costWords = (node) => node.find("span").filter((each) => /\brun-cost\b/.test(each.className)).map((each) => each.text);
+  const estimate = figure("about 1% of the 5-hour window");
+  const done = /** @type {any} */ (mapReviewNode(review("done", { checked: 5, flagged: 2, cost: figure("under 1% of the week") }), async () => {}));
+  assert.deepEqual(costWords(done), ["Took under 1% of the week"]);
+  const idle = /** @type {any} */ (mapReviewNode(review("idle", { estimate }), async () => {}));
+  assert.deepEqual(costWords(idle), ["Costs about 1% of the 5-hour window"], "Review map text");
+  const failed = /** @type {any} */ (mapReviewNode(review("failed", { line: "timed out", estimate, cost: null }), async () => {}));
+  assert.deepEqual(costWords(failed), ["Costs about 1% of the 5-hour window"], "Run again, and a missing cost shows nothing");
+  assert.deepEqual(costWords(/** @type {any} */ (mapReviewNode(review("idle"), async () => {}))), [], "no figures, no lines");
+});
