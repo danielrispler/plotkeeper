@@ -4,7 +4,7 @@
 // its latest turn's parts with its line on the home part, and the other badges dimmed. The pure rules are `map-live.ts`'s; this file draws
 // them from the sessions the window already has, and `map_place` (the server, `studio-system-map`) says which part owns each path.
 
-import { element, failure, hint, invoke, keyed, newest, pressable, text } from "./dom.js";
+import { element, failure, hint, invoke, keyed, newest, patch, pressable, text } from "./dom.js";
 import { currentMap, onCamera, onDraw, registerLayer, revealParts, syncSide } from "./map.js";
 import { logStop } from "./stop-rules.js";
 import { logo, logoKey } from "./logos.js";
@@ -108,10 +108,11 @@ const needsYouPill = () => {
 
 // A session's row in a badge's list: its agent's logo, its full name, its state and its line; hovering it spotlights
 // the session, pressing it opens its story. A badge's list follows it with the session's running subagents on the part, Workers and
-// Helpers, each opening its log.
+// Helpers, each opening its log. Each row is keyed by its session (and subagent), and its listeners read only what the key pins, so a
+// row `patch` keeps acts for the session it shows.
 function sessionRows(session: Session, subagents: Subagent[], close: () => void): HTMLElement[] {
   const line = deps.line(session);
-  const row = pressable(text("button", "", "session-pick"), null, () => {
+  const row = pressable(keyed(text("button", "", "session-pick"), `pick ${session.id}`), null, () => {
     logMapAction();
     close();
     deps.select(session.id, null);
@@ -124,7 +125,7 @@ function sessionRows(session: Session, subagents: Subagent[], close: () => void)
   row.addEventListener("pointerleave", () => hoverAgents(null));
   return [row, ...subagents.map((subagent) => {
     const asks = session.asker?.agent === subagent.id || session.asker?.agent === subagent.name;
-    const button = pressable(text("button", "", "session-pick worker"), null, () => {
+    const button = pressable(keyed(text("button", "", "session-pick worker"), `pick ${session.id} ${subagent.id}`), null, () => {
       logMapAction();
       close();
       deps.select(session.id, subagent.id);
@@ -135,28 +136,47 @@ function sessionRows(session: Session, subagents: Subagent[], close: () => void)
   })];
 }
 
-// Fills `box` with rows built by `build`, only when what they show (`key`) changed: a row rebuilt under the pointer would end its own hover.
-function fillRows(box: HTMLElement, key: string, build: () => HTMLElement[]) {
-  if (box.dataset.rows === key) return;
-  box.dataset.rows = key;
-  box.replaceChildren(...build());
+// Fills the list with `rows` (spec #1035, "The badge list"). While the same sessions and subagents are listed, a change in what they show
+// (a running step's line, a state) is patched into the rows in place, so the row under the pointer keeps its spotlight and a focused row
+// its focus; a session or subagent joining or leaving draws the rows afresh. Nothing is drawn when nothing they show changed.
+const listed = new WeakMap<HTMLElement, { members: string; shows: string }>();
+function fillRows(box: HTMLElement, rows: BadgeRow[]) {
+  const members = JSON.stringify(rows.map(({ session, subagents }) => [session.id, subagents.map((subagent) => subagent.id)]));
+  const shows = JSON.stringify(rows.map(({ session, subagents }) => [session.state, session.unseen, deps.name(session), deps.line(session), session.asker?.agent ?? null, subagents.map((subagent) => subagent.name)]));
+  const was = listed.get(box);
+  if (was?.members === members && was.shows === shows) return;
+  const drawn = rows.flatMap((row) => sessionRows(row.session, row.subagents, closeBadgeList));
+  if (was?.members === members) patch(box, drawn);
+  else box.replaceChildren(...drawn);
+  listed.set(box, { members, shows });
 }
-const rowsKey = (rows: BadgeRow[]) =>
-  JSON.stringify(rows.map(({ session, subagents }) => [session.id, session.state, session.unseen, deps.name(session), deps.line(session), session.asker?.agent ?? null, subagents.map((subagent) => subagent.id)]));
 
-// The badge's list (#562): one element, kept outside the transformed map world, a native popover in the top layer. It is placed by its
-// badge's on-screen box when it opens and closed by any camera move, so it never floats away from its badge.
+// The badge's list (#562): one element, kept outside the transformed map world, a native popover in the top layer, closed by any camera
+// move. The browser places it (spec #1035): its anchor is its part's chip row (`.list-anchor`, `style.css`), the badge's place at the
+// plate's foot, whose end and foot are the badge's, so the list sits under the badge and flips over it or to its other side when there is
+// no room. A paint replaces the badge but not the row, and a spotlit chip standing in the badge's place (a row of the list hovered) leaves
+// the list where it is; a map redraw replaces the row, and the list moves to the new one, or closes when its part has none.
 let listPart: string | null = null;
 let listProject: string | null = null;
 let listWasOpen = false;
 const badgeList = () => element("map-badge-list");
 const listOpen = () => listPart !== null && badgeList().matches(":popover-open");
-const badgeOn = (part: string) => currentMap()?.slots.canvas.querySelector<HTMLElement>(`.plate[data-id="${CSS.escape(part)}"] .session-badge`) ?? null;
+const plateOf = (part: string) => [...(currentMap()?.slots.canvas.querySelectorAll<HTMLElement>(".plate[data-id]") ?? [])].find((plate) => plate.dataset.id === part) ?? null;
+const badgeOn = (part: string) => plateOf(part)?.querySelector<HTMLElement>(".session-badge") ?? null;
 // A plate's open button: the part's, or the closed zone's sheet button.
-const openOn = (part: string) => currentMap()?.slots.canvas.querySelector<HTMLElement>(`.plate[data-id="${CSS.escape(part)}"] .plate-open`) ?? null;
+const openOn = (part: string) => plateOf(part)?.querySelector<HTMLElement>(".plate-open") ?? null;
+const chipRowOf = (part: string) => plateOf(part)?.querySelector<HTMLElement>(".plate-chips") ?? null;
+let anchor: HTMLElement | null = null;
+function anchorList(row: HTMLElement | null) {
+  if (row === anchor) return;
+  anchor?.classList.remove("list-anchor");
+  row?.classList.add("list-anchor");
+  anchor = row;
+}
 
 function closeBadgeList() {
   if (badgeList().matches(":popover-open")) badgeList().hidePopover();
+  anchorList(null);
 }
 
 // The list closed, by a press outside, Esc or any of the cases above: its badge says so, and a focus inside it goes back to the badge. A
@@ -167,6 +187,7 @@ function listClosed() {
   const [part, project] = [listPart, listProject];
   listPart = null;
   listProject = null;
+  anchorList(null);
   if (part === null) return;
   const badge = badgeOn(part);
   badge?.setAttribute("aria-expanded", "false");
@@ -183,16 +204,11 @@ function openList(part: string, badge: HTMLElement, rows: Badge["rows"], byKeybo
   }
   listPart = part;
   listProject = currentMap()?.project ?? null;
-  list.dataset.rows = "";
-  fillRows(list, rowsKey(rows), () => rows.flatMap((row) => sessionRows(row.session, row.subagents, closeBadgeList)));
+  listed.delete(list);
+  fillRows(list, rows);
+  anchorList(chipRowOf(part));
   list.showPopover({ source: badge });
   badge.setAttribute("aria-expanded", "true");
-  // Below the badge, its end edge at the badge's end; over it when there is no room below; always inside the window.
-  const box = badge.getBoundingClientRect();
-  const [w, h, gap] = [list.offsetWidth, list.offsetHeight, 8];
-  const below = box.bottom + gap + h <= window.innerHeight - gap;
-  list.style.left = `${Math.max(gap, Math.min(box.right - w, window.innerWidth - w - gap))}px`;
-  list.style.top = `${Math.max(gap, below ? box.bottom + gap : box.top - gap - h)}px`;
   if (byKeyboard) list.querySelector<HTMLElement>("button")?.focus();
 }
 
@@ -292,6 +308,15 @@ export function revealTurn(turn: LitTurn) {
   if (parts.length) revealParts(parts);
 }
 
+// The open list after a paint: its rows (`rows`, none when its part has no badge) patched in, and its anchor its part's chip row, or closed
+// when its part has none, the project changed or a brief plays.
+function keepList(view: View, rows: BadgeRow[] | undefined) {
+  const row = listPart === null ? null : chipRowOf(listPart);
+  if (!rows || !row || listProject !== view.project || deps.briefOpen()) return closeBadgeList();
+  fillRows(badgeList(), rows);
+  anchorList(row);
+}
+
 // Puts the badges or the spotlit session's chips on the plates, the not placed line in its slot and the footprint, from what the last refresh
 // found; keeps the open badge list while its part still has a badge, and the keyboard on a part's badge. Also called when a brief opens or closes.
 export function paint() {
@@ -324,11 +349,7 @@ export function paint() {
   }
   // A focused badge a spotlit chip replaced (its session's story opened from its list) leaves the keyboard on its part's button, as a redraw does.
   if (focused) (badgeOn(focused) ?? openOn(focused))?.focus({ preventScroll: true });
-  if (listPart !== null) {
-    const rows = byPlate[listPart]?.rows;
-    if (!rows || listProject !== view.project || deps.briefOpen()) closeBadgeList();
-    else fillRows(badgeList(), rowsKey(rows), () => rows.flatMap((row) => sessionRows(row.session, row.subagents, closeBadgeList)));
-  }
+  if (listPart !== null) keepList(view, byPlate[listPart]?.rows);
   // One line at most (#694), so a session joining or leaving changes its text and not its height. The same button is kept from paint to
   // paint, so its focus survives while sessions come and go.
   const slot = view.slots.notPlaced;
@@ -376,7 +397,11 @@ async function read() {
 // on any pan, zoom or drag of the map, and is Esc's layer of its own before the sheet.
 export function startMapAgents(given: AgentDeps) {
   deps = given;
-  onDraw(() => void refreshAgents());
+  // A redraw replaces the plates: the open list moves to its part's new chip row at once, before the paint that follows.
+  onDraw(() => {
+    if (listOpen()) anchorList(chipRowOf(listPart ?? ""));
+    void refreshAgents();
+  });
   onCamera(closeBadgeList);
   badgeList().addEventListener("toggle", (event) => {
     if ((event as ToggleEvent).newState === "closed") listClosed();

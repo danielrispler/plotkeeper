@@ -674,6 +674,19 @@ export const mapBadgeList = (): Fixture => {
       if (list.querySelectorAll(".session-pick .logo").length !== 3) log("snap:fail a row lacks its logo");
       const [b, l] = [badge("core").getBoundingClientRect(), list.getBoundingClientRect()];
       if (Math.abs(l.right - b.right) > 1 || l.top < b.bottom || l.top - b.bottom > 12) log("snap:fail the list is not under its badge: " + JSON.stringify([b, l]));
+      // A live paint replaces every badge (spec #1035): a session list row's hover puts #311's chip in Core's badge's place, and the hover's
+      // end a new copy of the badge. The list stays where it was, under the badge's new copy.
+      const opened = badge("core");
+      const hovered = document.querySelector('#groups .session-row[data-key="s1 "]');
+      hovered.dispatchEvent(new PointerEvent("pointerenter"));
+      await wait(100);
+      const during = list.getBoundingClientRect();
+      if (badge("core") || !listOpen() || Math.abs(during.top - l.top) > 1 || Math.abs(during.right - l.right) > 1) log("snap:fail the list moved while a chip stood in its badge's place: " + JSON.stringify([l, during]));
+      hovered.dispatchEvent(new PointerEvent("pointerleave"));
+      await wait(100);
+      const [b2, l2] = [badge("core").getBoundingClientRect(), list.getBoundingClientRect()];
+      if (badge("core") === opened) log("snap:fail the paint did not replace Core's badge");
+      if (!listOpen() || Math.abs(l2.right - b2.right) > 1 || l2.top < b2.bottom || l2.top - b2.bottom > 12) log("snap:fail after a paint the list is not under the badge's new copy: " + JSON.stringify([b2, l2]));
       // Esc closes the list alone, and the keyboard is back on the badge.
       await __snapKey("Escape");
       await wait(60);
@@ -927,6 +940,49 @@ export const mapPartRedraw = (): Fixture => {
   };
 };
 
+/**
+ * A part's sheet and the focus (spec #1035), with real keys and the real pointer: a sheet opened by Enter on a part's button takes the
+ * focus; a landed push that draws the map and the sheet again keeps it on the same control in the sheet (drawn afresh: the × again); Esc
+ * closes the sheet and the focus goes back to
+ * the part's button. A sheet opened by a click leaves the focus where it was.
+ */
+export const mapSheetFocus = (): Fixture => {
+  const f = mapBusy();
+  return {
+    ...f,
+    map_state: { __by: "fetch", values: { true: mapState(), false: mapState({ fog: { core: "thin" } }) } } as never,
+    snapScript: (f.snapScript ?? "").replace(/log\("badges ok, not placed " \+ rest\.length\);/, `
+      const press = async (key) => { await __snapKey(key); await wait(150); };
+      const sheetPart = () => document.querySelector("#map-sheet .sheet")?.dataset.part;
+      const openOf = (id) => document.querySelector("#map .plate[data-id=" + id + "] > .plate-open");
+      const inSheet = () => !!document.activeElement?.closest("#map-sheet");
+      const named = (node) => node ? node.tagName + " " + JSON.stringify((node.getAttribute("aria-label") || node.textContent || "").slice(0, 30)) + (node.closest("#map-sheet") ? " in the sheet" : "") : "nothing";
+      openOf("hook").focus();
+      await press("Enter");
+      if (sheetPart() !== "hook") return log("snap:fail Enter did not open hook's sheet: " + sheetPart());
+      if (!inSheet()) log("snap:fail a sheet opened by Enter left the focus on " + named(document.activeElement));
+      const held = document.activeElement;
+      const button = openOf("hook");
+      const was = named(held);
+      __snapEmit("map-landed", "/w/plotkeeper");
+      await wait(400);
+      if (button.isConnected) log("snap:fail the landed push did not draw the map again");
+      if (held.isConnected) log("snap:fail the landed push did not draw the sheet again");
+      if (named(document.activeElement) !== was || !inSheet()) log("snap:fail after a map redraw the focus is on " + named(document.activeElement) + ", not " + was);
+      await press("Escape");
+      if (sheetPart()) log("snap:fail Esc left the sheet open");
+      if (document.activeElement !== openOf("hook")) log("snap:fail closing the sheet put the focus on " + named(document.activeElement) + ", not hook's button");
+      await __snapClick(openOf("core"));
+      await wait(200);
+      if (sheetPart() !== "core") return log("snap:fail a click did not open core's sheet: " + sheetPart());
+      if (inSheet()) log("snap:fail a sheet opened by a click took the focus: " + named(document.activeElement));
+      log("sheet focus ok");`),
+    realKeys: true,
+    realPointer: true,
+    snapDone: "sheet focus ok",
+  };
+};
+
 // A map whose default branch's CI failed in a test that backs a law of the shell (#312): the red mark beside a Needs-you badge, at the
 // size of the busy fixture; `drawer` opens the proof of a law, `log` the broken-law drill-down.
 const brokenCi: Ci = {
@@ -1063,9 +1119,39 @@ export const mapScrubbed = (): Fixture => {
   return { ...f, sessions: busySessions(), selected: { session: busySessions()[6], agent: null } };
 };
 
+/** The map's read fails (spec #1035, "Errors and loading"): "The map could not be read." with Try again in the map's place, never "Reading the map…". */
+export const mapUnread = (): Fixture =>
+  mapOpened(`
+    await wait(200);
+    const line = document.querySelector("#map-body [role=alert]");
+    if (!line?.textContent.startsWith("The map could not be read.")) return log("snap:fail no failed-read line: " + document.getElementById("map-body").textContent);
+    if (document.getElementById("map-body").textContent.includes("Reading the map")) log("snap:fail the loading line stays beside the error");
+    if (![...line.querySelectorAll("button")].some((b) => b.textContent === "Try again")) log("snap:fail the failed read has no Try again");
+    log("map unread ok");`, {
+    map_state: { __throw: "the server is down" } as never,
+    snapDone: "map unread ok",
+  });
+/** A part's History fold whose read fails: its place says so, with Try again, never "Reading the history…". */
+export const mapHistoryUnread = (): Fixture =>
+  mapOpened(`
+    await wait(200);
+    document.querySelector("#map .plate[data-id=shell]").click();
+    await wait(300);
+    const line = document.querySelector("#map-sheet .hist [role=alert]");
+    if (!line?.textContent.startsWith("The history could not be read.")) return log("snap:fail no failed-read line in History: " + document.querySelector("#map-sheet .hist")?.textContent);
+    if (document.querySelector("#map-sheet .hist").textContent.includes("Reading the history")) log("snap:fail the loading line stays beside the error");
+    if (![...line.querySelectorAll("button")].some((b) => b.textContent === "Try again")) log("snap:fail History's failed read has no Try again");
+    log("history unread ok");`, {
+    map_state: mapState({ fog: { shell: "thick" } }),
+    map_place: busyPlace(),
+    map_history: { __throw: "git failed" } as never,
+    storage: { "map-sheet-folds": JSON.stringify(["history"]) },
+    snapDone: "history unread ok",
+  });
+
 // The busy map with a session selected by a press, as the shell answers it.
 // The map as the page's base (#386), each drawn at 1900x1180 and, as `…Narrow`, at 1000x800, to review beside the prototype's scenes `bare`,
-// `zero`, `nomap`, `fresh` and `narrow`. Each script fails when a colour other than Needs you orange or broken-law red shows, or when a layer
+// `zero`, `nomap`, `fresh` and `narrow`. Each script fails when a colour other than Needs you orange or failure red shows, or when a layer
 // covers a map that is present (`panelChecks`), and checks Treatment C's frame: a 34 px top bar, the list at 252 px (its strip below 1007 px)
 // on the darkest tone, the map on `--bg` with a rounded corner, no border line between them, and no Home, centre column or unseen chip.
 const baseProjects = [{ path: "/w/plotkeeper", gone: false, temporary: false }, { path: "/w/falinks", gone: false, temporary: false }, { path: "/w/timburr", gone: false, temporary: false }];
@@ -1153,7 +1239,7 @@ export const mapFresh = (): Fixture =>
       if (!fresh) return log("snap:fail no fresh-install line: " + document.getElementById("map-body").textContent);
       if (fresh.querySelector(".map-empty-title").textContent !== "Run your agent in a repository; it appears here") log("snap:fail the fresh line says " + fresh.textContent);
       // The teaching sentence (#526) sits under the title, whatever the Explanations switch says.
-      if (fresh.querySelector(".map-empty-title + .empty")?.textContent !== "plotkeeper follows each agent session and maps what it changes.") log("snap:fail no teaching sentence under the fresh line: " + fresh.textContent);
+      if (fresh.querySelector(".map-empty-title + .empty")?.textContent !== "plotkeeper follows each agent session and maps what it changes") log("snap:fail no teaching sentence under the fresh line: " + fresh.textContent);
       const link = fresh.querySelector("a.map-install");
       if (!link || !link.href.includes("plugin.md")) log("snap:fail no link to the install docs");
       if (document.getElementById("bar-project").textContent !== "plotkeeper") log("snap:fail the top bar names a project");
@@ -1263,7 +1349,9 @@ export const mapScanMerge = (): Fixture =>
     if (!menu?.matches(":popover-open")) return log("snap:fail App's press opens no actions");
     if (app.getAttribute("aria-expanded") !== "true") log("snap:fail App's plate does not say its actions are open");
     const [plateBox, menuBox] = [app.closest(".plate").getBoundingClientRect(), menu.getBoundingClientRect()];
-    if (Math.abs(menuBox.top - plateBox.bottom) > 16 && Math.abs(plateBox.top - menuBox.bottom) > 16) log("snap:fail the actions are not beside App's plate");
+    if (Math.abs(menuBox.top - plateBox.bottom) > 16 && Math.abs(plateBox.top - menuBox.bottom) > 16) log("snap:fail the actions are not beside App's plate: " + JSON.stringify([plateBox, menuBox]));
+    // Placed by the badge list's rule (spec #1035): under the plate, their end edges together.
+    if (Math.abs(menuBox.right - plateBox.right) > 1 || menuBox.top < plateBox.bottom) log("snap:fail App's actions are not under its plate, end to end: " + JSON.stringify([plateBox, menuBox]));
     const options = [...menu.querySelectorAll("select option")].map((o) => o.textContent);
     if (JSON.stringify(options) !== JSON.stringify(["Cli", "Lib"])) log("snap:fail Merge into offers " + JSON.stringify(options));
     const split = [...menu.querySelectorAll("button")].find((b) => b.textContent === "Split by subfolders");

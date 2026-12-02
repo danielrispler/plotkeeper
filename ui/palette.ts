@@ -1,6 +1,6 @@
 // The palette (danielrispler/Falinks#575): every action with its keys, filtered by what Daniel types.
 
-import { cut, element, hint, pressable, text } from "./dom.js";
+import { closeButton, cut, element, hint, pressable, text } from "./dom.js";
 import type { Entry } from "./keys.js";
 import type { Binding } from "./settings.js";
 
@@ -21,12 +21,11 @@ export function showPalette(entries: Entry[], run: (binding: Binding) => void) {
     picker.hidePopover();
     run(entry.binding);
   };
-  const close = pressable(text("button", "×", "palette-close"), null, () => picker.hidePopover());
-  close.setAttribute("aria-label", "Close");
-  hint(close, "Close the palette (esc)");
+  const close = closeButton("Close the palette", () => picker.hidePopover(), "palette-close");
   const form = document.createElement("form");
   form.className = "new-task";
   const field = Object.assign(document.createElement("input"), { name: "action", autocomplete: "off", placeholder: "Run an action…", spellcheck: false });
+  field.classList.add("field");
   field.setAttribute("aria-label", "Run an action");
   const rows = document.createElement("div");
   rows.id = "palette-rows";

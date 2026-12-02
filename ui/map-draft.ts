@@ -168,7 +168,7 @@ function fieldOf(part: Texts, field: Exclude<DraftField, "tier">, words: string,
   const input = field === "purpose" ? text("textarea", part.purpose) : text("input", "");
   input.id = fieldId(part.id, field);
   input.name = field;
-  input.className = `map-drafting-in ${field}`;
+  input.className = `field ghost map-drafting-in ${field}`;
   input.setAttribute("autocomplete", "off");
   if (input instanceof HTMLInputElement) input.setAttribute("value", part[field]);
   // The writer's words are not checked for spelling as the person's own are.
@@ -230,7 +230,7 @@ function bodyOf(part: Texts & { tier?: Tier }, stage: DraftStage, draft: MapDraf
     const purpose = text("p", "", "map-drafting-purpose");
     purpose.append(text("span", part.purpose));
     if (!review && !wait) {
-      const open = pressable(text("button", "Edit", "map-drafting-edit"), null, edit(true));
+      const open = pressable(text("button", "Edit", "link map-drafting-edit"), null, edit(true));
       open.dataset.key = `draft edit ${part.id}`;
       open.setAttribute("aria-label", `Edit ${part.name}`);
       hint(open, `Edit ${part.name}'s name, caption and purpose`);
@@ -479,7 +479,7 @@ function looseOf(draft: MapDraft, doc: Doc, acts: DraftActs, key: string): HTMLE
     name.setAttribute("translate", "no");
     const count = `${area.files.length} ${area.files.length === 1 ? "file" : "files"}${area.code ? "" : " · no code"}`;
     what.append(name, text("span", count, "map-scan-count"));
-    const pick = text("select", "", "map-scan-pick");
+    const pick = text("select", "", "field map-scan-pick");
     pick.id = `map-drafting-place-${i}`;
     pick.name = "place";
     const now = choiceOf(area);

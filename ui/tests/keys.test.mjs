@@ -1,7 +1,7 @@
 // The page's key mapping (danielrispler/Falinks#466, #326), run on the `tsc` output. Run: `npm test`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { bound, titled, keyLabel, keystroke, newestUnseen, nextNeedsYou, stepLine, paletteEntries, run, stepSession, windowBinding } from "../../dist/keys.js";
+import { bound, dismiss, titled, keyLabel, keystroke, newestUnseen, nextNeedsYou, stepLine, paletteEntries, run, stepSession, windowBinding } from "../../dist/keys.js";
 import { defaultsFor, initial, platformOf, reload } from "../../dist/settings.js";
 
 const key = (code, mods = {}, key = "") => ({
@@ -285,6 +285,38 @@ test("Esc on the bare map does nothing: no layer closes and the page stays on th
   assert.equal(escapeMap({}), null);
   assert.equal(closed, 0);
   assert.equal(windowBinding(initial.keymap, key("Escape", {}, "Escape"), false), "studio::Dismiss");
+});
+
+// Dismiss (spec #1035, Q13): an open menu (an auto popover: the rail's or a project header's ⋯, the Map draft's plate menu or drawers)
+// closes alone, whatever key or palette entry ran it, and the map's layers wait for the next Dismiss; an open hint closes alone too (spec
+// #582). A toast (a manual popover) is not a menu.
+test("Dismiss with an open menu hides it and closes no layer; the next Dismiss peels a layer", async () => {
+  const { El } = await import("./dom.mjs");
+  const popover = (kind) => {
+    const node = new El("div", { popover: kind });
+    node.showPopover();
+    return node;
+  };
+  /** @type {[string, string[], number][]} */
+  const rows = [
+    ["a ⋯ menu", [""], 0],
+    ["a Map draft's drawer and its plate menu over it: the plate menu first", ["auto", "auto"], 1],
+    ["a hint over a menu: the hint first", ["", "hint"], 1],
+  ];
+  for (const [name, kinds, top] of rows) {
+    const open = kinds.map(popover);
+    const toast = popover("manual");
+    const root = new El("main", {}, [toast, ...open]);
+    let peeled = 0;
+    assert.equal(dismiss(root, () => peeled++), "popover", name);
+    assert.deepEqual(open.map((node) => node.matches(":popover-open")), kinds.map((_, i) => i !== top), `${name}: only the top one closes`);
+    assert.equal(peeled, 0, `${name}: no layer closes`);
+    for (let i = 1; i < open.length; i++) dismiss(root, () => peeled++);
+    assert.equal(peeled, 0, `${name}: each Dismiss closed one popover`);
+    assert.equal(dismiss(root, () => peeled++), "layers", name);
+    assert.equal(peeled, 1, `${name}: with no menu open, Dismiss peels the map's layers`);
+    assert.equal(toast.matches(":popover-open"), true, `${name}: a toast is no menu`);
+  }
 });
 
 test("a keymap.json that still names studio::GoHome runs studio::ShowMap, back to the map", () => {

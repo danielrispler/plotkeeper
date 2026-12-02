@@ -45,6 +45,7 @@ export function switchboardSection(hooks: SwitchboardHooks): HTMLElement {
 // The "Open files in" select, which saves through `set_open_files_in` and follows the settings.
 function openFilesInField(hooks: SwitchboardHooks): HTMLElement {
   const pick = document.createElement("select");
+  pick.classList.add("field");
   pick.id = "open-files-in";
   pick.name = "open-files-in";
   hint(pick, "The editor Open in editor uses; Automatic takes the one that is running");
@@ -75,7 +76,7 @@ function openFilesInField(hooks: SwitchboardHooks): HTMLElement {
 
 // The status-line snippet, its Copy button and the status region that says how the copy went.
 function snippetRow(): HTMLElement {
-  const snippet = text("code", STATUS_LINE, "switchboard-snippet");
+  const snippet = text("code", STATUS_LINE, "field switchboard-snippet");
   const copy = pressable(text("button", "Copy", "btn small"), null);
   hint(copy, "Copy the status-line setting; paste it into Claude Code's settings.json");
   // The confirmation is a status region beside the button, empty until a copy (a button's children are presentational, so a live

@@ -16,6 +16,7 @@ import { currentMap, onDraw, registerLayer, reloadMap, shownProject } from "./ma
 import { copyOverturn, overturnReport } from "./ratify.js";
 import { showNotice } from "./notice.js";
 import { logStop } from "./stop-rules.js";
+import { holdsFocus, overlayFocus } from "./overlay-focus.js";
 import type { MapView } from "./map.js";
 import type { Law } from "./map-model.js";
 import type { BackLawStarted, Guard, LawPatch, LawPatchOpened, NewLaw } from "./types.js";
@@ -162,6 +163,7 @@ function paint() {
   if (refused) {
     box.hidden = false;
     box.replaceChildren(...refusedNodes(refused.line, refused.prompt, acts.close));
+    overlayFocus("patch-review", box, "refused", firstButton(box));
     return;
   }
   const view = currentMap();
@@ -170,12 +172,17 @@ function paint() {
     shown = null;
     box.hidden = true;
     box.replaceChildren();
+    overlayFocus("patch-review", box, null);
     return;
   }
   const law = patch.text ?? view.doc.laws.find((each) => each.id === patch.law)?.text ?? patch.law;
   box.hidden = false;
   box.replaceChildren(...reviewNodes(patch, law, acts));
+  overlayFocus("patch-review", box, patch.id, firstButton(box));
 }
+
+// The review takes the focus on its first button (spec #1035): it has no ×, its Close is in its footer.
+const firstButton = (box: HTMLElement) => () => box.querySelector<HTMLElement>("button");
 
 const acts: PatchActs = {
   start: (law) => {
@@ -221,7 +228,7 @@ const acts: PatchActs = {
 export const patchActs = acts;
 
 onDraw(paint);
-registerLayer("patch-review", { open: () => shown !== null || refused !== null, close: acts.close });
+registerLayer("patch-review", { open: () => shown !== null || refused !== null, close: acts.close, holdsFocus: () => holdsFocus(overlay()) });
 
 
 // ---- Guard with a law (#401).
@@ -283,7 +290,7 @@ export function confirmNodes(draft: NewLaw | null, parts: { id: string; name: st
   if (!draft) return [text("p", "Drafting the law…", "brief-quiet guard-drafting"), cancel];
   const box = text("div", "", "guard-confirm");
   if (line) box.append(text("p", `The writer could not draft one: ${line}. Write the law yourself.`, "brief-quiet"));
-  const part = text("select", "", "guard-part");
+  const part = text("select", "", "field guard-part");
   for (const each of parts) {
     const option = text("option", each.name, "");
     option.value = each.id;
@@ -292,13 +299,13 @@ export function confirmNodes(draft: NewLaw | null, parts: { id: string; name: st
   part.value = draft.on;
   part.name = "law-part";
   part.setAttribute("aria-label", "The part the law is on");
-  const id = text("input", "", "guard-id");
+  const id = text("input", "", "field guard-id");
   id.value = draft.id;
   id.name = "law-id";
   id.autocomplete = "off";
   id.spellcheck = false;
   id.setAttribute("aria-label", "The law's id");
-  const sentence = text("textarea", "", "guard-sentence");
+  const sentence = text("textarea", "", "field guard-sentence");
   sentence.value = draft.text;
   sentence.name = "law-sentence";
   sentence.autocomplete = "off";

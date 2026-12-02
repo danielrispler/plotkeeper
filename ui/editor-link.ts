@@ -27,7 +27,7 @@ export function pathLink(project: string, path: string, { root, line, head, said
       if (shown) sayAction(shown);
       said?.(shown);
     }, failure("open_in_editor", "error"));
-  const button = pressable(text("button", words ?? "", words === undefined ? "editor-link path-link" : "editor-link"), null, () => void open());
+  const button = pressable(text("button", words ?? "", words === undefined ? "link editor-link path-link" : "link editor-link"), null, () => void open());
   if (words === undefined) {
     const label = code(path);
     label.translate = false;

@@ -11,7 +11,7 @@ import { forgetAsks } from "./ask.js";
 import { recheckSeen } from "./seen.js";
 import { diffRequest, newestDiff } from "./diff.js";
 import { cut, element, failure, hint, invoke, listen, logUncaught, stopEvents, watchConnection } from "./dom.js";
-import { type Actions, newestUnseen, nextNeedsYou, paletteEntries, run, stepLine, stepSession, titled, windowBinding } from "./keys.js";
+import { type Actions, dismiss, newestUnseen, nextNeedsYou, paletteEntries, run, stepLine, stepSession, titled, windowBinding } from "./keys.js";
 import { hover, realClock } from "./hover.js";
 import { arrange, listOverlaid, type LayoutMode } from "./layout.js";
 import { currentMap, fitMap, listRead, mapEscape, onDraw, openMap, projectsChanged, shownProject, startMap } from "./map.js";
@@ -23,7 +23,7 @@ import { startMicroWorld } from "./micro-world.js";
 import { briefOpen } from "./map-brief-player.js";
 import { openPreFlight, startPreFlight } from "./map-pre-flight.js";
 import { startMapAgents } from "./map-agents.js";
-import { drawSidebar, holdList, listOrder, showSessions, staleDots, startList } from "./list.js";
+import { drawSidebar, holdList, listOrder, listUnread, showSessions, staleDots, startList } from "./list.js";
 import { listSpace, secondLine, sessionName } from "./list-model.js";
 import { deselect, pressSession, select, show } from "./selection.js";
 import { diffIn, historyIn, logIn, startPanes } from "./panes.js";
@@ -140,6 +140,14 @@ const answerable = () => {
   );
 };
 
+// Dismiss with no hint or menu open (`dismiss`, spec #1035): Esc peels the map's layers (`map.ts`) and on the bare map does nothing (#386),
+// the list open over it closing first. The palette and a modal dialog close on Esc themselves (#458).
+function peelLayers() {
+  // The list is overlaid only where it is drawn over the map; the full layout's column has nothing to close (#1047).
+  if (!listOverlaid(document.body.classList, document.body.dataset.layout as LayoutMode)) return mapEscape();
+  document.body.classList.remove("list-open", "list-peek");
+}
+
 const named: Record<string, (arg?: string) => void> = {
   // Wide, the full list and its strip swap, and the overlay's classes go, so the full list never stays fixed over the map (spec #658);
   // the strip then opens over the map as at narrow widths. Narrow, or in focus mode, the list opens over the map or closes.
@@ -163,15 +171,7 @@ const named: Record<string, (arg?: string) => void> = {
     showPanel({ kind: "story", session });
     askAboutNewest();
   },
-  "studio::Dismiss": () => {
-    // Esc peels the map's layers (`map.ts`) and on the bare map does nothing (#386); the list open over it closes first. The palette, a
-    // popover, and a modal dialog close on Esc themselves (#458). An open hint is among them, and Esc closes it alone: the layers under
-    // it stay (spec #582, user story 5).
-    if (document.querySelector("#hints :popover-open")) return;
-    // The list is overlaid only where it is drawn over the map; the full layout's column has nothing to close (#1047).
-    if (!listOverlaid(document.body.classList, document.body.dataset.layout as LayoutMode)) return mapEscape();
-    document.body.classList.remove("list-open", "list-peek");
-  },
+  "studio::Dismiss": () => void dismiss(document, peelLayers),
   "studio::ToggleFocus": () => {
     setFocus(!studio.focus);
     document.body.classList.remove("list-open", "list-peek");
@@ -230,8 +230,13 @@ window.addEventListener("keydown", (event) => {
   const choosing = target.matches?.('input[type="radio"], input[type="checkbox"]') === true;
   if (!answerable() && barKeyDown(event, typing && !choosing)) return void event.preventDefault();
   const action = windowBinding(studio.files.keymap, event, typing, inList, !typing && answerable());
+  // A popover Dismiss hid takes the key whole: the browser's own Esc then closes nothing under it.
+  if (action === "studio::Dismiss") {
+    if (dismiss(document, peelLayers) === "popover") event.preventDefault();
+    return;
+  }
   if (!run(actions, action)) return;
-  if (action !== "studio::Dismiss") event.preventDefault();
+  event.preventDefault();
 });
 
 // `settings.json` and `keymap.json`, at start and each time one is saved. A file that does not parse
@@ -330,7 +335,6 @@ for (const [id, words] of [
   ["notice-dismiss", "Hide this notice"],
   ["keep-current-button", "Snippets for your agent instructions and CI that keep the map true"],
   ["pre-flight-button", "Before you start: the parts this work will likely cross"],
-  ["panel-close", "Close the panel (Esc)"],
   ["rename-dialog-save", "Save this name (↩)"],
   ["rename-dialog-cancel", "Keep the old name (Esc)"],
   ["delete-dialog-delete", "Remove it from the list"],
@@ -372,6 +376,7 @@ element("remove-project").addEventListener("click", () => {
 });
 
 const showList = (sessions: Session[]) => {
+  listUnread(null);
   showSessions(sessions);
   showToast();
 };
@@ -456,10 +461,18 @@ startWatching(() => showView(studio.selection));
 // happened meanwhile: the settings, the saved projects, the sessions, the selection, the writer's notice (a page opened after the writer failed
 // has missed its event, danielrispler/plotkeeper#328), whether a harness is wired and the cards. The selection is returned for the load, which
 // alone opens its panel and map, as it alone shows What's new and the store notice: a re-read leaves the view where Daniel left it.
+function readSessions(): Promise<void> {
+  return invoke("sessions")
+    .then(showList)
+    .catch((e: unknown) => {
+      failure("sessions")(e);
+      listUnread(() => void readSessions());
+    });
+}
 function readData(): Promise<Selection | null> {
   invoke("settings_files").then(applySettings).catch(failure("settings_files"));
   invoke("projects").then(showProjects).catch(failure("projects"));
-  const sessions = invoke("sessions").then(showList).catch(failure("sessions"));
+  const sessions = readSessions();
   const selected = invoke("selected").then((selected) => {
     showSelected(selected);
     return selected;

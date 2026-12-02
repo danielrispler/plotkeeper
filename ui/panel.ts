@@ -7,13 +7,14 @@
 // What opens where is `map-model.ts`'s (`withPanel`, `withSheet`, `pressRow`): below 1007 px only one overlay is open, and the widened diff
 // closes the sheet. The camera pans the parts in focus clear of it (`revealParts`); no position is ever written.
 
-import { element, failure, text } from "./dom.js";
+import { closeButton, element, failure, text } from "./dom.js";
 import { mapShown, onDraw, registerLayer, revealParts } from "./map.js";
 import { openAgents, spotlitParts } from "./map-agents.js";
 import { closeSheet, refreshHere, sheetPlate } from "./map-sheet.js";
 import { stopReplay } from "./session-panel.js";
 import { panelSession, pressClosesPanel, type PanelContent, withPanel, withSheet } from "./map-model.js";
 import { writersIn } from "./writers.js";
+import { holdsFocus, overlayFocus } from "./overlay-focus.js";
 
 export type { PanelContent };
 /** What `startPanel` is given by `main.ts`: the content of each kind, and what closing a session's panel does (it selects no session). */
@@ -80,6 +81,9 @@ function draw() {
   } else if (content === null) {
     body.replaceChildren();
   }
+  // Closing gives the focus back to what opened the panel (spec #1035). Opening never takes it: the list's ↑ and ↓ walk the sessions, and a
+  // badge list's row leaves the keyboard on its part (`map-agents.ts`).
+  overlayFocus("panel", panel, content && JSON.stringify(content), () => null);
   // The open sheet's "This session here" shows only beside a session's story (#561).
   refreshHere();
   // After the body changed, so a hovered History row it removed ends its hover.
@@ -141,15 +145,32 @@ export function redrawPanel() {
 
 export function startPanel(given: PanelDeps) {
   deps = given;
-  element("panel-close").addEventListener("click", closePanel);
-  // A press outside the panel closes it (light dismiss); the press that lands on a session's row or a part still does its own work.
-  // Where it landed is the event's path, fixed at dispatch: a History row's press has already drawn the story over the row by now, so
-  // the row's own ancestors no longer reach the panel (#1044).
+  const close = closeButton("Close the panel", closePanel, "panel-close");
+  close.id = "panel-close";
+  element("map-panel").prepend(close);
+  // A click outside the panel closes it (light dismiss), read where the press began and how far it went before its release, as the map's
+  // own click is (`map.ts`), so a drag of the map keeps it (spec #1035); the click that lands on a session's row or a part still does its
+  // own work. Where it began is the event's path fixed at dispatch: a History row's press has drawn the story over the row before this
+  // listener runs (#1044), and a redraw before the release (a live update) takes the node out of the page.
+  let press: { within: Element[]; x: number; y: number; far: number } | null = null;
+  const went = (event: PointerEvent) => (press ? Math.max(press.far, Math.hypot(event.clientX - press.x, event.clientY - press.y)) : 0);
   document.addEventListener("pointerdown", (event) => {
-    const path = event.composedPath().filter((node): node is Element => node instanceof Element);
-    if (pressClosesPanel(panelShown(), (selector) => path.some((node) => node.matches(selector)))) closePanel();
+    const within = event.composedPath().filter((node): node is Element => node instanceof Element);
+    press = { within, x: event.clientX, y: event.clientY, far: 0 };
+  });
+  document.addEventListener("pointermove", (event) => {
+    if (press) press.far = went(event);
+  });
+  document.addEventListener("pointercancel", () => {
+    press = null;
+  });
+  document.addEventListener("pointerup", (event) => {
+    const began = press;
+    const moved = went(event);
+    press = null;
+    if (began && pressClosesPanel(panelShown(), (selector) => began.within.some((node) => node.matches(selector)), moved)) closePanel();
   });
   // A redraw of the map draws its badges again: the open session stays spotlit.
   onDraw(() => openAgents(panelSession(panelShown())));
-  registerLayer("panel", { open: () => panelShown() !== null, close: closePanel });
+  registerLayer("panel", { open: () => panelShown() !== null, close: closePanel, holdsFocus: () => holdsFocus(element("map-panel")) });
 }

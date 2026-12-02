@@ -4,7 +4,7 @@
 // once with no writer call; entering it is an activity on the part, which clears its band. A past commit's map shows no band.
 
 import { logStop } from "./stop-rules.js";
-import { hint, hintOf, invoke, keyed, mark, text } from "./dom.js";
+import { hint, hintOf, invoke, keyed, mark, statusLine, text } from "./dom.js";
 import { onPlate, reloadMap, type MapView } from "./map.js";
 import { own } from "./map-model.js";
 import { exploreRow } from "./micro-world.js";
@@ -60,7 +60,7 @@ export function refresherNode(view: MapView, part: string): HTMLElement | null {
   }
   node.append(
     text("h3", "Flows through it", "sheet-heading"),
-    found.flows.length ? flows : text("p", "No flow of the map crosses this part", "empty"),
+    found.flows.length ? flows : statusLine("empty", "No flow of the map crosses this part"),
   );
   return node;
 }

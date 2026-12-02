@@ -549,6 +549,69 @@ ${body}`;
  * stays dismissed. An unreachable error drawn while the stream was live goes when it drops (#1046). An error before the first open says it is retrying too, and the first open clears the line with no read. It drops again,
  * for the picture.
  */
+/** The sessions' first read fails (spec #1035, "Errors and loading"): the list says so, with Try again, not as if there were none. */
+export const listUnread = (): Fixture => ({
+  ...base,
+  sessions: { __throw: "the server is down" } as never,
+  selected: null,
+  snapScript: `
+    const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+    await wait(300);
+    const line = document.querySelector("#groups [role=alert]");
+    if (!line?.textContent.startsWith("The sessions could not be read.")) return log("snap:fail no failed-read line: " + document.getElementById("groups").textContent);
+    if (![...line.querySelectorAll("button")].some((b) => b.textContent === "Try again")) log("snap:fail the failed read has no Try again");
+    log("list unread ok");`,
+  snapDone: "list unread ok",
+});
+/**
+ * After a failed first read the sessions arrive by the stream: the error goes and the list shows them. A reopen's re-read that fails then
+ * says nothing over the list it holds: only the first read's failure is shown (spec #1035, story 33).
+ */
+export const listUnreadHealed = (): Fixture => ({
+  ...base,
+  sessions: { __throw: "the server is down" } as never,
+  selected: null,
+  snapScript: `
+    const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+    await wait(300);
+    const alert = () => document.querySelector("#groups [role=alert]");
+    const rows = () => document.querySelectorAll("#groups .session-row").length;
+    if (!alert()) return log("snap:fail no failed-read line at the start");
+    __snapEmit("sessions", ${JSON.stringify([session("s1", "#56 · Row controls", "running")])});
+    await wait(100);
+    if (alert()) log("snap:fail the failed-read line stayed after the sessions arrived: " + alert().textContent);
+    if (rows() !== 1) log("snap:fail the streamed session is not listed: " + rows());
+    // The stream's first open reads nothing; the reopen after a drop reads the data again, the sessions failing.
+    __snapStream("open");
+    __snapStream("error");
+    __snapStream("open");
+    await wait(300);
+    if (alert()) log("snap:fail a reopen's failed re-read showed the error over the list: " + alert().textContent);
+    if (rows() !== 1) log("snap:fail the reopen dropped the list: " + rows());
+    log("list unread healed ok");`,
+  snapDone: "list unread healed ok",
+});
+/**
+ * No session and no saved project: the list says so in one line, only once the sessions are read. The projects answer first, empty, and
+ * the list stays blank until the sessions do.
+ */
+export const listEmpty = (): Fixture => ({
+  ...base,
+  sessions: { __delay: 3500, value: [] } as never,
+  projects: [],
+  selected: null,
+  budget: 7000,
+  snapScript: `
+    const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+    await wait(100);
+    if (document.querySelector("#groups .status-empty")) log("snap:fail the list says no sessions before they are read");
+    await wait(1800);
+    const line = document.querySelector("#groups .status-empty");
+    if (line?.textContent !== "No sessions") return log("snap:fail no empty line: " + document.getElementById("groups").textContent);
+    if (document.querySelector("#groups [role=alert]")) log("snap:fail an empty list shows an error");
+    log("list empty ok");`,
+  snapDone: "list empty ok",
+});
 export const streamRetrying = (): Fixture => ({
   ...list(),
   store_notice: "plotkeeper could not read a store file and started with it empty.",

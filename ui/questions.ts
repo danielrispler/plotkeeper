@@ -141,6 +141,7 @@ function changeBox(ask: Ask) {
   box.className = "change";
   box.hidden = !kept.open;
   const field = document.createElement("textarea");
+  field.classList.add("field");
   field.name = "change";
   field.autocomplete = "off";
   field.setAttribute("aria-label", "What should Claude change?");
@@ -162,11 +163,19 @@ function changeBox(ask: Ask) {
     trigger = button;
     trigger.setAttribute("aria-expanded", String(kept.open));
   };
-  const cancel = pressable(text("button", "Cancel"), null, () => {
+  const collapse = () => {
     kept.open = false;
     box.hidden = true;
     trigger?.setAttribute("aria-expanded", "false");
     trigger?.focus();
+  };
+  const cancel = pressable(text("button", "Cancel"), null, collapse);
+  // Esc in the box is the box's (spec #1035): it collapses, what was typed kept, and goes no further, so no layer of the map closes.
+  box.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    event.stopPropagation();
+    event.preventDefault();
+    collapse();
   });
   hint(cancel, "Close the box; the plan still waits");
   ready();

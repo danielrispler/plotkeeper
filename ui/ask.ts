@@ -140,6 +140,7 @@ function askBox(session: string, anchor: Anchor, what: string): HTMLDetailsEleme
       .catch(failure("turn_file_hunk"));
   };
   const field = document.createElement("textarea");
+  field.classList.add("field");
   field.rows = 2;
   field.name = "question";
   field.autocomplete = "off";
@@ -183,6 +184,15 @@ function askBox(session: string, anchor: Anchor, what: string): HTMLDetailsEleme
     picks.append(pick);
   }
   node.addEventListener("toggle", () => node.open && read());
+  // Esc in the box, the Why-not field under it included, is the box's (spec #1035): it folds, what was typed and answered kept, the focus
+  // back on its "Ask", and goes no further, so no layer of the map closes.
+  node.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || !node.open) return;
+    event.stopPropagation();
+    event.preventDefault();
+    node.open = false;
+    node.querySelector<HTMLElement>("summary")?.focus();
+  });
   node.append(hint(text("summary", "Ask", "ask-summary"), `Ask a question about ${what}, from what was recorded`), recorded, picks, field, send, reply, ...(why ? [why] : []));
   return node;
 }
@@ -214,6 +224,7 @@ function whyNotBox(session: string, turn: number): HTMLElement {
   const node = document.createElement("div");
   node.className = "ask-why";
   const field = document.createElement("input");
+  field.classList.add("field");
   field.name = "not-touched";
   field.autocomplete = "off";
   field.spellcheck = false;

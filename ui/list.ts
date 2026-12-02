@@ -3,7 +3,7 @@
 // it collapses to a strip of glyphs and labels, which opens the full list on hover, on click or on `[`. Its pure parts are `list-model.ts`.
 
 import { logStop } from "./stop-rules.js";
-import { age, cut, element, failure, glyphOnly, hint, invoke, keepOnly, keyed, mark, newest, patch, pressable, prose, stepText, text } from "./dom.js";
+import { age, cut, element, failure, glyphOnly, hint, invoke, keepOnly, keyed, mark, newest, patch, pressable, prose, statusLine, stepText, text } from "./dom.js";
 import { setBadge } from "./install-hint.js";
 import { hideClearToast, showClearToast } from "./toast.js";
 import { counts } from "./times.js";
@@ -391,7 +391,7 @@ function projectMore(group: ProjectGroup<Session>): HTMLElement {
   const openHere = () => element("project-actions").matches(":popover-open") && element("project-actions").dataset.project === group.key;
   // A pointer's press outside the menu light-dismisses it before the click, so whether it was open here is read at the press.
   let wasOpen = false;
-  const more = pressable(text("button", "⋯", "project-more"), null, () => {
+  const more = pressable(text("button", "⋯", "project-more link"), null, () => {
     const menu = element("project-actions");
     const close = wasOpen || openHere();
     wasOpen = false;
@@ -415,7 +415,7 @@ export function projectHead(group: ProjectGroup<Session>): HTMLElement {
   head.className = ["project-head", ...(group.gone ? ["gone"] : []), ...(group.key === shownProject() ? ["current"] : [])].join(" ");
   head.dataset.key = `head ${group.key}`;
   head.dataset.project = group.key;
-  const name = pressable(text("button", "", "project-toggle"), null, () => pressHead(group.key));
+  const name = pressable(text("button", "", "project-toggle quiet"), null, () => pressHead(group.key));
   name.dataset.key = `toggle ${group.key}`;
   name.append(text("span", group.name, "name"));
   if (group.rollup) name.append(glyph(`head ${group.key}`, group.rollup));
@@ -495,6 +495,22 @@ export function holdList(held: boolean) {
 /** The listed sessions in the order the list shows them, held or not, for the keys that step through them. */
 export const listOrder = (): Session[] => shownGroups.flatMap((group) => group.states.flatMap(({ sessions }) => sessions));
 
+// The sessions as the list has them: not read yet, read (by the first read or the stream), or a first read that failed, with the Try again
+// that reads them again. Only a list that was read can say it has none.
+let listRead: "waiting" | "read" | (() => void) = "waiting";
+
+/**
+ * The sessions arrived (null), by a read or the stream, or their read failed (`again` reads them again): the list says so, unless it has
+ * its sessions already (spec #1035, story 33). An arrival is drawn by the `showSessions` that follows it.
+ */
+export function listUnread(again: (() => void) | null) {
+  if (again === null) listRead = "read";
+  else if (listRead !== "read") {
+    listRead = again;
+    drawSidebar();
+  }
+}
+
 /**
  * The project groups (#97): one per repository, in the order its sessions are listed, then the saved projects with none (#381).
  * Patched, not rebuilt, so focus and text selection survive the update (danielrispler/Falinks#570).
@@ -504,7 +520,10 @@ export function drawSidebar() {
   const groups = projectGroups(studio.listed, studio.projects, landedClear.hidden);
   shownGroups = holding ? holdGroups(shownGroups, groups) : groups;
   if (!holding) knownAgents = new Set(studio.listed.flatMap((session) => session.agents.map((agent) => rowKey(session, agent.id))));
-  patch(element("groups"), shownGroups.map(projectNode));
+  // A first read that failed says so, with Try again, above what is there; no session and no saved project, once read, says so in one line
+  // (spec #1035).
+  const line = typeof listRead === "function" ? statusLine("error", "The sessions could not be read.", listRead) : listRead === "read" && !shownGroups.length ? statusLine("empty", "No sessions") : null;
+  patch(element("groups"), [...(line ? [keyed(line, "status")] : []), ...shownGroups.map(projectNode)]);
   patch(element("history-link"), [...historyLink(studio.listed), ...clearLanded(landedToClear(studio.listed, landedClear.hidden))]);
 }
 

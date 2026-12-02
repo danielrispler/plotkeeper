@@ -39,7 +39,12 @@ export const dragThreshold = 6;
  */
 export const layerOrder = ["micro-world", "pre-flight", "patch-review", "badges", "drawer", "popover", "brief", "scrubbed", "sheet", "replay", "panel"] as const;
 export type LayerName = (typeof layerOrder)[number];
-export type Layer = { open: () => boolean; close: () => void };
+/**
+ * A layer Esc peels; `holdsFocus`: the keyboard's focus is inside it, which Esc closes first (spec #1035, Q14). A layer without one has no
+ * box of its own the focus could be in: it lives in or comes from one that has (the brief's popover, ▶ replay in the panel, a scrub from
+ * the sheet), so the focus never passes it over.
+ */
+export type Layer = { open: () => boolean; close: () => void; holdsFocus?: () => boolean };
 
 const tiers: Tier[] = ["core", "interface", "black-box"];
 // The map file's lists, each entry checked for the fields that name it and tie it to the rest; the server read the file leniently, so
@@ -276,18 +281,17 @@ export function switchProject(layers: Partial<Record<LayerName, Layer>>) {
 }
 
 /**
- * Esc: closes the first layer that is open, in `layerOrder`, and says which; null when none was: on the bare map Esc does nothing, since the
- * map is the page's base (#386).
+ * Esc: closes the open layer that holds the focus, else the first layer that is open, in `layerOrder`, and says which; null when none was:
+ * on the bare map Esc does nothing, since the map is the page's base (#386). An overlay opened from the keyboard takes the focus (spec
+ * #1035), so Esc follows Daniel's attention; one opened by a click leaves it, and the order decides. The focus passes over open layers
+ * that could hold it, never one that cannot (no `holdsFocus`): that one, earlier in the order, still closes first.
  */
 export function escapeMap(layers: Partial<Record<LayerName, Layer>>): LayerName | null {
-  for (const name of layerOrder) {
-    const layer = layers[name];
-    if (layer?.open()) {
-      layer.close();
-      return name;
-    }
-  }
-  return null;
+  const focused = layerOrder.find((name) => layers[name]?.open() && layers[name].holdsFocus?.());
+  const name = layerOrder.find((name) => layers[name]?.open() && (!focused || name === focused || !layers[name].holdsFocus));
+  if (!name) return null;
+  layers[name]?.close();
+  return name;
 }
 
 /** The first prompt of "Draft a map", for a project with no `system-map.json` on its default branch. */
@@ -568,7 +572,7 @@ export function proofDrawer(law: string, proofs: Proof[]): Drawer {
   }));
   return {
     title: `The proof of ${law}`,
-    blocks: blocks.length ? blocks : [{ code: "No test is tagged for this law on the default branch.", jumps: [] }],
+    blocks: blocks.length ? blocks : [{ code: "No test is tagged for this law on the default branch", jumps: [] }],
     jumps: [],
   };
 }
@@ -611,7 +615,7 @@ export function commitDrawer(found: CommitFiles): Drawer {
   return {
     title: found.label,
     note: `${found.short} · ${count}`,
-    blocks: found.files.length ? found.files.map((file) => ({ label: file.path, code: file.diff, jumps: [] })) : [{ code: "No files changed.", jumps: [] }],
+    blocks: found.files.length ? found.files.map((file) => ({ label: file.path, code: file.diff, jumps: [] })) : [{ code: "No files changed", jumps: [] }],
     jumps: found.url ? [{ label: "Open on GitHub", title: "Open this commit on GitHub", to: { url: found.url } }] : [],
   };
 }
@@ -656,11 +660,19 @@ export const withSheet = (now: Overlays, sheet: string | null, width: number): O
 /** A press on a session's row (the list's or a badge list's): its story, or none when the panel already shows that story (a second click closes it). */
 export const pressRow = (panel: PanelContent | null, session: string): PanelContent | null =>
   panel?.kind === "story" && panel.session === session ? null : { kind: "story", session };
-/** What a press may land in without closing the open panel: the panel, the side area and the layers over the map, the list, hints and popovers, dialogs and the top bar. */
-const keepsPanel = ["#map-panel", "#map-side", "#map-tray", "#map-brief", "#map-pre-flight", "#map-micro-world", "#map-patch-review", ".toasts", ".list", "#hints", "[popover]", "dialog", "header"];
-/** A press anywhere closes the open panel, unless it landed in one of `keepsPanel` (`within(selector)` says whether it did). */
-export const pressClosesPanel = (panel: PanelContent | null, within: (selector: string) => boolean): boolean =>
-  panel !== null && !keepsPanel.some(within);
+/** How far, in screen pixels, a press may move and still be a click (#445, tldraw's threshold): further, it is a drag. */
+export const clickSlop = 4;
+/**
+ * What a press may land in without closing the open panel: the panel, the side area and the layers over the map, the list, hints and
+ * popovers, dialogs, the top bar, and a session badge, whose press opens its list beside the story (spec #1035).
+ */
+const keepsPanel = ["#map-panel", "#map-side", "#map-tray", "#map-brief", "#map-pre-flight", "#map-micro-world", "#map-patch-review", ".toasts", ".list", "#hints", "[popover]", "dialog", "header", ".session-badge"];
+/**
+ * A click anywhere closes the open panel, as the part sheet closes (spec #1035), unless it landed in one of `keepsPanel` (`within(selector)`
+ * says whether it did); a press that `moved` past `clickSlop` is a drag, a pan of the map or a part moved, and keeps it.
+ */
+export const pressClosesPanel = (panel: PanelContent | null, within: (selector: string) => boolean, moved: number): boolean =>
+  panel !== null && moved <= clickSlop && !keepsPanel.some(within);
 /** The session the panel shows (its story, a turn's diff or a worker's log), which is spotlit while it is open, and whose closing selects no session. */
 export const panelSession = (panel: PanelContent | null): string | null =>
   panel?.kind === "story" || panel?.kind === "diff" || panel?.kind === "log" ? panel.session : null;

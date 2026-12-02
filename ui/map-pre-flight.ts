@@ -5,11 +5,12 @@
 // layer Esc closes (`layerOrder`), and its field is a text field, so single-key shortcuts do not fire while Daniel types (`windowBinding`).
 // A brief of a PR that closes the pre-flighted issue, or a ticket under it, carries `expectedLine` (`map-brief.ts`).
 
-import { drawWithStatus, element, failure, hint, invoke, messageOf, pressable, text } from "./dom.js";
+import { drawWithStatus, element, failure, hint, invoke, messageOf, pressable, statusLine, text } from "./dom.js";
 import { currentMap, onDraw, onPlate, onZone, registerLayer, reloadMap, shownProject, type LoadedMap } from "./map.js";
 import { own } from "./map-model.js";
 import { staleWords } from "./refresher.js";
 import { logStop } from "./stop-rules.js";
+import { holdsFocus, overlayFocus } from "./overlay-focus.js";
 import type { Expected, Fog, MapState, OpenIssue, PreFlight } from "./types.js";
 
 /** A predicted part as the overlay lists it: its name, the texts of its laws on trust, its fog, and its staleness band. */
@@ -91,7 +92,7 @@ const button = (words: string, title: string, click: () => void, kind = "") => {
 // What the overlay is doing, or why it failed, for `phase`: shown as a line and said in the overlay's status region (#456); none for the
 // rest.
 function statusWords(phase: Phase): string {
-  if (phase.kind === "start" && phase.issues !== null && "failed" in phase.issues) return `Couldn't read the open issues: ${phase.issues.failed}`;
+  if (phase.kind === "start" && phase.issues !== null && "failed" in phase.issues) return `The open issues could not be read: ${phase.issues.failed}`;
   if (phase.kind === "start" && phase.issues === null) return "Reading the open issues…";
   if (phase.kind === "predicting") return "Asking the writer which parts this will cross…";
   if (phase.kind === "pick" && phase.why) return `No prediction: ${phase.why}. Pick the parts by hand.`;
@@ -100,9 +101,9 @@ function statusWords(phase: Phase): string {
 
 function startNodes(issues: Issues, act: PreFlightActs): HTMLElement[] {
   const list = text("div", "", "pre-flight-issues");
-  if (issues === null) list.append(text("p", statusWords({ kind: "start", issues }), "empty"));
-  else if ("failed" in issues) list.append(text("p", statusWords({ kind: "start", issues }), "empty"));
-  else if (!issues.length) list.append(text("p", "No open issues.", "empty"));
+  if (issues === null) list.append(statusLine("loading", statusWords({ kind: "start", issues })));
+  else if ("failed" in issues) list.append(statusLine("error", statusWords({ kind: "start", issues })));
+  else if (!issues.length) list.append(statusLine("empty", "No open issues"));
   else list.append(...issues.map((issue) => button(`#${issue.number} ${issue.title}`, "Predict the parts this issue will cross", () => act.predict(issue.number, ""), "quiet pre-flight-issue")));
   const field = document.createElement("textarea");
   field.className = "pre-flight-text";
@@ -169,7 +170,7 @@ export function preFlightNodes(phase: Phase, doc: LoadedMap, state: MapState, ac
     case "start":
       return [head, ...startNodes(phase.issues, act)];
     case "predicting":
-      return [head, text("p", statusWords(phase), "empty")];
+      return [head, statusLine("loading", statusWords(phase))];
     case "pick":
       return [head, ...pickNodes(phase.why, doc, act)];
     case "result":
@@ -213,9 +214,12 @@ function paint() {
     box.hidden = true;
     box.replaceChildren();
     painted.delete(box);
+    overlayFocus("pre-flight", box, null);
     return;
   }
   paintPreFlight(box, phase, view.doc, view.state, acts);
+  // From the keyboard (`studio::PreFlight`, or Enter on its button) the focus goes to its first field or button.
+  overlayFocus("pre-flight", box, "open", () => box.querySelector<HTMLElement>("textarea, input, button"));
 }
 
 function show(next: Phase | null) {
@@ -310,4 +314,4 @@ onDraw((view) => {
   drawnFor = view.project;
   paint();
 });
-registerLayer("pre-flight", { open: () => phase !== null, close: () => show(null) });
+registerLayer("pre-flight", { open: () => phase !== null, close: () => show(null), holdsFocus: () => holdsFocus(overlay()) });

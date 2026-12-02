@@ -24,9 +24,9 @@
 //   a PR brief borrows the camera with `lendCamera` and `giveCameraBack` shows Daniel's view again (`cameraRig` in `map-camera.ts`).
 
 import { logStop, reviewNode, reviewOf } from "./stop-rules.js";
-import { availability, confirmed, element, failure, hint, invoke, isUnavailable, keyed, listen, mark, messageOf, newest, pageStore, patch, pressable, svg, text } from "./dom.js";
+import { availability, confirmed, element, failure, hint, invoke, isUnavailable, keyed, listen, mark, messageOf, newest, pageStore, patch, pressable, statusLine, svg, text } from "./dom.js";
 import { cameraRig, type CameraRig, fitCamera, panTo, revealPan, zoomAt } from "./map-camera.js";
-import { type Box, brokenParts, brokenText, counted, draftPrompt, dragMove, dragStart, effectiveTier, escapeMap, type Drag, arrangeInside, drawnAs, flights, focusLines, frameSize, insideSpots, openAt, openSpots, own, put, type Law, type Layer, type LayerName, type MapDoc, type MapLink, addressedSession, askedAddress, type Asked, startProject, switchProject, wasRemoved, parseMap, type Part, type Point, placement, plateSize, plateTitle, type Size, sizeOf, lineTag, markPoints, readingOrder, rimPoint, rolledLines, type Scrub, tagWord, type Tier, type Zone, zoneOf, type BriefNeeds, briefZones } from "./map-model.js";
+import { type Box, brokenParts, clickSlop, brokenText, counted, draftPrompt, dragMove, dragStart, effectiveTier, escapeMap, type Drag, arrangeInside, drawnAs, flights, focusLines, frameSize, insideSpots, openAt, openSpots, own, put, type Law, type Layer, type LayerName, type MapDoc, type MapLink, addressedSession, askedAddress, type Asked, startProject, switchProject, wasRemoved, parseMap, type Part, type Point, placement, plateSize, plateTitle, type Size, sizeOf, lineTag, markPoints, readingOrder, rimPoint, rolledLines, type Scrub, tagWord, type Tier, type Zone, zoneOf, type BriefNeeds, briefZones } from "./map-model.js";
 import { copyButton } from "./copy-button.js";
 import { askKeep, drawKeep, startKeep } from "./map-keep.js";
 import { type DraftField, drawDraft, openingWords, replaceAsked } from "./map-draft.js";
@@ -34,6 +34,7 @@ import { drawScan } from "./map-scan.js";
 import { recheckSeen } from "./seen.js";
 import { knownProjects, listedProjects, projectGone } from "./projects.js";
 import { studio } from "./state.js";
+import { unsaved } from "./toast.js";
 import type { Camera, MapDiff, MapDraft, MapScan, MapState, MapTag, ScanEdit } from "./types.js";
 
 export type LoadedMap = Extract<MapDoc, { ok: true }>;
@@ -99,6 +100,8 @@ export type MapDeps = {
 let deps: MapDeps;
 let project: string | null = null;
 let loaded: MapState | null = null;
+// Whether the first read of the shown project's map failed: the map's place then says so, with Try again, in place of "Reading the map…".
+let unread = false;
 let view: MapView | null = null;
 let drawn = "";
 // The past commit shown instead of the default branch's map, in `project`; `openMap` of another project drops it.
@@ -164,7 +167,14 @@ const latest = newest();
 // Reads the project's map; `fetch` asks `origin` first, within the server's cooldown. A reply for a project no longer shown, or older than the
 // newest, is dropped; one that changes nothing draws nothing.
 async function load(path: string, fetch: boolean) {
-  const state = await latest(invoke("map_state", { project: path, fetch }));
+  const state = await latest(invoke("map_state", { project: path, fetch })).catch((e: unknown) => {
+    // Only a map not yet shown has its place to say it; one on the screen stays, and the failure is logged.
+    if (path === project && loaded === null) {
+      unread = true;
+      draw();
+    }
+    throw e;
+  });
   if (!state || path !== project || !mapShown()) return;
   const key = JSON.stringify(state);
   // A scan screen is kept too, so a focus that changes nothing never resets its panel's scroll (#760).
@@ -229,6 +239,7 @@ export function openMap(path: string | null) {
   }
   project = path;
   loaded = null;
+  unread = false;
   view = null;
   drawn = "";
   scanned = null;
@@ -743,7 +754,7 @@ function drawEmpty(body: HTMLElement, state: MapState | null) {
     box.classList.add("map-gone");
     const remove = pressable(text("button", "Remove project", "btn"), null, () => deps.removeProject(gone));
     hint(remove, "Take this project off the list; its sessions stay in History");
-    box.append(text("p", "This folder is gone", "map-empty-title"), text("p", `${gone} was moved or deleted. Its ended sessions stay in History.`, "empty"), remove);
+    box.append(text("p", "This folder is gone", "map-empty-title"), statusLine("empty", `${gone} was moved or deleted. Its ended sessions stay in History`), remove);
   } else if (project === null) {
     // A fresh install (#386): one calm line, and the way to record the agents started in a terminal.
     const install = text("a", "How to install plotkeeper", "map-install");
@@ -755,29 +766,34 @@ function drawEmpty(body: HTMLElement, state: MapState | null) {
     // Each empty screen says what will appear there (#526), whatever the Explanations switch says.
     box.append(
       text("p", "Run your agent in a repository; it appears here", "map-empty-title"),
-      text("p", "plotkeeper follows each agent session and maps what it changes.", "empty"),
+      statusLine("empty", "plotkeeper follows each agent session and maps what it changes"),
       install,
     );
   } else if (state === null) {
-    box.append(text("p", "Reading the map…", "empty"));
+    const again = () => {
+      unread = false;
+      draw();
+      if (project !== null) load(project, true).catch(failure("map"));
+    };
+    box.append(unread ? statusLine("error", "The map could not be read.", again) : statusLine("loading", "Reading the map…"));
   } else if (scanFor(state) === "asking" || (state.status === "none" && draftFor(state) === "asking")) {
-    box.append(text("p", "Scanning this repository's folders…", "empty"));
+    box.append(statusLine("loading", "Scanning this repository's folders…"));
   } else if (state.status === "not-git") {
     // Nothing to read or draft (#753): no prompt and no button.
-    box.append(text("p", "Not a git repository: no map", "map-empty-title"), text("p", `${state.project} is not in a git repository, so it has no map to read or draft.`, "empty"));
+    box.append(text("p", "Not a git repository: no map", "map-empty-title"), statusLine("empty", `${state.project} is not in a git repository, so it has no map to read or draft`));
   } else if (state.status === "unreadable") {
-    box.append(text("p", "This map does not read", "map-empty-title"), text("p", state.note ?? "", "empty"));
+    box.append(text("p", "This map does not read", "map-empty-title"), statusLine("empty", state.note ?? ""));
   } else {
     const where = state.reference ?? "the default branch";
     box.append(
       text("p", "No map yet", "map-empty-title"),
-      text("p", `${name(state.project)} has no system-map.json on ${where}.`, "empty"),
-      text("p", "A map names your parts and their rules; changes light them up.", "empty"),
+      statusLine("empty", `${name(state.project)} has no system-map.json on ${where}`),
+      statusLine("empty", "A map names your parts and their rules; changes light them up"),
     );
     // The page starts no session: the prompt is shown to give to one in the project, with the brief's copy icon beside it (#669).
     const draft = text("div", "", "map-draft-row");
     draft.append(text("pre", draftPrompt, "map-draft"), copyButton("Copy the prompt", "Copy this prompt, to paste into a session in the project", () => draftPrompt));
-    box.append(text("p", "To draft one, give this to a session in the project:", "empty"), draft);
+    box.append(statusLine("empty", "To draft one, give this to a session in the project:"), draft);
   }
   body.replaceChildren(box);
 }
@@ -1094,9 +1110,9 @@ function arrangement(current: MapView, zone: string, part: string, frame: () => 
       const [spot, at] = [current.positions[zone], current.inside[zone]?.[part]];
       if (current.scrub || !spot || !at) return;
       current.state.user.positions = { ...current.state.user.positions, [zone]: [spot.x, spot.y] };
-      invoke("map_save_positions", { project: current.project, positions: { [zone]: [spot.x, spot.y] } }).catch(failure("map_save_positions"));
+      invoke("map_save_positions", { project: current.project, positions: { [zone]: [spot.x, spot.y] } }).catch(unsaved("map_save_positions", "The new position of the zone was not saved."));
       current.state.user.inside = { ...current.state.user.inside, [zone]: { ...own(current.state.user.inside, zone), [part]: [at.x, at.y] } };
-      invoke("map_save_inside", { project: current.project, inside: { [zone]: { [part]: [at.x, at.y] } } }).catch(failure("map_save_inside"));
+      invoke("map_save_inside", { project: current.project, inside: { [zone]: { [part]: [at.x, at.y] } } }).catch(unsaved("map_save_inside", "The part's new place in its zone was not saved."));
     },
   };
 }
@@ -1208,9 +1224,6 @@ function keepBadgeFocus(plate: HTMLElement | undefined) {
   }
 }
 
-// How far, in screen pixels, a press on the empty map may move and still be a click (#445, tldraw's threshold).
-const clickSlop = 4;
-
 // The map area's own input: a drag of the empty background pans Daniel's view, and a wheel, a two-finger scroll or a pinch (a wheel
 // with Ctrl held, as Chrome reports it) zooms around the pointer and never scrolls the page.
 // A press that never moved past `clickSlop` before its release is a click on the empty map: it closes the part's sheet and its drawer (#445).
@@ -1306,7 +1319,7 @@ function grab(node: HTMLElement, id: string, current: MapView, links: Element, f
     const at = current.positions[id];
     if (!at) return;
     current.state.user.positions = { ...current.state.user.positions, [id]: [at.x, at.y] };
-    invoke("map_save_positions", { project: current.project, positions: { [id]: [at.x, at.y] } }).catch(failure("map_save_positions"));
+    invoke("map_save_positions", { project: current.project, positions: { [id]: [at.x, at.y] } }).catch(unsaved("map_save_positions", `The new position of the ${current.doc.zones.some((zone) => zone.id === id) ? "zone" : "part"} was not saved.`));
   };
   node.addEventListener("pointerup", end);
   node.addEventListener("pointercancel", end);
@@ -1333,7 +1346,7 @@ function setOpen(zone: string, opening: boolean) {
   if (!opening && !savedOpen(current, zone)) return;
   const user = current.state.user;
   user.open = opening ? [...new Set([...(user.open ?? []), zone])] : (user.open ?? []).filter((id) => id !== zone);
-  invoke("map_set_open", { project: current.project, zone, open: opening }).catch(failure("map_set_open"));
+  invoke("map_set_open", { project: current.project, zone, open: opening }).catch(unsaved("map_set_open", "The zone's open or closed state was not saved."));
   flying = { zone, opening };
   draw();
 }

@@ -17,10 +17,11 @@
 // The sheet's left edge resizes it (#445), and a click on the empty map closes it and its drawer (`map.ts`'s `pan`).
 
 import { logStop } from "./stop-rules.js";
-import { age, cut, element, failure, hint, invoke, pageStore, pressable, prose, text } from "./dom.js";
+import { age, closeButton, cut, element, failure, hint, invoke, pageStore, pressable, prose, statusLine, text } from "./dom.js";
 import { currentMap, lawMark, nameIn, onDraw, onPlateClick, onZoneClick, openZone, openZones, reloadMap, registerLayer, sheetLawRow, syncSide, type MapView } from "./map.js";
 import { zoneSheetCard } from "./map-zone-sheet.js";
 import { openDrawer } from "./map-drawer.js";
+import { holdsFocus, keepFocusIn, overlayFocus } from "./overlay-focus.js";
 import { drawStrip } from "./map-history.js";
 import { overturnNote, ratifyActions } from "./map-ratify.js";
 import { sheetLinkItem, sheetPending, statusWords } from "./ratify.js";
@@ -164,12 +165,14 @@ function drawSheet(view: MapView) {
     open = null;
     tierOpen = null;
     slot.replaceChildren();
+    overlayFocus("sheet", slot, null);
     return syncSide(view.slots);
   }
   view.slots.canvas.querySelector(`.plate[data-id="${CSS.escape(part.id)}"]`)?.classList.add("open");
   // The `?` keeps the focus across a draw (a click on it draws the sheet again with or without the explanations): the new one takes it.
   const focused = document.activeElement;
   const keepFocus = focused instanceof HTMLElement && focused.classList.contains("explain-toggle") && slot.contains(focused);
+  const refocus = keepFocusIn("sheet", slot, `part ${part.id}`);
   const { card, extra, toggle } = sheetCard(view, part);
   showWidth(keptWidth());
   // The handle stays in the slot across draws: moving it out, even to put it back, drops its pointer capture and ends a drag, and the
@@ -180,7 +183,9 @@ function drawSheet(view: MapView) {
   slot.append(card);
   if (keepFocus) toggle.focus();
   drawStrip(view, part.id, extra);
+  refocus();
   syncSide(view.slots);
+  overlayFocus("sheet", slot, `part ${part.id}`);
 }
 
 // The zone's sheet in the sheet slot, its plate or frame marked open.
@@ -189,13 +194,16 @@ function drawZoneSheet(view: MapView, zone: Zone) {
   view.slots.canvas.querySelector(`.plate[data-id="${CSS.escape(zone.id)}"], .zone-frame[data-id="${CSS.escape(zone.id)}"]`)?.classList.add("open");
   if (openSentences?.project !== view.project || openSentences.zone !== zone.id) openSentences = { project: view.project, zone: zone.id, keys: new Set() };
   const { keys } = openSentences;
+  const refocus = keepFocusIn("sheet", slot, `zone ${zone.id}`);
   const card = zoneSheetCard(view, zone, { show: showPart, close: closeSheet, opened: keys, flipped: (key, open) => (open ? keys.add(key) : keys.delete(key)) });
   showWidth(keptWidth());
   const bar = handle();
   if (bar.parentElement === slot) [...slot.children].forEach((child) => child !== bar && child.remove());
   else slot.replaceChildren(bar);
   slot.append(card);
+  refocus();
   syncSide(view.slots);
+  overlayFocus("sheet", slot, `zone ${zone.id}`);
 }
 
 // A part's sheet from the zone's sheet: its zone opens first when it is closed, so the part's plate is there to mark.
@@ -217,10 +225,7 @@ function showPart(part: Part) {
 export function sheetCard(view: MapView, part: Part): { card: HTMLElement; extra: HTMLElement; toggle: HTMLElement } {
   const tier = effectiveTier(part, view.state.user.tiers);
   const sheet = sheetOf(part, view.doc.laws, tier, view.scrub ? undefined : own(view.state.fog, part.id));
-  const closer = pressable(text("button", "×", "btn quiet sheet-close"), null);
-  closer.setAttribute("aria-label", "Close");
-  hint(closer, "Close the sheet (Esc)");
-  closer.addEventListener("click", closeSheet);
+  const closer = closeButton("Close the sheet", closeSheet, "sheet-close");
   // Explanations (#522): a line inside each fold, the selected tier's meaning under the tiers, a link kind's and "not yet ratified"'s
   // at their first link. The `?` beside the × shows or hides them all.
   const explain = explanationsOn();
@@ -264,7 +269,7 @@ function sheetFolds(view: MapView, part: Part, sheet: Sheet, explain: boolean) {
   const extra = text("div", "", "sheet-extra");
   const make: Record<FoldKey, () => Fold> = {
     laws: () => fold(partFolds, "laws", glances.laws, explain, lawsBody(view, part.id, sheet, unratified)),
-    talks: () => fold(partFolds, "talks", glances.talks, explain, talks.length ? [listOf("sheet-links", talks)] : [text("p", "No link at this part", "empty")]),
+    talks: () => fold(partFolds, "talks", glances.talks, explain, talks.length ? [listOf("sheet-links", talks)] : [statusLine("empty", "No link at this part")]),
     here: () => fold(partFolds, "here", "", explain, [here]),
     holds: () => fold(partFolds, "holds", glances.holds, explain, [heldList(view.project, sheet.holds)]),
     history: () => fold(partFolds, "history", "", explain, [extra]),
@@ -377,7 +382,7 @@ function lawsBody(view: MapView, part: string, sheet: Sheet, unratified: Unratif
     }
     return row;
   });
-  return rows.length ? [listOf("sheet-laws", rows)] : [text("p", "No laws on this part", "empty")];
+  return rows.length ? [listOf("sheet-laws", rows)] : [statusLine("empty", "No laws on this part")];
 }
 
 // "Talks to" (spec #473): every link at either end, its arrow, other end, kind and reason; an unratified one carries its accept and overturn.
@@ -476,7 +481,7 @@ function catchUpActions(view: MapView, part: string, actions: ReturnType<typeof 
   const buttons: HTMLElement[] = [];
   if (actions.main) {
     const { open: opens, label, title } = actions.main;
-    const main = pressable(text("button", label, "btn primary sheet-catch-up"), null);
+    const main = pressable(text("button", label, "btn primary light sheet-catch-up"), null);
     hint(main, title);
     main.addEventListener("click", () => {
       if (opens.kind === "chapter") return deps?.openPrPanel(view.project, opens.pr, opens.chapter);
@@ -562,7 +567,7 @@ function fillHere(fold: HTMLElement, part: string, live: boolean, explain: boole
   const rows = (session && found ? found.rows : []).map(({ turn, index, number }) => ({
     index,
     number: String(number),
-    headline: (session ? given?.headline(session, index) : null) ?? (turn.prompt.trim().split("\n")[0] || "No Headline"),
+    headline: (session ? given?.headline(session, index) : null) ?? (turn.prompt.trim().split("\n")[0] || "No headline"),
     age: hereAge(turn.ended_at ?? turn.started_at, now),
   }));
   const drawn = JSON.stringify([session?.id ?? null, rows, found?.older, found?.pending, explain]);
@@ -589,7 +594,7 @@ function fillHere(fold: HTMLElement, part: string, live: boolean, explain: boole
   }
   box.replaceChildren(
     // While `map_place` has not answered for one of the turns' files, an empty list says nothing yet.
-    ...(rows.length ? [list] : found.pending ? [] : [text("p", hereEmpty, "empty")]),
+    ...(rows.length ? [list] : found.pending ? [] : [statusLine("empty", hereEmpty)]),
     ...(found.older ? [text("p", hereOlder, "sheet-here-older")] : []),
   );
   if (focused !== undefined) box.querySelector<HTMLElement>(`[data-turn="${focused}"]`)?.focus();
@@ -657,5 +662,9 @@ export function startMapSheet(given: SheetDeps) {
     const view = currentMap();
     if (view && open) drawSheet(view);
   });
-  registerLayer("sheet", { open: () => (open !== null || openedZone !== null) && currentMap() !== null, close: closeSheet });
+  registerLayer("sheet", {
+    open: () => (open !== null || openedZone !== null) && currentMap() !== null,
+    close: closeSheet,
+    holdsFocus: () => holdsFocus(currentMap()?.slots.sheet ?? null),
+  });
 }

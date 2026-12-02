@@ -17,6 +17,7 @@
 import { failure, hint, invoke, keyed, listen, messageOf, pressable, sayAction, svg, text } from "./dom.js";
 import { currentMap, nameIn, onDraw, registerLayer, setBrief, type MapView } from "./map.js";
 import { closeDrawer, openDrawer } from "./map-drawer.js";
+import { holdsFocus, overlayFocus } from "./overlay-focus.js";
 import { paint as paintBadges } from "./map-agents.js";
 import { pathLink } from "./editor-link.js";
 import { watchSeen } from "./seen.js";
@@ -377,6 +378,7 @@ function closeBrief() {
   document.body.classList.remove("brief-open");
   if (view) unlight(view);
   closeDrawer();
+  overlayFocus("brief", panel(), null);
   // The spotlit session's footprint comes back (#559).
   paintBadges();
 }
@@ -411,7 +413,7 @@ function figureNode(shapes: Shape[], fig: BriefFigure) {
 
 const lawTag = (view: MapView, step: BriefStep) => {
   const law = step.law ? view.doc.laws.find((l) => l.id === step.law) : undefined;
-  return law ? text("span", law.backing === "check" ? "law · backed by a check" : "law · on trust", "brief-tag") : null;
+  return law ? text("span", law.backing === "check" ? "law · backed by a check" : "law · on trust", "tag") : null;
 };
 
 // A step's body (#446): the writer may wrap a phrase in <b>...</b>. Each paired span becomes a bold element and every other run plain
@@ -570,7 +572,7 @@ function alsoInto(view: MapView, node: HTMLElement, groups: AlsoRow[]) {
       const item = text("li", "");
       item.append(pathLink(view.project, file.path, { head: at, said }));
       if (file.laws.length) item.append(" ", text("span", `@law: ${file.laws.join(", ")}`, "brief-also-law"));
-      if (file.ignored) item.append(" ", text("span", "ignored", "brief-tag"));
+      if (file.ignored) item.append(" ", text("span", "ignored", "tag"));
       files.append(item);
     }
     row.append(files);
@@ -761,6 +763,8 @@ function gistOf(chapter: number): string | undefined {
 function buildPanel(view: MapView, list: BriefStep[]) {
   const playing = playingBrief();
   const box = panel();
+  // Closing gives the focus back to what opened the brief (spec #1035); opening leaves it, as the panel's does.
+  overlayFocus("brief", box, String(player.current()?.pr ?? ""), () => null);
   const leave = pressable(text("button", "Leave", "btn quiet brief-leave"), null);
   hint(leave, "Close the brief; it opens again at this step");
   leave.addEventListener("click", closeBrief);
@@ -777,7 +781,7 @@ function buildPanel(view: MapView, list: BriefStep[]) {
   const back = pressable(text("button", "Back", "btn brief-back"), null);
   hint(back, "The step before");
   back.addEventListener("click", () => move(-1));
-  const next = pressable(text("button", "Next", "btn primary brief-next"), null);
+  const next = pressable(text("button", "Next", "btn primary light brief-next"), null);
   next.id = "brief-next";
   hint(next, "The next step");
   next.addEventListener("click", () => advance());
@@ -935,4 +939,4 @@ onExplanations(() => {
 });
 
 registerLayer("popover", { open: popoverOpen, close: closePopover });
-registerLayer("brief", { open: briefOpen, close: closeBrief });
+registerLayer("brief", { open: briefOpen, close: closeBrief, holdsFocus: () => holdsFocus(panel()) });

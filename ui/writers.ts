@@ -9,7 +9,7 @@
 // listed, first, once it is. Below it, the OpenAI-compatible API (ticket #367): a base URL, kept in `settings.json` as
 // `summaries.base_url` (none: OpenAI's own), and an optional key, kept in the same store, as a local Ollama needs none.
 
-import { confirmed, drawWithStatus, failure, hint, invoke, messageOf, pressable, text } from "./dom.js";
+import { confirmed, drawWithStatus, failure, hint, invoke, messageOf, pressable, statusLine, text } from "./dom.js";
 import { type SwitchboardHooks, switchboardSection } from "./switchboard.js";
 import type { Settings } from "./settings.js";
 import type { Writers, WriterKind, WriterTest } from "./types.js";
@@ -72,6 +72,8 @@ let list: Writers | null = null;
 let choice: Choice = { writer: "claude", model: "", effort: "" };
 let outcome: WriterTest | null = null;
 let testing = false;
+// Whether the first read of the list failed: the section then says so, with Try again, in place of its rows.
+let unread = false;
 // Each key row's last refusal, such as a pasted text that is no key.
 const keyErrors: Partial<Record<WriterKind, string>> = {};
 
@@ -79,7 +81,7 @@ const keyErrors: Partial<Record<WriterKind, string>> = {};
 export const briefsWritten = () => list?.briefs ?? true;
 
 function select(id: string, title: string, options: { value: string; label: string; disabled?: boolean }[], value: string, change: (value: string) => void) {
-  const node = document.createElement("select");
+  const node = text("select", "", "field");
   node.id = id;
   node.name = id;
   hint(node, title);
@@ -109,7 +111,14 @@ export type Hooks = SwitchboardHooks & {
 };
 
 function draw(panel: HTMLElement, hooks: Hooks) {
-  if (!list) return drawWithStatus(panel, [text("p", "Looking for writers…", "writer-hint")], "");
+  if (!list) {
+    const again = () => {
+      unread = false;
+      draw(panel, hooks);
+      void refresh(panel, hooks);
+    };
+    return drawWithStatus(panel, [unread ? statusLine("error", "The writers could not be read.", again) : statusLine("loading", "Looking for writers…")], "");
+  }
   const known = list;
   const writer = known.writers.find((w) => w.kind === choice.writer);
   const models = writer?.models ?? [];
@@ -166,7 +175,7 @@ function keyRow(panel: HTMLElement, hooks: Hooks, known: Writers): HTMLElement[]
   const set = keySet(known);
   const state = text("p", keyLine(known), "writer-hint");
   state.id = "writer-key-state";
-  const input = document.createElement("input");
+  const input = text("input", "", "field");
   input.id = "writer-key";
   input.name = "anthropic-api-key";
   input.type = "password";
@@ -203,13 +212,7 @@ function keyRow(panel: HTMLElement, hooks: Hooks, known: Writers): HTMLElement[]
     remove.addEventListener("click", async () => {
       const lost = `The Anthropic API key is deleted from ${known.key_store}; the API-key writer cannot write until a key is pasted again.`;
       if (!(await confirmed({ heading: "Remove the API key?", lost, verb: "Remove key" }))) return;
-      invoke("remove_api_key", { writer: "anthropic", expected: null })
-        .then(() => {
-          delete keyErrors.anthropic;
-          outcome = null;
-        })
-        .catch(failure("remove_api_key"))
-        .finally(() => void refresh(panel, hooks, true));
+      removeKey("anthropic", null, panel, hooks);
     });
     row.append(remove);
   }
@@ -233,7 +236,7 @@ function keyError(words: string, id: string, fields: HTMLElement[]): HTMLElement
 
 // The OpenAI-compatible writer's model: any id its endpoint serves, typed, with the listed ones offered.
 function modelInput(models: string[]): HTMLElement {
-  const input = document.createElement("input");
+  const input = text("input", "", "field");
   input.id = "writer-model";
   input.name = "writer-model";
   hint(input, "The model the endpoint serves, such as gpt-6-luna on OpenAI or llama3.2 on a local Ollama");
@@ -264,7 +267,7 @@ function openaiRow(panel: HTMLElement, hooks: Hooks, known: Writers): HTMLElemen
   const found = known.writers.some((w) => w.kind === "openai" && w.found);
   const state = text("p", keyLine(known, "openai"), "writer-hint");
   state.id = "writer-openai-state";
-  const base = document.createElement("input");
+  const base = text("input", "", "field");
   base.id = "writer-base-url";
   base.name = "openai-base-url";
   base.type = "url";
@@ -274,7 +277,7 @@ function openaiRow(panel: HTMLElement, hooks: Hooks, known: Writers): HTMLElemen
   base.placeholder = `e.g. ${OPENAI_URL}…`;
   base.setAttribute("aria-label", "Base URL");
   hint(base, "The API's base URL, such as https://openrouter.ai/api/v1 or http://localhost:11434/v1 for Ollama; empty: OpenAI's own");
-  const input = document.createElement("input");
+  const input = text("input", "", "field");
   input.id = "writer-openai-key";
   input.name = "openai-api-key";
   input.type = "password";
@@ -314,14 +317,7 @@ function openaiRow(panel: HTMLElement, hooks: Hooks, known: Writers): HTMLElemen
       const url = known.base_url ? `The base URL ${known.base_url}` : "The base URL";
       const lost = `${url} is removed from settings.json, and the endpoint's key, if one is set, from ${known.key_store}.`;
       if (!(await confirmed({ heading: "Remove the OpenAI-compatible API?", lost, verb: "Remove" }))) return;
-      invoke("remove_api_key", { writer: "openai", expected: hooks.texts().settings })
-        .then((settings) => {
-          delete keyErrors.openai;
-          if (settings !== null) hooks.saved(settings);
-          outcome = null;
-        })
-        .catch(failure("remove_api_key"))
-        .finally(() => void refresh(panel, hooks, true));
+      removeKey("openai", hooks.texts().settings, panel, hooks);
     });
     keyRow.append(remove);
   }
@@ -330,6 +326,26 @@ function openaiRow(panel: HTMLElement, hooks: Hooks, known: Writers): HTMLElemen
     nodes.push(keyError(keyErrors.openai, "writer-openai-error", [base, input]));
   }
   return nodes;
+}
+
+// Removes `writer`'s key (and, for the OpenAI-compatible API, its base URL from the settings `expected`, which then apply); a failure is said
+// on the key's line, as a save's is (spec #1035, story 31). The section is drawn at once, then the list is read again: a read that fails
+// too, plotkeeper being down, keeps the list it has and draws nothing.
+function removeKey(writer: WriterKind, expected: string | null, panel: HTMLElement, hooks: Hooks) {
+  invoke("remove_api_key", { writer, expected })
+    .then((settings) => {
+      delete keyErrors[writer];
+      if (settings !== null) hooks.saved(settings);
+      outcome = null;
+    })
+    .catch((e: unknown) => {
+      keyErrors[writer] = `The key could not be removed: ${messageOf(e)}`;
+      failure("remove_api_key")(e);
+    })
+    .finally(() => {
+      draw(panel, hooks);
+      void refresh(panel, hooks, true);
+    });
 }
 
 // Asks for the list; the first time, or with `again`, presets the choice from it.
@@ -343,7 +359,13 @@ function refresh(panel: HTMLElement, hooks: Hooks, again = false) {
       draw(panel, hooks);
       window.dispatchEvent(new Event("writers"));
     })
-    .catch(failure("writers"));
+    .catch((e: unknown) => {
+      failure("writers")(e);
+      if (list === null) {
+        unread = true;
+        draw(panel, hooks);
+      }
+    });
 }
 
 function run(panel: HTMLElement, hooks: Hooks) {
@@ -355,7 +377,10 @@ function run(panel: HTMLElement, hooks: Hooks) {
       outcome = test;
       if (test.settings !== null) hooks.saved(test.settings);
     })
-    .catch(failure("test_writer"))
+    .catch((e: unknown) => {
+      outcome = { outcome: "other", line: `The Test could not run: ${messageOf(e)}`, settings: null };
+      failure("test_writer")(e);
+    })
     .finally(() => {
       testing = false;
       draw(panel, hooks);

@@ -160,7 +160,7 @@ test("the footer is one status line, then Copy & Jump and Send in Herdr past the
     ["Herdr, the guard passes", herdr, { passes: true, reason: null }, [["Copy & Jump", false, false], ["Send in Herdr", true, false], ["Accept all", false, false]], "Waiting for your answers"],
     ["Herdr, the guard refuses", herdr, { passes: false, reason: "The agent is busy" }, [["Copy & Jump", true, false], ["Send in Herdr", false, true], ["Accept all", false, false]], "Send is off: The agent is busy"],
     ["a terminal the Jump knows", ghostty, null, [["Copy & Jump", true, false], ["Accept all", false, false]], "Waiting for your answers"],
-    ["a terminal it doesn't", unknown, null, [["Copy reply", true, false], ["Accept all", false, false]], "No Jump: plotkeeper doesn't know this session's terminal"],
+    ["a terminal it doesn't", unknown, null, [["Copy reply", true, false], ["Accept all", false, false]], "No jump: plotkeeper doesn't know this session's terminal"],
   ];
   for (const [where, terminal, guard, want, reason] of cases) {
     const id = `b-${where}`;
@@ -371,11 +371,11 @@ test("a round with a question that failed the check says what is missing and tur
   const partial = roundOf({ session_id: "p1", accept_all: false, questions: [{ ...memory, dropped: 1 }, { ...name, terminal: true }] });
   await draw(sessionOf({ id: "p1", resume_id: "p1", terminal: ghostty }), [partial]);
   openFull();
-  assert.equal(dialog().querySelector(".round-notice")?.text, "1 question couldn't be checked against the message: answer it in the terminal; 1 option was left out. Accept all is off.");
+  assert.equal(dialog().querySelector(".round-notice")?.text, "1 question could not be checked against the message: answer it in the terminal; 1 option was left out. Accept all is off.");
   assert.deepEqual(barButtons(), [["Copy & Jump", true, false], ["Accept all", false, true]]);
   assert.deepEqual(lines().map((line) => line[2]), ["On disk ★", "In the terminal"], "the minimized view says which to answer in the terminal");
   openFull();
-  assert.match(dialog().querySelector(".round-notice")?.text ?? "", /^1 question couldn't be checked/, "full size says it too");
+  assert.match(dialog().querySelector(".round-notice")?.text ?? "", /^1 question could not be checked/, "full size says it too");
   named(dialog(), "Next: Q7").click();
   assert.match(dialog().text, /answer it in the terminal/);
   assert.equal(dialog().querySelector(".round-rows"), null, "a question to answer in the terminal has no rows");
@@ -393,11 +393,11 @@ test("while the questions are read, the message folds by its headings with the a
   assert.equal(view().hidden, false, "the round there at the selection opens at once");
   const folds = view().querySelectorAll(".round-section").map((fold) => [fold.querySelector("summary")?.text, fold.open]);
   assert.deepEqual(folds, [["Where it stands", false], ["Q6: Memory", false], ["Q7: Name", true]]);
-  assert.equal(view().querySelector(".plan-status")?.text, "Reading the questions…");
+  assert.equal(view().querySelector(".status-loading")?.text, "Reading the questions…");
   assert.equal(view().querySelector(".plan-steps"), null, "no steps yet");
 
   await draw(sessionOf({ id: "x2", resume_id: "x2", state: "your_turn", terminal: ghostty }), [roundOf({ session_id: "x2", status: "failed", reason: "The writer timed out", questions: [] })]);
-  assert.equal(view().querySelector(".round-notice")?.text, "The questions couldn't be read: The writer timed out");
+  assert.equal(view().querySelector(".round-notice")?.text, "The questions could not be read: The writer timed out");
   assert.deepEqual(barButtons(), [["Open in Ghostty", false, false]]);
 });
 
@@ -469,7 +469,7 @@ const storeChanged = async (rounds) => {
 test("a round the view showed while it was read draws its questions once they come", async () => {
   const session = sessionOf({ id: "r1", resume_id: "r1", state: "your_turn", terminal: ghostty });
   await draw(session, [roundOf({ session_id: "r1", status: "extracting", questions: [] })]);
-  assert.equal(view().querySelector(".plan-status")?.text, "Reading the questions…");
+  assert.equal(view().querySelector(".status-loading")?.text, "Reading the questions…");
   await storeChanged([roundOf({ session_id: "r1" })]);
   assert.equal(lines().length, 2, "the minimized view, a line per question");
   openFull();
@@ -491,7 +491,7 @@ test("a round read again on coming back to a session opens at once, as one there
   await draw(sessionOf({ id: "v2", resume_id: "v2", state: "idle" }), []);
   await draw(sessionOf({ id: "v1", resume_id: "v1", state: "your_turn", terminal: ghostty }), [roundOf({ session_id: "v1", status: "extracting", questions: [] })]);
   assert.equal(view().hidden, false, "the planning view opens at once");
-  assert.equal(view().querySelector(".plan-status")?.text, "Reading the questions…");
+  assert.equal(view().querySelector(".status-loading")?.text, "Reading the questions…");
 });
 
 // Wake-ups (spec #998): a worker's wake-up opens a turn that is not Daniel's, so the open round stays live through it, and the round

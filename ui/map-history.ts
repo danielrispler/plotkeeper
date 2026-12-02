@@ -7,7 +7,7 @@
 // hooks there.
 
 import { logStop } from "./stop-rules.js";
-import { failure, hint, invoke, pressable, text } from "./dom.js";
+import { failure, hint, invoke, pressable, statusLine, text } from "./dom.js";
 import { currentMap, currentScrub, onDraw, onUnread, registerLayer, setScrub, type MapView } from "./map.js";
 import { closeDrawer, openDrawer } from "./map-drawer.js";
 import { hideAgents } from "./map-agents.js";
@@ -42,7 +42,7 @@ export async function scrubTo(commit: string | null) {
 const known = new Map<string, HistoryEntry[]>();
 
 function rows(view: MapView, list: HTMLElement, entries: HistoryEntry[]) {
-  if (!entries.length) return list.replaceChildren(text("li", "No commits since the map began", "empty"));
+  if (!entries.length) return list.replaceChildren(statusLine("empty", "No commits since the map began", null, "li"));
   list.replaceChildren(
     ...stripOf(entries, view.scrub?.commit ?? null).map((row) => {
       const item = text("li", "", `hist-row${row.fogged ? " fogged" : ""}${row.current ? " current" : ""}`);
@@ -86,7 +86,7 @@ export function drawStrip(view: MapView, part: string, slot: HTMLElement) {
     list.scrollTop = list.scrollHeight;
     return;
   }
-  list.append(text("li", "Reading the history…", "empty"));
+  list.append(statusLine("loading", "Reading the history…", null, "li"));
   invoke("map_history", { project: view.project, part })
     .then((entries) => {
       known.set(key, entries);
@@ -94,7 +94,10 @@ export function drawStrip(view: MapView, part: string, slot: HTMLElement) {
       rows(view, list, entries);
       list.scrollTop = list.scrollHeight;
     })
-    .catch(failure("map_history"));
+    .catch((e: unknown) => {
+      failure("map_history")(e);
+      if (list.isConnected) list.replaceChildren(statusLine("error", "The history could not be read.", () => drawStrip(view, part, slot), "li"));
+    });
 }
 
 /** The banner: "Viewing <commit> · Back to now" while `scrub` is set, empty with none. A commit whose map cannot be read keeps it too. */

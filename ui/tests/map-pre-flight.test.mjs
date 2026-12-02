@@ -180,7 +180,7 @@ test("issues that could not be read say so with the reason, and the text box and
   assert.deepEqual(issues, { failed: "gh: not logged in to github.com" }, "the reason's first line");
   const nodes = /** @type {any[]} */ (preFlightNodes({ kind: "start", issues }, doc, state, acts(calls)));
   const said = texts(nodes);
-  assert.match(said, /Couldn't read the open issues: gh: not logged in to github.com/);
+  assert.match(said, /The open issues could not be read: gh: not logged in to github.com/);
   assert.doesNotMatch(said, /No open issues/);
   const [field] = nodes.flatMap((node) => node.find("textarea"));
   assert.ok(field, "the free text is a text field");

@@ -11,7 +11,7 @@
 
 import { releaseMode, shownHold } from "./banner.js";
 import { copyText } from "./copy-button.js";
-import { availability, cut, element, failure, glyphOnly, hint, invoke, isUnavailable, keyed, logLine, messageOf, pressable, prose, text } from "./dom.js";
+import { availability, cut, element, failure, glyphOnly, hint, invoke, isUnavailable, keyed, logLine, messageOf, pressable, prose, statusLine, text } from "./dom.js";
 import { jump, jumpLabel, jumpReason } from "./jump.js";
 import { sessionName } from "./list-model.js";
 import { rendered, renderedInline } from "./markdown.js";
@@ -287,7 +287,7 @@ export function roundRows(session: Session): HTMLElement[] {
   const key = keyOf(round);
   const n = round.questions.length;
   const words =
-    round.status === "open" ? `${n} ${n === 1 ? "question" : "questions"} waiting: open the planning view` : round.status === "extracting" ? "Reading the questions: open the planning view" : "The questions couldn't be read: open the planning view";
+    round.status === "open" ? `${n} ${n === 1 ? "question" : "questions"} waiting: open the planning view` : round.status === "extracting" ? "Reading the questions: open the planning view" : "The questions could not be read: open the planning view";
   const row = pressable(text("button", words, "plan-row round-row"), null, () => openLive(round));
   row.dataset.plan = key;
   return [hint(row, "Answer the agent's questions one by one")];
@@ -515,7 +515,7 @@ function bodyOf(round: Round, form: Form, session: Session, message: string): HT
   const body = text("div", "", "plan-body round-body");
   if (round.status === "extracting" || round.status === "failed") {
     const step = text("article", "", "plan-step");
-    if (round.status === "failed") step.append(text("p", `The questions couldn't be read: ${round.reason}`, "round-notice"));
+    if (round.status === "failed") step.append(text("p", `The questions could not be read: ${round.reason}`, "round-notice"));
     step.append(...sectionsElement(message));
     body.classList.add("solo");
     body.append(step);
@@ -584,7 +584,7 @@ function stepOf(round: Round, form: Form, session: Session, message: string): HT
   const notice = noticeOf(round);
   if (notice) node.prepend(notice);
   if (question.terminal) {
-    node.append(text("p", "plotkeeper couldn't check this question against the agent's message: answer it in the terminal. The reply leaves it out.", "plan-lead"));
+    node.append(text("p", "plotkeeper could not check this question against the agent's message: answer it in the terminal. The reply leaves it out.", "plan-lead"));
   } else {
     const pick = pickOf(question, answer);
     const rows = rowsOf(question);
@@ -593,7 +593,7 @@ function stepOf(round: Round, form: Form, session: Session, message: string): HT
     if (said !== null) node.append(unmatchedElement(form, i, said, pick));
     const reason = whyLine(question);
     if (reason) node.append(reason);
-    if (question.dropped) node.append(text("p", `${question.dropped} ${question.dropped === 1 ? "option" : "options"} couldn't be checked against the message and ${question.dropped === 1 ? "is" : "are"} left out.`, "plan-lead"));
+    if (question.dropped) node.append(text("p", `${question.dropped} ${question.dropped === 1 ? "option" : "options"} could not be checked against the message and ${question.dropped === 1 ? "is" : "are"} left out.`, "plan-lead"));
     if (answer.writing || answer.pick?.kind === "own") node.append(ownField(form, i, labelOf(question, i)));
     if (answer.pick?.kind === "skipped") node.append(text("p", "Skipped: left out of the reply, so the agent asks again.", "plan-lead"));
     if (!rows.length && question.recommendation === null && answer.pick === null && !answer.writing) node.append(text("p", "The agent gave no options: write your own, or it is left out.", "plan-lead"));
@@ -604,18 +604,18 @@ function stepOf(round: Round, form: Form, session: Session, message: string): HT
   return node;
 }
 
-// The partial notice (B1): what of the round couldn't be read, that those parts are answered in the terminal, and that Accept all is off
+// The partial notice (B1): what of the round could not be read, that those parts are answered in the terminal, and that Accept all is off
 // when it is.
 function noticeOf(round: Round): HTMLElement | null {
   const terminal = round.questions.filter((question) => question.terminal).length;
   const dropped = round.questions.reduce((n, question) => n + question.dropped, 0);
   if (!terminal && !dropped && round.accept_all) return null;
   const parts = [
-    ...(terminal ? [`${terminal} ${terminal === 1 ? "question" : "questions"} couldn't be checked against the message: answer ${terminal === 1 ? "it" : "them"} in the terminal`] : []),
+    ...(terminal ? [`${terminal} ${terminal === 1 ? "question" : "questions"} could not be checked against the message: answer ${terminal === 1 ? "it" : "them"} in the terminal`] : []),
     ...(dropped ? [`${dropped} ${dropped === 1 ? "option was" : "options were"} left out`] : []),
   ];
   const off = round.accept_all ? "" : " Accept all is off.";
-  return text("p", `${parts.join("; ") || "Part of the round couldn't be checked"}.${off}`.replace(/^./, (c) => c.toUpperCase()), "round-notice");
+  return text("p", `${parts.join("; ") || "Part of the round could not be checked"}.${off}`.replace(/^./, (c) => c.toUpperCase()), "round-notice");
 }
 
 const kinds: Record<string, string> = { product: "Product", ux: "UX/UI", workflow: "Workflow", technical: "Technical", docs: "Docs", scope: "Scope" };
@@ -693,7 +693,7 @@ function whyLine(question: RoundQuestion): HTMLElement | null {
 function ownField(form: Form, i: number, label: string): HTMLElement {
   const answer = form.answers[i] as Answer;
   const field = keyed(document.createElement("textarea"), `round-own-${i}`);
-  field.className = "round-own";
+  field.className = "field round-own";
   field.name = `round-own-${i}`;
   field.autocomplete = "off";
   field.placeholder = "Write your own answer…";
@@ -775,7 +775,7 @@ function barOf(round: Round, form: Form, session: Session, copied: boolean): HTM
     return bar;
   }
   if (round.status === "extracting") {
-    bar.append(statusOf("Reading the questions…"));
+    bar.append(statusLine("loading", "Reading the questions…"));
     return bar;
   }
   if (round.status === "failed") {
@@ -793,7 +793,7 @@ function statusWords(round: Round, form: Form, session: Session, copied: boolean
   if (form.sending) return "Sending…";
   if (copied) return "Copied: paste it in the terminal";
   if (inHerdr(session) && form.guard?.passes !== true) return `Send is off: ${form.guard?.reason ?? "the terminal isn't checked yet"}`;
-  if (!inHerdr(session) && jumpLabel(session.terminal) === null) return `No Jump: ${jumpReason()}`;
+  if (!inHerdr(session) && jumpLabel(session.terminal) === null) return `No jump: ${jumpReason()}`;
   const picked = round.questions.filter((_, i) => !untouched(form, i)).length;
   return picked === 0 ? "Waiting for your answers" : `${picked} of ${round.questions.length} answered`;
 }
@@ -814,7 +814,7 @@ function jumpButtons(session: Session): HTMLElement[] {
 
 // The bar's answers, by where the session runs (spec #967, "Which buttons show"): in Herdr.app, Copy & Jump and Send (disabled with the
 // guard's reason, which the status line says too); in another terminal the Jump knows, Copy & Jump; elsewhere Copy reply. Then Accept all,
-// which confirms every untouched recommendation and answers as the bar's main button does; off when part of the round couldn't be read.
+// which confirms every untouched recommendation and answers as the bar's main button does; off when part of the round could not be read.
 function answersOf(round: Round, form: Form, session: Session): HTMLElement {
   const row = text("p", "", "answer-buttons");
   const herdr = inHerdr(session);
@@ -834,7 +834,7 @@ function answersOf(round: Round, form: Form, session: Session): HTMLElement {
   row.append(button(canJump ? "Copy & Jump" : "Copy reply", !sendable, canJump ? "Copy the reply and bring the session's terminal to the front" : "Copy the reply to paste in the session's terminal", null, copy));
   if (herdr) row.append(button("Send in Herdr", sendable, "Type the reply into the session's terminal in Herdr", sendable ? null : (guard?.reason ?? "Checking the terminal…"), () => send(round, form, session)));
   row.append(
-    button("Accept all", false, "Take every recommendation you haven't changed, then answer", round.accept_all ? null : "Part of the round couldn't be read: answer it in the terminal", () => {
+    button("Accept all", false, "Take every recommendation you haven't changed, then answer", round.accept_all ? null : "Part of the round could not be read: answer it in the terminal", () => {
       round.questions.forEach((question, i) => {
         const answer = form.answers[i];
         if (answer && answer.pick === null && question.recommendation !== null && !question.terminal) answer.pick = { kind: "recommended" };
@@ -854,7 +854,7 @@ const failedOn = (form: Form, command: string) => (e: unknown) => {
   logLine("error", `${command}: ${reason}`, false);
   redraw();
 };
-const failedWords: Record<string, string> = { round_send: "Not sent", round_reply: "Not copied", round_copied: "Not kept as copied", jump: "No Jump" };
+const failedWords: Record<string, string> = { round_send: "Not sent", round_reply: "Not copied", round_copied: "Not kept as copied", jump: "No jump" };
 
 // Copy & Jump, or Copy reply: the reply held from the server goes on the clipboard inside the click, on the copy button's path, is kept
 // as the copied one (`round_copied`), and the Jump brings the terminal forward.

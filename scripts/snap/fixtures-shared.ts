@@ -252,7 +252,7 @@ export const busySessions = () => {
   };
 /**
  * The left panel over the map (#385). Each script fails when a part's saved position changes as a panel opens or closes, when a colour other
- * than Needs you orange or broken-law red shows, when a card over the map lacks the shared glass class, or when a layer covers the map where
+ * than Needs you orange or failure red shows, when a card over the map lacks the shared glass class, or when a layer covers the map where
  * no card is. It runs at both sizes: below 1007 px only one overlay is open, so what it expects there differs.
  */
 export const panelChecks = `
@@ -283,7 +283,7 @@ export const panelChecks = `
       const rgb = (value) => { const m = /rgba?\\(([\\d.]+), ([\\d.]+), ([\\d.]+)(?:, ([\\d.]+))?\\)/.exec(value); return m ? [+m[1], +m[2], +m[3], m[4] === undefined ? 1 : +m[4]] : null; };
       const probe = document.createElement("i");
       document.body.append(probe);
-      const allowed = ["--needs-you", "--needs-you-bg", "--needs-you-line", "--conflict"].map((token) => { probe.style.color = "var(" + token + ")"; return rgb(getComputedStyle(probe).color).slice(0, 3).join(); });
+      const allowed = ["--needs-you", "--needs-you-bg", "--needs-you-line", "--failed"].map((token) => { probe.style.color = "var(" + token + ")"; return rgb(getComputedStyle(probe).color).slice(0, 3).join(); });
       probe.remove();
       // A colour is a fill or a line whose channels differ by more than the cool mist's and the brief's warm light do.
       const checkColours = (when) => {
@@ -299,7 +299,7 @@ export const panelChecks = `
             seen.add(prop + " " + style[prop] + " on " + node.tagName + "." + [...node.classList].join("."));
           }
         }
-        if (seen.size) log("snap:fail a colour other than Needs you or broken-law red " + when + ": " + [...seen].slice(0, 4).join(" | "));
+        if (seen.size) log("snap:fail a colour other than Needs you or failure red " + when + ": " + [...seen].slice(0, 4).join(" | "));
       };
       // Each card over the map wears the one glass: the same class, so the same blur, corner and shadow.
       const checkGlass = () => {

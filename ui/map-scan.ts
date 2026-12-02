@@ -8,7 +8,7 @@
 // plates and lines and patches the panel in place, so the panel keeps its scroll and its focus. Nothing here is saved: the skeleton is the
 // value `map.ts` holds, the plates are placed afresh on each draw, and the camera only fits them in the canvas. `map-model.ts` holds its words.
 
-import { availability, hint, isUnavailable, patch, pressable, svg, text } from "./dom.js";
+import { availability, closeButton, hint, isUnavailable, patch, pressable, svg, text } from "./dom.js";
 import { fitCamera } from "./map-camera.js";
 import { counted, draftTime, frameSize, ignoredFolders, languagesLine, looseAreas, type LooseArea, type MapDoc, openAt, own, parseMap, placement, type Point, type Size, plateSize, rimPoint, rolledLines, scanPrompt, zoneGrid, zoneOf } from "./map-model.js";
 import { copyButton } from "./copy-button.js";
@@ -50,7 +50,7 @@ function plateActions(menu: HTMLElement, doc: Doc, scan: MapScan, id: string, ac
   const others = doc.parts.filter((each) => each.id !== id);
   if (others.length) {
     const merge = text("form", "", "map-scan-merge");
-    const pick = text("select", "", "map-scan-pick");
+    const pick = text("select", "", "field map-scan-pick");
     pick.id = "map-scan-merge-into";
     pick.name = "into";
     pick.append(...others.map((other) => Object.assign(text("option", other.name), { value: other.id })));
@@ -97,15 +97,15 @@ function zoneActions(menu: HTMLElement, zone: Zone, parts: Part[], acts: ScanAct
   menu.replaceChildren(text("p", zone.name, "map-scan-actions-title"), fold);
 }
 
-// A press that opens actions beside `anchor`: the opener pressed and the press itself.
-type Press = (anchor: HTMLElement, open: HTMLElement, event: MouseEvent) => void;
+// A press that opens actions beside the opener pressed: the opener and the press itself.
+type Press = (open: HTMLElement, event: MouseEvent) => void;
 
 // A grey plate: its name, its folder (and how many more a merged part has) and file count, on a button that opens its actions.
 function plateOf(part: Part, files: number, press: Press): HTMLElement {
   const plate = text("div", "", "plate draft");
   plate.dataset.id = part.id;
   const where = part.paths.length > 1 ? `${part.paths[0]} +${part.paths.length - 1}` : (part.paths[0] ?? "");
-  const open: HTMLButtonElement = pressable(text("button", "", "btn plate-open"), null, (event) => press(plate, open, event));
+  const open: HTMLButtonElement = pressable(text("button", "", "btn plate-open"), null, (event) => press(open, event));
   open.append(text("span", part.name, "plate-name"), text("span", `${where} · ${filesWord(files)}`, "plate-caption"));
   open.setAttribute("aria-expanded", "false");
   // A long folder is cut on the plate: its hint holds it whole, with every folder of a merged part.
@@ -118,23 +118,13 @@ function plateOf(part: Part, files: number, press: Press): HTMLElement {
 // A zone's frame header (spec #855): its name and part count, on a button that opens its actions.
 function frameHead(zone: Zone, parts: Part[], press: Press): HTMLElement {
   const head = text("div", "", "zone-head");
-  const open: HTMLButtonElement = pressable(text("button", "", "btn plate-open"), null, (event) => press(head, open, event));
+  const open: HTMLButtonElement = pressable(text("button", "", "btn plate-open"), null, (event) => press(open, event));
   open.append(text("span", zone.name, "plate-name"), text("span", counted(parts.length, "part", "parts"), "plate-count"));
   open.setAttribute("aria-expanded", "false");
   open.dataset.key = `scan zone ${zone.id}`;
   hint(open, `${zone.name}: a zone of ${listed(parts.map((part) => part.name))}\nPut it back as one part`);
   head.append(open);
   return head;
-}
-
-// Places an open `menu` under `anchor`'s box on the screen (a plate's, or a frame's header), over it when there is no room below, always
-// inside the window.
-function placeBeside(menu: HTMLElement, anchor: HTMLElement) {
-  const box = anchor.getBoundingClientRect();
-  const [w, h, room] = [menu.offsetWidth, menu.offsetHeight, 8];
-  const below = box.bottom + room + h <= window.innerHeight - room;
-  menu.style.left = `${Math.max(room, Math.min(box.left, window.innerWidth - w - room))}px`;
-  menu.style.top = `${Math.max(room, below ? box.bottom + room : box.top - room - h)}px`;
 }
 
 // Where `doc` is drawn, afresh: each zone open, its parts on its grid (`zoneGrid`) and its frame placed as a top-level item, as the Map view
@@ -235,7 +225,7 @@ export function plateCanvas(doc: Doc, plateOf: (part: Part) => HTMLElement, fram
 
 // The grey plates, the zones' frames and the lines; a plate's press, or a frame header's, opens its actions.
 function drawCanvas(doc: Doc, scan: MapScan, acts: ScanActs): HTMLElement {
-  // The actions of the plate last pressed: one popover in the top layer, placed by the plate's box on the screen, as the badges' list is.
+  // The actions of the plate last pressed: one popover in the top layer, beside its opener by the rule the badges' list follows (`style.css`).
   const menu = text("div", "", "menu map-scan-actions");
   menu.setAttribute("popover", "auto");
   menu.setAttribute("aria-label", "Change this part");
@@ -243,13 +233,14 @@ function drawCanvas(doc: Doc, scan: MapScan, acts: ScanActs): HTMLElement {
   menu.addEventListener("toggle", (event) => {
     if ((event as ToggleEvent).newState === "closed") opener?.setAttribute("aria-expanded", "false");
   });
-  const press = (fill: () => void): Press => (anchor, open, event) => {
+  const press = (fill: () => void): Press => (open, event) => {
     if (opener === open && menu.matches(":popover-open")) return menu.hidePopover();
     fill();
+    // One opener says its actions are open, and anchors them (`style.css`): one a light dismiss closed may not have heard it yet.
+    if (opener !== open) opener?.setAttribute("aria-expanded", "false");
     opener = open;
     menu.showPopover({ source: open });
     open.setAttribute("aria-expanded", "true");
-    placeBeside(menu, anchor);
     // A keyboard press (no pointer, `detail` 0) goes into the actions.
     if (event.detail === 0) menu.querySelector<HTMLElement>("select, button")?.focus();
   };
@@ -309,12 +300,10 @@ function drawer(id: string, title: string, body: Node[]): HTMLElement {
   pane.setAttribute("popover", "auto");
   pane.setAttribute("aria-label", title);
   const head = text("div", "", "map-scan-drawer-head");
-  const close = pressable(text("button", "✕", "btn map-scan-close"), null);
+  const close = closeButton("Close this drawer; Draft the map stays on the card", null, "map-scan-close");
   close.dataset.key = `${id} close`;
   close.setAttribute("popovertarget", id);
   close.setAttribute("popovertargetaction", "hide");
-  close.setAttribute("aria-label", `Close ${title}`);
-  hint(close, "Close this drawer; Draft the map stays on the card");
   head.append(text("h2", title, "map-scan-drawer-title"), close);
   pane.append(head, ...body);
   return pane;
@@ -350,7 +339,7 @@ function chip(name: string, words: string, button: HTMLButtonElement, out = fals
 // `edit` unticks what is unticked already, and its answer draws the chip away.
 const body = () => document.getElementById("map-body") ?? document.body;
 function keepButton(state: MapState, folder: string, words: string, edit: ScanEdit | null, acts: ScanActs): HTMLButtonElement {
-  const keep = pressable(text("button", "×", "btn map-scan-chip-x"), null, () => {
+  const keep = pressable(text("button", "×", "btn quiet map-scan-chip-x"), null, () => {
     kept.add(`${state.project} ${folder}`);
     const focus = () => {
       const open = body().querySelector(".map-scan-drawer:popover-open");
@@ -408,7 +397,7 @@ function giveSection(doc: Doc, give: LooseArea[], acts: ScanActs): HTMLElement |
     const name = text("code", area.label, "map-scan-name");
     name.setAttribute("translate", "no");
     what.append(name, text("span", `${filesWord(area.files.length)}${area.code ? "" : " · no code"}`, "map-scan-count"));
-    const pick = text("select", "", "map-scan-pick");
+    const pick = text("select", "", "field map-scan-pick");
     pick.id = `map-scan-give-${i}`;
     pick.name = "part";
     pick.dataset.focus = `give ${area.folder}`;
@@ -441,7 +430,7 @@ function goneSection(scan: MapScan, acts: ScanActs): HTMLElement | null {
   if (!gone.length) return null;
   const chips = text("div", "", "map-scan-chips");
   for (const { folder, copy } of gone) {
-    const undo = pressable(text("button", "Undo", "btn map-scan-chip-x"), null, () => {
+    const undo = pressable(text("button", "Undo", "btn quiet map-scan-chip-x"), null, () => {
       panelFocus = "leave all";
       acts.edit(copy ? { kind: "ignore", folder, ignored: false } : { kind: "ignore-folder", folder, ignored: false });
     });
@@ -473,7 +462,7 @@ function adjustBody(state: MapState, doc: Doc, scan: MapScan, acts: ScanActs): N
   const languages = languagesLine(scan.read_languages, scan.unread_languages);
   const foot = text("div", "", "map-scan-foot");
   foot.dataset.key = "scan foot";
-  if (doc.parts.length) foot.append(text("p", "Tip: press a plate on the map to merge or split it.", "map-scan-sub"));
+  if (doc.parts.length) foot.append(text("p", "Tip: press a part on the map to merge or split it.", "map-scan-sub"));
   if (languages) foot.append(text("p", languages, "map-scan-languages"));
   if (foot.childElementCount) nodes.push(foot);
   return nodes;
@@ -486,7 +475,7 @@ function panelOf(state: MapState, doc: Doc, scan: MapScan, acts: ScanActs): HTML
   panel.setAttribute("aria-label", "Free scan");
   const count = doc.parts.length;
   const id = (what: string) => `map-scan-${what}-${state.project.replace(/[^a-z0-9]/gi, "-")}`;
-  const lead = text("p", !count ? "The scan found no code to propose parts from." : scan.claude ? `Claude can draft it from these ${count === 1 ? "part" : `${count} parts`}.` : "Give the prompt to your own agent.", "empty");
+  const lead = text("p", !count ? "The scan found no code to propose parts from" : scan.claude ? `Claude can draft it from these ${count === 1 ? "part" : `${count} parts`}.` : "Give the prompt to your own agent.", "empty");
   lead.dataset.key = "scan lead";
   const title = text("p", "No map yet", "map-empty-title");
   title.dataset.key = "scan title";
@@ -502,8 +491,8 @@ function panelOf(state: MapState, doc: Doc, scan: MapScan, acts: ScanActs): HTML
     note.dataset.key = "scan failed card";
     panel.append(note);
   }
-  const own = opener(id("own"), "Use your own agent", "Show a prompt to paste into your own agent in the project, instead of Draft the map", scan.claude ? "btn map-scan-link" : "btn primary map-scan-own");
-  const adjust = opener(id("adjust"), "Adjust parts (optional)", "Leave out folders with no code, and give loose code a part; Draft the map needs none of it", "btn map-scan-link");
+  const own = opener(id("own"), "Use your own agent", "Show a prompt to paste into your own agent in the project, instead of Draft the map", scan.claude ? "btn link map-scan-link" : "btn primary map-scan-own");
+  const adjust = opener(id("adjust"), "Adjust parts (optional)", "Leave out folders with no code, and give loose code a part; Draft the map needs none of it", "btn link map-scan-link");
   const links = text("div", "", "map-scan-links");
   links.dataset.key = "scan links";
   if (scan.claude) {

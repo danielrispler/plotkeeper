@@ -191,7 +191,7 @@ const orchestrator = (status2 = "running") => {
   return { ...session("o", "your_turn", []), agents: [sub("w1"), sub("w2", status2)], turns: [spawning, turn(["w/sheet.ts"])] };
 };
 
-test("a badge's open list loses a subagent that finishes through the keyed patch, with the list open and the map not redrawn", async () => {
+test("a badge's open list loses a subagent that finishes, with the list open and the map not redrawn", async () => {
   await show({}, {}, [orchestrator()]);
   const closedZone = zonePlate("srv");
   const badge = closedZone.querySelector(".session-badge");
@@ -201,11 +201,9 @@ test("a badge's open list loses a subagent that finishes through the keyed patch
   const list = get("map-badge-list");
   const rows = () => list.querySelectorAll(".session-pick").map((row) => (row.dataset.session ? "session" : row.querySelector(".session-pick-name")?.textContent));
   assert.deepEqual(rows(), ["session", "worker w1", "worker w2"]);
-  const before = list.dataset.rows;
   liveSessions = [orchestrator("completed")];
   paint();
   assert.deepEqual(rows(), ["session", "worker w1"]);
-  assert.notEqual(list.dataset.rows, before, "the key changed, so the rows were patched");
   assert.equal(list.matches(":popover-open"), true, "the list stays open");
   assert.equal(zonePlate("srv"), closedZone, "the plate was not redrawn");
   list.hidePopover();

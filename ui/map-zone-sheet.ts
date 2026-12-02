@@ -4,7 +4,7 @@
 // it), Talks to (one sentence per verb, ticket #1033) and Inside (one sentence per part and verb). It has no tier, card, status row or
 // History fold: it owns no files.
 
-import { hint, pressable, prose, text } from "./dom.js";
+import { closeButton, hint, pressable, prose, statusLine, text } from "./dom.js";
 import { ZONE_FOLDS } from "./explanations.js";
 import { type MapView, nameIn, sheetLawRow, zoneParts } from "./map.js";
 import { fogChanges } from "./map-catch-up.js";
@@ -158,7 +158,7 @@ function lawsFold(view: MapView, zone: Zone, parts: Part[]): Fold {
   }
   const broken = view.scrub ? [] : parts.filter((part) => brokenParts(view.state.ci).has(part.id));
   const glance = total ? `${total} · ${tested} tested` : "None";
-  const laws = fold(zoneFolds, "laws", broken.length ? `✕ ${glance}` : glance, false, total ? [...groups.values()].map((found) => found.group) : [text("p", "No law on its parts or links", "empty")]);
+  const laws = fold(zoneFolds, "laws", broken.length ? `✕ ${glance}` : glance, false, total ? [...groups.values()].map((found) => found.group) : [statusLine("empty", "No laws on this zone")]);
   if (broken.length) {
     laws.value.classList.add("broken");
     // The summary's own hint says it; a hint on the value inside it would nest two.
@@ -172,7 +172,7 @@ function sentencesFold(key: "talks" | "inside", sentences: ZoneSentence[], empty
   const n = sentences.reduce((sum, each) => sum + each.links.length, 0);
   const rows = text("div", "", "sheet-sentences");
   rows.append(...sentences.map((sentence) => sentenceRow(sentence, kept)));
-  return fold(zoneFolds, key, n ? counted(n, "link", "links") : "None", false, n ? [rows] : [text("p", empty, "empty")]).node;
+  return fold(zoneFolds, key, n ? counted(n, "link", "links") : "None", false, n ? [rows] : [statusLine("empty", empty)]).node;
 }
 
 /**
@@ -180,10 +180,7 @@ function sentencesFold(key: "talks" | "inside", sentences: ZoneSentence[], empty
  * open, and `flipped` hears Daniel open or close one.
  */
 export function zoneSheetCard(view: MapView, zone: Zone, give: { show: (part: Part) => void; close: () => void } & Kept): HTMLElement {
-  const closer = pressable(text("button", "×", "btn quiet sheet-close"), null);
-  closer.setAttribute("aria-label", "Close");
-  hint(closer, "Close the sheet (Esc)");
-  closer.addEventListener("click", give.close);
+  const closer = closeButton("Close the sheet", give.close, "sheet-close");
   const header = text("div", "", "sheet-header");
   header.append(closer);
   const parts = zoneParts(view, zone.id);

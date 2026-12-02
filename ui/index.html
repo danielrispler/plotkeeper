@@ -151,19 +151,19 @@
       <div class="map-stage">
         <div id="map-body" class="map-body"></div>
         <!-- The PR brief (#339): over the foot of the map body while one plays; `map-brief.ts` fills it. -->
-        <section id="map-brief" class="map-brief" aria-label="PR brief" hidden></section>
-        <!-- The pre-flight (#394): an overlay over the map in the glass, the first layer Esc closes; `map-pre-flight.ts` fills it. -->
-        <section id="map-pre-flight" class="map-pre-flight glass" role="dialog" aria-label="Pre-flight" hidden></section>
+        <section id="map-brief" class="map-brief glass" aria-label="PR brief" hidden></section>
+        <!-- The pre-flight (#394): an overlay over the map in the glass, a region (it is not modal, spec #1035), the first layer Esc closes; `map-pre-flight.ts` fills it. -->
+        <section id="map-pre-flight" class="map-pre-flight glass" aria-label="Pre-flight" hidden></section>
         <!-- A micro-world (#399): its checked page in a sandboxed frame, in a wide overlay in the glass, the first layer Esc closes; `micro-world.ts` fills it. -->
-        <section id="map-micro-world" class="map-micro-world glass" role="dialog" aria-label="Micro-world" hidden></section>
+        <section id="map-micro-world" class="map-micro-world glass" aria-label="Micro-world" hidden></section>
         <!-- The patch review of back a law (#398): an overlay over the map in the glass, closed by Esc after the pre-flight; `patch-review.ts` fills it. -->
-        <section id="map-patch-review" class="map-patch-review glass" role="dialog" aria-label="Patch review" hidden></section>
+        <section id="map-patch-review" class="map-patch-review glass" aria-label="Patch review" hidden></section>
         <!-- Ready for review (#336), over the map's foot on the left; hidden while the left panel is open (#666). -->
         <section id="map-tray" class="map-tray glass"></section>
         <!-- The left panel (#385): a session's story (the rail, moved in), History, a turn's diff (widened) or Settings, floating over the map
              in the part sheet's glass; `panel.ts` fills it. It never darkens the map. -->
         <section id="map-panel" class="map-panel glass" aria-label="Panel" hidden>
-          <button id="panel-close" class="btn quiet panel-close" type="button" aria-label="Close">×</button>
+          <!-- Its ×, `#panel-close`, is the shared close button (`closeButton`), put first here by `panel.ts`. -->
           <div id="panel-body" class="panel-body"></div>
         </section>
         <!-- The right side, floating over the map: the line for the sessions that need you and no part holds, then the part's sheet and the drawer under it, each in the same glass,
@@ -189,6 +189,7 @@
         <div id="note-toast" class="toast note" popover="manual" hidden></div>
         <div id="copy-toast" class="toast note copy" popover="manual" hidden></div>
         <div id="whats-new-toast" class="toast note whats-new" popover="manual" hidden></div>
+        <div id="error-toast" class="toast note error" popover="manual" hidden></div>
         <div id="clear-toast" class="toast start clear" popover="manual" hidden></div>
       </section>
     </main>
@@ -198,7 +199,7 @@
     <form id="rename-form" method="dialog">
       <h2 id="rename-heading" class="ask-title">Rename session</h2>
       <label for="rename-field">Name this session</label>
-      <input id="rename-field" name="session-name" autocomplete="off" spellcheck="false" autofocus aria-describedby="rename-note">
+      <input id="rename-field" class="field" name="session-name" autocomplete="off" spellcheck="false" autofocus aria-describedby="rename-note">
       <p id="rename-note" class="ask-note" aria-live="polite"></p>
       <!-- The default button comes first, so Enter in the field renames. -->
       <div class="ask-buttons"><button id="rename-dialog-save" type="submit" class="btn" value="rename">Rename</button><button id="rename-dialog-cancel" type="submit" class="btn" value="cancel">Cancel</button></div>

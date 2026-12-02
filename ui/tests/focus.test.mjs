@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { El, fakeDocument } from "./dom.mjs";
-import { questionLine, showClearToast, showToast, stackToasts, toastFor, toastShows } from "../../dist/toast.js";
+import { questionLine, showClearToast, showToast, stackToasts, toastFor, toastShows, unsaved } from "../../dist/toast.js";
 import { showCopyToast, showNote, watchNotes } from "../../dist/notes.js";
 import { studio } from "../../dist/state.js";
 
@@ -208,3 +208,26 @@ test("the needs-you toast carries the session's Open in <app> beside its main bu
   assert.equal(focusedOn, "main", "the focus was on the button that went");
   assert.deepEqual(buttons(), ["toast-main", "Dismiss"], "the button goes with the app");
 });
+
+// Spec #1035, "Errors and loading": a write Daniel made on the map that failed is said in an error toast over the map, which stays until its
+// × (no fade), says what was not saved, and replaces the one before. The drawn-in positions are saved on their own, which stays at warn.
+const unsavedRows = [
+  ["a dragged part", "map_save_positions", "The new position of the part was not saved."],
+  ["a dragged zone", "map_save_positions", "The new position of the zone was not saved."],
+  ["a part dragged inside a zone", "map_save_inside", "The part's new place in its zone was not saved."],
+  ["a zone opened or closed", "map_set_open", "The zone's open or closed state was not saved."],
+];
+for (const [what, command, words] of unsavedRows) {
+  test(`a failed save of ${what} shows an error toast that stays until dismissed`, () => {
+    const toast = page.get("error-toast");
+    runTimers();
+    unsaved(command, words)(new Error("the server is down"));
+    assert.equal(toast.matches(":popover-open"), true);
+    assert.match(toast.text, new RegExp(words.replace(/[.']/g, "\\$&")));
+    assert.equal(toast.find("p")[0].getAttribute("role"), "alert");
+    runTimers();
+    assert.equal(toast.matches(":popover-open"), true, "it does not fade");
+    toast.find("button").find((b) => b.getAttribute("aria-label") === "Dismiss").listeners.click();
+    assert.equal(toast.matches(":popover-open"), false);
+  });
+}

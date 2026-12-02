@@ -111,6 +111,33 @@ for (const [name, opened, order] of escapes) {
   });
 }
 
+// Once overlays take the focus (spec #1035, Q14), Esc closes the open layer that holds it first, then follows `layerOrder`. A layer with no
+// box of its own to hold the focus (a badge's list, the brief's popover, a scrub, ▶ replay: the ones registered without `holdsFocus`) lives
+// in or comes from a layer that has one, so it is never passed over: open and earlier in the order, it still closes first.
+const focusBoxes = ["micro-world", "pre-flight", "patch-review", "drawer", "brief", "sheet", "panel"];
+/** @type {[string, string[], string | null, string[]][]} */
+const focusedEscapes = [
+  ["▶ replay, the focus in the session panel: replay stops, then the panel (#1026)", ["replay", "panel"], "panel", ["replay", "panel"]],
+  ["the brief's not-confirmed popover, the focus in the brief: the popover, then the brief", ["popover", "brief"], "brief", ["popover", "brief"]],
+  ["a commit scrubbed from the sheet, the focus in the sheet: back to now, then the sheet", ["scrubbed", "sheet"], "sheet", ["scrubbed", "sheet"]],
+  ["a badge's list, the focus in the drawer: the list, then the drawer", ["badges", "drawer"], "drawer", ["badges", "drawer"]],
+  ["▶ replay and a part sheet, the focus in the panel: replay, the panel, then the sheet", ["sheet", "replay", "panel"], "panel", ["replay", "panel", "sheet"]],
+  ["the focus in the left panel, a part sheet open: the panel, then the sheet", ["sheet", "panel"], "panel", ["panel", "sheet"]],
+  ["the focus in the sheet, the drawer open: the sheet, then the drawer", ["drawer", "sheet"], "sheet", ["sheet", "drawer"]],
+  ["the focus in a pre-flight, a sheet open: the order, the pre-flight first", ["pre-flight", "sheet"], "pre-flight", ["pre-flight", "sheet"]],
+  ["the focus in no layer: the order", ["drawer", "sheet", "panel"], null, ["drawer", "sheet", "panel"]],
+  ["the focus left in a closed layer: the order", ["sheet", "panel"], "drawer", ["sheet", "panel"]],
+];
+for (const [name, opened, focused, order] of focusedEscapes) {
+  test(`Esc with ${name}`, () => {
+    const open = Object.fromEntries(opened.map((layer) => [layer, true]));
+    const closed = [];
+    const layers = Object.fromEntries(layerOrder.map((layer) => [layer, { open: () => open[layer] === true, close: () => { open[layer] = false; closed.push(layer); }, ...(focusBoxes.includes(layer) ? { holdsFocus: () => layer === focused } : {}) }]));
+    for (let i = 0; i <= order.length; i++) escapeMap(layers);
+    assert.deepEqual(closed, order);
+  });
+}
+
 test("a project switch closes the PR brief and its popover, the pre-flight, the patch review, a micro-world and a badge's list, and leaves the other layers, ▶ replay among them", () => {
   const open = Object.fromEntries(layerOrder.map((name) => [name, true]));
   const layers = Object.fromEntries(layerOrder.map((name) => [name, { open: () => open[name], close: () => {
@@ -820,10 +847,19 @@ test("the lines at rest end at the zones and carry their member links' ids and l
   assert.deepEqual(marked(), onInside);
 });
 
-test("a press closes the open panel unless it lands in the panel or in what works beside it", () => {
-  const press = (panel, ...inside) => pressClosesPanel(panel, (selector) => inside.includes(selector));
-  assert.equal(press(story("s1")), true); // the map's background, or any other place
-  assert.equal(press(null), false); // nothing to close
-  for (const kept of ["#map-panel", "#map-side", "#map-tray", "#map-brief", "#map-pre-flight", "#map-micro-world", "#map-patch-review", ".toasts", ".list", "#hints", "[popover]", "dialog", "header"])
-    assert.equal(press(story("s1"), kept), false, kept);
+// The panel closes as the part sheet does (spec #1035): on a click, a press that moved 4 px or less, outside it and what works beside it.
+test("a click closes the open panel unless it lands in the panel or in what works beside it; a drag never does", () => {
+  const press = (panel, moved, ...inside) => pressClosesPanel(panel, (selector) => inside.includes(selector), moved);
+  /** @type {[string, any, number, string[], boolean][]} */
+  const rows = [
+    ["a click on the map's background, or any other place", story("s1"), 0, [], true],
+    ["a click that moved 4 px", story("s1"), 4, [], true],
+    ["nothing to close", null, 0, [], false],
+    ["a drag of the empty map, which pans it", story("s1"), 5, [], false],
+    ["a drag of a part", story("s1"), 40, [], false],
+    ["a press on a session badge, which opens its list", story("s1"), 0, [".session-badge"], false],
+    ...["#map-panel", "#map-side", "#map-tray", "#map-brief", "#map-pre-flight", "#map-micro-world", "#map-patch-review", ".toasts", ".list", "#hints", "[popover]", "dialog", "header"]
+      .map((kept) => /** @type {[string, any, number, string[], boolean]} */ ([`a click in ${kept}`, story("s1"), 0, [kept], false])),
+  ];
+  for (const [name, panel, moved, inside, closes] of rows) assert.equal(press(panel, moved, ...inside), closes, name);
 });

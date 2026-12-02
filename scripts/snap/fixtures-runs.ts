@@ -158,7 +158,7 @@ export const mapPreFlightIssuesFailed = (): Fixture =>
       await wait(600);
       const box = document.getElementById("map-pre-flight");
       const words = box.textContent;
-      if (!words.includes("Couldn't read the open issues: gh: not logged in")) log("snap:fail the failure line is missing: " + words);
+      if (!words.includes("The open issues could not be read: gh: not logged in")) log("snap:fail the failure line is missing: " + words);
       if (words.includes("No open issues")) log("snap:fail a failed read says there are no open issues");
       const field = box.querySelector("textarea.pre-flight-text");
       if (!field || field.disabled || field.readOnly) log("snap:fail the text box is missing or not usable");
