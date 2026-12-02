@@ -351,8 +351,8 @@ fn appends_from_many_threads_at_once_give_whole_lines() {
 }
 
 /// A line that waits for the lock picks its day once it holds it, by the clock then: a hook that started before
-/// midnight and got the lock after it writes to the new day's file, behind the line that holds the lock, so the order
-/// the lock grants is the order of the files.
+/// midnight and got the lock after it writes to the new day's file, though the line that held the lock went into the
+/// day before, so the order the lock grants is the order of the files.
 // @law: log-writers-hold-the-log-lock
 #[test]
 fn a_line_waiting_for_the_lock_picks_its_day_once_it_holds_it() {
@@ -383,14 +383,17 @@ fn a_line_waiting_for_the_lock_picks_its_day_once_it_holds_it() {
     };
     thread::sleep(Duration::from_millis(200));
     clock.store(MIDNIGHT, Ordering::Release);
-    let first = log.join("2026-12-02.jsonl");
-    write(&first, &[at("s-0", NOW)]);
+    // The holder's line went in before midnight, so no file of the new day is there to steer the waiter to it.
+    write(&log.join("2026-12-01.jsonl"), &[at("s-0", NOW)]);
     drop(held);
 
     assert!(waiting.join().unwrap().unwrap());
     assert_eq!(
         day_sessions(&log),
-        expected_files(&[("2026-12-02.jsonl", &["s-0", "s-1"])])
+        expected_files(&[
+            ("2026-12-01.jsonl", &["s-0"]),
+            ("2026-12-02.jsonl", &["s-1"])
+        ])
     );
 }
 

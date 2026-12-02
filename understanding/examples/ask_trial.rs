@@ -35,8 +35,20 @@ fn main() {
         .unwrap_or(30);
     let home = std::env::home_dir().expect("a home directory");
     let log = studio_hook::event_log(&home);
-    let lines = studio_hook::day_lines(&log).expect("the event log");
-    let studio = Studio::replayed(lines);
+    // Each day file's lines after its name, as the read loop gives them, so each ledger row knows where its events are
+    // and a check's facts read its exit code and output tail from the log.
+    let mut studio = Studio::default();
+    for file in studio_hook::day_files(&log).expect("the event log") {
+        let name = file
+            .file_name()
+            .and_then(|n| n.to_str())
+            .expect("a day file's name");
+        studio.next_file(name);
+        let bytes = std::fs::read(&file).expect("read a day file");
+        String::from_utf8_lossy(&bytes)
+            .lines()
+            .for_each(|line| studio.replay(line));
+    }
     let writer = ClaudeWriter::beside(&log).expect("create the card writer's folder");
 
     // Anchors of the newest sessions, a kind at a time, so the 30 hold all four kinds.
