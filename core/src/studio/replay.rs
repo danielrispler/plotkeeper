@@ -32,13 +32,14 @@ impl Studio {
         // A line's newline is not part of it; one the caller left off is counted all the same.
         let len = line.strip_suffix('\n').unwrap_or(line).len() as u64;
         let at = Bytes {
-            offset: self.log_end,
+            file: self.log_end.file.clone(),
+            offset: self.log_end.offset,
             len,
         };
-        self.log_end += len + 1;
+        self.log_end.offset += len + 1;
         let mut outputs = Vec::new();
         for mut event in events {
-            event.line = at;
+            event.line = at.clone();
             outputs.extend(self.take_event(event, &mut changes, replay));
         }
         outputs
@@ -110,6 +111,14 @@ impl Studio {
             .into_iter()
             .for_each(|line| studio.replay(line.as_ref()));
         studio
+    }
+
+    /// The lines given next are the event log's day file `file`'s, by its name, from its start.
+    pub fn next_file(&mut self, file: &str) {
+        self.log_end = Position {
+            file: file.into(),
+            offset: 0,
+        };
     }
 
     /// Takes one event log line replayed at app start. It updates state exactly like `apply` and

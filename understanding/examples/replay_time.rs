@@ -4,7 +4,6 @@
 //! `cargo run --release -p studio-understanding --example replay_time`.
 
 use std::{
-    io::{BufRead, BufReader},
     sync::atomic::{AtomicUsize, Ordering},
     time::Instant,
 };
@@ -16,8 +15,7 @@ static LOOKUPS: AtomicUsize = AtomicUsize::new(0);
 fn main() {
     let log = studio_hook::event_log(&std::env::home_dir().expect("a home directory"));
     let start = Instant::now();
-    let file = std::fs::File::open(&log).expect("open the event log");
-    let lines: Vec<String> = BufReader::new(file).lines().map_while(Result::ok).collect();
+    let lines: Vec<String> = studio_hook::day_lines(&log).expect("read the event log");
     let read = start.elapsed();
 
     let start = Instant::now();
@@ -48,7 +46,9 @@ fn main() {
     // A launch with saved state (danielrispler/plotkeeper#134): the state the replay above made, taken
     // back with the last 1% of the log left to replay as a tail.
     let tail = lines.len() / 100;
+    // Its lines are read as one day file's.
     let mut head = Studio::default();
+    head.next_file("day.jsonl");
     lines[..lines.len() - tail]
         .iter()
         .for_each(|line| head.replay(line));
@@ -58,7 +58,9 @@ fn main() {
     let len: u64 = lines.iter().map(|l| l.len() as u64 + 1).sum();
     let start = Instant::now();
     let mut resumed = Studio::default();
-    let from = resumed.resume(&state, len);
+    let from = resumed
+        .resume(&state, |_| Some(len))
+        .map_or(0, |at| at.offset);
     let resume = start.elapsed();
     let start = Instant::now();
     let mut at = 0;

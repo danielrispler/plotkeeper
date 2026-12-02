@@ -2,7 +2,7 @@
 //! `TERM_PROGRAM` and Herdr's terminal id, from the agent's environment, so the page can bring Daniel to the session.
 use crate::common::{feed, hook, scratch};
 use serde_json::{Value, json};
-use std::{collections::HashMap, fs, process::Stdio};
+use std::{collections::HashMap, process::Stdio};
 use studio_hook::{agent_pid, terminal};
 
 /// The line `plotkeeper-hook` with `args` and the variables `vars` logs for `payload`.
@@ -13,7 +13,7 @@ fn logged(args: &[&str], vars: &[(&str, &str)], payload: &Value, name: &str) -> 
         .envs(vars.iter().copied())
         .stdout(Stdio::null());
     assert!(feed(cmd, payload).wait().unwrap().success(), "{name}");
-    let text = fs::read_to_string(studio_hook::event_log(&home)).unwrap();
+    let text = crate::common::logged_text(&studio_hook::event_log(&home));
     serde_json::from_str(text.lines().next().unwrap()).unwrap()
 }
 

@@ -2,7 +2,15 @@
 //! replays only the log's tail, gives what a full replay of the log gives.
 
 use std::{fs, path::PathBuf};
-use studio_core::Studio;
+use studio_core::{Position, Studio};
+
+/// The day file the tests' logs are read as.
+const DAY: &str = "2026-12-02.jsonl";
+
+/// The length of `log` when `file` is the day file it is read as.
+fn len_of(log: &str) -> impl Fn(&str) -> Option<u64> + '_ {
+    move |file| (file == DAY).then_some(log.len() as u64)
+}
 
 /// Every recorded log of the tests: Claude Code's, agy's, Codex's, Qwen Code's, Cursor's, Copilot's, OpenCode's and Cline's, as the log file holds them, each line
 /// ending in a newline.
@@ -38,6 +46,7 @@ fn file(lines: &[String]) -> String {
 
 fn replayed(file: &str) -> Studio {
     let mut studio = Studio::default();
+    studio.next_file(DAY);
     file.split_inclusive('\n').for_each(|l| studio.replay(l));
     studio
 }
@@ -47,13 +56,17 @@ fn resumed(lines: &[String], at: usize) -> Studio {
     let saved = replayed(&file(&lines[..at])).save();
     let log = file(lines);
     let mut studio = Studio::default();
-    let from = studio.resume(&saved, log.len() as u64);
+    let from = studio.resume(&saved, len_of(&log)).expect("it reads");
+    let offset = file(&lines[..at]).len();
     assert_eq!(
-        from as usize,
-        file(&lines[..at]).len(),
+        from,
+        Position {
+            file: DAY.into(),
+            offset: offset as u64
+        },
         "it goes on from where the state stopped"
     );
-    log[from as usize..]
+    log[offset..]
         .split_inclusive('\n')
         .for_each(|l| studio.replay(l));
     studio
@@ -130,18 +143,24 @@ fn a_launch_with_saved_state_gives_what_a_full_replay_gives() {
     }
 }
 
+/// A state of another format, one that does not read, or one whose day file is gone or shorter than its position, is
+/// ignored, and the replay reads the whole log.
 #[test]
-fn saved_state_of_another_format_or_beside_a_shorter_log_is_ignored() {
+fn saved_state_of_another_format_or_beside_a_shorter_or_missing_day_file_is_ignored() {
     let (_, lines) = fixtures()
         .into_iter()
         .find(|(n, _)| n.ends_with("subagent-run.jsonl"))
         .unwrap();
     let log = file(&lines);
     let saved = replayed(&log).save();
-    let again = |saved: &[u8], len: u64| {
+    let again = |saved: &[u8], len: Option<u64>| {
         let mut studio = Studio::default();
-        assert_eq!(studio.resume(saved, len), 0);
+        assert_eq!(
+            studio.resume(saved, |file| len.filter(|_| file == DAY)),
+            None
+        );
         // Nothing of it was taken, so a full replay from the start is the whole state.
+        studio.next_file(DAY);
         log.split_inclusive('\n').for_each(|l| studio.replay(l));
         assert_eq!(format!("{studio:#?}"), format!("{:#?}", replayed(&log)));
     };
@@ -149,21 +168,25 @@ fn saved_state_of_another_format_or_beside_a_shorter_log_is_ignored() {
     let newline = saved.iter().position(|b| *b == b'\n').unwrap();
     // Format 10 is the build's before #824, whose turns kept a pasted prompt's tag as their line; 12 the build's
     // before spec #967, with no planning state and Herdr's tags in its turns' lines; 13 the build's before #974, whose
-    // replay opened no block for a round's line.
+    // replay opened no block for a round's line; 14 the build's before the day files (spec #1072), whose positions were
+    // offsets in the one log file.
+    let len = Some(log.len() as u64);
     for format in [
         "studio-state 0",
         "studio-state 10",
         "studio-state 12",
         "studio-state 13",
+        "studio-state 14",
     ] {
         let mut other_format = format.as_bytes().to_vec();
         other_format.extend(&saved[newline..]);
-        again(&other_format, log.len() as u64);
+        again(&other_format, len);
     }
-    again(&with_terminals(&saved), log.len() as u64);
-    again(&saved, log.len() as u64 - 1);
-    again(&saved[..saved.len() / 2], log.len() as u64);
-    again(b"", log.len() as u64);
+    again(&with_terminals(&saved), len);
+    again(&saved, Some(log.len() as u64 - 1));
+    again(&saved, None);
+    again(&saved[..saved.len() / 2], len);
+    again(b"", len);
 }
 
 /// The saved state `saved` as the build before #725 wrote it, format 8: the studio and its
@@ -230,8 +253,8 @@ fn saved_state_before_the_project_folder_gives_each_session_the_project_of_its_s
     let old = without_projects(&replayed(log).save());
     let mut studio = Studio::default();
     assert_eq!(
-        studio.resume(&old, log.len() as u64),
-        log.len() as u64,
+        studio.resume(&old, len_of(log)).map(|at| at.offset),
+        Some(log.len() as u64),
         "it reads"
     );
 

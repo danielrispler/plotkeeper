@@ -1,7 +1,7 @@
 // The pid the hook records as `studio_pid` (#330): the agent's process, so the server can end a
 // session whose agent is gone. A fake process table stands in for `ps`; no process is signalled.
 use crate::common::{feed, hook, scratch};
-use std::{fs, process::Stdio};
+use std::process::Stdio;
 use studio_hook::agent_pid;
 
 /// A table of `(pid, command, parent)`.
@@ -87,7 +87,7 @@ fn recorded(wrapper: Option<&str>, name: &str) -> serde_json::Value {
             .status
             .success()
     );
-    let log = fs::read_to_string(studio_hook::event_log(&home)).unwrap();
+    let log = crate::common::logged_text(&studio_hook::event_log(&home));
     serde_json::from_str(log.lines().next().unwrap()).unwrap()
 }
 
@@ -223,7 +223,7 @@ fn the_real_lookup_finds_a_childs_executable_and_its_parent() {
     let found = studio_hook::inspect(child.id());
     drop(child.stdin.take());
     child.wait().unwrap();
-    let exe = fs::canonicalize("/bin/sh").unwrap();
+    let exe = std::fs::canonicalize("/bin/sh").unwrap();
     assert_eq!(
         found,
         Some((exe.to_string_lossy().into_owned(), std::process::id()))
@@ -237,7 +237,7 @@ fn the_real_lookup_finds_a_childs_executable_and_its_parent() {
 #[test]
 fn the_real_lookup_skips_a_busybox_shell() {
     let dir = scratch("busybox");
-    fs::copy("/bin/sh", dir.join("busybox")).unwrap();
+    std::fs::copy("/bin/sh", dir.join("busybox")).unwrap();
     std::os::unix::fs::symlink("busybox", dir.join("sh")).unwrap();
     let mut child = std::process::Command::new(dir.join("sh"))
         .args(["-c", "read line"])

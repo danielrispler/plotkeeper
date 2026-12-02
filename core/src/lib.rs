@@ -37,7 +37,7 @@ pub use codex::CAPABILITIES as CODEX_CAPABILITIES;
 pub use copilot::CAPABILITIES as COPILOT_CAPABILITIES;
 pub use cursor::CAPABILITIES as CURSOR_CAPABILITIES;
 pub use event::{Capabilities, TranscriptFormat};
-pub use ledger::{Bytes, Details, Ledger, Outcome, Row};
+pub use ledger::{Bytes, Details, Ledger, Outcome, Position, Row};
 pub use notifications::{Due, Notification, Notifications, Sound};
 pub use opencode::CAPABILITIES as OPENCODE_CAPABILITIES;
 pub use output::{

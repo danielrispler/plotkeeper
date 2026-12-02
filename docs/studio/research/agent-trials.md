@@ -2,7 +2,7 @@
 
 How to run each agent against plotkeeper's hook without touching Daniel's real event log, and how to write a script he runs. From #853's run (PR #864), where five implementers each found this out alone; their notes lived only in a session scratchpad. An implementer whose ticket has a real agent trial reads its section before the trial and adds what it learns. The versions are the ones last checked.
 
-A trial's wiring is always the same idea: the hook writes to `<HOME>/Library/Application Support/plotkeeper/events.jsonl`, so a scratch `HOME` (or a wrapper that runs the hook under one) keeps a trial's lines out of the real log. Each agent then needs its own login kept reachable, and each has its own way for the hook to load.
+A trial's wiring is always the same idea: the hook writes to the day files in `<HOME>/Library/Application Support/plotkeeper/events/` (one `YYYY-MM-DD.jsonl` per UTC day; `cargo run -q -p studio-hook --example day_lines -- <that folder>` prints them in order), so a scratch `HOME` (or a wrapper that runs the hook under one) keeps a trial's lines out of the real log. Each agent then needs its own login kept reachable, and each has its own way for the hook to load.
 
 Already written elsewhere, not copied here:
 - Codex hooks tested with no login, through a custom provider: `windows.md` (lines 139 and 430).
@@ -16,7 +16,7 @@ Already written elsewhere, not copied here:
 HOME=<scratch>/home CODEX_HOME=<real home>/.codex codex exec --skip-git-repo-check "<prompt>" </dev/null
 ```
 
-- The real `CODEX_HOME` keeps the login, the rollouts and the already-trusted `~/.codex/hooks.json` (plotkeeper's installed hook); the scratch `HOME` makes that hook write to `<scratch>/home/Library/Application Support/plotkeeper/events.jsonl`. Spell `<real home>` out, or save it first (see "Scripts for Daniel"): `CODEX_HOME="$HOME/.codex"` in the same assignment list reads the scratch `HOME`.
+- The real `CODEX_HOME` keeps the login, the rollouts and the already-trusted `~/.codex/hooks.json` (plotkeeper's installed hook); the scratch `HOME` makes that hook write to the day files in `<scratch>/home/Library/Application Support/plotkeeper/events/`. Spell `<real home>` out, or save it first (see "Scripts for Daniel"): `CODEX_HOME="$HOME/.codex"` in the same assignment list reads the scratch `HOME`.
 - `</dev/null`: with a prompt argument and an open stdin, `codex exec` waits for stdin and hangs.
 - A run takes 40 to 150 s: run it in the background.
 - A project `.codex/hooks.json` does not fire (the folder is untrusted).

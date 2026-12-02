@@ -4,15 +4,16 @@
 //! except while `Studio::save` runs. The shell's own fields (its root lookup, its clock, its
 //! settings) are not saved.
 
-use crate::Studio;
+use crate::{Position, Studio};
 use std::{cell::Cell, collections::BTreeMap, fmt};
 
 /// The saved state's format. Bump it when a saved field changes meaning, the replay makes a saved
 /// field differently (11: a pasted prompt's turn line, #824; 12: `ended_stale`, #854; 13: planning,
-/// the command's issue and Herdr's tags out of a turn's line, spec #967; 14: a round's block, #974), or a field the pane's JSON
+/// the command's issue and Herdr's tags out of a turn's line, spec #967; 14: a round's block, #974; 15: positions in day
+/// files, spec #1072), or a field the pane's JSON
 /// leaves out is added, so an older file is not read as the new shape and the first launch replays
 /// the whole log: a field the old file lacks makes it unreadable anyway, unless it has a default.
-const FORMAT: u32 = 14;
+const FORMAT: u32 = 15;
 
 thread_local! {
     static SAVING: Cell<bool> = const { Cell::new(false) };
@@ -36,19 +37,25 @@ impl Studio {
         saved
     }
 
-    /// Takes the state `save` made, for a launch about to replay the event log of `log_len` bytes:
-    /// returns the byte offset the replay goes on from. Saved state of another format, one that does
-    /// not read, or one beside a log shorter than it read, is ignored, and the replay starts from
-    /// 0. Call it on a new studio, before any replay; the shell's root lookup and its setting stay.
-    pub fn resume(&mut self, saved: &[u8], log_len: u64) -> u64 {
-        let Some(at) = saved.iter().position(|b| *b == b'\n') else {
-            return 0;
-        };
+    /// Takes the state `save` made, for a launch about to replay the event log, whose day file of each name is
+    /// `file_len` bytes long, `None` when there is none: returns the position the replay goes on from. Saved state of
+    /// another format, one that does not read, or one whose day file is gone or shorter than its position, is ignored,
+    /// and `None` says the replay reads the whole log. Call it on a new studio, before any replay; the shell's root
+    /// lookup and its setting stay.
+    pub fn resume(
+        &mut self,
+        saved: &[u8],
+        file_len: impl Fn(&str) -> Option<u64>,
+    ) -> Option<Position> {
+        let at = saved.iter().position(|b| *b == b'\n')?;
         if saved[..at] != *format!("studio-state {FORMAT}").as_bytes() {
-            return 0;
+            return None;
         }
+        let fits = |end: &Position| {
+            !end.file.is_empty() && file_len(&end.file).is_some_and(|len| end.offset <= len)
+        };
         match serde_json::from_slice::<Studio>(&saved[at + 1..]) {
-            Ok(mut state) if state.log_end <= log_len => {
+            Ok(mut state) if fits(&state.log_end) => {
                 state.roots = std::mem::take(&mut self.roots);
                 state.summaries_on_open = self.summaries_on_open;
                 state.check_lists = std::mem::take(&mut self.check_lists);
@@ -59,9 +66,9 @@ impl Studio {
                     }
                 }
                 *self = state;
-                self.log_end
+                Some(self.log_end.clone())
             }
-            _ => 0,
+            _ => None,
         }
     }
 }

@@ -849,26 +849,40 @@ pub struct Output {
 
 /// Reads `row`'s output from the event log at `log`, through the ledger's offset: one seek and one
 /// read, with no scan. A failed command's output is in its `error`, after its exit code's line.
+/// With no end event in the log, as when its day was deleted, the tail is empty.
 pub fn output(row: &Row, log: &Path) -> io::Result<Output> {
-    let end = row.details(log)?.end;
-    let end = end.as_ref();
-    let text = match end.and_then(|e| e["error"].as_str()) {
+    Ok(logged_output(row, log)?.unwrap_or_else(|| Output {
+        exit_code: exit_code(row),
+        tail: String::new(),
+    }))
+}
+
+/// [`output`], or `None` when the log holds no end event of `row`: its day was deleted, or the call has not ended.
+pub(crate) fn logged_output(row: &Row, log: &Path) -> io::Result<Option<Output>> {
+    let Some(end) = row.details(log)?.end else {
+        return Ok(None);
+    };
+    let text = match end["error"].as_str() {
         Some(error) => error.to_string(),
         None => ["stdout", "stderr"]
             .iter()
-            .filter_map(|k| end?["tool_response"][k].as_str())
+            .filter_map(|k| end["tool_response"][k].as_str())
             .filter(|s| !s.is_empty())
             .collect::<Vec<_>>()
             .join("\n"),
     };
     let lines: Vec<&str> = text.lines().collect();
-    let exit_code = match row.outcome {
+    Ok(Some(Output {
+        exit_code: exit_code(row),
+        tail: lines[lines.len().saturating_sub(TAIL_LINES)..].join("\n"),
+    }))
+}
+
+/// `row`'s exit code, by its outcome: none for a background call's, or one with none recorded.
+fn exit_code(row: &Row) -> Option<i32> {
+    match row.outcome {
         Some(Outcome::Failed { exit_code }) => exit_code,
         Some(Outcome::Succeeded) if !row.background => Some(0),
         _ => None,
-    };
-    Ok(Output {
-        exit_code,
-        tail: lines[lines.len().saturating_sub(TAIL_LINES)..].join("\n"),
-    })
+    }
 }

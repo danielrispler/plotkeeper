@@ -24,7 +24,7 @@ fn logged(home: &Path, event: &Value) -> Vec<Value> {
     let mut cmd = hook(home);
     cmd.args(["--agent", "codex"]);
     assert!(feed(cmd, event).wait().unwrap().success());
-    let log = fs::read_to_string(studio_hook::event_log(home)).unwrap();
+    let log = crate::common::logged_text(&studio_hook::event_log(home));
     log.lines()
         .map(|l| serde_json::from_str(l).unwrap())
         .collect()
@@ -99,8 +99,7 @@ fn a_null_transcript_path_or_an_event_but_a_stop_adds_no_context_size() {
         assert!(line.get("context_tokens").is_none(), "{event}");
     }
     assert_eq!(
-        fs::read_to_string(studio_hook::event_log(&home))
-            .unwrap()
+        crate::common::logged_text(&studio_hook::event_log(&home))
             .lines()
             .count(),
         2

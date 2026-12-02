@@ -546,7 +546,7 @@ ${body}`;
 /**
  * The stream drops and comes back to the same start (#909): the top bar says it is retrying, the line clears on the reopen, and the page
  * reads its data again with no word, leaving the view where it was: the story closed stays closed, and the store notice dismissed (#912)
- * stays dismissed. An unreachable error drawn while the stream was live goes when it drops (#1046). An error before the first open says it is retrying too, and the first open clears the line with no read. It drops again,
+ * stays dismissed. An unreachable error drawn while the stream was live goes when it drops (#1046). An error before the first open says it is retrying too, and the first open clears the line and reads the data (#1078). It drops again,
  * for the picture.
  */
 /** The sessions' first read fails (spec #1035, "Errors and loading"): the list says so, with Try again, not as if there were none. */
@@ -581,7 +581,7 @@ export const listUnreadHealed = (): Fixture => ({
     await wait(100);
     if (alert()) log("snap:fail the failed-read line stayed after the sessions arrived: " + alert().textContent);
     if (rows() !== 1) log("snap:fail the streamed session is not listed: " + rows());
-    // The stream's first open reads nothing; the reopen after a drop reads the data again, the sessions failing.
+    // The stream's first open and the reopen after a drop read the data again, the sessions failing.
     __snapStream("open");
     __snapStream("error");
     __snapStream("open");
@@ -618,7 +618,8 @@ export const streamRetrying = (): Fixture => ({
   snapScript: streamScript(`
     await wait(100);
     if (line.textContent !== "") log("snap:fail the first open left the retrying line: " + line.textContent);
-    if (asked.length) log("snap:fail the first open read again: " + asked.join(", "));
+    const unread = reads.filter((c) => !asked.includes(c));
+    if (unread.length) log("snap:fail the first open did not read " + unread.join(", "));
     const notice = document.getElementById("notice");
     if (notice.hidden) log("snap:fail no store notice at the load");
     document.getElementById("notice-dismiss").click();
@@ -702,10 +703,37 @@ export const streamAboutFailed = (): Fixture => ({
     log("stream about failed ok");`),
   snapDone: "stream about failed ok",
 });
+/**
+ * The stream opens only after the start's read is done (#1078): the load read the sessions halfway through the read, and the list the read
+ * sent at its end reached no stream, since the browser opens the stream after the load's reads (six connections to a host). The first open
+ * reads the data again, so the page shows every session with no refresh.
+ */
+export const streamOpenedAfterTheRead = (): Fixture => {
+  const { sessions } = list();
+  return {
+    ...list(),
+    sessions: sessions.slice(0, 1),
+    snapScript: streamScript(
+      `
+    await wait(200);
+    if (rows() !== ${sessions.length}) log("snap:fail the first open after the read left the list at " + rows() + " sessions");
+    log("stream opened after the read ok");`,
+      `
+    if (rows() !== 1) log("snap:fail the load did not read the halfway list: " + rows());
+    const ask = window.fetch;
+    window.fetch = (url, init) =>
+      String(url) === "/api/sessions" ? ask(url, init).then(() => ({ ok: true, status: 200, json: async () => ${JSON.stringify(sessions)} })) : ask(url, init);`,
+    ),
+    snapDone: "stream opened after the read ok",
+  };
+};
 /** The stream is refused, so the browser closes it for good (#909): the same notice, with Reload. */
 export const streamRefused = (): Fixture => ({
   ...list(),
   snapScript: streamScript(`
+    // The first open's reads (#1078) are the load's, not the page's after the refusal.
+    await wait(100);
+    asked.length = 0;
     __snapStream("refused");
     await wait(50);
     if (!line.checkVisibility() || line.textContent !== "plotkeeper restarted — this tab is out of date") log("snap:fail the restart notice: " + line.textContent);
@@ -1182,10 +1210,11 @@ const topBar = (): Fixture => ({
   snapScript: `
       const wait = (ms) => new Promise((done) => setTimeout(done, ms));
       await wait(300);
+      // The load's first open asks the load's start; the reopen after the drop meets another.
+      __snapStream("open");
       const answered = window.fetch;
       window.fetch = (url, init) =>
         String(url) === "/api/about" ? Promise.resolve({ ok: true, status: 200, json: async () => ({ version: "0.2.0", start: 2 }) }) : answered(url, init);
-      __snapStream("open");
       window.dispatchEvent(Object.assign(new Event("beforeinstallprompt", { cancelable: true }), { prompt: async () => {} }));
       __snapStream("error");
       await wait(300);

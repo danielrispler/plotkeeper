@@ -138,7 +138,7 @@ fn a_session_whose_agent_process_is_gone_gets_a_synthetic_end_and_ends() {
 #[test]
 fn the_servers_lines_wait_for_the_logs_lock_then_land_whole() {
     let dir = tempfile::tempdir().unwrap();
-    let log = dir.path().join("events.jsonl");
+    let log = dir.path().join("events");
     let held = studio_hook::locked(&log, std::time::Duration::from_secs(1))
         .unwrap()
         .unwrap();
@@ -155,7 +155,9 @@ fn the_servers_lines_wait_for_the_logs_lock_then_land_whole() {
     assert!(!appending.is_finished(), "wrote without the log's lock");
     drop(held);
     appending.join().unwrap().unwrap();
-    let text = std::fs::read_to_string(&log).unwrap();
+    let files = studio_hook::day_files(&log).unwrap();
+    assert_eq!(files.len(), 1, "{files:?}");
+    let text = std::fs::read_to_string(&files[0]).unwrap();
     assert_eq!(text, format!("{}\n{}\n", lines[0], lines[1]));
 }
 

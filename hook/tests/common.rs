@@ -63,3 +63,20 @@ pub(crate) fn hold(log: &Path) -> studio_hook::Locked {
         .unwrap()
         .expect("the log's lock is free")
 }
+
+/// The lines of the event log `log`, its day files read in order, parsed.
+pub(crate) fn logged(log: &Path) -> Vec<serde_json::Value> {
+    logged_text(log)
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect()
+}
+
+/// The text of the event log `log`: its day files in read order, one after the other; empty when it has none.
+pub(crate) fn logged_text(log: &Path) -> String {
+    let files = studio_hook::day_files(log).unwrap();
+    files
+        .iter()
+        .map(|f| fs::read_to_string(f).unwrap())
+        .collect()
+}

@@ -55,8 +55,10 @@ fn fixture() -> Fixture {
 fn fixture_of(events: impl FnOnce(&std::path::Path) -> String) -> Fixture {
     isolated_home::set();
     let dir = tempfile::tempdir().unwrap();
-    let log = dir.path().join("events.jsonl");
-    std::fs::write(&log, events(dir.path())).unwrap();
+    let log = dir.path().join("events");
+    std::fs::create_dir_all(&log).unwrap();
+    let day = studio_workbench::clock::utc_date(NOW);
+    std::fs::write(log.join(format!("{day}.jsonl")), events(dir.path())).unwrap();
     let cards = Arc::new(Mutex::new(CardStore::open_beside(&log).unwrap()));
     let notes = Arc::new(Mutex::new(RiskNotes::open_beside(&log).unwrap()));
     let app = App::open_with(
