@@ -19,7 +19,7 @@ import { logStop } from "./stop-rules.js";
 import { holdsFocus, overlayFocus } from "./overlay-focus.js";
 import type { MapView } from "./map.js";
 import type { Law } from "./map-model.js";
-import { costLine, estimateLine, spentLine } from "./run-cost.js";
+import { estimateLine, spentLine } from "./run-cost.js";
 import type { BackLawStarted, Figure, Guard, LawPatch, LawPatchOpened, NewLaw } from "./types.js";
 
 /**
@@ -82,7 +82,7 @@ const button = (words: string, title: string, click: () => void, kind = "quiet")
 export function lawActionNodes(action: LawAction, act: Pick<PatchActs, "start" | "review" | "discard" | "confirm">, again: string | null = "Back a law", estimate?: Figure | null): HTMLElement[] {
   const start = () => {
     if (again === null) return [];
-    const costs = costLine(estimate, "Costs", "law-patch-note", "span");
+    const costs = estimateLine(estimate, "law-patch-note", "span");
     return [button(again, "Start a background run that writes a test for this law, then prove it here", () => act.start(action.law)), ...(costs ? [costs] : [])];
   };
   switch (action.kind) {

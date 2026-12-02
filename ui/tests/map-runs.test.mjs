@@ -281,6 +281,9 @@ test("each ended row shows its actual cost, a run with none shows nothing, and t
   const rows = nodes.filter((node) => node.dataset?.run);
   assert.deepEqual(rows.map((row) => costNodes(row).map((cost) => cost.text)), [["Took about 2% of the 5-hour window, under 1% of the week"], [], [], []]);
   assert.equal(hoverOf(costNodes(rows[0])[0]), "API price of the run, turned into your plan's share by a factor measured on 2026-12-01; Anthropic does not publish plan sizes.");
+  // The hover opens on focus too: the line is in the Tab order, and its hint is its description.
+  assert.equal(costNodes(rows[0])[0].getAttribute("tabindex"), "0");
+  assert.equal(costNodes(rows[0])[0].getAttribute("aria-describedby"), hintOf(costNodes(rows[0])[0])?.getAttribute("id"));
   const dollars = runsNodes({ paused: null, runs: [ended("e", "done", "Done", { cost: { text: "$0.41 API price", measured: null } })] }, acts([])).find((node) => node.dataset?.run);
   assert.equal(costNodes(dollars)[0].text, "Took $0.41 API price");
   assert.equal(hoverOf(costNodes(dollars)[0]), "The run's API price, as the claude CLI recorded it.");

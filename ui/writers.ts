@@ -83,6 +83,8 @@ let unread = false;
 // The plan row's last words: what Detect again found, or why a press failed.
 let planSaid = "";
 let planFailed = false;
+// The plan the row last drew, so a save from anywhere that changed it draws the section again.
+let planShown: Plan | null = null;
 // Each key row's last refusal, such as a pasted text that is no key.
 const keyErrors: Partial<Record<WriterKind, string>> = {};
 
@@ -238,6 +240,7 @@ function keyRow(panel: HTMLElement, hooks: Hooks, known: Writers): HTMLElement[]
 // changed the settings applies as a passed Test's save does.
 function planRow(panel: HTMLElement, hooks: Hooks): HTMLElement[] {
   const plan = hooks.plan();
+  planShown = plan;
   const done = (said: string, failed: boolean, settings: string | null) => {
     if (settings !== null) hooks.saved(settings);
     planSaid = said;
@@ -466,6 +469,12 @@ export function startWriters(hooks: Hooks) {
   given = hooks;
   draw(sectionNode(), hooks);
   void refresh(sectionNode(), hooks);
+  // A save from anywhere that changed the plan, detection's in the background among them (`plan.rs`), draws the row again, so Confirm
+  // confirms what it shows; the read loop sends a changed `settings.json` to the page (`settings-files`).
+  window.addEventListener("settings", () => {
+    const plan = given.plan();
+    if (planShown && (plan.kind !== planShown.kind || plan.confirmed !== planShown.confirmed)) draw(sectionNode(), given);
+  });
 }
 
 /**

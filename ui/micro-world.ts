@@ -11,7 +11,7 @@ import { onDraw, registerLayer, reloadMap, shownProject } from "./map.js";
 import { copyOverturn, overturnReport } from "./ratify.js";
 import { logStop } from "./stop-rules.js";
 import { holdsFocus, overlayFocus } from "./overlay-focus.js";
-import { costLine, spentLine } from "./run-cost.js";
+import { estimateLine, spentLine } from "./run-cost.js";
 import type { Figure, MicroWorldView, MicroWorlds } from "./types.js";
 
 /** What a world's row offers: its words, and what a click does; `act` null is a word with no click, such as "Building…". */
@@ -65,7 +65,7 @@ export function exploreNode(worlds: MicroWorlds | null | undefined, key: string,
   const offers = exploreOffers(worlds, key);
   node.append(...offers.map((offer) => button(offer.label, offer.title, click(offer))));
   // Every offer that starts a run shares one estimate; the copy of a prompt starts none (#1056).
-  const costs = worlds?.on && offers.some((offer) => offer.act === "explore") ? costLine(worlds.estimate, "Costs", "micro-world-cost", "span") : null;
+  const costs = worlds?.on && offers.some((offer) => offer.act === "explore") ? estimateLine(worlds.estimate, "micro-world-cost", "span") : null;
   if (costs) node.append(costs);
   const took = spentLine(world?.cost, "micro-world-cost", "span");
   if (took) node.append(took);
@@ -93,7 +93,7 @@ export function worldNodes(name: string, html: string, world: MicroWorldView | u
   const head = text("div", "", "micro-world-head");
   head.append(text("h2", name, "micro-world-title"));
   if (world?.stale) head.append(text("span", staleWords, "micro-world-stale"), button("Rebuild", "Build it again from the code as it is now", act.rebuild));
-  const costs = world?.stale ? costLine(estimate, "Costs", "micro-world-cost", "span") : null;
+  const costs = world?.stale ? estimateLine(estimate, "micro-world-cost", "span") : null;
   if (costs) head.append(costs);
   // A corner closer is ×, as the sheet's and the panel's (#571, spec #1035).
   head.append(closeButton("Close the micro-world", act.close));
