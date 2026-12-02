@@ -31,6 +31,7 @@ import { holdTurn, lightTurn, revealTurn, turnLit } from "./map-agents.js";
 import { OLD_TURN, oldTurn } from "./map-live.js";
 import { refreshHere } from "./map-sheet.js";
 import { watchSeen } from "./seen.js";
+import { turnCardOf } from "./session-panel-model.js";
 import { askPartLines, forgetPanel, panelElement, stopReplay, unfoldTurn } from "./session-panel.js";
 import { stretches, tipStore, tipText } from "./tips.js";
 import {
@@ -653,8 +654,9 @@ function belowHeadline(reply: string, summary: TurnSummary | null, message: stri
 }
 
 // The full response, folded: the latest turn's from the transcript, an older one's fetched at its first opening. None for a turn with
-// neither, nor for the latest turn when its reply was only its Headline; an older turn's fold says so once its reply is fetched.
-function responseFold(session: Session, turn: Turn, index: number | null, key: string): HTMLElement | null {
+// neither, nor for the latest turn when its reply was only its Headline; an older turn's fold says so once its reply is fetched. `title` is
+// the fold's name and `part` ends its key, so the panel's fold opens and closes apart from the feed's.
+function responseFold(session: Session, turn: Turn, index: number | null, key: string, title = "Full response", part = "response"): HTMLElement | null {
   const latest = index !== null && index === session.turns.length - 1;
   const summary = turn.id ? summaryOf(turn.id) : null;
   const below = (reply: string) => belowHeadline(reply, summary, turn.message);
@@ -681,7 +683,7 @@ function responseFold(session: Session, turn: Turn, index: number | null, key: s
       })
       .catch(failure("turn_reply"));
   };
-  const fold = folded(`${key} response`, "Full response", "Show or hide the agent's whole reply", [body], fetchReply);
+  const fold = folded(`${key} ${part}`, title, "Show or hide the agent's whole reply", [body], fetchReply);
   if (fold.hasAttribute("open")) fetchReply();
   return fold;
 }
@@ -954,7 +956,10 @@ function panelOf(session: Session): HTMLElement {
     else element("dock").querySelector<HTMLElement>("button")?.focus();
   };
   const brief = railBriefRow(session, drawFeed);
+  const last = session.turns.at(-1);
+  const lastSummary = last?.id ? summaryOf(last.id) : null;
   return panelElement({
+    turn: last ? { card: turnCardOf(lastSummary, headlineOf(lastSummary, last.message)), fold: responseFold(session, last, session.turns.length - 1, `${session.id} ${session.turns.length - 1}`, "Full reply", "panel response") } : null,
     session,
     read: written,
     purpose,

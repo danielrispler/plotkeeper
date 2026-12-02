@@ -6,7 +6,10 @@
 import { failure, invoke } from "./dom.js";
 import { type Platform, platform } from "./settings.js";
 import { studio } from "./state.js";
-import type { Terminal } from "./types.js";
+import type { Session, Terminal } from "./types.js";
+
+/** A session that runs directly in a Herdr.app terminal: the only one Send can type into. */
+export const inHerdr = (session: Pick<Session, "terminal">) => Boolean(session.terminal?.herdr);
 
 /** The jump's label for a session in `terminal`, such as "Open in Herdr"; none for an app the core doesn't know, or off macOS. */
 export const jumpLabel = (terminal: Terminal | null | undefined, on: Platform = platform): string | null =>

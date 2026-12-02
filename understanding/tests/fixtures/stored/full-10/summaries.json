@@ -1,0 +1,61 @@
+[
+  {
+    "request": {
+      "session_id": "sess-1",
+      "id": "sess-1@1761743900000",
+      "prompt": "Sample prompt.",
+      "responses": ["Sample first reply.", "Filed the sample ticket. Shall I implement it in a worktree?"],
+      "intentions": ["Sample intention.", "Filing the sample ticket."],
+      "card": null,
+      "facts": {
+        "files": [
+          { "root": "/work/sample", "path": "a.rs", "from": null, "added": 1, "removed": 1, "agent": null }
+        ],
+        "checks": [],
+        "external": 0
+      },
+      "wanted": true
+    },
+    "summary": {
+      "summary": "Filed the sample ticket; asks whether to implement it.\nNobody ran the sample check.",
+      "headline": "Filed the sample ticket; asks whether to implement it.",
+      "lines": [{ "kind": "open", "text": "Nobody ran the sample check." }],
+      "quiz": null,
+      "next": ["Choose whether to implement the sample ticket", "Read the sample ticket"],
+      "did": ["Filed the sample ticket", "Agent says: Fixed the sample name"],
+      "prompts": [
+        { "text": "Implement it in a worktree", "from": "agent", "quote": "Shall I implement it in a worktree?" },
+        { "text": "Run the sample check first", "from": "suggested", "quote": "" }
+      ]
+    },
+    "added_at": 1761743960000,
+    "taps": [],
+    "hunk": "@@ -1 +1 @@\n-old\n+new\n",
+    "arm": null
+  },
+  {
+    "request": {
+      "session_id": "sess-1",
+      "id": "sess-1@1761744000000",
+      "prompt": "Sample second prompt.",
+      "responses": ["Renamed the sample function."],
+      "intentions": ["Renaming the sample function."],
+      "card": null,
+      "facts": { "files": [], "checks": [], "external": 0 },
+      "wanted": true
+    },
+    "summary": {
+      "summary": "Renamed the sample function.",
+      "headline": "Renamed the sample function.",
+      "lines": [],
+      "quiz": null,
+      "next": [],
+      "did": ["Renamed the sample function"],
+      "prompts": []
+    },
+    "added_at": 1761744060000,
+    "taps": [],
+    "hunk": "",
+    "arm": null
+  }
+]
