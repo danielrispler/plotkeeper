@@ -197,7 +197,8 @@ impl Detector {
 
     /// A run was queued while none was queued or running: opens a pair with the "before" reading, unless the runs are no
     /// longer `busy` when it takes the lock (they ended before this thread ran, and no end would close it), one is open, one
-    /// started within `between_pairs`, or detection reads no more.
+    /// started within `between_pairs`, or detection reads no more. A reading that settles the plan, an API key or Ultra, is
+    /// written whatever became of the pair meanwhile.
     pub fn run_started(&self, busy: impl Fn() -> bool) {
         if !self.wanted() {
             return;
@@ -221,14 +222,17 @@ impl Detector {
         };
         let usage = self.reading();
         let mut state = self.state();
-        let Some(pair) = state.pair.as_mut().filter(|pair| pair.id == id) else {
-            return;
-        };
+        let pair = state.pair.as_mut().filter(|pair| pair.id == id);
         if let Ok(Usage::Subscriber { five_hour }) = usage {
-            pair.before = Some(five_hour);
+            if let Some(pair) = pair {
+                pair.before = Some(five_hour);
+            }
             return;
         }
-        state.pair = None;
+        // A reading that settles the plan is written even when the runs ended, and took the pair, before it answered.
+        if pair.is_some() {
+            state.pair = None;
+        }
         drop(state);
         if let Ok(usage) = usage {
             self.decide(usage, plan_in(&self.settings()).kind).ok();

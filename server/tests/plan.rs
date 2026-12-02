@@ -412,3 +412,36 @@ fn detection_writes_what_it_finds_unconfirmed() {
         assert!(bench.settings().contains("// mine"), "{}", bench.settings());
     }
 }
+
+#[test]
+fn a_settled_reading_is_written_though_the_runs_ended_before_it_answered() {
+    for (stream, want) in [
+        (fixture("api-key.jsonl"), PlanKind::Api),
+        (fixture("subscriber-ultra.jsonl"), PlanKind::Ultra),
+    ] {
+        let bench = bench(UNSET, "", Duration::ZERO);
+        // `/usage` takes a while to answer, as its 3–4 s did in the trial.
+        fake::fake(
+            bench.dir.path(),
+            "claude",
+            &Behaviour {
+                wait: Duration::from_millis(500),
+                ..said(&stream)
+            },
+        );
+        let detector = bench.detector.clone();
+        let before = std::thread::spawn(move || detector.run_started(|| true));
+        // The run ends while the "before" reading is still out, which closes the pair.
+        until_calls(&bench, 1, Duration::from_secs(10));
+        bench.detector.run_ended(Some(0.4), true);
+        before.join().unwrap();
+        assert_eq!(
+            bench.plan(),
+            Plan {
+                kind: want,
+                confirmed: false
+            },
+            "{want:?}"
+        );
+    }
+}
