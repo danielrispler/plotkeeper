@@ -134,9 +134,7 @@ function entry(decision: Decision): HTMLElement {
   }
   // What the call does: a command, a path or a link; otherwise its whole input.
   const detail = input.command ?? input.file_path ?? input.url ?? JSON.stringify(input);
-  const shown = document.createElement("p");
-  shown.append(code(String(detail)));
-  item.append(shown);
+  item.append(code(String(detail)));
   item.append(text("p", `Answer: ${answerText(decision)}`, "answer"));
   const risk = riskText(decision, notes);
   if (risk !== null) item.append(text("p", risk, "risk"));

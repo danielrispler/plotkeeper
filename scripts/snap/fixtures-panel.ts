@@ -676,7 +676,11 @@ export const mapPanelDiff = (): Fixture =>
       if (panelOpen()) log("snap:fail Esc did not close the diff");
       if (row("s1").getAttribute("aria-pressed") === "true") log("snap:fail closing the diff left its session selected");
       log("panel ok");`);
-/** History in the left panel, from the list's link. */
+// #312 is prompt-named, so its History row's name has its own hint (the listener path, #586).
+const historySessions = [...busySessions(), session("e1", "", "ended", { name: null, prompt_name: "Map view drawer, #312", last_event_at: Date.now() - 2 * 86400e3, turns: [{ started_at: Date.now() - 600e3, ended_at: Date.now() - 300e3, prompt: "", id: null, message: null, checks: [], listed: [], files: { files: [{ root: "/w/plotkeeper", path: "hook/src/main.rs", from: null, added: 3, removed: 1, agent: null }], merged: 0 } }] }), session("e2", "Wire check covers MapState, #333", "ended", { last_event_at: Date.now() - 3 * 86400e3 })];
+/**
+ * History in the left panel, from the list's link; with the real pointer, a press on an ended session's row opens its story (#1044).
+ */
 export const mapPanelHistory = (): Fixture =>
   mapPanel(`
       document.querySelector("#history-link .history-link").click();
@@ -698,8 +702,37 @@ export const mapPanelHistory = (): Fixture =>
       if (firm() !== "") log("snap:fail the removed History row's spotlight stuck: " + firm());
       document.querySelector("#history-link .history-link").click();
       await wait(300);
+      // The real pointer (#1044): hovering an ended session's name opens its hint, and pressing the row opens its story in the panel,
+      // selected, with no deselect after; the hint, its trigger gone with History, closes within a prune tick, and no hint is stranded.
+      const selects = [];
+      const fetched = window.fetch;
+      window.fetch = (url, init) => (String(url).endsWith("/api/select") && selects.push(JSON.parse(init.body).id ?? null), fetched(url, init));
+      const name = panel.querySelector('.history .row[data-key="e1 "] .name');
+      const at = name.getBoundingClientRect();
+      const [px, py] = [at.left + at.width / 2, at.top + at.height / 2];
+      await __snapMove(name);
+      await wait(700);
+      const openHints = () => [...document.querySelectorAll("#hints .hint:popover-open")];
+      if (!openHints().length) log("snap:fail hovering the History row's name opened no hint");
+      await __snapClick(name);
+      await wait(400);
+      window.fetch = fetched;
+      if (!panelOpen() || panel.dataset.kind !== "story") log("snap:fail pressing the History row did not open its story: " + (panelOpen() ? panel.dataset.kind : "the panel closed"));
+      if (selects[0] !== "e1" || selects.includes(null)) log("snap:fail pressing the History row sent select " + JSON.stringify(selects));
+      if (document.getElementById("session-name").textContent !== "Map view drawer, #312") log("snap:fail the story shows " + JSON.stringify(document.getElementById("session-name").textContent));
+      // A control the story drew under the resting pointer opens its own hover hint beside it, which is not a stranded one.
+      for (const hint of openHints()) {
+        const trigger = document.querySelector('[interestfor="' + hint.id + '"], [data-hint="' + hint.id + '"]');
+        const [h, t] = [hint.getBoundingClientRect(), trigger?.getBoundingClientRect()];
+        if (t && px >= t.left && px <= t.right && py >= t.top && py <= t.bottom) continue;
+        const beside = t && h.left <= t.right + 24 && h.right >= t.left - 24 && h.top <= t.bottom + 24 && h.bottom >= t.top - 24;
+        log("snap:fail after the press the hint " + hint.id + " is open" + (beside ? "" : ", away from its trigger at " + Math.round(h.left) + "," + Math.round(h.top)));
+      }
       log("panel ok");`, {
-  sessions: [...busySessions(), session("e1", "Map view drawer, #312", "ended", { last_event_at: Date.now() - 2 * 86400e3, turns: [{ started_at: Date.now() - 600e3, ended_at: Date.now() - 300e3, prompt: "", id: null, message: null, checks: [], listed: [], files: { files: [{ root: "/w/plotkeeper", path: "hook/src/main.rs", from: null, added: 3, removed: 1, agent: null }], merged: 0 } }] }), session("e2", "Wire check covers MapState, #333", "ended", { last_event_at: Date.now() - 3 * 86400e3 })],
+  sessions: historySessions,
+  select: { __by: "id", values: Object.fromEntries(historySessions.map((s) => [s.id, { session: s, agent: null }])) },
+  realPointer: true,
+  budget: 8000,
 });
 /** Settings in the left panel from the top bar's gear, holding the writer section (#387); the gear again closes it. */
 export const mapPanelSettings = (): Fixture =>

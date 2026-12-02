@@ -2,7 +2,7 @@
 // the open window, and a line when the page runs off the port an installed window opens. The manifest and icons are `manifest.webmanifest`
 // and `icons/`, served without the cookie (#878).
 
-import { element, hint, pageStore, pressable, text } from "./dom.js";
+import { cut, element, hint, pageStore, pressable, text } from "./dom.js";
 
 /** The port an installed app window opens: the manifest's `start_url` has no port of its own. */
 const DEFAULT_PORT = 47800;
@@ -33,7 +33,7 @@ export function startInstallHint() {
   const dismiss = pressable(text("button", "×", "quiet small"), null, close);
   dismiss.setAttribute("aria-label", "Dismiss");
   line.replaceChildren(
-    text("span", "Install plotkeeper as an app: its own window and a Dock badge"),
+    cut(text("span", "Install plotkeeper as an app: its own window and a Dock badge")),
     hint(install, "Install plotkeeper as an app in Chrome"),
     hint(dismiss, "Hide this line for good"),
   );
@@ -67,5 +67,5 @@ export function startPortLine() {
   const line = element("port-line");
   const port = location.port;
   line.hidden = port === "" || port === String(DEFAULT_PORT);
-  if (!line.hidden) line.textContent = `plotkeeper is on port ${port}: an installed app window opens ${DEFAULT_PORT}`;
+  if (!line.hidden) cut(line, `plotkeeper is on port ${port}: an installed app window opens ${DEFAULT_PORT}`);
 }

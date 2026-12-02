@@ -163,6 +163,8 @@ const badgeList = () => element("map-badge-list");
 const listOpen = () => listPart !== null && badgeList().matches(":popover-open");
 const plateOf = (part: string) => [...(currentMap()?.slots.canvas.querySelectorAll<HTMLElement>(".plate[data-id]") ?? [])].find((plate) => plate.dataset.id === part) ?? null;
 const badgeOn = (part: string) => plateOf(part)?.querySelector<HTMLElement>(".session-badge") ?? null;
+// A plate's open button: the part's, or the closed zone's sheet button.
+const openOn = (part: string) => plateOf(part)?.querySelector<HTMLElement>(".plate-open") ?? null;
 const chipRowOf = (part: string) => plateOf(part)?.querySelector<HTMLElement>(".plate-chips") ?? null;
 let anchor: HTMLElement | null = null;
 function anchorList(row: HTMLElement | null) {
@@ -177,17 +179,20 @@ function closeBadgeList() {
   anchorList(null);
 }
 
-// The list closed, by a press outside, Esc or any of the cases above: its badge says so, and a focus inside it goes back to the badge.
+// The list closed, by a press outside, Esc or any of the cases above: its badge says so, and a focus inside it goes back to the badge. A
+// badge gone with the redraw that closed the list (its sessions' turns left the part) gives that focus to the plate's open button instead,
+// as `paint` does for a focused badge that a chip replaced. After a project switch the focus is left alone: the map shown is another's.
 function listClosed() {
   endHoverIn(badgeList());
-  const part = listPart;
+  const [part, project] = [listPart, listProject];
   listPart = null;
   listProject = null;
   anchorList(null);
   if (part === null) return;
   const badge = badgeOn(part);
   badge?.setAttribute("aria-expanded", "false");
-  if (badge && (document.activeElement === document.body || badgeList().contains(document.activeElement))) badge.focus({ preventScroll: true });
+  if (project !== currentMap()?.project || (document.activeElement !== document.body && !badgeList().contains(document.activeElement))) return;
+  (badge ?? openOn(part))?.focus({ preventScroll: true });
 }
 
 function openList(part: string, badge: HTMLElement, rows: Badge["rows"], byKeyboard: boolean) {
@@ -343,7 +348,7 @@ export function paint() {
     else slot?.replaceChildren(...(byPlate[id] ? [badgeButton(id, byPlate[id], spot !== null && !byPlate[id].accent, held.length === 1 && held[0] === id ? "part" : "zone")] : []));
   }
   // A focused badge a spotlit chip replaced (its session's story opened from its list) leaves the keyboard on its part's button, as a redraw does.
-  if (focused) (badgeOn(focused) ?? plateOf(focused)?.querySelector<HTMLElement>(".plate-open"))?.focus({ preventScroll: true });
+  if (focused) (badgeOn(focused) ?? openOn(focused))?.focus({ preventScroll: true });
   if (listPart !== null) keepList(view, byPlate[listPart]?.rows);
   // One line at most (#694), so a session joining or leaving changes its text and not its height. The same button is kept from paint to
   // paint, so its focus survives while sessions come and go.

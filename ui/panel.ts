@@ -150,13 +150,12 @@ export function startPanel(given: PanelDeps) {
   element("map-panel").prepend(close);
   // A click outside the panel closes it (light dismiss), read where the press began and how far it went before its release, as the map's
   // own click is (`map.ts`), so a drag of the map keeps it (spec #1035); the click that lands on a session's row or a part still does its
-  // own work. Where it began is the pressed node and its ancestors as they were at the press: a redraw before the release (a live update)
-  // takes the node out of the page, and it would match nothing then.
+  // own work. Where it began is the event's path fixed at dispatch: a History row's press has drawn the story over the row before this
+  // listener runs (#1044), and a redraw before the release (a live update) takes the node out of the page.
   let press: { within: Element[]; x: number; y: number; far: number } | null = null;
   const went = (event: PointerEvent) => (press ? Math.max(press.far, Math.hypot(event.clientX - press.x, event.clientY - press.y)) : 0);
   document.addEventListener("pointerdown", (event) => {
-    const within: Element[] = [];
-    for (let node = event.target instanceof Element ? event.target : null; node; node = node.parentElement) within.push(node);
+    const within = event.composedPath().filter((node): node is Element => node instanceof Element);
     press = { within, x: event.clientX, y: event.clientY, far: 0 };
   });
   document.addEventListener("pointermove", (event) => {

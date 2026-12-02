@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { openPage } from "./address-page.mjs";
-import { arrange } from "../../dist/layout.js";
+import { arrange, listOverlaid } from "../../dist/layout.js";
 import { addressedSession, askedAddress, startProject, wasRemoved } from "../../dist/map-model.js";
 
 test("from 1,007 pixels up the list shows in full, 252 pixels wide, beside the map", () => {
@@ -30,6 +30,23 @@ test("a folded list in a wide window is its strip, and unfolded it is the full l
   // Narrow, the list is its strip either way; focus mode still folds it whole.
   assert.deepEqual(arrange(1000, { folded: true }), { mode: "strip", list: 56 });
   assert.deepEqual(arrange(1512, { folded: true, focus: true }), { mode: "focus", list: 0 });
+});
+
+// Esc closes the list first only when it is drawn over the map (#1047): the stylesheet draws the overlay for `list-open` or `list-peek`
+// on a body whose layout is not the full one, so in the full layout the peek class (which hover sets at every width) shows nothing.
+test("the list counts as overlaid for Esc only when its overlay class is on the body and the layout is not the full one", () => {
+  for (const [classes, mode, overlaid] of /** @type {[string[], import("../../dist/layout.js").LayoutMode, boolean][]} */ ([
+    [["list-peek"], "full", false],
+    [["list-open"], "full", false],
+    [["list-open", "list-peek"], "full", false],
+    [["list-peek"], "strip", true],
+    [["list-open"], "strip", true],
+    [["list-open"], "focus", true],
+    [["list-peek", "map-open"], "focus", true],
+    [[], "strip", false],
+    [["map-open"], "strip", false],
+    [[], "full", false],
+  ])) assert.equal(listOverlaid(classes, mode), overlaid, `${classes} in ${mode}`);
 });
 
 test("the page opens on the project its address asks for, else the last viewed project's map, else the first project's", () => {
