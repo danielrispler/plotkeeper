@@ -669,6 +669,25 @@ test("where Send can't type, the box shows Copy & Jump or Copy reply with the re
   for (const command of ["see_session", "send", "jump", "send_guard", "turn_summary"]) delete replies[command];
 });
 
+test("a turn's guard answer that lands after the next turn ended is dropped: the newer turn's answer stands", async () => {
+  replies.turn_summary = () => written({ headline: "Filed #7.", next: [], did: [], prompts: [] });
+  /** @type {((guard: unknown) => void)[]} */
+  const answers = [];
+  replies.send_guard = () => new Promise((done) => void answers.push(done));
+  const session = replySession("rg");
+  await draw(session);
+  await draw({ ...session, turns: [...session.turns, turn(3, null, { id: "rg-t3" })] });
+  assert.equal(answers.length, 2, "the guard is asked again for the new turn");
+  answers[1]({ passes: false, reason: "The agent is busy" });
+  await later();
+  answers[0]({ passes: true, reason: null });
+  await later();
+  await later();
+  assert.equal(replyStatus(), "Send is off: The agent is busy");
+  delete replies.send_guard;
+  delete replies.turn_summary;
+});
+
 test("the draft and its focus outlast the card drawn anew as its summary arrives", async () => {
   let arrive = () => {};
   replies.turn_summary = () => new Promise((done) => {

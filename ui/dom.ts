@@ -154,11 +154,11 @@ export const unseenWords = (words: string): HTMLElement => text("span", words, "
 
 /**
  * Enter in `field` runs `run`, except the Enter that confirms an input method's word (#461); Safari's out-of-order confirming key
- * down reports keyCode 229 with isComposing false.
+ * down reports keyCode 229 with isComposing false. With `lines`, Shift+Enter is the field's own, adding a line.
  */
-export function onEnter(field: HTMLElement, run: () => void) {
+export function onEnter(field: HTMLElement, run: () => void, lines = false) {
   field.addEventListener("keydown", (event) => {
-    if (event.key !== "Enter") return;
+    if (event.key !== "Enter" || (lines && event.shiftKey)) return;
     event.preventDefault();
     if (!event.isComposing && event.keyCode !== 229) run();
   });

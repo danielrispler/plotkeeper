@@ -13,8 +13,8 @@
 
 import { askAnchor, whyAnswer } from "./ask.js";
 import { copyText } from "./copy-button.js";
-import { age, availability, code, cut, failure as failed, glyphOnly, held as kept, hint, invoke, isUnavailable, keepOnly, keyed, messageOf, pressable, stamp, text, unseenWords } from "./dom.js";
-import { jump, jumpLabel, jumpReason } from "./jump.js";
+import { age, availability, code, cut, failure as failed, glyphOnly, held as heldNode, hint, invoke, isUnavailable, keepOnly, keyed, messageOf, onEnter, pressable, stamp, text, unseenWords } from "./dom.js";
+import { inHerdr, jump, jumpLabel, jumpReason } from "./jump.js";
 import { registerLayer } from "./map.js";
 import { shortPaths } from "./paths.js";
 import { cameBack, groupLit, groupsOf, litOf, partAnchor, partRows, replaySteps, rowLine, snapshotOf, type Group, type Lit, type PartAnchor, type PartRows, type PartsOf, type ReplayStep, type TurnCard } from "./session-panel-model.js";
@@ -238,8 +238,6 @@ export function forgetReplies(listed: ReadonlySet<string>) {
   keepOnly(replies, (id) => listed.has(id));
 }
 
-// A session that runs directly in a Herdr.app terminal: the only one Send can type into (`rounds.ts`).
-const inHerdr = (session: Session) => Boolean(session.terminal?.herdr);
 const sendable = (reply: Reply) => inHerdr(reply.input.session) && reply.guard?.passes === true;
 // Why Send can't type, in one line: the guard's reason in Herdr.app, else that the session runs elsewhere.
 const offReason = (reply: Reply) => (inHerdr(reply.input.session) ? (reply.guard?.reason ?? "Checking the terminal…") : "This session doesn't run in Herdr.app");
@@ -264,11 +262,7 @@ function replyField(id: string): HTMLTextAreaElement {
   field.autocomplete = "off";
   field.placeholder = "Write my own…";
   field.setAttribute("aria-label", "Your reply to the agent");
-  field.addEventListener("keydown", (event) => {
-    if (event.key !== "Enter" || event.shiftKey) return;
-    event.preventDefault();
-    if (!event.isComposing && event.keyCode !== 229) submit(id);
-  });
+  onEnter(field, () => submit(id), true);
   // Typing again clears what the last act said.
   field.addEventListener("input", () => {
     const reply = replies.get(id);
@@ -291,7 +285,7 @@ function replyNodes(input: PanelInput, prompts: ReplyPrompt[]): HTMLElement[] {
     row.append(...ordered.map((prompt) => pill(input.session.id, prompt)));
     nodes.push(row);
   }
-  nodes.push(kept(reply.field), replyFoot(reply));
+  nodes.push(heldNode(reply.field), replyFoot(reply));
   return nodes;
 }
 
@@ -315,18 +309,19 @@ function fill(id: string, words: string) {
 }
 
 // Asks the switchboard's guard once per ended turn for a Herdr.app session, to offer Send or say why not (spec #967, "When the guard runs").
+// An answer that lands once the guard was asked again (a later turn ended, or a send failed) is dropped, so it never stands for the newer ask.
 function askGuard(reply: Reply) {
   const { session } = reply.input;
   if (!inHerdr(session) || reply.guard !== null) return;
-  reply.guard = { passes: false, reason: "Checking the terminal…" };
+  const asking: SendGuard = { passes: false, reason: "Checking the terminal…" };
+  reply.guard = asking;
   invoke("send_guard", { session: session.id })
+    .catch((e: unknown): SendGuard => ({ passes: false, reason: messageOf(e) }))
     .then((guard) => {
+      if (reply.guard !== asking) return;
       reply.guard = guard;
-    })
-    .catch((e: unknown) => {
-      reply.guard = { passes: false, reason: messageOf(e) };
-    })
-    .then(() => reply.input.redraw());
+      reply.input.redraw();
+    });
 }
 
 // The line under the box, then Copy & Jump (Copy reply where the Jump knows no terminal) and, in Herdr.app, Send in Herdr, the main one

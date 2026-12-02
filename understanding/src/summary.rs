@@ -201,8 +201,14 @@ impl TurnSummary {
     }
 }
 
-/// The strings of a reply's list, `None` when it holds none: each grounded in `material` and of at most `ITEM_WORDS`
-/// words, at most `ITEMS`.
+/// What is left of a reply's list `sent` once its failing items are dropped: `None` when every item was, so a list the
+/// writer filled never reads as an empty one ("Nothing waiting on you"). An empty list sent stays empty.
+fn left<T>(sent: &[serde_json::Value], kept: Vec<T>) -> Option<Vec<T>> {
+    (sent.is_empty() || !kept.is_empty()).then_some(kept)
+}
+
+/// The strings of a reply's list, `None` when it holds none or `left` gives none: each grounded in `material` and of at
+/// most `ITEM_WORDS` words, at most `ITEMS`.
 fn items(list: &serde_json::Value, material: &str) -> Option<Vec<String>> {
     let list = list.as_array()?;
     let items = (list.iter().filter_map(serde_json::Value::as_str))
@@ -210,11 +216,11 @@ fn items(list: &serde_json::Value, material: &str) -> Option<Vec<String>> {
         .filter(|item| !item.is_empty() && words(item) <= ITEM_WORDS && grounded(item, material))
         .take(ITEMS)
         .map(String::from);
-    Some(items.collect())
+    left(list, items.collect())
 }
 
-/// The reply prompts of a reply's list, `None` when it holds none: each text grounded in `material` and of at most
-/// `PROMPT_WORDS` words; an `agent` one's quote in `request`'s final reply. The first `AGENT_PROMPTS` `agent` and
+/// The reply prompts of a reply's list, `None` when it holds none or `left` gives none: each text grounded in `material` and of at most
+/// `PROMPT_WORDS` words; an `agent` one's quote in `request`'s final reply, a `suggested` one's quote empty. The first `AGENT_PROMPTS` `agent` and
 /// `SUGGESTED_PROMPTS` `suggested` ones are kept, in the reply's order.
 fn prompts(
     list: &serde_json::Value,
@@ -237,10 +243,13 @@ fn prompts(
         kept.then(|| ReplyPrompt {
             text: text.into(),
             from,
-            quote: quote.into(),
+            quote: match from {
+                PromptFrom::Agent => quote.into(),
+                PromptFrom::Suggested => String::new(),
+            },
         })
     });
-    Some(prompts.collect())
+    left(list, prompts.collect())
 }
 
 /// Whether one more of a kind fits under `most`, counting it in `taken` when it does.

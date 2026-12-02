@@ -934,7 +934,18 @@ fn a_summary_reply_reads_into_its_headline_body_and_lists() {
                 "did": [numbers[5], numbers[0]],
                 "prompts": [{ "text": "Close #123", "from": "suggested", "quote": "" }],
             }),
-            json!({ "next": ["Merge the branch"], "did": [numbers[5]], "prompts": [] }),
+            json!({ "next": ["Merge the branch"], "did": [numbers[5]], "prompts": null }),
+        ),
+        (
+            "a list whose every item is dropped is no list, not an empty one",
+            passed(),
+            json!({
+                "headline": "Widened the parser.",
+                "next": ["Review the 12 changes", &long(15)],
+                "did": [numbers[0], ""],
+                "prompts": [{ "text": "Close #123", "from": "suggested", "quote": "" }],
+            }),
+            json!({ "next": null, "did": null, "prompts": null }),
         ),
         (
             "an agent prompt is kept when its quote is in the final reply",
@@ -951,10 +962,10 @@ fn a_summary_reply_reads_into_its_headline_body_and_lists() {
             ] }),
         ),
         (
-            "a third agent prompt and a second suggested one are dropped",
+            "a third agent prompt and a second suggested one are dropped; a suggested one has no quote",
             proposing(),
             json!({ "headline": "Rewrote the parser.", "prompts": [
-                { "text": "Write the docs", "from": "suggested", "quote": "" },
+                { "text": "Write the docs", "from": "suggested", "quote": "Or I could write the docs." },
                 { "text": "Merge it now", "from": "agent", "quote": "Shall I merge it now?" },
                 { "text": "Ship it too", "from": "suggested", "quote": "" },
                 { "text": "Add a nesting test", "from": "agent", "quote": "I can also add a test for nesting." },
