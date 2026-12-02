@@ -10,7 +10,7 @@
 set -eu
 
 studio=$(cd "$(dirname "$0")/../.." && pwd)
-log="$HOME/Library/Application Support/plotkeeper/events.jsonl"
+log="$HOME/Library/Application Support/plotkeeper/events"
 session=$(uuidgen | tr '[:upper:]' '[:lower:]')
 repo=$(mktemp -d)
 trap 'rm -rf "$repo"' EXIT
@@ -38,5 +38,5 @@ PROMPT
 # The hooks are async, so the last events may land just after `claude` exits.
 sleep 2
 cd "$studio"
-cargo run -q -p studio-core --bin scrub -- "$session" <"$log" >core/tests/fixtures/subagent-run.jsonl
+cargo run -q -p studio-hook --example day_lines -- "$log" | cargo run -q -p studio-core --bin scrub -- "$session" >core/tests/fixtures/subagent-run.jsonl
 echo "Recorded session $session with Claude Code $(claude --version)"

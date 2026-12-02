@@ -7,7 +7,7 @@
 //!
 //! `cargo run -q -p studio-understanding --example ask_trial -- --anchors 30`
 
-use std::{io::BufRead, time::Instant};
+use std::time::Instant;
 use studio_core::{Anchor, Studio};
 use studio_understanding::{ClaudeWriter, ask_about, ask_item, turn_hunk};
 
@@ -35,9 +35,7 @@ fn main() {
         .unwrap_or(30);
     let home = std::env::home_dir().expect("a home directory");
     let log = studio_hook::event_log(&home);
-    let lines = std::io::BufReader::new(std::fs::File::open(&log).expect("the event log"))
-        .lines()
-        .map_while(Result::ok);
+    let lines = studio_hook::day_lines(&log).expect("the event log");
     let studio = Studio::replayed(lines);
     let writer = ClaudeWriter::beside(&log).expect("create the card writer's folder");
 
