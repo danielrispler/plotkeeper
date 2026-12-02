@@ -192,7 +192,8 @@ impl Round {
 
     /// The reply `form` sends (spec #967, Q11): one line per answered question, its agent's label (`Q6: `) or else its
     /// position (`2. `) first; a picked option by its name, the recommendation by the name of the option it names or
-    /// else in the agent's words, Daniel's own text as typed, newlines kept; a skipped question left out; the note last.
+    /// else in the agent's words, Daniel's own text as typed, newlines kept; a skipped question left out; the notes last, under
+    /// their own `Notes: ` line, and nothing when empty.
     /// Send and Copy & Jump both send it.
     pub fn reply(&self, form: &FormAnswers) -> Result<String, String> {
         if form.picks.len() > self.questions.len() {
@@ -214,10 +215,9 @@ impl Round {
             lines.push(format!("{}{answer}", key(question, at)));
         }
         lines.extend(
-            form.note
-                .as_deref()
+            (form.note.as_deref())
                 .filter(|n| !n.trim().is_empty())
-                .map(str::to_owned),
+                .map(|n| format!("{NOTES}{n}")),
         );
         Ok(lines.join("\n"))
     }
@@ -239,6 +239,9 @@ impl Round {
         Ok(format!("{FOLLOW_UP}{name}?"))
     }
 }
+
+/// What the reply's notes start with.
+const NOTES: &str = "Notes: ";
 
 /// What a follow-up that asks for a recommendation starts with.
 const FOLLOW_UP: &str = "What do you recommend for ";

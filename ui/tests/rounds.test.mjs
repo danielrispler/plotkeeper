@@ -541,6 +541,52 @@ test("a round the view shows that is answered in the terminal or closed stays re
   assert.deepEqual(answered(), ["On disk", "Not answered"], "the recommendation by the name of the option it names");
 });
 
+test("why? opens the message by its headings with this question's section unfolded; with no matching heading it reads full reply and opens the whole message", async () => {
+  const folds = () => dialog().querySelector(".round-why-text").querySelectorAll(".round-section").map((fold) => [fold.querySelector("summary")?.text, fold.open]);
+  const why = () => named(dialog(), "why?") ?? named(dialog(), "full reply");
+  const lost = { ...name, label: "Q9", question: "Which port?" };
+  await draw(sessionOf({ id: "w1", resume_id: "w1", terminal: ghostty }), [roundOf({ session_id: "w1", questions: [memory, name, lost] })]);
+  openFull();
+  assert.equal(why().text, "why?");
+  why().click();
+  assert.deepEqual(folds(), [["Where it stands", false], ["Q6: Memory", true], ["Q7: Name", false]], "Q6's section only");
+  named(dialog(), "Next: Q7").click();
+  assert.equal(why().text, "why?", "by the label");
+  assert.deepEqual(folds(), [["Where it stands", false], ["Q6: Memory", false], ["Q7: Name", true]], "it stays open and follows the step");
+  named(dialog(), "Next: Q9").click();
+  assert.equal(why().text, "full reply");
+  assert.equal(dialog().querySelector(".round-why-text").querySelectorAll(".round-section").length, 0, "no folds: the whole message");
+  assert.match(dialog().querySelector(".round-why-text").text, /The fold is in\.[\s\S]*What name\?/);
+});
+
+test("the bar's notes box goes after the answers in the reply Send and Copy & Jump make; empty notes send none; an answered round shows them", async () => {
+  clipboard.length = 0;
+  calls.length = 0;
+  await draw(sessionOf({ id: "n1", resume_id: "n1", terminal: ghostty }), [roundOf({ session_id: "n1" })]);
+  openFull();
+  const box = dialog().querySelector(".round-notes");
+  box.value = "Ask me again\nabout Q7.";
+  box.listeners.input?.();
+  await later();
+  const asked = /** @type {any} */ (calls.filter(([command]) => command === "round_reply").at(-1));
+  assert.equal(asked[1].note, "Ask me again\nabout Q7.");
+  named(dialog(), "Copy & Jump").click();
+  await later();
+  const copied = /** @type {any} */ (calls.find(([command]) => command === "round_copied"));
+  assert.equal(copied[1].note, "Ask me again\nabout Q7.");
+  box.value = "  ";
+  box.listeners.input?.();
+  await later();
+  assert.equal(/** @type {any} */ (calls.filter(([command]) => command === "round_reply").at(-1))[1].note, null, "blank notes are none");
+
+  replies.rounds = () => [roundOf({ session_id: "n1", status: "answered", answer: { source: "form", picks: [{ kind: "recommended" }, { kind: "skipped" }], raw: null, note: "Ask me again" } })];
+  const { showCards } = await import("../../dist/story.js");
+  showCards({ brief: null, goal: null, answers: [], open: [], design: [], decisions: [], risk_notes: [], decision_notes: [] });
+  await later();
+  await later();
+  assert.equal(dialog().querySelector(".plan-notes")?.text ?? view().querySelector(".plan-notes")?.text, "Notes: Ask me again");
+});
+
 // The store changed: the page asks for the rounds again, which the server now answers with `rounds`.
 const storeChanged = async (rounds) => {
   const { showCards } = await import("../../dist/story.js");

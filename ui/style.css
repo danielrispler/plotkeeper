@@ -511,6 +511,8 @@ h1 { margin: 0 0 var(--sp-4); }
 .plan-bar .change { flex-basis: 100%; }
 .plan-bar .timed-out { margin: 0; }
 /* An answered plan's bar (#901): one quiet line, no live dot and no answers, so it never reads as waiting. */
+.plan-bar .round-notes { flex-basis: 100%; font-size: var(--size-small); field-sizing: content; height: auto; min-block-size: 1lh; max-block-size: 6lh; resize: vertical; }
+.plan-bar .plan-notes { flex-basis: 100%; margin: 0; font-size: var(--size-small); overflow-wrap: anywhere; white-space: pre-wrap; }
 .plan-answered { margin: 0; color: var(--muted); font-size: var(--size-small); overflow-wrap: anywhere; }
 .plan-status { display: inline-flex; align-items: center; gap: var(--sp-3); margin-inline-end: auto; color: var(--muted); font-size: var(--size-small); white-space: nowrap; }
 .plan-status .live { width: var(--dot); height: var(--dot); border-radius: 50%; background: var(--needs-you); }

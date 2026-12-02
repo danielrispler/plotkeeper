@@ -768,7 +768,7 @@ fn the_round_commands_list_a_sessions_rounds_and_make_and_keep_the_forms_reply()
             "picks": [{"kind": "option", "option": 0}, {"kind": "recommended"}]})
         .to_string()
     };
-    let reply = "\"Q10: Now\\n2. Later, with a reopen condition.\\nGo.\"";
+    let reply = "\"Q10: Now\\n2. Later, with a reopen condition.\\nNotes: Go.\"";
 
     let listed = post(&f, "rounds", &format!(r#"{{"session":"{FIRST}"}}"#));
     assert_eq!(listed.status, 200);
