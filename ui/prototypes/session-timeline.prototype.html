@@ -1,0 +1,452 @@
+<!doctype html>
+<!-- PROTOTYPE, throwaway (branch prototype/session-timeline), for #990's grilling.
+     Question: what should the bottom strip that scrubs a session over time look like?
+     Settled so far: both jobs (understanding + debugging), live sessions too, two levels (turns, then a turn's tool calls),
+     a strip along the bottom of the map with lanes, reach up to 30 days, one time control (it absorbs ▶ Replay).
+     Three variants via ?variant=A|B|C, switched from the bar at the top (keys [ and ], since ← → step the strip).
+     The data is a made-up session on plotkeeper's real part names. Open the file directly; it reads ../tokens.css. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Session timeline</title>
+<link rel="stylesheet" href="../tokens.css">
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body { background: var(--map-bg); color: var(--fg); font: var(--size)/1.45 var(--font); overflow: hidden; }
+  button { font: inherit; color: inherit; }
+  :focus { outline: none; }
+  :focus-visible { outline: var(--mark) solid var(--focus); outline-offset: var(--sp-1); }
+  .faint { color: var(--faint); } .muted { color: var(--muted); }
+  .mono { font-family: var(--mono); font-size: var(--size-xs); }
+  .fail { color: var(--failed); }
+  .lead { display: block; color: var(--faint); font-size: var(--size-xs); letter-spacing: .02em; text-transform: uppercase; margin: 0 0 var(--sp-2); }
+
+  /* Layout: map fills the page, panel floats left, strip along the bottom */
+  .page { position: fixed; inset: 0; display: grid; grid-template-rows: 1fr auto; grid-template-columns: minmax(0, 1fr); }
+  .map { position: relative; background-image: radial-gradient(var(--map-dot) 1px, transparent 1px); background-size: var(--map-grid) var(--map-grid); overflow: hidden; }
+  .plates { position: absolute; inset: var(--sp-6) var(--sp-6) var(--sp-6) 440px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 28px; align-content: center; }
+  .plate { position: relative; min-height: 76px; padding: var(--sp-3) var(--sp-4); border-radius: var(--radius); background: var(--plate); border: 1px solid var(--plate-edge); color: var(--faint); transition: opacity var(--motion), border-color var(--motion), color var(--motion); }
+  .plate b { font-weight: 600; }
+  .plate .note { display: block; margin-top: var(--sp-1); font-size: var(--size-xs); }
+  .map.scrubbing .plate { opacity: .45; }
+  .map.scrubbing .plate.past { opacity: .8; color: var(--muted); }
+  .map.scrubbing .plate.past::before { content: ""; position: absolute; inset: -6px; border: 1px dashed var(--line); border-radius: calc(var(--radius) + 4px); pointer-events: none; }
+  .map.scrubbing .plate.lit { opacity: 1; color: var(--fg); border-color: var(--fg); }
+  .map.scrubbing .plate.lit::before { content: ""; position: absolute; inset: -6px; border: 2px solid var(--fg); border-radius: calc(var(--radius) + 4px); pointer-events: none; }
+  .chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: var(--sp-2); }
+  .chip { padding: 0 6px; border-radius: var(--radius-small); background: var(--raised); color: var(--fg); font-size: var(--size-xs); }
+  .chip.x { color: var(--failed); }
+
+  /* Left panel */
+  .panel { position: absolute; top: var(--sp-5); left: var(--sp-5); bottom: var(--sp-5); width: 400px; display: flex; flex-direction: column; background: var(--glass); backdrop-filter: blur(var(--glass-blur)); box-shadow: var(--glass-shadow); border-radius: var(--glass-radius); overflow: hidden; }
+  .panel header { padding: var(--sp-4) var(--sp-5) var(--sp-3); border-bottom: var(--hair) solid var(--line); }
+  .panel h1 { margin: 0; font-size: var(--size); font-weight: 600; }
+  .panel .state { margin: var(--sp-1) 0 0; font-size: var(--size-small); color: var(--muted); }
+  .panel .scroll { flex: 1; overflow: auto; padding: var(--sp-4) var(--sp-5); display: grid; align-content: start; gap: var(--sp-5); }
+  .rows { margin: 0; padding: 0; list-style: none; display: grid; gap: 2px; }
+  .row { display: grid; grid-template-columns: 2.4em 1fr auto; gap: var(--sp-3); align-items: baseline; padding: var(--sp-2) var(--sp-3); border-radius: var(--radius); cursor: pointer; }
+  .row:hover { background: var(--hover); }
+  .row.on { background: var(--raised); }
+  .row .n { color: var(--faint); font: 600 var(--size-xs) var(--mono); }
+  .row .t { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row.unseen .t::before { content: "◆ "; }
+  .detail { border: var(--hair) solid var(--line); border-radius: var(--radius); padding: var(--sp-4); display: grid; gap: var(--sp-2); }
+  .detail h2 { margin: 0; font-size: var(--size); font-weight: 600; }
+  .detail dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 2px var(--sp-4); font-size: var(--size-small); }
+  .detail dt { color: var(--faint); } .detail dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+  .detail pre { margin: 0; padding: var(--sp-3); border-radius: var(--radius-small); background: var(--inset); font: var(--size-xs)/1.5 var(--mono); white-space: pre-wrap; max-height: 9em; overflow: auto; }
+  .hint { font-size: var(--size-xs); color: var(--faint); }
+  kbd { font: var(--size-xs) var(--mono); padding: 0 4px; border: var(--hair) solid var(--line); border-radius: 3px; color: var(--muted); }
+
+  /* The strip */
+  .strip { position: relative; background: var(--chrome); border-top: var(--hair) solid var(--line); padding: var(--sp-3) var(--sp-5) var(--sp-4); }
+  .strip-head { display: flex; align-items: center; gap: var(--sp-3); margin-bottom: var(--sp-3); font-size: var(--size-small); }
+  .strip-head .where { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .strip-head .crumb { background: none; border: 0; padding: 0; color: var(--link); cursor: pointer; }
+  .btn { background: var(--raised); border: 0; border-radius: var(--radius); padding: var(--sp-1) var(--sp-3); cursor: pointer; font-size: var(--size-small); }
+  .btn:hover { background: var(--pressed); }
+  .btn[aria-pressed="true"] { background: var(--fg); color: var(--bg); }
+  .live-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--needs-you); margin-inline-end: 4px; animation: pulse 1.4s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: .3; } }
+  @media (prefers-reduced-motion: reduce) { .live-dot { animation: none; } }
+
+  /* A: lanes on a clock */
+  .lanes { position: relative; display: grid; grid-template-columns: 4.5em 1fr; row-gap: 4px; }
+  .lane-name { grid-column: 1; font: var(--size-xs) var(--mono); color: var(--faint); align-self: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .lane { grid-column: 2; position: relative; height: 20px; border-radius: 3px; background: color-mix(in srgb, var(--line) 35%, transparent); }
+  .seg { position: absolute; top: 0; bottom: 0; border-radius: 3px; background: var(--muted); opacity: .45; cursor: pointer; }
+  .seg.on { opacity: 1; background: var(--fg); }
+  .seg.unseen { background: var(--needs-you); opacity: .55; }
+  .seg.unseen.on { opacity: 1; }
+  .seg.running { background-image: repeating-linear-gradient(90deg, transparent 0 4px, color-mix(in srgb, var(--bg) 40%, transparent) 4px 8px); }
+  .tick { position: absolute; top: 3px; bottom: 3px; width: 2px; border-radius: 1px; background: var(--fg); opacity: .75; cursor: pointer; }
+  .tick.x { background: var(--failed); opacity: 1; top: 0; bottom: 0; width: 3px; }
+  .tick.on { outline: 2px solid var(--focus); outline-offset: 1px; }
+  .gap { position: absolute; top: 0; bottom: 0; display: grid; place-items: center; font: 10px var(--mono); color: var(--faint); background: repeating-linear-gradient(135deg, transparent 0 3px, color-mix(in srgb, var(--line) 50%, transparent) 3px 4px); }
+  .readmark { position: absolute; top: -6px; bottom: -6px; width: 0; border-left: 1px dashed var(--needs-you); pointer-events: none; }
+  .readmark span { position: absolute; top: -14px; left: 3px; font-size: 10px; color: var(--needs-you); white-space: nowrap; }
+  .axis { position: relative; height: 14px; grid-column: 2; font: 10px var(--mono); color: var(--faint); }
+  .axis span { position: absolute; transform: translateX(-50%); }
+  .scrub { grid-column: 2; grid-row: 1 / -1; position: relative; z-index: 2; align-self: stretch; }
+  .seg, .tick { z-index: 3; }
+  .lanes.zoomed .seg, .lanes.zoomed .seg.on { opacity: .22; background: var(--muted); }
+  .lanes.zoomed .tick { top: 2px; bottom: 2px; width: 4px; }
+  /* The range is kept for keyboard and screen readers; the line is drawn at the moment's real time. */
+  input.playhead { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; margin: 0; pointer-events: none; }
+  .scrub:has(input.playhead:focus-visible) .phline { outline: var(--mark) solid var(--focus); outline-offset: 2px; }
+  .phline { position: absolute; top: -4px; bottom: -4px; width: 3px; margin-left: -1px; border-radius: 2px; background: var(--focus); pointer-events: none; }
+  .phline span { position: absolute; top: 100%; right: 4px; font: 10px var(--mono); color: var(--focus); white-space: nowrap; }
+  .scrub { pointer-events: none; }
+  .lanes { cursor: ew-resize; touch-action: none; }
+
+  /* B: turn ruler + call row */
+  .ruler { display: flex; gap: 3px; }
+  .tblock { flex: 1 1 0; min-width: 0; height: 44px; padding: 4px 6px; border-radius: var(--radius-small); border: 1px solid var(--line); background: var(--plate); text-align: start; cursor: pointer; display: grid; align-content: space-between; }
+  .tblock .tn { font: 600 10px var(--mono); color: var(--faint); display: flex; justify-content: space-between; }
+  .tblock .tt { font-size: var(--size-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tblock.unseen { border-color: var(--needs-you); }
+  .tblock.on { border-color: var(--fg); background: var(--raised); box-shadow: inset 0 -3px 0 var(--fg); }
+  .tblock.gapped { margin-inline-start: 18px; position: relative; }
+  .tblock.gapped::before { content: "⋯"; position: absolute; left: -14px; top: 12px; color: var(--faint); }
+  .subbars { display: flex; gap: 3px; margin-top: 3px; }
+  .subcol { flex: 1 1 0; min-width: 0; display: grid; gap: 2px; }
+  .subcol.gapped { margin-inline-start: 18px; }
+  .subbar { height: 6px; border-radius: 2px; background: var(--muted); opacity: .6; }
+  .callrow { display: flex; gap: 4px; margin-top: var(--sp-3); overflow-x: auto; padding-bottom: 2px; }
+  .call { flex: none; display: grid; gap: 1px; padding: 3px 8px; border-radius: var(--radius-small); border: 1px solid var(--line); background: var(--plate); cursor: pointer; text-align: start; max-width: 16em; }
+  .call .ct { font: 600 10px var(--mono); color: var(--faint); }
+  .call .cf { font-size: var(--size-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .call.sub { border-style: dashed; }
+  .call.x { border-color: var(--failed); } .call.x .ct { color: var(--failed); }
+  .call.on { border-color: var(--fg); background: var(--raised); }
+
+  /* C: filmstrip */
+  .film { display: flex; gap: var(--sp-3); overflow-x: auto; padding: 2px 2px 4px; }
+  .frame { flex: none; width: 150px; padding: 6px; border-radius: var(--radius); border: 1px solid var(--line); background: var(--plate); cursor: pointer; text-align: start; display: grid; gap: 4px; }
+  .frame.on { border-color: var(--fg); background: var(--raised); }
+  .frame.unseen { border-color: var(--needs-you); }
+  .mini { display: grid; grid-template-columns: repeat(4, 1fr); gap: 2px; }
+  .mini i { height: 8px; border-radius: 1px; background: var(--line); opacity: .5; }
+  .mini i.p { opacity: 1; background: var(--muted); }
+  .mini i.l { opacity: 1; background: var(--fg); }
+  .frame .ft { font-size: var(--size-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .frame .fm { font: 10px var(--mono); color: var(--faint); display: flex; justify-content: space-between; gap: 4px; }
+  .frame .dots { display: flex; gap: 3px; }
+  .frame .dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); }
+  .frame-gap { flex: none; align-self: center; font: 10px var(--mono); color: var(--faint); writing-mode: vertical-rl; }
+  .calls-pop { position: absolute; bottom: calc(100% + 8px); width: 360px; max-height: 320px; overflow: auto; background: var(--popover); box-shadow: var(--shadow); border-radius: var(--radius); padding: var(--sp-2); z-index: 5; }
+  .calls-pop ol { margin: 0; padding: 0; list-style: none; }
+  .calls-pop li button { width: 100%; display: grid; grid-template-columns: 3.6em 3.2em 1fr auto; gap: var(--sp-2); padding: 3px var(--sp-2); border: 0; background: none; border-radius: var(--radius-small); text-align: start; cursor: pointer; font-size: var(--size-xs); }
+  .calls-pop li button:hover { background: var(--hover); }
+  .calls-pop li button.on { background: var(--raised); }
+  .calls-pop li button.sub { padding-inline-start: var(--sp-5); }
+
+  /* Prototype switcher (top centre: the bottom belongs to the strip) */
+  .proto { position: fixed; top: var(--sp-3); left: 50%; transform: translateX(-50%); z-index: 50; display: flex; align-items: center; gap: var(--sp-2); padding: 4px 6px; border-radius: 999px; background: #111; color: #fff; box-shadow: 0 4px 16px #0006; font-size: 12px; }
+  .proto button { background: #333; color: #fff; border: 0; border-radius: 999px; padding: 2px 10px; cursor: pointer; }
+  .proto button:hover { background: #555; }
+  .proto .label { min-width: 15em; text-align: center; }
+</style>
+</head>
+<body>
+<div class="page">
+  <div class="map" id="map">
+    <div class="plates" id="plates"></div>
+    <aside class="panel" aria-label="Session">
+      <header>
+        <h1>#990 · Session timeline</h1>
+        <p class="state" id="state"></p>
+      </header>
+      <div class="scroll">
+        <section aria-label="Turns">
+          <span class="lead" id="rowsLead"></span>
+          <ol class="rows" id="rows"></ol>
+        </section>
+        <section class="detail" id="detail" aria-live="polite"></section>
+        <p class="hint"><kbd>←</kbd> <kbd>→</kbd> step · <kbd>Enter</kbd> open a turn's calls · <kbd>Esc</kbd> back · <kbd>End</kbd> now</p>
+      </div>
+    </aside>
+  </div>
+  <section class="strip" id="strip" aria-label="Session timeline"></section>
+</div>
+<div class="proto" role="toolbar" aria-label="Prototype variants">
+  <button type="button" id="prev" aria-label="Previous variant">‹</button>
+  <span class="label" id="vlabel"></span>
+  <button type="button" id="next" aria-label="Next variant">›</button>
+  <button type="button" id="addTurn" title="Simulate the live session starting a new turn">+ live turn</button>
+</div>
+<script>
+// ---------- Made-up data on real part names ----------
+const PARTS = ["Agent plugins", "Hook", "Core", "Server", "Install", "Map engine", "Map, briefs and runs", "Understanding", "Window", "Workbench", "npm package", "Website"];
+const m = (s) => { const [h, mi] = s.split(":").map(Number); return h * 60 + mi; };
+// call: [time, tool, target, part, sub|null, fail-output|null, duration-s]
+const TURNS = [
+  { at: "09:00", end: "09:03", asked: "Triage #990", head: "Read the replay code and the rail", calls: [
+    ["09:00", "Read", "core/src/studio/replay.rs", "Core"], ["09:01", "Grep", "replayed", "Server"], ["09:02", "Read", "ui/session-panel.ts", "Window"]] },
+  { at: "09:05", end: "09:11", asked: "Find the retention facts", head: "A subagent mapped retention and the ledger", subs: ["sub·a"], calls: [
+    ["09:05", "Agent", "Explore: retention facts", "Core"],
+    ["09:06", "Read", "hook/src/lib.rs", "Hook", "sub·a"], ["09:07", "Read", "server/src/read_loop.rs", "Server", "sub·a"], ["09:09", "Read", "core/src/ledger.rs", "Core", "sub·a"],
+    ["09:10", "Write", "reports/facts-replay.md", null]] },
+  { at: "09:40", end: "09:50", asked: "Build the steps endpoint", head: "Added a steps endpoint over the ledger", calls: [
+    ["09:41", "Edit", "server/src/api.rs", "Server"], ["09:44", "Edit", "core/src/ledger.rs", "Core"], ["09:47", "Bash", "cargo nextest run -p studio-core", "Core", null, null, 48]] },
+  { at: "09:52", end: "09:59", asked: "(wake-up)", head: "Sent the ledger to the page; check failed", calls: [
+    ["09:53", "Edit", "ui/types.ts", "Window"], ["09:55", "Edit", "ui/story.ts", "Window"],
+    ["09:57", "Bash", "npm run check", "Window", null, "ui/story.ts:412:18 - error TS2339:\n  Property 'steps' does not exist on type 'Session'.\n\nFound 1 error. exit 1", 71]] },
+  { at: "10:01", end: "10:12", asked: "(wake-up)", head: "Fixed the type and lifted the 7-day cut", calls: [
+    ["10:02", "Edit", "ui/types.ts", "Window"], ["10:05", "Edit", "ui/map-live.ts", "Map engine"], ["10:09", "Bash", "npm run check", "Window", null, null, 83]] },
+  { at: "10:15", end: "10:33", asked: "Draw the strip with lanes", head: "Two workers drew the strip and the map's following", subs: ["sub·b", "sub·c"], calls: [
+    ["10:15", "Agent", "Worker: strip CSS", "Window"], ["10:16", "Agent", "Worker: map following", "Map engine"],
+    ["10:17", "Edit", "ui/style.css", "Window", "sub·b"], ["10:18", "Edit", "ui/map.ts", "Map engine", "sub·c"], ["10:21", "Edit", "ui/timeline.ts", "Window", "sub·b"],
+    ["10:22", "Edit", "ui/map-agents.ts", "Map engine", "sub·c"], ["10:25", "Bash", "npm run snap -- timeline", "Map, briefs and runs", "sub·c", "snap: fixture timeline-open differs from its picture\n  (12 px, strip height). exit 1", 95],
+    ["10:27", "Edit", "system-map.json", "Map engine", "sub·b"], ["10:30", "Bash", "npm run check", "Window", null, null, 80]] },
+  { at: "10:35", end: "10:44", asked: "Fix the snap fixture", head: "Re-rendered the timeline fixture", calls: [
+    ["10:36", "Read", "scripts/snap/fixtures.mjs", "Map, briefs and runs"], ["10:38", "Edit", "scripts/snap/fixtures.mjs", "Map, briefs and runs"], ["10:41", "Bash", "npm run snap -- timeline", "Map, briefs and runs", null, null, 90]] },
+  { at: "11:20", end: "11:28", asked: "Answer the outside review", head: "Answered two review findings", calls: [
+    ["11:21", "Read", "reports/review.json", null], ["11:23", "Edit", "server/src/api.rs", "Server"], ["11:26", "Bash", "npm run check", "Window", null, null, 79]] },
+  { at: "11:30", end: null, asked: "Open the PR", head: "Opening the PR", calls: [
+    ["11:31", "Bash", "git push -u origin HEAD", null, null, null, 4], ["11:32", "Bash", "node scripts/review/outside-review.mjs", "Agent plugins", null, null, 0]] },
+];
+const READ_POINT = 6; // turns 1..6 seen
+const NOW = () => m("11:34") + extraMinutes;
+let extraMinutes = 0;
+const turns = TURNS.map((t, i) => ({ ...t, n: i + 1, start: m(t.at), stop: t.end ? m(t.end) : null,
+  calls: t.calls.map(([at, tool, target, part, sub, fail, dur]) => ({ at: m(at), tool, target, part, sub: sub || null, fail: fail || null, dur: dur ?? 20 })) }));
+const lanesOf = () => ["main", ...new Set(turns.flatMap((t) => t.calls.map((c) => c.sub).filter(Boolean)))];
+const subSpan = (t, s) => { const cs = t.calls.filter((c) => c.sub === s); return cs.length ? [cs[0].at, cs.at(-1).at + 2] : null; };
+const turnStop = (t) => t.stop ?? NOW();
+
+// ---------- State ----------
+const params = new URLSearchParams(location.search);
+const VARIANTS = { A: "Lanes on a clock", B: "Turn ruler + call row", C: "Filmstrip" };
+let variant = VARIANTS[params.get("variant")] ? params.get("variant") : "A";
+const st = { turn: turns.length - 1, call: null, open: false, live: true, playing: false };
+
+// ---------- Moment model: what the map and panel show ----------
+function moment() {
+  const t = turns[st.turn];
+  const c = st.call != null ? t.calls[st.call] : null;
+  const at = c ? c.at : turnStop(t);
+  const lit = new Set((c ? [c] : t.calls).map((x) => x.part).filter(Boolean));
+  const past = new Set();
+  for (const u of turns) for (const x of u.calls) if (x.at < (c ? c.at : t.start) && x.part) past.add(x.part);
+  const fails = new Map();
+  for (const x of c ? [c] : t.calls) if (x.fail && x.part) fails.set(x.part, true);
+  const running = [];
+  for (const u of turns) for (const s of lanesOf().slice(1)) { const sp = subSpan(u, s); if (sp && sp[0] <= at && at <= sp[1]) running.push({ s, part: u.calls.filter((x) => x.sub === s).at(-1)?.part }); }
+  return { t, c, at, lit, past, fails, running };
+}
+const hhmm = (v) => `${String(Math.floor(v / 60)).padStart(2, "0")}:${String(v % 60).padStart(2, "0")}`;
+const esc = (s) => String(s).replace(/[&<>"]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[ch]);
+const valueText = () => { const { t, c } = moment(); return c ? `Turn ${t.n}, call ${st.call + 1} of ${t.calls.length}: ${c.tool} ${c.target}${c.fail ? ", failed" : ""}` : `Turn ${t.n} of ${turns.length}: ${t.head}`; };
+
+// ---------- Map and panel ----------
+function drawMap() {
+  const mo = moment();
+  document.getElementById("map").classList.toggle("scrubbing", true);
+  document.getElementById("plates").innerHTML = PARTS.map((p) => {
+    const subs = mo.running.filter((r) => r.part === p).map((r) => `<span class="chip">${r.s}</span>`).join("");
+    const x = mo.fails.has(p) ? `<span class="chip x">✗ failed</span>` : "";
+    const cls = mo.lit.has(p) ? "lit" : mo.past.has(p) ? "past" : "";
+    return `<div class="plate ${cls}"><b>${esc(p)}</b>${cls === "lit" ? `<span class="note">${mo.c ? "this call" : "this turn"}</span>` : cls === "past" ? `<span class="note">touched earlier</span>` : ""}<div class="chips">${subs}${x}</div></div>`;
+  }).join("");
+}
+function drawPanel() {
+  const mo = moment();
+  const running = turns.at(-1).stop == null;
+  document.getElementById("state").textContent = running ? `Running · ${turns.length} turns · ${hhmm(NOW())}` : `Your turn · ${turns.length} turns`;
+  document.getElementById("rowsLead").textContent = `Since you looked · ${turns.length - READ_POINT}`;
+  document.getElementById("rows").innerHTML = turns.slice().reverse().map((t) =>
+    `<li class="row ${t.n - 1 === st.turn ? "on" : ""} ${t.n > READ_POINT ? "unseen" : ""}" data-turn="${t.n - 1}"><span class="n">${t.n}</span><span class="t">${esc(t.head)}</span><span class="mono faint">${t.calls.some((c) => c.fail) ? '<span class="fail">✗</span> ' : ""}${hhmm(t.start)}</span></li>`).join("");
+  const d = document.getElementById("detail");
+  if (mo.c) {
+    const c = mo.c;
+    d.innerHTML = `<span class="lead">Turn ${mo.t.n} · call ${st.call + 1} of ${mo.t.calls.length}</span>
+      <h2>${esc(c.tool)} <span class="mono">${esc(c.target)}</span></h2>
+      <dl><dt>When</dt><dd>${hhmm(c.at)} · ${c.dur}s</dd><dt>By</dt><dd>${c.sub ? esc(c.sub) + " (subagent)" : "main agent"}</dd><dt>Part</dt><dd>${esc(c.part ?? "no part")}</dd><dt>Result</dt><dd>${c.fail ? '<span class="fail">✗ failed</span>' : c.tool === "Bash" ? "exit 0" : "ok"}</dd></dl>
+      ${c.fail ? `<pre>${esc(c.fail)}</pre>` : c.tool === "Bash" ? `<pre>… ${esc(c.target)} passed</pre>` : ""}`;
+  } else {
+    const t = mo.t, subs = lanesOf().slice(1).filter((s) => subSpan(t, s));
+    d.innerHTML = `<span class="lead">Turn ${t.n} of ${turns.length} · ${hhmm(t.start)}–${t.stop ? hhmm(t.stop) : "now"}</span>
+      <h2>${esc(t.head)}</h2>
+      <dl><dt>Asked</dt><dd>${esc(t.asked)}</dd><dt>Calls</dt><dd>${t.calls.length}${t.calls.some((c) => c.fail) ? ` · <span class="fail">✗ ${t.calls.filter((c) => c.fail).length} failed</span>` : ""}</dd>
+      <dt>Parts</dt><dd>${[...mo.lit].map(esc).join(", ") || "none"}</dd>${subs.length ? `<dt>Subagents</dt><dd>${subs.join(", ")}</dd>` : ""}</dl>
+      <p class="hint"><kbd>Enter</kbd> steps through its ${t.calls.length} calls</p>`;
+  }
+}
+
+// ---------- Strip head (shared) ----------
+function head() {
+  const t = turns[st.turn];
+  const where = st.open ? `<button class="crumb" data-act="close">Session</button> › Turn ${t.n} · ${esc(t.head)}` : `Session · ${turns.length} turns · ${hhmm(turns[0].start)}–${turns.at(-1).stop ? hhmm(turns.at(-1).stop) : "now"}`;
+  const pos = st.open ? `call ${st.call + 1}/${t.calls.length}` : `turn ${t.n}/${turns.length}`;
+  return `<div class="strip-head">
+    <button class="btn" data-act="prev" aria-label="Step back">‹</button><span class="mono">${pos}</span><button class="btn" data-act="next" aria-label="Step forward">›</button>
+    <button class="btn" data-act="play" aria-pressed="${st.playing}" title="Play the unseen turns from where you looked">▶ unseen ${turns.length - READ_POINT}</button>
+    <span class="where">${where}</span>
+    ${turns.at(-1).stop == null ? `<button class="btn" data-act="live" aria-pressed="${st.live}"><span class="live-dot"></span>Now</button>` : ""}
+  </div>`;
+}
+
+// ---------- Variant A: lanes on a clock ----------
+// Time is proportional, gaps over 5 min fold to a fixed hatch. Opening a turn zooms the axis to that turn.
+function scale(spanStart, spanEnd, gaps) {
+  const GAPW = 4; // % per folded gap
+  const segs = []; let cur = spanStart;
+  for (const [a, b] of gaps) { segs.push([cur, a]); cur = b; } segs.push([cur, spanEnd]);
+  const live = segs.reduce((s, [a, b]) => s + (b - a), 0) || 1;
+  const usable = 100 - GAPW * gaps.length;
+  return (v) => { let x = 0; for (let i = 0; i < segs.length; i++) { const [a, b] = segs[i]; if (v <= b) return x + ((Math.max(v, a) - a) / live) * usable; x += ((b - a) / live) * usable + GAPW; } return 100; };
+}
+function drawA() {
+  const lanes = lanesOf();
+  let s0, s1, gaps = [];
+  if (st.open) { const t = turns[st.turn]; s0 = t.start; s1 = Math.max(turnStop(t), t.calls.at(-1).at + 1); }
+  else { s0 = turns[0].start; s1 = NOW(); for (let i = 1; i < turns.length; i++) { const a = turnStop(turns[i - 1]), b = turns[i].start; if (b - a > 5) gaps.push([a, b]); } }
+  const x = scale(s0, s1, gaps);
+  scaleA = x; spanA = [s0, s1];
+  const shown = st.open ? [turns[st.turn]] : turns;
+  const laneHtml = lanes.map((ln, li) => {
+    let inner = "";
+    for (const t of shown) {
+      if (ln === "main") inner += `<div class="seg ${t.n - 1 === st.turn ? "on" : ""} ${t.n > READ_POINT ? "unseen" : ""} ${t.stop == null ? "running" : ""}" data-turn="${t.n - 1}" style="left:${x(t.start)}%;width:${Math.max(x(turnStop(t)) - x(t.start), .6)}%" title="Turn ${t.n}: ${esc(t.head)}"></div>`;
+      else { const sp = subSpan(t, ln); if (sp) inner += `<div class="seg ${t.n - 1 === st.turn ? "on" : ""}" data-turn="${t.n - 1}" style="left:${x(sp[0])}%;width:${x(sp[1]) - x(sp[0])}%" title="${ln} in turn ${t.n}"></div>`; }
+      t.calls.forEach((c, j) => { if ((c.sub || "main") === ln && (st.open || c.fail)) inner += `<div class="tick ${c.fail ? "x" : ""} ${st.open && j === st.call ? "on" : ""}" data-turn="${t.n - 1}" data-call="${j}" style="left:${x(c.at + (st.open ? 0.5 : 0))}%" title="${esc(c.tool + " " + c.target)}"></div>`; });
+    }
+    if (ln === "main") for (const [a, b] of gaps) inner += `<div class="gap" style="left:${x(a)}%;width:4%">${b - a}m</div>`;
+    if (ln === "main" && !st.open) inner += `<div class="readmark" style="left:${x(turnStop(turns[READ_POINT - 1]))}%"><span>you looked</span></div>`;
+    return `<div class="lane-name" style="grid-row:${li + 1}">${ln}</div><div class="lane" style="grid-row:${li + 1}">${inner}</div>`;
+  }).join("");
+  const ticks = st.open ? turns[st.turn].calls.map((c) => c.at).filter((v, i, a) => a.indexOf(v) === i).filter((_, i) => i % 2 === 0) : turns.map((t) => t.start);
+  const axis = `<div class="axis">${ticks.map((v) => `<span style="left:${x(v)}%">${hhmm(v)}</span>`).join("")}</div>`;
+  const max = st.open ? turns[st.turn].calls.length - 1 : turns.length - 1;
+  const val = st.open ? st.call : st.turn;
+  return `${head()}<div class="lanes ${st.open ? "zoomed" : ""}">${laneHtml}${axis.replace('class="axis"', `class="axis" style="grid-row:${lanes.length + 1}"`)}
+    <div class="scrub" style="grid-row:1 / ${lanes.length + 1}"><input class="playhead" type="range" min="0" max="${max}" step="1" value="${val}" aria-label="${st.open ? "Call" : "Turn"}" aria-valuetext="${esc(valueText())}" ><div class="phline" style="left:${x(moment().at + (st.open ? 0.5 : 0))}%"></div></div></div>`;
+}
+// Drag on the lanes snaps the playhead to the nearest turn (or call, inside a turn), by real time.
+let scaleA = null, spanA = null;
+function snapTo(frac) {
+  let best = null, bd = 1e9;
+  const cands = st.open ? turns[st.turn].calls.map((c, j) => [scaleA(c.at + 0.5), j]) : turns.map((t, i) => [(scaleA(t.start) + scaleA(turnStop(t))) / 2, i]);
+  for (const [pos, i] of cands) { const d = Math.abs(pos - frac * 100); if (d < bd) { bd = d; best = i; } }
+  if (st.open) st.call = best; else st.turn = best;
+  st.live = false; draw();
+}
+
+// ---------- Variant B: turn ruler + call row ----------
+function drawB() {
+  const subs = lanesOf().slice(1);
+  const blocks = turns.map((t, i) => {
+    const gapped = i > 0 && t.start - turnStop(turns[i - 1]) > 5;
+    const f = t.calls.filter((c) => c.fail).length;
+    return `<button class="tblock ${i === st.turn ? "on" : ""} ${t.n > READ_POINT ? "unseen" : ""} ${gapped ? "gapped" : ""}" data-turn="${i}" aria-pressed="${i === st.turn}">
+      <span class="tn"><span>${t.n} · ${hhmm(t.start)}</span><span>${f ? `<span class="fail">✗${f}</span>` : ""}${t.stop == null ? '<span class="live-dot"></span>' : ""}</span></span><span class="tt">${esc(t.head)}</span></button>`;
+  }).join("");
+  const bars = turns.map((t, i) => {
+    const gapped = i > 0 && t.start - turnStop(turns[i - 1]) > 5;
+    return `<div class="subcol ${gapped ? "gapped" : ""}">${subs.filter((s) => subSpan(t, s)).map((s) => `<div class="subbar" title="${s}"></div>`).join("")}</div>`;
+  }).join("");
+  let calls = "";
+  if (st.open) {
+    calls = `<div class="callrow" role="listbox" aria-label="Calls of turn ${st.turn + 1}">${turns[st.turn].calls.map((c, j) =>
+      `<button class="call ${c.sub ? "sub" : ""} ${c.fail ? "x" : ""} ${j === st.call ? "on" : ""}" data-turn="${st.turn}" data-call="${j}" role="option" aria-selected="${j === st.call}">
+        <span class="ct">${hhmm(c.at)} ${esc(c.tool)}${c.sub ? " · " + c.sub : ""}${c.fail ? " ✗" : ""}</span><span class="cf">${esc(c.target)}</span></button>`).join("")}</div>`;
+  }
+  return `${head()}<div class="ruler">${blocks}</div><div class="subbars">${bars}</div>${calls}`;
+}
+
+// ---------- Variant C: filmstrip ----------
+function drawC() {
+  const frames = turns.map((t, i) => {
+    const lit = new Set(t.calls.map((c) => c.part)); const before = new Set(turns.slice(0, i).flatMap((u) => u.calls.map((c) => c.part)));
+    const gap = i > 0 && t.start - turnStop(turns[i - 1]) > 5 ? `<span class="frame-gap">${t.start - turnStop(turns[i - 1])}m</span>` : "";
+    const subs = lanesOf().slice(1).filter((s) => subSpan(t, s));
+    const f = t.calls.filter((c) => c.fail).length;
+    return `${gap}<button class="frame ${i === st.turn ? "on" : ""} ${t.n > READ_POINT ? "unseen" : ""}" data-turn="${i}" aria-pressed="${i === st.turn}">
+      <span class="mini">${PARTS.map((p) => `<i class="${lit.has(p) ? "l" : before.has(p) ? "p" : ""}"></i>`).join("")}</span>
+      <span class="ft">${t.n}. ${esc(t.head)}</span>
+      <span class="fm"><span>${hhmm(t.start)}${t.stop == null ? ' <span class="live-dot"></span>' : ""}</span><span class="dots">${subs.map(() => "<i></i>").join("")}</span><span>${f ? `<span class="fail">✗${f}</span>` : ""} ${t.calls.length} calls</span></span></button>`;
+  }).join("");
+  let pop = "";
+  if (st.open) {
+    const t = turns[st.turn];
+    pop = `<div class="calls-pop" id="pop" role="listbox" aria-label="Calls of turn ${t.n}" style="left:${popLeft}px"><ol>${t.calls.map((c, j) =>
+      `<li><button class="${c.sub ? "sub" : ""} ${j === st.call ? "on" : ""}" data-turn="${st.turn}" data-call="${j}" role="option" aria-selected="${j === st.call}">
+        <span class="mono faint">${hhmm(c.at)}</span><span class="mono">${esc(c.tool)}</span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${c.sub ? `<span class="faint">${c.sub} › </span>` : ""}${esc(c.target)}</span><span>${c.fail ? '<span class="fail">✗</span>' : ""}</span></button></li>`).join("")}</ol></div>`;
+  }
+  return `${head()}<div class="film" id="film">${frames}</div>${pop}`;
+}
+let popLeft = 20;
+
+// ---------- Render + input ----------
+function draw() {
+  const strip = document.getElementById("strip");
+  const film = document.getElementById("film"); const keep = film ? film.scrollLeft : null;
+  strip.innerHTML = variant === "A" ? drawA() : variant === "B" ? drawB() : drawC();
+  if (variant === "C") { const f = document.getElementById("film"); if (keep != null) f.scrollLeft = keep; const on = f.querySelector(".frame.on"); on?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    if (st.open && on) { popLeft = Math.max(8, Math.min(on.offsetLeft - f.scrollLeft, innerWidth - 400)); document.getElementById("pop").style.left = popLeft + "px"; } }
+  drawMap(); drawPanel();
+  document.getElementById("vlabel").textContent = `${variant} (${VARIANTS[variant]})`;
+  const sc = strip.querySelector(".scrub"), lanesEl = strip.querySelector(".lanes");
+  if (sc) lanesEl.onpointerdown = (e) => { if (e.target.closest(".seg,.tick")) return; const r = sc.getBoundingClientRect(); const go = (ev) => snapTo(Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width)));
+    go(e); const mv = (ev) => go(ev); addEventListener("pointermove", mv); addEventListener("pointerup", () => removeEventListener("pointermove", mv), { once: true }); };
+  const ph = strip.querySelector("input.playhead");
+  ph?.addEventListener("input", (e) => { if (st.open) st.call = +e.target.value; else st.turn = +e.target.value; st.live = false; draw(); strip.querySelector("input.playhead")?.focus(); });
+}
+function step(d) {
+  st.live = false;
+  if (st.open) { const n = turns[st.turn].calls.length; st.call = Math.max(0, Math.min(n - 1, st.call + d)); }
+  else st.turn = Math.max(0, Math.min(turns.length - 1, st.turn + d));
+  draw();
+}
+const openTurn = () => { st.open = true; st.call = 0; draw(); };
+const closeTurn = () => { st.open = false; st.call = null; draw(); };
+const toNow = () => { st.open = false; st.call = null; st.turn = turns.length - 1; st.live = true; st.playing = false; draw(); };
+let timer = null;
+function play() {
+  if (st.playing) { st.playing = false; clearInterval(timer); draw(); return; }
+  st.playing = true; st.open = false; st.call = null; st.turn = READ_POINT; st.live = false; draw();
+  timer = setInterval(() => { if (st.turn >= turns.length - 1) { st.playing = false; clearInterval(timer); draw(); return; } st.turn++; draw(); }, 1400);
+}
+document.addEventListener("click", (e) => {
+  const a = e.target.closest("[data-act]");
+  if (a) { ({ prev: () => step(-1), next: () => step(1), close: closeTurn, live: toNow, play })[a.dataset.act](); return; }
+  const el = e.target.closest("[data-turn]");
+  if (!el) return;
+  const ti = +el.dataset.turn;
+  st.live = false;
+  if (el.dataset.call != null) { st.turn = ti; st.open = true; st.call = +el.dataset.call; }
+  else if (ti === st.turn && !st.open && !el.closest(".rows")) { openTurn(); return; }
+  else { st.turn = ti; st.open = false; st.call = null; }
+  draw();
+});
+document.addEventListener("dblclick", (e) => { const el = e.target.closest("[data-turn]"); if (el && el.dataset.call == null) { st.turn = +el.dataset.turn; openTurn(); } });
+document.addEventListener("keydown", (e) => {
+  if (e.target.matches("input:not(.playhead), textarea, [contenteditable]")) return;
+  if (e.key === "[" || e.key === "]") { cycle(e.key === "]" ? 1 : -1); return; }
+  if (e.target.matches("input.playhead") && (e.key === "ArrowLeft" || e.key === "ArrowRight")) return; // the native range steps
+  const k = { ArrowLeft: () => step(-1), ArrowRight: () => step(1), Enter: () => !st.open && openTurn(), Escape: () => st.open ? closeTurn() : toNow(), End: toNow }[e.key];
+  if (k) { e.preventDefault(); k(); }
+});
+function cycle(d) { const keys = Object.keys(VARIANTS); variant = keys[(keys.indexOf(variant) + d + keys.length) % keys.length]; params.set("variant", variant); history.replaceState(null, "", "?" + params); draw(); }
+document.getElementById("prev").onclick = () => cycle(-1);
+document.getElementById("next").onclick = () => cycle(1);
+// Live: a new turn arrives. Your place stays put unless you're following Now.
+document.getElementById("addTurn").onclick = () => {
+  const last = turns.at(-1);
+  if (last.stop == null) { last.stop = NOW(); last.head = last.head.replace("Opening", "Opened"); }
+  extraMinutes += 6;
+  const at = NOW() - 2;
+  turns.push({ n: turns.length + 1, start: at, stop: null, asked: "(wake-up)", head: "Reading the review's result",
+    calls: [{ at, tool: "Read", target: "reports/review.json", part: null, sub: null, fail: null, dur: 3 }, { at: at + 1, tool: "Edit", target: "ui/timeline.ts", part: "Window", sub: null, fail: null, dur: 5 }] });
+  if (st.live) st.turn = turns.length - 1;
+  draw();
+};
+// ?turn=N&call=M opens a moment directly (for screenshots)
+if (params.has("turn")) { st.turn = +params.get("turn") - 1; st.live = false; if (params.has("call")) { st.open = true; st.call = +params.get("call") - 1; } }
+draw();
+</script>
+</body>
+</html>
