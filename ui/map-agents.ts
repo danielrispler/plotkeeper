@@ -401,6 +401,7 @@ export function startMapAgents(given: AgentDeps) {
   onDraw(() => {
     if (listOpen()) anchorList(chipRowOf(listPart ?? ""));
     void refreshAgents();
+    protoMarks(protoLast);
   });
   onCamera(closeBadgeList);
   badgeList().addEventListener("toggle", (event) => {
@@ -408,3 +409,27 @@ export function startMapAgents(given: AgentDeps) {
   });
   registerLayer("badges", { open: listOpen, close: closeBadgeList });
 }
+
+// PROTOTYPE, throwaway (#990 timeline mode): the mode's own marks on the plates, by repo-relative path. null leaves the mode.
+export type ProtoMark = { cls: string; paths: string[]; label?: string };
+let protoLast: ProtoMark[] | null = null;
+const PK = ["pk-now", "pk-was", "pk-read", "pk-ok", "pk-x", "pk-agent"];
+export function protoMarks(marks: ProtoMark[] | null) {
+  protoLast = marks;
+  document.body.classList.toggle("pk-mode", marks !== null);
+  const view = currentMap();
+  if (!view) return;
+  for (const plate of view.slots.canvas.querySelectorAll<HTMLElement>(".plate[data-id]")) {
+    const stands = standsFor(view, plate.dataset.id ?? "");
+    plate.classList.remove(...PK);
+    delete plate.dataset.pkAgent;
+    for (const mark of marks ?? []) {
+      const parts = new Set(mark.paths.flatMap((path) => placed[path] ?? []));
+      if (!stands.some((part) => parts.has(part))) continue;
+      plate.classList.add(mark.cls);
+      if (mark.label) plate.dataset.pkAgent = mark.label;
+    }
+  }
+}
+/** PROTOTYPE: the parts these repo-relative paths are placed on. */
+export const protoParts = (paths: string[]) => [...new Set(paths.flatMap((path) => placed[path] ?? []))];

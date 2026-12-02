@@ -14,7 +14,7 @@
 import { askAnchor, whyAnswer } from "./ask.js";
 import { age, code, cut, failure as failed, glyphOnly, hint, invoke, isUnavailable, keyed, pressable, stamp, text, unseenWords } from "./dom.js";
 import { registerLayer } from "./map.js";
-import { drawStrip, stripPicks } from "./timeline.prototype.js";
+import { drawStrip, enterTimeline, stripPicks, timelineOn } from "./timeline.prototype.js";
 import { shortPaths } from "./paths.js";
 import { cameBack, groupLit, groupsOf, litOf, partAnchor, partRows, replaySteps, rowLine, snapshotOf, type Group, type Lit, type PartAnchor, type PartRows, type PartsOf, type ReplayStep } from "./session-panel-model.js";
 import { stateLabels, type PartLine, type Session, type Subagent, type SummaryLine, type Turn } from "./types.js";
@@ -374,14 +374,14 @@ function replayControls(input: PanelInput, snapshot: ReturnType<typeof snapshotO
     );
     return [group];
   }
-  const steps = session.capabilities.turn_trees ? replaySteps(session.turns, snapshot, input.lit) : [];
-  if (!steps.length) return [];
-  const start = keyed(pressable(text("button", "", "since-replay quiet small"), null, () => {
-    startReplay(input, steps);
-    focusOn(".replay-next");
-  }), `since-replay ${session.id} ${stamp(JSON.stringify(steps))}`);
-  start.append(glyphOnly("▶ "), "replay");
-  return [hint(start, `Replay what you missed on the map: ${plural(steps.length, "turn")}, oldest first; ← → step, Esc stops`, "end")];
+  // PROTOTYPE (#990): ▶ timeline in place of ▶ replay.
+  void snapshot;
+  void replaySteps;
+  void startReplay;
+  if (!session.turns.length || timelineOn(session.id)) return [];
+  const start = keyed(pressable(text("button", "", "since-replay quiet small"), null, () => enterTimeline(input)), `since-replay ${session.id}`);
+  start.append(glyphOnly("▶ "), "timeline");
+  return [hint(start, "Step through this session on the map; ← → step, Esc leaves", "end")];
 }
 
 function rowsOf(input: PanelInput, kept: Held, groups: Group[], className: string): HTMLElement {

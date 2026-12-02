@@ -1773,3 +1773,30 @@ export const panelNoTrees = (): Fixture => {
       if (panelNode.querySelector(".card-parts, .card-part, .part-why, .part-dot, .card-show")) log("snap:fail an agent with no trees shows parts");
       if (texts(".since-lead").join() !== "Since you looked · 4") log("snap:fail the timeline's label: " + texts(".since-lead"));`);
 };
+
+// PROTOTYPE (#990): Timeline mode, entered from ▶ timeline; `keys` pressed after.
+const protoTimeline = (keys: string[]): Fixture => {
+  const t0 = Date.now() - 42 * panelMin;
+  const row = (i: number, tool: string, file: string | null, command: string | null, failed = false, agent: string | null = null) =>
+    ({ call: `c${i}`, tool, file, command, turn: 4, agent, at: t0 + i * 15_000, ms: 4000, failed });
+  const proto_steps = [
+    row(0, "Read", "/w/plotkeeper/core/lib.rs", null),
+    row(1, "Read", "/w/plotkeeper/ui/map.ts", null),
+    row(2, "Edit", "/w/plotkeeper/core/lib.rs", null),
+    row(3, "Bash", null, "cargo test -p core parser", true),
+    row(4, "Edit", "/w/plotkeeper/shell/run.rs", null, false, "a1b2c3d4"),
+    row(5, "Edit", "/w/plotkeeper/core/lib.rs", null),
+    row(6, "Bash", null, "cargo test -p core parser"),
+  ];
+  const check_output = { tail: "running 12 tests\ntest parser::nested ... FAILED\n\nfailures:\n    parser::nested\nthread 'parser::nested' panicked at core/lib.rs:88:5:\nassertion `left == right` failed\ntest result: FAILED. 11 passed; 1 failed" } as never;
+  return sessionPanel(panelSession({ seen: 3, seen_at_selection: 3 }), `
+      panelNode.querySelector(".since-replay").click();
+      await wait(300);
+      const key = (k) => window.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true }));
+      for (const k of ${JSON.stringify(keys)}) { key(k); await wait(250); }
+      await wait(300);
+      if (!document.getElementById("proto-strip")) log("snap:fail no strip");`, { proto_steps, check_output, budget: 20000 });
+};
+export const protoTimelineTurn = (): Fixture => protoTimeline(["ArrowRight"]);
+export const protoTimelineCall = (): Fixture => protoTimeline(["ArrowRight", "Enter", "ArrowRight", "ArrowRight", "ArrowRight"]);
+export const protoTimelineAgent = (): Fixture => protoTimeline(["ArrowRight", "Enter", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight"]);

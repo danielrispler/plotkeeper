@@ -1952,6 +1952,27 @@ body[data-panel="pr"] .map-brief { margin-inline-start: max(0%, min(var(--inset)
 .pk-gap { position: absolute; top: 0; bottom: 0; display: grid; place-items: center; font: 9px var(--mono); color: var(--faint); background: repeating-linear-gradient(135deg, transparent 0 3px, color-mix(in srgb, var(--line) 55%, transparent) 3px 4px); }
 .pk-seen { position: absolute; top: -3px; bottom: -3px; border-left: 1px dashed var(--needs-you); pointer-events: none; }
 .pk-axis { grid-column: 2; position: relative; font: 9px var(--mono); color: var(--faint); }
-.pk-axis span { position: absolute; }
+.pk-axis span { position: absolute; white-space: nowrap; }
 .pk-play { grid-column: 2; position: relative; pointer-events: none; }
 .pk-play i { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--focus); border-radius: 1px; }
+
+/* PROTOTYPE (#990) Timeline mode on the map: only this session's moment. */
+body.pk-mode .btn.session-badge, body.pk-mode .plate.foot-firm::after, body.pk-mode .plate.foot-faint::after { display: none; }
+body.pk-mode .plate.turn-lit { box-shadow: var(--shadow); }
+body.pk-mode .plate:is(.pk-ok, .pk-x, .pk-now, .pk-was, .pk-read, .pk-agent) { outline-offset: 3px; }
+body.pk-mode .plate.pk-read { outline: 2px solid color-mix(in srgb, var(--ring-warm) 40%, transparent); }
+body.pk-mode .plate.pk-was { outline: 2px dashed var(--ring-warm); }
+body.pk-mode .plate.pk-ok { outline: 2px solid var(--ring-warm); }
+body.pk-mode .plate.pk-now { outline: 3px solid var(--ring-warm); box-shadow: 0 0 24px 6px color-mix(in srgb, var(--ring-warm) 45%, transparent), var(--shadow); }
+body.pk-mode .plate.pk-x { outline-color: var(--failed); }
+body.pk-mode .plate.pk-agent:not(.pk-now) { outline: 2px dotted var(--muted); }
+body.pk-mode .plate:is(.pk-ok, .pk-x)::before, body.pk-mode .plate.pk-agent::before { position: absolute; top: -12px; left: -12px; z-index: 2; min-width: 24px; height: 24px; display: grid; place-items: center; padding: 0 var(--sp-2); border-radius: 12px; background: var(--raised); font: 700 13px var(--mono); box-shadow: 0 0 0 2px var(--map-bg), var(--shadow); pointer-events: none; white-space: nowrap; }
+body.pk-mode .plate.pk-ok::before { content: "✓"; color: var(--fg); }
+body.pk-mode .plate.pk-x::before { content: "✗"; color: var(--failed); }
+body.pk-mode .plate.pk-agent:not(.pk-ok, .pk-x)::before { content: "● " attr(data-pk-agent); color: var(--muted); font-weight: 400; }
+.pk-headline { color: var(--fg); }
+.pk-seg.has-x { box-shadow: inset 0 -3px 0 var(--failed); }
+.pk-tick.read { opacity: .35; }
+.proto-strip { animation: pk-in .15s ease-out; }
+@keyframes pk-in { from { transform: translateY(8px); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .proto-strip { animation: none; } }
