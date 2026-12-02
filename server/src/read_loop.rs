@@ -1,7 +1,8 @@
-//! The read loop (danielrispler/plotkeeper#324, spec #319 "The server"): it reads the event log from its start, then from where
-//! it stopped, and sends what changed to the [`Sink`](crate::Sink) the shell set: the session list, the selection, the cards, the
-//! notices (a `notification` event). It holds no window: whether Daniel is looking comes from the sink's `focused`. It never marks a
-//! session seen: the page does, on Daniel's act (`see_session`, #1019).
+//! The read loop (danielrispler/plotkeeper#324, spec #319 "The server"): it reads the event log's day files from where the
+//! saved state stopped, or from the first, each to its end and then the next (spec #1072), and sends what changed to the
+//! [`Sink`](crate::Sink) the shell set: the session list, the selection, the cards, the notices (a `notification` event). It
+//! holds no window: whether Daniel is looking comes from the sink's `focused`. It never marks a session seen: the page
+//! does, on Daniel's act (`see_session`, #1019).
 
 use crate::{
     App, CardsKey, PROCESS_CHECK, append_to, cards, current_cards_key, process_ends,
@@ -10,7 +11,7 @@ use crate::{
 use std::{
     collections::HashMap,
     fs::File,
-    io::{BufRead, BufReader, Seek, SeekFrom},
+    io::{BufRead, BufReader, ErrorKind, Seek, SeekFrom},
     path::{Path, PathBuf},
     process::Command,
     sync::{Arc, LazyLock, Mutex, OnceLock, Weak, atomic::Ordering},
@@ -210,14 +211,19 @@ pub fn follow(app: &Arc<App>, log: &Path) {
     }
 }
 
-/// The read loop's state between passes. The lines there at start are replayed, so steps that ran while the app was down get no
-/// cards and no notifications, but for the turns of the last 24 hours with no card, which get one on the hook's trees
-/// (danielrispler/Falinks#486). Live lines get the worktree fingerprint the core asks for; replayed ones get none. Each pass
-/// ends with a tick, the first right after the replay.
+/// The read loop's state between passes. It reads the day files in order, each to its end, and goes on to the next once
+/// one exists; a day file deleted under it is passed over. The lines there at start are replayed, so steps that ran while
+/// the app was down get no cards and no notifications, but for the turns of the last 24 hours with no card, which get one
+/// on the hook's trees (danielrispler/Falinks#486). Live lines get the worktree fingerprint the core asks for; replayed
+/// ones get none. Each pass ends with a tick, the first right after the replay.
 pub struct Follower {
     app: Arc<App>,
     log: PathBuf,
-    read_to: u64,
+    /// Where the next read starts: a day file, by name, and the offset in it; `None` before the first file.
+    read_to: Option<studio_core::Position>,
+    /// The UTC day of the last prune, and the clock that tells when the day changes, in Unix milliseconds.
+    pruned: String,
+    clock: Box<dyn Fn() -> u64 + Send>,
     roots_saved: usize,
     live: bool,
     /// Each session's and each subagent's own, so another's prompt or step in the same worktree moves no base.
@@ -231,28 +237,26 @@ pub struct Follower {
 
 impl Follower {
     /// Prunes the log, then takes the saved state, when there is one that fits it, which starts the replay from where it
-    /// stopped (danielrispler/plotkeeper#134).
+    /// stopped (danielrispler/plotkeeper#134). The log is pruned again each time the UTC day changes.
     pub fn start(app: &Arc<App>, log: &Path) -> Self {
-        Self::start_at(app, log, millis())
+        Self::with_clock(app, log, Box::new(millis))
     }
 
-    /// [`Follower::start`] with the prune's clock, `now` in Unix milliseconds, for a test whose log is
-    /// dated: by the real clock, a recorded log ages out of the log 30 days after its last line.
+    /// [`Follower::start`] with the prune's clock standing at `now`, in Unix milliseconds, for a test whose log is
+    /// dated: by the real clock, a recorded log's day is deleted 30 days after it.
     pub fn start_at(app: &Arc<App>, log: &Path, now: u64) -> Self {
-        // Before the replay, so it reads none of what the prune moves (danielrispler/plotkeeper#132).
-        match studio_hook::prune(log, now) {
-            Ok(pruned) if pruned != studio_hook::Pruned::default() => log::info!(
-                "pruned the event log: {} lines archived, {} lightened",
-                pruned.archived,
-                pruned.lightened
-            ),
-            Ok(_) => {}
-            Err(e) => log::warn!("prune the event log: {e}"),
-        }
+        Self::with_clock(app, log, Box::new(move || now))
+    }
+
+    fn with_clock(app: &Arc<App>, log: &Path, clock: Box<dyn Fn() -> u64 + Send>) -> Self {
+        // Before the state is taken, which is refused when the prune deleted the day it stops in.
+        let pruned = prune(log, clock());
         Follower {
             app: app.clone(),
             log: log.to_path_buf(),
             read_to: resume(&app.core, log),
+            pruned,
+            clock,
             roots_saved: 0,
             live: false,
             fingerprints: HashMap::new(),
@@ -267,6 +271,10 @@ impl Follower {
     pub fn pass(&mut self) {
         let shared = self.app.clone();
         let app: &App = &shared;
+        let now = (self.clock)();
+        if studio_workbench::clock::utc_date(now) != self.pruned {
+            self.pruned = prune(&self.log, now);
+        }
         let read = self.read_log();
         // A session whose agent is gone ends within about 30 s (#330); the lines are read on the next pass.
         if self.live && self.checked.is_none_or(|at| at.elapsed() >= PROCESS_CHECK) {
@@ -306,32 +314,28 @@ impl Follower {
     fn read_log(&mut self) -> bool {
         let shared = self.app.clone();
         let app: &App = &shared;
-        let Ok(mut file) = File::open(&self.log) else {
-            return false;
+        // Listed before any is read: a writer appends only to the newest day file there is, so each file before the
+        // last one listed is whole by now.
+        let files = studio_hook::day_files(&self.log).unwrap_or_default();
+        let names: Vec<String> = (files.iter())
+            .filter_map(|f| Some(f.file_name()?.to_str()?.to_owned()))
+            .collect();
+        // A file the loop stopped in that is gone was pruned, and every file left comes after it.
+        let first = match &self.read_to {
+            Some(at) => names.iter().position(|n| *n == at.file).unwrap_or(0),
+            None => 0,
         };
-        if file.seek(SeekFrom::Start(self.read_to)).is_err() {
-            return false;
-        }
-        let mut reader = BufReader::new(file);
-        let mut line = Vec::new();
         let mut outputs = Vec::new();
-        let read_from = self.read_to;
-        // The core is locked per line, and not while the fingerprint runs `git`, so the pane's
-        // commands do not wait on it.
-        while reader.read_until(b'\n', &mut line).unwrap_or(0) > 0 && line.ends_with(b"\n") {
-            self.read_to += line.len() as u64;
-            let text = String::from_utf8_lossy(&line);
-            if self.live {
-                // shortcut: fingerprints when the line is read, up to one poll after the prompt,
-                // so an edit in between counts as Daniel's; take the fingerprint in the hook if a
-                // card ever misses one.
-                let looks = app.core().fingerprint_folders(&text);
-                let changes = fingerprint_changes(looks, &mut self.fingerprints);
-                outputs.extend(app.core().apply_with_changes(&text, changes));
-            } else {
-                app.core().replay(&text);
+        let mut read = false;
+        for name in names.iter().skip(first) {
+            if self.read_to.as_ref().is_none_or(|at| at.file != *name) {
+                self.read_to = Some(studio_core::Position {
+                    file: name.clone(),
+                    offset: 0,
+                });
+                app.core().next_file(name);
             }
-            line.clear();
+            read |= self.read_file(&mut outputs);
         }
         if !self.live {
             self.replayed();
@@ -339,7 +343,6 @@ impl Follower {
         for output in outputs {
             self.act(output);
         }
-        let read = self.read_to > read_from;
         if read {
             let roots = app.core().known_roots();
             if roots.len() != self.roots_saved {
@@ -355,6 +358,49 @@ impl Follower {
             }
         }
         read
+    }
+
+    /// Reads the whole lines of the day file the loop is in from where it stopped, replayed or applied live, the live
+    /// lines' outputs added to `outputs`. A line a writer is still writing waits for the next pass. A file gone under it
+    /// reads nothing. Returns whether a line was read.
+    fn read_file(&mut self, outputs: &mut Vec<Output>) -> bool {
+        let shared = self.app.clone();
+        let app: &App = &shared;
+        let Some(at) = self.read_to.as_mut() else {
+            return false;
+        };
+        let mut file = match File::open(self.log.join(&at.file)) {
+            Err(e) if e.kind() == ErrorKind::NotFound => return false,
+            Err(e) => {
+                log::warn!("read the event log's {}: {e}", at.file);
+                return false;
+            }
+            Ok(file) => file,
+        };
+        if file.seek(SeekFrom::Start(at.offset)).is_err() {
+            return false;
+        }
+        let mut reader = BufReader::new(file);
+        let mut line = Vec::new();
+        let read_from = at.offset;
+        // The core is locked per line, and not while the fingerprint runs `git`, so the pane's
+        // commands do not wait on it.
+        while reader.read_until(b'\n', &mut line).unwrap_or(0) > 0 && line.ends_with(b"\n") {
+            at.offset += line.len() as u64;
+            let text = String::from_utf8_lossy(&line);
+            if self.live {
+                // shortcut: fingerprints when the line is read, up to one poll after the prompt,
+                // so an edit in between counts as Daniel's; take the fingerprint in the hook if a
+                // card ever misses one.
+                let looks = app.core().fingerprint_folders(&text);
+                let changes = fingerprint_changes(looks, &mut self.fingerprints);
+                outputs.extend(app.core().apply_with_changes(&text, changes));
+            } else {
+                app.core().replay(&text);
+            }
+            line.clear();
+        }
+        at.offset > read_from
     }
 
     /// The replay is done. A worktree's first fingerprint only records it, so the turns still open
@@ -467,6 +513,19 @@ impl Follower {
             }
         }
     }
+}
+
+/// Prunes the log `log` by the clock's `now`, in Unix milliseconds, and returns the UTC day it pruned on. A failed
+/// prune is said and tried again when the day changes.
+fn prune(log: &Path, now: u64) -> String {
+    match studio_hook::prune(log, now) {
+        Ok(deleted) if !deleted.is_empty() => {
+            log::info!("pruned the event log: {} day files deleted", deleted.len());
+        }
+        Ok(_) => {}
+        Err(e) => log::warn!("prune the event log: {e}"),
+    }
+    studio_workbench::clock::utc_date(now)
 }
 
 /// Removes the asks whose block the core saw open and then close, which ends their hooks' waits (#892).

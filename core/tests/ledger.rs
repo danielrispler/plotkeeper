@@ -48,7 +48,7 @@ fn log(lines: &[String]) -> Vec<u8> {
         .collect()
 }
 
-fn bytes_of(file: &[u8], at: Bytes) -> &[u8] {
+fn bytes_of<'a>(file: &'a [u8], at: &Bytes) -> &'a [u8] {
     &file[at.offset as usize..(at.offset + at.len) as usize]
 }
 
@@ -161,7 +161,10 @@ fn a_rows_offsets_give_back_the_log_lines_it_came_from_after_a_replay() {
 
     assert!(!session.ledger.rows().is_empty());
     for row in session.ledger.rows() {
-        let (start, end) = (row.start.expect("a start"), row.end.expect("an end"));
+        let (start, end) = (
+            row.start.as_ref().expect("a start"),
+            row.end.as_ref().expect("an end"),
+        );
         let text = |at| String::from_utf8(bytes_of(&file, at).to_vec()).unwrap();
         let (start, end) = (text(start), text(end));
         assert!(
@@ -195,9 +198,18 @@ fn a_rows_offsets_hold_for_calls_followed_after_the_replay() {
 
     let second = &rows[1];
     assert_eq!(second.call, "t2");
-    assert_eq!(bytes_of(&file, second.start.unwrap()), lines[3].as_bytes());
-    assert_eq!(bytes_of(&file, second.end.unwrap()), lines[4].as_bytes());
-    assert_eq!(bytes_of(&file, rows[0].end.unwrap()), lines[2].as_bytes());
+    assert_eq!(
+        bytes_of(&file, second.start.as_ref().unwrap()),
+        lines[3].as_bytes()
+    );
+    assert_eq!(
+        bytes_of(&file, second.end.as_ref().unwrap()),
+        lines[4].as_bytes()
+    );
+    assert_eq!(
+        bytes_of(&file, rows[0].end.as_ref().unwrap()),
+        lines[2].as_bytes()
+    );
 }
 
 #[test]
@@ -223,7 +235,9 @@ fn details_come_from_one_seek_and_one_read_of_the_rows_lines() {
         ),
         line("Stop", 3_000, json!({ "last_assistant_message": "done" })),
     ];
-    let studio = Studio::replayed(&lines);
+    let mut studio = Studio::default();
+    studio.next_file("2026-12-02.jsonl");
+    lines.iter().for_each(|l| studio.replay(l));
     let rows = rows(&studio);
     // Every other line is overwritten with filler of the same length.
     let mut file = log(&lines);
@@ -234,8 +248,8 @@ fn details_come_from_one_seek_and_one_read_of_the_rows_lines() {
         }
         offset += l.len() + 1;
     }
-    let mut log = tempfile::NamedTempFile::new().unwrap();
-    std::io::Write::write_all(&mut log, &file).unwrap();
+    let log = tempfile::tempdir().unwrap();
+    std::fs::write(log.path().join("2026-12-02.jsonl"), &file).unwrap();
 
     let details = rows[1].details(log.path()).unwrap();
 
@@ -280,8 +294,14 @@ fn a_result_that_lands_before_its_start_is_one_row_with_both() {
 
     assert_eq!(rows.len(), 1);
     let file = log(&lines);
-    assert_eq!(bytes_of(&file, rows[0].end.unwrap()), lines[1].as_bytes());
-    assert_eq!(bytes_of(&file, rows[0].start.unwrap()), lines[2].as_bytes());
+    assert_eq!(
+        bytes_of(&file, rows[0].end.as_ref().unwrap()),
+        lines[1].as_bytes()
+    );
+    assert_eq!(
+        bytes_of(&file, rows[0].start.as_ref().unwrap()),
+        lines[2].as_bytes()
+    );
     assert_eq!(rows[0].started_at, Some(1_793_265_001_000));
     assert_eq!(rows[0].outcome, Some(Outcome::Succeeded));
 }
@@ -301,7 +321,7 @@ fn an_agy_session_gets_rows_from_its_tool_events() {
     assert!(!rows.is_empty());
     assert!(rows.iter().all(|r| r.turn.is_some() && !r.tool.is_empty()));
     for row in rows {
-        let at = row.end.or(row.start).expect("a line");
+        let at = row.end.as_ref().or(row.start.as_ref()).expect("a line");
         let text = std::str::from_utf8(bytes_of(&file, at)).unwrap();
         assert!(serde_json::from_str::<Value>(text).is_ok(), "{text}");
     }

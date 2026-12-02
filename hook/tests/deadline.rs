@@ -42,7 +42,7 @@ fn a_held_lock_gives_a_drops_line_and_no_log_line_once_its_patience_runs_out() {
 
     assert!(took >= Duration::from_millis(200), "took {took:?}");
     assert!(took < Duration::from_secs(3), "took {took:?}");
-    assert_eq!(fs::read_to_string(&log).unwrap_or_default(), "");
+    assert_eq!(crate::common::logged_text(&log), "");
     let drops = fs::read_to_string(studio_hook::drops_file(&log)).unwrap();
     let fields: Vec<&str> = drops.trim_end().split(' ').collect();
     assert_eq!(drops.lines().count(), 1);
@@ -59,7 +59,7 @@ fn a_free_lock_writes_the_log_and_leaves_the_drops_file_alone() {
 
     hook(&home, 200, event());
 
-    assert_eq!(fs::read_to_string(&log).unwrap().lines().count(), 1);
+    assert_eq!(crate::common::logged_text(&log).lines().count(), 1);
     assert!(!studio_hook::drops_file(&log).exists());
     // Cleanup: a leftover temp file fails no test.
     fs::remove_dir_all(&home).ok();

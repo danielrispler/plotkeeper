@@ -75,7 +75,7 @@ impl Scene {
         cmd.args(["--agent", agent]);
         cmd.env("PATH", self.path());
         assert!(feed(cmd, &event).wait().unwrap().success());
-        let log = fs::read_to_string(studio_hook::event_log(&self.home)).unwrap();
+        let log = crate::common::logged_text(&studio_hook::event_log(&self.home));
         serde_json::from_str(log.lines().last().unwrap()).unwrap()
     }
 

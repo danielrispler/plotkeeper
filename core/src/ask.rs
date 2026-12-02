@@ -2,7 +2,7 @@
 //! one thing Daniel asks about, with no model in it. Details come through the ledger's offsets, one seek and
 //! one read each; nothing scans the log.
 
-use crate::{Studio, checks::output, ledger::Row};
+use crate::{Studio, checks::logged_output, ledger::Row};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -408,12 +408,14 @@ pub struct AskRecorded {
 }
 
 impl AskRecorded {
-    /// The facts, with a check's exit code and the end of its output read from the event log at `log`.
+    /// The facts, with a check's exit code and the end of its output read from the event log at `log`; none when the
+    /// log holds no end of the check, as when its day was deleted.
     pub fn read(self, log: &Path) -> AskFacts {
         let mut facts = self.facts;
         let Some(row) = self.check else { return facts };
-        match output(&row, log) {
-            Ok(out) => {
+        match logged_output(&row, log) {
+            Ok(None) => {}
+            Ok(Some(out)) => {
                 let code = out
                     .exit_code
                     .map_or("The log does not say".to_string(), |c| c.to_string());

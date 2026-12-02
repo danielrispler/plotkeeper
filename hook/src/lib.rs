@@ -1,4 +1,5 @@
-//! The event log (danielrispler/Falinks#328, module 2): one append-only JSON Lines file, the only source of session state.
+//! The event log (danielrispler/Falinks#328, module 2): append-only JSON Lines, one file per UTC day (spec #1072), the only
+//! source of session state.
 
 pub mod answer;
 pub mod rollout;
@@ -96,18 +97,67 @@ pub const HOOK_BINARIES: [&str; 2] = if cfg!(windows) {
     ["plotkeeper-hook", "plotkeeper-answer"]
 };
 
-/// The log in the studio's data directory. The hook writes it; the app reads it.
+/// The event log in the studio's data directory: the folder of its day files. The hook writes it; the app reads it.
 pub fn event_log(home: &Path) -> PathBuf {
     event_log_in(&data_dir(home))
 }
 
-/// The log in the data folder `data`.
+/// The event log in the data folder `data`.
 pub fn event_log_in(data: &Path) -> PathBuf {
     data.join(EVENT_LOG)
 }
 
-/// The event log's name in the data folder.
-pub const EVENT_LOG: &str = "events.jsonl";
+/// The event log's folder in the data folder: one file of lines per UTC day, `YYYY-MM-DD.jsonl`, and for a day before
+/// the day files a migrated part, `YYYY-MM-DD.migrated.jsonl`, read before it (spec #1072, "Day files").
+pub const EVENT_LOG: &str = "events";
+
+/// The ends of a day's live file's name and of its migrated part's.
+const LIVE: &str = ".jsonl";
+const MIGRATED: &str = ".migrated.jsonl";
+
+/// A day file's place in the read order, by its name: its UTC day, then its migrated part before its live file. `None`
+/// for a name that is no day file's.
+fn day_of(name: &str) -> Option<(&str, bool)> {
+    let (day, live) = match name.strip_suffix(MIGRATED) {
+        Some(day) => (day, false),
+        None => (name.strip_suffix(LIVE)?, true),
+    };
+    let dated = day.len() == 10
+        && day.bytes().enumerate().all(|(i, b)| match i {
+            4 | 7 => b == b'-',
+            _ => b.is_ascii_digit(),
+        });
+    dated.then_some((day, live))
+}
+
+/// The day files of the event log `log`, in read order: day after day, each day's migrated part before its live file.
+/// No folder gives none; a file of another name is left out.
+pub fn day_files(log: &Path) -> io::Result<Vec<PathBuf>> {
+    let entries = match fs::read_dir(log) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        entries => entries?,
+    };
+    let mut files = Vec::new();
+    for entry in entries {
+        let name = entry?.file_name();
+        if let Some((day, live)) = name.to_str().and_then(day_of) {
+            files.push(((day.to_owned(), live), log.join(&name)));
+        }
+    }
+    files.sort();
+    Ok(files.into_iter().map(|(_, file)| file).collect())
+}
+
+/// The lines of the event log `log`'s day files, in `day_files`' order, for a tool that reads the whole log by path. A
+/// file that cannot be read gives no lines; a line that is not UTF-8 is read lossily.
+pub fn day_lines(log: &Path) -> io::Result<Vec<String>> {
+    let mut lines = Vec::new();
+    for file in day_files(log)? {
+        let Ok(bytes) = fs::read(&file) else { continue };
+        lines.extend(String::from_utf8_lossy(&bytes).lines().map(str::to_owned));
+    }
+    Ok(lines)
+}
 
 /// How long the hook waits for the log's lock before it drops the event (#43, decision 11).
 pub const PATIENCE: Duration = Duration::from_secs(5);
@@ -118,9 +168,9 @@ pub fn drops_file(log: &Path) -> PathBuf {
     log.with_file_name("drops.txt")
 }
 
-/// The event log's lock beside the log `log`, `events.lock`, which every writer of the log holds while it writes and a
-/// prune holds while it puts a new log in the old one's place. Its bytes mean nothing: it is never written, read,
-/// truncated, replaced or deleted, and no reader takes it, so the log itself is never locked.
+/// The event log's lock beside the log `log`, `events.lock`, the one lock of all its day files: every writer of the log
+/// holds it while it picks its day and writes, and a prune while it deletes days. Its bytes mean nothing: it is never
+/// written, read, truncated, replaced or deleted, and no reader takes it, so the log itself is never locked.
 pub fn lock_file(log: &Path) -> PathBuf {
     log.with_file_name("events.lock")
 }
@@ -129,10 +179,20 @@ pub fn lock_file(log: &Path) -> PathBuf {
 /// that fire together never interleave their lines. Waits up to `patience` for the lock; returns
 /// `false`, having written nothing, when it never came.
 pub fn append(log: &Path, event: &serde_json::Value, patience: Duration) -> std::io::Result<bool> {
+    append_at(log, event, patience, &studio_workbench::clock::now_ms)
+}
+
+/// [`append`] with the clock that picks the day, in Unix milliseconds, for a test.
+pub fn append_at(
+    log: &Path,
+    event: &serde_json::Value,
+    patience: Duration,
+    clock: &dyn Fn() -> u64,
+) -> std::io::Result<bool> {
     use std::io::Write;
     let mut line = serde_json::to_vec(event)?;
     line.push(b'\n');
-    let Some(mut log) = locked(log, patience)? else {
+    let Some(mut log) = locked_at(log, patience, clock)? else {
         return Ok(false);
     };
     log.write_all(&line)?;
@@ -155,15 +215,34 @@ impl std::io::Write for Locked {
     }
 }
 
-/// The log at `log`, open to append under the log's lock, which it waits up to `patience` for;
-/// `None` when the lock never came. A prune puts a new file in the log's place only while it holds
-/// the lock (danielrispler/plotkeeper#132), and the log is opened after the lock is taken, so it is
-/// always the one the last prune left.
+/// The day file of the log `log` to append to, open under the log's lock, which it waits up to `patience` for; `None`
+/// when the lock never came. The day is picked once the lock is held, so the order the lock grants is the order of the
+/// files: today's by the clock, in UTC, or a later day's whose file is already there, so no line goes into a day once
+/// the next day's file exists.
 pub fn locked(log: &Path, patience: Duration) -> std::io::Result<Option<Locked>> {
+    locked_at(log, patience, &studio_workbench::clock::now_ms)
+}
+
+/// [`locked`] with the clock that picks the day, in Unix milliseconds.
+fn locked_at(
+    log: &Path,
+    patience: Duration,
+    clock: &dyn Fn() -> u64,
+) -> std::io::Result<Option<Locked>> {
     let Some(lock) = hold(log, patience)? else {
         return Ok(None);
     };
-    let log = fs::OpenOptions::new().create(true).append(true).open(log)?;
+    fs::create_dir_all(log)?;
+    let today = studio_workbench::clock::utc_date(clock());
+    let newest = day_files(log)?
+        .last()
+        .and_then(|file| Some(day_of(file.file_name()?.to_str()?)?.0.to_owned()));
+    let day = newest.filter(|newest| *newest > today).unwrap_or(today);
+    let file = log.join(format!("{day}{LIVE}"));
+    let log = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(file)?;
     Ok(Some(Locked { log, _lock: lock }))
 }
 
@@ -190,10 +269,11 @@ fn hold(log: &Path, patience: Duration) -> std::io::Result<Option<fs::File>> {
     }
 }
 
-/// Leaves out of hook event `event` the two fields no reader takes, a quarter of the log's bytes on
-/// 2026-11-16 (danielrispler/plotkeeper#132): a response's `originalFile`, the whole file an `Edit` or
-/// `Write` changed, and a `Read`'s file `content`. The hunks, output and errors stay. Returns whether
-/// it left anything out.
+/// Leaves out of hook event `event` what no reader takes (danielrispler/plotkeeper#132, #1074): a
+/// response's `originalFile`, the whole file an `Edit` or `Write` changed, a `Read`'s file `content`
+/// and an image's `base64`, and a Bash `bashEditDiff`. A command's `stdout` and `stderr` each keep
+/// their last 40 lines, and those at most their last 64 KB. The hunks, errors and the rest stay.
+/// Returns whether it left anything out.
 pub fn lighten(event: &mut serde_json::Value) -> bool {
     use serde_json::Value;
     let read = event.get("tool_name").and_then(Value::as_str) == Some("Read");
@@ -204,186 +284,188 @@ pub fn lighten(event: &mut serde_json::Value) -> bool {
         return false;
     };
     let mut left_out = response.remove("originalFile").is_some();
+    left_out |= response.remove("bashEditDiff").is_some();
     if read && let Some(file) = response.get_mut("file").and_then(Value::as_object_mut) {
         left_out |= file.remove("content").is_some();
+        left_out |= file.remove("base64").is_some();
+    }
+    for stream in ["stdout", "stderr"] {
+        if let Some(Value::String(text)) = response.get_mut(stream) {
+            let start = tail_start(text);
+            if start > 0 {
+                text.drain(..start);
+                left_out = true;
+            }
+        }
     }
     left_out
 }
 
-/// How long a session's events stay in the log after its last one (danielrispler/plotkeeper#132).
-pub const KEEP: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+/// Lines of a command's output the log keeps, and the most bytes of them.
+const KEEP_LINES: usize = 40;
+const KEEP_BYTES: usize = 64 * 1024;
 
-/// The archive beside the log `log`, which a prune appends to and a launch never replays.
-pub fn archive_file(log: &Path) -> PathBuf {
-    log.with_file_name("events-archive.jsonl")
+/// Where in `text` its kept tail starts: its last `KEEP_LINES` lines, at most its last `KEEP_BYTES`
+/// bytes, on a character boundary. 0 when all of it stays.
+fn tail_start(text: &str) -> usize {
+    let body = text.strip_suffix('\n').unwrap_or(text);
+    let mut start = 0;
+    let mut rest = body;
+    for _ in 0..KEEP_LINES {
+        match rest.rfind('\n') {
+            Some(i) => rest = &rest[..i],
+            None => return cap(text, 0),
+        }
+        start = rest.len() + 1;
+    }
+    cap(text, start)
 }
 
-/// The state a replay of the log made, beside the log `log` (danielrispler/plotkeeper#134), which a
-/// prune removes: it moves lines, so the byte offsets the state holds point elsewhere.
+fn cap(text: &str, start: usize) -> usize {
+    let mut start = start.max(text.len().saturating_sub(KEEP_BYTES));
+    while !text.is_char_boundary(start) {
+        start += 1;
+    }
+    start
+}
+
+/// How long a day's events stay in the log: a day's files go once the day is more than this before today.
+pub const KEEP: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+
+/// The state a replay of the log made, beside the log `log` (danielrispler/plotkeeper#134).
 pub fn state_file(log: &Path) -> PathBuf {
     log.with_file_name("studio-state.json")
 }
 
-/// What a prune did: the lines it moved to the archive, and the kept lines it lightened.
-#[derive(Debug, Default, PartialEq)]
-pub struct Pruned {
-    pub archived: usize,
-    pub lightened: usize,
+/// Deletes the files of each day of the log `log`, its live file and its migrated part, once the day is more than
+/// [`KEEP`] before `now`'s UTC day, `now` in Unix milliseconds, under the log's lock (spec #1072, "The prune"). It moves
+/// no line, so the saved state's positions in the days it keeps stay good, and it never deletes the state. Returns the
+/// files it deleted.
+pub fn prune(log: &Path, now: u64) -> io::Result<Vec<PathBuf>> {
+    let cutoff = studio_workbench::clock::utc_date(now.saturating_sub(KEEP.as_millis() as u64));
+    let _held = hold(log, Duration::from_secs(60))?.ok_or(io::ErrorKind::TimedOut)?;
+    let mut deleted = Vec::new();
+    for file in day_files(log)? {
+        let day = file
+            .file_name()
+            .and_then(|n| Some(day_of(n.to_str()?)?.0.to_owned()));
+        if day.is_some_and(|day| day < cutoff) {
+            match fs::remove_file(&file) {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+                _ => deleted.push(file),
+            }
+        }
+    }
+    Ok(deleted)
 }
 
-/// What a prune reads of a line: its session, by `session_id` (Claude Code's, Codex's and Qwen Code's), agy's
-/// `conversationId`, Cursor's `conversation_id` or Copilot's camelCase `sessionId`, the agent its hook entry
-/// named, and when it was received.
-#[derive(Default, serde::Deserialize)]
-struct Stamp {
-    session_id: Option<String>,
-    #[serde(rename = "conversationId")]
-    conversation_id: Option<String>,
-    /// Cursor's session (#362).
-    #[serde(rename = "conversation_id")]
-    cursor_conversation: Option<String>,
-    /// Copilot's session, in its camelCase payloads (#361).
-    #[serde(rename = "sessionId")]
-    copilot_session: Option<String>,
-    studio_agent: Option<String>,
-    studio_received_ms: Option<u64>,
+/// The log from before the day files beside the log `log`: one file, `events.jsonl`, that the migration moves into the
+/// day files (spec #1072, "The migration").
+pub fn old_log(log: &Path) -> PathBuf {
+    log.with_file_name("events.jsonl")
 }
 
-impl Stamp {
-    fn of(line: &[u8]) -> Self {
-        serde_json::from_slice(line).unwrap_or_default()
-    }
-
-    /// The session id the line's agent uses (#355); a line that names no agent, written before
-    /// entries named one or by the server, goes by whichever id it has.
-    fn session(&self) -> Option<&str> {
-        let (claude, agy) = (self.session_id.as_deref(), self.conversation_id.as_deref());
-        match self.studio_agent.as_deref() {
-            Some("agy") => agy,
-            Some("claude" | "codex" | "qwen") => claude,
-            Some("cursor") => self.cursor_conversation.as_deref(),
-            Some("copilot") => claude.or(self.copilot_session.as_deref()),
-            _ => claude.or(agy),
-        }
-    }
+/// The old log once the migration set it aside in the log's folder `log`, where no writer appends to it and no reader
+/// takes it, until its lines are in their days' migrated parts.
+pub fn legacy_file(log: &Path) -> PathBuf {
+    log.join("legacy.jsonl")
 }
 
-/// Moves to the archive the lines of each session whose last event was received more than `KEEP`
-/// before `now`, in Unix milliseconds, and lightens the lines it keeps (danielrispler/plotkeeper#132).
-/// A line of no session goes by its own time; a line with no time stays. A log whose first line is
-/// recent is left as it is, so most launches read one line. The new log takes the old one's place
-/// under the log's lock, with the lines hooks appended meanwhile.
-pub fn prune(log: &Path, now: u64) -> std::io::Result<Pruned> {
-    use std::{
-        collections::HashMap,
-        io::{self, BufRead, BufReader, BufWriter, Read, Seek, SeekFrom, Write},
-    };
-    let cutoff = now.saturating_sub(KEEP.as_millis() as u64);
-    let file = match fs::File::open(log) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Pruned::default()),
-        file => file?,
-    };
-    let mut first = Vec::new();
-    BufReader::new(&file).read_until(b'\n', &mut first)?;
-    if Stamp::of(&first)
-        .studio_received_ms
-        .is_some_and(|at| at >= cutoff)
-    {
-        return Ok(Pruned::default());
-    }
-    // Calls `each` with each whole line up to `end`, and returns the bytes they hold: a line a hook
-    // is still writing waits for the tail.
-    let lines = |end: u64, each: &mut dyn FnMut(&[u8]) -> io::Result<()>| -> io::Result<u64> {
-        let mut reader = BufReader::new(fs::File::open(log)?.take(end));
-        let (mut line, mut read) = (Vec::new(), 0);
-        while reader.read_until(b'\n', &mut line)? > 0 && line.ends_with(b"\n") {
-            read += line.len() as u64;
-            each(&line)?;
-            line.clear();
-        }
-        Ok(read)
-    };
-    let mut last = HashMap::<String, u64>::new();
-    let end = lines(u64::MAX, &mut |line| {
-        let stamp = Stamp::of(line);
-        if let (Some(session), Some(at)) = (stamp.session(), stamp.studio_received_ms) {
-            let last = last.entry(session.into()).or_default();
-            *last = (*last).max(at);
-        }
-        Ok(())
-    })?;
-    let name = log.file_name().unwrap_or_default().to_string_lossy();
-    let next = log.with_file_name(format!("{name}.next"));
-    let mut kept = BufWriter::new(fs::File::create(&next)?);
-    let mut archived = Vec::new();
-    let mut pruned = Pruned::default();
-    lines(end, &mut |line| {
-        let stamp = Stamp::of(line);
-        let session = stamp.session().and_then(|s| last.get(s));
-        if session
-            .copied()
-            .or(stamp.studio_received_ms)
-            .is_some_and(|at| at < cutoff)
-        {
-            archived.extend_from_slice(line);
-            pruned.archived += 1;
-        } else if let Some(light) = lightened(line) {
-            kept.write_all(&light)?;
-            pruned.lightened += 1;
-        } else {
-            kept.write_all(line)?;
-        }
-        Ok(())
-    })?;
-    if pruned == Pruned::default() {
-        fs::remove_file(&next)?;
-        return Ok(pruned);
-    }
-    // The archive first: a failure after it leaves a line in both files, never in neither.
-    if !archived.is_empty() {
-        let mut archive = fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(archive_file(log))?;
-        archive.write_all(&archived)?;
-        archive.sync_all()?;
-    }
-    let held = hold(log, Duration::from_secs(60))?.ok_or(io::ErrorKind::TimedOut)?;
-    // Writers only append, so a log shorter than the bytes read was replaced, which only another prune
-    // could do.
-    if fs::metadata(log)?.len() < end {
-        fs::remove_file(&next)?;
-        return Err(io::Error::other("the log was replaced during the prune"));
-    }
-    let mut tail = fs::File::open(log)?;
-    tail.seek(SeekFrom::Start(end))?;
-    io::copy(&mut tail, &mut kept)?;
-    let kept = kept.into_inner().map_err(io::IntoInnerError::into_error)?;
-    kept.sync_all()?;
-    // Before the new log takes the old one's place: a failure between the two leaves no state, never
-    // a state beside a log it does not fit.
-    match fs::remove_file(state_file(log)) {
+/// The migration's first step: moves the old log, [`old_log`], to [`legacy_file`] under the log's lock, which it waits
+/// up to 60 s for, so a writer that held the lock wrote its line before the move, and every writer after it writes a
+/// day file. A rename: it holds the lock for no longer than that.
+pub fn set_aside(log: &Path) -> io::Result<()> {
+    let _held = hold(log, Duration::from_secs(60))?.ok_or(io::ErrorKind::TimedOut)?;
+    fs::create_dir_all(log)?;
+    fs::rename(old_log(log), legacy_file(log))
+}
+
+/// The folder in the log's folder `log` where the migration's second step writes the migrated parts before they are
+/// moved in; no day file's name, so no reader takes it.
+pub fn staging_dir(log: &Path) -> PathBuf {
+    log.join("migrating")
+}
+
+/// The migration's second step, with no lock: writes the lines of [`legacy_file`] into the migrated parts of their UTC
+/// days, `YYYY-MM-DD.migrated.jsonl`, by each line's `studio_received_ms`, each line [`lighten`]ed. A line with no time
+/// goes with the line before it; those before the first dated line go to its day, or to `now`'s when none is dated.
+/// A line dated before the line before it also goes with that line, so the parts keep the old log's order.
+///
+/// It writes every part in [`staging_dir`], emptied first, so a redone step gives the same parts; a day that already
+/// has a migrated part, from an earlier migration of an old log a hook wrote again, gets that part's lines first, then
+/// these. Nothing in the log changes until [`place_migrated`] moves the parts in, after the old log is deleted. No
+/// writer appends to a migrated part, so live lines stay in the live files.
+pub fn split_legacy(log: &Path, now: u64) -> io::Result<()> {
+    use std::io::Write;
+    let legacy = BufReader::new(fs::File::open(legacy_file(log))?);
+    let staging = staging_dir(log);
+    match fs::remove_dir_all(&staging) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
-        _ => {}
+        _ => fs::create_dir(&staging)?,
     }
-    fs::rename(&next, log)?;
-    drop(held);
-    Ok(pruned)
+    let temp = staging.join(PART);
+    let mut out = io::BufWriter::new(fs::File::create(&temp)?);
+    let mut day: Option<String> = None;
+    for line in legacy.split(b'\n') {
+        let mut line = line?;
+        let mut event = serde_json::from_slice::<serde_json::Value>(&line).ok();
+        let at = (event.as_ref())
+            .and_then(|e| e.get("studio_received_ms")?.as_u64())
+            .map(studio_workbench::clock::utc_date);
+        match (&day, at) {
+            (Some(open), Some(at)) if at > *open => {
+                staged(out, &temp, log, open)?;
+                out = io::BufWriter::new(fs::File::create(&temp)?);
+                day = Some(at);
+            }
+            (None, Some(at)) => day = Some(at),
+            _ => {}
+        }
+        if let Some(event) = event.as_mut()
+            && lighten(event)
+        {
+            line = serde_json::to_vec(event)?;
+        }
+        line.push(b'\n');
+        out.write_all(&line)?;
+    }
+    let day = day.unwrap_or_else(|| studio_workbench::clock::utc_date(now));
+    staged(out, &temp, log, &day)
 }
 
-/// Line `line` lightened, `None` when it has nothing to leave out.
-fn lightened(line: &[u8]) -> Option<Vec<u8>> {
-    let has = |text: &[u8]| line.windows(text.len()).any(|w| w == text);
-    if !has(b"\"originalFile\"") && !has(b"\"content\"") {
-        return None;
+/// The file in [`staging_dir`] a day's lines are written in before they make its migrated part; no day file's name.
+const PART: &str = "part.tmp";
+
+/// Makes the lines `out` wrote, at `temp`, day `day`'s migrated part in [`staging_dir`], after the log's migrated part
+/// of that day when it has one, once it is on disk.
+fn staged(out: io::BufWriter<fs::File>, temp: &Path, log: &Path, day: &str) -> io::Result<()> {
+    let file = out.into_inner().map_err(io::IntoInnerError::into_error)?;
+    file.sync_all()?;
+    drop(file);
+    let name = format!("{day}{MIGRATED}");
+    let part = staging_dir(log).join(&name);
+    match fs::copy(log.join(&name), &part) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => fs::rename(temp, part),
+        Err(e) => Err(e),
+        Ok(_) => {
+            let mut part = fs::OpenOptions::new().append(true).open(part)?;
+            io::copy(&mut fs::File::open(temp)?, &mut part)?;
+            part.sync_all()?;
+            fs::remove_file(temp)
+        }
     }
-    let mut event = serde_json::from_slice(line).ok()?;
-    if !lighten(&mut event) {
-        return None;
+}
+
+/// The migration's last step: moves each migrated part [`split_legacy`] wrote in [`staging_dir`] into the log `log`,
+/// over that day's earlier part, which it holds, then deletes the folder. Stopped midway, it is run again: a part it
+/// moved is no longer in the folder.
+pub fn place_migrated(log: &Path) -> io::Result<()> {
+    let staging = staging_dir(log);
+    for entry in fs::read_dir(&staging)? {
+        let name = entry?.file_name();
+        fs::rename(staging.join(&name), log.join(&name))?;
     }
-    let mut light = serde_json::to_vec(&event).ok()?;
-    light.push(b'\n');
-    Some(light)
+    fs::remove_dir(staging)
 }
 
 /// Notes in the drops file beside `log` that the hook dropped `event` at `at`, in Unix milliseconds,

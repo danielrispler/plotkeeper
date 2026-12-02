@@ -13,9 +13,9 @@ pub use tasks::{BranchQuery, TaskFacts, TaskQuery};
 
 use crate::{
     AGY_CAPABILITIES, AgyDrift, AgyDriftKind, Bytes, CardRequest, Change, CheckLists, FactFile,
-    Facts, Fingerprint, Kind, LiveFacts, MIN_HISTORY, Outcome, Output, Purpose, RootDiff, Row,
-    Session, State, Status, Subagent, SubagentLog, SubagentLogFile, TranscriptFormat, TurnDiff,
-    TurnFiles, TurnFilesSnapshot, TurnTrees, Work, agy, checks, claude, cline, codex,
+    Facts, Fingerprint, Kind, LiveFacts, MIN_HISTORY, Outcome, Output, Position, Purpose, RootDiff,
+    Row, Session, State, Status, Subagent, SubagentLog, SubagentLogFile, TranscriptFormat,
+    TurnDiff, TurnFiles, TurnFilesSnapshot, TurnTrees, Work, agy, checks, claude, cline, codex,
     compute_turn_files, copilot, cursor,
     event::{Event, Happened, Start, ToolKind},
     opencode, qwen, range,
@@ -86,9 +86,9 @@ pub struct Studio {
     /// The commands that are checks, per project (danielrispler/plotkeeper#112), from the settings.
     #[serde(skip)]
     pub(crate) check_lists: CheckLists,
-    /// Where the next log line starts in the event log, in bytes: every line given to `replay`,
-    /// `apply` or `apply_with_changes` moves it, as the shell reads the log from its start.
-    pub(crate) log_end: u64,
+    /// Where the next log line starts in the event log: `next_file` sets its day file, and every line given to `replay`,
+    /// `apply` or `apply_with_changes` moves its offset, as the shell reads each day file from its start.
+    pub(crate) log_end: Position,
     /// How long each command of checks ran when it did not fail (danielrispler/Falinks#461, decision 13).
     pub(crate) durations: checks::Durations,
     /// The row of each session that continues another after a `/clear`, by its own id (danielrispler/Falinks#461,

@@ -82,8 +82,10 @@ fn log_with_turn(dir: &Path, ended: u64) -> std::path::PathBuf {
         ),
         line("Stop", ended, json!({"studio_turn_end": {&root: end}})),
     ];
-    let log = dir.join("events.jsonl");
-    fs::write(&log, text.join("\n") + "\n").unwrap();
+    let log = dir.join("events");
+    fs::create_dir_all(&log).unwrap();
+    let day = studio_workbench::clock::utc_date(ended);
+    fs::write(log.join(format!("{day}.jsonl")), text.join("\n") + "\n").unwrap();
     log
 }
 
