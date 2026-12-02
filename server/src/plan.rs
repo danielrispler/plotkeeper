@@ -168,7 +168,7 @@ impl Detector {
             if let Some(me) = me.upgrade() {
                 let watched = watched.clone();
                 thread::spawn(move || {
-                    me.run_started(|| watched.upgrade().is_some_and(|r| r.busy()))
+                    me.run_started(|| watched.upgrade().is_some_and(|r| r.busy()));
                 });
             }
         });

@@ -191,8 +191,11 @@ fn runner_config(dir: &Path) -> runner::Config {
 }
 
 /// A harness that builds a command; with no launcher to start it, each run fails as it starts, inside its submit.
+// Unix only: its one test is, as background runs are refused on native Windows (#936).
+#[cfg(unix)]
 struct Builds;
 
+#[cfg(unix)]
 impl Harness for Builds {
     fn command(&self, _: &runner::Plan) -> Result<HarnessCommand, String> {
         Ok(HarnessCommand {

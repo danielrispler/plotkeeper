@@ -133,12 +133,19 @@ const later = () => new Promise((resolve) => setImmediate(resolve));
 const under = (node, tag, id) => node.find(tag).find((one) => one.id === id);
 const lineOf = (node) => node.find("p").map((one) => one.text).join("\n");
 
+/**
+ * @param {(command: string, args?: any) => unknown} reply
+ * @param {() => import("../../dist/types.js").Plan} [plan]
+ */
 async function section(reply, plan = () => ({ kind: "unknown", confirmed: false })) {
   const calls = [];
   tauri(calls, reply);
   // The window's listeners, so a test can send it the page's `settings` event, as a save from anywhere does.
   const heard = {};
-  const addEventListener = (name, run) => (heard[name] ??= []).push(run);
+  const addEventListener = (name, run) => {
+    heard[name] ??= [];
+    heard[name].push(run);
+  };
   Object.assign(globalThis.window, { dispatchEvent: () => true, addEventListener, removeEventListener() {} });
   /** @type {any} */
   const Dialog = class Dialog extends Field {};
