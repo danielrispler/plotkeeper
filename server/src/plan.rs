@@ -4,7 +4,9 @@
 //! - **Readings.** The status line's numbers (`statusline.rs`) when it saved a 5-hour window in the last minute, which costs
 //!   nothing; else `claude -p /usage`, which spends no tokens and gives its figures only as `stream-json` with `--verbose`
 //!   (`docs/studio/research/run-cost.md`). The status line is read only for a 5-hour window: Claude Code sends `rate_limits`
-//!   only after a session's first answer and drops a window once it resets, so a missing one proves nothing.
+//!   only after a session's first answer and drops a window once it resets, so a missing one proves nothing. An "after"
+//!   reading is always `/usage`'s: the status line saves only when a session answers, so its numbers then may be the very
+//!   ones the "before" read, from before the runs.
 //! - **When.** Only alongside the background runs: a "before" reading when a run is queued while none was queued or running,
 //!   and an "after" one when the last of the runs since ends, at most one such pair at a time and one every 10 minutes; and on
 //!   Detect again. Never on a timer and never on page open, so opening the page spends nothing (`docs/studio/settings.md`).
@@ -160,7 +162,8 @@ impl Detector {
     }
 
     /// Reads alongside `runner`'s runs: told when it goes busy and of each end, after every other module, so a run another
-    /// module joins on an end keeps the pair open. Each reading runs on a thread of its own, so no run waits on it.
+    /// module joins on an end keeps the pair open. The cost is the one the end carries, as a module told first may have
+    /// dismissed the run. Each reading runs on a thread of its own, so no run waits on it.
     pub fn watch(self: &Arc<Self>, runner: &Arc<Runner>) {
         let (me, watched): (Weak<Detector>, Weak<Runner>) =
             (Arc::downgrade(self), Arc::downgrade(runner));
@@ -178,8 +181,7 @@ impl Detector {
             let (Some(me), Some(runner)) = (me.upgrade(), watched.upgrade()) else {
                 return;
             };
-            let cost = runner.outcome(&ended.id).and_then(|outcome| outcome.cost);
-            if let Some(pair) = me.add(cost, !runner.busy()) {
+            if let Some(pair) = me.add(ended.cost, !runner.busy()) {
                 thread::spawn(move || me.close(pair));
             }
         });
@@ -197,7 +199,8 @@ impl Detector {
 
     /// A run was queued while none was queued or running: opens a pair with the "before" reading, unless the runs are no
     /// longer `busy` when it takes the lock (they ended before this thread ran, and no end would close it), one is open, one
-    /// started within `between_pairs`, or detection reads no more.
+    /// started within `between_pairs`, or detection reads no more. A reading that settles the plan, an API key or Ultra, is
+    /// written whatever became of the pair meanwhile.
     pub fn run_started(&self, busy: impl Fn() -> bool) {
         if !self.wanted() {
             return;
@@ -219,16 +222,19 @@ impl Detector {
             });
             state.pairs
         };
-        let usage = self.reading();
+        let usage = self.reading(true);
         let mut state = self.state();
-        let Some(pair) = state.pair.as_mut().filter(|pair| pair.id == id) else {
-            return;
-        };
+        let pair = state.pair.as_mut().filter(|pair| pair.id == id);
         if let Ok(Usage::Subscriber { five_hour }) = usage {
-            pair.before = Some(five_hour);
+            if let Some(pair) = pair {
+                pair.before = Some(five_hour);
+            }
             return;
         }
-        state.pair = None;
+        // A reading that settles the plan is written even when the runs ended, and took the pair, before it answered.
+        if pair.is_some() {
+            state.pair = None;
+        }
         drop(state);
         if let Ok(usage) = usage {
             self.decide(usage, plan_in(&self.settings()).kind).ok();
@@ -257,7 +263,9 @@ impl Detector {
         if pair.cost <= 0.0 || !self.wanted() {
             return;
         }
-        let Ok(usage) = self.reading() else { return };
+        let Ok(usage) = self.reading(false) else {
+            return;
+        };
         if let Usage::Subscriber { five_hour } = usage
             && five_hour >= before
         {
@@ -286,7 +294,7 @@ impl Detector {
         if plan.confirmed {
             return left(plan, "Your plan is confirmed; detection leaves it.");
         }
-        let (line, settings) = match self.reading() {
+        let (line, settings) = match self.reading(true) {
             Err(why) => (format!("/usage could not be read: {why}"), None),
             Ok(usage) => {
                 let written = self.decide(usage, plan.kind);
@@ -339,10 +347,11 @@ impl Detector {
         written
     }
 
-    /// One reading: the status line's, when it saved a 5-hour window within the last minute, else `/usage`'s.
-    fn reading(&self) -> Result<Usage, String> {
+    /// One reading: the status line's, when `status_line` lets it and it saved a 5-hour window within the last minute, else
+    /// `/usage`'s.
+    fn reading(&self, status_line: bool) -> Result<Usage, String> {
         let fresh = crate::statusline::limits(&self.config.data)
-            .filter(|(_, age)| *age < FRESH)
+            .filter(|(_, age)| status_line && *age < FRESH)
             .and_then(|(limits, _)| limits.five_hour);
         if let Some(window) = fresh {
             return Ok(Usage::Subscriber {

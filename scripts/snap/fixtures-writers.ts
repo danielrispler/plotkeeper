@@ -188,15 +188,29 @@ export const writersPlanDetected = () =>
     await wait(300);
     if (state() !== "Plan: Max, confirmed.") log("snap:fail Confirm did not turn the row to confirmed: " + state());
     if (document.getElementById("writer-plan-confirm")) log("snap:fail Confirm stays after it was pressed");`);
-/** The plan row confirmed: no Confirm; Detect again shows what it found, and Change picks another plan. */
+/** The plan row confirmed: no Confirm; Detect again shows what it found, and Change sends the plan picked, which the row then shows. */
 export const writersPlanConfirmed = () =>
   writersOpen({
     writers: { writers: [claudeWriter, agyWriter], summaries_on: true, briefs: true, keys: [], base_url: null, key_store: "the macOS Keychain" },
     settings_files: { settings: '{ "plan": { "kind": "pro", "confirmed": true } }', keymap: null },
     detect_plan: { plan: { kind: "pro", confirmed: true }, line: "/usage says the Pro plan; your confirmed plan is kept.", settings: null },
+    set_plan: '{ "plan": { "kind": "max", "confirmed": true } }',
   }, `
-    if (document.getElementById("writer-plan-state")?.textContent !== "Plan: Pro, confirmed.") return log("snap:fail the plan row says " + document.getElementById("writer-plan-state")?.textContent);
+    const state = () => document.getElementById("writer-plan-state")?.textContent;
+    if (state() !== "Plan: Pro, confirmed.") return log("snap:fail the plan row says " + state());
     if (document.getElementById("writer-plan-confirm")) log("snap:fail Confirm shown for a confirmed plan");
     document.getElementById("writer-plan-detect").click();
     await wait(300);
-    if (!document.getElementById("writer-plan-said")?.textContent.includes("/usage says the Pro plan")) log("snap:fail Detect again's line is not shown: " + document.getElementById("writer-plan-said")?.textContent);`);
+    if (!document.getElementById("writer-plan-said")?.textContent.includes("/usage says the Pro plan")) log("snap:fail Detect again's line is not shown: " + document.getElementById("writer-plan-said")?.textContent);
+    const sent = [];
+    const real = window.fetch;
+    window.fetch = (url, init) => {
+      if (String(url).endsWith("/set_plan")) sent.push(JSON.parse(init.body));
+      return real(url, init);
+    };
+    const pick = document.getElementById("writer-plan-pick");
+    pick.value = "max";
+    pick.dispatchEvent(new Event("change"));
+    await wait(300);
+    if (sent.length !== 1 || sent[0].kind !== "max") log("snap:fail Change sent " + JSON.stringify(sent));
+    if (state() !== "Plan: Max, confirmed.") log("snap:fail Change did not turn the row to Max: " + state());`);
