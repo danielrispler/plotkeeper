@@ -2082,6 +2082,28 @@ fn a_follow_up_names_its_question_and_leaves_the_round_open_for_the_answer() {
     let round = day.rounds().pop().unwrap();
     assert_eq!(round.status, RoundStatus::Answered);
     assert_eq!(round.answer.unwrap().picks, vec![Pick::Recommended; 4]);
+
+    // The agent's next turn asks anew: its round replaces the open one, closed unanswered, and does not join it as a
+    // wake-up's turn does.
+    let mut day = Day::new();
+    let open = day.mixed();
+    day.prompt(&open.follow_up(1).unwrap());
+    let newer = RoundRequest {
+        session_id: "s1".into(),
+        id: format!("s1@{}", now_ms() + 1000),
+        reply: MIXED.into(),
+    };
+    day.pass(vec![Output::Round(newer)]);
+    let rounds = day.rounds();
+    let kept: Vec<_> = rounds
+        .iter()
+        .map(|r| (r.status.clone(), r.joined))
+        .collect();
+    assert_eq!(
+        kept,
+        [(RoundStatus::Closed, false), (RoundStatus::Open, false)]
+    );
+    assert_eq!(rounds[0].answer, None);
 }
 
 /// Spec #967, H1: Send records the round by the form the moment `hc send` succeeds, and the sent prompt that follows

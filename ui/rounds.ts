@@ -724,8 +724,8 @@ function contextElement(form: Form, i: number, context: string): HTMLElement {
   }
   return node;
 }
-// About two lines of the step's width: a context longer than this gets the toggle.
-const FOLD = 160;
+// About two lines of a narrow step: a context longer than this gets the toggle.
+const FOLD = 90;
 
 // "The agent gave no recommendation", and the one click that asks for it (#1054): the follow-up prompt goes the way the reply goes, Send in
 // Herdr past the guard, else Copy & Jump or Copy. The round stays open: the agent's next turn makes a new round, which closes this one.
@@ -747,7 +747,11 @@ function noRecommendation(round: Round, form: Form, session: Session, i: number)
           .then(() => {
             form.followed = `Asked the agent for a recommendation on ${named}`;
           })
-          .catch(failedOn(form, "send"))
+          .catch((e: unknown) => {
+            // The guard may have changed: it is asked again.
+            form.guard = null;
+            failedOn(form, "send")(e);
+          })
           .finally(() => {
             form.sending = false;
             redraw();
@@ -958,6 +962,7 @@ function send(round: Round, form: Form, session: Session) {
   const picks = picksOf(round, form);
   form.sending = true;
   form.error = null;
+  form.followed = null;
   redraw();
   invoke("see_session", { id: session.id }).catch(failure("see_session"));
   invoke("round_send", { session: session.id, turn: round.turn, picks, note: null })

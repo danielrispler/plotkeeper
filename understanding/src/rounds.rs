@@ -426,9 +426,10 @@ pub(crate) fn read_prompts(store: &mut CardStore, session: &Session) -> Result<(
 /// Daniel's after it, so only wake-ups came since.
 pub(crate) fn joining(store: &CardStore, session: &Session, turn: &str) -> Option<Round> {
     let before = turn_time(turn);
-    let answered = |round: &Round| {
-        (session.daniels_prompt_after(turn_time(&round.turn), is_follow_up)).is_some()
-    };
+    // A follow-up asking for a recommendation counts here: the turn it opens asks anew, so its round replaces the open one
+    // (#1054) rather than joining it as a wake-up's does.
+    let answered =
+        |round: &Round| (session.daniels_prompt_after(turn_time(&round.turn), |_| false)).is_some();
     (store.rounds(&session.agent.id).iter().rev())
         .filter(|r| r.status == RoundStatus::Open && turn_time(&r.turn) < before)
         .find(|r| !answered(r))

@@ -761,7 +761,7 @@ pub fn round_reply(
     round.ok_or("No such round")?.reply(form)
 }
 
-/// The prompt that asks the agent for its recommendation on question `question` of open round `turn` of session `session`
+/// The prompt that asks the agent for its recommendation on question `question` of round `turn` of session `session`
 /// (#1054), which the page holds before its click, so Send and Copy & Jump send the same bytes.
 pub fn round_follow_up(
     app: &App,
