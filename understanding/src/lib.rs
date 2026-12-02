@@ -57,7 +57,8 @@ pub use store::{
     SessionCards, StoredCard, StoredSummary, Surface, Tap, millis,
 };
 pub use summary::{
-    Line, LineKind, SummarySetup, TurnSummary, write_agent_summary, write_name, write_summary,
+    Line, LineKind, PromptFrom, ReplyPrompt, SummarySetup, TurnSummary, write_agent_summary,
+    write_name, write_summary,
 };
 pub use turn_trees::{
     Hunk, MAX_TURN_FILES, add_hunks, anchor, diff_turn, found_files, hunk, hunk_view, numstat,
