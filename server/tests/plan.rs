@@ -129,29 +129,40 @@ const TEN_MINUTES: Duration = Duration::from_secs(600);
 const UNSET: &str = "{ // mine\n}";
 
 #[test]
-fn detection_never_writes_over_a_confirmed_plan_nor_reads_for_one() {
-    let confirmed = r#"{ "plan": { "kind": "max", "confirmed": true } }"#;
-    for stream in [
-        fixture("api-key.jsonl"),
-        fixture("subscriber-ultra.jsonl"),
-        max_at(10),
-    ] {
-        let bench = bench(confirmed, &stream, Duration::ZERO);
-        for _ in 0..3 {
-            bench.detector.run_started();
-            bench.detector.run_ended(Some(0.4), true);
-        }
-        let detected = bench.detector.detect_again();
-        assert_eq!(bench.settings(), confirmed);
-        assert_eq!(
-            detected.plan,
+fn detection_never_writes_over_a_confirmed_or_malformed_plan_nor_reads_for_one() {
+    // (`settings.json`, the plan it reads as). A malformed `plan` reads as unknown, and is Daniel's to fix: one detection could
+    // not write over, and one it could.
+    let rows = [
+        (
+            r#"{ "plan": { "kind": "max", "confirmed": true } }"#,
             Plan {
                 kind: PlanKind::Max,
-                confirmed: true
+                confirmed: true,
+            },
+        ),
+        (r#"{ "plan": "max" }"#, Plan::default()),
+        (
+            r#"{ "plan": { "kind": "gold", "confirmed": true } }"#,
+            Plan::default(),
+        ),
+    ];
+    for (settings, plan) in rows {
+        for stream in [
+            fixture("api-key.jsonl"),
+            fixture("subscriber-ultra.jsonl"),
+            max_at(10),
+        ] {
+            let bench = bench(settings, &stream, Duration::ZERO);
+            for _ in 0..3 {
+                bench.detector.run_started();
+                bench.detector.run_ended(Some(0.4), true);
             }
-        );
-        assert_eq!(detected.settings, None);
-        assert_eq!(bench.calls(), 0, "a confirmed plan needs no reading");
+            let detected = bench.detector.detect_again();
+            assert_eq!(bench.settings(), settings);
+            assert_eq!(detected.plan, plan, "{settings}");
+            assert_eq!(detected.settings, None, "{settings}");
+            assert_eq!(bench.calls(), 0, "{settings} needs no reading");
+        }
     }
 }
 
