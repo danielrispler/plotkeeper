@@ -86,6 +86,10 @@ let wanted: string | null = null;
 let drawn = "";
 let drawnFull = "";
 let redraw = () => {};
+// A pointer press is down. A row selects on `pointerdown`, so the round can open under the press, and its release, outside the dialog,
+// would light-dismiss (`closedby="any"`) the dialog it just opened: the dialog waits for the release (`opensAfterPress`).
+let pressed = false;
+let opensAfterPress = false;
 
 // The full-size view's `<dialog>` (`index.html`), modal over the map.
 const dialogOf = () => element("round-full") as HTMLDialogElement;
@@ -97,6 +101,20 @@ export function startRounds(again: () => void) {
   const dialog = dialogOf();
   dialog.addEventListener("close", closed);
   lightDismiss(dialog);
+  document.addEventListener(
+    "pointerdown",
+    () => {
+      pressed = true;
+    },
+    true,
+  );
+  const released = () => {
+    pressed = false;
+    // After the `click` that follows the release, which the same task dispatches.
+    if (opensAfterPress) setTimeout(() => redraw(), 0);
+  };
+  document.addEventListener("pointerup", released, true);
+  document.addEventListener("pointercancel", released, true);
 }
 
 // Daniel closed the full-size view: the minimized view is back, the focus on the line of the question it showed, since the control that
@@ -116,6 +134,7 @@ function closed() {
 // The view lets go of the full-size view: the round left, or another took it.
 function shut(dialog: HTMLDialogElement) {
   full = null;
+  opensAfterPress = false;
   drawnFull = "";
   if (dialog.open) dialog.close();
   dialog.replaceChildren();
@@ -428,7 +447,10 @@ export function drawRoundView(selected: Selection | null): string | null {
       drawnFull = state;
       swap(dialog, [fullHeadOf(round, session), bodyOf(round, form, session, message), barOf(round, form, session, copied)]);
     }
-    if (!dialog.open) dialog.showModal();
+    if (!dialog.open) {
+      opensAfterPress = pressed;
+      if (!pressed) dialog.showModal();
+    }
   }
   return key;
 }
