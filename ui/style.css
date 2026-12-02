@@ -750,6 +750,31 @@ h1 { margin: 0 0 var(--sp-4); }
 #view[data-session-panel] > :is(.feed, .decisions) { display: none; }
 .session-panel { display: grid; gap: var(--sp-4); margin: 0 0 var(--sp-5); }
 .session-card { display: grid; gap: var(--sp-3); padding: var(--sp-4) var(--sp-5); border: var(--hair) solid var(--line); border-radius: var(--radius); }
+/* The turn card (spec #1062, ticket #1068): read-only, above the session card at Your turn and Idle. Variant A of the prototype: the line in
+   the larger weight, uppercase small labels, numbered lists, "Not done" muted, the Full reply fold at the foot. No colour: nothing here needs Daniel. */
+.turn-card { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: var(--sp-3); padding: var(--sp-4) var(--sp-5); border-radius: var(--radius); background: var(--raised); box-shadow: inset 0 0 0 var(--hair) var(--edge); }
+.turn-card-line { margin: 0; font-size: var(--size-read); font-weight: 600; line-height: 1.4; text-wrap: pretty; overflow-wrap: anywhere; }
+.turn-card-label { margin: var(--sp-2) 0 calc(-1 * var(--sp-2)); color: var(--faint); font-size: var(--size-xs); font-weight: 400; letter-spacing: .02em; text-transform: uppercase; }
+.turn-card :is(ol, .turn-card-nothing, .turn-card-open) { margin: 0; font-size: var(--size-small); line-height: 1.45; overflow-wrap: anywhere; }
+.turn-card ol { display: grid; gap: var(--sp-2); padding-inline-start: 1.4em; }
+.turn-card-nothing, .turn-card-open { color: var(--muted); }
+.turn-card .fold { margin-block-start: var(--sp-2); }
+.turn-card .fold > summary { font-size: var(--size-small); }
+/* The reply row (ticket #1069), the prototype's compact pills: one-line rounded pills in a wrapping row, the agent's solid, the suggested one
+   dashed and muted after its ✦; a pill too long for the row ends in an ellipsis, its hint holding the whole text. The box is one line that
+   grows with what is typed (`field-sizing`; where it is missing, a one-line box that scrolls), up to about 8 lines. */
+.turn-pills { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.btn.turn-pill { max-width: 100%; padding: var(--sp-1) var(--sp-4); border: var(--hair) solid var(--edge); border-radius: 1lh; background: var(--hover);
+                 font-size: var(--size-small); line-height: 1.4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.btn.turn-pill.suggested { border-style: dashed; background: none; color: var(--muted); }
+.btn.turn-pill.suggested:hover:not([aria-disabled="true"]) { background: var(--hover); color: var(--fg); }
+.turn-reply { display: block; width: 100%; min-block-size: calc(1lh + 2 * var(--sp-2)); max-block-size: calc(8lh + 2 * var(--sp-2)); resize: none;
+              field-sizing: content; background: var(--bg); line-height: 1.45; }
+.turn-reply-foot { display: flex; flex-wrap: wrap; gap: var(--sp-2) var(--sp-4); align-items: center; justify-content: space-between;
+                   margin-block-start: calc(-1 * var(--sp-1)); }
+.turn-reply-status { min-width: 0; color: var(--faint); font-size: var(--size-xs); overflow-wrap: anywhere; }
+.turn-reply-buttons { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-inline-start: auto; }
+.turn-reply-buttons > .btn { box-shadow: inset 0 0 0 var(--hair) var(--edge); }
 .btn.card-purpose { display: flex; gap: var(--sp-3); align-items: baseline; width: 100%; padding: 0; background: none; color: var(--fg);
                     font-size: var(--size-read); font-weight: 600; }
 .btn.card-purpose:hover:not([aria-disabled="true"]) { background: none; }

@@ -5,9 +5,9 @@
 use crate::samples::{Sample, json, write};
 use studio_core::{FactFile, Facts, Studio, SummaryRequest, TurnFile};
 use studio_understanding::{
-    Answered, Arm, CardStore, Choice, DesignLine, Line, LineKind, OpenItem, OpenKind, Quiz,
-    QuizTap, RiskLevel, RiskView, Row, SessionCards, StoredSummary, Surface, Tap, TurnSummary,
-    hunk_view,
+    Answered, Arm, CardStore, Choice, DesignLine, Line, LineKind, OpenItem, OpenKind, PromptFrom,
+    Quiz, QuizTap, ReplyPrompt, RiskLevel, RiskView, Row, SessionCards, StoredSummary, Surface,
+    Tap, TurnSummary, hunk_view,
 };
 
 const SESSION: &str = "5b9e3d71-0c2a-4f8e-b6d4-8a1c3e5f7092";
@@ -53,7 +53,8 @@ fn taps() -> Vec<QuizTap> {
         .collect()
 }
 
-/// A turn's summary with its request, facts and Quiz, and one stored before the Headline and lines.
+/// A turn's summary with its request, facts, Quiz, lists and reply prompts, and one stored before the Headline and
+/// lines.
 fn summaries(checks: &Studio) -> [StoredSummary; 2] {
     let check = (checks.sessions().iter())
         .flat_map(|s| &s.turns)
@@ -104,6 +105,20 @@ fn summaries(checks: &Studio) -> [StoredSummary; 2] {
                 })
                 .collect(),
             quiz: Some(quiz()),
+            next: Some(vec!["Choose where the box goes".into()]),
+            did: Some(vec!["Agent says: Fixed the reader".into()]),
+            prompts: Some(vec![
+                ReplyPrompt {
+                    text: "Merge it now".into(),
+                    from: PromptFrom::Agent,
+                    quote: "Shall I merge it now?".into(),
+                },
+                ReplyPrompt {
+                    text: "Write the docs".into(),
+                    from: PromptFrom::Suggested,
+                    quote: String::new(),
+                },
+            ]),
         },
         added_at: AT,
         taps: taps(),
@@ -117,6 +132,9 @@ fn summaries(checks: &Studio) -> [StoredSummary; 2] {
             headline: None,
             lines: Vec::new(),
             quiz: None,
+            next: None,
+            did: None,
+            prompts: None,
         },
         added_at: AT,
         taps: Vec::new(),

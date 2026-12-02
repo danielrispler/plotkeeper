@@ -13,8 +13,8 @@ use studio_core::{
     Check, CheckRun, CheckStatus, FactFile, Facts, RoundRequest, SummaryRequest, TurnFile,
 };
 use studio_understanding::{
-    CardStore, ClaudeWriter, LineKind, Risk, SummarySetup, TurnSummary, write_agent_summary,
-    write_name, write_summary,
+    CardStore, ClaudeWriter, Risk, SummarySetup, TurnSummary, write_agent_summary, write_name,
+    write_summary,
 };
 #[cfg(unix)]
 use studio_understanding::{CardWriter, RISK_TIMEOUT, RiskLevel, find_claude};
@@ -443,25 +443,6 @@ fn the_summary_input_holds_the_sessions_last_3_summaries() {
 }
 
 #[test]
-fn a_reply_with_a_null_or_missing_quiz_gives_the_summary_alone_and_logs_nothing() {
-    for reply in [
-        r#"{"headline": "Merged the lanes.", "quiz": null}"#,
-        r#"{"headline": "Rewrote the parser."}"#,
-    ] {
-        let dir = tempfile::tempdir().unwrap();
-        let store = summaries(dir.path());
-        let writer = recording(reply.into());
-        let mut lines = Vec::new();
-
-        let summary = write_summary(&store, &writer, &setup(), turn("s", 1), |l| lines.push(l));
-
-        assert_eq!(summary.unwrap().quiz, None, "{reply}");
-        assert_eq!(lines, Vec::<String>::new(), "{reply}");
-        assert_eq!(writer.inputs().len(), 1, "no retry: {reply}");
-    }
-}
-
-#[test]
 fn a_learning_section_stored_before_the_quiz_reads_as_a_quiz() {
     let old = r#"{"summary": "Rewrote the parser.", "learning": {"idea": "A stack.", "question": {"text": "Why a stack?", "options": [{"text": "It nests.", "why": "Yes."}, {"text": "It is fast.", "why": "No."}], "key": 0}}}"#;
 
@@ -549,6 +530,15 @@ fn the_summary_and_subagent_calls_run_in_safe_mode_with_the_settings_model_effor
         );
         if system_mentions == "turn summary" {
             assert!(system.contains("keeps its bound or condition"), "{system}");
+            // The turn card's lists and reply prompts (spec #1062), one `suggested` prompt at most.
+            for field in [
+                r#""next": [string]"#,
+                r#""did": [string]"#,
+                r#""prompts": [{"text""#,
+            ] {
+                assert!(system.contains(field), "{field} in {system}");
+            }
+            assert!(system.contains("At most one suggested prompt"), "{system}");
             assert!(input.contains("Explain the parser"));
             assert!(input.contains("It keeps a bracket stack."));
         } else if system_mentions == "questions" {
@@ -784,60 +774,28 @@ fn the_writers_input_holds_the_turns_files_counts_capped_hunks_and_check_facts()
     );
 }
 
+/// One summary reply read for `request`, each field of `want` compared with the stored summary's, as JSON; a field
+/// `want` leaves out is not checked. No row asks the writer again or logs a line: only the Headline's problems do.
 #[test]
-fn typed_lines_parse_and_a_line_of_an_unknown_type_is_dropped() {
-    let lines = serde_json::json!([
-        { "kind": "why", "text": "A bracket stack keeps nesting." },
-        { "kind": "opinion", "text": "I like it." },
-        { "kind": "open", "text": "Nobody looked at it in a real window." },
-        { "kind": "ask", "text": "Merge it?" },
-    ]);
-
-    let (summary, _) = written_by(turn("s", 1), &[reply("Rewrote the parser.", lines)]);
-
-    assert_eq!(summary.headline.as_deref(), Some("Rewrote the parser."));
-    let kinds: Vec<LineKind> = summary.lines.iter().map(|l| l.kind).collect();
-    assert_eq!(kinds, [LineKind::Why, LineKind::Open, LineKind::Ask]);
-    assert_eq!(
-        summary.summary,
-        "Rewrote the parser.\nA bracket stack keeps nesting.\nNobody looked at it in a real window.\nMerge it?"
-    );
-}
-
-#[test]
-fn a_fix_with_no_passed_check_is_the_agents_claim_and_one_with_a_passed_check_is_not() {
-    let said = |checks: Vec<Check>| {
-        let request = with_facts(checks);
-        written_by(
-            request,
-            &[reply("Fixed the overlay", serde_json::json!([]))],
-        )
-        .0
-        .headline
+#[allow(
+    clippy::too_many_lines,
+    reason = "one row per reply, written out in one place"
+)]
+fn a_summary_reply_reads_into_its_headline_body_and_lists() {
+    use serde_json::{Value, json};
+    let passed = || with_facts(vec![check(CheckStatus::Passed, 2, 0)]);
+    // A turn whose final reply proposes moves; its first response is not the final reply.
+    let proposing = || {
+        SummaryRequest {
+        responses: vec![
+            "Reading the parser first.".into(),
+            "Rewrote the parser.\n\n**Shall I merge it now?** I can also add a test for nesting. Or I could write the docs.".into(),
+        ],
+        ..passed()
+    }
     };
-
-    assert_eq!(
-        said(vec![]).as_deref(),
-        Some("Agent says: Fixed the overlay")
-    );
-    assert_eq!(
-        said(vec![check(CheckStatus::Failed, 0, 1)]).as_deref(),
-        Some("Agent says: Fixed the overlay")
-    );
-    assert_eq!(
-        said(vec![check(CheckStatus::Ran, 0, 0)]).as_deref(),
-        Some("Agent says: Fixed the overlay")
-    );
-    assert_eq!(
-        said(vec![check(CheckStatus::Passed, 0, 0)]).as_deref(),
-        Some("Fixed the overlay")
-    );
-}
-
-#[test]
-fn a_line_with_a_number_or_id_the_turn_lacks_is_stripped_and_true_numbers_stay() {
-    let request = with_facts(vec![check(CheckStatus::Passed, 2, 0)]);
-    let texts = [
+    let long = |n: usize| vec!["word"; n].join(" ");
+    let numbers = [
         "Made 12 changes.",                // an invented count
         "Cut the cost by 40%.",            // a percentage
         "Closes #123.",                    // an issue id
@@ -849,16 +807,206 @@ fn a_line_with_a_number_or_id_the_turn_lacks_is_stripped_and_true_numbers_stay()
         "Edited src/parser2.rs.",          // digits in a known path
         "Edited src/parser3.rs.",          // digits in an unknown path
     ];
-    let kept: Vec<&str> = texts
-        .into_iter()
-        .filter(|text| {
-            let lines = serde_json::json!([{ "kind": "why", "text": text }]);
-            let (summary, _) = written_by(request.clone(), &[reply("Widened the parser.", lines)]);
-            !summary.lines.is_empty()
-        })
-        .collect();
-
-    assert_eq!(kept, [texts[4], texts[5], texts[6], texts[7], texts[8]]);
+    let why = |texts: &[&str]| {
+        let lines: Vec<Value> = (texts.iter())
+            .map(|text| json!({ "kind": "why", "text": text }))
+            .collect();
+        Value::from(lines)
+    };
+    let fix = json!({ "headline": "Fixed the overlay", "quiz": null });
+    let cases: Vec<(&str, SummaryRequest, Value, Value)> = vec![
+        (
+            "typed lines parse and a line of an unknown type is dropped",
+            passed(),
+            json!({ "headline": "Rewrote the parser.", "lines": [
+                { "kind": "why", "text": "A bracket stack keeps nesting." },
+                { "kind": "opinion", "text": "I like it." },
+                { "kind": "open", "text": "Nobody looked at it in a real window." },
+                { "kind": "ask", "text": "Merge it?" },
+            ] }),
+            json!({
+                "headline": "Rewrote the parser.",
+                "lines": [
+                    { "kind": "why", "text": "A bracket stack keeps nesting." },
+                    { "kind": "open", "text": "Nobody looked at it in a real window." },
+                    { "kind": "ask", "text": "Merge it?" },
+                ],
+                "summary": "Rewrote the parser.\nA bracket stack keeps nesting.\nNobody looked at it in a real window.\nMerge it?",
+            }),
+        ),
+        (
+            "a fix with no check is the agent's claim",
+            with_facts(vec![]),
+            fix.clone(),
+            json!({ "headline": "Agent says: Fixed the overlay" }),
+        ),
+        (
+            "a fix with a failed check is the agent's claim",
+            with_facts(vec![check(CheckStatus::Failed, 0, 1)]),
+            fix.clone(),
+            json!({ "headline": "Agent says: Fixed the overlay" }),
+        ),
+        (
+            "a fix with a check that only ran is the agent's claim",
+            with_facts(vec![check(CheckStatus::Ran, 0, 0)]),
+            fix.clone(),
+            json!({ "headline": "Agent says: Fixed the overlay" }),
+        ),
+        (
+            "a fix with a passed check is not",
+            with_facts(vec![check(CheckStatus::Passed, 0, 0)]),
+            fix.clone(),
+            json!({ "headline": "Fixed the overlay" }),
+        ),
+        (
+            "a line with a number or id the turn lacks is dropped",
+            passed(),
+            json!({ "headline": "Widened the parser.", "lines": why(&[
+                numbers[0], numbers[1], numbers[2], numbers[3], numbers[9],
+            ]) }),
+            json!({ "lines": [] }),
+        ),
+        (
+            "a line with numbers the turn holds stays",
+            passed(),
+            json!({ "headline": "Widened the parser.", "lines": why(&numbers[5..=7]) }),
+            json!({ "lines": why(&numbers[5..=7]) }),
+        ),
+        (
+            "a line with number words or a known path with digits stays",
+            passed(),
+            json!({ "headline": "Widened the parser.", "lines": why(&[numbers[4], numbers[8]]) }),
+            json!({ "lines": why(&[numbers[4], numbers[8]]) }),
+        ),
+        (
+            "a null quiz gives the summary alone",
+            passed(),
+            json!({ "headline": "Merged the lanes.", "quiz": null }),
+            json!({ "headline": "Merged the lanes.", "quiz": null }),
+        ),
+        (
+            "a reply with only a headline gives the summary alone",
+            passed(),
+            json!({ "headline": "Rewrote the parser." }),
+            json!({
+                "headline": "Rewrote the parser.", "lines": [], "quiz": null,
+                "next": null, "did": null, "prompts": null,
+            }),
+        ),
+        (
+            "what's next and what was done parse, at most 3 each",
+            passed(),
+            json!({
+                "headline": "Rewrote the parser.",
+                "next": ["Choose where the box goes", "Merge the branch", "Read the docs", "Rest"],
+                "did": ["Rewrote the parser", "Kept a bracket stack", "Wrote a note", "Slept"],
+            }),
+            json!({
+                "next": ["Choose where the box goes", "Merge the branch", "Read the docs"],
+                "did": ["Rewrote the parser", "Kept a bracket stack", "Wrote a note"],
+                "prompts": null,
+            }),
+        ),
+        (
+            "an item over its word limit is dropped, not cut",
+            proposing(),
+            json!({
+                "headline": "Rewrote the parser.",
+                "next": [&long(15), "Merge the branch", &long(14)],
+                "did": [&long(15), "Rewrote the parser"],
+                "prompts": [
+                    { "text": long(13), "from": "suggested", "quote": "" },
+                    { "text": long(12), "from": "agent", "quote": "Shall I merge it now?" },
+                ],
+            }),
+            json!({
+                "next": ["Merge the branch", long(14)],
+                "did": ["Rewrote the parser"],
+                "prompts": [{ "text": long(12), "from": "agent", "quote": "Shall I merge it now?" }],
+            }),
+        ),
+        (
+            "an item with a number the turn lacks is dropped",
+            passed(),
+            json!({
+                "headline": "Widened the parser.",
+                "next": ["Review the 12 changes", "Merge the branch"],
+                "did": [numbers[5], numbers[0]],
+                "prompts": [{ "text": "Close #123", "from": "suggested", "quote": "" }],
+            }),
+            json!({ "next": ["Merge the branch"], "did": [numbers[5]], "prompts": null }),
+        ),
+        (
+            "a list whose every item is dropped is no list, not an empty one",
+            passed(),
+            json!({
+                "headline": "Widened the parser.",
+                "next": ["Review the 12 changes", &long(15)],
+                "did": [numbers[0], ""],
+                "prompts": [{ "text": "Close #123", "from": "suggested", "quote": "" }],
+            }),
+            json!({ "next": null, "did": null, "prompts": null }),
+        ),
+        (
+            "an agent prompt is kept when its quote is in the final reply",
+            proposing(),
+            json!({ "headline": "Rewrote the parser.", "prompts": [
+                { "text": "Merge it now", "from": "agent", "quote": "Shall I merge it now?" },
+                { "text": "Delete the parser", "from": "agent", "quote": "Shall I delete the parser?" },
+                { "text": "Read the parser", "from": "agent", "quote": "Reading the parser first." },
+                { "text": "Add a test", "from": "agent", "quote": "" },
+                { "text": "Add a test", "from": "nobody", "quote": "" },
+            ] }),
+            json!({ "prompts": [
+                { "text": "Merge it now", "from": "agent", "quote": "Shall I merge it now?" },
+            ] }),
+        ),
+        (
+            "a third agent prompt and a second suggested one are dropped; a suggested one has no quote",
+            proposing(),
+            json!({ "headline": "Rewrote the parser.", "prompts": [
+                { "text": "Write the docs", "from": "suggested", "quote": "Or I could write the docs." },
+                { "text": "Merge it now", "from": "agent", "quote": "Shall I merge it now?" },
+                { "text": "Ship it too", "from": "suggested", "quote": "" },
+                { "text": "Add a nesting test", "from": "agent", "quote": "I can also add a test for nesting." },
+                { "text": "Write the docs", "from": "agent", "quote": "Or I could write the docs." },
+            ] }),
+            json!({ "prompts": [
+                { "text": "Write the docs", "from": "suggested", "quote": "" },
+                { "text": "Merge it now", "from": "agent", "quote": "Shall I merge it now?" },
+                { "text": "Add a nesting test", "from": "agent", "quote": "I can also add a test for nesting." },
+            ] }),
+        ),
+        (
+            "a claim of a fix that no passed check backs is what the agent says",
+            with_facts(vec![]),
+            json!({
+                "headline": "Rewrote the parser.",
+                "did": ["Fixed the overlay", "Rewrote the parser"],
+                "next": [], "prompts": [],
+            }),
+            json!({
+                "did": ["Agent says: Fixed the overlay", "Rewrote the parser"],
+                "next": [], "prompts": [],
+            }),
+        ),
+    ];
+    for (name, request, reply, want) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        let store = summaries(dir.path());
+        let writer = Scripted {
+            summarize: Answer::replies([reply.to_string()]),
+            ..Scripted::bare()
+        };
+        let mut log = Vec::new();
+        let summary = write_summary(&store, &writer, &setup(), request, |l| log.push(l));
+        let got = serde_json::to_value(summary.expect(name)).unwrap();
+        for (field, want) in want.as_object().unwrap() {
+            assert_eq!(&got[field], want, "{name}: {field}");
+        }
+        assert_eq!(writer.inputs().len(), 1, "{name}: no retry");
+        assert_eq!(log, Vec::<String>::new(), "{name}");
+    }
 }
 
 #[test]
