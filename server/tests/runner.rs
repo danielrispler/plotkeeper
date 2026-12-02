@@ -127,6 +127,8 @@ impl Bench {
             folder: self.runner.new_folder().unwrap(),
             prompt: script.into(),
             limits: Limits::of(Kind::BackLaw),
+            units: None,
+            subject: None,
         }
     }
 
@@ -714,34 +716,125 @@ fn a_kind_with_no_shell_reads_and_writes_only_where_it_may() {
 
 #[test]
 fn a_run_ends_with_its_result_cost_and_exit_and_appends_a_record() {
+    // (units, subject, the result's `modelUsage`, the record's units, model and subject). The model is the one that cost the
+    // most; a run that gives none of them records none (#1060).
+    let rows = [
+        (None, None, None, None, None, None),
+        (
+            Some(4),
+            Some("draft-1"),
+            Some(r#"{"claude-haiku-5":{"costUSD":0.02},"claude-sonnet-5-5":{"costUSD":0.4}}"#),
+            Some(4),
+            Some("claude-sonnet-5-5"),
+            Some("draft-1"),
+        ),
+        (
+            None,
+            Some("7@abc"),
+            Some(r#"{"claude-opus-5-5":{"inputTokens":3}}"#),
+            None,
+            Some("claude-opus-5-5"),
+            Some("7@abc"),
+        ),
+    ];
+    for (units, subject, usage, want_units, want_model, want_subject) in rows {
+        let bench = bench();
+        let usage = usage.map_or(String::new(), |usage| format!(r#","modelUsage":{usage}"#));
+        let script = says(&format!(
+            r#"{{"type":"result","subtype":"success","is_error":false,"result":"The law is backed.","total_cost_usd":0.42,"permission_denials":[]{usage}}}"#
+        ));
+        let id = bench
+            .runner
+            .submit(Request {
+                units,
+                subject: subject.map(str::to_string),
+                ..bench.request(PROJECT, &script)
+            })
+            .unwrap();
+        bench.until(ended(&id));
+        let outcome = bench.runner.outcome(&id).unwrap();
+        assert_eq!(outcome.end, End::Done);
+        assert_eq!(outcome.result, "The law is backed.");
+        assert_eq!(outcome.cost, Some(0.42));
+        assert_eq!(outcome.exit, Some(0));
+        assert!(outcome.denials.is_empty());
+        // A clean success offers no prompt to copy; its row carries its cost, in API price while no plan is set.
+        let view = bench.runner.runs(PROJECT).runs.remove(0);
+        assert_eq!((view.outcome, view.prompt), (Some(End::Done), None));
+        assert_eq!(
+            view.cost.map(|cost| cost.text).as_deref(),
+            Some("$0.42 API price")
+        );
+
+        let records = bench.records();
+        assert_eq!(records.len(), 1);
+        let record = &records[0];
+        assert_eq!(record["id"], id.as_str());
+        assert_eq!(record["kind"], "back-law");
+        assert_eq!(record["project"], PROJECT);
+        assert_eq!(record["outcome"], "done");
+        assert_eq!(record["denials"], serde_json::json!([]));
+        assert_eq!(record["cost"], 0.42);
+        assert!(
+            record["duration_ms"].is_u64() && record["at"].is_u64(),
+            "{record}"
+        );
+        assert_eq!(record["units"].as_u64(), want_units, "{record}");
+        assert_eq!(record["model"].as_str(), want_model, "{record}");
+        assert_eq!(record["subject"].as_str(), want_subject, "{record}");
+        // A field the run has none of is left out, so a line reads as the build before wrote it.
+        for field in ["units", "model", "subject"] {
+            assert_eq!(
+                record.get(field).is_some(),
+                !record[field].is_null(),
+                "{record}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_runs_total_is_the_last_7_days_of_every_project_old_lines_and_dismissed_runs_included() {
     let bench = bench();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    // Lines a build before #1060 wrote, with no units, model or subject: another project's run of yesterday, a run of 8 days
+    // ago, and a cancelled run that recorded no cost.
+    let line = |at: u64, project: &str, outcome: &str, cost: &str| {
+        format!(
+            r#"{{"at":{at},"cost":{cost},"denials":[],"duration_ms":5,"id":"r{at}","kind":"first-map","outcome":"{outcome}","project":"{project}"}}"#
+        )
+    };
+    let old = [
+        line(now - 86_400, "/p/other", "done", "0.3"),
+        line(now - 8 * 86_400, PROJECT, "done", "5.0"),
+        line(now - 60, PROJECT, "cancelled", "null"),
+    ];
+    fs::write(
+        bench.dir.path().join("data/background-runs.jsonl"),
+        old.join("\n") + "\n",
+    )
+    .unwrap();
+    let total = || bench.runner.runs(PROJECT).total.map(|total| total.text);
+    // With no run listed, the total still says what the week spent.
+    assert!(bench.runner.runs(PROJECT).runs.is_empty());
+    assert_eq!(total().as_deref(), Some("$0.30 API price"));
+    // A run that ends and is dismissed still counts.
     let id = bench.run(&says(
-        r#"{"type":"result","subtype":"success","is_error":false,"result":"The law is backed.","total_cost_usd":0.42,"permission_denials":[]}"#,
+        r#"{"type":"result","subtype":"success","is_error":false,"result":"Done.","total_cost_usd":0.42}"#,
     ));
     bench.until(ended(&id));
-    let outcome = bench.runner.outcome(&id).unwrap();
-    assert_eq!(outcome.end, End::Done);
-    assert_eq!(outcome.result, "The law is backed.");
-    assert_eq!(outcome.cost, Some(0.42));
-    assert_eq!(outcome.exit, Some(0));
-    assert!(outcome.denials.is_empty());
-    // A clean success offers no prompt to copy.
-    let view = bench.runner.runs(PROJECT).runs.remove(0);
-    assert_eq!((view.outcome, view.prompt), (Some(End::Done), None));
-
-    let records = bench.records();
-    assert_eq!(records.len(), 1);
-    let record = &records[0];
-    assert_eq!(record["id"], id.as_str());
-    assert_eq!(record["kind"], "back-law");
-    assert_eq!(record["project"], PROJECT);
-    assert_eq!(record["outcome"], "done");
-    assert_eq!(record["denials"], serde_json::json!([]));
-    assert_eq!(record["cost"], 0.42);
-    assert!(
-        record["duration_ms"].is_u64() && record["at"].is_u64(),
-        "{record}"
+    bench.runner.cancel(&id).unwrap();
+    assert!(bench.runner.runs(PROJECT).runs.is_empty());
+    assert_eq!(total().as_deref(), Some("$0.72 API price"));
+    // The plan `settings.json` names turns it into its unit: dollars for an API key.
+    settings(
+        bench.dir.path(),
+        r#"{ "checks": { "/p/app": ["cargo test"] }, "plan": { "kind": "api", "confirmed": true } }"#,
     );
+    assert_eq!(total().as_deref(), Some("$0.72"));
 }
 
 #[test]
@@ -808,6 +901,8 @@ fn a_run_that_cannot_start_is_refused_with_the_prompt_to_copy() {
             folder: folder.clone(),
             prompt: "Back the law".into(),
             limits: Limits::of(Kind::BackLaw),
+            units: None,
+            subject: None,
         })
         .unwrap_err();
     assert!(
@@ -832,6 +927,8 @@ fn a_run_that_cannot_start_is_refused_with_the_prompt_to_copy() {
             folder: runner.new_folder().unwrap(),
             prompt: "Back the law".into(),
             limits: Limits::of(Kind::BackLaw),
+            units: None,
+            subject: None,
         })
         .unwrap_err();
     assert!(refused.line.contains("codex"), "{}", refused.line);
@@ -1212,6 +1309,8 @@ fn a_restart_mid_batch_finds_every_run_of_it_and_leaves_no_slot_held() {
         folder: runner.new_folder().unwrap(),
         prompt: script.into(),
         limits: Limits::of(Kind::BackLaw),
+        units: None,
+        subject: None,
     };
     let batch = runner
         .submit_batch(vec![
@@ -1267,6 +1366,8 @@ fn request_in(runner: &Runner, script: &str) -> Request {
         folder: runner.new_folder().unwrap(),
         prompt: script.into(),
         limits: Limits::of(Kind::BackLaw),
+        units: None,
+        subject: None,
     }
 }
 
@@ -1349,6 +1450,8 @@ fn a_run_survives_a_restart_and_is_picked_up() {
             folder: folder.clone(),
             prompt: waits("picked up"),
             limits: Limits::of(Kind::BackLaw),
+            units: None,
+            subject: None,
         })
         .unwrap();
     let queued = runner
@@ -1358,6 +1461,8 @@ fn a_run_survives_a_restart_and_is_picked_up() {
             folder: runner.new_folder().unwrap(),
             prompt: "echo queued ran".into(),
             limits: Limits::of(Kind::BackLaw),
+            units: None,
+            subject: None,
         })
         .unwrap();
     until(&runner, &changes, |r| {
@@ -1414,6 +1519,8 @@ fn a_run_on_an_ungated_claude_code_starts_and_warns_while_queued_running_ended_a
         folder,
         prompt: prompt.into(),
         limits: Limits::of(Kind::BackLaw),
+        units: None,
+        subject: None,
     };
     let running = runner
         .submit(request(folder.clone(), &waits("ran")))
@@ -1821,6 +1928,8 @@ fn a_check_or_setup_past_the_runs_limit_leaves_no_process_behind() {
         folder: runner.new_folder().unwrap(),
         prompt: "touch ran".into(),
         limits: Limits::of(Kind::BackLaw),
+        units: None,
+        subject: None,
     };
     request.limits.timeout = Duration::from_secs(1);
     let id = runner.submit(request).unwrap();
@@ -1974,6 +2083,8 @@ fn submitting_a_runs_folder_twice_is_refused_and_leaves_the_run_alone() {
         folder: folder.clone(),
         prompt: "echo twice".into(),
         limits: Limits::of(Kind::BackLaw),
+        units: None,
+        subject: None,
     };
     assert!(bench.runner.submit(again).is_err());
     assert!(
@@ -1993,6 +2104,8 @@ fn submitting_a_runs_folder_twice_is_refused_and_leaves_the_run_alone() {
         folder: outside.clone(),
         prompt: "echo stray".into(),
         limits: Limits::of(Kind::BackLaw),
+        units: None,
+        subject: None,
     };
     assert!(bench.runner.submit(stray).is_err());
     assert!(outside.exists());
@@ -2023,6 +2136,8 @@ fn a_launcher_that_does_not_start_fails_the_run_once_and_frees_the_queue() {
                 folder: runner.new_folder().unwrap(),
                 prompt: script.into(),
                 limits: Limits::of(Kind::BackLaw),
+                units: None,
+                subject: None,
             })
             .unwrap()
     };
@@ -2064,6 +2179,8 @@ fn submit(runner: &Runner, project: &str, script: &str) -> String {
             folder: runner.new_folder().unwrap(),
             prompt: script.into(),
             limits: Limits::of(Kind::BackLaw),
+            units: None,
+            subject: None,
         })
         .unwrap()
 }
@@ -2158,6 +2275,8 @@ fn a_refusal_never_removes_a_folder_that_is_not_a_new_runs() {
         folder: beside.clone(),
         prompt: "echo no".into(),
         limits: Limits::of(Kind::BackLaw),
+        units: None,
+        subject: None,
     });
     assert!(refused.is_err());
     assert!(beside.exists() && runs.exists());
@@ -2313,6 +2432,8 @@ fn every_module_that_listens_is_told_a_runs_end_once_also_at_a_pick_up_and_past_
             folder: folder.clone(),
             prompt: "echo done".into(),
             limits: Limits::of(Kind::BackLaw),
+            units: None,
+            subject: None,
         })
         .unwrap();
     let end = told.recv_timeout(Duration::from_secs(30)).unwrap();
@@ -2337,6 +2458,8 @@ fn every_module_that_listens_is_told_a_runs_end_once_also_at_a_pick_up_and_past_
             folder: runner.new_folder().unwrap(),
             prompt: "echo batch".into(),
             limits: Limits::of(Kind::BackLaw),
+            units: None,
+            subject: None,
         }])
         .unwrap();
     let later = submit(&runner, PROJECT, "echo later");
@@ -2356,6 +2479,8 @@ fn every_module_that_listens_is_told_a_runs_end_once_also_at_a_pick_up_and_past_
             folder: waiting.clone(),
             prompt: waits("later"),
             limits: Limits::of(Kind::BackLaw),
+            units: None,
+            subject: None,
         })
         .unwrap();
     drop((runner, told, other));

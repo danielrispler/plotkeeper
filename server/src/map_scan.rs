@@ -29,6 +29,8 @@ pub struct MapScan {
     pub splits: BTreeMap<String, Vec<String>>,
     /// The zones the edit removed because fewer than two parts were left in them (#855); none for the scan.
     pub dissolved: Vec<Dissolved>,
+    /// What Draft the map is estimated to cost for the skeleton's parts, its reviewers and redrafts included (`run_cost.rs`).
+    pub estimate: Option<crate::run_cost::Figure>,
 }
 
 /// A zone an edit removed (`MapScan.dissolved` in `ui/types.ts`): its name, and how many parts were left in it, one or none.
@@ -60,10 +62,28 @@ pub enum Edit {
 }
 
 /// `map_scan_edit`: the skeleton `map` the page holds with `edit` made, and the scan screen for it, its lines computed again.
-pub fn map_scan_edit(project: String, map: String, edit: Edit) -> Result<MapScan, String> {
+pub fn map_scan_edit(
+    runner: &crate::runner::Runner,
+    project: String,
+    map: String,
+    edit: Edit,
+) -> Result<MapScan, String> {
     let shell = std::env::var_os("SHELL").unwrap_or_else(|| "/bin/sh".into());
     let claude = studio_understanding::find(shell.as_ref(), "claude").is_some();
-    edit_of(Path::new(&project), &map, edit, claude)
+    edit_of(Path::new(&project), &map, edit, claude).map(|scan| estimated(runner, scan))
+}
+
+/// `scan` with Draft the map's estimate for its parts.
+fn estimated(runner: &crate::runner::Runner, scan: MapScan) -> MapScan {
+    let parts = u32::try_from(scan.files.len()).unwrap_or(u32::MAX);
+    MapScan {
+        estimate: Some(
+            runner
+                .costs()
+                .estimate(crate::runner::Kind::FirstMap, parts),
+        ),
+        ..scan
+    }
 }
 
 /// The skeleton `map` of the main checkout of `repo` with `edit` made, and its scan screen. The parts' paths stay apart (none inside
@@ -522,10 +542,10 @@ fn split_of(map: &Value, id: &str, files: &[String]) -> Option<(Vec<String>, Vec
 }
 
 /// `map_scan`: the scan of `project`'s main checkout, and whether the runner would find `claude`.
-pub fn map_scan(project: String) -> Result<MapScan, String> {
+pub fn map_scan(runner: &crate::runner::Runner, project: String) -> Result<MapScan, String> {
     let shell = std::env::var_os("SHELL").unwrap_or_else(|| "/bin/sh".into());
     let claude = studio_understanding::find(shell.as_ref(), "claude").is_some();
-    scan_of(Path::new(&project), claude)
+    scan_of(Path::new(&project), claude).map(|scan| estimated(runner, scan))
 }
 
 /// The scan of the main checkout of `repo`, with `claude` as found: the skeleton gets the edges `check_text` computes on it as
@@ -615,6 +635,7 @@ fn screen_of(
         splits,
         map: map.to_string(),
         dissolved: Vec::new(),
+        estimate: None,
     }
 }
 

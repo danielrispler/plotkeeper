@@ -86,7 +86,7 @@ git add tests/add.test.mjs system-map.json
 "#
 );
 const PLANT: &str = "echo 'export const add = (a, b) => a - b;' > src/add.mjs\n";
-const DONE: &str = r#"echo '{"type":"result","subtype":"success","is_error":false,"result":"Backed.","permission_denials":[]}'"#;
+const DONE: &str = r#"echo '{"type":"result","subtype":"success","is_error":false,"result":"Backed.","permission_denials":[],"total_cost_usd":0.3}'"#;
 
 struct Bench {
     /// Daniel's repository, a clone of `origin` on a branch of his own.
@@ -344,6 +344,13 @@ fn a_well_formed_run_is_proven_and_stored_and_the_repository_is_untouched() {
         .join(format!("{id}.json"));
     assert!(stored.exists());
     assert!(!bench.work(&id).exists(), "the clone is removed");
+    // The patch carries its run's cost, read from the run's record and never kept in the patch's file (#1060).
+    assert_eq!(
+        patch.cost.map(|cost| cost.text).as_deref(),
+        Some("$0.30 API price")
+    );
+    let kept = fs::read_to_string(&stored).unwrap();
+    assert!(!kept.contains("cost"), "{kept}");
     // Daniel's repository: its branches, its git data and its files, byte for byte.
     assert_eq!(snapshot(&bench.repo), before);
     assert_eq!(git(&bench.repo, &["branch", "--show-current"]), "mine");

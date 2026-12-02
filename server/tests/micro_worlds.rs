@@ -36,6 +36,9 @@ fn writes(page: &str) -> String {
     format!("printf '%s' '{quoted}' > .micro-world/template.html")
 }
 
+/// The harness's result, costing $0.20.
+const COSTS: &str = r#"echo '{"type":"result","subtype":"success","is_error":false,"result":"Built.","total_cost_usd":0.2}'"#;
+
 const GOOD: &str = "<!doctype html><title>World</title><p>the turn's journey</p>";
 const BAD: &str = "<!doctype html><p>VERIFY-FAIL</p>";
 
@@ -310,8 +313,9 @@ fn the_api_serves_only_a_stored_checked_page() {
 #[test]
 fn a_failing_page_is_rewritten_once_with_what_failed() {
     // The first run writes a failing page; the rewrite, which finds it and is told what failed, writes a good one.
+    // Each run costs $0.20.
     let script = format!(
-        "if [ -e .micro-world/template.html ] && printf '%s' \"$PROMPT\" | grep -q 'no horizontal overflow'; then {}; else {}; fi",
+        "if [ -e .micro-world/template.html ] && printf '%s' \"$PROMPT\" | grep -q 'no horizontal overflow'; then {}; else {}; fi; {COSTS}",
         writes(GOOD),
         writes(BAD)
     );
@@ -324,6 +328,13 @@ fn a_failing_page_is_rewritten_once_with_what_failed() {
         2,
         "one run and one rewrite"
     );
+    // The world's row carries what the run and its rewrite cost together, and Explore this its estimate (#1060).
+    assert_eq!(
+        view.cost.map(|cost| cost.text).as_deref(),
+        Some("$0.40 API price")
+    );
+    let state = bench.worlds.state(&bench.project(), Some(&bench.head()));
+    assert!(state.estimate.is_some(), "{state:?}");
 }
 
 #[test]

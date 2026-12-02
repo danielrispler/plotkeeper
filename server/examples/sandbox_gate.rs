@@ -873,6 +873,8 @@ fn main() -> Result<(), String> {
                     folder: work.clone(),
                     prompt: p.prompt.clone(),
                     limits: Limits::of(p.kind),
+                    units: None,
+                    subject: None,
                 })
                 .map_err(|r| format!("{}: refused: {}", p.name, r.line))?;
             eprintln!("started {} as {id}", p.name);

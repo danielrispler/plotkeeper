@@ -321,6 +321,9 @@ pub struct View {
     pub line: Option<String>,
     /// The prompt to copy, once it failed.
     pub prompt: Option<String>,
+    /// What the runs that built it at its commit cost together, a rewrite and a failed try included, found by its key and commit on
+    /// their records; none while none recorded a cost.
+    pub cost: Option<crate::run_cost::Figure>,
 }
 
 /// A project's micro-worlds on the map, and whether a run can build one (`microWorlds.dshVisual` is set).
@@ -328,6 +331,8 @@ pub struct View {
 pub struct WorldsState {
     pub on: bool,
     pub worlds: BTreeMap<String, View>,
+    /// What "Explore this", Rebuild or Try again is estimated to cost.
+    pub estimate: Option<crate::run_cost::Figure>,
 }
 
 /// What "Explore this" did: started a run, or gave the prompt to copy and why.
@@ -346,6 +351,12 @@ pub struct MicroWorlds {
     settings: PathBuf,
     runner: Weak<Runner>,
     me: Weak<MicroWorlds>,
+}
+
+/// The subject a world's runs record (`runner.rs`, [`Request`]): its key and the commit they build at, so a rebuild at a new commit
+/// counts apart.
+fn subject(record: &Record) -> String {
+    format!("{}@{}", record.key, record.commit)
 }
 
 fn hex(text: &str) -> String {
@@ -485,6 +496,8 @@ impl MicroWorlds {
                     folder: folder.clone(),
                     prompt: run_prompt(&topic, failure),
                     limits: Limits::of(Kind::MicroWorld),
+                    units: None,
+                    subject: Some(subject(&record)),
                 })
                 .map_err(|refusal| refusal.line)?;
             Ok::<_, String>((id, folder))
@@ -637,6 +650,7 @@ impl MicroWorlds {
 
     /// `project`'s micro-worlds as the map shows them, out of date against `current`, the map's commit now.
     pub fn state(&self, project: &str, current: Option<&str>) -> WorldsState {
+        let costs = self.runner.upgrade().map(|runner| runner.costs());
         let worlds = self.store.records(project).into_iter().map(|record| {
             let page = self.page_file(project, &record.key).exists();
             let stale = page
@@ -652,12 +666,16 @@ impl MicroWorlds {
                 stale,
                 line: record.why.clone(),
                 prompt: (record.phase == Phase::Failed).then(|| record.prompt.clone()),
+                cost: costs
+                    .as_ref()
+                    .and_then(|costs| costs.spent(Kind::MicroWorld, project, &subject(&record))),
             };
             (record.key, view)
         });
         WorldsState {
             on: self.scripts().is_some(),
             worlds: worlds.collect(),
+            estimate: costs.map(|costs| costs.estimate(Kind::MicroWorld, 1)),
         }
     }
 

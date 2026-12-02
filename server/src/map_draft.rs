@@ -217,6 +217,8 @@ pub struct GroupView {
     pub redraft: bool,
     /// A redraft set aside: it failed, or the person undid it.
     pub undone: bool,
+    /// What Retry is estimated to cost, for a group that failed; none for any other.
+    pub estimate: Option<crate::run_cost::Figure>,
 }
 
 /// A part whose redraft its reviewer supported: its purpose before, and why it was flagged.
@@ -255,6 +257,9 @@ pub struct MapDraftView {
     /// Why Open a draft PR is muted once Accept unlocks: `gh` is missing or not logged in. None while Accept is locked, or when it is
     /// not muted.
     pub pr_muted: Option<String>,
+    /// What the draft's runs cost together, writers, reviewers, redrafts and retries, found by the draft's id on their records once
+    /// they are dismissed; none while none recorded a cost.
+    pub cost: Option<crate::run_cost::Figure>,
 }
 
 /// One row of Apply (`map_draft_place`): `files` in no part, given to the part `part`, or kept off the map when it is none.
@@ -464,15 +469,20 @@ impl MapDrafts {
         let groups = group_parts(&sized);
         let ignored = ignored_of(&map);
         let mut requests = Vec::new();
+        // The draft's id, which its runs' records keep: its batch's, the first run's id ([`Runner::submit_batch`]).
+        let mut id = None;
         for parts in &groups {
             let folder = runner.new_folder()?;
             fill(root, &head, &folder, &skeleton)?;
+            let id = id.get_or_insert_with(|| run_id(&folder)).clone();
             requests.push(Request {
                 kind: Kind::FirstMap,
                 project: main.clone(),
                 folder,
                 prompt: writer_prompt(parts, &ignored, None),
                 limits: Limits::of(Kind::FirstMap),
+                units: units_of(parts),
+                subject: id,
             });
         }
         let ids = runner
@@ -538,6 +548,7 @@ impl MapDrafts {
 
     fn read_view(&self, main: &str) -> Option<MapDraftView> {
         let draft = self.read(main)?;
+        let costs = self.runner().ok().map(|runner| runner.costs());
         let (map, verdicts) = shown_map(&draft)?;
         // A list git cannot give leaves none loose here; Accept's own check still refuses the map.
         let loose = skeleton_of(&draft.skeleton)
@@ -561,6 +572,17 @@ impl MapDrafts {
                     why: group.why.clone(),
                     redraft: group.redraft,
                     undone: group.undone,
+                    estimate: costs
+                        .as_ref()
+                        .filter(|_| {
+                            matches!(
+                                group.state,
+                                GroupState::WriterFailed | GroupState::ReviewerFailed
+                            )
+                        })
+                        .map(|costs| {
+                            costs.estimate(Kind::FirstMap, units_of(&group.parts).unwrap_or(1))
+                        }),
                 })
                 .collect(),
             verdicts,
@@ -578,6 +600,9 @@ impl MapDrafts {
                 .display()
                 .to_string(),
             pr_muted: None,
+            cost: costs
+                .zip(draft.batch.as_deref())
+                .and_then(|(costs, id)| costs.spent(Kind::FirstMap, main, id)),
         })
     }
 
@@ -596,6 +621,7 @@ impl MapDrafts {
                     result: String::new(),
                     denials: Vec::new(),
                     cost: None,
+                    model: None,
                     exit: None,
                 },
                 true,
@@ -709,6 +735,8 @@ impl MapDrafts {
                     folder,
                     prompt: map_review::prompt(&items, Wording::DRAFT),
                     limits: Limits::of(Kind::FirstMap),
+                    units: units_of(&draft.groups[at].parts),
+                    subject: draft.batch.clone(),
                 },
             )
         })();
@@ -787,6 +815,8 @@ impl MapDrafts {
                 folder,
                 prompt,
                 limits: Limits::of(Kind::FirstMap),
+                units: units_of(&group.parts),
+                subject: draft.batch.clone(),
             },
         )
     }
@@ -1459,6 +1489,17 @@ fn unwritten_why(group: &Group) -> Option<String> {
         many => format!("zones {}", many.join(", ")),
     };
     Some(format!("The writer left {named} unwritten: retry it"))
+}
+
+/// The id of the run whose working folder is `folder`, as [`Runner::new_folder`] names it: `<runs>/<id>/work`.
+fn run_id(folder: &Path) -> Option<String> {
+    let dir = folder.parent()?;
+    Some(dir.file_name()?.to_string_lossy().into_owned())
+}
+
+/// The units a group's run records: its parts, none for the zone group's.
+fn units_of(parts: &[String]) -> Option<u32> {
+    u32::try_from(parts.len()).ok().filter(|n| *n > 0)
 }
 
 /// Fails `group` at `state` with `why`. A redraft that fails is set aside: the part's text stands as it was, and Accept does not

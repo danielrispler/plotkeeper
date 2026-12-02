@@ -458,6 +458,22 @@ pub fn run_settings_in(text: &str, project: &str) -> RunSettings {
     }
 }
 
+/// The plan run cost's figures are turned into (spec #1056, "The plan"): `settings.json`'s `plan`, whose `confirmed` says Daniel
+/// confirmed or picked it rather than detection guessing it.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+pub struct Plan {
+    pub kind: crate::run_cost::PlanKind,
+    #[serde(default)]
+    pub confirmed: bool,
+}
+
+/// `plan` in `settings.json`'s `text`: unknown and not confirmed when it is unset or malformed, as the page reports it
+/// (`ui/settings.ts`).
+pub fn plan_in(text: &str) -> Plan {
+    let json: serde_json::Value = serde_json::from_str(&plain_json(text)).unwrap_or_default();
+    serde_json::from_value(json["plan"].clone()).unwrap_or_default()
+}
+
 /// `microWorlds.dshVisual` in `settings.json`'s `text`: the folder that holds dsh-visual's `build.py` and `verify.mjs`, which
 /// a micro-world's host check runs (#399), a leading `~/` read as `home`. None when it is unset, empty or not a string: then
 /// "Explore this" offers only the prompt to copy.

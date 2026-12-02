@@ -212,7 +212,7 @@ impl Bench {
     }
 
     fn answer_raw(&self, result: &str) {
-        let out = serde_json::json!({ "type": "result", "subtype": "success", "is_error": false, "result": result });
+        let out = serde_json::json!({ "type": "result", "subtype": "success", "is_error": false, "result": result, "total_cost_usd": 0.42 });
         fs::write(self.root().join("answer.json"), out.to_string()).unwrap();
     }
 
@@ -934,12 +934,31 @@ fn a_finished_reviews_run_is_dismissed_once_its_answer_is_kept() {
     let bench = bench();
     bench.author("daniel");
     bench.all_supported();
+    // On Max, a run's cost is a share of the plan's windows (#1060).
+    fs::write(
+        bench.root().join("data/settings.json"),
+        r#"{ "plan": { "kind": "max", "confirmed": true } }"#,
+    )
+    .unwrap();
     let head = bench.first_head();
     bench.reviews.brief_stored(&bench.project(), 7, &head);
     assert_eq!(bench.settled(&head).state, ReviewState::Done);
     until(&bench, "the run was never dismissed", || {
         bench.runner.runs(&bench.project()).runs.is_empty()
     });
+    // The view still finds the run's cost, by the PR and head on its record, with the day the factor was measured; and Run
+    // again's estimate, from the trial's figures with no review recorded before.
+    let view = bench.reviews.view(&bench.project(), 7, &head).unwrap();
+    let cost = view.cost.unwrap();
+    assert_eq!(
+        cost.text,
+        "about 1% of the 5-hour window, under 1% of the week"
+    );
+    assert_eq!(cost.measured.as_deref(), Some("2026-12-02"));
+    assert_eq!(
+        view.estimate.map(|e| e.text).as_deref(),
+        Some("up to about 2% of the 5-hour window, under 1% of the week")
+    );
     let folders: Vec<PathBuf> = fs::read_dir(bench.root().join("runs"))
         .unwrap()
         .map(|entry| entry.unwrap().path())

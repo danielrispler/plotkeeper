@@ -108,6 +108,8 @@ pub struct MapState {
     pub micro_worlds: crate::micro_worlds::WorldsState,
     /// The patches of the project's back a law runs: being proven, rejected, or proven and kept (`back_a_law.rs`).
     pub law_patches: Vec<crate::back_a_law::LawPatch>,
+    /// What Back a law, Back this law or Start the run is estimated to cost (`run_cost.rs`).
+    pub law_estimate: Option<crate::run_cost::Figure>,
 }
 
 /// Daniel's choices for one project, kept in the data folder: a saved `(x, y)` per part, actor or zone id, a tier per part id
@@ -324,6 +326,7 @@ fn read_from(repo: &Path, pending: impl FnOnce(&str) -> Option<PathBuf>) -> MapS
         pre_flight: None,
         micro_worlds: crate::micro_worlds::WorldsState::default(),
         law_patches: Vec::new(),
+        law_estimate: None,
     };
     let Ok(main) = studio_workbench::main_checkout(repo) else {
         state.status = Status::NotGit;
@@ -599,6 +602,7 @@ pub fn map_state(project: String, fetch: bool, app: &Arc<crate::App>) -> Result<
     state.pre_flight = crate::pre_flight::current(&project);
     state.micro_worlds = app.worlds.state(&project, state.commit.as_deref());
     state.law_patches = app.laws.patches(&project);
+    state.law_estimate = Some(app.runner.costs().estimate(crate::runner::Kind::BackLaw, 1));
     Ok(state)
 }
 

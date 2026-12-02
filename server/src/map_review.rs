@@ -378,6 +378,11 @@ fn text_of(change: &MapItem) -> Vec<ReviewItem> {
     items
 }
 
+/// The subject a review's runs record (`runner.rs`, [`Request`]): its PR and head.
+fn subject(pr: u64, head: &str) -> String {
+    format!("{pr}@{head}")
+}
+
 /// FNV-1a of `text`, in hex (`records::fnv1a`).
 pub(crate) fn hash(text: &str) -> String {
     format!("{:016x}", crate::records::fnv1a(text))
@@ -435,6 +440,11 @@ pub struct ReviewView {
     /// shows of its review only a failure, with "Run again", and the flags not decided: no "Reviewing map text…", no count and no
     /// "Review map text" (spec #687, "What the page reads").
     pub changed: bool,
+    /// What the head's review runs cost together, found by the PR and head on their records once they are dismissed; none while
+    /// none recorded a cost.
+    pub cost: Option<crate::run_cost::Figure>,
+    /// What "Review map text" or "Run again" is estimated to cost.
+    pub estimate: Option<crate::run_cost::Figure>,
 }
 
 /// A flagged still-true item (spec #687): its verdict, and its name and text as the head's map has them.
@@ -889,6 +899,8 @@ impl MapReviews {
                 folder,
                 prompt: prompt(missing, Wording::REVIEW),
                 limits: Limits::of(Kind::MapReview),
+                units: None,
+                subject: Some(subject(pr, head)),
             })
             .map_err(|refusal| refusal.line)
     }
@@ -958,6 +970,7 @@ impl MapReviews {
         if !changed && state != ReviewState::Failed && still_true.is_empty() {
             return None;
         }
+        let costs = self.runner.upgrade().map(|runner| runner.costs());
         Some(ReviewView {
             head: head.to_string(),
             state,
@@ -968,6 +981,10 @@ impl MapReviews {
             left_out,
             still_true,
             changed,
+            cost: costs
+                .as_ref()
+                .and_then(|costs| costs.spent(Kind::MapReview, project, &subject(pr, head))),
+            estimate: costs.map(|costs| costs.estimate(Kind::MapReview, 1)),
         })
     }
 
