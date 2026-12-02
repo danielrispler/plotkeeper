@@ -30,7 +30,7 @@ fn on_windows_the_event_log_lands_in_appdata_local() {
     let home = scratch("appdata-local");
     assert_eq!(
         log_the_hook_writes(&home, None),
-        home.join(r"AppData\Local\plotkeeper\events.jsonl")
+        home.join(r"AppData\Local\plotkeeper\events")
     );
 }
 
@@ -43,7 +43,7 @@ fn the_data_folder_is_plotkeeper() {
     );
     assert_eq!(
         studio_hook::event_log(Path::new("/h")),
-        Path::new("/h/Library/Application Support/plotkeeper/events.jsonl")
+        Path::new("/h/Library/Application Support/plotkeeper/events")
     );
 }
 
@@ -70,7 +70,8 @@ fn set_env(var: &str, value: Option<&str>) {
     }
 }
 
-/// The event log `plotkeeper-hook` writes on a Stop, with `home` as its `HOME` and `XDG_DATA_HOME` as given.
+/// The event log `plotkeeper-hook` writes on a Stop, with `home` as its `HOME` and `XDG_DATA_HOME` as given: the folder
+/// of the one day file it writes.
 #[cfg(any(target_os = "linux", windows))]
 fn log_the_hook_writes(home: &Path, xdg_data_home: Option<&Path>) -> std::path::PathBuf {
     let mut cmd = hook(home);
@@ -80,12 +81,21 @@ fn log_the_hook_writes(home: &Path, xdg_data_home: Option<&Path>) -> std::path::
     };
     let payload = serde_json::json!({ "hook_event_name": "Stop", "session_id": "s" });
     assert!(feed(cmd, &payload).wait().unwrap().success());
-    let logs: Vec<_> = walk(home)
-        .into_iter()
-        .filter(|p| p.ends_with("events.jsonl"))
-        .collect();
+    let logs = day_files(home);
     assert_eq!(logs.len(), 1, "{logs:?}");
-    logs[0].clone()
+    logs[0].parent().unwrap().to_owned()
+}
+
+/// The day files under `dir`: each `.jsonl` file in a folder named `events`.
+#[cfg(any(target_os = "linux", windows))]
+fn day_files(dir: &Path) -> Vec<std::path::PathBuf> {
+    let day_file = |p: &Path| {
+        p.extension().is_some_and(|e| e == "jsonl")
+            && p.parent()
+                .and_then(Path::file_name)
+                .is_some_and(|n| n == "events")
+    };
+    walk(dir).into_iter().filter(|p| day_file(p)).collect()
 }
 
 #[cfg(any(target_os = "linux", windows))]
@@ -109,7 +119,7 @@ fn on_linux_the_event_log_lands_in_the_xdg_data_folder() {
     let home = scratch("xdg-data");
     assert_eq!(
         log_the_hook_writes(&home, Some(&home.join("data"))),
-        home.join("data/plotkeeper/events.jsonl")
+        home.join("data/plotkeeper/events")
     );
 }
 
@@ -119,12 +129,12 @@ fn on_linux_without_xdg_data_home_the_event_log_lands_in_local_share() {
     let home = scratch("xdg-data-unset");
     assert_eq!(
         log_the_hook_writes(&home, None),
-        home.join(".local/share/plotkeeper/events.jsonl")
+        home.join(".local/share/plotkeeper/events")
     );
     let empty = scratch("xdg-data-empty");
     assert_eq!(
         log_the_hook_writes(&empty, Some(Path::new(""))),
-        empty.join(".local/share/plotkeeper/events.jsonl")
+        empty.join(".local/share/plotkeeper/events")
     );
 }
 
@@ -144,7 +154,7 @@ fn on_linux_the_data_folder_follows_xdg_data_home() {
     set_env("XDG_DATA_HOME", None);
     assert_eq!(
         studio_hook::event_log(Path::new("/h")),
-        Path::new("/h/.local/share/plotkeeper/events.jsonl")
+        Path::new("/h/.local/share/plotkeeper/events")
     );
 }
 
@@ -189,10 +199,8 @@ fn on_linux_a_hook_copy_writes_to_the_data_folder_it_sits_in() {
         let payload = serde_json::json!({ "hook_event_name": "Stop", "session_id": "s" });
         assert!(feed(cmd, &payload).wait().unwrap().success());
     }
-    let logs: Vec<_> = walk(&home)
-        .into_iter()
-        .filter(|p| p.ends_with("events.jsonl"))
-        .collect();
-    assert_eq!(logs, [data.join("events.jsonl")]);
+    let logs = day_files(&home);
+    assert_eq!(logs.len(), 1, "{logs:?}");
+    assert_eq!(logs[0].parent().unwrap(), data.join("events"));
     assert_eq!(fs::read_to_string(&logs[0]).unwrap().lines().count(), 2);
 }

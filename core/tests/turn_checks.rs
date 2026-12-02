@@ -182,9 +182,12 @@ fn a_workers_check_counts_in_the_turn_that_spawned_it() {
     assert_eq!(turns[1].checks, []);
 }
 
+/// A check's exit code and output tail are read through its row's position: its day file and the offset in it. A row in
+/// a day the prune deleted reads no tail and no error.
 #[test]
-fn a_checks_exit_code_and_output_tail_are_read_through_its_offset() {
-    let calls = [
+fn a_checks_exit_code_and_output_tail_are_read_through_its_position() {
+    let deleted = [vec![prompt()], passes(500, "t0", "cargo test", None)].concat();
+    let kept = [
         fails(
             1_000,
             "t1",
@@ -192,16 +195,21 @@ fn a_checks_exit_code_and_output_tail_are_read_through_its_offset() {
             "Exit code 2\nline one\nline two\nerror: it broke",
         ),
         passes(2_000, "t2", "cargo test", None),
+    ]
+    .concat();
+    let today = [
         output_of(3_000, "t3", &numbered(1, 3000)),
         // The hook's trim of that output (#1074): its last 40 lines.
         output_of(4_000, "t4", &numbered(2961, 3000)),
-    ];
-    let mut lines = vec![prompt()];
-    lines.extend(calls.concat());
-    let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
-    let log = common::temp_file(&text);
+    ]
+    .concat();
+    let (log, studio) = common::day_files(&[
+        ("2026-11-01.jsonl", &deleted),
+        ("2026-12-01.jsonl", &kept),
+        ("2026-12-02.jsonl", &today),
+    ]);
+    std::fs::remove_file(log.path().join("2026-11-01.jsonl")).unwrap();
     let log = log.path();
-    let studio = Studio::replayed(&lines);
     let ledger = &studio.session(SESSION).unwrap().ledger;
 
     let failed = check_output(ledger.row(None, "t1").unwrap(), log).unwrap();
@@ -215,6 +223,9 @@ fn a_checks_exit_code_and_output_tail_are_read_through_its_offset() {
     let trimmed = check_output(ledger.row(None, "t4").unwrap(), log).unwrap();
     assert_eq!(long.tail, trimmed.tail);
     assert!(trimmed.tail.ends_with("line 3000"), "{}", trimmed.tail);
+    let gone = check_output(ledger.row(None, "t0").unwrap(), log).unwrap();
+    assert_eq!(gone.tail, "", "a deleted day's row reads no tail");
+    assert_eq!(gone.exit_code, Some(0));
 }
 
 fn numbered(from: usize, to: usize) -> String {

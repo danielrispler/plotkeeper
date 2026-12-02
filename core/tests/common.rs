@@ -94,6 +94,20 @@ pub(crate) fn apply_looking(
 
 /// A `.jsonl` file holding `contents`, deleted when the guard is dropped: keep it for as long as the test
 /// reads it.
+/// An event log folder of the day files `files`, each a name and its lines, and a core that read them in order as the
+/// read loop does.
+pub(crate) fn day_files(files: &[(&str, &[String])]) -> (tempfile::TempDir, Studio) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut studio = Studio::default();
+    for (name, lines) in files {
+        let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
+        std::fs::write(dir.path().join(name), text).unwrap();
+        studio.next_file(name);
+        lines.iter().for_each(|l| studio.replay(l));
+    }
+    (dir, studio)
+}
+
 pub(crate) fn temp_file(contents: &str) -> tempfile::NamedTempFile {
     let mut file = tempfile::Builder::new()
         .suffix(".jsonl")

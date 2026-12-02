@@ -599,14 +599,13 @@ pub fn saved_roots(log: &Path) -> HashMap<String, String> {
     live
 }
 
-/// Takes the state a launch before saved, when it fits the log, and returns the offset to replay the
-/// log from: 0 when there is none (danielrispler/plotkeeper#134).
-pub fn resume(studio: &Mutex<Studio>, log: &Path) -> u64 {
-    let Ok(saved) = std::fs::read(studio_hook::state_file(log)) else {
-        return 0;
-    };
-    let len = std::fs::metadata(log).map_or(0, |m| m.len());
-    studio.lock().unwrap().resume(&saved, len)
+/// Takes the state a launch before saved, when its day file of the log `log` is there to its position, and returns
+/// the position to read the log on from: `None` when there is no such state, and the log is read in full
+/// (danielrispler/plotkeeper#134, spec #1072).
+pub fn resume(studio: &Mutex<Studio>, log: &Path) -> Option<studio_core::Position> {
+    let saved = std::fs::read(studio_hook::state_file(log)).ok()?;
+    let file_len = |file: &str| std::fs::metadata(log.join(file)).ok().map(|m| m.len());
+    studio.lock().unwrap().resume(&saved, file_len)
 }
 
 /// Keeps the replayed state beside the log, through a new file that takes the old one's place.
@@ -633,7 +632,7 @@ pub fn append(lines: &[serde_json::Value]) -> Result<(), String> {
     append_to(&studio_hook::event_log(&home), lines)
 }
 
-/// Appends `lines` to the event log `log`, under the log's lock, `events.lock`.
+/// Appends `lines` to the event log `log`, its day file the lock's holder picks, under the log's lock, `events.lock`.
 pub fn append_to(log: &Path, lines: &[serde_json::Value]) -> Result<(), String> {
     let locked = studio_hook::locked(log, Duration::from_secs(60));
     let mut log = locked

@@ -1,8 +1,8 @@
-// The event log's growth (danielrispler/plotkeeper#132): the hook leaves out the two heavy fields,
-// and a prune moves the sessions that ended more than 30 days ago to the archive. And the log's lock
-// (#805): appends and a prune against a held `events.lock`, and the law's scan that every writer of
-// the log goes through the hook crate's log code.
-use crate::common::{feed, hold, hook, scratch as scratch_home};
+// The event log's growth (danielrispler/plotkeeper#132, spec #1072): the hook leaves out what no reader
+// takes, each line goes into its UTC day's file, and a prune deletes the days more than 30 days old. And
+// the log's lock (#805): appends and a prune against a held `events.lock`, and the law's scan that every
+// writer of the log goes through the hook crate's log code.
+use crate::common::{feed, hold, hook, logged, scratch as scratch_home};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -11,7 +11,7 @@ use std::{
     thread,
     time::Duration,
 };
-use studio_hook::{Pruned, archive_file, prune};
+use studio_hook::prune;
 
 const DAY: u64 = 24 * 60 * 60 * 1000;
 const NOW: u64 = 100 * DAY;
@@ -27,6 +27,13 @@ fn lines(path: &Path) -> Vec<Value> {
     text.lines()
         .map(|l| serde_json::from_str(l).unwrap())
         .collect()
+}
+
+/// The live day file the real clock picks today in the log `log`, made with its folder.
+fn today(log: &Path) -> PathBuf {
+    fs::create_dir_all(log).unwrap();
+    let day = studio_workbench::clock::utc_date(studio_workbench::clock::now_ms());
+    log.join(format!("{day}.jsonl"))
 }
 
 fn write(path: &Path, events: &[Value]) {
@@ -106,7 +113,7 @@ fn the_hook_leaves_out_what_no_reader_takes_and_cuts_a_commands_output() {
         assert!(feed(cmd, &event).wait().unwrap().success());
     }
 
-    let logged = lines(&studio_hook::event_log(&home));
+    let logged = logged(&studio_hook::event_log(&home));
 
     let edit = &logged[0]["tool_response"];
     assert_eq!(edit.get("originalFile"), None);
@@ -137,201 +144,119 @@ fn the_hook_leaves_out_what_no_reader_takes_and_cuts_a_commands_output() {
     assert_eq!(short.get("bashEditDiff"), None);
 }
 
+/// Each append picks its day file from its own clock once it holds the lock, so lines on either side of a UTC midnight
+/// land in two files, in the order the lock gave; a clock that reads an earlier day than a file already there writes to
+/// that newer file, so no line goes into a day once the next day's file exists.
 #[test]
-fn a_prune_archives_the_sessions_whose_last_event_is_older_than_30_days() {
-    let home = scratch("archive");
-    let log = studio_hook::event_log(&home);
-    let old = at("old", NOW - 40 * DAY);
-    let long = at("long", NOW - 40 * DAY);
-    let rename =
-        json!({ "session_id": "old", "hook_event_name": "StudioRename", "studio_name": "x" });
-    let recent = at("recent", NOW - DAY);
-    let long_again = at("long", NOW - 2 * DAY);
-    write(
-        &log,
-        &[
-            old.clone(),
-            long.clone(),
-            rename.clone(),
-            recent.clone(),
-            long_again.clone(),
-        ],
-    );
-
-    let pruned = prune(&log, NOW).unwrap();
-
-    assert_eq!(
-        pruned,
-        Pruned {
-            archived: 2,
-            lightened: 0
+fn appends_on_either_side_of_a_utc_midnight_land_in_their_days_files_in_lock_order() {
+    const MIDNIGHT: u64 = 1_796_169_600_000; // 2026-12-02T00:00:00Z
+    type Files<'a> = &'a [(&'a str, &'a [&'a str])];
+    let cases: [(&str, [u64; 2], Files); 3] = [
+        (
+            "across midnight",
+            [MIDNIGHT - 1, MIDNIGHT],
+            &[
+                ("2026-12-01.jsonl", &["s-0"]),
+                ("2026-12-02.jsonl", &["s-1"]),
+            ],
+        ),
+        (
+            "same day",
+            [MIDNIGHT, MIDNIGHT + DAY - 1],
+            &[("2026-12-02.jsonl", &["s-0", "s-1"])],
+        ),
+        (
+            "a clock behind the newest file",
+            [MIDNIGHT, MIDNIGHT - 1],
+            &[("2026-12-02.jsonl", &["s-0", "s-1"])],
+        ),
+    ];
+    for (name, clocks, expected) in cases {
+        let home = scratch(&format!("midnight-{}", name.replace(' ', "-")));
+        let log = studio_hook::event_log(&home);
+        for (n, clock) in clocks.into_iter().enumerate() {
+            let event = at(&format!("s-{n}"), clock);
+            let appended = studio_hook::append_at(&log, &event, Duration::from_secs(1), &|| clock);
+            assert!(appended.unwrap(), "{name}");
         }
-    );
-    assert_eq!(lines(&log), [long, recent, long_again]);
-    assert_eq!(lines(&archive_file(&log)), [old, rename]);
+
+        assert_eq!(day_sessions(&log), expected_files(expected), "{name}");
+    }
 }
 
+/// A prune deletes a day's files, its live file and its migrated part, once the day is more than 30 days before today in
+/// UTC, and nothing else: not a newer day, not a file of another name in the log's folder, not the saved state beside it.
 #[test]
-fn a_prune_appends_to_the_archive_and_strips_the_heavy_fields_from_the_lines_it_keeps() {
-    let home = scratch("strip");
-    let log = studio_hook::event_log(&home);
-    let earlier = at("earlier", NOW - 90 * DAY);
-    write(&archive_file(&log), std::slice::from_ref(&earlier));
-    let old = at("old", NOW - 31 * DAY);
-    let mut kept = edit();
-    kept["studio_received_ms"] = json!(NOW);
-    write(&log, &[old.clone(), kept.clone(), read()]);
-
-    let pruned = prune(&log, NOW).unwrap();
-
-    assert_eq!(
-        pruned,
-        Pruned {
-            archived: 1,
-            lightened: 2
+fn a_prune_deletes_the_days_more_than_30_days_before_today() {
+    const TODAY: u64 = 1_796_169_600_000 + 12 * 60 * 60 * 1000; // 2026-12-02T12:00:00Z
+    type Case<'a> = (&'a str, &'a [&'a str], &'a [&'a str]);
+    let cases: [Case; 3] = [
+        (
+            "old days",
+            &[
+                "2026-10-01.migrated.jsonl",
+                "2026-11-01.migrated.jsonl",
+                "2026-11-01.jsonl",
+                "2026-11-02.jsonl",
+                "2026-12-02.jsonl",
+            ],
+            &["2026-11-02.jsonl", "2026-12-02.jsonl"],
+        ),
+        ("no old day", &["2026-11-02.jsonl"], &["2026-11-02.jsonl"]),
+        ("no folder", &[], &[]),
+    ];
+    for (name, files, kept) in cases {
+        let home = scratch(&format!("days-{}", name.replace(' ', "-")));
+        let log = studio_hook::event_log(&home);
+        for file in files {
+            fs::create_dir_all(&log).unwrap();
+            write(&log.join(file), &[at("s-0", TODAY)]);
         }
-    );
-    assert_eq!(lines(&archive_file(&log)), [earlier, old]);
-    let logged = lines(&log);
-    assert_eq!(logged.len(), 2);
-    assert_eq!(logged[0]["tool_response"].get("originalFile"), None);
-    assert_eq!(
-        logged[0]["tool_response"]["structuredPatch"],
-        kept["tool_response"]["structuredPatch"]
-    );
-    assert_eq!(logged[1]["tool_response"]["file"].get("content"), None);
-}
+        let state = studio_hook::state_file(&log);
+        fs::write(&state, "studio-state").unwrap();
+        if !files.is_empty() {
+            fs::write(log.join("legacy.jsonl"), "{}\n").unwrap();
+        }
 
-#[test]
-fn a_log_whose_first_line_is_recent_is_left_as_it_is() {
-    let home = scratch("recent");
-    let log = studio_hook::event_log(&home);
-    let mut first = edit();
-    first["studio_received_ms"] = json!(NOW - DAY);
-    write(&log, &[first, at("s-2", NOW)]);
-    let before = fs::read(&log).unwrap();
+        prune(&log, TODAY).unwrap();
 
-    assert_eq!(prune(&log, NOW).unwrap(), Pruned::default());
-    assert_eq!(fs::read(&log).unwrap(), before);
-    assert!(!archive_file(&log).exists());
-}
-
-#[test]
-fn no_log_prunes_nothing() {
-    let home = scratch("none");
-    let log = studio_hook::event_log(&home);
-
-    assert_eq!(prune(&log, NOW).unwrap(), Pruned::default());
-    assert!(!log.exists());
-}
-
-/// A prune replaces the log's file while it holds the lock. A hook that waits for the lock must write
-/// to the new one, or its line is lost.
-// @law: log-writers-hold-the-log-lock
-#[test]
-fn a_line_waiting_for_the_lock_lands_in_the_log_that_replaced_it() {
-    let home = scratch("replaced");
-    let log = studio_hook::event_log(&home);
-    fs::write(&log, "").unwrap();
-    let held = hold(&log);
-    let waiting = {
-        let log = log.clone();
-        thread::spawn(move || studio_hook::append(&log, &at("s-1", NOW), Duration::from_secs(5)))
-    };
-    thread::sleep(Duration::from_millis(200));
-    let next = log.with_file_name("next.jsonl");
-    write(&next, &[at("s-0", NOW)]);
-    fs::rename(&next, &log).unwrap();
-    drop(held);
-
-    assert!(waiting.join().unwrap().unwrap());
-    assert_eq!(lines(&log), [at("s-0", NOW), at("s-1", NOW)]);
-}
-
-/// A line's session is read by the agent its hook entry named (#355): an agy line goes by its
-/// conversation, whatever other id its payload holds.
-#[test]
-fn a_prune_keeps_a_sessions_lines_together_by_the_id_its_agent_uses() {
-    let home = scratch("agent");
-    let log = studio_hook::event_log(&home);
-    let agy = |ms: u64, extra: Value| {
-        let mut line = json!({
-            "conversationId": "c-1",
-            "hookEventName": "PreToolUse",
-            "studio_agent": "agy",
-            "studio_received_ms": ms,
-        });
-        line.as_object_mut()
+        let left: Vec<String> = studio_hook::day_files(&log)
             .unwrap()
-            .extend(extra.as_object().unwrap().clone());
-        line
-    };
-    let old = agy(NOW - 40 * DAY, json!({ "session_id": "a-tools-id" }));
-    let recent = agy(NOW - DAY, json!({}));
-    let claude_old = json!({
-        "session_id": "s-1",
-        "conversationId": "c-1",
-        "hook_event_name": "Stop",
-        "studio_agent": "claude",
-        "studio_received_ms": NOW - 40 * DAY,
-    });
-    write(&log, &[old.clone(), claude_old.clone(), recent.clone()]);
-
-    prune(&log, NOW).unwrap();
-
-    assert_eq!(lines(&log), [old, recent]);
-    assert_eq!(lines(&archive_file(&log)), [claude_old]);
+            .iter()
+            .map(|f| f.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(left, kept, "{name}");
+        assert!(state.exists(), "{name}: the saved state stays");
+        assert_eq!(
+            log.join("legacy.jsonl").exists(),
+            !files.is_empty(),
+            "{name}"
+        );
+    }
 }
 
-/// A Cursor line goes by its `conversation_id` (#362): its `sessionStart` also carries a
-/// `session_id`, and its other events carry none.
-#[test]
-fn a_prune_keeps_a_cursor_sessions_lines_together_by_its_conversation_id() {
-    let home = scratch("cursor");
-    let log = studio_hook::event_log(&home);
-    let start = json!({
-        "conversation_id": "c-1",
-        "session_id": "c-1-start",
-        "hook_event_name": "sessionStart",
-        "studio_agent": "cursor",
-        "studio_received_ms": NOW - 40 * DAY,
-    });
-    let recent = json!({
-        "conversation_id": "c-1",
-        "hook_event_name": "stop",
-        "studio_agent": "cursor",
-        "studio_received_ms": NOW - DAY,
-    });
-    write(&log, &[start.clone(), recent.clone()]);
-
-    prune(&log, NOW).unwrap();
-
-    assert_eq!(lines(&log), [start, recent]);
-}
-
-/// A camelCase Copilot line has its session in `sessionId` (#361): its old and recent lines stay
-/// together.
-#[test]
-fn a_prune_keeps_a_copilot_sessions_camel_case_lines_together() {
-    let home = scratch("copilot");
-    let log = studio_hook::event_log(&home);
-    let copilot = |ms: u64| {
-        json!({
-            "sessionId": "cs-1",
-            "studio_event": "preToolUse",
-            "studio_agent": "copilot",
-            "studio_received_ms": ms,
+/// Each day file of the log `log`, in read order, by name, with the sessions of its lines.
+fn day_sessions(log: &Path) -> Vec<(String, Vec<String>)> {
+    let files = studio_hook::day_files(log).unwrap();
+    files
+        .iter()
+        .map(|file| {
+            let name = file.file_name().unwrap().to_string_lossy().into_owned();
+            let lines = lines(file);
+            let sessions = lines
+                .iter()
+                .map(|l| l["session_id"].as_str().unwrap().to_owned());
+            (name, sessions.collect())
         })
-    };
-    let (old, recent) = (copilot(NOW - 40 * DAY), copilot(NOW - DAY));
-    write(
-        &log,
-        &[old.clone(), at("s-0", NOW - 40 * DAY), recent.clone()],
-    );
+        .collect()
+}
 
-    prune(&log, NOW).unwrap();
-
-    assert_eq!(lines(&log), [old, recent]);
+fn expected_files(files: &[(&str, &[&str])]) -> Vec<(String, Vec<String>)> {
+    let owned = |sessions: &[&str]| sessions.iter().map(ToString::to_string).collect();
+    files
+        .iter()
+        .map(|(file, sessions)| (file.to_string(), owned(sessions)))
+        .collect()
 }
 
 /// No reader meets the log's lock: while another writer holds it, the log opens and reads whole, and an append waits for
@@ -347,7 +272,7 @@ fn an_append_against_a_held_lock_lands_once_it_is_let_go_or_writes_nothing_when_
     ] {
         let home = scratch(&format!("held-{name}"));
         let log = studio_hook::event_log(&home);
-        write(&log, &[at("s-0", NOW)]);
+        write(&today(&log), &[at("s-0", NOW)]);
         let held = hold(&log);
         let waiting = {
             let log = log.clone();
@@ -355,7 +280,7 @@ fn an_append_against_a_held_lock_lands_once_it_is_let_go_or_writes_nothing_when_
         };
         thread::sleep(Duration::from_millis(200));
 
-        assert_eq!(lines(&log), [at("s-0", NOW)], "{name}");
+        assert_eq!(logged(&log), [at("s-0", NOW)], "{name}");
         let appended = if lands {
             assert!(!waiting.is_finished(), "{name}");
             drop(held);
@@ -371,7 +296,7 @@ fn an_append_against_a_held_lock_lands_once_it_is_let_go_or_writes_nothing_when_
         } else {
             &[at("s-0", NOW)]
         };
-        assert_eq!(lines(&log), expected, "{name}");
+        assert_eq!(logged(&log), expected, "{name}");
     }
 }
 
@@ -382,14 +307,14 @@ fn an_append_against_a_held_lock_lands_once_it_is_let_go_or_writes_nothing_when_
 fn a_data_folder_with_no_lock_file_gets_one_on_the_first_append_and_keeps_its_lines() {
     let home = scratch("no-lock");
     let log = studio_hook::event_log(&home);
-    write(&log, &[at("s-0", NOW)]);
+    write(&today(&log), &[at("s-0", NOW)]);
     let lock = studio_hook::lock_file(&log);
     assert!(!lock.exists());
 
     assert!(studio_hook::append(&log, &at("s-1", NOW), Duration::from_secs(1)).unwrap());
 
     assert!(lock.is_file());
-    assert_eq!(lines(&log), [at("s-0", NOW), at("s-1", NOW)]);
+    assert_eq!(logged(&log), [at("s-0", NOW), at("s-1", NOW)]);
 }
 
 /// Many appends at once, from threads, give whole lines, none interleaved, in a log that ends with a newline.
@@ -414,9 +339,9 @@ fn appends_from_many_threads_at_once_give_whole_lines() {
         thread.join().unwrap();
     }
 
-    let text = fs::read_to_string(&log).unwrap();
+    let text = fs::read_to_string(today(&log)).unwrap();
     assert!(text.ends_with('\n'));
-    let mut logged = lines(&log);
+    let mut logged = logged(&log);
     logged.sort_by_key(|l| l["session_id"].as_str().unwrap().to_owned());
     let mut expected: Vec<_> = (0..8)
         .flat_map(|t| (0..20).map(move |n| line(t, n)))
@@ -425,42 +350,85 @@ fn appends_from_many_threads_at_once_give_whole_lines() {
     assert_eq!(logged, expected);
 }
 
-/// A prune reads the log, then waits for the lock to swap the new log in; lines appended between its read and its swap
-/// are copied to the new log's tail.
+/// A line that waits for the lock picks its day once it holds it, by the clock then: a hook that started before
+/// midnight and got the lock after it writes to the new day's file, behind the line that holds the lock, so the order
+/// the lock grants is the order of the files.
 // @law: log-writers-hold-the-log-lock
 #[test]
-fn a_prunes_tail_copy_keeps_the_lines_appended_between_its_read_and_its_swap() {
-    let home = scratch("tail");
+fn a_line_waiting_for_the_lock_picks_its_day_once_it_holds_it() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    };
+    const MIDNIGHT: u64 = 1_796_169_600_000; // 2026-12-02T00:00:00Z
+    let home = scratch("waiting-day");
     let log = studio_hook::event_log(&home);
-    let (old, recent, late) = (
-        at("old", NOW - 40 * DAY),
-        at("recent", NOW - DAY),
-        at("late", NOW),
+    fs::create_dir_all(&log).unwrap();
+    let clock = Arc::new(AtomicU64::new(MIDNIGHT - 1));
+    // The lock alone: `hold` would open a day file by the real clock.
+    let held = fs::File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(studio_hook::lock_file(&log))
+        .unwrap();
+    held.lock().unwrap();
+    let waiting = {
+        let (log, clock) = (log.clone(), clock.clone());
+        thread::spawn(move || {
+            let now = || clock.load(Ordering::Acquire);
+            studio_hook::append_at(&log, &at("s-1", NOW), Duration::from_secs(5), &now)
+        })
+    };
+    thread::sleep(Duration::from_millis(200));
+    clock.store(MIDNIGHT, Ordering::Release);
+    let first = log.join("2026-12-02.jsonl");
+    write(&first, &[at("s-0", NOW)]);
+    drop(held);
+
+    assert!(waiting.join().unwrap().unwrap());
+    assert_eq!(
+        day_sessions(&log),
+        expected_files(&[("2026-12-02.jsonl", &["s-0", "s-1"])])
     );
-    write(&log, &[old.clone(), recent.clone()]);
+}
+
+/// A prune deletes the old days only while it holds the lock: it waits for a writer that holds it, and the line that
+/// writer appends meanwhile stays in today's file.
+// @law: log-writers-hold-the-log-lock
+#[test]
+fn a_prune_deletes_old_days_only_while_it_holds_the_lock() {
+    let home = scratch("prune-held");
+    let log = studio_hook::event_log(&home);
+    let now = studio_workbench::clock::now_ms();
+    let old = log.join(format!(
+        "{}.jsonl",
+        studio_workbench::clock::utc_date(now - 40 * DAY)
+    ));
+    write(&today(&log), &[at("recent", now)]);
+    write(&old, &[at("old", now - 40 * DAY)]);
     let mut held = hold(&log);
     let pruning = {
         let log = log.clone();
-        thread::spawn(move || prune(&log, NOW))
+        thread::spawn(move || prune(&log, now))
     };
     thread::sleep(Duration::from_millis(300));
-    assert!(
-        !pruning.is_finished(),
-        "the prune swapped the log without its lock"
-    );
+    assert!(!pruning.is_finished(), "the prune ran without the lock");
+    assert!(old.exists(), "the prune deleted a day without the lock");
     // A hook that got the lock before the prune writes its line.
-    std::io::Write::write_all(&mut held, format!("{late}\n").as_bytes()).unwrap();
+    std::io::Write::write_all(&mut held, format!("{}\n", at("late", now)).as_bytes()).unwrap();
     drop(held);
 
-    let pruned = pruning.join().unwrap().unwrap();
+    pruning.join().unwrap().unwrap();
 
-    assert_eq!(pruned.archived, 1);
-    assert_eq!(lines(&log), [recent, late]);
-    assert_eq!(lines(&archive_file(&log)), [old]);
+    assert!(!old.exists());
+    assert_eq!(logged(&log), [at("recent", now), at("late", now)]);
 }
 
 /// Every writer of the log goes through the hook crate's log code, which takes the lock: outside it, `archive/` and the
-/// tests' own helpers, no source file names the event log and opens a file to write.
+/// tests' own helpers, no source file names the event log, its `events/` folder or a day file, and opens a file to
+/// write.
 // @law: log-writers-hold-the-log-lock
 #[test]
 fn no_file_but_the_log_code_names_the_log_and_opens_a_file_to_write() {
@@ -478,7 +446,14 @@ fn no_file_but_the_log_code_names_the_log_and_opens_a_file_to_write() {
             || file.ends_with("tests.rs");
         !file.is_empty() && !helper && !file.starts_with("archive/") && *file != "hook/src/lib.rs"
     });
-    let names = ["events.jsonl", "EVENT_LOG", "event_log(", "event_log_in("];
+    let names = [
+        "events.jsonl",
+        "events/",
+        "EVENT_LOG",
+        "event_log(",
+        "event_log_in(",
+        "day_files(",
+    ];
     let opens = ["OpenOptions", "File::create", "fs::write"];
     let mut found = Vec::new();
     for file in ours {

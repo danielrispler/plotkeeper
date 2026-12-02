@@ -85,8 +85,8 @@ fn session() -> (Studio, std::path::PathBuf, tempfile::TempDir) {
         "npm run check",
         "Exit code 2\nline one\nerror: it broke",
     ));
-    let (log, dir) = logged(&lines);
-    (Studio::replayed(&lines), log, dir)
+    let (dir, studio) = crate::common::day_files(&[(DAY, &lines)]);
+    (studio, dir.path().to_owned(), dir)
 }
 
 fn labels(facts: &studio_core::AskFacts) -> Vec<&str> {
@@ -221,14 +221,8 @@ fn a_files_facts_leave_out_another_worktrees_file_of_the_same_relative_path() {
     );
 }
 
-/// `lines` as the log file holds them, and a log file holding them.
-fn logged(lines: &[String]) -> (std::path::PathBuf, tempfile::TempDir) {
-    let dir = tempfile::tempdir().unwrap();
-    let log = dir.path().join("events.jsonl");
-    let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
-    std::fs::write(&log, text).unwrap();
-    (log, dir)
-}
+/// The day file the tests' lines are read as.
+const DAY: &str = "2026-12-02.jsonl";
 
 /// A Copilot CLI session in `/w/hello` whose one turn creates `hello.txt`.
 fn copilot_create() -> Vec<String> {
@@ -318,16 +312,14 @@ fn a_files_facts_list_every_agents_edit_as_a_step_that_edited_it() {
         ),
     ];
     for (case, lines, session, (root, path), step) in cases {
-        let (log, _dir) = logged(&lines);
+        let (dir, studio) = crate::common::day_files(&[(DAY, &lines)]);
         let anchor = Anchor::File {
             turn: 0,
             root: root.into(),
             path: path.into(),
             from: None,
         };
-        let facts = Studio::replayed(&lines)
-            .ask_facts(session, &anchor, &log)
-            .unwrap();
+        let facts = studio.ask_facts(session, &anchor, dir.path()).unwrap();
         let edited = facts
             .sections
             .iter()

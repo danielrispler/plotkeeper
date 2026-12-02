@@ -1,7 +1,7 @@
 // `plotkeeper-hook` records an agy event from any terminal (#323, which reverses #43's decision 9), and
 // no event from a process with `PLOTKEEPER_INTERNAL=1`, plotkeeper's own model runs.
 use crate::common::{feed, hook, scratch};
-use std::{fs, process::Stdio};
+use std::process::Stdio;
 
 fn run(payload: serde_json::Value, name: &str) -> (bool, String) {
     let home = scratch(&format!("agy-{name}"));
@@ -11,7 +11,7 @@ fn run(payload: serde_json::Value, name: &str) -> (bool, String) {
     assert!(out.status.success());
     assert!(out.stdout.is_empty());
     let log = studio_hook::event_log(&home);
-    (log.exists(), fs::read_to_string(log).unwrap_or_default())
+    (log.exists(), crate::common::logged_text(&log))
 }
 
 fn agy() -> serde_json::Value {

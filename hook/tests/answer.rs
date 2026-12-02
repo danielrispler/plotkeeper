@@ -213,7 +213,7 @@ fn reply(home: &Path, answer: Value) {
 /// The event log's lines.
 #[cfg(unix)]
 fn logged(home: &Path) -> Vec<Value> {
-    let text = fs::read_to_string(studio_hook::event_log(home)).unwrap_or_default();
+    let text = crate::common::logged_text(&studio_hook::event_log(home));
     text.lines()
         .map(|l| serde_json::from_str(l).unwrap())
         .collect()

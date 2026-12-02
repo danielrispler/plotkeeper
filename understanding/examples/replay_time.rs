@@ -48,7 +48,9 @@ fn main() {
     // A launch with saved state (danielrispler/plotkeeper#134): the state the replay above made, taken
     // back with the last 1% of the log left to replay as a tail.
     let tail = lines.len() / 100;
+    // Its lines are read as one day file's.
     let mut head = Studio::default();
+    head.next_file("day.jsonl");
     lines[..lines.len() - tail]
         .iter()
         .for_each(|line| head.replay(line));
@@ -58,7 +60,9 @@ fn main() {
     let len: u64 = lines.iter().map(|l| l.len() as u64 + 1).sum();
     let start = Instant::now();
     let mut resumed = Studio::default();
-    let from = resumed.resume(&state, len);
+    let from = resumed
+        .resume(&state, |_| Some(len))
+        .map_or(0, |at| at.offset);
     let resume = start.elapsed();
     let start = Instant::now();
     let mut at = 0;
