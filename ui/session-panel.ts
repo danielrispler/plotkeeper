@@ -14,6 +14,7 @@
 import { askAnchor, whyAnswer } from "./ask.js";
 import { age, code, cut, failure as failed, glyphOnly, hint, invoke, isUnavailable, keyed, pressable, stamp, text, unseenWords } from "./dom.js";
 import { registerLayer } from "./map.js";
+import { drawStrip, stripPicks } from "./timeline.prototype.js";
 import { shortPaths } from "./paths.js";
 import { cameBack, groupLit, groupsOf, litOf, partAnchor, partRows, replaySteps, rowLine, snapshotOf, type Group, type Lit, type PartAnchor, type PartRows, type PartsOf, type ReplayStep } from "./session-panel-model.js";
 import { stateLabels, type PartLine, type Session, type Subagent, type SummaryLine, type Turn } from "./types.js";
@@ -186,6 +187,7 @@ export function panelElement(input: PanelInput): HTMLElement {
   node.className = "session-panel";
   node.setAttribute("aria-label", "Where the session stands");
   node.append(card(input, kept, snapshot.recent ? 0 : kept.base), ...timeline(input, kept, snapshot));
+  drawStrip(input);
   return node;
 }
 
@@ -417,7 +419,7 @@ function row(input: PanelInput, kept: Held, group: Group): HTMLElement {
   const replaying = replay?.session === session.id && replay.steps[replay.at]?.lead === group.lead;
   const stamped = stamp(JSON.stringify([members, turns.map((turn) => [turn.files, turn.ended_at]), line, failed, live]));
   const item = keyed(document.createElement("li"), `since-turn ${session.id} ${group.lead} ${stamped}`);
-  item.className = `since-turn${live ? " live" : ""}${open ? " open" : ""}${replaying ? " replayed" : ""}${input.flash !== null && members.includes(input.flash) ? " flash" : ""}`;
+  item.className = `since-turn${live ? " live" : ""}${open ? " open" : ""}${replaying || stripPicks(session.id, members) ? " replayed" : ""}${input.flash !== null && members.includes(input.flash) ? " flash" : ""}`;
   item.dataset.turn = String(group.lead);
   const button = keyed(pressable(text("button", "", "since-line"), null, () =>
     change(session.id, input.redraw, (now) => {

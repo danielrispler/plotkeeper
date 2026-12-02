@@ -416,3 +416,21 @@ pub fn ask_why_not(
     let facts = facts.ok_or("this turn is not known")?;
     studio_understanding::why_not(&*app.writer, &transcript.unwrap_or_default(), &name, facts)
 }
+
+/// PROTOTYPE (branch prototype/session-timeline, #990): every call of session `session` as the timeline strip draws it, from its ledger.
+pub fn proto_steps(app: &App, session: String) -> Vec<serde_json::Value> {
+    let studio = app.core();
+    let Some(found) = studio.session(&session) else { return Vec::new() };
+    found
+        .ledger
+        .rows()
+        .iter()
+        .filter_map(|r| {
+            let at = r.started_at?;
+            Some(serde_json::json!({
+                "call": r.call, "tool": r.tool, "file": r.file, "command": r.command, "turn": r.turn, "agent": r.agent,
+                "at": at, "ms": r.duration_ms, "failed": matches!(r.outcome, Some(studio_core::Outcome::Failed { .. })),
+            }))
+        })
+        .collect()
+}

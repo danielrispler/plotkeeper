@@ -1053,6 +1053,8 @@ export interface Commands {
   test_writer: { args: { writer: WriterKind; model: string; effort: string } & Expecting; reply: WriterTest };
   turn_file_hunk: { args: { session: string; turn: number; root: string; path: string; from?: string | null; all?: boolean | null }; reply: Hunk | null };
   turn_reply: { args: { id: string; index: number }; reply: string | null };
+  // PROTOTYPE (#990): every call of a session, for the timeline strip.
+  proto_steps: { args: { id: string }; reply: ProtoStep[] };
   turn_summary: { args: { id: string }; reply: TurnSummary | null };
   // A session's behaviour lines, one per part (spec #1019): none before its first Your turn that changed a part.
   part_lines: { args: { id: string }; reply: PartLine[] };
@@ -1090,3 +1092,6 @@ export type StopFacts = {
   // When the project's staleness baselines were set (unix seconds): its first map shown with the staleness build (#392); null before.
   stale_since: number | null;
 };
+
+// PROTOTYPE (#990): one call of a session, as `proto_steps` gives it.
+export type ProtoStep = { call: string; tool: string; file: string | null; command: string | null; turn: number | null; agent: string | null; at: number; ms: number | null; failed: boolean };

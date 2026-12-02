@@ -1920,3 +1920,38 @@ body[data-panel="pr"] .map-brief { margin-inline-start: max(0%, min(var(--inset)
     .cut:hover:dir(rtl) > span, :is(button, a, summary, [tabindex]):focus-visible .cut:dir(rtl) > span { translate: calc(100% - var(--hair)); }
   }
 }
+
+/* PROTOTYPE (branch prototype/session-timeline, #990): the timeline strip under the map */
+.proto-strip { position: fixed; right: 12px; bottom: 12px; z-index: 30; display: grid; gap: var(--sp-2); padding: var(--sp-3) var(--sp-4); background: var(--glass); backdrop-filter: blur(var(--glass-blur)); box-shadow: var(--glass-shadow); border-radius: var(--glass-radius); font-size: var(--size-small); }
+.pk-head { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; }
+.pk-btn { border: 0; background: var(--raised); color: var(--fg); border-radius: var(--radius-small); padding: 0 var(--sp-3); cursor: pointer; font: inherit; }
+.pk-btn:hover { background: var(--pressed); }
+.pk-where { font: var(--size-xs) var(--mono); color: var(--muted); min-width: 5.5em; text-align: center; }
+.pk-crumbs { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
+.pk-crumb { border: 0; background: none; padding: 0; color: var(--link); cursor: pointer; font: inherit; }
+.pk-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--needs-you); margin-inline-end: 4px; }
+.pk-call { display: flex; gap: var(--sp-2); align-items: baseline; min-width: 0; white-space: nowrap; }
+.pk-tool { font-weight: 600; }
+.pk-what { font: var(--size-xs) var(--mono); min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.pk-k { color: var(--faint); font: var(--size-xs) var(--mono); }
+.pk-x { color: var(--failed); }
+.pk-out { margin: 0; padding: var(--sp-2) var(--sp-3); border-radius: var(--radius-small); background: var(--raised); font: var(--size-xs)/1.45 var(--mono); white-space: pre-wrap; max-height: 12em; overflow: auto; }
+.pk-full summary { cursor: pointer; color: var(--faint); font: var(--size-xs) var(--mono); }
+.pk-lanes { position: relative; display: grid; grid-template-columns: 6em minmax(0, 1fr); row-gap: 3px; column-gap: var(--sp-3); }
+.pk-name { grid-column: 1; align-self: center; font: 10px var(--mono); color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pk-lane { grid-column: 2; position: relative; border-radius: 3px; background: color-mix(in srgb, var(--line) 35%, transparent); }
+.pk-seg { position: absolute; top: 0; bottom: 0; border-radius: 3px; background: var(--muted); opacity: .4; cursor: pointer; }
+.pk-seg:hover { opacity: .7; }
+.pk-seg.unseen { background: var(--needs-you); opacity: .5; }
+.pk-seg.on { background: var(--fg); opacity: 1; }
+.pk-seg.live { background-image: repeating-linear-gradient(90deg, transparent 0 4px, color-mix(in srgb, var(--bg) 45%, transparent) 4px 8px); }
+.pk-lanes:has(.pk-tick:not(.x)) .pk-seg { opacity: .2; background: var(--muted); }
+.pk-tick { position: absolute; top: 2px; bottom: 2px; width: 3px; margin-left: -1px; border-radius: 1px; background: var(--fg); opacity: .8; cursor: pointer; z-index: 1; }
+.pk-tick.x { background: var(--failed); opacity: 1; top: 0; bottom: 0; }
+.pk-tick.on { outline: 2px solid var(--focus); outline-offset: 1px; }
+.pk-gap { position: absolute; top: 0; bottom: 0; display: grid; place-items: center; font: 9px var(--mono); color: var(--faint); background: repeating-linear-gradient(135deg, transparent 0 3px, color-mix(in srgb, var(--line) 55%, transparent) 3px 4px); }
+.pk-seen { position: absolute; top: -3px; bottom: -3px; border-left: 1px dashed var(--needs-you); pointer-events: none; }
+.pk-axis { grid-column: 2; position: relative; font: 9px var(--mono); color: var(--faint); }
+.pk-axis span { position: absolute; }
+.pk-play { grid-column: 2; position: relative; pointer-events: none; }
+.pk-play i { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--focus); border-radius: 1px; }
