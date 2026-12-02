@@ -199,6 +199,7 @@ for (const [name, why, down] of unrun) {
 }
 
 test("the plan row says the plan, and that it is detected until confirmed", () => {
+  /** @type {[import("../../dist/types.js").Plan, string][]} */
   const rows = [
     [{ kind: "max", confirmed: false }, "Plan: Max, detected, not confirmed."],
     [{ kind: "max", confirmed: true }, "Plan: Max, confirmed."],
