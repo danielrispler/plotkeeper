@@ -68,7 +68,7 @@ const keyOf = (round: Pick<Round, "session_id" | "turn">) => `${round.session_id
 type Answer = { pick: RoundPick | null; open: number | null; writing: boolean; text: string; context?: boolean };
 // `error`: the last failed send, copy or reply, shown on the footer's status line until the next one is tried. `followUps`: the prompt that
 // asks for a recommendation, by question, held before its click (#1054); `followed`: what the last one did, on the same line.
-type Form = { answers: Answer[]; step: number; why: boolean; notes: string; reply: string | null; asked: string; sending: boolean; copied: boolean; guard: SendGuard | null; error: string | null; followUps: Record<number, string>; followed: string | null };
+type Form = { answers: Answer[]; step: number; why: boolean; scroll: boolean; notes: string; reply: string | null; asked: string; sending: boolean; copied: boolean; guard: SendGuard | null; error: string | null; followUps: Record<number, string>; followed: string | null };
 const forms = new Map<string, Form>();
 // The rounds Daniel went back to the story from, the one the dock's row opened last, the ones the page sent, and the one the view shows.
 const back = new Set<string>();
@@ -202,7 +202,7 @@ const formOf = (round: Round): Form => {
   const key = keyOf(round);
   let form = forms.get(key);
   if (!form) {
-    form = { answers: [], step: 0, why: false, notes: "", reply: null, asked: "", sending: false, copied: false, guard: null, error: null, followUps: {}, followed: null };
+    form = { answers: [], step: 0, why: false, scroll: false, notes: "", reply: null, asked: "", sending: false, copied: false, guard: null, error: null, followUps: {}, followed: null };
     forms.set(key, form);
   }
   while (form.answers.length < round.questions.length) form.answers.push({ pick: null, open: null, writing: false, text: "" });
@@ -451,7 +451,7 @@ export function drawRoundView(selected: Selection | null): string | null {
   if (full !== null && (full !== key || !asks)) shut(dialog);
   const message = session.transcript.responses.at(-1) ?? "";
   const copied = form.copied || round.copied !== null;
-  const state = JSON.stringify([key, round, form.answers, form.step, form.why, form.sending, form.error, form.followed, copied, form.guard, message, session.terminal, sessionName(session), session.work.planning]);
+  const state = JSON.stringify([key, round, form.answers, form.step, form.why, form.notes, form.sending, form.error, form.followed, copied, form.guard, message, session.terminal, sessionName(session), session.work.planning]);
   const view = element("plan-view");
   view.setAttribute("aria-label", "Questions");
   view.classList.toggle("round-mini", asks);
@@ -585,6 +585,7 @@ function stepperOf(round: Round, form: Form): HTMLElement {
 
 function goTo(form: Form, step: number) {
   form.step = step;
+  form.scroll = form.why;
   redraw();
 }
 
@@ -640,7 +641,7 @@ function stepOf(round: Round, form: Form, session: Session, message: string): HT
     if (!rows.length && question.recommendation === null && answer.pick === null && !answer.writing) node.append(text("p", "The agent gave no options: write your own, or it is left out.", "plan-lead"));
     node.append(linksOf(form, i, answer, open, sectionFor(message, question) >= 0));
   }
-  if (form.why) node.append(whyElement(message, question));
+  if (form.why) node.append(whyElement(form, message, question));
   node.append(movesOf(round, form));
   return node;
 }
@@ -837,6 +838,7 @@ function linksOf(form: Form, i: number, answer: Answer, open: boolean, part: boo
   }, `round-skip-${i}`));
   const why = link(part ? "why?" : "full reply", part ? "Read this question's part of the agent's message" : "Read the agent's whole message", () => {
     form.why = !form.why;
+    form.scroll = form.why;
     redraw();
   }, `round-why-${i}`);
   why.setAttribute("aria-expanded", String(form.why));
@@ -857,7 +859,7 @@ function sectionFor(message: string, question: RoundQuestion): number {
 
 // "why?": the agent's message, rendered: by its headings with the question's section unfolded and scrolled into view, or whole when no
 // heading is the question's.
-function whyElement(message: string, question: RoundQuestion): HTMLElement {
+function whyElement(form: Form, message: string, question: RoundQuestion): HTMLElement {
   const node = text("section", "", "round-why-text");
   node.setAttribute("aria-label", "The agent's message");
   const at = sectionFor(message, question);
@@ -868,7 +870,9 @@ function whyElement(message: string, question: RoundQuestion): HTMLElement {
   const parts = sectionsElement(message, at);
   node.append(...parts);
   const part = parts.find((one) => (one as HTMLDetailsElement).open && one.classList.contains("round-section"));
-  if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => part?.scrollIntoView?.({ block: "nearest" }));
+  // Once, as "why?" opens or the step moves: a later redraw keeps where Daniel scrolled.
+  if (form.scroll && typeof requestAnimationFrame === "function") requestAnimationFrame(() => part?.scrollIntoView?.({ block: "nearest" }));
+  form.scroll = false;
   return node;
 }
 

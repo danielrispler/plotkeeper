@@ -570,6 +570,10 @@ test("the bar's notes box goes after the answers in the reply Send and Copy & Ju
   await later();
   const asked = /** @type {any} */ (calls.filter(([command]) => command === "round_reply").at(-1));
   assert.equal(asked[1].note, "Ask me again\nabout Q7.");
+  dialog().close();
+  await later();
+  assert.equal(view().querySelector(".round-notes")?.value, "Ask me again\nabout Q7.", "the minimized bar shows what will be sent");
+  openFull();
   named(dialog(), "Copy & Jump").click();
   await later();
   const copied = /** @type {any} */ (calls.find(([command]) => command === "round_copied"));
