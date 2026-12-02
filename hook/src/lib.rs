@@ -380,19 +380,30 @@ pub fn set_aside(log: &Path) -> io::Result<()> {
     fs::rename(old_log(log), legacy_file(log))
 }
 
-/// The file a migrated part is written in before it is renamed in, in the log's folder; no day file's name.
-const MIGRATING: &str = "migrating.tmp";
+/// The folder in the log's folder `log` where the migration's second step writes the migrated parts before they are
+/// moved in; no day file's name, so no reader takes it.
+pub fn staging_dir(log: &Path) -> PathBuf {
+    log.join("migrating")
+}
 
 /// The migration's second step, with no lock: writes the lines of [`legacy_file`] into the migrated parts of their UTC
 /// days, `YYYY-MM-DD.migrated.jsonl`, by each line's `studio_received_ms`, each line [`lighten`]ed. A line with no time
 /// goes with the line before it; those before the first dated line go to its day, or to `now`'s when none is dated.
-/// A line dated before the line before it also goes with that line, so the parts keep the old log's order. Each part is
-/// written under a temporary name and renamed in, over a part a stopped migration left, so a redone step gives the same
-/// parts. No writer appends to a migrated part, so live lines stay in the live files.
+/// A line dated before the line before it also goes with that line, so the parts keep the old log's order.
+///
+/// It writes every part in [`staging_dir`], emptied first, so a redone step gives the same parts; a day that already
+/// has a migrated part, from an earlier migration of an old log a hook wrote again, gets that part's lines first, then
+/// these. Nothing in the log changes until [`place_migrated`] moves the parts in, after the old log is deleted. No
+/// writer appends to a migrated part, so live lines stay in the live files.
 pub fn split_legacy(log: &Path, now: u64) -> io::Result<()> {
     use std::io::Write;
     let legacy = BufReader::new(fs::File::open(legacy_file(log))?);
-    let temp = log.join(MIGRATING);
+    let staging = staging_dir(log);
+    match fs::remove_dir_all(&staging) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+        _ => fs::create_dir(&staging)?,
+    }
+    let temp = staging.join(PART);
     let mut out = io::BufWriter::new(fs::File::create(&temp)?);
     let mut day: Option<String> = None;
     for line in legacy.split(b'\n') {
@@ -403,7 +414,7 @@ pub fn split_legacy(log: &Path, now: u64) -> io::Result<()> {
             .map(studio_workbench::clock::utc_date);
         match (&day, at) {
             (Some(open), Some(at)) if at > *open => {
-                migrated(out, &temp, log, open)?;
+                staged(out, &temp, log, open)?;
                 out = io::BufWriter::new(fs::File::create(&temp)?);
                 day = Some(at);
             }
@@ -419,15 +430,42 @@ pub fn split_legacy(log: &Path, now: u64) -> io::Result<()> {
         out.write_all(&line)?;
     }
     let day = day.unwrap_or_else(|| studio_workbench::clock::utc_date(now));
-    migrated(out, &temp, log, &day)
+    staged(out, &temp, log, &day)
 }
 
-/// Makes the file `out` writes, at `temp`, day `day`'s migrated part, once it is on disk.
-fn migrated(out: io::BufWriter<fs::File>, temp: &Path, log: &Path, day: &str) -> io::Result<()> {
+/// The file in [`staging_dir`] a day's lines are written in before they make its migrated part; no day file's name.
+const PART: &str = "part.tmp";
+
+/// Makes the lines `out` wrote, at `temp`, day `day`'s migrated part in [`staging_dir`], after the log's migrated part
+/// of that day when it has one, once it is on disk.
+fn staged(out: io::BufWriter<fs::File>, temp: &Path, log: &Path, day: &str) -> io::Result<()> {
     let file = out.into_inner().map_err(io::IntoInnerError::into_error)?;
     file.sync_all()?;
     drop(file);
-    fs::rename(temp, log.join(format!("{day}{MIGRATED}")))
+    let name = format!("{day}{MIGRATED}");
+    let part = staging_dir(log).join(&name);
+    match fs::copy(log.join(&name), &part) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => fs::rename(temp, part),
+        Err(e) => Err(e),
+        Ok(_) => {
+            let mut part = fs::OpenOptions::new().append(true).open(part)?;
+            io::copy(&mut fs::File::open(temp)?, &mut part)?;
+            part.sync_all()?;
+            fs::remove_file(temp)
+        }
+    }
+}
+
+/// The migration's last step: moves each migrated part [`split_legacy`] wrote in [`staging_dir`] into the log `log`,
+/// over that day's earlier part, which it holds, then deletes the folder. Stopped midway, it is run again: a part it
+/// moved is no longer in the folder.
+pub fn place_migrated(log: &Path) -> io::Result<()> {
+    let staging = staging_dir(log);
+    for entry in fs::read_dir(&staging)? {
+        let name = entry?.file_name();
+        fs::rename(staging.join(&name), log.join(&name))?;
+    }
+    fs::remove_dir(staging)
 }
 
 /// Notes in the drops file beside `log` that the hook dropped `event` at `at`, in Unix milliseconds,

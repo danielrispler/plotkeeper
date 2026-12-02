@@ -279,10 +279,16 @@ enum Before<'a> {
     /// The log from before the day files, `events.jsonl`, with its lines' prompts and times, a time missing on an undated
     /// line, and that time's state and archive.
     OldLog(&'a [(&'a str, Option<u64>)]),
-    /// A migration stopped in its second step: `events/legacy.jsonl` holds these lines, the first day's migrated part its
-    /// first line, untrimmed, and the last day's live file `live`, which a hook appended after the first step. While the
-    /// start runs, a hook holds the log's lock and appends `late`.
+    /// A migration stopped in its second step: `events/legacy.jsonl` holds these lines, the first day's migrated part in
+    /// `events/migrating/` its first line, untrimmed, and the last day's live file `live`, which a hook appended after
+    /// the first step. While the start runs, a hook holds the log's lock and appends `late`.
     Stopped(&'a [(&'a str, u64)]),
+    /// A migration stopped while it moved its parts in: `legacy.jsonl` is deleted, the first day's migrated part of these
+    /// lines is moved in, each later day's is still in `events/migrating/`, and the old state is still there.
+    Placing(&'a [(&'a str, u64)]),
+    /// A start migrated an old log of the first lines; then a hook appended `live` to 2026-12-02's live file, and a hook
+    /// still running the old binary wrote the old log again, of the second lines, with a state and an archive.
+    Again(&'a [(&'a str, Option<u64>)], &'a [(&'a str, Option<u64>)]),
     /// The old log, `plotkeeper-answer` missing beside plotkeeper.
     OldHooks,
 }
@@ -310,7 +316,7 @@ enum Then<'a> {
     reason = "one row per case: the table reads as one"
 )]
 fn a_start_resumes_from_the_saved_state_when_its_day_file_holds_its_position() {
-    use Before::{OldHooks, OldLog, Saved, Stopped};
+    use Before::{Again, OldHooks, OldLog, Placing, Saved, Stopped};
     use Then::{Migrates, Reads, Stops};
     let first_start = MIDNIGHT - 12 * DAY_MS + DAY_MS / 2; // 2026-11-20T12:00Z
     let after_prune = MIDNIGHT + 3 * DAY_MS + DAY_MS / 2; // 2026-12-05T12:00Z
@@ -408,6 +414,38 @@ fn a_start_resumes_from_the_saved_state_when_its_day_file_holds_its_position() {
                     ("2026-12-02.jsonl", &["live", "late"]),
                 ],
                 &["s/p1", "s/p2", "s/p3", "s/live", "s/late"],
+            ),
+        ),
+        (
+            "a migration stopped while it moved its parts in moves the rest",
+            Placing(&[
+                ("p1", nov30 + HOUR),
+                ("p2", dec1 + HOUR),
+                ("p3", dec2 + HOUR),
+            ]),
+            today,
+            Migrates(
+                &[
+                    ("2026-11-30.migrated.jsonl", &["p1"]),
+                    ("2026-12-01.migrated.jsonl", &["p2"]),
+                    ("2026-12-02.migrated.jsonl", &["p3"]),
+                ],
+                &["s/p1", "s/p2", "s/p3"],
+            ),
+        ),
+        (
+            "a second migration adds to the parts of the first",
+            Again(
+                &[("a", Some(dec2 + HOUR)), ("b", Some(dec2 + 2 * HOUR))],
+                &[("late", Some(dec2 + 4 * HOUR))],
+            ),
+            today,
+            Migrates(
+                &[
+                    ("2026-12-02.migrated.jsonl", &["a", "b", "late"]),
+                    ("2026-12-02.jsonl", &["live"]),
+                ],
+                &["s/a", "s/b", "s/late", "s/live"],
             ),
         ),
         ("old hooks stop the migration", OldHooks, today, Stops),
@@ -523,8 +561,10 @@ fn make(data: &Path, before: &Before) -> (Result<(), String>, Option<std::fs::Fi
             let text = lines.iter().map(|(p, ms)| old_line(p, Some(*ms)));
             std::fs::write(log.join("legacy.jsonl"), text.collect::<String>()).unwrap();
             let (first, ms) = lines[0];
+            let staging = studio_hook::staging_dir(&log);
+            std::fs::create_dir(&staging).unwrap();
             std::fs::write(
-                log.join("2026-11-30.migrated.jsonl"),
+                staging.join("2026-11-30.migrated.jsonl"),
                 old_line(first, Some(ms)),
             )
             .unwrap();
@@ -542,6 +582,25 @@ fn make(data: &Path, before: &Before) -> (Result<(), String>, Option<std::fs::Fi
                 .unwrap();
             lock.lock().unwrap();
             return (Ok(()), Some(lock));
+        }
+        Before::Placing(lines) => {
+            let staging = studio_hook::staging_dir(&log);
+            std::fs::create_dir_all(&staging).unwrap();
+            for (i, (p, ms)) in lines.iter().enumerate() {
+                let part = format!("{}.migrated.jsonl", studio_workbench::clock::utc_date(*ms));
+                let folder = if i == 0 { &log } else { &staging };
+                append(&folder.join(part), &prompt("s", p, *ms));
+            }
+            std::fs::write(studio_hook::state_file(&log), "studio-state 15\n{}").unwrap();
+        }
+        Before::Again(first, then) => {
+            old_log(&log, first);
+            migrate::migrate(&log, Ok(()), MIDNIGHT, &mut Vec::new()).unwrap();
+            append(
+                &log.join("2026-12-02.jsonl"),
+                &prompt("s", "live", MIDNIGHT + 3 * HOUR),
+            );
+            old_log(&log, then);
         }
     }
     (Ok(()), None)

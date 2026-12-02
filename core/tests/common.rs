@@ -92,8 +92,6 @@ pub(crate) fn apply_looking(
     studio.apply_with_changes(line, changes.collect())
 }
 
-/// A `.jsonl` file holding `contents`, deleted when the guard is dropped: keep it for as long as the test
-/// reads it.
 /// An event log folder of the day files `files`, each a name and its lines, and a core that read them in order as the
 /// read loop does.
 pub(crate) fn day_files(files: &[(&str, &[String])]) -> (tempfile::TempDir, Studio) {
@@ -108,6 +106,8 @@ pub(crate) fn day_files(files: &[(&str, &[String])]) -> (tempfile::TempDir, Stud
     (dir, studio)
 }
 
+/// A `.jsonl` file holding `contents`, deleted when the guard is dropped: keep it for as long as the test
+/// reads it.
 pub(crate) fn temp_file(contents: &str) -> tempfile::NamedTempFile {
     let mut file = tempfile::Builder::new()
         .suffix(".jsonl")

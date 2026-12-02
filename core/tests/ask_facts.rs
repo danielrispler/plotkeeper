@@ -130,22 +130,42 @@ fn a_files_facts_list_its_editing_steps_in_order_with_the_prompt_and_what_came_b
     assert!(facts.sections[1].facts[0].at < facts.sections[1].facts[1].at);
 }
 
+/// A failed check's facts show its command, exit code and output tail; a check whose day was deleted shows no output
+/// tail (spec #1072, story 18).
 #[test]
 fn a_failed_checks_facts_show_its_command_exit_code_and_output_tail() {
-    let (studio, log, _dir) = session();
-    let anchor = Anchor::Check {
-        agent: None,
-        call: "b1".into(),
-    };
-    let facts = studio.ask_facts(SESSION, &anchor, &log).unwrap();
-    let text = |i: usize| facts.sections[i].facts[0].text.as_str();
-    assert_eq!(
-        labels(&facts),
-        ["Command", "Exit code", "End of the output"]
-    );
-    assert_eq!(text(0), "npm run check");
-    assert_eq!(text(1), "2");
-    assert!(text(2).contains("error: it broke"));
+    // Each section Ask shows, its label and its first fact.
+    type Shown = &'static [(&'static str, &'static str)];
+    let cases: [(&str, bool, Shown); 2] = [
+        (
+            "its day kept",
+            false,
+            &[
+                ("Command", "npm run check"),
+                ("Exit code", "2"),
+                (
+                    "End of the output",
+                    "Exit code 2\nline one\nerror: it broke",
+                ),
+            ],
+        ),
+        ("its day deleted", true, &[("Command", "npm run check")]),
+    ];
+    for (name, deleted, expected) in cases {
+        let (studio, log, _dir) = session();
+        if deleted {
+            std::fs::remove_file(log.join(DAY)).unwrap();
+        }
+        let anchor = Anchor::Check {
+            agent: None,
+            call: "b1".into(),
+        };
+        let facts = studio.ask_facts(SESSION, &anchor, &log).unwrap();
+        let shown: Vec<(&str, &str)> = (facts.sections.iter())
+            .map(|s| (s.label.as_str(), s.facts[0].text.as_str()))
+            .collect();
+        assert_eq!(shown, expected, "{name}");
+    }
 }
 
 #[test]
