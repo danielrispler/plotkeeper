@@ -190,10 +190,11 @@ fn hold(log: &Path, patience: Duration) -> std::io::Result<Option<fs::File>> {
     }
 }
 
-/// Leaves out of hook event `event` the two fields no reader takes, a quarter of the log's bytes on
-/// 2026-11-16 (danielrispler/plotkeeper#132): a response's `originalFile`, the whole file an `Edit` or
-/// `Write` changed, and a `Read`'s file `content`. The hunks, output and errors stay. Returns whether
-/// it left anything out.
+/// Leaves out of hook event `event` what no reader takes (danielrispler/plotkeeper#132, #1074): a
+/// response's `originalFile`, the whole file an `Edit` or `Write` changed, a `Read`'s file `content`
+/// and an image's `base64`, and a Bash `bashEditDiff`. A command's `stdout` and `stderr` each keep
+/// their last 40 lines, and those at most their last 64 KB. The hunks, errors and the rest stay.
+/// Returns whether it left anything out.
 pub fn lighten(event: &mut serde_json::Value) -> bool {
     use serde_json::Value;
     let read = event.get("tool_name").and_then(Value::as_str) == Some("Read");
@@ -204,10 +205,49 @@ pub fn lighten(event: &mut serde_json::Value) -> bool {
         return false;
     };
     let mut left_out = response.remove("originalFile").is_some();
+    left_out |= response.remove("bashEditDiff").is_some();
     if read && let Some(file) = response.get_mut("file").and_then(Value::as_object_mut) {
         left_out |= file.remove("content").is_some();
+        left_out |= file.remove("base64").is_some();
+    }
+    for stream in ["stdout", "stderr"] {
+        if let Some(Value::String(text)) = response.get_mut(stream) {
+            let start = tail_start(text);
+            if start > 0 {
+                text.drain(..start);
+                left_out = true;
+            }
+        }
     }
     left_out
+}
+
+/// Lines of a command's output the log keeps, and the most bytes of them.
+const KEEP_LINES: usize = 40;
+const KEEP_BYTES: usize = 64 * 1024;
+
+/// Where in `text` its kept tail starts: its last `KEEP_LINES` lines, at most its last `KEEP_BYTES`
+/// bytes, on a character boundary. 0 when all of it stays.
+fn tail_start(text: &str) -> usize {
+    let body = text.strip_suffix('\n').unwrap_or(text);
+    let mut start = 0;
+    let mut rest = body;
+    for _ in 0..KEEP_LINES {
+        match rest.rfind('\n') {
+            Some(i) => rest = &rest[..i],
+            None => return cap(text, 0),
+        }
+        start = rest.len() + 1;
+    }
+    cap(text, start)
+}
+
+fn cap(text: &str, start: usize) -> usize {
+    let mut start = start.max(text.len().saturating_sub(KEEP_BYTES));
+    while !text.is_char_boundary(start) {
+        start += 1;
+    }
+    start
 }
 
 /// How long a session's events stay in the log after its last one (danielrispler/plotkeeper#132).
