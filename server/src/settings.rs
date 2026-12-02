@@ -477,8 +477,9 @@ pub fn plan_in(text: &str) -> Plan {
 /// Daniel's to fix, so detection leaves it.
 pub fn read_plan(text: &str) -> Option<Plan> {
     let json: serde_json::Value = serde_json::from_str(&plain_json(text)).unwrap_or_default();
-    json.get("plan")
-        .map_or(Some(Plan::default()), |plan| serde_json::from_value(plan.clone()).ok())
+    json.get("plan").map_or(Some(Plan::default()), |plan| {
+        serde_json::from_value(plan.clone()).ok()
+    })
 }
 
 /// Saves Daniel's plan (spec #1056, "The plan"): Change writes his pick, Confirm the detected kind, each as `plan` with

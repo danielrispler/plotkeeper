@@ -171,7 +171,12 @@ fn a_picked_plan_is_confirmed_and_a_detected_one_never_goes_over_a_confirmed_one
             plan(Unknown, false),
             false,
         ),
-        (Some(mine(r#""plan": "max""#)), Err(Pro), plan(Unknown, false), false),
+        (
+            Some(mine(r#""plan": "max""#)),
+            Err(Pro),
+            plan(Unknown, false),
+            false,
+        ),
     ];
     for (before, write, want, changed) in rows {
         std::fs::remove_file(&file).ok();

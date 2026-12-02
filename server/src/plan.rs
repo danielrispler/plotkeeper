@@ -157,10 +157,14 @@ impl Detector {
     /// Reads alongside `runner`'s runs: told when it goes busy and of each end, after every other module, so a run another
     /// module joins on an end keeps the pair open. Each reading runs on a thread of its own, so no run waits on it.
     pub fn watch(self: &Arc<Self>, runner: &Arc<Runner>) {
-        let me = Arc::downgrade(self);
+        let (me, watched): (Weak<Detector>, Weak<Runner>) =
+            (Arc::downgrade(self), Arc::downgrade(runner));
         runner.on_busy(move |_| {
             if let Some(me) = me.upgrade() {
-                thread::spawn(move || me.run_started());
+                let watched = watched.clone();
+                thread::spawn(move || {
+                    me.run_started(|| watched.upgrade().is_some_and(|r| r.busy()))
+                });
             }
         });
         let (me, watched): (Weak<Detector>, Weak<Runner>) =
@@ -186,9 +190,10 @@ impl Detector {
         read_plan(&self.settings()) == Some(Plan::default())
     }
 
-    /// A run was queued while none was queued or running: opens a pair with the "before" reading, unless one is open, one
+    /// A run was queued while none was queued or running: opens a pair with the "before" reading, unless the runs are no
+    /// longer `busy` when it takes the lock (they ended before this thread ran, and no end would close it), one is open, one
     /// started within `between_pairs`, or detection reads no more.
-    pub fn run_started(&self) {
+    pub fn run_started(&self, busy: impl Fn() -> bool) {
         if !self.wanted() {
             return;
         }
@@ -197,7 +202,7 @@ impl Detector {
             let recent = state
                 .started
                 .is_some_and(|at| at.elapsed() < self.config.between_pairs);
-            if state.pair.is_some() || recent {
+            if state.pair.is_some() || recent || !busy() {
                 return;
             }
             state.pairs += 1;

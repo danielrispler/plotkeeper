@@ -808,10 +808,7 @@ fn the_groups_land_in_order_and_each_reviewer_checks_its_groups_purposes_alone()
     );
     let mut units: Vec<Option<u64>> = records.iter().map(|r| r["units"].as_u64()).collect();
     units.sort_unstable();
-    assert_eq!(
-        units,
-        [None, None, None, None, None, Some(1), Some(2)]
-    );
+    assert_eq!(units, [None, None, None, None, None, Some(1), Some(2)]);
 
     // An edit shows over the writers' text, and is kept.
     let edit = Edit {
