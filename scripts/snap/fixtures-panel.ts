@@ -1775,7 +1775,7 @@ export const panelNoTrees = (): Fixture => {
 };
 
 // PROTOTYPE (#990): Timeline mode, entered from ▶ timeline; `keys` pressed after.
-const protoTimeline = (keys: string[]): Fixture => {
+const protoTimeline = (keys: string[], v = "A"): Fixture => {
   const t0 = Date.now() - 42 * panelMin;
   const row = (i: number, tool: string, file: string | null, command: string | null, failed = false, agent: string | null = null) =>
     ({ call: `c${i}`, tool, file, command, turn: 4, agent, at: t0 + i * 15_000, ms: 4000, failed });
@@ -1792,11 +1792,16 @@ const protoTimeline = (keys: string[]): Fixture => {
   return sessionPanel(panelSession({ seen: 3, seen_at_selection: 3 }), `
       panelNode.querySelector(".since-replay").click();
       await wait(300);
+      document.querySelector('.pk-var[data-v="${v}"]')?.click();
+      await wait(200);
       const key = (k) => window.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true }));
       for (const k of ${JSON.stringify(keys)}) { key(k); await wait(250); }
       await wait(300);
       if (!document.getElementById("proto-strip")) log("snap:fail no strip");`, { proto_steps, check_output, budget: 20000 });
 };
 export const protoTimelineTurn = (): Fixture => protoTimeline(["ArrowRight"]);
-export const protoTimelineCall = (): Fixture => protoTimeline(Array(5).fill("ArrowRight"));
+export const protoTimelineCall = (): Fixture => protoTimeline(Array(4).fill("ArrowRight"));
+export const protoTimelineB = (): Fixture => protoTimeline(Array(3).fill("ArrowRight"), "B");
+export const protoTimelineC = (): Fixture => protoTimeline(Array(4).fill("ArrowRight"), "C");
+export const protoTimelineD = (): Fixture => protoTimeline(Array(2).fill("ArrowRight"), "D");
 export const protoTimelineAgent = (): Fixture => protoTimeline(Array(6).fill("ArrowRight"));

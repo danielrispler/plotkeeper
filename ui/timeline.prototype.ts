@@ -7,7 +7,7 @@
 // turn moves the read point (`see_session`).
 
 import { invoke, text } from "./dom.js";
-import { protoMarks, type ProtoMark } from "./map-agents.js";
+import { protoMarks, protoParts, type ProtoMark } from "./map-agents.js";
 import { groupLit, litOf } from "./session-panel-model.js";
 import type { PanelInput } from "./session-panel.js";
 import type { CheckOutput, ProtoStep, Session } from "./types.js";
@@ -71,6 +71,135 @@ function rowsOf(session: Session): ProtoStep[] {
 
 const callsOf = (session: Session, turn: number) => rowsOf(session).filter((r) => r.turn === turn).sort((a, b) => a.at - b.at);
 
+// ---- Variants: how a turn's calls are grouped into steps. Each unit is one step of ← →, folded until pressed.
+// A: runs of the same kind of call ("Edited 9 files in reports/"). B: by map part ("Core · read 2, edited 3"). C: phases, Litt's named
+// stages (Explored → Changed → Checked ✗ → Changed → Checked ✓). D: only what changed (one step per edited file, a failure on its own,
+// the rest folded into one "Looked around").
+export type Variant = "A" | "B" | "C" | "D";
+export const VARIANTS: Record<Variant, string> = { A: "Runs of the same kind", B: "By map part", C: "Phases", D: "Only what changed" };
+export function variant(): Variant {
+  const v = new URLSearchParams(location.search).get("variant");
+  return v === "B" || v === "C" || v === "D" ? v : "A";
+}
+function setVariant(v: Variant) {
+  const params = new URLSearchParams(location.search);
+  params.set("variant", v);
+  history.replaceState(null, "", `?${params}`);
+  if (st) st.call = null;
+  opened.clear();
+  apply(false);
+}
+
+type Unit = { key: string; title: string; sub: string; calls: ProtoStep[]; failed: boolean; agent: string | null };
+const opened = new Set<string>();
+
+const EXPLORE = /^\s*(cd [^;&]+[;&]+\s*)?(sed|cat|grep|rg|ls|find|head|tail|wc|tree|jq|git (log|show|diff|status|blame)|gh \S+ (view|list))\b/;
+const CHECK = /\b(test|nextest|check|build|tsc|lint|clippy|snap|vitest|jest|pytest)\b/;
+function kindOf(c: ProtoStep): "explore" | "change" | "check" | "run" | "delegate" {
+  if (c.tool === "Task" || c.tool === "Agent") return "delegate";
+  if (READS.has(c.tool) || c.tool === "WebFetch" || c.tool === "WebSearch") return "explore";
+  if (["Edit", "MultiEdit", "Write", "NotebookEdit"].includes(c.tool)) return "change";
+  if (c.tool === "Bash") return EXPLORE.test(c.command ?? "") ? "explore" : CHECK.test(c.command ?? "") ? "check" : "run";
+  return "run";
+}
+
+// "core/lib.rs", "3 files in ui/", "9 files in local-evidence/…/reports/".
+function filesLine(paths: string[]): string {
+  const uniq = [...new Set(paths)];
+  if (!uniq.length) return "";
+  if (uniq.length === 1) return short(uniq[0] ?? "");
+  const parts = uniq.map((p) => p.split("/").slice(0, -1));
+  const common: string[] = [];
+  for (let i = 0; parts.every((d) => d[i] !== undefined && d[i] === parts[0]?.[i]); i++) common.push(parts[0]?.[i] ?? "");
+  const dirs = [...new Set(parts.map((d) => d[0] ?? "."))];
+  return common.length ? `${uniq.length} files in ${short(`${common.join("/")}/`)}` : `${uniq.length} files in ${dirs.slice(0, 3).join("/, ")}/${dirs.length > 3 ? "…" : ""}`;
+}
+const short = (path: string) => (path.length > 42 ? `${path.split("/")[0]}/…/${path.split("/").slice(-2).join("/")}` : path);
+const cmdWord = (c: ProtoStep) => (c.command ?? "").replace(/^\s*(cd [^;&]+[;&]+\s*|[A-Z_]+=\S+\s*;?\s*)*/, "").split(/\s+/)[0] ?? "";
+function commandsLine(calls: ProtoStep[]): string {
+  if (calls.length === 1) return (calls[0]?.command ?? "").split("\n")[0]?.replace(/^\s*(cd [^;&]+[;&]+\s*)/, "") ?? "";
+  return `${calls.length} commands: ${[...new Set(calls.map(cmdWord))].slice(0, 4).join(", ")}`;
+}
+
+function describe(s: Session, calls: ProtoStep[]): string {
+  const files = calls.map((c) => rel(s, c.file) ?? "").filter(Boolean);
+  const cmds = calls.filter((c) => c.command);
+  return [filesLine(files), cmds.length ? commandsLine(cmds) : ""].filter(Boolean).join(" · ");
+}
+
+const unitCache = new Map<string, Unit[]>();
+function unitsOf(s: Session, turn: number): Unit[] {
+  const calls = callsOf(s, turn);
+  const key = `${s.id} ${turn} ${variant()} ${calls.length}`;
+  const got = unitCache.get(key);
+  if (got) return got;
+  const v = variant();
+  const units: Unit[] = [];
+  const who = (c: ProtoStep) => c.agent;
+  const push = (title: string, list: ProtoStep[], sub = describe(s, list)) =>
+    units.push({ key: `${turn}:${units.length}:${title}`, title, sub, calls: list, failed: list.some((c) => c.failed), agent: list[0]?.agent ?? null });
+  // Runs: consecutive calls with the same group key (and agent) merge.
+  const runs = (group: (c: ProtoStep) => string) => {
+    const out: ProtoStep[][] = [];
+    for (const c of calls) {
+      const last = out.at(-1);
+      if (last?.[0] && group(last[0]) === group(c) && who(last[0]) === who(c) && !c.failed && !last.some((x) => x.failed)) last.push(c);
+      else out.push([c]);
+    }
+    return out;
+  };
+  if (v === "A") {
+    for (const run of runs((c) => VERB[c.tool] ?? c.tool)) {
+      const first = run[0];
+      if (!first) continue;
+      const verb = VERB[first.tool] ?? first.tool;
+      const n = run.length;
+      const title = first.tool === "Bash" ? (n > 1 ? `Ran ${n} commands` : "Ran") : first.file ? `${verb}${n > 1 ? ` ${new Set(run.map((c) => c.file)).size} files` : ""}` : `${verb}${n > 1 ? ` ×${n}` : ""}`;
+      push(title, run, first.tool === "Bash" ? (n > 1 ? commandsLine(run) : commandsLine(run)) : describe(s, run));
+    }
+  } else if (v === "B") {
+    const byPart = new Map<string, ProtoStep[]>();
+    for (const c of calls) {
+      const path = rel(s, c.file);
+      const part = path ? protoParts([path])[0] ?? "~outside" : c.failed ? `~fail ${c.call}` : "~commands";
+      byPart.set(part, [...(byPart.get(part) ?? []), c]);
+    }
+    for (const [part, list] of byPart) {
+      const reads = list.filter((c) => kindOf(c) === "explore").length;
+      const edits = list.filter((c) => kindOf(c) === "change").length;
+      const counts = [reads ? `read ${reads}` : "", edits ? `edited ${edits}` : ""].filter(Boolean).join(", ");
+      const name = part === "~outside" ? "Files outside the map" : part === "~commands" ? "Commands" : part.startsWith("~fail") ? "Command" : input?.name(part) ?? part;
+      push(name, list, part.startsWith("~") ? describe(s, list) : `${counts}${counts ? " · " : ""}${filesLine(list.map((c) => rel(s, c.file) ?? "").filter(Boolean))}`);
+    }
+  } else if (v === "C") {
+    const NAMES = { explore: "Explored", change: "Changed", check: "Checked", run: "Ran", delegate: "Handed off" };
+    for (const run of runs((c) => kindOf(c))) {
+      const first = run[0];
+      if (!first) continue;
+      const kind = kindOf(first);
+      const agentName = first.agent ? s.agents.find((a) => a.id === first.agent)?.name : null;
+      const title = `${NAMES[kind]}${agentName ? ` · ${agentName}` : ""}`;
+      const sub = kind === "check" ? commandsLine(run) : kind === "explore" ? [filesLine(run.map((c) => rel(s, c.file) ?? "").filter(Boolean)) && `read ${filesLine(run.map((c) => rel(s, c.file) ?? "").filter(Boolean))}`, run.some((c) => c.command) ? commandsLine(run.filter((c) => c.command)) : ""].filter(Boolean).join(" · ") : describe(s, run);
+      push(title, run, sub);
+    }
+  } else {
+    const rest: ProtoStep[] = [];
+    const byFile = new Map<string, ProtoStep[]>();
+    for (const c of calls) {
+      const path = rel(s, c.file) ?? c.file;
+      if (kindOf(c) === "change" && path) byFile.set(path, [...(byFile.get(path) ?? []), c]);
+      else if (c.failed) {
+        if (rest.length) push(`Looked around`, rest.splice(0));
+        push(c.command ? "Ran" : VERB[c.tool] ?? c.tool, [c], commandsLine([c]) || describe(s, [c]));
+      } else rest.push(c);
+    }
+    for (const [path, list] of byFile) push(`Edited ${short(path)}`, list, list.length > 1 ? `${list.length} edits` : "1 edit");
+    if (rest.length) push("Looked around", rest, `${rest.length === 1 ? "1 read or command" : `${rest.length} reads and commands`}: ${describe(s, rest)}`);
+  }
+  unitCache.set(key, units);
+  return units;
+}
+
 // A call's file as the map places it: relative to the repository (a worktree's, the session's folder's, or the project's).
 function rel(session: Session, file: string | null): string | null {
   if (!file) return null;
@@ -93,23 +222,24 @@ function marksNow(session: Session): ProtoMark[] {
     const touched = [...(turn.files?.files ?? []).map((f) => f.path), ...calls.filter((c) => !READS.has(c.tool)).map(fileOf).filter((p): p is string => p !== null)];
     return [{ cls: "pk-ok", paths: touched.filter((p) => !failed.includes(p)) }, { cls: "pk-x", paths: failed }];
   }
-  const call = calls[st.call];
-  if (!call) return [];
-  const before = calls.slice(0, st.call);
+  const units = unitsOf(session, st.turn);
+  const unit = units[st.call];
+  const call = unit?.calls[0];
+  if (!unit || !call) return [];
+  const before = units.slice(0, st.call).flatMap((u) => u.calls);
   const pathsOf = (list: ProtoStep[]) => list.map(fileOf).filter((p): p is string => p !== null);
   const marks: ProtoMark[] = [
     { cls: "pk-read", paths: pathsOf(before.filter((c) => READS.has(c.tool))) },
     { cls: "pk-was", paths: pathsOf(before.filter((c) => !READS.has(c.tool))) },
   ];
-  // Subagents running at this call: the part of each one's latest call so far.
   for (const agent of session.agents) {
     if (agent.id === call.agent || agent.started_at > call.at || end(agent.ended_at) < call.at) continue;
     const last = rowsOf(session).filter((r) => r.agent === agent.id && r.at <= call.at).at(-1);
     const path = last ? fileOf(last) : null;
     if (path) marks.push({ cls: "pk-agent", paths: [path], label: agent.name });
   }
-  const path = fileOf(call);
-  if (path) marks.push({ cls: call.failed ? "pk-now pk-x" : "pk-now", paths: [path] });
+  const now = pathsOf(unit.calls);
+  if (now.length) marks.push({ cls: unit.failed ? "pk-now pk-x" : "pk-now", paths: now });
   return marks.flatMap((m) => m.cls.split(" ").map((cls) => ({ ...m, cls })));
 }
 
@@ -119,9 +249,9 @@ function apply(pan = true) {
   protoMarks(marksNow(s));
   if (pan) {
     const turn = s.turns[st.turn];
-    const call = st.call === null ? null : callsOf(s, st.turn)[st.call];
-    const path = call ? rel(s, call.file) : null;
-    if (turn) input.reveal(path ? litOf([turn], (p) => p === path) : groupLit(s.turns, { lead: st.turn, wakes: [] }));
+    const unit = st.call === null ? null : unitsOf(s, st.turn)[st.call];
+    const paths = (unit?.calls ?? []).map((c) => rel(s, c.file)).filter((p): p is string => p !== null);
+    if (turn) input.reveal(paths.length ? litOf([turn], (p) => paths.includes(p)) : groupLit(s.turns, { lead: st.turn, wakes: [] }));
   }
   if (st.turn === s.turns.length - 1 && !st.saw) {
     st.saw = true;
@@ -143,7 +273,7 @@ function pick(turn: number, call: number | null) {
 function step(by: number) {
   if (!st || !input) return;
   const s = input.session;
-  const n = callsOf(s, st.turn).length;
+  const n = unitsOf(s, st.turn).length;
   if (by > 0) {
     if (st.call === null && n) return pick(st.turn, 0);
     if (st.call !== null && st.call < n - 1) return pick(st.turn, st.call + 1);
@@ -151,7 +281,7 @@ function step(by: number) {
   }
   if (st.call !== null) return pick(st.turn, st.call === 0 ? null : st.call - 1);
   if (st.turn === 0) return;
-  const before = callsOf(s, st.turn - 1).length;
+  const before = unitsOf(s, st.turn - 1).length;
   pick(st.turn - 1, before ? before - 1 : null);
 }
 
@@ -261,7 +391,7 @@ function draw() {
     if (lane) lane.html += seg(a.started_at, end(a.ended_at), `${a.turn === st?.turn ? "on" : ""} ${a.ended_at === null ? "live" : ""}`, `data-turn="${a.turn ?? ""}"`, `${a.name}, from turn ${(a.turn ?? 0) + 1}`);
   });
   for (const [a, b] of gaps) main.html += `<div class="pk-gap" style="left:${x(a)}%;width:3%" title="${span(b - a)} idle">${span(b - a)}</div>`;
-  const call = st.call === null ? null : callsOf(s, st.turn)[st.call];
+  const call = st.call === null ? null : unitsOf(s, st.turn)[st.call]?.calls[0];
   const at = call ? x(call.at) : (x(cur.started_at) + x(end(cur.ended_at))) / 2;
   strip.innerHTML = `<div class="pk-lanes" style="grid-template-rows:repeat(${lanes.length + (more ? 1 : 0)}, 16px) 12px">
       ${lanes.map((l, i) => `<div class="pk-name" title="${esc(l.title)}" style="grid-row:${i + 1}">${esc(l.name)}</div><div class="pk-lane" style="grid-row:${i + 1}">${l.html}</div>`).join("")}
@@ -291,10 +421,13 @@ function drawBanner(s: Session) {
   }
   const map = document.getElementById("map")?.getBoundingClientRect();
   if (map) bar.style.left = `${Math.round(map.left + map.width / 2)}px`;
-  const calls = callsOf(s, st.turn);
-  const where = `Turn ${st.turn + 1} of ${s.turns.length}${st.call !== null ? ` · step ${st.call + 1} of ${calls.length}` : ""}`;
-  bar.innerHTML = `<span class="pk-badge">Timeline</span><span>Replaying this session · ${where}</span><span class="pk-keys"><kbd>←</kbd><kbd>→</kbd></span><button type="button" class="pk-exit">Exit <kbd>Esc</kbd></button>`;
+  const units = unitsOf(s, st.turn);
+  const where = `Turn ${st.turn + 1} of ${s.turns.length}${st.call !== null ? ` · step ${st.call + 1} of ${units.length}` : ""}`;
+  const v = variant();
+  const pills = (Object.keys(VARIANTS) as Variant[]).map((k) => `<button type="button" class="pk-var" data-v="${k}" aria-pressed="${k === v}" title="${VARIANTS[k]}">${k}</button>`).join("");
+  bar.innerHTML = `<span class="pk-badge">Timeline</span><span>Replaying this session · ${where}</span><span class="pk-keys"><kbd>←</kbd><kbd>→</kbd></span><button type="button" class="pk-exit">Exit <kbd>Esc</kbd></button><span class="pk-vars" role="group" aria-label="Prototype variant">${pills}<span class="pk-k">${VARIANTS[v]}</span></span>`;
   bar.querySelector<HTMLButtonElement>(".pk-exit")?.addEventListener("click", leaveTimeline);
+  for (const b of bar.querySelectorAll<HTMLButtonElement>(".pk-var")) b.addEventListener("click", () => setVariant(b.dataset.v as Variant));
 }
 
 // ---- The panel in the mode: the session's turns as a vertical timeline, the current one open with what the agent did, step by step.
@@ -327,15 +460,30 @@ export function timelinePanel(panel: PanelInput): HTMLElement[] {
       let html = "";
       if (prompt) html += `<p class="pk-you"><span>${turn.wake_up ? "Wake-up" : "You asked"}</span>${esc(prompt.length > 220 ? `${prompt.slice(0, 220)}…` : prompt)}</p>`;
       if (body.length) html += `<ul class="pk-body">${body.map((l) => `<li>${esc(l.text)}</li>`).join("")}</ul>`;
-      if (calls.length) {
-        html += `<p class="pk-steps-lead">What the agent did · ${calls.length} steps</p><ol class="pk-calls">`;
-        calls.forEach((c, k) => {
-          const what = (c.command ?? rel(s, c.file) ?? c.file ?? "").split("\n")[0] ?? "";
-          const who = c.agent ? s.agents.find((a) => a.id === c.agent)?.name ?? "subagent" : "";
+      const said = replyOf(s, i);
+      if (said) html += `<div class="pk-said${saidOpen.has(`${s.id} ${i}`) ? " open" : ""}"><span>Agent said</span><p>${esc(said)}</p>${said.length > 280 ? `<button type="button" class="pk-more" data-said="${i}">${saidOpen.has(`${s.id} ${i}`) ? "Less" : "Read all"}</button>` : ""}</div>`;
+      const units = unitsOf(s, i);
+      if (units.length) {
+        html += `<p class="pk-steps-lead">What the agent did · ${units.length} steps · ${calls.length} calls</p><ol class="pk-units">`;
+        units.forEach((u, k) => {
           const cur = st?.call === k;
-          html += `<li class="pk-callrow${cur ? " on" : ""}${c.failed ? " failed" : ""}${READS.has(c.tool) ? " read" : ""}"><button type="button" data-call="${k}" ${cur ? 'aria-current="step"' : ""}>
-              <span class="pk-verb">${esc(VERB[c.tool] ?? c.tool)}</span><code>${esc(what)}</code>${c.failed ? '<span class="pk-x"><span aria-hidden="true">✗ </span>failed</span>' : ""}${who ? `<span class="pk-who">${esc(who)}</span>` : ""}
-            </button>${cur && c.failed ? outputOf(s, c) : ""}</li>`;
+          const open = opened.has(u.key);
+          const who = u.agent ? s.agents.find((a) => a.id === u.agent)?.name ?? "subagent" : "";
+          html += `<li class="pk-unit${cur ? " on" : ""}${u.failed ? " failed" : ""}${open ? " open" : ""}">
+            <button type="button" class="pk-unit-btn" data-unit="${k}" aria-expanded="${open}" ${cur ? 'aria-current="step"' : ""}>
+              <span class="pk-caret" aria-hidden="true">${open ? "▾" : "▸"}</span>
+              <span class="pk-unit-text"><span class="pk-unit-title">${esc(u.title)}${u.failed ? ' <span class="pk-x"><span aria-hidden="true">✗ </span>failed</span>' : ""}${who ? ` <span class="pk-who">${esc(who)}</span>` : ""}</span><span class="pk-unit-sub">${esc(u.sub)}</span></span>
+              <span class="pk-k">${u.calls.length > 1 ? u.calls.length : ""}</span>
+            </button>`;
+          const failedCall = u.calls.find((c) => c.failed);
+          if (cur && failedCall && !open) html += `<div class="pk-unit-out">${outputOf(s, failedCall)}</div>`;
+          if (open) {
+            html += `<ol class="pk-calls">${u.calls.map((c) => {
+              const what = (c.command ?? rel(s, c.file) ?? c.file ?? "").split("\n")[0] ?? "";
+              return `<li class="pk-callrow${c.failed ? " failed" : ""}${READS.has(c.tool) ? " read" : ""}"><span class="pk-verb">${esc(VERB[c.tool] ?? c.tool)}</span><code title="${esc(what)}">${esc(what)}</code>${c.failed ? '<span class="pk-x" aria-label="failed">✗</span>' : ""}</li>${c.failed ? `<li class="pk-callout">${outputOf(s, c)}</li>` : ""}`;
+            }).join("")}</ol>`;
+          }
+          html += "</li>";
         });
         html += "</ol>";
       } else html += `<p class="pk-k">No tool calls recorded for this turn.</p>`;
@@ -347,17 +495,60 @@ export function timelinePanel(panel: PanelInput): HTMLElement[] {
   });
   box.append(head, list);
   box.onclick = (event) => {
-    const el = (event.target as HTMLElement).closest<HTMLElement>("[data-act],[data-turn],[data-call]");
+    const el = (event.target as HTMLElement).closest<HTMLElement>("[data-act],[data-turn],[data-unit],[data-said]");
     if (!el || !st) return;
     if (el.dataset.act === "exit") return leaveTimeline();
-    if (el.dataset.call) return pick(st.turn, Number(el.dataset.call));
+    if (el.dataset.said) {
+      const k = `${s.id} ${el.dataset.said}`;
+      if (saidOpen.has(k)) saidOpen.delete(k);
+      else saidOpen.add(k);
+      return panel.redraw();
+    }
+    if (el.dataset.unit) {
+      const k = Number(el.dataset.unit);
+      const u = unitsOf(s, st.turn)[k];
+      if (u && st.call === k) {
+        if (opened.has(u.key)) opened.delete(u.key);
+        else opened.add(u.key);
+        return panel.redraw();
+      }
+      return pick(st.turn, k);
+    }
     if (el.dataset.turn) {
       const turn = Number(el.dataset.turn);
       return pick(turn, null);
     }
   };
-  requestAnimationFrame(() => box.querySelector('[aria-current="step"]')?.scrollIntoView({ block: "nearest" }));
+  // The turn you are in sits at the top of the panel; a step further down scrolls only as far as it needs.
+  const turnKey = `${s.id} ${st.turn}`;
+  requestAnimationFrame(() => {
+    if (lastTop !== turnKey) box.querySelector(".pk-turn.on")?.scrollIntoView({ block: "start" });
+    else box.querySelector('.pk-unit [aria-current="step"]')?.scrollIntoView({ block: "nearest" });
+    lastTop = turnKey;
+  });
   return [box];
+}
+
+let lastTop = "";
+const saidOpen = new Set<string>();
+const replies = new Map<string, string | null>();
+// The agent's reply to turn `i`: the newest from the transcript, an older one asked once.
+function replyOf(s: Session, i: number): string | null {
+  if (i === s.turns.length - 1) {
+    const all = s.transcript.responses.filter((t) => t.trim()).join("\n\n");
+    if (all) return all;
+  }
+  const key = `${s.id} ${i}`;
+  if (!replies.has(key)) {
+    replies.set(key, null);
+    invoke("turn_reply", { id: s.id, index: i })
+      .then((r) => {
+        replies.set(key, r);
+        input?.redraw();
+      })
+      .catch(() => undefined);
+  }
+  return replies.get(key) ?? null;
 }
 
 function outputOf(s: Session, c: ProtoStep): string {
