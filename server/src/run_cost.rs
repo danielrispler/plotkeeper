@@ -4,6 +4,7 @@
 //! turned into the plan's share of its windows with the trial's factor. The page only formats what this returns.
 
 use crate::runner::Kind;
+use serde::{Deserialize, Serialize};
 
 /// The calibration trial's factors (`docs/studio/research/run-cost.md`), in API-price dollars per percent of a window.
 pub struct Factors {
@@ -44,8 +45,9 @@ const MIN_RECORDS: usize = 3;
 const LAST_RECORDS: usize = 20;
 const WEEK_MS: u64 = 7 * 86_400_000;
 
-/// The plan the figures are turned into.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// The plan the figures are turned into, as `settings.json`'s `plan.kind` names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum PlanKind {
     Pro,
     Max,
@@ -53,6 +55,7 @@ pub enum PlanKind {
     /// An API key: dollars.
     Api,
     /// Not known: dollars, labelled as API price.
+    #[default]
     Unknown,
 }
 
@@ -85,6 +88,32 @@ pub enum Shown {
 pub struct Estimate {
     pub low: Shown,
     pub high: Shown,
+}
+
+/// A figure as the page shows it (`Figure` in `ui/types.ts`): its words, and for a share the day the trial measured the factor it
+/// rests on, for the hover to say.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Figure {
+    pub text: String,
+    pub measured: Option<String>,
+}
+
+impl From<Shown> for Figure {
+    fn from(shown: Shown) -> Figure {
+        Figure {
+            text: shown.text(),
+            measured: matches!(shown, Shown::Share { .. }).then(|| FACTORS.date.to_string()),
+        }
+    }
+}
+
+impl From<Estimate> for Figure {
+    fn from(estimate: Estimate) -> Figure {
+        Figure {
+            text: estimate.text(),
+            measured: matches!(estimate.low, Shown::Share { .. }).then(|| FACTORS.date.to_string()),
+        }
+    }
 }
 
 /// Turns API-price dollars into the plan's unit.

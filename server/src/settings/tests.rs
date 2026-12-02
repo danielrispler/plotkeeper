@@ -54,6 +54,55 @@ fn micro_worlds_read_dsh_visuals_folder_with_the_home_folder_for_a_tilde() {
 }
 
 #[test]
+fn the_plan_is_unknown_until_settings_name_one_and_a_malformed_one_reads_as_unknown() {
+    use crate::run_cost::PlanKind;
+    let plan = |kind, confirmed| super::Plan { kind, confirmed };
+    let rows = [
+        // Unset, and a file that does not parse.
+        (r#"{}"#, plan(PlanKind::Unknown, false)),
+        ("{ broken", plan(PlanKind::Unknown, false)),
+        // Each kind, detected (confirmed missing reads as not confirmed) or confirmed.
+        (
+            r#"{ "plan": { "kind": "pro" } }"#,
+            plan(PlanKind::Pro, false),
+        ),
+        (
+            r#"{ "plan": { "kind": "max", "confirmed": false } }"#,
+            plan(PlanKind::Max, false),
+        ),
+        (
+            r#"{ "plan": { "kind": "ultra", "confirmed": true }, }"#,
+            plan(PlanKind::Ultra, true),
+        ),
+        (
+            r#"{ "plan": { "kind": "api", "confirmed": true } }"#,
+            plan(PlanKind::Api, true),
+        ),
+        (
+            r#"{ "plan": { "kind": "unknown", "confirmed": true } }"#,
+            plan(PlanKind::Unknown, true),
+        ),
+        // Malformed: unknown and not confirmed.
+        (r#"{ "plan": "max" }"#, plan(PlanKind::Unknown, false)),
+        (
+            r#"{ "plan": { "kind": "gold", "confirmed": true } }"#,
+            plan(PlanKind::Unknown, false),
+        ),
+        (
+            r#"{ "plan": { "confirmed": true } }"#,
+            plan(PlanKind::Unknown, false),
+        ),
+        (
+            r#"{ "plan": { "kind": "max", "confirmed": "yes" } }"#,
+            plan(PlanKind::Unknown, false),
+        ),
+    ];
+    for (text, want) in rows {
+        assert_eq!(super::plan_in(text), want, "{text}");
+    }
+}
+
+#[test]
 fn the_explanations_switch_writes_its_one_key_and_keeps_the_rest() {
     let home = tempfile::tempdir().unwrap();
     let file = home.path().join("settings.json");

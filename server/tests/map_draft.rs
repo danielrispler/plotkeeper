@@ -386,6 +386,15 @@ impl Bench {
         self.pending().with_file_name(format!("{name}.json"))
     }
 
+    /// The record of runs, a line each.
+    fn records(&self) -> Vec<serde_json::Value> {
+        fs::read_to_string(self.root().join("data/background-runs.jsonl"))
+            .unwrap_or_default()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    }
+
     /// Where the map waiting on a draft PR is kept, as the Map view reads it.
     fn pending(&self) -> PathBuf {
         studio_server::map::pending_file(&self.main()).unwrap()
@@ -782,6 +791,26 @@ fn the_groups_land_in_order_and_each_reviewer_checks_its_groups_purposes_alone()
     assert_eq!(view.verdicts["c"].why, "c is contradicted.");
     // The ended runs are dismissed: their folders held only a copy of the repository.
     assert!(bench.runner.runs(&bench.main()).runs.is_empty());
+    // Their cost is still found, by the draft's id on their records: 7 runs at $0.10, in API price while no plan is set
+    // (#1060). Each records the parts its group covered; the zone run and its reviewer cover none.
+    assert_eq!(
+        view.cost.as_ref().map(|cost| cost.text.as_str()),
+        Some("$0.70 API price")
+    );
+    let records = bench.records();
+    assert_eq!(records.len(), 7, "{records:?}");
+    assert!(
+        records
+            .iter()
+            .all(|r| r["subject"] == records[0]["subject"] && r["subject"].is_string()),
+        "{records:?}"
+    );
+    let mut units: Vec<Option<u64>> = records.iter().map(|r| r["units"].as_u64()).collect();
+    units.sort_unstable();
+    assert_eq!(
+        units,
+        [None, None, Some(1), Some(1), Some(1), Some(2), Some(2)]
+    );
 
     // An edit shows over the writers' text, and is kept.
     let edit = Edit {
@@ -814,6 +843,10 @@ fn the_groups_land_in_order_and_each_reviewer_checks_its_groups_purposes_alone()
 }
 
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one failed group followed from its failure, with its Retry estimate, through its retry"
+)]
 fn a_failed_group_is_kept_apart_and_retried_alone() {
     let bench = bench();
     // The first writer answers no JSON; the second group's reviewer cannot start, its launcher gone by then.
@@ -839,6 +872,21 @@ fn a_failed_group_is_kept_apart_and_retried_alone() {
     assert!(
         why.starts_with("The reviewer failed: the launcher") && why.contains("did not start"),
         "{why}"
+    );
+    // Each failed group carries what its Retry is estimated to cost, by its parts: with under 3 First map records, from the
+    // trial's $0.034–0.051 a part (#1060). The waiting zone group has none.
+    let estimates: Vec<Option<&str>> = view
+        .groups
+        .iter()
+        .map(|group| group.estimate.as_ref().map(|e| e.text.as_str()))
+        .collect();
+    assert_eq!(
+        estimates,
+        [
+            Some("$0.03–$0.05 API price"),
+            Some("$0.07–$0.10 API price"),
+            None
+        ]
     );
     // The rest stand: the second group's text shows. The zone run waits for the failed writer group.
     assert_eq!(purpose_of(&view, "b"), "b does its job.");
@@ -1127,6 +1175,8 @@ fn discard_mid_batch_stops_every_run_frees_the_slot_and_deletes_the_draft() {
             folder: bench.runner.new_folder().unwrap(),
             prompt: "later".into(),
             limits: Limits::of(Kind::FirstMap),
+            units: None,
+            subject: None,
         })
         .unwrap();
     let state = |id: &str| {

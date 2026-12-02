@@ -518,13 +518,31 @@ export type MapState = {
   // The patches of the project's back a law runs (`back_a_law.rs`, #398): being proven, rejected with why, or proven with the test patch
   // and the proof; a past payload has none.
   law_patches?: LawPatch[];
+  // What Back a law, Back this law or Start the run is estimated to cost (#1060); a past payload has none.
+  law_estimate?: Figure | null;
 };
+/**
+ * A run cost figure (`run_cost.rs`, spec #1056): its words, such as "about 1% of the 5-hour window, under 1% of the week" or "$0.41 API
+ * price", and for a share the day the trial measured the factor it rests on, for its hover; null for dollars.
+ */
+export type Figure = { text: string; measured: string | null };
+/** `settings.json`'s `plan` (spec #1056, "The plan"): the plan's kind, and whether Daniel confirmed or picked it rather than detection. */
+export type Plan = { kind: "pro" | "max" | "ultra" | "api" | "unknown"; confirmed: boolean };
 /**
  * A micro-world as the map shows it: `building` while its run is queued, running or checked, `ready` with a checked page, `failed` with why
  * (`line`) and the prompt to copy. `page`: a checked page is stored to open; `stale`: a part on it changed since it was built.
  */
-export type MicroWorldView = { phase: "building" | "ready" | "failed"; page: boolean; stale: boolean; line: string | null; prompt: string | null };
-export type MicroWorlds = { on: boolean; worlds: Record<string, MicroWorldView> };
+export type MicroWorldView = {
+  phase: "building" | "ready" | "failed";
+  page: boolean;
+  stale: boolean;
+  line: string | null;
+  prompt: string | null;
+  // What the runs that built it at its commit cost together (#1060); null when none recorded a cost, absent in a past payload.
+  cost?: Figure | null;
+};
+// `estimate`: what Explore this, Rebuild or Try again is estimated to cost (#1060).
+export type MicroWorlds = { on: boolean; worlds: Record<string, MicroWorldView>; estimate?: Figure | null };
 /** What "Explore this" did: started a run, or gave the prompt to copy and why. */
 export type Explored = { started: boolean; line: string | null; prompt: string | null };
 /**
@@ -546,6 +564,8 @@ export type LawPatch = {
   // A new law's sentence as Daniel confirmed it, and the PR whose Guard with a law started the run (#401).
   text?: string | null;
   guards?: number | null;
+  // What its run cost (#1060); absent when it recorded none.
+  cost?: Figure | null;
 };
 /** What Open draft PR did: a draft PR opened, or the patch no longer applies to the default branch. */
 export type LawPatchOpened = { kind: "pr"; number: number; url: string } | { kind: "out-of-date" };
@@ -600,8 +620,9 @@ export type Expected = { expected: string[]; touched: string[] };
 // it was asked for, started or ended, by its state. An ended run says how it ended in `line`, lists the tool calls it was denied, and
 // carries its `prompt` to copy on every end but a clean one. `paused` is why every queue waits, null while they run.
 type RunEnd = "done" | "denied" | "failed" | "timed-out" | "died" | "setup-failed" | "not-logged-in" | "rate-limited";
-export type RunView = { id: string; kind: "back-law" | "micro-world" | "map-review" | "first-map"; state: "queued" | "running" | "ended"; at: number; outcome: RunEnd | null; line: string | null; warning?: string | null; denials: string[]; prompt: string | null };
-export type Runs = { paused: string | null; runs: RunView[] };
+export type RunView = { id: string; kind: "back-law" | "micro-world" | "map-review" | "first-map"; state: "queued" | "running" | "ended"; at: number; outcome: RunEnd | null; line: string | null; warning?: string | null; denials: string[]; prompt: string | null; cost?: Figure | null };
+// `total`: what every run of the last 7 days cost, all projects, dismissed runs included; null when that is nothing (#1060).
+export type Runs = { paused: string | null; runs: RunView[]; total?: Figure | null };
 /** Ratifying (`ratify.rs`): an item of a PR is a map change (kind part, zone, actor, link, law or flow) or a decision the agent declared. */
 export type PendingItem = { pr: number; kind: string; id: string };
 // `evidence` (#499): on a link the PR adds, the import sites behind it, stored on its brief when it was written, read at `head`.
@@ -639,7 +660,7 @@ export type MapReviewFlag = { id: string; verdict: "overreach" | "contradicted" 
 // `items`, `checked` and `flagged` are of changed items only; `still_true` holds the flagged still-true items, never a supported one. A
 // head whose only items are still-true ones is null but when its review failed or has a flag; its `changed` is false, and the page shows
 // of it only a failure, with "Run again", and the flags not decided.
-export type MapReview = { head: string; state: "idle" | "reviewing" | "done" | "failed"; items: MapReviewItem[]; checked: number; flagged: number; line: string | null; left_out: number; still_true: MapReviewFlag[]; changed: boolean };
+export type MapReview = { head: string; state: "idle" | "reviewing" | "done" | "failed"; items: MapReviewItem[]; checked: number; flagged: number; line: string | null; left_out: number; still_true: MapReviewFlag[]; changed: boolean; cost?: Figure | null; estimate?: Figure | null };
 // What a ready PR's brief is doing (`pr_briefs.rs`): a newer head was pushed (stale), being written now, and the chapters' titles, or the one story's.
 // `note` (#477, part B): why the brief at this head is what it is after a push: the read carried over, or it was rewritten.
 // `since` (#497): the title of the "Since you read" story stored for this head, which the tray opens first; `since_chapters`, its chapters' titles when it has more than one, one tray row each.
@@ -777,6 +798,8 @@ export type MapScan = {
   loose_tests: string[];
   splits: Record<string, string[]>;
   dissolved: { name: string; left: number }[];
+  // What Draft the map is estimated to cost for the skeleton's parts, its reviewers and redrafts included (#1060).
+  estimate?: Figure | null;
 };
 
 /**
@@ -805,7 +828,8 @@ export type ScanEdit =
 export type MapDraftState = "waiting" | "writing" | "checking" | "done" | "writer-failed" | "reviewer-failed";
 export type MapDraft = {
   map: string;
-  groups: { parts: string[]; zones: string[]; state: MapDraftState; why: string | null; redraft: boolean; undone: boolean }[];
+  // `estimate`: what a failed group's Retry is estimated to cost (#1060).
+  groups: { parts: string[]; zones: string[]; state: MapDraftState; why: string | null; redraft: boolean; undone: boolean; estimate?: Figure | null }[];
   verdicts: Record<string, MapReviewItem>;
   rewritten: Record<string, { before: string; why: string; summary: string | null }>;
   settled: string[];
@@ -814,6 +838,8 @@ export type MapDraft = {
   ready: boolean;
   path: string;
   pr_muted: string | null;
+  // What the draft's runs cost together, writers, reviewers, redrafts and retries (#1060); null while none recorded a cost.
+  cost?: Figure | null;
 };
 /**
  * What Accept's Write did (`Accepted` in `server/src/map_draft.rs`, #764): wrote the map to `path`, uncommitted, or wrote nothing since a file

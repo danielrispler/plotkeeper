@@ -5,7 +5,7 @@
 
 import { messageOf } from "./dom.js";
 import { isOpenFilesIn, OPEN_FILES_IN_VALUES } from "./switchboard.js";
-import type { OpenFilesIn, SettingsFiles, WriterKind } from "./types.js";
+import type { OpenFilesIn, Plan, SettingsFiles, WriterKind } from "./types.js";
 
 /** An action, or an action with its argument, as Zed writes `["terminal::SendText", "\u0001"]`. */
 export type Binding = string | [string, string];
@@ -31,6 +31,8 @@ export interface Settings {
   tips: boolean;
   // The editor Open in editor uses (spec #873): "auto" takes the one that is running.
   openFilesIn: OpenFilesIn;
+  // The plan run cost's figures are turned into (spec #1056), and whether Daniel confirmed or picked it; the server reads it too.
+  plan: Plan;
 }
 
 /** Both settings files, parsed: the settings and keymap in effect. */
@@ -62,6 +64,19 @@ function openFilesIn(value: unknown, report: (line: string) => void): OpenFilesI
   return undefined;
 }
 
+const planKinds: readonly Plan["kind"][] = ["pro", "max", "ultra", "api", "unknown"];
+// The plan the file names, or undefined, reporting a value that is not one, as the server reads it as unknown (`settings::plan_in`).
+function plan(value: unknown, report: (line: string) => void): Plan | undefined {
+  if (value === undefined) return undefined;
+  if (isObject(value)) {
+    const kind = planKinds.find((k) => k === value.kind);
+    const confirmed = value.confirmed ?? false;
+    if (kind && typeof confirmed === "boolean") return { kind, confirmed };
+  }
+  report('plan: expected { "kind": "pro", "max", "ultra", "api" or "unknown", "confirmed": a boolean }');
+  return undefined;
+}
+
 const defaultSettings: Settings = {
   // Haiku at its default effort (danielrispler/Falinks#517, decision 14).
   summaries: { model: "haiku", effort: "", on_open: false, writer: "claude" },
@@ -69,6 +84,7 @@ const defaultSettings: Settings = {
   explanations: true,
   tips: true,
   openFilesIn: "auto",
+  plan: { kind: "unknown", confirmed: false },
 };
 
 /** The page's platform: "mac" takes Cmd shortcuts, shown as macOS glyphs; "linux", any other, takes Ctrl (spec #510, #705). */
@@ -177,6 +193,7 @@ function readSettings(json: unknown, report: Report): Settings {
     explanations: pick("explanations", json.explanations, d.explanations),
     tips: pick("tips", json.tips, d.tips),
     openFilesIn: openFilesIn(json.openFilesIn, report) ?? d.openFilesIn,
+    plan: plan(json.plan, report) ?? d.plan,
   };
 }
 
