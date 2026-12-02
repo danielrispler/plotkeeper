@@ -230,6 +230,7 @@ const covered = {
   ".part-does": "session-panel.ts: a part row's line is clamped to 2 lines; its press shows it whole, and the row's label holds it",
   ".since-h": "session-panel.ts: a row's line is clamped to 2 lines; its press shows it whole in place",
   ".since-step": "session-panel.ts: the live row's step is cut text that scrolls in place on hover (cut())",
+  ".btn.turn-pill": "session-panel.ts: a reply pill is one line cut with an ellipsis; its hint holds its whole text",
   code: "a check's command has its own title (story.ts); any other code span wraps or sits in a text that wraps",
 };
 

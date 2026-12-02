@@ -8,6 +8,7 @@ import { dismissNotice, dropUnreachable, NOT_RECORDING, setSettingsErrors, showE
 import { withGateNotice, withWriterNotice } from "./writer-notice.js";
 import { startWatching } from "./answer.js";
 import { forgetAsks } from "./ask.js";
+import { forgetReplies } from "./session-panel.js";
 import { recheckSeen } from "./seen.js";
 import { diffRequest, newestDiff } from "./diff.js";
 import { cut, element, failure, hint, invoke, listen, logUncaught, stopEvents, watchConnection } from "./dom.js";
@@ -290,7 +291,9 @@ startList({
   lastHeadline,
   forget: (sessions) => {
     forgetStories(sessions);
-    forgetAsks(new Set(sessions.map((session) => session.id)));
+    const listed = new Set(sessions.map((session) => session.id));
+    forgetAsks(listed);
+    forgetReplies(listed);
   },
 });
 startRailBriefs();

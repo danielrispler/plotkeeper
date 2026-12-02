@@ -12,7 +12,7 @@
 import { releaseMode, shownHold } from "./banner.js";
 import { copyText } from "./copy-button.js";
 import { availability, cut, element, failure, glyphOnly, hint, invoke, isUnavailable, keyed, logLine, messageOf, pressable, prose, statusLine, text } from "./dom.js";
-import { jump, jumpLabel, jumpReason } from "./jump.js";
+import { inHerdr, jump, jumpLabel, jumpReason } from "./jump.js";
 import { sessionName } from "./list-model.js";
 import { rendered, renderedInline } from "./markdown.js";
 import { studio } from "./state.js";
@@ -418,8 +418,6 @@ function askGuard(round: Round, form: Form, session: Session) {
       if (showing === keyOf(round)) redraw();
     });
 }
-// A session that runs directly in a Herdr.app terminal: the only one Send can type into.
-const inHerdr = (session: Session) => Boolean(session.terminal?.herdr);
 
 // ---- Drawing
 
