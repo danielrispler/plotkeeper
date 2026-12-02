@@ -750,12 +750,12 @@ pub(crate) fn map_at(repo: &Path, commit: &str) -> MapRead {
     }
 }
 
-/// The map items each commit changed, by repository and commit (`changes_of`), kept for the server's life on `App` and, for
-/// the one `App` holds, on disk in the data folder (`ratify-changes.json`, #1082), so a restart reads no landed commit's map again.
-/// A commit's changes never change, so an entry never expires.
 /// The changes cache's file in the data folder.
 pub(crate) const CHANGES_FILE: &str = "ratify-changes.json";
 
+/// The map items each commit changed, by repository and commit (`changes_of`), kept for the server's life on `App` and, for
+/// the one `App` holds, on disk in the data folder (`ratify-changes.json`, #1082), so a restart reads no landed commit's map again.
+/// A commit's changes never change, so an entry never expires.
 #[derive(Default)]
 pub(crate) struct ChangesCache {
     /// Where it is kept; `None` keeps it in memory only.

@@ -211,10 +211,13 @@ fn git_is_read_once_per_project_and_part() {
 
 #[test]
 fn one_projects_read_of_git_does_not_hold_up_another_projects_known_births() {
-    let cache = Births::default();
+    let dir = tempfile::tempdir().unwrap();
+    // Kept on disk, so the other project's call that finds a birth saves while this one's read holds its lock.
+    let cache = Births::at(dir.path().join("part-births.json"));
     let ids = vec!["a".to_string()];
     births_in(&cache, "/q", "h", &ids, |_| Some(born(&[("a", 5)])));
-    let (cache, ids) = (&cache, &ids);
+    let more = vec!["a".to_string(), "b".to_string()];
+    let (cache, ids, more) = (&cache, &ids, &more);
     let (started, wait) = std::sync::mpsc::channel();
     let (release, held) = std::sync::mpsc::channel::<()>();
     let (answered, answer) = std::sync::mpsc::channel();
@@ -229,12 +232,14 @@ fn one_projects_read_of_git_does_not_hold_up_another_projects_known_births() {
         wait.recv().unwrap();
         scope.spawn(move || {
             answered
-                .send(births_in(cache, "/q", "h", ids, |_| None))
+                .send(births_in(cache, "/q", "h", more, |_| {
+                    Some(born(&[("b", 7)]))
+                }))
                 .unwrap();
         });
         let got = answer.recv_timeout(std::time::Duration::from_secs(2));
         release.send(()).unwrap();
-        assert_eq!(got.ok(), Some(born(&[("a", 5)])));
+        assert_eq!(got.ok(), Some(born(&[("a", 5), ("b", 7)])));
     });
 }
 

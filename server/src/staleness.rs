@@ -204,8 +204,9 @@ pub(crate) struct Births {
     file: Option<PathBuf>,
     /// The projects, read from the file at the first lookup (`None` before).
     projects: Mutex<Option<HashMap<String, ProjectBirths>>>,
-    /// Held while the file is written, so two saves never interleave.
-    writing: Mutex<()>,
+    /// What the file holds, each project's copy as its last lookup that added a birth left it; held while the file is written, so
+    /// two saves never interleave, and a save never takes another project's lock, which may be held across its read of git.
+    stored: Mutex<StoredBirths>,
 }
 
 /// One project's births by part id, behind a lock of its own.
@@ -251,35 +252,29 @@ impl Births {
             .and_then(|file| std::fs::read_to_string(file).ok())
             .and_then(|text| serde_json::from_str(&text).ok())
             .unwrap_or_default();
-        (stored.projects.into_iter())
-            .map(|(project, parts)| (project, Arc::new(Mutex::new(parts.into_iter().collect()))))
-            .collect()
+        let projects = (stored.projects.iter())
+            .map(|(project, parts)| {
+                let parts = parts.clone().into_iter().collect();
+                (project.clone(), Arc::new(Mutex::new(parts)))
+            })
+            .collect();
+        *self
+            .stored
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = stored;
+        projects
     }
 
-    /// Writes every project's births to the file, atomically. A failed write is logged; the next lookup that adds one tries again.
-    fn save(&self) {
+    /// Writes `project`'s births, `parts`, to the file beside every other project's, atomically. A failed write is logged; the next
+    /// lookup that adds one tries again.
+    fn save(&self, project: &str, parts: BTreeMap<String, Born>) {
         let Some(file) = &self.file else { return };
-        let _writing = self
-            .writing
+        let mut stored = self
+            .stored
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        // Each project's lock is taken alone, after the list's is let go, so a save never waits on two at once.
-        let projects: Vec<(String, ProjectBirths)> = (self.projects.lock())
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .iter()
-            .flatten()
-            .map(|(project, parts)| (project.clone(), parts.clone()))
-            .collect();
-        let mut stored = StoredBirths::default();
-        for (project, parts) in projects {
-            let parts = (parts.lock())
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .iter()
-                .map(|(id, born)| (id.clone(), born.clone()))
-                .collect();
-            stored.projects.insert(project, parts);
-        }
-        if let Err(why) = crate::json_file::write_json(file, BIRTHS_FILE, &stored) {
+        stored.projects.insert(project.to_string(), parts);
+        if let Err(why) = crate::json_file::write_json(file, BIRTHS_FILE, &*stored) {
             log::warn!("staleness: keep the parts' births: {why}");
         }
     }
@@ -361,9 +356,14 @@ fn births_in(
             Born::NotYet { .. } => None,
         })
         .collect();
+    let parts = added.then(|| {
+        (known.iter())
+            .map(|(id, born)| (id.clone(), born.clone()))
+            .collect()
+    });
     drop(known);
-    if added {
-        cache.save();
+    if let Some(parts) = parts {
+        cache.save(project, parts);
     }
     found
 }

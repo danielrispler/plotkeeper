@@ -110,9 +110,12 @@ fn turn_files(state: &Mutex<studio_core::Studio>, kept: &Path) -> (bool, Vec<Out
     (!asks.is_empty(), outputs)
 }
 
-/// The file beside the log `log` that keeps the turns' final files (#1082).
+/// The file in the data folder that keeps the turns' final files (#1082).
+const KEPT_FILE: &str = "turn-files.jsonl";
+
+/// The kept turn files beside the log `log`.
 fn kept_file(log: &Path) -> PathBuf {
-    log.with_file_name("turn-files.jsonl")
+    log.with_file_name(KEPT_FILE)
 }
 
 /// The lines `kept` holds; a missing file has none, and a line that does not parse is passed over.
@@ -140,20 +143,20 @@ fn keep_turn_files(kept: &Path, line: &KeptTurnFiles) {
     }
 }
 
-/// Rewrites `kept` without the lines of turns out of the window turns are diffed in at `now`, through a new file that
-/// takes the old one's place; untouched when none is dropped.
+/// Rewrites `kept` without the lines of turns out of the window turns are diffed in at `now`, and without a line that does not
+/// parse, such as one a crash cut short, which the next append would run onto; through a new file that takes the old one's place,
+/// and only when that changes it.
 fn prune_kept(kept: &Path, now: u64) {
-    let lines = read_kept(kept);
-    let recent: Vec<&KeptTurnFiles> = lines.iter().filter(|l| l.recent(now)).collect();
-    if recent.len() == lines.len() {
+    let before = std::fs::read_to_string(kept).unwrap_or_default();
+    let mut after = String::new();
+    for line in read_kept(kept).iter().filter(|l| l.recent(now)) {
+        after.push_str(&serde_json::to_string(line).expect("kept turn files serialize"));
+        after.push('\n');
+    }
+    if after == before {
         return;
     }
-    let mut text = String::new();
-    for line in recent {
-        text.push_str(&serde_json::to_string(line).expect("kept turn files serialize"));
-        text.push('\n');
-    }
-    if let Err(e) = studio_workbench::write_atomic(kept, text.as_bytes()) {
+    if let Err(e) = studio_workbench::write_atomic(kept, after.as_bytes()) {
         log::warn!("prune the kept turn files: {e}");
     }
 }
