@@ -6,6 +6,7 @@ import { El, fakeDocument } from "./dom.mjs";
 
 globalThis.document = fakeDocument({ body: new El("body") });
 const { paintRuns, runRows, runsNodes: drawnRuns } = await import("../../dist/map-runs.js");
+const { hintOf } = await import("../../dist/dom.js");
 // The runs' nodes, which here are the stand-in DOM's, whose fields the tests read.
 /** @type {(...args: Parameters<typeof drawnRuns>) => any[]} */
 const runsNodes = (...args) => drawnRuns(...args);
@@ -268,4 +269,35 @@ test("a second click within the delay drops the first click's words, so only the
   assert.equal(live.text, "", "the first click's words never land after the second click emptied the region");
   await later();
   assert.equal(live.text, "second");
+});
+
+// The words a hover holds: the hint a node names.
+const hoverOf = (node) => hintOf(node)?.textContent;
+const figure = (words, measured = "2026-12-01") => ({ text: words, measured });
+const costNodes = (node) => all(node).filter((each) => /\brun-cost\b/.test(each.className ?? ""));
+
+test("each ended row shows its actual cost, a run with none shows nothing, and the hover says where the figure comes from (#1056)", () => {
+  const nodes = runsNodes({ paused: null, runs: [ended("a", "done", "Done", { cost: figure("about 2% of the 5-hour window, under 1% of the week") }), ended("b", "failed", "Failed"), ended("c", "failed", "Failed", { cost: null }), run("d", "running")] }, acts([]));
+  const rows = nodes.filter((node) => node.dataset?.run);
+  assert.deepEqual(rows.map((row) => costNodes(row).map((cost) => cost.text)), [["Took about 2% of the 5-hour window, under 1% of the week"], [], [], []]);
+  assert.equal(hoverOf(costNodes(rows[0])[0]), "API price of the run, turned into your plan's share by a factor measured on 2026-12-01; Anthropic does not publish plan sizes.");
+  const dollars = runsNodes({ paused: null, runs: [ended("e", "done", "Done", { cost: { text: "$0.41 API price", measured: null } })] }, acts([])).find((node) => node.dataset?.run);
+  assert.equal(costNodes(dollars)[0].text, "Took $0.41 API price");
+  assert.equal(hoverOf(costNodes(dollars)[0]), "The run's API price, as the claude CLI recorded it.");
+});
+
+test("the head shows the 7-day total with no run listed, follows the total while the list is open, and leaves with a total of nothing (#1056)", () => {
+  const box = new El("section");
+  const head = () => costNodes(box).map((node) => node.text);
+  paintRuns(box, { paused: null, runs: [], total: figure("about 4% of the week") }, acts([]));
+  assert.deepEqual(head(), ["Last 7 days, all projects: about 4% of the week"]);
+  assert.equal(hoverOf(costNodes(box)[0]), "API price of the run, turned into your plan's share by a factor measured on 2026-12-01; Anthropic does not publish plan sizes.");
+  paintRuns(box, { paused: null, runs: [], total: figure("about 5% of the week") }, acts([]));
+  assert.deepEqual(head(), ["Last 7 days, all projects: about 5% of the week"], "the list drew the new total while open");
+  paintRuns(box, { paused: null, runs: [run("a", "running")], total: figure("about 5% of the week") }, acts([]));
+  assert.deepEqual(head(), ["Last 7 days, all projects: about 5% of the week"], "beside a run, still one head");
+  paintRuns(box, { paused: null, runs: [], total: null }, acts([]));
+  assert.deepEqual(box.childNodes, [], "a total of nothing and no run draws nothing");
+  paintRuns(box, { paused: null, runs: [] }, acts([]));
+  assert.deepEqual(box.childNodes, []);
 });

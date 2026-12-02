@@ -1077,7 +1077,8 @@ button.tray-row { display: block; width: 100%; font: inherit; color: inherit; te
 .run-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--sp-3); align-items: baseline; padding: var(--sp-3); border-radius: var(--radius); }
 .run-title { font-weight: 500; }
 .run-row[data-state="queued"] .run-title { color: var(--muted); }
-.run-note, .run-warning, .run-denials, .run-copied, .run-row .ratify-prompt { grid-column: 1 / -1; }
+.run-note, .run-cost, .run-warning, .run-denials, .run-copied, .run-row .ratify-prompt { grid-column: 1 / -1; }
+.run-cost { margin: 0; font-size: var(--size-xs); color: var(--muted); }
 .run-note, .run-warning, .run-denials, .run-copied, .runs-paused { font-size: var(--size-xs); color: var(--faint); }
 .run-denials { margin: var(--sp-2) 0 0; padding-inline-start: var(--sp-5); font-family: var(--mono); overflow-wrap: anywhere; }
 .run-copied { margin: var(--sp-2) 0 0; }
@@ -1259,7 +1260,8 @@ body.panel-open .map-empty { inset-inline-start: calc(var(--inset) + var(--panel
 @keyframes seg-creep-write { from { transform: scaleX(0); } }
 @keyframes seg-creep-check { from { transform: scaleX(0); } }
 @keyframes seg-shimmer { to { background-position: -200% 0; } }
-.map-drafting-failed { display: flex; align-items: start; justify-content: space-between; gap: var(--sp-3); padding: var(--sp-3) var(--sp-4); border-radius: var(--radius-small); background: var(--needs-you-bg); }
+.map-drafting-failed .run-cost { flex-basis: 100%; }
+.map-drafting-failed { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: var(--sp-3); padding: var(--sp-3) var(--sp-4); border-radius: var(--radius-small); background: var(--needs-you-bg); }
 .map-drafting-part { display: flex; flex-direction: column; }
 @media (prefers-reduced-motion: reduce) { .map-drafting-seg, .map-drafting-seg::before { animation: none; } .map-drafting-seg::before { transform: scaleX(.5); } }
 /* A part opens and closes from its header, its marker right before its name (the accordion guide). */
