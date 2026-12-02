@@ -160,7 +160,8 @@ impl Detector {
     }
 
     /// Reads alongside `runner`'s runs: told when it goes busy and of each end, after every other module, so a run another
-    /// module joins on an end keeps the pair open. Each reading runs on a thread of its own, so no run waits on it.
+    /// module joins on an end keeps the pair open. The cost is the one the end carries, as a module told first may have
+    /// dismissed the run. Each reading runs on a thread of its own, so no run waits on it.
     pub fn watch(self: &Arc<Self>, runner: &Arc<Runner>) {
         let (me, watched): (Weak<Detector>, Weak<Runner>) =
             (Arc::downgrade(self), Arc::downgrade(runner));
@@ -178,8 +179,7 @@ impl Detector {
             let (Some(me), Some(runner)) = (me.upgrade(), watched.upgrade()) else {
                 return;
             };
-            let cost = runner.outcome(&ended.id).and_then(|outcome| outcome.cost);
-            if let Some(pair) = me.add(cost, !runner.busy()) {
+            if let Some(pair) = me.add(ended.cost, !runner.busy()) {
                 thread::spawn(move || me.close(pair));
             }
         });

@@ -190,18 +190,40 @@ fn runner_config(dir: &Path) -> runner::Config {
     }
 }
 
-/// A harness that builds a command; with no launcher to start it, each run fails as it starts, inside its submit.
-// Unix only: its one test is, as background runs are refused on native Windows (#936).
+/// A harness whose command is the program it names.
+// Unix only: its tests are, as background runs are refused on native Windows (#936).
 #[cfg(unix)]
-struct Builds;
+struct Builds(PathBuf);
 
 #[cfg(unix)]
 impl Harness for Builds {
     fn command(&self, _: &runner::Plan) -> Result<HarnessCommand, String> {
         Ok(HarnessCommand {
-            program: "claude".into(),
+            program: self.0.clone(),
             ..HarnessCommand::default()
         })
+    }
+}
+
+/// A First map request in a new folder of `runner`'s.
+#[cfg(unix)]
+fn first_map(runner: &Runner) -> runner::Request {
+    runner::Request {
+        kind: runner::Kind::FirstMap,
+        project: "/p/app".into(),
+        folder: runner.new_folder().unwrap(),
+        prompt: "draft".into(),
+        limits: runner::Limits::of(runner::Kind::FirstMap),
+        units: None,
+        subject: None,
+    }
+}
+
+/// Waits up to `limit` for `/usage` to have been sent `calls` times.
+fn until_calls(bench: &Bench, calls: usize, limit: Duration) {
+    let deadline = std::time::Instant::now() + limit;
+    while bench.calls() < calls && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
     }
 }
 
@@ -211,33 +233,58 @@ impl Harness for Builds {
 fn a_run_that_ended_before_its_before_reading_opens_no_pair() {
     let bench = bench(UNSET, &max_at(24), Duration::ZERO);
     let runner = Runner::new(runner::Config {
-        harness: Arc::new(Builds),
+        harness: Arc::new(Builds("claude".into())),
         ..runner_config(bench.dir.path())
     });
     bench.detector.watch(&runner);
     // The run is queued while none ran, so the runner tells it went busy, but it has ended by then: its launcher is missing.
-    let id = runner
-        .submit(runner::Request {
-            kind: runner::Kind::FirstMap,
-            project: "/p/app".into(),
-            folder: runner.new_folder().unwrap(),
-            prompt: "draft".into(),
-            limits: runner::Limits::of(runner::Kind::FirstMap),
-            units: None,
-            subject: None,
-        })
-        .unwrap();
+    let id = runner.submit(first_map(&runner)).unwrap();
     assert_eq!(
         runner.outcome(&id).map(|o| o.end),
         Some(runner::End::Failed)
     );
     assert!(!runner.busy());
     // The "before" reading's thread finds the runner idle: it opens no pair, so none waits for an end that came already.
-    let deadline = std::time::Instant::now() + Duration::from_secs(1);
-    while bench.calls() == 0 && std::time::Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    until_calls(&bench, 1, Duration::from_secs(1));
     assert_eq!(bench.calls(), 0, "a pair opened with the runner idle");
+}
+
+// Unix only: background runs are refused on native Windows (#936).
+#[cfg(unix)]
+#[test]
+fn a_pair_counts_the_cost_of_a_run_another_module_dismissed_as_it_ended() {
+    let bench = bench(UNSET, &max_at(24), Duration::ZERO);
+    let _guard = studio_test_support::LauncherGuard::new(bench.dir.path().join("runs"));
+    // The run's harness answers with its cost.
+    let harness = fake::fake(
+        bench.dir.path(),
+        "harness",
+        &Behaviour {
+            stdout: r#"{"type":"result","subtype":"success","is_error":false,"result":"Drafted.","total_cost_usd":0.4}"#.into(),
+            ..Behaviour::default()
+        },
+    );
+    let runner = Runner::new(runner::Config {
+        harness: Arc::new(Builds(harness)),
+        launcher: env!("CARGO_BIN_EXE_plotkeeper-run").into(),
+        ..runner_config(bench.dir.path())
+    });
+    // First map and the map text review dismiss a run as they are told it ended, before detection is told.
+    let dismissing = Arc::downgrade(&runner);
+    runner.on_end(move |ended| {
+        if let Some(runner) = dismissing.upgrade() {
+            runner.cancel(&ended.id).unwrap();
+        }
+    });
+    bench.detector.watch(&runner);
+    runner.pick_up();
+    // The pair is open with its "before" reading when the run is queued.
+    bench.detector.run_started(|| true);
+    assert_eq!(bench.calls(), 1);
+    runner.submit(first_map(&runner)).unwrap();
+    // The run ends, is dismissed, and its cost still counts: the pair's "after" reading is taken.
+    until_calls(&bench, 2, Duration::from_secs(30));
+    assert_eq!(bench.calls(), 2, "the pair counted no cost");
 }
 
 #[test]

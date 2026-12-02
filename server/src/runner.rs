@@ -1392,6 +1392,8 @@ pub struct Ended {
     /// Its working folder, which stays until the run is dismissed or plotkeeper starts again.
     pub folder: PathBuf,
     pub end: End,
+    /// What it cost, in API price, as its result said: carried here, since a module told before another may dismiss the run.
+    pub cost: Option<f64>,
 }
 
 type EndTold = Arc<dyn Fn(Ended) + Send + Sync>;
@@ -1686,7 +1688,7 @@ impl Runner {
                     busy.push((run.stored.project.clone(), run.stored.batch.clone()));
                 }
                 Phase::Ended { outcome, .. } => {
-                    unstarted.push(Self::ended_of(&run.stored, outcome.end));
+                    unstarted.push(Self::ended_of(run, outcome.end));
                 }
                 Phase::Queued => {}
             }
@@ -1796,7 +1798,7 @@ impl Runner {
         }
         let project = run.stored.project.clone();
         let end = self.finish(run);
-        let ended = Self::ended_of(&run.stored, end);
+        let ended = Self::ended_of(run, end);
         let telling = Self::telling(&mut state, &ended.id);
         let pause = end.pause();
         if pause.is_some() {
@@ -1819,13 +1821,19 @@ impl Runner {
         Some(mark)
     }
 
-    fn ended_of(stored: &Stored, end: End) -> Ended {
+    /// What is told of `run`'s end `end`, with the cost its outcome holds; none for a run stopped before it ended.
+    fn ended_of(run: &Run, end: End) -> Ended {
+        let stored = &run.stored;
         Ended {
             id: stored.id.clone(),
             kind: stored.kind,
             project: stored.project.clone(),
             folder: stored.folder.clone(),
             end,
+            cost: match &run.phase {
+                Phase::Ended { outcome, .. } => outcome.cost,
+                Phase::Queued | Phase::Running { .. } => None,
+            },
         }
     }
 
@@ -2058,7 +2066,7 @@ impl Runner {
         let told = Self::told(&state, pause, &run.stored.project);
         drop(state);
         if let Some(end) = end {
-            self.tell_soon(Self::ended_of(&run.stored, end), None);
+            self.tell_soon(Self::ended_of(&run, end), None);
         }
         told.iter().for_each(|project| self.tell(project));
         Ok(())
@@ -2203,7 +2211,7 @@ impl Runner {
             if let Some(launch) = read_json::<Launch>(&dir.join(LAUNCH)) {
                 if lock_free(&dir) {
                     let end = self.finish(&mut run);
-                    ended.push(Self::ended_of(&run.stored, end));
+                    ended.push(Self::ended_of(&run, end));
                     paused = end.pause().or(paused);
                 } else {
                     run.phase = Phase::Running {
