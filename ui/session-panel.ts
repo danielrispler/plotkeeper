@@ -15,7 +15,7 @@ import { askAnchor, whyAnswer } from "./ask.js";
 import { age, code, cut, failure as failed, glyphOnly, hint, invoke, isUnavailable, keyed, pressable, stamp, text, unseenWords } from "./dom.js";
 import { registerLayer } from "./map.js";
 import { shortPaths } from "./paths.js";
-import { cameBack, groupLit, groupsOf, litOf, partAnchor, partRows, replaySteps, rowLine, snapshotOf, type Group, type Lit, type PartAnchor, type PartRows, type PartsOf, type ReplayStep } from "./session-panel-model.js";
+import { cameBack, groupLit, groupsOf, litOf, partAnchor, partRows, replaySteps, rowLine, snapshotOf, type Group, type Lit, type PartAnchor, type PartRows, type PartsOf, type ReplayStep, type TurnCard } from "./session-panel-model.js";
 import { stateLabels, type PartLine, type Session, type Subagent, type SummaryLine, type Turn } from "./types.js";
 import { plural, withoutAgentSays } from "./words.js";
 
@@ -43,6 +43,8 @@ export type PanelInput = {
   select: (agent: string) => void;
   // The card's last rows, such as "PR brief ready".
   foot: HTMLElement[];
+  // The newest turn's turn card (#1068): its content and its Full reply fold, null when the session has no turn. Drawn at Your turn and Idle only.
+  turn: { card: TurnCard; fold: HTMLElement | null } | null;
   // The turn whose row flashes once, as "This session here"'s press asks (#561).
   flash: number | null;
   redraw: () => void;
@@ -185,8 +187,38 @@ export function panelElement(input: PanelInput): HTMLElement {
   node.id = "session-panel";
   node.className = "session-panel";
   node.setAttribute("aria-label", "Where the session stands");
-  node.append(card(input, kept, snapshot.recent ? 0 : kept.base), ...timeline(input, kept, snapshot));
+  node.append(...turnCard(input), card(input, kept, snapshot.recent ? 0 : kept.base), ...timeline(input, kept, snapshot));
   return node;
+}
+
+// ---- The turn card
+
+// The newest turn's card (spec #1062, ticket #1068), above the session card at Your turn and Idle: the Headline, "You next" and "Agent did"
+// numbered, the Body's open lines as "Not done: …", and the Full reply fold. Read-only. A summary stored before the lists has the Headline and
+// the fold only; a turn with no summary has its reply's first line (the story gives it as the Headline) and the fold. Keyed by what it
+// shows, so a summary arriving, or the turn changing, draws it anew and anything else keeps the node.
+function turnCard(input: PanelInput): HTMLElement[] {
+  const { session, turn } = input;
+  if (!turn || (session.state !== "your_turn" && session.state !== "idle")) return [];
+  const { card: said, fold } = turn;
+  const node = keyed(document.createElement("section"), `turn-card ${session.id} ${session.turns.length} ${stamp(JSON.stringify(said))}`);
+  node.className = "turn-card";
+  node.setAttribute("aria-label", "This turn");
+  if (said.headline) node.append(text("p", said.headline, "turn-card-line"));
+  const list = (label: string, className: string, items: string[]) => {
+    node.append(text("h3", label, "turn-card-label"));
+    const ordered = text("ol", "", className);
+    ordered.append(...items.map((item) => text("li", item)));
+    node.append(ordered);
+  };
+  if (said.next !== null) {
+    if (said.next.length) list("You next", "turn-card-next", said.next);
+    else node.append(text("h3", "You next", "turn-card-label"), text("p", "Nothing waiting on you", "turn-card-nothing"));
+  }
+  if (said.did?.length) list("Agent did", "turn-card-did", said.did);
+  if (said.notDone.length) node.append(...said.notDone.map((line) => text("p", `Not done: ${line}`, "turn-card-open")));
+  if (fold) node.append(fold);
+  return [node];
 }
 
 // ---- The card

@@ -1651,6 +1651,26 @@ export const panelCaughtUp = (): Fixture =>
       if (toggle.getAttribute("aria-expanded") !== "true") log("snap:fail the earlier turns did not open");
       if (texts(".since-turns.earlier .since-n").join() !== "9,8,5,4,3,2,1") log("snap:fail the earlier rows: " + texts(".since-turns.earlier .since-n"));`);
 
+/**
+ * The turn card at Your turn (spec #1062, ticket #1068): above the session card, the turn's line, "You next" and "Agent did" numbered, a
+ * "Not done" line and the Full reply fold, closed. The session card and the timeline follow, unchanged.
+ */
+export const panelTurnCard = (): Fixture =>
+  sessionPanel(panelSession({ transcript: { ...panelSession().transcript, responses: ["Drew the card.\n\nThe notes box is its own step, or sits on the bar: which do you want?"] } }), `
+      const card = panelNode.querySelector(".turn-card");
+      if (!card || panelNode.firstElementChild !== card) return log("snap:fail the turn card is not the panel's first block");
+      const read = (selector) => [...card.querySelectorAll(selector)].map((node) => node.textContent);
+      if (read(".turn-card-line").join() !== "Drew the card; asks whether the notes box is its own step.") log("snap:fail the line: " + read(".turn-card-line"));
+      if (read(".turn-card-label").join() !== "You next,Agent did") log("snap:fail the labels: " + read(".turn-card-label"));
+      if (read(".turn-card-next li").length !== 2 || read(".turn-card-did li").length !== 3) log("snap:fail the lists");
+      if (read(".turn-card-open").join() !== "Not done: The docs are not updated") log("snap:fail Not done: " + read(".turn-card-open"));
+      const fold = card.querySelector("details.fold");
+      if (fold?.querySelector("summary")?.textContent !== "Full reply" || fold.open) log("snap:fail the Full reply fold");
+      if (card.querySelector("button, textarea")) log("snap:fail the card is not read-only");
+      if (!panelNode.querySelector(".session-card") || !panelNode.querySelector(".since-lead")) log("snap:fail the session card and the timeline stay");`, {
+    turn_summary: { __by: "id", values: { pt5: { summary: { summary: "", headline: "Drew the card; asks whether the notes box is its own step.", lines: [{ kind: "open", text: "The docs are not updated" }, { kind: "reported", text: "Agent says: the card stays still on hover." }], next: ["Choose where the notes box goes: on the bar, or its own step", "Implement #1052 when you're ready"], did: ["Drew the card: its purpose, its state and the parts it touched", "Sorted the rows by what changed since you looked", "Agent says: the hover audit passes"], prompts: [], quiz: null } } } },
+  });
+
 /** Running (#1023): the live turn on top, its line the Intention, its step and its running subagents under it; the state counts them. */
 export const panelRunning = (): Fixture => {
   const turns = panelTurns();

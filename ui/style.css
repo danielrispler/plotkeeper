@@ -750,6 +750,16 @@ h1 { margin: 0 0 var(--sp-4); }
 #view[data-session-panel] > :is(.feed, .decisions) { display: none; }
 .session-panel { display: grid; gap: var(--sp-4); margin: 0 0 var(--sp-5); }
 .session-card { display: grid; gap: var(--sp-3); padding: var(--sp-4) var(--sp-5); border: var(--hair) solid var(--line); border-radius: var(--radius); }
+/* The turn card (spec #1062, ticket #1068): read-only, above the session card at Your turn and Idle. Variant A of the prototype: the line in
+   the larger weight, uppercase small labels, numbered lists, "Not done" muted, the Full reply fold at the foot. No colour: nothing here needs Daniel. */
+.turn-card { display: grid; gap: var(--sp-3); padding: var(--sp-4) var(--sp-5); border-radius: var(--radius); background: var(--raised); box-shadow: inset 0 0 0 var(--hair) var(--edge); }
+.turn-card-line { margin: 0; font-size: var(--size-read); font-weight: 600; line-height: 1.4; text-wrap: pretty; overflow-wrap: anywhere; }
+.turn-card-label { margin: var(--sp-2) 0 calc(-1 * var(--sp-2)); color: var(--faint); font-size: var(--size-xs); font-weight: 400; letter-spacing: .02em; text-transform: uppercase; }
+.turn-card :is(ol, .turn-card-nothing, .turn-card-open) { margin: 0; font-size: var(--size-small); line-height: 1.45; overflow-wrap: anywhere; }
+.turn-card ol { display: grid; gap: var(--sp-2); padding-inline-start: 1.4em; }
+.turn-card-nothing, .turn-card-open { color: var(--muted); }
+.turn-card .fold { margin-block-start: var(--sp-2); }
+.turn-card .fold > summary { font-size: var(--size-small); }
 .btn.card-purpose { display: flex; gap: var(--sp-3); align-items: baseline; width: 100%; padding: 0; background: none; color: var(--fg);
                     font-size: var(--size-read); font-weight: 600; }
 .btn.card-purpose:hover:not([aria-disabled="true"]) { background: none; }

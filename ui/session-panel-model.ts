@@ -1,7 +1,7 @@
 // The session panel's rules (spec #1019, ticket #1021): pure functions over a session's turns, with no DOM. The page's placement is
 // passed in as `lit`, so the module touches nothing of the map's drawing.
 
-import type { Anchor, PartLine, Subagent, Turn, TurnFile } from "./types.js";
+import type { Anchor, PartLine, ReplyPrompt, Subagent, SummaryLine, Turn, TurnFile, TurnSummary } from "./types.js";
 import { plural, withoutAgentSays } from "./words.js";
 
 export type Lit = Pick<Turn, "files" | "started_at" | "ended_at">;
@@ -151,4 +151,19 @@ export function replaySteps(turns: (Lit & Pick<Turn, "wake_up">)[], snapshot: Pi
     .map((group) => ({ lead: group.lead, lit: groupLit(turns, group) }))
     .filter((step) => step.lit.ended_at !== null && lit(step.lit).length > 0);
   return steps.length < 2 ? [] : steps;
+}
+
+// The turn card's content (spec #1062, ticket #1068), from the newest turn's summary and the Headline and Body lines read from it. `next`
+// and `did` are null for a summary stored before them (or none): the card then leaves the label out. An empty `next` is "asks nothing".
+// `notDone` is the Body's `open` lines. `prompts` is passed on whole for the reply row (ticket #1069), null when the summary has none.
+export type TurnCard = { headline: string | null; next: string[] | null; did: string[] | null; notDone: string[]; prompts: ReplyPrompt[] | null };
+export function turnCardOf(summary: TurnSummary | null, said: { headline: string | null; body: SummaryLine[] }): TurnCard {
+  const stored = summary?.summary;
+  return {
+    headline: said.headline && plain(said.headline) ? plain(said.headline) : null,
+    next: stored?.next ?? null,
+    did: stored?.did ?? null,
+    notDone: said.body.filter((line) => line.kind === "open").map((line) => plain(line.text)).filter(Boolean),
+    prompts: stored?.prompts ?? null,
+  };
 }

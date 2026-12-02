@@ -2,7 +2,7 @@
 // Run: `npm test`.
 import { mock, test } from "node:test";
 import assert from "node:assert/strict";
-import { cameBack, groupsOf, litOf, partAnchor, partRows, replaySteps, rowLine, snapshotOf, wakeNames } from "../../dist/session-panel-model.js";
+import { cameBack, groupsOf, litOf, partAnchor, partRows, replaySteps, rowLine, snapshotOf, turnCardOf, wakeNames } from "../../dist/session-panel-model.js";
 
 /** @param {any[][]} table */
 const rows = (table) => table;
@@ -329,7 +329,7 @@ test("a part row's [why?] after a later turn changed the part asks with the new 
   let session = sessionOf({ id: "w1", resume_id: "w1", seen: 1, seen_at_selection: 1, turns: [turn(0, ["core/a.rs"])] });
   const input = () => ({
     session, read: () => ({ headline: null, body: [] }), purpose: "Why", opened: [], up: { questions: null, open() {} }, lit, name: (part) => part,
-    lights() {}, reveal() {}, hold() {}, select() {}, foot: [], flash: null, redraw, now: NOW,
+    lights() {}, reveal() {}, hold() {}, select() {}, foot: [], turn: null, flash: null, redraw, now: NOW,
   });
   const redraw = () => patch(box, [panelElement(input())]);
   const part = () => box.querySelector(".card-part");
@@ -366,7 +366,7 @@ const player = (first) => {
   const input = () => ({
     session: out.session, read: () => ({ headline: null, body: [] }), purpose: "Play", opened: [], up: { questions: null, open() {} }, lit, name: (part) => part,
     lights() {}, reveal: (l) => out.revealed.push(l.files.files.map((f) => f.path)), hold: (l) => out.held.push(l?.files.files.map((f) => f.path) ?? null),
-    select() {}, foot: [], flash: null, redraw: () => {
+    select() {}, foot: [], turn: null, flash: null, redraw: () => {
       out.node = panelElement(input());
     }, now: NOW,
   });
@@ -491,4 +491,71 @@ test("← → step only while replay is on and its key handler outlives redraws;
     assert.deepEqual([keys(), q.held.at(-1), q.at()], [before, null, null], name);
   }
   document.querySelector = lookUp;
+});
+
+// Spec #1062, ticket #1068: the turn card leads the panel at Your turn and Idle, read-only, from the newest turn's summary.
+const card = () => panel()?.querySelector(".turn-card") ?? null;
+const items = (node, list) => node.querySelector(list)?.querySelectorAll("li").map((li) => li.text) ?? null;
+const labels = (node) => node.querySelectorAll(".turn-card-label").map((label) => label.text);
+const written = (fields) => ({ summary: { summary: "x", quiz: null, lines: [], ...fields } });
+
+test("the turn card: the Headline, the numbered lists, Not done lines and the Full reply fold; an empty next, an old summary and a turn with no summary", async () => {
+  for (const [name, summary, want] of rows([
+    ["both lists", written({ headline: "Filed #7.", next: ["Choose A or B", "Implement #7"], did: ["Filed #7", "Fixed the name"], prompts: [{ text: "Go with A", from: "agent", quote: "q" }], lines: [{ kind: "open", text: "Docs not updated" }, { kind: "reported", text: "It works" }] }),
+      { line: "Filed #7.", labels: ["You next", "Agent did"], next: ["Choose A or B", "Implement #7"], did: ["Filed #7", "Fixed the name"], notDone: "Not done: Docs not updated" }],
+    ["an empty next", written({ headline: "PR opened.", next: [], did: ["Opened the PR"], prompts: [] }),
+      { line: "PR opened.", labels: ["You next", "Agent did"], nothing: "Nothing waiting on you", next: null, did: ["Opened the PR"], notDone: null }],
+    ["an old summary", { summary: { summary: "Old headline\nsome body", quiz: null } },
+      { line: "Old headline", labels: [], next: null, did: null, notDone: null }],
+    ["no summary", null, { line: "Filed #7. Tell me more.", labels: [], next: null, did: null, notDone: null }],
+  ])) {
+    replies.turn_summary = () => summary;
+    const id = `tc${name.replace(/\W/g, "")}`;
+    await draw(sessionOf({ id, resume_id: id, turns: [turn(1, null), turn(2, null, { id: `${id}-t`, message: "Filed #7. Tell me more." })], transcript: { ...sessionOf().transcript, responses: ["Filed #7. Tell me more.\n\nThe notes box is open."] } }));
+    const node = card();
+    assert.ok(node, name);
+    assert.equal(node.querySelector(".turn-card-line").text, want.line, name);
+    assert.deepEqual(labels(node), want.labels, name);
+    assert.deepEqual(items(node, ".turn-card-next"), want.next, name);
+    assert.equal(node.querySelector(".turn-card-nothing")?.text ?? undefined, want.nothing, name);
+    assert.deepEqual(items(node, ".turn-card-did"), want.did, name);
+    assert.equal(node.querySelector(".turn-card-open")?.text ?? null, want.notDone, name);
+    const fold = node.querySelector("details.fold");
+    assert.equal(fold?.querySelector("summary").text, "Full reply", name);
+    assert.ok(fold.querySelector("div.response"), `${name}: the fold holds the reply`);
+    // The card leads: it is the panel's first child, above the session card.
+    assert.equal(panel().childNodes[0], node, name);
+  }
+  delete replies.turn_summary;
+});
+
+test("the turn card comes at Your turn and Idle only: none while Running or in Decision mode, and it appears and leaves on the keyed patch", async () => {
+  replies.turn_summary = () => written({ headline: "Filed #7.", next: [], did: [] });
+  const base = sessionOf({ id: "tg", resume_id: "tg", turns: [turn(1, null), turn(2, null, { id: "tg-t" })] });
+  await draw(base);
+  const first = card();
+  assert.ok(first, "Your turn");
+  await draw({ ...base, state: "running" });
+  assert.equal(card(), null, "Running");
+  await draw({ ...base, state: "your_turn", last_event_at: base.last_event_at + 1 });
+  assert.ok(card(), "Your turn again");
+  await draw({ ...base, state: "idle" });
+  assert.ok(card(), "Idle");
+  await draw({ ...base, state: "needs_you", questions: [] });
+  assert.equal(card(), null, "Decision mode");
+  // The kept node is the same on a draw that changes nothing in the card.
+  await draw(base);
+  const kept = card();
+  await draw({ ...base, last_event_at: base.last_event_at + 5 });
+  assert.equal(card(), kept, "an unchanged card is the node it was");
+  delete replies.turn_summary;
+});
+
+test("the turn card's content passes the summary's prompts through whole, and null where a summary has none; Not done lines are the open ones, plain", () => {
+  const prompts = [{ text: "Go on", from: "agent", quote: "q" }];
+  for (const [summary, said, want] of rows([
+    [written({ next: ["a"], did: [], prompts }), { headline: "H.", body: [{ kind: "open", text: "`x` not done" }, { kind: "ask", text: "?" }] }, { headline: "H.", next: ["a"], did: [], notDone: ["x not done"], prompts }],
+    [{ summary: { summary: "old", quiz: null } }, { headline: "old", body: [] }, { headline: "old", next: null, did: null, notDone: [], prompts: null }],
+    [null, { headline: null, body: [] }, { headline: null, next: null, did: null, notDone: [], prompts: null }],
+  ])) assert.deepEqual(turnCardOf(summary, said), want);
 });
