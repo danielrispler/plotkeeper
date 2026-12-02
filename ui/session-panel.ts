@@ -12,11 +12,13 @@
 // leaves the read point where it was.
 
 import { askAnchor, whyAnswer } from "./ask.js";
-import { age, code, cut, failure as failed, glyphOnly, hint, invoke, isUnavailable, keyed, pressable, stamp, text, unseenWords } from "./dom.js";
+import { copyText } from "./copy-button.js";
+import { age, availability, code, cut, failure as failed, glyphOnly, held as kept, hint, invoke, isUnavailable, keepOnly, keyed, messageOf, pressable, stamp, text, unseenWords } from "./dom.js";
+import { jump, jumpLabel, jumpReason } from "./jump.js";
 import { registerLayer } from "./map.js";
 import { shortPaths } from "./paths.js";
 import { cameBack, groupLit, groupsOf, litOf, partAnchor, partRows, replaySteps, rowLine, snapshotOf, type Group, type Lit, type PartAnchor, type PartRows, type PartsOf, type ReplayStep, type TurnCard } from "./session-panel-model.js";
-import { stateLabels, type PartLine, type Session, type Subagent, type SummaryLine, type Turn } from "./types.js";
+import { stateLabels, type PartLine, type ReplyPrompt, type SendGuard, type Session, type Subagent, type SummaryLine, type Turn } from "./types.js";
 import { plural, withoutAgentSays } from "./words.js";
 
 /** What the story gives the panel to draw `session`, the server's own, its state not the held mode's. */
@@ -217,8 +219,192 @@ function turnCard(input: PanelInput): HTMLElement[] {
   }
   if (said.did?.length) list("Agent did", "turn-card-did", said.did);
   if (said.notDone.length) node.append(...said.notDone.map((line) => text("p", `Not done: ${line}`, "turn-card-open")));
+  node.append(...replyNodes(input, said.prompts ?? []));
   if (fold) node.append(fold);
   return [node];
+}
+
+// ---- The turn card's reply (ticket #1069)
+
+// What the reply holds for a session, for the page's life: its box, kept as it is by every draw (`held`), so a draft, its caret and the
+// focus stay while the card is drawn anew (a summary arriving); Send's guard, asked once per ended turn (`turns`); whether a send is under
+// way; the line under the box, once an act said something (a failed send, a copy); and the latest draw's input, which the box's and the
+// buttons' handlers read at the press, as a kept node keeps the handler of the draw that made it.
+type Reply = { field: HTMLTextAreaElement; turns: number; guard: SendGuard | null; sending: boolean; said: string | null; input: PanelInput };
+const replies = new Map<string, Reply>();
+
+/** Drops the reply boxes of sessions no longer listed. */
+export function forgetReplies(listed: ReadonlySet<string>) {
+  keepOnly(replies, (id) => listed.has(id));
+}
+
+// A session that runs directly in a Herdr.app terminal: the only one Send can type into (`rounds.ts`).
+const inHerdr = (session: Session) => Boolean(session.terminal?.herdr);
+const sendable = (reply: Reply) => inHerdr(reply.input.session) && reply.guard?.passes === true;
+// Why Send can't type, in one line: the guard's reason in Herdr.app, else that the session runs elsewhere.
+const offReason = (reply: Reply) => (inHerdr(reply.input.session) ? (reply.guard?.reason ?? "Checking the terminal…") : "This session doesn't run in Herdr.app");
+const copyLabel = (session: Session) => (jumpLabel(session.terminal) === null ? "Copy reply" : "Copy & Jump");
+
+function replyOf(input: PanelInput): Reply {
+  const { session } = input;
+  const reply = replies.get(session.id) ?? { field: replyField(session.id), turns: session.turns.length, guard: null, sending: false, said: null, input };
+  if (reply.turns !== session.turns.length) Object.assign(reply, { turns: session.turns.length, guard: null, said: null });
+  reply.input = input;
+  replies.set(session.id, reply);
+  return reply;
+}
+
+// The box: one line that grows (`field-sizing`), Enter sending and Shift+Enter adding a line, except the Enter that confirms an input
+// method's word (Safari's out-of-order one reports keyCode 229).
+function replyField(id: string): HTMLTextAreaElement {
+  const field = keyed(document.createElement("textarea"), `turn-reply ${id}`);
+  field.className = "field turn-reply";
+  field.rows = 1;
+  field.name = "turn-reply";
+  field.autocomplete = "off";
+  field.placeholder = "Write my own…";
+  field.setAttribute("aria-label", "Your reply to the agent");
+  field.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" || event.shiftKey) return;
+    event.preventDefault();
+    if (!event.isComposing && event.keyCode !== 229) submit(id);
+  });
+  // Typing again clears what the last act said.
+  field.addEventListener("input", () => {
+    const reply = replies.get(id);
+    if (reply?.said == null) return;
+    reply.said = null;
+    reply.input.redraw();
+  });
+  return field;
+}
+
+// The "Reply" label, the pills (the agent's first, then the suggested one), the box and its foot.
+function replyNodes(input: PanelInput, prompts: ReplyPrompt[]): HTMLElement[] {
+  const reply = replyOf(input);
+  askGuard(reply);
+  reply.field.readOnly = reply.sending;
+  const nodes: HTMLElement[] = [text("h3", "Reply", "turn-card-label")];
+  const ordered = [...prompts.filter((one) => one.from === "agent"), ...prompts.filter((one) => one.from === "suggested")];
+  if (ordered.length) {
+    const row = text("div", "", "turn-pills");
+    row.append(...ordered.map((prompt) => pill(input.session.id, prompt)));
+    nodes.push(row);
+  }
+  nodes.push(kept(reply.field), replyFoot(reply));
+  return nodes;
+}
+
+// One pill: one line, cut with an ellipsis, its hover naming who wrote it and holding its whole text. A press puts it in the box.
+function pill(id: string, prompt: ReplyPrompt): HTMLElement {
+  const suggested = prompt.from === "suggested";
+  const node = keyed(pressable(text("button", "", `turn-pill${suggested ? " suggested" : ""}`), null, () => fill(id, prompt.text)), `turn-pill ${id} ${prompt.from} ${stamp(prompt.text)}`);
+  if (suggested) node.append(glyphOnly("✦ "));
+  node.append(prompt.text);
+  return hint(node, `${suggested ? "Suggested by plotkeeper, not in the agent's reply" : "Proposed in the agent's reply"}: ${prompt.text}`);
+}
+
+function fill(id: string, words: string) {
+  const reply = replies.get(id);
+  if (!reply || reply.sending) return;
+  reply.field.value = words;
+  reply.field.focus();
+  if (reply.said === null) return;
+  reply.said = null;
+  reply.input.redraw();
+}
+
+// Asks the switchboard's guard once per ended turn for a Herdr.app session, to offer Send or say why not (spec #967, "When the guard runs").
+function askGuard(reply: Reply) {
+  const { session } = reply.input;
+  if (!inHerdr(session) || reply.guard !== null) return;
+  reply.guard = { passes: false, reason: "Checking the terminal…" };
+  invoke("send_guard", { session: session.id })
+    .then((guard) => {
+      reply.guard = guard;
+    })
+    .catch((e: unknown) => {
+      reply.guard = { passes: false, reason: messageOf(e) };
+    })
+    .then(() => reply.input.redraw());
+}
+
+// The line under the box, then Copy & Jump (Copy reply where the Jump knows no terminal) and, in Herdr.app, Send in Herdr, the main one
+// past the guard, else unavailable with its reason.
+function replyFoot(reply: Reply): HTMLElement {
+  const { session } = reply.input;
+  const id = session.id;
+  const can = sendable(reply);
+  const foot = text("div", "", "turn-reply-foot");
+  const words = reply.said ?? (reply.sending ? "Sending…" : can ? "Enter sends · Shift+Enter new line" : !inHerdr(session) && jumpLabel(session.terminal) === null ? `No jump: ${jumpReason()}` : `Send is off: ${offReason(reply)}`);
+  const status = text("span", words, "turn-reply-status");
+  status.setAttribute("role", "status");
+  const buttons = text("span", "", "turn-reply-buttons");
+  const button = (words: string, primary: boolean, hover: string, why: string | null, click: () => void) => {
+    const node = keyed(pressable(text("button", words, primary ? "btn small primary" : "btn small"), null), `turn-reply-${words} ${id}`);
+    availability(node, hover, reply.sending ? "Sending the reply…" : why);
+    node.addEventListener("click", () => {
+      if (!isUnavailable(node)) click();
+    });
+    return node;
+  };
+  const jumps = jumpLabel(session.terminal) !== null;
+  buttons.append(button(copyLabel(session), !can, jumps ? "Copy the reply and bring the session's terminal to the front" : "Copy the reply to paste in the session's terminal", null, () => copy(id)));
+  if (inHerdr(session)) buttons.append(button("Send in Herdr", can, "Type the reply into the session's terminal in Herdr (Enter)", can ? null : offReason(reply), () => submit(id)));
+  foot.append(status, buttons);
+  return foot;
+}
+
+// Copy & Jump, or Copy reply: the box's text on the clipboard inside the press, and the Jump brings the terminal forward.
+function copy(id: string) {
+  const reply = replies.get(id);
+  if (!reply) return;
+  const { session, redraw } = reply.input;
+  const words = reply.field.value;
+  if (!words.trim()) {
+    reply.said = "Nothing to copy: write a reply, or press a pill";
+    return redraw();
+  }
+  copyText(words);
+  reply.said = "Copied: paste it in the terminal";
+  if (jumpLabel(session.terminal) !== null) {
+    jump(id, (e) => {
+      reply.said = `No jump: ${messageOf(e)}`;
+      reply.input.redraw();
+    });
+  }
+  redraw();
+}
+
+// Enter, or Send in Herdr: the box's text typed into the session's terminal (`send`), the session seen first, as the planning view's Send
+// is (#1019, "The read point"). Where Send can't type, Enter only says why: it never copies or jumps on its own. A sent reply empties the
+// box; a failed one keeps it and says why, and the guard is asked again.
+function submit(id: string) {
+  const reply = replies.get(id);
+  if (!reply || reply.sending) return;
+  const words = reply.field.value;
+  if (!words.trim()) return;
+  if (!sendable(reply)) {
+    reply.said = `Not sent: ${offReason(reply)}; use ${copyLabel(reply.input.session)}`;
+    return reply.input.redraw();
+  }
+  reply.sending = true;
+  reply.said = null;
+  reply.input.redraw();
+  invoke("see_session", { id }).catch(failed("see_session"));
+  invoke("send", { session: id, text: words })
+    .then(() => {
+      reply.field.value = "";
+      reply.said = "Sent";
+    })
+    .catch((e: unknown) => {
+      reply.guard = null;
+      reply.said = `Not sent: ${messageOf(e)}`;
+    })
+    .finally(() => {
+      reply.sending = false;
+      reply.input.redraw();
+    });
 }
 
 // ---- The card

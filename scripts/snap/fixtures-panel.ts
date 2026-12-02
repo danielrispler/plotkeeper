@@ -1652,23 +1652,29 @@ export const panelCaughtUp = (): Fixture =>
       if (texts(".since-turns.earlier .since-n").join() !== "9,8,5,4,3,2,1") log("snap:fail the earlier rows: " + texts(".since-turns.earlier .since-n"));`);
 
 /**
- * The turn card at Your turn (spec #1062, ticket #1068): above the session card, the turn's line, "You next" and "Agent did" numbered, a
- * "Not done" line and the Full reply fold, closed. The session card and the timeline follow, unchanged.
+ * The turn card at Your turn (spec #1062, tickets #1068 and #1069): above the session card, the turn's line, "You next" and "Agent did"
+ * numbered, a "Not done" line, the Reply row (two agent pills, solid, then the suggested one, dashed with ✦, the third cut to the row with an
+ * ellipsis) over the one-line box, Send in Herdr past the guard, and the Full reply fold, closed. The session card and the timeline follow, unchanged.
  */
 export const panelTurnCard = (): Fixture =>
-  sessionPanel(panelSession({ transcript: { ...panelSession().transcript, responses: ["Drew the card.\n\nThe notes box is its own step, or sits on the bar: which do you want?"] } }), `
+  sessionPanel(panelSession({ terminal: { bundle: "dev.herdr.app", program: null, herdr: "t1", app: "Herdr" }, transcript: { ...panelSession().transcript, responses: ["Drew the card.\n\nThe notes box is its own step, or sits on the bar: which do you want?"] } }), `
       const card = panelNode.querySelector(".turn-card");
       if (!card || panelNode.firstElementChild !== card) return log("snap:fail the turn card is not the panel's first block");
       const read = (selector) => [...card.querySelectorAll(selector)].map((node) => node.textContent);
       if (read(".turn-card-line").join() !== "Drew the card; asks whether the notes box is its own step.") log("snap:fail the line: " + read(".turn-card-line"));
-      if (read(".turn-card-label").join() !== "You next,Agent did") log("snap:fail the labels: " + read(".turn-card-label"));
+      if (read(".turn-card-label").join() !== "You next,Agent did,Reply") log("snap:fail the labels: " + read(".turn-card-label"));
       if (read(".turn-card-next li").length !== 2 || read(".turn-card-did li").length !== 3) log("snap:fail the lists");
       if (read(".turn-card-open").join() !== "Not done: The docs are not updated") log("snap:fail Not done: " + read(".turn-card-open"));
       const fold = card.querySelector("details.fold");
       if (fold?.querySelector("summary")?.textContent !== "Full reply" || fold.open) log("snap:fail the Full reply fold");
-      if (card.querySelector("button, textarea")) log("snap:fail the card is not read-only");
+      const pills = [...card.querySelectorAll(".turn-pill")];
+      if (pills.map((pill) => pill.classList.contains("suggested")).join() !== "false,false,true") log("snap:fail the pills: agents first, then the suggested one");
+      if (!pills.every((pill) => pill.getBoundingClientRect().height < 32)) log("snap:fail a pill is more than one line");
+      const box = card.querySelector("textarea.turn-reply");
+      if (!box || box.getBoundingClientRect().height > 44) log("snap:fail the box is not one line tall");
+      if (read(".turn-reply-foot button").join() !== "Copy & Jump,Send in Herdr") log("snap:fail the reply's buttons: " + read(".turn-reply-foot button"));
       if (!panelNode.querySelector(".session-card") || !panelNode.querySelector(".since-lead")) log("snap:fail the session card and the timeline stay");`, {
-    turn_summary: { __by: "id", values: { pt5: { summary: { summary: "", headline: "Drew the card; asks whether the notes box is its own step.", lines: [{ kind: "open", text: "The docs are not updated" }, { kind: "reported", text: "Agent says: the card stays still on hover." }], next: ["Choose where the notes box goes: on the bar, or its own step", "Implement #1052 when you're ready"], did: ["Drew the card: its purpose, its state and the parts it touched", "Sorted the rows by what changed since you looked", "Agent says: the hover audit passes"], prompts: [], quiz: null } } } },
+    turn_summary: { __by: "id", values: { pt5: { summary: { summary: "", headline: "Drew the card; asks whether the notes box is its own step.", lines: [{ kind: "open", text: "The docs are not updated" }, { kind: "reported", text: "Agent says: the card stays still on hover." }], next: ["Choose where the notes box goes: on the bar, or its own step", "Implement #1052 when you're ready"], did: ["Drew the card: its purpose, its state and the parts it touched", "Sorted the rows by what changed since you looked", "Agent says: the hover audit passes"], prompts: [{ text: "The bar is fine, go ahead", from: "agent", quote: "q" }, { text: "Make notes its own step", from: "agent", quote: "q" }, { text: "Implement #1052 in a worktree, then open its pull request against main", from: "suggested", quote: "" }], quiz: null } } } },
   });
 
 /** Running (#1023): the live turn on top, its line the Intention, its step and its running subagents under it; the state counts them. */

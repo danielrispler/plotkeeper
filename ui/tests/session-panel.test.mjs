@@ -498,16 +498,21 @@ const card = () => panel()?.querySelector(".turn-card") ?? null;
 const items = (node, list) => node.querySelector(list)?.querySelectorAll("li").map((li) => li.text) ?? null;
 const labels = (node) => node.querySelectorAll(".turn-card-label").map((label) => label.text);
 const written = (fields) => ({ summary: { summary: "x", quiz: null, lines: [], ...fields } });
+const pills = (node = card()) => node.querySelectorAll(".turn-pill");
+const box = (node = card()) => node?.querySelector("textarea.turn-reply") ?? null;
 
-test("the turn card: the Headline, the numbered lists, Not done lines and the Full reply fold; an empty next, an old summary and a turn with no summary", async () => {
+test("the turn card: the Headline, the numbered lists, Not done lines, the reply's pills and box, and the Full reply fold; an empty next, an old summary and a turn with no summary", async () => {
   for (const [name, summary, want] of rows([
-    ["both lists", written({ headline: "Filed #7.", next: ["Choose A or B", "Implement #7"], did: ["Filed #7", "Fixed the name"], prompts: [{ text: "Go with A", from: "agent", quote: "q" }], lines: [{ kind: "open", text: "Docs not updated" }, { kind: "reported", text: "It works" }] }),
-      { line: "Filed #7.", labels: ["You next", "Agent did"], next: ["Choose A or B", "Implement #7"], did: ["Filed #7", "Fixed the name"], notDone: "Not done: Docs not updated" }],
+    ["both lists", written({ headline: "Filed #7.", next: ["Choose A or B", "Implement #7"], did: ["Filed #7", "Fixed the name"], prompts: [{ text: "Go with A", from: "agent", quote: "q" }, { text: "Implement #7 in a worktree", from: "suggested", quote: "" }, { text: "Go with B", from: "agent", quote: "q2" }], lines: [{ kind: "open", text: "Docs not updated" }, { kind: "reported", text: "It works" }] }),
+      { line: "Filed #7.", labels: ["You next", "Agent did", "Reply"], next: ["Choose A or B", "Implement #7"], did: ["Filed #7", "Fixed the name"], notDone: "Not done: Docs not updated",
+        // The agent's pills solid, the suggested one dashed with ✦, each hover naming who wrote it and holding the whole text.
+        pills: [["Go with A", false, "Proposed in the agent's reply: Go with A"], ["Go with B", false, "Proposed in the agent's reply: Go with B"],
+          ["✦ Implement #7 in a worktree", true, "Suggested by plotkeeper, not in the agent's reply: Implement #7 in a worktree"]] }],
     ["an empty next", written({ headline: "PR opened.", next: [], did: ["Opened the PR"], prompts: [] }),
-      { line: "PR opened.", labels: ["You next", "Agent did"], nothing: "Nothing waiting on you", next: null, did: ["Opened the PR"], notDone: null }],
+      { line: "PR opened.", labels: ["You next", "Agent did", "Reply"], nothing: "Nothing waiting on you", next: null, did: ["Opened the PR"], notDone: null, pills: [] }],
     ["an old summary", { summary: { summary: "Old headline\nsome body", quiz: null } },
-      { line: "Old headline", labels: [], next: null, did: null, notDone: null }],
-    ["no summary", null, { line: "Filed #7. Tell me more.", labels: [], next: null, did: null, notDone: null }],
+      { line: "Old headline", labels: ["Reply"], next: null, did: null, notDone: null, pills: [] }],
+    ["no summary", null, { line: "Filed #7. Tell me more.", labels: ["Reply"], next: null, did: null, notDone: null, pills: [] }],
   ])) {
     replies.turn_summary = () => summary;
     const id = `tc${name.replace(/\W/g, "")}`;
@@ -520,6 +525,8 @@ test("the turn card: the Headline, the numbered lists, Not done lines and the Fu
     assert.equal(node.querySelector(".turn-card-nothing")?.text ?? undefined, want.nothing, name);
     assert.deepEqual(items(node, ".turn-card-did"), want.did, name);
     assert.equal(node.querySelector(".turn-card-open")?.text ?? null, want.notDone, name);
+    assert.deepEqual(pills(node).map((pill) => [pill.text, pill.classList.contains("suggested"), hintOf(pill)?.textContent]), want.pills, name);
+    assert.ok(box(node), `${name}: the reply box`);
     const fold = node.querySelector("details.fold");
     assert.equal(fold?.querySelector("summary").text, "Full reply", name);
     assert.ok(fold.querySelector("div.response"), `${name}: the fold holds the reply`);
@@ -558,4 +565,128 @@ test("the turn card's content passes the summary's prompts through whole, and nu
     [{ summary: { summary: "old", quiz: null } }, { headline: "old", body: [] }, { headline: "old", next: null, did: null, notDone: [], prompts: null }],
     [null, { headline: null, body: [] }, { headline: null, next: null, did: null, notDone: [], prompts: null }],
   ])) assert.deepEqual(turnCardOf(summary, said), want);
+});
+
+// Ticket #1069: the turn card's reply. A pill fills the box; Enter sends it past the guard, after `see_session`; where Send can't type, the
+// box shows Copy & Jump or Copy reply and Enter only says why; the draft and its focus outlast the card being drawn anew.
+/** @type {unknown[][]} */
+const acts = [];
+const clipboard = [];
+/** @type {any} */ (globalThis.navigator).clipboard = { writeText: async (words) => void clipboard.push(words) };
+const herdr = { bundle: null, program: null, herdr: "t7", app: "Herdr" };
+const ghostty = { bundle: "com.mitchellh.ghostty", program: "ghostty", herdr: null, app: "Ghostty" };
+const unknownTerminal = { bundle: null, program: "xterm", herdr: null, app: null };
+/** @param {string} command @param {(args: any) => unknown} [reply] */
+const record = (command, reply = () => null) => (replies[command] = (args) => {
+  acts.push([command, args]);
+  return reply(args);
+});
+const enter = (field, fields = {}) => {
+  const event = { key: "Enter", shiftKey: false, isComposing: false, keyCode: 13, defaultPrevented: false, preventDefault() {
+    event.defaultPrevented = true;
+  }, ...fields };
+  field.listeners.keydown(event);
+  return event;
+};
+const type = (field, words) => {
+  field.value = words;
+  field.listeners.input?.();
+};
+const replyButtons = () => card().querySelector(".turn-reply-foot").querySelectorAll("button").map((b) => [b.text, b.classList.contains("primary"), b.getAttribute("aria-disabled") === "true"]);
+const replyStatus = () => card().querySelector(".turn-reply-status")?.text ?? null;
+const replySession = (id, terminal = herdr) => sessionOf({ id, resume_id: id, terminal, turns: [turn(1, null), turn(2, null, { id: `${id}-t` })] });
+
+test("a pill puts its text in the box and focuses it, replacing what the box held", async () => {
+  replies.turn_summary = () => written({ headline: "Filed #7.", next: [], did: [], prompts: [{ text: "Go with A", from: "agent", quote: "q" }, { text: "Implement #7", from: "suggested", quote: "" }] });
+  await draw(replySession("rp", ghostty));
+  type(box(), "half a thought");
+  pills()[1].click();
+  assert.equal(box().value, "Implement #7");
+  assert.equal(document.activeElement, box(), "the box has the focus");
+  pills()[0].click();
+  assert.equal(box().value, "Go with A");
+  delete replies.turn_summary;
+});
+
+test("Enter sends the box's text after see_session and empties the box; Shift+Enter and an input method's Enter send nothing; a failed send keeps the text and says why", async () => {
+  replies.turn_summary = () => written({ headline: "Filed #7.", next: [], did: [], prompts: [] });
+  replies.send_guard = () => ({ passes: true, reason: null });
+  for (const [name, keys, send, want] of rows([
+    ["Enter", {}, () => null, { acts: ["see_session", "send"], value: "", status: "Sent", prevented: true }],
+    ["Shift+Enter", { shiftKey: true }, () => null, { acts: [], value: "Go with A", status: "Enter sends · Shift+Enter new line", prevented: false }],
+    ["an input method's Enter", { isComposing: true }, () => null, { acts: [], value: "Go with A", status: "Enter sends · Shift+Enter new line", prevented: true }],
+    ["Safari's input method Enter", { keyCode: 229 }, () => null, { acts: [], value: "Go with A", status: "Enter sends · Shift+Enter new line", prevented: true }],
+    ["a failed send", {}, () => Promise.reject(new Error("The agent is busy")), { acts: ["see_session", "send"], value: "Go with A", status: "Not sent: The agent is busy", prevented: true }],
+  ])) {
+    const id = `rs${name.replace(/\W/g, "")}`;
+    await draw(replySession(id));
+    assert.deepEqual(replyButtons(), [["Copy & Jump", false, false], ["Send in Herdr", true, false]], `${name}: Send past the guard`);
+    acts.length = 0;
+    record("see_session");
+    record("send", send);
+    type(box(), "Go with A");
+    const event = enter(box(), keys);
+    await later();
+    await later();
+    assert.deepEqual(acts.map(([command]) => command), want.acts, name);
+    if (want.acts.length) assert.deepEqual(acts, [["see_session", { id }], ["send", { session: id, text: "Go with A" }]], name);
+    assert.equal(event.defaultPrevented, want.prevented, `${name}: Shift+Enter adds its line`);
+    assert.equal(box().value, want.value, name);
+    assert.equal(replyStatus(), want.status, name);
+  }
+  delete replies.send;
+  delete replies.see_session;
+  delete replies.send_guard;
+  delete replies.turn_summary;
+});
+
+test("where Send can't type, the box shows Copy & Jump or Copy reply with the reason; Enter only says why, sending, copying and jumping nothing; the copy copies the box", async () => {
+  replies.turn_summary = () => written({ headline: "Filed #7.", next: [], did: [], prompts: [] });
+  replies.send_guard = () => ({ passes: false, reason: "The agent is busy" });
+  for (const [name, terminal, want] of rows([
+    ["the guard refuses", herdr, { buttons: [["Copy & Jump", true, false], ["Send in Herdr", false, true]], status: "Send is off: The agent is busy", enter: "Not sent: The agent is busy; use Copy & Jump", jumps: true }],
+    ["a terminal the Jump knows", ghostty, { buttons: [["Copy & Jump", true, false]], status: "Send is off: This session doesn't run in Herdr.app", enter: "Not sent: This session doesn't run in Herdr.app; use Copy & Jump", jumps: true }],
+    ["a terminal it doesn't", unknownTerminal, { buttons: [["Copy reply", true, false]], status: "No jump: plotkeeper doesn't know this session's terminal", enter: "Not sent: This session doesn't run in Herdr.app; use Copy reply", jumps: false }],
+  ])) {
+    const id = `ro${name.replace(/\W/g, "")}`;
+    await draw(replySession(id, terminal));
+    assert.deepEqual(replyButtons(), want.buttons, name);
+    assert.equal(replyStatus(), want.status, name);
+    acts.length = 0;
+    clipboard.length = 0;
+    for (const command of ["see_session", "send", "jump"]) record(command);
+    type(box(), "Go with A");
+    enter(box());
+    await later();
+    assert.deepEqual([acts, clipboard], [[], []], `${name}: Enter sends, copies and jumps nothing`);
+    assert.equal(replyStatus(), want.enter, name);
+    card().querySelector(".turn-reply-foot").querySelector("button").click();
+    await later();
+    assert.deepEqual(clipboard, ["Go with A"], `${name}: the box's text is copied`);
+    assert.deepEqual(acts, want.jumps ? [["jump", { session: id }]] : [], name);
+    assert.equal(box().value, "Go with A", `${name}: the copy keeps the box`);
+  }
+  for (const command of ["see_session", "send", "jump", "send_guard", "turn_summary"]) delete replies[command];
+});
+
+test("the draft and its focus outlast the card drawn anew as its summary arrives", async () => {
+  let arrive = () => {};
+  replies.turn_summary = () => new Promise((done) => {
+    arrive = () => done(written({ headline: "Filed #7.", next: ["Choose A or B"], did: [], prompts: [{ text: "Go with A", from: "agent", quote: "q" }] }));
+  });
+  await draw(replySession("rd", ghostty));
+  const before = card();
+  const field = box();
+  assert.equal(pills().length, 0, "no pills before the summary");
+  type(field, "Half written");
+  field.focus();
+  arrive();
+  await later();
+  await later();
+  assert.notEqual(card(), before, "the card is drawn anew");
+  assert.equal(pills().length, 1, "the pills came with the summary");
+  assert.equal(box(), field, "the same box");
+  assert.equal(box().value, "Half written");
+  assert.equal(document.activeElement, field, "the box keeps the focus");
+  delete replies.turn_summary;
 });

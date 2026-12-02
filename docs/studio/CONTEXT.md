@@ -82,7 +82,7 @@ The story rail's mode while the session doesn't need Daniel, in every session (s
 _Avoid_: Context view, status card
 
 **Turn card**:
-The block that leads the session panel (**Context mode**) at Your turn and Idle (spec #1062): the newest turn's **Headline**, "You next" and "Agent did" as short numbered lists, its `open` Body lines as "Not done: …", and a "Full reply" fold. Read-only; a summary stored before the lists shows only its Headline and the fold, and a turn with no summary its reply's first line and the fold. None while the session runs or needs Daniel.
+The block that leads the session panel (**Context mode**) at Your turn and Idle (spec #1062): the newest turn's **Headline**, "You next" and "Agent did" as short numbered lists, its `open` Body lines as "Not done: …", its **Reply** row and a "Full reply" fold. The Reply row holds up to two pills the reply proposes (solid) and one plotkeeper suggests (dashed, ✦), and a box: a pill fills the box, and Enter sends it by **Send** (spec #1062, ticket #1069). A summary stored before the lists shows only its Headline, the box and the fold, and a turn with no summary its reply's first line, the box and the fold. None while the session runs or needs Daniel.
 _Avoid_: Turn banner
 
 **Decision mode**:
@@ -161,6 +161,7 @@ _Avoid_: Reveal, jump to file (a **Jump** goes to a terminal)
 
 **Send**:
 The **Planning view**'s main answer, "Send in Herdr", which types a **Round**'s reply into a session that runs directly in Herdr.app through herdr-core's `hc send`, with the reply as one argument so quotes and newlines arrive as written (spec #967). A guard lets it through only when the session recorded a Herdr terminal id and its agent's pid, `hc get` within 5 seconds reports that pid as the terminal's foreground, the app as `claude-code`, and the state `idle` or `done`; otherwise the button is disabled and names the reason, and the copy button sits beside it. The guard is checked when the round opens, and again by the send itself, and `hc send` gets 65 seconds, above its wait for a draft of Daniel's. A send records the round answered on the page the moment it succeeds; a refusal or a failure leaves it open. Where Send can't type — outside Herdr, or with the guard refusing — the copy button reads "Copy & Jump" when the Jump knows the session's terminal, else "Copy reply" with the Jump's one-line reason; either copies the same reply, and a prompt pasted from it records the form's answers.
+The **Turn card**'s box sends the same way (ticket #1069): Enter, or its "Send in Herdr", types the box's text with the generic `send` past the same guard, asked once per ended turn, after marking the session seen; no round is recorded. A sent prompt empties the box, and a failed one keeps it and says why. Where Send can't type, the box has Copy & Jump or Copy reply, copying its text, and Enter only says why, so it never copies or jumps on its own.
 
 **Wiring**:
 plotkeeper putting its hooks into an agent, such as Claude Code or Codex, only with the user's consent. Each agent found is wired, declined or not yet asked: a start in a terminal asks only about the agents not yet asked, a start with no terminal never asks or wires, `plotkeeper install` wires every agent found, and `plotkeeper uninstall` unwires them all and forgets the answers.
