@@ -395,6 +395,10 @@ _Avoid_: Session, job, a check sent to the background (a check an agent backgrou
 The read-only **Background run** that checks the map text a PR added or changed (parts' names, purposes and captions, held items, link reasons and law texts) against the PR's code, and keeps a verdict per item. Its flags show on Ratify's rows and never block. Distinct from the **Claim check**, which checks a **PR brief** against its facts.
 _Avoid_: Map lint, map check (the check of ownership, imports and laws), fact check
 
+**Run cost**:
+What a **Background run** takes: its API price, and for a subscriber the share of the plan's 5-hour and weekly limits it is estimated to use. It shows twice: as an estimate before the click, a range ("about 1-3% of the 5-hour window") from the last 20 recorded runs of the kind, or from the calibration trial's figures while fewer than 3 are recorded; and as the actual cost after it, where the run's result shows and on its row in the Background runs list, with the last 7 days' total, all projects, on the list's head. An Ultra subscriber sees weekly shares only, an API-key user dollars, and a plan not known dollars labelled "API price". A share rests on a factor the trial measured on one plan, so it always says "about" and its hover names the date; the factor is no plan size, which Anthropic does not publish. It brings back one reading of the retired **Plan usage** (the subscription's two windows), for runs only: plotkeeper reads the plan's numbers to turn a run's price into a share, and shows no plan limit of its own. [Background runs](behaviour/background-runs.md#cost) has the rules.
+_Avoid_: Estimate (a session's remaining-time range, only a run's cost before its click is an estimate of a cost), usage, quota
+
 **Micro-world**:
 A small interactive page, built by a **Background run** from the project's real code, that lets Daniel play with one mechanism: a flow of a part's **Refresher**, or the parts a step of a **PR brief** lights. plotkeeper checks the page before keeping it and shows it walled off from everything else it serves.
 _Avoid_: Demo, simulation, explainer (an explainer is the dsh-visual page of a diff)
@@ -439,6 +443,10 @@ _Avoid_: Edge (a computed edge)
 
 **Link kind**:
 What joins a link's ends: `import`, a code dependency the extractors can prove, or one of the run-time kinds no extractor sees, `http`, `spawn` and `file`.
+
+**Run-time link**:
+A **link** of a kind no extractor sees: `http`, `spawn` or `file`. Each carries a reason, which `import` links do not. Drafting new ones is a later spec's (danielrispler/plotkeeper#935).
+_Avoid_: Link reason (the text a run-time link carries), dynamic link
 
 **Read part**:
 A part at least one of whose files a named extractor reads. The link check compares links with computed edges only between read parts.

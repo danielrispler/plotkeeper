@@ -103,7 +103,23 @@ A **batch** is several runs asked for as one request (`Runner::submit_batch`), s
 
 A run ends as one of: finished; finished with tool calls denied; failed; stopped at its limit; died; setup failed; not logged in; rate limited. A run that exits 0 with denials in its result is reported with them, never as a clean success. A result that says it is an error, by `is_error` or by a `subtype` such as `error_max_turns`, is a failure whatever the exit code, and so is a run whose result or error output shows the sandbox failing (`sandbox_apply: Operation not permitted` or `Sandbox is required but`). A result that only names the settings does not match. Only a failed run's words are read for a login or a limit, with the writer's own word list, so a good result that mentions a rate limit pauses nothing; a failed run that only mentions one does pause, which costs one Resume.
 
-Each run appends one line to `background-runs.jsonl` in the data folder: the time, its id, kind, project, outcome, denials, cost and duration. A cancelled run is recorded as `cancelled`.
+Each run appends one line to `background-runs.jsonl` in the data folder: the time, its id, kind, project, outcome, denials, cost and duration, and three optional fields (spec #1056, #1060), left out when a run has none, so a line from before them still reads:
+
+- `units`: the parts a First map writer or reviewer group covered; no other kind has it. A First map line with no `units` gives no per-part figure.
+- `model`: the model that cost the most in the result's `modelUsage`.
+- `subject`: the key of the view that keeps the run's answer, so the view finds its runs' cost after the run is dismissed: a First map draft's id (its redrafts and retries use it too), a review's `<pr>@<head>`, a law's id, a micro-world's `<key>@<commit>`.
+
+A cancelled run is recorded as `cancelled`.
+
+## Cost
+
+Every run has a **run cost** (spec #1056): an estimate before the click and an actual figure after. The server works the figures out from `background-runs.jsonl` and `settings.json`'s `plan` (`server/src/run_cost.rs`) and sends them with the views; the page only puts words round them (`ui/run-cost.ts`), in the time hint's style where the button has one. A figure is in the plan's unit: for Pro and Max, shares of the 5-hour window and of the week ("about 1-3% of the 5-hour window, under 1% of the week"); for Ultra, the week alone; for an API key, dollars; for a plan not known (nothing detected and none picked, or Don't know), dollars labelled "API price". A share under 1% says "under 1%", never "0%". A share carries "about", and its hover says it is the run's API price turned into the plan's share by a factor measured on a date; dollars say the price is as `claude` recorded it. How the plan is known is in [Settings](../settings.md).
+
+**The estimate.** Beside every button that starts a run: Draft the map, its failed group's Retry, Back a law and Back this law, Guard with a law's Start the run, Explore this, a micro-world's Rebuild and Try again, and Review map text and Run again. It is a range, the 25th to the 75th percentile of the cost per unit of the last 20 recorded runs of the kind that have a cost, all projects, times the units. For First map the unit is a part and the units are the skeleton's (a group's, for its Retry), so a larger repository shows more, and the estimate includes the reviewers and the redrafts the draft starts on its own; for every other kind the unit is a run. With fewer than 3 such records, the estimate comes from the calibration trial's figures (`run_cost.rs`, from [`research/run-cost.md`](../research/run-cost.md)), so the first click is never blind.
+
+**The actual cost.** A run's recorded cost, in the plan's unit, with the same factor; a run that recorded none (cancelled before it answered, died) shows none, never zero. Map text review and First map runs are dismissed as soon as their answers are kept, so their cost shows on the view that keeps the answer, found by `subject`: the Map draft panel's line once the draft is ready (the sum over the draft's runs), the review's line in Ratify, Back a law's patch review and a micro-world's row. Every ended run still listed shows its cost on its row.
+
+**The total.** The Background runs list's head shows "Last 7 days, all projects:" and the sum of every recorded cost of the last 7 days, all kinds and projects, dismissed runs included, since they spent. It shows even when no run is listed, as long as the total is not zero.
 
 ## Fallback
 
