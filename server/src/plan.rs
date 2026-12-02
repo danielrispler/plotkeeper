@@ -4,7 +4,9 @@
 //! - **Readings.** The status line's numbers (`statusline.rs`) when it saved a 5-hour window in the last minute, which costs
 //!   nothing; else `claude -p /usage`, which spends no tokens and gives its figures only as `stream-json` with `--verbose`
 //!   (`docs/studio/research/run-cost.md`). The status line is read only for a 5-hour window: Claude Code sends `rate_limits`
-//!   only after a session's first answer and drops a window once it resets, so a missing one proves nothing.
+//!   only after a session's first answer and drops a window once it resets, so a missing one proves nothing. An "after"
+//!   reading is always `/usage`'s: the status line saves only when a session answers, so its numbers then may be the very
+//!   ones the "before" read, from before the runs.
 //! - **When.** Only alongside the background runs: a "before" reading when a run is queued while none was queued or running,
 //!   and an "after" one when the last of the runs since ends, at most one such pair at a time and one every 10 minutes; and on
 //!   Detect again. Never on a timer and never on page open, so opening the page spends nothing (`docs/studio/settings.md`).
@@ -220,7 +222,7 @@ impl Detector {
             });
             state.pairs
         };
-        let usage = self.reading();
+        let usage = self.reading(true);
         let mut state = self.state();
         let pair = state.pair.as_mut().filter(|pair| pair.id == id);
         if let Ok(Usage::Subscriber { five_hour }) = usage {
@@ -261,7 +263,9 @@ impl Detector {
         if pair.cost <= 0.0 || !self.wanted() {
             return;
         }
-        let Ok(usage) = self.reading() else { return };
+        let Ok(usage) = self.reading(false) else {
+            return;
+        };
         if let Usage::Subscriber { five_hour } = usage
             && five_hour >= before
         {
@@ -290,7 +294,7 @@ impl Detector {
         if plan.confirmed {
             return left(plan, "Your plan is confirmed; detection leaves it.");
         }
-        let (line, settings) = match self.reading() {
+        let (line, settings) = match self.reading(true) {
             Err(why) => (format!("/usage could not be read: {why}"), None),
             Ok(usage) => {
                 let written = self.decide(usage, plan.kind);
@@ -343,10 +347,11 @@ impl Detector {
         written
     }
 
-    /// One reading: the status line's, when it saved a 5-hour window within the last minute, else `/usage`'s.
-    fn reading(&self) -> Result<Usage, String> {
+    /// One reading: the status line's, when `status_line` lets it and it saved a 5-hour window within the last minute, else
+    /// `/usage`'s.
+    fn reading(&self, status_line: bool) -> Result<Usage, String> {
         let fresh = crate::statusline::limits(&self.config.data)
-            .filter(|(_, age)| *age < FRESH)
+            .filter(|(_, age)| status_line && *age < FRESH)
             .and_then(|(limits, _)| limits.five_hour);
         if let Some(window) = fresh {
             return Ok(Usage::Subscriber {

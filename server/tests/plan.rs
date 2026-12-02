@@ -358,6 +358,17 @@ fn detection_writes_what_it_finds_unconfirmed() {
             .map(|&(a, b, cost)| (max_at(a), max_at(b), cost))
             .collect()
     };
+    // The same, each "before" read from a status line saved just now, in place of `/usage`.
+    let status_line = |pairs: &[(u32, u32, f64)]| -> Pairs {
+        pairs
+            .iter()
+            .map(|&(a, b, cost)| {
+                let saved =
+                    format!(r#"{{"five_hour":{{"used_percentage":{a},"resets_at":1738425600}}}}"#);
+                (saved, max_at(b), cost)
+            })
+            .collect()
+    };
     let api = fixture("api-key.jsonl");
     let rows: Vec<(Pairs, PlanKind)> = vec![
         // One reading settles an API key or Ultra.
@@ -386,6 +397,11 @@ fn detection_writes_what_it_finds_unconfirmed() {
             pairs(&[(10, 15, 0.40), (15, 19, 0.35), (19, 25, 0.45)]),
             Pro,
         ),
+        // An "after" reading is `/usage`'s, never the status line's snapshot the "before" read, which the runs never moved.
+        (
+            status_line(&[(10, 15, 0.40), (15, 19, 0.35), (19, 25, 0.45)]),
+            Pro,
+        ),
         // Two runs are not enough, and a window that reset between, or a pair with no cost, is no sample.
         (pairs(&[(24, 25, 0.45), (25, 26, 0.38)]), Unknown),
         (
@@ -396,7 +412,11 @@ fn detection_writes_what_it_finds_unconfirmed() {
     for (pairs, want) in rows {
         let bench = bench(UNSET, "", Duration::ZERO);
         for (before, after, cost) in &pairs {
-            bench.says(before);
+            if before.starts_with(r#"{"five_hour""#) {
+                std::fs::write(bench.dir.path().join("plan-limits.json"), before).unwrap();
+            } else {
+                bench.says(before);
+            }
             bench.detector.run_started(|| true);
             bench.says(after);
             bench.detector.run_ended(Some(*cost), true);
