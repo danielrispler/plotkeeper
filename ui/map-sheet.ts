@@ -374,7 +374,7 @@ function lawsBody(view: MapView, part: string, sheet: Sheet, unratified: Unratif
       acts.append(proof);
     }
     // A law on trust offers Back a law, or shows where its run's patch stands (#398). Of now only.
-    if (law.backing === "trust" && !view.scrub) acts.append(...lawActionNodes(lawAction(law.id, view.state.law_patches), patchActs));
+    if (law.backing === "trust" && !view.scrub) acts.append(...lawActionNodes(lawAction(law.id, view.state.law_patches), patchActs, "Back a law", view.state.law_estimate));
     const pr = unratified.laws.get(law.id);
     if (pr !== undefined) {
       row.classList.add("unratified");
