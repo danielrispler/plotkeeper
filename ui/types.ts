@@ -318,8 +318,13 @@ export type BlockedCommand = {
  * before danielrispler/plotkeeper#118 read as the old Quiz.
  * `headline` and `lines` are the turn writer's Headline and typed Body lines (danielrispler/plotkeeper#115); a summary stored
  * before them has neither, and its `summary` text reads as a Headline and `reported` lines.
+ * `next`, `did` and `prompts` are the turn card's lists and reply prompts (spec #1062): absent or null on a summary
+ * stored before them, an empty list when the turn has none.
  */
 export type SummaryLine = { kind: "why" | "reported" | "open" | "ask"; text: string };
+// A prompt Daniel may send in reply: `agent` when the final reply proposes it, `quote` being that sentence; `suggested`
+// when the writer suggests it, with an empty quote.
+export type ReplyPrompt = { text: string; from: "agent" | "suggested"; quote: string };
 // The server sends the summary as the store keeps it: also the request it was written from, when it arrived and the
 // turn's hunks, which the window never reads.
 type SummaryRequest = {
@@ -337,7 +342,15 @@ export type TurnSummary = {
   added_at?: number;
   hunk?: string;
   // The Quiz of a summary stored before #347, which the window no longer shows; a new summary has none.
-  summary: { summary: string; headline?: string | null; lines?: SummaryLine[]; quiz?: Quiz | null };
+  summary: {
+    summary: string;
+    headline?: string | null;
+    lines?: SummaryLine[];
+    quiz?: Quiz | null;
+    next?: string[] | null;
+    did?: string[] | null;
+    prompts?: ReplyPrompt[] | null;
+  };
   taps?: QuizTap[];
   // The self-test's arm (#130), kept in the store.
   arm?: "quiz_first" | "body_only" | null;

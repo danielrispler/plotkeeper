@@ -2,7 +2,9 @@
 //! writer call when a long turn ends, on a small model with the studio's own system prompt, read with the session's last 3
 //! summaries. It writes no Quiz since danielrispler/plotkeeper#347.
 
-use crate::grounding::{HEADLINE_WORDS, agent_says, facts_text, grounded, material, words};
+use crate::grounding::{
+    HEADLINE_WORDS, agent_says, bare, facts_text, grounded, material, quoted, words,
+};
 use crate::{CardStore, CardWriter, ClaudeWriter, MAX_CHANGE, Quiz, WriterRequest};
 use serde::{Deserialize, Serialize};
 use std::{process::Command, sync::Mutex};
@@ -34,6 +36,33 @@ pub struct Line {
 /// The most Body lines a turn has.
 const LINES: usize = 3;
 
+/// Who a reply prompt comes from (spec #1062).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PromptFrom {
+    /// A move the reply proposes, backed by its `quote`.
+    Agent,
+    /// The writer's own suggestion for a next step.
+    Suggested,
+}
+
+/// A prompt Daniel may send in reply to the turn, written as his own words (spec #1062).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ReplyPrompt {
+    pub text: String,
+    pub from: PromptFrom,
+    /// The final reply's sentence that proposes it, for an `agent` prompt; empty for a `suggested` one.
+    pub quote: String,
+}
+
+/// The most items of what's next and of what was done, and their most words.
+const ITEMS: usize = 3;
+const ITEM_WORDS: usize = 14;
+/// The most words of a reply prompt, and the most `agent` and `suggested` prompts kept.
+const PROMPT_WORDS: usize = 12;
+const AGENT_PROMPTS: usize = 2;
+const SUGGESTED_PROMPTS: usize = 1;
+
 /// A turn's summary: its Headline and Body.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TurnSummary {
@@ -51,6 +80,16 @@ pub struct TurnSummary {
     /// `None`. A learning section stored before danielrispler/plotkeeper#118 reads as its question (`stored_quiz`).
     #[serde(default, alias = "learning", deserialize_with = "stored_quiz")]
     pub quiz: Option<Quiz>,
+    /// What the reply asks of Daniel or leaves for him, at most 3 (spec #1062). `None` on a summary stored before it,
+    /// or from a reply without it; empty when the turn asks nothing.
+    #[serde(default)]
+    pub next: Option<Vec<String>>,
+    /// What the turn did, at most 3, each claim no check backs read as "Agent says:"; `None` as `next` is.
+    #[serde(default)]
+    pub did: Option<Vec<String>>,
+    /// Prompts Daniel may send in reply: at most 2 `agent` and 1 `suggested`; `None` as `next` is.
+    #[serde(default)]
+    pub prompts: Option<Vec<ReplyPrompt>>,
 }
 
 /// A stored Quiz, or a stored learning section, `{idea, question}`, whose question is the Quiz.
@@ -97,7 +136,9 @@ impl TurnSummary {
     /// lines of an unknown kind, or with a number or id that `material` lacks, are dropped. A
     /// Headline with such a number is stripped, and one over `HEADLINE_WORDS` stands, each with why
     /// so the reply is asked for once more; a claim of a fix, a pass or a verification gets "Agent
-    /// says:" unless a check backs it. A Quiz in the reply is ignored.
+    /// says:" unless a check backs it. A Quiz in the reply is ignored. What's next, what was done and the reply
+    /// prompts are held to their limits and guards item by item (`items`, `prompts`): a failing item is dropped,
+    /// never cut, and never asks the reply again.
     fn from_reply(
         reply: &str,
         request: &SummaryRequest,
@@ -145,14 +186,67 @@ impl TurnSummary {
             .chain(texts)
             .collect::<Vec<_>>()
             .join("\n");
+        let did = items(&value["did"], material)
+            .map(|did| did.iter().map(|d| agent_says(d, &request.facts)).collect());
         let summary = TurnSummary {
             summary,
             headline: Some(headline),
             lines,
             quiz: None,
+            next: items(&value["next"], material),
+            did,
+            prompts: prompts(&value["prompts"], request, material),
         };
         Ok((summary, headline_problem))
     }
+}
+
+/// The strings of a reply's list, `None` when it holds none: each grounded in `material` and of at most `ITEM_WORDS`
+/// words, at most `ITEMS`.
+fn items(list: &serde_json::Value, material: &str) -> Option<Vec<String>> {
+    let list = list.as_array()?;
+    let items = (list.iter().filter_map(serde_json::Value::as_str))
+        .map(str::trim)
+        .filter(|item| !item.is_empty() && words(item) <= ITEM_WORDS && grounded(item, material))
+        .take(ITEMS)
+        .map(String::from);
+    Some(items.collect())
+}
+
+/// The reply prompts of a reply's list, `None` when it holds none: each text grounded in `material` and of at most
+/// `PROMPT_WORDS` words; an `agent` one's quote in `request`'s final reply. The first `AGENT_PROMPTS` `agent` and
+/// `SUGGESTED_PROMPTS` `suggested` ones are kept, in the reply's order.
+fn prompts(
+    list: &serde_json::Value,
+    request: &SummaryRequest,
+    material: &str,
+) -> Option<Vec<ReplyPrompt>> {
+    let list = list.as_array()?;
+    let reply = bare(request.responses.last().map_or("", String::as_str));
+    let (mut agent, mut suggested) = (0, 0);
+    let prompts = list.iter().filter_map(|prompt| {
+        let from = serde_json::from_value(prompt["from"].clone()).ok()?;
+        let text = prompt["text"].as_str()?.trim();
+        let quote = prompt["quote"].as_str().unwrap_or_default().trim();
+        let fits = !text.is_empty() && words(text) <= PROMPT_WORDS && grounded(text, material);
+        let kept = fits
+            && match from {
+                PromptFrom::Agent => quoted(quote, &reply) && take(&mut agent, AGENT_PROMPTS),
+                PromptFrom::Suggested => take(&mut suggested, SUGGESTED_PROMPTS),
+            };
+        kept.then(|| ReplyPrompt {
+            text: text.into(),
+            from,
+            quote: quote.into(),
+        })
+    });
+    Some(prompts.collect())
+}
+
+/// Whether one more of a kind fits under `most`, counting it in `taken` when it does.
+fn take(taken: &mut usize, most: usize) -> bool {
+    *taken += 1;
+    *taken <= most
 }
 
 /// The summary of `request`'s turn from `writer`, read with the session's last 3 summaries in
@@ -362,9 +456,12 @@ The studio shows the recorded files and checks itself, next to your headline. Do
     r#"
 
 Reply with one JSON object and nothing else:
-{"headline": string, "lines": [{"kind": "why" | "reported" | "open" | "ask", "text": string}]}
+{"headline": string, "lines": [{"kind": "why" | "reported" | "open" | "ask", "text": string}], "next": [string], "did": [string], "prompts": [{"text": string, "from": "agent" | "suggested", "quote": string}]}
 - headline: at most 16 words, one sentence that states an outcome, or what the turn waits on. Never narrate ("Looked at", "Started by"). When the turn ends by asking the developer something, the headline is that ask.
 - lines: at most 3, each at most 20 words, each typed. why: the reason for a choice the turn made. reported: something the agent claims that the recorded facts do not show. open: what was left undone or was not checked, such as "Nobody looked at the rows in a real window." ask: a question or decision the agent puts to the developer. Leave out a line that says nothing more than the headline.
+- next: at most 3, each at most 14 words: what the agent's final response asks of the developer or leaves for him to do, such as "Choose where the notes box goes". [] when it asks and leaves him nothing.
+- did: at most 3, each at most 14 words: what the turn did, such as "Filed the ticket for the notes box".
+- prompts: at most 3 prompts the developer might send next, each one line of at most 12 words, written as his own words to the agent, such as "Implement it in a worktree". from "agent": a move the agent's final response itself proposes or offers; quote is that response's sentence that proposes it, copied exactly. At most two agent prompts. from "suggested": your own suggestion for a next step that the response does not propose, with quote "". At most one suggested prompt. [] when nothing fits.
 
 A number taken from the input keeps its bound or condition, such as "upper bound", "on fixtures" or "median", wherever it appears.
 "#

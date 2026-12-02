@@ -50,6 +50,11 @@ whose new question has `added`; each question with its `title`, `kind`, `dilemma
 one with two parts, each line with the last turn it covers. The store reads the other files as missing; the older samples, with no
 `part-lines.json`, read with no lines.
 
+`full-10/` holds one file, `summaries.json`, as written once a turn summary keeps the turn card's lists and reply prompts (spec
+#1062, ticket #1067): one summary with `next`, `did` (a claim read as "Agent says:") and `prompts`, an `agent` one with its quote
+and a `suggested` one with none, and one of a turn that asks nothing, with empty lists. The store reads the other files as missing;
+the older samples, with none of these fields, read with `None`.
+
 `pr-brief-v4/` holds a stored PR brief and a stored part catch-up as written once chapters carry a gist (#397): `gist` and its
 `gist_flags` on a Core chapter, an empty gist on a chapter of no Core part. `understanding/tests/pr_brief.rs` loads them beside
 `pr-brief-v3/`, whose replies and stored briefs have no gist and still read.

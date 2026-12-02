@@ -66,6 +66,9 @@ fn store(dir: &std::path::Path) -> CardStore {
             line(LineKind::Ask, "Should the ref be pruned?"),
         ],
         quiz: None,
+        next: None,
+        did: None,
+        prompts: None,
     };
     store.add_summary(request, summary).unwrap();
     store
