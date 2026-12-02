@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { fakeDocument, Field, tauri } from "./dom.mjs";
-import { briefsLine, choiceOptions, keyLine, keySet, preset, testLine } from "../../dist/writers.js";
+import { planLine, briefsLine, choiceOptions, keyLine, keySet, preset, testLine } from "../../dist/writers.js";
 
 const claude = (found) => ({ kind: "claude", name: "Claude", found, models: ["haiku", "sonnet", "opus", "fable"], efforts: ["", "low", "medium", "high"] });
 const agy = (found) => ({ kind: "agy", name: "agy", found, models: ["gemini-4-neon-low", "gemini-4-neon-high"], efforts: [] });
@@ -147,7 +147,7 @@ async function section(reply) {
   /** @type {import("../../dist/types.js").WriterKind} */
   const kind = "claude";
   const settings = { model: "haiku", effort: "", on_open: false, writer: kind };
-  startWriters({ summaries: () => settings, gate() {}, saved() {}, openFilesIn: () => "auto", texts: () => ({ settings: "{}", keymap: null }) });
+  startWriters({ summaries: () => settings, gate() {}, plan: () => ({ kind: "unknown", confirmed: false }), saved() {}, openFilesIn: () => "auto", texts: () => ({ settings: "{}", keymap: null }) });
   const box = new Field("div");
   writersIn(box);
   return { box, calls, confirm: () => form.onsubmit({ submitter: { value: "confirm" } }), dialog };
@@ -197,3 +197,14 @@ for (const [name, why, down] of unrun) {
     assert.match(under(box, "p", "writer-key-error")?.text ?? "", new RegExp(`could not be removed.*${why}`));
   });
 }
+
+test("the plan row says the plan, and that it is detected until confirmed", () => {
+  const rows = [
+    [{ kind: "max", confirmed: false }, "Plan: Max, detected, not confirmed."],
+    [{ kind: "max", confirmed: true }, "Plan: Max, confirmed."],
+    [{ kind: "api", confirmed: true }, "Plan: API key, confirmed."],
+    [{ kind: "unknown", confirmed: false }, "Plan: not known, not confirmed."],
+    [{ kind: "unknown", confirmed: true }, "Plan: not known, confirmed."],
+  ];
+  for (const [plan, line] of rows) assert.equal(planLine(plan), line);
+});

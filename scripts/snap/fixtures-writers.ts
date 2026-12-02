@@ -172,3 +172,31 @@ export const writersSecretService = () =>
     if (error?.textContent !== "No secret store on this machine; install a keyring and libsecret-tools, or pick a CLI writer.") return log("snap:fail no store error: " + error?.textContent);
 ${writerStatusAfter("pick a CLI writer")}
     ${confirmFirst(`document.getElementById("writer-key-remove").click()`, "remove_api_key", "Remove key", ["Secret Service"])}`);
+/** The plan row (spec #1056, #1064), detected and not yet confirmed: it says so, and Confirm turns it to confirmed in place. */
+export const writersPlanDetected = () =>
+  writersOpen({
+    writers: { writers: [claudeWriter, agyWriter], summaries_on: true, briefs: true, keys: [], base_url: null, key_store: "the macOS Keychain" },
+    settings_files: { settings: '{ "plan": { "kind": "max", "confirmed": false } }', keymap: null },
+    set_plan: '{ "plan": { "kind": "max", "confirmed": true } }',
+  }, `
+    const state = () => document.getElementById("writer-plan-state")?.textContent;
+    if (state() !== "Plan: Max, detected, not confirmed.") return log("snap:fail the plan row says " + state());
+    const options = [...document.querySelectorAll("#writer-plan-pick option")].map((o) => o.textContent).join();
+    if (options !== "Pro,Max,Ultra,API key,not known") log("snap:fail the plan's choices: " + options);
+    if (!document.getElementById("writer-plan-detect")) log("snap:fail no Detect again");
+    document.getElementById("writer-plan-confirm").click();
+    await wait(300);
+    if (state() !== "Plan: Max, confirmed.") log("snap:fail Confirm did not turn the row to confirmed: " + state());
+    if (document.getElementById("writer-plan-confirm")) log("snap:fail Confirm stays after it was pressed");`);
+/** The plan row confirmed: no Confirm; Detect again shows what it found, and Change picks another plan. */
+export const writersPlanConfirmed = () =>
+  writersOpen({
+    writers: { writers: [claudeWriter, agyWriter], summaries_on: true, briefs: true, keys: [], base_url: null, key_store: "the macOS Keychain" },
+    settings_files: { settings: '{ "plan": { "kind": "pro", "confirmed": true } }', keymap: null },
+    detect_plan: { plan: { kind: "pro", confirmed: true }, line: "/usage says the Pro plan; your confirmed plan is kept.", settings: null },
+  }, `
+    if (document.getElementById("writer-plan-state")?.textContent !== "Plan: Pro, confirmed.") return log("snap:fail the plan row says " + document.getElementById("writer-plan-state")?.textContent);
+    if (document.getElementById("writer-plan-confirm")) log("snap:fail Confirm shown for a confirmed plan");
+    document.getElementById("writer-plan-detect").click();
+    await wait(300);
+    if (!document.getElementById("writer-plan-said")?.textContent.includes("/usage says the Pro plan")) log("snap:fail Detect again's line is not shown: " + document.getElementById("writer-plan-said")?.textContent);`);
