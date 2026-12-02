@@ -62,10 +62,45 @@ fn read() -> Value {
     })
 }
 
+/// A Bash result for the hook, with `response` as its `tool_response`.
+fn bash(response: Value) -> Value {
+    json!({
+        "session_id": "s-1",
+        "hook_event_name": "PostToolUse",
+        "cwd": "/",
+        "tool_name": "Bash",
+        "tool_response": response,
+    })
+}
+
+fn numbered(from: usize, to: usize) -> String {
+    (from..=to).map(|n| format!("line {n}\n")).collect()
+}
+
 #[test]
-fn the_hook_leaves_out_an_edits_original_file_and_a_reads_content() {
+fn the_hook_leaves_out_what_no_reader_takes_and_cuts_a_commands_output() {
     let home = scratch("hook");
-    for event in [edit(), read()] {
+    let image = json!({
+        "session_id": "s-1",
+        "hook_event_name": "PostToolUse",
+        "cwd": "/",
+        "tool_name": "Read",
+        "tool_response": { "type": "image", "file": {
+            "filePath": "/w/shot.png", "base64": "iVBORw0KGgo", "type": "image/png",
+            "originalSize": 1234, "dimensions": { "originalWidth": 10, "originalHeight": 20 } } },
+    });
+    let long_line = "x".repeat(600_000);
+    let euros = "\u{20ac}".repeat(30_000);
+    let events = [
+        edit(),
+        read(),
+        image,
+        bash(json!({ "stdout": numbered(1, 3000), "stderr": numbered(1, 3000) })),
+        bash(json!({ "stdout": long_line, "stderr": "" })),
+        bash(json!({ "stdout": euros, "stderr": "" })),
+        bash(json!({ "stdout": "ok\nall passed", "stderr": "warn", "bashEditDiff": "-a\n+b" })),
+    ];
+    for event in events {
         let mut cmd = hook(&home);
         cmd.stdout(Stdio::null());
         assert!(feed(cmd, &event).wait().unwrap().success());
@@ -81,6 +116,25 @@ fn the_hook_leaves_out_an_edits_original_file_and_a_reads_content() {
     assert_eq!(file.get("content"), None);
     assert_eq!(file["filePath"], "/w/a.rs");
     assert_eq!(file["numLines"], 1);
+    let image = &logged[2]["tool_response"]["file"];
+    assert_eq!(image.get("base64"), None);
+    assert_eq!(image["filePath"], "/w/shot.png");
+    assert_eq!(image["type"], "image/png");
+    assert_eq!(image["originalSize"], 1234);
+    assert_eq!(image["dimensions"]["originalWidth"], 10);
+    let many = &logged[3]["tool_response"];
+    assert_eq!(many["stdout"], numbered(2961, 3000));
+    assert_eq!(many["stderr"], numbered(2961, 3000));
+    let single = logged[4]["tool_response"]["stdout"].as_str().unwrap();
+    assert_eq!(single.len(), 64 * 1024);
+    assert!(single.bytes().all(|b| b == b'x'));
+    let multibyte = logged[5]["tool_response"]["stdout"].as_str().unwrap();
+    assert_eq!(multibyte.len(), 65_535);
+    assert!(multibyte.chars().all(|c| c == '\u{20ac}'));
+    let short = &logged[6]["tool_response"];
+    assert_eq!(short["stdout"], "ok\nall passed");
+    assert_eq!(short["stderr"], "warn");
+    assert_eq!(short.get("bashEditDiff"), None);
 }
 
 #[test]
