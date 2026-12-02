@@ -1,7 +1,7 @@
 //! Run cost's engine (spec #1056, ticket #1059): the unit conversion, the estimate from records and the 7-day total, as
 //! tables over the module's public functions. Whether the factors are right is the trial's to say, not a test's.
 
-use studio_server::run_cost::{PlanKind, Record, actual, convert, estimate, total};
+use studio_server::run_cost::{PlanKind, Record, actual, convert, estimate, retry, total};
 use studio_server::runner::Kind;
 
 const DAY: u64 = 86_400_000;
@@ -10,9 +10,35 @@ fn rec(kind: Kind, units: Option<u32>, cost: Option<f64>, at_ms: u64) -> Record 
     Record {
         kind,
         units,
+        subject: None,
         cost,
         at_ms,
     }
+}
+
+/// One First map draft, `subject`, as its runs record it: each first writer group with its parts and a cost, then the runs
+/// that carry no parts (its reviewers, redrafts, retries and zone run) with theirs.
+fn draft(subject: &str, at: u64, writers: &[(u32, f64)], others: &[f64]) -> Vec<Record> {
+    let line = |units, cost| Record {
+        subject: Some(subject.to_string()),
+        ..rec(Kind::FirstMap, units, Some(cost), at)
+    };
+    let writers = writers.iter().map(|&(units, cost)| line(Some(units), cost));
+    writers
+        .chain(others.iter().map(|&cost| line(None, cost)))
+        .collect()
+}
+
+/// Three drafts at $0.10, $0.14 and $0.12 a part, whole: a: 10 parts, $1.00 (two writers, two reviewers, a redraft and its
+/// reviewer); b: 10 parts, $1.40 (two writers, two reviewers, the zone run); c: 20 parts, $2.40 (two writers, two reviewers,
+/// a retried writer). Their writers alone cost $0.04, $0.06 and $0.05 a part.
+fn three_drafts() -> Vec<Record> {
+    [
+        draft("a", 1, &[(5, 0.20), (5, 0.20)], &[0.25, 0.25, 0.05, 0.05]),
+        draft("b", 2, &[(5, 0.30), (5, 0.30)], &[0.30, 0.30, 0.20]),
+        draft("c", 3, &[(10, 0.50), (10, 0.50)], &[0.50, 0.50, 0.40]),
+    ]
+    .concat()
 }
 
 #[test]
@@ -76,6 +102,7 @@ fn the_estimate_comes_from_recent_records_or_the_trials_figures() {
                 r
             }),
     );
+    let drafts = three_drafts();
     let mut mixed = many(Kind::MapReview, None, &[0.2, 0.4, 0.6, 0.8]);
     mixed.push(rec(Kind::MapReview, None, None, 9)); // no cost: not a record of the kind's cost
     mixed.extend(many(Kind::BackLaw, None, &[50.0, 50.0, 50.0])); // another kind
@@ -84,11 +111,34 @@ fn the_estimate_comes_from_recent_records_or_the_trials_figures() {
     let rows: Vec<(&str, Vec<Record>, Kind, u32, PlanKind, &str)> = vec![
         (
             "first map: quartiles of the per-part costs, times the parts",
-            many(Kind::FirstMap, Some(10), &[0.25, 0.42, 0.43, 0.43, 0.59]),
+            [
+                draft("a", 1, &[(10, 0.25)], &[]),
+                draft("b", 2, &[(10, 0.42)], &[]),
+                draft("c", 3, &[(10, 0.43)], &[]),
+                draft("d", 4, &[(10, 0.43)], &[]),
+                draft("e", 5, &[(10, 0.59)], &[]),
+            ]
+            .concat(),
             Kind::FirstMap,
             20,
             PlanKind::Api,
             "$0.67–$1.02",
+        ),
+        (
+            "first map's part is of a whole draft: every run of it over its writers' parts",
+            drafts.clone(),
+            Kind::FirstMap,
+            10,
+            PlanKind::Api,
+            "$1.00–$1.40",
+        ),
+        (
+            "two drafts are too few, however many runs they had",
+            drafts[..drafts.len() - 5].to_vec(),
+            Kind::FirstMap,
+            10,
+            PlanKind::Api,
+            "$0.34–$0.51",
         ),
         (
             "first map lines without units fall back to the trial",
@@ -173,6 +223,22 @@ fn the_estimate_comes_from_recent_records_or_the_trials_figures() {
     ];
     for (name, records, kind, units, plan, text) in rows {
         assert_eq!(estimate(&records, kind, units, plan).text(), text, "{name}");
+    }
+}
+
+#[test]
+fn a_map_draft_retry_costs_its_groups_share_of_a_draft() {
+    // (the records, the group's parts, whether only its reviewer runs again, the text). A writer's Retry sets the group going
+    // again, writer, reviewer and redrafts: its parts of a whole draft. A reviewer's runs the reviewer alone: half that.
+    let rows = [
+        (vec![], 2, false, "$0.07–$0.10"),
+        (vec![], 2, true, "$0.03–$0.05"),
+        (three_drafts(), 10, false, "$1.00–$1.40"),
+        (three_drafts(), 10, true, "$0.50–$0.70"),
+    ];
+    for (records, parts, reviewer, text) in rows {
+        let shown = retry(&records, parts, reviewer, PlanKind::Api).text();
+        assert_eq!(shown, text, "{parts} parts, reviewer {reviewer}");
     }
 }
 

@@ -605,6 +605,7 @@ impl Costs {
         let record = |line: &Line| run_cost::Record {
             kind: line.kind,
             units: line.units,
+            subject: line.subject.clone(),
             cost: line.cost,
             at_ms: line.at.saturating_mul(1000),
         };
@@ -614,6 +615,11 @@ impl Costs {
     /// What `units` of `kind` are estimated to cost: parts for First map, runs for every other kind.
     pub fn estimate(&self, kind: Kind, units: u32) -> Figure {
         run_cost::estimate(&self.records(), kind, units, self.plan).into()
+    }
+
+    /// What Retry of a failed Map draft group of `parts` parts is estimated to cost; `reviewer` when only its reviewer runs again.
+    pub fn retry(&self, parts: u32, reviewer: bool) -> Figure {
+        run_cost::retry(&self.records(), parts, reviewer, self.plan).into()
     }
 
     /// `cost` in the plan's unit; none when it is none.

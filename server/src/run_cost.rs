@@ -39,6 +39,9 @@ pub const FACTORS: Factors = Factors {
 pub const PRO_RATIO: f64 = 0.2;
 /// Ultra's weekly percent is this many times Max's dollars.
 const ULTRA_WEEKLY_RATIO: f64 = 2.0;
+/// The share of a First map draft's cost its reviewers take: 44–57% of each of the trial's five drafts
+/// (`docs/studio/research/run-cost.md`, "The runs").
+const REVIEWER_SHARE: f64 = 0.5;
 /// Records an estimate needs before it stops using the trial's figures.
 const MIN_RECORDS: usize = 3;
 /// Records an estimate reads, the newest.
@@ -60,11 +63,13 @@ pub enum PlanKind {
 }
 
 /// What a run record gives the engine.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Record {
     pub kind: Kind,
-    /// The parts a First map run covered; a First map record without it gives no per-part figure.
+    /// The parts a First map draft's first writer group covered; none on its other runs.
     pub units: Option<u32>,
+    /// The key of the view that keeps the run's answer: for First map, the draft's id, which every run of the draft keeps.
+    pub subject: Option<String>,
     /// In dollars; none when the run reported no cost.
     pub cost: Option<f64>,
     /// When the run ended, in epoch milliseconds.
@@ -154,28 +159,68 @@ pub fn total(records: &[Record], now_ms: u64, plan: PlanKind) -> Option<Shown> {
 
 /// What `units` of a kind cost: First map's units are parts, every other kind's are runs.
 pub fn estimate(records: &[Record], kind: Kind, units: u32, plan: PlanKind) -> Estimate {
-    let mut of_kind: Vec<&Record> = records
-        .iter()
-        .filter(|r| r.kind == kind && r.cost.is_some())
-        .filter(|r| kind != Kind::FirstMap || r.units.is_some_and(|u| u > 0))
-        .collect();
-    of_kind.sort_by_key(|r| r.at_ms);
-    let start = of_kind.len().saturating_sub(LAST_RECORDS);
-    let mut per_unit: Vec<f64> = of_kind[start..]
-        .iter()
-        .map(|r| r.cost.unwrap_or(0.0) / f64::from(r.units.unwrap_or(1).max(1)))
-        .collect();
-    let (low, high) = if per_unit.len() < MIN_RECORDS {
-        trial_range(kind)
-    } else {
-        per_unit.sort_by(f64::total_cmp);
-        (quantile(&per_unit, 1), quantile(&per_unit, 3))
-    };
+    let (low, high) = per_unit(records, kind);
     let units = f64::from(units);
     Estimate {
         low: convert(plan, low * units),
         high: convert(plan, high * units),
     }
+}
+
+/// What Retry of a failed Map draft group of `parts` parts costs, from the same per-part figure as Draft the map's, recorded or
+/// the trial's. A writer's Retry sets the group going again, writer, reviewer and any redraft: the group's parts of a whole
+/// draft. A `reviewer`'s Retry runs the reviewer alone: [`REVIEWER_SHARE`] of that.
+pub fn retry(records: &[Record], parts: u32, reviewer: bool, plan: PlanKind) -> Estimate {
+    let (low, high) = per_unit(records, Kind::FirstMap);
+    let share = f64::from(parts) * if reviewer { REVIEWER_SHARE } else { 1.0 };
+    Estimate {
+        low: convert(plan, low * share),
+        high: convert(plan, high * share),
+    }
+}
+
+/// The 25th and 75th percentiles of a unit's cost: of the last 20 drafts' per part for First map, of the last 20 runs with a
+/// cost for every other kind; the trial's figures with fewer than 3.
+fn per_unit(records: &[Record], kind: Kind) -> (f64, f64) {
+    // (when, dollars per unit) of each run, or for First map of each draft.
+    let mut costs: Vec<(u64, f64)> = if kind == Kind::FirstMap {
+        drafts(records)
+    } else {
+        records
+            .iter()
+            .filter(|r| r.kind == kind)
+            .filter_map(|r| Some((r.at_ms, r.cost?)))
+            .collect()
+    };
+    costs.sort_by_key(|(at, _)| *at);
+    let start = costs.len().saturating_sub(LAST_RECORDS);
+    let mut per_unit: Vec<f64> = costs[start..].iter().map(|(_, cost)| *cost).collect();
+    if per_unit.len() < MIN_RECORDS {
+        return trial_range(kind);
+    }
+    per_unit.sort_by(f64::total_cmp);
+    (quantile(&per_unit, 1), quantile(&per_unit, 3))
+}
+
+/// Each First map draft's (last run's time, dollars per part): every run's cost that keeps the draft's id, writers, reviewers,
+/// redrafts, retries and the zone run, over the parts its first writer groups recorded, which are each of the draft's parts
+/// once. A run with no draft id, a draft with no parts recorded or no cost, gives none.
+fn drafts(records: &[Record]) -> Vec<(u64, f64)> {
+    let mut drafts: std::collections::BTreeMap<&str, (u64, u32, f64)> = Default::default();
+    for record in records.iter().filter(|r| r.kind == Kind::FirstMap) {
+        let Some(subject) = record.subject.as_deref() else {
+            continue;
+        };
+        let (at, parts, cost) = drafts.entry(subject).or_default();
+        *at = (*at).max(record.at_ms);
+        *parts += record.units.unwrap_or(0);
+        *cost += record.cost.unwrap_or(0.0);
+    }
+    drafts
+        .into_values()
+        .filter(|(_, parts, cost)| *parts > 0 && *cost > 0.0)
+        .map(|(at, parts, cost)| (at, cost / f64::from(parts)))
+        .collect()
 }
 
 /// The trial's per-unit dollars (`docs/studio/research/run-cost.md`, "The trial's figures for the cost estimate").
