@@ -165,7 +165,6 @@
           <ol class="rows" id="rows"></ol>
         </section>
         <section class="detail" id="detail" aria-live="polite"></section>
-        <p class="hint"><kbd>←</kbd> <kbd>→</kbd> step · <kbd>Enter</kbd> open a turn's calls · <kbd>Esc</kbd> back · <kbd>End</kbd> now</p>
       </div>
     </aside>
   </div>
@@ -247,43 +246,42 @@ function drawMap() {
   document.getElementById("map").classList.toggle("scrubbing", true);
   document.getElementById("plates").innerHTML = PARTS.map((p) => {
     const subs = mo.running.filter((r) => r.part === p).map((r) => `<span class="chip">${r.s}</span>`).join("");
-    const x = mo.fails.has(p) ? `<span class="chip x">✗ failed</span>` : "";
+    const x = mo.fails.has(p) ? `<span class="chip x">✗</span>` : "";
     const cls = mo.lit.has(p) ? "lit" : mo.past.has(p) ? "past" : "";
-    return `<div class="plate ${cls}"><b>${esc(p)}</b>${cls === "lit" ? `<span class="note">${mo.c ? "this call" : "this turn"}</span>` : cls === "past" ? `<span class="note">touched earlier</span>` : ""}<div class="chips">${subs}${x}</div></div>`;
+    return `<div class="plate ${cls}"><b>${esc(p)}</b><div class="chips">${subs}${x}</div></div>`;
   }).join("");
 }
 function drawPanel() {
   const mo = moment();
   const running = turns.at(-1).stop == null;
-  document.getElementById("state").textContent = running ? `Running · ${turns.length} turns · ${hhmm(NOW())}` : `Your turn · ${turns.length} turns`;
+  document.getElementById("state").textContent = running ? "Running" : "Your turn";
   document.getElementById("rowsLead").textContent = `Since you looked · ${turns.length - READ_POINT}`;
   document.getElementById("rows").innerHTML = turns.slice().reverse().map((t) =>
     `<li class="row ${t.n - 1 === st.turn ? "on" : ""} ${t.n > READ_POINT ? "unseen" : ""}" data-turn="${t.n - 1}"><span class="n">${t.n}</span><span class="t">${esc(t.head)}</span><span class="mono faint">${t.calls.some((c) => c.fail) ? '<span class="fail">✗</span> ' : ""}${hhmm(t.start)}</span></li>`).join("");
   const d = document.getElementById("detail");
   if (mo.c) {
     const c = mo.c;
-    d.innerHTML = `<span class="lead">Turn ${mo.t.n} · call ${st.call + 1} of ${mo.t.calls.length}</span>
-      <h2>${esc(c.tool)} <span class="mono">${esc(c.target)}</span></h2>
-      <dl><dt>When</dt><dd>${hhmm(c.at)} · ${c.dur}s</dd><dt>By</dt><dd>${c.sub ? esc(c.sub) + " (subagent)" : "main agent"}</dd><dt>Part</dt><dd>${esc(c.part ?? "no part")}</dd><dt>Result</dt><dd>${c.fail ? '<span class="fail">✗ failed</span>' : c.tool === "Bash" ? "exit 0" : "ok"}</dd></dl>
-      ${c.fail ? `<pre>${esc(c.fail)}</pre>` : c.tool === "Bash" ? `<pre>… ${esc(c.target)} passed</pre>` : ""}`;
+    const lines = (c.fail ?? "").split("\n").filter((l) => l.trim());
+    d.innerHTML = `<h2>${esc(c.tool)} <span class="mono">${esc(c.target)}</span></h2>
+      <p class="muted mono" style="margin:0">${hhmm(c.at)} · ${c.dur}s${c.sub ? " · " + esc(c.sub) : ""}${c.fail ? ' · <span class="fail">✗</span>' : ""}</p>
+      ${c.fail ? `<pre>${esc(lines.slice(-2).join("\n"))}</pre>${lines.length > 2 ? `<details><summary class="muted mono">full output</summary><pre>${esc(c.fail)}</pre></details>` : ""}` : ""}`;
   } else {
     const t = mo.t, subs = lanesOf().slice(1).filter((s) => subSpan(t, s));
-    d.innerHTML = `<span class="lead">Turn ${t.n} of ${turns.length} · ${hhmm(t.start)}–${t.stop ? hhmm(t.stop) : "now"}</span>
-      <h2>${esc(t.head)}</h2>
-      <dl><dt>Asked</dt><dd>${esc(t.asked)}</dd><dt>Calls</dt><dd>${t.calls.length}${t.calls.some((c) => c.fail) ? ` · <span class="fail">✗ ${t.calls.filter((c) => c.fail).length} failed</span>` : ""}</dd>
-      <dt>Parts</dt><dd>${[...mo.lit].map(esc).join(", ") || "none"}</dd>${subs.length ? `<dt>Subagents</dt><dd>${subs.join(", ")}</dd>` : ""}</dl>
-      <p class="hint"><kbd>Enter</kbd> steps through its ${t.calls.length} calls</p>`;
+    const failed = t.calls.filter((c) => c.fail).length;
+    d.innerHTML = `<h2>${esc(t.head)}</h2>
+      <p class="muted" style="margin:0">${esc(t.asked)}</p>
+      ${failed ? `<p class="fail mono" style="margin:0">✗ ${failed}</p>` : ""}`;
   }
 }
 
 // ---------- Strip head (shared) ----------
 function head() {
   const t = turns[st.turn];
-  const where = st.open ? `<button class="crumb" data-act="close">Session</button> › Turn ${t.n} · ${esc(t.head)}` : `Session · ${turns.length} turns · ${hhmm(turns[0].start)}–${turns.at(-1).stop ? hhmm(turns.at(-1).stop) : "now"}`;
+  const where = st.open ? `<button class="crumb" data-act="close">Session</button> › ${esc(t.head)}` : "";
   const pos = st.open ? `call ${st.call + 1}/${t.calls.length}` : `turn ${t.n}/${turns.length}`;
   return `<div class="strip-head">
     <button class="btn" data-act="prev" aria-label="Step back">‹</button><span class="mono">${pos}</span><button class="btn" data-act="next" aria-label="Step forward">›</button>
-    <button class="btn" data-act="play" aria-pressed="${st.playing}" title="Play the unseen turns from where you looked">▶ unseen ${turns.length - READ_POINT}</button>
+    ${st.open ? "" : `<button class="btn" data-act="play" aria-pressed="${st.playing}" aria-label="Play unseen turns">▶ ${turns.length - READ_POINT}</button>`}
     <span class="where">${where}</span>
     ${turns.at(-1).stop == null ? `<button class="btn" data-act="live" aria-pressed="${st.live}"><span class="live-dot"></span>Now</button>` : ""}
   </div>`;
@@ -310,15 +308,15 @@ function drawA() {
   const laneHtml = lanes.map((ln, li) => {
     let inner = "";
     for (const t of shown) {
-      if (ln === "main") inner += `<div class="seg ${t.n - 1 === st.turn ? "on" : ""} ${t.n > READ_POINT ? "unseen" : ""} ${t.stop == null ? "running" : ""}" data-turn="${t.n - 1}" style="left:${x(t.start)}%;width:${Math.max(x(turnStop(t)) - x(t.start), .6)}%" title="Turn ${t.n}: ${esc(t.head)}"></div>`;
-      else { const sp = subSpan(t, ln); if (sp) inner += `<div class="seg ${t.n - 1 === st.turn ? "on" : ""}" data-turn="${t.n - 1}" style="left:${x(sp[0])}%;width:${x(sp[1]) - x(sp[0])}%" title="${ln} in turn ${t.n}"></div>`; }
-      t.calls.forEach((c, j) => { if ((c.sub || "main") === ln && (st.open || c.fail)) inner += `<div class="tick ${c.fail ? "x" : ""} ${st.open && j === st.call ? "on" : ""}" data-turn="${t.n - 1}" data-call="${j}" style="left:${x(c.at + (st.open ? 0.5 : 0))}%" title="${esc(c.tool + " " + c.target)}"></div>`; });
+      if (ln === "main") inner += `<div class="seg ${t.n - 1 === st.turn ? "on" : ""} ${t.n > READ_POINT ? "unseen" : ""} ${t.stop == null ? "running" : ""}" data-turn="${t.n - 1}" style="left:${x(t.start)}%;width:${Math.max(x(turnStop(t)) - x(t.start), .6)}%"></div>`;
+      else { const sp = subSpan(t, ln); if (sp) inner += `<div class="seg ${t.n - 1 === st.turn ? "on" : ""}" data-turn="${t.n - 1}" style="left:${x(sp[0])}%;width:${x(sp[1]) - x(sp[0])}%"></div>`; }
+      t.calls.forEach((c, j) => { if ((c.sub || "main") === ln && (st.open || c.fail)) inner += `<div class="tick ${c.fail ? "x" : ""} ${st.open && j === st.call ? "on" : ""}" data-turn="${t.n - 1}" data-call="${j}" style="left:${x(c.at + (st.open ? 0.5 : 0))}%"></div>`; });
     }
     if (ln === "main") for (const [a, b] of gaps) inner += `<div class="gap" style="left:${x(a)}%;width:4%">${b - a}m</div>`;
-    if (ln === "main" && !st.open) inner += `<div class="readmark" style="left:${x(turnStop(turns[READ_POINT - 1]))}%"><span>you looked</span></div>`;
+    if (ln === "main" && !st.open) inner += `<div class="readmark" style="left:${x(turnStop(turns[READ_POINT - 1]))}%"></div>`;
     return `<div class="lane-name" style="grid-row:${li + 1}">${ln}</div><div class="lane" style="grid-row:${li + 1}">${inner}</div>`;
   }).join("");
-  const ticks = st.open ? turns[st.turn].calls.map((c) => c.at).filter((v, i, a) => a.indexOf(v) === i).filter((_, i) => i % 2 === 0) : turns.map((t) => t.start);
+  const ticks = st.open ? [s0, s1] : [s0, ...gaps.map(([, b]) => b), s1];
   const axis = `<div class="axis">${ticks.map((v) => `<span style="left:${x(v)}%">${hhmm(v)}</span>`).join("")}</div>`;
   const max = st.open ? turns[st.turn].calls.length - 1 : turns.length - 1;
   const val = st.open ? st.call : st.turn;
@@ -346,7 +344,7 @@ function drawB() {
   }).join("");
   const bars = turns.map((t, i) => {
     const gapped = i > 0 && t.start - turnStop(turns[i - 1]) > 5;
-    return `<div class="subcol ${gapped ? "gapped" : ""}">${subs.filter((s) => subSpan(t, s)).map((s) => `<div class="subbar" title="${s}"></div>`).join("")}</div>`;
+    return `<div class="subcol ${gapped ? "gapped" : ""}">${subs.filter((s) => subSpan(t, s)).map((s) => `<div class="subbar"></div>`).join("")}</div>`;
   }).join("");
   let calls = "";
   if (st.open) {
@@ -367,7 +365,7 @@ function drawC() {
     return `${gap}<button class="frame ${i === st.turn ? "on" : ""} ${t.n > READ_POINT ? "unseen" : ""}" data-turn="${i}" aria-pressed="${i === st.turn}">
       <span class="mini">${PARTS.map((p) => `<i class="${lit.has(p) ? "l" : before.has(p) ? "p" : ""}"></i>`).join("")}</span>
       <span class="ft">${t.n}. ${esc(t.head)}</span>
-      <span class="fm"><span>${hhmm(t.start)}${t.stop == null ? ' <span class="live-dot"></span>' : ""}</span><span class="dots">${subs.map(() => "<i></i>").join("")}</span><span>${f ? `<span class="fail">✗${f}</span>` : ""} ${t.calls.length} calls</span></span></button>`;
+      <span class="fm"><span>${hhmm(t.start)}${t.stop == null ? ' <span class="live-dot"></span>' : ""}</span><span class="dots">${subs.map(() => "<i></i>").join("")}</span><span>${f ? `<span class="fail">✗${f}</span>` : ""}</span></span></button>`;
   }).join("");
   let pop = "";
   if (st.open) {
