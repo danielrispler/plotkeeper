@@ -61,13 +61,14 @@ fn replace(bytes: &[u8], copy: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// The one line a start prints about the copies, if any.
-pub fn notice(done: &Refresh, beside: &Path) -> Option<String> {
+/// Which binaries `done` found missing beside the executable, the folder `beside`, said in a phrase; `None` when the
+/// copies match this build.
+pub fn missing(done: &Refresh, beside: &Path) -> Option<String> {
     let Refresh::Missing(missing) = done else {
         return None;
     };
     Some(format!(
-        "plotkeeper: {} not found in {}; the hooks keep the copies they have",
+        "{} not found in {}",
         missing.join(" and "),
         beside.display()
     ))

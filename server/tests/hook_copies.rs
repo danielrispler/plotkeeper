@@ -3,7 +3,7 @@
 #[cfg(unix)]
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::{env::consts::EXE_SUFFIX, fs, path::Path};
-use studio_server::hook_copies::{Refresh, notice, refresh};
+use studio_server::hook_copies::{Refresh, missing, refresh};
 
 /// The file name of the binary `name`: `.exe` added on Windows.
 fn exe(name: &str) -> String {
@@ -152,9 +152,9 @@ fn a_start_with_the_binaries_missing_says_so_once_and_keeps_the_copies() {
             format!("#!/bin/sh\necho {name} v1\n")
         );
     }
-    let said = notice(&done, &from).unwrap();
+    let said = missing(&done, &from).unwrap();
     assert_eq!(said.lines().count(), 1, "{said}");
     assert!(said.contains(&exe("plotkeeper-answer")), "{said}");
     assert!(said.contains(&from.display().to_string()), "{said}");
-    assert_eq!(notice(&Refresh::Current, &from), None);
+    assert_eq!(missing(&Refresh::Current, &from), None);
 }
