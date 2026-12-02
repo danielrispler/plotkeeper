@@ -16,7 +16,7 @@
 //!   changed since that commit.
 
 use crate::records::Records;
-use crate::runner::{Kind, Limits, MICRO_WORLD_OUT, Request, Runner};
+use crate::runner::{Costs, Kind, Limits, MICRO_WORLD_OUT, Request, Runner};
 use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
 use std::{
@@ -648,9 +648,9 @@ impl MicroWorlds {
         }
     }
 
-    /// `project`'s micro-worlds as the map shows them, out of date against `current`, the map's commit now.
-    pub fn state(&self, project: &str, current: Option<&str>) -> WorldsState {
-        let costs = self.runner.upgrade().map(|runner| runner.costs());
+    /// `project`'s micro-worlds as the map shows them, out of date against `current`, the map's commit now, with their cost
+    /// figures from `costs`.
+    pub fn state(&self, project: &str, current: Option<&str>, costs: &Costs) -> WorldsState {
         let worlds = self.store.records(project).into_iter().map(|record| {
             let page = self.page_file(project, &record.key).exists();
             let stale = page
@@ -666,16 +666,14 @@ impl MicroWorlds {
                 stale,
                 line: record.why.clone(),
                 prompt: (record.phase == Phase::Failed).then(|| record.prompt.clone()),
-                cost: costs
-                    .as_ref()
-                    .and_then(|costs| costs.spent(Kind::MicroWorld, project, &subject(&record))),
+                cost: costs.spent(Kind::MicroWorld, project, &subject(&record)),
             };
             (record.key, view)
         });
         WorldsState {
             on: self.scripts().is_some(),
             worlds: worlds.collect(),
-            estimate: costs.map(|costs| costs.estimate(Kind::MicroWorld, 1)),
+            estimate: Some(costs.estimate(Kind::MicroWorld, 1)),
         }
     }
 

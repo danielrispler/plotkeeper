@@ -118,8 +118,13 @@ struct State {
     /// When the last pair started.
     started: Option<Instant>,
     pairs: u64,
-    /// Each pair's points moved and API price.
-    samples: Vec<(f64, f64)>,
+    samples: Vec<Sample>,
+}
+
+/// A closed pair: how far the 5-hour window moved, and the runs' API price.
+struct Sample {
+    points: f64,
+    cost: f64,
 }
 
 /// Detects the plan alongside the background runs ([`Detector::watch`]) and on Detect again.
@@ -256,7 +261,10 @@ impl Detector {
         if let Usage::Subscriber { five_hour } = usage
             && five_hour >= before
         {
-            self.state().samples.push((five_hour - before, pair.cost));
+            self.state().samples.push(Sample {
+                points: five_hour - before,
+                cost: pair.cost,
+            });
         }
         self.decide(usage, plan_in(&self.settings()).kind).ok();
     }
@@ -387,10 +395,10 @@ impl Detector {
 
 /// Pro or Max from the first three samples, none before: their API price over the points the 5-hour window moved, Max when
 /// it is nearer Max's factor than Pro's, a fifth of it, by ratio (above their geometric mean). A window that did not move is Max.
-fn guess(samples: &[(f64, f64)]) -> Option<PlanKind> {
+fn guess(samples: &[Sample]) -> Option<PlanKind> {
     let first = samples.get(..PAIRS)?;
-    let points: f64 = first.iter().map(|(points, _)| points).sum();
-    let cost: f64 = first.iter().map(|(_, cost)| cost).sum();
+    let points: f64 = first.iter().map(|sample| sample.points).sum();
+    let cost: f64 = first.iter().map(|sample| sample.cost).sum();
     let between = FACTORS.five_hour_per_percent * PRO_RATIO.sqrt();
     Some(if points <= 0.0 || cost / points >= between {
         PlanKind::Max

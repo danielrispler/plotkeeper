@@ -492,15 +492,7 @@ pub fn save_plan(
     let _one_at_a_time = WRITING
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    save_plan_in(&settings, expected.as_deref(), kind)
-}
-
-fn save_plan_in(
-    settings: &Path,
-    expected: Option<&str>,
-    kind: crate::run_cost::PlanKind,
-) -> Result<String, String> {
-    write_plan(settings, expected, kind, true)
+    write_plan(&settings, expected.as_deref(), kind, true)
 }
 
 /// `plan` as `{ kind, confirmed }`, one key at a time, as `edit_text` writes only plain values.

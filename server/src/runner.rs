@@ -1429,13 +1429,6 @@ impl Runner {
         self.changed.set(changed);
     }
 
-    /// Adds what is told when a run ends, once for each run: as it ends on its own or [`Runner::pick_up`] finds it ended, when
-    /// its launcher cannot start, and when Cancel stops it or drops it before it starts ([`End::Cancelled`]); never for the
-    /// dismissal of a run that already ended. Each module that listens adds its own, before `pick_up`, and each is told every
-    /// end, in the order they were added; a listener that panics is logged, and the others are still told. A run that cannot
-    /// start or is cancelled is told on a thread of its own, so a module that holds its own lock across a submission or a
-    /// Cancel is never called back on that thread. While the end of a batch's run is told, the batch keeps its project's slot,
-    /// so a run joined to it then ([`Runner::join`]) starts at once, ahead of a request queued behind the batch.
     /// Sets what is told, with the run's project, when a run is queued while no run was queued or running; the first call
     /// wins. Told with the runner's lock let go, on the submitting thread: plan detection's "before" reading (`plan.rs`).
     pub fn on_busy(&self, busy: impl Fn(&str) + Send + Sync + 'static) {
@@ -1454,6 +1447,13 @@ impl Runner {
             .any(|run| matches!(run.phase, Phase::Queued | Phase::Running { .. }))
     }
 
+    /// Adds what is told when a run ends, once for each run: as it ends on its own or [`Runner::pick_up`] finds it ended, when
+    /// its launcher cannot start, and when Cancel stops it or drops it before it starts ([`End::Cancelled`]); never for the
+    /// dismissal of a run that already ended. Each module that listens adds its own, before `pick_up`, and each is told every
+    /// end, in the order they were added; a listener that panics is logged, and the others are still told. A run that cannot
+    /// start or is cancelled is told on a thread of its own, so a module that holds its own lock across a submission or a
+    /// Cancel is never called back on that thread. While the end of a batch's run is told, the batch keeps its project's slot,
+    /// so a run joined to it then ([`Runner::join`]) starts at once, ahead of a request queued behind the batch.
     pub fn on_end(&self, ended: impl Fn(Ended) + Send + Sync + 'static) {
         self.ended
             .lock()
@@ -1926,8 +1926,7 @@ impl Runner {
     }
 
     /// Appends one line to the record of runs: kind, project, outcome, denials, cost, duration, and the units, model and
-    /// subject a run has. `outcome` is how the
-    /// run ended, or `cancelled`; `of` is what an ended run gave back.
+    /// subject a run has. `outcome` is how the run ended, or `cancelled`; `of` is what an ended run gave back.
     fn record(
         &self,
         stored: &Stored,
@@ -2233,7 +2232,11 @@ impl Runner {
 
     /// `project`'s runs as the map shows them, and the pause line.
     pub fn runs(&self, project: &str) -> Runs {
-        let costs = self.costs();
+        self.runs_with(project, &self.costs())
+    }
+
+    /// [`Runner::runs`], with their cost figures from `costs`, read once for a whole view ([`Runner::costs`]).
+    pub fn runs_with(&self, project: &str, costs: &Costs) -> Runs {
         let state = self.state();
         let runs = state
             .runs

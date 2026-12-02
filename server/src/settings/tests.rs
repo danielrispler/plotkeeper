@@ -184,7 +184,7 @@ fn a_picked_plan_is_confirmed_and_a_detected_one_never_goes_over_a_confirmed_one
             std::fs::write(&file, before).unwrap();
         }
         let wrote = match write {
-            Ok(pick) => Some(super::save_plan_in(&file, before.as_deref(), pick).unwrap()),
+            Ok(pick) => Some(super::write_plan(&file, before.as_deref(), pick, true).unwrap()),
             Err(found) => super::detected_plan_in(&file, found).unwrap(),
         };
         let after = std::fs::read_to_string(&file).unwrap_or_default();
@@ -207,7 +207,7 @@ fn a_picked_plan_is_confirmed_and_a_detected_one_never_goes_over_a_confirmed_one
     }
     // A page that read an older text is refused.
     std::fs::write(&file, "{}").unwrap();
-    assert!(super::save_plan_in(&file, Some("{ }"), Pro).is_err());
+    assert!(super::write_plan(&file, Some("{ }"), Pro, true).is_err());
 }
 
 #[test]

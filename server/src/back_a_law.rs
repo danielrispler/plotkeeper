@@ -22,7 +22,7 @@
 use crate::{
     ci_laws,
     records::Notice,
-    runner::{End, Ended, Kind, Limits, Request, Runner, private_tmp, shared_tmp},
+    runner::{Costs, End, Ended, Kind, Limits, Request, Runner, private_tmp, shared_tmp},
 };
 use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
@@ -551,8 +551,9 @@ impl LawRuns {
         })
     }
 
-    /// `project`'s patches: the ones being proven, the rejected ones and the proven ones kept, oldest first.
-    pub fn patches(&self, project: &str) -> Vec<LawPatch> {
+    /// `project`'s patches: the ones being proven, the rejected ones and the proven ones kept, oldest first, with what each run
+    /// cost from `costs`.
+    pub fn patches(&self, project: &str, costs: &Costs) -> Vec<LawPatch> {
         let mut patches: Vec<LawPatch> = self
             .shown()
             .values()
@@ -571,7 +572,6 @@ impl LawRuns {
         );
         patches.sort_by(|a, b| (a.at, &a.id).cmp(&(b.at, &b.id)));
         // A patch keeps its run's id, so its cost is found by that id on the run's record.
-        let costs = self.runner.costs();
         for patch in &mut patches {
             patch.cost = costs.of_run(&patch.id);
         }
