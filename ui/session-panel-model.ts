@@ -157,10 +157,13 @@ export function replaySteps(turns: (Lit & Pick<Turn, "wake_up">)[], snapshot: Pi
 // and `did` are null for a summary stored before them (or none): the card then leaves the label out. An empty `next` is "asks nothing".
 // `notDone` is the Body's `open` lines. `prompts` is passed on whole for the reply row (ticket #1069), null when the summary has none.
 export type TurnCard = { headline: string | null; next: string[] | null; did: string[] | null; notDone: string[]; prompts: ReplyPrompt[] | null };
+// The line keeps the guards' "Agent says:" (outside review of spec #1062), as `did` items do, where the timeline's row drops it.
 export function turnCardOf(summary: TurnSummary | null, said: { headline: string | null; body: SummaryLine[] }): TurnCard {
   const stored = summary?.summary;
+  const line = said.headline ? plain(said.headline) : "";
+  const marked = said.headline !== null && withoutAgentSays(said.headline) !== said.headline;
   return {
-    headline: said.headline && plain(said.headline) ? plain(said.headline) : null,
+    headline: line ? `${marked ? "Agent says: " : ""}${line}` : null,
     next: stored?.next ?? null,
     did: stored?.did ?? null,
     notDone: said.body.filter((line) => line.kind === "open").map((line) => plain(line.text)).filter(Boolean),

@@ -563,6 +563,8 @@ test("the turn card's content passes the summary's prompts through whole, and nu
   for (const [summary, said, want] of rows([
     [written({ next: ["a"], did: [], prompts }), { headline: "H.", body: [{ kind: "open", text: "`x` not done" }, { kind: "ask", text: "?" }] }, { headline: "H.", next: ["a"], did: [], notDone: ["x not done"], prompts }],
     [{ summary: { summary: "old", quiz: null } }, { headline: "old", body: [] }, { headline: "old", next: null, did: null, notDone: [], prompts: null }],
+    // A Headline the guards marked keeps its "Agent says:", as the card's `did` items do (outside review of spec #1062).
+    [written({ next: [], did: [] }), { headline: "Agent says: Fixed the `overlay`", body: [] }, { headline: "Agent says: Fixed the overlay", next: [], did: [], notDone: [], prompts: null }],
     [null, { headline: null, body: [] }, { headline: null, next: null, did: null, notDone: [], prompts: null }],
   ])) assert.deepEqual(turnCardOf(summary, said), want);
 });
