@@ -1359,12 +1359,15 @@ fn a_restart_mid_batch_finds_every_run_of_it_and_leaves_no_slot_held() {
     assert_eq!(runner.outcome(&dead).unwrap().end, End::Died);
     assert_eq!(runner.outcome(&finished).unwrap().result, "ended");
     assert_eq!(state(&runner, &later), Some(RunState::Queued));
-    // The live run still holds the batch's slot: a retry joins it at once.
+    // The live run still holds the batch's slot: a retry joins it at once. It waits for `go`, so it is still running when
+    // read: a retry that ends at once can end before the read (on Linux, within a millisecond of `join`).
     let retry = runner
-        .join(&live, request_in(&runner, "echo retried"))
+        .join(&live, request_in(&runner, &waits("retried")))
         .unwrap();
     assert_eq!(state(&runner, &retry), Some(RunState::Running));
+    fs::write(runs.join(&retry).join("work/go"), "").unwrap();
     until(&runner, &changes, ended(&retry));
+    assert_eq!(runner.outcome(&retry).unwrap().result, "retried");
     assert_eq!(state(&runner, &later), Some(RunState::Queued));
     // The slot frees when the last live run ends.
     fs::write(runs.join(&live).join("work/go"), "").unwrap();
