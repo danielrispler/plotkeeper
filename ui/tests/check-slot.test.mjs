@@ -53,7 +53,8 @@ const until = async (done) => {
   while (!done()) await new Promise((resolve) => setTimeout(resolve, 20));
 };
 
-const log = (dir) => (existsSync(join(dir, "log.jsonl")) ? readFileSync(join(dir, "log.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line)) : []);
+// Only whole lines: `until` polls while the command is still appending, and a half-written last line is not JSON yet.
+const log = (dir) => (existsSync(join(dir, "log.jsonl")) ? readFileSync(join(dir, "log.jsonl"), "utf8").split("\n").slice(0, -1).filter(Boolean).map((line) => JSON.parse(line)) : []);
 
 test("the wrapped command's output and exit code pass through", async () => {
   const dir = scratch();

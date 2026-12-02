@@ -1786,8 +1786,7 @@ fn mixed_form() -> FormAnswers {
 }
 
 /// The reply as `mixed_form` sends it.
-const MIXED_REPLY: &str =
-    "Q6: Memory\nQ7: Keep \"rounds.json\", it's 'fine'.\nNo second file.\n4. Yes, last.\nThanks.";
+const MIXED_REPLY: &str = "Q6: Memory\nQ7: Keep \"rounds.json\", it's 'fine'.\nNo second file.\n4. Yes, last.\nNotes: Thanks.";
 
 /// Spec #967, Q11 and Q31: the reply is one line per answered question, by the agent's label or else its position, a
 /// picked option by its name, Daniel's own words as typed, the recommendation by the name of the option it names or else
@@ -1804,6 +1803,11 @@ fn a_mixed_rounds_reply_is_one_labelled_line_per_answered_question_with_the_free
         note: None,
     };
     assert_eq!(round.reply(&recommended).as_deref(), Ok("Q6: The store"));
+    let notes_only = FormAnswers {
+        picks: vec![Pick::Recommended],
+        note: Some("  \n".into()),
+    };
+    assert_eq!(round.reply(&notes_only).as_deref(), Ok("Q6: The store"));
     let all_skipped = FormAnswers::default();
     assert_eq!(round.reply(&all_skipped).as_deref(), Ok(""));
     let no_such_option = FormAnswers {

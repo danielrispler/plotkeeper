@@ -68,7 +68,7 @@ const keyOf = (round: Pick<Round, "session_id" | "turn">) => `${round.session_id
 type Answer = { pick: RoundPick | null; open: number | null; writing: boolean; text: string; context?: boolean };
 // `error`: the last failed send, copy or reply, shown on the footer's status line until the next one is tried. `followUps`: the prompt that
 // asks for a recommendation, by question, held before its click (#1054); `followed`: what the last one did, on the same line.
-type Form = { answers: Answer[]; step: number; why: boolean; reply: string | null; asked: string; sending: boolean; copied: boolean; guard: SendGuard | null; error: string | null; followUps: Record<number, string>; followed: string | null };
+type Form = { answers: Answer[]; step: number; why: boolean; scroll: boolean; notes: string; reply: string | null; asked: string; sending: boolean; copied: boolean; guard: SendGuard | null; error: string | null; followUps: Record<number, string>; followed: string | null };
 const forms = new Map<string, Form>();
 // The rounds Daniel went back to the story from, the one the dock's row opened last, the ones the page sent, and the one the view shows.
 const back = new Set<string>();
@@ -202,7 +202,7 @@ const formOf = (round: Round): Form => {
   const key = keyOf(round);
   let form = forms.get(key);
   if (!form) {
-    form = { answers: [], step: 0, why: false, reply: null, asked: "", sending: false, copied: false, guard: null, error: null, followUps: {}, followed: null };
+    form = { answers: [], step: 0, why: false, scroll: false, notes: "", reply: null, asked: "", sending: false, copied: false, guard: null, error: null, followUps: {}, followed: null };
     forms.set(key, form);
   }
   while (form.answers.length < round.questions.length) form.answers.push({ pick: null, open: null, writing: false, text: "" });
@@ -373,17 +373,20 @@ function pickOf(question: RoundQuestion, answer: Answer): RoundPick {
 }
 const picksOf = (round: Round, form: Form) => round.questions.map((question, i) => pickOf(question, form.answers[i] ?? { pick: null, open: null, writing: false, text: "" }));
 const samePick = (a: RoundPick, b: RoundPick) => JSON.stringify(a) === JSON.stringify(b);
+// The round's extra notes as the reply takes them: none when empty.
+const noteOf = (form: Form): string | null => (form.notes.trim() === "" ? null : form.notes);
+const askedOf = (picks: RoundPick[], form: Form) => JSON.stringify([picks, noteOf(form)]);
 // Whether question `i`'s answer is still the untouched default.
 const untouched = (form: Form, i: number) => (form.answers[i]?.pick ?? null) === null;
 
 // Asks the server for the reply the picks make, when they changed since it last asked; the answer is kept for the next click.
 function askReply(round: Round, form: Form) {
   const picks = picksOf(round, form);
-  const asked = JSON.stringify(picks);
+  const asked = askedOf(picks, form);
   if (asked === form.asked) return;
   form.asked = asked;
   form.reply = null;
-  invoke("round_reply", { session: round.session_id, turn: round.turn, picks, note: null })
+  invoke("round_reply", { session: round.session_id, turn: round.turn, picks, note: noteOf(form) })
     .then((reply) => {
       if (form.asked === asked) form.reply = reply;
     })
@@ -448,7 +451,7 @@ export function drawRoundView(selected: Selection | null): string | null {
   if (full !== null && (full !== key || !asks)) shut(dialog);
   const message = session.transcript.responses.at(-1) ?? "";
   const copied = form.copied || round.copied !== null;
-  const state = JSON.stringify([key, round, form.answers, form.step, form.why, form.sending, form.error, form.followed, copied, form.guard, message, session.terminal, sessionName(session), session.work.planning]);
+  const state = JSON.stringify([key, round, form.answers, form.step, form.why, form.notes, form.sending, form.error, form.followed, copied, form.guard, message, session.terminal, sessionName(session), session.work.planning]);
   const view = element("plan-view");
   view.setAttribute("aria-label", "Questions");
   view.classList.toggle("round-mini", asks);
@@ -582,6 +585,7 @@ function stepperOf(round: Round, form: Form): HTMLElement {
 
 function goTo(form: Form, step: number) {
   form.step = step;
+  form.scroll = form.why;
   redraw();
 }
 
@@ -635,9 +639,9 @@ function stepOf(round: Round, form: Form, session: Session, message: string): HT
     if (answer.writing || answer.pick?.kind === "own") node.append(ownField(form, i, labelOf(question, i)));
     if (answer.pick?.kind === "skipped") node.append(text("p", "Skipped: left out of the reply, so the agent asks again.", "plan-lead"));
     if (!rows.length && question.recommendation === null && answer.pick === null && !answer.writing) node.append(text("p", "The agent gave no options: write your own, or it is left out.", "plan-lead"));
-    node.append(linksOf(form, i, answer, open));
+    node.append(linksOf(form, i, answer, open, sectionFor(message, question) >= 0));
   }
-  if (form.why) node.append(whyElement(message));
+  if (form.why) node.append(whyElement(form, message, question));
   node.append(movesOf(round, form));
   return node;
 }
@@ -815,8 +819,9 @@ function ownField(form: Form, i: number, label: string): HTMLElement {
   return field;
 }
 
-// The step's links: "write my own", "skip" (or "undo skip") and "why?", which opens the agent's whole message.
-function linksOf(form: Form, i: number, answer: Answer, open: boolean): HTMLElement {
+// The step's links: "write my own", "skip" (or "undo skip") and "why?", which opens this question's part of the agent's message, or "full reply"
+// (its whole message) when no heading is the question's.
+function linksOf(form: Form, i: number, answer: Answer, open: boolean, part: boolean): HTMLElement {
   const links = text("p", "", "round-links");
   if (!open) return links;
   const link = (words: string, hover: string, click: () => void, key: string) => keyed(hint(pressable(text("button", words, "link"), null, click), hover), key);
@@ -831,8 +836,9 @@ function linksOf(form: Form, i: number, answer: Answer, open: boolean): HTMLElem
     form.answers[i] = { ...answer, pick: skipped ? null : { kind: "skipped" }, writing: false, text: "" };
     redraw();
   }, `round-skip-${i}`));
-  const why = link("why?", "Read the agent's whole message", () => {
+  const why = link(part ? "why?" : "full reply", part ? "Read this question's part of the agent's message" : "Read the agent's whole message", () => {
     form.why = !form.why;
+    form.scroll = form.why;
     redraw();
   }, `round-why-${i}`);
   why.setAttribute("aria-expanded", String(form.why));
@@ -840,11 +846,33 @@ function linksOf(form: Form, i: number, answer: Answer, open: boolean): HTMLElem
   return links;
 }
 
-// "why?": the agent's whole message, rendered.
-function whyElement(message: string): HTMLElement {
+// The index of the section of `message` that is `question`'s: its heading holds the question's label (`Q8`, as a whole word) or its title;
+// -1 when none does, or the message has no headings.
+function sectionFor(message: string, question: RoundQuestion): number {
+  const { sections } = sectionsOf(message);
+  const label = labelKey(question);
+  const title = (question.title ?? "").trim().toLowerCase();
+  const found = (own: (heading: string) => boolean) => sections.findIndex((section) => own(section.title.toLowerCase()));
+  const byLabel = label === "" ? -1 : found((heading) => new RegExp(`(^|[^a-z0-9])${label.replace(/[^a-z0-9]/g, "\\$&")}([^a-z0-9]|$)`).test(heading));
+  return byLabel >= 0 || title === "" ? byLabel : found((heading) => heading.includes(title));
+}
+
+// "why?": the agent's message, rendered: by its headings with the question's section unfolded and scrolled into view, or whole when no
+// heading is the question's.
+function whyElement(form: Form, message: string, question: RoundQuestion): HTMLElement {
   const node = text("section", "", "round-why-text");
   node.setAttribute("aria-label", "The agent's message");
-  node.append(rendered("div", message, "response"));
+  const at = sectionFor(message, question);
+  if (at < 0) {
+    node.append(rendered("div", message, "response"));
+    return node;
+  }
+  const parts = sectionsElement(message, at);
+  node.append(...parts);
+  const part = parts.find((one) => (one as HTMLDetailsElement).open && one.classList.contains("round-section"));
+  // Once, as "why?" opens or the step moves: a later redraw keeps where Daniel scrolled.
+  if (form.scroll && typeof requestAnimationFrame === "function") requestAnimationFrame(() => part?.scrollIntoView?.({ block: "nearest" }));
+  form.scroll = false;
   return node;
 }
 
@@ -876,6 +904,12 @@ function barOf(round: Round, form: Form, session: Session, copied: boolean): HTM
   if (round.status === "answered" || round.status === "closed") {
     const source = round.answer?.source;
     const said = round.status === "closed" && round.answer === null ? "Closed: a later prompt or round came first" : source === "form" ? "Answered on the page" : "Answered in the terminal";
+    const notes = round.answer?.note?.trim();
+    if (notes) {
+      const said = prose("p", `Notes: ${notes}`);
+      said.className = "plan-notes";
+      bar.append(said);
+    }
     bar.append(text("p", said, "plan-answered"));
     return bar;
   }
@@ -887,8 +921,25 @@ function barOf(round: Round, form: Form, session: Session, copied: boolean): HTM
     bar.append(statusOf("Answer in the terminal"), ...jumpButtons(session));
     return bar;
   }
-  bar.append(statusOf(statusWords(round, form, session, copied)), answersOf(round, form, session));
+  bar.append(notesField(round, form), statusOf(statusWords(round, form, session, copied)), answersOf(round, form, session));
   return bar;
+}
+
+// The optional notes for the agent, after the answers: the reply ends with them under their own line.
+function notesField(round: Round, form: Form): HTMLElement {
+  const field = keyed(document.createElement("textarea"), "round-notes");
+  field.className = "field round-notes";
+  field.name = "round-notes";
+  field.autocomplete = "off";
+  field.rows = 1;
+  field.placeholder = "Notes for the agent (optional)…";
+  field.setAttribute("aria-label", "Notes for the agent, sent after your answers");
+  field.value = form.notes;
+  field.addEventListener("input", () => {
+    form.notes = field.value;
+    askReply(round, form);
+  });
+  return field;
 }
 
 // The footer's one status line: the last failed send, copy or reply, then what is under way, why Send is off or why there is no Jump,
@@ -966,12 +1017,12 @@ const failedWords: Record<string, string> = { round_send: "Not sent", send: "Not
 // as the copied one (`round_copied`), and the Jump brings the terminal forward.
 function copyReply(round: Round, form: Form, session: Session, andJump: boolean) {
   const picks = picksOf(round, form);
-  const held = form.asked === JSON.stringify(picks) ? form.reply : null;
-  const copying = held === null ? invoke("round_reply", { session: round.session_id, turn: round.turn, picks, note: null }) : held;
+  const held = form.asked === askedOf(picks, form) ? form.reply : null;
+  const copying = held === null ? invoke("round_reply", { session: round.session_id, turn: round.turn, picks, note: noteOf(form) }) : held;
   form.error = null;
   if (typeof copying === "string") copyText(copying);
   else void copying.then(copyText).catch(failedOn(form, "round_reply"));
-  invoke("round_copied", { session: round.session_id, turn: round.turn, picks, note: null }).catch(failedOn(form, "round_copied"));
+  invoke("round_copied", { session: round.session_id, turn: round.turn, picks, note: noteOf(form) }).catch(failedOn(form, "round_copied"));
   form.copied = true;
   form.followed = null;
   if (andJump) jump(session.id, failedOn(form, "jump"));
@@ -988,7 +1039,7 @@ function send(round: Round, form: Form, session: Session) {
   form.followed = null;
   redraw();
   invoke("see_session", { id: session.id }).catch(failure("see_session"));
-  invoke("round_send", { session: session.id, turn: round.turn, picks, note: null })
+  invoke("round_send", { session: session.id, turn: round.turn, picks, note: noteOf(form) })
     .then(() => {
       sent.add(keyOf(round));
       showing = null;
@@ -1022,11 +1073,11 @@ function sectionsOf(message: string): { lead: string; sections: { title: string;
 }
 
 // The message as folds, one per heading, the one holding the last question open; a message with no headings shows whole.
-function sectionsElement(message: string): HTMLElement[] {
+function sectionsElement(message: string, unfolded?: number): HTMLElement[] {
   const { lead, sections } = sectionsOf(message);
   if (!sections.length) return [rendered("div", message, "response round-message")];
   const asking = sections.map((section) => `${section.title}\n${section.body}`.includes("?")).lastIndexOf(true);
-  const open = asking >= 0 ? asking : sections.length - 1;
+  const open = unfolded ?? (asking >= 0 ? asking : sections.length - 1);
   return [
     ...(lead ? [rendered("div", lead, "response round-message")] : []),
     ...sections.map((section, i) => {
