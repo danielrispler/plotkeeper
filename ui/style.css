@@ -107,6 +107,7 @@ body[data-layout="focus"] .list { visibility: hidden; }
 .writers .writer-test { align-self: flex-start; }
 .writer-key { display: flex; gap: var(--sp-3); }
 .writer-key input { flex: 1; min-width: 0; font-size: var(--size-small); }
+.writer-key select { font-size: var(--size-small); }
 .switchboard { margin-top: var(--sp-6); }
 .switchboard-said { align-self: center; font-size: var(--size-small); color: var(--muted); }
 .switchboard-title { margin: 0; font-size: var(--size-small); font-weight: 500; }

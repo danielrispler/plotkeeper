@@ -12,7 +12,7 @@
 import { confirmed, drawWithStatus, failure, hint, invoke, messageOf, pressable, statusLine, text } from "./dom.js";
 import { type SwitchboardHooks, switchboardSection } from "./switchboard.js";
 import type { Settings } from "./settings.js";
-import type { Writers, WriterKind, WriterTest } from "./types.js";
+import type { Plan, Writers, WriterKind, WriterTest } from "./types.js";
 
 export type Choice = { writer: WriterKind; model: string; effort: string };
 
@@ -64,6 +64,12 @@ export function preset(list: Writers, now: Settings["summaries"]): Choice {
 export const testLine = (test: WriterTest): { passed: boolean; text: string } =>
   test.outcome === "passed" ? { passed: true, text: test.line } : { passed: false, text: `Failed: ${test.line}` };
 
+const planNames: Record<Plan["kind"], string> = { pro: "Pro", max: "Max", ultra: "Ultra", api: "API key", unknown: "not known" };
+const planPicks: Plan["kind"][] = ["pro", "max", "ultra", "api", "unknown"];
+
+/** The plan row's line: the plan, and whether detection named it or Daniel confirmed it (spec #1056, "The plan"). */
+export const planLine = (plan: Plan): string => `Plan: ${planNames[plan.kind]}, ${plan.confirmed ? "confirmed" : `${plan.kind === "unknown" ? "" : "detected, "}not confirmed`}.`;
+
 export const briefsLine = (list: Writers): string | null =>
   list.briefs ? null : "PR briefs need Claude: they are written by `claude`, which was not found, whatever writer is picked here. Install Claude Code and restart plotkeeper.";
 
@@ -74,6 +80,9 @@ let outcome: WriterTest | null = null;
 let testing = false;
 // Whether the first read of the list failed: the section then says so, with Try again, in place of its rows.
 let unread = false;
+// The plan row's last words: what Detect again found, or why a press failed.
+let planSaid = "";
+let planFailed = false;
 // Each key row's last refusal, such as a pasted text that is no key.
 const keyErrors: Partial<Record<WriterKind, string>> = {};
 
@@ -108,6 +117,8 @@ export type Hooks = SwitchboardHooks & {
   summaries: () => Settings["summaries"];
   // The gate in the writer's notice line, shown or cleared; clearing it keeps a writer's failure notice.
   gate: (gated: boolean) => void;
+  // The plan in `settings.json`, which run costs are figured on (spec #1056).
+  plan: () => Plan;
 };
 
 function draw(panel: HTMLElement, hooks: Hooks) {
@@ -158,7 +169,7 @@ function draw(panel: HTMLElement, hooks: Hooks) {
   } else if (!known.summaries_on) {
     nodes.push(text("p", "Summaries are off until a writer passes Test.", "writer-outcome"));
   }
-  nodes.push(...keyRow(panel, hooks, known), ...openaiRow(panel, hooks, known));
+  nodes.push(...keyRow(panel, hooks, known), ...openaiRow(panel, hooks, known), ...planRow(panel, hooks));
   const briefs = briefsLine(known);
   if (briefs) {
     const shown = text("p", briefs, "writer-briefs");
@@ -166,7 +177,7 @@ function draw(panel: HTMLElement, hooks: Hooks) {
     nodes.push(shown);
   }
   // The Test's outcome and the keys' errors are said in the section's one status region (#456, #452's review).
-  const said = [outcome ? testLine(outcome).text : "", keyErrors.anthropic ?? "", keyErrors.openai ?? ""].filter(Boolean).join(" ");
+  const said = [outcome ? testLine(outcome).text : "", keyErrors.anthropic ?? "", keyErrors.openai ?? "", planSaid].filter(Boolean).join(" ");
   drawWithStatus(panel, nodes, said);
 }
 
@@ -219,6 +230,57 @@ function keyRow(panel: HTMLElement, hooks: Hooks, known: Writers): HTMLElement[]
   const nodes: HTMLElement[] = [state, row];
   if (keyErrors.anthropic) {
     nodes.push(keyError(keyErrors.anthropic, "writer-key-error", [input]));
+  }
+  return nodes;
+}
+
+// The plan row (spec #1056, ticket #1064): the plan, marked detected until confirmed, with Confirm, Change and Detect again. A reply that
+// changed the settings applies as a passed Test's save does.
+function planRow(panel: HTMLElement, hooks: Hooks): HTMLElement[] {
+  const plan = hooks.plan();
+  const done = (said: string, failed: boolean, settings: string | null) => {
+    if (settings !== null) hooks.saved(settings);
+    planSaid = said;
+    planFailed = failed;
+    draw(panel, hooks);
+  };
+  const set = (kind: Plan["kind"]) =>
+    invoke("set_plan", { kind, expected: hooks.texts().settings })
+      .then((settings) => done("", false, settings))
+      .catch((e: unknown) => {
+        done(`The plan could not be saved: ${messageOf(e)}`, true, null);
+        failure("set_plan")(e);
+      });
+  const state = text("p", planLine(plan), "writer-hint");
+  state.id = "writer-plan-state";
+  const pick = select("writer-plan-pick", "Change the plan the run costs are figured on",
+    planPicks.map((kind) => ({ value: kind, label: planNames[kind] })), plan.kind, (value) => void set(value as Plan["kind"]));
+  pick.setAttribute("aria-label", "Change plan");
+  const detect = pressable(text("button", "Detect again", "btn small"), null);
+  detect.id = "writer-plan-detect";
+  hint(detect, "Ask Claude Code for the plan it is on, and show what it says");
+  detect.addEventListener("click", () => {
+    invoke("detect_plan")
+      .then((found) => done(found.line, false, found.settings))
+      .catch((e: unknown) => {
+        done(`The plan could not be detected: ${messageOf(e)}`, true, null);
+        failure("detect_plan")(e);
+      });
+  });
+  const row = text("div", "", "writer-key");
+  if (!plan.confirmed) {
+    const confirm = pressable(text("button", "Confirm", "btn small"), null);
+    confirm.id = "writer-plan-confirm";
+    hint(confirm, "Keep this plan; detection then no longer changes it");
+    confirm.addEventListener("click", () => void set(plan.kind));
+    row.append(confirm);
+  }
+  row.append(pick, detect);
+  const nodes = [state, row];
+  if (planSaid) {
+    const shown = text("p", planSaid, `writer-outcome${planFailed ? " failed" : ""}`);
+    shown.id = "writer-plan-said";
+    nodes.push(shown);
   }
   return nodes;
 }
