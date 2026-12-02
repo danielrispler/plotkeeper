@@ -1781,7 +1781,11 @@ export const panelReplay = (): Fixture => {
       const lit = [...document.querySelectorAll("#map .plate.turn-lit")].map((p) => p.dataset.id).sort().join();
       if (lit !== "core,shell") log("snap:fail step 2 lights " + JSON.stringify(lit));
       for (const name of ["replay-back", "replay-next", "replay-stop"]) if (!panelNow.querySelector("." + name)?.checkVisibility()) log("snap:fail no " + name);
-      if (panelNow.querySelector(".since-replay")) log("snap:fail ▶ shows while playing");`);
+      if (panelNow.querySelector(".since-replay")) log("snap:fail ▶ shows while playing");
+      // The pressed › keeps the focus, and its "Next step" hint with it; with the turn card above (spec #1062) that hint reaches the
+      // bare map the shared check tests, so the focus leaves first.
+      document.activeElement?.blur();
+      await wait(200);`);
 };
 
 /** A session's first open (#1019, D2): no read point, so its last 5 turns show as Recent, with no ◆ and no ▶ replay: nothing is unseen. */
