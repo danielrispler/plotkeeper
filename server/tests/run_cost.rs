@@ -283,9 +283,14 @@ fn the_total_sums_the_last_seven_days() {
         let shown = total(&records, now, PlanKind::Api);
         assert_eq!(shown.map(|s| s.text()).as_deref(), text, "{name}");
     }
-    let week = [rec(Kind::MapReview, None, Some(5.8), now)];
-    assert_eq!(
-        total(&week, now, PlanKind::Ultra).unwrap().text(),
-        "about 1% of the week"
-    );
+    // A subscriber's total is the week's share alone: "about 4% of your week" (#1056, story 10).
+    let rows = [
+        (PlanKind::Ultra, 5.8, "about 1% of the week"),
+        (PlanKind::Max, 15.0, "about 5% of the week"),
+        (PlanKind::Pro, 0.58, "about 1% of the week"),
+    ];
+    for (plan, dollars, text) in rows {
+        let week = [rec(Kind::MapReview, None, Some(dollars), now)];
+        assert_eq!(total(&week, now, plan).unwrap().text(), text, "{plan:?}");
+    }
 }

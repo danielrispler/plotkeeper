@@ -147,14 +147,21 @@ pub fn actual(plan: PlanKind, cost: Option<f64>) -> Option<Shown> {
     cost.map(|c| convert(plan, c))
 }
 
-/// The recorded costs of the last 7 days, all kinds and projects, dismissed runs included; none when they sum to nothing.
+/// The recorded costs of the last 7 days, all kinds and projects, dismissed runs included; none when they sum to nothing. A
+/// subscriber's is the week's share alone: a week's spend says nothing of a 5-hour window.
 pub fn total(records: &[Record], now_ms: u64, plan: PlanKind) -> Option<Shown> {
     let sum: f64 = records
         .iter()
         .filter(|r| r.at_ms >= now_ms.saturating_sub(WEEK_MS))
         .filter_map(|r| r.cost)
         .sum();
-    (sum > 0.0).then(|| convert(plan, sum))
+    (sum > 0.0).then(|| match convert(plan, sum) {
+        Shown::Share { weekly, .. } => Shown::Share {
+            five_hour: None,
+            weekly,
+        },
+        other => other,
+    })
 }
 
 /// What `units` of a kind cost: First map's units are parts, every other kind's are runs.

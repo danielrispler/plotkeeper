@@ -119,7 +119,7 @@ Every run has a **run cost** (spec #1056): an estimate before the click and an a
 
 **The actual cost.** A run's recorded cost, in the plan's unit, with the same factor; a run that recorded none (cancelled before it answered, died) shows none, never zero. Map text review and First map runs are dismissed as soon as their answers are kept, so their cost shows on the view that keeps the answer, found by `subject`: the Map draft panel's line once the draft is ready (the sum over the draft's runs), the review's line in Ratify, Back a law's patch review and a micro-world's row. Every ended run still listed shows its cost on its row.
 
-**The total.** The Background runs list's head shows "Last 7 days, all projects:" and the sum of every recorded cost of the last 7 days, all kinds and projects, dismissed runs included, since they spent. It shows even when no run is listed, as long as the total is not zero.
+**The total.** The Background runs list's head shows "Last 7 days, all projects:" and the sum of every recorded cost of the last 7 days, all kinds and projects, dismissed runs included, since they spent. For a subscriber it is the week's share alone ("about 4% of the week"): a week's spend says nothing of a 5-hour window. It shows even when no run is listed, as long as the total is not zero.
 
 ## Fallback
 
