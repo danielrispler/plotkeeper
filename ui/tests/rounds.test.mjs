@@ -8,13 +8,15 @@ import { connect, fakeDocument, Live } from "./dom.mjs";
 
 mock.timers.enable({ apis: ["setInterval", "Date"], now: 1_800_000_000_000 });
 const page = new Map();
+// The page's document-level listeners, by event, for the tests that press and release a pointer.
+const listeners = new Map();
 const byId = (id) => page.get(id) ?? page.set(id, connect(document.createElement("div"))).get(id);
 globalThis.document = fakeDocument(
   {
     getElementById: byId,
     body: { dataset: {}, classList: { contains: () => true, add() {}, remove() {}, toggle() {} } },
     visibilityState: "visible",
-    addEventListener() {},
+    addEventListener: (name, run) => void listeners.set(name, run),
   },
   Live,
 );
@@ -133,6 +135,19 @@ test("an open round arriving in Decision mode shows the minimized view, one line
   view().querySelectorAll(".round-line")[1].click();
   assert.equal(dialog().open, true, "a line opens it full size");
   assert.equal(buttons(dialog().querySelector(".plan-steps"))[1].getAttribute("aria-current"), "step", "at its question");
+  dialog().close();
+});
+
+// Selecting on a row's `pointerdown` opens the round while the button is still down; a release outside the dialog then light-dismisses
+// (`closedby="any"`) the dialog it has just opened. So the dialog waits for the release.
+test("a round that opens while a pointer press is down opens after its release, not under it", async () => {
+  await draw(sessionOf(), [roundOf()]);
+  listeners.get("pointerdown")?.({ button: 0 });
+  openFull();
+  assert.equal(dialog().open, false, "not opened under the press");
+  listeners.get("pointerup")?.({ button: 0 });
+  await new Promise((done) => setTimeout(done, 5));
+  assert.equal(dialog().open, true, "opened once the press is over");
   dialog().close();
 });
 
