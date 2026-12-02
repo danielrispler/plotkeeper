@@ -36,7 +36,7 @@ pub const FACTORS: Factors = Factors {
 };
 
 /// Pro's percent is this fraction of Max's dollars.
-const PRO_RATIO: f64 = 0.2;
+pub const PRO_RATIO: f64 = 0.2;
 /// Ultra's weekly percent is this many times Max's dollars.
 const ULTRA_WEEKLY_RATIO: f64 = 2.0;
 /// Records an estimate needs before it stops using the trial's figures.

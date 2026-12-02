@@ -103,6 +103,101 @@ fn the_plan_is_unknown_until_settings_name_one_and_a_malformed_one_reads_as_unkn
 }
 
 #[test]
+fn a_picked_plan_is_confirmed_and_a_detected_one_never_goes_over_a_confirmed_one() {
+    use crate::run_cost::PlanKind::{Api, Max, Pro, Ultra, Unknown};
+    let plan = |kind, confirmed| super::Plan { kind, confirmed };
+    let home = tempfile::tempdir().unwrap();
+    let file = home.path().join("settings.json");
+    let mine = |plan: &str| format!("{{ // mine\n  {plan}\n}}");
+    // (the file before, none for no file; Daniel's pick or detection's find; the plan read back; whether the file changed)
+    let rows = [
+        (None, Ok(Pro), plan(Pro, true), true),
+        // Confirm: the detected kind, picked.
+        (
+            Some(mine(r#""plan": { "kind": "max", "confirmed": false }"#)),
+            Ok(Max),
+            plan(Max, true),
+            true,
+        ),
+        (
+            Some(mine(r#""plan": { "kind": "ultra", "confirmed": true }"#)),
+            Ok(Api),
+            plan(Api, true),
+            true,
+        ),
+        // Detection writes its find unconfirmed, over nothing or over its own earlier find.
+        (None, Err(Max), plan(Max, false), true),
+        (
+            Some(mine(r#""plan": { "kind": "max", "confirmed": false }"#)),
+            Err(Pro),
+            plan(Pro, false),
+            true,
+        ),
+        (
+            Some(mine(r#""plan": { "kind": "api", "confirmed": false }"#)),
+            Err(Unknown),
+            plan(Unknown, false),
+            true,
+        ),
+        // Never over a confirmed plan, and nothing when it finds what is there.
+        (
+            Some(mine(r#""plan": { "kind": "ultra", "confirmed": true }"#)),
+            Err(Api),
+            plan(Ultra, true),
+            false,
+        ),
+        (
+            Some(mine(r#""plan": { "kind": "unknown", "confirmed": true }"#)),
+            Err(Max),
+            plan(Unknown, true),
+            false,
+        ),
+        (
+            Some(mine(r#""explanations": true"#)),
+            Err(Unknown),
+            plan(Unknown, false),
+            false,
+        ),
+        (
+            Some(mine(r#""plan": { "kind": "pro", "confirmed": false }"#)),
+            Err(Pro),
+            plan(Pro, false),
+            false,
+        ),
+    ];
+    for (before, write, want, changed) in rows {
+        std::fs::remove_file(&file).ok();
+        if let Some(before) = &before {
+            std::fs::write(&file, before).unwrap();
+        }
+        let wrote = match write {
+            Ok(pick) => Some(super::save_plan_in(&file, before.as_deref(), pick).unwrap()),
+            Err(found) => super::detected_plan_in(&file, found).unwrap(),
+        };
+        let after = std::fs::read_to_string(&file).unwrap_or_default();
+        // The file holds what was returned, and the plan reads back as the build before this one reads it (`plan_in`, #1060).
+        assert_eq!(
+            super::plan_in(&after),
+            want,
+            "{before:?} {write:?}: {after}"
+        );
+        assert_eq!(wrote.is_some(), changed, "{before:?} {write:?}");
+        assert_eq!(
+            after != before.clone().unwrap_or_default(),
+            changed,
+            "{before:?} {write:?}"
+        );
+        if let Some(wrote) = wrote {
+            assert_eq!(wrote, after);
+            assert_eq!(after.contains("// mine"), before.is_some(), "{after}");
+        }
+    }
+    // A page that read an older text is refused.
+    std::fs::write(&file, "{}").unwrap();
+    assert!(super::save_plan_in(&file, Some("{ }"), Pro).is_err());
+}
+
+#[test]
 fn the_explanations_switch_writes_its_one_key_and_keeps_the_rest() {
     let home = tempfile::tempdir().unwrap();
     let file = home.path().join("settings.json");

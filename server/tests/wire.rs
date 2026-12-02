@@ -477,7 +477,7 @@ fn the_wire_samples_of_the_map_view_are_written_for_tsc() {
 // @law: wire-types-agree
 #[test]
 fn the_wire_samples_of_the_writer_section_are_written_for_tsc() {
-    use studio_server::{WriterTest, Writers};
+    use studio_server::{WriterTest, Writers, plan::Detected, run_cost::PlanKind, settings::Plan};
     let mut writers = studio_understanding::found_writers(std::path::Path::new("/no/login-shell"));
     writers[3].found = true;
     let samples: Vec<Sample> = vec![
@@ -508,11 +508,31 @@ fn the_wire_samples_of_the_writer_section_are_written_for_tsc() {
                 settings: None,
             }),
         ),
+        // Detect again's reply (#1061): a plan it wrote, and one it left.
+        (
+            "Detected",
+            json(Detected {
+                plan: Plan {
+                    kind: PlanKind::Api,
+                    confirmed: false,
+                },
+                line: "Found an API key.".into(),
+                settings: Some(r#"{ "plan": { "kind": "api", "confirmed": false } }"#.into()),
+            }),
+        ),
+        (
+            "Detected",
+            json(Detected {
+                plan: Plan::default(),
+                line: "/usage named no plan limits.".into(),
+                settings: None,
+            }),
+        ),
     ];
     write(
         env!("CARGO_MANIFEST_DIR"),
         "server-writers",
-        &["Writers", "WriterTest"],
+        &["Writers", "WriterTest", "Detected"],
         &samples,
     );
 }

@@ -999,7 +999,15 @@ fn checks_and_setup_are_read_fresh_for_each_run_and_a_project_with_none_is_refus
 
 #[test]
 fn one_run_at_a_time_per_project_and_the_queue_runs_in_order() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
     let bench = bench();
+    // The runner says when a run is queued while none was queued or running (#1061: plan detection's "before" reading).
+    let busy = Arc::new(AtomicUsize::new(0));
+    let told = busy.clone();
+    bench.runner.on_busy(move |_| {
+        told.fetch_add(1, Ordering::SeqCst);
+    });
+    assert!(!bench.runner.busy());
     let first = bench.run(&waits("first"));
     let second = bench.run(&waits("second"));
     let third = bench.run("echo third");
@@ -1010,6 +1018,8 @@ fn one_run_at_a_time_per_project_and_the_queue_runs_in_order() {
     });
     assert_eq!(bench.state(&second), Some(RunState::Queued));
     assert_eq!(bench.state(&third), Some(RunState::Queued));
+    assert!(bench.runner.busy());
+    assert_eq!(busy.load(Ordering::SeqCst), 1, "told once for four runs");
     let listed: Vec<String> = bench
         .runner
         .runs(PROJECT)
@@ -1028,6 +1038,10 @@ fn one_run_at_a_time_per_project_and_the_queue_runs_in_order() {
     fs::write(bench.folder(&other).join("work/go"), "").unwrap();
     bench.until(ended(&other));
     assert_eq!(bench.runner.outcome(&second).unwrap().result, "second");
+    assert!(!bench.runner.busy());
+    let fourth = bench.run("echo fourth");
+    assert_eq!(busy.load(Ordering::SeqCst), 2, "told again once idle");
+    bench.until(ended(&fourth));
 }
 
 #[test]

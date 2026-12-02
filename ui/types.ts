@@ -529,6 +529,11 @@ export type Figure = { text: string; measured: string | null };
 /** `settings.json`'s `plan` (spec #1056, "The plan"): the plan's kind, and whether Daniel confirmed or picked it rather than detection. */
 export type Plan = { kind: "pro" | "max" | "ultra" | "api" | "unknown"; confirmed: boolean };
 /**
+ * What Detect again found (`plan.rs`, #1061): the plan `settings.json` names after it, a line saying what was found, and the file's new
+ * text when the plan changed, null when it did not.
+ */
+export type Detected = { plan: Plan; line: string; settings: string | null };
+/**
  * A micro-world as the map shows it: `building` while its run is queued, running or checked, `ready` with a checked page, `failed` with why
  * (`line`) and the prompt to copy. `page`: a checked page is stored to open; `stale`: a part on it changed since it was built.
  */
@@ -1076,6 +1081,10 @@ export interface Commands {
   set_api_key: { args: { writer: WriterKind; key?: string | null; baseUrl?: string | null } & Expecting; reply: string | null };
   set_explanations: { args: { on: boolean } & Expecting; reply: string };
   set_open_files_in: { args: { value: OpenFilesIn } & Expecting; reply: string };
+  // Change and Confirm (spec #1056, "The plan"): the plan picked, saved confirmed; the reply is the new text, as a save's.
+  set_plan: { args: { kind: Plan["kind"] } & Expecting; reply: string };
+  // Detect again: one reading now, and what it found (#1061).
+  detect_plan: { args: None; reply: Detected };
   settings_files: { args: None; reply: SettingsFiles };
   store_notice: { args: None; reply: string | null };
   subagent_log: { args: { session: string; agentId: string; offset: number }; reply: SubagentLog | null };

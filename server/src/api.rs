@@ -488,6 +488,11 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
             arg(a, "expected")?,
             arg(a, "value")?,
         )),
+        "set_plan" => res(crate::settings::save_plan(
+            arg(a, "expected")?,
+            arg(a, "kind")?,
+        )),
+        "detect_plan" => out(app.plan.detect_again()),
         "refresh_landed_tasks" => done!(crate::refresh_landed_tasks(arc)),
         "page_focus" => {
             page.focus(arg(a, "focused")?);

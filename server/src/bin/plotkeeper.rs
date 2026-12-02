@@ -142,15 +142,15 @@ fn main() -> ExitCode {
         // `--yes` is for scripts: install never asks, as running it is the consent.
         ["install"] | ["install", "--yes"] => return wire("install", &home),
         ["uninstall"] => return wire("uninstall", &home),
-        // Claude Code's status line (spec #873): its JSON on stdin, one link to the page on stdout.
+        // Claude Code's status line (spec #873): its JSON on stdin, one link to the page on stdout, and the plan's numbers saved.
         ["statusline"] => {
             let mut input = String::new();
             // An unreadable stdin reads as no session: the link still goes to the page.
             std::io::Read::read_to_string(&mut std::io::stdin(), &mut input).ok();
-            print!(
-                "{}",
-                studio_server::statusline::line(&input, &studio_hook::data_dir(&home))
-            );
+            let data = studio_hook::data_dir(&home);
+            // The plan's four numbers, for plan detection (spec #1056).
+            studio_server::statusline::save_limits(&input, &data);
+            print!("{}", studio_server::statusline::line(&input, &data));
             return ExitCode::SUCCESS;
         }
         // The checker's own `check`, which `system-map check` also runs, and the free scan; its other commands stay its own.

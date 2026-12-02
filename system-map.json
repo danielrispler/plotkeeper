@@ -48,6 +48,7 @@
         { "name": "The read loop", "text": "Follows the event log, sends what changed (the list, the brief, notices, settings) to the page, removes the asks the terminal answered.", "paths": ["server/src/read_loop.rs", "server/src/asks.rs"] },
         { "name": "Settings and projects", "text": "The writer, its API keys in plotkeeper's own Keychain entries (the Secret Service's on Linux), the settings and the saved project list.", "paths": ["server/src/settings.rs", "server/src/settings/", "server/src/projects.rs", "server/src/projects/"] },
         { "name": "The switchboard", "text": "Jump raises a terminal; Open in editor opens a file inside its checkout; Send types into a Herdr.app session past a guard. Fixed programs.", "paths": ["server/src/switchboard.rs"] },
+        { "name": "Run cost and the plan", "text": "A run's cost in the plan's unit; `plotkeeper statusline` saves the plan's four numbers, and detection reads them or `/usage` beside a run.", "paths": ["server/src/run_cost.rs", "server/src/statusline.rs", "server/src/plan.rs"] },
         { "name": "The programs", "text": "`plotkeeper`, which starts the server, adds its folder's repository and opens the page on it, and `plotkeeper-run`, one run's launcher.", "paths": ["server/src/bin/plotkeeper.rs", "server/src/bin/plotkeeper-run.rs"] }
       ],
       "tier": "core", "zone": "server-crate", "paths": ["server/"]
@@ -206,6 +207,8 @@
       "reason": "The runner starts headless agent runs, such as back a law and micro-worlds, in a sandbox." },
     { "id": "install-agents", "from": "install", "to": "agents", "kind": "spawn",
       "reason": "Install runs each agent's own install command, such as `claude plugin` or `qwen extensions`." },
+    { "id": "server-agents", "from": "server", "to": "agents", "kind": "spawn",
+      "reason": "Plan detection sends `/usage` through `claude -p` beside a background run and on Detect again, never on page open." },
     { "id": "server-apps", "from": "server", "to": "apps", "kind": "spawn",
       "reason": "The switchboard raises a terminal app with `open` and Herdr's command, opens a file in an editor, and types a reply with `hc send`." },
     { "id": "workbench-agents", "from": "workbench", "to": "agents", "kind": "spawn",
