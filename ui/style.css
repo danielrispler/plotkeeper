@@ -559,6 +559,15 @@ h1 { margin: 0 0 var(--sp-4); }
 .round-agent-says.on { background: var(--needs-you-bg); }
 .round-agent-says.default { border-style: dashed; border-color: var(--needs-you-line); }
 .round-agent-says.mine { border-color: var(--needs-you); }
+.round-context-box { margin: var(--sp-4) 0 0; }
+.round-context { margin: 0; padding-inline-start: var(--sp-5); border-inline-start: var(--mark) solid var(--line); color: var(--muted); font-size: var(--size-small); line-height: 1.5;
+  overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+.round-context.whole { display: block; -webkit-line-clamp: unset; line-clamp: unset; }
+.round-context > :first-child { margin-top: 0; }
+.round-context > :last-child { margin-bottom: 0; }
+.round-context-box .btn.link { padding: var(--sp-1) 0; background: none; color: var(--muted); font-size: var(--size-small); text-decoration: underline; }
+.round-no-recommendation { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-2) var(--sp-5); margin: var(--sp-5) 0 0; color: var(--muted); font-size: var(--size-small); line-height: 1.5; }
+.round-no-recommendation .btn.link { padding: var(--sp-1) 0; background: none; color: var(--muted); font-size: var(--size-small); text-decoration: underline; }
 .round-why-line { margin: var(--sp-5) 0 0; color: var(--muted); font-size: var(--size-small); line-height: 1.5; text-wrap: pretty; }
 .round-own { display: block; width: 100%; margin-top: var(--sp-4); font-size: var(--size);
              field-sizing: content; height: auto; min-block-size: 3lh; max-block-size: 10lh; resize: vertical; }

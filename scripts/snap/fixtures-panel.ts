@@ -1682,7 +1682,7 @@ export const panelRunning = (): Fixture => {
 export const panelNeedsYou = (): Fixture => {
   const running = panelSession({ state: "running", turns: panelTurns().map((t, i, all) => (i === all.length - 1 ? { ...t, ended_at: null } : t)) });
   const needs = { ...panelSession(), state: "needs_you" as const, asker: { agent: null, since: Date.now() } };
-  const question = { label: "Q1", question: "Keep the base per session or per window?", title: "Where the base lives", kind: "", dilemma: "", example: "", why: "", added: false, recommendation: null, recommended: null, options: [], terminal: false, dropped: 0 };
+  const question = { label: "Q1", question: "Keep the base per session or per window?", context: "", title: "Where the base lives", kind: "", dilemma: "", example: "", why: "", added: false, recommendation: null, recommended: null, options: [], terminal: false, dropped: 0 };
   const round: Round = { session_id: "p1", turn: "pt5", status: "open", questions: [question, { ...question, label: "Q2", question: "Show ◆ on the list too?", title: "◆ in the list" }], accept_all: true, answer: null, copied: null, copied_form: null, added_at: Date.now(), joined: false };
   return sessionPanel(running, `
       __snapEmit("sessions", [${JSON.stringify(needs)}]);

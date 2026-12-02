@@ -451,6 +451,12 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
                 note: arg(a, "note")?,
             },
         )),
+        "round_follow_up" => res(crate::round_follow_up(
+            app,
+            &arg::<String>(a, "session")?,
+            &arg::<String>(a, "turn")?,
+            arg(a, "question")?,
+        )),
         "round_copied" => res(crate::round_copied(
             app,
             &arg::<String>(a, "session")?,

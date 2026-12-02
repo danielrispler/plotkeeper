@@ -1386,6 +1386,7 @@ fn round_question() -> studio_understanding::RoundQuestion {
     RoundQuestion {
         label: Some("Q6".into()),
         question: "Where do rounds live?".into(),
+        context: "Rounds are kept per session.".into(),
         title: "Where rounds live".into(),
         kind: "technical".into(),
         dilemma: "Rounds must survive a restart without a second file.".into(),

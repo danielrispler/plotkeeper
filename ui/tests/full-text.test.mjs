@@ -220,6 +220,7 @@ const covered = {
   ".ask::backdrop": "style.css: a dialog's backdrop holds no text; overflow hidden only makes it a scroll container that keeps its scroll",
   ".map-drafting-why.clamp": "map-draft.ts: a flag's why is cut to a line only when the reviewer gave no summary; the part's header hint holds it whole",
   ".round-rows": "rounds.ts: the option rows only round their corners; each row's name, hint and quote wrap",
+  ".round-context": "rounds.ts: the quoted context is clamped to 2 lines; its Show more shows it whole in place",
   ".round-line-title": "rounds.ts: a minimized line's title scrolls in place (cut()); the line's label holds it whole",
   ".round-line-said": "rounds.ts: a minimized line's answer scrolls in place (cut()); the line's label holds it whole",
   ".round-full-title": "rounds.ts: the full-size view's name scrolls in place (cut())",

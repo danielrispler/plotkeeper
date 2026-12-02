@@ -50,6 +50,10 @@ whose new question has `added`; each question with its `title`, `kind`, `dilemma
 one with two parts, each line with the last turn it covers. The store reads the other files as missing; the older samples, with no
 `part-lines.json`, read with no lines.
 
+`full-9/` holds one file, `rounds.json`, as written once a question keeps the part of the reply it builds on (`context`, ticket #1054): an
+open round whose first question quotes a context and has no recommendation, and whose second has an empty one. The store reads the other
+files as missing; `full-4/` to `full-7/`, with no `context`, read with an empty one.
+
 `pr-brief-v4/` holds a stored PR brief and a stored part catch-up as written once chapters carry a gist (#397): `gist` and its
 `gist_flags` on a Core chapter, an empty gist on a chapter of no Core part. `understanding/tests/pr_brief.rs` loads them beside
 `pr-brief-v3/`, whose replies and stored briefs have no gist and still read.
