@@ -761,6 +761,20 @@ pub fn round_reply(
     round.ok_or("No such round")?.reply(form)
 }
 
+/// The prompt that asks the agent for its recommendation on question `question` of round `turn` of session `session`
+/// (#1054), which the page holds before its click, so Send and Copy & Jump send the same bytes.
+pub fn round_follow_up(
+    app: &App,
+    session: &str,
+    turn: &str,
+    question: usize,
+) -> Result<String, String> {
+    let round = (app.cards().rounds(session).iter())
+        .find(|r| r.turn == turn)
+        .cloned();
+    round.ok_or("No such round")?.follow_up(question)
+}
+
 /// The page copied the reply `form` makes for open round `turn` of session `session`: kept, so the prompt Daniel pastes
 /// it into records the form's answers. Returns the reply.
 pub fn round_copied(

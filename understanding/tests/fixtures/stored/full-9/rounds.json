@@ -1,0 +1,52 @@
+{
+  "sess-1": [
+    {
+      "session_id": "sess-1",
+      "turn": "sess-1@1761747000000",
+      "status": "open",
+      "questions": [
+        {
+          "label": "Q1",
+          "question": "Send immediately or edit first?",
+          "context": "I propose the follow-up goes out as soon as Daniel presses the button, with no draft step.",
+          "title": "Send or edit first",
+          "kind": "workflow",
+          "dilemma": "A draft step is safer but slower.",
+          "example": "Daniel presses the button on a question with no recommendation.",
+          "why": "",
+          "added": false,
+          "recommendation": null,
+          "recommended": null,
+          "options": [
+            { "name": "Send now", "hint": "no draft step", "quote": "(a) send immediately", "outcome": "The agent gets the follow-up at once." },
+            { "name": "Edit first", "hint": "a draft step", "quote": "(b) edit first", "outcome": "Daniel edits the follow-up before it goes." }
+          ],
+          "terminal": false,
+          "dropped": 0
+        },
+        {
+          "label": "Q2",
+          "question": "Who writes the docs?",
+          "context": "",
+          "title": "Who writes the docs",
+          "kind": "docs",
+          "dilemma": "The writer knows the change; the agent knows the code.",
+          "example": "The PR that adds the follow-up.",
+          "why": "",
+          "added": false,
+          "recommendation": "The agent.",
+          "recommended": null,
+          "options": [],
+          "terminal": false,
+          "dropped": 0
+        }
+      ],
+      "accept_all": true,
+      "answer": null,
+      "copied": null,
+      "copied_form": null,
+      "added_at": 1761747001000,
+      "joined": false
+    }
+  ]
+}

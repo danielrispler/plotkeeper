@@ -1611,14 +1611,16 @@ impl Session {
 
     /// Daniel's first prompt that the agent reads after the turn that ended at `after`: one a turn that started after it
     /// took, or else one queued for the next turn, which starts after every ended turn (spec #998). A prompt queued
-    /// during a turn is read when the turn that takes it starts, not when it was typed.
-    pub fn daniels_prompt_after(&self, after: u64) -> Option<&Prompt> {
+    /// during a turn is read when the turn that takes it starts, not when it was typed. A prompt whose text `skip` says
+    /// is not one he is looking for (a follow-up that asks for more, #1054) is passed over.
+    pub fn daniels_prompt_after(&self, after: u64, skip: impl Fn(&str) -> bool) -> Option<&Prompt> {
         let read_at = |p: &Prompt| {
             let turn = p.turn.and_then(|t| self.turns.get(t));
             p.at.max(turn.map_or(0, |t| t.started_at))
         };
-        let taken = (self.prompts.iter()).find(|p| p.sender.is_daniels() && read_at(p) > after);
-        taken.or_else(|| self.queued.iter().find(|p| p.sender.is_daniels()))
+        let his = |p: &&Prompt| p.sender.is_daniels() && !skip(&p.text);
+        let taken = (self.prompts.iter()).find(|p| his(p) && read_at(p) > after);
+        taken.or_else(|| self.queued.iter().find(his))
     }
 
     /// Where the call an ask written at `asked_ms` names stands, matched as `Block::asks` matches it (#892). A block

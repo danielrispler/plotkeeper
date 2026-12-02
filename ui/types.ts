@@ -895,6 +895,8 @@ export type RoundOption = { name: string; hint: string; quote: string; outcome: 
 export type RoundQuestion = {
   label: string | null;
   question: string;
+  // The part of the reply the question builds on, quoted; empty when it stands alone (#1054).
+  context: string;
   title: string;
   kind: string;
   dilemma: string;
@@ -1033,6 +1035,8 @@ export interface Commands {
   rounds: { args: { session: string }; reply: Round[] };
   // The reply the form's answers make, which the page holds before any click; it rejects for a round that isn't there.
   round_reply: { args: RoundArgs; reply: string };
+  // The prompt that asks the agent for its recommendation on question `question` (counting from 0); it rejects for a round or question that isn't there.
+  round_follow_up: { args: { session: string; turn: string; question: number }; reply: string };
   // Keeps the reply as the one copied, for an open round, so the prompt it is pasted into records the form's answers.
   round_copied: { args: RoundArgs; reply: string };
   // Sends the reply with `send` and records the round answered by the form; a refused or failed send rejects and leaves it open.

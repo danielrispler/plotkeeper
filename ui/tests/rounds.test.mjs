@@ -241,7 +241,7 @@ test("card B: the label line, the title, the dilemma and the example, one column
   await draw(sessionOf({ id: "b2", resume_id: "b2" }), [roundOf({ session_id: "b2" })]);
   openFull();
   assert.equal(text(".plan-title"), "Keep it in memory or on disk?");
-  for (const empty of [".round-dilemma", ".round-example", ".round-outcome", ".round-why-line"]) assert.equal(dialog().querySelector(empty), null, empty);
+  for (const empty of [".round-dilemma", ".round-example", ".round-outcome", ".round-why-line", ".round-context-box"]) assert.equal(dialog().querySelector(empty), null, empty);
   assert.deepEqual(dialog().querySelectorAll(".tag").map((tag) => tag.text), ["planning", "Q6"]);
   // Why shows only beside a recommendation: the recommended option's, else the agent's recommendation no option holds; none when the
   // question recommends nothing, though the writer gave a why.
@@ -256,6 +256,75 @@ test("card B: the label line, the title, the dilemma and the example, one column
     await draw(sessionOf({ id, resume_id: id }), [roundOf({ session_id: id, questions: [question, name] })]);
     openFull();
     assert.equal(text(".round-why-line"), why, what);
+    dialog().close();
+  }
+});
+
+// Ticket #1054: the quoted context above the options, folded to two lines, and the line that says the agent made no recommendation.
+const quoted = "I propose the follow-up goes out as soon as Daniel presses the button, with no draft step, so the agent can answer in its very next turn, and the round stays open until that turn ends and its new round replaces this one.";
+
+test("a question's quoted context shows above the options, folded to two lines with a toggle when it is long; none adds nothing", async () => {
+  /** @type {[string, string][]} */
+  const cases = [["short", "Rounds are kept per session."], ["long", quoted]];
+  for (const [what, context] of cases) {
+    const id = `ctx-${what}`;
+    await draw(sessionOf({ id, resume_id: id }), [roundOf({ session_id: id, questions: [{ ...memory, context }, name] })]);
+    openFull();
+    const step = dialog().querySelector(".round-step");
+    assert.equal(step.querySelector(".round-context")?.text.trim(), context, what);
+    const order = step.querySelectorAll("*").filter((node) => node.classList.contains("round-context") || node.classList.contains("round-rows"));
+    assert.deepEqual(order.map((node) => node.classList.contains("round-context")), [true, false], `${what}: above the options`);
+    const toggle = named(step, "Show more");
+    assert.equal(toggle !== undefined, what === "long", `${what}: a toggle only for a long one`);
+    if (toggle) {
+      assert.equal(step.querySelector(".round-context").classList.contains("whole"), false, "folded");
+      // An answer typed since the last draw survives the toggle's redraw.
+      named(dialog(), "write my own").click();
+      const field = dialog().querySelector(".round-own");
+      field.value = "Both";
+      field.listeners.input?.();
+      named(dialog(), "Show more").click();
+      assert.equal(dialog().querySelector(".round-own")?.value, "Both", "the typed answer is kept");
+      assert.equal(dialog().querySelector(".round-context").classList.contains("whole"), true, "unfolded");
+      assert.ok(named(dialog(), "Show less"));
+    }
+    dialog().close();
+  }
+});
+
+test("a question with no recommendation says so and asks for one: Send in Herdr, else copy and jump; the round stays open", async () => {
+  /** @type {[string, any, any][]} */
+  const cases = [
+    ["Herdr", herdr, { passes: true, reason: null }],
+    ["a terminal the Jump knows", ghostty, null],
+  ];
+  for (const [where, terminal, guard] of cases) {
+    const id = `ask-${where}`;
+    replies.send_guard = () => guard;
+    replies.round_follow_up = ({ question }) => `What do you recommend for ${["Q6", "Q7"][question]}?`;
+    clipboard.length = 0;
+    calls.length = 0;
+    await draw(sessionOf({ id, resume_id: id, terminal }), [roundOf({ session_id: id })]);
+    openFull();
+    const lines = () => dialog().querySelectorAll(".round-no-recommendation").map((line) => line.querySelector("span")?.text);
+    assert.deepEqual(lines(), [], `${where}: Q6 has a recommendation, so no line`);
+    assert.equal(named(dialog(), "Ask for a recommendation"), undefined);
+    named(dialog(), "Next: Q7").click();
+    assert.deepEqual(lines(), ["The agent gave no recommendation"], where);
+    await later();
+    named(dialog(), "Ask for a recommendation").click();
+    await later();
+    await later();
+    assert.deepEqual(calls.filter(([command]) => ["round_send", "round_copied"].includes(String(command))), [], `${where}: no answer is sent or kept`);
+    assert.equal(dialog().open, true, `${where}: the view stays open`);
+    if (guard) {
+      assert.deepEqual(calls.filter(([command]) => command === "send"), [["send", { session: id, text: "What do you recommend for Q7?" }]]);
+      assert.equal(status(), "Asked the agent for a recommendation on Q7");
+    } else {
+      assert.deepEqual(clipboard, ["What do you recommend for Q7?"]);
+      assert.deepEqual(calls.filter(([command]) => command === "jump"), [["jump", { session: id }]]);
+      assert.equal(dialog().querySelector(".plan-status")?.text, "Copied the request for a recommendation on Q7: paste it in the terminal");
+    }
     dialog().close();
   }
 });

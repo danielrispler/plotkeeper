@@ -531,6 +531,47 @@ fn the_sample_of_a_joined_round_with_the_writers_words_loads_with_its_values() {
     }
 }
 
+/// Ticket #1054: `rounds.json` once a question keeps the part of the reply it builds on (`context`). `full-9/` holds that file
+/// alone: an open round whose first question quotes a context and has no recommendation, and whose second has none. The older
+/// samples, with no `context`, read with an empty one.
+// @law: old-stored-files-load
+#[test]
+fn the_sample_of_the_rounds_with_a_question_context_loads_with_its_values() {
+    let stored = |sample: &str| {
+        let from = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/stored")
+            .join(sample)
+            .join("rounds.json");
+        let data = tempfile::tempdir().unwrap();
+        fs::copy(&from, data.path().join("rounds.json")).expect("the sample's `rounds.json`");
+        let store = CardStore::open(data.path().join("cards-v2.json")).expect("the sample loads");
+        store.rounds("sess-1").to_vec()
+    };
+
+    let [round] = &stored("full-9")[..] else {
+        panic!("one round")
+    };
+    assert_eq!(round.status, RoundStatus::Open);
+    let contexts: Vec<_> = round.questions.iter().map(|q| q.context.as_str()).collect();
+    assert_eq!(
+        contexts,
+        [
+            "I propose the follow-up goes out as soon as Daniel presses the button, with no draft step.",
+            ""
+        ]
+    );
+    assert_eq!(round.questions[0].recommendation, None);
+
+    for sample in ["full-4", "full-5", "full-6", "full-7"] {
+        for round in stored(sample) {
+            assert!(
+                round.questions.iter().all(|q| q.context.is_empty()),
+                "{sample}"
+            );
+        }
+    }
+}
+
 /// Spec #1019, ticket #1024: `part-lines.json`, each session's behaviour lines, one per part with the last turn it covers. `full-8/`
 /// holds that file alone: two sessions, one with two parts. The older samples, with no `part-lines.json`, read with no lines.
 // @law: old-stored-files-load

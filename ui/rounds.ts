@@ -64,9 +64,11 @@ const keyOf = (round: Pick<Round, "session_id" | "turn">) => `${round.session_id
 // Each round's form while Daniel answers it, by key: per question the pick he made (null while it is the untouched default), the
 // option whose trade-off is open, whether "write my own" is open and what it holds; the step on screen; whether "why?" is open; the
 // reply the server made of the picks last asked, and those picks.
-type Answer = { pick: RoundPick | null; open: number | null; writing: boolean; text: string };
-// `error`: the last failed send, copy or reply, shown on the footer's status line until the next one is tried.
-type Form = { answers: Answer[]; step: number; why: boolean; reply: string | null; asked: string; sending: boolean; copied: boolean; guard: SendGuard | null; error: string | null };
+// `context`: whether the question's quoted context is shown whole, not folded to two lines.
+type Answer = { pick: RoundPick | null; open: number | null; writing: boolean; text: string; context?: boolean };
+// `error`: the last failed send, copy or reply, shown on the footer's status line until the next one is tried. `followUps`: the prompt that
+// asks for a recommendation, by question, held before its click (#1054); `followed`: what the last one did, on the same line.
+type Form = { answers: Answer[]; step: number; why: boolean; reply: string | null; asked: string; sending: boolean; copied: boolean; guard: SendGuard | null; error: string | null; followUps: Record<number, string>; followed: string | null };
 const forms = new Map<string, Form>();
 // The rounds Daniel went back to the story from, the one the dock's row opened last, the ones the page sent, and the one the view shows.
 const back = new Set<string>();
@@ -200,7 +202,7 @@ const formOf = (round: Round): Form => {
   const key = keyOf(round);
   let form = forms.get(key);
   if (!form) {
-    form = { answers: [], step: 0, why: false, reply: null, asked: "", sending: false, copied: false, guard: null, error: null };
+    form = { answers: [], step: 0, why: false, reply: null, asked: "", sending: false, copied: false, guard: null, error: null, followUps: {}, followed: null };
     forms.set(key, form);
   }
   while (form.answers.length < round.questions.length) form.answers.push({ pick: null, open: null, writing: false, text: "" });
@@ -266,7 +268,7 @@ function carried(form: Form, older: Round, newer: Round): Form {
     const pick: RoundPick | null = same ? picked : option < 0 ? null : option === question.recommended ? { kind: "recommended" } : { kind: "option", option };
     return { ...answer, open: null, pick };
   });
-  return { ...form, answers, reply: null, asked: "", sending: false, guard: null, error: null };
+  return { ...form, answers, reply: null, asked: "", sending: false, guard: null, error: null, followUps: {}, followed: null };
 }
 
 // The round the view shows for `selected`: the live one, unless Daniel went back to the story from it, or the rail's Context mode is held
@@ -388,6 +390,19 @@ function askReply(round: Round, form: Form) {
     .catch(failure("round_reply"));
 }
 
+// Asks the server once for the prompt that asks for a recommendation on each question with none, so its click copies inside the gesture.
+function askFollowUps(round: Round, form: Form) {
+  round.questions.forEach((question, i) => {
+    if (question.terminal || question.recommendation !== null || form.followUps[i] !== undefined) return;
+    form.followUps[i] = "";
+    invoke("round_follow_up", { session: round.session_id, turn: round.turn, question: i })
+      .then((prompt) => {
+        form.followUps[i] = prompt;
+      })
+      .catch(failure("round_follow_up"));
+  });
+}
+
 // Asks the switchboard's guard once for a Herdr.app session's round, to show Send enabled or why not (spec #967, "When the guard runs").
 function askGuard(round: Round, form: Form, session: Session) {
   if (!inHerdr(session) || form.guard !== null) return;
@@ -429,12 +444,13 @@ export function drawRoundView(selected: Selection | null): string | null {
   if (round.status === "open") {
     askReply(round, form);
     askGuard(round, form, session);
+    askFollowUps(round, form);
   }
   const asks = round.questions.length > 0;
   if (full !== null && (full !== key || !asks)) shut(dialog);
   const message = session.transcript.responses.at(-1) ?? "";
   const copied = form.copied || round.copied !== null;
-  const state = JSON.stringify([key, round, form.answers, form.step, form.why, form.sending, form.error, copied, form.guard, message, session.terminal, sessionName(session), session.work.planning]);
+  const state = JSON.stringify([key, round, form.answers, form.step, form.why, form.sending, form.error, form.followed, copied, form.guard, message, session.terminal, sessionName(session), session.work.planning]);
   const view = element("plan-view");
   view.setAttribute("aria-label", "Questions");
   view.classList.toggle("round-mini", asks);
@@ -605,6 +621,7 @@ function stepOf(round: Round, form: Form, session: Session, message: string): HT
   }
   const notice = noticeOf(round);
   if (notice) node.prepend(notice);
+  if (!question.terminal && question.context) node.append(contextElement(form, i, question.context));
   if (question.terminal) {
     node.append(text("p", "plotkeeper could not check this question against the agent's message: answer it in the terminal. The reply leaves it out.", "plan-lead"));
   } else {
@@ -615,6 +632,7 @@ function stepOf(round: Round, form: Form, session: Session, message: string): HT
     if (said !== null) node.append(unmatchedElement(form, i, said, pick));
     const reason = whyLine(question);
     if (reason) node.append(reason);
+    if (question.recommendation === null) node.append(noRecommendation(round, form, session, i));
     if (question.dropped) node.append(text("p", `${question.dropped} ${question.dropped === 1 ? "option" : "options"} could not be checked against the message and ${question.dropped === 1 ? "is" : "are"} left out.`, "plan-lead"));
     if (answer.writing || answer.pick?.kind === "own") node.append(ownField(form, i, labelOf(question, i)));
     if (answer.pick?.kind === "skipped") node.append(text("p", "Skipped: left out of the reply, so the agent asks again.", "plan-lead"));
@@ -709,6 +727,73 @@ function whyLine(question: RoundQuestion): HTMLElement | null {
   const named = question.options[question.recommended ?? -1]?.name;
   if (!question.why || (named === undefined && unmatched(question) === null)) return null;
   return text("p", `${named ? `Why ${named}` : "Why"}: ${question.why}`, "round-why-line");
+}
+
+// What the agent quoted of its message that the question builds on, folded to two lines; a long one has a toggle that shows it whole.
+function contextElement(form: Form, i: number, context: string): HTMLElement {
+  const answer = form.answers[i] as Answer;
+  const node = text("div", "", "round-context-box");
+  const quote = rendered("blockquote", context, "round-context");
+  quote.classList.toggle("whole", answer.context === true);
+  node.append(quote);
+  if (context.length > FOLD) {
+    const more = keyed(pressable(text("button", answer.context ? "Show less" : "Show more", "link"), null, () => {
+      // Read now: text typed since the last draw is in the form, not in the `answer` this draw held.
+      const now = form.answers[i] as Answer;
+      form.answers[i] = { ...now, context: !now.context };
+      redraw();
+    }), `round-context-${i}`);
+    more.setAttribute("aria-expanded", String(answer.context === true));
+    node.append(more);
+  }
+  return node;
+}
+// About two lines of a narrow step: a context longer than this gets the toggle.
+const FOLD = 90;
+
+// "The agent gave no recommendation", and the one click that asks for it (#1054): the follow-up prompt goes the way the reply goes, Send in
+// Herdr past the guard, else Copy & Jump or Copy. The round stays open: the agent's next turn makes a new round, which closes this one.
+function noRecommendation(round: Round, form: Form, session: Session, i: number): HTMLElement {
+  const line = text("p", "", "round-no-recommendation");
+  line.append(text("span", "The agent gave no recommendation"));
+  const question = round.questions[i] as RoundQuestion;
+  const sendable = inHerdr(session) && form.guard?.passes === true;
+  const canJump = jumpLabel(session.terminal) !== null;
+  const named = labelOf(question, i).replace(/[:.]$/, "");
+  const ask = keyed(pressable(text("button", "Ask for a recommendation", "link"), null, () => {
+    if (form.sending) return;
+    const deliver = (prompt: string) => {
+      form.error = null;
+      if (sendable) {
+        form.sending = true;
+        redraw();
+        invoke("see_session", { id: session.id }).catch(failure("see_session"));
+        invoke("send", { session: session.id, text: prompt })
+          .then(() => {
+            form.followed = `Asked the agent for a recommendation on ${named}`;
+          })
+          .catch((e: unknown) => {
+            // The guard may have changed: it is asked again.
+            form.guard = null;
+            failedOn(form, "send")(e);
+          })
+          .finally(() => {
+            form.sending = false;
+            redraw();
+          });
+        return;
+      }
+      copyText(prompt);
+      form.followed = `Copied the request for a recommendation on ${named}: paste it in the terminal`;
+      if (canJump) jump(session.id, failedOn(form, "jump"));
+      redraw();
+    };
+    const held = form.followUps[i];
+    if (held) deliver(held);
+    else void invoke("round_follow_up", { session: round.session_id, turn: round.turn, question: i }).then(deliver).catch(failedOn(form, "round_follow_up"));
+  }), `round-ask-${i}`);
+  line.append(hint(ask, sendable ? "Send the agent a short request for its recommendation" : "Copy a short request for the agent's recommendation to paste in its terminal"));
+  return line;
 }
 
 // "Write my own": a box whose text is the answer, newlines kept.
@@ -813,6 +898,7 @@ function barOf(round: Round, form: Form, session: Session, copied: boolean): HTM
 function statusWords(round: Round, form: Form, session: Session, copied: boolean): string {
   if (form.error !== null) return form.error;
   if (form.sending) return "Sending…";
+  if (form.followed !== null) return form.followed;
   if (copied) return "Copied: paste it in the terminal";
   if (inHerdr(session) && form.guard?.passes !== true) return `Send is off: ${form.guard?.reason ?? "the terminal isn't checked yet"}`;
   if (!inHerdr(session) && jumpLabel(session.terminal) === null) return `No jump: ${jumpReason()}`;
@@ -876,7 +962,7 @@ const failedOn = (form: Form, command: string) => (e: unknown) => {
   logLine("error", `${command}: ${reason}`, false);
   redraw();
 };
-const failedWords: Record<string, string> = { round_send: "Not sent", round_reply: "Not copied", round_copied: "Not kept as copied", jump: "No jump" };
+const failedWords: Record<string, string> = { round_send: "Not sent", send: "Not sent", round_follow_up: "Not asked", round_reply: "Not copied", round_copied: "Not kept as copied", jump: "No jump" };
 
 // Copy & Jump, or Copy reply: the reply held from the server goes on the clipboard inside the click, on the copy button's path, is kept
 // as the copied one (`round_copied`), and the Jump brings the terminal forward.
@@ -889,6 +975,7 @@ function copyReply(round: Round, form: Form, session: Session, andJump: boolean)
   else void copying.then(copyText).catch(failedOn(form, "round_reply"));
   invoke("round_copied", { session: round.session_id, turn: round.turn, picks, note: null }).catch(failedOn(form, "round_copied"));
   form.copied = true;
+  form.followed = null;
   if (andJump) jump(session.id, failedOn(form, "jump"));
   releaseMode();
   redraw();
@@ -900,6 +987,7 @@ function send(round: Round, form: Form, session: Session) {
   const picks = picksOf(round, form);
   form.sending = true;
   form.error = null;
+  form.followed = null;
   redraw();
   invoke("see_session", { id: session.id }).catch(failure("see_session"));
   invoke("round_send", { session: session.id, turn: round.turn, picks, note: null })
