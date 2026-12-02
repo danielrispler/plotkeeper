@@ -1395,6 +1395,8 @@ pub struct Runner {
     config: Config,
     state: Mutex<State>,
     changed: Notice,
+    /// What is told when a run is queued while none was queued or running ([`Runner::on_busy`]).
+    went_busy: Notice,
     /// What is told of a run's end, one per module that listens ([`Runner::on_end`]).
     ended: Mutex<Vec<EndTold>>,
     /// For the threads that wait on a run's end: a runner that is gone is told nothing.
@@ -1409,6 +1411,7 @@ impl Runner {
             config,
             state: Mutex::default(),
             changed: Notice::default(),
+            went_busy: Notice::default(),
             ended: Mutex::default(),
             me: me.clone(),
             ids: AtomicU64::new(0),
@@ -1427,6 +1430,24 @@ impl Runner {
     /// start or is cancelled is told on a thread of its own, so a module that holds its own lock across a submission or a
     /// Cancel is never called back on that thread. While the end of a batch's run is told, the batch keeps its project's slot,
     /// so a run joined to it then ([`Runner::join`]) starts at once, ahead of a request queued behind the batch.
+    /// Sets what is told, with the run's project, when a run is queued while no run was queued or running; the first call
+    /// wins. Told with the runner's lock let go, on the submitting thread: plan detection's "before" reading (`plan.rs`).
+    pub fn on_busy(&self, busy: impl Fn(&str) + Send + Sync + 'static) {
+        self.went_busy.set(busy);
+    }
+
+    /// Whether any run is queued or running.
+    pub fn busy(&self) -> bool {
+        Self::any_unended(&self.state())
+    }
+
+    fn any_unended(state: &State) -> bool {
+        state
+            .runs
+            .iter()
+            .any(|run| matches!(run.phase, Phase::Queued | Phase::Running { .. }))
+    }
+
     pub fn on_end(&self, ended: impl Fn(Ended) + Send + Sync + 'static) {
         self.ended
             .lock()
@@ -1531,12 +1552,16 @@ impl Runner {
         let mut projects: Vec<String> = runs.iter().map(|stored| stored.project.clone()).collect();
         projects.dedup();
         let mut state = self.state();
+        let was_idle = !Self::any_unended(&state);
         state.runs.extend(runs.into_iter().map(|stored| Run {
             stored,
             phase: Phase::Queued,
         }));
         self.advance(&mut state);
         drop(state);
+        if let (true, Some(project)) = (was_idle, projects.first()) {
+            self.went_busy.tell(project);
+        }
         projects.iter().for_each(|project| self.tell(project));
         ids
     }
