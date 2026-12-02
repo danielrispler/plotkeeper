@@ -36,6 +36,9 @@ fn writes(page: &str) -> String {
     format!("printf '%s' '{quoted}' > .micro-world/template.html")
 }
 
+/// The harness's result, costing $0.20.
+const COSTS: &str = r#"echo '{"type":"result","subtype":"success","is_error":false,"result":"Built.","total_cost_usd":0.2}'"#;
+
 const GOOD: &str = "<!doctype html><title>World</title><p>the turn's journey</p>";
 const BAD: &str = "<!doctype html><p>VERIFY-FAIL</p>";
 
@@ -192,7 +195,9 @@ impl Bench {
     fn settled(&self, key: &str) -> studio_server::micro_worlds::View {
         let deadline = Instant::now() + Duration::from_secs(60);
         loop {
-            let state = self.worlds.state(&self.project(), Some(&self.head()));
+            let state =
+                self.worlds
+                    .state(&self.project(), Some(&self.head()), &self.runner.costs());
             if let Some(view) = state.worlds.get(key)
                 && view.phase != Phase::Building
             {
@@ -310,8 +315,9 @@ fn the_api_serves_only_a_stored_checked_page() {
 #[test]
 fn a_failing_page_is_rewritten_once_with_what_failed() {
     // The first run writes a failing page; the rewrite, which finds it and is told what failed, writes a good one.
+    // Each run costs $0.20.
     let script = format!(
-        "if [ -e .micro-world/template.html ] && printf '%s' \"$PROMPT\" | grep -q 'no horizontal overflow'; then {}; else {}; fi",
+        "if [ -e .micro-world/template.html ] && printf '%s' \"$PROMPT\" | grep -q 'no horizontal overflow'; then {}; else {}; fi; {COSTS}",
         writes(GOOD),
         writes(BAD)
     );
@@ -324,6 +330,15 @@ fn a_failing_page_is_rewritten_once_with_what_failed() {
         2,
         "one run and one rewrite"
     );
+    // The world's row carries what the run and its rewrite cost together, and Explore this its estimate (#1060).
+    assert_eq!(
+        view.cost.map(|cost| cost.text).as_deref(),
+        Some("$0.40 API price")
+    );
+    let state = bench
+        .worlds
+        .state(&bench.project(), Some(&bench.head()), &bench.runner.costs());
+    assert!(state.estimate.is_some(), "{state:?}");
 }
 
 #[test]
@@ -366,7 +381,9 @@ fn without_dsh_visual_explore_offers_only_the_prompt_to_copy() {
         bench.runner.runs(&bench.project()).runs.is_empty(),
         "no run starts"
     );
-    let state = bench.worlds.state(&bench.project(), Some(&bench.head()));
+    let state = bench
+        .worlds
+        .state(&bench.project(), Some(&bench.head()), &bench.runner.costs());
     assert!(!state.on && state.worlds.is_empty());
 }
 
@@ -457,7 +474,7 @@ fn a_host_check_plotkeeper_stopped_in_fails_with_why_at_the_next_start() {
     );
     runner.pick_up();
     worlds.pick_up();
-    let state = worlds.state(&bench.project(), Some(&bench.head()));
+    let state = worlds.state(&bench.project(), Some(&bench.head()), &runner.costs());
     let view = &state.worlds["flow:turn"];
     assert_eq!(view.phase, Phase::Failed, "{view:?}");
     assert!(
@@ -479,7 +496,11 @@ fn a_project_whose_path_differs_only_in_punctuation_has_worlds_of_its_own() {
     let at = project.rfind('/').unwrap();
     let other = format!("{}_{}", &project[..at], &project[at + 1..]);
     assert!(
-        bench.worlds.state(&other, None).worlds.is_empty(),
+        bench
+            .worlds
+            .state(&other, None, &bench.runner.costs())
+            .worlds
+            .is_empty(),
         "{other} shows none of {project}'s worlds"
     );
     assert!(bench.worlds.page(&other, "flow:turn").is_err());

@@ -170,8 +170,9 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
         "turn_reply" => out(crate::turn_reply(app, arg(a, "id")?, arg(a, "index")?)),
         "agent_summary" => out(crate::agent_summary(app, arg(a, "agent_id")?)),
         "map_state" => res(crate::map_state(arc, arg(a, "project")?, arg(a, "fetch")?)),
-        "map_scan" => res(crate::map_scan::map_scan(arg(a, "project")?)),
+        "map_scan" => res(crate::map_scan::map_scan(&app.runner, arg(a, "project")?)),
         "map_scan_edit" => res(crate::map_scan::map_scan_edit(
+            &app.runner,
             arg(a, "project")?,
             arg(a, "map")?,
             arg(a, "edit")?,
@@ -487,6 +488,11 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
             arg(a, "expected")?,
             arg(a, "value")?,
         )),
+        "set_plan" => res(crate::settings::save_plan(
+            arg(a, "expected")?,
+            arg(a, "kind")?,
+        )),
+        "detect_plan" => out(app.plan.detect_again()),
         "refresh_landed_tasks" => done!(crate::refresh_landed_tasks(arc)),
         "page_focus" => {
             page.focus(arg(a, "focused")?);

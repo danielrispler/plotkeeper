@@ -17,6 +17,7 @@
 import { availability, confirmed, hint, isUnavailable, patch, pressable, text } from "./dom.js";
 import { draftProgress, draftStep, type DraftStage, type LooseArea, looseAreas, type MapDoc, own, parseMap, partStage, type Tier, type Zone, zoneOf } from "./map-model.js";
 import { plateCanvas } from "./map-scan.js";
+import { estimateLine, spentLine } from "./run-cost.js";
 import { counts, duration } from "./times.js";
 import type { MapDraft, MapState } from "./types.js";
 
@@ -277,7 +278,7 @@ function tiersOf(part: Texts & { tier?: Tier }, acts: DraftActs): HTMLElement {
 }
 
 // Each failed group: what failed, for which parts (or, for the zone group, which zones), why, and Retry of that group alone.
-function failedOf(draft: MapDraft, doc: Doc, acts: DraftActs): HTMLElement[] {
+export function failedOf(draft: MapDraft, doc: Doc, acts: DraftActs): HTMLElement[] {
   const nameOf = (id: string) => [...doc.parts, ...doc.zones].find((each) => each.id === id)?.name ?? id;
   return draft.groups.flatMap((group, at) => {
     // A redraft that failed is set aside: the part's text stands as it was, with nothing to retry.
@@ -292,6 +293,8 @@ function failedOf(draft: MapDraft, doc: Doc, acts: DraftActs): HTMLElement[] {
     const again = group.state === "writer-failed" ? "Run the zones' writer again; the parts stay as they are" : "Check the zones again; their text stays as it is";
     hint(retry, zones ? again : "Run this group again; the other parts stay as they are");
     row.append(line, retry);
+    const costs = estimateLine(group.estimate);
+    if (costs) row.append(costs);
     return [row];
   });
 }
@@ -327,7 +330,7 @@ function stepOf(draft: MapDraft, doc: Doc, key: string, now: number): HTMLElemen
 }
 
 // The panel's head, as the PR panel's: the folder's name, the status line with the estimate, and a segment a part.
-function headOf(draft: MapDraft, doc: Doc, key: string, now: number): HTMLElement[] {
+export function headOf(draft: MapDraft, doc: Doc, key: string, now: number): HTMLElement[] {
   const stages = doc.parts.map((part): [string, DraftStage] => [part.id, partStage(draft, part.id)]);
   const { left } = etaOf(key, stages, now);
   const folder = draft.path.slice(0, draft.path.lastIndexOf("/")) || draft.path;
@@ -341,6 +344,9 @@ function headOf(draft: MapDraft, doc: Doc, key: string, now: number): HTMLElemen
   if (left) status.append(text("span", left, "map-drafting-eta"));
   const step = stepOf(draft, doc, key, now);
   if (step) status.append(step);
+  // What its runs took together, once the draft is ready (#1056).
+  const took = draft.ready ? spentLine(draft.cost, "map-drafting-cost", "span") : null;
+  if (took) status.append(took);
   const title = text("h2", folder.slice(folder.lastIndexOf("/") + 1) || folder, "pr-title");
   title.setAttribute("translate", "no");
   head.append(text("p", "Map draft", "pr-eyebrow"), title, status);

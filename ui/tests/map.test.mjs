@@ -863,3 +863,30 @@ test("a click closes the open panel unless it lands in the panel or in what work
   ];
   for (const [name, panel, moved, inside, closes] of rows) assert.equal(press(panel, moved, ...inside), closes, name);
 });
+
+test("Draft the map shows its estimate under the time hint, and none without one or without claude (#1056)", async () => {
+  const { draftBlock } = await import("../../dist/map-scan.js");
+  const figure = (words) => ({ text: words, measured: "2026-12-01" });
+  const costWords = (node) => node.find("p").filter((each) => /\brun-cost\b/.test(each.className)).map((each) => each.text);
+  const acts = { edit() {}, redraw() {}, note: null, draft() {}, refused: null };
+  assert.deepEqual(costWords(draftBlock(10, true, acts, figure("about 2–4% of the 5-hour window"))), ["Costs about 2–4% of the 5-hour window"]);
+  assert.deepEqual(costWords(draftBlock(10, true, acts)), [], "no estimate, no line");
+  assert.deepEqual(costWords(draftBlock(10, false, acts, figure("about 2–4%"))), [], "without claude there is no run");
+});
+
+test("a failed Map draft group shows its Retry's estimate, and the ready draft's status line what its runs took (#1056)", async () => {
+  const { failedOf, headOf } = await import("../../dist/map-draft.js");
+  const figure = (words) => ({ text: words, measured: "2026-12-01" });
+  const costWords = (nodes) => nodes.flatMap((node) => [node, ...node.find("p"), ...node.find("span")]).filter((each) => /\brun-cost\b/.test(each.className)).map((each) => each.text);
+  const doc = parseMap(JSON.stringify({ version: 2, parts: ["a", "b"].map((id) => part(id)), actors: [], links: [], laws: [], zones: [] }));
+  assert.ok(doc.ok);
+  const group = (state, estimate) => ({ parts: ["a"], zones: [], state, why: "timed out", redraft: false, undone: false, estimate });
+  const draft = (groups, ready, cost) => ({ map: "", groups, verdicts: {}, rewritten: {}, settled: [], not_written: [], loose: [], ready, path: "/w/app/system-map.json", pr_muted: null, cost });
+  const acts = /** @type {any} */ ({ retry() {} });
+  const failed = draft([group("writer-failed", figure("under 1% of the 5-hour window")), group("reviewer-failed", null), group("done", figure("about 9%"))], false, null);
+  assert.deepEqual(costWords(failedOf(failed, doc, acts)), ["Costs under 1% of the 5-hour window"], "only a failed group with an estimate");
+  const took = figure("about 3% of the 5-hour window");
+  assert.deepEqual(costWords(headOf(draft([], true, took), doc, "draft /w/app", 0)), ["Took about 3% of the 5-hour window"]);
+  assert.deepEqual(costWords(headOf(draft([], false, took), doc, "draft /w/app", 0)), [], "not until the draft is ready");
+  assert.deepEqual(costWords(headOf(draft([], true, null), doc, "draft /w/app", 0)), [], "none recorded, none shown");
+});

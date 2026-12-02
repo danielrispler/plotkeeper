@@ -120,3 +120,21 @@ test("a copy says its line once, in the page's action region; the row's note is 
   assert.deepEqual(statuses(document.body), [live]);
   assert.equal(live.text, "Copy this prompt and paste it into your agent");
 });
+
+const figure = (words) => ({ text: words, measured: "2026-12-01" });
+const costWords = (nodes) => [...new Set(nodes.flatMap((node) => [node, ...node.find("span")]))].filter((node) => /\brun-cost\b/.test(node.className ?? "")).map((node) => node.text);
+
+test("every offer that starts a run shows the estimate, and a world shows what its runs cost (#1056)", () => {
+  const estimate = figure("about 1% of the 5-hour window");
+  const withEstimate = (entries) => ({ ...worlds(true, entries), estimate });
+  assert.deepEqual(costWords([exploreNode(withEstimate({}), "flow:turn", { explore() {}, open() {}, copy() {} })]), ["Costs about 1% of the 5-hour window"], "Explore this");
+  const stale = withEstimate({ "flow:turn": view("ready", { page: true, stale: true }) });
+  assert.deepEqual(costWords([exploreNode(stale, "flow:turn", { explore() {}, open() {}, copy() {} })]), ["Costs about 1% of the 5-hour window"], "Rebuild");
+  const failed = withEstimate({ "flow:turn": view("failed", { line: "no", prompt: "p", cost: figure("under 1% of the week") }) });
+  assert.deepEqual(costWords([exploreNode(failed, "flow:turn", { explore() {}, open() {}, copy() {} })]), ["Costs about 1% of the 5-hour window", "Took under 1% of the week"], "Try again, and the failed run's cost");
+  assert.deepEqual(costWords([exploreNode(withEstimate({ "flow:turn": view("building") }), "flow:turn", { explore() {}, open() {}, copy() {} })]), [], "a building world starts nothing");
+  assert.deepEqual(costWords([exploreNode({ ...worlds(false), estimate }, "flow:turn", { explore() {}, open() {}, copy() {} })]), [], "Copy prompt starts no run");
+  assert.deepEqual(costWords([exploreNode(worlds(true, { "flow:turn": view("ready", { page: true }) }), "flow:turn", { explore() {}, open() {}, copy() {} })]), [], "no figures, no lines");
+  const [head] = worldNodes("A turn", "<p>x</p>", view("ready", { page: true, stale: true }), { rebuild() {}, close() {} }, estimate);
+  assert.deepEqual(costWords([head]), ["Costs about 1% of the 5-hour window"], "the overlay's Rebuild");
+});

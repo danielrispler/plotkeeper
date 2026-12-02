@@ -48,6 +48,7 @@ pub mod micro_worlds;
 pub mod migrate;
 pub mod part_catch_ups;
 pub mod part_lines;
+pub mod plan;
 pub mod pr_briefs;
 pub mod pre_flight;
 pub mod projects;
@@ -55,6 +56,7 @@ pub mod prs;
 pub mod ratify;
 mod read_loop;
 mod records;
+pub mod run_cost;
 pub mod runner;
 pub mod session_view;
 pub mod settings;
@@ -166,6 +168,8 @@ pub struct App {
     pub reviews: Arc<map_review::MapReviews>,
     /// First map's Map drafts (`map_draft.rs`): their writers and reviewers, and what they gave, kept per project.
     pub drafts: Arc<map_draft::MapDrafts>,
+    /// Plan detection (`plan.rs`, spec #1056): reads alongside the background runs and on Detect again.
+    pub plan: Arc<plan::Detector>,
     /// The map items each landed commit changed (`ratify::changes_of`).
     changes: ratify::ChangesCache,
     /// Each project's part births (`staleness::births`).
@@ -385,6 +389,8 @@ impl App {
             list_changed: AtomicBool::new(false),
             keys: Arc::new(settings::MemoryKeys::default()),
             key_set: Mutex::new(Vec::new()),
+            // Made after every other module, so it is told of a run's end last: a run one joins then keeps its pair open.
+            plan: plan::Detector::watching(data, &runner),
             runner,
             worlds,
             laws,

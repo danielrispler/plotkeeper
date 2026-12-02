@@ -6,10 +6,11 @@
 
 import { confirmed, drawWithStatus, failure, hint, invoke, pressable, promptBox, sayAction, text, type Confirm } from "./dom.js";
 import { onDraw, reloadMap, syncSide, type MapView } from "./map.js";
+import { costLine, spentLine } from "./run-cost.js";
 import { copyOverturn, overturnReport } from "./ratify.js";
-import type { RunView, Runs } from "./types.js";
+import type { Figure, RunView, Runs } from "./types.js";
 
-export type RunRow = { id: string; state: RunView["state"]; title: string; note: string; warning: string | null; action: "Cancel" | "Dismiss"; denials: string[]; prompt: string | null };
+export type RunRow = { id: string; state: RunView["state"]; title: string; note: string; warning: string | null; action: "Cancel" | "Dismiss"; denials: string[]; prompt: string | null; cost: Figure | null };
 /** What a copy left to show under its run's row: the line, and for a clipboard that refused, the prompt to copy by hand. */
 export type CopyNote = { id: string; line: string; manual: string | null };
 /**
@@ -40,7 +41,7 @@ export function runRows(runs: Runs | null | undefined): RunRow[] {
   return list.map((run) => {
     const waits = runs?.paused ? "Queued, paused" : run.id === next ? "Queued, next" : "Queued";
     const note = run.state === "ended" ? (run.line ?? "Ended") : run.state === "running" ? `Running since ${clock(run.at)}` : waits;
-    return { id: run.id, state: run.state, title: kindWords[run.kind] ?? run.kind, note, warning: run.warning ?? null, action: run.state === "ended" ? "Dismiss" : "Cancel", denials: run.denials ?? [], prompt: run.prompt ?? null };
+    return { id: run.id, state: run.state, title: kindWords[run.kind] ?? run.kind, note, warning: run.warning ?? null, action: run.state === "ended" ? "Dismiss" : "Cancel", denials: run.denials ?? [], prompt: run.prompt ?? null, cost: run.state === "ended" ? (run.cost ?? null) : null };
   });
 }
 
@@ -66,6 +67,8 @@ function rowNode(row: RunRow, act: RunActs, note: CopyNote | null): HTMLElement 
   node.dataset.state = row.state;
   const actions = text("span", "", "run-actions");
   node.append(text("span", row.title, "run-title"), text("span", row.note, "run-note"));
+  const spent = spentLine(row.cost);
+  if (spent) node.append(spent);
   // A warning is part of the row in every state, drawn anew with it, so it is plain text and never live (#774).
   if (row.warning !== null) node.append(text("p", row.warning, "run-warning"));
   if (row.denials.length) {
@@ -117,8 +120,10 @@ const pauseWords = (runs: Runs | null | undefined) => (runs?.paused == null ? ""
 export function runsNodes(runs: Runs | null | undefined, act: RunActs, note: CopyNote | null = null): HTMLElement[] {
   const rows = runRows(runs);
   const paused = runs?.paused ?? null;
-  if (!rows.length && paused === null) return [];
-  const nodes = [text("h3", "Background runs", "side-title")];
+  const total = costLine(runs?.total, "Last 7 days, all projects:", "runs-total");
+  if (!rows.length && paused === null && !total) return [];
+  const nodes: HTMLElement[] = [text("h3", "Background runs", "side-title")];
+  if (total) nodes.push(total);
   if (paused !== null) {
     const indicator = text("p", "", "runs-paused");
     indicator.append(text("span", pauseWords(runs)), button("Resume", "Start the queued runs again", act.resume));

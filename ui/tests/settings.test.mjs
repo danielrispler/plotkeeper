@@ -187,6 +187,28 @@ test("openFilesIn is auto by default, the file's value when it is one of the edi
   }
 });
 
+test("plan is unknown and not confirmed by default, the file's kind and confirmed, and a malformed one reads as unknown and is reported (#1060)", () => {
+  const read = (plan) => reload(initial, { settings: plan === undefined ? null : `{ "plan": ${JSON.stringify(plan)} }`, keymap: null });
+  const unknown = { kind: "unknown", confirmed: false };
+  for (const [given, want, errors] of [
+    [undefined, unknown, 0],
+    [{ kind: "pro" }, { kind: "pro", confirmed: false }, 0],
+    [{ kind: "max", confirmed: false }, { kind: "max", confirmed: false }, 0],
+    [{ kind: "ultra", confirmed: true }, { kind: "ultra", confirmed: true }, 0],
+    [{ kind: "api", confirmed: true }, { kind: "api", confirmed: true }, 0],
+    [{ kind: "unknown", confirmed: true }, { kind: "unknown", confirmed: true }, 0],
+    ["max", unknown, 1],
+    [{ kind: "gold", confirmed: true }, unknown, 1],
+    [{ confirmed: true }, unknown, 1],
+    [{ kind: "max", confirmed: "yes" }, unknown, 1],
+  ]) {
+    const loaded = read(given);
+    assert.deepEqual(loaded.settings.plan, want, JSON.stringify(given));
+    assert.equal(loaded.errors.length, errors, JSON.stringify(given));
+    if (errors) assert.match(loaded.errors[0], /plan: expected \{ "kind": "pro", "max", "ultra", "api" or "unknown", "confirmed": a boolean \}/, JSON.stringify(given));
+  }
+});
+
 const descend = (node, found = []) => {
   found.push(node);
   for (const child of node.childNodes ?? []) descend(child, found);

@@ -108,6 +108,8 @@ export const base = {
   set_api_key: null,
   set_explanations: "{}",
   set_open_files_in: '{ "openFilesIn": "auto" }',
+  set_plan: '{ "plan": { "kind": "max", "confirmed": true } }',
+  detect_plan: { plan: { kind: "unknown", confirmed: false }, line: "/usage named no plan limits.", settings: null },
   open_in_editor: "main",
   send_guard: { passes: true, reason: null },
   issue_title: { title: "", url: "" },

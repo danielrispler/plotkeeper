@@ -108,6 +108,8 @@ pub struct MapState {
     pub micro_worlds: crate::micro_worlds::WorldsState,
     /// The patches of the project's back a law runs: being proven, rejected, or proven and kept (`back_a_law.rs`).
     pub law_patches: Vec<crate::back_a_law::LawPatch>,
+    /// What Back a law, Back this law or Start the run is estimated to cost (`run_cost.rs`).
+    pub law_estimate: Option<crate::run_cost::Figure>,
 }
 
 /// Daniel's choices for one project, kept in the data folder: a saved `(x, y)` per part, actor or zone id, a tier per part id
@@ -324,6 +326,7 @@ fn read_from(repo: &Path, pending: impl FnOnce(&str) -> Option<PathBuf>) -> MapS
         pre_flight: None,
         micro_worlds: crate::micro_worlds::WorldsState::default(),
         law_patches: Vec::new(),
+        law_estimate: None,
     };
     let Ok(main) = studio_workbench::main_checkout(repo) else {
         state.status = Status::NotGit;
@@ -590,15 +593,18 @@ pub fn map_state(project: String, fetch: bool, app: &Arc<crate::App>) -> Result<
         .and_then(|file| crate::ratify::start(&file, &project, crate::ratify::now()))
         .map(|mine| crate::ratify::pending(&app.changes, repo, &mine))
         .unwrap_or_default();
-    state.runs = app.runner.runs(&project);
+    // The record of runs and the plan, read once for every cost figure the state carries.
+    let costs = app.runner.costs();
+    state.runs = app.runner.runs_with(&project, &costs);
     // A shown map starts the part catch-ups of up to eight fogged Core parts (#396, #450).
     if fetch && let Some(source) = &state.source {
         crate::part_catch_ups::shown(app, &project, &state.user, source);
     }
     state.catch_ups = crate::part_catch_ups::offers(app, &project, &state.user, &state.fog);
     state.pre_flight = crate::pre_flight::current(&project);
-    state.micro_worlds = app.worlds.state(&project, state.commit.as_deref());
-    state.law_patches = app.laws.patches(&project);
+    state.micro_worlds = app.worlds.state(&project, state.commit.as_deref(), &costs);
+    state.law_patches = app.laws.patches(&project, &costs);
+    state.law_estimate = Some(costs.estimate(crate::runner::Kind::BackLaw, 1));
     Ok(state)
 }
 
