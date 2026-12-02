@@ -14,7 +14,7 @@
 import { askAnchor, whyAnswer } from "./ask.js";
 import { age, code, cut, failure as failed, glyphOnly, hint, invoke, isUnavailable, keyed, pressable, stamp, text, unseenWords } from "./dom.js";
 import { registerLayer } from "./map.js";
-import { drawStrip, enterTimeline, stripPicks, timelineOn } from "./timeline.prototype.js";
+import { drawStrip, enterTimeline, stripPicks, timelineOn, timelinePanel } from "./timeline.prototype.js";
 import { shortPaths } from "./paths.js";
 import { cameBack, groupLit, groupsOf, litOf, partAnchor, partRows, replaySteps, rowLine, snapshotOf, type Group, type Lit, type PartAnchor, type PartRows, type PartsOf, type ReplayStep } from "./session-panel-model.js";
 import { stateLabels, type PartLine, type Session, type Subagent, type SummaryLine, type Turn } from "./types.js";
@@ -186,8 +186,9 @@ export function panelElement(input: PanelInput): HTMLElement {
   node.id = "session-panel";
   node.className = "session-panel";
   node.setAttribute("aria-label", "Where the session stands");
-  node.append(card(input, kept, snapshot.recent ? 0 : kept.base), ...timeline(input, kept, snapshot));
   drawStrip(input);
+  if (timelineOn(session.id)) node.append(...timelinePanel(input));
+  else node.append(card(input, kept, snapshot.recent ? 0 : kept.base), ...timeline(input, kept, snapshot));
   return node;
 }
 

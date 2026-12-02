@@ -1798,5 +1798,5 @@ const protoTimeline = (keys: string[]): Fixture => {
       if (!document.getElementById("proto-strip")) log("snap:fail no strip");`, { proto_steps, check_output, budget: 20000 });
 };
 export const protoTimelineTurn = (): Fixture => protoTimeline(["ArrowRight"]);
-export const protoTimelineCall = (): Fixture => protoTimeline(["ArrowRight", "Enter", "ArrowRight", "ArrowRight", "ArrowRight"]);
-export const protoTimelineAgent = (): Fixture => protoTimeline(["ArrowRight", "Enter", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight"]);
+export const protoTimelineCall = (): Fixture => protoTimeline(Array(5).fill("ArrowRight"));
+export const protoTimelineAgent = (): Fixture => protoTimeline(Array(6).fill("ArrowRight"));
