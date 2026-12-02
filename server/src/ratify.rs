@@ -238,7 +238,7 @@ pub fn now() -> u64 {
 // Reading the map's diff.
 
 /// One map change of a PR.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MapItem {
     pub kind: String,
     pub id: String,
@@ -291,14 +291,14 @@ pub fn with_evidence(
 }
 
 /// One text before and after a change: none on the side that has no item.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Words {
     pub before: Option<String>,
     pub after: Option<String>,
 }
 
 /// What a part, a zone or a link said before and after, for the brief's ratify step.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "of", rename_all = "lowercase")]
 pub enum Detail {
     Part(PartDetail),
@@ -307,7 +307,7 @@ pub enum Detail {
 }
 
 /// A part's name, purpose, caption and zone, its held items matched by name, and the patterns its own `paths` gained and lost.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PartDetail {
     pub name: Words,
     pub purpose: Words,
@@ -321,7 +321,7 @@ pub struct PartDetail {
 }
 
 /// A held item, by its name: its text before and after (none before when added, none after when removed) and its `paths` change.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HeldDetail {
     pub name: String,
     pub text: Words,
@@ -330,7 +330,7 @@ pub struct HeldDetail {
 }
 
 /// A zone's name, caption and purpose before and after (#838).
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ZoneDetail {
     pub name: Words,
     pub caption: Words,
@@ -338,7 +338,7 @@ pub struct ZoneDetail {
 }
 
 /// A link's kind and reason before and after.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LinkDetail {
     pub kind: Words,
     pub reason: Words,
@@ -750,21 +750,154 @@ pub(crate) fn map_at(repo: &Path, commit: &str) -> MapRead {
     }
 }
 
-/// The map items each commit changed, by repository and commit (`changes_of`), kept for the server's life on `App`.
-pub(crate) type ChangesCache = Mutex<HashMap<(String, String), Vec<MapItem>>>;
+/// The map items each commit changed, by repository and commit (`changes_of`), kept for the server's life on `App` and, for
+/// the one `App` holds, on disk in the data folder (`ratify-changes.json`, #1082), so a restart reads no landed commit's map again.
+/// A commit's changes never change, so an entry never expires.
+/// The changes cache's file in the data folder.
+pub(crate) const CHANGES_FILE: &str = "ratify-changes.json";
+
+#[derive(Default)]
+pub(crate) struct ChangesCache {
+    /// Where it is kept; `None` keeps it in memory only.
+    file: Option<PathBuf>,
+    known: Mutex<Changes>,
+}
+
+/// What `ratify-changes.json` holds: each repository's commits' items.
+#[derive(Default, Serialize, Deserialize)]
+struct StoredChanges {
+    #[serde(default)]
+    repos: BTreeMap<String, BTreeMap<String, Vec<StoredItem>>>,
+}
+
+/// An item as kept, with the old text the page is not sent.
+#[derive(Serialize, Deserialize)]
+struct StoredItem {
+    #[serde(flatten)]
+    item: MapItem,
+    #[serde(default)]
+    was: Option<String>,
+}
+
+/// The entries, read from the file at the first lookup, and whether a lookup added one since the last save.
+#[derive(Default)]
+struct Changes {
+    loaded: bool,
+    entries: HashMap<(String, String), Vec<MapItem>>,
+    added: bool,
+}
+
+impl ChangesCache {
+    /// The cache kept in `file`.
+    pub(crate) fn at(file: PathBuf) -> Self {
+        ChangesCache {
+            file: Some(file),
+            known: Mutex::default(),
+        }
+    }
+
+    fn get(&self, key: &(String, String)) -> Option<Vec<MapItem>> {
+        let mut known = self.known.lock().unwrap();
+        self.load(&mut known);
+        known.entries.get(key).cloned()
+    }
+
+    fn insert(&self, key: (String, String), items: Vec<MapItem>) {
+        let mut known = self.known.lock().unwrap();
+        self.load(&mut known);
+        known.entries.insert(key, items);
+        known.added = true;
+    }
+
+    /// Reads the file once per server life; an unreadable one reads as empty.
+    fn load(&self, known: &mut Changes) {
+        if known.loaded {
+            return;
+        }
+        known.loaded = true;
+        let Some(file) = &self.file else { return };
+        let stored: StoredChanges = std::fs::read_to_string(file)
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default();
+        for (repo, commits) in stored.repos {
+            for (commit, items) in commits {
+                let items = items
+                    .into_iter()
+                    .map(|stored| MapItem {
+                        was: stored.was,
+                        ..stored.item
+                    })
+                    .collect();
+                known.entries.insert((repo.clone(), commit), items);
+            }
+        }
+    }
+
+    /// Writes the file when a lookup added an entry since the last save, atomically. A failed write is logged, and tried again
+    /// after the next entry.
+    #[allow(
+        clippy::significant_drop_tightening,
+        reason = "the file is written under the lock, so two saves never write an older set over a newer one"
+    )]
+    pub(crate) fn save(&self) {
+        let Some(file) = &self.file else { return };
+        let mut known = self.known.lock().unwrap();
+        if !known.added {
+            return;
+        }
+        let mut stored = StoredChanges::default();
+        for ((repo, commit), items) in &known.entries {
+            let items = items
+                .iter()
+                .map(|item| StoredItem {
+                    item: item.clone(),
+                    was: item.was.clone(),
+                })
+                .collect();
+            stored
+                .repos
+                .entry(repo.clone())
+                .or_default()
+                .insert(commit.clone(), items);
+        }
+        match crate::json_file::write_json(file, CHANGES_FILE, &stored) {
+            Ok(()) => known.added = false,
+            Err(why) => log::warn!("ratify: keep the landed commits' changes: {why}"),
+        }
+    }
+
+    /// Whether `key` is kept, for the tests.
+    #[cfg(test)]
+    fn has(&self, key: &(String, String)) -> bool {
+        self.get(key).is_some()
+    }
+}
 
 /// The map items `commit` changed, from its map and its parent's. A commit never changes, so the answer is kept once git
 /// answered both reads, a map that is absent included; a read git did not answer may work the next time, so it is read again.
 fn changes_of(cache: &ChangesCache, repo: &Path, commit: &str) -> Vec<MapItem> {
-    let key = (repo.display().to_string(), commit.to_string());
-    if let Some(known) = cache.lock().unwrap().get(&key) {
-        return known.clone();
+    changes_of_in(cache, &repo.display().to_string(), commit, |at| {
+        map_at(repo, at)
+    })
+}
+
+/// `changes_of` over `cache`, with `read` reading the map at a commit from git.
+fn changes_of_in(
+    cache: &ChangesCache,
+    repo: &str,
+    commit: &str,
+    read: impl Fn(&str) -> MapRead,
+) -> Vec<MapItem> {
+    let key = (repo.to_string(), commit.to_string());
+    if let Some(known) = cache.get(&key) {
+        return known;
     }
-    let old = map_at(repo, &format!("{commit}^"));
-    let new = map_at(repo, commit);
+    let old = read(&format!("{commit}^"));
+    let new = read(commit);
     let found = map_items(old.text(), new.text());
     if !matches!(old, MapRead::Unanswered) && !matches!(new, MapRead::Unanswered) {
-        cache.lock().unwrap().insert(key, found.clone());
+        cache.insert(key, found.clone());
     }
     found
 }
@@ -802,7 +935,11 @@ fn pr_changes_in(
     let log = first_parents(repo, &reference, walk);
     let cut_short = log.len() >= walk;
     match log.into_iter().find(|l| l.pr == Some(number)) {
-        Some(l) => (changes_of(cache, repo, &l.commit), Some(l.at)),
+        Some(l) => {
+            let items = changes_of(cache, repo, &l.commit);
+            cache.save();
+            (items, Some(l.at))
+        }
         // Not in a walk that was cut short: it may have landed long ago. Not in the whole log: it has not landed (a draft, a
         // closed one, one no lookup has seen), so its items are not ratified.
         None if cut_short => (vec![], Some(0)),
@@ -844,6 +981,7 @@ pub(crate) fn pending(cache: &ChangesCache, repo: &Path, project: &Project) -> V
                 }
             }
         }
+        cache.save();
     }
     found
 }

@@ -396,8 +396,8 @@ impl App {
             laws,
             reviews,
             drafts,
-            changes: Mutex::default(),
-            births: Mutex::default(),
+            changes: ratify::ChangesCache::at(data.join(ratify::CHANGES_FILE)),
+            births: staleness::Births::at(data.join(staleness::BIRTHS_FILE)),
             switchboard: switchboard::Switchboard::here(),
             issue_titles: pre_flight::IssueTitles::default(),
         })

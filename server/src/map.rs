@@ -543,26 +543,67 @@ fn fetch_and_follow(
     result
 }
 
+/// The Map view's fetch on a thread of its own (#1082), so the map answers at once from the refs as last fetched:
+/// `fetch_and_follow`, then `then`, told what the fetch did and whether it moved the default branch's commit (`head`, read just
+/// before a fetch that runs and after it). Returns the thread.
+fn fetch_later(
+    fetches: Arc<Fetches>,
+    project: String,
+    fetch: impl FnOnce() -> Result<(), String> + Send + 'static,
+    head: impl Fn() -> Option<String> + Send + 'static,
+    follow: impl FnOnce(bool) + Send + 'static,
+    then: impl FnOnce(Fetched, bool) + Send + 'static,
+) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        let mut before = None;
+        let fetch = || {
+            before = Some(head());
+            fetch()
+        };
+        let fetched = fetch_and_follow(&fetches, &project, Instant::now(), fetch, follow);
+        let moved = before.is_some_and(|before| before != head());
+        then(fetched, moved);
+    })
+}
+
+/// The commit `repo`'s default branch is at, as last fetched.
+fn default_commit(repo: &Path) -> Option<String> {
+    let (reference, _) = default_ref(repo)?;
+    git(repo, &["rev-parse", &reference]).ok()
+}
+
 /// The Map view's payload for `project`. `fetch` asks for `origin` first: when the view opens and when the window gains
 /// focus while it is open, never on a timer; the cooldown and the in-flight lock decide whether it runs. The same triggers
 /// read CI on the default branch in the background (`ci_laws::refresh_later`), which tells the window when it has an answer.
 pub fn map_state(project: String, fetch: bool, app: &Arc<crate::App>) -> Result<MapState, String> {
-    let (fetches, cache, events) = (&app.fetches, &app.ci, &app.events);
+    let (fetches, cache) = (&app.fetches, &app.ci);
     if fetch {
         crate::prs::ask_later(app, crate::prs::Trigger::MapOpen, Some(&project));
-        // The draft PR an accepted map waits on is asked about after the fetch, and a merged one's copy goes only when the project's
-        // last fetch passed, so its map is on the default branch; never on a timer (#753, "Following the PR").
-        let fetched = fetch_and_follow(
-            fetches,
-            &project,
-            Instant::now(),
-            || studio_workbench::fetch(Path::new(&project)),
-            |passed| app.drafts.follow(&project, passed),
+        // The map answers from the refs as last fetched; the fetch runs behind it, and one that moved the default branch draws the
+        // map again (`map-landed`, which the page reads with no fetch). The draft PR an accepted map waits on is asked about after
+        // the fetch, and a merged one's copy goes only when the project's last fetch passed, so its map is on the default branch;
+        // never on a timer (#753, "Following the PR").
+        let (following, then) = (app.clone(), app.clone());
+        let (folder, followed, told) = (project.clone(), project.clone(), project.clone());
+        fetch_later(
+            fetches.clone(),
+            project.clone(),
+            move || studio_workbench::fetch(Path::new(&folder)),
+            {
+                let project = project.clone();
+                move || default_commit(Path::new(&project))
+            },
+            move |passed| following.drafts.follow(&followed, passed),
+            move |fetched, moved| {
+                // A fetch inside the cooldown asks nothing again, unless nothing was read yet.
+                if fetched != Fetched::Skipped || !then.ci.has(&told) {
+                    crate::ci_laws::refresh_later(&then.ci, &then.events, &told);
+                }
+                if moved {
+                    then.events.emit("map-landed", told.into());
+                }
+            },
         );
-        // A fetch inside the cooldown asks nothing again, unless nothing was read yet.
-        if fetched != Fetched::Skipped || !cache.has(&project) {
-            crate::ci_laws::refresh_later(cache, events, &project);
-        }
     }
     let repo = Path::new(&project);
     let file = state_file()?;
@@ -581,7 +622,7 @@ pub fn map_state(project: String, fetch: bool, app: &Arc<crate::App>) -> Result<
     state.user = read_user(&file, &project);
     if let Some(source) = &state.source {
         state.fog = crate::fog::effective(&state.user, source);
-        let born = crate::staleness::births(&app.births, repo, source);
+        let born = crate::staleness::births(&app.births, repo, state.commit.as_deref(), source);
         let now = crate::ratify::now();
         state.stale = crate::staleness::bands(&state.user, source, &born, now);
         state.stale_why = crate::staleness::lines(&state.user, source, &born, now);

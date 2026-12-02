@@ -21,6 +21,39 @@ fn new_map() -> String {
 }
 
 #[test]
+fn a_commits_changes_kept_by_one_run_answer_the_next_with_no_git_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("ratify-changes.json");
+    let reads = std::cell::Cell::new(0);
+    let read = |at: &str| {
+        reads.set(reads.get() + 1);
+        match at {
+            "c^" => MapRead::Read(OLD.into()),
+            "c" => MapRead::Read(new_map()),
+            _ => MapRead::Unanswered,
+        }
+    };
+    let first = ChangesCache::at(file.clone());
+    let found = changes_of_in(&first, "/r", "c", read);
+    assert_eq!(found.len(), 3);
+    assert!(
+        found.iter().any(|item| item.was.is_some()),
+        "a changed law keeps its old text"
+    );
+    first.save();
+    assert_eq!(reads.get(), 2);
+    // The next run loads what the first wrote: the same items, the old texts included, and git is not read.
+    let restarted = ChangesCache::at(file.clone());
+    let again = changes_of_in(&restarted, "/r", "c", |_| panic!("git was read"));
+    assert_eq!(again, found);
+    // A file that does not parse reads as empty, so git is read again.
+    std::fs::write(&file, "not json").unwrap();
+    let broken = ChangesCache::at(file);
+    assert_eq!(changes_of_in(&broken, "/r", "c", read), found);
+    assert_eq!(reads.get(), 4);
+}
+
+#[test]
 fn the_maps_diff_is_read_by_code_into_items_keyed_by_kind_and_id() {
     let items = map_items(Some(OLD), Some(&new_map()));
     let got: Vec<(&str, &str, &str)> = items
@@ -932,7 +965,7 @@ mod git_repo {
         assert_eq!(changes_of(&changes, repo, &head), vec![]);
         let key = (repo.display().to_string(), head.clone());
         assert!(
-            changes.lock().unwrap().contains_key(&key),
+            changes.has(&key),
             "a commit with no map is read again on every call"
         );
     }

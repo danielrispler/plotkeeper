@@ -55,7 +55,7 @@ pub use studio::{BranchQuery, Selection, Studio, TaskFacts, TaskQuery};
 pub use terminal::Terminal;
 pub use transcript::{Context, LogEntry, SubagentLog, SubagentLogFile, Transcript};
 pub use turn_files::{
-    Numstat, RootDiff, TurnDiff, TurnFile, TurnFiles, TurnFilesSnapshot, TurnTrees,
+    KeptTurnFiles, Numstat, RootDiff, TurnDiff, TurnFile, TurnFiles, TurnFilesSnapshot, TurnTrees,
     compute_turn_files,
 };
 pub use work::{Estimate, MIN_HISTORY, Phase, PhaseStart, Planning, Work, range};
