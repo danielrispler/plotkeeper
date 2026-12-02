@@ -8,7 +8,7 @@
 //!
 //! `cargo run -q -p studio-understanding --example risk_trial > local-evidence/2026-11-22-blocked-card-explain-risk/reports/risk-trial.md`
 
-use std::{io::BufRead, time::Instant};
+use std::time::Instant;
 use studio_understanding::{ClaudeWriter, RISK_TIMEOUT, RiskLevel};
 
 /// The folder the hand-made commands are asked to run in.
@@ -97,15 +97,16 @@ fn judge(writer: &ClaudeWriter, heading: &str, command: &str, folder: &str) -> J
 fn main() {
     let home = std::env::home_dir().expect("a home directory");
     let log = studio_hook::event_log(&home);
-    let lines = std::io::BufReader::new(std::fs::File::open(&log).expect("the event log"))
-        .lines()
-        .map_while(Result::ok);
+    let lines = studio_hook::day_lines(&log).expect("the event log");
     let writer = ClaudeWriter::beside(&log).expect("create the card writer's folder");
 
     // Each distinct command and folder once, in the order they were first blocked. Read from the log's `PermissionDenied`
     // lines and not the session list, which leaves out deleted sessions and their cards.
     let mut distinct: Vec<(String, String)> = Vec::new();
-    for line in lines.filter(|l| l.contains("\"PermissionDenied\"")) {
+    for line in lines
+        .into_iter()
+        .filter(|l| l.contains("\"PermissionDenied\""))
+    {
         let Ok(event) = serde_json::from_str::<serde_json::Value>(&line) else {
             continue;
         };

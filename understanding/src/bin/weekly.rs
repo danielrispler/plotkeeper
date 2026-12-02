@@ -3,15 +3,15 @@
 //! surprise rates and the ratings it printed before cards were retired (danielrispler/plotkeeper#348) are gone. Words after the
 //! command are Daniel's one-line verdict, which it appends with the rest to `weekly.txt` beside the event log.
 
-use std::{fs, fs::OpenOptions, io::Write};
+use std::{fs::OpenOptions, io::Write};
 use studio_core::Studio;
 use studio_understanding::{Versions, drift, dropped_events, millis};
 
 fn main() -> std::io::Result<()> {
     let log = studio_hook::event_log(&std::env::home_dir().expect("a home directory"));
     let now = millis();
-    let lines = String::from_utf8_lossy(&fs::read(&log).unwrap_or_default()).into_owned();
-    let studio = Studio::replayed(lines.lines());
+    let lines = studio_hook::day_lines(&log).unwrap_or_default();
+    let studio = Studio::replayed(&lines);
     let drift = drift(&studio, &Versions::beside(&log), now);
     let drops = format!("dropped events: {}\n", dropped_events(&log, now));
     print!("{drift}{drops}");

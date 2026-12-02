@@ -148,6 +148,17 @@ pub fn day_files(log: &Path) -> io::Result<Vec<PathBuf>> {
     Ok(files.into_iter().map(|(_, file)| file).collect())
 }
 
+/// The lines of the event log `log`'s day files, in `day_files`' order, for a tool that reads the whole log by path. A
+/// file that cannot be read gives no lines; a line that is not UTF-8 is read lossily.
+pub fn day_lines(log: &Path) -> io::Result<Vec<String>> {
+    let mut lines = Vec::new();
+    for file in day_files(log)? {
+        let Ok(bytes) = fs::read(&file) else { continue };
+        lines.extend(String::from_utf8_lossy(&bytes).lines().map(str::to_owned));
+    }
+    Ok(lines)
+}
+
 /// How long the hook waits for the log's lock before it drops the event (#43, decision 11).
 pub const PATIENCE: Duration = Duration::from_secs(5);
 
