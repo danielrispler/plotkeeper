@@ -79,7 +79,7 @@ export type Variant = "A" | "B" | "C" | "D";
 export const VARIANTS: Record<Variant, string> = { A: "Runs of the same kind", B: "By map part", C: "Phases", D: "Only what changed" };
 export function variant(): Variant {
   const v = new URLSearchParams(location.search).get("variant");
-  return v === "B" || v === "C" || v === "D" ? v : "A";
+  return v === "A" || v === "C" || v === "D" ? v : "B";
 }
 function setVariant(v: Variant) {
   const params = new URLSearchParams(location.search);
