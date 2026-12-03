@@ -17,7 +17,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
     sync::Mutex,
 };
@@ -55,12 +55,35 @@ struct Saved {
     removed: BTreeMap<String, u64>,
 }
 
+/// What [`Projects::see`] reads of a session, copied out so the core is not locked while it runs `git`.
+pub struct Seen {
+    /// Its project folder.
+    pub project: String,
+    /// When its latest event came, in ms.
+    pub last_event_at: u64,
+}
+
+impl Seen {
+    /// What `see` reads of each of `sessions`.
+    pub fn of(sessions: &[&Session]) -> Vec<Seen> {
+        sessions
+            .iter()
+            .map(|session| Seen {
+                project: session.project.clone(),
+                last_event_at: session.agent.last_event_at,
+            })
+            .collect()
+    }
+}
+
 /// The saved list, read from its file once and kept in memory.
 pub struct Projects {
     file: PathBuf,
     saved: Mutex<Option<Saved>>,
     /// The folders under which a folder is temporary.
     temporary: Vec<PathBuf>,
+    /// Each folder's git root as `project_of` looked it up, `None` for a failed lookup, kept for the server's life (#1082).
+    roots: Mutex<HashMap<String, Option<String>>>,
 }
 
 impl Projects {
@@ -70,6 +93,7 @@ impl Projects {
             file,
             saved: Mutex::new(None),
             temporary: Vec::new(),
+            roots: Mutex::default(),
         }
     }
 
@@ -94,7 +118,7 @@ impl Projects {
         clippy::significant_drop_tightening,
         reason = "the list is changed and written under one lock, so two changes never lose one"
     )]
-    pub fn see(&self, sessions: &[&Session]) -> Result<bool, String> {
+    pub fn see(&self, sessions: &[Seen]) -> Result<bool, String> {
         let mut held = self.saved.lock().unwrap();
         let saved = held.get_or_insert_with(|| read(&self.file));
         let mut changed = false;
@@ -112,7 +136,7 @@ impl Projects {
             if saved
                 .removed
                 .get(&repo)
-                .is_some_and(|&at| session.agent.last_event_at <= at)
+                .is_some_and(|&at| session.last_event_at <= at)
             {
                 continue;
             }
@@ -127,9 +151,17 @@ impl Projects {
     }
 
     /// The project of `folder` as a session's is: its git root, a task's worktree's main checkout; `None` for a folder in no git
-    /// repository and for a temporary project, which is never saved.
+    /// repository and for a temporary project, which is never saved. Git is asked once per folder.
     fn project_of(&self, folder: &str) -> Option<String> {
-        let root = studio_understanding::worktree_root(folder)?;
+        let known = self.roots.lock().unwrap().get(folder).cloned();
+        let root = match known {
+            Some(root) => root,
+            None => {
+                let root = studio_understanding::worktree_root(folder);
+                (self.roots.lock().unwrap()).insert(folder.to_string(), root.clone());
+                root
+            }
+        }?;
         let project = studio_core::project_of(&root);
         (!self.temporary(project)).then(|| project.to_string())
     }

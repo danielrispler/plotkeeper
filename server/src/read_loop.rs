@@ -11,14 +11,14 @@ use crate::{
 use std::{
     collections::HashMap,
     fs::File,
-    io::{BufRead, BufReader, ErrorKind, Seek, SeekFrom},
+    io::{self, BufRead, BufReader, ErrorKind, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     process::Command,
     sync::{Arc, LazyLock, Mutex, OnceLock, Weak, atomic::Ordering},
     thread,
     time::{Duration, Instant},
 };
-use studio_core::{Output, State::NeedsYou, compute_turn_files};
+use studio_core::{KeptTurnFiles, Output, State::NeedsYou, compute_turn_files};
 use studio_understanding::{
     AGY_FIXTURE_VERSION, AgyVersions, Effects, Fingerprints, PartGroup, TurnPaths, Versions,
     diff_turn, fingerprint_changes, found_files, millis,
@@ -48,7 +48,9 @@ impl Sent {
     /// Sends the session list, the saved projects and the selection, each only if it changed. A session in a repository not
     /// yet saved adds it first (`projects.rs`).
     fn list(&mut self, app: &App) {
-        let seen = app.projects.see(&app.core().sessions());
+        // Copied out first, so the core is unlocked while `see` runs `git`.
+        let looked = crate::projects::Seen::of(&app.core().sessions());
+        let seen = app.projects.see(&looked);
         if let Err(e) = seen {
             log::error!("save the project list: {e}");
         }
@@ -83,9 +85,10 @@ impl Sent {
 }
 
 /// The turns whose files the core asks for (danielrispler/plotkeeper#111): each is diffed by `git`
-/// with the core unlocked, then handed back. Returns whether any was asked, and what the stores asked for: a turn's
-/// round and summary, which its `Stop` held until its files were stored or given up on (spec #967).
-fn turn_files(state: &Mutex<studio_core::Studio>) -> (bool, Vec<Output>) {
+/// with the core unlocked, then handed back. A final answer is also kept in `kept` (`turn-files.jsonl`, #1082), so a
+/// restart takes it instead of diffing the turn again. Returns whether any was asked, and what the stores asked for: a
+/// turn's round and summary, which its `Stop` held until its files were stored or given up on (spec #967).
+fn turn_files(state: &Mutex<studio_core::Studio>, kept: &Path) -> (bool, Vec<Output>) {
     /// At most this many turns a pass, so a launch over a long log does not hold the loop.
     const PER_PASS: usize = 8;
     let (asks, mut outputs) = {
@@ -95,9 +98,67 @@ fn turn_files(state: &Mutex<studio_core::Studio>) -> (bool, Vec<Output>) {
     for ask in &asks {
         let diffs = diff_turn(state, ask, &mut warn_log);
         let found = found_files(state, ask, diffs, compute_turn_files);
-        outputs.extend(state.lock().unwrap().store_turn_files(ask, found));
+        let line = {
+            let mut core = state.lock().unwrap();
+            outputs.extend(core.store_turn_files(ask, found));
+            core.kept_turn_files(ask)
+        };
+        if let Some(line) = line {
+            keep_turn_files(kept, &line);
+        }
     }
     (!asks.is_empty(), outputs)
+}
+
+/// The file in the data folder that keeps the turns' final files (#1082).
+const KEPT_FILE: &str = "turn-files.jsonl";
+
+/// The kept turn files beside the log `log`.
+fn kept_file(log: &Path) -> PathBuf {
+    log.with_file_name(KEPT_FILE)
+}
+
+/// The lines `kept` holds; a missing file has none, and a line that does not parse is passed over.
+fn read_kept(kept: &Path) -> Vec<KeptTurnFiles> {
+    let text = std::fs::read_to_string(kept).unwrap_or_default();
+    text.lines()
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .collect()
+}
+
+/// Appends `line` to `kept`. A failed write is logged: the turn is diffed again at the next start.
+fn keep_turn_files(kept: &Path, line: &KeptTurnFiles) {
+    let written = serde_json::to_string(line)
+        .map_err(io::Error::from)
+        .and_then(|mut text| {
+            text.push('\n');
+            std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(kept)
+                .and_then(|mut file| file.write_all(text.as_bytes()))
+        });
+    if let Err(e) = written {
+        log::warn!("keep a turn's files: {e}");
+    }
+}
+
+/// Rewrites `kept` without the lines of turns out of the window turns are diffed in at `now`, and without a line that does not
+/// parse, such as one a crash cut short, which the next append would run onto; through a new file that takes the old one's place,
+/// and only when that changes it.
+fn prune_kept(kept: &Path, now: u64) {
+    let before = std::fs::read_to_string(kept).unwrap_or_default();
+    let mut after = String::new();
+    for line in read_kept(kept).iter().filter(|l| l.recent(now)) {
+        after.push_str(&serde_json::to_string(line).expect("kept turn files serialize"));
+        after.push('\n');
+    }
+    if after == before {
+        return;
+    }
+    if let Err(e) = studio_workbench::write_atomic(kept, after.as_bytes()) {
+        log::warn!("prune the kept turn files: {e}");
+    }
 }
 
 /// The part of Turn writing that needs the whole [`App`]: the writer's threads call it, and it reaches the state once
@@ -289,7 +350,7 @@ impl Follower {
         // Reads the transcripts' lines and nothing else (`AGENTS.md`).
         let transcripts_changed = app.core().follow_transcripts(report);
         let list_changed = app.list_changed.swap(false, Ordering::AcqRel);
-        let (files_changed, held) = turn_files(&app.core);
+        let (files_changed, held) = turn_files(&app.core, &kept_file(&self.log));
         for output in held {
             self.act(output);
         }
@@ -418,6 +479,9 @@ impl Follower {
         app.writing.replayed();
         let log = self.log.clone();
         thread::spawn(move || save_state(&log, &replayed));
+        // The final files a run before kept, so this pass diffs only the turns whose trees changed since (#1082).
+        let kept = read_kept(&kept_file(&self.log));
+        app.core().restore_turn_files(kept);
         app.core().tick(millis());
         self.sent.list(app);
         // The sink hears the replay is done before this pass's `git` work, which can take a minute
@@ -515,8 +579,8 @@ impl Follower {
     }
 }
 
-/// Prunes the log `log` by the clock's `now`, in Unix milliseconds, and returns the UTC day it pruned on. A failed
-/// prune is said and tried again when the day changes.
+/// Prunes the log `log` by the clock's `now`, in Unix milliseconds, and the turn files kept beside it, and returns the
+/// UTC day it pruned on. A failed prune is said and tried again when the day changes.
 fn prune(log: &Path, now: u64) -> String {
     match studio_hook::prune(log, now) {
         Ok(deleted) if !deleted.is_empty() => {
@@ -525,6 +589,7 @@ fn prune(log: &Path, now: u64) -> String {
         Ok(_) => {}
         Err(e) => log::warn!("prune the event log: {e}"),
     }
+    prune_kept(&kept_file(log), now);
     studio_workbench::clock::utc_date(now)
 }
 

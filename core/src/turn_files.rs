@@ -6,7 +6,7 @@
 use crate::ledger::Row;
 use crate::studio::Roots;
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// A worktree's two trees of a turn, which the shell diffs. A running turn has no `end` yet: the
 /// shell takes the tree of the worktree as it is now.
@@ -30,6 +30,27 @@ pub struct TurnDiff {
     /// The span of time its trees run in, in milliseconds (`u64::MAX` while it runs): the moves of
     /// `HEAD` in it are the shell's to find.
     pub window: (u64, u64),
+}
+
+/// An ended turn's final files, kept beside the saved state (`turn-files.jsonl`, #1082) so a restart takes them
+/// instead of diffing its trees again: one line per answer, by session and turn, with the trees it was diffed at.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct KeptTurnFiles {
+    pub session_id: String,
+    /// The turn's index in `Session::turns`.
+    pub turn: usize,
+    /// When the turn ended, or started when it never ended: what the prune ages the line by.
+    pub at: u64,
+    /// Each worktree's start and end tree: a turn whose trees are no longer these is diffed again.
+    pub trees: BTreeMap<String, (String, Option<String>)>,
+    pub files: TurnFiles,
+}
+
+impl KeptTurnFiles {
+    /// Whether its turn is still in the window turns are diffed in at `now` (`SINCE_MS`), so the prune keeps it.
+    pub fn recent(&self, now: u64) -> bool {
+        self.at + SINCE_MS >= now
+    }
 }
 
 /// One line of `git diff --numstat -M` between two trees.

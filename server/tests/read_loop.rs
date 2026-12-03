@@ -122,6 +122,42 @@ fn the_replay_sends_the_list_once_and_a_live_line_sends_it_again() {
     assert!(ids(&lists[0]).contains(&"third"));
 }
 
+/// A turn's kept files (#1082), as `turn-files.jsonl` holds them, of a turn that ended at `at`.
+fn kept(turn: usize, at: u64) -> String {
+    let kept = studio_core::KeptTurnFiles {
+        session_id: "s".into(),
+        turn,
+        at,
+        trees: [("/r".to_string(), ("a".to_string(), Some("b".to_string())))].into(),
+        files: studio_core::TurnFiles::default(),
+    };
+    serde_json::to_string(&kept).unwrap()
+}
+
+#[test]
+fn a_start_prunes_the_kept_turn_files_to_the_last_seven_days_and_drops_a_torn_last_line() {
+    const WEEK: u64 = 7 * 24 * 60 * 60 * 1000;
+    let (recent, old) = (kept(1, NOW - WEEK), kept(0, NOW - WEEK - 1));
+    for (row, before, after) in [
+        ("old", format!("{old}\n{recent}\n"), format!("{recent}\n")),
+        // A start after a crash mid-append: the next append must not run onto the torn line.
+        (
+            "torn",
+            format!("{recent}\n{{\"session_id\":\"s\",\"tu"),
+            format!("{recent}\n"),
+        ),
+        ("kept", format!("{recent}\n"), format!("{recent}\n")),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let (log, _) = fixture_log(dir.path());
+        let file = dir.path().join("turn-files.jsonl");
+        std::fs::write(&file, before).unwrap();
+        let (app, _) = app(&log);
+        Follower::start_at(&app, &log, NOW);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), after, "{row}");
+    }
+}
+
 #[test]
 fn a_finished_turn_is_seen_only_when_the_page_sees_its_session() {
     let dir = tempfile::tempdir().unwrap();
