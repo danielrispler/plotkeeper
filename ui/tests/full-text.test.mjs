@@ -234,6 +234,8 @@ const covered = {
   ".tl-lane-name": "timeline.ts: a strip lane's name is one line cut with an ellipsis; its hint holds it whole",
   ".tl-gap": "timeline.ts: a folded gap's label sits in a narrow fold; its hint holds it whole",
   ".tl-near-line": "timeline.ts: a neighbour row's title is one line cut with an ellipsis; its hint and label hold it whole",
+  ".tl-step-sub": "timeline.ts: a step's line is one line cut with an ellipsis; its button's hint holds it whole",
+  ".moment-agent": "map-agents.ts: the subagents named on a plate at a step are one line cut with an ellipsis; its hint holds them whole",
   code: "a check's command has its own title (story.ts); any other code span wraps or sits in a text that wraps",
 };
 

@@ -5,8 +5,11 @@
 // ← →, a neighbour row, a turn on the strip and a firm wheel push past the panel's edge move turns. Reaching the last turn sends
 // `see_session` once; earlier turns never move the read point. The rules that need no DOM are `timeline-model.ts`'s.
 //
-// Steps inside a turn (#1088) plug in at `Moment` (a step beside the turn), the card's foot ("What it did"), `marksNow` (the step's marks),
-// `bannerWhere` ("· step k of m") and `move` (the sequence ← → walk); the calls already arrive (`ledgerOf`) and are placed on entry.
+//
+// Steps inside a turn (#1088): the card's foot, "What it did", lists the turn's calls as steps by map part (`stepsOf`), each folded to one
+// line. ← → walk one sequence, a turn, its steps, the next turn; a press on a step goes to it, and a press on the current step lists its
+// calls or folds them. At a step the map marks its part solid, the turn's earlier edits dashed and reads faint, and the subagents running
+// then by name (`stepMarks`), and pans to its part; a failed step shows its output's last 2 lines, its kept lines one press away.
 
 import { failure, glyphOnly, hint, invoke, keyed, patch, pressable, text, unseenWords, element } from "./dom.js";
 import { currentMap, registerLayer, revealParts, setTimelineView } from "./map.js";
@@ -14,12 +17,12 @@ import { markMoment } from "./map-agents.js";
 import { recheckSeen } from "./seen.js";
 import { cameBack } from "./session-panel-model.js";
 import type { PanelInput } from "./session-panel.js";
-import { callsOf, cleanReply, entryTurn, pushed, relPath, stripOf, turnMarks, turnTitle, type Push, type TurnMark } from "./timeline-model.js";
-import type { Session, SessionCall } from "./types.js";
+import { callsOf, cleanReply, commandLabel, entryTurn, pushed, relPath, stepMarks, stepsCount, stepsOf, stripOf, turnMarks, turnTitle, type Mark, type Push, type TurnStep } from "./timeline-model.js";
+import type { CheckOutput, Session, SessionCall } from "./types.js";
 import { plural, withoutAgentSays } from "./words.js";
 
-// Where the mode is: its session and turn, and whether reaching the last turn has sent `see_session`.
-type Moment = { session: string; turn: number; saw: boolean };
+// Where the mode is: its session, turn and step (null at the turn itself), and whether reaching the last turn has sent `see_session`.
+type Moment = { session: string; turn: number; step: number | null; saw: boolean };
 let on: Moment | null = null;
 // The latest draw's input: the handlers read it at the press, as a node `patch` keeps keeps the handler of the draw that made it.
 let input: PanelInput | null = null;
@@ -35,7 +38,7 @@ export function enterTimeline(given: PanelInput) {
     window.addEventListener("keydown", onKey);
     window.addEventListener("wheel", onWheel, { passive: true });
   }
-  on = { session: given.session.id, turn, saw: false };
+  on = { session: given.session.id, turn, step: null, saw: false };
   input = given;
   focusCard = true;
   document.body.classList.add("timeline-on");
@@ -74,13 +77,31 @@ export function leaveTimeline(redraw = true) {
 
 registerLayer("timeline", { open: () => on !== null, close: () => leaveTimeline() });
 
-// The turn the mode is at becomes `turn`, held between the first and the last.
-function move(turn: number) {
+// The mode goes to turn `turn`, held between the first and the last, at its step `step` (null: the turn itself).
+function go(turn: number, step: number | null = null) {
   if (!on || !input) return;
   const next = Math.max(0, Math.min(input.session.turns.length - 1, turn));
-  if (next === on.turn) return;
+  if (next === on.turn && step === on.step) return;
   on.turn = next;
+  on.step = step;
   arrive();
+}
+// A neighbour row, the strip and the wheel go to a turn itself.
+const move = (turn: number) => go(turn);
+
+// ← →: one step along the sequence a turn, its steps, the next turn; ← from a turn goes to the last step of the turn before.
+function walk(by: -1 | 1) {
+  if (!on || !input) return;
+  const { turn, step } = on;
+  const count = stepsAt(input, turn).length;
+  if (by > 0) {
+    if (step === null ? count > 0 : step < count - 1) return go(turn, step === null ? 0 : step + 1);
+    return go(turn + 1);
+  }
+  if (step !== null) return go(turn, step === 0 ? null : step - 1);
+  if (turn === 0) return;
+  const before = stepsAt(input, turn - 1).length;
+  go(turn - 1, before ? before - 1 : null);
 }
 
 // The mode reached its turn: the last turn sends `see_session` once, and the panel draws it.
@@ -100,7 +121,7 @@ function onKey(event: KeyboardEvent) {
   const target = event.target as HTMLElement | null;
   if (target?.isContentEditable || target?.matches?.("input, textarea, select") === true) return;
   event.preventDefault();
-  move(on.turn + by);
+  walk(by);
 }
 
 // A firm wheel push past the top of the panel goes to the turn before, past its foot to the turn after (`pushed`).
@@ -169,6 +190,31 @@ function placementOf(session: Session, calls: SessionCall[]): Record<string, str
   return placed.key === key ? placed.found : {};
 }
 
+// Turn `index`'s steps by map part, from the session's ledger and its placement as read so far.
+function stepsAt(given: PanelInput, index: number): TurnStep[] {
+  const calls = ledgerOf(given.session);
+  return stepsOf(callsOf(calls, index), given.session, placementOf(given.session, calls), given.name);
+}
+
+// A failed call's kept output (`check_output`), asked once: undefined while it comes, null when it is no longer kept.
+const outputs = new Map<string, CheckOutput | null | undefined>();
+function outputOf(session: string, call: SessionCall): CheckOutput | null | undefined {
+  const key = `${session} ${call.agent ?? ""} ${call.call}`;
+  if (!outputs.has(key)) {
+    outputs.set(key, undefined);
+    invoke("check_output", { session, agent: call.agent, call: call.call })
+      .catch((e: unknown) => {
+        failure("check_output")(e);
+        return null;
+      })
+      .then((got) => {
+        outputs.set(key, got);
+        if (on?.session === session) input?.redraw();
+      });
+  }
+  return outputs.get(key);
+}
+
 // The agent's reply to turn `index`: the newest turn's from the transcript, an older one asked once (`turn_reply`).
 const replies = new Map<string, string | null>();
 function replyOf(session: Session, index: number): string | null {
@@ -198,8 +244,13 @@ const long = new Map<string, boolean>();
 let topOf = "";
 // ▶ entered the mode: the next draw puts the focus on the card.
 let focusCard = false;
-// The turn the map last panned to.
+// The moment the map last panned for.
 let panned = "";
+// The steps opened to their calls, and the failed calls whose kept output is unfolded, by session, turn and step or call: kept across draws.
+const openSteps = new Set<string>();
+const openOutputs = new Set<string>();
+// The step the panel last brought into view.
+let shownStep = "";
 
 const clock = (ms: number, now: number) => {
   const at = new Date(ms);
@@ -225,30 +276,39 @@ export function timelineNodes(given: PanelInput): HTMLElement[] {
   const calls = ledgerOf(session);
   const found = placementOf(session, calls);
   const mine = callsOf(calls, index);
-  const marks = turnMarks(session, turn, mine, found);
+  const steps = stepsOf(mine, session, found, given.name);
+  // A step the steps no longer hold (the ledger read again) is the turn itself.
+  if (on.step !== null && on.step >= steps.length) on.step = null;
+  const step = on.step;
+  const marks = step === null ? turnMarks(session, turn, mine, found) : stepMarks({ where: session, steps, at: step, calls, agents: session.agents, placed: found, now: given.now });
   markMoment(marks);
+  // The map pans to the turn's parts, or to the step's part; a step on no part leaves it where it is.
   const where = `${session.id} ${index}`;
-  if (marks.length && panned !== where) {
-    panned = where;
-    revealParts(marks.map((mark) => mark.part));
+  const moment = `${where} ${step ?? ""}`;
+  const toward = step === null ? marks.map((mark) => mark.part) : [steps[step]?.part ?? null].filter((part): part is string => part !== null);
+  if (toward.length && panned !== moment) {
+    panned = moment;
+    revealParts(toward);
   }
   const failed = new Set(calls.filter((call) => call.failed && call.turn !== null).map((call) => call.turn as number));
-  drawBanner(index, session.turns.length);
-  drawStrip(given, failed);
-  const nodes = [near(given, index - 1, "prev"), card(given, index, mine, marks), near(given, index + 1, "next")];
-  requestAnimationFrame(() => settle(where));
+  drawBanner(index, session.turns.length, step, steps.length);
+  drawStrip(given, failed, step === null ? null : (steps[step]?.calls[0]?.at ?? null));
+  const nodes = [near(given, index - 1, "prev"), card(given, index, mine, marks, steps), near(given, index + 1, "next")];
+  requestAnimationFrame(() => settle(where, moment));
   return nodes;
 }
 
-// After the draw: a new turn opens at the top of the panel, ▶'s press puts the focus on the card, and the reply is measured.
-function settle(where: string) {
+// After the draw: a new turn opens at the top of the panel, a new step scrolls only as far as it needs to show it, ▶'s press puts the
+// focus on the card, and the reply is measured.
+function settle(where: string, moment: string) {
   const panel = document.getElementById("session-panel");
   if (!panel || !on) return;
   if (topOf !== where) {
     topOf = where;
     const scroller = panel.closest<HTMLElement>(".panel-body");
     if (scroller) scroller.scrollTop = 0;
-  }
+  } else if (shownStep !== moment) panel.querySelector('.tl-step[aria-current="step"]')?.scrollIntoView({ block: "nearest" });
+  shownStep = moment;
   if (focusCard) {
     focusCard = false;
     panel.querySelector<HTMLElement>(".tl-card")?.focus({ preventScroll: true });
@@ -283,7 +343,7 @@ function near(given: PanelInput, index: number, side: "prev" | "next"): HTMLElem
 
 // The turn's card: "Turn X of N · time" and a failure count, the title, the writer's lines, "You" when the prompt says more than the
 // title, and "Agent", the reply cut to 4 lines with Read all.
-function card(given: PanelInput, index: number, calls: SessionCall[], marks: TurnMark[]): HTMLElement {
+function card(given: PanelInput, index: number, calls: SessionCall[], marks: Mark[], steps: TurnStep[]): HTMLElement {
   const { session } = given;
   const turn = session.turns[index];
   const node = keyed(document.createElement("article"), `tl-card ${session.id}`);
@@ -318,8 +378,106 @@ function card(given: PanelInput, index: number, calls: SessionCall[], marks: Tur
     list.append(...talk);
     node.append(list);
   }
+  if (steps.length) node.append(didSection(given, index, calls, steps));
   if (marks.length) node.append(unseenWords(`Marked on the map: ${plural(marks.length, "part")}`));
   return node;
+}
+
+// "What it did": the turn's steps, each folded to its title and one line, the current one marked; a press on another step goes to it, a
+// press on the current one lists its calls or folds them. The current failed step shows its output's last lines.
+function didSection(given: PanelInput, index: number, calls: SessionCall[], steps: TurnStep[]): HTMLElement {
+  const { session } = given;
+  const box = keyed(text("section", "", "tl-did"), `tl-did ${session.id}`);
+  box.setAttribute("aria-labelledby", "tl-did-head");
+  const head = text("h4", "What it did ", "tl-did-head");
+  head.id = "tl-did-head";
+  head.append(text("span", stepsCount(steps.length, calls.length), "tl-did-count"));
+  const list = text("ol", "", "tl-steps");
+  list.append(...steps.map((step, k) => stepItem(given, index, step, k)));
+  box.append(head, list);
+  return box;
+}
+
+function stepItem(given: PanelInput, index: number, step: TurnStep, k: number): HTMLElement {
+  const { session } = given;
+  const current = on?.step === k;
+  const open = openSteps.has(`${session.id} ${index} ${step.key}`);
+  const item = keyed(text("li", "", `tl-step-item${current ? " on" : ""}${step.failed ? " failed" : ""}`), `tl-step-item ${session.id} ${index} ${step.key}`);
+  // Keyed by its turn and step; the press reads the step it shows now.
+  const button = keyed(pressable(text("button", "", "tl-step"), null, () => {
+    if (!on || !button.dataset.step) return;
+    const at = Number(button.dataset.step);
+    if (on.step !== at) return go(on.turn, at);
+    const key = `${on.session} ${on.turn} ${button.dataset.key}`;
+    if (!openSteps.delete(key)) openSteps.add(key);
+    input?.redraw();
+  }), `tl-step ${session.id} ${index} ${step.key}`);
+  button.dataset.step = String(k);
+  button.dataset.key = step.key;
+  button.setAttribute("aria-expanded", String(open));
+  if (current) button.setAttribute("aria-current", "step");
+  const title = text("span", step.title, "tl-step-title");
+  if (step.failed) {
+    const fail = text("span", "", "tl-fail");
+    fail.append(" ", glyphOnly("✗ "), "failed");
+    title.append(fail);
+  }
+  button.append(glyphOnly(open ? "▾" : "▸", "tl-caret"), title, ...(step.sub ? [Object.assign(text("span", step.sub, "tl-step-sub"), { translate: false })] : []), ...(step.calls.length > 1 ? [text("span", String(step.calls.length), "tl-step-n")] : []));
+  // The hint holds the step's whole line, which the button may cut.
+  item.append(hint(button, [step.sub, current ? (open ? "Fold this step's calls" : "List this step's calls") : "Go to this step"].filter(Boolean).join("\n")));
+  const failedCall = step.calls.filter((call) => call.failed).at(-1);
+  if (current && failedCall) item.append(outputBox(session.id, failedCall));
+  if (open) {
+    const calls = text("ol", "", "tl-calls");
+    calls.append(...step.calls.map((call) => callRow(session, call)));
+    item.append(calls);
+  }
+  return item;
+}
+
+// A call in an opened step: what it did, its file or command, the subagent that made it, ✗ when it failed.
+function callRow(session: Session, call: SessionCall): HTMLElement {
+  const verb = call.kind === "Edit" ? "Edited" : call.command ? "Ran" : call.kind === "Spawn" ? "Started" : call.file ? "Read" : call.tool;
+  const what = call.command ? commandLabel(call.command) : (relPath(call.file, session) ?? call.file ?? "");
+  const row = text("li", "", `tl-call${call.failed ? " failed" : ""}`);
+  row.append(text("span", verb, "tl-call-verb"), Object.assign(text("code", what, "tl-call-what"), { translate: false }));
+  const agent = call.agent === null ? null : (session.agents.find((one) => one.id === call.agent)?.name ?? "a subagent");
+  if (agent) row.append(text("span", agent, "tl-call-agent"));
+  if (call.failed) {
+    const fail = text("span", "", "tl-fail");
+    fail.append(glyphOnly("✗"), unseenWords("failed"));
+    row.append(fail);
+  }
+  return row;
+}
+
+// A failed call's output: its last 2 lines, and its kept lines (the last 40, `check_output`) one press away, the fold kept across draws;
+// "Output no longer kept" once its day's events were pruned.
+function outputBox(session: string, call: SessionCall): HTMLElement {
+  const key = `${session} ${call.agent ?? ""} ${call.call}`;
+  const box = keyed(text("div", "", "tl-out"), `tl-out ${key}`);
+  const got = outputOf(session, call);
+  const lines = (got?.tail ?? "").split("\n").filter((line) => line.trim());
+  if (got === undefined) box.append(text("p", "Reading its output…", "tl-out-note"));
+  else if (!lines.length) box.append(text("p", "Output no longer kept", "tl-out-note"));
+  else {
+    box.append(Object.assign(text("pre", lines.slice(-2).join("\n"), "tl-out-tail"), { translate: false }));
+    if (lines.length > 2) {
+      const fold = keyed(document.createElement("details"), `tl-out-full ${key}`);
+      fold.className = "tl-out-full";
+      fold.dataset.key = key;
+      fold.open = openOutputs.has(key);
+      // The listener of the first draw stays with the node a draw keeps: it reads the key from the node.
+      fold.addEventListener("toggle", () => {
+        const at = fold.dataset.key ?? "";
+        if (fold.open) openOutputs.add(at);
+        else openOutputs.delete(at);
+      });
+      fold.append(text("summary", `Kept output · ${plural(lines.length, "line")}`), Object.assign(text("pre", lines.join("\n"), "tl-out-all"), { translate: false }));
+      box.append(fold);
+    }
+  }
+  return box;
 }
 
 // The reply cut to 4 lines, faded at its foot, with Read all after it (not inside the faded part) once it runs past them.
@@ -345,14 +503,14 @@ function reply(id: string, index: number, said: string): HTMLElement {
 
 // ---- The banner and the strip
 
-function drawBanner(index: number, count: number) {
+function drawBanner(index: number, count: number, step: number | null, steps: number) {
   const bar = element("map-timeline-banner");
   bar.hidden = false;
   const badge = text("span", "Timeline", "tl-badge");
-  const where = keyed(text("span", `Turn ${index + 1} of ${count}`, "tl-banner-where"), "tl-banner-where");
+  const where = keyed(text("span", `Turn ${index + 1} of ${count}${step === null ? "" : ` · step ${step + 1} of ${steps}`}`, "tl-banner-where"), "tl-banner-where");
   where.setAttribute("role", "status");
   const keys = keyed(text("span", "", "tl-keys"), "tl-keys");
-  keys.append(text("kbd", "←"), text("kbd", "→"), unseenWords(" move between turns"));
+  keys.append(text("kbd", "←"), text("kbd", "→"), unseenWords(" move through the steps and turns"));
   const exit = keyed(pressable(text("button", "", "btn small tl-exit"), null, () => leaveTimeline()), "tl-exit");
   exit.append("Exit ", text("kbd", "Esc"));
   exit.setAttribute("aria-label", "Exit Timeline mode (Esc)");
@@ -360,8 +518,8 @@ function drawBanner(index: number, count: number) {
 }
 
 // The strip along the map's foot: a lane for the agent and up to 5 subagents, then "+N more", the turns on a clock with long idle gaps
-// folded, and the playhead at the current turn. A press on a turn goes to it.
-function drawStrip(given: PanelInput, failed: ReadonlySet<number>) {
+// folded, and the playhead at the current turn's middle, or at a step's start (`at`). A press on a turn goes to it.
+function drawStrip(given: PanelInput, failed: ReadonlySet<number>, at: number | null) {
   if (!on) return;
   const { session, now } = given;
   const strip = stripOf({ turns: session.turns, agents: session.agents, current: on.turn, now, failed });
@@ -404,7 +562,7 @@ function drawStrip(given: PanelInput, failed: ReadonlySet<number>) {
   // The playhead runs down the lanes, over them, taking no pointer.
   const play = text("i", "", "tl-play");
   play.setAttribute("aria-hidden", "true");
-  play.style.insetInlineStart = `${strip.at}%`;
+  play.style.insetInlineStart = `${at === null ? strip.at : strip.x(at)}%`;
   tracks.append(play);
   const axis = text("div", "", "tl-axis");
   axis.append(text("span", clock(strip.from, now), "tl-axis-from"), text("span", strip.live ? "now" : clock(strip.to, now), "tl-axis-to"));

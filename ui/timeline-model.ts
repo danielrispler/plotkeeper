@@ -3,6 +3,7 @@
 
 import { rowLine } from "./session-panel-model.js";
 import type { Session, SessionCall, Subagent, Turn } from "./types.js";
+import { plural } from "./words.js";
 
 /** The turn entering starts at: the first unseen one (`seen` counts those seen), else the latest; null with no turn. */
 export function entryTurn(count: number, seen: number): number | null {
@@ -38,21 +39,25 @@ export function relPath(file: string | null, where: Where): string | null {
 /** Turn `turn`'s calls in time order: its own agent's and its subagents' (a subagent's calls carry the turn that spawned it). */
 export const callsOf = (calls: SessionCall[], turn: number): SessionCall[] => calls.filter((call) => call.turn === turn).sort((a, b) => a.at - b.at);
 
-/** A part the turn touched: ✓, or ✗ (`failed`) when an edit on it failed. */
-export type TurnMark = { part: string; failed: boolean };
+/**
+ * A part's mark at the mode's moment. At a turn, each part it touched (`look` "turn"): ✓, or ✗ (`failed`) when an edit on it failed. At a
+ * step (ticket #1088), its part solid ("now", ✗ when the step failed), the turn's earlier edits dashed ("edited") and its earlier reads
+ * faint ("read"); `agents` names the subagents running on the part then, with no `look` on a part marked only for them.
+ */
+export type Mark = { part: string; look: "turn" | "now" | "edited" | "read" | null; failed: boolean; agents: string[] };
 
 /**
  * The map's marks for a turn: each part its changed files (`turn.files`) or its edits touched, in the order first met, ✗ where an edit on
  * the part failed. Reads, commands and files the map doesn't place mark nothing. `placed` is `map_place`'s answer, by repo-relative path.
  */
-export function turnMarks(where: Where, turn: Pick<Turn, "files">, calls: SessionCall[], placed: Record<string, string[]>): TurnMark[] {
+export function turnMarks(where: Where, turn: Pick<Turn, "files">, calls: SessionCall[], placed: Record<string, string[]>): Mark[] {
   const marks = new Map<string, boolean>();
   const touch = (path: string | null, failed: boolean) => {
     for (const part of path === null ? [] : (placed[path] ?? [])) marks.set(part, (marks.get(part) ?? false) || failed);
   };
   for (const file of turn.files?.files ?? []) touch(file.path, false);
   for (const call of calls) if (call.kind === "Edit") touch(relPath(call.file, where), call.failed);
-  return [...marks].map(([part, failed]) => ({ part, failed }));
+  return [...marks].map(([part, failed]) => ({ part, look: "turn", failed, agents: [] }));
 }
 
 // The strip (spec #1085, "The strip"): one lane for the agent and up to `LANES` subagents, then "+N more"; idle gaps over `GAP` fold.
@@ -170,4 +175,109 @@ export function pushed(state: Push | undefined, event: { dy: number; top: boolea
   const sum = (gap >= GESTURE || Math.sign(was.sum) !== by ? 0 : was.sum) + event.dy;
   if (Math.abs(sum) >= PUSH) return { state: { sum: 0, last: event.t, moved: event.t }, by };
   return { state: { sum, last: event.t, moved: null }, by: 0 };
+}
+
+// A command's lead that says nothing of what it does: `cd <dir> &&` or `cd <dir>;`, and `NAME=value` env prefixes, any number of each.
+const LEAD = /^\s*(cd\s+[^;&\n]+(&&|;)\s*|[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*/;
+// A heredoc's opening: `<<EOF`, `<<-'EOF'`, `<<"JS"`.
+const HEREDOC = /<<-?\s*['"]?\w+/;
+
+/** A command as one line (ticket #1088): its leading `cd … &&` and env prefixes dropped; a heredoc as "python3 script · 12 lines". */
+export function commandLabel(command: string | null): string {
+  const lines = (command ?? "").replace(LEAD, "").split("\n");
+  const first = lines[0] ?? "";
+  if (!HEREDOC.test(first)) return first;
+  // The script's lines, between the opening line and its terminator.
+  return `${first.split(/\s+/)[0] || "shell"} script · ${plural(Math.max(0, lines.length - 2), "line")}`;
+}
+
+/** A step of a turn (ticket #1088): its calls on one map part (`part`), else off the map, the commands, or one failed command. */
+export type TurnStep = { key: string; part: string | null; title: string; sub: string; calls: SessionCall[]; failed: boolean };
+
+// A step's group: a part's id, or one of these, which no part id starts with.
+const OUTSIDE = "~outside";
+const COMMANDS = "~commands";
+const FAILED = "~failed ";
+
+// A call's file as its step names it: relative to the repository, else as recorded.
+const shownPath = (call: SessionCall, where: Where) => relPath(call.file, where) ?? call.file;
+
+/** Several paths as one line: one by its path, several as "N files in <their common folder>/", or "N files" with none in common. */
+function filesLine(paths: string[]): string {
+  const unique = [...new Set(paths)];
+  if (unique.length <= 1) return unique[0] ?? "";
+  const folders = unique.map((path) => path.split("/").slice(0, -1));
+  const common: string[] = [];
+  for (let i = 0; folders.every((folder) => folder[i] !== undefined && folder[i] === folders[0]?.[i]); i++) common.push(folders[0]?.[i] ?? "");
+  const folder = common.join("/");
+  return folder ? `${unique.length} files in ${folder}/` : `${unique.length} files`;
+}
+
+// What a fileless call did, in a word or a line: a command's label, else its tool.
+const callLine = (call: SessionCall) => (call.command ? commandLabel(call.command) : call.tool);
+
+/**
+ * Turn's `calls` (time order) as steps by map part (spec #1085, "Steps by map part"): a call with a file the map places goes to its
+ * part's step, one with a file off the map to "Files outside the map", a fileless one to "Commands" ("Ran" for one), and a failed fileless
+ * one to a step of its own. Steps keep the order each first appeared. Reads and edits come from the call's kind: an Edit is an edit, any
+ * other call with a file a read. `placed` is `map_place`'s answer by repo-relative path, and `name` a part's name on the map.
+ */
+export function stepsOf(calls: SessionCall[], where: Where, placed: Record<string, string[]>, name: (part: string) => string): TurnStep[] {
+  const groups = new Map<string, SessionCall[]>();
+  for (const call of calls) {
+    const path = relPath(call.file, where);
+    const group = call.file ? ((path === null ? undefined : placed[path]?.[0]) ?? OUTSIDE) : call.failed ? `${FAILED}${call.call}` : COMMANDS;
+    groups.set(group, [...(groups.get(group) ?? []), call]);
+  }
+  return [...groups].map(([group, list]) => {
+    const failed = list.some((call) => call.failed);
+    const step = (part: string | null, title: string, sub: string): TurnStep => ({ key: group, part, title, sub, calls: list, failed });
+    if (group === COMMANDS) {
+      const words = [...new Set(list.map((call) => callLine(call).split(/\s+/)[0] ?? ""))].slice(0, 4).join(", ");
+      const one = list.length === 1 && list[0];
+      return step(null, one ? "Ran" : "Commands", one ? callLine(one) : `${plural(list.length, list.every((call) => call.command) ? "command" : "call")}: ${words}`);
+    }
+    const first = list[0];
+    if (group.startsWith(FAILED) && first) return step(null, first.command ? "Command" : first.tool, first.command ? commandLabel(first.command) : "");
+    const edits = list.filter((call) => call.kind === "Edit").length;
+    const reads = list.length - edits;
+    const counts = [reads ? `read ${reads}` : "", edits ? `edited ${edits}` : ""].filter(Boolean).join(", ");
+    const files = filesLine(list.map((call) => shownPath(call, where) ?? ""));
+    const sub = [counts, files].filter(Boolean).join(" · ");
+    return group === OUTSIDE ? step(null, "Files outside the map", sub) : step(group, name(group), sub);
+  });
+}
+
+/** "What it did"'s count: "1 call", "3 steps · 7 calls"; only the calls when each step is one call. */
+export const stepsCount = (steps: number, calls: number): string => (steps === calls ? plural(calls, "call") : `${plural(steps, "step")} · ${plural(calls, "call")}`);
+
+type StepAgent = Pick<Subagent, "id" | "name" | "started_at" | "ended_at">;
+
+/**
+ * The map's marks at step `at` of a turn's `steps` (spec #1085, "The map shows only this session's moment"): the step's part solid, ✗ when
+ * the step failed; the parts of the steps before it dashed where they were edited, faint where only read; and each subagent running when
+ * the step began named on the part of its latest placed file by then. `calls` are all the session's, `placed` is `map_place`'s answer.
+ */
+export function stepMarks(given: { where: Where; steps: TurnStep[]; at: number; calls: SessionCall[]; agents: StepAgent[]; placed: Record<string, string[]>; now: number }): Mark[] {
+  const { where, steps, at, calls, agents, placed, now } = given;
+  const step = steps[at];
+  const start = step?.calls[0]?.at;
+  if (!step || start === undefined) return [];
+  const marks = new Map<string, Mark>();
+  if (step.part !== null) marks.set(step.part, { part: step.part, look: "now", failed: step.failed, agents: [] });
+  for (const before of steps.slice(0, at))
+    if (before.part !== null) marks.set(before.part, { part: before.part, look: before.calls.some((call) => call.kind === "Edit") ? "edited" : "read", failed: false, agents: [] });
+  const partOf = (call: SessionCall) => {
+    const path = relPath(call.file, where);
+    return path === null ? undefined : placed[path]?.[0];
+  };
+  for (const agent of agents) {
+    if (agent.started_at > start || (agent.ended_at ?? now) < start) continue;
+    const part = calls.filter((call) => call.agent === agent.id && call.at <= start && partOf(call) !== undefined).sort((a, b) => a.at - b.at).map(partOf).at(-1);
+    if (part === undefined) continue;
+    const mark = marks.get(part) ?? { part, look: null, failed: false, agents: [] };
+    mark.agents.push(agent.name);
+    marks.set(part, mark);
+  }
+  return [...marks.values()];
 }

@@ -1,8 +1,9 @@
-// Timeline mode's rules (spec #1085, ticket #1087): the entry turn, the cleaned reply, the turn marks and the strip.
+// Timeline mode's rules (spec #1085, tickets #1087 and #1088): the entry turn, the cleaned reply, the turn marks, the strip, and a turn's steps:
+// their grouping by map part, their counts, their command labels and their marks.
 // Run: `npm test`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { callsOf, cleanReply, entryTurn, gapLabel, pushed, relPath, stripOf, turnMarks, turnTitle } from "../../dist/timeline-model.js";
+import { callsOf, cleanReply, commandLabel, entryTurn, stepMarks, stepsCount, stepsOf, gapLabel, pushed, relPath, stripOf, turnMarks, turnTitle } from "../../dist/timeline-model.js";
 
 /** @param {any[][]} table */
 const rows = (table) => table;
@@ -158,4 +159,94 @@ test("the wheel past an edge: a firm push of about 220 px moves one turn; small 
     ["a new gesture after a pause moves again", [...gesture(-60, 4, true, true), ...gesture(-60, 4, true, true, 1100)], [-1, -1]],
     ["a turn back mid-push starts the count again", [[-150, true, true, 0], [150, true, true, 16], [-150, true, true, 32]], []],
   ])) assert.deepEqual(run(events), want, name);
+});
+
+test("a command as one line: `cd … &&` and env prefixes go, a heredoc reads as its program's script and its lines", () => {
+  for (const [name, command, want] of rows([
+    ["plain", "cargo test -p core", "cargo test -p core"],
+    ["cd … && goes", "cd /w/repo/.claude/worktrees/x && npm run check", "npm run check"],
+    ["cd …; goes", "cd ui; npx tsc", "npx tsc"],
+    ["env prefixes go", "RUST_LOG=debug CARGO_TERM_COLOR=never cargo test", "cargo test"],
+    ["cd, then an env prefix", "cd /w && FOO=1 make", "make"],
+    ["a heredoc", "python3 - <<'EOF'\n" + "print(1)\n".repeat(12) + "EOF", "python3 script · 12 lines"],
+    ["a heredoc of one line, after cd", 'cd /w && node <<"JS"\nconsole.log(1)\nJS', "node script · 1 line"],
+    ["a multi-line command: its first line", "git commit -m one \\\n  -m two", "git commit -m one \\"],
+    ["a && inside stays", "cargo fmt && cargo test", "cargo fmt && cargo test"],
+    ["no command", null, ""],
+  ])) assert.equal(commandLabel(command), want, name);
+});
+
+// A turn's calls as steps by map part (variant B, spec #1085, "Steps by map part"): a part's calls are one step, files off the map another,
+// fileless commands another, and each failed fileless command a step of its own, in the order each first appeared.
+const NAMES = { core: "Core", ui: "Window" };
+const stepsPlaced = { "core/lib.rs": ["core"], "core/x.rs": ["core"], "core/sub/y.rs": ["core"], "ui/map.ts": ["ui"], "docs/d.md": [] };
+const steps = (calls) => stepsOf(calls, where, stepsPlaced, (part) => NAMES[part] ?? part).map((s) => `${s.title}${s.failed ? " ✗" : ""} | ${s.sub} | ${s.calls.map((c) => c.call).join(" ")}`);
+const read = (n, file, fields = {}) => call(n, { tool: "Read", kind: "Other", file: `/w/repo/${file}`, ...fields });
+const edit = (n, file, fields = {}) => call(n, { file: `/w/repo/${file}`, ...fields });
+const run = (n, command, fields = {}) => call(n, { tool: "Bash", kind: "Command", command, ...fields });
+
+test("a turn's steps by map part: reads and edits by kind, off-map files, commands, a failed command alone; in first-seen order", () => {
+  for (const [name, calls, want] of rows([
+    ["one read", [read(0, "core/lib.rs")], ["Core | read 1 · core/lib.rs | c0"]],
+    [
+      "a mix: a part's reads and edits, a part's files by their common folder, off-map files, commands, a failed command",
+      [read(0, "core/lib.rs"), edit(1, "core/lib.rs"), run(2, "cargo test -p core", { failed: true }), edit(3, "core/sub/y.rs"), read(4, "docs/d.md"), run(5, "git status"), edit(6, "ui/map.ts"), run(7, "cd /w && npm run lint"), call(8, { tool: "Read", kind: "Other", file: "/etc/hosts" })],
+      [
+        "Core | read 1, edited 2 · 2 files in core/ | c0 c1 c3",
+        "Command ✗ | cargo test -p core | c2",
+        "Files outside the map | read 2 · 2 files | c4 c8",
+        "Commands | 2 commands: git, npm | c5 c7",
+        "Window | edited 1 · ui/map.ts | c6",
+      ],
+    ],
+    ["edits only, the same file twice", [edit(0, "core/lib.rs"), edit(1, "core/lib.rs")], ["Core | edited 2 · core/lib.rs | c0 c1"]],
+    ["a failed edit stays in its part's step, which fails", [edit(0, "core/lib.rs", { failed: true }), read(1, "core/x.rs")], ["Core ✗ | read 1, edited 1 · 2 files in core/ | c0 c1"]],
+    ["one command: Ran, its label", [run(0, "cd /w && RUST_LOG=1 cargo test")], ["Ran | cargo test | c0"]],
+    ["two failed commands: two steps", [run(0, "cargo test", { failed: true }), run(1, "cargo test", { failed: true })], ["Command ✗ | cargo test | c0", "Command ✗ | cargo test | c1"]],
+    ["a fileless call that is no command: its tool", [call(0, { tool: "Agent", kind: "Spawn" }), run(1, "ls")], ["Commands | 2 calls: Agent, ls | c0 c1"]],
+    ["a failed fileless call that is no command: its tool", [call(0, { tool: "WebFetch", kind: "Other", failed: true })], ["WebFetch ✗ |  | c0"]],
+    ["an unplaced file in the repo is off the map", [edit(0, "new/z.rs")], ["Files outside the map | edited 1 · new/z.rs | c0"]],
+    ["a subagent's calls join the part's step", [read(0, "core/lib.rs", { agent: "a1" }), edit(1, "core/lib.rs")], ["Core | read 1, edited 1 · core/lib.rs | c0 c1"]],
+    ["no calls, no steps", [], []],
+  ])) assert.deepEqual(steps(calls), want, name);
+});
+
+test("\"What it did\" counts its steps and calls in plain words; a step per call says only the calls", () => {
+  for (const [steps, calls, want] of rows([
+    [1, 1, "1 call"],
+    [2, 2, "2 calls"],
+    [1, 4, "1 step · 4 calls"],
+    [3, 7, "3 steps · 7 calls"],
+    [0, 0, "0 calls"],
+  ])) assert.equal(stepsCount(steps, calls), want, `${steps} ${calls}`);
+});
+
+// A step's marks on the map: its part solid ("now", ✗ when the step failed), the parts of the turn's earlier steps dashed where they were
+// edited and faint where only read, and each subagent running at the step's start named on the part of its latest placed file.
+test("a step's marks: its part solid, earlier edits dashed, earlier reads faint, running subagents named on their parts", () => {
+  const marks = (calls, at, extra = {}) => {
+    const list = stepsOf(calls, where, stepsPlaced, (part) => part);
+    return stepMarks({ where, steps: list, at, calls: extra.all ?? calls, agents: extra.agents ?? [], placed: stepsPlaced, now: 5000 }).map((m) => `${m.part} ${m.look ?? "-"}${m.failed ? " ✗" : ""}${m.agents.length ? ` [${m.agents.join(", ")}]` : ""}`);
+  };
+  // Steps: core (read, edit), a failed command, ui (read), docs off the map.
+  const turn = [read(0, "core/lib.rs"), edit(1, "core/x.rs"), run(2, "cargo test", { failed: true }), read(3, "ui/map.ts"), edit(4, "docs/d.md")];
+  const worker = { id: "a1", name: "worker 1", started_at: 1000, ended_at: 1003 };
+  const helper = { id: "a2", name: "helper", started_at: 1000, ended_at: null };
+  for (const [name, calls, at, extra, want] of rows([
+    ["the first step: its part solid", turn, 0, {}, ["core now"]],
+    ["a fileless step: no solid part, earlier edits dashed", turn, 1, {}, ["core edited"]],
+    ["a part only read before: faint", [read(0, "ui/map.ts"), edit(1, "core/lib.rs")], 1, {}, ["core now", "ui read"]],
+    ["after a failed command, which marks nothing", turn, 2, {}, ["ui now", "core edited"]],
+    ["the last step, off the map: no solid part", turn, 3, {}, ["core edited", "ui read"]],
+    ["a failed edit's step: solid with ✗", [edit(0, "core/lib.rs", { failed: true })], 0, {}, ["core now ✗"]],
+    [
+      "a subagent running at the step's start: named on its latest placed file's part; one ended before, or with no placed file yet, is not",
+      [read(0, "core/lib.rs"), edit(5, "ui/map.ts")],
+      1,
+      { agents: [worker, helper, { id: "a3", name: "late", started_at: 4000, ended_at: null }], all: [read(0, "core/lib.rs"), edit(5, "ui/map.ts"), read(1, "ui/map.ts", { agent: "a2" }), read(2, "core/x.rs", { agent: "a2" }), run(3, "ls", { agent: "a2" }), edit(2, "ui/map.ts", { agent: "a1" }), read(6, "ui/map.ts", { agent: "a3" })] },
+      ["ui now", "core read [helper]"],
+    ],
+    ["a subagent on the step's own part", [edit(4, "core/lib.rs")], 0, { agents: [helper], all: [edit(4, "core/lib.rs"), read(2, "core/x.rs", { agent: "a2" })] }, ["core now [helper]"]],
+    ["a step past the end: nothing", turn, 9, {}, []],
+  ])) assert.deepEqual(marks(calls, at, extra), want, name);
 });

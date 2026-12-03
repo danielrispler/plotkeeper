@@ -1136,8 +1136,8 @@ button.tray-row { display: block; width: 100%; font: inherit; color: inherit; te
 /* A closed zone's rolled-up marks keep its stacked edge (#843). */
 .plate.zone.fog-thick { box-shadow: inset 0 0 0 var(--hair) var(--mist), var(--zone-stack), var(--shadow); }
 .plate.zone.broken { box-shadow: inset 0 0 0 var(--hair) var(--failed), var(--zone-stack), var(--shadow); }
-.plate.zone:is(.turn-lit, .plan-lit, .moment-lit) { box-shadow: inset 0 0 0 var(--hair) var(--ring-warm), 0 0 0 var(--sp-2) color-mix(in srgb, var(--ring-warm) 35%, transparent), var(--zone-stack), var(--shadow); }
-.plate.zone.broken:is(.turn-lit, .plan-lit, .moment-lit) { box-shadow: inset 0 0 0 var(--hair) var(--failed), 0 0 0 var(--sp-2) color-mix(in srgb, var(--ring-warm) 35%, transparent), var(--zone-stack), var(--shadow); }
+.plate.zone:is(.turn-lit, .plan-lit, .moment-lit, .moment-now) { box-shadow: inset 0 0 0 var(--hair) var(--ring-warm), 0 0 0 var(--sp-2) color-mix(in srgb, var(--ring-warm) 35%, transparent), var(--zone-stack), var(--shadow); }
+.plate.zone.broken:is(.turn-lit, .plan-lit, .moment-lit, .moment-now) { box-shadow: inset 0 0 0 var(--hair) var(--failed), 0 0 0 var(--sp-2) color-mix(in srgb, var(--ring-warm) 35%, transparent), var(--zone-stack), var(--shadow); }
 .plate.zone.open { box-shadow: inset 0 0 0 var(--hair) var(--ring-warm), var(--zone-stack), var(--shadow); }
 .plate-count { font-size: var(--size-xs); line-height: 1.3; color: var(--faint); }
 /* A zone's + and − (ticket #840): a small square of its own in the closed plate's or the open header's top right corner; a closed zone's
@@ -1815,8 +1815,8 @@ body[data-panel="pr"] .map-brief { margin-inline-start: max(0%, min(var(--inset)
 .map-world.briefing .actor.lit { color: var(--fg); }
 /* A story's turn, hovered or focused (#560): its parts take a brief's lit ring, outside a brief, with nothing dimmed; a broken part keeps
    its red edge inside the ring. */
-.plate:is(.turn-lit, .plan-lit, .moment-lit) { box-shadow: inset 0 0 0 var(--hair) var(--ring-warm), 0 0 0 var(--sp-2) color-mix(in srgb, var(--ring-warm) 35%, transparent), var(--shadow); }
-.plate.broken:is(.turn-lit, .plan-lit, .moment-lit) { box-shadow: inset 0 0 0 var(--hair) var(--failed), 0 0 0 var(--sp-2) color-mix(in srgb, var(--ring-warm) 35%, transparent), var(--shadow); }
+.plate:is(.turn-lit, .plan-lit, .moment-lit, .moment-now) { box-shadow: inset 0 0 0 var(--hair) var(--ring-warm), 0 0 0 var(--sp-2) color-mix(in srgb, var(--ring-warm) 35%, transparent), var(--shadow); }
+.plate.broken:is(.turn-lit, .plan-lit, .moment-lit, .moment-now) { box-shadow: inset 0 0 0 var(--hair) var(--failed), 0 0 0 var(--sp-2) color-mix(in srgb, var(--ring-warm) 35%, transparent), var(--shadow); }
 /* The plan's light (#900), in the brief's own light and no colour of its own: the current step's parts take the brief's ring (above) and
    the links between them its light; the plan's other parts a dashed cream outline, solid while their step's number is hovered. Every
    other plate's body dims to the brief's dim, its background under a veil of the map and its text and marks faded, while its chips (the
@@ -2016,3 +2016,36 @@ body.timeline-on .map-legend { display: none; }
 /* The turn's mark on a part it touched, in the plate's marks slot (the laws' marks are hidden in the mode): ✓, or ✗ in failed red. */
 .moment-mark { display: grid; place-items: center; min-inline-size: var(--sp-7); block-size: var(--sp-7); border-radius: var(--radius-pane); background: var(--raised); color: var(--fg); font-weight: 700; box-shadow: var(--float); }
 .moment-mark.failed { color: var(--failed); }
+/* A step's marks (#1088): its part takes the lit ring above (`moment-now`), and a failed step's ring is failed red; the parts the turn
+   edited before it a dashed ring, those it only read a faint one; a running subagent's name sits in the marks slot. */
+.plate.moment-now.moment-failed { box-shadow: inset 0 0 0 var(--hair) var(--failed), 0 0 0 var(--sp-2) color-mix(in srgb, var(--failed) 35%, transparent), var(--shadow); }
+.plate:is(.moment-edited, .moment-read) { outline: var(--mark) dashed var(--ring-warm); outline-offset: var(--halo); }
+.plate.moment-read { outline: var(--hair) solid color-mix(in srgb, var(--ring-warm) 45%, transparent); }
+.moment-agent { max-inline-size: 14em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 var(--sp-3); border-radius: var(--radius-pane); background: var(--raised); color: var(--muted); font-size: var(--size-xs); box-shadow: var(--float); }
+@media (forced-colors: active) { .plate:is(.moment-edited, .moment-now) { outline: var(--mark) solid Highlight; } .plate.moment-edited { outline-style: dashed; } }
+/* "What it did": the turn's steps, folded to a title and a line, the current one lit; an opened one lists its calls. */
+.tl-did { display: grid; gap: var(--sp-3); }
+.tl-did-head { margin: 0; font-size: var(--size-xs); font-weight: 400; color: var(--faint); }
+.tl-did-count { color: var(--faint); font-variant-numeric: tabular-nums; }
+.tl-steps, .tl-calls { margin: 0; padding: 0; list-style: none; display: grid; }
+.tl-steps { gap: var(--sp-1); }
+.btn.tl-step { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; column-gap: var(--sp-3); inline-size: 100%; padding: var(--sp-2) var(--sp-3); border-radius: var(--radius-small); text-align: start; color: var(--muted); }
+.btn.tl-step:hover { color: var(--fg); background: var(--hover); }
+.btn.tl-step[aria-current="step"] { color: var(--fg); background: var(--selected); box-shadow: inset var(--mark) 0 0 var(--fg); }
+.tl-caret { grid-row: 1 / span 2; color: var(--faint); }
+.tl-step-title { min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+.tl-step-sub { grid-column: 2; min-width: 0; font-size: var(--size-xs); color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tl-step-n { grid-column: 3; grid-row: 1; font-size: var(--size-xs); color: var(--faint); font-variant-numeric: tabular-nums; }
+.tl-calls { gap: var(--sp-1); padding: var(--sp-2) 0 var(--sp-2) var(--sp-7); font-size: var(--size-xs); }
+.tl-call { display: flex; align-items: baseline; gap: var(--sp-3); min-width: 0; }
+.tl-call-verb { flex: none; color: var(--faint); }
+.tl-call-what { min-width: 0; overflow-wrap: anywhere; font: var(--size-xs) var(--mono); }
+.tl-call-agent { flex: none; color: var(--faint); }
+.tl-out { display: grid; gap: var(--sp-2); margin: var(--sp-2) 0 var(--sp-2) var(--sp-7); }
+.tl-out-note { margin: 0; font-size: var(--size-xs); color: var(--faint); }
+:is(.tl-out-tail, .tl-out-all) { margin: 0; padding: var(--sp-2) var(--sp-3); border-radius: var(--radius-small); background: var(--hover); font: var(--size-xs) var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.tl-out-tail { box-shadow: inset var(--mark) 0 0 var(--failed); }
+.tl-out-full summary { cursor: pointer; font-size: var(--size-xs); color: var(--muted); }
+.tl-out-full summary:hover { color: var(--fg); }
+.tl-out-full[open] summary { margin-block-end: var(--sp-2); }
+.tl-out-all { max-block-size: 20lh; overflow: auto; }

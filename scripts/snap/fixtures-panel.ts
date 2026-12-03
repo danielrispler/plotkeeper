@@ -1796,6 +1796,10 @@ const panelTimeline = (s: Session, check: string, extra: Fixture = {}): Fixture 
         await wait(150);
       };
       const marks = () => [...document.querySelectorAll("#map .plate.moment-lit")].map((p) => p.dataset.id + (p.querySelector(".moment-mark")?.textContent ?? "")).sort().join();
+      // A step's marks: each marked plate's look, its ✗, and the subagents named on it.
+      const looks = () => [...document.querySelectorAll("#map .plate:is(.moment-now, .moment-edited, .moment-read, :has(.moment-agent))")].map((p) => p.dataset.id + " " + (["now", "edited", "read"].find((look) => p.classList.contains("moment-" + look)) ?? "-") + (p.querySelector(".moment-mark")?.textContent === "✗" ? " ✗" : "") + (p.querySelector(".moment-agent") ? " [" + p.querySelector(".moment-agent").textContent.replace("● Running here: ", "") + "]" : "")).sort().join();
+      const steps = () => [...panelNow().querySelectorAll(".tl-step")].map((b) => b.querySelector(".tl-step-title").textContent + " | " + (b.querySelector(".tl-step-sub")?.textContent ?? ""));
+      const current = () => panelNow().querySelector('.tl-step[aria-current="step"] .tl-step-title')?.textContent ?? null;
       ${check}
       // The focus leaves the mode's controls, whose hints would reach the bare map the shared check tests.
       document.activeElement?.blur();
@@ -1829,16 +1833,117 @@ export const panelTimelineEnter = (): Fixture =>
       if (document.getElementById("map-legend").checkVisibility()) log("snap:fail the legend shows");
       if (!document.activeElement?.matches(".tl-card")) log("snap:fail the focus is not on the card");`, {});
 
-/** ← → walk the turns: → → ← lands on turn 5, whose failed edit marks Core ✗; the banner and the strip follow. */
+/**
+ * ← → walk a turn, its steps, the next turn (#1088). Turn 4's "What it did" lists its two steps, "2 steps · 3 calls": Core (read 1,
+ * edited 1) and the failed command. → lights Core solid; → again goes to the failed command, with Core dashed as edited before it; → goes
+ * on to turn 5, whose failed edit marks Core ✗; ← comes back to turn 4's last step, and ← ← to the turn itself. The banner says the step.
+ */
 export const panelTimelineKeys = (): Fixture =>
   panelTimeline(panelSession({ seen: 3, seen_at_selection: 3 }), `
+      for (let i = 0; i < 20 && !steps().length; i++) await wait(50);
+      if (panelNow().querySelector(".tl-did-head")?.textContent !== "What it did 2 steps · 3 calls") log("snap:fail What it did says " + panelNow().querySelector(".tl-did-head")?.textContent);
+      if (steps().join("/") !== "Core | read 1, edited 1 · core/lib.rs/Command ✗ failed | cargo test -p core") log("snap:fail turn 4's steps: " + steps().join("/"));
+      if (current() !== null || looks()) log("snap:fail a step is current at the turn: " + current() + " " + looks());
       await key("ArrowRight");
+      if (bannerWhere() !== "Turn 4 of 9 · step 1 of 2" || current() !== "Core") log("snap:fail → goes to " + bannerWhere() + " " + current());
+      if (looks() !== "core now" || marks()) log("snap:fail step 1's marks: " + looks() + " / " + marks());
+      await key("ArrowRight");
+      if (bannerWhere() !== "Turn 4 of 9 · step 2 of 2" || current() !== "Command ✗ failed") log("snap:fail → → goes to " + bannerWhere() + " " + current());
+      if (looks() !== "core edited") log("snap:fail step 2's marks: " + looks());
+      await key("ArrowRight");
+      if (!where().startsWith("Turn 5 of 9 · ") || bannerWhere() !== "Turn 5 of 9") log("snap:fail → past the last step goes to " + where() + " / " + bannerWhere());
+      if (marks() !== "core✗" || looks()) log("snap:fail turn 5's marks: " + marks() + " / " + looks());
+      if (document.querySelector('#map-timeline .tl-seg[aria-current="step"]')?.dataset.turn !== "4") log("snap:fail the strip's current turn");
+      await key("ArrowLeft");
+      if (bannerWhere() !== "Turn 4 of 9 · step 2 of 2") log("snap:fail ← from turn 5 goes to " + bannerWhere());
+      await key("ArrowLeft");
+      await key("ArrowLeft");
+      if (bannerWhere() !== "Turn 4 of 9" || current() !== null || marks() !== "core✓,window✓") log("snap:fail ← ← goes to " + bannerWhere() + " " + current() + " " + marks());`);
+
+// A failed step's output: turn 4's failed test kept 5 lines; turn 5's failed edit's day was pruned.
+const testOutput = "running 12 tests\ntest parse::ok ... ok\ntest parse::nested ... FAILED\n\nfailures: parse::nested\ntest result: FAILED. 11 passed; 1 failed";
+const keptOutput = { __by: "call", values: { c3: { exit_code: 101, tail: testOutput }, c4: { exit_code: null, tail: "" } } };
+
+/**
+ * A failed step (#1088): turn 4's failed command, its step lit, shows the output's last 2 lines and "Kept output · 5 lines", whose press
+ * shows all 5; the fold stays open through a redraw (the step's calls listed and folded). Turn 5's failed edit, whose day was pruned, says
+ * "Output no longer kept", and its part is solid with ✗.
+ */
+export const panelTimelineFailedStep = (): Fixture =>
+  panelTimeline(panelSession({ seen: 3, seen_at_selection: 3 }), `
+      for (let i = 0; i < 20 && !steps().length; i++) await wait(50);
+      await key("ArrowRight");
+      if (panelNow().querySelector(".tl-out")) log("snap:fail a step that did not fail shows output");
+      await key("ArrowRight");
+      const out = () => panelNow().querySelector(".tl-step-item.on .tl-out");
+      for (let i = 0; i < 20 && !out()?.querySelector(".tl-out-tail"); i++) await wait(50);
+      if (out()?.querySelector(".tl-out-tail")?.textContent !== "failures: parse::nested\\ntest result: FAILED. 11 passed; 1 failed") log("snap:fail the last 2 lines: " + out()?.textContent);
+      const fold = () => out()?.querySelector(".tl-out-full");
+      if (fold()?.querySelector("summary")?.textContent !== "Kept output · 5 lines" || fold().open) log("snap:fail the kept output's fold: " + fold()?.textContent);
+      fold().querySelector("summary").click();
+      await wait(150);
+      if (!fold()?.open || fold().querySelector(".tl-out-all")?.textContent.split("\\n").length !== 5) log("snap:fail the kept output did not open whole");
+      // A redraw: the step's calls listed, then folded; the output's fold stays open.
+      panelNow().querySelector('.tl-step[aria-current="step"]').click();
+      await wait(150);
+      panelNow().querySelector('.tl-step[aria-current="step"]').click();
+      await wait(150);
+      if (!fold()?.open) log("snap:fail the kept output folded on a redraw");
+      checkAll("with a failed step's output open");
+      await key("ArrowRight");
+      await key("ArrowRight");
+      if (bannerWhere() !== "Turn 5 of 9 · step 1 of 1" || current() !== "Core ✗ failed") log("snap:fail turn 5's step: " + bannerWhere() + " " + current());
+      for (let i = 0; i < 20 && out()?.textContent === "Reading its output…"; i++) await wait(50);
+      if (out()?.textContent !== "Output no longer kept") log("snap:fail a pruned output says " + out()?.textContent);
+      if (looks() !== "core now ✗") log("snap:fail the failed step's marks: " + looks());`, { check_output: keptOutput });
+
+/**
+ * A step pressed open (#1088): a press on another step goes to it; a press on the current one lists its calls (Read and Edited
+ * core/lib.rs) and says so, and they stay listed when ← → leave the step and come back; a press again folds them.
+ */
+export const panelTimelineOpenStep = (): Fixture =>
+  panelTimeline(panelSession({ seen: 3, seen_at_selection: 3 }), `
+      for (let i = 0; i < 20 && !steps().length; i++) await wait(50);
+      const core = () => panelNow().querySelectorAll(".tl-step")[0];
+      const calls = () => [...panelNow().querySelectorAll(".tl-step-item:first-child .tl-call")].map((row) => row.textContent).join("/");
+      core().click();
+      await wait(150);
+      if (current() !== "Core" || core().getAttribute("aria-expanded") !== "false" || calls()) log("snap:fail a press on another step did not just go to it: " + current() + " " + calls());
+      if (bannerWhere() !== "Turn 4 of 9 · step 1 of 2") log("snap:fail the banner says " + bannerWhere());
+      core().click();
+      await wait(150);
+      if (core().getAttribute("aria-expanded") !== "true" || calls() !== "Readcore/lib.rs/Editedcore/lib.rs") log("snap:fail the step did not open: " + calls());
+      checkAll("with a step open");
       await key("ArrowRight");
       await key("ArrowLeft");
-      if (!where().startsWith("Turn 5 of 9 · ")) log("snap:fail the keys land on " + where());
-      if (bannerWhere() !== "Turn 5 of 9") log("snap:fail the banner says " + bannerWhere());
-      if (marks() !== "core✗") log("snap:fail turn 5's marks: " + marks());
-      if (document.querySelector('#map-timeline .tl-seg[aria-current="step"]')?.dataset.turn !== "4") log("snap:fail the strip's current turn");`);
+      if (calls() !== "Readcore/lib.rs/Editedcore/lib.rs") log("snap:fail the opened step folded on a redraw: " + calls());
+      core().click();
+      await wait(150);
+      if (core().getAttribute("aria-expanded") !== "false" || calls()) log("snap:fail the step did not fold: " + calls());`);
+
+/**
+ * A subagent running at a step (#1088): Worker, spawned by turn 4, read the map's window file before the turn's own calls, so its read is
+ * the turn's first step, Window. At Core's step, Worker still runs: Window is faint as read before, and named Worker on the map. Window's
+ * step, opened, names Worker beside its call.
+ */
+export const panelTimelineRunningAgent = (): Fixture => {
+  const worker = { ...subagent("w9", "Worker"), started_at: Date.now() - 52 * panelMin, ended_at: Date.now() - 49 * panelMin, status: "completed", turn: 3 };
+  const calls = [...timelineCalls(), { call: "w1", tool: "Read", kind: "Other" as const, file: "/w/plotkeeper/.claude/worktrees/p1/ui/map.ts", command: null, turn: 3, agent: "w9", at: Date.now() - 51.8 * panelMin, duration_ms: 400, failed: false }];
+  return panelTimeline(panelSession({ agents: [worker], seen: 3, seen_at_selection: 3 }), `
+      for (let i = 0; i < 20 && !steps().length; i++) await wait(50);
+      if (steps().map((step) => step.split(" | ")[0]).join() !== "Window,Core,Command ✗ failed") log("snap:fail the steps: " + steps());
+      await key("ArrowRight");
+      await key("ArrowRight");
+      if (current() !== "Core") log("snap:fail at " + current());
+      if (looks() !== "core now,window read [Worker]") log("snap:fail the step's marks: " + looks());
+      checkAll("with a subagent running");
+      // Window's step, opened, says whose call it was.
+      for (const _ of [0, 1]) {
+        panelNow().querySelectorAll(".tl-step")[0].click();
+        await wait(150);
+      }
+      if ([...panelNow().querySelectorAll(".tl-call-agent")].map((n) => n.textContent).join() !== "Worker") log("snap:fail the call's subagent: " + [...panelNow().querySelectorAll(".tl-call")].map((n) => n.textContent));`, { session_calls: calls });
+};
 
 /** A neighbour row's press goes to its turn, and so does a turn on the strip: at the last turn the row below says so and does nothing. */
 export const panelTimelineNeighbour = (): Fixture =>
