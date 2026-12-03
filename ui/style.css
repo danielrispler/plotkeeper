@@ -851,13 +851,6 @@ h1 { margin: 0 0 var(--sp-4); }
 .since-turn.live .since-n { color: var(--fg); }
 .since-h.made { font-style: italic; }
 .since-turn.open .since-h { -webkit-line-clamp: unset; line-clamp: none; }
-/* ▶ replay (#1026): ‹ 2/4 › ■ in the header, and the row being replayed in the selected row's fill with a mark at its start; forced colours,
-   which drop the mark's box-shadow, get an outline in the system's highlight. */
-.since-replayer { display: inline-flex; align-items: center; gap: var(--sp-1); }
-.replay-at { min-width: 4ch; color: var(--muted); font: var(--size-xs) var(--mono); font-variant-numeric: tabular-nums; text-align: center; }
-.since-turn.replayed { background: var(--selected); box-shadow: inset var(--mark) 0 0 var(--fg); }
-.since-turn.replayed :is(.since-n, .since-h) { color: var(--fg); }
-@media (forced-colors: active) { .since-turn.replayed { outline: var(--mark) solid Highlight; outline-offset: calc(-1 * var(--mark)); } }
 .since-fail { margin: 0; color: var(--fg); font-size: var(--size-xs); font-weight: 700; white-space: nowrap; }
 .since-step { margin: 0; padding: 0 var(--sp-3) var(--sp-2) calc(var(--sp-7) + 2 * var(--sp-3)); color: var(--muted); font-size: var(--size-small);
               white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -1143,8 +1136,8 @@ button.tray-row { display: block; width: 100%; font: inherit; color: inherit; te
 /* A closed zone's rolled-up marks keep its stacked edge (#843). */
 .plate.zone.fog-thick { box-shadow: inset 0 0 0 var(--hair) var(--mist), var(--zone-stack), var(--shadow); }
 .plate.zone.broken { box-shadow: inset 0 0 0 var(--hair) var(--failed), var(--zone-stack), var(--shadow); }
-.plate.zone:is(.turn-lit, .plan-lit) { box-shadow: inset 0 0 0 var(--hair) var(--ring-warm), 0 0 0 var(--sp-2) color-mix(in srgb, var(--ring-warm) 35%, transparent), var(--zone-stack), var(--shadow); }
-.plate.zone.broken:is(.turn-lit, .plan-lit) { box-shadow: inset 0 0 0 var(--hair) var(--failed), 0 0 0 var(--sp-2) color-mix(in srgb, var(--ring-warm) 35%, transparent), var(--zone-stack), var(--shadow); }
+.plate.zone:is(.turn-lit, .plan-lit, .moment-lit) { box-shadow: inset 0 0 0 var(--hair) var(--ring-warm), 0 0 0 var(--sp-2) color-mix(in srgb, var(--ring-warm) 35%, transparent), var(--zone-stack), var(--shadow); }
+.plate.zone.broken:is(.turn-lit, .plan-lit, .moment-lit) { box-shadow: inset 0 0 0 var(--hair) var(--failed), 0 0 0 var(--sp-2) color-mix(in srgb, var(--ring-warm) 35%, transparent), var(--zone-stack), var(--shadow); }
 .plate.zone.open { box-shadow: inset 0 0 0 var(--hair) var(--ring-warm), var(--zone-stack), var(--shadow); }
 .plate-count { font-size: var(--size-xs); line-height: 1.3; color: var(--faint); }
 /* A zone's + and − (ticket #840): a small square of its own in the closed plate's or the open header's top right corner; a closed zone's
@@ -1822,8 +1815,8 @@ body[data-panel="pr"] .map-brief { margin-inline-start: max(0%, min(var(--inset)
 .map-world.briefing .actor.lit { color: var(--fg); }
 /* A story's turn, hovered or focused (#560): its parts take a brief's lit ring, outside a brief, with nothing dimmed; a broken part keeps
    its red edge inside the ring. */
-.plate:is(.turn-lit, .plan-lit) { box-shadow: inset 0 0 0 var(--hair) var(--ring-warm), 0 0 0 var(--sp-2) color-mix(in srgb, var(--ring-warm) 35%, transparent), var(--shadow); }
-.plate.broken:is(.turn-lit, .plan-lit) { box-shadow: inset 0 0 0 var(--hair) var(--failed), 0 0 0 var(--sp-2) color-mix(in srgb, var(--ring-warm) 35%, transparent), var(--shadow); }
+.plate:is(.turn-lit, .plan-lit, .moment-lit) { box-shadow: inset 0 0 0 var(--hair) var(--ring-warm), 0 0 0 var(--sp-2) color-mix(in srgb, var(--ring-warm) 35%, transparent), var(--shadow); }
+.plate.broken:is(.turn-lit, .plan-lit, .moment-lit) { box-shadow: inset 0 0 0 var(--hair) var(--failed), 0 0 0 var(--sp-2) color-mix(in srgb, var(--ring-warm) 35%, transparent), var(--shadow); }
 /* The plan's light (#900), in the brief's own light and no colour of its own: the current step's parts take the brief's ring (above) and
    the links between them its light; the plan's other parts a dashed cream outline, solid while their step's number is hovered. Every
    other plate's body dims to the brief's dim, its background under a veil of the map and its text and marks faded, while its chips (the
@@ -1905,7 +1898,7 @@ body[data-panel="pr"] .map-brief { margin-inline-start: max(0%, min(var(--inset)
 .light-spark { fill: var(--brief-light); filter: drop-shadow(0 0 var(--sp-3) var(--brief-light)); }
 .brief-open .map-canvas { overflow: clip; }
 @media (prefers-reduced-motion: reduce) {
-  .map-panel, #map-sheet, #map-drawer, #map-runs { animation: none; transition: none; }
+  .map-panel, #map-sheet, #map-drawer, #map-runs, .timeline-strip { animation: none; transition: none; }
   .map-brief, .brief-cols, .map-world.glide, .brief-dots i { transition: none; }
   .plate.arrive, .plate.picked, .plate.wrong { animation: none; }
 }
@@ -1965,3 +1958,61 @@ body[data-panel="pr"] .map-brief { margin-inline-start: max(0%, min(var(--inset)
     .cut:hover:dir(rtl) > span, :is(button, a, summary, [tabindex]):focus-visible .cut:dir(rtl) > span { translate: calc(100% - var(--hair)); }
   }
 }
+
+/* Timeline mode (spec #1085, ticket #1087): one session's moment. The legend gives the map's foot to the strip; the banner sits over the
+   map's top in the band the left panel and the side area leave, the strip along its foot in the same band. Monochrome but for failed red. */
+body.timeline-on .map-legend { display: none; }
+.timeline-banner, .timeline-strip { position: absolute; inset-inline: calc(2 * var(--inset) + var(--panel-w)) var(--inset); z-index: var(--z-tray); }
+.map-stage:has(> .map-side:not([hidden])) :is(.timeline-banner, .timeline-strip) { inset-inline-end: calc(2 * var(--inset) + clamp(var(--map-sheet-min), var(--sheet-w, var(--map-sheet)), 50%)); }
+.timeline-banner[hidden], .timeline-strip[hidden] { display: none; }
+.timeline-banner { top: var(--inset); inline-size: fit-content; max-inline-size: calc(100% - 4 * var(--inset) - var(--panel-w)); margin-inline: auto; display: flex; align-items: center; gap: var(--sp-5);
+                   padding: var(--sp-2) var(--sp-2) var(--sp-2) var(--sp-4); border-radius: var(--radius-pane); background: var(--raised); box-shadow: var(--float); font-size: var(--size-small); white-space: nowrap; }
+.tl-badge { padding: 0 var(--sp-3); border-radius: var(--radius-small); background: var(--fg); color: var(--bg); font-size: var(--size-xs); font-weight: 700; }
+.tl-banner-where { font-variant-numeric: tabular-nums; }
+.tl-keys { display: inline-flex; gap: var(--sp-1); }
+:is(.tl-keys, .tl-exit) kbd { font: var(--size-xs) var(--mono); color: var(--faint); border: var(--hair) solid var(--line); border-radius: var(--radius-small); padding: 0 var(--sp-1); }
+.btn.tl-exit { display: inline-flex; align-items: center; gap: var(--sp-3); color: var(--fg); }
+.timeline-strip { bottom: var(--inset); padding: var(--sp-4) var(--sp-5); animation: glass-in var(--glass-in) var(--glass-ease); }
+.tl-lanes { display: grid; grid-template-columns: minmax(0, 8em) minmax(0, 1fr); column-gap: var(--sp-5); row-gap: var(--sp-2); }
+.tl-names, .tl-tracks { display: grid; grid-auto-rows: var(--sp-6); row-gap: var(--sp-2); align-content: start; min-width: 0; }
+.tl-tracks { position: relative; }
+.tl-lane-name { min-width: 0; align-self: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--size-xs); color: var(--faint); }
+.tl-more-lanes { align-self: center; font-size: var(--size-xs); color: var(--faint); }
+.tl-lane { position: relative; border-radius: var(--radius-small); background: var(--hover); }
+.btn.tl-seg { position: absolute; inset-block: 0; min-inline-size: var(--sp-2); padding: 0; border: 0; border-radius: var(--radius-small); background: var(--faint); opacity: .45; }
+.btn.tl-seg:hover:not(:disabled, [aria-disabled="true"]) { background: var(--fg); opacity: .8; }
+.btn.tl-seg.on { background: var(--fg); opacity: 1; }
+.btn.tl-seg.live { background-image: repeating-linear-gradient(90deg, transparent 0 var(--sp-2), var(--selected) var(--sp-2) var(--sp-4)); }
+.btn.tl-seg.failed { box-shadow: inset 0 calc(-1 * var(--mark)) 0 var(--failed); }
+.btn.tl-seg:focus-visible { opacity: 1; z-index: var(--z-raise); }
+.tl-gap { position: absolute; inset-block: 0; display: grid; place-items: center; overflow: hidden; font-size: var(--size-xs); color: var(--faint);
+          background: repeating-linear-gradient(135deg, transparent 0 var(--sp-2), var(--line) var(--sp-2) var(--sp-3)); }
+.tl-axis { grid-column: 2; display: flex; justify-content: space-between; font-size: var(--size-xs); color: var(--faint); font-variant-numeric: tabular-nums; }
+.tl-play { position: absolute; inset-block: calc(-1 * var(--sp-2)); inline-size: var(--mark); margin-inline-start: calc(-1 * var(--hair)); background: var(--fg); box-shadow: 0 0 0 var(--hair) var(--bg); pointer-events: none; z-index: var(--z-raise-2); }
+@media (forced-colors: active) { .btn.tl-seg.on, .tl-play { background: Highlight; } }
+/* The panel in the mode: the turn before, the card, the turn after. */
+.btn.tl-near { display: flex; align-items: baseline; gap: var(--sp-3); inline-size: 100%; min-width: 0; padding: var(--sp-3) var(--sp-5); color: var(--muted); text-align: start; }
+.btn.tl-near:hover:not(:disabled, [aria-disabled="true"]) { color: var(--fg); }
+.btn.tl-near[aria-disabled="true"] { justify-content: center; cursor: default; }
+.tl-near-end { font-size: var(--size-xs); color: var(--faint); }
+.tl-arrow, .tl-n { flex: none; color: var(--faint); font-variant-numeric: tabular-nums; }
+.tl-near-line { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tl-card { display: grid; gap: var(--sp-5); grid-template-columns: minmax(0, 1fr); margin: var(--sp-2) 0; padding: var(--sp-5) var(--sp-6); border-radius: var(--radius); box-shadow: inset 0 0 0 var(--hair) var(--line); }
+.tl-card-head { display: grid; gap: var(--sp-2); }
+.tl-where { margin: 0; font-size: var(--size-xs); color: var(--faint); font-variant-numeric: tabular-nums; }
+.tl-fail { color: var(--failed); font-weight: 700; }
+.tl-title { margin: 0; font-size: var(--size-large); line-height: 1.3; text-wrap: balance; overflow-wrap: anywhere; }
+.tl-body { margin: 0; padding-inline-start: var(--sp-6); display: grid; gap: var(--sp-2); color: var(--muted); }
+.tl-talk { margin: 0; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--sp-4) var(--sp-5); }
+.tl-talk dt { font-size: var(--size-xs); color: var(--faint); padding-block-start: var(--sp-1); }
+.tl-talk dd { margin: 0; min-width: 0; overflow-wrap: anywhere; line-height: 1.45; }
+.tl-you { color: var(--muted); white-space: pre-line; }
+.tl-said { display: grid; gap: var(--sp-2); justify-items: start; }
+.tl-said-text p { margin: 0 0 var(--sp-3); white-space: pre-line; }
+.tl-said-text p:last-child { margin: 0; }
+/* Cut to 4 lines, faded at the foot only when there is more; Read all sits after the faded text, never in it. */
+.tl-said-text:not(.open) { max-block-size: 4lh; overflow: clip; }
+.tl-said-text.long:not(.open) { mask-image: linear-gradient(to top, transparent, black 1.5lh); }
+/* The turn's mark on a part it touched, in the plate's marks slot (the laws' marks are hidden in the mode): ✓, or ✗ in failed red. */
+.moment-mark { display: grid; place-items: center; min-inline-size: var(--sp-7); block-size: var(--sp-7); border-radius: var(--radius-pane); background: var(--raised); color: var(--fg); font-weight: 700; box-shadow: var(--float); }
+.moment-mark.failed { color: var(--failed); }

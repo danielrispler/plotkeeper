@@ -253,7 +253,7 @@ The state of an agent session that finished its turn with nothing blocked on Dan
 _Avoid_: Done (the turn ended, not the task)
 
 **Unseen**:
-A your-turn agent session whose last ended turn Daniel has not seen; going idle keeps the mark. A turn is seen on an act of Daniel's, the **read point**'s: an answer, reaching **replay**'s last step, or about 5 seconds with the panel on screen in a focused window while he interacts with it; selecting the session is not one, and a window left open in an empty room does not count, nor does focus mode, a closed overlay or the skills browser over the rail. The row shows a filled dot and a bold name, and the strip the filled dot; "Mark unseen" in the rail's menu brings it back until he selects the session again. It is the cue for "finished, not seen", and it survives a restart.
+A your-turn agent session whose last ended turn Daniel has not seen; going idle keeps the mark. A turn is seen on an act of Daniel's, the **read point**'s: an answer, reaching **Timeline mode**'s last turn, or about 5 seconds with the panel on screen in a focused window while he interacts with it; selecting the session is not one, and a window left open in an empty room does not count, nor does focus mode, a closed overlay or the skills browser over the rail. The row shows a filled dot and a bold name, and the strip the filled dot; "Mark unseen" in the rail's menu brings it back until he selects the session again. It is the cue for "finished, not seen", and it survives a restart.
 _Avoid_: Unread, new, done until seen
 
 **Idle**:
@@ -316,7 +316,7 @@ One behaviour of a chaptered **PR brief**, the kind Daniel would name ("Fog", "B
 _Avoid_: Section, step (a step is one line of a chapter)
 
 **Read point**:
-How many of a session's turns Daniel has seen (spec #1019). The list's **Unseen** dot and the session panel's **Since you looked** both read it. It moves only on an act of his: an answer from the page (the dock's included), reaching **replay**'s last step, or about 5 seconds of the panel on screen in a focused window while he interacts with it; each moves it over the turns that have ended, in any state, never over one still running. Selecting a session, or a glance, never moves it. The panel's snapshot keeps the read point as it was when he selected the session, so what he is reading doesn't change under him.
+How many of a session's turns Daniel has seen (spec #1019). The list's **Unseen** dot and the session panel's **Since you looked** both read it. It moves only on an act of his: an answer from the page (the dock's included), reaching **Timeline mode**'s last turn, or about 5 seconds of the panel on screen in a focused window while he interacts with it; each moves it over the turns that have ended, in any state, never over one still running. Selecting a session, or a glance, never moves it. The panel's snapshot keeps the read point as it was when he selected the session, so what he is reading doesn't change under him.
 _Avoid_: Seen mark, last read
 
 **Behaviour line**:
@@ -372,12 +372,12 @@ The end of a **PR brief**'s last chapter: the files the PR changed that no chapt
 _Avoid_: Other changes, the rest of the diff
 
 **Since you looked**:
-The session panel's timeline (spec #1019), under the card: one row per turn after the **read point**, newest first, wake-ups folded under the turn they followed, each row's line the writer's headline, with "▸ N earlier turns" below. It replaces Context mode's count line. **Replay** steps the map through its rows. Not **Since you read**, which is a PR brief's.
+The session panel's timeline (spec #1019), under the card: one row per turn after the **read point**, newest first, wake-ups folded under the turn they followed, each row's line the writer's headline, with "▸ N earlier turns" below. It replaces Context mode's count line; its header's ▶ enters **Timeline mode**. Not **Since you read**, which is a PR brief's.
 _Avoid_: What's new (a PR brief's), unread
 
-**Replay**:
-The session panel's ▶ replay (spec #1019): it steps the map through the **Since you looked** rows that changed parts, oldest first, lighting each row's parts with the turn lighting, as `‹ 2/4 › ■` in the timeline's header; ← → step and Esc stops. Reaching its last step moves the **read point**, stopping earlier leaves it. It is hidden under 2 steps and on a session's first open, which has nothing unseen to replay.
-_Avoid_: Play (a **PR brief**'s chapters play, in the brief player)
+**Timeline mode**:
+The Map view's mode that shows one session at a moment of its past (spec #1085), entered from ▶ or History, left with Esc or Exit. The session panel shows the turn it is at as one card, the turn before and after as one row each; a banner says where it is, a strip along the map's foot lays the session's turns and subagents out on a clock, and the map shows only that moment, the turn's parts marked ✓ or ✗. Entering starts at the first unseen turn, else the latest; reaching the last turn moves the **read point**, earlier turns never do. It replaced Replay (#1087).
+_Avoid_: Replay, play (a **PR brief**'s chapters play, in the brief player), scrub (a past commit's map)
 
 **Since you read**:
 The short story of what a push changed since Daniel read a **PR brief** in full, written from the diff between the head he read and the new one. The PR panel lists it first, as What's new, before the full brief's chapters; reading it to its end carries his read over to the new head.

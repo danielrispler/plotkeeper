@@ -16,7 +16,9 @@
 //   `slots.sheet`, `slots.drawer`, `slots.runs`, shown by `syncSide`), the tray (`slots.tray`) and the banner (`slots.banner`).
 // - `onLinks(fn)`: runs each time the links' lines are drawn or the focus redraws its own (a draw, a drag, a plate pointed at), with
 //   their layer, so a light on lines (the plan's, #900) is put back on the new ones.
-// - `registerLayer(name, layer)`: Esc's layers, `badges` (#562), `drawer`, `popover` (#491), `brief`, `scrubbed`, `sheet`, `replay` (#1026) and `panel` (#385), peeled in that order; on the bare map Esc does nothing.
+// - `registerLayer(name, layer)`: Esc's layers, `badges` (#562), `drawer`, `popover` (#491), `brief`, `scrubbed`, `timeline` (#1087), `sheet` and `panel` (#385), peeled in that order; on the bare map Esc does nothing.
+// - `setTimelineView(on)`: Timeline mode (spec #1085) shows one session's moment, so the view drops what is not that session's: fog, law
+//   marks and a broken law's mark here, and, reading `view.timeline`, the tray, the runs and the other sessions' badges. Open zones stay open.
 // - `onCamera(fn)`: runs when the camera moves (a pan, a zoom, a reveal, or a brief borrowing it), so what floats over the map can close.
 // - The left panel (`panel.ts`, #385) floats over the map's left; `revealParts` pans the camera so the parts in focus clear it and the sheet.
 // - `MapState` (`types.ts`, `map.rs`) is the one payload; `currentMap()` gives the view as drawn.
@@ -46,6 +48,8 @@ export type MapView = {
   positions: Record<string, Point>;
   // The past commit this view shows read-only (no fog, no live agents, no CI), null when it shows now (ticket #313).
   scrub: Scrub | null;
+  // Timeline mode is on (spec #1085): the view shows one session's moment, with no fog, laws, tray, runs or other sessions.
+  timeline: boolean;
   // The Map diff drawn on today's map while a PR brief plays (#640), null when the map shows only now.
   diff: MapDiff | null;
   // Each part in a zone, by the zone's id (spec #834); a part in a closed zone is drawn as its zone, which holds its place in `positions`.
@@ -106,6 +110,8 @@ let view: MapView | null = null;
 let drawn = "";
 // The past commit shown instead of the default branch's map, in `project`; `openMap` of another project drops it.
 let scrub: Scrub | null = null;
+// Timeline mode is on (`setTimelineView`), read by each draw into `MapView.timeline`.
+let timeline = false;
 // The camera of `project`, made by the first draw of its map from its saved view; `openMap` of another project drops it.
 let rig: CameraRig | null = null;
 // The sheet's plate the camera last revealed, so a later draw does not pan Daniel's view back to it.
@@ -148,6 +154,13 @@ export const currentScrub = (): Scrub | null => scrub;
 /** Shows the map as of `to` read-only, or now again with null (the one setter of a scrub: `scrubTo` in `map-history.ts` calls it). */
 export function setScrub(to: Scrub | null) {
   scrub = to;
+  draw();
+}
+
+/** Timeline mode on or off (spec #1085, `timeline.ts`): the map drawn again with or without what is not the mode's session's moment. */
+export function setTimelineView(on: boolean) {
+  if (on === timeline) return;
+  timeline = on;
   draw();
 }
 
@@ -367,7 +380,7 @@ export function fitMap() {
 }
 
 /**
- * Esc in the Map view: the first open layer (a drawer, a brief, a scrubbed commit, the sheet, ▶ replay, the left panel); on the bare map, nothing.
+ * Esc in the Map view: the first open layer (a drawer, a brief, a scrubbed commit, Timeline mode, the sheet, the left panel); on the bare map, nothing.
  */
 export const mapEscape = () => void escapeMap(layers);
 
@@ -972,8 +985,8 @@ function placeAll(state: MapState, doc: LoadedMap, past: Scrub | null, shown: Ma
 function plateNode(part: Part, current: MapView, links: SVGElement, fit: () => void, nested?: Nested): HTMLElement {
   const { state, doc, scrub: past } = current;
   const tier = effectiveTier(part, state.user.tiers);
-  // Fog under Daniel's effective tier, as the server worked it out (`fog.rs`); a part not listed is clear.
-  const mist = past ? undefined : own(state.fog, part.id);
+  // Fog under Daniel's effective tier, as the server worked it out (`fog.rs`); a part not listed is clear. Timeline mode shows none.
+  const mist = past || current.timeline ? undefined : own(state.fog, part.id);
   // A Map diff's tag (#640): a class for the plate's outline and a word over its top edge.
   const tag = own(current.diff?.parts, part.id);
   const plate = text("div", "", `plate tier-${tier}${mist ? ` fog-${mist}` : ""}${tag ? ` d-${tag}` : ""}`);
@@ -981,7 +994,8 @@ function plateNode(part: Part, current: MapView, links: SVGElement, fit: () => v
   // The mark's id a Ratify row lights (#643), as a law's and a line's are.
   plate.dataset.mark = `part:${part.id}`;
   const [fog, marks, chips] = [text("div", "", "plate-fog"), text("div", "", "plate-marks"), text("div", "", "plate-chips")];
-  marks.append(...doc.laws.filter((law) => law.on === part.id).map((law) => {
+  // Timeline mode's marks take the slot: its laws are not the moment's.
+  marks.append(...(current.timeline ? [] : doc.laws).filter((law) => law.on === part.id).map((law) => {
     const node = lawMark(law, `plate-${part.id}-${law.id}`);
     node.dataset.mark = `law:${law.id}`;
     const lawTag = own(current.diff?.laws, law.id);
@@ -989,7 +1003,7 @@ function plateNode(part: Part, current: MapView, links: SVGElement, fit: () => v
     return node;
   }));
   // A test that backs a law failed on main: one coarse mark, never naming the law. Red, beside Needs you the only loud colour.
-  if (!past && brokenParts(state.ci).has(part.id)) {
+  if (!past && !current.timeline && brokenParts(state.ci).has(part.id)) {
     marks.append(brokenMark(part.id));
     plate.classList.add("broken");
   }
@@ -1018,7 +1032,7 @@ export const zoneParts = (current: MapView, zone: string): Part[] => current.doc
 function zoneNode(zone: Zone, current: MapView, links: SVGElement, fit: () => void): HTMLElement {
   const parts = zoneParts(current, zone.id);
   // Its parts' fog and broken laws roll up (#843): the thickest mist and one dot; none on a past commit's map.
-  const mists = current.scrub ? [] : parts.flatMap((part) => own(current.state.fog, part.id) ?? []);
+  const mists = current.scrub || current.timeline ? [] : parts.flatMap((part) => own(current.state.fog, part.id) ?? []);
   const mist = mists.includes("thick") ? "thick" : mists[0];
   // A Map diff's tag (spec #834), as a part's: a class for its outline and a word over its top edge.
   const tag = own(current.diff?.zones, zone.id);
@@ -1026,7 +1040,7 @@ function zoneNode(zone: Zone, current: MapView, links: SVGElement, fit: () => vo
   plate.dataset.id = zone.id;
   plate.dataset.mark = `zone:${zone.id}`;
   const [fog, marks, chips] = [text("div", "", "plate-fog"), text("div", "", "plate-marks"), text("div", "", "plate-chips")];
-  if (!current.scrub && parts.some((part) => brokenParts(current.state.ci).has(part.id))) {
+  if (!current.scrub && !current.timeline && parts.some((part) => brokenParts(current.state.ci).has(part.id))) {
     marks.append(brokenMark(zone.id));
     plate.classList.add("broken");
   }
@@ -1175,7 +1189,7 @@ function drawMap(body: HTMLElement, state: MapState, doc: LoadedMap, past: Scrub
   const links = svg("svg", { class: "map-links", "aria-hidden": "true" });
   world.append(links);
   const slots = { canvas, side: element("map-side"), notPlaced: element("map-not-placed"), tray: element("map-tray"), runs: element("map-runs"), sheet: element("map-sheet"), drawer: element("map-drawer"), banner: element("map-banner") };
-  const current: MapView = { project: state.project, state, doc, positions, scrub: past, diff: shown, zoneOf: of, open, inside, exact: new Set(needs.exact), slots };
+  const current: MapView = { project: state.project, state, doc, positions, scrub: past, timeline, diff: shown, zoneOf: of, open, inside, exact: new Set(needs.exact), slots };
 
   const fit = () => {
     const reach = Object.entries(positions).map(([id, at]) => ({ x: at.x + drawnSize(current, id).w / 2, y: at.y + drawnSize(current, id).h / 2 }));

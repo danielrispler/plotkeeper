@@ -160,6 +160,10 @@
         <section id="map-patch-review" class="map-patch-review glass" aria-label="Patch review" hidden></section>
         <!-- Ready for review (#336), over the map's foot on the left; hidden while the left panel is open (#666). -->
         <section id="map-tray" class="map-tray glass"></section>
+        <!-- Timeline mode (spec #1085): its banner over the map's top, between the left panel and the side area, and its strip along the map's
+             foot, over the legend's place; `timeline.ts` fills them while the mode is on. -->
+        <section id="map-timeline-banner" class="timeline-banner" aria-label="Timeline mode" hidden></section>
+        <section id="map-timeline" class="timeline-strip glass" aria-label="The session's turns on a clock" hidden></section>
         <!-- The left panel (#385): a session's story (the rail, moved in), History, a turn's diff (widened) or Settings, floating over the map
              in the part sheet's glass; `panel.ts` fills it. It never darkens the map. -->
         <section id="map-panel" class="map-panel glass" aria-label="Panel" hidden>

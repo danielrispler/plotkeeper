@@ -27,12 +27,13 @@ import { setCards, studio } from "./state.js";
 import { jump, jumpLabel } from "./jump.js";
 import { keysOf, titled } from "./keys.js";
 import { currentMap, nameIn } from "./map.js";
-import { holdTurn, lightTurn, revealTurn, turnLit } from "./map-agents.js";
+import { lightTurn, revealTurn, turnLit } from "./map-agents.js";
 import { OLD_TURN, oldTurn } from "./map-live.js";
 import { refreshHere } from "./map-sheet.js";
 import { watchSeen } from "./seen.js";
 import { turnCardOf } from "./session-panel-model.js";
-import { askPartLines, forgetPanel, panelElement, stopReplay, unfoldTurn } from "./session-panel.js";
+import { askPartLines, forgetPanel, panelElement, unfoldTurn } from "./session-panel.js";
+import { leaveTimeline, timelineOn } from "./timeline.js";
 import { stretches, tipStore, tipText } from "./tips.js";
 import {
   askKind,
@@ -265,7 +266,8 @@ function watchReading(session: Session | null) {
   reading?.stop();
   reading = null;
   if (id === null) return;
-  const active = () => document.body.dataset.panel === "story" && studio.selection?.session.id === id;
+  // Timeline mode moves the read point only on reaching its last turn (spec #1085): the watch waits while it is on.
+  const active = () => document.body.dataset.panel === "story" && studio.selection?.session.id === id && !timelineOn();
   const watch = { session: id, stop: () => {}, settled: false };
   const onSeen = () =>
     void invoke("see_session", { id })
@@ -911,8 +913,8 @@ export function drawFeed() {
   const context = own && hold.mode === "context";
   element("view").toggleAttribute("data-session-panel", context);
   const now = drawNow(session, latest, context);
-  // Replay lives in the panel: the panel gone (Decision mode, a subagent's view) stops it.
-  if (!context) stopReplay(false);
+  // Timeline mode lives in the panel: the panel gone (Decision mode, a subagent's view) leaves it.
+  if (!context) leaveTimeline(false);
   patch(element("context-slot"), context ? [panelOf(selected.session)] : []);
   patch(element("feed"), context ? [] : blocks.map((block, i) => turnElement(session, block, own && i === 0 && block.index !== null ? now : null)));
   unlightGone();
@@ -969,7 +971,6 @@ function panelOf(session: Session): HTMLElement {
     name: (part) => nameIn(currentMap(), part),
     lights: lightsTurn,
     reveal: revealTurn,
-    hold: holdTurn,
     select: (agent) => void select(session.id, agent),
     foot: brief ? [brief] : [],
     flash: flashed && flashed.session === session.id && flashed.until > Date.now() ? flashed.index : null,

@@ -91,10 +91,11 @@ test("a link runs from rim to rim, not centre to centre", () => {
 // panel: Esc closes the brief and leaves the panel, then a part sheet if one is open, then the panel.
 /** @type {[string, string[], string[]][]} */
 const escapes = [
-  ["the overlays (a micro-world, the pre-flight, the patch review), then a badge's list, the drawer, the brief, a scrubbed commit back to now, the sheet, ▶ replay, the left panel (#386, #394, #398, #399, #562, #1026)",
-    ["scrubbed", "drawer", "brief", "sheet", "panel", "replay", "pre-flight", "patch-review", "micro-world", "badges"],
-    ["micro-world", "pre-flight", "patch-review", "badges", "drawer", "brief", "scrubbed", "sheet", "replay", "panel"]],
-  ["▶ replay in the session panel: replay stops, then the panel closes (#1026)", ["replay", "panel"], ["replay", "panel"]],
+  ["the overlays (a micro-world, the pre-flight, the patch review), then a badge's list, the drawer, the brief, a scrubbed commit back to now, Timeline mode, the sheet, the left panel (#386, #394, #398, #399, #562, #1087)",
+    ["scrubbed", "drawer", "brief", "sheet", "panel", "timeline", "pre-flight", "patch-review", "micro-world", "badges"],
+    ["micro-world", "pre-flight", "patch-review", "badges", "drawer", "brief", "scrubbed", "timeline", "sheet", "panel"]],
+  ["Timeline mode from the session panel: the mode leaves, then the panel closes (#1087)", ["timeline", "panel"], ["timeline", "panel"]],
+  ["Timeline mode and a part sheet: the mode leaves before the sheet, as a scrub does (#1087)", ["timeline", "sheet", "panel"], ["timeline", "sheet", "panel"]],
   ["a chapter playing beside the PR panel: the brief, then the panel (#961)", ["brief", "panel"], ["brief", "panel"]],
   ["a chapter playing beside the PR panel and a part sheet: the brief, the sheet, then the panel (#961)", ["brief", "sheet", "panel"], ["brief", "sheet", "panel"]],
   ["its not-confirmed popover over a chapter beside the PR panel: the popover, the brief, then the panel (#961)", ["popover", "brief", "panel"], ["popover", "brief", "panel"]],
@@ -112,16 +113,16 @@ for (const [name, opened, order] of escapes) {
 }
 
 // Once overlays take the focus (spec #1035, Q14), Esc closes the open layer that holds it first, then follows `layerOrder`. A layer with no
-// box of its own to hold the focus (a badge's list, the brief's popover, a scrub, ▶ replay: the ones registered without `holdsFocus`) lives
+// box of its own to hold the focus (a badge's list, the brief's popover, a scrub, Timeline mode: the ones registered without `holdsFocus`) lives
 // in or comes from a layer that has one, so it is never passed over: open and earlier in the order, it still closes first.
 const focusBoxes = ["micro-world", "pre-flight", "patch-review", "drawer", "brief", "sheet", "panel"];
 /** @type {[string, string[], string | null, string[]][]} */
 const focusedEscapes = [
-  ["▶ replay, the focus in the session panel: replay stops, then the panel (#1026)", ["replay", "panel"], "panel", ["replay", "panel"]],
+  ["Timeline mode, the focus in the session panel: the mode leaves, then the panel (#1087)", ["timeline", "panel"], "panel", ["timeline", "panel"]],
   ["the brief's not-confirmed popover, the focus in the brief: the popover, then the brief", ["popover", "brief"], "brief", ["popover", "brief"]],
   ["a commit scrubbed from the sheet, the focus in the sheet: back to now, then the sheet", ["scrubbed", "sheet"], "sheet", ["scrubbed", "sheet"]],
   ["a badge's list, the focus in the drawer: the list, then the drawer", ["badges", "drawer"], "drawer", ["badges", "drawer"]],
-  ["▶ replay and a part sheet, the focus in the panel: replay, the panel, then the sheet", ["sheet", "replay", "panel"], "panel", ["replay", "panel", "sheet"]],
+  ["Timeline mode and a part sheet, the focus in the panel: the mode, the panel, then the sheet", ["sheet", "timeline", "panel"], "panel", ["timeline", "panel", "sheet"]],
   ["the focus in the left panel, a part sheet open: the panel, then the sheet", ["sheet", "panel"], "panel", ["panel", "sheet"]],
   ["the focus in the sheet, the drawer open: the sheet, then the drawer", ["drawer", "sheet"], "sheet", ["sheet", "drawer"]],
   ["the focus in a pre-flight, a sheet open: the order, the pre-flight first", ["pre-flight", "sheet"], "pre-flight", ["pre-flight", "sheet"]],
@@ -138,13 +139,13 @@ for (const [name, opened, focused, order] of focusedEscapes) {
   });
 }
 
-test("a project switch closes the PR brief and its popover, the pre-flight, the patch review, a micro-world and a badge's list, and leaves the other layers, ▶ replay among them", () => {
+test("a project switch closes the PR brief and its popover, the pre-flight, the patch review, a micro-world and a badge's list, and leaves the other layers, Timeline mode among them", () => {
   const open = Object.fromEntries(layerOrder.map((name) => [name, true]));
   const layers = Object.fromEntries(layerOrder.map((name) => [name, { open: () => open[name], close: () => {
     open[name] = false;
   } }]));
   switchProject(layers);
-  assert.deepEqual(open, { "micro-world": false, "pre-flight": false, "patch-review": false, badges: false, drawer: true, popover: false, brief: false, scrubbed: true, sheet: true, replay: true, panel: true });
+  assert.deepEqual(open, { "micro-world": false, "pre-flight": false, "patch-review": false, badges: false, drawer: true, popover: false, brief: false, scrubbed: true, timeline: true, sheet: true, panel: true });
 });
 
 // The left panel and the part's sheet (#385): what opens where.

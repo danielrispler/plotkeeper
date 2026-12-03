@@ -2,8 +2,9 @@
 
 import type { Fixture } from "./base.ts";
 import { briefOf, busyPlace, busySessions, mapFile, mapOpened, mapState, openBrief, pairFile, panelChecks, session, step, storySteps, subagent } from "./fixtures-shared.ts";
+import { zonesFile } from "./fixtures-map.ts";
 import { planWaiting } from "./rail-fixtures.ts";
-import type { BriefChapter, BriefView, Check, PrPanel, RatifyRow, ReadyPr, Round, Session, Turn } from "../../ui/types.ts";
+import type { BriefChapter, BriefView, Check, PrPanel, RatifyRow, ReadyPr, Round, Session, SessionCall, Turn } from "../../ui/types.ts";
 
 /** The part sheet with one law not yet ratified (#343): it says so, with Accept and Overturn. */
 export const mapSheetUnratified = (): Fixture =>
@@ -1750,49 +1751,10 @@ export const panelWhy = (): Fixture =>
     ask_anchor: "Turn 5's `cargo test` failed in a worktree that had no build of its own, so the worker moved how a check finds its target into the shell's runner.",
   });
 
-/**
- * ▶ replay at 2/4 (#1026): with turn 9 changing Hook too, four since rows changed parts (4, 5, 8 and 9). ▶ starts at the oldest, › steps to
- * turn 5's row, highlighted in place while the list keeps its newest-first order, and the map lights the parts its group changed, Core
- * and Shell; → and ← step through the window's keys, and the shot is at 2/4.
- */
-export const panelReplay = (): Fixture => {
-  const turns = panelTurns().map((t, i, all) => (i === all.length - 1 ? panelTurn(5, t.prompt, ["hook/src/main.rs"]) : t));
-  return sessionPanel(panelSession({ turns }), `
-      const start = panelNode.querySelector(".since-replay");
-      if (!start?.checkVisibility()) return log("snap:fail no ▶ with four steps");
-      start.click();
-      await wait(200);
-      if (texts(".replay-n").join() !== "1/4") log("snap:fail replay starts at " + texts(".replay-n"));
-      document.querySelector("#session-panel .replay-next").click();
-      await wait(200);
-      const key = (k) => window.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true }));
-      key("ArrowRight");
-      key("ArrowLeft");
-      await wait(200);
-      const panelNow = document.getElementById("session-panel");
-      const at = [...panelNow.querySelectorAll(".replay-n")].map((n) => n.textContent).join();
-      if (panelNow.querySelector(".replay-at")?.textContent !== "2/4Step 2 of 4") log("snap:fail the step's status says " + panelNow.querySelector(".replay-at")?.textContent);
-      if (at !== "2/4") log("snap:fail replay is at " + at);
-      const played = [...panelNow.querySelectorAll(".since-turn.replayed")].map((row) => row.dataset.turn).join();
-      if (played !== "4") log("snap:fail the played row is " + played);
-      if (panelNow.querySelector(".since-turn.replayed .since-line")?.getAttribute("aria-current") !== "step") log("snap:fail the played row is not the current step");
-      const order = [...panelNow.querySelectorAll(".since-turns:not(.earlier) .since-n")].map((n) => n.textContent).join();
-      if (order !== "9,8,5,4") log("snap:fail the rows moved: " + order);
-      const lit = [...document.querySelectorAll("#map .plate.turn-lit")].map((p) => p.dataset.id).sort().join();
-      if (lit !== "core,shell") log("snap:fail step 2 lights " + JSON.stringify(lit));
-      for (const name of ["replay-back", "replay-next", "replay-stop"]) if (!panelNow.querySelector("." + name)?.checkVisibility()) log("snap:fail no " + name);
-      if (panelNow.querySelector(".since-replay")) log("snap:fail ▶ shows while playing");
-      // The pressed › keeps the focus, and its "Next step" hint with it; with the turn card above (spec #1062) that hint reaches the
-      // bare map the shared check tests, so the focus leaves first.
-      document.activeElement?.blur();
-      await wait(200);`);
-};
-
-/** A session's first open (#1019, D2): no read point, so its last 5 turns show as Recent, with no ◆ and no ▶ replay: nothing is unseen. */
+/** A session's first open (#1019, D2): no read point, so its last 5 turns show as Recent, with no ◆: nothing is unseen. */
 export const panelFirstOpen = (): Fixture =>
   sessionPanel(panelSession({ seen: 0, seen_at_selection: 0 }), `
       if (panelNode.querySelector(".since-lead")?.textContent !== "Recent") log("snap:fail the first open's lead is " + panelNode.querySelector(".since-lead")?.textContent);
-      if (panelNode.querySelector(".since-replay")) log("snap:fail ▶ replay shows on a first open");
       if (panelNode.querySelector(".part-dot.new")) log("snap:fail ◆ shows on a first open");`);
 
 /** An agent with no turn trees (#1023): the timeline only, with no part rows, ◆, why? or Show on map. */
@@ -1803,3 +1765,161 @@ export const panelNoTrees = (): Fixture => {
       if (panelNode.querySelector(".card-parts, .card-part, .part-why, .part-dot, .card-show")) log("snap:fail an agent with no trees shows parts");
       if (texts(".since-lead").join() !== "Since you looked · 4") log("snap:fail the timeline's label: " + texts(".since-lead"));`);
 };
+
+// ---- Timeline mode (spec #1085, ticket #1087): ▶ in the session panel shows one turn at a time, the map showing only its moment.
+
+// #1019's session's ledger: turn 4 (index 3) read and edited Core and failed a test; turn 5 (index 4) failed an edit to Core.
+const timelineCalls = (): SessionCall[] => {
+  const tree = "/w/plotkeeper/.claude/worktrees/p1";
+  const call = (call: string, turn: number, minutes: number, fields: Partial<SessionCall>): SessionCall => ({ call, tool: "Edit", kind: "Edit", file: null, command: null, turn, agent: null, at: Date.now() - minutes * panelMin, duration_ms: 900, failed: false, ...fields });
+  return [
+    call("c1", 3, 51.5, { tool: "Read", kind: "Other", file: `${tree}/core/lib.rs` }),
+    call("c2", 3, 51, { file: `${tree}/core/lib.rs` }),
+    call("c3", 3, 50.5, { tool: "Bash", kind: "Command", command: "cargo test -p core", failed: true }),
+    call("c4", 4, 41, { file: `${tree}/core/lib.rs`, failed: true }),
+  ];
+};
+const timelineReply = "I drew the card: its purpose, its state and the parts the session touched.\n\n---\n\nThe rows sort by what changed since you looked, so the newest work leads, and the read point stays where it was until you act.\n\n…\n\nThe card stays still on hover: nothing is inserted, only tinted.\n\nNext I would test a session with no turn trees, and one whose read point is past its turns after a clear.";
+// The panel over the map, `s` selected, ▶ pressed; `check` runs once the mode drew. `where` reads the card's "Turn X of N", `marks` the
+// parts marked on the map with their ✓ or ✗.
+const panelTimeline = (s: Session, check: string, extra: Fixture = {}): Fixture =>
+  sessionPanel(s, `
+      const enter = panelNode.querySelector(".since-timeline");
+      if (!enter?.checkVisibility()) return log("snap:fail no ▶ timeline");
+      enter.click();
+      await wait(400);
+      const panelNow = () => document.getElementById("session-panel");
+      const where = () => panelNow()?.querySelector(".tl-where")?.textContent ?? "";
+      const bannerWhere = () => document.querySelector("#map-timeline-banner .tl-banner-where")?.textContent ?? "";
+      const key = async (k) => {
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true }));
+        await wait(150);
+      };
+      const marks = () => [...document.querySelectorAll("#map .plate.moment-lit")].map((p) => p.dataset.id + (p.querySelector(".moment-mark")?.textContent ?? "")).sort().join();
+      ${check}
+      // The focus leaves the mode's controls, whose hints would reach the bare map the shared check tests.
+      document.activeElement?.blur();
+      await wait(200);`, { session_calls: timelineCalls(), turn_reply: timelineReply, budget: 9000, ...extra });
+
+/**
+ * ▶ enters at the first unseen turn, turn 4 of 9: the panel shows its card alone, "Turn 4 of 9 · time · ✗ 1 failed", the writer's
+ * headline and lines, what Daniel asked, and the agent's reply cut to 4 lines; turn 3 above it and turn 5 below. The banner says where
+ * he is, the strip lays the turns and the subagent out along the map's foot, and the map shows only the moment: Core and Window marked
+ * ✓, with no other session's badge, no fog, no law marks, no tray and no legend. The focus is on the card.
+ */
+export const panelTimelineEnter = (): Fixture =>
+  panelTimeline(panelSession({ seen: 3, seen_at_selection: 3 }), `
+      if (!where().startsWith("Turn 4 of 9 · ") || !where().endsWith(" · ✗ 1 failed")) log("snap:fail the card says " + where());
+      if (panelNow().querySelector(".tl-title")?.textContent !== "Drew the card: its purpose, its state and the parts it touched.") log("snap:fail the title: " + panelNow().querySelector(".tl-title")?.textContent);
+      if ([...panelNow().querySelectorAll(".tl-body li")].map((li) => li.textContent).join("|") !== "The rows sort by what changed since you looked.|the card stays still on hover.") log("snap:fail the writer's lines: " + [...panelNow().querySelectorAll(".tl-body li")].map((li) => li.textContent).join("|"));
+      if (panelNow().querySelector(".tl-you")?.textContent !== "Draw the card") log("snap:fail You: " + panelNow().querySelector(".tl-you")?.textContent);
+      if (panelNow().querySelector(".since-turns, .session-card, .turn-card")) log("snap:fail the panel shows more than the turn");
+      const near = (side) => panelNow().querySelector(".tl-near." + side)?.textContent;
+      if (near("prev") !== "↑3Move the read point to the page" || near("next") !== "↓5Fix the failing parser test") log("snap:fail the neighbour rows: " + near("prev") + " / " + near("next"));
+      if (!document.getElementById("map-timeline-banner")?.checkVisibility() || bannerWhere() !== "Turn 4 of 9") log("snap:fail the banner says " + bannerWhere());
+      const strip = document.getElementById("map-timeline");
+      if (!strip?.checkVisibility()) log("snap:fail no strip");
+      if ([...strip.querySelectorAll(".tl-lane-name")].map((n) => n.textContent).join() !== "Agent,Fix the parser") log("snap:fail the strip's lanes");
+      if (strip.querySelector('.tl-seg[aria-current="step"]')?.dataset.turn !== "3") log("snap:fail the strip's current turn");
+      if (marks() !== "core✓,window✓") log("snap:fail the turn's marks: " + marks());
+      if (document.querySelector("#map .session-badge, #map .spot-chip")) log("snap:fail another session shows");
+      if (document.querySelector("#map .plate[class*=fog-]")) log("snap:fail fog shows");
+      if (document.querySelector("#map .plate .law-mark")) log("snap:fail law marks show");
+      if (document.getElementById("map-tray").childElementCount) log("snap:fail the tray shows");
+      if (document.getElementById("map-legend").checkVisibility()) log("snap:fail the legend shows");
+      if (!document.activeElement?.matches(".tl-card")) log("snap:fail the focus is not on the card");`, {});
+
+/** ← → walk the turns: → → ← lands on turn 5, whose failed edit marks Core ✗; the banner and the strip follow. */
+export const panelTimelineKeys = (): Fixture =>
+  panelTimeline(panelSession({ seen: 3, seen_at_selection: 3 }), `
+      await key("ArrowRight");
+      await key("ArrowRight");
+      await key("ArrowLeft");
+      if (!where().startsWith("Turn 5 of 9 · ")) log("snap:fail the keys land on " + where());
+      if (bannerWhere() !== "Turn 5 of 9") log("snap:fail the banner says " + bannerWhere());
+      if (marks() !== "core✗") log("snap:fail turn 5's marks: " + marks());
+      if (document.querySelector('#map-timeline .tl-seg[aria-current="step"]')?.dataset.turn !== "4") log("snap:fail the strip's current turn");`);
+
+/** A neighbour row's press goes to its turn, and so does a turn on the strip: at the last turn the row below says so and does nothing. */
+export const panelTimelineNeighbour = (): Fixture =>
+  panelTimeline(panelSession({ seen: 3, seen_at_selection: 3 }), `
+      panelNow().querySelector(".tl-near.next").click();
+      await wait(150);
+      if (!where().startsWith("Turn 5 of 9 · ")) log("snap:fail ↓ went to " + where());
+      panelNow().querySelector(".tl-near.prev").click();
+      await wait(150);
+      panelNow().querySelector(".tl-near.prev").click();
+      await wait(150);
+      if (!where().startsWith("Turn 3 of 9 · ")) log("snap:fail ↑ ↑ went to " + where());
+      document.querySelector('#map-timeline .tl-seg[data-turn="8"]').click();
+      await wait(150);
+      if (!where().startsWith("Turn 9 of 9 · ")) log("snap:fail the strip's last turn went to " + where());
+      const next = panelNow().querySelector(".tl-near.next");
+      if (next?.getAttribute("aria-disabled") !== "true" || next.textContent !== "Latest turn") log("snap:fail the row after the last turn: " + next?.textContent);
+      next.click();
+      await wait(150);
+      if (!where().startsWith("Turn 9 of 9 · ")) log("snap:fail the last row moved to " + where());`);
+
+/**
+ * Esc leaves the mode and the map comes back as it was: Engine, opened by Daniel, stays open throughout; fog, law marks, the tray, the other
+ * sessions' badges and the legend return; the panel shows its card and rows again with the focus on ▶.
+ */
+export const panelTimelineEsc = (): Fixture => {
+  const base = mapState();
+  return panelTimeline(panelSession({ seen: 3, seen_at_selection: 3 }), `
+      const open = () => Boolean(document.querySelector('#map .zone-frame[data-id="engine"]'));
+      if (!open()) log("snap:fail Engine closed in the mode");
+      await __snapKey("Escape");
+      await wait(300);
+      if (!open()) log("snap:fail Engine closed after the mode");
+      if (document.getElementById("map-timeline-banner")?.checkVisibility() || document.getElementById("map-timeline")?.checkVisibility()) log("snap:fail the banner or the strip stayed");
+      if (marks()) log("snap:fail marks stayed: " + marks());
+      if (!panelNow()?.querySelector(".since-turns") || panelNow().querySelector(".tl-card")) log("snap:fail the panel did not come back");
+      if (!document.activeElement?.matches(".since-timeline")) log("snap:fail the focus is not on ▶");
+      if (!document.querySelector("#map .plate[class*=fog-]")) log("snap:fail the fog did not come back");
+      if (!document.querySelector("#map .plate .law-mark")) log("snap:fail the law marks did not come back");
+      if (!document.getElementById("map-tray").childElementCount) log("snap:fail the tray did not come back");
+      if (!document.querySelector("#map .session-badge, #map .spot-chip")) log("snap:fail the sessions did not come back");
+      if (!document.getElementById("map-legend").checkVisibility()) log("snap:fail the legend did not come back");
+      if (!document.getElementById("map-panel").checkVisibility()) log("snap:fail Esc closed the panel too");`, {
+    map_state: mapState({ source: zonesFile(), fog: { hook: "thin" }, user: { ...base.user, open: ["engine"] }, ready: [{ number: 334, title: "PR briefs on the map", head: "b".repeat(40), brief: { stale: false, writing: false, chapters: ["PR briefs on the map"], quiet: false } }] }),
+    realKeys: true,
+  });
+};
+
+/** An agent with no ledger and no turn trees gets its turns only: the card and the strip, with no failure count and no marks. */
+export const panelTimelineNoLedger = (): Fixture => {
+  const agy = { ...panelSession().capabilities, agent: "agy", turn_trees: false };
+  const turns = panelTurns().map((t) => ({ ...t, files: null }));
+  return panelTimeline(panelSession({ capabilities: agy, turns, seen: 3, seen_at_selection: 3 }), `
+      if (!where().startsWith("Turn 4 of 9 · ") || where().includes("failed")) log("snap:fail the card says " + where());
+      if (!document.getElementById("map-timeline")?.querySelector(".tl-seg")) log("snap:fail no turns on the strip");
+      if (marks()) log("snap:fail marks with no ledger: " + marks());`, { session_calls: [] });
+};
+
+/** A session with 30 subagents: the strip has the agent's lane and the last 5 subagents', then "+25 more". */
+export const panelTimelineSubagents = (): Fixture => {
+  const agents = Array.from({ length: 30 }, (_, i) => ({ ...subagent(`w${i}`, `Worker ${i + 1}`), started_at: Date.now() - (60 - i) * panelMin, ended_at: Date.now() - (58 - i) * panelMin, status: "completed", turn: 3 }));
+  return panelTimeline(panelSession({ agents, seen: 3, seen_at_selection: 3 }), `
+      const strip = document.getElementById("map-timeline");
+      const names = [...strip.querySelectorAll(".tl-lane-name")].map((n) => n.textContent).join();
+      if (names !== "Agent,Worker 26,Worker 27,Worker 28,Worker 29,Worker 30") log("snap:fail the lanes: " + names);
+      if (strip.querySelector(".tl-more-lanes")?.textContent !== "+25 more") log("snap:fail the rest: " + strip.querySelector(".tl-more-lanes")?.textContent);`);
+};
+
+/** The agent's reply, cleaned of its rule and its lone ellipsis, cut to 4 lines with Read all; Read all shows it whole, then Show less. */
+export const panelTimelineReadAll = (): Fixture =>
+  panelTimeline(panelSession({ seen: 3, seen_at_selection: 3 }), `
+      const said = () => panelNow().querySelector(".tl-said-text");
+      const more = () => panelNow().querySelector(".tl-more");
+      // Read all comes once the reply arrived and was measured.
+      for (let i = 0; i < 20 && !more(); i++) await wait(50);
+      if (!said() || said().textContent.includes("---") || [...said().querySelectorAll("p")].some((p) => p.textContent.trim() === "…")) log("snap:fail the reply is not clean: " + said()?.textContent);
+      if (!more()?.checkVisibility() || more().textContent !== "Read all") return log("snap:fail no Read all");
+      if (said().scrollHeight <= said().clientHeight) log("snap:fail the reply is not cut");
+      const lines = said().clientHeight / parseFloat(getComputedStyle(said().querySelector("p")).lineHeight);
+      if (Math.round(lines) !== 4) log("snap:fail the reply shows " + lines + " lines");
+      more().click();
+      await wait(300);
+      if (more()?.textContent !== "Show less" || more().getAttribute("aria-expanded") !== "true") log("snap:fail Read all did not open: " + more()?.textContent);
+      if (said().scrollHeight > said().clientHeight + 1) log("snap:fail the reply is still cut");`);

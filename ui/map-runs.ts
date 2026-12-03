@@ -188,8 +188,8 @@ const acts: RunActs = {
 };
 
 function paint(view: MapView) {
-  // A past commit's map is read-only and shows no runs.
-  paintRuns(view.slots.runs, view.scrub ? null : view.state.runs, acts, copied, closed);
+  // A past commit's map is read-only and shows no runs; Timeline mode shows only its session's moment (#1087).
+  paintRuns(view.slots.runs, view.scrub || view.timeline ? null : view.state.runs, acts, copied, closed);
   syncSide(view.slots);
 }
 

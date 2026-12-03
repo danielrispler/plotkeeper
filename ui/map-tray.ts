@@ -48,7 +48,7 @@ let watching: (() => void)[] = [];
 function paint(view: MapView) {
   watching.forEach((stop) => stop());
   watching = [];
-  const rows = view.scrub ? [] : trayRows(view.state.ready ?? [], briefsWritten());
+  const rows = view.scrub || view.timeline ? [] : trayRows(view.state.ready ?? [], briefsWritten());
   view.slots.tray.replaceChildren(
     ...(rows.length
       ? [
