@@ -5,8 +5,8 @@
 // passed on shows that warning under its note in every state (#774).
 
 import { confirmed, drawWithStatus, failure, hint, invoke, pressable, promptBox, sayAction, text, type Confirm } from "./dom.js";
-import { onDraw, reloadMap, syncSide, type MapView } from "./map.js";
-import { costLine, spentLine } from "./run-cost.js";
+import { currentMap, onDraw, reloadMap, syncSide, type MapView } from "./map.js";
+import { costHover, spentLine } from "./run-cost.js";
 import { copyOverturn, overturnReport } from "./ratify.js";
 import type { Figure, RunView, Runs } from "./types.js";
 
@@ -24,6 +24,8 @@ export type RunActs = {
   resume: () => void;
   copy: (prompt: string) => Promise<"copied" | "manual">;
   noted?: (note: CopyNote) => void;
+  /** The area's ×: dismisses the ended runs and hides the area until a run it did not show arrives. Gets every row shown. */
+  close?: (rows: RunRow[]) => void;
 };
 // The question before a running run's Cancel: a queued run made nothing yet and an ended one was cleaned up, so they leave at once.
 const cancelRunning: Confirm = { heading: "Cancel this run?", lost: "The run stops, and its worktree and the changes it made there are removed.", verb: "Cancel run" };
@@ -113,17 +115,36 @@ function rowNode(row: RunRow, act: RunActs, note: CopyNote | null): HTMLElement 
 // What the runs area's status region says, and its indicator shows: the pause, if any (#465).
 const pauseWords = (runs: Runs | null | undefined) => (runs?.paused == null ? "" : `Background runs are paused. ${runs.paused}.`);
 
+/** The 7-day total as a quiet "7-day cost" in the title's line, its figure in the hover: there to look up, not pushed at Daniel. */
+function totalHint(total: Figure | null | undefined): HTMLElement | null {
+  if (!total) return null;
+  const node = text("span", "7-day cost", "run-cost runs-total");
+  node.setAttribute("tabindex", "0");
+  return hint(node, `Last 7 days, all projects: ${total.text}. ${costHover(total)}`);
+}
+
 /**
- * What the runs area holds: nothing with no run and no pause; else its title, the pause's one indicator with Resume, and a row per run.
- * `note` is what the last copy left, drawn under its run's row.
+ * What the runs area holds: nothing with no run and no pause, whatever the 7-day total, and nothing after its × while every run was shown
+ * before it (`closed`); else its head (title, the total's hint, the ×), the pause's one indicator with Resume, and a row per run. `note`
+ * is what the last copy left, drawn under its run's row.
  */
-export function runsNodes(runs: Runs | null | undefined, act: RunActs, note: CopyNote | null = null): HTMLElement[] {
+export function runsNodes(runs: Runs | null | undefined, act: RunActs, note: CopyNote | null = null, closed: ReadonlySet<string> = new Set()): HTMLElement[] {
   const rows = runRows(runs);
   const paused = runs?.paused ?? null;
-  const total = costLine(runs?.total, "Last 7 days, all projects:", "runs-total");
-  if (!rows.length && paused === null && !total) return [];
-  const nodes: HTMLElement[] = [text("h3", "Background runs", "side-title")];
-  if (total) nodes.push(total);
+  if (paused === null && rows.every((row) => closed.has(row.id))) return [];
+  const head = text("div", "", "runs-head");
+  head.append(text("h3", "Background runs", "side-title"));
+  const total = totalHint(runs?.total);
+  if (total) head.append(total);
+  // The × leaves the area to Esc's layers alone, so its hint names no key. A pause keeps the area open, so it has no × then.
+  if (act.close && paused === null) {
+    const close = act.close;
+    const x = button("×", "Close: dismisses the ended runs; it comes back with the next run", () => close(rows));
+    x.classList.add("runs-close");
+    x.setAttribute("aria-label", "Close");
+    head.append(x);
+  }
+  const nodes: HTMLElement[] = [head];
   if (paused !== null) {
     const indicator = text("p", "", "runs-paused");
     indicator.append(text("span", pauseWords(runs)), button("Resume", "Start the queued runs again", act.resume));
@@ -137,14 +158,16 @@ export function runsNodes(runs: Runs | null | undefined, act: RunActs, note: Cop
  * starts and not again at each draw (#465); with nothing to show the box is empty, so the side area can hide, and the region comes back
  * empty with the next runs.
  */
-export function paintRuns(box: HTMLElement, runs: Runs | null | undefined, act: RunActs, note: CopyNote | null = null) {
-  const nodes = runsNodes(runs, act, note);
+export function paintRuns(box: HTMLElement, runs: Runs | null | undefined, act: RunActs, note: CopyNote | null = null, closed: ReadonlySet<string> = new Set()) {
+  const nodes = runsNodes(runs, act, note, closed);
   if (nodes.length) drawWithStatus(box, nodes, pauseWords(runs));
   else box.replaceChildren();
 }
 
 // What the last copy left, kept so the row shows it again when the map is drawn anew; a run's id is never reused, so it shows only there.
 let copied: CopyNote | null = null;
+// The runs shown at each press of the area's ×: it stays hidden until a run not among them arrives. In memory, so a reload shows it again.
+let closed: ReadonlySet<string> = new Set();
 
 // The server tells the page when a run starts or ends (`map-landed`); a click's own change is read back at once. A Cancel the server
 // refuses is an action Daniel asked for that failed, so it shows in the notice line.
@@ -154,11 +177,19 @@ const acts: RunActs = {
   resume: () => void invoke("runs_resume").then(reloadMap).catch(failure("runs_resume", "error")),
   copy: (prompt) => copyOverturn(prompt, navigator.clipboard?.writeText?.bind(navigator.clipboard)),
   noted: (note) => (copied = note),
+  // The × hides the area at once: a map state the cancels leave unchanged is not drawn again, and a refused cancel still closes it.
+  close: (rows) => {
+    closed = new Set([...closed, ...rows.map((row) => row.id)]);
+    const view = currentMap();
+    if (view) paint(view);
+    const ended = rows.filter((row) => row.state === "ended");
+    void Promise.all(ended.map((row) => invoke("run_cancel", { id: row.id }))).then(reloadMap).catch(failure("run_cancel", "error"));
+  },
 };
 
 function paint(view: MapView) {
   // A past commit's map is read-only and shows no runs.
-  paintRuns(view.slots.runs, view.scrub ? null : view.state.runs, acts, copied);
+  paintRuns(view.slots.runs, view.scrub ? null : view.state.runs, acts, copied, closed);
   syncSide(view.slots);
 }
 

@@ -6,13 +6,13 @@ import { hint, text } from "./dom.js";
 import type { Figure } from "./types.js";
 
 /** Where a figure comes from: a share rests on a factor measured on `measured`; dollars are the run's API price as recorded. */
-const costHover = (figure: Figure): string =>
+export const costHover = (figure: Figure): string =>
   figure.measured === null
     ? "The run's API price, as the claude CLI recorded it."
     : `API price of the run, turned into your plan's share by a factor measured on ${figure.measured}; Anthropic does not publish plan sizes.`;
 
 /** One line with a figure after `lead` and its hover, in the time hint's style; null when the view carries no figure. */
-export function costLine(figure: Figure | null | undefined, lead: string, className = "", tag: "p" | "span" = "p"): HTMLElement | null {
+function costLine(figure: Figure | null | undefined, lead: string, className = "", tag: "p" | "span" = "p"): HTMLElement | null {
   if (!figure) return null;
   const line = text(tag, `${lead} ${figure.text}`, `run-cost ${className}`.trim());
   line.setAttribute("tabindex", "0");

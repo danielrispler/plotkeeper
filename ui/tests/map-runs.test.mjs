@@ -289,18 +289,35 @@ test("each ended row shows its actual cost, a run with none shows nothing, and t
   assert.equal(hoverOf(costNodes(dollars)[0]), "The run's API price, as the claude CLI recorded it.");
 });
 
-test("the head shows the 7-day total with no run listed, follows the total while the list is open, and leaves with a total of nothing (#1056)", () => {
+test("the 7-day total is a quiet hint in the head, follows the total, and never holds the area open with no run (#1056)", () => {
   const box = new El("section");
-  const head = () => costNodes(box).map((node) => node.text);
+  const totals = () => all(box).filter((each) => /\bruns-total\b/.test(each.className ?? ""));
   paintRuns(box, { paused: null, runs: [], total: figure("about 4% of the week") }, acts([]));
-  assert.deepEqual(head(), ["Last 7 days, all projects: about 4% of the week"]);
-  assert.equal(hoverOf(costNodes(box)[0]), "API price of the run, turned into your plan's share by a factor measured on 2026-12-01; Anthropic does not publish plan sizes.");
-  paintRuns(box, { paused: null, runs: [], total: figure("about 5% of the week") }, acts([]));
-  assert.deepEqual(head(), ["Last 7 days, all projects: about 5% of the week"], "the list drew the new total while open");
+  assert.deepEqual(box.childNodes, [], "a total with no run and no pause draws nothing, so the area leaves");
+  paintRuns(box, { paused: null, runs: [run("a", "running")], total: figure("about 4% of the week") }, acts([]));
+  assert.deepEqual(totals().map((node) => node.text), ["7-day cost"], "the figure is not on the area itself");
+  assert.equal(hoverOf(totals()[0]), "Last 7 days, all projects: about 4% of the week. API price of the run, turned into your plan's share by a factor measured on 2026-12-01; Anthropic does not publish plan sizes.");
+  assert.equal(totals()[0].getAttribute("tabindex"), "0", "the hover opens on focus too");
   paintRuns(box, { paused: null, runs: [run("a", "running")], total: figure("about 5% of the week") }, acts([]));
-  assert.deepEqual(head(), ["Last 7 days, all projects: about 5% of the week"], "beside a run, still one head");
-  paintRuns(box, { paused: null, runs: [], total: null }, acts([]));
-  assert.deepEqual(box.childNodes, [], "a total of nothing and no run draws nothing");
-  paintRuns(box, { paused: null, runs: [] }, acts([]));
-  assert.deepEqual(box.childNodes, []);
+  assert.match(hoverOf(totals()[0]), /about 5% of the week/, "the new total");
+  paintRuns(box, { paused: null, runs: [run("a", "running")], total: null }, acts([]));
+  assert.deepEqual(totals(), [], "a total of nothing draws no hint");
+});
+
+test("the area's × hands over every row shown, and the area stays shut until a run it did not show arrives, or a pause", () => {
+  const box = new El("section");
+  let shown = null;
+  const act = { ...acts([]), close: (rows) => (shown = rows.map((row) => `${row.id} ${row.state}`)) };
+  const runs = [ended("a", "done", "Done"), run("b", "running")];
+  paintRuns(box, { paused: null, runs }, act);
+  all(box).find((each) => each.getAttribute?.("aria-label") === "Close").click();
+  assert.deepEqual(shown, ["a ended", "b running"]);
+  const closed = new Set(["a", "b"]);
+  paintRuns(box, { paused: null, runs: [run("b", "running")] }, act, null, closed);
+  assert.deepEqual(box.childNodes, [], "shut while every run was shown before");
+  paintRuns(box, { paused: "Log in again", runs: [run("b", "running")] }, act, null, closed);
+  assert.notDeepEqual(box.childNodes, [], "a pause opens it");
+  assert.equal(all(box).find((each) => each.getAttribute?.("aria-label") === "Close"), undefined, "and a pause has no ×");
+  paintRuns(box, { paused: null, runs: [run("b", "running"), run("c", "queued")] }, act, null, closed);
+  assert.deepEqual(all(box).filter((each) => each.dataset?.run).map((each) => each.dataset.run), ["b", "c"], "a new run opens it, with every row");
 });

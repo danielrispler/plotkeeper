@@ -1113,6 +1113,12 @@ button.tray-row { display: block; width: 100%; font: inherit; color: inherit; te
 /* An ungated Claude Code (#774): a caution, not a need, so no colour either; a step stronger than the note. */
 .run-warning { margin: var(--sp-1) 0 0; color: var(--muted); }
 .run-actions { grid-column: 2; grid-row: 1; display: inline-flex; gap: var(--sp-2); }
+/* The head: the title, the 7-day total's quiet hint (#1056: there to look up, never the first thing the area says) and the ×. */
+.runs-head { display: flex; align-items: center; gap: var(--sp-3); }
+.runs-head .side-title { flex: 1; }
+.runs-total { margin: 0; color: var(--faint); cursor: default; }
+.runs-total:hover, .runs-total:focus-visible { color: var(--muted); }
+.runs-close { color: var(--faint); }
 .runs-paused { display: flex; align-items: baseline; gap: var(--sp-3); margin: 0; padding: 0 var(--sp-3); color: var(--muted); }
 .map-links { position: absolute; inset: 0; pointer-events: none; overflow: visible; }
 .map-links .link { stroke: var(--link); stroke-width: var(--link-width); }
