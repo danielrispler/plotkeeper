@@ -14,7 +14,10 @@ fn walk(dir: &Path, base: &Path, out: &mut Vec<(String, String)>) {
         let path = entry.path();
         if path.is_dir() {
             walk(&path, base, out);
-        } else if path.extension().is_none_or(|e| e != "map") {
+        } else if path
+            .extension()
+            .is_none_or(|e| e != "map" && e != "tsbuildinfo")
+        {
             let name = path
                 .strip_prefix(base)
                 .unwrap()
