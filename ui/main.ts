@@ -8,6 +8,7 @@ import { dismissNotice, dropUnreachable, NOT_RECORDING, setSettingsErrors, showE
 import { withGateNotice, withWriterNotice } from "./writer-notice.js";
 import { startWatching } from "./answer.js";
 import { forgetAsks } from "./ask.js";
+import { forgetReplies } from "./session-panel.js";
 import { recheckSeen } from "./seen.js";
 import { diffRequest, newestDiff } from "./diff.js";
 import { cut, element, failure, hint, invoke, listen, logUncaught, stopEvents, watchConnection } from "./dom.js";
@@ -290,7 +291,9 @@ startList({
   lastHeadline,
   forget: (sessions) => {
     forgetStories(sessions);
-    forgetAsks(new Set(sessions.map((session) => session.id)));
+    const listed = new Set(sessions.map((session) => session.id));
+    forgetAsks(listed);
+    forgetReplies(listed);
   },
 });
 startRailBriefs();
@@ -448,6 +451,7 @@ window.addEventListener("focus", checkWired);
 startWriters({
   summaries: () => studio.files.settings.summaries,
   openFilesIn: () => studio.files.settings.openFilesIn,
+  plan: () => studio.files.settings.plan,
   texts: () => studio.texts,
   saved: (settings) => applySettings({ settings, keymap: studio.texts.keymap }),
   gate: (gated) => editNotice((text) => withGateNotice(text, gated)),
@@ -500,11 +504,13 @@ void readData()
   // The address's session (#879) is chosen once the list and the selection are read, so the selection read on load never draws over it.
   .then(listRead);
 
-// The tab across a drop or a restart (#909), in the top bar's line. While the stream retries, the line says so, until it opens again. Each open
-// after the first asks which start of plotkeeper answers: the same one, or any when the load's `about` failed and the page holds none (it keeps
+// The tab across a drop or a restart (#909), in the top bar's line. While the stream retries, the line says so, until it opens again. Each open,
+// the first too, asks which start of plotkeeper answers: the same one, or any when the load's `about` failed and the page holds none (it keeps
 // that one), and the data is read again with no word; another, as a stream the browser gave up on is too, and the tab is out of date. Its stream
 // then closes, so the new build's events never reach this page's code, and a notice that stays offers Reload. Nothing is redrawn: the page keeps
-// what it showed, and its actions stay. A reopen whose `about` fails is not live yet, so the line says it is retrying again.
+// what it showed, and its actions stay. An open whose `about` fails is not live yet, so the line says it is retrying again.
+// The first open reads again because the browser opens the stream after the load's reads (it allows six connections to a host): a change sent
+// between them, such as the list the start's read sends when it ends, reached no stream, and the page would keep the list it read halfway (#1078).
 const RETRYING = "Lost connection to plotkeeper — retrying";
 const RESTARTED = "plotkeeper restarted — this tab is out of date";
 const connection = cut(element("connection"));
@@ -524,7 +530,7 @@ watchConnection((state) => {
   dropUnreachable();
   cut(connection, state === "retrying" ? RETRYING : "");
   if (state === "closed") return restarted();
-  if (state !== "reopened") return;
+  if (state === "retrying") return;
   invoke("about")
     .then((about) => {
       if (outOfDate) return;

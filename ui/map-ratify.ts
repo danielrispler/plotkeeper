@@ -7,6 +7,7 @@ import { failure, hint, invoke, pressable, promptBox, sayAction, text } from "./
 import { currentMap } from "./map.js";
 import { openDrawer } from "./map-drawer.js";
 import { copyOverturn, decideWith, detailLines, evidenceLine, mapCheckLine, noteFor, overturnPrompt, overturnReport, reviewLine, siteDrawer, sitesDrawer, type Overturned } from "./ratify.js";
+import { estimateLine, spentLine } from "./run-cost.js";
 import { logStop } from "./stop-rules.js";
 import type { ImportSite, LinkSites, MapReview, RatifyRow } from "./types.js";
 
@@ -213,6 +214,9 @@ export function mapReviewNode(review: MapReview | null, start: () => Promise<unk
   if (!said) return null;
   const node = text("p", "", "ratify-review");
   if (said.line) node.append(text("span", said.line));
+  // What its run took, beside what it found (#1056); the estimate goes after the button that starts another.
+  const took = spentLine(review?.cost, "ratify-review-cost", "span");
+  if (took) node.append(took);
   if (said.start) {
     const button = pressable(text("button", said.start, "btn quiet ratify-review-start"), null);
     hint(button, "Check this PR's changed map text against its code, reading only; nothing waits on it");
@@ -224,6 +228,8 @@ export function mapReviewNode(review: MapReview | null, start: () => Promise<unk
       });
     });
     node.append(button);
+    const costs = estimateLine(review?.estimate, "ratify-review-cost", "span");
+    if (costs) node.append(costs);
   }
   return node;
 }

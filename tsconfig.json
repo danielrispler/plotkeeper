@@ -15,7 +15,9 @@
     "noUnusedParameters": true,
     "verbatimModuleSyntax": true,
     "rootDir": "ui",
-    "outDir": "dist"
+    "outDir": "dist",
+    "incremental": true,
+    "tsBuildInfoFile": "dist/ui.tsbuildinfo"
   },
   "include": ["ui"]
 }

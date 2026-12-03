@@ -37,7 +37,7 @@ pub use codex::CAPABILITIES as CODEX_CAPABILITIES;
 pub use copilot::CAPABILITIES as COPILOT_CAPABILITIES;
 pub use cursor::CAPABILITIES as CURSOR_CAPABILITIES;
 pub use event::{Capabilities, TranscriptFormat};
-pub use ledger::{Bytes, Details, Ledger, Outcome, Row};
+pub use ledger::{Bytes, Details, Ledger, Outcome, Position, Row};
 pub use notifications::{Due, Notification, Notifications, Sound};
 pub use opencode::CAPABILITIES as OPENCODE_CAPABILITIES;
 pub use output::{
@@ -55,7 +55,7 @@ pub use studio::{BranchQuery, Selection, Studio, TaskFacts, TaskQuery};
 pub use terminal::Terminal;
 pub use transcript::{Context, LogEntry, SubagentLog, SubagentLogFile, Transcript};
 pub use turn_files::{
-    Numstat, RootDiff, TurnDiff, TurnFile, TurnFiles, TurnFilesSnapshot, TurnTrees,
+    KeptTurnFiles, Numstat, RootDiff, TurnDiff, TurnFile, TurnFiles, TurnFilesSnapshot, TurnTrees,
     compute_turn_files,
 };
 pub use work::{Estimate, MIN_HISTORY, Phase, PhaseStart, Planning, Work, range};

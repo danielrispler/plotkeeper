@@ -160,13 +160,15 @@ fn a_saved_state_keeps_the_terminal_and_one_from_before_reads_with_none() {
     );
     let file: String = log.iter().map(|l| format!("{l}\n")).collect();
     let mut replayed = Studio::default();
+    replayed.next_file("2026-12-02.jsonl");
     file.split_inclusive('\n').for_each(|l| replayed.replay(l));
     let saved = replayed.save();
     let resumed = |saved: &[u8]| {
         let mut studio = Studio::default();
+        let len = |_: &str| Some(file.len() as u64);
         assert_eq!(
-            studio.resume(saved, file.len() as u64),
-            file.len() as u64,
+            studio.resume(saved, len).map(|at| at.offset),
+            Some(file.len() as u64),
             "it reads"
         );
         terminal(&studio, common::FIRST)

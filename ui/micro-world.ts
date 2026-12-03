@@ -11,7 +11,8 @@ import { onDraw, registerLayer, reloadMap, shownProject } from "./map.js";
 import { copyOverturn, overturnReport } from "./ratify.js";
 import { logStop } from "./stop-rules.js";
 import { holdsFocus, overlayFocus } from "./overlay-focus.js";
-import type { MicroWorldView, MicroWorlds } from "./types.js";
+import { estimateLine, spentLine } from "./run-cost.js";
+import type { Figure, MicroWorldView, MicroWorlds } from "./types.js";
 
 /** What a world's row offers: its words, and what a click does; `act` null is a word with no click, such as "Building…". */
 export type Offer = { label: string; title: string; act: "explore" | "open" | "copy" | null };
@@ -61,7 +62,13 @@ export function exploreNode(worlds: MicroWorlds | null | undefined, key: string,
     if (offer.act === "copy") return () => act.copy(world?.prompt ?? "");
     return offer.act ? act[offer.act] : null;
   };
-  node.append(...exploreOffers(worlds, key).map((offer) => button(offer.label, offer.title, click(offer))));
+  const offers = exploreOffers(worlds, key);
+  node.append(...offers.map((offer) => button(offer.label, offer.title, click(offer))));
+  // Every offer that starts a run shares one estimate; the copy of a prompt starts none (#1056).
+  const costs = worlds?.on && offers.some((offer) => offer.act === "explore") ? estimateLine(worlds.estimate, "micro-world-cost", "span") : null;
+  if (costs) node.append(costs);
+  const took = spentLine(world?.cost, "micro-world-cost", "span");
+  if (took) node.append(took);
   if (world?.page && world.stale) node.append(text("span", staleWords, "micro-world-stale"));
   if (world?.phase === "failed" && world.line) node.append(text("p", world.line, "micro-world-why"));
   return node;
@@ -82,10 +89,12 @@ export function frameNode(html: string): HTMLElement {
 }
 
 /** The overlay's nodes: the head with the world's name, "may be out of date" with Rebuild, and its ×; then the frame. */
-export function worldNodes(name: string, html: string, world: MicroWorldView | undefined, act: WorldActs): [HTMLElement, HTMLElement] {
+export function worldNodes(name: string, html: string, world: MicroWorldView | undefined, act: WorldActs, estimate?: Figure | null): [HTMLElement, HTMLElement] {
   const head = text("div", "", "micro-world-head");
   head.append(text("h2", name, "micro-world-title"));
   if (world?.stale) head.append(text("span", staleWords, "micro-world-stale"), button("Rebuild", "Build it again from the code as it is now", act.rebuild));
+  const costs = world?.stale ? estimateLine(estimate, "micro-world-cost", "span") : null;
+  if (costs) head.append(costs);
   // A corner closer is ×, as the sheet's and the panel's (#571, spec #1035).
   head.append(closeButton("Close the micro-world", act.close));
   return [head, frameNode(html)];
@@ -97,8 +106,8 @@ let shown: Shown | null = null;
 const overlay = () => element("map-micro-world");
 
 /** Draws the world into `box`, the overlay; a box that already shows the same page keeps its frame and gets a new head alone. */
-export function paintWorld(box: HTMLElement, name: string, html: string, world: MicroWorldView | undefined, act: WorldActs) {
-  const [head, frame] = worldNodes(name, html, world, act);
+export function paintWorld(box: HTMLElement, name: string, html: string, world: MicroWorldView | undefined, act: WorldActs, estimate?: Figure | null) {
+  const [head, frame] = worldNodes(name, html, world, act, estimate);
   const [shownHead, shownFrame] = box.children;
   if (shownHead && shownFrame?.getAttribute("srcdoc") === html) box.replaceChild(head, shownHead);
   else box.replaceChildren(head, frame);
@@ -119,7 +128,7 @@ function paint(worlds?: MicroWorlds) {
       now.explore();
     },
     close,
-  });
+  }, worlds?.estimate);
   box.hidden = false;
   overlayFocus("micro-world", box, `${now.project} ${now.key}`);
 }

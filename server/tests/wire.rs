@@ -17,11 +17,20 @@ use studio_server::{
     pr_briefs::BriefInfo,
     prs::Ready,
     ratify::Pending,
+    run_cost::Figure,
     runner::{End, Kind, RunState, RunView, Runs},
     staleness::{Activity, Staleness, Touch},
 };
 
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+
+/// A cost figure (#1060): a share with the day its factor was measured, or dollars with none.
+fn figure(text: &str, share: bool) -> Figure {
+    Figure {
+        text: text.into(),
+        measured: share.then(|| "2026-12-02".into()),
+    }
+}
 
 fn outline() -> studio_server::part_catch_ups::Outline {
     studio_server::part_catch_ups::Outline {
@@ -240,6 +249,7 @@ fn empty(status: Status) -> MapState {
         pre_flight: None,
         micro_worlds: WorldsState::default(),
         law_patches: Vec::new(),
+        law_estimate: None,
     }
 }
 
@@ -251,6 +261,7 @@ fn worlds() -> WorldsState {
         stale,
         line: failed.then(|| "verify.mjs failed:\nFAIL no horizontal overflow @390/light".into()),
         prompt: failed.then(|| "In the repository at /repo, build a micro-world".into()),
+        cost: (!failed).then(|| figure("$0.40 API price", false)),
     };
     WorldsState {
         on: true,
@@ -265,6 +276,7 @@ fn worlds() -> WorldsState {
                 view(Phase::Failed, false, false, true),
             ),
         ]),
+        estimate: Some(figure("$0.32–$0.39 API price", false)),
     }
 }
 
@@ -284,6 +296,7 @@ fn law_patches() -> Vec<LawPatch> {
         url: None,
         text: None,
         guards: None,
+        cost: None,
     };
     vec![
         patch("19a2f-1", PatchState::Proving, None),
@@ -300,6 +313,7 @@ fn law_patches() -> Vec<LawPatch> {
                 passed: "PASS [ 0.01s] studio-core::it order::events_apply_in_order".into(),
                 failed: "FAIL [ 0.01s] studio-core::it order::events_apply_in_order".into(),
             }),
+            cost: Some(figure("$0.30", false)),
             ..patch("19a2f-3", PatchState::Proven, None)
         },
         patch("19a2f-5", PatchState::OutOfDate, None),
@@ -329,6 +343,7 @@ fn runs() -> Runs {
         warning: None,
         denials: outcome.map_or_else(Vec::new, |_| vec!["Bash: git push".into()]),
         prompt: outcome.map(|_| "Write a test that backs the law.".into()),
+        cost: outcome.map(|_| figure("about 1% of the 5-hour window, under 1% of the week", true)),
     };
     let ends = [
         End::Done,
@@ -359,6 +374,7 @@ fn runs() -> Runs {
     Runs {
         paused: Some("Claude hit its usage or rate limit".into()),
         runs: list,
+        total: Some(figure("about 4% of the week", true)),
     }
 }
 
@@ -413,6 +429,7 @@ fn the_wire_samples_of_the_map_view_are_written_for_tsc() {
                 }),
                 micro_worlds: worlds(),
                 law_patches: law_patches(),
+                law_estimate: Some(figure("$0.32–$0.39 API price", false)),
                 ..empty(Status::Loaded)
             }),
         ));
@@ -460,7 +477,7 @@ fn the_wire_samples_of_the_map_view_are_written_for_tsc() {
 // @law: wire-types-agree
 #[test]
 fn the_wire_samples_of_the_writer_section_are_written_for_tsc() {
-    use studio_server::{WriterTest, Writers};
+    use studio_server::{WriterTest, Writers, plan::Detected, run_cost::PlanKind, settings::Plan};
     let mut writers = studio_understanding::found_writers(std::path::Path::new("/no/login-shell"));
     writers[3].found = true;
     let samples: Vec<Sample> = vec![
@@ -491,11 +508,31 @@ fn the_wire_samples_of_the_writer_section_are_written_for_tsc() {
                 settings: None,
             }),
         ),
+        // Detect again's reply (#1061): a plan it wrote, and one it left.
+        (
+            "Detected",
+            json(Detected {
+                plan: Plan {
+                    kind: PlanKind::Api,
+                    confirmed: false,
+                },
+                line: "Found an API key.".into(),
+                settings: Some(r#"{ "plan": { "kind": "api", "confirmed": false } }"#.into()),
+            }),
+        ),
+        (
+            "Detected",
+            json(Detected {
+                plan: Plan::default(),
+                line: "/usage named no plan limits.".into(),
+                settings: None,
+            }),
+        ),
     ];
     write(
         env!("CARGO_MANIFEST_DIR"),
         "server-writers",
-        &["Writers", "WriterTest"],
+        &["Writers", "WriterTest", "Detected"],
         &samples,
     );
 }
@@ -1082,6 +1119,14 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
                     decided: false,
                 }],
                 changed: true,
+                cost: Some(figure(
+                    "about 1% of the 5-hour window, under 1% of the week",
+                    true,
+                )),
+                estimate: Some(figure(
+                    "up to about 2% of the 5-hour window, under 1% of the week",
+                    true,
+                )),
             }),
         ),
         (
@@ -1096,6 +1141,8 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
                 left_out: 1,
                 still_true: vec![],
                 changed: true,
+                cost: None,
+                estimate: None,
             }),
         ),
         (
@@ -1277,6 +1324,7 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
             json(studio_server::map_draft::MapDraftView {
                 ready: true,
                 pr_muted: Some("GitHub's CLI, `gh`, was not found".into()),
+                cost: Some(figure("$0.70", false)),
                 ..map_draft()
             }),
         ),
@@ -1320,6 +1368,7 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
                     name: "Web".into(),
                     left: 1,
                 }],
+                estimate: Some(figure("$0.07–$0.10 API price", false)),
             }),
         ),
         ("ScanEdit", fold.clone()),
@@ -1386,6 +1435,7 @@ fn round_question() -> studio_understanding::RoundQuestion {
     RoundQuestion {
         label: Some("Q6".into()),
         question: "Where do rounds live?".into(),
+        context: "Rounds are kept per session.".into(),
         title: "Where rounds live".into(),
         kind: "technical".into(),
         dilemma: "Rounds must survive a restart without a second file.".into(),
@@ -1503,6 +1553,8 @@ fn map_draft() -> studio_server::map_draft::MapDraftView {
         why: why.map(Into::into),
         redraft,
         undone: redraft && state == GroupState::ReviewerFailed,
+        estimate: matches!(state, GroupState::WriterFailed | GroupState::ReviewerFailed)
+            .then(|| figure("$0.03–$0.05 API price", false)),
     };
     MapDraftView {
         map: r#"{"version":2,"parts":[],"links":[]}"#.into(),
@@ -1529,6 +1581,7 @@ fn map_draft() -> studio_server::map_draft::MapDraftView {
                 why: None,
                 redraft: false,
                 undone: false,
+                estimate: None,
             },
         ],
         verdicts: BTreeMap::from([(
@@ -1559,6 +1612,7 @@ fn map_draft() -> studio_server::map_draft::MapDraftView {
         ready: false,
         path: "/w/app/system-map.json".into(),
         pr_muted: None,
+        cost: None,
     }
 }
 

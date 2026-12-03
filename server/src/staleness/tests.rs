@@ -181,7 +181,7 @@ fn git_is_read_once_per_project_and_part() {
     let calls = std::cell::RefCell::new(Vec::new());
     let ids = |list: &[&str]| list.iter().map(ToString::to_string).collect::<Vec<_>>();
     let ask = |project: &str, list: &[&str]| {
-        births_in(&cache, project, &ids(list), |wanted| {
+        births_in(&cache, project, "h", &ids(list), |wanted| {
             calls
                 .borrow_mut()
                 .push((project.to_string(), wanted.to_vec()));
@@ -211,16 +211,19 @@ fn git_is_read_once_per_project_and_part() {
 
 #[test]
 fn one_projects_read_of_git_does_not_hold_up_another_projects_known_births() {
-    let cache = Births::default();
+    let dir = tempfile::tempdir().unwrap();
+    // Kept on disk, so the other project's call that finds a birth saves while this one's read holds its lock.
+    let cache = Births::at(dir.path().join("part-births.json"));
     let ids = vec!["a".to_string()];
-    births_in(&cache, "/q", &ids, |_| Some(born(&[("a", 5)])));
-    let (cache, ids) = (&cache, &ids);
+    births_in(&cache, "/q", "h", &ids, |_| Some(born(&[("a", 5)])));
+    let more = vec!["a".to_string(), "b".to_string()];
+    let (cache, ids, more) = (&cache, &ids, &more);
     let (started, wait) = std::sync::mpsc::channel();
     let (release, held) = std::sync::mpsc::channel::<()>();
     let (answered, answer) = std::sync::mpsc::channel();
     std::thread::scope(|scope| {
         scope.spawn(move || {
-            births_in(cache, "/p", ids, |_| {
+            births_in(cache, "/p", "h", ids, |_| {
                 started.send(()).unwrap();
                 held.recv().ok();
                 Some(born(&[("a", 9)]))
@@ -229,22 +232,59 @@ fn one_projects_read_of_git_does_not_hold_up_another_projects_known_births() {
         wait.recv().unwrap();
         scope.spawn(move || {
             answered
-                .send(births_in(cache, "/q", ids, |_| None))
+                .send(births_in(cache, "/q", "h", more, |_| {
+                    Some(born(&[("b", 7)]))
+                }))
                 .unwrap();
         });
         let got = answer.recv_timeout(std::time::Duration::from_secs(2));
         release.send(()).unwrap();
-        assert_eq!(got.ok(), Some(born(&[("a", 5)])));
+        assert_eq!(got.ok(), Some(born(&[("a", 5), ("b", 7)])));
     });
+}
+
+#[test]
+fn births_kept_by_one_run_answer_the_next_and_a_part_not_born_yet_is_read_again_once_the_head_moves()
+ {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("part-births.json");
+    let ids = vec!["a".to_string(), "b".to_string()];
+    let first = Births::at(file.clone());
+    assert_eq!(
+        births_in(&first, "/p", "h1", &ids, |_| Some(born(&[("a", 5)]))),
+        born(&[("a", 5)])
+    );
+    // The next run loads what the first wrote: at the same head, git is not read.
+    let restarted = Births::at(file.clone());
+    assert_eq!(
+        births_in(&restarted, "/p", "h1", &ids, |_| panic!("git was read")),
+        born(&[("a", 5)])
+    );
+    // The head moved: a's birth stays, b, not born at h1, is read again.
+    let mut asked = vec![];
+    let found = births_in(&restarted, "/p", "h2", &ids, |wanted| {
+        asked = wanted.to_vec();
+        Some(born(&[("b", 9)]))
+    });
+    assert_eq!(found, born(&[("a", 5), ("b", 9)]));
+    assert_eq!(asked, ["b".to_string()]);
+    // A file that does not parse reads as empty.
+    std::fs::write(&file, "not json").unwrap();
+    let mut asked = vec![];
+    births_in(&Births::at(file), "/p", "h2", &ids, |wanted| {
+        asked = wanted.to_vec();
+        None
+    });
+    assert_eq!(asked, ids);
 }
 
 #[test]
 fn a_failed_read_of_git_is_not_kept_and_is_read_again() {
     let cache = Births::default();
     let ids = vec!["a".to_string(), "b".to_string()];
-    assert_eq!(births_in(&cache, "/p", &ids, |_| None), born(&[]));
+    assert_eq!(births_in(&cache, "/p", "h", &ids, |_| None), born(&[]));
     let mut asked = vec![];
-    let found = births_in(&cache, "/p", &ids, |wanted| {
+    let found = births_in(&cache, "/p", "h", &ids, |wanted| {
         asked = wanted.to_vec();
         Some(born(&[("a", 5)]))
     });
@@ -257,13 +297,13 @@ fn a_poisoned_cache_still_answers() {
     let cache = Births::default();
     // The panic is the point: it poisons the lock.
     std::panic::catch_unwind(|| {
-        let _held = cache.lock().unwrap();
+        let _held = cache.projects.lock().unwrap();
         panic!("a reader panicked holding the lock");
     })
     .unwrap_err();
     let ids = vec!["a".to_string()];
     assert_eq!(
-        births_in(&cache, "/p", &ids, |_| Some(born(&[("a", 5)]))),
+        births_in(&cache, "/p", "h", &ids, |_| Some(born(&[("a", 5)]))),
         born(&[("a", 5)])
     );
 }

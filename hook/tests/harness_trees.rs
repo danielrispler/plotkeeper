@@ -76,7 +76,7 @@ fn replay(
         }
         assert!(feed(cmd, &payload).wait().unwrap().success());
     }
-    let log = fs::read_to_string(studio_hook::event_log(&home)).unwrap();
+    let log = crate::common::logged_text(&studio_hook::event_log(&home));
     let logged = log
         .lines()
         .map(|l| serde_json::from_str(l).unwrap())
@@ -242,7 +242,7 @@ fn cursor(home: &Path, payload: Value) -> Value {
     let mut cmd = untimed(hook(home));
     cmd.args(["--agent", "cursor"]);
     assert!(feed(cmd, &payload).wait().unwrap().success());
-    let log = fs::read_to_string(studio_hook::event_log(home)).unwrap();
+    let log = crate::common::logged_text(&studio_hook::event_log(home));
     serde_json::from_str(log.lines().last().unwrap()).unwrap()
 }
 
@@ -398,7 +398,7 @@ fn a_hook_agents_line_is_logged_in_time_when_git_hangs() {
         let began = std::time::Instant::now();
         assert!(feed(cmd, &payload).wait().unwrap().success());
         let took = began.elapsed();
-        let log = fs::read_to_string(studio_hook::event_log(&home)).unwrap_or_default();
+        let log = crate::common::logged_text(&studio_hook::event_log(&home));
         // Cleanup: a leftover temp file fails no test.
         fs::remove_dir_all(&base).ok();
 
@@ -592,7 +592,7 @@ fn turns_whose_hooks_run_at_once_out_of_order_each_list_their_own_edit() {
             run(group);
         }
 
-        let log = fs::read_to_string(log).unwrap();
+        let log = crate::common::logged_text(&log);
         let listed = core_listed(&log, &root);
         // Cleanup: a leftover temp file fails no test.
         fs::remove_dir_all(&base).ok();
@@ -672,7 +672,7 @@ fn an_opencode_or_agy_lines_session_record_stays_locked_until_the_line_is_in_the
         drop(log_lock);
         assert!(child.wait().unwrap().success());
         let free_once_logged = free(&file);
-        let logged = fs::read_to_string(&log).unwrap();
+        let logged = crate::common::logged_text(&log);
         // Cleanup: a leftover temp file fails no test.
         fs::remove_dir_all(&base).ok();
         assert_eq!(free_while_waiting, !held, "{agent}");

@@ -12,7 +12,8 @@ import { availability, closeButton, hint, isUnavailable, patch, pressable, svg, 
 import { fitCamera } from "./map-camera.js";
 import { counted, draftTime, frameSize, ignoredFolders, languagesLine, looseAreas, type LooseArea, type MapDoc, openAt, own, parseMap, placement, type Point, type Size, plateSize, rimPoint, rolledLines, scanPrompt, zoneGrid, zoneOf } from "./map-model.js";
 import { copyButton } from "./copy-button.js";
-import type { MapScan, MapState, ScanEdit } from "./types.js";
+import { estimateLine } from "./run-cost.js";
+import type { Figure, MapScan, MapState, ScanEdit } from "./types.js";
 
 type Doc = Extract<MapDoc, { ok: true }>;
 type Part = Doc["parts"][number];
@@ -254,7 +255,7 @@ function drawCanvas(doc: Doc, scan: MapScan, acts: ScanActs): HTMLElement {
 
 // Draft the map, its time hint, and why it is muted when `claude` was not found; it starts the drafting run (#762) with the skeleton
 // (#763), and says why when the server refused it.
-function draftBlock(parts: number, claude: boolean, acts: ScanActs): HTMLElement {
+export function draftBlock(parts: number, claude: boolean, acts: ScanActs, estimate?: Figure | null): HTMLElement {
   const block = text("div", "", "map-scan-draft");
   block.dataset.key = "scan draft";
   const button = pressable(text("button", "Draft the map", "btn primary"), null, () => {
@@ -265,6 +266,9 @@ function draftBlock(parts: number, claude: boolean, acts: ScanActs): HTMLElement
   availability(button, "Name and describe these parts with Claude Code, in the background, on your Claude Code plan; nothing is written until you accept", why);
   block.append(button);
   if (claude) block.append(text("p", `Recommended · ${draftTime(parts).toLowerCase()}`, "map-scan-time"));
+  // What the run is estimated to cost, redrafts and reviewers included (#1056), under the time hint.
+  const costs = estimateLine(estimate, "map-scan-time");
+  if (claude && costs) block.append(costs);
   if (why) block.append(text("p", why, "map-scan-why"));
   if (acts.refused) {
     const refused = text("p", `Draft the map did not start: ${acts.refused}`, "map-scan-why");
@@ -497,10 +501,10 @@ function panelOf(state: MapState, doc: Doc, scan: MapScan, acts: ScanActs): HTML
   links.dataset.key = "scan links";
   if (scan.claude) {
     links.append(adjust, own);
-    panel.append(draftBlock(count, true, acts), links);
+    panel.append(draftBlock(count, true, acts, scan.estimate), links);
   } else {
     links.append(adjust);
-    panel.append(own, draftBlock(count, false, acts), links);
+    panel.append(own, draftBlock(count, false, acts, scan.estimate), links);
   }
   panel.append(drawer(id("adjust"), "Adjust parts", adjustBody(state, doc, scan, acts)), drawer(id("own"), "Use your own agent", [promptBlock(scan.map, true)]));
   return panel;

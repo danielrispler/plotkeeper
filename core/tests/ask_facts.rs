@@ -85,8 +85,8 @@ fn session() -> (Studio, std::path::PathBuf, tempfile::TempDir) {
         "npm run check",
         "Exit code 2\nline one\nerror: it broke",
     ));
-    let (log, dir) = logged(&lines);
-    (Studio::replayed(&lines), log, dir)
+    let (dir, studio) = crate::common::day_files(&[(DAY, &lines)]);
+    (studio, dir.path().to_owned(), dir)
 }
 
 fn labels(facts: &studio_core::AskFacts) -> Vec<&str> {
@@ -130,22 +130,42 @@ fn a_files_facts_list_its_editing_steps_in_order_with_the_prompt_and_what_came_b
     assert!(facts.sections[1].facts[0].at < facts.sections[1].facts[1].at);
 }
 
+/// A failed check's facts show its command, exit code and output tail; a check whose day was deleted shows no output
+/// tail (spec #1072, story 18).
 #[test]
 fn a_failed_checks_facts_show_its_command_exit_code_and_output_tail() {
-    let (studio, log, _dir) = session();
-    let anchor = Anchor::Check {
-        agent: None,
-        call: "b1".into(),
-    };
-    let facts = studio.ask_facts(SESSION, &anchor, &log).unwrap();
-    let text = |i: usize| facts.sections[i].facts[0].text.as_str();
-    assert_eq!(
-        labels(&facts),
-        ["Command", "Exit code", "End of the output"]
-    );
-    assert_eq!(text(0), "npm run check");
-    assert_eq!(text(1), "2");
-    assert!(text(2).contains("error: it broke"));
+    // Each section Ask shows, its label and its first fact.
+    type Shown = &'static [(&'static str, &'static str)];
+    let cases: [(&str, bool, Shown); 2] = [
+        (
+            "its day kept",
+            false,
+            &[
+                ("Command", "npm run check"),
+                ("Exit code", "2"),
+                (
+                    "End of the output",
+                    "Exit code 2\nline one\nerror: it broke",
+                ),
+            ],
+        ),
+        ("its day deleted", true, &[("Command", "npm run check")]),
+    ];
+    for (name, deleted, expected) in cases {
+        let (studio, log, _dir) = session();
+        if deleted {
+            std::fs::remove_file(log.join(DAY)).unwrap();
+        }
+        let anchor = Anchor::Check {
+            agent: None,
+            call: "b1".into(),
+        };
+        let facts = studio.ask_facts(SESSION, &anchor, &log).unwrap();
+        let shown: Vec<(&str, &str)> = (facts.sections.iter())
+            .map(|s| (s.label.as_str(), s.facts[0].text.as_str()))
+            .collect();
+        assert_eq!(shown, expected, "{name}");
+    }
 }
 
 #[test]
@@ -221,14 +241,8 @@ fn a_files_facts_leave_out_another_worktrees_file_of_the_same_relative_path() {
     );
 }
 
-/// `lines` as the log file holds them, and a log file holding them.
-fn logged(lines: &[String]) -> (std::path::PathBuf, tempfile::TempDir) {
-    let dir = tempfile::tempdir().unwrap();
-    let log = dir.path().join("events.jsonl");
-    let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
-    std::fs::write(&log, text).unwrap();
-    (log, dir)
-}
+/// The day file the tests' lines are read as.
+const DAY: &str = "2026-12-02.jsonl";
 
 /// A Copilot CLI session in `/w/hello` whose one turn creates `hello.txt`.
 fn copilot_create() -> Vec<String> {
@@ -318,16 +332,14 @@ fn a_files_facts_list_every_agents_edit_as_a_step_that_edited_it() {
         ),
     ];
     for (case, lines, session, (root, path), step) in cases {
-        let (log, _dir) = logged(&lines);
+        let (dir, studio) = crate::common::day_files(&[(DAY, &lines)]);
         let anchor = Anchor::File {
             turn: 0,
             root: root.into(),
             path: path.into(),
             from: None,
         };
-        let facts = Studio::replayed(&lines)
-            .ask_facts(session, &anchor, &log)
-            .unwrap();
+        let facts = studio.ask_facts(session, &anchor, dir.path()).unwrap();
         let edited = facts
             .sections
             .iter()

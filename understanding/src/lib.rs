@@ -40,9 +40,7 @@ pub use brief::{
     Answered, DesignLine, OpenItem, OpenKind, answered, design_lines, design_sources, open_items,
     write_design,
 };
-pub use drift::{
-    AGY_FIXTURE_VERSION, AgyVersions, Drift, Versions, date as utc_date, drift, dropped_events,
-};
+pub use drift::{AGY_FIXTURE_VERSION, AgyVersions, Drift, Versions, drift, dropped_events};
 pub use fingerprint::{Fingerprints, fingerprint_changes, live_roots, worktree_root};
 pub use part_lines::{
     PartGroup, PartLine, PartLinesRequest, TurnHunk, TurnPaths, part_lines_input, write_part_lines,
@@ -56,8 +54,10 @@ pub use store::{
     Arm, Brief, CardStore, CheckResult, Guess, Level, QuizTap, Rating, Reason, Retest, Row,
     SessionCards, StoredCard, StoredSummary, Surface, Tap, millis,
 };
+pub use studio_workbench::clock::utc_date;
 pub use summary::{
-    Line, LineKind, SummarySetup, TurnSummary, write_agent_summary, write_name, write_summary,
+    Line, LineKind, PromptFrom, ReplyPrompt, SummarySetup, TurnSummary, write_agent_summary,
+    write_name, write_summary,
 };
 pub use turn_trees::{
     Hunk, MAX_TURN_FILES, add_hunks, anchor, diff_turn, found_files, hunk, hunk_view, numstat,

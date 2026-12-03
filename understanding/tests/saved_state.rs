@@ -1,6 +1,5 @@
-//! Saved state beside a pruned event log (danielrispler/plotkeeper#134): a prune moves lines, so it
-//! removes the saved state, and the replay that follows takes its offsets from the new log, which
-//! every row of the ledger reads its details by.
+//! Saved state beside a pruned event log (danielrispler/plotkeeper#134, spec #1072): a prune deletes whole day files and
+//! moves no line, so it keeps the saved state, whose rows read their details by their positions in the days kept.
 
 use serde_json::{Value, json};
 use std::fs;
@@ -8,7 +7,8 @@ use studio_core::Studio;
 use studio_hook::{prune, state_file};
 
 const DAY: u64 = 24 * 60 * 60 * 1000;
-const NOW: u64 = 100 * DAY;
+/// 2026-12-02T12:00:00Z.
+const NOW: u64 = 1_796_169_600_000 + DAY / 2;
 const OLD: &str = "0a1b2c3d-0000-4000-8000-000000000001";
 const NEW: &str = "0a1b2c3d-0000-4000-8000-000000000002";
 
@@ -33,10 +33,11 @@ fn call(session: &str, id: &str, tool: &str, input: Value, response: Value, ms: 
     line(session, "PreToolUse", ms, both) + &line(session, "PostToolUse", ms + 500, end)
 }
 
-fn log() -> String {
-    let old = DAY;
+/// The log's two days: the old one, 40 days before `NOW`, and yesterday's.
+fn days() -> [(&'static str, String); 2] {
+    let old = NOW - 40 * DAY;
     let now = NOW - DAY;
-    [
+    let old_day = [
         line(OLD, "UserPromptSubmit", old, json!({ "prompt": "old" })),
         call(
             OLD,
@@ -46,6 +47,16 @@ fn log() -> String {
             json!({ "file": { "content": "x" } }),
             old + 1_000,
         ),
+        call(
+            NEW,
+            "n0",
+            "Bash",
+            json!({ "command": "cargo test" }),
+            json!({ "stdout": "an old day's output", "stderr": "" }),
+            old + 2_000,
+        ),
+    ];
+    let new_day = [
         line(NEW, "UserPromptSubmit", now, json!({ "prompt": "new" })),
         call(
             NEW,
@@ -75,31 +86,51 @@ fn log() -> String {
             json!({ "answers": { "Which one?": "A" } }),
             now + 5_000,
         ),
+    ];
+    [
+        ("2026-10-23.jsonl", old_day.concat()),
+        ("2026-12-01.jsonl", new_day.concat()),
     ]
-    .concat()
 }
 
-fn replayed(text: &str) -> Studio {
+/// A studio that read the day files `days` in order, as the read loop does.
+fn replayed(days: &[(&str, String)]) -> Studio {
     let mut studio = Studio::default();
-    text.split_inclusive('\n').for_each(|l| studio.replay(l));
+    for (file, text) in days {
+        studio.next_file(file);
+        text.split_inclusive('\n').for_each(|l| studio.replay(l));
+    }
     studio
 }
 
+/// After a prune, the saved state stays and every row of a kept day reads its details by its position; a row of the
+/// deleted day reads none, and no error.
 #[test]
-fn after_a_prune_every_row_reads_its_details_by_its_offset() {
+fn after_a_prune_the_saved_state_stays_and_each_row_of_a_kept_day_reads_its_details() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("events.jsonl");
-    fs::write(&path, log()).unwrap();
-    fs::write(state_file(&path), replayed(&log()).save()).unwrap();
+    let path = dir.path().join("events");
+    fs::create_dir_all(&path).unwrap();
+    for (file, text) in days() {
+        fs::write(path.join(file), text).unwrap();
+    }
+    let studio = replayed(&days());
+    fs::write(state_file(&path), studio.save()).unwrap();
 
-    let pruned = prune(&path, NOW).unwrap();
+    let deleted = prune(&path, NOW).unwrap();
 
-    assert_eq!((pruned.archived, pruned.lightened), (3, 1));
-    assert!(!state_file(&path).exists(), "the saved state is gone");
-    let studio = replayed(&fs::read_to_string(&path).unwrap());
-    assert!(studio.session(OLD).is_none());
+    assert_eq!(deleted, [path.join("2026-10-23.jsonl")]);
+    assert!(state_file(&path).exists(), "the saved state stays");
+    assert!(
+        studio.session(OLD).is_some(),
+        "the state keeps the old day's session"
+    );
     let ledger = &studio.session(NEW).expect("the session").ledger;
-    assert_eq!(ledger.rows().len(), 3);
+    assert_eq!(ledger.rows().len(), 4);
+    assert_eq!(
+        ledger.row(None, "n0").unwrap().details(&path).unwrap(),
+        studio_core::Details::default(),
+        "a row of the deleted day reads nothing"
+    );
     let details = |call: &str| ledger.row(None, call).unwrap().details(&path).unwrap();
 
     let edit = details("e1").end.unwrap();
@@ -107,7 +138,6 @@ fn after_a_prune_every_row_reads_its_details_by_its_offset() {
         edit["tool_response"]["structuredPatch"][0]["lines"],
         json!(["-a", "+b"])
     );
-    assert_eq!(edit["tool_response"].get("originalFile"), None);
     let check = details("c1").end.unwrap();
     assert_eq!(
         check["tool_response"]["stdout"],

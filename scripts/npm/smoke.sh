@@ -169,5 +169,5 @@ npm rm -g --prefix "$prefix" plotkeeper "$platform"
 [ ! -e "$package" ] && [ ! -e "$bin" ] || fail "the packages are still installed"
 command=$(node -p "require('$hooks').hooks.SessionStart[0].hooks[0].command")
 echo '{"hook_event_name":"SessionStart","session_id":"smoke-368"}' | sh -c "$command"
-grep -q "smoke-368" "$data/events.jsonl" || fail "the hook recorded nothing after the package was removed"
+grep -q "smoke-368" "$data"/events/*.jsonl || fail "the hook recorded nothing after the package was removed"
 echo "smoke: ok"

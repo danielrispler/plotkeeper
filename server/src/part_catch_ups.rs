@@ -626,7 +626,7 @@ pub fn turn_ended(app: &Arc<App>, folder: String) {
     });
 }
 
-/// `project`'s map was shown (`map_state` with `fetch`, after the fog's refresh): `show` with the PR brief's writer and model; the
+/// `project`'s map was shown (`map_state` with `fetch`), or its fetch moved the default branch (after the fog's walk): `show` with the PR brief's writer and model; the
 /// page hears `map-landed` as each write ends. Nothing without a writer.
 pub fn shown(app: &App, project: &str, user: &UserState, source: &str) {
     let (Some(writer), Some(store)) = (app.briefs.writer(), store_of(project)) else {

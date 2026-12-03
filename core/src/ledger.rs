@@ -1,8 +1,8 @@
 //! The step ledger (danielrispler/plotkeeper#110): one row for every tool call of an agent session,
 //! its workers' calls included. A row keeps what the rail needs to rank and count a turn's work, and
-//! where in the event log its two events are (`Bytes`). It keeps no output and no hunk text: those
-//! are read on demand, by one seek and one read of the event's length (`Row::details`), so a read
-//! costs the same on a large log as on a small one.
+//! where in the event log its two events are (`Bytes`): a day file and the offset in it. It keeps no output and no hunk
+//! text: those are read on demand, by one seek and one read of the event's length (`Row::details`), so a read costs the
+//! same on a large log as on a small one.
 
 use crate::event::{Event, Tool, ToolKind};
 use serde::{Deserialize, Serialize};
@@ -14,12 +14,21 @@ use std::{
     path::Path,
 };
 
-/// Where one event's line is in the event log: its byte offset from the file's start, and its byte
-/// length without the line's newline.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// Where one event's line is in the event log: its day file, by name in the log's folder, its byte offset from the
+/// file's start, and its byte length without the line's newline.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Bytes {
+    pub file: String,
     pub offset: u64,
     pub len: u64,
+}
+
+/// A place in the event log: a day file, by name in the log's folder, and a byte offset in it (spec #1072,
+/// "Positions"). A day file never changes once the next day's exists, so a position stays good until its day is deleted.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Position {
+    pub file: String,
+    pub offset: u64,
 }
 
 /// How a call ended.
@@ -111,20 +120,25 @@ impl Row {
         }
     }
 
-    /// Reads the two events of this call from the event log at `log`: one seek and one read of each
-    /// line's length. The log must be the file the offsets were taken from.
+    /// Reads the two events of this call from the event log's folder `log`: one seek and one read of each line's length
+    /// in its day file. An event whose day was deleted, or that names no file, reads as none.
     pub fn details(&self, log: &Path) -> io::Result<Details> {
-        let mut file = File::open(log)?;
-        let mut read = |at: Option<Bytes>| -> io::Result<Option<Value>> {
-            let Some(at) = at else { return Ok(None) };
+        let read = |at: &Option<Bytes>| -> io::Result<Option<Value>> {
+            let Some(at) = at.as_ref().filter(|at| !at.file.is_empty()) else {
+                return Ok(None);
+            };
+            let mut file = match File::open(log.join(&at.file)) {
+                Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+                file => file?,
+            };
             file.seek(SeekFrom::Start(at.offset))?;
             let mut line = Vec::new();
-            (&mut file).take(at.len).read_to_end(&mut line)?;
+            file.take(at.len).read_to_end(&mut line)?;
             Ok(serde_json::from_slice(&line).ok())
         };
         Ok(Details {
-            start: read(self.start)?,
-            end: read(self.end)?,
+            start: read(&self.start)?,
+            end: read(&self.end)?,
         })
     }
 
@@ -269,7 +283,7 @@ impl Ledger {
         let row = self.of(event, tool, turn);
         row.started_at = Some(at);
         row.take_roots(roots);
-        row.start = Some(event.line);
+        row.start = Some(event.line.clone());
         row.settle();
         row.turn
     }
@@ -324,7 +338,7 @@ impl Ledger {
         row.ran = ran;
         row.background = task.is_some();
         row.task = task;
-        row.end = Some(event.line);
+        row.end = Some(event.line.clone());
         row.settle();
         row.turn
     }

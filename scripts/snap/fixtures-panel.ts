@@ -1651,6 +1651,32 @@ export const panelCaughtUp = (): Fixture =>
       if (toggle.getAttribute("aria-expanded") !== "true") log("snap:fail the earlier turns did not open");
       if (texts(".since-turns.earlier .since-n").join() !== "9,8,5,4,3,2,1") log("snap:fail the earlier rows: " + texts(".since-turns.earlier .since-n"));`);
 
+/**
+ * The turn card at Your turn (spec #1062, tickets #1068 and #1069): above the session card, the turn's line, "You next" and "Agent did"
+ * numbered, a "Not done" line, the Reply row (two agent pills, solid, then the suggested one, dashed with ✦, the third cut to the row with an
+ * ellipsis) over the one-line box, Send in Herdr past the guard, and the Full reply fold, closed. The session card and the timeline follow, unchanged.
+ */
+export const panelTurnCard = (): Fixture =>
+  sessionPanel(panelSession({ terminal: { bundle: "dev.herdr.app", program: null, herdr: "t1", app: "Herdr" }, transcript: { ...panelSession().transcript, responses: ["Drew the card.\n\nThe notes box is its own step, or sits on the bar: which do you want?"] } }), `
+      const card = panelNode.querySelector(".turn-card");
+      if (!card || panelNode.firstElementChild !== card) return log("snap:fail the turn card is not the panel's first block");
+      const read = (selector) => [...card.querySelectorAll(selector)].map((node) => node.textContent);
+      if (read(".turn-card-line").join() !== "Drew the card; asks whether the notes box is its own step.") log("snap:fail the line: " + read(".turn-card-line"));
+      if (read(".turn-card-label").join() !== "You next,Agent did,Reply") log("snap:fail the labels: " + read(".turn-card-label"));
+      if (read(".turn-card-next li").length !== 2 || read(".turn-card-did li").length !== 3) log("snap:fail the lists");
+      if (read(".turn-card-open").join() !== "Not done: The docs are not updated") log("snap:fail Not done: " + read(".turn-card-open"));
+      const fold = card.querySelector("details.fold");
+      if (fold?.querySelector("summary")?.textContent !== "Full reply" || fold.open) log("snap:fail the Full reply fold");
+      const pills = [...card.querySelectorAll(".turn-pill")];
+      if (pills.map((pill) => pill.classList.contains("suggested")).join() !== "false,false,true") log("snap:fail the pills: agents first, then the suggested one");
+      if (!pills.every((pill) => pill.getBoundingClientRect().height < 32)) log("snap:fail a pill is more than one line");
+      const box = card.querySelector("textarea.turn-reply");
+      if (!box || box.getBoundingClientRect().height > 44) log("snap:fail the box is not one line tall");
+      if (read(".turn-reply-foot button").join() !== "Copy & Jump,Send in Herdr") log("snap:fail the reply's buttons: " + read(".turn-reply-foot button"));
+      if (!panelNode.querySelector(".session-card") || !panelNode.querySelector(".since-lead")) log("snap:fail the session card and the timeline stay");`, {
+    turn_summary: { __by: "id", values: { pt5: { summary: { summary: "", headline: "Drew the card; asks whether the notes box is its own step.", lines: [{ kind: "open", text: "The docs are not updated" }, { kind: "reported", text: "Agent says: the card stays still on hover." }], next: ["Choose where the notes box goes: on the bar, or its own step", "Implement #1052 when you're ready"], did: ["Drew the card: its purpose, its state and the parts it touched", "Sorted the rows by what changed since you looked", "Agent says: the hover audit passes"], prompts: [{ text: "The bar is fine, go ahead", from: "agent", quote: "q" }, { text: "Make notes its own step", from: "agent", quote: "q" }, { text: "Implement #1052 in a worktree, then open its pull request against main", from: "suggested", quote: "" }], quiz: null } } } },
+  });
+
 /** Running (#1023): the live turn on top, its line the Intention, its step and its running subagents under it; the state counts them. */
 export const panelRunning = (): Fixture => {
   const turns = panelTurns();
@@ -1682,7 +1708,7 @@ export const panelRunning = (): Fixture => {
 export const panelNeedsYou = (): Fixture => {
   const running = panelSession({ state: "running", turns: panelTurns().map((t, i, all) => (i === all.length - 1 ? { ...t, ended_at: null } : t)) });
   const needs = { ...panelSession(), state: "needs_you" as const, asker: { agent: null, since: Date.now() } };
-  const question = { label: "Q1", question: "Keep the base per session or per window?", title: "Where the base lives", kind: "", dilemma: "", example: "", why: "", added: false, recommendation: null, recommended: null, options: [], terminal: false, dropped: 0 };
+  const question = { label: "Q1", question: "Keep the base per session or per window?", context: "", title: "Where the base lives", kind: "", dilemma: "", example: "", why: "", added: false, recommendation: null, recommended: null, options: [], terminal: false, dropped: 0 };
   const round: Round = { session_id: "p1", turn: "pt5", status: "open", questions: [question, { ...question, label: "Q2", question: "Show ◆ on the list too?", title: "◆ in the list" }], accept_all: true, answer: null, copied: null, copied_form: null, added_at: Date.now(), joined: false };
   return sessionPanel(running, `
       __snapEmit("sessions", [${JSON.stringify(needs)}]);
@@ -1755,7 +1781,11 @@ export const panelReplay = (): Fixture => {
       const lit = [...document.querySelectorAll("#map .plate.turn-lit")].map((p) => p.dataset.id).sort().join();
       if (lit !== "core,shell") log("snap:fail step 2 lights " + JSON.stringify(lit));
       for (const name of ["replay-back", "replay-next", "replay-stop"]) if (!panelNow.querySelector("." + name)?.checkVisibility()) log("snap:fail no " + name);
-      if (panelNow.querySelector(".since-replay")) log("snap:fail ▶ shows while playing");`);
+      if (panelNow.querySelector(".since-replay")) log("snap:fail ▶ shows while playing");
+      // The pressed › keeps the focus, and its "Next step" hint with it; with the turn card above (spec #1062) that hint reaches the
+      // bare map the shared check tests, so the focus leaves first.
+      document.activeElement?.blur();
+      await wait(200);`);
 };
 
 /** A session's first open (#1019, D2): no read point, so its last 5 turns show as Recent, with no ◆ and no ▶ replay: nothing is unseen. */

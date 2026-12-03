@@ -67,6 +67,10 @@ pub struct RoundQuestion {
     #[serde(default)]
     pub label: Option<String>,
     pub question: String,
+    /// The part of the reply the question builds on, quoted (#1054), at most a few sentences; empty when the question
+    /// stands alone, when its quote failed the check, and in a round stored before it was kept.
+    #[serde(default)]
+    pub context: String,
     /// A short title, at most 6 words.
     #[serde(default)]
     pub title: String,
@@ -188,7 +192,8 @@ impl Round {
 
     /// The reply `form` sends (spec #967, Q11): one line per answered question, its agent's label (`Q6: `) or else its
     /// position (`2. `) first; a picked option by its name, the recommendation by the name of the option it names or
-    /// else in the agent's words, Daniel's own text as typed, newlines kept; a skipped question left out; the note last.
+    /// else in the agent's words, Daniel's own text as typed, newlines kept; a skipped question left out; the notes last, under
+    /// their own `Notes: ` line, and nothing when empty.
     /// Send and Copy & Jump both send it.
     pub fn reply(&self, form: &FormAnswers) -> Result<String, String> {
         if form.picks.len() > self.questions.len() {
@@ -213,10 +218,40 @@ impl Round {
             form.note
                 .as_deref()
                 .filter(|n| !n.trim().is_empty())
-                .map(str::to_owned),
+                .map(|n| format!("{NOTES}{n}")),
         );
         Ok(lines.join("\n"))
     }
+}
+
+impl Round {
+    /// The prompt that asks the agent for its recommendation on question `at` (#1054), which Send and Copy & Jump both
+    /// send: it names the question by the agent's label, else its title, else its position, and says nothing else.
+    pub fn follow_up(&self, at: usize) -> Result<String, String> {
+        let question = self.questions.get(at).ok_or("No such question")?;
+        let tagged = question
+            .label
+            .as_deref()
+            .map(label)
+            .filter(|l| !l.is_empty());
+        let title = Some(question.title.trim()).filter(|t| !t.is_empty());
+        let name =
+            (tagged.or(title).map(str::to_owned)).unwrap_or_else(|| format!("question {}", at + 1));
+        Ok(format!("{FOLLOW_UP}{name}?"))
+    }
+}
+
+/// What the reply's notes start with.
+const NOTES: &str = "Notes: ";
+
+/// What a follow-up that asks for a recommendation starts with.
+const FOLLOW_UP: &str = "What do you recommend for ";
+
+/// Whether Daniel's prompt `text` is a follow-up from `Round::follow_up`: it asks for more and is not his answer, so
+/// the round stays open (#1054).
+fn is_follow_up(text: &str) -> bool {
+    let text = normalised(text);
+    text.starts_with(FOLLOW_UP) && text.ends_with('?') && !text.contains('\n')
 }
 
 /// What `pick`, an option or the recommendation, answers `question` with: an option by its name, the recommendation by
@@ -380,7 +415,8 @@ pub(crate) fn read_prompts(store: &mut CardStore, session: &Session) -> Result<(
         .cloned()
         .collect();
     for mut round in open {
-        let Some(prompt) = session.daniels_prompt_after(turn_time(&round.turn)) else {
+        let Some(prompt) = session.daniels_prompt_after(turn_time(&round.turn), is_follow_up)
+        else {
             continue;
         };
         round.read(&prompt.text);
@@ -394,7 +430,10 @@ pub(crate) fn read_prompts(store: &mut CardStore, session: &Session) -> Result<(
 /// Daniel's after it, so only wake-ups came since.
 pub(crate) fn joining(store: &CardStore, session: &Session, turn: &str) -> Option<Round> {
     let before = turn_time(turn);
-    let answered = |round: &Round| (session.daniels_prompt_after(turn_time(&round.turn))).is_some();
+    // A follow-up asking for a recommendation counts here: the turn it opens asks anew, so its round replaces the open one
+    // (#1054) rather than joining it as a wake-up's does.
+    let answered =
+        |round: &Round| (session.daniels_prompt_after(turn_time(&round.turn), |_| false)).is_some();
     (store.rounds(&session.agent.id).iter().rev())
         .filter(|r| r.status == RoundStatus::Open && turn_time(&r.turn) < before)
         .find(|r| !answered(r))
@@ -666,6 +705,7 @@ fn questions(reply: &str, message: &str) -> Result<Vec<RoundQuestion>, String> {
         Some(RoundQuestion {
             label: text(&item["label"]),
             question,
+            context: (text(&item["context"]).filter(|c| quoted(c, &message))).unwrap_or_default(),
             title: text(&item["title"]).unwrap_or_default(),
             kind: text(&item["kind"]).unwrap_or_default(),
             dilemma: text(&item["dilemma"]).unwrap_or_default(),
@@ -760,7 +800,7 @@ Rules:
 - A recommendation is the agent's proposal for an open question (often marked ➡️, "Recommended:" or "I recommend", and often worded as "Yes, (b)"). It is not a decision: the question stays open until the user answers it.
 - What the user already settled in earlier messages, which this message only reports back (often under "Settled", "Decided" or "You chose"), is not a question.
 - Copy every quote verbatim from the message: the exact characters, including markdown such as ** or backticks. Never paraphrase, shorten or fix wording. If you cannot quote it, leave it empty.
-- Write each question's fields in this order. ask: the question's sentence or sentences, quoted. dilemma: the choice the question puts, in one sentence of your own words, at most 20 words. example: one concrete example of the choice, one sentence, in the message's own terms. kind: product, ux, workflow, technical, docs or scope, whichever the question is about. label: the agent's own label for the question exactly as written (such as "Q6" or "1."), or null if it has none. options: each answer option the agent lists for the question, or [] if it lists none. recommendation: the agent's recommended answer, quoted, or null if it gives none. recommends: the position, from 0, in options of the option the agent recommends, or null if it recommends none or you cannot tell. title: a title for the question in your own words, at most 6 words. why: why the agent recommends that option, in your own words, at most 12 words, or "" if it recommends no option.
+- Write each question's fields in this order. ask: the question's sentence or sentences, quoted. context: the part of the message the question builds on, such as the proposal it asks about, quoted, at most three sentences, or "" if the question stands alone. dilemma: the choice the question puts, in one sentence of your own words, at most 20 words. example: one concrete example of the choice, one sentence, in the message's own terms. kind: product, ux, workflow, technical, docs or scope, whichever the question is about. label: the agent's own label for the question exactly as written (such as "Q6" or "1."), or null if it has none. options: each answer option the agent lists for the question, or [] if it lists none. recommendation: the agent's recommended answer, quoted, or null if it gives none. recommends: the position, from 0, in options of the option the agent recommends, or null if it recommends none or you cannot tell. title: a title for the question in your own words, at most 6 words. why: why the agent recommends that option, in your own words, at most 12 words, or "" if it recommends no option.
 - Write each option's fields in this order. hint: what picking it means, in your own words, at most 5 words. name: a short name for it in your own words, one to three words, never four (such as "Keep it" or "Apply labels"). outcome: what happens in the question's example when it is picked, one sentence. quote: the option's text, quoted.
 - When the message asks the user nothing, the list is empty.
 
@@ -769,7 +809,7 @@ Rules:
     r#"
 
 Reply with one JSON object and nothing else:
-{"questions": [{"ask": string, "dilemma": string, "example": string, "kind": string, "label": string | null, "options": [{"hint": string, "name": string, "outcome": string, "quote": string}], "recommendation": string | null, "recommends": number | null, "title": string, "why": string}]}
+{"questions": [{"ask": string, "context": string, "dilemma": string, "example": string, "kind": string, "label": string | null, "options": [{"hint": string, "name": string, "outcome": string, "quote": string}], "recommendation": string | null, "recommends": number | null, "title": string, "why": string}]}
 "#
 );
 
@@ -779,9 +819,10 @@ Reply with one JSON object and nothing else:
 /// it: held to another, Haiku closed a question early and wrote the rest of the round inside a string (#973's API run).
 const ROUND_SCHEMA: &str = r#"{"type": "object", "additionalProperties": false, "required": ["questions"],
 "properties": {"questions": {"type": "array", "items": {"type": "object", "additionalProperties": false,
-  "required": ["ask", "dilemma", "example", "kind", "label", "options", "recommendation", "recommends", "title", "why"],
+  "required": ["ask", "context", "dilemma", "example", "kind", "label", "options", "recommendation", "recommends", "title", "why"],
   "properties": {
     "ask": {"type": "string"},
+    "context": {"type": "string"},
     "dilemma": {"type": "string"},
     "example": {"type": "string"},
     "kind": {"type": "string", "enum": ["product", "ux", "workflow", "technical", "docs", "scope"]},

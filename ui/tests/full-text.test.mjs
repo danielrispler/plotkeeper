@@ -220,6 +220,7 @@ const covered = {
   ".ask::backdrop": "style.css: a dialog's backdrop holds no text; overflow hidden only makes it a scroll container that keeps its scroll",
   ".map-drafting-why.clamp": "map-draft.ts: a flag's why is cut to a line only when the reviewer gave no summary; the part's header hint holds it whole",
   ".round-rows": "rounds.ts: the option rows only round their corners; each row's name, hint and quote wrap",
+  ".round-context": "rounds.ts: the quoted context is clamped to 2 lines; its Show more shows it whole in place",
   ".round-line-title": "rounds.ts: a minimized line's title scrolls in place (cut()); the line's label holds it whole",
   ".round-line-said": "rounds.ts: a minimized line's answer scrolls in place (cut()); the line's label holds it whole",
   ".round-full-title": "rounds.ts: the full-size view's name scrolls in place (cut())",
@@ -229,6 +230,7 @@ const covered = {
   ".part-does": "session-panel.ts: a part row's line is clamped to 2 lines; its press shows it whole, and the row's label holds it",
   ".since-h": "session-panel.ts: a row's line is clamped to 2 lines; its press shows it whole in place",
   ".since-step": "session-panel.ts: the live row's step is cut text that scrolls in place on hover (cut())",
+  ".btn.turn-pill": "session-panel.ts: a reply pill is one line cut with an ellipsis; its hint holds its whole text",
   code: "a check's command has its own title (story.ts); any other code span wraps or sits in a text that wraps",
 };
 

@@ -19,6 +19,7 @@
 //!   [`Runner::resume`].
 
 use crate::records::Notice;
+use crate::run_cost::{self, Figure, PlanKind};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -125,6 +126,12 @@ pub struct Request {
     pub folder: PathBuf,
     pub prompt: String,
     pub limits: Limits,
+    /// The parts a First map writer or reviewer group covers, kept on the run's record for the per-part estimate; none for
+    /// every other run.
+    pub units: Option<u32>,
+    /// The key of the view that keeps the run's answer (a Map draft's id, a review's PR and head, a law's id, a micro-world's
+    /// key and commit), kept on the run's record so the view finds the run's cost once the run is dismissed.
+    pub subject: Option<String>,
 }
 
 /// The command the launcher starts for a run, with what it adds to and takes from plotkeeper's own environment.
@@ -496,6 +503,8 @@ pub struct Outcome {
     pub denials: Vec<String>,
     /// In US dollars, as the harness reports it.
     pub cost: Option<f64>,
+    /// The model that cost the most in the result's `modelUsage`; none when it gave none.
+    pub model: Option<String>,
     /// The harness's exit code; none when it was stopped, died or never started.
     pub exit: Option<i32>,
 }
@@ -508,6 +517,7 @@ impl Outcome {
             result,
             denials: Vec::new(),
             cost: None,
+            model: None,
             exit: None,
         }
     }
@@ -537,6 +547,8 @@ pub struct RunView {
     pub denials: Vec<String>,
     /// The fallback: the run's prompt, for Daniel to paste into his own agent, on every end but a clean one.
     pub prompt: Option<String>,
+    /// An ended run's recorded cost in the plan's unit (`run_cost.rs`); none while it runs, and when it reported none.
+    pub cost: Option<Figure>,
 }
 
 /// A project's runs, in the order they were asked for, and the one line that says why every queue is paused.
@@ -544,6 +556,8 @@ pub struct RunView {
 pub struct Runs {
     pub paused: Option<String>,
     pub runs: Vec<RunView>,
+    /// What every run of the last 7 days cost, all projects, dismissed runs included; none when that is nothing.
+    pub total: Option<Figure>,
 }
 
 /// Why a run did not start, and the prompt to copy instead.
@@ -551,6 +565,88 @@ pub struct Runs {
 pub struct Refusal {
     pub line: String,
     pub prompt: String,
+}
+
+/// One line of the record of runs, `background-runs.jsonl`. `units`, `model` and `subject` are from #1060: a line from before
+/// has none, and a field a run has none of is left out.
+#[derive(Debug, Serialize, Deserialize)]
+struct Line {
+    /// Unix seconds.
+    at: u64,
+    id: String,
+    kind: Kind,
+    project: String,
+    /// How the run ended, or `cancelled`.
+    outcome: serde_json::Value,
+    #[serde(default)]
+    denials: Vec<String>,
+    #[serde(default)]
+    cost: Option<f64>,
+    #[serde(default)]
+    duration_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    units: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    subject: Option<String>,
+}
+
+/// The record of runs and the plan, read once ([`Runner::costs`]), for the cost figures the views carry (spec #1056): an
+/// estimate before a run, what a view's runs cost, and the 7-day total.
+pub struct Costs {
+    lines: Vec<Line>,
+    plan: PlanKind,
+    now_ms: u64,
+}
+
+impl Costs {
+    fn records(&self) -> Vec<run_cost::Record> {
+        let record = |line: &Line| run_cost::Record {
+            kind: line.kind,
+            units: line.units,
+            subject: line.subject.clone(),
+            cost: line.cost,
+            at_ms: line.at.saturating_mul(1000),
+        };
+        self.lines.iter().map(record).collect()
+    }
+
+    /// What `units` of `kind` are estimated to cost: parts for First map, runs for every other kind.
+    pub fn estimate(&self, kind: Kind, units: u32) -> Figure {
+        run_cost::estimate(&self.records(), kind, units, self.plan).into()
+    }
+
+    /// What Retry of a failed Map draft group of `parts` parts is estimated to cost; `reviewer` when only its reviewer runs again.
+    pub fn retry(&self, parts: u32, reviewer: bool) -> Figure {
+        run_cost::retry(&self.records(), parts, reviewer, self.plan).into()
+    }
+
+    /// `cost` in the plan's unit; none when it is none.
+    pub fn actual(&self, cost: Option<f64>) -> Option<Figure> {
+        run_cost::actual(self.plan, cost).map(Figure::from)
+    }
+
+    /// What `project`'s runs of `kind` for `subject` cost together, dismissed or not; none when none recorded a cost.
+    pub fn spent(&self, kind: Kind, project: &str, subject: &str) -> Option<Figure> {
+        let costs = self
+            .lines
+            .iter()
+            .filter(|line| line.kind == kind && line.project == project)
+            .filter(|line| line.subject.as_deref() == Some(subject))
+            .filter_map(|line| line.cost);
+        self.actual(costs.reduce(|a, b| a + b))
+    }
+
+    /// What run `id` cost, by its record; none when it recorded none.
+    pub fn of_run(&self, id: &str) -> Option<Figure> {
+        self.actual(self.lines.iter().find(|line| line.id == id)?.cost)
+    }
+
+    /// What every run of the last 7 days cost, all projects, dismissed runs included; none when that is nothing.
+    pub fn total(&self) -> Option<Figure> {
+        run_cost::total(&self.records(), self.now_ms, self.plan).map(Figure::from)
+    }
 }
 
 /// Where the runner keeps its things and what it starts.
@@ -610,6 +706,11 @@ struct Stored {
     /// What the run warns of, read when it was submitted ([`Harness::warning`]); a run from before #774 has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     warning: Option<String>,
+    /// The request's units and subject, for its record; a run from before #1060 has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    units: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    subject: Option<String>,
 }
 
 /// What the launcher reads of `run.json`: only what it runs, so a run of a kind this build does not know still keeps its
@@ -1078,6 +1179,7 @@ struct Printed {
     /// It says the run is an error, by `is_error` or by a `subtype` that names one, such as `error_max_turns`.
     is_error: bool,
     cost: Option<f64>,
+    model: Option<String>,
     denials: Vec<String>,
 }
 
@@ -1095,6 +1197,7 @@ fn read_result(stdout: &str) -> Printed {
             result: stdout.trim().to_string(),
             is_error: false,
             cost: None,
+            model: None,
             denials: Vec::new(),
         };
     };
@@ -1114,6 +1217,14 @@ fn read_result(stdout: &str) -> Printed {
             )
         });
     let subtype = result["subtype"].as_str().unwrap_or_default();
+    // The model that cost the most, the first named when none says its cost.
+    let mut models: Vec<(&String, f64)> = result["modelUsage"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .map(|(model, usage)| (model, usage["costUSD"].as_f64().unwrap_or(0.0)))
+        .collect();
+    models.sort_by(|a, b| b.1.total_cmp(&a.1));
     Printed {
         result: result["result"]
             .as_str()
@@ -1122,6 +1233,7 @@ fn read_result(stdout: &str) -> Printed {
             .to_string(),
         is_error: result["is_error"].as_bool().unwrap_or(false) || subtype.starts_with("error"),
         cost: result["total_cost_usd"].as_f64(),
+        model: models.first().map(|(model, _)| (*model).clone()),
         denials: denials.collect(),
     }
 }
@@ -1146,6 +1258,7 @@ fn read_outcome(dir: &Path) -> (Outcome, Option<Status>) {
             result,
             is_error,
             cost,
+            model,
             denials,
         } = read_result(&text(STDOUT));
         let errors = text(STDERR);
@@ -1180,6 +1293,7 @@ fn read_outcome(dir: &Path) -> (Outcome, Option<Status>) {
             },
             denials,
             cost,
+            model,
             exit: status.exit,
         }
     };
@@ -1278,6 +1392,8 @@ pub struct Ended {
     /// Its working folder, which stays until the run is dismissed or plotkeeper starts again.
     pub folder: PathBuf,
     pub end: End,
+    /// What it cost, in API price, as its result said: carried here, since a module told before another may dismiss the run.
+    pub cost: Option<f64>,
 }
 
 type EndTold = Arc<dyn Fn(Ended) + Send + Sync>;
@@ -1287,6 +1403,8 @@ pub struct Runner {
     config: Config,
     state: Mutex<State>,
     changed: Notice,
+    /// What is told when a run is queued while none was queued or running ([`Runner::on_busy`]).
+    went_busy: Notice,
     /// What is told of a run's end, one per module that listens ([`Runner::on_end`]).
     ended: Mutex<Vec<EndTold>>,
     /// For the threads that wait on a run's end: a runner that is gone is told nothing.
@@ -1301,6 +1419,7 @@ impl Runner {
             config,
             state: Mutex::default(),
             changed: Notice::default(),
+            went_busy: Notice::default(),
             ended: Mutex::default(),
             me: me.clone(),
             ids: AtomicU64::new(0),
@@ -1310,6 +1429,24 @@ impl Runner {
     /// Sets what is told the project whose runs changed; the first call wins.
     pub fn on_change(&self, changed: impl Fn(&str) + Send + Sync + 'static) {
         self.changed.set(changed);
+    }
+
+    /// Sets what is told, with the run's project, when a run is queued while no run was queued or running; the first call
+    /// wins. Told with the runner's lock let go, on the submitting thread: plan detection's "before" reading (`plan.rs`).
+    pub fn on_busy(&self, busy: impl Fn(&str) + Send + Sync + 'static) {
+        self.went_busy.set(busy);
+    }
+
+    /// Whether any run is queued or running.
+    pub fn busy(&self) -> bool {
+        Self::any_unended(&self.state())
+    }
+
+    fn any_unended(state: &State) -> bool {
+        state
+            .runs
+            .iter()
+            .any(|run| matches!(run.phase, Phase::Queued | Phase::Running { .. }))
     }
 
     /// Adds what is told when a run ends, once for each run: as it ends on its own or [`Runner::pick_up`] finds it ended, when
@@ -1423,12 +1560,16 @@ impl Runner {
         let mut projects: Vec<String> = runs.iter().map(|stored| stored.project.clone()).collect();
         projects.dedup();
         let mut state = self.state();
+        let was_idle = !Self::any_unended(&state);
         state.runs.extend(runs.into_iter().map(|stored| Run {
             stored,
             phase: Phase::Queued,
         }));
         self.advance(&mut state);
         drop(state);
+        if let (true, Some(project)) = (was_idle, projects.first()) {
+            self.went_busy.tell(project);
+        }
         projects.iter().for_each(|project| self.tell(project));
         ids
     }
@@ -1496,6 +1637,8 @@ impl Runner {
             command,
             batch,
             warning,
+            units: request.units,
+            subject: request.subject.clone(),
         };
         write_json(&dir.join(RUN), &stored)
             .map_err(|e| refuse(format!("the run could not be saved: {e}")))?;
@@ -1545,7 +1688,7 @@ impl Runner {
                     busy.push((run.stored.project.clone(), run.stored.batch.clone()));
                 }
                 Phase::Ended { outcome, .. } => {
-                    unstarted.push(Self::ended_of(&run.stored, outcome.end));
+                    unstarted.push(Self::ended_of(run, outcome.end));
                 }
                 Phase::Queued => {}
             }
@@ -1655,7 +1798,7 @@ impl Runner {
         }
         let project = run.stored.project.clone();
         let end = self.finish(run);
-        let ended = Self::ended_of(&run.stored, end);
+        let ended = Self::ended_of(run, end);
         let telling = Self::telling(&mut state, &ended.id);
         let pause = end.pause();
         if pause.is_some() {
@@ -1678,13 +1821,19 @@ impl Runner {
         Some(mark)
     }
 
-    fn ended_of(stored: &Stored, end: End) -> Ended {
+    /// What is told of `run`'s end `end`, with the cost its outcome holds; none for a run stopped before it ended.
+    fn ended_of(run: &Run, end: End) -> Ended {
+        let stored = &run.stored;
         Ended {
             id: stored.id.clone(),
             kind: stored.kind,
             project: stored.project.clone(),
             folder: stored.folder.clone(),
             end,
+            cost: match &run.phase {
+                Phase::Ended { outcome, .. } => outcome.cost,
+                Phase::Queued | Phase::Running { .. } => None,
+            },
         }
     }
 
@@ -1784,8 +1933,8 @@ impl Runner {
         end
     }
 
-    /// Appends one line to the record of runs: kind, project, outcome, denials, cost and duration. `outcome` is how the
-    /// run ended, or `cancelled`; `of` is what an ended run gave back.
+    /// Appends one line to the record of runs: kind, project, outcome, denials, cost, duration, and the units, model and
+    /// subject a run has. `outcome` is how the run ended, or `cancelled`; `of` is what an ended run gave back.
     fn record(
         &self,
         stored: &Stored,
@@ -1793,16 +1942,20 @@ impl Runner {
         of: Option<&Outcome>,
         duration_ms: u64,
     ) {
-        let line = serde_json::json!({
-            "at": millis() / 1000,
-            "id": stored.id,
-            "kind": stored.kind,
-            "project": stored.project,
-            "outcome": outcome,
-            "denials": of.map_or(&[][..], |of| &of.denials),
-            "cost": of.and_then(|of| of.cost),
-            "duration_ms": duration_ms,
-        });
+        let line = serde_json::to_string(&Line {
+            at: millis() / 1000,
+            id: stored.id.clone(),
+            kind: stored.kind,
+            project: stored.project.clone(),
+            outcome,
+            denials: of.map_or_else(Vec::new, |of| of.denials.clone()),
+            cost: of.and_then(|of| of.cost),
+            duration_ms,
+            units: stored.units,
+            model: of.and_then(|of| of.model.clone()),
+            subject: stored.subject.clone(),
+        })
+        .unwrap_or_default();
         let appended = fs::create_dir_all(&self.config.data).and_then(|()| {
             let mut file = OpenOptions::new()
                 .create(true)
@@ -1913,7 +2066,7 @@ impl Runner {
         let told = Self::told(&state, pause, &run.stored.project);
         drop(state);
         if let Some(end) = end {
-            self.tell_soon(Self::ended_of(&run.stored, end), None);
+            self.tell_soon(Self::ended_of(&run, end), None);
         }
         told.iter().for_each(|project| self.tell(project));
         Ok(())
@@ -2058,7 +2211,7 @@ impl Runner {
             if let Some(launch) = read_json::<Launch>(&dir.join(LAUNCH)) {
                 if lock_free(&dir) {
                     let end = self.finish(&mut run);
-                    ended.push(Self::ended_of(&run.stored, end));
+                    ended.push(Self::ended_of(&run, end));
                     paused = end.pause().or(paused);
                 } else {
                     run.phase = Phase::Running {
@@ -2087,6 +2240,11 @@ impl Runner {
 
     /// `project`'s runs as the map shows them, and the pause line.
     pub fn runs(&self, project: &str) -> Runs {
+        self.runs_with(project, &self.costs())
+    }
+
+    /// [`Runner::runs`], with their cost figures from `costs`, read once for a whole view ([`Runner::costs`]).
+    pub fn runs_with(&self, project: &str, costs: &Costs) -> Runs {
         let state = self.state();
         let runs = state
             .runs
@@ -2113,11 +2271,28 @@ impl Runner {
                     prompt: outcome
                         .filter(|outcome| outcome.end != End::Done)
                         .map(|_| stored.prompt.clone()),
+                    cost: outcome.and_then(|outcome| costs.actual(outcome.cost)),
                 }
             });
         Runs {
             paused: state.paused.map(|why| why.line().to_string()),
             runs: runs.collect(),
+            total: costs.total(),
+        }
+    }
+
+    /// The record of runs and the plan `settings.json` names, read now, for the views' cost figures.
+    pub fn costs(&self) -> Costs {
+        let text = fs::read_to_string(&self.config.settings).unwrap_or_default();
+        let lines = fs::read_to_string(self.config.data.join(RECORDS)).unwrap_or_default();
+        Costs {
+            // A line this build cannot read, such as a kind it does not know, is left out.
+            lines: lines
+                .lines()
+                .filter_map(|line| serde_json::from_str(line).ok())
+                .collect(),
+            plan: crate::settings::plan_in(&text).kind,
+            now_ms: millis(),
         }
     }
 

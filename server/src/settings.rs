@@ -458,6 +458,89 @@ pub fn run_settings_in(text: &str, project: &str) -> RunSettings {
     }
 }
 
+/// The plan run cost's figures are turned into (spec #1056, "The plan"): `settings.json`'s `plan`, whose `confirmed` says Daniel
+/// confirmed or picked it rather than detection guessing it.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Plan {
+    pub kind: crate::run_cost::PlanKind,
+    #[serde(default)]
+    pub confirmed: bool,
+}
+
+/// `plan` in `settings.json`'s `text`: unknown and not confirmed when it is unset or malformed, as the page reports it
+/// (`ui/settings.ts`).
+pub fn plan_in(text: &str) -> Plan {
+    read_plan(text).unwrap_or_default()
+}
+
+/// `plan` in `settings.json`'s `text`: unknown and not confirmed when it is unset; none when it is set but malformed, which is
+/// Daniel's to fix, so detection leaves it.
+pub fn read_plan(text: &str) -> Option<Plan> {
+    let json: serde_json::Value = serde_json::from_str(&plain_json(text)).unwrap_or_default();
+    json.get("plan").map_or(Some(Plan::default()), |plan| {
+        serde_json::from_value(plan.clone()).ok()
+    })
+}
+
+/// Saves Daniel's plan (spec #1056, "The plan"): Change writes his pick, Confirm the detected kind, each as `plan` with
+/// `confirmed: true`, which detection never writes over. `expected` is the text the page last read. Returns the new text.
+pub fn save_plan(
+    expected: Option<String>,
+    kind: crate::run_cost::PlanKind,
+) -> Result<String, String> {
+    let [settings, _] = paths().ok_or("no home folder")?;
+    let _one_at_a_time = WRITING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    write_plan(&settings, expected.as_deref(), kind, true)
+}
+
+/// `plan` as `{ kind, confirmed }`, one key at a time, as `edit_text` writes only plain values.
+fn write_plan(
+    settings: &Path,
+    expected: Option<&str>,
+    kind: crate::run_cost::PlanKind,
+    confirmed: bool,
+) -> Result<String, String> {
+    let key = |leaf: &str| vec!["plan".to_string(), leaf.to_string()];
+    let text = write_in(
+        settings,
+        expected,
+        &key("kind"),
+        Some(&serde_json::json!(kind)),
+    )?;
+    write_in(
+        settings,
+        Some(&text),
+        &key("confirmed"),
+        Some(&serde_json::json!(confirmed)),
+    )
+}
+
+/// Detection's write (`plan.rs`): the plan it found, as `plan` with `confirmed: false`, in the `settings.json` at `settings`,
+/// under the one lock of the page's writes. Never over a confirmed or malformed plan, and nothing when the file already names
+/// what it found: then none. Otherwise the new text.
+pub fn detected_plan_in(
+    settings: &Path,
+    kind: crate::run_cost::PlanKind,
+) -> Result<Option<String>, String> {
+    let _one_at_a_time = WRITING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let text = match fs::read_to_string(settings) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e.to_string()),
+    };
+    let Some(plan) = read_plan(&text) else {
+        return Ok(None);
+    };
+    if plan.confirmed || plan.kind == kind {
+        return Ok(None);
+    }
+    write_plan(settings, Some(&text), kind, false).map(Some)
+}
+
 /// `microWorlds.dshVisual` in `settings.json`'s `text`: the folder that holds dsh-visual's `build.py` and `verify.mjs`, which
 /// a micro-world's host check runs (#399), a leading `~/` read as `home`. None when it is unset, empty or not a string: then
 /// "Explore this" offers only the prompt to copy.

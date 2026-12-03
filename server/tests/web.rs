@@ -55,8 +55,10 @@ fn fixture() -> Fixture {
 fn fixture_of(events: impl FnOnce(&std::path::Path) -> String) -> Fixture {
     isolated_home::set();
     let dir = tempfile::tempdir().unwrap();
-    let log = dir.path().join("events.jsonl");
-    std::fs::write(&log, events(dir.path())).unwrap();
+    let log = dir.path().join("events");
+    std::fs::create_dir_all(&log).unwrap();
+    let day = studio_workbench::clock::utc_date(NOW);
+    std::fs::write(log.join(format!("{day}.jsonl")), events(dir.path())).unwrap();
     let cards = Arc::new(Mutex::new(CardStore::open_beside(&log).unwrap()));
     let notes = Arc::new(Mutex::new(RiskNotes::open_beside(&log).unwrap()));
     let app = App::open_with(
@@ -717,7 +719,8 @@ fn a_start_folder_adds_its_repositorys_project() {
 }
 
 /// Rounds (spec #967, "Rounds and replies"; ticket #976): `rounds` lists a session's, `round_reply` gives the reply the
-/// form's answers make, and `round_copied` keeps it as the one the page copied, for an open round only.
+/// form's answers make, `round_copied` keeps it as the one the page copied, for an open round only, and `round_follow_up`
+/// gives the prompt that asks for a recommendation (#1054).
 #[test]
 fn the_round_commands_list_a_sessions_rounds_and_make_and_keep_the_forms_reply() {
     let f = fixture();
@@ -765,7 +768,7 @@ fn the_round_commands_list_a_sessions_rounds_and_make_and_keep_the_forms_reply()
             "picks": [{"kind": "option", "option": 0}, {"kind": "recommended"}]})
         .to_string()
     };
-    let reply = "\"Q10: Now\\n2. Later, with a reopen condition.\\nGo.\"";
+    let reply = "\"Q10: Now\\n2. Later, with a reopen condition.\\nNotes: Go.\"";
 
     let listed = post(&f, "rounds", &format!(r#"{{"session":"{FIRST}"}}"#));
     assert_eq!(listed.status, 200);
@@ -787,8 +790,26 @@ fn the_round_commands_list_a_sessions_rounds_and_make_and_keep_the_forms_reply()
         kept.copied.as_deref(),
         Some(&serde_json::from_str::<String>(reply).unwrap()[..])
     );
-    let picks = kept.copied_form.unwrap().picks;
+    let picks = kept.copied_form.clone().unwrap().picks;
     assert_eq!(picks, [Pick::Option { option: 0 }, Pick::Recommended]);
+
+    // Ticket #1054: the prompt that asks for a recommendation names its question, and changes nothing the round keeps.
+    let ask = |turn: &str, question: usize| {
+        let body = serde_json::json!({"session": FIRST, "turn": turn, "question": question});
+        let asked = post(&f, "round_follow_up", &body.to_string());
+        (asked.status, asked.body.trim().to_owned())
+    };
+    assert_eq!(
+        ask(&open, 0),
+        (200, "\"What do you recommend for Q10?\"".into())
+    );
+    assert_eq!(
+        ask(&open, 1),
+        (200, "\"What do you recommend for question 2?\"".into())
+    );
+    assert_eq!(ask(&open, 2), (500, "\"No such question\"".into()));
+    assert_eq!(ask("none", 0), (500, "\"No such round\"".into()));
+    assert_eq!(f.app.cards().rounds(FIRST)[1], kept);
 
     let refused = post(&f, "round_copied", &body(&closed));
     assert_eq!(

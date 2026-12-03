@@ -45,8 +45,10 @@ pub mod map_draft;
 pub mod map_review;
 pub mod map_scan;
 pub mod micro_worlds;
+pub mod migrate;
 pub mod part_catch_ups;
 pub mod part_lines;
+pub mod plan;
 pub mod pr_briefs;
 pub mod pre_flight;
 pub mod projects;
@@ -54,6 +56,7 @@ pub mod prs;
 pub mod ratify;
 mod read_loop;
 mod records;
+pub mod run_cost;
 pub mod runner;
 pub mod session_view;
 pub mod settings;
@@ -165,6 +168,8 @@ pub struct App {
     pub reviews: Arc<map_review::MapReviews>,
     /// First map's Map drafts (`map_draft.rs`): their writers and reviewers, and what they gave, kept per project.
     pub drafts: Arc<map_draft::MapDrafts>,
+    /// Plan detection (`plan.rs`, spec #1056): reads alongside the background runs and on Detect again.
+    pub plan: Arc<plan::Detector>,
     /// The map items each landed commit changed (`ratify::changes_of`).
     changes: ratify::ChangesCache,
     /// Each project's part births (`staleness::births`).
@@ -384,13 +389,15 @@ impl App {
             list_changed: AtomicBool::new(false),
             keys: Arc::new(settings::MemoryKeys::default()),
             key_set: Mutex::new(Vec::new()),
+            // Made after every other module, so it is told of a run's end last: a run one joins then keeps its pair open.
+            plan: plan::Detector::watching(data, &runner),
             runner,
             worlds,
             laws,
             reviews,
             drafts,
-            changes: Mutex::default(),
-            births: Mutex::default(),
+            changes: ratify::ChangesCache::at(data.join(ratify::CHANGES_FILE)),
+            births: staleness::Births::at(data.join(staleness::BIRTHS_FILE)),
             switchboard: switchboard::Switchboard::here(),
             issue_titles: pre_flight::IssueTitles::default(),
         })
@@ -599,14 +606,13 @@ pub fn saved_roots(log: &Path) -> HashMap<String, String> {
     live
 }
 
-/// Takes the state a launch before saved, when it fits the log, and returns the offset to replay the
-/// log from: 0 when there is none (danielrispler/plotkeeper#134).
-pub fn resume(studio: &Mutex<Studio>, log: &Path) -> u64 {
-    let Ok(saved) = std::fs::read(studio_hook::state_file(log)) else {
-        return 0;
-    };
-    let len = std::fs::metadata(log).map_or(0, |m| m.len());
-    studio.lock().unwrap().resume(&saved, len)
+/// Takes the state a launch before saved, when its day file of the log `log` is there to its position, and returns
+/// the position to read the log on from: `None` when there is no such state, and the log is read in full
+/// (danielrispler/plotkeeper#134, spec #1072).
+pub fn resume(studio: &Mutex<Studio>, log: &Path) -> Option<studio_core::Position> {
+    let saved = std::fs::read(studio_hook::state_file(log)).ok()?;
+    let file_len = |file: &str| std::fs::metadata(log.join(file)).ok().map(|m| m.len());
+    studio.lock().unwrap().resume(&saved, file_len)
 }
 
 /// Keeps the replayed state beside the log, through a new file that takes the old one's place.
@@ -633,7 +639,7 @@ pub fn append(lines: &[serde_json::Value]) -> Result<(), String> {
     append_to(&studio_hook::event_log(&home), lines)
 }
 
-/// Appends `lines` to the event log `log`, under the log's lock, `events.lock`.
+/// Appends `lines` to the event log `log`, its day file the lock's holder picks, under the log's lock, `events.lock`.
 pub fn append_to(log: &Path, lines: &[serde_json::Value]) -> Result<(), String> {
     let locked = studio_hook::locked(log, Duration::from_secs(60));
     let mut log = locked
@@ -759,6 +765,20 @@ pub fn round_reply(
         .find(|r| r.turn == turn)
         .cloned();
     round.ok_or("No such round")?.reply(form)
+}
+
+/// The prompt that asks the agent for its recommendation on question `question` of round `turn` of session `session`
+/// (#1054), which the page holds before its click, so Send and Copy & Jump send the same bytes.
+pub fn round_follow_up(
+    app: &App,
+    session: &str,
+    turn: &str,
+    question: usize,
+) -> Result<String, String> {
+    let round = (app.cards().rounds(session).iter())
+        .find(|r| r.turn == turn)
+        .cloned();
+    round.ok_or("No such round")?.follow_up(question)
 }
 
 /// The page copied the reply `form` makes for open round `turn` of session `session`: kept, so the prompt Daniel pastes

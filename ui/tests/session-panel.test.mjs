@@ -2,7 +2,7 @@
 // Run: `npm test`.
 import { mock, test } from "node:test";
 import assert from "node:assert/strict";
-import { cameBack, groupsOf, litOf, partAnchor, partRows, replaySteps, rowLine, snapshotOf, wakeNames } from "../../dist/session-panel-model.js";
+import { cameBack, groupsOf, litOf, partAnchor, partRows, replaySteps, rowLine, snapshotOf, turnCardOf, wakeNames } from "../../dist/session-panel-model.js";
 
 /** @param {any[][]} table */
 const rows = (table) => table;
@@ -329,7 +329,7 @@ test("a part row's [why?] after a later turn changed the part asks with the new 
   let session = sessionOf({ id: "w1", resume_id: "w1", seen: 1, seen_at_selection: 1, turns: [turn(0, ["core/a.rs"])] });
   const input = () => ({
     session, read: () => ({ headline: null, body: [] }), purpose: "Why", opened: [], up: { questions: null, open() {} }, lit, name: (part) => part,
-    lights() {}, reveal() {}, hold() {}, select() {}, foot: [], flash: null, redraw, now: NOW,
+    lights() {}, reveal() {}, hold() {}, select() {}, foot: [], turn: null, flash: null, redraw, now: NOW,
   });
   const redraw = () => patch(box, [panelElement(input())]);
   const part = () => box.querySelector(".card-part");
@@ -366,7 +366,7 @@ const player = (first) => {
   const input = () => ({
     session: out.session, read: () => ({ headline: null, body: [] }), purpose: "Play", opened: [], up: { questions: null, open() {} }, lit, name: (part) => part,
     lights() {}, reveal: (l) => out.revealed.push(l.files.files.map((f) => f.path)), hold: (l) => out.held.push(l?.files.files.map((f) => f.path) ?? null),
-    select() {}, foot: [], flash: null, redraw: () => {
+    select() {}, foot: [], turn: null, flash: null, redraw: () => {
       out.node = panelElement(input());
     }, now: NOW,
   });
@@ -491,4 +491,223 @@ test("← → step only while replay is on and its key handler outlives redraws;
     assert.deepEqual([keys(), q.held.at(-1), q.at()], [before, null, null], name);
   }
   document.querySelector = lookUp;
+});
+
+// Spec #1062, ticket #1068: the turn card leads the panel at Your turn and Idle, read-only, from the newest turn's summary.
+const card = () => panel()?.querySelector(".turn-card") ?? null;
+const items = (node, list) => node.querySelector(list)?.querySelectorAll("li").map((li) => li.text) ?? null;
+const labels = (node) => node.querySelectorAll(".turn-card-label").map((label) => label.text);
+const written = (fields) => ({ summary: { summary: "x", quiz: null, lines: [], ...fields } });
+const pills = (node = card()) => node.querySelectorAll(".turn-pill");
+const box = (node = card()) => node?.querySelector("textarea.turn-reply") ?? null;
+
+test("the turn card: the Headline, the numbered lists, Not done lines, the reply's pills and box, and the Full reply fold; an empty next, an old summary and a turn with no summary", async () => {
+  for (const [name, summary, want] of rows([
+    ["both lists", written({ headline: "Filed #7.", next: ["Choose A or B", "Implement #7"], did: ["Filed #7", "Fixed the name"], prompts: [{ text: "Go with A", from: "agent", quote: "q" }, { text: "Implement #7 in a worktree", from: "suggested", quote: "" }, { text: "Go with B", from: "agent", quote: "q2" }], lines: [{ kind: "open", text: "Docs not updated" }, { kind: "reported", text: "It works" }] }),
+      { line: "Filed #7.", labels: ["You next", "Agent did", "Reply"], next: ["Choose A or B", "Implement #7"], did: ["Filed #7", "Fixed the name"], notDone: "Not done: Docs not updated",
+        // The agent's pills solid, the suggested one dashed with ✦, each hover naming who wrote it and holding the whole text.
+        pills: [["Go with A", false, "Proposed in the agent's reply: Go with A"], ["Go with B", false, "Proposed in the agent's reply: Go with B"],
+          ["✦ Implement #7 in a worktree", true, "Suggested by plotkeeper, not in the agent's reply: Implement #7 in a worktree"]] }],
+    ["an empty next", written({ headline: "PR opened.", next: [], did: ["Opened the PR"], prompts: [] }),
+      { line: "PR opened.", labels: ["You next", "Agent did", "Reply"], nothing: "Nothing waiting on you", next: null, did: ["Opened the PR"], notDone: null, pills: [] }],
+    ["an old summary", { summary: { summary: "Old headline\nsome body", quiz: null } },
+      { line: "Old headline", labels: ["Reply"], next: null, did: null, notDone: null, pills: [] }],
+    ["no summary", null, { line: "Filed #7. Tell me more.", labels: ["Reply"], next: null, did: null, notDone: null, pills: [] }],
+  ])) {
+    replies.turn_summary = () => summary;
+    const id = `tc${name.replace(/\W/g, "")}`;
+    await draw(sessionOf({ id, resume_id: id, turns: [turn(1, null), turn(2, null, { id: `${id}-t`, message: "Filed #7. Tell me more." })], transcript: { ...sessionOf().transcript, responses: ["Filed #7. Tell me more.\n\nThe notes box is open."] } }));
+    const node = card();
+    assert.ok(node, name);
+    assert.equal(node.querySelector(".turn-card-line").text, want.line, name);
+    assert.deepEqual(labels(node), want.labels, name);
+    assert.deepEqual(items(node, ".turn-card-next"), want.next, name);
+    assert.equal(node.querySelector(".turn-card-nothing")?.text ?? undefined, want.nothing, name);
+    assert.deepEqual(items(node, ".turn-card-did"), want.did, name);
+    assert.equal(node.querySelector(".turn-card-open")?.text ?? null, want.notDone, name);
+    assert.deepEqual(pills(node).map((pill) => [pill.text, pill.classList.contains("suggested"), hintOf(pill)?.textContent]), want.pills, name);
+    assert.ok(box(node), `${name}: the reply box`);
+    const fold = node.querySelector("details.fold");
+    assert.equal(fold?.querySelector("summary").text, "Full reply", name);
+    assert.ok(fold.querySelector("div.response"), `${name}: the fold holds the reply`);
+    // The card leads: it is the panel's first child, above the session card.
+    assert.equal(panel().childNodes[0], node, name);
+  }
+  delete replies.turn_summary;
+});
+
+test("the turn card comes at Your turn and Idle only: none while Running or in Decision mode, and it appears and leaves on the keyed patch", async () => {
+  replies.turn_summary = () => written({ headline: "Filed #7.", next: [], did: [] });
+  const base = sessionOf({ id: "tg", resume_id: "tg", turns: [turn(1, null), turn(2, null, { id: "tg-t" })] });
+  await draw(base);
+  const first = card();
+  assert.ok(first, "Your turn");
+  await draw({ ...base, state: "running" });
+  assert.equal(card(), null, "Running");
+  await draw({ ...base, state: "your_turn", last_event_at: base.last_event_at + 1 });
+  assert.ok(card(), "Your turn again");
+  await draw({ ...base, state: "idle" });
+  assert.ok(card(), "Idle");
+  await draw({ ...base, state: "needs_you", questions: [] });
+  assert.equal(card(), null, "Decision mode");
+  // The kept node is the same on a draw that changes nothing in the card.
+  await draw(base);
+  const kept = card();
+  await draw({ ...base, last_event_at: base.last_event_at + 5 });
+  assert.equal(card(), kept, "an unchanged card is the node it was");
+  delete replies.turn_summary;
+});
+
+test("the turn card's content passes the summary's prompts through whole, and null where a summary has none; Not done lines are the open ones, plain", () => {
+  const prompts = [{ text: "Go on", from: "agent", quote: "q" }];
+  for (const [summary, said, want] of rows([
+    [written({ next: ["a"], did: [], prompts }), { headline: "H.", body: [{ kind: "open", text: "`x` not done" }, { kind: "ask", text: "?" }] }, { headline: "H.", next: ["a"], did: [], notDone: ["x not done"], prompts }],
+    [{ summary: { summary: "old", quiz: null } }, { headline: "old", body: [] }, { headline: "old", next: null, did: null, notDone: [], prompts: null }],
+    // A Headline the guards marked keeps its "Agent says:", as the card's `did` items do (outside review of spec #1062).
+    [written({ next: [], did: [] }), { headline: "Agent says: Fixed the `overlay`", body: [] }, { headline: "Agent says: Fixed the overlay", next: [], did: [], notDone: [], prompts: null }],
+    [null, { headline: null, body: [] }, { headline: null, next: null, did: null, notDone: [], prompts: null }],
+  ])) assert.deepEqual(turnCardOf(summary, said), want);
+});
+
+// Ticket #1069: the turn card's reply. A pill fills the box; Enter sends it past the guard, after `see_session`; where Send can't type, the
+// box shows Copy & Jump or Copy reply and Enter only says why; the draft and its focus outlast the card being drawn anew.
+/** @type {unknown[][]} */
+const acts = [];
+const clipboard = [];
+/** @type {any} */ (globalThis.navigator).clipboard = { writeText: async (words) => void clipboard.push(words) };
+const herdr = { bundle: null, program: null, herdr: "t7", app: "Herdr" };
+const ghostty = { bundle: "com.mitchellh.ghostty", program: "ghostty", herdr: null, app: "Ghostty" };
+const unknownTerminal = { bundle: null, program: "xterm", herdr: null, app: null };
+/** @param {string} command @param {(args: any) => unknown} [reply] */
+const record = (command, reply = () => null) => (replies[command] = (args) => {
+  acts.push([command, args]);
+  return reply(args);
+});
+const enter = (field, fields = {}) => {
+  const event = { key: "Enter", shiftKey: false, isComposing: false, keyCode: 13, defaultPrevented: false, preventDefault() {
+    event.defaultPrevented = true;
+  }, ...fields };
+  field.listeners.keydown(event);
+  return event;
+};
+const type = (field, words) => {
+  field.value = words;
+  field.listeners.input?.();
+};
+const replyButtons = () => card().querySelector(".turn-reply-foot").querySelectorAll("button").map((b) => [b.text, b.classList.contains("primary"), b.getAttribute("aria-disabled") === "true"]);
+const replyStatus = () => card().querySelector(".turn-reply-status")?.text ?? null;
+const replySession = (id, terminal = herdr) => sessionOf({ id, resume_id: id, terminal, turns: [turn(1, null), turn(2, null, { id: `${id}-t` })] });
+
+test("a pill puts its text in the box and focuses it, replacing what the box held", async () => {
+  replies.turn_summary = () => written({ headline: "Filed #7.", next: [], did: [], prompts: [{ text: "Go with A", from: "agent", quote: "q" }, { text: "Implement #7", from: "suggested", quote: "" }] });
+  await draw(replySession("rp", ghostty));
+  type(box(), "half a thought");
+  pills()[1].click();
+  assert.equal(box().value, "Implement #7");
+  assert.equal(document.activeElement, box(), "the box has the focus");
+  pills()[0].click();
+  assert.equal(box().value, "Go with A");
+  delete replies.turn_summary;
+});
+
+test("Enter sends the box's text after see_session and empties the box; Shift+Enter and an input method's Enter send nothing; a failed send keeps the text and says why", async () => {
+  replies.turn_summary = () => written({ headline: "Filed #7.", next: [], did: [], prompts: [] });
+  replies.send_guard = () => ({ passes: true, reason: null });
+  for (const [name, keys, send, want] of rows([
+    ["Enter", {}, () => null, { acts: ["see_session", "send"], value: "", status: "Sent", prevented: true }],
+    ["Shift+Enter", { shiftKey: true }, () => null, { acts: [], value: "Go with A", status: "Enter sends · Shift+Enter new line", prevented: false }],
+    ["an input method's Enter", { isComposing: true }, () => null, { acts: [], value: "Go with A", status: "Enter sends · Shift+Enter new line", prevented: true }],
+    ["Safari's input method Enter", { keyCode: 229 }, () => null, { acts: [], value: "Go with A", status: "Enter sends · Shift+Enter new line", prevented: true }],
+    ["a failed send", {}, () => Promise.reject(new Error("The agent is busy")), { acts: ["see_session", "send"], value: "Go with A", status: "Not sent: The agent is busy", prevented: true }],
+  ])) {
+    const id = `rs${name.replace(/\W/g, "")}`;
+    await draw(replySession(id));
+    assert.deepEqual(replyButtons(), [["Copy & Jump", false, false], ["Send in Herdr", true, false]], `${name}: Send past the guard`);
+    acts.length = 0;
+    record("see_session");
+    record("send", send);
+    type(box(), "Go with A");
+    const event = enter(box(), keys);
+    await later();
+    await later();
+    assert.deepEqual(acts.map(([command]) => command), want.acts, name);
+    if (want.acts.length) assert.deepEqual(acts, [["see_session", { id }], ["send", { session: id, text: "Go with A" }]], name);
+    assert.equal(event.defaultPrevented, want.prevented, `${name}: Shift+Enter adds its line`);
+    assert.equal(box().value, want.value, name);
+    assert.equal(replyStatus(), want.status, name);
+  }
+  delete replies.send;
+  delete replies.see_session;
+  delete replies.send_guard;
+  delete replies.turn_summary;
+});
+
+test("where Send can't type, the box shows Copy & Jump or Copy reply with the reason; Enter only says why, sending, copying and jumping nothing; the copy copies the box", async () => {
+  replies.turn_summary = () => written({ headline: "Filed #7.", next: [], did: [], prompts: [] });
+  replies.send_guard = () => ({ passes: false, reason: "The agent is busy" });
+  for (const [name, terminal, want] of rows([
+    ["the guard refuses", herdr, { buttons: [["Copy & Jump", true, false], ["Send in Herdr", false, true]], status: "Send is off: The agent is busy", enter: "Not sent: The agent is busy; use Copy & Jump", jumps: true }],
+    ["a terminal the Jump knows", ghostty, { buttons: [["Copy & Jump", true, false]], status: "Send is off: This session doesn't run in Herdr.app", enter: "Not sent: This session doesn't run in Herdr.app; use Copy & Jump", jumps: true }],
+    ["a terminal it doesn't", unknownTerminal, { buttons: [["Copy reply", true, false]], status: "No jump: plotkeeper doesn't know this session's terminal", enter: "Not sent: This session doesn't run in Herdr.app; use Copy reply", jumps: false }],
+  ])) {
+    const id = `ro${name.replace(/\W/g, "")}`;
+    await draw(replySession(id, terminal));
+    assert.deepEqual(replyButtons(), want.buttons, name);
+    assert.equal(replyStatus(), want.status, name);
+    acts.length = 0;
+    clipboard.length = 0;
+    for (const command of ["see_session", "send", "jump"]) record(command);
+    type(box(), "Go with A");
+    enter(box());
+    await later();
+    assert.deepEqual([acts, clipboard], [[], []], `${name}: Enter sends, copies and jumps nothing`);
+    assert.equal(replyStatus(), want.enter, name);
+    card().querySelector(".turn-reply-foot").querySelector("button").click();
+    await later();
+    assert.deepEqual(clipboard, ["Go with A"], `${name}: the box's text is copied`);
+    assert.deepEqual(acts, want.jumps ? [["jump", { session: id }]] : [], name);
+    assert.equal(box().value, "Go with A", `${name}: the copy keeps the box`);
+  }
+  for (const command of ["see_session", "send", "jump", "send_guard", "turn_summary"]) delete replies[command];
+});
+
+test("a turn's guard answer that lands after the next turn ended is dropped: the newer turn's answer stands", async () => {
+  replies.turn_summary = () => written({ headline: "Filed #7.", next: [], did: [], prompts: [] });
+  /** @type {((guard: unknown) => void)[]} */
+  const answers = [];
+  replies.send_guard = () => new Promise((done) => void answers.push(done));
+  const session = replySession("rg");
+  await draw(session);
+  await draw({ ...session, turns: [...session.turns, turn(3, null, { id: "rg-t3" })] });
+  assert.equal(answers.length, 2, "the guard is asked again for the new turn");
+  answers[1]({ passes: false, reason: "The agent is busy" });
+  await later();
+  answers[0]({ passes: true, reason: null });
+  await later();
+  await later();
+  assert.equal(replyStatus(), "Send is off: The agent is busy");
+  delete replies.send_guard;
+  delete replies.turn_summary;
+});
+
+test("the draft and its focus outlast the card drawn anew as its summary arrives", async () => {
+  let arrive = () => {};
+  replies.turn_summary = () => new Promise((done) => {
+    arrive = () => done(written({ headline: "Filed #7.", next: ["Choose A or B"], did: [], prompts: [{ text: "Go with A", from: "agent", quote: "q" }] }));
+  });
+  await draw(replySession("rd", ghostty));
+  const before = card();
+  const field = box();
+  assert.equal(pills().length, 0, "no pills before the summary");
+  type(field, "Half written");
+  field.focus();
+  arrive();
+  await later();
+  await later();
+  assert.notEqual(card(), before, "the card is drawn anew");
+  assert.equal(pills().length, 1, "the pills came with the summary");
+  assert.equal(box(), field, "the same box");
+  assert.equal(box().value, "Half written");
+  assert.equal(document.activeElement, field, "the box keeps the focus");
+  delete replies.turn_summary;
 });

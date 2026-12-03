@@ -5,6 +5,8 @@
 //! A first start asks in the terminal before it wires the agents found with no answer yet, and serves either way (#434).
 //!
 //! Each start refreshes the hooks' copies of `plotkeeper-hook` and `plotkeeper-answer` in the data folder's `bin/` (#356).
+//! The first start of the day-file version then moves the old `events.jsonl` into the day files, and stops instead when
+//! the copies do not match this build (spec #1072, "The migration").
 //!
 //! `plotkeeper statusline` is Claude Code's status line: it prints a link to the page for the session on its stdin (spec #873).
 //!
@@ -25,6 +27,7 @@ use std::{
 use studio_server::{
     App, ServerEffects, hook_copies, install,
     lock::{self, Instance},
+    migrate,
     web::{self, Web},
 };
 
@@ -142,15 +145,15 @@ fn main() -> ExitCode {
         // `--yes` is for scripts: install never asks, as running it is the consent.
         ["install"] | ["install", "--yes"] => return wire("install", &home),
         ["uninstall"] => return wire("uninstall", &home),
-        // Claude Code's status line (spec #873): its JSON on stdin, one link to the page on stdout.
+        // Claude Code's status line (spec #873): its JSON on stdin, one link to the page on stdout, and the plan's numbers saved.
         ["statusline"] => {
             let mut input = String::new();
             // An unreadable stdin reads as no session: the link still goes to the page.
             std::io::Read::read_to_string(&mut std::io::stdin(), &mut input).ok();
-            print!(
-                "{}",
-                studio_server::statusline::line(&input, &studio_hook::data_dir(&home))
-            );
+            let data = studio_hook::data_dir(&home);
+            // The plan's four numbers, for plan detection (spec #1056).
+            studio_server::statusline::save_limits(&input, &data);
+            print!("{}", studio_server::statusline::line(&input, &data));
             return ExitCode::SUCCESS;
         }
         // The checker's own `check`, which `system-map check` also runs, and the free scan; its other commands stay its own.
@@ -184,7 +187,16 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    refresh_hook_copies(&home);
+    let copies = refresh_hook_copies(&home);
+    // Before the read loop and the web server, which read only the day files (spec #1072, "The migration").
+    let now = studio_workbench::clock::now_ms();
+    if let Err(line) = migrate::migrate(&log, copies.clone(), now, &mut std::io::stderr()) {
+        eprintln!("{line}");
+        return ExitCode::FAILURE;
+    }
+    if let Err(why) = copies {
+        eprintln!("plotkeeper: {why}; the hooks keep the copies they have");
+    }
     wire_on_start(&home);
     if log::set_logger(&studio_server::LOGGER).is_ok() {
         log::set_max_level(log::LevelFilter::Warn);
@@ -264,24 +276,12 @@ fn wire_on_start(home: &std::path::Path) {
 }
 
 /// Brings the hooks' copies in the data folder's `bin/` up to the hook binaries beside this executable (#356), so an
-/// upgrade reaches the hooks at this start. A failure is said and the server starts anyway.
-fn refresh_hook_copies(home: &std::path::Path) {
-    let beside = match beside() {
-        Ok(beside) => beside,
-        Err(e) => {
-            eprintln!(
-                "plotkeeper: could not find its own executable ({e}); the hooks keep the copies they have"
-            );
-            return;
-        }
-    };
+/// upgrade reaches the hooks at this start. Returns why they do not match this build when they do not.
+fn refresh_hook_copies(home: &std::path::Path) -> Result<(), String> {
+    let beside = beside().map_err(|e| format!("could not find its own executable ({e})"))?;
     match hook_copies::refresh(&beside, &studio_hook::bin_dir(home)) {
-        Ok(done) => {
-            if let Some(line) = hook_copies::notice(&done, &beside) {
-                eprintln!("{line}");
-            }
-        }
-        Err(e) => eprintln!("plotkeeper: could not refresh the hooks' copies ({e})"),
+        Ok(done) => hook_copies::missing(&done, &beside).map_or(Ok(()), Err),
+        Err(e) => Err(format!("could not refresh the hooks' copies ({e})")),
     }
 }
 

@@ -22,7 +22,7 @@
 use crate::{
     ci_laws,
     records::Notice,
-    runner::{End, Ended, Kind, Limits, Request, Runner, private_tmp, shared_tmp},
+    runner::{Costs, End, Ended, Kind, Limits, Request, Runner, private_tmp, shared_tmp},
 };
 use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
@@ -189,6 +189,9 @@ pub struct LawPatch {
     /// The PR whose brief's Guard with a law started the run (#401).
     #[serde(default)]
     pub guards: Option<u64>,
+    /// What its run cost, read from the run's record as the map is drawn: never kept in the patch's file.
+    #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub cost: Option<crate::run_cost::Figure>,
 }
 
 /// A new law (#401): its id, the part it is on and its sentence. The writer drafts one from a PR's facts; only the one Daniel
@@ -536,6 +539,8 @@ impl LawRuns {
             folder: work,
             prompt,
             limits: Limits::of(Kind::BackLaw),
+            units: None,
+            subject: Some(law),
         };
         Ok(match self.runner.submit(request) {
             Ok(id) => Started::Run { id },
@@ -546,8 +551,9 @@ impl LawRuns {
         })
     }
 
-    /// `project`'s patches: the ones being proven, the rejected ones and the proven ones kept, oldest first.
-    pub fn patches(&self, project: &str) -> Vec<LawPatch> {
+    /// `project`'s patches: the ones being proven, the rejected ones and the proven ones kept, oldest first, with what each run
+    /// cost from `costs`.
+    pub fn patches(&self, project: &str, costs: &Costs) -> Vec<LawPatch> {
         let mut patches: Vec<LawPatch> = self
             .shown()
             .values()
@@ -565,6 +571,10 @@ impl LawRuns {
             .filter(|p| p.project == project),
         );
         patches.sort_by(|a, b| (a.at, &a.id).cmp(&(b.at, &b.id)));
+        // A patch keeps its run's id, so its cost is found by that id on the run's record.
+        for patch in &mut patches {
+            patch.cost = costs.of_run(&patch.id);
+        }
         patches
     }
 
@@ -766,6 +776,7 @@ impl LawRuns {
             url: None,
             text: asked.new.as_ref().map(|new| new.text.clone()),
             guards: asked.guards,
+            cost: None,
         };
         // The proof is written down as it starts, so a start after plotkeeper stopped in it says so.
         let folder = self.config.data.join(PATCHES);

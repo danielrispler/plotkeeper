@@ -45,13 +45,11 @@ fn a_refused_rename_appends_nothing_to_the_event_log() {
         std::env::remove_var("XDG_CACHE_HOME");
     }
     let log = studio_hook::event_log(home.path());
-    std::fs::create_dir_all(log.parent().unwrap()).unwrap();
-    std::fs::write(&log, "").unwrap();
+    std::fs::create_dir_all(&log).unwrap();
     let refused = rename("s1".into(), mixed(NAME_LIMIT + 1)).unwrap_err();
     assert!(refused.contains("200"), "{refused}");
-    assert_eq!(
-        std::fs::read_to_string(&log).unwrap(),
-        "",
+    assert!(
+        studio_hook::day_files(&log).unwrap().is_empty(),
         "the refused rename appended a line"
     );
 }

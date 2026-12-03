@@ -1,7 +1,7 @@
 //! The turns whose files the shell diffs, and what it found.
 
 use super::*;
-use crate::turn_files;
+use crate::turn_files::{self, KeptTurnFiles};
 
 impl Studio {
     /// The trees the hook recorded of worktree `root` for turn `turn` of `session`: its start, and its end once the
@@ -217,6 +217,47 @@ impl Studio {
         }
         session.update_unseen();
         held
+    }
+
+    /// The line to keep for `ask` once its files are stored (#1082): only a final answer is, of an ended turn
+    /// (`ended`) that has files.
+    pub fn kept_turn_files(&self, ask: &TurnDiff) -> Option<KeptTurnFiles> {
+        if !ask.ended {
+            return None;
+        }
+        let turn = self.session(&ask.session_id)?.turns.get(ask.turn)?;
+        Some(KeptTurnFiles {
+            session_id: ask.session_id.clone(),
+            turn: ask.turn,
+            at: turn.ended_at.unwrap_or(turn.started_at),
+            trees: turn.trees.clone(),
+            files: turn.files.clone()?,
+        })
+    }
+
+    /// Gives each turn the files a line kept for it, when its trees are still the line's, and marks its ask final, so
+    /// no pass diffs it again; call it after the resume and replay, before the first pass. A later line for a turn wins.
+    pub fn restore_turn_files(&mut self, kept: impl IntoIterator<Item = KeptTurnFiles>) {
+        let mut last = HashMap::new();
+        for line in kept {
+            last.insert((line.session_id.clone(), line.turn), line);
+        }
+        for ((session_id, index), line) in last {
+            let Some(session) = self.sessions.get_mut(&session_id) else {
+                continue;
+            };
+            let Some(turn) = session.turns.get_mut(index) else {
+                continue;
+            };
+            if turn.trees != line.trees || matches!(turn.files_asked, Some((_, true))) {
+                continue;
+            }
+            let paths = line.files.files.iter().map(|f| f.path.as_str());
+            session.work.turn_changed(turn.started_at, paths);
+            turn.files = Some(line.files);
+            turn.files_asked = Some((0, true));
+            session.update_unseen();
+        }
     }
 
     /// What the matching of the files of `ask` among `diffs` reads: the calls that touched the same

@@ -10,7 +10,7 @@ use std::fs;
 use std::path::Path;
 use studio_core::CheckStatus as Status;
 use studio_core::{PlanMode, Source};
-use studio_understanding::{AnswerSource, CardStore, Level, Pick, Reason, RoundStatus};
+use studio_understanding::{AnswerSource, CardStore, Level, Pick, PromptFrom, Reason, RoundStatus};
 use studio_understanding::{CheckResult, RiskLevel, RiskNotes, RiskView, Surface, Tap};
 
 const FILES: [&str; 7] = [
@@ -531,6 +531,47 @@ fn the_sample_of_a_joined_round_with_the_writers_words_loads_with_its_values() {
     }
 }
 
+/// Ticket #1054: `rounds.json` once a question keeps the part of the reply it builds on (`context`). `full-9/` holds that file
+/// alone: an open round whose first question quotes a context and has no recommendation, and whose second has none. The older
+/// samples, with no `context`, read with an empty one.
+// @law: old-stored-files-load
+#[test]
+fn the_sample_of_the_rounds_with_a_question_context_loads_with_its_values() {
+    let stored = |sample: &str| {
+        let from = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/stored")
+            .join(sample)
+            .join("rounds.json");
+        let data = tempfile::tempdir().unwrap();
+        fs::copy(&from, data.path().join("rounds.json")).expect("the sample's `rounds.json`");
+        let store = CardStore::open(data.path().join("cards-v2.json")).expect("the sample loads");
+        store.rounds("sess-1").to_vec()
+    };
+
+    let [round] = &stored("full-9")[..] else {
+        panic!("one round")
+    };
+    assert_eq!(round.status, RoundStatus::Open);
+    let contexts: Vec<_> = round.questions.iter().map(|q| q.context.as_str()).collect();
+    assert_eq!(
+        contexts,
+        [
+            "I propose the follow-up goes out as soon as Daniel presses the button, with no draft step.",
+            ""
+        ]
+    );
+    assert_eq!(round.questions[0].recommendation, None);
+
+    for sample in ["full-4", "full-5", "full-6", "full-7"] {
+        for round in stored(sample) {
+            assert!(
+                round.questions.iter().all(|q| q.context.is_empty()),
+                "{sample}"
+            );
+        }
+    }
+}
+
 /// Spec #1019, ticket #1024: `part-lines.json`, each session's behaviour lines, one per part with the last turn it covers. `full-8/`
 /// holds that file alone: two sessions, one with two parts. The older samples, with no `part-lines.json`, read with no lines.
 // @law: old-stored-files-load
@@ -575,5 +616,75 @@ fn the_sample_of_the_behaviour_lines_loads_with_its_values() {
     for sample in ["full", "minimal"] {
         let (_data, store) = open(sample);
         assert_eq!(store.part_lines("sess-1"), [], "{sample}");
+    }
+}
+
+/// Spec #1062, ticket #1067: `summaries.json` as written once a turn summary keeps the turn card's lists and reply prompts
+/// (`next`, `did`, `prompts`). `full-10/` holds that file alone: a summary with each field filled, an `agent` prompt with its
+/// quote and a `suggested` one, and a summary of a turn that asks nothing, with empty lists. The older samples, with none of
+/// these fields, read with `None`, which the page tells from an empty list.
+// @law: old-stored-files-load
+#[test]
+fn the_sample_of_the_turn_cards_lists_and_prompts_loads_with_its_values() {
+    let from =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/stored/full-10/summaries.json");
+    let data = tempfile::tempdir().unwrap();
+    fs::copy(&from, data.path().join("summaries.json")).expect("sample `full-10/summaries.json`");
+    let store =
+        CardStore::open(data.path().join("cards-v2.json")).expect("the `full-10` sample loads");
+
+    let [filled, empty] = store.summaries() else {
+        panic!("two summaries")
+    };
+    let filled = &filled.summary;
+    assert_eq!(
+        filled.next.as_deref(),
+        Some(
+            &[
+                "Choose whether to implement the sample ticket".to_string(),
+                "Read the sample ticket".to_string()
+            ][..]
+        )
+    );
+    assert_eq!(
+        filled.did.as_deref(),
+        Some(
+            &[
+                "Filed the sample ticket".to_string(),
+                "Agent says: Fixed the sample name".to_string()
+            ][..]
+        )
+    );
+    let prompts: Vec<_> = (filled.prompts.iter().flatten())
+        .map(|p| (p.text.as_str(), p.from, p.quote.as_str()))
+        .collect();
+    assert_eq!(
+        prompts,
+        [
+            (
+                "Implement it in a worktree",
+                PromptFrom::Agent,
+                "Shall I implement it in a worktree?"
+            ),
+            ("Run the sample check first", PromptFrom::Suggested, ""),
+        ]
+    );
+    let empty = &empty.summary;
+    assert_eq!(
+        (empty.next.as_deref(), empty.prompts.as_deref()),
+        (Some(&[][..]), Some(&[][..]))
+    );
+
+    for sample in ["full", "minimal"] {
+        let (_data, store) = open(sample);
+        let [old] = store.summaries() else {
+            panic!("{sample}: one summary")
+        };
+        let old = &old.summary;
+        assert_eq!(
+            (&old.next, &old.did, &old.prompts),
+            (&None, &None, &None),
+            "{sample}"
+        );
     }
 }

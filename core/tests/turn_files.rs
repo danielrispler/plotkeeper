@@ -4,7 +4,9 @@
 
 use crate::common;
 use serde_json::{Value, json};
-use studio_core::{CheckStatus, Numstat, RootDiff, Studio, TurnDiff, compute_turn_files};
+use studio_core::{
+    CheckStatus, KeptTurnFiles, Numstat, RootDiff, Studio, TurnDiff, compute_turn_files,
+};
 
 const SESSION: &str = "5b1c7e30-9d2a-4f8b-8c63-1e0a7d4b9f52";
 const ROOT: &str = "/w/repo";
@@ -383,10 +385,55 @@ fn a_running_turn_reports_its_files_so_far_and_is_asked_again_after_5_seconds() 
     }];
     studio.set_turn_files(&asks[0], Some(diff));
     assert_eq!(files(&studio).unwrap().files.len(), 1);
+    // A running turn's answer is not final, so nothing of it is kept for a restart.
+    assert_eq!(studio.kept_turn_files(&asks[0]), None);
     assert!(ask(&mut studio, AT + 4_000).is_empty());
     // Due after 5 seconds once the session has had an event since the ask.
     studio.replay(&edit(3_000, "e2", "/w/repo/src/a.rs", None));
     assert_eq!(ask(&mut studio, AT + 7_500).len(), 1);
+}
+
+#[test]
+fn an_ended_turns_kept_files_answer_it_after_a_restart_while_its_trees_are_the_same() {
+    let ended = |end: &str| {
+        Studio::replayed([
+            prompt(json!({ ROOT: "s1" })),
+            edit(1_000, "e1", "/w/repo/src/a.rs", None),
+            stop(json!({ ROOT: end })),
+        ])
+    };
+    let mut before = ended("e1");
+    let asks = ask(&mut before, AT + 20_000);
+    let diff = vec![RootDiff {
+        root: ROOT.into(),
+        moved: vec![],
+        files: vec![stat("src/a.rs", 3, 1)],
+    }];
+    before.set_turn_files(&asks[0], Some(diff));
+    let kept = before
+        .kept_turn_files(&asks[0])
+        .expect("an ended turn's files are kept");
+    // Kept as one line of a file, and read back from it.
+    let line = serde_json::to_string(&kept).unwrap();
+    let kept: KeptTurnFiles = serde_json::from_str(&line).unwrap();
+
+    // The restart replays the same turn: its files come back, and git is not asked for them.
+    let mut after = ended("e1");
+    after.restore_turn_files(vec![kept.clone()]);
+    assert_eq!(files(&after), files(&before));
+    assert!(files(&after).is_some());
+    assert!(ask(&mut after, AT + 40_000).is_empty());
+
+    // A turn whose trees differ from the line's is asked again.
+    let mut moved = ended("e2");
+    moved.restore_turn_files(vec![kept.clone()]);
+    assert_eq!(files(&moved), None);
+    assert_eq!(ask(&mut moved, AT + 40_000).len(), 1);
+
+    // The prune keeps a line while its turn is in the 7 days a turn is diffed in, by the turn's end.
+    let week = 7 * 24 * 60 * 60 * 1000;
+    assert!(kept.recent(AT + 9_000 + week));
+    assert!(!kept.recent(AT + 9_000 + week + 1));
 }
 
 #[test]

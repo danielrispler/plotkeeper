@@ -10,7 +10,7 @@ fn logged(args: &[&str], payload: Value, name: &str) -> Value {
     let mut cmd = hook(&home);
     cmd.args(args).stdout(Stdio::null());
     assert!(feed(cmd, &payload).wait().unwrap().success());
-    let text = fs::read_to_string(studio_hook::event_log(&home)).unwrap();
+    let text = crate::common::logged_text(&studio_hook::event_log(&home));
     serde_json::from_str(text.lines().next().unwrap()).unwrap()
 }
 
@@ -98,7 +98,7 @@ fn a_cursor_payload_is_dropped_by_the_claude_entry_and_recorded_once_by_cursors(
         assert!(out.status.success());
         stderrs.push(String::from_utf8(out.stderr).unwrap());
     }
-    let text = fs::read_to_string(studio_hook::event_log(&home)).unwrap();
+    let text = crate::common::logged_text(&studio_hook::event_log(&home));
     let lines: Vec<Value> = text
         .lines()
         .map(|l| serde_json::from_str(l).unwrap())
@@ -134,7 +134,7 @@ fn a_copilot_payload_is_dropped_by_the_claude_entry_and_recorded_once_by_copilot
         assert!(out.status.success());
         stderrs.push(String::from_utf8(out.stderr).unwrap());
     }
-    let text = fs::read_to_string(studio_hook::event_log(&home)).unwrap();
+    let text = crate::common::logged_text(&studio_hook::event_log(&home));
     let lines: Vec<Value> = text
         .lines()
         .map(|l| serde_json::from_str(l).unwrap())

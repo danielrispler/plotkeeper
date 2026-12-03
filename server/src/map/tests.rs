@@ -492,6 +492,34 @@ fn a_fetch_in_flight_blocks_another_and_a_failure_is_reported() {
 }
 
 #[test]
+fn the_map_views_fetch_runs_behind_its_answer_and_tells_whether_it_moved_the_default_branch() {
+    // The default branch's commit starts at c1; the fetch moves it to `fetched_to`.
+    for (row, fetched_to, moved) in [("moved", "c2", true), ("still", "c1", false)] {
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let (told, heard) = std::sync::mpsc::channel();
+        let head = Arc::new(Mutex::new("c1"));
+        let (fetching, reading) = (head.clone(), head);
+        let thread = fetch_later(
+            Arc::new(Fetches::default()),
+            "a".into(),
+            move || {
+                held.recv_timeout(Duration::from_secs(5)).ok();
+                *fetching.lock().unwrap() = fetched_to;
+                Ok(())
+            },
+            move || Some(reading.lock().unwrap().to_string()),
+            |_| {},
+            move |fetched, moved| told.send((fetched, moved)).unwrap(),
+        );
+        // The caller has its answer while the fetch is still held.
+        assert!(heard.try_recv().is_err(), "{row}: waited on the fetch");
+        release.send(()).unwrap();
+        thread.join().unwrap();
+        assert_eq!(heard.try_recv().unwrap(), (Fetched::Done, moved), "{row}");
+    }
+}
+
+#[test]
 fn the_pending_pr_is_followed_after_a_fetch_that_passed_whichever_path_fetched() {
     let fetches = Fetches::default();
     let start = Instant::now();
