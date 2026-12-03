@@ -5,7 +5,7 @@
 // passed on shows that warning under its note in every state (#774).
 
 import { confirmed, drawWithStatus, failure, hint, invoke, pressable, promptBox, sayAction, text, type Confirm } from "./dom.js";
-import { onDraw, reloadMap, syncSide, type MapView } from "./map.js";
+import { currentMap, onDraw, reloadMap, syncSide, type MapView } from "./map.js";
 import { costHover, spentLine } from "./run-cost.js";
 import { copyOverturn, overturnReport } from "./ratify.js";
 import type { Figure, RunView, Runs } from "./types.js";
@@ -166,7 +166,7 @@ export function paintRuns(box: HTMLElement, runs: Runs | null | undefined, act: 
 
 // What the last copy left, kept so the row shows it again when the map is drawn anew; a run's id is never reused, so it shows only there.
 let copied: CopyNote | null = null;
-// The runs shown when the area's × was pressed: it stays hidden until a run not among them arrives. In memory, so a reload shows it again.
+// The runs shown at each press of the area's ×: it stays hidden until a run not among them arrives. In memory, so a reload shows it again.
 let closed: ReadonlySet<string> = new Set();
 
 // The server tells the page when a run starts or ends (`map-landed`); a click's own change is read back at once. A Cancel the server
@@ -177,8 +177,11 @@ const acts: RunActs = {
   resume: () => void invoke("runs_resume").then(reloadMap).catch(failure("runs_resume", "error")),
   copy: (prompt) => copyOverturn(prompt, navigator.clipboard?.writeText?.bind(navigator.clipboard)),
   noted: (note) => (copied = note),
+  // The × hides the area at once: a map state the cancels leave unchanged is not drawn again, and a refused cancel still closes it.
   close: (rows) => {
-    closed = new Set(rows.map((row) => row.id));
+    closed = new Set([...closed, ...rows.map((row) => row.id)]);
+    const view = currentMap();
+    if (view) paint(view);
     const ended = rows.filter((row) => row.state === "ended");
     void Promise.all(ended.map((row) => invoke("run_cancel", { id: row.id }))).then(reloadMap).catch(failure("run_cancel", "error"));
   },
