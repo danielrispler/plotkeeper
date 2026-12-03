@@ -35,16 +35,19 @@ const where = { cwd: "/w/repo/sub", project: "/w/repo" };
 /** @returns {any} */
 const call = (n, fields = {}) => ({ call: `c${n}`, tool: "Edit", kind: "Edit", file: null, command: null, turn: 0, agent: null, at: 1000 + n, duration_ms: 10, failed: false, ...fields });
 
-test("a call's file as the map places it: relative to a worktree's root, else the session's folder, else the project; else none", () => {
-  for (const [name, file, want] of rows([
+test("a call's file as the map places it: relative to a worktree's root, else the project (a session folder inside it too), else the session's folder; else none", () => {
+  for (const [name, file, want, at = where] of rows([
     ["in a worktree", "/w/repo/.claude/worktrees/issue-9/core/lib.rs", "core/lib.rs"],
-    ["in the session's folder", "/w/repo/sub/x.ts", "x.ts"],
+    ["in the session's folder, inside the project: relative to the project", "/w/repo/sub/x.ts", "sub/x.ts"],
+    ["the agent cd'd into a part's folder: still relative to the project", "/w/repo/ui/map.ts", "ui/map.ts", { cwd: "/w/repo/ui", project: "/w/repo" }],
+    ["in a worktree, the agent cd'd inside it: relative to the worktree", "/w/repo/.claude/worktrees/issue-9/ui/map.ts", "ui/map.ts", { cwd: "/w/repo/.claude/worktrees/issue-9/ui", project: "/w/repo" }],
+    ["in a session folder outside the project: relative to that folder", "/elsewhere/x.ts", "x.ts", { cwd: "/elsewhere", project: "/w/repo" }],
     ["in the project", "/w/repo/ui/map.ts", "ui/map.ts"],
     ["already relative", "ui/map.ts", "ui/map.ts"],
     ["outside", "/etc/hosts", null],
     ["a folder that only starts like the project", "/w/repository/a.ts", null],
     ["no file", null, null],
-  ])) assert.equal(relPath(file, where), want, name);
+  ])) assert.equal(relPath(file, at), want, name);
 });
 
 test("a turn's calls, in time order: its own agent's and its subagents' (a subagent's turn is the one that spawned it)", () => {
@@ -236,6 +239,8 @@ test("a step's marks: its part solid, earlier edits dashed, earlier reads faint,
     ["the first step: its part solid", turn, 0, {}, ["core now"]],
     ["a fileless step: no solid part, earlier edits dashed", turn, 1, {}, ["core edited"]],
     ["a part only read before: faint", [read(0, "ui/map.ts"), edit(1, "core/lib.rs")], 1, {}, ["core now", "ui read"]],
+    ["a part read before and edited only after the step began: faint", [read(0, "core/lib.rs"), run(1, "cargo test"), edit(2, "core/x.rs")], 1, {}, ["core read"]],
+    ["a part edited before and again after the step began: dashed", [edit(0, "core/lib.rs"), read(1, "ui/map.ts"), edit(2, "core/x.rs")], 1, {}, ["ui now", "core edited"]],
     ["after a failed command, which marks nothing", turn, 2, {}, ["ui now", "core edited"]],
     ["the last step, off the map: no solid part", turn, 3, {}, ["core edited", "ui read"]],
     ["a failed edit's step: solid with ✗", [edit(0, "core/lib.rs", { failed: true })], 0, {}, ["core now ✗"]],
@@ -245,6 +250,13 @@ test("a step's marks: its part solid, earlier edits dashed, earlier reads faint,
       1,
       { agents: [worker, helper, { id: "a3", name: "late", started_at: 4000, ended_at: null }], all: [read(0, "core/lib.rs"), edit(5, "ui/map.ts"), read(1, "ui/map.ts", { agent: "a2" }), read(2, "core/x.rs", { agent: "a2" }), run(3, "ls", { agent: "a2" }), edit(2, "ui/map.ts", { agent: "a1" }), read(6, "ui/map.ts", { agent: "a3" })] },
       ["ui now", "core read [helper]"],
+    ],
+    [
+      "a subagent's call after the step began does not count: named on its part by then",
+      [read(0, "core/lib.rs"), edit(5, "ui/map.ts")],
+      1,
+      { agents: [helper], all: [read(0, "core/lib.rs"), edit(5, "ui/map.ts"), read(1, "ui/map.ts", { agent: "a2" }), read(7, "core/x.rs", { agent: "a2" })] },
+      ["ui now [helper]", "core read"],
     ],
     ["a subagent on the step's own part", [edit(4, "core/lib.rs")], 0, { agents: [helper], all: [edit(4, "core/lib.rs"), read(2, "core/x.rs", { agent: "a2" })] }, ["core now [helper]"]],
     ["a step past the end: nothing", turn, 9, {}, []],

@@ -26,13 +26,14 @@ type Where = Pick<Session, "cwd" | "project">;
 
 /**
  * A call's file as the map places it, relative to the repository: inside a worktree under `.claude/worktrees/<name>/`, else under the
- * session's folder, else under the project. A relative path stays; a file outside them, or none, is null.
+ * project, else under the session's folder. A session folder inside the project counts as the project, since it follows the agent's `cd`
+ * and map paths are the repository's. A relative path stays; a file outside them, or none, is null.
  */
 export function relPath(file: string | null, where: Where): string | null {
   if (!file) return null;
   const tree = /\/\.claude\/worktrees\/[^/]+\/(.+)$/.exec(file);
   if (tree?.[1]) return tree[1];
-  for (const root of [where.cwd, where.project]) if (root && file.startsWith(`${root}/`)) return file.slice(root.length + 1);
+  for (const root of [where.project, where.cwd]) if (root && file.startsWith(`${root}/`)) return file.slice(root.length + 1);
   return file.startsWith("/") ? null : file;
 }
 
@@ -255,7 +256,7 @@ type StepAgent = Pick<Subagent, "id" | "name" | "started_at" | "ended_at">;
 
 /**
  * The map's marks at step `at` of a turn's `steps` (spec #1085, "The map shows only this session's moment"): the step's part solid, ✗ when
- * the step failed; the parts of the steps before it dashed where they were edited, faint where only read; and each subagent running when
+ * the step failed; the parts of the steps before it dashed where they were edited before it began, faint where only read by then; and each subagent running when
  * the step began named on the part of its latest placed file by then. `calls` are all the session's, `placed` is `map_place`'s answer.
  */
 export function stepMarks(given: { where: Where; steps: TurnStep[]; at: number; calls: SessionCall[]; agents: StepAgent[]; placed: Record<string, string[]>; now: number }): Mark[] {
@@ -265,8 +266,10 @@ export function stepMarks(given: { where: Where; steps: TurnStep[]; at: number; 
   if (!step || start === undefined) return [];
   const marks = new Map<string, Mark>();
   if (step.part !== null) marks.set(step.part, { part: step.part, look: "now", failed: step.failed, agents: [] });
+  // An earlier step's part is dashed for an edit made before this step began, faint while it was only read by then: a step holds all its
+  // part's calls in the turn, later ones too.
   for (const before of steps.slice(0, at))
-    if (before.part !== null) marks.set(before.part, { part: before.part, look: before.calls.some((call) => call.kind === "Edit") ? "edited" : "read", failed: false, agents: [] });
+    if (before.part !== null) marks.set(before.part, { part: before.part, look: before.calls.some((call) => call.kind === "Edit" && call.at < start) ? "edited" : "read", failed: false, agents: [] });
   const partOf = (call: SessionCall) => {
     const path = relPath(call.file, where);
     return path === null ? undefined : placed[path]?.[0];

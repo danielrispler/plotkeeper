@@ -5,7 +5,7 @@
 // them from the sessions the window already has, and `map_place` (the server, `studio-system-map`) says which part owns each path.
 
 import { element, failure, glyphOnly, hint, invoke, keyed, newest, patch, pressable, text, unseenWords } from "./dom.js";
-import { currentMap, onCamera, onDraw, registerLayer, revealParts, syncSide } from "./map.js";
+import { currentMap, onCamera, onDraw, registerLayer, revealParts, showsNow, syncSide } from "./map.js";
 import { logStop } from "./stop-rules.js";
 import { logo, logoKey } from "./logos.js";
 import { sidebarOrder } from "./projects.js";
@@ -68,7 +68,7 @@ export function hideAgents(hide: boolean) {
 const shownSessions = (project: string) => (hidden ? [] : deps.sessions().filter((session) => session.project === project));
 // The sessions the map draws: none in Timeline mode (spec #1085), which shows only its own session's moment, and no badge, chip, footprint
 // or not placed line for it either; their placement is still read, so leaving the mode draws them at once.
-const drawnSessions = (view: View) => (view.timeline ? [] : shownSessions(view.project));
+const drawnSessions = (view: View) => (showsNow(view) ? shownSessions(view.project) : []);
 
 // The added hover text of a session's row (#559): "Touched no part in the last 7 days" once the placement says so; null otherwise, and for
 // a session the map does not show.

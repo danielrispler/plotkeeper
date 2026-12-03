@@ -63,6 +63,8 @@ export const mapSheetExplained = (on: boolean): Fixture =>
     storage: { "map-sheet-folds": JSON.stringify(["laws", "talks", "here", "holds", "history"]) },
     snapDone: "explained ok",
   });
+// PR #334's brief, waiting in the tray.
+const readyBrief: ReadyPr[] = [{ number: 334, title: "PR briefs on the map", head: "b".repeat(40), brief: { stale: false, writing: false, chapters: ["PR briefs on the map"], quiet: false } }];
 const mapPanel = (check: string, extra: Fixture = {}): Fixture => {
   const sessions = busySessions().map((s) => (s.id === "s1" ? { ...s, turns: s.turns.map((t) => ({ ...t, id: "t1", message: "Chips on the parts a turn touches" })) } : s));
   const selected = Object.fromEntries(sessions.map((s) => [s.id, { session: s, agent: null }]));
@@ -70,7 +72,7 @@ const mapPanel = (check: string, extra: Fixture = {}): Fixture => {
       await wait(300);
       checkAll("on the bare map");
       ${check}`, {
-    map_state: mapState({ fog: { understanding: "thin" }, ready: [{ number: 334, title: "PR briefs on the map", head: "b".repeat(40), brief: { stale: false, writing: false, chapters: ["PR briefs on the map"], quiet: false } }] }),
+    map_state: mapState({ fog: { understanding: "thin" }, ready: readyBrief }),
     map_place: busyPlace(),
     select: { __by: "id", values: selected },
     projects: [{ path: "/w/plotkeeper", gone: false, temporary: false }],
@@ -1808,10 +1810,11 @@ const timelineCalls = (): SessionCall[] => {
   ];
 };
 const timelineReply = "I drew the card: its purpose, its state and the parts the session touched.\n\n---\n\nThe rows sort by what changed since you looked, so the newest work leads, and the read point stays where it was until you act.\n\n…\n\nThe card stays still on hover: nothing is inserted, only tinted.\n\nNext I would test a session with no turn trees, and one whose read point is past its turns after a clear.";
-// The panel over the map, `s` selected, ▶ pressed; `check` runs once the mode drew. `where` reads the card's "Turn X of N", `marks` the
-// parts marked on the map with their ✓ or ✗.
-const panelTimeline = (s: Session, check: string, extra: Fixture = {}): Fixture =>
+// The panel over the map, `s` selected, ▶ pressed; `check` runs once the mode drew, and `before` just before ▶. `where` reads the card's
+// "Turn X of N", `marks` the parts marked on the map with their ✓ or ✗.
+const panelTimeline = (s: Session, check: string, extra: Fixture = {}, before = ""): Fixture =>
   sessionPanel(s, `
+      ${before}
       const enter = panelNode.querySelector(".since-timeline");
       if (!enter?.checkVisibility()) return log("snap:fail no ▶ timeline");
       enter.click();
@@ -1837,7 +1840,7 @@ const panelTimeline = (s: Session, check: string, extra: Fixture = {}): Fixture 
  * ▶ enters at the first unseen turn, turn 4 of 9: the panel shows its card alone, "Turn 4 of 9 · time · ✗ 1 failed", the writer's
  * headline and lines, what Daniel asked, and the agent's reply cut to 4 lines; turn 3 above it and turn 5 below. The banner says where
  * he is, the strip lays the turns and the subagent out along the map's foot, and the map shows only the moment: Core and Window marked
- * ✓, with no other session's badge, no fog, no law marks, no tray and no legend. The focus is on the card.
+ * ✓, with no other session's badge, no fog, no law marks, no staleness band (Core's is 3 weeks), no tray and no legend. The focus is on the card.
  */
 export const panelTimelineEnter = (): Fixture =>
   panelTimeline(panelSession({ seen: 3, seen_at_selection: 3 }), `
@@ -1857,9 +1860,10 @@ export const panelTimelineEnter = (): Fixture =>
       if (document.querySelector("#map .session-badge, #map .spot-chip")) log("snap:fail another session shows");
       if (document.querySelector("#map .plate[class*=fog-]")) log("snap:fail fog shows");
       if (document.querySelector("#map .plate .law-mark")) log("snap:fail law marks show");
+      if (document.querySelector("#map .plate.stale, #map .plate-stale")) log("snap:fail a staleness band shows");
       if (document.getElementById("map-tray").childElementCount) log("snap:fail the tray shows");
       if (document.getElementById("map-legend").checkVisibility()) log("snap:fail the legend shows");
-      if (!document.activeElement?.matches(".tl-card")) log("snap:fail the focus is not on the card");`, {});
+      if (!document.activeElement?.matches(".tl-card")) log("snap:fail the focus is not on the card");`, { map_state: mapState({ fog: { understanding: "thin" }, stale: { core: 1 }, ready: readyBrief }) });
 
 /**
  * ← → walk a turn, its steps, the next turn (#1088). Turn 4's "What it did" lists its two steps, "2 steps · 3 calls": Core (read 1,
@@ -1973,6 +1977,83 @@ export const panelTimelineRunningAgent = (): Fixture => {
       if ([...panelNow().querySelectorAll(".tl-call-agent")].map((n) => n.textContent).join() !== "Worker") log("snap:fail the call's subagent: " + [...panelNow().querySelectorAll(".tl-call")].map((n) => n.textContent));`, { session_calls: calls });
 };
 
+// A fetch in front of the stub that answers `answer(command, args)` when it gives a reply other than undefined, throws its { fail }, and
+// passes the rest to the stub.
+const answering = `
+      const fetched = window.fetch;
+      window.fetch = async (url, init) => {
+        const command = /\\/api\\/(\\w+)$/.exec(String(url))?.[1];
+        const got = answer(command, init?.body ? JSON.parse(init.body) : undefined);
+        if (got === undefined) return fetched(url, init);
+        if (got?.fail) return { ok: false, status: 500, json: async () => got.fail };
+        return { ok: true, status: 200, json: async () => got };
+      };`;
+
+/**
+ * A live session (spec #1085, story 37): its last turn runs. The mode opens there, at Core's step, the turn's one read so far. Its ledger
+ * grows as the session goes on (a subagent read Window before it, and Core was edited): a later update of the session reads the ledger
+ * again, Window's step comes first, and the mode stays at Core's. While the turn runs its reply is empty; once a new turn starts, the turn
+ * that ended shows the reply it now has.
+ */
+export const panelTimelineLive = (): Fixture => {
+  const turns = panelTurns().map((t, i) => (i === 8 ? { ...t, ended_at: null } : t));
+  const live = panelSession({ state: "running", turns, seen: 8, seen_at_selection: 8 });
+  const tree = "/w/plotkeeper/.claude/worktrees/p1";
+  const at = (minutes: number) => Date.now() - minutes * panelMin;
+  const read = { call: "l1", tool: "Read", kind: "Other" as const, file: `${tree}/core/lib.rs`, command: null, turn: 8, agent: null, at: at(4), duration_ms: 300, failed: false };
+  const more = [read, { ...read, call: "l0", file: `${tree}/ui/map.ts`, agent: "w9", at: at(5) }, { ...read, call: "l2", tool: "Edit", kind: "Edit" as const, at: at(3) }];
+  const next = { ...live, turns: [...turns.map((t, i) => (i === 8 ? { ...t, ended_at: at(2) } : t)), { ...turns[8], id: "pt1", prompt: "Now the docs", started_at: at(1), ended_at: null }] };
+  return panelTimeline(live, `
+      const reply = () => panelNow().querySelector(".tl-said-text")?.textContent ?? "";
+      for (let i = 0; i < 20 && !steps().length; i++) await wait(50);
+      if (!where().startsWith("Turn 9 of 9 · ") || steps().join("/") !== "Core | read 1 · core/lib.rs") return log("snap:fail the live turn: " + where() + " " + steps());
+      if (reply()) log("snap:fail a running turn shows a reply: " + reply());
+      await key("ArrowRight");
+      if (current() !== "Core") log("snap:fail → went to " + current());
+      ledger = ${JSON.stringify(more)};
+      await wait(3100);
+      __snapEmit("selected", { session: ${JSON.stringify(live)}, agent: null });
+      for (let i = 0; i < 20 && steps().length < 2; i++) await wait(50);
+      if (steps().join("/") !== "Window | read 1 · ui/map.ts/Core | read 1, edited 1 · core/lib.rs") log("snap:fail the ledger was not read again: " + steps().join("/"));
+      if (current() !== "Core" || bannerWhere() !== "Turn 9 of 9 · step 2 of 2") log("snap:fail the step became another: " + current() + " / " + bannerWhere());
+      said = "Fixed the parser test.";
+      __snapEmit("selected", { session: ${JSON.stringify(next)}, agent: null });
+      for (let i = 0; i < 20 && !reply(); i++) await wait(50);
+      if (!where().startsWith("Turn 9 of 10 · ")) log("snap:fail a new turn moved the mode to " + where());
+      if (reply() !== "Fixed the parser test.") log("snap:fail the ended turn's reply: " + JSON.stringify(reply()));`, { budget: 15000 }, `
+      let ledger = ${JSON.stringify([read])};
+      let said = "";
+      const answer = (command, args) => (command === "session_calls" ? ledger : command === "turn_reply" && args?.index === 8 ? said : undefined);
+      ${answering}`);
+};
+
+/**
+ * An ask that failed is asked again, not taken for an answer (#1085's review): the placement's first ask fails, and a later draw asks again,
+ * so turn 4's Core calls land on Core; its failed command's output fails once too, and says it could not be read (not "no longer kept"),
+ * until a press a few seconds later reads it.
+ */
+export const panelTimelineRetry = (): Fixture =>
+  panelTimeline(panelSession({ seen: 3, seen_at_selection: 3 }), `
+      for (let i = 0; i < 20 && !steps().length; i++) await wait(50);
+      if (placeFails > 0) log("snap:fail the placement was never asked");
+      await key("ArrowRight");
+      for (let i = 0; i < 20 && steps()[0]?.startsWith("Files"); i++) await wait(50);
+      if (steps().join("/") !== "Core | read 1, edited 1 · core/lib.rs/Command ✗ failed | cargo test -p core") log("snap:fail the placement was not asked again: " + steps().join("/"));
+      while (current() !== "Command ✗ failed" && bannerWhere().startsWith("Turn 4")) await key("ArrowRight");
+      const out = () => panelNow().querySelector(".tl-step-item.on .tl-out");
+      for (let i = 0; i < 20 && out()?.textContent === "Reading its output…"; i++) await wait(50);
+      if (out()?.textContent !== "Could not read its output") log("snap:fail a failed read of the output says " + out()?.textContent);
+      await wait(3100);
+      panelNow().querySelector('.tl-step[aria-current="step"]').click();
+      for (let i = 0; i < 20 && !out()?.querySelector(".tl-out-tail"); i++) await wait(50);
+      if (out()?.querySelector(".tl-out-tail")?.textContent !== "failures: parse::nested\\ntest result: FAILED. 11 passed; 1 failed") log("snap:fail the output was not read again: " + out()?.textContent);
+      // Back to Core's step, whose output fold's hover the shared check does not cover.
+      await key("ArrowLeft");`, { check_output: keptOutput, budget: 15000 }, `
+      let placeFails = 1;
+      let outputFails = 1;
+      const answer = (command) => (command === "map_place" && placeFails-- > 0 ? { fail: "no map" } : command === "check_output" && outputFails-- > 0 ? { fail: "no events" } : undefined);
+      ${answering}`);
+
 /** A neighbour row's press goes to its turn, and so does a turn on the strip: at the last turn the row below says so and does nothing. */
 export const panelTimelineNeighbour = (): Fixture =>
   panelTimeline(panelSession({ seen: 3, seen_at_selection: 3 }), `
@@ -1994,8 +2075,9 @@ export const panelTimelineNeighbour = (): Fixture =>
       if (!where().startsWith("Turn 9 of 9 · ")) log("snap:fail the last row moved to " + where());`);
 
 /**
- * Esc leaves the mode and the map comes back as it was: Engine, opened by Daniel, stays open throughout; fog, law marks, the tray, the other
- * sessions' badges and the legend return; the panel shows its card and rows again with the focus on ▶.
+ * Esc leaves the mode and the map comes back as it was: Engine, opened by Daniel, stays open throughout; fog, law marks, Core's staleness band, the tray, the other
+ * sessions' badges and the legend return; the panel shows its card and rows again with the focus on ▶. ▶ again, at the same turn, pans
+ * the map to the turn's parts, as the first entry did, and a firm wheel push inside the card's scroll stays on the turn.
  */
 export const panelTimelineEsc = (): Fixture => {
   const base = mapState();
@@ -2011,11 +2093,42 @@ export const panelTimelineEsc = (): Fixture => {
       if (!document.activeElement?.matches(".since-timeline")) log("snap:fail the focus is not on ▶");
       if (!document.querySelector("#map .plate[class*=fog-]")) log("snap:fail the fog did not come back");
       if (!document.querySelector("#map .plate .law-mark")) log("snap:fail the law marks did not come back");
+      if (!document.querySelector('#map .plate.stale[data-id="core"] .plate-stale')) log("snap:fail Core's staleness band did not come back");
       if (!document.getElementById("map-tray").childElementCount) log("snap:fail the tray did not come back");
       if (!document.querySelector("#map .session-badge, #map .spot-chip")) log("snap:fail the sessions did not come back");
       if (!document.getElementById("map-legend").checkVisibility()) log("snap:fail the legend did not come back");
-      if (!document.getElementById("map-panel").checkVisibility()) log("snap:fail Esc closed the panel too");`, {
-    map_state: mapState({ source: zonesFile(), fog: { hook: "thin" }, user: { ...base.user, open: ["engine"] }, ready: [{ number: 334, title: "PR briefs on the map", head: "b".repeat(40), brief: { stale: false, writing: false, chapters: ["PR briefs on the map"], quiet: false } }] }),
+      if (!document.getElementById("map-panel").checkVisibility()) log("snap:fail Esc closed the panel too");
+      // ▶ again, at the same turn, with the map zoomed away from the turn's parts: the map pans to them again. (The panel's return to its
+      // top is settle's, in a frame callback, which this headless page does not run reliably.)
+      const body = document.getElementById("panel-body");
+      const story = () => panelNow().closest("#story");
+      const canvas = document.querySelector("#map .map-canvas");
+      const box = canvas.getBoundingClientRect();
+      const core = () => document.querySelector('#map .plate[data-id="core"]')?.getBoundingClientRect();
+      const corner = core().left + core().width / 2 < box.left + box.width / 2 ? box.right - 4 : box.left + 4;
+      const inView = () => core().right > document.getElementById("map-panel").getBoundingClientRect().right && core().left < box.right;
+      // Zoomed in about the far corner only until Core leaves the view, so the turn's parts still fit in it.
+      for (let i = 0; i < 12 && inView(); i++) {
+        canvas.dispatchEvent(new WheelEvent("wheel", { deltaY: -100, clientX: corner, clientY: box.top + box.height / 2, bubbles: true, cancelable: true }));
+        await wait(50);
+      }
+      if (inView()) log("snap:fail the zoom left Core in view, so the pan is not tested");
+      panelNow().querySelector(".since-timeline").click();
+      await wait(400);
+      if (!panelNow()?.querySelector(".tl-card")) return log("snap:fail ▶ did not enter again");
+      if (!inView()) log("snap:fail the map did not pan to the turn's parts again: Core at " + core().left + "-" + core().right);
+      // A firm wheel push while the card is scrolled partway, in a short window's panel, stays on the turn: only a push past the panel's
+      // edge moves one.
+      body.style.maxBlockSize = "180px";
+      story().scrollTop = 40;
+      if (story().scrollTop !== 40) log("snap:fail the card does not scroll, so the wheel inside it is not tested");
+      for (let i = 0; i < 6; i++) panelNow().querySelector(".tl-card").dispatchEvent(new WheelEvent("wheel", { deltaY: 100, bubbles: true }));
+      await wait(200);
+      if (!where().startsWith("Turn 4 of 9 · ")) log("snap:fail a wheel push inside the scroll moved to " + where());
+      body.style.maxBlockSize = "";
+      await __snapKey("Escape");
+      await wait(300);`, {
+    map_state: mapState({ source: zonesFile(), fog: { hook: "thin" }, stale: { core: 1 }, user: { ...base.user, open: ["engine"] }, ready: readyBrief }),
     realKeys: true,
   });
 };

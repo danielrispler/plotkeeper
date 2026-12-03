@@ -5,7 +5,7 @@
 // passed on shows that warning under its note in every state (#774).
 
 import { confirmed, drawWithStatus, failure, hint, invoke, pressable, promptBox, sayAction, text, type Confirm } from "./dom.js";
-import { currentMap, onDraw, reloadMap, syncSide, type MapView } from "./map.js";
+import { currentMap, onDraw, reloadMap, showsNow, syncSide, type MapView } from "./map.js";
 import { costHover, spentLine } from "./run-cost.js";
 import { copyOverturn, overturnReport } from "./ratify.js";
 import type { Figure, RunView, Runs } from "./types.js";
@@ -189,7 +189,7 @@ const acts: RunActs = {
 
 function paint(view: MapView) {
   // A past commit's map is read-only and shows no runs; Timeline mode shows only its session's moment (#1087).
-  paintRuns(view.slots.runs, view.scrub || view.timeline ? null : view.state.runs, acts, copied, closed);
+  paintRuns(view.slots.runs, showsNow(view) ? view.state.runs : null, acts, copied, closed);
   syncSide(view.slots);
 }
 

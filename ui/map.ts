@@ -61,6 +61,11 @@ export type MapView = {
   exact: ReadonlySet<string>;
   slots: { canvas: HTMLElement; side: HTMLElement; notPlaced: HTMLElement; tray: HTMLElement; runs: HTMLElement; sheet: HTMLElement; drawer: HTMLElement; banner: HTMLElement };
 };
+/**
+ * Whether the view shows now (spec #1085): neither a past commit (`scrub`) nor Timeline mode's moment. Now's own layers (fog, a broken
+ * law's mark, staleness bands, the plan's light, the tray, the runs, the other sessions) draw only then; a next mode joins here.
+ */
+export const showsNow = (view: Pick<MapView, "scrub" | "timeline">): boolean => !view.scrub && !view.timeline;
 export type PlateContext = { view: MapView; part: Part; tier: Tier; plate: HTMLElement; fog: HTMLElement; marks: HTMLElement; chips: HTMLElement };
 /** A zone's closed plate (spec #834), with the parts it holds and a part plate's slots. */
 export type ZoneContext = { view: MapView; zone: Zone; parts: Part[]; plate: HTMLElement; fog: HTMLElement; marks: HTMLElement; chips: HTMLElement };
@@ -983,10 +988,10 @@ function placeAll(state: MapState, doc: LoadedMap, past: Scrub | null, shown: Ma
 // A part's plate: its tier and fog, its laws' marks and a broken law's, and its button. A past commit's parts get no fog or broken-law
 // mark.
 function plateNode(part: Part, current: MapView, links: SVGElement, fit: () => void, nested?: Nested): HTMLElement {
-  const { state, doc, scrub: past } = current;
+  const { state, doc } = current;
   const tier = effectiveTier(part, state.user.tiers);
   // Fog under Daniel's effective tier, as the server worked it out (`fog.rs`); a part not listed is clear. Timeline mode shows none.
-  const mist = past || current.timeline ? undefined : own(state.fog, part.id);
+  const mist = showsNow(current) ? own(state.fog, part.id) : undefined;
   // A Map diff's tag (#640): a class for the plate's outline and a word over its top edge.
   const tag = own(current.diff?.parts, part.id);
   const plate = text("div", "", `plate tier-${tier}${mist ? ` fog-${mist}` : ""}${tag ? ` d-${tag}` : ""}`);
@@ -1003,7 +1008,7 @@ function plateNode(part: Part, current: MapView, links: SVGElement, fit: () => v
     return node;
   }));
   // A test that backs a law failed on main: one coarse mark, never naming the law. Red, beside Needs you the only loud colour.
-  if (!past && !current.timeline && brokenParts(state.ci).has(part.id)) {
+  if (showsNow(current) && brokenParts(state.ci).has(part.id)) {
     marks.append(brokenMark(part.id));
     plate.classList.add("broken");
   }
@@ -1032,7 +1037,7 @@ export const zoneParts = (current: MapView, zone: string): Part[] => current.doc
 function zoneNode(zone: Zone, current: MapView, links: SVGElement, fit: () => void): HTMLElement {
   const parts = zoneParts(current, zone.id);
   // Its parts' fog and broken laws roll up (#843): the thickest mist and one dot; none on a past commit's map.
-  const mists = current.scrub || current.timeline ? [] : parts.flatMap((part) => own(current.state.fog, part.id) ?? []);
+  const mists = showsNow(current) ? parts.flatMap((part) => own(current.state.fog, part.id) ?? []) : [];
   const mist = mists.includes("thick") ? "thick" : mists[0];
   // A Map diff's tag (spec #834), as a part's: a class for its outline and a word over its top edge.
   const tag = own(current.diff?.zones, zone.id);
@@ -1040,7 +1045,7 @@ function zoneNode(zone: Zone, current: MapView, links: SVGElement, fit: () => vo
   plate.dataset.id = zone.id;
   plate.dataset.mark = `zone:${zone.id}`;
   const [fog, marks, chips] = [text("div", "", "plate-fog"), text("div", "", "plate-marks"), text("div", "", "plate-chips")];
-  if (!current.scrub && !current.timeline && parts.some((part) => brokenParts(current.state.ci).has(part.id))) {
+  if (showsNow(current) && parts.some((part) => brokenParts(current.state.ci).has(part.id))) {
     marks.append(brokenMark(zone.id));
     plate.classList.add("broken");
   }

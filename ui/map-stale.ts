@@ -1,17 +1,17 @@
 // Staleness bands and the refresher on the Map view (spec danielrispler/plotkeeper#378, ticket #392). A Core part Daniel has not engaged with
 // for 3, 6 or 12 weeks carries a mild band along its plate's foot (the server works the bands out, `server/src/staleness.rs`; the map
 // shows only what `MapState.stale` lists). The refresher, on a part's sheet, is the part as the map has it now (`refresher.ts`), drawn at
-// once with no writer call; entering it is an activity on the part, which clears its band. A past commit's map shows no band.
+// once with no writer call; entering it is an activity on the part, which clears its band. A past commit's map and Timeline mode show no band.
 
 import { logStop } from "./stop-rules.js";
 import { hint, hintOf, invoke, keyed, mark, statusLine, text } from "./dom.js";
-import { onPlate, reloadMap, type MapView } from "./map.js";
+import { onPlate, reloadMap, showsNow, type MapView } from "./map.js";
 import { own } from "./map-model.js";
 import { exploreRow } from "./micro-world.js";
 import { refresherOf, staleWords } from "./refresher.js";
 
 onPlate(({ view, part, plate }) => {
-  const band = view.scrub ? undefined : own(view.state.stale, part.id);
+  const band = showsNow(view) ? own(view.state.stale, part.id) : undefined;
   if (!band) return;
   plate.classList.add("stale", `stale-${band}`);
   plate.append(staleMark(part.id, band));

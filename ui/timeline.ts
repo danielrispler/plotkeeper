@@ -21,8 +21,9 @@ import { callsOf, cleanReply, commandLabel, entryTurn, pushed, relPath, stepMark
 import type { CheckOutput, Session, SessionCall } from "./types.js";
 import { plural, withoutAgentSays } from "./words.js";
 
-// Where the mode is: its session, turn and step (null at the turn itself), and whether reaching the last turn has sent `see_session`.
-type Moment = { session: string; turn: number; step: number | null; saw: boolean };
+// Where the mode is: its session, turn and step (null at the turn itself) with the step's key (`TurnStep.key`), which holds it when the
+// steps change under it, and whether reaching the last turn has sent `see_session`.
+type Moment = { session: string; turn: number; step: number | null; key: string | null; saw: boolean };
 let on: Moment | null = null;
 // The latest draw's input: the handlers read it at the press, as a node `patch` keeps keeps the handler of the draw that made it.
 let input: PanelInput | null = null;
@@ -52,7 +53,7 @@ export function enterTimeline(given: PanelInput, redraw = true) {
     window.addEventListener("keydown", onKey);
     window.addEventListener("wheel", onWheel, { passive: true });
   }
-  on = { session: given.session.id, turn, step: null, saw: false };
+  on = { session: given.session.id, turn, step: null, key: null, saw: false };
   input = given;
   focusCard = true;
   document.body.classList.add("timeline-on");
@@ -68,6 +69,10 @@ export function leaveTimeline(redraw = true) {
   if (!on) return;
   on = null;
   wheel = undefined;
+  // A later ▶, even at the same turn, opens the panel at its top and pans the map again.
+  panned = "";
+  topOf = "";
+  shownStep = "";
   window.removeEventListener("keydown", onKey);
   window.removeEventListener("wheel", onWheel);
   markMoment(null);
@@ -98,6 +103,7 @@ function go(turn: number, step: number | null = null) {
   if (next === on.turn && step === on.step) return;
   on.turn = next;
   on.step = step;
+  on.key = step === null ? null : (stepsAt(input, next)[step]?.key ?? null);
   arrive();
 }
 // A neighbour row, the strip and the wheel go to a turn itself.
@@ -138,13 +144,16 @@ function onKey(event: KeyboardEvent) {
   walk(by);
 }
 
+// What scrolls the panel: the session's story (the rail's `#story`), which fills the panel's body.
+const scrollerOf = (node: Element) => node.closest<HTMLElement>("#story");
+
 // A firm wheel push past the top of the panel goes to the turn before, past its foot to the turn after (`pushed`).
 let wheel: Push | undefined;
 const LINE = 16;
 function onWheel(event: WheelEvent) {
   const target = event.target as Element | null;
   if (!on || !target?.closest?.("#session-panel")) return;
-  const scroller = target.closest<HTMLElement>(".panel-body");
+  const scroller = scrollerOf(target);
   const top = !scroller || scroller.scrollTop <= 0;
   const end = !scroller || scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 1;
   const dy = event.deltaMode === 1 ? event.deltaY * LINE : event.deltaY;
@@ -155,22 +164,31 @@ function onWheel(event: WheelEvent) {
 
 // ---- What the mode reads: the session's ledger calls and where the map places their files
 
-// Each session's calls (`session_calls`) as last read, and the turns they were read for, asked again as turns come or end.
-const ledgers = new Map<string, { key: string; calls: SessionCall[] }>();
+// How soon a draw asks again for what may have changed or failed: a live session's ledger, a failed call's output whose ask failed.
+const AGAIN_MS = 3_000;
+
+// Each session's calls (`session_calls`) as last read (`at`), the turns they were read for, and whether that ask failed. Asked again as turns
+// come or end, and, while a turn or a subagent still runs or after a failed ask, by a draw `AGAIN_MS` after the last ask: the session's own
+// updates redraw the panel, so a running turn's calls come in as it goes, with no timer of the mode's own.
+const ledgers = new Map<string, { key: string; calls: SessionCall[]; at: number; failed: boolean }>();
 const asking = new Set<string>();
 function ledgerOf(session: Session): SessionCall[] {
   const key = `${session.turns.length} ${session.turns.at(-1)?.ended_at ?? "live"}`;
   const got = ledgers.get(session.id);
-  if (got?.key !== key && !asking.has(session.id)) {
+  const live = session.turns.at(-1)?.ended_at === null || session.agents.some((agent) => agent.ended_at === null);
+  const stale = got?.key !== key || ((live || got.failed) && Date.now() - got.at >= AGAIN_MS);
+  if (stale && !asking.has(session.id)) {
     asking.add(session.id);
     invoke("session_calls", { id: session.id })
-      .catch((e: unknown) => {
-        failure("session_calls")(e);
-        return [] as SessionCall[];
-      })
-      .then((calls) => {
+      .then(
+        (calls) => ledgers.set(session.id, { key, calls, at: Date.now(), failed: false }),
+        (e: unknown) => {
+          failure("session_calls")(e);
+          ledgers.set(session.id, { key, calls: got?.calls ?? [], at: Date.now(), failed: true });
+        },
+      )
+      .then(() => {
         asking.delete(session.id);
-        ledgers.set(session.id, { key, calls });
         if (on?.session === session.id) input?.redraw();
       });
   }
@@ -199,7 +217,11 @@ function placementOf(session: Session, calls: SessionCall[]): Record<string, str
         placed = { key, found };
         input?.redraw();
       })
-      .catch(failure("map_place"));
+      .catch((e: unknown) => {
+        failure("map_place")(e);
+        // Not an answer: the next draw asks again.
+        if (placing === key) placing = "";
+      });
   }
   return placed.key === key ? placed.found : {};
 }
@@ -210,33 +232,43 @@ function stepsAt(given: PanelInput, index: number): TurnStep[] {
   return stepsOf(callsOf(calls, index), given.session, placementOf(given.session, calls), given.name);
 }
 
-// A failed call's kept output (`check_output`), asked once: undefined while it comes, null when it is no longer kept.
+// A failed call's kept output (`check_output`), asked once it shows: undefined while it comes, null when it is no longer kept, and
+// "unread" when the ask failed, which is no answer: a draw `AGAIN_MS` after asks again.
 const outputs = new Map<string, CheckOutput | null | undefined>();
-function outputOf(session: string, call: SessionCall): CheckOutput | null | undefined {
+const unread = new Map<string, number>();
+function outputOf(session: string, call: SessionCall): CheckOutput | null | undefined | "unread" {
   const key = `${session} ${call.agent ?? ""} ${call.call}`;
-  if (!outputs.has(key)) {
+  const failedAt = unread.get(key);
+  if (!outputs.has(key) && (failedAt === undefined || Date.now() - failedAt >= AGAIN_MS)) {
     outputs.set(key, undefined);
     invoke("check_output", { session, agent: call.agent, call: call.call })
-      .catch((e: unknown) => {
-        failure("check_output")(e);
-        return null;
-      })
-      .then((got) => {
-        outputs.set(key, got);
+      .then(
+        (got) => {
+          unread.delete(key);
+          outputs.set(key, got);
+        },
+        (e: unknown) => {
+          failure("check_output")(e);
+          outputs.delete(key);
+          unread.set(key, Date.now());
+        },
+      )
+      .then(() => {
         if (on?.session === session) input?.redraw();
       });
   }
-  return outputs.get(key);
+  return outputs.has(key) ? outputs.get(key) : "unread";
 }
 
-// The agent's reply to turn `index`: the newest turn's from the transcript, an older one asked once (`turn_reply`).
+// The agent's reply to turn `index`: the newest turn's from the transcript, an older one asked once (`turn_reply`). A turn still running has
+// no reply yet, so its answer is kept only until the turn ends.
 const replies = new Map<string, string | null>();
 function replyOf(session: Session, index: number): string | null {
   if (index === session.turns.length - 1) {
     const newest = session.transcript.responses.filter((one) => one.trim()).join("\n\n");
     if (newest) return newest;
   }
-  const key = `${session.id} ${index}`;
+  const key = `${session.id} ${index} ${session.turns[index]?.ended_at ?? "live"}`;
   if (!replies.has(key)) {
     replies.set(key, null);
     invoke("turn_reply", { id: session.id, index })
@@ -291,8 +323,12 @@ export function timelineNodes(given: PanelInput): HTMLElement[] {
   const found = placementOf(session, calls);
   const mine = callsOf(calls, index);
   const steps = stepsOf(mine, session, found, given.name);
-  // A step the steps no longer hold (the ledger read again) is the turn itself.
-  if (on.step !== null && on.step >= steps.length) on.step = null;
+  // The step is held by its key, since a ledger read again or a placement that lands can move it; a step the steps no longer hold is the
+  // turn itself.
+  if (on.step !== null) {
+    const at = steps.findIndex((one) => one.key === on?.key);
+    on.step = at < 0 ? null : at;
+  }
   const step = on.step;
   const marks = step === null ? turnMarks(session, turn, mine, found) : stepMarks({ where: session, steps, at: step, calls, agents: session.agents, placed: found, now: given.now });
   markMoment(marks);
@@ -308,25 +344,32 @@ export function timelineNodes(given: PanelInput): HTMLElement[] {
   drawBanner(index, session.turns.length, step, steps.length);
   drawStrip(given, failed, step === null ? null : (steps[step]?.calls[0]?.at ?? null));
   const nodes = [near(given, index - 1, "prev"), card(given, index, mine, marks, steps), near(given, index + 1, "next")];
+  // The draw is synchronous, so the card is in place once it ends: the focus goes there then, not in the frame `settle` waits for, which a
+  // page that draws no frame (a hidden or a headless one) holds back.
+  if (focusCard) queueMicrotask(focusOnCard);
   requestAnimationFrame(() => settle(where, moment));
   return nodes;
 }
 
-// After the draw: a new turn opens at the top of the panel, a new step scrolls only as far as it needs to show it, ▶'s press puts the
-// focus on the card, and the reply is measured.
+// ▶'s press puts the focus on the card.
+function focusOnCard() {
+  const node = on && focusCard ? document.querySelector<HTMLElement>("#session-panel .tl-card") : null;
+  if (!node) return;
+  focusCard = false;
+  node.focus({ preventScroll: true });
+}
+
+// After the draw: a new turn opens at the top of the panel, a new step scrolls only as far as it needs to show it, and the reply is
+// measured.
 function settle(where: string, moment: string) {
   const panel = document.getElementById("session-panel");
   if (!panel || !on) return;
   if (topOf !== where) {
     topOf = where;
-    const scroller = panel.closest<HTMLElement>(".panel-body");
+    const scroller = scrollerOf(panel);
     if (scroller) scroller.scrollTop = 0;
   } else if (shownStep !== moment) panel.querySelector('.tl-step[aria-current="step"]')?.scrollIntoView({ block: "nearest" });
   shownStep = moment;
-  if (focusCard) {
-    focusCard = false;
-    panel.querySelector<HTMLElement>(".tl-card")?.focus({ preventScroll: true });
-  }
   const said = panel.querySelector<HTMLElement>(".tl-said-text");
   if (!said || readAll.has(where)) return;
   const over = said.scrollHeight > said.clientHeight + 1;
@@ -471,8 +514,9 @@ function outputBox(session: string, call: SessionCall): HTMLElement {
   const key = `${session} ${call.agent ?? ""} ${call.call}`;
   const box = keyed(text("div", "", "tl-out"), `tl-out ${key}`);
   const got = outputOf(session, call);
-  const lines = (got?.tail ?? "").split("\n").filter((line) => line.trim());
+  const lines = got === "unread" ? [] : (got?.tail ?? "").split("\n").filter((line) => line.trim());
   if (got === undefined) box.append(text("p", "Reading its output…", "tl-out-note"));
+  else if (got === "unread") box.append(text("p", "Could not read its output", "tl-out-note"));
   else if (!lines.length) box.append(text("p", "Output no longer kept", "tl-out-note"));
   else {
     box.append(Object.assign(text("pre", lines.slice(-2).join("\n"), "tl-out-tail"), { translate: false }));
