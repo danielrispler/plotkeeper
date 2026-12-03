@@ -286,6 +286,50 @@ pub fn turn_reply(app: &App, id: String, index: usize) -> Option<String> {
     app.core().turn_reply(&id, index)
 }
 
+/// One call of a session's step ledger, as Timeline mode reads it (spec #1085, "One new server command").
+#[derive(serde::Serialize)]
+pub struct SessionCall {
+    /// The call's id, unique among its agent's calls.
+    pub call: String,
+    pub tool: String,
+    /// What its adapter took the call for: the page tells an edit from a read by it, never by the tool's name.
+    pub kind: studio_core::ToolKind,
+    /// The file it works on, as its input names it.
+    pub file: Option<String>,
+    pub command: Option<String>,
+    /// Its turn: for a subagent's call, the turn that spawned it.
+    pub turn: Option<usize>,
+    /// The subagent that made it, none for the session's own agent.
+    pub agent: Option<String>,
+    /// When it happened, in Unix milliseconds: its start, else its result's, as the hooks are async.
+    pub at: u64,
+    pub duration_ms: Option<u64>,
+    pub failed: bool,
+}
+
+/// Every call of session `id`'s step ledger that has a time (`Row::at`), in the ledger's order; none for a session not known.
+pub fn session_calls(app: &App, id: String) -> Vec<SessionCall> {
+    let call = |row: &studio_core::Row| {
+        Some(SessionCall {
+            at: row.at()?,
+            call: row.call.clone(),
+            tool: row.tool.clone(),
+            kind: row.kind.clone(),
+            file: row.file.clone(),
+            command: row.command.clone(),
+            turn: row.turn,
+            agent: row.agent.clone(),
+            duration_ms: row.duration_ms,
+            failed: row.failed(),
+        })
+    };
+    let studio = app.core();
+    let calls = studio.session(&id).map(|s| s.ledger.rows());
+    let calls = calls.into_iter().flatten().filter_map(call).collect();
+    drop(studio);
+    calls
+}
+
 /// Daniel opened subagent `agent_id` (danielrispler/Falinks#535): the summary of its purpose and result, written now
 /// when it has none and has ended, which takes seconds.
 /// `None` while it runs or when the call failed, and the rail keeps its first line.

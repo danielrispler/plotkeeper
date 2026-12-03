@@ -189,8 +189,9 @@ pub(crate) struct Tool {
     pub path: Option<String>,
 }
 
+/// What an adapter takes a tool call for (#723), which the page reads to tell an edit from a read (spec #1085).
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
-pub(crate) enum ToolKind {
+pub enum ToolKind {
     #[default]
     Other,
     Edit,

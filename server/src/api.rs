@@ -168,6 +168,7 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
         "turn_summary" => res(crate::turn_summary(app, arg(a, "id")?)),
         "part_lines" => out(crate::part_lines::part_lines(app, &arg::<String>(a, "id")?)),
         "turn_reply" => out(crate::turn_reply(app, arg(a, "id")?, arg(a, "index")?)),
+        "session_calls" => out(crate::session_calls(app, arg(a, "id")?)),
         "agent_summary" => out(crate::agent_summary(app, arg(a, "agent_id")?)),
         "map_state" => res(crate::map_state(arc, arg(a, "project")?, arg(a, "fetch")?)),
         "map_scan" => res(crate::map_scan::map_scan(&app.runner, arg(a, "project")?)),
