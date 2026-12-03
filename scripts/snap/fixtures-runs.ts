@@ -547,14 +547,18 @@ export const mapPreFlightPick = (): Fixture => ({
 
 const share = (words: string) => ({ text: words, measured: "2026-12-01" });
 /**
- * The runs list's costs (spec #1056): the 7-day total in its head, and each ended row's actual cost, a run that recorded none showing nothing.
+ * The runs list's costs (spec #1056): the 7-day total as a quiet "7-day cost" in its head, the figure in its hover, beside the area's ×,
+ * and each ended row's actual cost, a run that recorded none showing nothing.
  */
 export const mapRunsCost = (): Fixture =>
   mapOpened(`
       const rows = [...document.querySelectorAll("#map-runs .run-row")];
       const total = document.querySelector("#map-runs .runs-total");
-      if (total?.textContent !== "Last 7 days, all projects: about 4% of the week") log("snap:fail the total says " + total?.textContent);
-      if (document.querySelector("#map-runs .side-title")?.nextElementSibling !== total) log("snap:fail the total is not under the title");
+      if (total?.textContent !== "7-day cost") log("snap:fail the total says " + total?.textContent);
+      if (document.querySelector("#map-runs .side-title")?.nextElementSibling !== total) log("snap:fail the total is not beside the title");
+      const hint = document.getElementById(total?.getAttribute("interestfor") ?? total?.getAttribute("data-hint") ?? "")?.textContent ?? "";
+      if (!hint.startsWith("Last 7 days, all projects: about 4% of the week.")) log("snap:fail the total's hover says " + hint);
+      if (!document.querySelector('#map-runs .runs-head button[aria-label="Close"]')) log("snap:fail the area has no ×");
       const spent = rows.map((row) => row.querySelector(".run-cost")?.textContent ?? "");
       if (JSON.stringify(spent) !== JSON.stringify(["", "Took about 2% of the 5-hour window, under 1% of the week", ""])) log("snap:fail the rows' costs: " + JSON.stringify(spent));
       log("runs cost ok");`, {
@@ -571,12 +575,11 @@ export const mapRunsCost = (): Fixture =>
     }),
     snapDone: "runs cost ok",
   });
-/** With no run listed and the total not zero, the list still draws its head with the total (spec #1056, story 10). */
+/** With no run listed, a 7-day total that is not zero no longer holds the runs area open (#1090): it draws nothing. */
 export const mapRunsTotal = (): Fixture =>
   mapOpened(`
-      if (document.querySelectorAll("#map-runs .run-row").length) return log("snap:fail a run is listed");
-      const total = document.querySelector("#map-runs .runs-total");
-      if (total?.textContent !== "Last 7 days, all projects: under 1% of the week") log("snap:fail the total says " + total?.textContent);
+      const box = document.getElementById("map-runs");
+      if (box?.childElementCount) return log("snap:fail the area draws " + box.textContent);
       log("runs total ok");`, {
     map_state: mapState({ runs: { paused: null, runs: [], total: share("under 1% of the week") } }),
     snapDone: "runs total ok",
