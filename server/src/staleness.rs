@@ -361,10 +361,11 @@ fn births_in(
             .map(|(id, born)| (id.clone(), born.clone()))
             .collect()
     });
-    drop(known);
+    // Saved under the project's lock, so two maps of one project save in the order they read.
     if let Some(parts) = parts {
         cache.save(project, parts);
     }
+    drop(known);
     found
 }
 

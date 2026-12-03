@@ -566,6 +566,23 @@ fn fetch_later(
     })
 }
 
+/// After the Map view's fetch of `project`, done or skipped: its fog is walked, and its first walk starts it clear at the fetched
+/// tip. A fetch that `moved` the default branch starts the part catch-ups the new commits fogged and draws the map again.
+fn landed(app: &crate::App, project: &str, moved: bool) {
+    let repo = Path::new(project);
+    let Ok(file) = state_file() else { return };
+    if let Err(why) = crate::fog::refresh(repo, &file, project, true) {
+        log::warn!("map: fog of {project} failed: {why}");
+    }
+    if !moved {
+        return;
+    }
+    if let Some(source) = read_checked(repo, pending_file).source {
+        crate::part_catch_ups::shown(app, project, &read_user(&file, project), &source);
+    }
+    app.events.emit("map-landed", project.into());
+}
+
 /// The commit `repo`'s default branch is at, as last fetched.
 fn default_commit(repo: &Path) -> Option<String> {
     let (reference, _) = default_ref(repo)?;
@@ -599,16 +616,14 @@ pub fn map_state(project: String, fetch: bool, app: &Arc<crate::App>) -> Result<
                 if fetched != Fetched::Skipped || !then.ci.has(&told) {
                     crate::ci_laws::refresh_later(&then.ci, &then.events, &told);
                 }
-                if moved {
-                    then.events.emit("map-landed", told.into());
-                }
+                landed(&then, &told, moved);
             },
         );
     }
     let repo = Path::new(&project);
     let file = state_file()?;
-    // A `fetch` is an open or a focus: the first of them starts the project's fog clear. A quiet read starts nothing.
-    if let Err(why) = crate::fog::refresh(repo, &file, &project, fetch) {
+    // Only the fetch's thread starts a project's fog (`landed`), so a first open starts clear at the fetched tip.
+    if let Err(why) = crate::fog::refresh(repo, &file, &project, false) {
         log::warn!("map: fog of {project} failed: {why}");
     }
     // The first map with this build is every part's staleness baseline.
