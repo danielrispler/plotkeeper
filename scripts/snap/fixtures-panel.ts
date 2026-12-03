@@ -735,6 +735,34 @@ export const mapPanelHistory = (): Fixture =>
   realPointer: true,
   budget: 8000,
 });
+/**
+ * An ended session's row in History has a ▶ (#1089); a row with no turn has none. Pressing e1's opens the map with its panel in
+ * Timeline mode, at its latest turn (the read point is past none), and not its story's card.
+ */
+export const mapPanelHistoryTimeline = (): Fixture =>
+  mapPanel(`
+      document.querySelector("#history-link .history-link").click();
+      await wait(300);
+      const plays = [...panel.querySelectorAll(".history .item")].filter((item) => item.querySelector(".play")).map((item) => item.dataset.key);
+      if (plays.join() !== "e1") log("snap:fail the rows with a ▶: " + plays.join("|"));
+      checkAll("with ▶ in History");
+      const play = panel.querySelector('.history .item[data-key="e1"] .play');
+      if (!play?.checkVisibility()) return log("snap:fail no ▶ on the ended session's row");
+      play.click();
+      await wait(500);
+      if (!document.body.classList.contains("timeline-on")) log("snap:fail ▶ did not turn Timeline mode on");
+      const where = document.querySelector("#session-panel .tl-where")?.textContent ?? "";
+      if (!where.startsWith("Turn 1 of 1")) log("snap:fail the card says " + JSON.stringify(where));
+      if (document.querySelector("#session-panel .since-turns, #session-panel .session-card")) log("snap:fail the story's card shows");
+      if (!document.getElementById("map-timeline")?.checkVisibility()) log("snap:fail no strip");
+      document.activeElement?.blur();
+      await wait(200);
+      log("panel ok");`, {
+  sessions: historySessions,
+  select: { __by: "id", values: Object.fromEntries(historySessions.map((s) => [s.id, { session: s, agent: null }])) },
+  realPointer: true,
+  budget: 8000,
+});
 /** Settings in the left panel from the top bar's gear, holding the writer section (#387); the gear again closes it. */
 export const mapPanelSettings = (): Fixture =>
   mapPanel(`

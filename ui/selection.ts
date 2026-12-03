@@ -5,6 +5,8 @@
 import { rewatch } from "./answer.js";
 import { forgetMode } from "./banner.js";
 import { forgetPanel } from "./session-panel.js";
+import { onPlay } from "./history.js";
+import { wantTimeline } from "./timeline.js";
 import { failure, invoke } from "./dom.js";
 import { openMap, shownProject } from "./map.js";
 import { pressRow, selectedView } from "./map-model.js";
@@ -72,6 +74,12 @@ export function pressSession(id: string, agent: string | null = null) {
   if (agent === null) wantRoundFull(id);
   return select(id, agent);
 }
+
+// History's ▶ (#1089): selects the session, and its panel's first draw enters Timeline mode.
+onPlay((id) => {
+  wantTimeline(id);
+  void select(id).finally(() => wantTimeline(null));
+});
 
 /**
  * Selects no session, as closing the left panel's story does (#385): the core clears the selection and what is viewed, and the bare map stays.

@@ -14,7 +14,7 @@ import { age, availability, code, cut, failure as failed, glyphOnly, held as hel
 import { inHerdr, jump, jumpLabel, jumpReason } from "./jump.js";
 import { shortPaths } from "./paths.js";
 import { cameBack, groupLit, groupsOf, litOf, partAnchor, partRows, rowLine, snapshotOf, type Group, type Lit, type PartAnchor, type PartRows, type PartsOf, type TurnCard } from "./session-panel-model.js";
-import { enterTimeline, leaveTimeline, timelineNodes, timelineOn } from "./timeline.js";
+import { enterTimeline, enterWanted, leaveTimeline, timelineNodes, timelineOn } from "./timeline.js";
 import { stateLabels, type PartLine, type ReplyPrompt, type SendGuard, type Session, type Subagent, type SummaryLine, type Turn } from "./types.js";
 import { plural, withoutAgentSays } from "./words.js";
 
@@ -124,6 +124,7 @@ export function panelElement(input: PanelInput): HTMLElement {
   const kept = heldFor(session);
   const snapshot = snapshotOf(session.turns.length, kept.base);
   if (timelineOn() && !timelineOn(session.id)) leaveTimeline(false);
+  enterWanted(input);
   const node = keyed(document.createElement("section"), `session-panel ${session.id}`);
   node.id = "session-panel";
   node.className = "session-panel";

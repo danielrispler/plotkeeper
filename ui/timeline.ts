@@ -30,8 +30,22 @@ let input: PanelInput | null = null;
 /** Whether Timeline mode is on: for `session`, or for any session without one. */
 export const timelineOn = (session?: string): boolean => on !== null && (session === undefined || on.session === session);
 
+// History's ▶ (#1089): the session whose next panel draw enters the mode, as the selection it asks for makes that draw.
+let wanted: string | null = null;
+/** Asks for Timeline mode on the next draw of `session`'s panel, or for none (null). */
+export function wantTimeline(session: string | null) {
+  wanted = session;
+}
+
+/** Called by the panel's draw: enters the mode, with no redraw (the draw in hand shows it), when History's ▶ asked for this session. */
+export function enterWanted(given: PanelInput) {
+  if (wanted !== given.session.id) return;
+  wanted = null;
+  enterTimeline(given, false);
+}
+
 /** ▶: the mode opens on `given.session` at its first unseen turn, else its latest. A session with no turn has nothing to show. */
-export function enterTimeline(given: PanelInput) {
+export function enterTimeline(given: PanelInput, redraw = true) {
   const turn = entryTurn(given.session.turns.length, given.session.seen);
   if (turn === null) return;
   if (!on) {
@@ -43,7 +57,7 @@ export function enterTimeline(given: PanelInput) {
   focusCard = true;
   document.body.classList.add("timeline-on");
   setTimelineView(true);
-  arrive();
+  arrive(redraw);
 }
 
 /**
@@ -105,13 +119,13 @@ function walk(by: -1 | 1) {
 }
 
 // The mode reached its turn: the last turn sends `see_session` once, and the panel draws it.
-function arrive() {
+function arrive(redraw = true) {
   if (!on || !input) return;
   if (on.turn === input.session.turns.length - 1 && !on.saw) {
     on.saw = true;
     invoke("see_session", { id: on.session }).catch(failure("see_session"));
   }
-  input.redraw();
+  if (redraw) input.redraw();
 }
 
 // ← → while the mode is on, unless a field or a control of its own takes the arrows (a text field, the sheet's resize handle).
