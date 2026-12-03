@@ -117,7 +117,7 @@ function filesLine(paths: string[]): string {
 const short = (path: string) => (path.length > 42 ? `${path.split("/")[0]}/…/${path.split("/").slice(-2).join("/")}` : path);
 const cmdWord = (c: ProtoStep) => (c.command ?? "").replace(/^\s*(cd [^;&]+[;&]+\s*|[A-Z_]+=\S+\s*;?\s*)*/, "").split(/\s+/)[0] ?? "";
 function commandsLine(calls: ProtoStep[]): string {
-  if (calls.length === 1) return (calls[0]?.command ?? "").split("\n")[0]?.replace(/^\s*(cd [^;&]+[;&]+\s*)/, "") ?? "";
+  if (calls.length === 1 && calls[0]) return cmdLabel(calls[0]);
   return `${calls.length} commands: ${[...new Set(calls.map(cmdWord))].slice(0, 4).join(", ")}`;
 }
 
@@ -168,7 +168,7 @@ function unitsOf(s: Session, turn: number): Unit[] {
       const reads = list.filter((c) => kindOf(c) === "explore").length;
       const edits = list.filter((c) => kindOf(c) === "change").length;
       const counts = [reads ? `read ${reads}` : "", edits ? `edited ${edits}` : ""].filter(Boolean).join(", ");
-      const name = part === "~outside" ? "Files outside the map" : part === "~commands" ? "Commands" : part.startsWith("~fail") ? "Command" : input?.name(part) ?? part;
+      const name = part === "~outside" ? "Files outside the map" : part === "~commands" ? (list.length > 1 ? "Commands" : "Ran") : part.startsWith("~fail") ? "Command" : input?.name(part) ?? part;
       push(name, list, part.startsWith("~") ? describe(s, list) : `${counts}${counts ? " · " : ""}${filesLine(list.map((c) => rel(s, c.file) ?? "").filter(Boolean))}`);
     }
   } else if (v === "C") {
@@ -434,66 +434,72 @@ function drawBanner(s: Session) {
 
 const VERB: Record<string, string> = { Read: "Read", Edit: "Edited", MultiEdit: "Edited", Write: "Wrote", Bash: "Ran", Grep: "Searched", Glob: "Listed", Task: "Started", Agent: "Started", WebFetch: "Fetched", WebSearch: "Searched the web" };
 
-/** The panel's children while Timeline mode is on for `panel.session`. */
+/** The panel's children while Timeline mode is on for `panel.session`: only the turn you are in, the one before above it and the one after below. */
 export function timelinePanel(panel: PanelInput): HTMLElement[] {
   input = panel;
   const s = panel.session;
   if (!st) return [];
+  const i = st.turn;
+  const turn = s.turns[i];
+  if (!turn) return [];
   const box = inside(text("div", "", "pk-panel"));
   const head = text("div", "", "pk-panel-head");
   head.innerHTML = `<span class="pk-badge">Timeline</span><strong>${esc(panel.purpose)}</strong><button type="button" class="pk-exit" data-act="exit">Exit <kbd>Esc</kbd></button>`;
-  const list = text("ol", "", "pk-turns");
-  list.setAttribute("aria-label", "Turns");
-  s.turns.forEach((turn, i) => {
-    const item = document.createElement("li");
-    const on = i === st?.turn;
-    const calls = on ? callsOf(s, i) : [];
-    const failed = rowsOf(s).filter((r) => r.turn === i && r.failed).length;
-    const unseen = i >= (s.seen ?? s.turns.length);
-    item.className = `pk-turn${on ? " on" : ""}${unseen ? " unseen" : ""}`;
-    item.innerHTML = `<button type="button" class="pk-turn-btn" data-turn="${i}" ${on && st?.call === null ? 'aria-current="step"' : ""}>
-        <span class="pk-n">${i + 1}</span><span class="pk-turn-line">${esc(headlineOf(s, i))}</span>${failed ? `<span class="pk-x" title="${failed} failed"><span aria-hidden="true">✗ </span>${failed}<span class="pk-sr"> failed</span></span>` : ""}<span class="pk-k">${hhmm(turn.started_at)}</span>
-      </button>`;
-    if (on) {
-      const body = panel.read(i).body;
-      const prompt = turn.prompt.trim();
-      let html = "";
-      if (prompt) html += `<p class="pk-you"><span>${turn.wake_up ? "Wake-up" : "You asked"}</span>${esc(prompt.length > 220 ? `${prompt.slice(0, 220)}…` : prompt)}</p>`;
-      if (body.length) html += `<ul class="pk-body">${body.map((l) => `<li>${esc(l.text)}</li>`).join("")}</ul>`;
-      const said = replyOf(s, i);
-      if (said) html += `<div class="pk-said${saidOpen.has(`${s.id} ${i}`) ? " open" : ""}"><span>Agent said</span><p>${esc(said)}</p>${said.length > 280 ? `<button type="button" class="pk-more" data-said="${i}">${saidOpen.has(`${s.id} ${i}`) ? "Less" : "Read all"}</button>` : ""}</div>`;
-      const units = unitsOf(s, i);
-      if (units.length) {
-        html += `<p class="pk-steps-lead">What the agent did · ${units.length} steps · ${calls.length} calls</p><ol class="pk-units">`;
-        units.forEach((u, k) => {
-          const cur = st?.call === k;
-          const open = opened.has(u.key);
-          const who = u.agent ? s.agents.find((a) => a.id === u.agent)?.name ?? "subagent" : "";
-          html += `<li class="pk-unit${cur ? " on" : ""}${u.failed ? " failed" : ""}${open ? " open" : ""}">
-            <button type="button" class="pk-unit-btn" data-unit="${k}" aria-expanded="${open}" ${cur ? 'aria-current="step"' : ""}>
-              <span class="pk-caret" aria-hidden="true">${open ? "▾" : "▸"}</span>
-              <span class="pk-unit-text"><span class="pk-unit-title">${esc(u.title)}${u.failed ? ' <span class="pk-x"><span aria-hidden="true">✗ </span>failed</span>' : ""}${who ? ` <span class="pk-who">${esc(who)}</span>` : ""}</span><span class="pk-unit-sub">${esc(u.sub)}</span></span>
-              <span class="pk-k">${u.calls.length > 1 ? u.calls.length : ""}</span>
-            </button>`;
-          const failedCall = u.calls.find((c) => c.failed);
-          if (cur && failedCall && !open) html += `<div class="pk-unit-out">${outputOf(s, failedCall)}</div>`;
-          if (open) {
-            html += `<ol class="pk-calls">${u.calls.map((c) => {
-              const what = (c.command ?? rel(s, c.file) ?? c.file ?? "").split("\n")[0] ?? "";
-              return `<li class="pk-callrow${c.failed ? " failed" : ""}${READS.has(c.tool) ? " read" : ""}"><span class="pk-verb">${esc(VERB[c.tool] ?? c.tool)}</span><code title="${esc(what)}">${esc(what)}</code>${c.failed ? '<span class="pk-x" aria-label="failed">✗</span>' : ""}</li>${c.failed ? `<li class="pk-callout">${outputOf(s, c)}</li>` : ""}`;
-            }).join("")}</ol>`;
-          }
-          html += "</li>";
-        });
-        html += "</ol>";
-      } else html += `<p class="pk-k">No tool calls recorded for this turn.</p>`;
-      const detail = text("div", "", "pk-turn-detail");
-      detail.innerHTML = html;
-      item.append(detail);
+  const near = (j: number, dir: "prev" | "next") => {
+    const b = text("button", "", `pk-near ${dir}`) as HTMLButtonElement;
+    b.type = "button";
+    if (!s.turns[j]) {
+      b.disabled = true;
+      b.innerHTML = `<span class="pk-k">${dir === "prev" ? "First turn" : "Latest turn"}</span>`;
+      return b;
     }
-    list.append(item);
-  });
-  box.append(head, list);
+    b.dataset.turn = String(j);
+    b.innerHTML = `<span class="pk-arrow" aria-hidden="true">${dir === "prev" ? "↑" : "↓"}</span><span class="pk-k">${j + 1}</span><span class="pk-near-line">${esc(headlineOf(s, j))}</span>`;
+    b.setAttribute("aria-label", `${dir === "prev" ? "Earlier" : "Later"}: turn ${j + 1}, ${headlineOf(s, j)}`);
+    return b;
+  };
+  const card = text("article", "", "pk-card");
+  const calls = callsOf(s, i);
+  const failed = calls.filter((r) => r.failed).length;
+  const headline = headlineOf(s, i);
+  const prompt = turn.prompt.trim();
+  let html = `<header class="pk-card-head" ${st.call === null ? 'aria-current="step"' : ""}><span class="pk-k">Turn ${i + 1} of ${s.turns.length} · ${hhmm(turn.started_at)}${failed ? ` · <span class="pk-x">✗ ${failed} failed</span>` : ""}</span><h3>${esc(headline)}</h3></header>`;
+  const body = panel.read(i).body;
+  if (body.length) html += `<ul class="pk-body">${body.map((l) => `<li>${esc(l.text)}</li>`).join("")}</ul>`;
+  html += `<dl class="pk-talk">`;
+  if (prompt && prompt !== headline) html += `<dt>${turn.wake_up ? "Wake-up" : "You"}</dt><dd class="pk-you">${esc(prompt.length > 220 ? `${prompt.slice(0, 220)}…` : prompt)}</dd>`;
+  const said = cleanSaid(replyOf(s, i) ?? "");
+  const open = saidOpen.has(`${s.id} ${i}`);
+  if (said) html += `<dt>Agent</dt><dd class="pk-said${open ? " open" : ""}"><div class="pk-said-text">${said.split(/\n{2,}/).map((p) => `<p>${esc(p)}</p>`).join("")}</div>${said.length > 240 || said.split("\n").length > 4 ? `<button type="button" class="pk-more" data-said="${i}" aria-expanded="${open}">${open ? "Show less" : "Read all"}</button>` : ""}</dd>`;
+  html += `</dl>`;
+  const units = unitsOf(s, i);
+  if (units.length) {
+    const counts = units.length === calls.length ? plural(calls.length, "call") : `${plural(units.length, "step")} · ${plural(calls.length, "call")}`;
+    html += `<h4 class="pk-steps-lead">What it did <span class="pk-k">${counts}</span></h4><ol class="pk-units">`;
+    units.forEach((u, k) => {
+      const cur = st?.call === k;
+      const unfolded = opened.has(u.key);
+      const who = u.agent ? s.agents.find((a) => a.id === u.agent)?.name ?? "subagent" : "";
+      html += `<li class="pk-unit${cur ? " on" : ""}${u.failed ? " failed" : ""}${unfolded ? " open" : ""}">
+        <button type="button" class="pk-unit-btn" data-unit="${k}" aria-expanded="${unfolded}" ${cur ? 'aria-current="step"' : ""}>
+          <span class="pk-caret" aria-hidden="true">${unfolded ? "▾" : "▸"}</span>
+          <span class="pk-unit-text"><span class="pk-unit-title">${esc(u.title)}${u.failed ? ' <span class="pk-x"><span aria-hidden="true">✗ </span>failed</span>' : ""}${who ? ` <span class="pk-who">${esc(who)}</span>` : ""}</span><span class="pk-unit-sub">${esc(u.sub)}</span></span>
+          <span class="pk-k">${u.calls.length > 1 ? u.calls.length : ""}</span>
+        </button>`;
+      const failedCall = u.calls.find((c) => c.failed);
+      if (cur && failedCall && !unfolded) html += `<div class="pk-unit-out">${outputOf(s, failedCall)}</div>`;
+      if (unfolded) {
+        html += `<ol class="pk-calls">${u.calls.map((c) => {
+          const what = cmdLabel(c) || rel(s, c.file) || c.file || "";
+          return `<li class="pk-callrow${c.failed ? " failed" : ""}${READS.has(c.tool) ? " read" : ""}"><span class="pk-verb">${esc(VERB[c.tool] ?? c.tool)}</span><code title="${esc(what)}">${esc(what)}</code>${c.failed ? '<span class="pk-x" aria-label="failed">✗</span>' : ""}</li>${c.failed ? `<li class="pk-callout">${outputOf(s, c)}</li>` : ""}`;
+        }).join("")}</ol>`;
+      }
+      html += "</li>";
+    });
+    html += "</ol>";
+  } else html += `<p class="pk-k">No tool calls recorded for this turn.</p>`;
+  card.innerHTML = html;
+  box.append(head, near(i - 1, "prev"), card, near(i + 1, "next"));
   box.onclick = (event) => {
     const el = (event.target as HTMLElement).closest<HTMLElement>("[data-act],[data-turn],[data-unit],[data-said]");
     if (!el || !st) return;
@@ -514,19 +520,59 @@ export function timelinePanel(panel: PanelInput): HTMLElement[] {
       }
       return pick(st.turn, k);
     }
-    if (el.dataset.turn) {
-      const turn = Number(el.dataset.turn);
-      return pick(turn, null);
-    }
+    if (el.dataset.turn) return pick(Number(el.dataset.turn), null);
   };
-  // The turn you are in sits at the top of the panel; a step further down scrolls only as far as it needs.
-  const turnKey = `${s.id} ${st.turn}`;
+  // Scrolling past the top goes to the turn before, past the bottom to the turn after.
+  box.addEventListener("wheel", (event) => overscroll(box, event), { passive: true });
+  // A new turn starts at the top of the panel; a step further down scrolls only as far as it needs.
+  const turnKey = `${s.id} ${i}`;
   requestAnimationFrame(() => {
-    if (lastTop !== turnKey) box.querySelector(".pk-turn.on")?.scrollIntoView({ block: "start" });
+    const scroller = scrollerOf(box);
+    if (lastTop !== turnKey && scroller) scroller.scrollTop = 0;
     else box.querySelector('.pk-unit [aria-current="step"]')?.scrollIntoView({ block: "nearest" });
     lastTop = turnKey;
   });
   return [box];
+}
+
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+// The reply as prose: no rules, no lone ellipses, no runs of blank lines.
+const cleanSaid = (said: string) => said.split("\n").filter((l) => !/^\s*(-{3,}|\*{3,}|…|\.{3})\s*$/.test(l)).join("\n").replace(/\n{3,}/g, "\n\n").trim();
+// A command as one line: `cd x &&` dropped, a heredoc said as "python3 script · 12 lines".
+function cmdLabel(c: ProtoStep): string {
+  const cmd = (c.command ?? "").replace(/^\s*(cd [^;&]+[;&]+\s*)/, "");
+  const lines = cmd.split("\n");
+  if (/<<-?\s*['"]?\w+/.test(lines[0] ?? "")) return `${cmdWord(c) || "shell"} script · ${lines.length - 2 > 0 ? plural(lines.length - 2, "line") : "inline"}`;
+  return lines[0] ?? "";
+}
+function scrollerOf(node: HTMLElement): HTMLElement | null {
+  for (let el: HTMLElement | null = node; el; el = el.parentElement) {
+    const y = getComputedStyle(el).overflowY;
+    if ((y === "auto" || y === "scroll") && el.scrollHeight > el.clientHeight) return el;
+  }
+  return null;
+}
+let pushed = 0;
+let pushedAt = 0;
+let movedAt = 0;
+function overscroll(box: HTMLElement, event: WheelEvent) {
+  if (!st || !input) return;
+  const now = performance.now();
+  if (now - movedAt < 700) return;
+  const sc = scrollerOf(box);
+  const atTop = !sc || sc.scrollTop <= 0;
+  const atEnd = !sc || sc.scrollTop + sc.clientHeight >= sc.scrollHeight - 1;
+  const by = event.deltaY < 0 && atTop ? -1 : event.deltaY > 0 && atEnd ? 1 : 0;
+  if (!by || now - pushedAt > 300 || Math.sign(pushed) !== by) pushed = 0;
+  pushedAt = now;
+  if (!by) return;
+  pushed += event.deltaY;
+  if (Math.abs(pushed) < 220) return;
+  pushed = 0;
+  const next = st.turn + by;
+  if (!input.session.turns[next]) return;
+  movedAt = now;
+  pick(next, null);
 }
 
 let lastTop = "";

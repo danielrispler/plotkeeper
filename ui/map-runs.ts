@@ -113,23 +113,34 @@ function rowNode(row: RunRow, act: RunActs, note: CopyNote | null): HTMLElement 
 // What the runs area's status region says, and its indicator shows: the pause, if any (#465).
 const pauseWords = (runs: Runs | null | undefined) => (runs?.paused == null ? "" : `Background runs are paused. ${runs.paused}.`);
 
+/** The 7-day total, folded shut under the rows: there to look up, not pushed at Daniel. Null when the total is nothing. */
+function totalFold(total: Figure | null | undefined): HTMLElement | null {
+  const line = costLine(total, "Last 7 days, all projects:");
+  if (!line) return null;
+  const fold = document.createElement("details");
+  fold.className = "runs-total";
+  fold.append(text("summary", "Cost"), line);
+  return fold;
+}
+
 /**
- * What the runs area holds: nothing with no run and no pause; else its title, the pause's one indicator with Resume, and a row per run.
- * `note` is what the last copy left, drawn under its run's row.
+ * What the runs area holds: nothing with no run and no pause, whatever the 7-day total, so the area leaves with its last run; else its
+ * title, the pause's one indicator with Resume, a row per run, and the total folded shut. `note` is what the last copy left, drawn under
+ * its run's row.
  */
 export function runsNodes(runs: Runs | null | undefined, act: RunActs, note: CopyNote | null = null): HTMLElement[] {
   const rows = runRows(runs);
   const paused = runs?.paused ?? null;
-  const total = costLine(runs?.total, "Last 7 days, all projects:", "runs-total");
-  if (!rows.length && paused === null && !total) return [];
+  if (!rows.length && paused === null) return [];
   const nodes: HTMLElement[] = [text("h3", "Background runs", "side-title")];
-  if (total) nodes.push(total);
   if (paused !== null) {
     const indicator = text("p", "", "runs-paused");
     indicator.append(text("span", pauseWords(runs)), button("Resume", "Start the queued runs again", act.resume));
     nodes.push(indicator);
   }
-  return [...nodes, ...rows.map((row) => rowNode(row, act, note))];
+  nodes.push(...rows.map((row) => rowNode(row, act, note)));
+  const total = totalFold(runs?.total);
+  return total ? [...nodes, total] : nodes;
 }
 
 /**

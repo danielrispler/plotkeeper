@@ -1113,6 +1113,11 @@ button.tray-row { display: block; width: 100%; font: inherit; color: inherit; te
 /* An ungated Claude Code (#774): a caution, not a need, so no colour either; a step stronger than the note. */
 .run-warning { margin: var(--sp-1) 0 0; color: var(--muted); }
 .run-actions { grid-column: 2; grid-row: 1; display: inline-flex; gap: var(--sp-2); }
+/* The 7-day total (#1056): folded shut under the rows, so it is there to look up but never the first thing the area says. */
+.runs-total { padding: 0 var(--sp-3); }
+.runs-total > summary { font-size: var(--size-xs); color: var(--faint); cursor: pointer; }
+.runs-total > summary:hover { color: var(--muted); }
+.runs-total .run-cost { margin-top: var(--sp-1); }
 .runs-paused { display: flex; align-items: baseline; gap: var(--sp-3); margin: 0; padding: 0 var(--sp-3); color: var(--muted); }
 .map-links { position: absolute; inset: 0; pointer-events: none; overflow: visible; }
 .map-links .link { stroke: var(--link); stroke-width: var(--link-width); }
@@ -2090,3 +2095,26 @@ kbd { font: var(--size-xs) var(--mono); padding: 0 4px; border-radius: 3px; box-
 .pk-turn { scroll-margin-top: 48px; }
 .pk-turn.on > .pk-turn-btn { top: 44px; }
 .pk-panel-head, .pk-turn.on > .pk-turn-btn { background: color-mix(in srgb, var(--bg) 94%, transparent); }
+/* PROTOTYPE (#990) one turn at a time: the turn before above, the turn after below, the card between. */
+.pk-near { width: 100%; display: flex; align-items: baseline; gap: var(--sp-2); min-width: 0; padding: var(--sp-2) var(--sp-3); border: 0; border-radius: var(--radius-small); background: none; color: var(--muted); font: inherit; font-size: var(--size-sm, inherit); text-align: start; cursor: pointer; }
+.pk-near:hover:not(:disabled) { background: var(--raised); color: var(--fg); }
+.pk-near:disabled { cursor: default; justify-content: center; }
+.pk-near:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.pk-arrow { flex: none; color: var(--faint); }
+.pk-near-line { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pk-card { display: grid; gap: var(--sp-4); grid-template-columns: minmax(0, 1fr); min-width: 0; padding: var(--sp-4); border-radius: var(--radius); box-shadow: inset 0 0 0 1px var(--line); }
+.pk-card > * { min-width: 0; }
+.pk-card-head { display: grid; gap: var(--sp-1); }
+.pk-card-head h3 { margin: 0; font-size: 1.15em; line-height: 1.3; text-wrap: balance; overflow-wrap: anywhere; }
+.pk-card .pk-body { color: var(--muted); }
+.pk-talk { margin: 0; display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: var(--sp-3); row-gap: var(--sp-3); }
+.pk-talk dt { font-size: var(--size-xs); color: var(--faint); padding-block-start: 2px; }
+.pk-talk dd { margin: 0; min-width: 0; overflow-wrap: anywhere; line-height: 1.45; }
+.pk-talk .pk-you { color: var(--muted); font-style: normal; padding: 0; border: 0; }
+.pk-talk .pk-said { display: block; }
+.pk-talk .pk-said p { display: block; margin: 0 0 var(--sp-2); white-space: pre-line; -webkit-line-clamp: unset; }
+.pk-talk .pk-said:not(.open) .pk-said-text { max-height: calc(1.45em * 4); overflow: hidden; mask-image: linear-gradient(#000 60%, transparent); }
+.pk-talk .pk-said-text p:last-child { margin: 0; }
+.pk-talk .pk-more { color: var(--fg); text-decoration: underline; text-underline-offset: 2px; font-size: var(--size-xs); }
+.pk-talk .pk-more:hover { color: var(--muted); }
+.pk-card .pk-steps-lead { margin: 0; display: flex; gap: var(--sp-2); align-items: baseline; font-size: var(--size-xs); font-weight: 600; color: var(--muted); text-transform: none; letter-spacing: 0; padding-block-start: var(--sp-3); border-block-start: 1px solid var(--line); }

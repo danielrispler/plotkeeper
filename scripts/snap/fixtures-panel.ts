@@ -1827,7 +1827,7 @@ const protoTimeline = (keys: string[], v = "A"): Fixture => {
       const key = (k) => window.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true }));
       for (const k of ${JSON.stringify(keys)}) { key(k); await wait(250); }
       await wait(300);
-      if (!document.getElementById("proto-strip")) log("snap:fail no strip");`, { proto_steps, check_output, budget: 20000 });
+      if (!document.getElementById("proto-strip")) log("snap:fail no strip");`, { proto_steps, check_output, turn_reply: "The nested-list test failed because the parser dropped the last item.\n\nI fixed the loop bound in core/lib.rs and reran the tests; all 12 pass now.\n\n---\n\n…\n\nNext I would add a test for an empty list, and check that the shell still reads old logs written before this change, since they keep the old shape.", budget: 20000 });
 };
 export const protoTimelineTurn = (): Fixture => protoTimeline(["ArrowRight"]);
 export const protoTimelineCall = (): Fixture => protoTimeline(Array(4).fill("ArrowRight"));
