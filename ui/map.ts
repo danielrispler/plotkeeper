@@ -1400,8 +1400,9 @@ function draw() {
   const unreadable = loaded && doc && !doc.ok ? { ...loaded, status: "unreadable" as const, note: doc.why } : loaded;
   const scan = scanFor(unreadable);
   const draft = draftFor(unreadable);
-  // A Map draft shows in the scan's place until it is accepted or discarded (#763).
-  const drafted = unreadable && scanned && draft && draft !== "asking" && drawDraft(body, unreadable, draft, draftActs(scanned));
+  // A Map draft shows in the scan's place until it is accepted or discarded (#763); its bar's estimate reads the scan's file count per part.
+  const files = scanned?.scan && scanned.scan !== "asking" ? scanned.scan.files : {};
+  const drafted = unreadable && scanned && draft && draft !== "asking" && drawDraft(body, unreadable, draft, draftActs(scanned), files);
   // A scan that failed, or whose map does not read, leaves today's empty screen with its prompt.
   const acts = { edit: editScan, redraw: draw, note: scanned?.note ?? null, draft: startDraft, refused: scanned?.refused ?? null };
   if (!drafted && (!unreadable || !scan || scan === "asking" || draft === "asking" || !drawScan(body, unreadable, scan, acts))) drawEmpty(body, unreadable);

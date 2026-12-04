@@ -1887,23 +1887,49 @@ export const mapDrafting = (): Fixture =>
     const ways = ["draft accept", "draft pr"].map((key) => screen.querySelector('[data-key="' + key + '"]')?.getAttribute("aria-disabled"));
     if (JSON.stringify(ways) !== JSON.stringify(["true", "true"])) log("snap:fail Accept's ways out are not locked while drafting: " + JSON.stringify(ways));
     for (const pick of screen.querySelectorAll("input, textarea, select")) if (!pick.labels?.length) log("snap:fail a field has no label: " + pick.name);
-    // The bar: a segment a part, each looking as its part stands, and the one being checked filling slowly, so a long check never looks stuck.
-    const segs = [...screen.querySelectorAll(".map-drafting-seg")];
-    const looks = segs.map((seg) => getComputedStyle(seg).backgroundColor);
-    if (new Set(looks).size !== 3) log("snap:fail the bar's checked, checking and failed segments look alike: " + JSON.stringify(looks));
-    // The harness stills animations, so the fill is read by its layer: the segment being checked has one, a checked segment none.
-    const fills = segs.slice(0, 2).map((seg) => getComputedStyle(seg, "::before").content);
-    if (JSON.stringify(fills) !== JSON.stringify(["none", '""'])) log("snap:fail the segment being checked does not fill: " + JSON.stringify(fills));
-    // The step line's time counts up while it runs.
+    // The draft's one bar (#1097): its phase line in Checking, Writing behind it, and the time left in words.
+    const meter = screen.querySelector(".map-drafting-meter");
+    const phases = [...(meter?.querySelectorAll(".map-drafting-phases li") ?? [])].map((li) => li.className + ":" + li.textContent);
+    if (JSON.stringify(phases) !== JSON.stringify(["done:Writing", "now:Checking", ":Fixing flags", ":Ready"])) log("snap:fail the phase line says " + JSON.stringify(phases));
+    const time = meter?.querySelector(".map-drafting-time")?.textContent ?? "";
+    if (!/^(about \\d+ s left|a few seconds left|taking a little longer than usual)$/.test(time)) log("snap:fail the bar's time left says " + JSON.stringify(time));
+    const bar = meter?.querySelector("progress.map-drafting-bar");
+    if (bar?.getAttribute("aria-label") !== "Map draft progress" || bar.max !== 100) log("snap:fail the bar is not a named progress bar out of 100");
+    // The step line's time counts up while it runs, and the bar moves between draws, short of the room kept for Fixing flags.
     const step = () => screen.querySelector(".map-drafting-step")?.textContent;
-    const stepAt = step();
+    const [stepAt, barAt] = [step(), bar?.value ?? 0];
     await wait(2200);
     if (!stepAt?.startsWith("Now: a reviewer is checking 1 part") || step() === stepAt) log("snap:fail the step line does not count: " + JSON.stringify([stepAt, step()]));
+    if (!(bar && bar.value > barAt && bar.value < 85)) log("snap:fail the bar does not move mid-draft: " + JSON.stringify([barAt, bar?.value]));
     frame("while drafting");
     checkColours("while drafting");
     log("base ok");`, {
     map_state: mapState({ status: "none", source: null, from: null }),
     map_draft: draftOf(["app", "cli"], { groups: [group(["app"], "done"), group(["cli"], "checking"), group(["lib"], "writer-failed", "The writer hit the rate limit; it will retry after Resume.")], verdicts: { app: verdict("app") } }),
+    budget: 9000,
+  });
+/**
+ * The draft's one bar in Fixing flags (#1092, story 20; ticket #1097): every first reviewer answered and Cli's flagged purpose is being
+ * rewritten, so the phase line stands on Fixing flags, the bar past the first pass's share and still moving, with the time left in words.
+ */
+export const mapDraftFlags = (): Fixture =>
+  mapBaseOf(`
+    const meter = document.querySelector("#map .map-drafting .map-drafting-meter");
+    if (!meter) return log("snap:fail no Map draft bar: " + document.getElementById("map-body").textContent.replace(/\\s+/g, " ").slice(0, 200));
+    const phases = [...meter.querySelectorAll(".map-drafting-phases li")].map((li) => li.className + ":" + li.textContent);
+    if (JSON.stringify(phases) !== JSON.stringify(["done:Writing", "done:Checking", "now:Fixing flags", ":Ready"])) log("snap:fail the phase line says " + JSON.stringify(phases));
+    if (meter.querySelector('[aria-current="step"]')?.textContent !== "Fixing flags") log("snap:fail the current phase is not marked");
+    const time = meter.querySelector(".map-drafting-time")?.textContent ?? "";
+    if (!/^(about \\d+ s left|a few seconds left|taking a little longer than usual)$/.test(time)) log("snap:fail the bar's time left says " + JSON.stringify(time));
+    const bar = meter.querySelector("progress.map-drafting-bar");
+    const barAt = bar?.value ?? 0;
+    await wait(1200);
+    if (!(bar && bar.value > barAt && bar.value < 100)) log("snap:fail the bar does not move in Fixing flags: " + JSON.stringify([barAt, bar?.value]));
+    frame("in Fixing flags");
+    checkColours("in Fixing flags");
+    log("base ok");`, {
+    map_state: mapState({ status: "none", source: null, from: null }),
+    map_draft: draftOf(["app", "cli", "lib"], { groups: [group(["app"], "done"), group(["cli"], "done"), group(["lib"], "done"), group(["cli"], "writing", null, true)], verdicts: flagged }),
     budget: 9000,
   });
 /**

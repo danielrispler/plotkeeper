@@ -1,0 +1,43 @@
+{
+  "about": "Two real First map drafts of skill-truce at 9a224cb (4 parts in one writer group), 2026-12-04, trimmed to the Map draft's group states over time. Times are seconds after Draft the map was pressed, rebuilt from each draft's run records (background-runs.jsonl: end second and duration_ms of each writer and reviewer) and the walk's times.json (Draft pressed, Accept unlocked). files is the scan's tracked file count per part. The rewrite run's redraft was of truce, the part its reviewer flagged.",
+  "runs": [
+    {
+      "name": "88 s, no flag",
+      "files": { "real-pairs": 107, "skillclash": 155, "truce": 24, "plugins-truce": 10 },
+      "steps": [
+        { "at": 0, "groups": [{ "parts": ["real-pairs", "skillclash", "truce", "plugins-truce"], "zones": [], "state": "writing", "redraft": false, "undone": false }] },
+        { "at": 37.9, "groups": [{ "parts": ["real-pairs", "skillclash", "truce", "plugins-truce"], "zones": [], "state": "checking", "redraft": false, "undone": false }] },
+        { "at": 87.9, "groups": [{ "parts": ["real-pairs", "skillclash", "truce", "plugins-truce"], "zones": [], "state": "done", "redraft": false, "undone": false }] }
+      ]
+    },
+    {
+      "name": "121 s, one rewrite",
+      "files": { "real-pairs": 107, "skillclash": 155, "truce": 24, "plugins-truce": 10 },
+      "steps": [
+        { "at": 0, "groups": [{ "parts": ["real-pairs", "skillclash", "truce", "plugins-truce"], "zones": [], "state": "writing", "redraft": false, "undone": false }] },
+        { "at": 39.7, "groups": [{ "parts": ["real-pairs", "skillclash", "truce", "plugins-truce"], "zones": [], "state": "checking", "redraft": false, "undone": false }] },
+        {
+          "at": 87.7,
+          "groups": [
+            { "parts": ["real-pairs", "skillclash", "truce", "plugins-truce"], "zones": [], "state": "done", "redraft": false, "undone": false },
+            { "parts": ["truce"], "zones": [], "state": "writing", "redraft": true, "undone": false }
+          ]
+        },
+        {
+          "at": 108.7,
+          "groups": [
+            { "parts": ["real-pairs", "skillclash", "truce", "plugins-truce"], "zones": [], "state": "done", "redraft": false, "undone": false },
+            { "parts": ["truce"], "zones": [], "state": "checking", "redraft": true, "undone": false }
+          ]
+        },
+        {
+          "at": 120.7,
+          "groups": [
+            { "parts": ["real-pairs", "skillclash", "truce", "plugins-truce"], "zones": [], "state": "done", "redraft": false, "undone": false },
+            { "parts": ["truce"], "zones": [], "state": "done", "redraft": true, "undone": false }
+          ]
+        }
+      ]
+    }
+  ]
+}
