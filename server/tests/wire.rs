@@ -13,6 +13,7 @@ use studio_server::{
     ci_laws::{self, Ci},
     fog::{ChapterRead, Entry, FogState, PrRead, Strength},
     map::{MapState, Mark, MarkWhy, PendingPr, ReadFrom, Status, UserState, View},
+    map_edits::PendingEdits,
     micro_worlds::{Phase, View as WorldView, WorldsState},
     pr_briefs::BriefInfo,
     prs::Ready,
@@ -250,6 +251,8 @@ fn empty(status: Status) -> MapState {
         micro_worlds: WorldsState::default(),
         law_patches: Vec::new(),
         law_estimate: None,
+        edits: None,
+        committed: None,
     }
 }
 
@@ -378,6 +381,29 @@ fn runs() -> Runs {
     }
 }
 
+/// A default-branch map drawn with its pending edits (#1099): one with a note and its PR open, then one whose edits were all dropped.
+fn edited() -> Vec<Sample> {
+    [(2, Some(12)), (0, None)]
+        .into_iter()
+        .map(|(count, pr)| {
+            (
+                "MapState",
+                json(MapState {
+                    source: Some("{ \"parts\": [] }".into()),
+                    from: Some(ReadFrom::DefaultBranch),
+                    edits: Some(PendingEdits {
+                        count,
+                        notes: vec!["Renaming a to Front end no longer applies: no part a".into()],
+                        pr,
+                    }),
+                    committed: Some("{ \"parts\": [] }".into()),
+                    ..empty(Status::Loaded)
+                }),
+            )
+        })
+        .collect()
+}
+
 // @law: wire-types-agree
 #[test]
 fn the_wire_samples_of_the_map_view_are_written_for_tsc() {
@@ -457,6 +483,7 @@ fn the_wire_samples_of_the_map_view_are_written_for_tsc() {
             }),
         ));
     }
+    samples.extend(edited());
     samples.push(("UserMap", json(user())));
     samples.push(("UserMap", json(UserState::default())));
     samples.push((

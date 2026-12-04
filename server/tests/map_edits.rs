@@ -622,9 +622,18 @@ fn gh(dir: &Path, stdout: &str) -> PathBuf {
     studio_test_support::fake(dir, "gh", &behaviour)
 }
 
-#[test]
-fn open_a_pr_proposes_the_edited_map_on_a_draft_pr_that_is_followed_and_its_merge_clears_the_pending_edits()
- {
+/// [`default_bench`] on a clone of a bare `origin` spelled as a GitHub address, its default branch `trunk`, with Map drafts that ask
+/// the recorded `gh` in `fakes`, which answers with PR 9's address.
+struct PrBench {
+    bench: Bench,
+    origin: PathBuf,
+    fakes: tempfile::TempDir,
+    gh_at: PathBuf,
+    drafts: Arc<studio_server::map_draft::MapDrafts>,
+    _runner: Arc<studio_server::runner::Runner>,
+}
+
+fn pr_bench() -> PrBench {
     use studio_server::map_draft::{Config as DraftConfig, MapDrafts};
     let found = studio_test_support::origin();
     let main = found.main.clone();
@@ -661,6 +670,27 @@ fn open_a_pr_proposes_the_edited_map_on_a_draft_pr_that_is_followed_and_its_merg
         },
         &runner,
     );
+    PrBench {
+        bench,
+        origin,
+        fakes,
+        gh_at,
+        drafts,
+        _runner: runner,
+    }
+}
+
+#[test]
+fn open_a_pr_proposes_the_edited_map_on_a_draft_pr_that_is_followed_and_its_merge_clears_the_pending_edits()
+ {
+    let PrBench {
+        bench,
+        origin,
+        fakes,
+        gh_at,
+        drafts,
+        _runner,
+    } = pr_bench();
     let open_pr = || studio_server::map_edits::map_edits_pr(&drafts, bench.project());
 
     // With nothing pending there is nothing to propose.

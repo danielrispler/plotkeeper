@@ -1228,37 +1228,7 @@ impl MapDrafts {
             None if update => format!("map-edits/{}", studio_understanding::millis()),
             None => format!("first-map/{}", studio_understanding::millis()),
         };
-        let (title, message, body) = match &proposal {
-            Proposal::First { map, .. } => {
-                let parts = serde_json::from_str::<Value>(map)
-                    .map(|map| parts_of(&map).count())
-                    .unwrap_or_default();
-                (
-                    "Add the system map",
-                    "Drafted by plotkeeper's First map and accepted.",
-                    format!(
-                        "Adds `system-map.json`, this repository's first system map: its {parts} parts, drafted by plotkeeper's First map and \
-                         accepted in plotkeeper, with the imports its readers found as links. It passes `system-map check`.\n\n\
-                         Until this PR merges, plotkeeper shows the map from its own copy; once it merges, the map on the default branch takes over.\n\n\
-                         Opened as a draft by plotkeeper's First map.\n"
-                    ),
-                )
-            }
-            Proposal::Update { edits } => {
-                let list: String = (edits.iter())
-                    .map(|edit| format!("- {}\n", crate::map_edits::what(edit)))
-                    .collect();
-                (
-                    "Update the system map",
-                    "Edited in plotkeeper's Map view.",
-                    format!(
-                        "Updates `system-map.json` with the edits made in plotkeeper's Map view, its import links computed again:\n\n{list}\n\
-                         Until this PR merges, plotkeeper draws these edits over the default branch's map; once it merges, they are cleared.\n\n\
-                         Opened as a draft by plotkeeper.\n"
-                    ),
-                )
-            }
-        };
+        let (title, message, body) = proposal.words();
         fs::create_dir_all(&self.config.store)
             .map_err(|e| format!("the temporary worktree: {e}"))?;
         let mut written = None;
@@ -1274,30 +1244,7 @@ impl MapDrafts {
                 body: &body,
             },
             |work, _| {
-                let (text, mut added) = match proposal {
-                    Proposal::First { map, setup } => {
-                        // The setup files as the default branch has them, the ones the boxes ticked write.
-                        let planned = crate::map_setup::planned(work, &self.config.install, setup)?;
-                        let text = accepted_map(work, map, &planned)?;
-                        crate::map_setup::write(work, &planned)?;
-                        let files: Vec<String> = planned.into_iter().map(|one| one.file).collect();
-                        (text, files)
-                    }
-                    Proposal::Update { edits } => {
-                        let path = work.join(system_map::MAP_FILE);
-                        let text = fs::read_to_string(&path)
-                            .map_err(|e| format!("the default branch's map cannot be read: {e}"))?;
-                        let made =
-                            crate::map_edits::replay(work, &crate::map::readable(&text)?, edits)?;
-                        if made.kept.is_empty() {
-                            return Err(
-                                "None of the pending edits applies to the default branch's map now"
-                                    .into(),
-                            );
-                        }
-                        (made.map, Vec::new())
-                    }
-                };
+                let (text, mut added) = proposal.make(work, &self.config.install)?;
                 fs::write(work.join(system_map::MAP_FILE), &text)
                     .map_err(|e| format!("system-map.json could not be written: {e}"))?;
                 added.insert(0, system_map::MAP_FILE.to_string());
@@ -2072,6 +2019,70 @@ enum Proposal<'a> {
     },
     /// Pending map edits, made on the default branch's map (ADR 0005).
     Update { edits: &'a [crate::map_scan::Edit] },
+}
+
+impl Proposal<'_> {
+    /// The draft PR's title, its commit's body and the PR's body.
+    fn words(&self) -> (&'static str, &'static str, String) {
+        match self {
+            Proposal::First { map, .. } => {
+                let parts = serde_json::from_str::<Value>(map)
+                    .map(|map| parts_of(&map).count())
+                    .unwrap_or_default();
+                (
+                    "Add the system map",
+                    "Drafted by plotkeeper's First map and accepted.",
+                    format!(
+                        "Adds `system-map.json`, this repository's first system map: its {parts} parts, drafted by plotkeeper's First map and \
+                     accepted in plotkeeper, with the imports its readers found as links. It passes `system-map check`.\n\n\
+                     Until this PR merges, plotkeeper shows the map from its own copy; once it merges, the map on the default branch takes over.\n\n\
+                     Opened as a draft by plotkeeper's First map.\n"
+                    ),
+                )
+            }
+            Proposal::Update { edits } => {
+                let list: String = (edits.iter())
+                    .map(|edit| format!("- {}\n", crate::map_edits::what(edit)))
+                    .collect();
+                (
+                    "Update the system map",
+                    "Edited in plotkeeper's Map view.",
+                    format!(
+                        "Updates `system-map.json` with the edits made in plotkeeper's Map view, its import links computed again:\n\n{list}\n\
+                     Until this PR merges, plotkeeper draws these edits over the default branch's map; once it merges, they are cleared.\n\n\
+                     Opened as a draft by plotkeeper.\n"
+                    ),
+                )
+            }
+        }
+    }
+
+    /// Writes what it proposes into the temporary worktree `work` of the default branch, the setup files read from `install`: the map's
+    /// text, and the other files written.
+    fn make(self, work: &Path, install: &Path) -> Result<(String, Vec<String>), String> {
+        Ok(match self {
+            Proposal::First { map, setup } => {
+                // The setup files as the default branch has them, the ones the boxes ticked write.
+                let planned = crate::map_setup::planned(work, install, setup)?;
+                let text = accepted_map(work, map, &planned)?;
+                crate::map_setup::write(work, &planned)?;
+                let files: Vec<String> = planned.into_iter().map(|one| one.file).collect();
+                (text, files)
+            }
+            Proposal::Update { edits } => {
+                let path = work.join(system_map::MAP_FILE);
+                let text = fs::read_to_string(&path)
+                    .map_err(|e| format!("the default branch's map cannot be read: {e}"))?;
+                let made = crate::map_edits::replay(work, &crate::map::readable(&text)?, edits)?;
+                if made.kept.is_empty() {
+                    return Err(
+                        "None of the pending edits applies to the default branch's map now".into(),
+                    );
+                }
+                (made.map, Vec::new())
+            }
+        })
+    }
 }
 
 /// The map waiting on the draft PR `opened`, which pushed `opening`.
