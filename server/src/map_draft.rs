@@ -832,10 +832,7 @@ impl MapDrafts {
         for parts in &writers {
             request(Files::Checkout, writer_prompt(parts, &ignored, None))?;
         }
-        let items: Vec<ReviewItem> = checked
-            .iter()
-            .flat_map(|(_, items)| items.clone())
-            .collect();
+        let items = map_review::still_true_asked(&checked);
         if !items.is_empty() {
             request(
                 Files::At(&scope.tip),
@@ -2293,11 +2290,7 @@ fn judged(verdict: &Verdict) -> Judged {
 /// `zone:<id>/purpose` of each zone it wrote one for, or Update map's still-true check's items. Captions are not reviewed in a draft.
 fn items_of(group: &Group) -> Vec<ReviewItem> {
     if !group.asked.is_empty() {
-        return group
-            .asked
-            .iter()
-            .flat_map(|(_, items)| items.clone())
-            .collect();
+        return map_review::still_true_asked(&group.asked);
     }
     let parts = group.parts.iter().map(|id| ("part", id));
     let zones = group.zones.iter().map(|id| ("zone", id));
@@ -3319,5 +3312,50 @@ mod tests {
             .ok()
             .map(|draft| draft.groups.iter().map(|g| g.zones.len()).sum::<usize>());
         assert_eq!(before, Some(0), "a file from before");
+    }
+
+    #[test]
+    fn an_item_two_drifted_parts_share_is_asked_once_and_its_one_verdict_settles_both() {
+        let item = |id: &str| ReviewItem {
+            id: id.into(),
+            hash: format!("{id}-hash"),
+            kind: ItemKind::StillTrue,
+        };
+        // `a` and `b` both drifted: the reason on the link between them is a still-true item of each.
+        let mut group = group_of(vec!["a".into(), "b".into()], GroupState::Checking);
+        group.asked = vec![
+            (
+                "a".into(),
+                vec![item("part:a/purpose"), item("link:a-b/reason")],
+            ),
+            (
+                "b".into(),
+                vec![item("part:b/purpose"), item("link:a-b/reason")],
+            ),
+        ];
+        let asked: Vec<String> = items_of(&group).into_iter().map(|item| item.id).collect();
+        assert_eq!(
+            asked,
+            ["part:a/purpose", "link:a-b/reason", "part:b/purpose"]
+        );
+        let ids = ["part:a/purpose", "link:a-b/reason", "part:b/purpose"];
+        let items: Vec<Value> = (ids.iter())
+            .map(|id| serde_json::json!({"id": id, "verdict": VERDICTS[0], "why": "It holds."}))
+            .collect();
+        let result = serde_json::json!({ "items": items }).to_string();
+        let outcome = Outcome {
+            end: End::Done,
+            result: result.clone(),
+            denials: Vec::new(),
+            cost: None,
+            model: None,
+            exit: Some(0),
+        };
+        reviewed(&mut group, &outcome);
+        assert_eq!((group.state, group.why), (GroupState::Done, None));
+        assert_eq!(
+            map_review::still_true_passes(&group.asked, &result),
+            ["a", "b"]
+        );
     }
 }

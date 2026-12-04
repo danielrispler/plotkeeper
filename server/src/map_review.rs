@@ -160,11 +160,22 @@ pub fn still_true_of(
         .collect()
 }
 
+/// The items of `asked` ([`still_true_of`]) the still-true check asks about, each once: an item two parts share, such as the reason
+/// on a link between two drifted parts, is one question with one verdict.
+pub fn still_true_asked(asked: &[(String, Vec<ReviewItem>)]) -> Vec<ReviewItem> {
+    let mut items: Vec<ReviewItem> = Vec::new();
+    for item in asked.iter().flat_map(|(_, items)| items) {
+        if !items.iter().any(|each| each.id == item.id) {
+            items.push(item.clone());
+        }
+    }
+    items
+}
+
 /// The parts of `asked` ([`still_true_of`]) the still-true check's answer `result` passes: each part with items, every one of them
 /// `supported`. A part with no item has no text to keep, so it never passes: Update map writes it.
 pub fn still_true_passes(asked: &[(String, Vec<ReviewItem>)], result: &str) -> Vec<String> {
-    let items: Vec<ReviewItem> = asked.iter().flat_map(|(_, items)| items.clone()).collect();
-    let verdicts = read_answer(result, &items);
+    let verdicts = read_answer(result, &still_true_asked(asked));
     let supported =
         |item: &ReviewItem| (verdicts.iter()).any(|v| v.id == item.id && v.verdict == VERDICTS[0]);
     (asked.iter())
