@@ -207,7 +207,8 @@ function estimateNodes(state: MapState, now: Update): HTMLElement[] {
     return [...shown, why, row, actionsOf(closeAction("Close"))];
   }
   const leftover = scope.leftover ? "A First map draft from before this map is still kept: discard it first" : null;
-  const go = pressable(text("button", now.busy === "start" ? "Starting…" : "Start Update map", "btn small primary"), null, () => {
+  // While a leftover draft holds it, Discard leads and Start waits on it.
+  const go = pressable(text("button", now.busy === "start" ? "Starting…" : "Start Update map", leftover ? "btn small" : "btn small primary"), null, () => {
     if (!isUnavailable(go)) start(state.project);
   });
   go.dataset.key = "update start";
@@ -217,7 +218,7 @@ function estimateNodes(state: MapState, now: Update): HTMLElement[] {
     const why = text("p", "A First map draft from before this map is still kept, so Update map cannot start. Discard it to go on; the map is not changed.", "map-scan-sub");
     why.id = "update-leftover-why";
     why.dataset.key = "update leftover";
-    const discard = pressable(text("button", now.busy === "leftover" ? "Discarding…" : "Discard the old draft", "btn small"), null, () => {
+    const discard = pressable(text("button", now.busy === "leftover" ? "Discarding…" : "Discard the old draft", "btn small primary"), null, () => {
       if (!isUnavailable(discard)) void discardLeftover(state.project);
     });
     discard.dataset.key = "update leftover discard";
