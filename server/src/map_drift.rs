@@ -52,9 +52,12 @@ struct Marks {
 /// Serialises the read, change and write of every project's marks.
 static WRITING: Mutex<()> = Mutex::new(());
 
-/// Where the marks of the project whose main checkout is `main` are kept: `map-drift/<project>.json` in the data folder.
-fn file_of(main: &str) -> Option<PathBuf> {
-    crate::pr_briefs::project_path("map-drift", main).map(|path| path.with_extension("json"))
+/// Where the marks of the project that holds `folder` are kept: `map-drift/<main>.json` in the data folder, named by its main
+/// checkout as git spells it, so any folder of the project, however its path is written (on Windows `\\?\C:\…` or `C:/…`), finds
+/// the same file; none outside git or with no home folder.
+fn file_of(folder: &str) -> Option<PathBuf> {
+    let main = studio_workbench::main_checkout(Path::new(folder)).ok()?;
+    crate::pr_briefs::project_path("map-drift", &main).map(|path| path.with_extension("json"))
 }
 
 fn read(file: &Path) -> Stored {
@@ -68,8 +71,8 @@ fn read(file: &Path) -> Stored {
 }
 
 /// `change` made on the marks of `main`, and written back.
-fn update(main: &str, change: impl FnOnce(&mut Stored)) -> Result<(), String> {
-    let file = file_of(main).ok_or("no home folder")?;
+fn update(folder: &str, change: impl FnOnce(&mut Stored)) -> Result<(), String> {
+    let file = file_of(folder).ok_or_else(|| format!("{folder} has no drift marks to keep"))?;
     let _guard = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
     let mut stored = read(&file);
     change(&mut stored);
@@ -82,12 +85,12 @@ fn update(main: &str, change: impl FnOnce(&mut Stored)) -> Result<(), String> {
 }
 
 /// Records a still-true pass of each of `parts` (`map_review::still_true_passes`) at the default-branch commit `commit` the check
-/// read, for the project whose main checkout is `main`; it clears an edit's mark.
-pub fn record_passes(main: &str, commit: &str, parts: &[String]) -> Result<(), String> {
+/// read, for the project that holds the folder `project`; it clears an edit's mark.
+pub fn record_passes(project: &str, commit: &str, parts: &[String]) -> Result<(), String> {
     if parts.is_empty() {
         return Ok(());
     }
-    update(main, |stored| {
+    update(project, |stored| {
         for part in parts {
             stored.parts.insert(
                 part.clone(),
@@ -100,19 +103,19 @@ pub fn record_passes(main: &str, commit: &str, parts: &[String]) -> Result<(), S
     })
 }
 
-/// Marks each of `parts`, which a light edit made or reshaped, drifted, for the project whose main checkout is `main`.
-pub(crate) fn mark_edited(main: &str, parts: &[String]) -> Result<(), String> {
+/// Marks each of `parts`, which a light edit made or reshaped, drifted, for the project that holds the folder `project`.
+pub(crate) fn mark_edited(project: &str, parts: &[String]) -> Result<(), String> {
     if parts.is_empty() {
         return Ok(());
     }
-    update(main, |stored| {
+    update(project, |stored| {
         for part in parts {
             stored.parts.entry(part.clone()).or_default().edited = true;
         }
     })
 }
 
-/// The drifted parts of the map `shown` of the project whose main checkout is `main` in `repo`, in the map's order, each with the
+/// The drifted parts of the map `shown` of the project that holds the folder `main`, read in `repo`, in the map's order, each with the
 /// files it owns that changed after its baseline (none for a part an edit alone drifted); `cache` keeps what was read of the default
 /// branch until its tip moves.
 pub fn drifted(
