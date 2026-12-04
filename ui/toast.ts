@@ -42,7 +42,7 @@ let shown: Toast | null = null;
 
 // The toasts, in the region's order: the needs-you, the note, the copy (#493), the what's-new (#527) and the error toasts down its top-right
 // corner, the Clear toast at its bottom-left.
-const TOASTS = ["toast", "note-toast", "copy-toast", "whats-new-toast", "error-toast", "clear-toast"] as const;
+const TOASTS = ["toast", "note-toast", "copy-toast", "whats-new-toast", "edit-toast", "error-toast", "clear-toast"] as const;
 const said = new Map<string, string>();
 let returnTo: HTMLElement | null = null;
 
@@ -105,8 +105,8 @@ export function stackToasts() {
 // the sheet (#666).
 // With none open, nothing is measured, so a resize or an update with no toast forces no layout; every size is read before any is set.
 function placeToasts(toasts: HTMLElement[]) {
-  const [needs, note, copy, whatsNew, failed, clear] = toasts.map((toast) => (toast.matches(":popover-open") ? { toast, h: toast.offsetHeight } : null));
-  if (!needs && !note && !copy && !whatsNew && !failed && !clear) return;
+  const [needs, note, copy, whatsNew, edit, failed, clear] = toasts.map((toast) => (toast.matches(":popover-open") ? { toast, h: toast.offsetHeight } : null));
+  if (!needs && !note && !copy && !whatsNew && !edit && !failed && !clear) return;
   const box = element("toasts").getBoundingClientRect();
   const side = element("map-side").getBoundingClientRect();
   // Placed by their right edge, so a toast's width never depends on where it was before.
@@ -114,7 +114,7 @@ function placeToasts(toasts: HTMLElement[]) {
   const right = side.width > 0 ? `calc(${page - side.left}px + var(--sp-5))` : `${page - box.right}px`;
   let top = 0;
   let above = 0;
-  for (const open of [needs, note, copy, whatsNew, failed]) {
+  for (const open of [needs, note, copy, whatsNew, edit, failed]) {
     if (!open) continue;
     open.toast.style.top = `calc(${box.top + top}px + ${above} * var(--sp-3))`;
     open.toast.style.right = right;
@@ -271,6 +271,34 @@ export function showWhatsNewToast(version: string, url: string) {
 
 function hideWhatsNewToast() {
   element("whats-new-toast").hidden = true;
+  stackToasts();
+}
+
+// The map edit toast (#1103): what a light edit on a part did, Undo and ×. A newer edit replaces its words and its Undo; its × only hides it.
+let undoEdit = () => {};
+let editName: HTMLElement | null = null;
+
+/** Shows `words`, what the map edit did, in the edit toast with an Undo that runs `undo`. */
+export function showEditToast(words: string, undo: () => void) {
+  const toast = element("edit-toast");
+  undoEdit = undo;
+  if (!editName) {
+    const name = text("strong", "", "name");
+    const undoButton = pressable(text("button", "Undo", "btn small"), null);
+    hint(undoButton, "Put the map back as it was before this edit");
+    undoButton.addEventListener("click", () => undoEdit());
+    toast.replaceChildren(name, undoButton);
+    toastButtons(toast, () => undoButton, hideEditToast, "Hide this toast; the edit stays");
+    editName = name;
+  }
+  cut(editName, words);
+  toast.dataset.say = toastSays([words]);
+  toast.hidden = false;
+  stackToasts();
+}
+
+export function hideEditToast() {
+  element("edit-toast").hidden = true;
   stackToasts();
 }
 
