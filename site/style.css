@@ -489,6 +489,51 @@ h1 em {
   padding-right: 40px;
 }
 
+.shot video {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.shot-foot {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 14px;
+  background: #1a1a1d;
+  border-top: 1px solid #26262b;
+  color: #8d8a84;
+  font-family: var(--mono);
+  font-size: 0.75rem;
+}
+
+.shot-foot p {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+
+.demo-toggle {
+  min-width: 4.5rem;
+  min-height: 24px;
+  padding: 4px 12px;
+  border: 1px solid #3a3a40;
+  border-radius: 6px;
+  background: #26262b;
+  color: #d9d6cf;
+  font: inherit;
+  cursor: pointer;
+}
+
+.demo-toggle:hover {
+  background: #303036;
+}
+
+.demo-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 /* Sections */
 
 .section {
