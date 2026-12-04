@@ -148,6 +148,8 @@
         <div id="map-banner" class="map-banner"></div>
         <!-- The ways forward of a map whose draft PR closed unmerged, "Map not in the repo" (#765): `map.ts` fills it. -->
         <div id="map-pending" class="map-pending" hidden></div>
+        <!-- The edits kept over a default-branch map (#1103): "N edits not in the repo", with Open a PR, Write to checkout and Discard; `map-edits.ts` fills it. -->
+        <section id="map-edits" class="map-pending" aria-label="Pending map edits" hidden></section>
         <section id="map-place" class="map-place" aria-label="Place the new files" hidden></section>
         <section id="map-keep" class="map-keep" aria-label="Keep it current" hidden></section>
         <!-- The check's problems of a map read from the checkout, not committed yet (#753): `map.ts` fills it. -->
@@ -198,6 +200,7 @@
         <div id="note-toast" class="toast note" popover="manual" hidden></div>
         <div id="copy-toast" class="toast note copy" popover="manual" hidden></div>
         <div id="whats-new-toast" class="toast note whats-new" popover="manual" hidden></div>
+        <div id="edit-toast" class="toast note edit" popover="manual" hidden></div>
         <div id="error-toast" class="toast note error" popover="manual" hidden></div>
         <div id="clear-toast" class="toast start clear" popover="manual" hidden></div>
       </section>

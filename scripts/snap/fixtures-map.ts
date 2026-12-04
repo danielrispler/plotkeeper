@@ -1077,6 +1077,7 @@ export const mapScrubbed = (): Fixture => {
       document.querySelector("#map .plate[data-id=shell]").click();
       await wait(200);
       if (!document.querySelector("#map-sheet .catch-up-card")) return log("snap:fail the live sheet has no catch-up card");
+      if (!document.querySelector("#map-sheet .sheet-edits")) log("snap:fail the live sheet has no light edits");
       const rows = [...document.querySelectorAll("#map-sheet .hist-row")];
       if (rows.length !== 4) return log("snap:fail expected 4 strip rows, saw " + rows.length);
       if (rows.filter((r) => r.classList.contains("fogged")).length !== 2 || !rows[3].classList.contains("fogged") || rows[0].classList.contains("fogged")) log("snap:fail fogged rows");
@@ -1092,6 +1093,7 @@ export const mapScrubbed = (): Fixture => {
       if (document.querySelector("#map .plate[data-id=workbench]")) log("snap:fail the workbench was not yet there");
       if (!document.querySelector("#map-sheet .sheet")) log("snap:fail the sheet closed on a scrub");
       if (document.querySelector("#map-sheet .catch-up-card")) log("snap:fail a past commit's sheet has a catch-up card");
+      if (document.querySelector("#map-sheet .sheet-edits")) log("snap:fail a past commit's sheet offers light edits");
       if (!document.querySelector("#map-sheet .hist-row.current")) log("snap:fail no current row");
       rows[1].querySelector(".hist-files").click();
       await wait(150);
@@ -2913,6 +2915,82 @@ export const mapNewFilesPlaced = (): Fixture =>
     if (!document.getElementById("map-new-files").hidden || !place.hidden) log("snap:fail the chip or the rows stay once the files are placed");
     if (document.activeElement === document.body) log("snap:fail the focus fell to the body once the rows went");
     log("base ok");`, { map_state: mapState({ fog: { understanding: "thin" }, new_files: newFiles }) });
+/**
+ * A part's light edits (#1092, stories 55-60; ticket #1103): on a default-branch map the open card has Rename (inline), Merge into…, Split by
+ * subfolders and Leave off the map; each is sent through the map-edit command at once, the edit toast says what it did, and its Undo sends the
+ * undo and the map is read again.
+ */
+export const mapPartEdits = (): Fixture =>
+  mapBaseOf(`
+    ${commitHarness}
+    const edited = { map: ${JSON.stringify(mapFile)}, from: "default-branch", created: [], reshaped: [], pending: 1 };
+    answer("map_edit", edited);
+    answer("map_edits_undo", { ...edited, pending: 0 });
+    document.querySelector("#map .plate[data-id=core] > .plate-open").click();
+    await wait(300);
+    const editRow = () => document.querySelector("#map-sheet .sheet-edits");
+    if (!editRow()) return log("snap:fail the open card has no edits");
+    const names = [...editRow().querySelectorAll("button")].map((b) => b.textContent);
+    if (JSON.stringify(names) !== JSON.stringify(["Rename", "Split by subfolders", "Leave off the map"]) || !editRow().querySelector("select")) log("snap:fail the card's edits are " + JSON.stringify(names));
+    frame("a part's edits");
+    checkColours("a part's edits");
+    editRow().querySelector("button").click();
+    const field = editRow().querySelector("input");
+    if (!field || document.activeElement !== field) return log("snap:fail Rename opened no focused field");
+    field.value = "Engine";
+    field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await wait(300);
+    if (JSON.stringify(sentOf("map_edit")) !== JSON.stringify([{ project: "/w/plotkeeper", edit: { kind: "rename", part: "core", name: "Engine" } }])) log("snap:fail Rename sent " + JSON.stringify(sentOf("map_edit")));
+    const toast = document.getElementById("edit-toast");
+    if (toast.hidden || !toast.textContent.startsWith("Renamed ")) return log("snap:fail the edit toast says " + JSON.stringify(toast.textContent) + (toast.hidden ? " (hidden)" : ""));
+    if (sentOf("map_state").length === 0) log("snap:fail the map was not read again after the edit");
+    frame("with the Undo toast");
+    checkColours("with the Undo toast");
+    [...toast.querySelectorAll("button")].find((b) => b.textContent === "Undo").click();
+    await wait(300);
+    if (sentOf("map_edits_undo").length !== 1) log("snap:fail Undo sent " + JSON.stringify(sentOf("map_edits_undo")));
+    if (!toast.hidden) log("snap:fail the toast stays after Undo");
+    const pick = editRow().querySelector("select");
+    pick.value = "shell";
+    pick.dispatchEvent(new Event("change"));
+    await wait(300);
+    const merge = sentOf("map_edit")[1]?.edit;
+    if (JSON.stringify(merge) !== JSON.stringify({ kind: "merge", part: "core", into: "shell" })) log("snap:fail Merge into sent " + JSON.stringify(merge));
+    log("base ok");`, { map_state: mapState({ fog: { understanding: "thin" } }) });
+/**
+ * The pending edits bar (#1092, stories 63-65; ticket #1103): a default-branch map with two edits kept over it says "2 edits not in the repo"
+ * with Open a PR, Write to checkout and Discard, and why an edit was dropped; Open a PR and Write to checkout send their commands and read the
+ * map again, and Discard asks first.
+ */
+export const mapEditsBar = (): Fixture =>
+  mapBaseOf(`
+    ${commitHarness}
+    answer("map_edits_pr", { number: 9, url: "https://github.com/o/r/pull/9" });
+    answer("map_edits_write", { kind: "written", path: "/w/plotkeeper/system-map.json" });
+    const box = document.getElementById("map-edits");
+    if (box.hidden) return log("snap:fail no bar over a map with pending edits");
+    if (!box.textContent.startsWith("2 edits not in the repo")) log("snap:fail the bar says " + JSON.stringify(box.textContent));
+    if (!box.textContent.includes("An edit was dropped: Renamed Gone no longer applies")) log("snap:fail the bar gives no note: " + JSON.stringify(box.textContent));
+    const editPress = (words) => [...box.querySelectorAll("button")].find((b) => b.textContent === words);
+    const names = [...box.querySelectorAll("button")].map((b) => b.textContent);
+    if (JSON.stringify(names) !== JSON.stringify(["Open a PR", "Write to checkout", "Discard"])) log("snap:fail the bar's buttons are " + JSON.stringify(names));
+    frame("the pending edits bar");
+    checkColours("the pending edits bar");
+    editPress("Open a PR").click();
+    await wait(300);
+    if (sentOf("map_edits_pr").length !== 1) log("snap:fail Open a PR sent " + JSON.stringify(sentOf("map_edits_pr")));
+    editPress("Write to checkout").click();
+    await wait(300);
+    if (sentOf("map_edits_write").length !== 1) log("snap:fail Write to checkout sent " + JSON.stringify(sentOf("map_edits_write")));
+    if (sentOf("map_state").length < 2) log("snap:fail the map was not read again after the presses");
+    editPress("Discard").click();
+    await wait(200);
+    if (!document.getElementById("confirm-dialog").open) log("snap:fail Discard did not ask first");
+    if (sentOf("map_edits_discard").length) log("snap:fail Discard sent before it was confirmed");
+    document.getElementById("confirm-yes").click();
+    await wait(300);
+    if (sentOf("map_edits_discard").length !== 1) log("snap:fail a confirmed Discard sent " + JSON.stringify(sentOf("map_edits_discard")));
+    log("base ok");`, { map_state: mapState({ edits: { count: 2, notes: ["Renamed Gone no longer applies"], pr: null } }) });
 /** A map waiting on its draft PR (#753, story 26): drawn from plotkeeper's copy, the head says "Map waiting on PR #7", and nothing asks more. */
 export const mapPendingOpen = (): Fixture =>
   mapBaseOf(`

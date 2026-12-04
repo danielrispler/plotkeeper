@@ -33,6 +33,7 @@ import { copyButton } from "./copy-button.js";
 import { askKeep, drawKeep, startKeep } from "./map-keep.js";
 import { type DraftField, type DraftPlace, drawDraft, openingWords, replaceAsked } from "./map-draft.js";
 import { askGit, checkoutWords, drawCommit } from "./map-finish.js";
+import { drawEdits } from "./map-edits.js";
 import { drawNewFiles } from "./map-place.js";
 import { drawScan, type PlacedRow, placedRows, replayScan } from "./map-scan.js";
 import { recheckSeen } from "./seen.js";
@@ -471,6 +472,10 @@ function drawHead(state: MapState | null) {
   });
   drawProblems(state?.status === "loaded" ? state.problems : []);
   drawPending(state);
+  // The edits kept over a default-branch map (#1103); once a press is over the map is read again.
+  drawEdits(element("map-edits"), state, (done) => {
+    if (done === project) load(done, false).catch(failure("map"));
+  });
   // A folder in no git repository offers no run (#753).
   element("pre-flight-button").hidden = state?.status === "not-git";
   // Keep it current (#766): its button while a map is drawn, its card after Accept or when the button asked.
