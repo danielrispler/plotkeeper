@@ -544,8 +544,9 @@ fn committed_at(root: &Path, commit: &str) -> Result<String, String> {
 }
 
 /// Brings `pending` onto the default branch's map at `commit`, whose text is `committed`: when the map changed since its base, its
-/// edits are made again on the new map, and each that no longer applies is dropped with its note; when making them again gives back
-/// the new map, it holds them already (written to the checkout and merged, or made by hand), and they all go. Whether it changed.
+/// edits are made again on the new map, and each that no longer applies is dropped with its note; when every one applies and making
+/// them again gives back the new map, it holds them already (written to the checkout and merged, or made by hand), and they all go, with
+/// the drift marks and passes kept for their Undo, since they are not undone. Whether it changed.
 fn catch_up(
     root: &Path,
     pending: &mut Pending,
@@ -558,8 +559,10 @@ fn catch_up(
     let was = committed_at(root, &pending.base).ok();
     if was.as_deref() != Some(committed) {
         let made = replay(root, committed, &pending.edits)?;
-        if same_map(&made.map, committed) {
+        if made.dropped.is_empty() && same_map(&made.map, committed) {
             pending.edits.clear();
+            pending.marked.clear();
+            pending.passed.clear();
             pending.map = committed.to_string();
             pending.base = commit.to_string();
             return Ok(true);
@@ -854,7 +857,9 @@ pub(crate) fn drawn(
         }
     }
     match catch_up(root, &mut pending, commit, committed) {
-        Ok(true) if pending.edits.is_empty() && pending.notes.is_empty() => {
+        Ok(true)
+            if pending.edits.is_empty() && pending.notes.is_empty() && pending.pr.is_none() =>
+        {
             stored.pending = None;
             save(&stored);
             return None;
