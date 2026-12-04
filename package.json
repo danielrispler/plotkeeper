@@ -9,6 +9,7 @@
     "snap:all": "node scripts/snap/all.mjs",
     "snap:rail": "node scripts/snap/rail-all.mjs",
     "snap:readme": "node scripts/snap/readme.mjs",
+    "snap:launch": "node scripts/snap/launch.mjs",
     "start": "npm run build && cargo install --locked --path hook && cargo install --locked --path server && plotkeeper",
     "pack:npm": "sh scripts/npm/pack.sh",
     "smoke:npm": "sh scripts/npm/smoke.sh",
