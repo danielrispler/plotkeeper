@@ -635,7 +635,7 @@ impl MapDrafts {
         let mut id = None;
         for parts in &groups {
             let folder = runner.new_folder()?;
-            fill(root, &head, &folder, &skeleton)?;
+            fill(root, Files::At(&head), &folder, &skeleton)?;
             let id = id.get_or_insert_with(|| run_id(&folder)).clone();
             requests.push(Request {
                 kind: Kind::FirstMap,
@@ -815,9 +815,9 @@ impl MapDrafts {
         let ignored = ignored_of(&map);
         let mut requests = Vec::new();
         let mut id = None;
-        let mut request = |commit: &str, prompt: String| -> Result<(), String> {
+        let mut request = |files: Files<'_>, prompt: String| -> Result<(), String> {
             let folder = runner.new_folder()?;
-            fill(root, commit, &folder, &scope.map)?;
+            fill(root, files, &folder, &scope.map)?;
             let id = id.get_or_insert_with(|| run_id(&folder)).clone();
             requests.push(Request {
                 kind: Kind::FirstMap,
@@ -830,15 +830,19 @@ impl MapDrafts {
             });
             Ok(())
         };
+        // The writers read the checkout as the free check that found the parts does, untracked files and all.
         for parts in &writers {
-            request(&head, writer_prompt(parts, &ignored, None))?;
+            request(Files::Checkout, writer_prompt(parts, &ignored, None))?;
         }
         let items: Vec<ReviewItem> = checked
             .iter()
             .flat_map(|(_, items)| items.clone())
             .collect();
         if !items.is_empty() {
-            request(&scope.tip, map_review::prompt(&items, Wording::UPDATE))?;
+            request(
+                Files::At(&scope.tip),
+                map_review::prompt(&items, Wording::UPDATE),
+            )?;
         }
         let ids = runner
             .submit_batch(requests)
@@ -1122,18 +1126,20 @@ impl MapDrafts {
             group.why = None;
             return;
         }
-        // Update map's still-true check reads the default branch's commit, in its own words.
-        let (commit, wording) = match &draft.update {
+        // Update map's still-true check reads the default branch's commit, in its own words; its writers' reviewers read the checkout
+        // their writers read.
+        let (files, wording) = match &draft.update {
             Some(update) if !draft.groups[at].asked.is_empty() => {
-                (update.tip.clone(), Wording::UPDATE)
+                (Files::At(&update.tip), Wording::UPDATE)
             }
-            _ => (draft.head.clone(), Wording::DRAFT),
+            Some(_) => (Files::Checkout, Wording::DRAFT),
+            None => (Files::At(&draft.head), Wording::DRAFT),
         };
         let submitted = (|| {
             let folder = runner.new_folder()?;
             let root = Path::new(&draft.project);
             let only = map_with(&draft.skeleton, &draft.groups[at].text);
-            fill(root, &commit, &folder, &only)?;
+            fill(root, files, &folder, &only)?;
             self.join(
                 runner,
                 draft,
@@ -1210,7 +1216,11 @@ impl MapDrafts {
         let group = &draft.groups[at];
         let prompt = if group.zones.is_empty() {
             let root = Path::new(&draft.project);
-            fill(root, &draft.head, &folder, &draft.skeleton)?;
+            let files = match draft.update {
+                Some(_) => Files::Checkout,
+                None => Files::At(&draft.head),
+            };
+            fill(root, files, &folder, &draft.skeleton)?;
             let map = skeleton_of(&draft.skeleton)?;
             writer_prompt(&group.parts, &ignored_of(&map), group.flag.as_ref())
         } else {
@@ -2802,11 +2812,42 @@ fn write_checkout(path: &Path, text: &str, replace: Option<&str>) -> Result<Acce
     Ok(written())
 }
 
-/// Fills a run's working `folder` with the repository's files at `head` and `map` as its `system-map.json`.
-fn fill(root: &Path, head: &str, folder: &Path, map: &str) -> Result<(), String> {
-    crate::micro_worlds::archive(root, head, folder)?;
+/// The files a run reads.
+#[derive(Clone, Copy)]
+enum Files<'a> {
+    /// The repository's files at a commit: First map's, and Update map's still-true check at the default branch's.
+    At(&'a str),
+    /// The checkout's files as the free check lists them (`map::checkout_files`), the untracked ones git does not ignore included:
+    /// Update map's writers and their reviewers, so a part placed over a folder not yet committed has its files.
+    Checkout,
+}
+
+/// Fills a run's working `folder` with the repository's `files` and `map` as its `system-map.json`.
+fn fill(root: &Path, files: Files<'_>, folder: &Path, map: &str) -> Result<(), String> {
+    match files {
+        Files::At(commit) => crate::micro_worlds::archive(root, commit, folder)?,
+        Files::Checkout => copy_checkout(root, folder)?,
+    }
     fs::write(folder.join(system_map::MAP_FILE), map)
         .map_err(|e| format!("the run's map could not be written: {e}"))
+}
+
+/// Copies the checkout at `root`'s files into `folder`. A file git lists that is not in the checkout now is passed over, and so is a
+/// link or anything else not a plain file, which could reach outside the checkout, as `git archive` gives no file outside it.
+fn copy_checkout(root: &Path, folder: &Path) -> Result<(), String> {
+    for file in crate::map::checkout_files(root)? {
+        let from = root.join(&file);
+        if !fs::symlink_metadata(&from).is_ok_and(|found| found.is_file()) {
+            continue;
+        }
+        let to = folder.join(&file);
+        let copied = to
+            .parent()
+            .map_or(Ok(()), fs::create_dir_all)
+            .and_then(|()| fs::copy(&from, &to).map(drop));
+        copied.map_err(|e| format!("{file} could not be copied for the run: {e}"))?;
+    }
+    Ok(())
 }
 
 /// The text cut to `n` characters, trimmed.

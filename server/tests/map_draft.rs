@@ -2998,3 +2998,42 @@ fn a_first_map_draft_left_from_before_the_map_is_offered_for_discard_and_then_up
     // An Update map run is not a leftover.
     assert!(!bench.drafts.update_scope(&project, true).unwrap().leftover);
 }
+
+#[test]
+fn update_maps_writers_read_the_checkout_with_its_untracked_files() {
+    let bench = update_bench();
+    // An agent made `e/` and left it untracked; the chip's Place gave it a new part, a pending edit over the default branch's map.
+    write(&bench.work, "e/v.ts", "export const v = 1;\n");
+    studio_server::map_edits::map_edit(
+        bench.project(),
+        studio_server::map_scan::Edit::Home {
+            files: vec!["e/v.ts".into()],
+            part: None,
+        },
+    )
+    .unwrap();
+    let scope = bench.drafts.update_scope(&bench.project(), true).unwrap();
+    assert!(scoped(&scope).contains(&("e".into(), true, 1)), "{scope:?}");
+    bench.answer("writer-d", &wrote(&["d", "e"]));
+    bench.answer(
+        "reviewer-d",
+        &judged(&[("d", "supported"), ("e", "supported")]),
+    );
+    bench.answer(
+        "check-b",
+        &still_true(&[
+            ("part:b/purpose", "supported"),
+            ("part:b/caption", "supported"),
+        ]),
+    );
+    bench.drafts.update_start(&bench.project()).unwrap();
+    bench.until(|view| view.ready);
+    // The writer of the new parts and their reviewer each read `e/`, as the free check that found it did.
+    for key in ["writer-d", "reviewer-d"] {
+        let entries = &bench.asked_of(key)[0]["entries"];
+        assert!(
+            entries.as_array().unwrap().contains(&"e".into()),
+            "{key}: {entries}"
+        );
+    }
+}
