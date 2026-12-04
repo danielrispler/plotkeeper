@@ -57,6 +57,7 @@ test("the phase line follows the draft: Writing, then Checking, then Fixing flag
 test("a draft first seen part way, as after a reload, starts its bar from the work its finished steps are estimated to have taken", () => {
   const run = runs[1];
   // (from which step the page first sees the draft, the least its bar then fills, its phase)
+  /** @type {[number, number, string][]} */
   const cases = [
     [0, 0, "Writing"],
     [1, 0.25, "Checking"],
@@ -73,26 +74,30 @@ test("a draft first seen part way, as after a reload, starts its bar from the wo
 test("redraws during a draft leave one half-second tick running, and it stops once the draft is ready or leaves the page", async () => {
   // The page's timers, held here: each tick runs when the test says.
   const timers = new Set();
-  globalThis.setInterval = (run, ms) => {
-    const timer = { run, ms };
-    timers.add(timer);
-    return timer;
-  };
+  globalThis.setInterval = /** @type {any} */ (
+    (run, ms) => {
+      const timer = { run, ms };
+      timers.add(timer);
+      return timer;
+    }
+  );
   globalThis.clearInterval = (timer) => timers.delete(timer);
   const ticks = () => [...timers].filter((timer) => timer.ms === 500);
   globalThis.document = fakeDocument({ createElementNS: (_ns, tag) => new Live(tag) }, Live);
   globalThis.HTMLElement = Live;
   // The canvas watches its size, which the stand-in page never changes.
-  globalThis.ResizeObserver = class {
-    observe() {}
-    disconnect() {}
-  };
+  globalThis.ResizeObserver = /** @type {any} */ (
+    class {
+      observe() {}
+      disconnect() {}
+    }
+  );
   const { drawDraft } = await import("../../dist/map-draft.js");
   const part = (id) => ({ id, name: id, caption: "", purpose: "", holds: [], tier: "interface", paths: [`${id}/`] });
   const map = JSON.stringify({ version: 2, parts: [part("app"), part("cli")], actors: [], links: [], laws: [], zones: [] });
   const group = (parts, state) => ({ parts, zones: [], state, why: null, redraft: false, undone: false });
   const draft = (states, ready) => ({ map, groups: [group(["app"], states[0]), group(["cli"], states[1])], verdicts: {}, rewritten: {}, settled: [], not_written: [], loose: [], ready, path: "/w/app/system-map.json", pr_muted: null });
-  const state = { project: "/w/app", status: "none", source: null, from: null, pending: null };
+  const state = /** @type {any} */ ({ project: "/w/app", status: "none", source: null, from: null, pending: null });
   const acts = { edit() {}, retry() {}, undo() {}, keep() {}, accept() {}, openPr() {}, place() {}, discard() {}, note: null, opening: false };
   const body = connect(new Live("div"));
   // The stand-in reads no descendant selector; the one the draw asks, for the fields to say the draft's text again, finds none here.
