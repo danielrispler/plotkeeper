@@ -36,6 +36,36 @@ pub struct Scan {
     pub read_languages: Vec<String>,
     /// Languages of the code that no extractor reads.
     pub unread_languages: Vec<String>,
+    /// Where each loose folder goes, and why (spec #1092, "Placement"): one per top-level folder of loose files and tests, the
+    /// root's own files as `""`, then one per copy the scan asks about.
+    pub placements: Vec<FolderPlacement>,
+}
+
+/// Where the placement rule puts a folder of loose files (`placements` in [`Scan`]).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct FolderPlacement {
+    /// The top-level folder with its trailing slash, `""` for the root's own files, or the folder of a copy.
+    pub folder: String,
+    /// The loose files and tests it places.
+    pub files: Vec<String>,
+    /// Off the map, or a new part.
+    pub place: Place,
+    /// One line saying why.
+    pub reason: String,
+    /// Whether a part's path is inside the folder, so leaving it off leaves out its files, not the folder.
+    pub holds_parts: bool,
+    /// Whether it is a folder the scan asks about as a copy, left off by ignoring it.
+    pub copy: bool,
+}
+
+/// Where a placement puts its files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Place {
+    /// Off the map.
+    Off,
+    /// A new part of their own.
+    New,
 }
 
 /// A folder that may be a reference copy.
@@ -503,17 +533,133 @@ fn scan_files(root: &Path, files: &[String]) -> Scan {
     let (extractors, languages) = readers(root, files, &code, &ticked);
 
     let map = draft_map(&extractors, &parts, &ticked);
+    let ignore_candidates: Vec<IgnoreCandidate> = candidates
+        .into_iter()
+        .map(|(path, ticked)| IgnoreCandidate { path, ticked })
+        .collect();
+    let placements = placements(
+        &map,
+        &[loose_files.as_slice(), &loose_tests].concat(),
+        &ignore_candidates,
+    );
     Scan {
         map,
-        ignore_candidates: candidates
-            .into_iter()
-            .map(|(path, ticked)| IgnoreCandidate { path, ticked })
-            .collect(),
+        ignore_candidates,
         loose_files,
         loose_tests,
         read_languages: languages.read,
         unread_languages: languages.unread,
+        placements,
     }
+}
+
+/// The top-level folder names that say tooling or examples, not the running system (rule 5 of [`placements`]).
+const OFF_NAMES: &[&str] = &[
+    "bench",
+    "benchmark",
+    "benchmarks",
+    "example",
+    "examples",
+    "demo",
+    "demos",
+    "fixture",
+    "fixtures",
+    "sample",
+    "samples",
+    "doc",
+    "docs",
+    "script",
+    "scripts",
+    "tool",
+    "tools",
+];
+
+/// Where the `loose` files and tests of `map` go, by the placement rule (spec #1092, "Placement"): one row per top-level folder,
+/// the root's own files as `""`, in folder order, then one per unticked copy among `candidates`, which takes the loose files inside
+/// it. The first rule that fits a row places it:
+/// 1. the root's own files go off;
+/// 2. a folder with no code goes off;
+/// 3. a folder that holds a part's path has its leftover code made a new part, whatever its name;
+/// 4. a hidden folder goes off;
+/// 5. a folder named like tooling or examples ([`OFF_NAMES`]) goes off;
+/// 6. any other code becomes a new part;
+/// 7. a copy the scan asks about goes off.
+///
+/// Code here is any file in a language the scan knows, hidden or a test too.
+#[must_use]
+pub fn placements(
+    map: &Value,
+    loose: &[String],
+    candidates: &[IgnoreCandidate],
+) -> Vec<FolderPlacement> {
+    let copies: Vec<&IgnoreCandidate> = candidates.iter().filter(|c| !c.ticked).collect();
+    let paths: Vec<&str> = map["parts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|part| part["paths"].as_array().into_iter().flatten())
+        .filter_map(Value::as_str)
+        .collect();
+    let holds_parts = |folder: &str| paths.iter().any(|path| under(path, folder));
+    let mut by_folder: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for file in loose
+        .iter()
+        .filter(|f| !copies.iter().any(|c| under(f, &c.path)))
+    {
+        let folder = file
+            .split_once('/')
+            .map_or(String::new(), |(top, _)| format!("{top}/"));
+        by_folder.entry(folder).or_default().push(file.clone());
+    }
+    let mut rows: Vec<FolderPlacement> = by_folder
+        .into_iter()
+        .map(|(folder, mut files)| {
+            files.sort();
+            let name = folder.trim_end_matches('/');
+            let holds = holds_parts(&folder);
+            let (place, reason) = if folder.is_empty() {
+                (Place::Off, "Config files at the root".to_string())
+            } else if !files.iter().any(|f| language(f).is_some()) {
+                (Place::Off, "No code".into())
+            } else if holds {
+                (
+                    Place::New,
+                    format!("Code beside {name}'s parts, so its own part"),
+                )
+            } else if name.starts_with('.') {
+                (Place::Off, "Hidden folder, not the running system".into())
+            } else if OFF_NAMES.contains(&name.to_lowercase().as_str()) {
+                (Place::Off, "Not part of the system".into())
+            } else {
+                (Place::New, "Code no part holds, so its own part".into())
+            };
+            FolderPlacement {
+                folder,
+                files,
+                place,
+                reason,
+                holds_parts: holds,
+                copy: false,
+            }
+        })
+        .collect();
+    rows.extend(copies.into_iter().map(|copy| {
+        let mut files: Vec<String> = loose
+            .iter()
+            .filter(|f| under(f, &copy.path))
+            .cloned()
+            .collect();
+        files.sort();
+        FolderPlacement {
+            folder: copy.path.clone(),
+            files,
+            place: Place::Off,
+            reason: "Looks like a copy".into(),
+            holds_parts: holds_parts(&copy.path),
+            copy: true,
+        }
+    }));
+    rows
 }
 
 /// The version 2 map for `parts`, each a folder, ignoring the `ignored` folders.
