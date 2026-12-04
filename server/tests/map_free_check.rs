@@ -342,7 +342,8 @@ fn a_part_is_drifted_when_its_files_changed_after_its_text_was_written_or_checke
         assert_eq!(edited.unwrap()["reshaped"], json!(["b"]));
     };
     // A case: its name, what happens after the map's commit, and the drifted parts.
-    let cases: [(&str, &dyn Fn(&Bench), &[&str]); 11] = [
+    type Case<'a> = (&'a str, &'a dyn Fn(&Bench), &'a [&'a str]);
+    let cases: [Case; 11] = [
         ("an untouched map", &|_| {}, &[]),
         (
             "a file changed after the text's commit",
