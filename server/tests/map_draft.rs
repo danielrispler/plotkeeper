@@ -2634,6 +2634,7 @@ fn commit_map_commits_only_the_map_and_its_setup_files_with_the_persons_identity
         changed: false,
         branch: Some("trunk".into()),
         pushed: false,
+        left_out: Vec::new(),
     };
     assert_eq!(map_setup::git_state(&project).unwrap(), none);
     bench.ready();
@@ -2658,6 +2659,7 @@ fn commit_map_commits_only_the_map_and_its_setup_files_with_the_persons_identity
         changed: true,
         branch: Some("trunk".into()),
         pushed: false,
+        left_out: Vec::new(),
     };
     assert_eq!(map_setup::git_state(&project).unwrap(), written);
 
@@ -2667,6 +2669,7 @@ fn commit_map_commits_only_the_map_and_its_setup_files_with_the_persons_identity
         changed: false,
         branch: Some("trunk".into()),
         pushed: false,
+        left_out: Vec::new(),
     };
     assert_eq!(committed, clean);
     assert_eq!(map_setup::git_state(&project).unwrap(), clean);
@@ -2690,6 +2693,7 @@ fn commit_map_commits_only_the_map_and_its_setup_files_with_the_persons_identity
         changed: true,
         branch: Some("trunk".into()),
         pushed: false,
+        left_out: Vec::new(),
     };
     assert_eq!(map_setup::git_state(&project).unwrap(), edited);
     assert_eq!(map_setup::commit(&project).unwrap(), clean);
@@ -3055,5 +3059,98 @@ fn update_maps_writers_read_the_checkout_with_its_untracked_files() {
             entries.as_array().unwrap().contains(&"e".into()),
             "{key}: {entries}"
         );
+    }
+}
+
+#[test]
+fn commit_map_commits_a_setup_file_only_when_its_one_change_is_plotkeepers_and_runs_the_repositorys_hooks()
+ {
+    use studio_server::map_setup;
+    let map_line = "CLAUDE.md has changes besides the map line, so Commit map leaves it out: commit it yourself";
+    let workflow = ".github/workflows/map-check.yml differs from the workflow plotkeeper wrote, so Commit map leaves it out: commit it yourself";
+    /// A case: its name, what is done after Save in my checkout, the files the commit holds and what it leaves out, or the start of
+    /// why it is refused.
+    type Case = (
+        &'static str,
+        fn(&Path),
+        Result<(&'static str, Vec<&'static str>), &'static str>,
+    );
+    let cases: [Case; 4] = [
+        (
+            "only plotkeeper's changes",
+            |_| {},
+            Ok((
+                ".github/workflows/map-check.yml\nCLAUDE.md\nsystem-map.json",
+                vec![],
+            )),
+        ),
+        (
+            "their own line in CLAUDE.md too",
+            |main| {
+                let text = fs::read_to_string(main.join("CLAUDE.md")).unwrap();
+                fs::write(main.join("CLAUDE.md"), format!("Use tabs.\n{text}")).unwrap();
+            },
+            Ok((
+                ".github/workflows/map-check.yml\nsystem-map.json",
+                vec![map_line],
+            )),
+        ),
+        (
+            "the workflow edited",
+            |main| {
+                let path = main.join(".github/workflows/map-check.yml");
+                let text = fs::read_to_string(&path).unwrap();
+                fs::write(path, text.replace("22", "24")).unwrap();
+            },
+            Ok(("CLAUDE.md\nsystem-map.json", vec![workflow])),
+        ),
+        (
+            "a pre-commit hook that fails",
+            |main| {
+                let hooks = main.join(git(main, &["rev-parse", "--git-path", "hooks"]));
+                fs::create_dir_all(&hooks).unwrap();
+                let hook = hooks.join("pre-commit");
+                fs::write(&hook, "#!/bin/sh\necho 'lint: 2 problems' >&2\nexit 1\n").unwrap();
+                fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+                    .unwrap();
+            },
+            Err("lint: 2 problems"),
+        ),
+    ];
+    for (name, then, expected) in cases {
+        let (bench, _) = bench_with_origin();
+        let project = bench.project();
+        let main = PathBuf::from(bench.main());
+        bench.ready();
+        let ticked = Ticked {
+            agent: true,
+            ci: true,
+        };
+        bench.drafts.accept(&project, None, ticked).unwrap();
+        then(&main);
+        let head = git(&main, &["rev-parse", "HEAD"]);
+        match expected {
+            Ok((files, left_out)) => {
+                // The head says, beside Commit map, what it leaves out and why.
+                let reasons: Vec<String> = left_out.iter().map(ToString::to_string).collect();
+                assert_eq!(
+                    map_setup::git_state(&project).unwrap().left_out,
+                    reasons,
+                    "{name}"
+                );
+                let after = map_setup::commit(&project).unwrap();
+                assert_eq!(after.left_out, reasons, "{name}");
+                assert_eq!(
+                    git(&main, &["show", "--name-only", "--format=", "HEAD"]),
+                    files,
+                    "{name}"
+                );
+            }
+            Err(said) => {
+                let refused = map_setup::commit(&project).unwrap_err();
+                assert!(refused.starts_with(said), "{name}: {refused:?}");
+                assert_eq!(git(&main, &["rev-parse", "HEAD"]), head, "{name}");
+            }
+        }
     }
 }

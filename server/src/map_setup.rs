@@ -7,11 +7,15 @@
 //!   goes to [`CI_FILE`], offered only when `origin` is on GitHub, and never over a file there.
 //! - **Map git state.** Whether `HEAD` holds the checkout's map, whether the working tree's differs from it, the branch, and whether
 //!   its upstream holds the map's commit, so the head says "not pushed yet" only when it is not.
-//! - **Commit map.** A local commit of the map and of the setup files that changed, with the person's git identity: never a
-//!   push, and never another file, staged or not.
+//! - **Commit map.** A local commit of the map and of the setup files whose one change is plotkeeper's, with the person's git
+//!   identity and the repository's hooks: never a push, and never another file, staged or not.
 
 use serde::{Deserialize, Serialize};
-use std::{fs, io, path::Path};
+use std::{fs, io, path::Path, time::Duration};
+use studio_workbench::run::{self, run_until};
+
+/// The longest Commit map's commit may take, the repository's hooks included.
+const HOOKS_LIMIT: Duration = Duration::from_secs(300);
 
 /// The Keep it current card's line for `AGENTS.md` or `CLAUDE.md` (`agentsLine` in `ui/map-keep.ts`).
 pub const AGENT_LINE: &str = "When you change files, update `system-map.json` and run `npx -y plotkeeper map check` until it passes.";
@@ -138,14 +142,9 @@ pub(crate) fn planned(root: &Path, install: &Path, ticked: Ticked) -> Result<Vec
     let mut planned = Vec::new();
     if ticked.agent && !found.agent.present {
         let before = read(root, &found.agent.file)?.unwrap_or_default();
-        let gap = match before.as_str() {
-            "" => "",
-            text if text.ends_with('\n') => "\n",
-            _ => "\n\n",
-        };
         planned.push(Planned {
             file: found.agent.file,
-            text: format!("{gap}{AGENT_LINE}\n"),
+            text: appended(&before),
         });
     }
     if let Some(ci) = found.ci.filter(|ci| ticked.ci && !ci.present) {
@@ -155,6 +154,16 @@ pub(crate) fn planned(root: &Path, install: &Path, ticked: Ticked) -> Result<Vec
         });
     }
     Ok(planned)
+}
+
+/// What the agent box appends to an agent file that holds `before`: the line, after a blank line when the file has text.
+fn appended(before: &str) -> String {
+    let gap = match before {
+        "" => "",
+        text if text.ends_with('\n') => "\n",
+        _ => "\n\n",
+    };
+    format!("{gap}{AGENT_LINE}\n")
 }
 
 /// Writes `planned` in `root`: the agent line appended to its file, made when none is there, and the workflow made only where
@@ -209,6 +218,8 @@ pub struct MapGit {
     pub branch: Option<String>,
     /// The branch's upstream holds `HEAD`'s last commit of the map: pushed. False with no upstream.
     pub pushed: bool,
+    /// Why each setup file that changed is left out of Commit map, a line each.
+    pub left_out: Vec<String>,
 }
 
 /// The map git state of `project`'s main checkout.
@@ -229,7 +240,56 @@ fn state_of(root: &Path) -> Result<MapGit, String> {
         changed,
         branch,
         pushed: in_head && pushed(root),
+        left_out: setup_changes(root)?.left_out,
     })
+}
+
+/// The setup files that changed in the checkout at `root`, each an agent file or the CI workflow while it runs the map check (a file of
+/// theirs by the same name is none): the ones whose one change against `HEAD` is what plotkeeper writes, the agent line appended or the
+/// workflow made, which Commit map takes, and why each other is left out.
+struct SetupChanges {
+    taken: Vec<String>,
+    left_out: Vec<String>,
+}
+
+fn setup_changes(root: &Path) -> Result<SetupChanges, String> {
+    let setup: Vec<&str> = ["CLAUDE.md", "AGENTS.md", CI_FILE]
+        .into_iter()
+        .filter(|file| {
+            read(root, file)
+                .ok()
+                .flatten()
+                .is_some_and(|text| has_line(&text))
+        })
+        .collect();
+    let mut found = SetupChanges {
+        taken: Vec::new(),
+        left_out: Vec::new(),
+    };
+    for file in changed(root, &setup)? {
+        let now = read(root, &file)?.unwrap_or_default();
+        let before = crate::map::git(root, &["show", &format!("HEAD:{file}")]).ok();
+        let (ours, what) = if file == CI_FILE {
+            (
+                before.is_none() && now == CI_WORKFLOW,
+                "differs from the workflow plotkeeper wrote",
+            )
+        } else {
+            let before = before.unwrap_or_default();
+            (
+                now == before.clone() + &appended(&before),
+                "has changes besides the map line",
+            )
+        };
+        if ours {
+            found.taken.push(file);
+        } else {
+            found.left_out.push(format!(
+                "{file} {what}, so Commit map leaves it out: commit it yourself"
+            ));
+        }
+    }
+    Ok(found)
 }
 
 /// Whether the checkout at `root`'s branch has an upstream that holds `HEAD`'s last commit of the map, as last fetched.
@@ -265,25 +325,16 @@ fn changed(root: &Path, files: &[&str]) -> Result<Vec<String>, String> {
         .collect())
 }
 
-/// Commit map (#1098): a local commit, with the person's git identity, of `project`'s map and of the setup files that changed (an
-/// agent file or the CI workflow, each while it runs the map check), as "Add the system map" when `HEAD` holds none, else "Update the system
-/// map". `git commit --only` takes those files as the working tree has them and leaves every other change, staged or not, as it
-/// was. It never pushes, and runs none of the repository's commit hooks, as Open a draft PR's commit runs none. Refused when none of
-/// them changed. Its answer is the map git state after.
+/// Commit map (#1098): a local commit, with the person's git identity, of `project`'s map and of the setup files whose one change is
+/// what plotkeeper wrote ([`setup_changes`]; the others are left out, and the map git state says why), as "Add the system map" when
+/// `HEAD` holds none, else "Update the system map". `git commit --only` takes those files as the working tree has them and leaves every
+/// other change, staged or not, as it was. It never pushes. The repository's commit hooks run, as for any commit of the person's, and
+/// one that fails refuses it with what the hook said. Refused when none of them changed. Its answer is the map git state after.
 pub fn commit(project: &str) -> Result<MapGit, String> {
     let main = studio_workbench::main_checkout(Path::new(project))?;
     let root = Path::new(&main);
-    // A setup file is one only while it runs the map check: a file of theirs by the same name is never committed.
-    let setup = ["CLAUDE.md", "AGENTS.md", CI_FILE]
-        .into_iter()
-        .filter(|file| {
-            read(root, file)
-                .ok()
-                .flatten()
-                .is_some_and(|text| has_line(&text))
-        });
-    let candidates: Vec<&str> = std::iter::once(system_map::MAP_FILE).chain(setup).collect();
-    let files = changed(root, &candidates)?;
+    let mut files = changed(root, &[system_map::MAP_FILE])?;
+    files.extend(setup_changes(root)?.taken);
     if files.is_empty() {
         return Err("The map has no changes to commit".into());
     }
@@ -296,8 +347,9 @@ pub fn commit(project: &str) -> Result<MapGit, String> {
     let mut add = vec!["add", "--"];
     add.extend(&files);
     crate::map::git(root, &add)?;
-    let mut commit = vec!["commit", "-q", "--no-verify", "--only", "-m", message, "--"];
+    let mut commit = vec!["commit", "-q", "--only", "-m", message, "--"];
     commit.extend(&files);
-    crate::map::git(root, &commit)?;
+    // A hook may take a while, as a linter does.
+    run_until(run::git(root).args(&commit), HOOKS_LIMIT).map_err(|e| e.to_string())?;
     state_of(root)
 }

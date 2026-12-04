@@ -970,7 +970,8 @@ export type MapSetupTicked = { agent?: boolean; ci?: boolean };
  * from it, and the branch (null on a detached HEAD). Commit map (`map_git_commit`) answers it as it is after the commit.
  */
 // `pushed`: the branch's upstream holds the map's commit (#1092, story 40), so the head says "not pushed yet" only when it is not.
-export type MapGit = { in_head: boolean; changed: boolean; branch: string | null; pushed: boolean };
+// `left_out`: why each setup file that changed is left out of Commit map, as it holds changes besides plotkeeper's, a line each.
+export type MapGit = { in_head: boolean; changed: boolean; branch: string | null; pushed: boolean; left_out: string[] };
 
 /**
  * What the page asks at start (#527): plotkeeper's package version, for the toast after an update (`whats-new.ts`), and the start's id, its start

@@ -209,7 +209,13 @@ export function drawCommit(box: HTMLElement, state: MapState | null, redraw: () 
   // Another project's box starts anew, so a press on one never patches into the other's.
   if (box.dataset.project !== project) box.replaceChildren();
   box.dataset.project = project;
-  if (!git.changed) return patch(box, [text("span", git.pushed ? "Open a PR to bring it to the default branch" : "Push it, or open a PR, to share it", "map-commit-line")]);
+  // Why a setup file that changed stays out of the commit: it holds changes of theirs besides plotkeeper's.
+  const leftOut = git.left_out.map((why, i) => {
+    const note = text("p", why, "map-scan-sub map-commit-note");
+    note.dataset.key = `commit left out ${i}`;
+    return note;
+  });
+  if (!git.changed) return patch(box, [text("span", git.pushed ? "Open a PR to bring it to the default branch" : "Push it, or open a PR, to share it", "map-commit-line"), ...leftOut]);
   const words = press?.busy ? "Committing…" : git.in_head ? "Commit map changes" : "Commit map";
   const button = text("button", words, "btn small primary");
   button.type = "button";
@@ -233,7 +239,7 @@ export function drawCommit(box: HTMLElement, state: MapState | null, redraw: () 
   });
   const on = git.branch ? `on ${git.branch}` : "on this detached HEAD";
   availability(button, `Commit system-map.json and the setup files plotkeeper wrote ${on}, with your git identity. Nothing is pushed, and your other changes stay as they are.`, press?.busy ? "The commit is on its way" : null);
-  const shown: HTMLElement[] = [button];
+  const shown: HTMLElement[] = [button, ...leftOut];
   if (press?.note) {
     const note = text("p", `That did not go through: ${press.note}`, "map-scan-why map-commit-note");
     note.dataset.key = "commit note";
