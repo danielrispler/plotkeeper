@@ -322,6 +322,7 @@ fn a_local_commit_is_checked_on_the_next_focus_and_an_unmoved_head_is_not_checke
 }
 
 #[test]
+#[allow(clippy::too_many_lines, reason = "one table of drift cases")]
 fn a_part_is_drifted_when_its_files_changed_after_its_text_was_written_or_checked_or_a_light_edit_made_it()
  {
     let change = |bench: &Bench, n: u8| bench.commit("a/x.ts", &format!("export const x = {n};\n"));
