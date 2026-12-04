@@ -37,6 +37,35 @@ export type Hunk = { text: string; left_out: number; binary: boolean; first_line
 /** A check's output, as the server reads it: its exit code and the tail of what it printed. */
 export type CheckOutput = { exit_code: number | null; tail: string };
 
+/** What an agent's adapter took a tool call for, as the server's `ToolKind` serializes: a skill's carries its name when known. */
+export type ToolKind =
+  | "Other"
+  | "Edit"
+  | "Command"
+  | "Spawn"
+  | { Skill: string | null }
+  | "Question"
+  | "Plan"
+  | "External";
+
+/**
+ * One call of a session's step ledger (`session_calls`, spec #1085). `at` is Unix milliseconds: its start, else its
+ * result's. `turn` is a subagent's spawning turn for its calls; `agent` is null for the session's own agent. The page
+ * tells an edit from a read by `kind`, never by `tool`.
+ */
+export type SessionCall = {
+  call: string;
+  tool: string;
+  kind: ToolKind;
+  file: string | null;
+  command: string | null;
+  turn: number | null;
+  agent: string | null;
+  at: number;
+  duration_ms: number | null;
+  failed: boolean;
+};
+
 /** The two files' text, as the server sends it; null: no file. */
 export type SettingsFiles = { settings: string | null; keymap: string | null };
 
@@ -1105,6 +1134,8 @@ export interface Commands {
   test_writer: { args: { writer: WriterKind; model: string; effort: string } & Expecting; reply: WriterTest };
   turn_file_hunk: { args: { session: string; turn: number; root: string; path: string; from?: string | null; all?: boolean | null }; reply: Hunk | null };
   turn_reply: { args: { id: string; index: number }; reply: string | null };
+  // Every call of a session's step ledger that has a time, for Timeline mode (spec #1085); none for a session not known.
+  session_calls: { args: { id: string }; reply: SessionCall[] };
   turn_summary: { args: { id: string }; reply: TurnSummary | null };
   // A session's behaviour lines, one per part (spec #1019): none before its first Your turn that changed a part.
   part_lines: { args: { id: string }; reply: PartLine[] };

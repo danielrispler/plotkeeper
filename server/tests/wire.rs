@@ -1374,6 +1374,11 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
         ("ScanEdit", fold.clone()),
     ];
     samples.extend(rounds().into_iter().map(|round| ("Round", json(round))));
+    samples.extend(
+        session_calls()
+            .into_iter()
+            .map(|call| ("SessionCall", json(call))),
+    );
     // The page's Back to one part, as the server reads it.
     let read = serde_json::from_value::<studio_server::map_scan::Edit>(fold);
     assert!(
@@ -1424,9 +1429,51 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
             "MapDraft",
             "MapAccepted",
             "MapPrOpened",
+            "SessionCall",
         ],
         &samples,
     );
+}
+
+/// A session's calls (spec #1085): one with every field filled, then one of each other kind with every optional field
+/// left empty, so each of `ToolKind`'s shapes is checked.
+fn session_calls() -> Vec<studio_server::SessionCall> {
+    use studio_core::ToolKind;
+    let filled = studio_server::SessionCall {
+        call: "toolu_01".into(),
+        tool: "Bash".into(),
+        kind: ToolKind::Command,
+        file: Some("/w/app/core/src/lib.rs".into()),
+        command: Some("npm run check".into()),
+        turn: Some(4),
+        agent: Some("a1".into()),
+        at: 1_793_265_004_210,
+        duration_ms: Some(52),
+        failed: true,
+    };
+    let kinds = [
+        ToolKind::Other,
+        ToolKind::Edit,
+        ToolKind::Spawn,
+        ToolKind::Skill(Some("tdd".into())),
+        ToolKind::Skill(None),
+        ToolKind::Question,
+        ToolKind::Plan,
+        ToolKind::External,
+    ];
+    let empty = kinds.into_iter().map(|kind| studio_server::SessionCall {
+        call: "toolu_02".into(),
+        tool: "Read".into(),
+        kind,
+        file: None,
+        command: None,
+        turn: None,
+        agent: None,
+        at: 1_793_265_004_262,
+        duration_ms: None,
+        failed: false,
+    });
+    std::iter::once(filled).chain(empty).collect()
 }
 
 /// A round's question with every field filled, the writer's words included (spec #998).

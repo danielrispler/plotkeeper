@@ -2,7 +2,7 @@
 // Run: `npm test`.
 import { mock, test } from "node:test";
 import assert from "node:assert/strict";
-import { cameBack, groupsOf, litOf, partAnchor, partRows, replaySteps, rowLine, snapshotOf, turnCardOf, wakeNames } from "../../dist/session-panel-model.js";
+import { cameBack, groupsOf, litOf, partAnchor, partRows, rowLine, snapshotOf, turnCardOf, wakeNames } from "../../dist/session-panel-model.js";
 
 /** @param {any[][]} table */
 const rows = (table) => table;
@@ -127,27 +127,6 @@ test("turns lit together are dated by the last: a running last turn lights them 
   ])) assert.deepEqual(parts(turns), want, name);
 });
 
-test("replay's steps: the shown groups whose last turn ended and that changed parts, oldest first, each lighting its whole group; none under 2 or on a first open", () => {
-  const open = (t) => ({ ...t, ended_at: null });
-  const wakeOf = (n, paths) => turn(n, paths, { wake_up: true, prompt: "worker bv498 returned" });
-  const turns = [turn(0, ["core/a.rs"]), turn(1, null), wakeOf(2, ["ui/x.ts"]), turn(3, ["docs/d.md"]), turn(4, null), turn(5, ["core/b.rs"]), wakeOf(6, null), open(turn(7, ["server/s.rs"]))];
-  const leads = (shown, all = turns, recent = false) => replaySteps(all, { shown, recent }, lit).map((step) => [step.lead, step.lit.files.files.map((f) => f.path)]);
-  for (const [name, shown, want] of rows([
-    // 1 changed no files itself, but its wake-up 2 did: the group plays its whole set. 4 changed none; 7 hasn't ended.
-    ["the shown groups with parts, oldest first", [0, 1, 2, 3, 4, 5, 6, 7], [[0, ["core/a.rs"]], [1, ["ui/x.ts"]], [3, ["docs/d.md"]], [5, ["core/b.rs"]]]],
-    ["only the shown ones", [3, 4, 5, 6, 7], [[3, ["docs/d.md"]], [5, ["core/b.rs"]]]],
-    ["one playable step is no replay", [4, 5, 6, 7], []],
-    ["none", [], []],
-  ])) assert.deepEqual(leads(shown), want, name);
-  // A first open ("Recent", no read point) has nothing unseen to replay.
-  assert.deepEqual(leads([0, 1, 2, 3, 4, 5, 6, 7], turns, true), [], "first open");
-  // A group whose wake-up still runs has not ended.
-  assert.deepEqual(leads([3, 4, 5, 6], [...turns.slice(0, 6), open(wakeOf(6, null))]), [], "5's wake-up runs");
-  // A turn past the 7-day cut lights no part, so it is no step.
-  const old = (t) => ({ ...t, started_at: NOW - 8 * DAY, ended_at: NOW - 8 * DAY });
-  assert.deepEqual(leads([0, 3, 5], [old(turns[0]), ...turns.slice(1)]), [[3, ["docs/d.md"]], [5, ["core/b.rs"]]]);
-});
-
 test("the row line: headline, a wake-up's came back, Changed parts, then the prompt, the last made", () => {
   const base = { headline: null, prompt: "Fix\nmore", wake: false, back: [], parts: [], files: 0 };
   for (const [given, want] of rows([
@@ -177,7 +156,7 @@ globalThis.document = fakeDocument(
 globalThis.marked = createRequire(import.meta.url)("marked");
 /** @type {Record<string, (args: any) => unknown>} */
 const replies = {};
-// The window's listeners by event, so a test can count replay's key handler and press keys through it.
+// The window's listeners by event, so a test can press keys through Timeline mode's handler.
 /** @type {Record<string, Function[]>} */
 const on = {};
 globalThis.window = /** @type {any} */ ({
@@ -348,25 +327,25 @@ test("a part row's [why?] after a later turn changed the part asks with the new 
   forgetPanel();
 });
 
-// ---- ▶ replay (ticket #1026): the panel drawn on its own, its map calls recorded: `hold` is the step's light, `reveal` its pan.
+// ---- ▶ Timeline mode (ticket #1087): the panel drawn on its own, the server played by `replies`.
 const { forgetPanel, panelElement } = await import("../../dist/session-panel.js");
 const { hintOf } = await import("../../dist/dom.js");
 const { mapEscape, registerLayer } = await import("../../dist/map.js");
-const keys = () => (on.keydown ?? []).length;
+const { timelineOn } = await import("../../dist/timeline.js");
+globalThis.requestAnimationFrame = /** @type {any} */ (() => 0);
 const press = (key, target = {}) => {
   const event = { key, target, defaultPrevented: false, altKey: false, ctrlKey: false, metaKey: false, shiftKey: false, preventDefault() {
     event.defaultPrevented = true;
   } };
   for (const run of [...(on.keydown ?? [])]) run(event);
 };
-// Turns 3 to 7 since the read point: 3, 5, 6 and 7 changed parts, 4 none.
+// Seven turns, two of them seen.
 const played = () => sessionOf({ id: "y1", resume_id: "y1", seen: 2, seen_at_selection: 2, turns: [turn(0, ["core/a.rs"]), turn(1, ["ui/x.ts"]), turn(2, ["core/b.rs"]), turn(3, null), turn(4, ["ui/y.ts"]), turn(5, ["docs/d.md"]), turn(6, ["server/s.rs"])] });
 const player = (first) => {
-  const out = { node: /** @type {any} */ (null), held: /** @type {any[]} */ ([]), revealed: /** @type {any[]} */ ([]), session: first };
+  const out = { node: /** @type {any} */ (null), session: first };
   const input = () => ({
     session: out.session, read: () => ({ headline: null, body: [] }), purpose: "Play", opened: [], up: { questions: null, open() {} }, lit, name: (part) => part,
-    lights() {}, reveal: (l) => out.revealed.push(l.files.files.map((f) => f.path)), hold: (l) => out.held.push(l?.files.files.map((f) => f.path) ?? null),
-    select() {}, foot: [], turn: null, flash: null, redraw: () => {
+    lights() {}, reveal() {}, select() {}, foot: [], turn: null, flash: null, redraw: () => {
       out.node = panelElement(input());
     }, now: NOW,
   });
@@ -376,58 +355,48 @@ const player = (first) => {
   };
   out.draw();
   out.button = (name) => out.node.querySelector(`.${name}`);
-  out.at = () => out.node.querySelector(".replay-n")?.text ?? null;
-  out.row = () => out.node.querySelectorAll(".since-turn.replayed").map((row) => row.dataset.turn);
+  // The card's "Turn X of N", null while the mode is off.
+  out.at = () => out.node.querySelector(".tl-where")?.text.split(" · ")[0] ?? null;
   return out;
 };
 
-test("▶ replay steps the map through the since rows that changed parts, oldest first; a new turn leaves the steps; the last step sends see_session, Stop doesn't", async () => {
+test("▶ enters Timeline mode at the first unseen turn, else the latest; the panel shows that turn's card alone; ← → and the neighbour rows move; the last turn sends see_session once", async () => {
   /** @type {string[]} */
   const seen = [];
   replies.see_session = ({ id }) => void seen.push(id);
   forgetPanel();
-  // Under 2 steps there is no ▶: the session with only turn 7 since.
-  assert.equal(player(sessionOf({ id: "y0", resume_id: "y0", seen: 6, seen_at_selection: 6, turns: played().turns })).button("since-replay"), null, "one step, no ▶");
-  forgetPanel();
-  // On a session's first open (no read point) nothing is unseen, so there is nothing to replay (#1019, D2).
-  assert.equal(player({ ...played(), seen: 0, seen_at_selection: 0 }).button("since-replay"), null, "first open, no ▶");
-  forgetPanel();
   const p = player(played());
-  assert.equal(p.at(), null);
-  assert.ok(p.button("since-replay"), "four steps show ▶");
-  // ▶ replay (#1019, D1), named for what it does: what Daniel missed, said in its words, its hint and its controls.
-  assert.equal(p.button("since-replay").text, "▶ replay");
-  assert.equal(/** @type {any} */ (hintOf(p.button("since-replay")))?.text, "Replay what you missed on the map: 4 turns, oldest first; ← → step, Esc stops");
-  p.button("since-replay").click();
-  assert.equal(p.at(), "1/4");
-  assert.deepEqual([p.node.querySelector(".since-replayer").getAttribute("aria-label"), p.button("replay-stop").getAttribute("aria-label")], ["Replay", "Stop replaying (Esc)"]);
-  assert.deepEqual(p.row(), ["2"], "the oldest playable row is highlighted");
-  assert.deepEqual(p.node.querySelector(".since-turns").querySelectorAll(".since-n").map((n) => n.text), ["7", "6", "5", "4", "3"], "the list keeps its newest-first order");
-  assert.deepEqual([p.held.at(-1), p.revealed.at(-1)], [["core/b.rs"], ["core/b.rs"]], "the step lights and reveals its files");
-  // A new turn with parts arrives: the steps stay the four of the press.
-  p.draw({ ...p.session, turns: [...p.session.turns, turn(7, ["hook/h.rs"])] });
-  p.button("replay-next").click();
-  assert.deepEqual([p.at(), p.row()], ["2/4", ["4"]]);
-  p.button("replay-next").click();
-  assert.deepEqual(seen, [], "not yet at the last step");
-  p.button("replay-next").click();
-  assert.deepEqual([p.at(), p.row(), p.held.at(-1)], ["4/4", ["6"], ["server/s.rs"]]);
+  assert.equal(p.button("since-timeline").text, "▶ timeline");
+  assert.equal(/** @type {any} */ (hintOf(p.button("since-timeline")))?.text, "Step through this session's turns on the map; ← → move, Esc leaves");
+  p.button("since-timeline").click();
+  assert.equal(p.at(), "Turn 3 of 7", "the first unseen");
+  assert.equal(p.node.querySelector(".since-turns"), null, "only the card shows");
+  assert.deepEqual([p.button("tl-near.prev").text, p.button("tl-near.next").text], ["↑2p1", "↓4p3"]);
+  press("ArrowRight");
+  press("ArrowRight");
+  press("ArrowLeft");
+  assert.equal(p.at(), "Turn 4 of 7");
+  press("ArrowRight", { matches: (selector) => selector.includes("input") });
+  assert.equal(p.at(), "Turn 4 of 7", "an arrow in a text field is the field's");
+  p.button("tl-near.next").click();
+  p.button("tl-near.next").click();
+  assert.deepEqual(seen, [], "earlier turns never move the read point");
+  p.button("tl-near.next").click();
+  assert.equal(p.at(), "Turn 7 of 7");
+  assert.equal(p.button("tl-near.next").getAttribute("aria-disabled"), "true", "the last turn has no turn after");
   await later();
-  assert.deepEqual(seen, ["y1"], "the last step is read");
-  p.button("replay-next").click();
-  assert.equal(p.at(), "4/4", "› at the last step does nothing");
-  p.button("replay-back").click();
-  p.button("replay-next").click();
+  assert.deepEqual(seen, ["y1"], "the last turn is read");
+  press("ArrowRight");
+  press("ArrowLeft");
+  press("ArrowRight");
   await later();
-  assert.deepEqual(seen, ["y1"], "sent once a replay");
-  p.button("replay-stop").click();
-  assert.deepEqual([p.at(), p.row(), p.held.at(-1)], [null, [], null], "Stop clears the step's light");
-  // Stop before the last step leaves the read point.
-  p.button("since-replay").click();
-  p.button("replay-next").click();
-  p.button("replay-stop").click();
-  await later();
-  assert.deepEqual(seen, ["y1"], "Stop sends nothing");
+  assert.deepEqual(seen, ["y1"], "sent once");
+  forgetPanel();
+  // Every turn seen: the latest.
+  const all = player({ ...played(), seen: 7, seen_at_selection: 7 });
+  all.button("since-timeline").click();
+  assert.equal(all.at(), "Turn 7 of 7");
+  forgetPanel();
   delete replies.see_session;
 });
 
@@ -435,47 +404,33 @@ test("▶ replay steps the map through the since rows that changed parts, oldest
 const leftPanel = async () => {
   const { showPanel, startPanel } = await import("../../dist/panel.js");
   document.querySelector = /** @type {any} */ ((selector) => byId(selector));
-  globalThis.requestAnimationFrame = /** @type {any} */ (() => 0);
   startPanel({ history() {}, diff() {}, log: async () => {}, pr() {}, deselect() {} });
   return showPanel;
 };
 
-test("← → step only while replay is on and its key handler outlives redraws; Esc stops replay before it closes the panel, and leaving the session or its panel unbinds the keys", async () => {
+test("Esc leaves Timeline mode before it closes the panel; leaving the session or its panel leaves the mode, and the arrows do nothing after", async () => {
   forgetPanel();
-  const before = keys();
   const p = player(played());
-  press("ArrowRight");
-  assert.equal(p.at(), null, "→ does nothing while replay is off");
-  assert.equal(keys(), before, "nothing binds the arrows while replay is off");
-  assert.ok(p.button("since-replay"), "four steps show ▶");
-  p.button("since-replay").click();
+  p.button("since-timeline").click();
   p.draw();
-  p.draw();
-  assert.equal(keys(), before + 1, "one handler across redraws");
   press("ArrowRight");
-  press("ArrowRight");
-  press("ArrowLeft");
-  assert.equal(p.at(), "2/4");
-  press("ArrowRight", { matches: (selector) => selector.includes("input") });
-  assert.equal(p.at(), "2/4", "an arrow in a text field is the field's");
-  // Esc peels replay first and leaves the panel open; a second Esc closes the panel.
+  assert.equal(p.at(), "Turn 4 of 7", "one handler across redraws");
   let panelOpen = true;
   registerLayer("panel", { open: () => panelOpen, close: () => {
     panelOpen = false;
   } });
   mapEscape();
-  assert.deepEqual([p.at(), panelOpen, keys()], [null, true, before], "Esc stops replay, unbinding the keys");
+  assert.deepEqual([timelineOn(), panelOpen, p.at()], [false, true, null], "Esc leaves the mode, the panel stays");
+  assert.ok(p.node.querySelector(".since-turns"), "the rows are back");
   press("ArrowRight");
   assert.equal(p.at(), null);
   mapEscape();
   assert.equal(panelOpen, false, "a second Esc closes the panel");
-  // Leaving the session ends replay and its keys.
-  p.button("since-replay").click();
-  assert.equal(keys(), before + 1);
+  // Leaving the session leaves the mode.
+  p.button("since-timeline").click();
   forgetPanel();
-  assert.deepEqual([keys(), p.held.at(-1)], [before, null]);
-  // The left panel turning away from the story (History, Settings, a diff, a log, a PR) or closing with `]` hides the panel: replay
-  // stops with it, its keys and its light, and Esc has no hidden layer to peel.
+  assert.equal(timelineOn(), false);
+  // The left panel turning away from the story (History, a diff) or closing with `]` hides the panel: the mode leaves with it.
   const lookUp = document.querySelector;
   const showPanel = await leftPanel();
   for (const [name, content] of rows([
@@ -486,9 +441,10 @@ test("← → step only while replay is on and its key handler outlives redraws;
     showPanel({ kind: "story", session: "y1" });
     forgetPanel();
     const q = player(played());
-    q.button("since-replay").click();
+    q.button("since-timeline").click();
+    assert.equal(timelineOn(), true);
     showPanel(content, true);
-    assert.deepEqual([keys(), q.held.at(-1), q.at()], [before, null, null], name);
+    assert.equal(timelineOn(), false, name);
   }
   document.querySelector = lookUp;
 });

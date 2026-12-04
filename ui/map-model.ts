@@ -34,14 +34,14 @@ export const sizeOf = (doc: { actors: { id: string }[] }, id: string): Size => (
 export const dragThreshold = 6;
 /**
  * The layers Esc peels, first to last (user story 5, spec #334 and spec #380): an overlay over the map (a micro-world, #399, then the pre-flight,
- * #394; spec #378, "Layers and keys"), the patch review (#398), a session badge's list (#562), a drawer, a brief's "not confirmed" popover (#491), a PR brief (closing it keeps its step), a scrubbed past commit (back to now), a part's sheet, ▶ replay in the session panel (#1026), then the left panel (#385). The
+ * #394; spec #378, "Layers and keys"), the patch review (#398), a session badge's list (#562), a drawer, a brief's "not confirmed" popover (#491), a PR brief (closing it keeps its step), a scrubbed past commit (back to now), Timeline mode (#1087, left as a scrub is), a part's sheet, then the left panel (#385). The
  * tickets that add them register a `Layer` under its name in `map.ts`; the Map view itself is left only when none is open.
  */
-export const layerOrder = ["micro-world", "pre-flight", "patch-review", "badges", "drawer", "popover", "brief", "scrubbed", "sheet", "replay", "panel"] as const;
+export const layerOrder = ["micro-world", "pre-flight", "patch-review", "badges", "drawer", "popover", "brief", "scrubbed", "timeline", "sheet", "panel"] as const;
 export type LayerName = (typeof layerOrder)[number];
 /**
  * A layer Esc peels; `holdsFocus`: the keyboard's focus is inside it, which Esc closes first (spec #1035, Q14). A layer without one has no
- * box of its own the focus could be in: it lives in or comes from one that has (the brief's popover, ▶ replay in the panel, a scrub from
+ * box of its own the focus could be in: it lives in or comes from one that has (the brief's popover, Timeline mode from the panel, a scrub from
  * the sheet), so the focus never passes it over.
  */
 export type Layer = { open: () => boolean; close: () => void; holdsFocus?: () => boolean };
@@ -663,10 +663,11 @@ export const pressRow = (panel: PanelContent | null, session: string): PanelCont
 /** How far, in screen pixels, a press may move and still be a click (#445, tldraw's threshold): further, it is a drag. */
 export const clickSlop = 4;
 /**
- * What a press may land in without closing the open panel: the panel, the side area and the layers over the map, the list, hints and
- * popovers, dialogs, the top bar, and a session badge, whose press opens its list beside the story (spec #1035).
+ * What a press may land in without closing the open panel: the panel, the side area and the layers over the map, Timeline mode's strip and
+ * banner (spec #1085), the list, hints and popovers, dialogs, the top bar, and a session badge, whose press opens its list beside the story
+ * (spec #1035).
  */
-const keepsPanel = ["#map-panel", "#map-side", "#map-tray", "#map-brief", "#map-pre-flight", "#map-micro-world", "#map-patch-review", ".toasts", ".list", "#hints", "[popover]", "dialog", "header", ".session-badge"];
+const keepsPanel = ["#map-panel", "#map-side", "#map-tray", "#map-brief", "#map-pre-flight", "#map-micro-world", "#map-patch-review", "#map-timeline", "#map-timeline-banner", ".toasts", ".list", "#hints", "[popover]", "dialog", "header", ".session-badge"];
 /**
  * A click anywhere closes the open panel, as the part sheet closes (spec #1035), unless it landed in one of `keepsPanel` (`within(selector)`
  * says whether it did); a press that `moved` past `clickSlop` is a drag, a pan of the map or a part moved, and keeps it.

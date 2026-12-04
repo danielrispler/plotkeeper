@@ -30,9 +30,11 @@ test("map_place is asked one group per distinct path of every turn within the cu
     // A Needs you session's last edit is not in flight; a Bash step names no file.
     session("c", "needs_you", { turns: [turn(null)], last_step: { tool: "Write", detail: "/w/p/stale.rs" } }),
     session("d", "running", { turns: [turn([])], last_step: { tool: "Bash", detail: "ls" } }),
+    // An agent that cd'd into a part's folder: its in-flight edit is still the repository's path.
+    session("e", "running", { cwd: "/w/p/plugins", turns: [turn([])], last_step: { tool: "Edit", detail: "/w/p/plugins/p.rs" } }),
   ];
   assert.deepEqual(placeGroups(sessions, now), {
-    "core/x.rs": ["core/x.rs"], "ui/w.ts": ["ui/w.ts"], "hook/h.rs": ["hook/h.rs"], "server/s.rs": ["server/s.rs"],
+    "core/x.rs": ["core/x.rs"], "ui/w.ts": ["ui/w.ts"], "hook/h.rs": ["hook/h.rs"], "plugins/p.rs": ["plugins/p.rs"], "server/s.rs": ["server/s.rs"],
   });
 });
 

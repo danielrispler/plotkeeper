@@ -13,6 +13,7 @@ const reasons = {
   ".plate-fog": "the mist behind a plate holds no control, and the plate over it takes the pointer",
   ".plate.foot-firm::after": "a footprint's corner brackets lie around the plate's edge and hold no control; the plate and its badge take the pointer",
   ".plate.foot-faint::after": "a footprint's corner brackets lie around the plate's edge and hold no control; the plate and its badge take the pointer",
+  ".tl-play": "Timeline mode's playhead lies over the strip's lanes and holds no control; the turns under it take the pointer",
   ".toasts": "the stack's empty space lets clicks through to the terminal; each toast turns pointer events back on",
 };
 

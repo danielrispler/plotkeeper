@@ -3,6 +3,7 @@
 // answer (`Placement`, a path to the part that owns it) is folded back here per session, Worker and turn.
 
 import { nextNeedsYou } from "./keys.js";
+import { relPath } from "./timeline-model.js";
 import type { Session, Subagent, Turn, TurnFile } from "./types.js";
 
 // The page's 7-day cut, mirroring core's `SINCE_MS` (`core/src/turn_files.rs`): core asks for a turn's files only within it, but keeps
@@ -14,13 +15,13 @@ const inCut = (turn: Pick<Turn, "started_at" | "ended_at">, now: number) => (tur
 
 const editing = ["Edit", "Write", "MultiEdit", "NotebookEdit"];
 
-// The file of a Running session's edit in flight (Edit, Write, MultiEdit, NotebookEdit), from its folder; null otherwise, so the last
-// edit of a session that stopped never counts.
-function inFlight(session: Pick<Session, "state" | "last_step" | "cwd">): string | null {
+// The file of a Running session's edit in flight (Edit, Write, MultiEdit, NotebookEdit), as the map places it (`relPath`); null otherwise,
+// so the last edit of a session that stopped never counts.
+function inFlight(session: Pick<Session, "state" | "last_step" | "cwd" | "project">): string | null {
   const step = session.last_step;
   const path = session.state === "running" && step && editing.includes(step.tool) ? step.detail : null;
   if (!path) return null;
-  return path.startsWith(`${session.cwd}/`) ? path.slice(session.cwd.length + 1) : path;
+  return relPath(path, session) ?? path;
 }
 
 // A session's turns within the cut, with their index in `session.turns`.

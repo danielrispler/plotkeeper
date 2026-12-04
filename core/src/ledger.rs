@@ -58,7 +58,7 @@ pub struct Row {
     pub call: String,
     pub tool: String,
     /// What its adapter takes the call for (#723).
-    pub(crate) kind: ToolKind,
+    pub kind: ToolKind,
     /// The file it works on, as its input names it.
     pub file: Option<String>,
     pub command: Option<String>,
@@ -143,7 +143,7 @@ impl Row {
     }
 
     /// When it happened: its start, else its result, as the hooks are async.
-    pub(crate) fn at(&self) -> Option<u64> {
+    pub fn at(&self) -> Option<u64> {
         self.started_at.or(self.ended_at)
     }
 

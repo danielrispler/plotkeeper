@@ -4,12 +4,13 @@
 // its latest turn's parts with its line on the home part, and the other badges dimmed. The pure rules are `map-live.ts`'s; this file draws
 // them from the sessions the window already has, and `map_place` (the server, `studio-system-map`) says which part owns each path.
 
-import { element, failure, hint, invoke, keyed, newest, patch, pressable, text } from "./dom.js";
-import { currentMap, onCamera, onDraw, registerLayer, revealParts, syncSide } from "./map.js";
+import { element, failure, glyphOnly, hint, invoke, keyed, newest, patch, pressable, text, unseenWords } from "./dom.js";
+import { currentMap, onCamera, onDraw, registerLayer, revealParts, showsNow, syncSide } from "./map.js";
 import { logStop } from "./stop-rules.js";
 import { logo, logoKey } from "./logos.js";
 import { sidebarOrder } from "./projects.js";
 import { type Badge, type BadgeRow, footprint, rollBadge, footprintNote, spotlightView, nowParts, askingOf, notPlacedLine, notPlacedTarget, placeGroups, type Placement, sessionBadges, spotlit, turnLight } from "./map-live.js";
+import type { Mark } from "./timeline-model.js";
 import { stateLabels, type Session, type Subagent, type Turn } from "./types.js";
 
 // What the drawing needs of the window, given by `main.ts`: the sessions, the jump to a session or a Worker's log,
@@ -65,6 +66,9 @@ export function hideAgents(hide: boolean) {
 
 // The shown project's sessions, whose turns are placed: none on a past commit's map.
 const shownSessions = (project: string) => (hidden ? [] : deps.sessions().filter((session) => session.project === project));
+// The sessions the map draws: none in Timeline mode (spec #1085), which shows only its own session's moment, and no badge, chip, footprint
+// or not placed line for it either; their placement is still read, so leaving the mode draws them at once.
+const drawnSessions = (view: View) => (showsNow(view) ? shownSessions(view.project) : []);
 
 // The added hover text of a session's row (#559): "Touched no part in the last 7 days" once the placement says so; null otherwise, and for
 // a session the map does not show.
@@ -87,7 +91,7 @@ function spotOf(view: View, sessions: Session[]): Session | null {
 export function spotlitParts(): string[] {
   const view = currentMap();
   if (!view) return [];
-  const spot = spotOf(view, shownSessions(view.project));
+  const spot = spotOf(view, drawnSessions(view));
   return spot ? nowParts(spot, placed, Date.now()) : [];
 }
 
@@ -287,19 +291,53 @@ export function lightTurn(turn: LitTurn | null, on = true) {
   if (view) paintTurn(view);
 }
 
-// ▶ replay's step (#1026), lit while no turn is hovered: a hover lights over it, and leaving, or a draw that drops the hovered node, gives it back.
-let heldTurn: LitTurn | null = null;
-export function holdTurn(turn: LitTurn | null) {
-  if (turn === heldTurn) return;
-  heldTurn = turn;
-  const view = currentMap();
-  if (view) paintTurn(view);
+function paintTurn(view: View) {
+  const parts = litTurn ? turnLit(litTurn) : [];
+  for (const plate of view.slots.canvas.querySelectorAll<HTMLElement>(".plate[data-id]")) plate.classList.toggle("turn-lit", standsFor(view, plate.dataset.id ?? "").some((part) => parts.includes(part)));
+  paintMoment(view);
 }
 
-function paintTurn(view: View) {
-  const shown = litTurn ?? heldTurn;
-  const parts = shown ? turnLit(shown) : [];
-  for (const plate of view.slots.canvas.querySelectorAll<HTMLElement>(".plate[data-id]")) plate.classList.toggle("turn-lit", standsFor(view, plate.dataset.id ?? "").some((part) => parts.includes(part)));
+// Timeline mode's marks (spec #1085, `timeline.ts`). At a turn, each part it touched lit, with ✓, or ✗ where an edit on it failed. At a
+// step (#1088), its part lit (`moment-now`, ✗ when the step failed), the parts the turn edited before it dashed (`moment-edited`) and those
+// it only read faint (`moment-read`), and each running subagent's name on the part it was in. A closed zone shows its parts' strongest
+// look and all their names. Kept here and painted with every paint, so a map draw keeps them; null when the mode is off.
+let moment: Mark[] | null = null;
+export function markMoment(marks: Mark[] | null) {
+  if (JSON.stringify(marks) === JSON.stringify(moment)) return;
+  moment = marks;
+  const view = currentMap();
+  if (view) paintMoment(view);
+}
+
+// The looks, strongest first: a closed zone whose parts have several shows the first.
+const LOOKS = ["turn", "now", "edited", "read"] as const;
+
+function paintMoment(view: View) {
+  for (const plate of view.slots.canvas.querySelectorAll<HTMLElement>(".plate[data-id]")) {
+    const held = standsFor(view, plate.dataset.id ?? "");
+    const marks = (moment ?? []).filter((mark) => held.includes(mark.part));
+    const look = LOOKS.find((one) => marks.some((mark) => mark.look === one)) ?? null;
+    const failed = marks.some((mark) => mark.failed);
+    plate.classList.toggle("moment-lit", look === "turn");
+    plate.classList.toggle("moment-now", look === "now");
+    plate.classList.toggle("moment-edited", look === "edited");
+    plate.classList.toggle("moment-read", look === "read");
+    plate.classList.toggle("moment-failed", failed);
+    for (const old of plate.querySelectorAll(".moment-mark, .moment-agent")) old.remove();
+    const slot = plate.querySelector(".plate-marks");
+    const agents = marks.flatMap((mark) => mark.agents);
+    if (agents.length) {
+      const chip = keyed(text("span", "", "moment-agent"), `moment-agent ${plate.dataset.id ?? ""}`);
+      chip.append(glyphOnly("● "), unseenWords("Running here: "), agents.join(", "));
+      slot?.append(hint(chip, `Running here at this step: ${agents.join(", ")}`));
+    }
+    // ✓ or ✗ on a turn's parts; at a step, ✗ on its part when it failed.
+    if (look !== "turn" && !(look === "now" && failed)) continue;
+    const mark = text("span", failed ? "✗" : "✓", `moment-mark${failed ? " failed" : ""}`);
+    mark.setAttribute("role", "img");
+    mark.setAttribute("aria-label", look === "now" ? "This step failed here" : failed ? "Failed in this turn" : "Changed in this turn");
+    slot?.append(mark);
+  }
 }
 
 // Pans `turn`'s parts clear of the panel and the sheet, by `revealParts`'s limits; nothing while a brief plays.
@@ -322,7 +360,7 @@ function keepList(view: View, rows: BadgeRow[] | undefined) {
 export function paint() {
   const view = currentMap();
   if (!view) return;
-  const sessions = shownSessions(view.project);
+  const sessions = drawnSessions(view);
   const now = Date.now();
   const { byPart, notPlaced } = sessionBadges(sidebarOrder(sessions), placed, now, (project) => project === view.project);
   const spot = spotOf(view, sessions);

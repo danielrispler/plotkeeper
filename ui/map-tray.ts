@@ -3,7 +3,7 @@
 // to read or open has one row; a row opens the PR's panel (`pr-panel.ts`, spec #957).
 
 import { hint, pressable, text } from "./dom.js";
-import { mapShown, onDraw, syncSide, type MapView } from "./map.js";
+import { mapShown, onDraw, showsNow, syncSide, type MapView } from "./map.js";
 import { briefProblem } from "./map-brief.js";
 import { openPrPanel } from "./pr-panel.js";
 import { watchSeen } from "./seen.js";
@@ -48,7 +48,7 @@ let watching: (() => void)[] = [];
 function paint(view: MapView) {
   watching.forEach((stop) => stop());
   watching = [];
-  const rows = view.scrub ? [] : trayRows(view.state.ready ?? [], briefsWritten());
+  const rows = showsNow(view) ? trayRows(view.state.ready ?? [], briefsWritten()) : [];
   view.slots.tray.replaceChildren(
     ...(rows.length
       ? [

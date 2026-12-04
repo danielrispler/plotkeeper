@@ -228,7 +228,7 @@ export const mapTalksTo = (): Fixture =>
  */
 // The map with two zones: Engine holds Core and Understanding, Terminals the daemon and the Workbench, and a law on one of Shell's links into
 // Engine.
-const zonesFile = () => {
+export const zonesFile = () => {
   const file = JSON.parse(mapFile);
   file.zones = [
     { id: "engine", name: "Engine", caption: "Session state and summaries", purpose: "Turns events into state and writes what you read." },

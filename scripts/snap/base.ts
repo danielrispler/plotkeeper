@@ -126,6 +126,7 @@ export const base = {
   guard_draft: { id: "shell-keeps-order", on: "shell", text: "The shell applies events in the order they were made." },
   turn_file_hunk: null,
   turn_reply: null,
+  session_calls: [],
   turn_summary: null,
   part_lines: [],
   watch: [],

@@ -1,7 +1,7 @@
 // History (#94, spec #90): the view in the terminal column that holds the ended sessions, newest first, with one search box
 // over session name, project and branch. The functions are content functions over the studio state.
 
-import { cut, patch, statusLine, text } from "./dom.js";
+import { cut, glyphOnly, hint, patch, pressable, statusLine, text } from "./dom.js";
 import { deleting, item, row } from "./list.js";
 import { childrenOf, sessionName } from "./list-model.js";
 import { studio } from "./state.js";
@@ -31,6 +31,21 @@ export function matches(session: Searched, query: string): boolean {
 export const historyRows = <T extends Searched & Pick<Session, "state" | "last_event_at">>(sessions: T[], query: string): T[] =>
   endedSessions(sessions).filter((session) => matches(session, query));
 
+let opening: (id: string) => void = () => {};
+/** Sets what ▶ does with its session: `selection.ts` gives it, as History cannot import the selection (a cycle through the panes). */
+export function onPlay(open: (id: string) => void) {
+  opening = open;
+}
+
+/** An ended session's ▶ (#1089): its panel opens in Timeline mode, at the first unseen turn, else the latest. */
+function play(session: Session): HTMLElement {
+  const button = pressable(text("button", "", "play"), null, () => opening(session.id));
+  button.dataset.key = `${session.id} play`;
+  button.setAttribute("aria-label", `Timeline of ${sessionName(session)}`);
+  button.append(glyphOnly("▶"));
+  return hint(button, "Step through this session's turns on the map", "start");
+}
+
 let query = "";
 
 /** Draws History into `box`, patched, so the search box keeps focus across the list's updates. */
@@ -59,7 +74,7 @@ export function drawHistory(box: HTMLElement, sessions: Session[]) {
       const line = row(session, childrenOf(session));
       const detail = [projectName(session), branchOf(session)].filter(Boolean).join(" · ");
       line.append(cut(text("span", detail, "l2")));
-      return item(session.id, 0, null, line, deleting(session));
+      return item(session.id, 0, null, line, deleting(session), session.turns.length ? play(session) : null);
     }),
   ]);
 }

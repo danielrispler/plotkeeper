@@ -127,9 +127,6 @@ export function rowLine(given: { headline: string | null; prompt: string; wake: 
   return { words: asked ? `You: “${asked}”` : "No changes", made: true };
 }
 
-// A replay step (#1026): a group's lead and its whole set of files, as one lit turn.
-export type ReplayStep = { lead: number; lit: Lit };
-
 // `turns`' changed files as one lit turn, each path once (its latest), those `keep` keeps, dated by the last turn, its start and its end,
 // so the 7-day cut reads the last: a running last turn lights them however long ago the first started. What a group, a part row or Show on
 // map lights.
@@ -142,16 +139,6 @@ export function litOf(turns: Lit[], keep: (path: string) => boolean = () => true
 
 // The union of a group's changed files, as one lit turn.
 export const groupLit = (turns: Lit[], group: Group): Lit => litOf([group.lead, ...group.wakes].map((i) => turns[i]).filter((turn): turn is Lit => turn !== undefined));
-
-// ▶ replay's steps (#1019, "▶ replay"): the groups the snapshot shows whose last turn has ended and that changed parts, oldest first, each
-// lighting its whole group. None under 2: one step is Show on map. None on a first open ("Recent"): nothing there is unseen.
-export function replaySteps(turns: (Lit & Pick<Turn, "wake_up">)[], snapshot: Pick<Snapshot, "shown" | "recent">, lit: PartsOf): ReplayStep[] {
-  if (snapshot.recent) return [];
-  const steps = groupsOf(turns, snapshot.shown)
-    .map((group) => ({ lead: group.lead, lit: groupLit(turns, group) }))
-    .filter((step) => step.lit.ended_at !== null && lit(step.lit).length > 0);
-  return steps.length < 2 ? [] : steps;
-}
 
 // The turn card's content (spec #1062, ticket #1068), from the newest turn's summary and the Headline and Body lines read from it. `next`
 // and `did` are null for a summary stored before them (or none): the card then leaves the label out. An empty `next` is "asks nothing".

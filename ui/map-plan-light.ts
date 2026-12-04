@@ -6,7 +6,7 @@
 // parts; a press on a planned part goes to the next step that touches it, else the first. A playing PR brief or a past commit shows none.
 
 import { text } from "./dom.js";
-import { currentMap, onDraw, onLinks, onPlateClick, onZoneClick, type MapView } from "./map.js";
+import { currentMap, onDraw, onLinks, onPlateClick, onZoneClick, showsNow, type MapView } from "./map.js";
 import { standsFor } from "./map-agents.js";
 import { studio } from "./state.js";
 
@@ -14,10 +14,11 @@ import { studio } from "./state.js";
 type PlanLightDeps = { briefOpen: () => boolean; goTo: (step: number) => void };
 let deps: PlanLightDeps = { briefOpen: () => false, goTo: () => {} };
 
-// The plan the map shown lights: the plan view's, when it is of this project, the map shows now and no brief plays.
+// The plan the map shown lights: the plan view's, when it is of this project, the map shows now (no past commit, no Timeline mode) and no
+// brief plays.
 const planOn = (view: MapView) => {
   const plan = studio.plan;
-  return plan && plan.project === view.project && !view.scrub && !deps.briefOpen() ? plan : null;
+  return plan && plan.project === view.project && showsNow(view) && !deps.briefOpen() ? plan : null;
 };
 type Plan = NonNullable<ReturnType<typeof planOn>>;
 
