@@ -1271,28 +1271,26 @@ body.panel-open .map-empty { inset-inline-start: calc(var(--inset) + var(--panel
 .map-drafting .zone-head .plate-state { flex: none; font-size: var(--size-xs); color: var(--faint); }
 .map-drafting .zone-head:is(.flagged, .writer-failed, .reviewer-failed) .plate-state { color: var(--fg); font-weight: 600; }
 .map-drafting .zone-frame:has(.zone-head.flagged) { box-shadow: inset 0 0 0 var(--link-width) var(--muted); }
-/* The Map draft's panel wears the PR panel's head, sections and rows; a segment a part says how far the draft is, and the rows open their editors. */
+/* The Map draft's panel wears the PR panel's head, sections and rows; one bar says how far the draft is, and the rows open their editors. */
 .map-drafting-panel .pr-head { padding-inline-end: 0; }
-.map-drafting-eta::before { content: "·"; margin-inline-end: var(--sp-4); }
 /* The step line, its own line under the progress: what runs now and for how long, or what Write waits for. */
 .map-drafting-step { flex: 1 1 100%; color: var(--fg); }
-.map-drafting-bar { display: flex; gap: var(--sp-2); }
-.map-drafting-seg { position: relative; flex: 1; block-size: var(--sp-2); border-radius: var(--radius-pane); background: var(--selected); transition: background var(--motion); }
-.map-drafting-seg:is(.st-writing, .st-redrafting) { background: linear-gradient(90deg, var(--selected), var(--muted), var(--selected)) 0 0 / 200% 100%; animation: seg-shimmer 1.6s linear infinite; }
-.map-drafting-seg.st-checked { background: var(--fg); }
-.map-drafting-seg:is(.st-flagged, .st-writer-failed, .st-reviewer-failed) { background: var(--needs-you); }
-/* A part being written or checked fills its segment slowly toward nine tenths, an estimate that never stops short of moving, so a long
-   run does not look stuck; it fills from empty again when the part's stage changes, as the animation's name does. */
-.map-drafting-seg:is(.st-writing, .st-redrafting, .st-checking)::before { content: ""; position: absolute; inset: 0; border-radius: inherit; transform-origin: left; transform: scaleX(.9);
-  background: var(--muted); animation: seg-creep-write 40s cubic-bezier(.15, .7, .3, 1) both; }
-.map-drafting-seg.st-checking::before { background: var(--fg); opacity: .55; animation-name: seg-creep-check; animation-duration: 30s; }
-@keyframes seg-creep-write { from { transform: scaleX(0); } }
-@keyframes seg-creep-check { from { transform: scaleX(0); } }
-@keyframes seg-shimmer { to { background-position: -200% 0; } }
+/* The draft's one bar (#1097): a thin track filled by a native progress bar, the phase line and the time left under it. Its fill glides
+   between the half-second ticks; under reduced motion it steps. */
+.map-drafting-meter { display: flex; flex-direction: column; gap: var(--sp-3); }
+.map-drafting-bar { appearance: none; border: 0 solid; overflow: clip; inline-size: 100%; block-size: var(--sp-2); border-radius: var(--radius-pane); background: var(--selected); }
+.map-drafting-bar::-webkit-progress-bar { background: transparent; }
+.map-drafting-bar::-webkit-progress-value { background: var(--fg); border-radius: var(--radius-pane); transition: inline-size .5s linear; }
+.map-drafting-bar::-moz-progress-bar { background: var(--fg); border-radius: var(--radius-pane); }
+@media (prefers-reduced-motion: reduce) { .map-drafting-bar::-webkit-progress-value { transition: none; } }
+.map-drafting-meter-row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: var(--sp-2) var(--sp-5); font-size: var(--size-xs); color: var(--muted); }
+.map-drafting-phases { display: flex; flex-wrap: wrap; gap: var(--sp-5); margin: 0; padding: 0; list-style: none; }
+.map-drafting-phases .done { color: var(--fg); opacity: .6; }
+.map-drafting-phases .now { color: var(--fg); font-weight: 600; }
+.map-drafting-time { font-variant-numeric: tabular-nums; }
 .map-drafting-failed .run-cost { flex-basis: 100%; }
 .map-drafting-failed { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: var(--sp-3); padding: var(--sp-3) var(--sp-4); border-radius: var(--radius-small); background: var(--needs-you-bg); }
 .map-drafting-part { display: flex; flex-direction: column; }
-@media (prefers-reduced-motion: reduce) { .map-drafting-seg, .map-drafting-seg::before { animation: none; } .map-drafting-seg::before { transform: scaleX(.5); } }
 /* A part opens and closes from its header, its marker right before its name (the accordion guide). */
 .map-drafting-head { list-style: none; display: grid; grid-template-columns: var(--sp-6) minmax(0, 1fr); column-gap: var(--sp-3); padding: var(--sp-3) var(--sp-4);
                      border-radius: var(--radius-small); cursor: pointer; touch-action: manipulation; }
