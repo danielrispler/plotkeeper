@@ -161,9 +161,9 @@ function redrawBar(box: HTMLElement) {
   if (shown) drawEdits(box, shown.state, shown.done);
 }
 
-// A press of the bar in `box`: `run` on the project it shows now, one press at a time; the map is read again once it is over.
-function pressBar(box: HTMLElement, which: NonNullable<Press["busy"]>, run: (project: string) => Promise<unknown>) {
-  const shown = shownBars.get(box);
+// A press of the bar in `box`, which showed `shown` when pressed: `run` on its project, one press at a time; the map is read again once it
+// is over.
+function pressBar(box: HTMLElement, shown: Shown | undefined, which: NonNullable<Press["busy"]>, run: (project: string) => Promise<unknown>) {
   if (press?.busy || !shown) return;
   const { project } = shown.state;
   const now: Press = { project, busy: which, note: null };
@@ -200,7 +200,7 @@ export function drawEdits(box: HTMLElement, state: MapState | null, done: (proje
   box.hidden = false;
   box.setAttribute("aria-busy", String(busy !== null));
   const waiting = busy ? "Wait until the press on its way is done" : null;
-  const go = (which: NonNullable<Press["busy"]>, run: (project: string) => Promise<unknown>) => pressBar(box, which, run);
+  const go = (which: NonNullable<Press["busy"]>, run: (project: string) => Promise<unknown>) => pressBar(box, shownBars.get(box), which, run);
   // Written to the checkout and not committed, the file's Commit map leads; written, Write to checkout has nothing left to do. With no edit
   // left, only Discard of the notes is.
   const uncommitted = Boolean(edits.written && !edits.committed);
@@ -216,9 +216,10 @@ export function drawEdits(box: HTMLElement, state: MapState | null, done: (proje
   availability(write, "Write system-map.json into your checkout, uncommitted; these edits stay shown here until the default branch holds them", waiting);
   const commit = commitButton(busy === "commit", waiting, () => go("commit", (project) => invoke("map_git_commit", { project })));
   const discard = pressable(text("button", "Discard", "btn small"), null, async () => {
-    const now = shownBars.get(box)?.edits;
-    if (isUnavailable(discard) || !now) return;
-    if (await confirmed(discardAsk(now))) go("discard", (project) => invoke("map_edits_discard", { project }));
+    // What the bar shows at the press, before the ask: it may show another project once the ask is answered.
+    const pressed = shownBars.get(box);
+    if (isUnavailable(discard) || !pressed) return;
+    if (await confirmed(discardAsk(pressed.edits))) pressBar(box, pressed, "discard", (project) => invoke("map_edits_discard", { project }));
   });
   discard.dataset.key = "edits discard";
   availability(discard, edits.count ? "Delete these edits; the map goes back to the default branch's" : "Clear these notes", waiting);

@@ -561,6 +561,70 @@ fn a_kept_text_recorded_as_a_pass_takes_the_pass_back_when_it_is_undone_or_disca
 }
 
 #[test]
+fn undo_of_a_plain_edit_equal_to_a_kept_text_leaves_the_kept_texts_pass() {
+    let bench = default_bench();
+    let main = studio_workbench::main_checkout(&bench.main).unwrap();
+    write(&bench.main, "b/y.ts", "export const y = 2;\n");
+    git(&bench.main, &["commit", "-qam", "b changes"]);
+    let drifted = || {
+        let mut cache = studio_server::map_drift::Cache::default();
+        (studio_server::map_drift::drifted(&bench.main, &main, MAP, &mut cache).into_iter())
+            .map(|part| part.id)
+            .collect::<Vec<_>>()
+    };
+    let tip = git(&bench.main, &["rev-parse", "HEAD"]);
+    let text = json!({ "kind": "set-text", "part": "b", "purpose": "B does its job, again." });
+    let kept: studio_server::map_scan::Edit = serde_json::from_value(text.clone()).unwrap();
+    studio_server::map_edits::map_edit_passed(bench.project(), kept, &tip).unwrap();
+    // The same text again, by hand, then its Undo: the Keep's edit stands, and so does its pass.
+    bench.edit(text).unwrap();
+    bench.undo().unwrap();
+    assert_eq!(drifted(), Vec::<String>::new());
+    // Undo of the Keep's own edit takes its pass back.
+    bench.undo().unwrap();
+    assert_eq!(drifted(), ["b"]);
+}
+
+#[test]
+fn a_kept_text_the_default_branch_comes_to_hold_keeps_its_pass_through_a_later_discard() {
+    let bench = checkout_bench();
+    let main = studio_workbench::main_checkout(&bench.main).unwrap();
+    let drifted = || {
+        let shown = bench.state()["source"].as_str().unwrap().to_string();
+        let mut cache = studio_server::map_drift::Cache::default();
+        (studio_server::map_drift::drifted(&bench.main, &main, &shown, &mut cache).into_iter())
+            .map(|part| part.id)
+            .collect::<Vec<_>>()
+    };
+    // A checkout map's edit reshapes b, which marks it; the map is then committed on the default branch.
+    bench
+        .edit(json!({ "kind": "home", "files": ["d/w.ts"], "part": "b" }))
+        .unwrap();
+    git(&bench.main, &["add", "-A"]);
+    git(&bench.main, &["commit", "-qm", "map"]);
+    assert_eq!(drifted(), ["b"]);
+    // Update map's Keep of b's text passes it.
+    let tip = git(&bench.main, &["rev-parse", "HEAD"]);
+    let kept = studio_server::map_scan::Edit::SetText {
+        part: "b".into(),
+        name: None,
+        caption: None,
+        purpose: Some("B does its job, again.".into()),
+    };
+    studio_server::map_edits::map_edit_passed(bench.project(), kept, &tip).unwrap();
+    assert_eq!(drifted(), Vec::<String>::new());
+    // The default branch comes to hold the kept text; an edit made before the next read finds it there, and its Discard leaves the pass.
+    let shown = bench.state()["source"].as_str().unwrap().to_string();
+    write(&bench.main, "system-map.json", &shown);
+    git(&bench.main, &["commit", "-qam", "b's text"]);
+    bench
+        .edit(json!({ "kind": "rename", "part": "c", "name": "Cee" }))
+        .unwrap();
+    bench.call("map_edits_discard", json!({})).unwrap();
+    assert_eq!(drifted(), Vec::<String>::new());
+}
+
+#[test]
 fn write_to_checkout_writes_the_edited_map_as_a_one_line_diff_and_keeps_the_edits_drawn_until_the_default_branch_holds_them()
  {
     let bench = default_bench();
@@ -701,6 +765,25 @@ fn a_moved_default_branch_replays_the_pending_edits_and_drops_one_that_no_longer
     );
     bench.call("map_edits_discard", json!({})).unwrap();
     assert_eq!(bench.state()["edits"], Value::Null);
+
+    // Every edit dropped as the default branch's map moved: the bar keeps their notes, with no edit left.
+    let bench = default_bench();
+    bench
+        .edit(json!({ "kind": "set-text", "part": "c", "caption": "Holds one and two" }))
+        .unwrap();
+    let mut without_c: Value = serde_json::from_str(MAP).unwrap();
+    without_c["parts"].as_array_mut().unwrap().remove(2);
+    without_c["parts"][1]["paths"] = json!(["b/", "c/"]);
+    write(
+        &bench.main,
+        "system-map.json",
+        &serde_json::to_string_pretty(&without_c).unwrap(),
+    );
+    git(&bench.main, &["commit", "-qam", "merge c into b"]);
+    assert_eq!(
+        bench.state()["edits"],
+        json!({ "count": 0, "notes": ["The text of c no longer applies: no part c"], "pr": null, "written": false, "committed": false })
+    );
 
     // A default branch whose map came to hold the pending edits another way, beside a change of its own: the edits go.
     let bench = default_bench();
