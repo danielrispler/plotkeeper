@@ -37,6 +37,25 @@ export function relPath(file: string | null, where: Where): string | null {
   return file.startsWith("/") ? null : file;
 }
 
+/** How soon a draw asks again for what may have changed or failed: a live session's ledger, a failed call's output whose ask failed. */
+export const AGAIN_MS = 3_000;
+
+/** What the mode last read of a session's ledger: the key it was read under (`ledgerAsk`), when, and whether that ask failed. */
+export type LedgerRead = { key: string; at: number; failed: boolean };
+
+/**
+ * Whether a draw asks for the session's ledger (`session_calls`) again, and under which key; null while the last read holds. Asked as turns
+ * come or end, and, while a turn or a subagent still runs or after a failed ask, `AGAIN_MS` after the last ask: the session's own updates
+ * draw the panel, so a running turn's calls come in as it goes, with no timer of the mode's own.
+ */
+export function ledgerAsk(session: { turns: Pick<Turn, "ended_at">[]; agents: Pick<Subagent, "ended_at">[] }, last: LedgerRead | undefined, now: number): string | null {
+  // A subagent that ends after the last turn ended changes the key, so its last calls are read.
+  const ends = session.agents.filter((agent) => agent.ended_at !== null).length;
+  const key = `${session.turns.length} ${session.turns.at(-1)?.ended_at ?? "live"} ${ends}/${session.agents.length}`;
+  const live = session.turns.at(-1)?.ended_at === null || session.agents.some((agent) => agent.ended_at === null);
+  return last?.key !== key || ((live || last.failed) && now - last.at >= AGAIN_MS) ? key : null;
+}
+
 /** Turn `turn`'s calls in time order: its own agent's and its subagents' (a subagent's calls carry the turn that spawned it). */
 export const callsOf = (calls: SessionCall[], turn: number): SessionCall[] => calls.filter((call) => call.turn === turn).sort((a, b) => a.at - b.at);
 
@@ -227,7 +246,8 @@ export function stepsOf(calls: SessionCall[], where: Where, placed: Record<strin
   const groups = new Map<string, SessionCall[]>();
   for (const call of calls) {
     const path = relPath(call.file, where);
-    const group = call.file ? ((path === null ? undefined : placed[path]?.[0]) ?? OUTSIDE) : call.failed ? `${FAILED}${call.call}` : COMMANDS;
+    // A call id is its agent's: Agy numbers calls per agent, so two agents' ids can be the same.
+    const group = call.file ? ((path === null ? undefined : placed[path]?.[0]) ?? OUTSIDE) : call.failed ? `${FAILED}${call.agent ?? ""} ${call.call}` : COMMANDS;
     groups.set(group, [...(groups.get(group) ?? []), call]);
   }
   return [...groups].map(([group, list]) => {

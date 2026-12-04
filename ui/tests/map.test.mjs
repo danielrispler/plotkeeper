@@ -859,7 +859,7 @@ test("a click closes the open panel unless it lands in the panel or in what work
     ["a drag of the empty map, which pans it", story("s1"), 5, [], false],
     ["a drag of a part", story("s1"), 40, [], false],
     ["a press on a session badge, which opens its list", story("s1"), 0, [".session-badge"], false],
-    ...["#map-panel", "#map-side", "#map-tray", "#map-brief", "#map-pre-flight", "#map-micro-world", "#map-patch-review", ".toasts", ".list", "#hints", "[popover]", "dialog", "header"]
+    ...["#map-panel", "#map-side", "#map-tray", "#map-brief", "#map-pre-flight", "#map-micro-world", "#map-patch-review", "#map-timeline", "#map-timeline-banner", ".toasts", ".list", "#hints", "[popover]", "dialog", "header"]
       .map((kept) => /** @type {[string, any, number, string[], boolean]} */ ([`a click in ${kept}`, story("s1"), 0, [kept], false])),
   ];
   for (const [name, panel, moved, inside, closes] of rows) assert.equal(press(panel, moved, ...inside), closes, name);

@@ -737,33 +737,51 @@ export const mapPanelHistory = (): Fixture =>
   realPointer: true,
   budget: 8000,
 });
+// History with a third ended session, e3, which has a turn as e1 does.
+const raceSessions = [...historySessions, { ...historySessions.find((s) => s.id === "e1"), id: "e3", prompt_name: "Map view tray, #320", last_event_at: Date.now() - 4 * 86400e3 } as Session];
 /**
  * An ended session's row in History has a ▶ (#1089); a row with no turn has none. Pressing e1's opens the map with its panel in
- * Timeline mode, at its latest turn (the read point is past none), and not its story's card.
+ * Timeline mode, at its latest turn (the read point is past none), and not its story's card. Two ▶ in quick succession (#1085's review):
+ * ▶ on e1, then, before its selection lands, History again and ▶ on e3; e1's selection lands first and leaves e3's ask alone, so e3 opens
+ * in the mode.
  */
 export const mapPanelHistoryTimeline = (): Fixture =>
   mapPanel(`
       document.querySelector("#history-link .history-link").click();
       await wait(300);
       const plays = [...panel.querySelectorAll(".history .item")].filter((item) => item.querySelector(".play")).map((item) => item.dataset.key);
-      if (plays.join() !== "e1") log("snap:fail the rows with a ▶: " + plays.join("|"));
+      if (plays.join() !== "e1,e3") log("snap:fail the rows with a ▶: " + plays.join("|"));
       checkAll("with ▶ in History");
       const play = panel.querySelector('.history .item[data-key="e1"] .play');
       if (!play?.checkVisibility()) return log("snap:fail no ▶ on the ended session's row");
       play.click();
-      await wait(500);
+      await wait(800);
       if (!document.body.classList.contains("timeline-on")) log("snap:fail ▶ did not turn Timeline mode on");
       const where = document.querySelector("#session-panel .tl-where")?.textContent ?? "";
       if (!where.startsWith("Turn 1 of 1")) log("snap:fail the card says " + JSON.stringify(where));
       if (document.querySelector("#session-panel .since-turns, #session-panel .session-card")) log("snap:fail the story's card shows");
       if (!document.getElementById("map-timeline")?.checkVisibility()) log("snap:fail no strip");
+      document.querySelector("#map-timeline-banner .tl-exit").click();
+      await wait(200);
+      const history = async () => {
+        document.querySelector("#history-link .history-link").click();
+        await wait(100);
+      };
+      await history();
+      panel.querySelector('.history .item[data-key="e1"] .play').click();
+      await history();
+      panel.querySelector('.history .item[data-key="e3"] .play').click();
+      await wait(1200);
+      if (document.querySelector("#session-panel")?.dataset.key !== "session-panel e3") log("snap:fail the panel shows " + document.querySelector("#session-panel")?.dataset.key);
+      if (!document.body.classList.contains("timeline-on")) log("snap:fail the second ▶ did not open its session in Timeline mode");
       document.activeElement?.blur();
       await wait(200);
       log("panel ok");`, {
-  sessions: historySessions,
-  select: { __by: "id", values: Object.fromEntries(historySessions.map((s) => [s.id, { session: s, agent: null }])) },
+  sessions: raceSessions,
+  // e1's selection lands after 300 ms, e3's after 700: a press on e3 within 300 ms of e1's lands last.
+  select: { __by: "id", values: Object.fromEntries(raceSessions.map((s) => [s.id, { __delay: s.id === "e3" ? 700 : 300, value: { session: s, agent: null } }])) } as never,
   realPointer: true,
-  budget: 8000,
+  budget: 12000,
 });
 /** Settings in the left panel from the top bar's gear, holding the writer section (#387); the gear again closes it. */
 export const mapPanelSettings = (): Fixture =>
@@ -1921,6 +1939,9 @@ export const panelTimelineFailedStep = (): Fixture =>
       panelNow().querySelector('.tl-step[aria-current="step"]').click();
       await wait(150);
       if (!fold()?.open) log("snap:fail the kept output folded on a redraw");
+      // The steps and the fold keep their own keys, which their hints and the patch go by, never a bare part id or call.
+      const keys = [...panelNow().querySelectorAll(".tl-step, .tl-out-full")].map((node) => node.dataset.key);
+      if (keys.some((key) => !/^tl-(step|out-full) /.test(key))) log("snap:fail a step or fold lost its key: " + keys.join("|"));
       checkAll("with a failed step's output open");
       await key("ArrowRight");
       await key("ArrowRight");
@@ -1992,7 +2013,7 @@ const answering = `
 /**
  * A live session (spec #1085, story 37): its last turn runs. The mode opens there, at Core's step, the turn's one read so far. Its ledger
  * grows as the session goes on (a subagent read Window before it, and Core was edited): a later update of the session reads the ledger
- * again, Window's step comes first, and the mode stays at Core's. While the turn runs its reply is empty; once a new turn starts, the turn
+ * again, Window's step comes first once Window's slow placement lands, and the mode stays at Core's throughout. While the turn runs its reply is empty; once a new turn starts, the turn
  * that ended shows the reply it now has.
  */
 export const panelTimelineLive = (): Fixture => {
@@ -2001,7 +2022,7 @@ export const panelTimelineLive = (): Fixture => {
   const tree = "/w/plotkeeper/.claude/worktrees/p1";
   const at = (minutes: number) => Date.now() - minutes * panelMin;
   const read = { call: "l1", tool: "Read", kind: "Other" as const, file: `${tree}/core/lib.rs`, command: null, turn: 8, agent: null, at: at(4), duration_ms: 300, failed: false };
-  const more = [read, { ...read, call: "l0", file: `${tree}/ui/map.ts`, agent: "w9", at: at(5) }, { ...read, call: "l2", tool: "Edit", kind: "Edit" as const, at: at(3) }];
+  const more = [read, { ...read, call: "l0", file: `${tree}/ui/timeline.ts`, agent: "w9", at: at(5) }, { ...read, call: "l2", tool: "Edit", kind: "Edit" as const, at: at(3) }];
   const next = { ...live, turns: [...turns.map((t, i) => (i === 8 ? { ...t, ended_at: at(2) } : t)), { ...turns[8], id: "pt1", prompt: "Now the docs", started_at: at(1), ended_at: null }] };
   return panelTimeline(live, `
       const reply = () => panelNow().querySelector(".tl-said-text")?.textContent ?? "";
@@ -2012,9 +2033,13 @@ export const panelTimelineLive = (): Fixture => {
       if (current() !== "Core") log("snap:fail → went to " + current());
       ledger = ${JSON.stringify(more)};
       await wait(3100);
+      // The subagent's new path's placement is slow: until it lands, the step stays where it was.
+      slowPlace = true;
       __snapEmit("selected", { session: ${JSON.stringify(live)}, agent: null });
-      for (let i = 0; i < 20 && steps().length < 2; i++) await wait(50);
-      if (steps().join("/") !== "Window | read 1 · ui/map.ts/Core | read 1, edited 1 · core/lib.rs") log("snap:fail the ledger was not read again: " + steps().join("/"));
+      await wait(150);
+      if (current() !== "Core") log("snap:fail the step went while the placement came: " + current() + " " + steps().join("/"));
+      for (let i = 0; i < 30 && !steps()[0]?.startsWith("Window"); i++) await wait(50);
+      if (steps().join("/") !== "Window | read 1 · ui/timeline.ts/Core | read 1, edited 1 · core/lib.rs") log("snap:fail the ledger was not read again: " + steps().join("/"));
       if (current() !== "Core" || bannerWhere() !== "Turn 9 of 9 · step 2 of 2") log("snap:fail the step became another: " + current() + " / " + bannerWhere());
       said = "Fixed the parser test.";
       __snapEmit("selected", { session: ${JSON.stringify(next)}, agent: null });
@@ -2023,6 +2048,14 @@ export const panelTimelineLive = (): Fixture => {
       if (reply() !== "Fixed the parser test.") log("snap:fail the ended turn's reply: " + JSON.stringify(reply()));`, { budget: 15000 }, `
       let ledger = ${JSON.stringify([read])};
       let said = "";
+      let slowPlace = false;
+      const stubbed = window.fetch;
+      window.fetch = async (url, init) => {
+        if (!slowPlace || !String(url).endsWith("/api/map_place")) return stubbed(url, init);
+        await wait(500);
+        const placed = await (await stubbed(url, init)).json();
+        return { ok: true, status: 200, json: async () => ({ ...placed, "ui/timeline.ts": ["window"] }) };
+      };
       const answer = (command, args) => (command === "session_calls" ? ledger : command === "turn_reply" && args?.index === 8 ? said : undefined);
       ${answering}`);
 };

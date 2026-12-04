@@ -6,7 +6,7 @@ import { rewatch } from "./answer.js";
 import { forgetMode } from "./banner.js";
 import { forgetPanel } from "./session-panel.js";
 import { onPlay } from "./history.js";
-import { wantTimeline } from "./timeline.js";
+import { unwantTimeline, wantTimeline } from "./timeline.js";
 import { failure, invoke } from "./dom.js";
 import { openMap, shownProject } from "./map.js";
 import { pressRow, selectedView } from "./map-model.js";
@@ -78,7 +78,7 @@ export function pressSession(id: string, agent: string | null = null) {
 // History's ▶ (#1089): selects the session, and its panel's first draw enters Timeline mode.
 onPlay((id) => {
   wantTimeline(id);
-  void select(id).finally(() => wantTimeline(null));
+  void select(id).finally(() => unwantTimeline(id));
 });
 
 /**

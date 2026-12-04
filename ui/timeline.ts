@@ -17,7 +17,7 @@ import { markMoment } from "./map-agents.js";
 import { recheckSeen } from "./seen.js";
 import { cameBack } from "./session-panel-model.js";
 import type { PanelInput } from "./session-panel.js";
-import { callsOf, cleanReply, commandLabel, entryTurn, pushed, relPath, stepMarks, stepsCount, stepsOf, stripOf, turnMarks, turnTitle, type Mark, type Push, type TurnStep } from "./timeline-model.js";
+import { AGAIN_MS, callsOf, cleanReply, commandLabel, entryTurn, ledgerAsk, pushed, relPath, stepMarks, stepsCount, stepsOf, stripOf, turnMarks, turnTitle, type LedgerRead, type Mark, type Push, type TurnStep } from "./timeline-model.js";
 import type { CheckOutput, Session, SessionCall } from "./types.js";
 import { plural, withoutAgentSays } from "./words.js";
 
@@ -33,9 +33,13 @@ export const timelineOn = (session?: string): boolean => on !== null && (session
 
 // History's ▶ (#1089): the session whose next panel draw enters the mode, as the selection it asks for makes that draw.
 let wanted: string | null = null;
-/** Asks for Timeline mode on the next draw of `session`'s panel, or for none (null). */
-export function wantTimeline(session: string | null) {
+/** Asks for Timeline mode on the next draw of `session`'s panel. */
+export function wantTimeline(session: string) {
   wanted = session;
+}
+/** Drops `session`'s ask, once its selection is done; a later ▶'s ask for another session stays. */
+export function unwantTimeline(session: string) {
+  if (wanted === session) wanted = null;
 }
 
 /** Called by the panel's draw: enters the mode, with no redraw (the draw in hand shows it), when History's ▶ asked for this session. */
@@ -164,20 +168,13 @@ function onWheel(event: WheelEvent) {
 
 // ---- What the mode reads: the session's ledger calls and where the map places their files
 
-// How soon a draw asks again for what may have changed or failed: a live session's ledger, a failed call's output whose ask failed.
-const AGAIN_MS = 3_000;
-
-// Each session's calls (`session_calls`) as last read (`at`), the turns they were read for, and whether that ask failed. Asked again as turns
-// come or end, and, while a turn or a subagent still runs or after a failed ask, by a draw `AGAIN_MS` after the last ask: the session's own
-// updates redraw the panel, so a running turn's calls come in as it goes, with no timer of the mode's own.
-const ledgers = new Map<string, { key: string; calls: SessionCall[]; at: number; failed: boolean }>();
+// Each session's calls (`session_calls`) as last read, asked again by `ledgerAsk`'s rule.
+const ledgers = new Map<string, LedgerRead & { calls: SessionCall[] }>();
 const asking = new Set<string>();
 function ledgerOf(session: Session): SessionCall[] {
-  const key = `${session.turns.length} ${session.turns.at(-1)?.ended_at ?? "live"}`;
   const got = ledgers.get(session.id);
-  const live = session.turns.at(-1)?.ended_at === null || session.agents.some((agent) => agent.ended_at === null);
-  const stale = got?.key !== key || ((live || got.failed) && Date.now() - got.at >= AGAIN_MS);
-  if (stale && !asking.has(session.id)) {
+  const key = ledgerAsk(session, got, Date.now());
+  if (key !== null && !asking.has(session.id)) {
     asking.add(session.id);
     invoke("session_calls", { id: session.id })
       .then(
@@ -196,8 +193,10 @@ function ledgerOf(session: Session): SessionCall[] {
 }
 
 // Where the map places the mode's session's paths: every turn's changed files and every call's file, whatever their age, since the map's own
-// placement asks only about the last 7 days' changed files. Asked when the paths change.
-let placed: { key: string; found: Record<string, string[]> } = { key: "", found: {} };
+// placement asks only about the last 7 days' changed files. Asked when the paths change; until the new answer lands, the last one of the
+// project stands, since its answers are per path, so a new path never sends the paths placed before off the map (and the current step with
+// them).
+let placed: { key: string; project: string; found: Record<string, string[]> } = { key: "", project: "", found: {} };
 let placing = "";
 function placementOf(session: Session, calls: SessionCall[]): Record<string, string[]> {
   const project = currentMap()?.project;
@@ -214,7 +213,7 @@ function placementOf(session: Session, calls: SessionCall[]): Record<string, str
     invoke("map_place", { project, groups: Object.fromEntries([...paths].map((path) => [path, [path]])) })
       .then((found) => {
         if (placing !== key) return;
-        placed = { key, found };
+        placed = { key, project, found };
         input?.redraw();
       })
       .catch((e: unknown) => {
@@ -223,7 +222,7 @@ function placementOf(session: Session, calls: SessionCall[]): Record<string, str
         if (placing === key) placing = "";
       });
   }
-  return placed.key === key ? placed.found : {};
+  return placed.project === project ? placed.found : {};
 }
 
 // Turn `index`'s steps by map part, from the session's ledger and its placement as read so far.
@@ -465,12 +464,13 @@ function stepItem(given: PanelInput, index: number, step: TurnStep, k: number): 
     if (!on || !button.dataset.step) return;
     const at = Number(button.dataset.step);
     if (on.step !== at) return go(on.turn, at);
-    const key = `${on.session} ${on.turn} ${button.dataset.key}`;
+    const key = `${on.session} ${on.turn} ${button.dataset.group}`;
     if (!openSteps.delete(key)) openSteps.add(key);
     input?.redraw();
   }), `tl-step ${session.id} ${index} ${step.key}`);
   button.dataset.step = String(k);
-  button.dataset.key = step.key;
+  // The step's group, beside the key `keyed` gave the button, which its hint and the patch go by.
+  button.dataset.group = step.key;
   button.setAttribute("aria-expanded", String(open));
   if (current) button.setAttribute("aria-current", "step");
   const title = text("span", step.title, "tl-step-title");
@@ -523,11 +523,11 @@ function outputBox(session: string, call: SessionCall): HTMLElement {
     if (lines.length > 2) {
       const fold = keyed(document.createElement("details"), `tl-out-full ${key}`);
       fold.className = "tl-out-full";
-      fold.dataset.key = key;
+      fold.dataset.out = key;
       fold.open = openOutputs.has(key);
       // The listener of the first draw stays with the node a draw keeps: it reads the key from the node.
       fold.addEventListener("toggle", () => {
-        const at = fold.dataset.key ?? "";
+        const at = fold.dataset.out ?? "";
         if (fold.open) openOutputs.add(at);
         else openOutputs.delete(at);
       });

@@ -663,10 +663,11 @@ export const pressRow = (panel: PanelContent | null, session: string): PanelCont
 /** How far, in screen pixels, a press may move and still be a click (#445, tldraw's threshold): further, it is a drag. */
 export const clickSlop = 4;
 /**
- * What a press may land in without closing the open panel: the panel, the side area and the layers over the map, the list, hints and
- * popovers, dialogs, the top bar, and a session badge, whose press opens its list beside the story (spec #1035).
+ * What a press may land in without closing the open panel: the panel, the side area and the layers over the map, Timeline mode's strip and
+ * banner (spec #1085), the list, hints and popovers, dialogs, the top bar, and a session badge, whose press opens its list beside the story
+ * (spec #1035).
  */
-const keepsPanel = ["#map-panel", "#map-side", "#map-tray", "#map-brief", "#map-pre-flight", "#map-micro-world", "#map-patch-review", ".toasts", ".list", "#hints", "[popover]", "dialog", "header", ".session-badge"];
+const keepsPanel = ["#map-panel", "#map-side", "#map-tray", "#map-brief", "#map-pre-flight", "#map-micro-world", "#map-patch-review", "#map-timeline", "#map-timeline-banner", ".toasts", ".list", "#hints", "[popover]", "dialog", "header", ".session-badge"];
 /**
  * A click anywhere closes the open panel, as the part sheet closes (spec #1035), unless it landed in one of `keepsPanel` (`within(selector)`
  * says whether it did); a press that `moved` past `clickSlop` is a drag, a pan of the map or a part moved, and keeps it.

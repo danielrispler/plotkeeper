@@ -3,7 +3,7 @@
 // Run: `npm test`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { callsOf, cleanReply, commandLabel, entryTurn, stepMarks, stepsCount, stepsOf, gapLabel, pushed, relPath, stripOf, turnMarks, turnTitle } from "../../dist/timeline-model.js";
+import { callsOf, cleanReply, commandLabel, entryTurn, ledgerAsk, stepMarks, stepsCount, stepsOf, gapLabel, pushed, relPath, stripOf, turnMarks, turnTitle } from "../../dist/timeline-model.js";
 
 /** @param {any[][]} table */
 const rows = (table) => table;
@@ -48,6 +48,25 @@ test("a call's file as the map places it: relative to a worktree's root, else th
     ["a folder that only starts like the project", "/w/repository/a.ts", null],
     ["no file", null, null],
   ])) assert.equal(relPath(file, at), want, name);
+});
+
+test("the ledger is asked again as turns come or end, as subagents end, and while something runs or after a failed ask, 3 s after the last", () => {
+  const ended = (at) => ({ ended_at: at });
+  const sub = (end) => ({ ended_at: end });
+  const at0 = 10_000;
+  // The session as last read: 2 turns, the last ended at 500, one subagent still running.
+  const before = { turns: [ended(100), ended(500)], agents: [sub(null)] };
+  const read = (failed = false) => ({ key: /** @type {string} */ (ledgerAsk(before, undefined, at0)), at: at0, failed });
+  for (const [name, session, last, now, asks] of rows([
+    ["never read: asked", before, undefined, at0, true],
+    ["a subagent still runs, 1 s on: the last read holds", before, read(), at0 + 1000, false],
+    ["a subagent still runs, 3 s on: asked", before, read(), at0 + 3000, true],
+    ["the subagent ended since, 1 s on: asked for its last calls", { ...before, agents: [sub(at0 + 500)] }, read(), at0 + 1000, true],
+    ["a turn came: asked", { ...before, turns: [...before.turns, ended(null)] }, read(), at0 + 1, true],
+    ["a failed ask, 1 s on: holds", { ...before, agents: [sub(400)] }, { ...read(true), key: /** @type {string} */ (ledgerAsk({ ...before, agents: [sub(400)] }, undefined, at0)) }, at0 + 1000, false],
+    ["a failed ask, 3 s on: asked", { ...before, agents: [sub(400)] }, { ...read(true), key: /** @type {string} */ (ledgerAsk({ ...before, agents: [sub(400)] }, undefined, at0)) }, at0 + 3000, true],
+    ["all ended and read: holds, however late", { ...before, agents: [sub(400)] }, { ...read(), key: /** @type {string} */ (ledgerAsk({ ...before, agents: [sub(400)] }, undefined, at0)) }, at0 + 600_000, false],
+  ])) assert.equal(ledgerAsk(session, last, now) !== null, asks, name);
 });
 
 test("a turn's calls, in time order: its own agent's and its subagents' (a subagent's turn is the one that spawned it)", () => {
@@ -206,6 +225,7 @@ test("a turn's steps by map part: reads and edits by kind, off-map files, comman
     ["a failed edit stays in its part's step, which fails", [edit(0, "core/lib.rs", { failed: true }), read(1, "core/x.rs")], ["Core ✗ | read 1, edited 1 · 2 files in core/ | c0 c1"]],
     ["one command: Ran, its label", [run(0, "cd /w && RUST_LOG=1 cargo test")], ["Ran | cargo test | c0"]],
     ["two failed commands: two steps", [run(0, "cargo test", { failed: true }), run(1, "cargo test", { failed: true })], ["Command ✗ | cargo test | c0", "Command ✗ | cargo test | c1"]],
+    ["two agents' failed commands with the same call id (Agy numbers per agent): two steps", [run(0, "cargo test", { failed: true }), run(0, "npm run lint", { failed: true, agent: "a1" })], ["Command ✗ | cargo test | c0", "Command ✗ | npm run lint | c0"]],
     ["a fileless call that is no command: its tool", [call(0, { tool: "Agent", kind: "Spawn" }), run(1, "ls")], ["Commands | 2 calls: Agent, ls | c0 c1"]],
     ["a failed fileless call that is no command: its tool", [call(0, { tool: "WebFetch", kind: "Other", failed: true })], ["WebFetch ✗ |  | c0"]],
     ["an unplaced file in the repo is off the map", [edit(0, "new/z.rs")], ["Files outside the map | edited 1 · new/z.rs | c0"]],
