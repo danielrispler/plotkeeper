@@ -31,8 +31,8 @@ import { cameraRig, type CameraRig, fitCamera, panTo, revealPan, zoomAt } from "
 import { type Box, brokenParts, clickSlop, brokenText, counted, draftPrompt, dragMove, dragStart, effectiveTier, escapeMap, type Drag, arrangeInside, drawnAs, flights, focusLines, frameSize, insideSpots, openAt, openSpots, own, put, type Law, type Layer, type LayerName, type MapDoc, type MapLink, addressedSession, askedAddress, type Asked, startProject, switchProject, wasRemoved, parseMap, type Part, type Point, placement, plateSize, plateTitle, type Size, sizeOf, lineTag, markPoints, readingOrder, rimPoint, rolledLines, type Scrub, tagWord, type Tier, type Zone, zoneOf, type BriefNeeds, briefZones } from "./map-model.js";
 import { copyButton } from "./copy-button.js";
 import { askKeep, drawKeep, startKeep } from "./map-keep.js";
-import { type DraftField, drawDraft, openingWords, replaceAsked } from "./map-draft.js";
-import { drawScan } from "./map-scan.js";
+import { type DraftField, type DraftPlace, drawDraft, openingWords, replaceAsked } from "./map-draft.js";
+import { drawScan, type PlacedRow, placedRows, replayScan } from "./map-scan.js";
 import { recheckSeen } from "./seen.js";
 import { knownProjects, listedProjects, projectGone } from "./projects.js";
 import { studio } from "./state.js";
@@ -132,8 +132,13 @@ let hovered: string | null = null;
 // chains the edits, so each is sent with the skeleton the one before it left. Draft the map (#763) starts the drafting run (#762) from
 // `scan.map` as the edits leave it; `refused` is why the server refused the last start. `draft` is the project's Map draft, asked with the
 // scan and again on each `map-landed`, "asking" until it answers, null when there is none; `draftNote` is why the last press on it failed.
+// `base` is the scan as it came, `placed` its loose files as placed for the person (#1092, "Placement") and `own` the person's own edits of
+// the skeleton: a changed row replays all three in order (`replayScan`), so a placement and a merge or split each survive the other.
 type Scanned = {
   project: string;
+  base: MapScan | null;
+  placed: PlacedRow[];
+  own: ScanEdit[];
   scan: MapScan | "asking" | null;
   note: string | null;
   edits: Promise<void>;
@@ -596,11 +601,17 @@ const draftable = (state: MapState | null) => state?.status === "none" || (state
 function scanFor(state: MapState | null): MapScan | "asking" | null {
   if (!draftable(state) || project === null || projectGone(project)) return null;
   if (scanned?.project !== project) {
-    const asked: Scanned = { project, scan: "asking", note: null, edits: Promise.resolve(), refused: null, starting: false, draft: "asking", draftNote: null };
+    const asked: Scanned = { project, base: null, placed: [], own: [], scan: "asking", note: null, edits: Promise.resolve(), refused: null, starting: false, draft: "asking", draftNote: null };
     scanned = asked;
     settleDraft(asked, "map_draft", invoke("map_draft", { project }));
     const done = (scan: MapScan | null) => {
       asked.scan = scan;
+      // Every loose folder is placed at once by the scan's rule, so the skeleton has no loose file left to ask about.
+      if (scan?.placements.length) {
+        asked.base = scan;
+        asked.placed = placedRows(scan.placements);
+        replay(asked);
+      }
       if (scanned === asked && mapShown()) draw();
     };
     invoke("map_scan", { project }).then(done, (why: unknown) => {
@@ -612,7 +623,7 @@ function scanFor(state: MapState | null): MapScan | "asking" | null {
 }
 
 // Sends `edit` of the held skeleton to the server, after any edit still on its way, and draws its answer: the plates and lines again, the
-// panel kept (#761). An edit that fails keeps the skeleton and says why.
+// panel kept (#761). An edit that fails keeps the skeleton and says why; one that applies is kept among the person's own, for a replay.
 function editScan(edit: ScanEdit) {
   const asked = scanned;
   if (!asked) return;
@@ -624,6 +635,7 @@ function editScan(edit: ScanEdit) {
     busy?.setAttribute("aria-busy", "true");
     try {
       asked.scan = await invoke("map_scan_edit", { project: asked.project, map: now.map, edit });
+      asked.own.push(edit);
       asked.note = null;
     } catch (why) {
       failure("map_scan_edit")(why);
@@ -633,6 +645,37 @@ function editScan(edit: ScanEdit) {
     if (scanned === asked && mapShown()) draw();
   });
 }
+
+// The skeleton again from the scan as it came, after any edit still on its way: the rows as placed, then the person's own edits; one of
+// theirs that no longer applies is dropped, and the first edit that failed says why.
+function replay(asked: Scanned) {
+  asked.edits = asked.edits.then(async () => {
+    const base = asked.base;
+    if (!base) return;
+    const busy = element("map-body").querySelector(".map-scan");
+    busy?.setAttribute("aria-busy", "true");
+    const { scan, kept, failed } = await replayScan(base, asked.placed, asked.own, (map, edit) => invoke("map_scan_edit", { project: asked.project, map, edit }));
+    if (failed) failure("map_scan_edit")(failed);
+    [asked.scan, asked.own, asked.note] = [scan, kept, failed];
+    busy?.removeAttribute("aria-busy");
+    if (scanned === asked && mapShown()) draw();
+  });
+}
+
+// A placed row of loose files, by its folder, moved to `choice` ("off", "new", a part's id, or a copy's "keep"): the skeleton is replayed.
+function choosePlaced(folder: string, choice: string) {
+  const asked = scanned;
+  const row = asked?.placed.find((each) => each.folder === folder);
+  if (!asked || !row || row.choice === choice) return;
+  row.choice = choice;
+  replay(asked);
+}
+
+// The parts a placed row may go into: the scan's own, which stand when the placements replay, before the person's edits.
+const placedTargets = (asked: Scanned | null): string[] => {
+  const doc = asked?.base ? parseMap(asked.base.map) : null;
+  return doc?.ok ? doc.parts.map((part) => part.id) : [];
+};
 
 // The Map draft of a project that may hold one, once `scanFor` asked it.
 const draftFor = (state: MapState | null) => (draftable(state) && scanned?.project === project ? scanned.draft : null);
@@ -707,20 +750,19 @@ function draftActs(asked: Scanned) {
     retry: (group: number) => settleDraft(asked, "map_draft_retry", invoke("map_draft_retry", { project, group })),
     undo: (part: string) => settleDraft(asked, "map_draft_undo", invoke("map_draft_undo", { project, part })),
     keep: (part: string) => settleDraft(asked, "map_draft_keep", invoke("map_draft_keep", { project, part })),
-    accept: () => {
+    accept: (rows: DraftPlace[]) => {
       // One Write at a time: a second press while the first is on its way, or its question is open, does nothing.
       if (writing) return;
       writing = true;
-      settleDraft(asked, "map_draft_accept", writeMap(project).finally(() => (writing = false)));
+      settleDraft(asked, "map_draft_accept", writeMap(project, rows).finally(() => (writing = false)));
     },
-    openPr: () => {
+    openPr: (rows: DraftPlace[]) => {
       // One Accept at a time, as Write's; the buttons say a draft PR is being opened until it answers.
       if (writing) return;
       [writing, opening] = [true, true];
       draw();
-      settleDraft(asked, "map_draft_pr", openPr(project).finally(() => ([writing, opening] = [false, false])));
+      settleDraft(asked, "map_draft_pr", openPr(project, rows).finally(() => ([writing, opening] = [false, false])));
     },
-    place: (rows: { files: string[]; part: string | null }[]) => settleDraft(asked, "map_draft_place", invoke("map_draft_place", { project, rows })),
     discard: () => settleDraft(asked, "map_draft_discard", invoke("map_draft_discard", { project }).then(() => null)),
     note: asked.draftNote,
     opening,
@@ -741,9 +783,15 @@ async function writeFile(project: string, command: "map_draft_accept" | "map_pen
   return true;
 }
 
+// The files in no part placed as the Map draft shows them (#1092, story 13: no Apply), before Write or Open a draft PR.
+async function placeLoose(project: string, rows: DraftPlace[]) {
+  if (rows.length) await invoke("map_draft_place", { project, rows });
+}
+
 // Accept's Write: once written, the map is read again and shows from the checkout, and there is no Map draft; on a no, the Map draft as it
 // stands.
-async function writeMap(project: string): Promise<MapDraft | null> {
+async function writeMap(project: string, rows: DraftPlace[]): Promise<MapDraft | null> {
+  await placeLoose(project, rows);
   if (!(await writeFile(project, "map_draft_accept"))) return invoke("map_draft", { project });
   askKeep(project);
   await load(project, false);
@@ -752,7 +800,8 @@ async function writeMap(project: string): Promise<MapDraft | null> {
 
 // Accept's Open a draft PR (#765): once it is open, the map is read again and shows from plotkeeper's copy, waiting on the PR, and there is no
 // Map draft.
-async function openPr(project: string): Promise<MapDraft | null> {
+async function openPr(project: string, rows: DraftPlace[]): Promise<MapDraft | null> {
+  await placeLoose(project, rows);
   await invoke("map_draft_pr", { project });
   askKeep(project);
   await load(project, false);
@@ -1404,7 +1453,7 @@ function draw() {
   const files = scanned?.scan && scanned.scan !== "asking" ? scanned.scan.files : {};
   const drafted = unreadable && scanned && draft && draft !== "asking" && drawDraft(body, unreadable, draft, draftActs(scanned), files);
   // A scan that failed, or whose map does not read, leaves today's empty screen with its prompt.
-  const acts = { edit: editScan, redraw: draw, note: scanned?.note ?? null, draft: startDraft, refused: scanned?.refused ?? null };
+  const acts = { edit: editScan, redraw: draw, note: scanned?.note ?? null, draft: startDraft, refused: scanned?.refused ?? null, placed: scanned?.placed ?? [], targets: placedTargets(scanned), choose: choosePlaced };
   if (!drafted && (!unreadable || !scan || scan === "asking" || draft === "asking" || !drawScan(body, unreadable, scan, acts))) drawEmpty(body, unreadable);
   const slots = { side: element("map-side"), notPlaced: element("map-not-placed"), tray: element("map-tray"), runs: element("map-runs"), sheet: element("map-sheet"), drawer: element("map-drawer"), banner: element("map-banner") };
   // No map is drawn, so nothing of the last one may stay: its banner, sheet and drawer would belong to another project.

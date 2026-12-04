@@ -488,7 +488,7 @@ test("a Map draft's part stands where its latest group not set aside does, a zon
   }
 });
 
-test("a Map draft's step line says what runs now, then that files need a home, then that it is ready to write", () => {
+test("a Map draft's step line says what runs now, then that it is ready to write, with the files in no part going where they show", () => {
   const group = (parts, state, redraft = false, zones = [], undone = false) => ({ parts, zones, state, why: null, redraft, undone });
   const names = { a: "Alpha", b: "Beta", c: "Gamma" };
   // (groups, loose files, ready, the step line).
@@ -504,8 +504,8 @@ test("a Map draft's step line says what runs now, then that files need a home, t
     // A redraft set aside no longer runs.
     [[group(["a", "b", "c"], "done"), group(["b"], "writing", true, [], true)], [], true, "Ready to write"],
     [[group(["a", "b"], "done"), group(["c"], "writer-failed")], [], false, null],
-    [[group(["a", "b", "c"], "done")], ["README.md", "docs/x.md"], false, "Checked · 2 files need a home before Write"],
-    [[group(["a", "b", "c"], "done")], ["README.md"], false, "Checked · 1 file needs a home before Write"],
+    [[group(["a", "b", "c"], "done")], ["README.md", "docs/x.md"], false, "Ready to write · 2 files in no part go where they show"],
+    [[group(["a", "b", "c"], "done")], ["README.md"], false, "Ready to write · 1 file in no part goes where it shows"],
     [[group(["a", "b", "c"], "done")], [], true, "Ready to write"],
   ];
   for (const [groups, loose, ready, line] of cases) {
@@ -869,7 +869,7 @@ test("Draft the map shows its estimate under the time hint, and none without one
   const { draftBlock } = await import("../../dist/map-scan.js");
   const figure = (words) => ({ text: words, measured: "2026-12-01" });
   const costWords = (node) => node.find("p").filter((each) => /\brun-cost\b/.test(each.className)).map((each) => each.text);
-  const acts = { edit() {}, redraw() {}, note: null, draft() {}, refused: null };
+  const acts = { edit() {}, redraw() {}, note: null, draft() {}, refused: null, placed: [], targets: [], choose() {} };
   assert.deepEqual(costWords(draftBlock(10, true, acts, figure("about 2–4% of the 5-hour window"))), ["Costs about 2–4% of the 5-hour window"]);
   assert.deepEqual(costWords(draftBlock(10, true, acts)), [], "no estimate, no line");
   assert.deepEqual(costWords(draftBlock(10, false, acts, figure("about 2–4%"))), [], "without claude there is no run");

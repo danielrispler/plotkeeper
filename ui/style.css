@@ -1216,7 +1216,7 @@ body.panel-open .map-empty { inset-inline-start: calc(var(--inset) + var(--panel
 .map-scan[aria-busy="true"] { cursor: progress; }
 .map-scan-note { margin: 0; font-size: var(--size-small); color: var(--muted); }
 .map-scan-label { font-size: var(--size-small); color: var(--muted); }
-.map-scan-pick { min-width: 0; font-size: var(--size-small); }
+.map-scan-pick, .map-scan-placed-pick { min-width: 0; font-size: var(--size-small); }
 /* The card above the plates (#753): centred, in its own row, so it covers no plate; its button the one strong thing on the screen. */
 .map-scan.scan-card { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
 .map-scan.scan-card .map-scan-canvas { grid-row: 2; }
@@ -1230,6 +1230,8 @@ body.panel-open .map-empty { inset-inline-start: calc(var(--inset) + var(--panel
 .map-scan-dissolved p { margin: 0; }
 .map-scan-links { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--sp-2) var(--sp-4); }
 .map-scan-link { background: none; border: 0; color: var(--muted); font-size: var(--size-small); text-decoration: underline; }
+/* "N loose files placed for you · Review" (#1092): its Review sits in the line's text. */
+.map-scan-placed-line .map-scan-link { display: inline; padding: 0; vertical-align: baseline; }
 /* The two drawers at the right edge, over everything, light-dismissed. */
 .map-scan-drawer { position: fixed; inset: 0 0 0 auto; margin: 0; width: min(28rem, 100vw); height: 100dvh; max-height: none; padding: var(--sp-6);
   display: none; flex-direction: column; gap: var(--sp-5); overflow-y: auto; overscroll-behavior: contain; text-align: start;
@@ -1250,7 +1252,6 @@ body.panel-open .map-empty { inset-inline-start: calc(var(--inset) + var(--panel
 .map-scan-chip-x { background: none; border: 0; border-radius: var(--radius-pane); color: var(--muted); font-size: var(--size-small); padding: var(--sp-1) var(--sp-2); }
 .btn.map-scan-chip-x:hover:not(:disabled, [aria-disabled="true"]) { color: var(--fg); }
 .map-scan-count { color: var(--muted); font-size: var(--size-small); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.map-scan-all { align-self: start; }
 .map-scan-row { display: grid; grid-template-columns: minmax(0, 1fr) 10rem; align-items: center; gap: var(--sp-3); }
 .map-scan-what { display: flex; flex-direction: column; min-width: 0; }
 .map-scan-name { background: none; padding: 0; white-space: normal; overflow: visible; overflow-wrap: anywhere; }
