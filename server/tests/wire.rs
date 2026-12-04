@@ -254,6 +254,7 @@ fn empty(status: Status) -> MapState {
         edits: None,
         committed: None,
         new_files: Vec::new(),
+        drifted: Vec::new(),
     }
 }
 
@@ -417,6 +418,8 @@ fn edited() -> Vec<Sample> {
                             copy: false,
                         },
                     ],
+                    // The free check's drifted parts (#1104).
+                    drifted: vec!["a".into()],
                     ..empty(Status::Loaded)
                 }),
             )

@@ -288,6 +288,7 @@ pub fn map_edit(project: String, edit: Edit) -> Result<Edited, String> {
             if let Err(why) = write_stored(&file, &stored) {
                 log::warn!("map edits: {why}");
             }
+            mark_drifted(&main, &made.created, &made.reshaped);
             Ok(Edited {
                 map: made.map,
                 from: ReadFrom::Checkout,
@@ -324,6 +325,7 @@ pub fn map_edit(project: String, edit: Edit) -> Result<Edited, String> {
             let count = pending.edits.len();
             stored.pending = Some(pending);
             write_stored(&file, &stored)?;
+            mark_drifted(&main, &made.created, &made.reshaped);
             Ok(Edited {
                 map: made.map,
                 from: ReadFrom::DefaultBranch,
@@ -332,6 +334,14 @@ pub fn map_edit(project: String, edit: Edit) -> Result<Edited, String> {
                 pending: count,
             })
         }
+    }
+}
+
+/// Marks the parts an edit `created` or `reshaped` drifted (`map_drift.rs`); the edit is made, so a mark left unsaved is logged.
+fn mark_drifted(main: &str, created: &[String], reshaped: &[String]) {
+    let parts: Vec<String> = created.iter().chain(reshaped).cloned().collect();
+    if let Err(why) = crate::map_drift::mark_edited(main, &parts) {
+        log::warn!("map edits: {why}");
     }
 }
 
