@@ -265,6 +265,12 @@ pub(crate) fn uncommitted_map(repo: &Path) -> Option<String> {
     }
 }
 
+/// The map the Map view shows for `repo` ([`read_checked`]): a default-branch map with its pending edits drawn in `source`. Update map
+/// (`map_draft.rs`) reads its scope from it.
+pub fn read_shown(repo: &Path) -> MapState {
+    read_checked(repo, pending_file)
+}
+
 /// `read_map` as the Map view shows it: for a `checkout` map that reads, also the problems `system-map check` finds in the working tree,
 /// for the banner over the map. The default branch's map gets none, since CI owns that; nor do the other readers, which need only the map.
 /// A default-branch map is drawn with its pending edits (`map_edits::drawn`), its own text kept in `committed`.

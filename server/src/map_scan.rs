@@ -88,9 +88,13 @@ pub fn map_scan_edit(
     map: String,
     edit: Edit,
 ) -> Result<MapScan, String> {
+    edit_of(Path::new(&project), &map, edit, claude_found()).map(|scan| estimated(runner, scan))
+}
+
+/// Whether the login shell finds `claude`, so a run can start; else the copy-prompt leads.
+pub(crate) fn claude_found() -> bool {
     let shell = std::env::var_os("SHELL").unwrap_or_else(|| "/bin/sh".into());
-    let claude = studio_understanding::find(shell.as_ref(), "claude").is_some();
-    edit_of(Path::new(&project), &map, edit, claude).map(|scan| estimated(runner, scan))
+    studio_understanding::find(shell.as_ref(), "claude").is_some()
 }
 
 /// `scan` with Draft the map's estimate for its parts.
@@ -666,9 +670,7 @@ fn split_of(map: &Value, id: &str, files: &[String]) -> Option<(Vec<String>, Vec
 
 /// `map_scan`: the scan of `project`'s main checkout, and whether the runner would find `claude`.
 pub fn map_scan(runner: &crate::runner::Runner, project: String) -> Result<MapScan, String> {
-    let shell = std::env::var_os("SHELL").unwrap_or_else(|| "/bin/sh".into());
-    let claude = studio_understanding::find(shell.as_ref(), "claude").is_some();
-    scan_of(Path::new(&project), claude).map(|scan| estimated(runner, scan))
+    scan_of(Path::new(&project), claude_found()).map(|scan| estimated(runner, scan))
 }
 
 /// The scan of the main checkout of `repo`, with `claude` as found: the skeleton gets the edges `check_text` computes on it as

@@ -624,6 +624,8 @@ pub(crate) struct Wording {
     folder: &'static str,
     /// The heading over the items the run wrote.
     heading: &'static str,
+    /// The heading over the still-true items.
+    still_true: &'static str,
 }
 
 impl Wording {
@@ -631,12 +633,23 @@ impl Wording {
     pub(crate) const REVIEW: Wording = Wording {
         folder: "the project's files at a pull request's head, with its map, `system-map.json`",
         heading: "The items the pull request changed, whose text it added or edited:",
+        still_true: STILL_TRUE_HEADING,
     };
 
     /// First map's wording: the repository with a draft map, and the items the draft wrote.
     pub(crate) const DRAFT: Wording = Wording {
         folder: "the repository, with a draft map, `system-map.json`",
         heading: "The items the draft wrote, whose text it added or edited:",
+        still_true: STILL_TRUE_HEADING,
+    };
+
+    /// Update map's still-true check (spec #1092, "Update map"): the repository at its default branch with the shown map, and the
+    /// drifted parts' items, whose code changed since their text was last written or checked.
+    pub(crate) const UPDATE: Wording = Wording {
+        folder: "the repository at its default branch, with its map, `system-map.json`",
+        heading: "The items whose text was just written:",
+        still_true: "The items whose text may no longer hold: the code of their parts changed since the text was last written or \
+checked. Judge each against the code as it stands in your folder:",
     };
 }
 
@@ -665,7 +678,8 @@ Give each item one verdict:
 Say why in one or two sentences, then say it again in `summary` in at most 12 words, as one plain sentence a reader takes in at a \
 glance, and cite the lines your verdict rests on as `path:line`, the path from your current folder.";
 
-/// The heading over the review's still-true items, with what the review is to know of them. First map writes no such item.
+/// The heading over the review's still-true items, with what the review is to know of them. First map writes no such item, and Update
+/// map's check has its own ([`Wording::UPDATE`]).
 const STILL_TRUE_HEADING: &str = "The items the pull request left unchanged, on parts whose files it changed. Their text was not \
 edited by the pull request: judge it against the code at the head, as it stands in your folder, not against the pull request's \
 changes alone:";
@@ -676,7 +690,7 @@ pub(crate) fn prompt(items: &[ReviewItem], wording: Wording) -> String {
     let mut prompt = INSTRUCTIONS.replace("{folder}", wording.folder);
     for (kind, heading) in [
         (ItemKind::Changed, wording.heading),
-        (ItemKind::StillTrue, STILL_TRUE_HEADING),
+        (ItemKind::StillTrue, wording.still_true),
     ] {
         let mut of_kind = items.iter().filter(|item| item.kind == kind).peekable();
         if of_kind.peek().is_none() {
