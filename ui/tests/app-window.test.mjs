@@ -91,3 +91,19 @@ test("the port line shows only off 47800", () => {
   assert.equal(get("port-line").hidden, false);
   assert.equal(get("port-line").textContent, "plotkeeper is on port 47801: an installed app window opens 47800");
 });
+
+test("with both notices due only the install line shows, and the port line follows once it is dismissed or the app installed", () => {
+  for (const act of [(line) => press(line, "Dismiss"), (line) => press(line, "Install"), () => listeners.appinstalled()]) {
+    const line = start();
+    /** @type {any} */ (location).port = "47801";
+    startPortLine();
+    assert.equal(get("port-line").hidden, false, "no install offer yet: the port line shows");
+    listeners.beforeinstallprompt(promptEvent());
+    assert.equal(line.hidden, false);
+    assert.equal(get("port-line").hidden, true, "the install line wins");
+    act(line);
+    assert.equal(line.hidden, true);
+    assert.equal(get("port-line").hidden, false, "the port line shows when the install line is gone");
+  }
+  /** @type {any} */ (location).port = "47800";
+});

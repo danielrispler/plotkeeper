@@ -35,6 +35,11 @@ const TEMPORARY: [&str; 4] = [
     "/private/var/folders",
 ];
 
+/// Whether `path` is under one of the system's temporary folders, where no folder is saved as a project.
+pub fn is_temporary(path: &Path) -> bool {
+    TEMPORARY.iter().any(|folder| path.starts_with(folder))
+}
+
 /// A saved project, as the page reads it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Project {

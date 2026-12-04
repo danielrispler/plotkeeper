@@ -116,6 +116,69 @@ fn version_is_the_npm_packages() {
     assert_eq!(std::fs::read_dir(home.path()).unwrap().count(), 0);
 }
 
+/// `plotkeeper --help` and `-h` print the usage and exit 0; an unknown command still fails.
+#[test]
+fn help_prints_the_usage_and_an_unknown_command_fails() {
+    isolated_home::set();
+    let home = tempfile::tempdir().unwrap();
+    // (arguments, succeeds, the output that must hold what)
+    for (args, ok, stream, says) in [
+        (vec!["--help"], true, "stdout", "usage: plotkeeper"),
+        (vec!["-h"], true, "stdout", "usage: plotkeeper"),
+        (vec!["nonsense"], false, "stderr", "unknown command"),
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_plotkeeper"))
+            .args(&args)
+            .env("HOME", home.path())
+            .env("USERPROFILE", home.path())
+            .output()
+            .unwrap();
+        assert_eq!(out.status.success(), ok, "{args:?}: {out:?}");
+        let said = if stream == "stdout" {
+            &out.stdout
+        } else {
+            &out.stderr
+        };
+        assert!(
+            String::from_utf8_lossy(said).contains(says),
+            "{args:?}: {out:?}"
+        );
+    }
+}
+
+/// A start in a folder under a temporary root says why it can't be a project, one terminal line; a start in a normal
+/// folder says nothing of the kind.
+#[test]
+fn a_start_in_a_temporary_folder_says_why_and_a_normal_one_does_not() {
+    isolated_home::set();
+    // A folder under the repository, off every temporary root, for the normal start.
+    let normal = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+    let temporary = tempfile::Builder::new().tempdir_in("/tmp").unwrap();
+    for (folder, says) in [(temporary.path(), true), (normal.path(), false)] {
+        let home = tempfile::tempdir().unwrap();
+        let mut child = Command::new(env!("CARGO_BIN_EXE_plotkeeper"))
+            .current_dir(folder)
+            .env("HOME", home.path())
+            .env("USERPROFILE", home.path())
+            .env("PATH", "/usr/bin:/bin")
+            .env("PLOTKEEPER_NO_BROWSER", "1")
+            .env("PLOTKEEPER_CARD_WRITER", "fake")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        address(&mut child);
+        Command::new("kill")
+            .args(["-INT", &child.id().to_string()])
+            .status()
+            .unwrap();
+        let out = child.wait_with_output().unwrap();
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(err.contains("temporary folder"), says, "{folder:?}: {err}");
+    }
+}
+
 /// Holds the data folder's lock as a running plotkeeper would, with `running` as its running file, and starts a second
 /// plotkeeper against it.
 fn second_start_against(running: serde_json::Value) -> std::process::Output {

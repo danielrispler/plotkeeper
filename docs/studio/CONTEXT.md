@@ -188,6 +188,14 @@ plotkeeper drafting a repository's first system map: a free scan, a few question
 **Map draft**:
 First map's output before it is accepted: kept by plotkeeper, never in the repository; accepting it writes the map, discarding it leaves nothing.
 
+**Loose files**:
+Tracked files that no part owns and no ignored folder holds. The map check refuses a map that leaves any, so each one gets a part or goes off the map.
+_Avoid_: Unowned files, files in no part
+
+**Drifted part**:
+A part whose files changed since its text was last written or checked against them, so its caption or purpose may no longer hold. Not the same as a **Staleness band**, which measures Daniel's engagement, not the code.
+_Avoid_: Stale part, outdated part
+
 **Presence file**:
 The empty file `present` in the studio's data folder, kept while the window is focused, so Claude Code's Remote Control skips a phone push Daniel would see on screen. Blur, quit and the app's start delete it, and the terminal daemon deletes it when the app's connection drops, unless it dropped the app for falling behind.
 
