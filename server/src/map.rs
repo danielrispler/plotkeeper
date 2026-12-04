@@ -1163,6 +1163,11 @@ impl FreeChecks {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    /// `change` on `main`'s slot, made when missing, under the lock.
+    fn with_slot<T>(&self, main: &str, change: impl FnOnce(&mut Checked) -> T) -> T {
+        change(self.slots().entry(main.to_string()).or_default())
+    }
+
     /// Lists `main`'s files with `list` (its `HEAD` and its files), unless a check of it is running: that one then lists again once
     /// done, so turn ends in quick succession never run overlapping checks and the files the last one left are the ones kept. Whether
     /// the files listed differ from the last check's; a list that fails keeps the last.
@@ -1171,31 +1176,30 @@ impl FreeChecks {
         main: &str,
         list: impl Fn() -> (Option<String>, Result<Vec<String>, String>),
     ) -> bool {
-        {
-            let mut slots = self.slots();
-            let slot = slots.entry(main.to_string()).or_default();
-            if slot.running {
-                slot.again = true;
-                return false;
-            }
-            slot.running = true;
+        let busy = self.with_slot(main, |slot| {
+            slot.again |= slot.running;
+            std::mem::replace(&mut slot.running, true)
+        });
+        if busy {
+            return false;
         }
         // The lock is not held while git runs, so a second trigger meets `running`; the guard clears it even if `list` panics.
         let _running = CheckRunning(self, main);
         let mut changed = false;
         loop {
             let (head, listed) = list();
-            let mut slots = self.slots();
-            let slot = slots.entry(main.to_string()).or_default();
-            match listed {
-                Ok(files) => {
-                    changed |= slot.files.as_ref() != Some(&files);
-                    slot.files = Some(files);
+            let again = self.with_slot(main, |slot| {
+                match listed {
+                    Ok(files) => {
+                        changed |= slot.files.as_ref() != Some(&files);
+                        slot.files = Some(files);
+                    }
+                    Err(why) => log::warn!("map: the free check of {main} failed: {why}"),
                 }
-                Err(why) => log::warn!("map: the free check of {main} failed: {why}"),
-            }
-            slot.head = head;
-            if !std::mem::take(&mut slot.again) {
+                slot.head = head;
+                std::mem::take(&mut slot.again)
+            });
+            if !again {
                 return changed;
             }
         }
@@ -1218,13 +1222,13 @@ impl FreeChecks {
 
     /// Claims a check of `main` at `head`: true when the last check, or claim, saw another `HEAD`.
     fn claim(&self, main: &str, head: Option<String>) -> bool {
-        let mut slots = self.slots();
-        let slot = slots.entry(main.to_string()).or_default();
-        if slot.files.is_some() && slot.head == head {
-            return false;
-        }
-        slot.head = head;
-        true
+        self.with_slot(main, |slot| {
+            if slot.files.is_some() && slot.head == head {
+                return false;
+            }
+            slot.head = head;
+            true
+        })
     }
 }
 
