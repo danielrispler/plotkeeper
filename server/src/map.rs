@@ -118,6 +118,9 @@ pub struct MapState {
     /// The files the free check found that no part of the shown map owns, by folder, each placed by the scan's rule (`free_check`,
     /// spec #1092, "The free check and the chip"); empty before a check, and for a map that cannot be edited.
     pub new_files: Vec<system_map::FolderPlacement>,
+    /// The parts of the shown map that are drifted (`map_drift.rs`, spec #1092, "Drifted part"), by id in the map's order; empty
+    /// before a free check.
+    pub drifted: Vec<String>,
 }
 
 impl MapState {
@@ -384,6 +387,7 @@ fn read_from(repo: &Path, pending: impl FnOnce(&str) -> Option<PathBuf>) -> MapS
         edits: None,
         committed: None,
         new_files: Vec::new(),
+        drifted: Vec::new(),
     };
     let Ok(main) = studio_workbench::main_checkout(repo) else {
         state.status = Status::NotGit;
@@ -696,6 +700,7 @@ pub fn map_state(project: String, fetch: bool, app: &Arc<crate::App>) -> Result<
         }
         if let Some(files) = app.free_checks.files(&main) {
             state.new_files = new_files(&state, &files);
+            state.drifted = app.free_checks.drifted(repo, &main, &state);
         }
     }
     if let Some(pending) = state.pending.as_mut().filter(|pending| pending.closed) {
@@ -1142,6 +1147,8 @@ struct Checked {
     running: bool,
     /// A trigger came while the check ran, so it lists again once done.
     again: bool,
+    /// What drift read of the default branch, until its tip moves.
+    drift: crate::map_drift::Cache,
 }
 
 /// Marks the free check of its checkout as no longer running when dropped.
@@ -1203,6 +1210,22 @@ impl FreeChecks {
                 return changed;
             }
         }
+    }
+
+    /// The drifted parts of `state`'s shown map of the checkout `main` of `repo`, by id (`map_drift::drifted`); the default branch's
+    /// history is read without the lock, so a turn end's check never waits on it.
+    fn drifted(&self, repo: &Path, main: &str, state: &MapState) -> Vec<String> {
+        let Some(shown) = state
+            .source
+            .as_deref()
+            .filter(|_| state.status == Status::Loaded)
+        else {
+            return Vec::new();
+        };
+        let mut cache = self.with_slot(main, |slot| std::mem::take(&mut slot.drift));
+        let found = crate::map_drift::drifted(repo, main, shown, &mut cache);
+        self.with_slot(main, |slot| slot.drift = cache);
+        found.into_iter().map(|part| part.id).collect()
     }
 
     /// The files of `main` as the last check listed them; none before one.

@@ -13,6 +13,7 @@ use std::{
 use studio_server::{
     App, Sink,
     api::{self, Failure},
+    map_drift, map_review,
 };
 use studio_test_support::git;
 use studio_understanding::{CardStore, Effects, FakeWriter, RiskNotes};
@@ -46,7 +47,7 @@ impl Sink for Landed {
     fn replayed(&self) {}
 }
 
-/// `a/` imports nothing; `README.md` is ignored.
+/// `a/` and `b/` import nothing; `README.md` is ignored.
 const MAP: &str = r#"{
   "version": 2,
   "extractors": [
@@ -62,6 +63,17 @@ const MAP: &str = r#"{
       "tier": "core",
       "paths": [
         "a/"
+      ]
+    },
+    {
+      "id": "b",
+      "name": "B",
+      "caption": "Does b",
+      "purpose": "B does its job.",
+      "holds": [],
+      "tier": "interface",
+      "paths": [
+        "b/"
       ]
     }
   ],
@@ -90,12 +102,14 @@ fn write(root: &Path, file: &str, text: &str) {
     fs::write(path, text).unwrap();
 }
 
-/// plotkeeper over a repository whose map is committed on its default branch, the local `main`, with `a/x.ts` and `README.md`.
+/// plotkeeper over a repository whose map is committed on its default branch, the local `main`, with `a/x.ts`, `b/y.ts` and
+/// `README.md`.
 fn bench() -> Bench {
     isolated_home::set();
     let (repo, main) = studio_test_support::repo();
     let main = PathBuf::from(main);
     write(&main, "a/x.ts", "export const x = 1;\n");
+    write(&main, "b/y.ts", "export const y = 1;\n");
     write(&main, "README.md", "# App\n");
     write(&main, "system-map.json", MAP);
     git(&main, &["add", "-A"]);
@@ -149,6 +163,42 @@ impl Bench {
         studio_server::part_catch_ups::turn_ended(&self.app, self.project());
         let landed = self.landed.recv_timeout(Duration::from_secs(30));
         assert!(landed.is_ok(), "the turn end's check sent no map-landed");
+    }
+
+    /// `file` written with `text` and committed on `main`, the default branch.
+    fn commit(&self, file: &str, text: &str) {
+        write(&self.main, file, text);
+        git(&self.main, &["add", "-A"]);
+        git(&self.main, &["commit", "-qm", file]);
+    }
+
+    /// The shown map's drifted parts, as the Map view's payload gives them.
+    fn drifted(&self) -> Vec<String> {
+        let state = self.state();
+        // Nothing here runs a model.
+        assert_eq!(state["runs"]["runs"], json!([]));
+        serde_json::from_value(state["drifted"].clone()).unwrap()
+    }
+
+    /// The shared still-true check over the default branch's commit for the drifted parts of the shown map, with a reviewer that
+    /// gives each item `verdict`, and each part's pass recorded: Update map's check (#1092) with no model.
+    fn still_true(&self, verdict: &str) {
+        let shown = self.state()["source"].as_str().unwrap().to_string();
+        let tip = git(&self.main, &["rev-parse", "main"]);
+        let project = self.project();
+        let parts = map_drift::drifted(
+            &self.main,
+            &project,
+            &shown,
+            &mut map_drift::Cache::default(),
+        );
+        let asked = map_review::still_true_of(&self.main, &tip, &shown, &parts);
+        let items: Vec<Value> = (asked.iter().flat_map(|(_, items)| items))
+            .map(|item| json!({ "id": item.id, "verdict": verdict, "why": "It does.", "cites": ["a/x.ts:1"] }))
+            .collect();
+        assert!(!items.is_empty(), "the check asked about nothing");
+        let passed = map_review::still_true_passes(&asked, &json!({ "items": items }).to_string());
+        map_drift::record_passes(&project, &tip, &passed).unwrap();
     }
 
     /// The Map view's open or focus: the free check runs when the checkout's `HEAD` moved since the last one; whether it ran.
@@ -269,4 +319,109 @@ fn a_local_commit_is_checked_on_the_next_focus_and_an_unmoved_head_is_not_checke
             "Code no part holds, so its own part"
         )]
     );
+}
+
+#[test]
+fn a_part_is_drifted_when_its_files_changed_after_its_text_was_written_or_checked_or_a_light_edit_made_it()
+ {
+    let change = |bench: &Bench, n: u8| bench.commit("a/x.ts", &format!("export const x = {n};\n"));
+    let made = |bench: &Bench| {
+        write(&bench.main, "plugins/p.ts", "export const p = 1;\n");
+        let edited = bench.call(
+            "map_edit",
+            json!({ "edit": { "kind": "home", "files": ["plugins/p.ts"], "part": null } }),
+        );
+        assert_eq!(edited.unwrap()["created"], json!(["plugins"]));
+    };
+    let reshaped = |bench: &Bench| {
+        write(&bench.main, "c/z.ts", "export const z = 1;\n");
+        let edited = bench.call(
+            "map_edit",
+            json!({ "edit": { "kind": "home", "files": ["c/z.ts"], "part": "b" } }),
+        );
+        assert_eq!(edited.unwrap()["reshaped"], json!(["b"]));
+    };
+    // A case: its name, what happens after the map's commit, and the drifted parts.
+    let cases: [(&str, &dyn Fn(&Bench), &[&str]); 11] = [
+        ("an untouched map", &|_| {}, &[]),
+        (
+            "a file changed after the text's commit",
+            &|b| change(b, 2),
+            &["a"],
+        ),
+        // The later of the text's commit and a recorded pass is the baseline.
+        (
+            "a pass recorded after the change",
+            &|b| {
+                change(b, 2);
+                b.still_true("supported");
+            },
+            &[],
+        ),
+        (
+            "a flag after the change records no pass",
+            &|b| {
+                change(b, 2);
+                b.still_true("contradicted");
+            },
+            &["a"],
+        ),
+        (
+            "a change after a pass",
+            &|b| {
+                change(b, 2);
+                b.still_true("supported");
+                change(b, 3);
+            },
+            &["a"],
+        ),
+        (
+            "the text rewritten after the change",
+            &|b| {
+                change(b, 2);
+                b.commit(
+                    "system-map.json",
+                    &MAP.replace("A does its job.", "A does its job, and more."),
+                );
+            },
+            &[],
+        ),
+        // Only the part's words are its text: its tier moving is no rewrite.
+        (
+            "another field changed after the change",
+            &|b| {
+                change(b, 2);
+                b.commit(
+                    "system-map.json",
+                    &MAP.replacen("\"core\"", "\"interface\"", 1),
+                );
+            },
+            &["a"],
+        ),
+        // The default branch is what the check reads, so a change not on it drifts nothing yet.
+        (
+            "a change not committed",
+            &|b| write(&b.main, "a/x.ts", "export const x = 2;\n"),
+            &[],
+        ),
+        ("a light edit made a part", &|b| made(b), &["plugins"]),
+        ("a light edit reshaped a part", &|b| reshaped(b), &["b"]),
+        // The check reads the shown map's text over the default branch's code, so it can pass an edited part.
+        (
+            "a light edit, then a pass",
+            &|b| {
+                reshaped(b);
+                b.still_true("supported");
+            },
+            &[],
+        ),
+    ];
+    for (case, then, drifted) in cases {
+        let bench = bench();
+        // The free check's answer: none before a check.
+        assert_eq!(bench.drifted(), Vec::<String>::new(), "{case}");
+        assert!(bench.focus(), "{case}");
+        then(&bench);
+        assert_eq!(bench.drifted(), drifted, "{case}");
+    }
 }

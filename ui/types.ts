@@ -567,6 +567,10 @@ export type MapState = {
   // The files the free check found that no part of the shown map owns (#1102), by folder, each placed by the scan's rule with its reason;
   // empty before a check and for a map that cannot be edited; a past payload has none.
   new_files?: Placement[];
+  // The parts of the shown map that are drifted (#1104, `map_drift.rs`), by id in the map's order: a file each owns changed on the default
+  // branch after its text was last written or passed the still-true check, or a light edit made or reshaped it; empty before a check, and
+  // a past payload has none.
+  drifted?: string[];
 };
 /**
  * The pending edits over a default-branch map (`server/src/map_edits.rs`, #1099): how many there are, a note for each edit dropped because
