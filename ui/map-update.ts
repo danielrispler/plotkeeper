@@ -1,0 +1,381 @@
+// Update map in the page (spec danielrispler/plotkeeper#1092, "The free check and the chip", stories 49-53; ticket #1106). The head's chip says
+// "M parts drifted · Update map". Its press asks the server what the run would cover (`map_update_scope`, which starts and spends nothing) and
+// opens an estimate under the head: the parts, a time from the progress model (`map-progress.ts`) and "Uses your Claude Code plan". Only its
+// Start press runs (`map_update_start`). The run is kept by the server as a Map draft that is an update's: the panel then shows its one bar
+// and, once a part's text is written and checked, a card with the text before and after and Keep or Undo (`map_update_keep`,
+// `map_update_undo`). Without `claude` the press opens the copy-prompt for the person's own agent instead. The panel is patched, so its
+// listeners read the project and the run from this module's state.
+
+import { confirmed, failure, hint, invoke, isUnavailable, availability, messageOf, patch, pressable, text } from "./dom.js";
+import { copyButton } from "./copy-button.js";
+import { barOf, forgetBar, meterOf, paintMeter } from "./map-draft.js";
+import { counted, parseMap } from "./map-model.js";
+import { progressRun, stepsRun } from "./map-progress.js";
+import { estimateLine } from "./run-cost.js";
+import type { MapDraft, MapPartText, MapRewrite, MapState, MapUpdateScope } from "./types.js";
+
+// One project's Update map: whether its panel is open as the estimate, the scope read for it, the run the server holds (an update's Map draft),
+// whether a press is on its way, and why the last one did not go through.
+type Update = { project: string; open: boolean; scope: MapUpdateScope | null; run: MapDraft | null; busy: "scope" | "start" | `part ${string}` | "stop" | null; note: string | null };
+let update: Update | null = null;
+let last: { chip: HTMLElement; panel: HTMLElement; state: MapState | null; now: boolean; reload: (project: string) => void } | null = null;
+let tick: ReturnType<typeof setInterval> | null = null;
+
+const redraw = () => last && drawUpdate(last.chip, last.panel, last.state, last.now, last.reload);
+const mine = (project: string): Update => {
+  if (update?.project !== project) update = { project, open: false, scope: null, run: null, busy: null, note: null };
+  return update;
+};
+const stopTick = () => {
+  if (tick !== null) clearInterval(tick);
+  tick = null;
+};
+
+/** The words of the time the run is estimated to take, from the progress model before anything runs: "about 2 min". */
+export function updateTime(scope: Pick<MapUpdateScope, "parts">): string {
+  const group = (parts: string[]) => ({ parts, zones: [], state: "waiting" as const, redraft: false, undone: false });
+  const files = Object.fromEntries(scope.parts.map((part) => [part.id, part.files]));
+  const groups = [group(scope.parts.filter((part) => part.new).map((part) => part.id)), group(scope.parts.filter((part) => !part.new).map((part) => part.id))].filter((each) => each.parts.length);
+  return progressRun()(groups, files, 0).said.replace(/ left$/, "");
+}
+
+// The run the server holds for the project, read again: its groups, and the text it wrote for each part. A project with none says null.
+function readRun(project: string, refocus = false) {
+  invoke("map_draft", { project }).then(
+    (draft) => {
+      const now = mine(project);
+      now.run = draft?.update ? draft : null;
+      redraw();
+      // The card just settled is gone: the focus goes to the next card's button, or the panel's, not the page's body.
+      if (refocus && (!document.activeElement || document.activeElement === document.body)) last?.panel.querySelector<HTMLElement>("button")?.focus();
+    },
+    failure("map_draft"),
+  );
+}
+
+/** A group of the Map draft landed or a run of it ended: an update's run is read again. */
+export function updateLanded(project: string) {
+  if (last?.state?.project === project && last.state.status === "loaded") readRun(project);
+}
+
+// A part's name on the map the page shows, else its id.
+function namesOf(state: MapState): (id: string) => string {
+  const doc = state.source ? parseMap(state.source) : null;
+  const parts = doc?.ok ? doc.parts : [];
+  return (id) => parts.find((part) => part.id === id)?.name ?? id;
+}
+
+/**
+ * Draws the chip into `chip` and the estimate or run into `panel` for `state`; neither shows while the map does not show now (`now`: no past
+ * commit, no Timeline moment), unless a run is on the server. `reload` reads the map again once a rewrite is kept.
+ */
+export function drawUpdate(chip: HTMLElement, panel: HTMLElement, state: MapState | null, now: boolean, reload: (project: string) => void) {
+  last = { chip, panel, state, now, reload };
+  const loaded = state?.status === "loaded" && now ? state : null;
+  if (update && update.project !== loaded?.project && !update.busy) update = null;
+  if (!loaded) {
+    stopTick();
+    chip.hidden = true;
+    chip.replaceChildren();
+    panel.hidden = true;
+    panel.replaceChildren();
+    return;
+  }
+  const own = mine(loaded.project);
+  // The server may hold a run the page has not asked about yet (a reload mid-run): asked once per project.
+  if (own.run === null && !asked.has(loaded.project)) {
+    asked.add(loaded.project);
+    readRun(loaded.project);
+  }
+  const drifted = loaded.drifted?.length ?? 0;
+  const running = own.run !== null;
+  chip.hidden = drifted === 0 || running;
+  if (chip.hidden) chip.replaceChildren();
+  else {
+    const button = pressable(text("button", "", "btn small map-drifted-chip"), null, () => press(loaded.project));
+    button.dataset.key = "drifted chip";
+    button.setAttribute("aria-controls", panel.id);
+    button.setAttribute("aria-expanded", String(own.open));
+    const dot = text("span", " · ", "map-new-files-dot");
+    dot.setAttribute("aria-hidden", "true");
+    button.append(`${counted(drifted, "part", "parts")} drifted`, dot, "Update map");
+    hint(button, "Parts whose files changed since their text was written or checked. Update map writes the new parts and re-checks these, after an estimate");
+    patch(chip, [button]);
+  }
+  panel.hidden = !(own.open || running);
+  if (panel.hidden) {
+    stopTick();
+    return panel.replaceChildren();
+  }
+  patch(panel, own.run ? runNodes(loaded, own, own.run) : estimateNodes(loaded, own));
+  if (own.run && stepsRun(own.run.groups)) tick ??= setInterval(moveBar, 500);
+  else stopTick();
+}
+const asked = new Set<string>();
+
+// The bar moves between draws while a step runs.
+function moveBar() {
+  const meter = last?.panel.querySelector(".map-drafting-meter");
+  const run = update?.run;
+  if (!update || !run || !meter?.isConnected) return stopTick();
+  paintMeter(meter, barOf(`update ${update.project}`)(run.groups, {}, Date.now()));
+  if (!stepsRun(run.groups)) stopTick();
+}
+
+// The chip's press: closes an open estimate, else reads what the run would cover, which spends nothing, and opens it.
+function press(project: string) {
+  const now = mine(project);
+  if (now.busy) return;
+  if (now.open) {
+    now.open = false;
+    return redraw();
+  }
+  now.open = true;
+  now.busy = "scope";
+  now.note = null;
+  redraw();
+  invoke("map_update_scope", { project }).then(
+    (scope) => {
+      now.scope = scope;
+    },
+    (why: unknown) => {
+      failure("map_update_scope")(why);
+      now.note = messageOf(why);
+    },
+  ).finally(() => {
+    now.busy = null;
+    redraw();
+    last?.panel.querySelector<HTMLElement>("button, [tabindex]")?.focus();
+  });
+}
+
+// What a press that spends nothing or something is doing, in the button's words.
+const closeAction = (label: string) =>
+  hint(
+    pressable(text("button", label, "btn small quiet"), null, () => {
+      if (!update || update.busy) return;
+      update.open = false;
+      redraw();
+      last?.chip.querySelector<HTMLElement>("button")?.focus();
+    }),
+    "Close this; nothing runs",
+  );
+
+// The estimate: the parts the run covers, its time and plan use, then Start or, without `claude`, the copy-prompt.
+function estimateNodes(state: MapState, now: Update): HTMLElement[] {
+  const name = namesOf(state);
+  const head = text("h3", "Update map", "map-update-title");
+  head.dataset.key = "update title";
+  const shown: HTMLElement[] = [head];
+  const scope = now.scope;
+  if (now.busy === "scope" || (!scope && !now.note)) {
+    const wait = text("p", "Reading what would change…", "map-scan-sub");
+    wait.dataset.key = "update wait";
+    wait.setAttribute("role", "status");
+    return [...shown, wait];
+  }
+  if (!scope) {
+    const why = text("p", `That did not go through: ${now.note}. Try it again.`, "map-scan-why");
+    why.dataset.key = "update why";
+    why.setAttribute("role", "status");
+    return [...shown, why, actionsOf(closeAction("Close"))];
+  }
+  if (scope.parts.length === 0) {
+    const none = text("p", "Nothing to update: no part is new or drifted.", "map-scan-sub");
+    none.dataset.key = "update none";
+    return [...shown, none, actionsOf(closeAction("Close"))];
+  }
+  const list = text("ul", "", "map-update-parts");
+  list.dataset.key = "update parts";
+  list.append(...scope.parts.map((part) => text("li", `${name(part.id)} · ${part.new ? "new" : "drifted"} · ${counted(part.files, "file", "files")}`)));
+  const line = text("p", `${counted(scope.parts.length, "part", "parts")} · ${updateTime(scope)} · Uses your Claude Code plan`, "map-scan-sub map-update-line");
+  line.dataset.key = "update line";
+  shown.push(list, line);
+  const cost = estimateLine(scope.estimate, "map-update-cost");
+  if (cost) {
+    cost.dataset.key = "update cost";
+    shown.push(cost);
+  }
+  if (!scope.claude) {
+    // Without `claude` the press gives the prompt for the person's own agent: nothing is started.
+    const why = text("p", "Claude Code was not found. Give this to your own agent, in the project:", "map-scan-sub");
+    why.dataset.key = "update no claude";
+    const row = text("div", "", "map-draft-row");
+    row.dataset.key = "update prompt";
+    row.append(text("pre", scope.prompt, "map-draft"), copyButton("Copy the prompt", "Copy this prompt, to paste into a session in the project", () => scope.prompt));
+    return [...shown, why, row, actionsOf(closeAction("Close"))];
+  }
+  const go = pressable(text("button", now.busy === "start" ? "Starting…" : "Start Update map", "btn small primary"), null, () => {
+    if (!isUnavailable(go)) start(state.project);
+  });
+  go.dataset.key = "update start";
+  availability(go, "Run the writers and the still-true check now; this spends your Claude Code plan. Nothing is written to the map until you keep it", now.busy ? "The press on its way is not done" : null);
+  shown.push(actionsOf(go, closeAction("Not now")));
+  if (now.note) shown.push(failedNote(now.note));
+  return shown;
+}
+
+const actionsOf = (...buttons: HTMLElement[]) => {
+  const actions = text("div", "", "map-pending-actions");
+  actions.dataset.key = "update actions";
+  actions.append(...buttons);
+  return actions;
+};
+function failedNote(note: string): HTMLElement {
+  const why = text("p", `That did not go through: ${note}. Try it again.`, "map-scan-why");
+  why.dataset.key = "update why";
+  why.setAttribute("role", "status");
+  return why;
+}
+
+// Start: the one press that spends; the server's answer is the run.
+function start(project: string) {
+  const now = mine(project);
+  if (now.busy) return;
+  now.busy = "start";
+  now.note = null;
+  redraw();
+  invoke("map_update_start", { project }).then(
+    (run) => {
+      now.run = run.update ? run : null;
+      forgetBar(`update ${project}`);
+    },
+    (why: unknown) => {
+      failure("map_update_start")(why);
+      now.note = messageOf(why);
+    },
+  ).finally(() => {
+    now.busy = null;
+    redraw();
+  });
+}
+
+// The words of one text field: what it said, as the card shows it.
+const fieldWords = (value: string | undefined) => value?.trim() || "(no text)";
+
+// A part's text as `text` gives it, the fields it changes against `before`: its name, caption and purpose, each as its own row.
+function changes(rewrite: MapRewrite): HTMLElement[] {
+  const fields: ["name" | "caption" | "purpose", string][] = [["name", "Name"], ["caption", "Caption"], ["purpose", "Purpose"]];
+  const pick = (from: MapPartText, key: "name" | "caption" | "purpose") => from[key];
+  return fields.flatMap(([key, label]) => {
+    const after = pick(rewrite.text, key);
+    if (after === undefined || (!rewrite.new && after === pick(rewrite.before, key))) return [];
+    const row = text("div", "", "map-update-change");
+    row.append(text("span", label, "map-update-field"));
+    if (!rewrite.new && pick(rewrite.before, key)) row.append(text("p", fieldWords(pick(rewrite.before, key)), "map-update-before"), text("p", fieldWords(after), "map-update-after"));
+    else row.append(text("p", fieldWords(after), "map-update-after"));
+    return [row];
+  });
+}
+
+// One rewrite: the part, whether it is a new part's first text or a drifted part's rewrite, why the text it replaces was flagged, the text
+// before and after, and Keep or Undo.
+function rewriteNode(state: MapState, now: Update, rewrite: MapRewrite, name: (id: string) => string): HTMLElement {
+  const card = text("li", "", "map-update-rewrite");
+  card.dataset.key = `update rewrite ${rewrite.part}`;
+  const head = text("div", "", "map-update-rewrite-head");
+  const title = text("span", name(rewrite.part), "map-update-name");
+  title.setAttribute("translate", "no");
+  head.append(title, text("span", rewrite.new ? "New text" : "Rewrite", "map-drafting-tag"));
+  card.append(head);
+  const why = rewrite.summary ?? rewrite.why;
+  if (why) card.append(text("p", why, "map-scan-sub map-update-why"));
+  card.append(...changes(rewrite));
+  const busy = now.busy === `part ${rewrite.part}`;
+  const waiting = now.busy ? "The press on its way is not done" : null;
+  const keep = pressable(text("button", busy ? "Keeping…" : "Keep", "btn small primary"), null, () => {
+    if (!isUnavailable(keep)) settle(state.project, rewrite.part, "map_update_keep");
+  });
+  keep.dataset.key = `update keep ${rewrite.part}`;
+  availability(keep, `Put this text on ${name(rewrite.part)} in the map, as an edit you can undo`, waiting);
+  const undo = pressable(text("button", "Undo", "btn small"), null, () => {
+    if (!isUnavailable(undo)) settle(state.project, rewrite.part, "map_update_undo");
+  });
+  undo.dataset.key = `update undo ${rewrite.part}`;
+  availability(undo, "Throw this text away; the map keeps what it says now", waiting);
+  const actions = text("div", "", "map-pending-actions");
+  actions.append(keep, undo);
+  card.append(actions);
+  return card;
+}
+
+// Keep or Undo one rewrite, then the run and the map are read again.
+function settle(project: string, part: string, command: "map_update_keep" | "map_update_undo") {
+  const now = mine(project);
+  if (now.busy) return;
+  now.busy = `part ${part}`;
+  now.note = null;
+  redraw();
+  invoke(command, { project, part }).then(
+    () => undefined,
+    (why: unknown) => {
+      failure(command)(why);
+      now.note = messageOf(why);
+    },
+  ).finally(() => {
+    now.busy = null;
+    readRun(project, true);
+    last?.reload(project);
+  });
+}
+
+// Stop, or Done once nothing is left: the run is discarded, which frees the project for the next one.
+async function leave(project: string, stop: boolean) {
+  const now = mine(project);
+  if (now.busy) return;
+  if (stop && !(await confirmed({ heading: "Stop Update map?", lost: "The run stops, and the text it has written is thrown away. The map is not changed.", verb: "Stop the run" }))) return;
+  now.busy = "stop";
+  redraw();
+  invoke("map_draft_discard", { project }).then(
+    () => {
+      now.run = null;
+      now.open = false;
+      stopTick();
+      forgetBar(`update ${project}`);
+    },
+    (why: unknown) => {
+      failure("map_draft_discard")(why);
+      now.note = messageOf(why);
+    },
+  ).finally(() => {
+    now.busy = null;
+    redraw();
+    last?.reload(project);
+  });
+}
+
+// The run: its phase line and bar, what failed, each finished text with Keep or Undo, then Stop (or Done when nothing is left).
+function runNodes(state: MapState, now: Update, run: MapDraft): HTMLElement[] {
+  const name = namesOf(state);
+  const head = text("h3", "Update map", "map-update-title");
+  head.dataset.key = "update title";
+  const bar = barOf(`update ${state.project}`)(run.groups, {}, Date.now());
+  if (bar.phase === "Ready") forgetBar(`update ${state.project}`);
+  const meter = meterOf(bar);
+  meter.querySelector(".map-drafting-bar")?.setAttribute("aria-label", "Update map progress");
+  const proposals = run.proposals ?? [];
+  const running = stepsRun(run.groups);
+  const status = text("p", running ? `${bar.phase}…` : proposals.length ? `${counted(proposals.length, "text", "texts")} to keep or undo` : "Everything checked is still true", "map-scan-sub");
+  status.dataset.key = "update status";
+  status.setAttribute("role", "status");
+  const shown: HTMLElement[] = [head, status, meter];
+  const failed = run.groups.filter((group) => !group.undone && (group.state === "writer-failed" || group.state === "reviewer-failed"));
+  for (const [i, group] of failed.entries()) {
+    const note = text("p", `${group.state === "writer-failed" ? "Writing" : "Checking"} ${group.parts.map(name).join(", ")} failed: ${group.why ?? "no reason was given"}`, "map-scan-why");
+    note.dataset.key = `update failed ${i}`;
+    shown.push(note);
+  }
+  if (proposals.length) {
+    const list = text("ul", "", "map-update-list");
+    list.dataset.key = "update rewrites";
+    list.append(...proposals.map((rewrite) => rewriteNode(state, now, rewrite, name)));
+    shown.push(list);
+  }
+  if (now.note) shown.push(failedNote(now.note));
+  const done = !running && proposals.length === 0;
+  const leaveButton = pressable(text("button", done ? "Done" : "Stop the run", done ? "btn small primary" : "btn small quiet"), null, () => void leave(state.project, !done));
+  leaveButton.dataset.key = "update leave";
+  hint(leaveButton, done ? "Close the run" : "Stop the run and throw away the text it wrote; the map is not changed");
+  shown.push(actionsOf(leaveButton));
+  return shown;
+}

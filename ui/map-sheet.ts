@@ -245,6 +245,7 @@ export function sheetCard(view: MapView, part: Part): { card: HTMLElement; extra
     text("h2", sheet.name, "sheet-name"),
     text("p", sheet.caption, "sheet-caption"),
     ...statusRow(view, part, sheet, ci, explain),
+    ...(!view.scrub && view.state.drifted?.includes(part.id) ? [driftedNote()] : []),
     ...(view.scrub ? [] : [catchUpCard(view, part.id, sheet)]),
     // Light edits (#1103) are of now, on a map that can be edited.
     ...(showsNow(view) && editable(view.state) ? [partEditActions(view.project, part, view.doc.parts, reloadMap)] : []),
@@ -258,6 +259,9 @@ export function sheetCard(view: MapView, part: Part): { card: HTMLElement; extra
   if (overturned) card.append(overturned);
   return { card, extra, toggle };
 }
+
+// A drifted part's note (#1106): its text may be stale, and Update map re-checks it.
+const driftedNote = () => Object.assign(text("p", "Drifted: files of this part changed since its text was written or checked. Update map re-checks it.", "sheet-drifted"), { role: "note" });
 
 type Unratified = ReturnType<typeof sheetPending>;
 

@@ -1,6 +1,6 @@
 // The Map view: its states, fog and marks, the camera, broken laws, the scrubbed history, the base and its projects.
 
-import type { Ci, MapDraft, MapDraftState, MapReviewItem, MapScan, MapState, Session } from "../../ui/types.ts";
+import type { Ci, MapDraft, MapDraftState, MapReviewItem, MapRewrite, MapScan, MapState, Session } from "../../ui/types.ts";
 import { base, type Fixture } from "./base.ts";
 import { planWaiting } from "./rail-fixtures.ts";
 import { at, briefOf, busyPlace, busySessions, confirmFirst, mapBrief, mapFile, mapOpened, mapScanOf, mapState, openBrief, pairFile, panelChecks, session, step, storySteps, subagent, withSaved } from "./fixtures-shared.ts";
@@ -3176,3 +3176,102 @@ export const mapPlanLight = (): Fixture => {
     snapDone: "plan light ok",
   };
 };
+// Update map's scope and run (#1106): Hook and Core drifted, Relay new; the run's groups, and a rewrite of Core and a first text of Relay.
+const updateScope = {
+  parts: [{ id: "relay", new: true, files: 12 }, { id: "hook", new: false, files: 4 }, { id: "core", new: false, files: 9 }],
+  estimate: { text: "about 1–2% of the 5-hour window", measured: "2026-12-01" },
+  claude: true,
+  prompt: "Update system-map.json: write the text of relay and re-check hook and core.",
+};
+const updateRun = (groups: MapDraft["groups"], proposals: MapRewrite[]): MapDraft => ({
+  map: mapFile, groups, verdicts: {}, rewritten: {}, settled: [], not_written: [], loose: [], ready: false, path: "/w/plotkeeper/system-map.json", pr_muted: null, update: true, proposals,
+});
+const updateText = (extra: object) => ({ cites: [], ...extra });
+const updateProposals: MapRewrite[] = [
+  { part: "core", new: false, text: updateText({ caption: "Turns events into session state and the map's fog", purpose: "Folds each agent event into one session state." }), before: updateText({ caption: "Turns events into session state", purpose: "" }), why: "The caption leaves out the fog the part now computes.", summary: "Its caption missed the fog." },
+  { part: "hook", new: false, text: updateText({ caption: "Records every agent event" }), before: updateText({ caption: "Records every agent event" }), why: null, summary: null },
+];
+const updateDone: MapDraft["groups"] = [{ parts: ["hook", "core"], zones: [], state: "done", why: null, redraft: false, undone: false }];
+/**
+ * The drifted chip and Update map's estimate (#1092, stories 49-50, 53; ticket #1106): "2 parts drifted · Update map" in the head, a note on a
+ * drifted part's card, and a press that opens the estimate (the parts, a time, "Uses your Claude Code plan") and starts nothing; only Start
+ * sends `map_update_start`. Without `claude` the press opens the copy-prompt and offers no Start.
+ */
+export const mapUpdateEstimate = (): Fixture =>
+  mapBaseOf(`
+    ${commitHarness}
+    const chip = () => document.querySelector("#map-drifted button");
+    const upd = document.getElementById("map-update");
+    if (chip()?.textContent !== "2 parts drifted · Update map") return log("snap:fail the chip says " + JSON.stringify(chip()?.textContent));
+    if (!upd.hidden) log("snap:fail the estimate shows before the chip is pressed");
+    document.querySelector("#map .plate[data-id=core] > .plate-open").click();
+    await wait(300);
+    if (!document.querySelector("#map-sheet .sheet-drifted")) log("snap:fail a drifted part's card has no note");
+    answer("map_update_scope", ${JSON.stringify(updateScope)});
+    chip().click();
+    await wait(300);
+    if (upd.hidden || chip().getAttribute("aria-expanded") !== "true") return log("snap:fail the press opened no estimate");
+    const line = upd.querySelector("[data-key='update line']")?.textContent ?? "";
+    if (!/^3 parts · about .+ · Uses your Claude Code plan$/.test(line)) log("snap:fail the estimate line says " + JSON.stringify(line));
+    const parts = [...upd.querySelectorAll("[data-key='update parts'] li")].map((li) => li.textContent);
+    if (JSON.stringify(parts) !== JSON.stringify(["relay · new · 12 files", "Hook · drifted · 4 files", "Core · drifted · 9 files"])) log("snap:fail the parts are " + JSON.stringify(parts));
+    if (!upd.querySelector(".run-cost")) log("snap:fail the estimate has no cost line");
+    if (sentOf("map_update_start").length) log("snap:fail the run started before Start was pressed");
+    frame("with the Update map estimate");
+    checkColours("with the Update map estimate");
+    answer("map_update_start", ${JSON.stringify(updateRun([{ parts: ["hook", "core"], zones: [], state: "checking", why: null, redraft: false, undone: false }], []))});
+    [...upd.querySelectorAll("button")].find((b) => b.textContent === "Start Update map").click();
+    await wait(400);
+    if (sentOf("map_update_start").length !== 1) log("snap:fail Start sent " + sentOf("map_update_start").length + " runs");
+    const bar = upd.querySelector("progress");
+    if (!bar || bar.getAttribute("aria-label") !== "Update map progress") log("snap:fail the run shows no labelled bar");
+    frame("with the Update map run");
+    checkColours("with the Update map run");
+    log("base ok");`, { map_state: mapState({ fog: { understanding: "thin" }, drifted: ["hook", "core"] }) });
+/** Update map without \`claude\` (#1106, story 53): the press opens the copy-prompt, and there is no Start. */
+export const mapUpdateNoClaude = (): Fixture =>
+  mapBaseOf(`
+    ${commitHarness}
+    const upd = document.getElementById("map-update");
+    document.querySelector("#map-drifted button").click();
+    await wait(300);
+    if (!upd.querySelector(".map-draft")?.textContent.includes("relay")) log("snap:fail the copy-prompt is missing or does not name the parts");
+    if (!upd.querySelector(".copy-icon")) log("snap:fail the prompt has no copy button");
+    if ([...upd.querySelectorAll("button")].some((b) => b.textContent === "Start Update map")) log("snap:fail Start shows without claude");
+    if (sentOf("map_update_start").length) log("snap:fail a run started without claude");
+    frame("with the copy-prompt");
+    checkColours("with the copy-prompt");
+    log("base ok");`, { map_state: mapState({ fog: { understanding: "thin" }, drifted: ["hook", "core"] }), map_update_scope: { ...updateScope, claude: false } });
+/**
+ * A rewrite with Keep or Undo (#1092, story 51; ticket #1106): the run's finished text shows the part, why it was flagged, its text before and
+ * after, and Keep or Undo; each calls the server with the part and the map is read again.
+ */
+export const mapUpdateRewrites = (): Fixture =>
+  mapBaseOf(`
+    ${commitHarness}
+    const upd = document.getElementById("map-update");
+    if (upd.hidden) return log("snap:fail a run on the server did not show its upd");
+    if (!document.getElementById("map-drifted").hidden) log("snap:fail the chip shows while a run is on");
+    const cards = () => [...upd.querySelectorAll(".map-update-rewrite")];
+    if (cards().length !== 2) return log("snap:fail the rewrites are " + cards().length);
+    const first = cards()[0];
+    if (!first.textContent.includes("Core") || !first.textContent.includes("Rewrite") || !first.textContent.includes("Its caption missed the fog.")) log("snap:fail the first card says " + JSON.stringify(first.textContent));
+    if (!first.querySelector(".map-update-before") || !first.querySelector(".map-update-after")) log("snap:fail the first card has no before and after");
+    frame("with a rewrite to keep");
+    checkColours("with a rewrite to keep");
+    answer("map_update_keep", { map: ${JSON.stringify(mapFile)}, from: "default-branch", created: [], reshaped: [], pending: 1 });
+    answer("map_update_undo", null);
+    const stateReads = sentOf("map_state").length;
+    answer("map_draft", ${JSON.stringify(updateRun(updateDone, [updateProposals[1]]))});
+    cards()[0].querySelector("[data-key='update keep core']").click();
+    await wait(500);
+    if (JSON.stringify(sentOf("map_update_keep")) !== JSON.stringify([{ project: "/w/plotkeeper", part: "core" }])) log("snap:fail Keep sent " + JSON.stringify(sentOf("map_update_keep")));
+    if (sentOf("map_state").length <= stateReads) log("snap:fail the map was not read again after Keep");
+    if (cards().length !== 1) log("snap:fail the kept rewrite stays: " + cards().length);
+    answer("map_draft", ${JSON.stringify(updateRun(updateDone, []))});
+    cards()[0].querySelector("[data-key='update undo hook']").click();
+    await wait(500);
+    if (JSON.stringify(sentOf("map_update_undo")) !== JSON.stringify([{ project: "/w/plotkeeper", part: "hook" }])) log("snap:fail Undo sent " + JSON.stringify(sentOf("map_update_undo")));
+    if (cards().length !== 0) log("snap:fail the undone rewrite stays");
+    if (!upd.textContent.includes("Everything checked is still true")) log("snap:fail the finished run says " + JSON.stringify(upd.textContent));
+    log("base ok");`, { map_state: mapState({ fog: { understanding: "thin" }, drifted: ["hook", "core"] }), map_draft: updateRun(updateDone, updateProposals) });

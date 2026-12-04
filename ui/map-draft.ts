@@ -140,11 +140,13 @@ const open = (id: string, on: boolean) => {
 
 // The draft's one bar (#1097), by the draft's key: what its model saw and the fill it showed, kept across draws until Discard or Ready.
 const bars = new Map<string, ReturnType<typeof progressRun>>();
-function barOf(key: string) {
+export function barOf(key: string) {
   const bar = bars.get(key) ?? progressRun();
   bars.set(key, bar);
   return bar;
 }
+/** Forgets a draft's bar, so the next run under the key fills from empty. */
+export const forgetBar = (key: string) => bars.delete(key);
 // The half-second tick that moves the bar between draws: one at most, running while a step runs and the Map draft is on the page.
 let tick: ReturnType<typeof setInterval> | null = null;
 const phases: Phase[] = ["Writing", "Checking", "Fixing flags", "Ready"];
@@ -155,7 +157,7 @@ function stopBar() {
 }
 
 // The bar's fill, its phase line and the time left, as `bar` says them.
-function paintMeter(meter: Element, bar: Bar) {
+export function paintMeter(meter: Element, bar: Bar) {
   meter.querySelector(".map-drafting-bar")?.setAttribute("value", (bar.fill * 100).toFixed(1));
   const at = phases.indexOf(bar.phase);
   meter.querySelectorAll("li").forEach((step, i) => {
@@ -169,7 +171,7 @@ function paintMeter(meter: Element, bar: Bar) {
 
 // The bar under the panel's head: the draft's progress, the phase it is in and the time left. Its words are not announced as they change,
 // each few seconds; the status line above says the draft's progress.
-function meterOf(bar: Bar): HTMLElement {
+export function meterOf(bar: Bar): HTMLElement {
   const meter = text("div", "", "map-drafting-meter");
   meter.dataset.key = "draft meter";
   const track = text("progress", "", "map-drafting-bar");

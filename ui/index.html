@@ -134,6 +134,8 @@
         <div id="map-commit" class="map-commit" hidden></div>
         <!-- The free check's chip (#1102): "N new files not on the map · Place", opening the Place rows below; `map-place.ts` fills both. -->
         <div id="map-new-files" class="map-new-files" hidden></div>
+        <!-- Drifted parts (#1106): "M parts drifted · Update map", opening the estimate below; `map-update.ts` fills both. -->
+        <div id="map-drifted" class="map-new-files" hidden></div>
         <!-- Pre-flight (#394): the parts a piece of work will likely cross; the palette's `studio::PreFlight` opens it too. -->
         <button id="pre-flight-button" class="btn quiet small" type="button">Pre-flight</button>
         <!-- Fit (#669): the whole map back in view, as the palette's `studio::FitMap` and its key do. -->
@@ -151,6 +153,7 @@
         <!-- The edits kept over a default-branch map (#1103): "N edits not in the repo", with Open a PR, Write to checkout and Discard; `map-edits.ts` fills it. -->
         <section id="map-edits" class="map-pending" aria-label="Pending map edits" hidden></section>
         <section id="map-place" class="map-place" aria-label="Place the new files" hidden></section>
+        <section id="map-update" class="map-place map-update" aria-label="Update map" hidden></section>
         <section id="map-keep" class="map-keep" aria-label="Keep it current" hidden></section>
         <!-- The check's problems of a map read from the checkout, not committed yet (#753): `map.ts` fills it. -->
         <div id="map-problems" class="map-problems" role="status" hidden></div>
