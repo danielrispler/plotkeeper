@@ -61,13 +61,13 @@ export const stubSource = (fixture, { frames = false } = {}) => `(() => {
     if (!${JSON.stringify(frames)}) return;
     const started = await serverFetch("/__snap/frame-start?" + new URLSearchParams({ hold: holdMs }));
     if (!started.ok) throw new Error("no frame: " + (await started.text()));
-    for (let ask = 0; ask < 40; ask++) {
+    for (let ask = 0; ask < 200; ask++) {
       await new Promise((done) => setTimeout(done, 25));
       const reply = await serverFetch("/__snap/frame");
       if (!reply.ok) throw new Error("no frame: " + (await reply.text()));
       if (reply.status === 200) return;
     }
-    throw new Error("no frame within a second of the page's time");
+    throw new Error("no frame within 5 seconds of the page's time");
   };
   // A fixture's \`storage\` is what this browser had kept from an earlier visit, written before the app starts.
   for (const [key, value] of Object.entries(fixture.storage ?? {})) localStorage.setItem(key, value);

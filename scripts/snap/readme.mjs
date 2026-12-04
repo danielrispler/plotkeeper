@@ -18,7 +18,7 @@ try {
   snapAt("readmeHero", join(work, "hero.png"));
   snapAt("readmeSpotlit", join(work, "spotlit.png"));
   snapAt("readmeFirstMap", join(work, "first-map.png"));
-  const frames = join(work, "frames");
+  const frames = join(work, "readmeBrief");
   snapAt("readmeBrief", join(work, "last.png"), { SNAP_FRAMES: frames });
   makeGif(frames, join(work, "brief.gif"));
   mkdirSync(folder, { recursive: true });

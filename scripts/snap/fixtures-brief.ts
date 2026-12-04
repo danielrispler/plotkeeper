@@ -867,7 +867,7 @@ export const mapBriefWriting = (): Fixture => ({
 });
 // A part catch-up (#391): Understanding was fogged by two PRs and a direct push, so its sheet offers the part catch-up as the main button, with
 // "Clear fog" quiet beside it; pressing it plays one story of the part in the brief's reader, with no "See the code" and no PR number.
-const catchUpSteps = (): BriefStep[] => [
+export const catchUpSteps = (): BriefStep[] => [
   step("Where", "Understanding writes what each turn and PR changed", "It turns a session's events into cards and a ready PR into its brief, with a sandboxed writer that has no tools.", ["understanding"], {
     cites: [{ from: "ENTRIES", quote: "writes the PR brief in the background" }],
   }),
@@ -879,7 +879,7 @@ const catchUpSteps = (): BriefStep[] => [
   }),
   step("Must stay true", "The writer still reads only the facts", "The map's law says the writer is asked at most once per item; the claim check and its one retry keep to it.", ["understanding"], { law: "understanding-asked" }),
 ];
-const storedCatchUp = (): StoredCatchUp => ({
+export const storedCatchUp = (): StoredCatchUp => ({
   version: 1, part: "understanding", fog: ["c".repeat(40), "d".repeat(40), "e".repeat(40)], written_at: 1, model: "opus", partial: false,
   brief: { ...brief(catchUpSteps()), title: "Briefs are written in the background", chapters: [{ behaviour: "story", parts: ["understanding"], title: "Briefs written in the background", steps: catchUpSteps(), flags: [] }] },
 });

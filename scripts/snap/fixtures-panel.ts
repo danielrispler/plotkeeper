@@ -1817,7 +1817,7 @@ export const panelNoTrees = (): Fixture => {
 // ---- Timeline mode (spec #1085, ticket #1087): ▶ in the session panel shows one turn at a time, the map showing only its moment.
 
 // #1019's session's ledger: turn 4 (index 3) read and edited Core and failed a test; turn 5 (index 4) failed an edit to Core.
-const timelineCalls = (): SessionCall[] => {
+export const timelineCalls = (): SessionCall[] => {
   const tree = "/w/plotkeeper/.claude/worktrees/p1";
   const call = (call: string, turn: number, minutes: number, fields: Partial<SessionCall>): SessionCall => ({ call, tool: "Edit", kind: "Edit", file: null, command: null, turn, agent: null, at: Date.now() - minutes * panelMin, duration_ms: 900, failed: false, ...fields });
   return [
@@ -1827,7 +1827,7 @@ const timelineCalls = (): SessionCall[] => {
     call("c4", 4, 41, { file: `${tree}/core/lib.rs`, failed: true }),
   ];
 };
-const timelineReply = "I drew the card: its purpose, its state and the parts the session touched.\n\n---\n\nThe rows sort by what changed since you looked, so the newest work leads, and the read point stays where it was until you act.\n\n…\n\nThe card stays still on hover: nothing is inserted, only tinted.\n\nNext I would test a session with no turn trees, and one whose read point is past its turns after a clear.";
+export const timelineReply = "I drew the card: its purpose, its state and the parts the session touched.\n\n---\n\nThe rows sort by what changed since you looked, so the newest work leads, and the read point stays where it was until you act.\n\n…\n\nThe card stays still on hover: nothing is inserted, only tinted.\n\nNext I would test a session with no turn trees, and one whose read point is past its turns after a clear.";
 // The panel over the map, `s` selected, ▶ pressed; `check` runs once the mode drew, and `before` just before ▶. `where` reads the card's
 // "Turn X of N", `marks` the parts marked on the map with their ✓ or ✗.
 export const panelTimeline = (s: Session, check: string, extra: Fixture = {}, before = ""): Fixture =>

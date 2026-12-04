@@ -44,10 +44,13 @@ const concatList = (folders, list) => {
     if (!frames.length) fail(`${basename(folder)} kept no frames`);
     return frames.map(({ file, holdMs }) => ({ file: join(folder, file), holdMs }));
   });
-  const lines = [...held.flatMap(({ file, holdMs }) => [`file '${file}'`, `duration ${holdMs / 1000}`]), `file '${held[held.length - 1].file}'`];
+  const lines = [...held.flatMap(({ file, holdMs }) => [fileLine(file), `duration ${holdMs / 1000}`]), fileLine(held[held.length - 1].file)];
   writeFileSync(list, `${lines.join("\n")}\n`);
   return held.reduce((sum, { holdMs }) => sum + holdMs, 0) / 1000;
 };
+
+// A path as a concat list's quoted `file` line; a ' in it is closed, escaped and reopened, as ffmpeg's quoting asks.
+const fileLine = (file) => `file '${file.replaceAll("'", "'\\''")}'`;
 
 const ffmpeg = (args) => {
   const made = spawnSync("ffmpeg", ["-loglevel", "error", "-y", ...args], { encoding: "utf8" });
@@ -68,12 +71,42 @@ export const makeGif = (frames, gif) => {
   if (width > maxWidth || bytes > maxBytes) fail(`${basename(gif)} is ${width} px wide and ${bytes} bytes, over its budget of ${maxWidth} px and ${maxBytes} bytes`);
 };
 
-// One H.264 MP4 playing each folder's frames in turn, at 30 fps for players that want a constant rate, with its index at the front.
-export const makeMp4 = (folders, mp4, work) => {
-  const seconds = concatList(folders, join(work, "mp4-list.txt"));
-  ffmpeg([
-    "-f", "concat", "-safe", "0", "-i", join(work, "mp4-list.txt"),
-    "-vf", "fps=30,format=yuv420p", "-c:v", "libx264", "-preset", "slow", "-crf", "20", "-movflags", "+faststart", mp4,
-  ]);
-  console.log(`${basename(mp4)}: ${(statSync(mp4).size / 1024 / 1024).toFixed(2)} MB, ${seconds} s`);
+// The movie's size and rate.
+const size = readmeSize.replace("x", ":");
+const fps = 30;
+
+// The frames a frame-mode fixture kept in `folder`, as a movie segment: each file and its hold.
+export const framesOf = (folder) => {
+  const kept = join(folder, "frames.json");
+  const frames = existsSync(kept) ? JSON.parse(readFileSync(kept, "utf8")) : [];
+  if (!frames.length) fail(`${basename(folder)} kept no frames`);
+  return { frames: frames.map(({ file, holdMs }) => ({ file: join(folder, file), holdMs })) };
+};
+
+// One segment's frames as its own clip at the movie's size and rate; returns its seconds.
+const clipOf = ({ frames }, clip) => {
+  const seconds = frames.reduce((sum, { holdMs }) => sum + holdMs, 0) / 1000;
+  const list = `${clip}.txt`;
+  const lines = [...frames.flatMap(({ file, holdMs }) => [fileLine(file), `duration ${holdMs / 1000}`]), fileLine(frames[frames.length - 1].file)];
+  writeFileSync(list, `${lines.join("\n")}\n`);
+  ffmpeg(["-f", "concat", "-safe", "0", "-i", list, "-vf", `fps=${fps},scale=${size}`, "-t", String(seconds),
+    "-r", String(fps), "-c:v", "libx264", "-preset", "slow", "-crf", "18", "-pix_fmt", "yuv420p", clip]);
+  return seconds;
+};
+
+// One H.264 MP4 playing the segments in turn, each cut a crossfade of `fade` seconds, with its index at the front.
+export const makeMp4 = (segments, mp4, work, fade) => {
+  const clips = segments.map((_, i) => join(work, `clip-${i}.mp4`));
+  const seconds = segments.map((segment, i) => clipOf(segment, clips[i]));
+  // xfade's offset is when a cut starts in the joined movie so far: the clips before it, less the fades already taken.
+  let at = 0;
+  const chain = seconds.slice(1).map((_, i) => {
+    at += seconds[i] - fade;
+    return `[${i ? `v${i}` : "0:v"}][${i + 1}:v]xfade=transition=fade:duration=${fade}:offset=${at.toFixed(3)}[v${i + 1}]`;
+  });
+  const joined = chain.length ? ["-filter_complex", chain.join(";"), "-map", `[v${clips.length - 1}]`] : [];
+  ffmpeg([...clips.flatMap((clip) => ["-i", clip]), ...joined,
+    "-c:v", "libx264", "-preset", "slow", "-crf", "20", "-pix_fmt", "yuv420p", "-movflags", "+faststart", mp4]);
+  const total = seconds.reduce((sum, one) => sum + one, 0) - fade * (clips.length - 1);
+  console.log(`${basename(mp4)}: ${(statSync(mp4).size / 1024 / 1024).toFixed(2)} MB, ${total.toFixed(1)} s`);
 };
