@@ -734,3 +734,71 @@ fn a_file_that_does_not_parse_is_an_empty_state() {
     std::fs::write(&file, "{ broken").unwrap();
     assert_eq!(read_user(&file, "/p"), UserState::default());
 }
+
+/// One case of the checkout banner's file list (#1096): the map in the checkout, what is tracked, what lies untracked, and the
+/// banner's first problem.
+struct ListCase {
+    name: &'static str,
+    ignored: &'static str,
+    untracked: &'static [&'static str],
+    gitignore: &'static str,
+    /// A word of the first problem, or none for no banner.
+    problem: Option<&'static str>,
+}
+
+#[test]
+fn the_checkout_banner_lists_untracked_files_that_are_not_gitignored() {
+    let cases = [
+        ListCase {
+            name: "an untracked new code folder is unowned",
+            ignored: "",
+            untracked: &["fresh/lib.rs"],
+            gitignore: "",
+            problem: Some("fresh/lib.rs"),
+        },
+        ListCase {
+            name: "an untracked file named in ignored passes",
+            ignored: "setup.txt",
+            untracked: &["setup.txt"],
+            gitignore: "",
+            problem: None,
+        },
+        ListCase {
+            name: "a gitignored file is not listed",
+            ignored: ".gitignore",
+            untracked: &["scratch/lib.rs"],
+            gitignore: "scratch/\n",
+            problem: None,
+        },
+    ];
+    for c in cases {
+        let o = origin();
+        let ignored = if c.ignored.is_empty() {
+            String::new()
+        } else {
+            format!("\"{}\"", c.ignored)
+        };
+        let map = format!(
+            r#"{{"version":2,"parts":[],"actors":[],"links":[],"ignored":[{ignored}],"laws":[]}}"#
+        );
+        if !c.gitignore.is_empty() {
+            commit_file(&o.main, ".gitignore", c.gitignore);
+        }
+        std::fs::write(o.main.join(MAP_FILE), &map).unwrap();
+        for file in c.untracked {
+            let path = o.main.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "x").unwrap();
+        }
+        let state = read_checked(&o.main, |_| None);
+        let name = c.name;
+        match c.problem {
+            Some(word) => assert!(
+                state.problems.iter().any(|p| p.contains(word)),
+                "{name}: banner {:?}",
+                state.problems
+            ),
+            None => assert_eq!(state.problems, Vec::<String>::new(), "{name}: banner"),
+        }
+    }
+}

@@ -15,6 +15,7 @@
 // and its zones' frames on the canvas, each saying where the zone group stands; a frame is patched by its zone's id, as a plate is by its part's.
 
 import { availability, confirmed, hint, isUnavailable, patch, pressable, text } from "./dom.js";
+import { type Bar, type Phase, progressRun, stepsRun } from "./map-progress.js";
 import { draftProgress, draftStep, type DraftStage, type LooseArea, looseAreas, type MapDoc, own, parseMap, partStage, type Tier, type Zone, zoneOf } from "./map-model.js";
 import { plateCanvas } from "./map-scan.js";
 import { estimateLine, spentLine } from "./run-cost.js";
@@ -115,7 +116,7 @@ const opened = new Map<string, Set<string>>();
 const leftOut = "left out";
 const editing = new Map<string, string>();
 const firstOpened = new Set<string>();
-let last: { body: HTMLElement; state: MapState; draft: MapDraft; acts: DraftActs } | null = null;
+let last: { body: HTMLElement; state: MapState; draft: MapDraft; acts: DraftActs; files: Record<string, number> } | null = null;
 const open = (id: string, on: boolean) => {
   if (!last) return;
   const key = `draft ${last.state.project}`;
@@ -123,43 +124,63 @@ const open = (id: string, on: boolean) => {
   opened.set(key, set);
   if (on) set.add(id);
   else set.delete(id);
-  drawDraft(last.body, last.state, last.draft, last.acts);
+  drawDraft(last.body, last.state, last.draft, last.acts, last.files);
 };
 
-// How long the writers and reviewers took on this run, for the estimate: each stage change of a part is seen when the Map draft is drawn.
-type Run = { at: Map<string, [DraftStage, number]>; writes: number[]; checks: number[] };
-const seen = new Map<string, Run>();
-const [parallel, priorWrite, priorCheck] = [3, 18, 10];
-const mean = (took: number[], prior: number) => (took.length ? took.reduce((sum, each) => sum + each, 0) / took.length : prior);
+// The draft's one bar (#1097), by the draft's key: what its model saw and the fill it showed, kept across draws until Discard or Ready.
+const bars = new Map<string, ReturnType<typeof progressRun>>();
+function barOf(key: string) {
+  const bar = bars.get(key) ?? progressRun();
+  bars.set(key, bar);
+  return bar;
+}
+// The half-second tick that moves the bar between draws: one at most, running while a step runs and the Map draft is on the page.
+let tick: ReturnType<typeof setInterval> | null = null;
+const phases: Phase[] = ["Writing", "Checking", "Fixing flags", "Ready"];
 
-function watch(key: string, stages: [string, DraftStage][], now: number) {
-  const run: Run = seen.get(key) ?? { at: new Map(), writes: [], checks: [] };
-  seen.set(key, run);
-  for (const [id, stage] of stages) {
-    const before = run.at.get(id);
-    if (before?.[0] === stage) continue;
-    if (before && writing(before[0]) && before[0] !== "waiting" && stage === "checking") run.writes.push((now - before[1]) / 1000);
-    if (before?.[0] === "checking" && (stage === "checked" || stage === "flagged")) run.checks.push((now - before[1]) / 1000);
-    run.at.set(id, [stage, now]);
-  }
+function stopBar() {
+  if (tick !== null) clearInterval(tick);
+  tick = null;
 }
 
-/** Where the draft stands and how long is left, in words, or null once it is done or stuck on a failure. Learns from the stage changes watched. */
-function etaOf(key: string, stages: [string, DraftStage][], now: number): { left: string | null; done: number } {
-  const run = seen.get(key);
-  const [write, check] = [mean(run?.writes ?? [], priorWrite), mean(run?.checks ?? [], priorCheck)];
-  let [total, longest, done] = [0, 0, 0];
-  for (const [id, stage] of stages) {
-    const elapsed = (now - (run?.at.get(id)?.[1] ?? now)) / 1000;
-    const left = { waiting: write + check, writing: Math.max(write - elapsed, 3) + check, redrafting: Math.max(write - elapsed, 3) + check, checking: Math.max(check - elapsed, 2) }[stage as string] ?? 0;
-    total += left;
-    longest = Math.max(longest, left);
-    if (stage === "checked" || stage === "flagged") done += 1;
-  }
-  const seconds = Math.max(total / parallel, longest);
-  const failed = stages.some(([, stage]) => stage === "writer-failed" || stage === "reviewer-failed");
-  const words = seconds < 15 ? "almost done" : seconds < 60 ? "under a minute left" : `about ${Math.round(seconds / 60)} min left`;
-  return { left: total > 0 && !failed ? words : null, done };
+// The bar's fill, its phase line and the time left, as `bar` says them.
+function paintMeter(meter: Element, bar: Bar) {
+  meter.querySelector(".map-drafting-bar")?.setAttribute("value", (bar.fill * 100).toFixed(1));
+  const at = phases.indexOf(bar.phase);
+  meter.querySelectorAll("li").forEach((step, i) => {
+    step.className = i < at ? "done" : i === at ? "now" : "";
+    if (i === at) step.setAttribute("aria-current", "step");
+    else step.removeAttribute("aria-current");
+  });
+  const left = meter.querySelector(".map-drafting-time");
+  if (left && left.textContent !== bar.said) left.textContent = bar.said;
+}
+
+// The bar under the panel's head: the draft's progress, the phase it is in and the time left. Its words are not announced as they change,
+// each few seconds; the status line above says the draft's progress.
+function meterOf(bar: Bar): HTMLElement {
+  const meter = text("div", "", "map-drafting-meter");
+  meter.dataset.key = "draft meter";
+  const track = text("progress", "", "map-drafting-bar");
+  track.setAttribute("max", "100");
+  track.setAttribute("aria-label", "Map draft progress");
+  const row = text("div", "", "map-drafting-meter-row");
+  const steps = text("ol", "", "map-drafting-phases");
+  steps.setAttribute("aria-label", "Phase");
+  steps.append(...phases.map((phase) => text("li", phase)));
+  row.append(steps, text("span", "", "map-drafting-time"));
+  meter.append(track, row);
+  paintMeter(meter, bar);
+  return meter;
+}
+
+// Each tick moves the drawn bar with the Map draft last drawn; once the draft has left the page, or no step runs, the tick stops.
+function moveBar() {
+  const meter = last?.body.querySelector(".map-drafting-meter");
+  if (!last || !meter?.isConnected) return stopBar();
+  const bar = barOf(`draft ${last.state.project}`)(last.draft.groups, last.files, Date.now());
+  paintMeter(meter, bar);
+  if (!bar.running) stopBar();
 }
 
 // A labelled field of a part's or a zone's editor, saying the Map draft's text, kept in the Map draft once committed. Its label is for readers
@@ -219,7 +240,7 @@ function bodyOf(part: Texts & { tier?: Tier }, stage: DraftStage, draft: MapDraf
       editing.set(key, part.id);
       opened.get(key)?.add(part.id);
     } else editing.delete(key);
-    if (last) drawDraft(last.body, last.state, last.draft, last.acts);
+    if (last) drawDraft(last.body, last.state, last.draft, last.acts, last.files);
     if (on) document.getElementById(fieldId(part.id, "purpose"))?.focus();
   };
   if (editing.get(key) === part.id) {
@@ -329,10 +350,9 @@ function stepOf(draft: MapDraft, doc: Doc, key: string, now: number): HTMLElemen
   return line;
 }
 
-// The panel's head, as the PR panel's: the folder's name, the status line with the estimate, and a segment a part.
-export function headOf(draft: MapDraft, doc: Doc, key: string, now: number): HTMLElement[] {
-  const stages = doc.parts.map((part): [string, DraftStage] => [part.id, partStage(draft, part.id)]);
-  const { left } = etaOf(key, stages, now);
+// The panel's head, as the PR panel's: the folder's name, the status line, and the draft's one bar, its estimate from `files`, the scan's
+// file count per part.
+export function headOf(draft: MapDraft, doc: Doc, key: string, now: number, files: Record<string, number> = {}): HTMLElement[] {
   const folder = draft.path.slice(0, draft.path.lastIndexOf("/")) || draft.path;
   const head = text("div", "", "pr-head");
   const status = text("p", "", "pr-meta");
@@ -341,7 +361,6 @@ export function headOf(draft: MapDraft, doc: Doc, key: string, now: number): HTM
   const progress = text("span", draftProgress(draft, doc.parts.map((part) => part.id)), "map-drafting-progress");
   progress.dataset.key = "draft progress";
   status.append(progress);
-  if (left) status.append(text("span", left, "map-drafting-eta"));
   const step = stepOf(draft, doc, key, now);
   if (step) status.append(step);
   // What its runs took together, once the draft is ready (#1056).
@@ -350,10 +369,10 @@ export function headOf(draft: MapDraft, doc: Doc, key: string, now: number): HTM
   const title = text("h2", folder.slice(folder.lastIndexOf("/") + 1) || folder, "pr-title");
   title.setAttribute("translate", "no");
   head.append(text("p", "Map draft", "pr-eyebrow"), title, status);
-  const bar = text("div", "", "map-drafting-bar");
-  bar.setAttribute("aria-hidden", "true");
-  bar.append(...stages.map(([, stage]) => text("span", "", `map-drafting-seg st-${stage}`)));
-  return [head, bar];
+  const bar = barOf(key)(draft.groups, files, now);
+  // A ready draft's bar starts afresh, as a new draft after it would.
+  if (bar.phase === "Ready") bars.delete(key);
+  return [head, meterOf(bar)];
 }
 
 // A part's or a zone's header: its name, or its folder while it is written, with "● Needs review" or "Rewritten after check"; then its caption,
@@ -432,10 +451,10 @@ function partsOf(draft: MapDraft, doc: Doc, acts: DraftActs, key: string): HTMLE
 
 // The panel, as the PR panel is: its head, the files in no part, what needs the person, the parts, what the writers left out, then Write, Open a
 // draft PR and Discard.
-function panelOf(draft: MapDraft, doc: Doc, acts: DraftActs, key: string, now: number): HTMLElement {
+function panelOf(draft: MapDraft, doc: Doc, acts: DraftActs, key: string, now: number, files: Record<string, number>): HTMLElement {
   const panel = text("aside", "", "map-scan-panel map-drafting-panel");
   panel.setAttribute("aria-label", "Map draft");
-  panel.append(...headOf(draft, doc, key, now));
+  panel.append(...headOf(draft, doc, key, now, files));
   const failed = failedOf(draft, doc, acts);
   // What Write waits for comes first, under the head, so a long panel never hides it below the fold.
   const loose = looseOf(draft, doc, acts, key);
@@ -459,7 +478,7 @@ function panelOf(draft: MapDraft, doc: Doc, acts: DraftActs, key: string, now: n
     left.append(head, list);
     panel.append(left);
   }
-  panel.append(actionsOf(draft, doc.zones.length > 0, acts));
+  panel.append(actionsOf(draft, doc.zones.length > 0, acts, key));
   return panel;
 }
 
@@ -514,7 +533,7 @@ function looseOf(draft: MapDraft, doc: Doc, acts: DraftActs, key: string): HTMLE
 // Accept's two ways out, both locked until every reviewer answered: Write is the main one, its hover saying it adds an uncommitted file; Open a
 // draft PR writes nothing to the checkout and is muted while `gh` cannot open one. Both wait while a draft PR is being opened. Then Discard.
 // `zoned` says the skeleton has zones, whose purposes a reviewer checks too.
-function actionsOf(draft: MapDraft, zoned: boolean, acts: DraftActs): HTMLElement {
+function actionsOf(draft: MapDraft, zoned: boolean, acts: DraftActs, key: string): HTMLElement {
   const actions = text("div", "", "map-drafting-actions");
   actions.dataset.key = "draft actions";
   actions.setAttribute("role", "group");
@@ -539,7 +558,11 @@ function actionsOf(draft: MapDraft, zoned: boolean, acts: DraftActs): HTMLElemen
   availability(pr, prWords, locked ?? draft.pr_muted);
   const discard = pressable(text("button", "Discard", "btn"), null, async () => {
     const lost = "The Map draft's names, captions and purposes and your edits are thrown away, and its runs stop. The scan stays, to draw again.";
-    if (await confirmed({ heading: "Discard the Map draft?", lost, verb: "Discard draft" })) acts.discard();
+    if (!(await confirmed({ heading: "Discard the Map draft?", lost, verb: "Discard draft" }))) return;
+    // Its bar stops, and a draft started after it fills from empty.
+    stopBar();
+    bars.delete(key);
+    acts.discard();
   });
   discard.dataset.key = "draft discard";
   hint(discard, "Throw the Map draft away and return to the scan");
@@ -575,7 +598,7 @@ function sayDraft(screen: Element) {
  * Draws `draft`, `state`'s project's Map draft, into `body`; a draft whose map does not read draws nothing and says false. A screen already
  * drawn for the project is patched, its plates and its panel, so their nodes, the panel's scroll and the focus stay.
  */
-export function drawDraft(body: HTMLElement, state: MapState, draft: MapDraft, acts: DraftActs): boolean {
+export function drawDraft(body: HTMLElement, state: MapState, draft: MapDraft, acts: DraftActs, files: Record<string, number>): boolean {
   const doc = parseMap(draft.map);
   if (!doc.ok) return false;
   const key = `draft ${state.project}`;
@@ -584,10 +607,8 @@ export function drawDraft(body: HTMLElement, state: MapState, draft: MapDraft, a
   const parts = doc.parts.map((part) => (of[part.id] ? `${part.id}@${of[part.id]}` : part.id)).join(" ");
   const canvas = plateCanvas(doc, (part) => plateOf(part, draft), (zone) => frameHead(zone, draft));
   canvas.dataset.parts = parts;
-  last = { body, state, draft, acts };
-  const now = Date.now();
-  watch(key, doc.parts.map((part): [string, DraftStage] => [part.id, partStage(draft, part.id)]), now);
-  const panel = panelOf(draft, doc, acts, key, now);
+  last = { body, state, draft, acts, files };
+  const panel = panelOf(draft, doc, acts, key, Date.now(), files);
   const drawn = body.firstElementChild;
   if (drawn instanceof HTMLElement && drawn.classList.contains("map-drafting") && drawn.dataset.key === key && body.childElementCount === 1) {
     const kept = drawn.querySelector<HTMLElement>(".map-scan-canvas");
@@ -604,5 +625,8 @@ export function drawDraft(body: HTMLElement, state: MapState, draft: MapDraft, a
     body.replaceChildren(screen);
   }
   sayDraft(body);
+  // The bar moves between draws while a step runs; a redraw never starts a second tick.
+  if (stepsRun(draft.groups)) tick ??= setInterval(moveBar, 500);
+  else stopBar();
   return true;
 }
