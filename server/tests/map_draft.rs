@@ -20,6 +20,7 @@ use std::{
 use studio_server::map_draft::{
     Accepted, Config as DraftConfig, Edit, GroupState, MapDraftView, MapDrafts, Place,
 };
+use studio_server::map_setup::Ticked;
 use studio_server::runner::{
     Config, Harness, HarnessCommand, Kind, Limits, Plan, Request, RunState, Runner,
 };
@@ -123,11 +124,12 @@ fn bench() -> Bench {
 }
 
 /// [`bench`], its repository the clone of a bare `origin` whose default branch is `trunk` (`studio_test_support::origin`), the code
-/// pushed there; and `origin`'s folder.
+/// pushed there, and `origin` spelled as a GitHub address ([`Bench::on_github`]); and `origin`'s folder.
 fn bench_with_origin() -> (Bench, PathBuf) {
     let found = studio_test_support::origin();
     let bench = bench_on(found.dir, found.main);
     git(&bench.work, &["push", "-q", "origin", "trunk"]);
+    bench.on_github(&found.origin);
     (bench, found.origin)
 }
 
@@ -219,6 +221,7 @@ fn open(root: &Path, work: &Path) -> (Arc<Runner>, Arc<MapDrafts>, mpsc::Receive
         DraftConfig {
             store: store.parent().unwrap().to_path_buf(),
             gh: Some(root.join("gh")),
+            install: root.join("install"),
         },
         &runner,
     );
@@ -512,7 +515,9 @@ fn the_zone_run_writes_each_zones_text_from_its_parts_once_every_writer_lands_an
     let view = bench.until(|view| view.groups[2].state == GroupState::Writing);
     assert_eq!(view.groups[1].state, GroupState::Checking);
     assert!(!view.ready);
-    let early = bench.drafts.accept(&bench.project(), None);
+    let early = bench
+        .drafts
+        .accept(&bench.project(), None, Ticked::default());
     assert_eq!(
         early.unwrap_err(),
         "Accept unlocks once a reviewer has checked every part and zone"
@@ -592,7 +597,10 @@ fn the_zone_run_writes_each_zones_text_from_its_parts_once_every_writer_lands_an
     assert_eq!(bench.asked_of("zones").len(), 1);
 
     // Accept writes the zones after `extractors`, with the written text and the person's edits.
-    bench.drafts.accept(&bench.project(), None).unwrap();
+    bench
+        .drafts
+        .accept(&bench.project(), None, Ticked::default())
+        .unwrap();
     let text = fs::read_to_string(bench.map_file()).unwrap();
     assert_eq!(zones(&text), [zone("y", "Why", "Mine", "Y holds b and c.")]);
     // The top level's keys, as the file orders them: its lines indented by two spaces that open a key.
@@ -649,7 +657,9 @@ fn a_skeleton_with_no_zones_drafts_no_zone_group() {
         groups,
         [(vec!["a".into(), "b".into(), "c".into()], Vec::new())]
     );
-    let early = bench.drafts.accept(&bench.project(), None);
+    let early = bench
+        .drafts
+        .accept(&bench.project(), None, Ticked::default());
     assert_eq!(
         early.unwrap_err(),
         "Accept unlocks once a reviewer has checked every part"
@@ -657,7 +667,10 @@ fn a_skeleton_with_no_zones_drafts_no_zone_group() {
     bench.release("writer-a");
     bench.until(|view| view.ready);
     assert_eq!(bench.asked_of("zones"), Vec::<serde_json::Value>::new());
-    bench.drafts.accept(&bench.project(), None).unwrap();
+    bench
+        .drafts
+        .accept(&bench.project(), None, Ticked::default())
+        .unwrap();
     let map: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(bench.map_file()).unwrap()).unwrap();
     assert_eq!(map.get("zones"), None);
@@ -1024,7 +1037,9 @@ fn a_zone_run_that_leaves_a_zone_unwritten_fails_its_group_and_keeps_accept_lock
             "{answer}"
         );
         assert!(!view.ready, "{answer}");
-        let refused = bench.drafts.accept(&bench.project(), None);
+        let refused = bench
+            .drafts
+            .accept(&bench.project(), None, Ticked::default());
         assert_eq!(
             refused.unwrap_err(),
             "Accept unlocks once a reviewer has checked every part and zone"
@@ -1114,7 +1129,9 @@ fn a_flagged_part_is_redrafted_once_with_its_flag_and_the_person_can_undo_it_or_
         Some((&vec!["c".to_string()], GroupState::Writing, true))
     );
     assert!(!view.ready);
-    let early = bench.drafts.accept(&bench.project(), None);
+    let early = bench
+        .drafts
+        .accept(&bench.project(), None, Ticked::default());
     assert_eq!(
         early.unwrap_err(),
         "Accept unlocks once a reviewer has checked every part and zone"
@@ -1547,7 +1564,10 @@ fn accept_writes_the_map_with_its_import_links_into_the_checkout_uncommitted_and
     };
     bench.drafts.edit(&bench.project(), "a", edit).unwrap();
 
-    let accepted = bench.drafts.accept(&bench.project(), None).unwrap();
+    let accepted = bench
+        .drafts
+        .accept(&bench.project(), None, Ticked::default())
+        .unwrap();
     assert_eq!(accepted, Accepted::Written { path: path.clone() });
     // The skeleton with the written text and the edits, the computed edge as an `import` link with no reason, no laws and no flows.
     let map: serde_json::Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
@@ -1595,7 +1615,9 @@ fn accept_writes_the_map_with_its_import_links_into_the_checkout_uncommitted_and
     // The Map draft is deleted.
     assert_eq!(bench.view(), None);
     assert!(!bench.file().exists());
-    let again = bench.drafts.accept(&bench.project(), None);
+    let again = bench
+        .drafts
+        .accept(&bench.project(), None, Ticked::default());
     assert_eq!(again.unwrap_err(), "There is no Map draft to accept");
 }
 
@@ -1620,7 +1642,10 @@ fn a_draft_that_leaves_files_in_no_part_keeps_accept_locked_until_each_has_a_par
     let view = bench.until(|view| states(view).iter().all(|s| *s == GroupState::Done));
     assert_eq!(view.loose, ["README.md", "docs/x.md", "docs/y.md"]);
     assert!(!view.ready);
-    let refused = bench.drafts.accept(&bench.project(), None).unwrap_err();
+    let refused = bench
+        .drafts
+        .accept(&bench.project(), None, Ticked::default())
+        .unwrap_err();
     assert_eq!(
         refused,
         "Write unlocks once every file has a part or is off the map: 3 files are in no part"
@@ -1650,7 +1675,10 @@ fn a_draft_that_leaves_files_in_no_part_keeps_accept_locked_until_each_has_a_par
         .unwrap();
     assert_eq!(view.loose, Vec::<String>::new());
     assert!(view.ready);
-    let accepted = bench.drafts.accept(&bench.project(), None).unwrap();
+    let accepted = bench
+        .drafts
+        .accept(&bench.project(), None, Ticked::default())
+        .unwrap();
     assert!(matches!(accepted, Accepted::Written { .. }));
     let map: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(bench.map_file()).unwrap()).unwrap();
@@ -1720,7 +1748,9 @@ fn accept_is_refused_with_why_writing_nothing_and_keeping_the_draft() {
         bench.ready();
         let kept = setup(&bench);
         let before = fs::read(&kept).ok();
-        let refused = bench.drafts.accept(&bench.project(), None);
+        let refused = bench
+            .drafts
+            .accept(&bench.project(), None, Ticked::default());
         let why = refused.expect_err(name);
         assert!(why.starts_with(refusal), "{name}: {why}");
         assert_eq!(fs::read(&kept).ok(), before, "{name}");
@@ -1732,7 +1762,7 @@ fn accept_is_refused_with_why_writing_nothing_and_keeping_the_draft() {
     std::os::unix::fs::symlink(bench.root().join("nowhere.json"), bench.map_file()).unwrap();
     bench
         .drafts
-        .accept(&bench.project(), Some("0"))
+        .accept(&bench.project(), Some("0"), Ticked::default())
         .unwrap_err();
     assert!(
         fs::symlink_metadata(bench.map_file())
@@ -1749,7 +1779,10 @@ fn an_unreadable_system_map_json_is_replaced_only_on_a_yes_to_the_file_as_it_was
     let path = bench.map_file().display().to_string();
     fs::write(bench.map_file(), "{ \"parts\": 1").unwrap();
     // Write asks first, naming the file's first problem as the Map view says it.
-    let asked = bench.drafts.accept(&bench.project(), None).unwrap();
+    let asked = bench
+        .drafts
+        .accept(&bench.project(), None, Ticked::default())
+        .unwrap();
     let Accepted::Replace {
         path: asked_path,
         problem,
@@ -1766,14 +1799,20 @@ fn an_unreadable_system_map_json_is_replaced_only_on_a_yes_to_the_file_as_it_was
     );
     assert_eq!(fs::read_to_string(&path).unwrap(), "{ \"parts\": 1");
     // A yes to another file than the one there asks again.
-    let stale = bench.drafts.accept(&bench.project(), Some("0")).unwrap();
+    let stale = bench
+        .drafts
+        .accept(&bench.project(), Some("0"), Ticked::default())
+        .unwrap();
     assert!(
         matches!(&stale, Accepted::Replace { seen: again, .. } if *again == seen),
         "{stale:?}"
     );
     // The file changed between the question and the yes: it is asked about again.
     fs::write(bench.map_file(), "not a map").unwrap();
-    let changed = bench.drafts.accept(&bench.project(), Some(&seen)).unwrap();
+    let changed = bench
+        .drafts
+        .accept(&bench.project(), Some(&seen), Ticked::default())
+        .unwrap();
     let Accepted::Replace { seen: now, .. } = changed else {
         panic!("a changed file was replaced: {changed:?}");
     };
@@ -1781,7 +1820,10 @@ fn an_unreadable_system_map_json_is_replaced_only_on_a_yes_to_the_file_as_it_was
     assert_eq!(fs::read_to_string(&path).unwrap(), "not a map");
     assert!(bench.view().is_some());
     // A yes to the file as it is replaces it.
-    let written = bench.drafts.accept(&bench.project(), Some(&now)).unwrap();
+    let written = bench
+        .drafts
+        .accept(&bench.project(), Some(&now), Ticked::default())
+        .unwrap();
     assert_eq!(written, Accepted::Written { path: path.clone() });
     let map: serde_json::Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(map["parts"].as_array().map(Vec::len), Some(3));
@@ -1855,7 +1897,7 @@ impl Bench {
 }
 
 #[test]
-fn open_a_draft_pr_pushes_the_map_from_a_temporary_worktree_writes_nothing_to_the_checkout_and_keeps_it_pending()
+fn open_a_draft_pr_pushes_the_map_and_the_ticked_setup_files_from_a_temporary_worktree_writes_nothing_to_the_checkout_and_keeps_it_pending()
  {
     let (bench, origin) = bench_with_origin();
     bench.ready();
@@ -1863,7 +1905,11 @@ fn open_a_draft_pr_pushes_the_map_from_a_temporary_worktree_writes_nothing_to_th
     let files = tree(&main);
     let head = git(&main, &["rev-parse", "HEAD"]);
 
-    let opened = bench.drafts.open_pr(&bench.project()).unwrap();
+    let both = Ticked {
+        agent: true,
+        ci: true,
+    };
+    let opened = bench.drafts.open_pr(&bench.project(), both).unwrap();
     assert_eq!(
         (opened.number, opened.url.as_str()),
         (7, "https://github.com/someone/app/pull/7")
@@ -1880,7 +1926,18 @@ fn open_a_draft_pr_pushes_the_map_from_a_temporary_worktree_writes_nothing_to_th
     );
     assert_eq!(
         git(&origin, &["diff", "--name-only", "trunk", branch]),
-        "system-map.json"
+        ".github/workflows/map-check.yml\nCLAUDE.md\nsystem-map.json"
+    );
+    assert_eq!(
+        git(&origin, &["show", &format!("{branch}:CLAUDE.md")]),
+        AGENT_LINE
+    );
+    assert_eq!(
+        git(
+            &origin,
+            &["show", &format!("{branch}:.github/workflows/map-check.yml")]
+        ),
+        WORKFLOW.trim_end()
     );
     assert_eq!(
         git(&origin, &["log", "-1", "--format=%an <%ae>", branch]),
@@ -1892,6 +1949,10 @@ fn open_a_draft_pr_pushes_the_map_from_a_temporary_worktree_writes_nothing_to_th
     assert_eq!(
         map["links"],
         serde_json::json!([{ "id": "a-b", "from": "a", "to": "b", "kind": "import" }])
+    );
+    assert_eq!(
+        map["ignored"],
+        serde_json::json!(["vendor/", "CLAUDE.md", ".github/workflows/map-check.yml"])
     );
 
     // A draft PR, made from the temporary worktree on that branch.
@@ -1991,12 +2052,18 @@ fn open_a_draft_pr_pressed_again_after_it_stopped_short_finds_its_pr_or_reuses_i
         let (bench, origin) = bench_with_origin();
         bench.ready();
         wrong(&bench);
-        bench.drafts.open_pr(&bench.project()).expect_err(name);
+        bench
+            .drafts
+            .open_pr(&bench.project(), Ticked::default())
+            .expect_err(name);
         let first = bench.pushed(&origin);
         assert_eq!(first.len(), 1, "{name}: {first:?}");
         assert!(bench.view().is_some(), "{name}: the draft went");
         right(&bench);
-        let opened = bench.drafts.open_pr(&bench.project()).unwrap();
+        let opened = bench
+            .drafts
+            .open_pr(&bench.project(), Ticked::default())
+            .unwrap();
         assert_eq!(opened.number, 7, "{name}");
         // One branch, the first press's, and the map waits on its one PR.
         assert_eq!(bench.pushed(&origin), first, "{name}");
@@ -2023,12 +2090,12 @@ fn open_a_draft_pr_pressed_again_after_it_stopped_short_finds_its_pr_or_reuses_i
 }
 
 #[test]
-fn open_a_draft_pr_is_muted_with_why_when_gh_is_missing_or_not_logged_in_or_the_checkout_has_a_map_file()
+fn open_a_draft_pr_is_muted_with_why_when_gh_is_missing_or_not_logged_in_or_origin_is_not_on_github_or_the_checkout_has_a_map_file()
  {
-    /// A case: its name, what is done to `gh` before the draft is ready, what is done to the checkout once it is, and a word of why
-    /// the button is muted, or none.
+    /// A case: its name, what is done to `gh` or `origin` before the draft is ready, what is done to the checkout once it is, and a
+    /// word of why the button is muted, or none.
     type Case = (&'static str, fn(&Bench), fn(&Bench), Option<&'static str>);
-    let cases: [Case; 4] = [
+    let cases: [Case; 5] = [
         ("logged in", |_| {}, |_| {}, None),
         (
             "not logged in",
@@ -2041,6 +2108,16 @@ fn open_a_draft_pr_is_muted_with_why_when_gh_is_missing_or_not_logged_in_or_the_
             |bench| fs::remove_file(bench.root().join("gh")).unwrap(),
             |_| {},
             Some("not found"),
+        ),
+        (
+            "origin not on GitHub",
+            |bench| {
+                // The address git reaches, the bare folder, spelled as it is.
+                let reached = git(&bench.work, &["remote", "get-url", "origin"]);
+                git(&bench.work, &["remote", "set-url", "origin", &reached]);
+            },
+            |_| {},
+            Some("not on GitHub"),
         ),
         (
             // The checkout's file comes first in the read order, so the map would not show from plotkeeper's copy.
@@ -2061,7 +2138,10 @@ fn open_a_draft_pr_is_muted_with_why_when_gh_is_missing_or_not_logged_in_or_the_
             Some(word) => {
                 let why = view.pr_muted.clone().unwrap_or_default();
                 assert!(why.contains(word), "{name}: {why:?}");
-                let refused = bench.drafts.open_pr(&bench.project()).unwrap_err();
+                let refused = bench
+                    .drafts
+                    .open_pr(&bench.project(), Ticked::default())
+                    .unwrap_err();
                 assert_eq!(refused, why, "{name}");
                 assert_eq!(bench.pushed(&origin), Vec::<String>::new(), "{name}");
                 assert!(bench.view().is_some(), "{name}: the draft went");
@@ -2147,7 +2227,10 @@ fn the_pending_pr_is_followed_merged_deletes_its_file_closed_keeps_it_and_anythi
 fn closed_bench() -> (Bench, PathBuf) {
     let (bench, origin) = bench_with_origin();
     bench.ready();
-    bench.drafts.open_pr(&bench.project()).unwrap();
+    bench
+        .drafts
+        .open_pr(&bench.project(), Ticked::default())
+        .unwrap();
     fs::write(
         bench.root().join("gh.view"),
         r#"{"state":"CLOSED","mergedAt":null}"#,
@@ -2221,4 +2304,357 @@ fn a_map_whose_pr_is_still_open_is_not_written_reopened_or_discarded() {
     }
     assert_eq!(fs::read(bench.pending()).unwrap(), before);
     assert!(!bench.map_file().exists());
+}
+
+/// The Keep it current card's line, which Finish's agent box appends (`agentsLine` in `ui/map-keep.ts`).
+const AGENT_LINE: &str = "When you change files, update `system-map.json` and run `npx -y plotkeeper map check` until it passes.";
+
+/// A GitHub address for `origin`, which git fetches and pushes through to the test's own bare `origin`.
+const GITHUB: &str = "https://github.com/someone/app.git";
+
+impl Bench {
+    /// `plotkeeper install`'s record in the test's data folder, saying Claude Code is wired.
+    fn claude_wired(&self) {
+        write(
+            &self.root().join("install"),
+            "state.json",
+            r#"{"claude":true,"agy":false,"agy_backups":[],"harnesses":{"claude":{"answer":"wired"}},"answers_kept":true}"#,
+        );
+    }
+
+    /// `origin` spelled as a GitHub address, which git still reaches at the bare `origin`.
+    fn on_github(&self, origin: &Path) {
+        git(
+            &self.work,
+            &[
+                "config",
+                &format!("url.{}.insteadOf", origin.display()),
+                GITHUB,
+            ],
+        );
+        git(&self.work, &["remote", "set-url", "origin", GITHUB]);
+    }
+
+    /// The file `file` of the main checkout, empty when there is none.
+    fn checkout(&self, file: &str) -> String {
+        fs::read_to_string(Path::new(&self.main()).join(file)).unwrap_or_default()
+    }
+}
+
+#[test]
+fn finish_adds_the_line_to_claude_md_when_claude_code_is_wired_or_claude_md_exists_else_to_agents_md_reading_only_installs_record()
+ {
+    /// A case: its name, the agent files the checkout holds and their texts, whether install's record says Claude Code is wired,
+    /// and the file chosen, whether it exists and whether the line is there.
+    type Case = (
+        &'static str,
+        &'static [(&'static str, &'static str)],
+        bool,
+        (&'static str, bool, bool),
+    );
+    let cases: [Case; 6] = [
+        (
+            "CLAUDE.md only",
+            &[("CLAUDE.md", "# Rules\n")],
+            false,
+            ("CLAUDE.md", true, false),
+        ),
+        (
+            "AGENTS.md only",
+            &[("AGENTS.md", "# Rules\n")],
+            false,
+            ("AGENTS.md", true, false),
+        ),
+        (
+            "both",
+            &[("CLAUDE.md", "# Claude\n"), ("AGENTS.md", "# Agents\n")],
+            false,
+            ("CLAUDE.md", true, false),
+        ),
+        ("neither", &[], false, ("CLAUDE.md", false, false)),
+        (
+            "Claude Code wired",
+            &[("AGENTS.md", "# Rules\n")],
+            true,
+            ("CLAUDE.md", false, false),
+        ),
+        (
+            "the line there already",
+            &[(
+                "AGENTS.md",
+                "# Rules\nRun `npx -y plotkeeper map check` before you hand off.\n",
+            )],
+            false,
+            ("AGENTS.md", true, true),
+        ),
+    ];
+    for (name, files, wired, (file, exists, present)) in cases {
+        let bench = bench();
+        // Claude Code's own settings name plotkeeper's plugin: plotkeeper never reads them, so they change nothing.
+        let home = std::env::home_dir().unwrap();
+        write(
+            &home,
+            ".claude/settings.json",
+            r#"{"enabledPlugins":{"plotkeeper@plotkeeper":true}}"#,
+        );
+        for (path, text) in files {
+            write(&bench.work, path, text);
+        }
+        if wired {
+            bench.claude_wired();
+        }
+        let setup = bench.drafts.setup(&bench.project()).unwrap();
+        assert_eq!(
+            (
+                setup.agent.file.as_str(),
+                setup.agent.exists,
+                setup.agent.present
+            ),
+            (file, exists, present),
+            "{name}"
+        );
+        assert_eq!(setup.agent.preview.trim(), AGENT_LINE, "{name}");
+        // No origin, so no GitHub and no CI box.
+        assert_eq!((setup.github, setup.ci.is_none()), (false, true), "{name}");
+    }
+}
+
+impl Bench {
+    /// [`Bench::ready`], then `files` committed into the checkout and placed off the map, as the scan places root files.
+    fn ready_with(&self, files: &[(&str, &str)]) {
+        self.ready();
+        if files.is_empty() {
+            return;
+        }
+        for (path, text) in files {
+            write(&self.work, path, text);
+        }
+        git(&self.work, &["add", "-A"]);
+        git(&self.work, &["commit", "-qm", "their files"]);
+        let rows = vec![Place {
+            files: files.iter().map(|(path, _)| (*path).to_string()).collect(),
+            part: None,
+        }];
+        self.drafts.place(&self.project(), rows).unwrap();
+        self.until(|view| view.ready);
+    }
+
+    /// The `ignored` of the checkout's map, sorted.
+    fn ignored(&self) -> Vec<String> {
+        let map: serde_json::Value =
+            serde_json::from_str(&self.checkout("system-map.json")).unwrap();
+        let mut ignored: Vec<String> = map["ignored"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|path| path.as_str().unwrap().to_string())
+            .collect();
+        ignored.sort();
+        ignored
+    }
+}
+
+/// The CI workflow Finish's CI box writes (`actionsStep` in `ui/map-keep.ts`).
+const WORKFLOW: &str = "name: Map check
+on: [pull_request]
+jobs:
+  map:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: npx -y plotkeeper map check
+";
+
+#[test]
+fn accept_writes_the_ticked_setup_files_into_ignored_once_and_never_over_a_workflow_and_the_map_passes_the_checkout_check()
+ {
+    const CI: &str = ".github/workflows/map-check.yml";
+    const THEIRS: &str = "name: Their own check\n";
+    /// A case: its name, whether `origin` is on GitHub, the files the checkout holds first, the boxes ticked, each setup file's
+    /// text after (empty: none), and the map's `ignored`.
+    type Case = (
+        &'static str,
+        bool,
+        &'static [(&'static str, &'static str)],
+        Ticked,
+        [(&'static str, String); 2],
+        &'static [&'static str],
+    );
+    let both = Ticked {
+        agent: true,
+        ci: true,
+    };
+    let cases: [Case; 5] = [
+        (
+            "both ticked, neither file there",
+            true,
+            &[],
+            both,
+            [
+                ("CLAUDE.md", format!("{AGENT_LINE}\n")),
+                (CI, WORKFLOW.into()),
+            ],
+            &[CI, "CLAUDE.md", "vendor/"],
+        ),
+        (
+            "CLAUDE.md without the line, and a workflow of theirs there",
+            true,
+            &[("CLAUDE.md", "# Rules\n"), (CI, THEIRS)],
+            both,
+            [
+                ("CLAUDE.md", format!("# Rules\n\n{AGENT_LINE}\n")),
+                (CI, THEIRS.into()),
+            ],
+            // Placed off as a folder, as the scan leaves `.github/`; the workflow is not written, so not listed.
+            &[".github/", "CLAUDE.md", "vendor/"],
+        ),
+        (
+            "CLAUDE.md with the line already",
+            true,
+            &[("CLAUDE.md", "# Rules\nRun `npx -y plotkeeper map check`.\n")],
+            both,
+            [
+                (
+                    "CLAUDE.md",
+                    "# Rules\nRun `npx -y plotkeeper map check`.\n".into(),
+                ),
+                (CI, WORKFLOW.into()),
+            ],
+            &[CI, "CLAUDE.md", "vendor/"],
+        ),
+        (
+            "no GitHub origin: no workflow",
+            false,
+            &[],
+            both,
+            [
+                ("CLAUDE.md", format!("{AGENT_LINE}\n")),
+                (CI, String::new()),
+            ],
+            &["CLAUDE.md", "vendor/"],
+        ),
+        (
+            "neither box ticked: the map alone",
+            true,
+            &[],
+            Ticked::default(),
+            [("CLAUDE.md", String::new()), (CI, String::new())],
+            &["vendor/"],
+        ),
+    ];
+    for (name, github, files, ticked, after, ignored) in cases {
+        let (bench, origin) = bench_with_origin();
+        if !github {
+            git(
+                &bench.work,
+                &["remote", "set-url", "origin", &origin.display().to_string()],
+            );
+        }
+        bench.ready_with(files);
+        let accepted = bench.drafts.accept(&bench.project(), None, ticked).unwrap();
+        assert!(
+            matches!(accepted, Accepted::Written { .. }),
+            "{name}: {accepted:?}"
+        );
+        for (file, text) in &after {
+            assert_eq!(&bench.checkout(file), text, "{name}: {file}");
+        }
+        assert_eq!(bench.ignored(), *ignored, "{name}");
+        // The map passes the check plotkeeper runs on the checkout, its setup files uncommitted.
+        let state = bench.read_map();
+        assert_eq!(
+            state.from,
+            Some(studio_server::map::ReadFrom::Checkout),
+            "{name}"
+        );
+        assert_eq!(state.problems, Vec::<String>::new(), "{name}");
+    }
+}
+
+#[test]
+fn commit_map_commits_only_the_map_and_its_setup_files_with_the_persons_identity_and_never_pushes()
+{
+    use studio_server::map_setup::{self, MapGit};
+    let (bench, origin) = bench_with_origin();
+    let project = bench.project();
+    let main = PathBuf::from(bench.main());
+    let trunk = |at: &Path| git(at, &["rev-parse", "trunk"]);
+    let pushed = trunk(&origin);
+    let none = MapGit {
+        in_head: false,
+        changed: false,
+        branch: Some("trunk".into()),
+    };
+    assert_eq!(map_setup::git_state(&project).unwrap(), none);
+    bench.ready();
+    bench
+        .drafts
+        .accept(
+            &project,
+            None,
+            Ticked {
+                agent: true,
+                ci: true,
+            },
+        )
+        .unwrap();
+    // Their own changes: one unstaged, one staged.
+    write(&main, "b/y.ts", "export const x = 2;\n");
+    write(&main, "c/z.ts", "export const x = 3;\n");
+    git(&main, &["add", "c/z.ts"]);
+    let theirs = " M b/y.ts\nM  c/z.ts";
+    let written = MapGit {
+        in_head: false,
+        changed: true,
+        branch: Some("trunk".into()),
+    };
+    assert_eq!(map_setup::git_state(&project).unwrap(), written);
+
+    let committed = map_setup::commit(&project).unwrap();
+    let clean = MapGit {
+        in_head: true,
+        changed: false,
+        branch: Some("trunk".into()),
+    };
+    assert_eq!(committed, clean);
+    assert_eq!(map_setup::git_state(&project).unwrap(), clean);
+    assert_eq!(
+        git(&main, &["log", "-1", "--format=%s|%an <%ae>"]),
+        "Add the system map|Daniel <daniel@example.com>"
+    );
+    assert_eq!(
+        git(&main, &["show", "--name-only", "--format=", "HEAD"]),
+        ".github/workflows/map-check.yml\nCLAUDE.md\nsystem-map.json"
+    );
+    assert_eq!(git(&main, &["status", "--porcelain"]), theirs);
+    // Nothing is pushed.
+    assert_eq!(trunk(&origin), pushed);
+
+    // An edit of the committed map: its changes are committed alone, as an update.
+    let map = bench.checkout("system-map.json").replace("A part", "Alpha");
+    fs::write(bench.map_file(), map).unwrap();
+    let edited = MapGit {
+        in_head: true,
+        changed: true,
+        branch: Some("trunk".into()),
+    };
+    assert_eq!(map_setup::git_state(&project).unwrap(), edited);
+    assert_eq!(map_setup::commit(&project).unwrap(), clean);
+    assert_eq!(
+        git(&main, &["log", "-1", "--format=%s"]),
+        "Update the system map"
+    );
+    assert_eq!(
+        git(&main, &["show", "--name-only", "--format=", "HEAD"]),
+        "system-map.json"
+    );
+    assert_eq!(git(&main, &["status", "--porcelain"]), theirs);
+    assert_eq!(trunk(&origin), pushed);
+    // With nothing of the map's left to commit, it says so and commits nothing.
+    let head = git(&main, &["rev-parse", "HEAD"]);
+    assert!(map_setup::commit(&project).is_err());
+    assert_eq!(git(&main, &["rev-parse", "HEAD"]), head);
 }

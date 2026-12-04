@@ -44,6 +44,7 @@ pub mod map_diff;
 pub mod map_draft;
 pub mod map_review;
 pub mod map_scan;
+pub mod map_setup;
 pub mod micro_worlds;
 pub mod migrate;
 pub mod part_catch_ups;
@@ -345,13 +346,7 @@ impl App {
                 reviews.runs_changed(project);
             }
         });
-        let drafts = map_draft::MapDrafts::new(
-            map_draft::Config {
-                store: data.join("first-map"),
-                gh: None,
-            },
-            &runner,
-        );
+        let drafts = map_draft::MapDrafts::new(map_draft::Config::in_data(data), &runner);
         let told = events.clone();
         drafts.on_change(move |project| told.emit("map-landed", project.into()));
         let laws = back_a_law::LawRuns::new(runner.clone(), back_a_law::Config::beside(log));
