@@ -4,8 +4,8 @@
 // recorded draft through it.
 //
 // Its times come from the repository: a writer's seconds follow the parts it writes and, loosely, how many files they hold; a reviewer's
-// follow the parts alone (fitted on the 60 writer and reviewer runs of 2026-12-04, chery-platform and skill-truce: mean miss 3.7 s and
-// 5.8 s). The steps finished in this run scale the rest. The bar is time spent over time spent plus the longest path left; it never goes
+// follow the parts alone. The constants below are the prototype's fit as spec #1092 gives it ("Progress": writers over 32 runs, mean miss
+// 3.7 s; reviewers mean miss 5.8 s). The steps finished in this run scale the rest. The bar is time spent over time spent plus the longest path left; it never goes
 // back, leaves room for Fixing flags until every first reviewer answered, and keeps a minimum pace while a step runs.
 
 import type { MapDraft } from "./types.js";
@@ -13,7 +13,7 @@ import type { MapDraft } from "./types.js";
 export type Phase = "Writing" | "Checking" | "Fixing flags" | "Ready";
 /** What the bar shows: its fill from 0 to 1, the phase, the time left in words, and whether a step still runs. */
 export type Bar = { fill: number; phase: Phase; said: string; running: boolean };
-type Group = Pick<MapDraft["groups"][number], "parts" | "zones" | "state" | "redraft" | "undone">;
+type Group = Pick<MapDraft["groups"][number], "parts" | "zones" | "state" | "redraft" | "undone" | "check">;
 
 const writerSeconds = (parts: number, files: number) => 3.0 + 3.8 * parts + 6.8 * Math.log10(1 + files);
 const reviewerSeconds = (parts: number) => 16 + 2.9 * parts;
@@ -23,16 +23,19 @@ const ratioOf = (seen: number[]) => (seen.length ? Math.min(Math.max(seen.reduce
 const words = (seconds: number) => (seconds < 10 ? "a few seconds left" : seconds < 60 ? `about ${Math.round(seconds / 5) * 5} s left` : `about ${Math.round(seconds / 60)} min left`);
 const live = (group: Group) => !group.undone;
 const runs = (group: Group) => group.state === "waiting" || group.state === "writing" || group.state === "checking";
+// Done, or failed: a failed step is over too, so a run that ends with one (an Update map run has no Retry) still reaches Ready.
+const ended = (group: Group) => group.state === "done" || group.state === "writer-failed" || group.state === "reviewer-failed";
 /** Whether a step of the draft still runs or waits to: a group not set aside that is not done or failed. */
 export const stepsRun = (groups: Group[]) => groups.some((group) => live(group) && runs(group));
 const zoneGroup = (group: Group) => group.zones.length > 0 && group.parts.length === 0;
 
-// A group's writer and reviewer estimates, in seconds: a zone group's writer reads its zones' parts' text, not files.
+// A group's writer and reviewer estimates, in seconds: a zone group's writer reads its zones' parts' text, not files; Update map's
+// still-true check (`check`) has no writer.
 function estimates(group: Group, files: Record<string, number>): [number, number] {
   const zone = zoneGroup(group);
   const size = zone ? group.zones.length : group.parts.length;
   const held = group.parts.reduce((sum, id) => sum + (files[id] ?? unknownFiles), 0);
-  return [writerSeconds(size, zone ? 0 : held), reviewerSeconds(size)];
+  return [group.check ? 0 : writerSeconds(size, zone ? 0 : held), reviewerSeconds(size)];
 }
 
 // The seconds a draft first seen part way, as after a reload, is taken to have run: its longest finished path, by the estimates.
@@ -120,7 +123,7 @@ export function progressRun(): (groups: Group[], files: Record<string, number>, 
   return (groups, files, now) => {
     run.start ??= now - covered(groups, files) * 1000;
     const { left, over } = secondsLeft(run, groups, files, now);
-    const ready = groups.length > 0 && groups.filter(live).every((group) => group.state === "done");
+    const ready = groups.length > 0 && groups.filter(live).every(ended);
     const running = stepsRun(groups);
     const elapsed = (now - run.start) / 1000;
     // Until every first reviewer has answered, a flag and its rewrite may still come: the first pass fills to 85% and leaves the rest for

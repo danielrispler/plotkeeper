@@ -2,7 +2,9 @@
 // A part's card, outside scrubbing, offers Rename (inline), Merge into… (a select of the other parts), Split by subfolders and Leave off the
 // map. Each goes through the map-edit command (`map_edit`), which recomputes the import links, then shows the edit toast with an Undo
 // (`map_edits_undo`); there are no hand-drawn links. A map on the default branch with edits kept over it shows the bar: "N edits not in the
-// repo", Open a PR, Write to checkout and Discard. Neither imports `map.ts`: what draws the map again is given to each.
+// repo", Open a PR, Write to checkout and Discard. Once written, the default branch's map still wins the read order, so the edits stay drawn
+// over it until it holds them: the bar then says so and offers Commit map (`map_git_commit`) while the file is not committed. Neither imports
+// `map.ts`: what draws the map again is given to each.
 
 import { availability, confirmed, failure, hint, invoke, isUnavailable, messageOf, patch, pressable, text } from "./dom.js";
 import { counted } from "./map-model.js";
@@ -28,9 +30,10 @@ export function editedWords(edit: MapEdit, parts: Named[]): string {
   }
 }
 
-/** The bar's line: how many edits are kept, and the draft PR proposing them while it is open. */
+/** The bar's line: how many edits are kept, where they are (the checkout's file, written or committed), and the draft PR proposing them while it is open. */
 export function pendingWords(edits: PendingEdits): string {
-  const words = `${counted(edits.count, "edit", "edits")} not in the repo`;
+  const where = edits.committed ? "committed in your checkout, not on the default branch yet" : edits.written ? "written to your checkout, not committed" : "not in the repo";
+  const words = `${counted(edits.count, "edit", "edits")} ${where}`;
   return edits.pr === null ? words : `${words}, proposed on PR #${edits.pr}`;
 }
 
@@ -135,8 +138,18 @@ function notesOf(edits: PendingEdits, why: string | null): HTMLElement[] {
   return [...notes, refused];
 }
 
+// Commit map for the file Write to checkout wrote: `run` commits it unless the button is muted by `waiting`.
+function commitButton(busy: boolean, waiting: string | null, run: () => void): HTMLElement {
+  const commit = pressable(text("button", busy ? "Committing…" : "Commit map", "btn small primary"), null, () => {
+    if (!isUnavailable(commit)) run();
+  });
+  commit.dataset.key = "edits commit";
+  availability(commit, "Commit the system-map.json written in your checkout, and the setup files plotkeeper wrote, with your git identity. Nothing is pushed, and your other changes stay as they are.", waiting);
+  return commit;
+}
+
 // What the bar's press is doing, and why the last one did not go through; the bar is patched, so its listeners read this module's state.
-type Press = { project: string; busy: "pr" | "write" | "discard" | null; note: string | null };
+type Press = { project: string; busy: "pr" | "write" | "discard" | "commit" | null; note: string | null };
 let press: Press | null = null;
 
 /**
@@ -164,7 +177,7 @@ export function drawEdits(box: HTMLElement, state: MapState | null, done: (proje
     drawEdits(box, state, done);
     run()
       .catch((why: unknown) => {
-        failure(`map_edits_${which}`)(why);
+        failure(which === "commit" ? "map_git_commit" : `map_edits_${which}`)(why);
         now.note = messageOf(why);
       })
       .finally(() => {
@@ -173,7 +186,9 @@ export function drawEdits(box: HTMLElement, state: MapState | null, done: (proje
         if (press === now) drawEdits(box, state, done);
       });
   };
-  const pr = pressable(text("button", busy === "pr" ? "Opening the PR…" : "Open a PR", "btn small primary"), null, () => {
+  // Written to the checkout and not committed, the file's Commit map leads; written, Write to checkout has nothing left to do.
+  const uncommitted = Boolean(edits.written && !edits.committed);
+  const pr = pressable(text("button", busy === "pr" ? "Opening the PR…" : "Open a PR", uncommitted ? "btn small" : "btn small primary"), null, () => {
     if (!isUnavailable(pr)) go("pr", () => invoke("map_edits_pr", { project }));
   });
   pr.dataset.key = "edits pr";
@@ -182,10 +197,12 @@ export function drawEdits(box: HTMLElement, state: MapState | null, done: (proje
     if (!isUnavailable(write)) go("write", () => invoke("map_edits_write", { project }));
   });
   write.dataset.key = "edits write";
-  availability(write, "Write system-map.json into your checkout, uncommitted, and drop these edits", waiting);
+  availability(write, "Write system-map.json into your checkout, uncommitted; these edits stay shown here until the default branch holds them", waiting);
+  const commit = commitButton(busy === "commit", waiting, () => go("commit", () => invoke("map_git_commit", { project })));
   const discard = pressable(text("button", "Discard", "btn small"), null, async () => {
     if (isUnavailable(discard)) return;
-    const lost = `The ${counted(edits.count, "edit", "edits")} plotkeeper keeps over the default branch's map are deleted. The map goes back to what the default branch holds.`;
+    const kept = edits.written ? " The system-map.json written in your checkout stays as it is." : "";
+    const lost = `The ${counted(edits.count, "edit", "edits")} plotkeeper keeps over the default branch's map are deleted. The map goes back to what the default branch holds.${kept}`;
     if (await confirmed({ heading: "Discard the pending edits?", lost, verb: "Discard edits" })) go("discard", () => invoke("map_edits_discard", { project }));
   });
   discard.dataset.key = "edits discard";
@@ -194,7 +211,7 @@ export function drawEdits(box: HTMLElement, state: MapState | null, done: (proje
   line.dataset.key = "edits line";
   const actions = text("div", "", "map-pending-actions");
   actions.dataset.key = "edits actions";
-  actions.append(pr, write, discard);
+  actions.append(...(uncommitted ? [commit, pr] : edits.written ? [pr] : [pr, write]), discard);
   const shown: HTMLElement[] = [line, actions];
   shown.push(...notesOf(edits, mine?.note ?? null));
   patch(box, shown);

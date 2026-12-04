@@ -576,7 +576,9 @@ export type MapState = {
  * The pending edits over a default-branch map (`server/src/map_edits.rs`, #1099): how many there are, a note for each edit dropped because
  * it no longer applied once the default branch's map moved, and the draft PR Open a PR opened for them while it is open.
  */
-export type PendingEdits = { count: number; notes: string[]; pr: number | null };
+// `written`: Write to checkout wrote the map they make into the checkout's file, where it still is; `committed`: the checkout's `HEAD` holds
+// it, not yet the default branch (#1092). A past payload has neither.
+export type PendingEdits = { count: number; notes: string[]; pr: number | null; written?: boolean; committed?: boolean };
 /**
  * A run cost figure (`run_cost.rs`, spec #1056): its words, such as "about 1% of the 5-hour window, under 1% of the week" or "$0.41 API
  * price", and for a share the day the trial measured the factor it rests on, for its hover; null for dollars.
@@ -902,8 +904,9 @@ export type ScanEdit =
 export type MapDraftState = "waiting" | "writing" | "checking" | "done" | "writer-failed" | "reviewer-failed";
 export type MapDraft = {
   map: string;
-  // `estimate`: what a failed group's Retry is estimated to cost (#1060).
-  groups: { parts: string[]; zones: string[]; state: MapDraftState; why: string | null; redraft: boolean; undone: boolean; estimate?: Figure | null }[];
+  // `estimate`: what a failed group's Retry is estimated to cost (#1060). `check`: Update map's still-true check, a group with no writer
+  // (#1105); a past payload has none.
+  groups: { parts: string[]; zones: string[]; state: MapDraftState; why: string | null; redraft: boolean; undone: boolean; estimate?: Figure | null; check?: boolean }[];
   verdicts: Record<string, MapReviewItem>;
   rewritten: Record<string, { before: string; why: string; summary: string | null }>;
   settled: string[];
@@ -931,9 +934,10 @@ export type MapRewrite = { part: string; new: boolean; text: MapPartText; before
 /**
  * What Update map would cover before it spends anything (`UpdateScope` in `server/src/map_draft.rs`, #1105): the new and drifted parts in the
  * map's order, each with its file count for the time estimate (`map-progress.ts`); what the run is estimated to cost (null with no part);
- * whether `claude` was found; and the copy-prompt for the person's own agent, scoped to the same parts.
+ * whether `claude` was found; the copy-prompt for the person's own agent, scoped to the same parts; and `leftover`, a First map draft from
+ * before the map still kept, which Update map waits on until it is discarded (`map_draft_discard`).
  */
-export type MapUpdateScope = { parts: { id: string; new: boolean; files: number }[]; estimate: Figure | null; claude: boolean; prompt: string };
+export type MapUpdateScope = { parts: { id: string; new: boolean; files: number }[]; estimate: Figure | null; claude: boolean; prompt: string; leftover: boolean };
 /**
  * What Accept's Write did (`Accepted` in `server/src/map_draft.rs`, #764): wrote the map to `path`, uncommitted, or wrote nothing since a file
  * there does not read, for `problem`; Accept again with `replace: seen` replaces that file as it was asked about.
@@ -965,7 +969,9 @@ export type MapSetupTicked = { agent?: boolean; ci?: boolean };
  * The checkout map's git state (`MapGit` in `server/src/map_setup.rs`, #1098): whether `HEAD` holds a map, whether the working tree's differs
  * from it, and the branch (null on a detached HEAD). Commit map (`map_git_commit`) answers it as it is after the commit.
  */
-export type MapGit = { in_head: boolean; changed: boolean; branch: string | null };
+// `pushed`: the branch's upstream holds the map's commit (#1092, story 40), so the head says "not pushed yet" only when it is not.
+// `left_out`: why each setup file that changed is left out of Commit map, as it holds changes besides plotkeeper's, a line each.
+export type MapGit = { in_head: boolean; changed: boolean; branch: string | null; pushed: boolean; left_out: string[] };
 
 /**
  * What the page asks at start (#527): plotkeeper's package version, for the toast after an update (`whats-new.ts`), and the start's id, its start

@@ -56,18 +56,38 @@ test("the phase line follows the draft: Writing, then Checking, then Fixing flag
 
 test("a draft first seen part way, as after a reload, starts its bar from the work its finished steps are estimated to have taken", () => {
   const run = runs[1];
-  // (from which step the page first sees the draft, the least its bar then fills, its phase)
-  /** @type {[number, number, string][]} */
+  // Update map's still-true check (#1105): a group of drifted parts that starts being checked, with no writer before it.
+  const check = { parts: ["truce"], zones: [], state: "checking", redraft: false, undone: false, check: true };
+  // (the case, the groups the page first sees, the least and the most its bar then fills, its phase)
+  /** @type {[string, any[], number, number, string][]} */
   const cases = [
-    [0, 0, "Writing"],
-    [1, 0.25, "Checking"],
-    [2, 0.5, "Fixing flags"],
+    ["from step 0", run.steps[0].groups, 0, 1, "Writing"],
+    ["from step 1", run.steps[1].groups, 0.25, 1, "Checking"],
+    ["from step 2", run.steps[2].groups, 0.5, 1, "Fixing flags"],
+    ["a still-true check alone, just started", [check], 0, 0.05, "Checking"],
   ];
-  for (const [from, least, phase] of cases) {
-    const step = run.steps[from];
-    const bar = progressRun()(step.groups, run.files, step.at * 1000);
-    assert.ok(bar.fill >= least, `from step ${from}: ${bar.fill}`);
-    assert.equal(bar.phase, phase);
+  for (const [name, groups, least, most, phase] of cases) {
+    const bar = progressRun()(groups, run.files, 0);
+    assert.ok(bar.fill >= least && bar.fill <= most, `${name}: ${bar.fill}`);
+    assert.equal(bar.phase, phase, name);
+  }
+});
+
+test("a run whose steps are over is Ready and full even when a group failed, as an Update map run with no Retry ends", () => {
+  const group = (parts, state) => ({ parts, zones: [], state, redraft: false, undone: false });
+  // (the case, the groups at the end, whether the bar is Ready and full)
+  /** @type {[string, any[], boolean][]} */
+  const cases = [
+    ["every group done", [group(["a"], "done"), group(["b"], "done")], true],
+    ["a reviewer failed", [group(["a"], "done"), group(["b"], "reviewer-failed")], true],
+    ["a writer failed", [group(["a"], "writer-failed"), group(["b"], "done")], true],
+    ["a group still checking", [group(["a"], "done"), group(["b"], "checking")], false],
+  ];
+  for (const [name, groups, ready] of cases) {
+    const bar = progressRun();
+    bar([group(["a"], "writing"), group(["b"], "writing")], {}, 0);
+    const end = bar(groups, {}, 60_000);
+    assert.deepEqual([end.phase === "Ready", end.fill === 1], [ready, ready], name);
   }
 });
 

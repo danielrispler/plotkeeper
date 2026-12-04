@@ -2852,7 +2852,7 @@ export const mapCommitChanges = (): Fixture =>
     if (ref.textContent !== "Map has uncommitted changes") log("snap:fail after a refusal the head says " + JSON.stringify(ref.textContent));
     frame("with uncommitted map changes");
     checkColours("with uncommitted map changes");
-    log("base ok");`, { map_state: mapState({ from: "checkout" }), map_git: { in_head: true, changed: true, branch: "map-onboarding" } });
+    log("base ok");`, { map_state: mapState({ from: "checkout" }), map_git: { in_head: true, changed: true, branch: "map-onboarding", pushed: false, left_out: [] } });
 // The free check's new files (#1102): the root's own file left off, and a folder of code made a new part.
 const newFiles = [
   { folder: "", files: ["notes.txt"], place: "off" as const, reason: "Config files at the root", holds_parts: true, copy: false },
@@ -2990,7 +2990,7 @@ export const mapEditsBar = (): Fixture =>
     document.getElementById("confirm-yes").click();
     await wait(300);
     if (sentOf("map_edits_discard").length !== 1) log("snap:fail a confirmed Discard sent " + JSON.stringify(sentOf("map_edits_discard")));
-    log("base ok");`, { map_state: mapState({ edits: { count: 2, notes: ["Renamed Gone no longer applies"], pr: null } }) });
+    log("base ok");`, { map_state: mapState({ edits: { count: 2, notes: ["Renamed Gone no longer applies"], pr: null, written: false, committed: false } }) });
 /** A map waiting on its draft PR (#753, story 26): drawn from plotkeeper's copy, the head says "Map waiting on PR #7", and nothing asks more. */
 export const mapPendingOpen = (): Fixture =>
   mapBaseOf(`
@@ -3182,6 +3182,7 @@ const updateScope = {
   estimate: { text: "about 1–2% of the 5-hour window", measured: "2026-12-01" },
   claude: true,
   prompt: "Update system-map.json: write the text of relay and re-check hook and core.",
+  leftover: false,
 };
 const updateRun = (groups: MapDraft["groups"], proposals: MapRewrite[]): MapDraft => ({
   map: mapFile, groups, verdicts: {}, rewritten: {}, settled: [], not_written: [], loose: [], ready: false, path: "/w/plotkeeper/system-map.json", pr_muted: null, update: true, proposals,

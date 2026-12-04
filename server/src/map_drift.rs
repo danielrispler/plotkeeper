@@ -9,7 +9,7 @@
 //!   check reads (`map_review::still_true_of`), so a change in the checkout drifts nothing until it lands. A part with neither point,
 //!   such as one only in a checkout map, drifts only by an edit.
 //! - **Kept** in the data folder, `map-drift/<project>.json`: each part's last pass and whether an edit marked it since. A pass clears
-//!   the mark; the next edit sets it again.
+//!   the mark; the next edit sets it again, and an Undo or Discard of the edit that set it takes it back.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -103,14 +103,39 @@ pub fn record_passes(project: &str, commit: &str, parts: &[String]) -> Result<()
     })
 }
 
-/// Marks each of `parts`, which a light edit made or reshaped, drifted, for the project that holds the folder `project`.
-pub(crate) fn mark_edited(project: &str, parts: &[String]) -> Result<(), String> {
+/// Marks each of `parts`, which a light edit made or reshaped, drifted, for the project that holds the folder `project`: the parts it
+/// marked that were not marked before, which an Undo or Discard of that edit takes back ([`unmark_edited`]).
+pub(crate) fn mark_edited(project: &str, parts: &[String]) -> Result<Vec<String>, String> {
+    if parts.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut marked = Vec::new();
+    update(project, |stored| {
+        for part in parts {
+            let marks = stored.parts.entry(part.clone()).or_default();
+            if !marks.edited {
+                marks.edited = true;
+                marked.push(part.clone());
+            }
+        }
+    })?;
+    Ok(marked)
+}
+
+/// Takes back the edit marks of `parts`, whose edit was undone or discarded, for the project that holds the folder `project`; a part
+/// whose files changed still drifts by them.
+pub(crate) fn unmark_edited(project: &str, parts: &[String]) -> Result<(), String> {
     if parts.is_empty() {
         return Ok(());
     }
     update(project, |stored| {
         for part in parts {
-            stored.parts.entry(part.clone()).or_default().edited = true;
+            if let Some(marks) = stored.parts.get_mut(part) {
+                marks.edited = false;
+                if marks.passed.is_none() {
+                    stored.parts.remove(part);
+                }
+            }
         }
     })
 }

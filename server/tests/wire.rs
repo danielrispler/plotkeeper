@@ -397,6 +397,8 @@ fn edited() -> Vec<Sample> {
                         count,
                         notes: vec!["Renaming a to Front end no longer applies: no part a".into()],
                         pr,
+                        written: pr.is_none(),
+                        committed: false,
                     }),
                     committed: Some("{ \"parts\": [] }".into()),
                     // The free check's new files (#1102): a folder made a new part, and the root's own files left off.
@@ -1388,6 +1390,7 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
                 estimate: Some(figure("$0.20–$0.40 API price", false)),
                 claude: false,
                 prompt: "Update system-map.json".into(),
+                leftover: true,
             }),
         ),
         (
@@ -1397,6 +1400,7 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
                 estimate: None,
                 claude: true,
                 prompt: String::new(),
+                leftover: false,
             }),
         ),
         (
@@ -1712,6 +1716,8 @@ fn map_draft() -> studio_server::map_draft::MapDraftView {
         undone: redraft && state == GroupState::ReviewerFailed,
         estimate: matches!(state, GroupState::WriterFailed | GroupState::ReviewerFailed)
             .then(|| figure("$0.03–$0.05 API price", false)),
+        // Update map's still-true check is a group being checked with no writer.
+        check: part == "b",
     };
     MapDraftView {
         map: r#"{"version":2,"parts":[],"links":[]}"#.into(),
@@ -1739,6 +1745,7 @@ fn map_draft() -> studio_server::map_draft::MapDraftView {
                 redraft: false,
                 undone: false,
                 estimate: None,
+                check: false,
             },
         ],
         verdicts: BTreeMap::from([(

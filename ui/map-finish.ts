@@ -7,7 +7,7 @@
 // - **Finish's dialog.** "Your map is ready": the setup box, Open a draft PR (the main way out, or muted with its reason), Save in my
 //   checkout, and Not yet, which keeps the draft. Each way out closes it and hands the ticked boxes to the press.
 // - **Commit map.** The head of a map read from the checkout says where the map stands in git (`map_git`): not committed yet, committed on a
-//   branch but not pushed, or with uncommitted changes, with Commit map (`map_git_commit`) while there is something to commit. It never pushes.
+//   branch and pushed or not, or with uncommitted changes, with Commit map (`map_git_commit`) while there is something to commit. It never pushes.
 
 import { availability, failure, hint, invoke, isUnavailable, messageOf, patch, pressable, text } from "./dom.js";
 import type { MapGit, MapSetup, MapSetupFile, MapSetupTicked, MapState } from "./types.js";
@@ -39,6 +39,15 @@ function setupOf(project: string, redraw: () => void): Setup {
     },
   );
   return setup;
+}
+
+/**
+ * What the server says the setup boxes write for `project` (`map_setup`): asked the first time it is wanted, "asking" until it answers, and
+ * null, with why, when it failed. `redraw` draws again once it answers. The Keep it current card shows the same texts.
+ */
+export function setupFound(project: string, redraw: () => void): { found: MapSetup | "asking" | null; why: string | null } {
+  const setup = setupOf(project, redraw);
+  return { found: setup.found, why: setup.why };
 }
 
 // The boxes ticked for `project`, as Save in my checkout and Open a draft PR send them: a box not offered (no CI with no GitHub `origin`, or none while the server has not answered) is not ticked.
@@ -187,7 +196,9 @@ export function checkoutWords(project: string): [string, string] {
   const git = gits.get(project);
   if (!git?.in_head) return ["Map not committed yet", "This map is the system-map.json in your checkout; it is in no commit yet"];
   if (git.changed) return ["Map has uncommitted changes", "The system-map.json in your checkout differs from the one in your last commit"];
-  return [`Map committed on ${git.branch ?? "a detached HEAD"}, not pushed yet`, "The map is in a local commit; it reaches the default branch once you push it and it merges"];
+  const on = git.branch ?? "a detached HEAD";
+  if (git.pushed) return [`Map committed on ${on}`, `The map's commit is pushed to ${on}'s upstream; it reaches the default branch once that branch merges`];
+  return [`Map committed on ${on}, not pushed yet`, "The map is in a local commit; it reaches the default branch once you push it and it merges"];
 }
 
 /**
@@ -207,7 +218,13 @@ export function drawCommit(box: HTMLElement, state: MapState | null, redraw: () 
   // Another project's box starts anew, so a press on one never patches into the other's.
   if (box.dataset.project !== project) box.replaceChildren();
   box.dataset.project = project;
-  if (!git.changed) return patch(box, [text("span", "Push it, or open a PR, to share it", "map-commit-line")]);
+  // Why a setup file that changed stays out of the commit: it holds changes of theirs besides plotkeeper's.
+  const leftOut = git.left_out.map((why, i) => {
+    const note = text("p", why, "map-scan-sub map-commit-note");
+    note.dataset.key = `commit left out ${i}`;
+    return note;
+  });
+  if (!git.changed) return patch(box, [text("span", git.pushed ? "Open a PR to bring it to the default branch" : "Push it, or open a PR, to share it", "map-commit-line"), ...leftOut]);
   const words = press?.busy ? "Committing…" : git.in_head ? "Commit map changes" : "Commit map";
   const button = text("button", words, "btn small primary");
   button.type = "button";
@@ -231,7 +248,7 @@ export function drawCommit(box: HTMLElement, state: MapState | null, redraw: () 
   });
   const on = git.branch ? `on ${git.branch}` : "on this detached HEAD";
   availability(button, `Commit system-map.json and the setup files plotkeeper wrote ${on}, with your git identity. Nothing is pushed, and your other changes stay as they are.`, press?.busy ? "The commit is on its way" : null);
-  const shown: HTMLElement[] = [button];
+  const shown: HTMLElement[] = [button, ...leftOut];
   if (press?.note) {
     const note = text("p", `That did not go through: ${press.note}`, "map-scan-why map-commit-note");
     note.dataset.key = "commit note";

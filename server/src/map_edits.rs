@@ -7,7 +7,8 @@
 //!   the default-branch commit it started from, and the map that list makes. The Map view draws that map (`map::read_shown`); fog,
 //!   history and laws keep reading the default branch's. Undo pops the list, Discard deletes it, Write to checkout writes the map
 //!   into the checkout, and Open a PR proposes it on a draft PR (`MapDrafts::edits_pr`), which is followed as First map's is: once it
-//!   merges, the pending edits go.
+//!   merges, the edits it carried go; one made after it opened, or one it left out as it did not apply on the default branch's files,
+//!   stays pending, the latter with a note.
 //! - **A moved base.** When the default branch's map changes under the pending edits, they are made again on the new map; an edit
 //!   that no longer applies is dropped, with a note the bar shows.
 //!
@@ -53,11 +54,14 @@ struct Stored {
     checkout: Vec<Step>,
 }
 
-/// One edit of the checkout's `system-map.json`: the file's text before it and after it.
+/// One edit of the checkout's `system-map.json`: the file's text before it and after it, and the parts whose drift mark it set, which
+/// its Undo takes back.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Step {
     before: String,
     after: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    marked: Vec<String>,
 }
 
 /// The pending edits over the default branch's map.
@@ -78,13 +82,25 @@ struct Pending {
     /// The Open a PR that pushed and stopped short, so a press again finds its PR or reuses its branch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     opening: Option<crate::map_draft::Opening>,
+    /// The parts whose drift mark the edits set, which an Undo or Discard takes back once no edit left makes or reshapes them.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    marked: BTreeSet<String>,
+    /// The map Write to checkout wrote into the checkout's `system-map.json`: the edits stay drawn over the default branch's map, which
+    /// wins the read order, until that map holds it ([`drawn`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    written: Option<String>,
 }
 
-/// The draft PR proposing the pending edits.
+/// The draft PR proposing the pending edits: the first `asked` of them, of which it holds `carried`, those that applied on the default
+/// branch's files. Edits made after it opened are not on it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Pr {
     number: u64,
     branch: String,
+    #[serde(default)]
+    asked: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    carried: Vec<Edit>,
 }
 
 /// What [`replay`] made.
@@ -278,9 +294,11 @@ pub fn map_edit(project: String, edit: Edit) -> Result<Edited, String> {
             }
             studio_workbench::write_atomic(&path, made.map.as_bytes())
                 .map_err(|e| format!("system-map.json could not be written: {e}"))?;
+            let marked = mark_drifted(&main, &made.created, &made.reshaped);
             stored.checkout.push(Step {
                 before,
                 after: made.map.clone(),
+                marked,
             });
             let extra = stored.checkout.len().saturating_sub(UNDO_STEPS);
             stored.checkout.drain(..extra);
@@ -288,7 +306,6 @@ pub fn map_edit(project: String, edit: Edit) -> Result<Edited, String> {
             if let Err(why) = write_stored(&file, &stored) {
                 log::warn!("map edits: {why}");
             }
-            mark_drifted(&main, &made.created, &made.reshaped);
             Ok(Edited {
                 map: made.map,
                 from: ReadFrom::Checkout,
@@ -309,6 +326,8 @@ pub fn map_edit(project: String, edit: Edit) -> Result<Edited, String> {
                 notes: Vec::new(),
                 pr: None,
                 opening: None,
+                marked: BTreeSet::new(),
+                written: None,
             });
             catch_up(root, &mut pending, &commit, &committed)?;
             let over = if pending.edits.is_empty() {
@@ -322,10 +341,14 @@ pub fn map_edit(project: String, edit: Edit) -> Result<Edited, String> {
             }
             pending.edits.push(edit);
             pending.map = made.map.clone();
+            // The checkout's file no longer holds what the edits make.
+            pending.written = None;
             let count = pending.edits.len();
+            pending
+                .marked
+                .extend(mark_drifted(&main, &made.created, &made.reshaped));
             stored.pending = Some(pending);
             write_stored(&file, &stored)?;
-            mark_drifted(&main, &made.created, &made.reshaped);
             Ok(Edited {
                 map: made.map,
                 from: ReadFrom::DefaultBranch,
@@ -337,10 +360,20 @@ pub fn map_edit(project: String, edit: Edit) -> Result<Edited, String> {
     }
 }
 
-/// Marks the parts an edit `created` or `reshaped` drifted (`map_drift.rs`); the edit is made, so a mark left unsaved is logged.
-fn mark_drifted(main: &str, created: &[String], reshaped: &[String]) {
+/// Marks the parts an edit `created` or `reshaped` drifted (`map_drift.rs`): the ones it marked anew. The edit is made, so a mark left
+/// unsaved is logged.
+fn mark_drifted(main: &str, created: &[String], reshaped: &[String]) -> Vec<String> {
     let parts: Vec<String> = created.iter().chain(reshaped).cloned().collect();
-    if let Err(why) = crate::map_drift::mark_edited(main, &parts) {
+    crate::map_drift::mark_edited(main, &parts).unwrap_or_else(|why| {
+        log::warn!("map edits: {why}");
+        Vec::new()
+    })
+}
+
+/// Takes back the drift marks of `parts`, whose edit is undone or discarded; the edit is gone, so a mark left behind is logged.
+fn unmark_drifted<'a>(main: &str, parts: impl IntoIterator<Item = &'a String>) {
+    let parts: Vec<String> = parts.into_iter().cloned().collect();
+    if let Err(why) = crate::map_drift::unmark_edited(main, &parts) {
         log::warn!("map edits: {why}");
     }
 }
@@ -378,6 +411,7 @@ pub fn map_edits_undo(project: String) -> Result<Edited, String> {
             if let Err(why) = write_stored(&file, &stored) {
                 log::warn!("map edits: {why}");
             }
+            unmark_drifted(&main, &step.marked);
             Ok(Edited {
                 map: step.before,
                 from: ReadFrom::Checkout,
@@ -397,7 +431,10 @@ pub fn map_edits_undo(project: String) -> Result<Edited, String> {
             if pending.edits.pop().is_none() {
                 return Err("There is no map edit to undo".into());
             }
+            pending.written = None;
             let committed = committed_at(root, &pending.base)?;
+            // The parts an edit left still makes or reshapes keep their marks; the others' go.
+            let mut touched = BTreeSet::new();
             let map = if pending.edits.is_empty() {
                 committed
             } else {
@@ -406,12 +443,18 @@ pub fn map_edits_undo(project: String) -> Result<Edited, String> {
                     .notes
                     .extend(made.dropped.iter().map(|(edit, why)| note(edit, why)));
                 pending.edits = made.kept;
+                touched.extend(made.created.into_iter().chain(made.reshaped));
                 made.map
             };
+            let (kept, gone): (BTreeSet<String>, BTreeSet<String>) = (pending.marked.iter())
+                .cloned()
+                .partition(|part| touched.contains(part));
+            pending.marked = kept;
             pending.map = map.clone();
             let count = pending.edits.len();
             stored.pending = (count > 0 || !pending.notes.is_empty()).then_some(pending);
             write_stored(&file, &stored)?;
+            unmark_drifted(&main, &gone);
             Ok(Edited {
                 map,
                 from: ReadFrom::DefaultBranch,
@@ -488,15 +531,15 @@ pub fn map_edits_discard(project: String) -> Result<(), String> {
     let file = edits_file(&main).ok_or("no home folder")?;
     let _guard = lock();
     let mut stored = read_stored(&file);
-    stored
-        .pending
-        .take()
-        .ok_or("There are no pending map edits")?;
-    write_stored(&file, &stored)
+    let pending = (stored.pending.take()).ok_or("There are no pending map edits")?;
+    write_stored(&file, &stored)?;
+    unmark_drifted(&main, &pending.marked);
+    Ok(())
 }
 
 /// `map_edits_write`: Write to checkout: the map `project`'s pending edits make is written to `system-map.json` in the main checkout,
-/// uncommitted, and the pending edits go.
+/// uncommitted. The edits stay drawn over the default branch's map, which wins the read order, until it holds what was written: the bar
+/// then offers Commit map for the file ([`drawn`]).
 pub fn map_edits_write(project: String) -> Result<crate::map_draft::Accepted, String> {
     let (main, read) = shown(&project)?;
     let file = edits_file(&main).ok_or("no home folder")?;
@@ -518,8 +561,10 @@ pub fn map_edits_write(project: String) -> Result<crate::map_draft::Accepted, St
     }
     studio_workbench::write_atomic(&path, pending.map.as_bytes())
         .map_err(|e| format!("system-map.json could not be written: {e}"))?;
+    pending.written = Some(pending.map.clone());
+    stored.pending = Some(pending);
     if let Err(why) = write_stored(&file, &stored) {
-        // The map is written; edits left pending only show again over the default branch.
+        // The map is written; the bar only offers Write again.
         log::warn!("map edits: {why}");
     }
     Ok(crate::map_draft::Accepted::Written {
@@ -568,6 +613,7 @@ pub fn map_edits_pr(
         change(pending);
         write_stored(&file, &stored)
     };
+    let asked = pending.edits.len();
     let (opened, opening) =
         drafts.propose_edits(&main, &pending.edits, pending.opening.clone(), |opening| {
             keep(&|pending| pending.opening = Some(opening.clone()))
@@ -576,6 +622,8 @@ pub fn map_edits_pr(
         pending.pr = Some(Pr {
             number: opened.number,
             branch: opening.branch.clone(),
+            asked: pending.edits.len().min(asked),
+            carried: opening.carried.clone(),
         });
         pending.opening = None;
     })
@@ -583,9 +631,9 @@ pub fn map_edits_pr(
     Ok(opened)
 }
 
-/// Follows the draft PR proposing `project`'s pending edits (`MapDrafts::follow`), by `gh pr view`: merged, the pending edits go once
-/// the project's last fetch passed (`fetched`), so the default branch's map, which holds them now, takes over; closed unmerged, the
-/// edits stay and Open a PR is offered again; open, or a `gh` that fails, changes nothing.
+/// Follows the draft PR proposing `project`'s pending edits (`MapDrafts::follow`), by `gh pr view`: merged, the edits it carried go once
+/// the project's last fetch passed (`fetched`), so the default branch's map, which holds them now, takes over ([`merged`]); closed
+/// unmerged, the edits stay and Open a PR is offered again; open, or a `gh` that fails, changes nothing.
 pub(crate) fn follow(drafts: &crate::map_draft::MapDrafts, project: &str, fetched: bool) {
     use crate::map_draft::PrState;
     let Ok(main) = studio_workbench::main_checkout(Path::new(project)) else {
@@ -613,7 +661,12 @@ pub(crate) fn follow(drafts: &crate::map_draft::MapDrafts, project: &str, fetche
         return;
     };
     match state {
-        PrState::Merged if fetched => stored.pending = None,
+        PrState::Merged if fetched => {
+            merged(Path::new(&main), pending);
+            if pending.edits.is_empty() && pending.notes.is_empty() {
+                stored.pending = None;
+            }
+        }
         PrState::Closed => pending.pr = None,
         PrState::Merged | PrState::Open => return,
     }
@@ -625,6 +678,54 @@ pub(crate) fn follow(drafts: &crate::map_draft::MapDrafts, project: &str, fetche
     drafts.tell(&main);
 }
 
+/// `pending`'s PR merged: the edits it carried go, as the default branch's map holds them now; the edits made after it opened stay, and
+/// so do the ones it was asked to carry but left out, as they did not apply on the default branch's files, each with a note. What is
+/// left is made again over the base, and over the default branch's map once the next read sees it moved ([`catch_up`]).
+fn merged(root: &Path, pending: &mut Pending) {
+    let Some(pr) = pending.pr.take() else {
+        return;
+    };
+    let asked = pr.asked.min(pending.edits.len());
+    // A PR kept before it said what it carried is taken to carry every edit it was asked to.
+    let mut carried = if pr.carried.is_empty() {
+        pending.edits[..asked].to_vec()
+    } else {
+        pr.carried
+    };
+    let mut left = Vec::new();
+    for (at, edit) in std::mem::take(&mut pending.edits).into_iter().enumerate() {
+        if let Some(found) = carried.iter().position(|one| *one == edit) {
+            carried.remove(found);
+            continue;
+        }
+        if at < asked {
+            let line = format!(
+                "{} was not on PR #{}, so it stays pending",
+                what(&edit),
+                pr.number
+            );
+            pending.notes.push(line);
+        }
+        left.push(edit);
+    }
+    let made = committed_at(root, &pending.base).and_then(|committed| {
+        if left.is_empty() {
+            Ok(committed)
+        } else {
+            replay(root, &committed, &left).map(|made| made.map)
+        }
+    });
+    match made {
+        Ok(map) => pending.map = map,
+        // Drawn as last made until the next read makes it again.
+        Err(why) => log::warn!(
+            "map edits: the edits left after PR #{} were not made again: {why}",
+            pr.number
+        ),
+    }
+    pending.edits = left;
+}
+
 /// What the Map view's bar says of a project's pending edits (`MapState.edits`, `PendingEdits` in `ui/types.ts`).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct PendingEdits {
@@ -634,6 +735,10 @@ pub struct PendingEdits {
     pub notes: Vec<String>,
     /// The draft PR Open a PR opened for them, while it is open.
     pub pr: Option<u64>,
+    /// Write to checkout wrote the map they make into the checkout's `system-map.json`, where it still is.
+    pub written: bool,
+    /// The checkout's `HEAD` holds that written map: committed, not yet on the default branch.
+    pub committed: bool,
 }
 
 /// The pending edits of the project whose main checkout is `main`, over its default branch's map at `commit`, whose text is
@@ -645,15 +750,37 @@ pub(crate) fn drawn(
     committed: &str,
 ) -> Option<(Option<String>, PendingEdits)> {
     let file = edits_file(main)?;
+    let root = Path::new(main);
     let _guard = lock();
     let mut stored = read_stored(&file);
     let mut pending = stored.pending.take()?;
-    match catch_up(Path::new(main), &mut pending, commit, committed) {
+    let save = |stored: &Stored| {
+        if let Err(why) = write_stored(&file, stored) {
+            log::warn!("map edits: {why}");
+        }
+    };
+    // What Write to checkout wrote: once the default branch's map holds it, the edits are there and go; once neither the checkout's
+    // file nor its `HEAD` holds it, it was thrown away, and the edits are pending as before.
+    let mut head_holds = false;
+    if let Some(written) = pending.written.clone() {
+        if same_map(&written, committed) {
+            save(&stored);
+            return None;
+        }
+        let file_holds = fs::read_to_string(root.join(system_map::MAP_FILE))
+            .is_ok_and(|text| same_map(&text, &written));
+        head_holds = crate::map::git(root, &["show", &format!("HEAD:{}", system_map::MAP_FILE)])
+            .is_ok_and(|text| same_map(&text, &written));
+        if !file_holds && !head_holds {
+            pending.written = None;
+            stored.pending = Some(pending.clone());
+            save(&stored);
+        }
+    }
+    match catch_up(root, &mut pending, commit, committed) {
         Ok(true) => {
             stored.pending = Some(pending.clone());
-            if let Err(why) = write_stored(&file, &stored) {
-                log::warn!("map edits: {why}");
-            }
+            save(&stored);
         }
         Ok(false) => {}
         // Drawn as last made; the next read tries again.
@@ -664,6 +791,19 @@ pub(crate) fn drawn(
         count: pending.edits.len(),
         notes: pending.notes,
         pr: pending.pr.map(|pr| pr.number),
+        written: pending.written.is_some(),
+        committed: pending.written.is_some() && head_holds,
     };
     Some((map, view))
+}
+
+/// Whether two maps' texts read as the same map, whatever their spacing or key order.
+fn same_map(one: &str, other: &str) -> bool {
+    match (
+        serde_json::from_str::<Value>(one),
+        serde_json::from_str::<Value>(other),
+    ) {
+        (Ok(one), Ok(other)) => one == other,
+        _ => false,
+    }
 }
