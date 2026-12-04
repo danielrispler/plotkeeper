@@ -254,9 +254,35 @@ fn read_checked(repo: &Path, pending: impl FnOnce(&str) -> Option<PathBuf>) -> M
         && state.status == Status::Loaded
         && let Ok(main) = studio_workbench::main_checkout(repo)
     {
-        state.problems = system_map::check(Path::new(&main)).problems;
+        let root = Path::new(&main);
+        state.problems = match checkout_files(root) {
+            Ok(files) => system_map::check_files(root, files).problems,
+            Err(why) => vec![why],
+        };
     }
     state
+}
+
+/// The files the checks plotkeeper runs on the checkout at `root` list (#1096): the tracked ones plus the untracked ones git does
+/// not ignore, so a setup file plotkeeper wrote into `ignored` matches before it is committed and a folder an agent just created
+/// shows as unowned. CI's `map check` lists the tracked files only: there they are committed.
+pub(crate) fn checkout_files(root: &Path) -> Result<Vec<String>, String> {
+    let mut files = system_map::tracked_files(root)?;
+    let untracked = run_until(
+        run::git(root).args(["ls-files", "-z", "--others", "--exclude-standard"]),
+        GIT_READ_LIMIT,
+    )
+    .map_err(|error| format!("git ls-files failed in {}: {error}", root.display()))?;
+    files.extend(
+        untracked
+            .stdout
+            .split(|&b| b == 0)
+            .filter(|name| !name.is_empty())
+            .map(|name| String::from_utf8_lossy(name).into_owned()),
+    );
+    files.sort();
+    files.dedup();
+    Ok(files)
 }
 
 /// The accepted map waiting on its draft PR (#753, "Open a draft PR"), as that flow keeps it (`map_draft.rs`): the PR's `number` and
