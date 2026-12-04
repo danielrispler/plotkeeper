@@ -628,7 +628,7 @@ const ghosttyTerminal = { bundle: "com.mitchellh.ghostty", program: "ghostty", h
 const unknownTerminal = { bundle: null, program: "xterm", herdr: null, app: null };
 type Grilling = { round?: Round; terminal?: Session["terminal"]; state?: SessionState; guard?: { passes: boolean; reason: string | null }; ask?: Ask | null };
 // #56's session ending a grilling turn that asks the round: its last turn ended, its message the agent's, in `terminal`.
-const grilling = ({ round = grillRound(), terminal = herdrTerminal, state = "needs_you", guard = { passes: true, reason: null }, ask = null }: Grilling = {}) => {
+export const grilling = ({ round = grillRound(), terminal = herdrTerminal, state = "needs_you", guard = { passes: true, reason: null }, ask = null }: Grilling = {}) => {
   const fixture = build(state, { ask, withBrief: true });
   const s = fixture.selected.session;
   s.work.planning = "planning";
@@ -663,7 +663,7 @@ const fullChecks = `${roundChecks}
 // Spec #998, ticket #1004: card B, "side by side". Four questions with the writer's own words, the fourth added by a wake-up turn.
 const written = (fields: Partial<RoundQuestion> & Pick<RoundQuestion, "label" | "question" | "options">): RoundQuestion =>
   ({ recommendation: null, recommended: null, terminal: false, dropped: 0, ...unwritten, ...fields }) as RoundQuestion;
-const cardRound = (fields: Partial<Round> = {}): Round =>
+export const cardRound = (fields: Partial<Round> = {}): Round =>
   grillRound({
     questions: [
       written({

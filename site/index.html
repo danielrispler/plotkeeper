@@ -27,7 +27,9 @@
   <meta name="twitter:image:alt" content="plotkeeper: the system map of a project, with the session list on the right">
 
   <link rel="stylesheet" href="style.css">
+  <link rel="preload" as="image" href="img/demo-poster.png" fetchpriority="high">
   <script src="copy.js" defer></script>
+  <script src="demo.js" defer></script>
 
   <script type="application/ld+json">
   {
@@ -137,7 +139,11 @@
       <div class="wrap">
         <figure class="shot shot-hero">
           <div class="shot-bar" aria-hidden="true"><i></i><i></i><i></i><span>127.0.0.1 · plotkeeper</span></div>
-          <img src="img/hero.png" width="1400" height="800" fetchpriority="high" alt="plotkeeper: the system map of a project, with the session list on the right">
+          <video id="demo-video" src="img/demo.mp4" poster="img/demo-poster.png" width="1400" height="800" autoplay muted loop playsinline aria-label="plotkeeper demo video" aria-describedby="demo-about"></video>
+          <figcaption class="shot-foot">
+            <p id="demo-about">33 seconds of plotkeeper: fog and Catch up, a session replayed turn by turn, a planning round, a PR brief on the map, and Pre-flight.</p>
+            <button type="button" id="demo-toggle" class="demo-toggle" hidden>Pause</button>
+          </figcaption>
         </figure>
       </div>
     </section>

@@ -12,7 +12,9 @@ Website: [plotkeeper.dev](https://plotkeeper.dev)
 npx plotkeeper
 ```
 
-![plotkeeper: the system map of a project, with the session list on the right](docs/studio/assets/readme/hero.png)
+[![plotkeeper: the system map, with the session list](docs/studio/assets/readme/hero.png)](docs/studio/assets/launch/demo.mp4)
+
+▶ [Watch the 33-second demo](docs/studio/assets/launch/demo.mp4)
 
 plotkeeper sits beside the sessions you run in your own terminals and editors. It hooks into your coding agents, tracks unseen changes as [Fog](docs/studio/behaviour/map.md) on your system map, and keeps your understanding in step turn by turn and PR by PR.
 
