@@ -783,12 +783,7 @@ impl MapDrafts {
         let root = Path::new(&main);
         let runner = self.runner()?;
         let guard = self.lock();
-        if self.file(&main).exists() {
-            return Err(LEFTOVER.into());
-        }
-        if self.update_file(&main).exists() {
-            return Err("An Update map run is there already: finish or stop it first".into());
-        }
+        self.free_for_update(&main)?;
         let scope = scope_of(root, &main)?;
         if scope.parts.is_empty() {
             return Err("Nothing to update: no part is new or drifted".into());
@@ -882,6 +877,17 @@ impl MapDrafts {
             }),
         };
         self.begin(guard, &runner, &draft)
+    }
+
+    /// Refuses Update map on `main` while a First map draft from before the map is kept, or an Update map run is there already.
+    fn free_for_update(&self, main: &str) -> Result<(), String> {
+        if self.file(main).exists() {
+            return Err(LEFTOVER.into());
+        }
+        if self.update_file(main).exists() {
+            return Err("An Update map run is there already: finish or stop it first".into());
+        }
+        Ok(())
     }
 
     /// `map_update_keep`: the text Update map's run wrote for `part` applied to the shown map as a set text edit, through the map-edit
