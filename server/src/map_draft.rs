@@ -892,7 +892,8 @@ impl MapDrafts {
 
     /// `map_update_keep`: the text Update map's run wrote for `part` applied to the shown map as a set text edit, through the map-edit
     /// command (`map_edits::map_edit`). A text whose reviewer supported its purpose is also recorded as a still-true pass at the update's
-    /// tip, so the part is no longer drifted. Refused, changing nothing, when the run has no such text, or when the edit is refused.
+    /// tip, so the part is no longer drifted, until an Undo or Discard of the edit takes it back (`map_edits::map_edit_passed`). Refused,
+    /// changing nothing, when the run has no such text, or when the edit is refused.
     pub fn update_keep(
         &self,
         project: &str,
@@ -902,28 +903,20 @@ impl MapDrafts {
         let edited = {
             let _guard = self.lock();
             let (draft, rewrite) = self.proposed(&main, part)?;
-            let edited = crate::map_edits::map_edit(
-                main.clone(),
-                crate::map_scan::Edit::SetText {
-                    part: part.to_string(),
-                    name: rewrite.text.name,
-                    caption: rewrite.text.caption,
-                    purpose: rewrite.text.purpose,
-                },
-            )?;
+            let edit = crate::map_scan::Edit::SetText {
+                part: part.to_string(),
+                name: rewrite.text.name,
+                caption: rewrite.text.caption,
+                purpose: rewrite.text.purpose,
+            };
             let purpose = format!("part:{part}/purpose");
             let supported = shown(&draft, part).is_some_and(|group| {
                 (group.verdicts.iter()).any(|v| v.id == purpose && v.verdict == VERDICTS[0])
             });
-            if supported && let Some(update) = &draft.update {
-                let passed =
-                    crate::map_drift::record_passes(&main, &update.tip, &[part.to_string()]);
-                if let Err(why) = passed {
-                    log::warn!(
-                        "update map: the kept text of {part} was not recorded as a pass: {why}"
-                    );
-                }
-            }
+            let edited = match draft.update.as_ref().filter(|_| supported) {
+                Some(update) => crate::map_edits::map_edit_passed(main.clone(), edit, &update.tip)?,
+                None => crate::map_edits::map_edit(main.clone(), edit)?,
+            };
             self.resolve(draft, part)?;
             edited
         };

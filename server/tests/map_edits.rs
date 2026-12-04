@@ -505,6 +505,62 @@ fn a_pending_edit_that_cannot_be_saved_marks_no_part_drifted() {
 }
 
 #[test]
+fn a_kept_text_recorded_as_a_pass_takes_the_pass_back_when_it_is_undone_or_discarded() {
+    /// A case: its name, its bench, whether an earlier pass is recorded before the code moves (a checkout map's only baseline), and
+    /// the command that takes the kept text back.
+    type Case = (&'static str, fn() -> Bench, bool, &'static str);
+    let cases: [Case; 3] = [
+        (
+            "a pending text undone",
+            default_bench,
+            false,
+            "map_edits_undo",
+        ),
+        (
+            "a pending text discarded",
+            default_bench,
+            false,
+            "map_edits_discard",
+        ),
+        (
+            "a checkout text undone",
+            checkout_bench,
+            true,
+            "map_edits_undo",
+        ),
+    ];
+    for (name, bench, earlier, back) in cases {
+        let bench = bench();
+        let main = studio_workbench::main_checkout(&bench.main).unwrap();
+        if earlier {
+            let at = git(&bench.main, &["rev-parse", "HEAD"]);
+            studio_server::map_drift::record_passes(&main, &at, &["b".into()]).unwrap();
+        }
+        write(&bench.main, "b/y.ts", "export const y = 2;\n");
+        git(&bench.main, &["commit", "-qam", "b changes"]);
+        let drifted = || {
+            let mut cache = studio_server::map_drift::Cache::default();
+            (studio_server::map_drift::drifted(&bench.main, &main, MAP, &mut cache).into_iter())
+                .map(|part| part.id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(drifted(), ["b"], "{name}");
+        // Update map's Keep of a text its reviewer supported: the set text edit, and a pass at the tip.
+        let tip = git(&bench.main, &["rev-parse", "HEAD"]);
+        let kept = studio_server::map_scan::Edit::SetText {
+            part: "b".into(),
+            name: None,
+            caption: None,
+            purpose: Some("B does its job, again.".into()),
+        };
+        studio_server::map_edits::map_edit_passed(bench.project(), kept, &tip).unwrap();
+        assert_eq!(drifted(), Vec::<String>::new(), "{name}");
+        bench.call(back, json!({})).unwrap();
+        assert_eq!(drifted(), ["b"], "{name}");
+    }
+}
+
+#[test]
 fn write_to_checkout_writes_the_edited_map_as_a_one_line_diff_and_keeps_the_edits_drawn_until_the_default_branch_holds_them()
  {
     let bench = default_bench();

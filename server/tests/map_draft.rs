@@ -2982,6 +2982,9 @@ fn a_still_true_flag_gives_a_rewrite_that_keep_applies_as_a_set_text_edit_and_un
     assert_eq!(drifted_now(&bench), Vec::<String>::new());
     // With every rewrite kept or undone, the run is done with.
     assert!(bench.view().is_none());
+    // Undoing the kept text takes its pass back: b is drifted again.
+    studio_server::map_edits::map_edits_undo(bench.project()).unwrap();
+    assert_eq!(drifted_now(&bench), ["b"]);
 }
 
 #[test]
