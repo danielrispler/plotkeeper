@@ -35,6 +35,7 @@ import { type DraftField, type DraftPlace, drawDraft, openingWords, replaceAsked
 import { askGit, checkoutWords, drawCommit } from "./map-finish.js";
 import { drawEdits } from "./map-edits.js";
 import { drawNewFiles } from "./map-place.js";
+import { drawUpdate, updateLanded } from "./map-update.js";
 import { drawScan, type PlacedRow, placedRows, replayScan } from "./map-scan.js";
 import { recheckSeen } from "./seen.js";
 import { knownProjects, listedProjects, projectGone } from "./projects.js";
@@ -469,6 +470,10 @@ function drawHead(state: MapState | null) {
   // The free check's chip and Place (#1102), while the map shows now; once Place them is done the map is read again.
   drawNewFiles(element("map-new-files"), element("map-place"), state, !scrub && !timeline, (placed) => {
     if (placed === project) load(placed, false).catch(failure("map"));
+  });
+  // Drifted parts and Update map (#1106): the chip, and the estimate or the run under the head.
+  drawUpdate(element("map-drifted"), element("map-update"), state, !scrub && !timeline, (updated) => {
+    if (updated === project) load(updated, false).catch(failure("map"));
   });
   drawProblems(state?.status === "loaded" ? state.problems : []);
   drawPending(state);
@@ -1500,6 +1505,7 @@ export function startMap(given: MapDeps) {
   listen<string>("map-landed", (landed) => {
     if (!mapShown() || landed !== project) return;
     load(landed, false).catch(failure("map"));
+    updateLanded(landed);
     // A group of the Map draft landed, or a run of it ended (#763): it is read again.
     if (scanned?.project === landed && scanned.draft !== "asking") settleDraft(scanned, "map_draft", invoke("map_draft", { project: landed }));
   });

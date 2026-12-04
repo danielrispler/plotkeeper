@@ -906,6 +906,7 @@ h1 { margin: 0 0 var(--sp-4); }
 .map-commit-note { margin: 0; flex-basis: 100%; }
 /* The free check's chip (#1102): a quiet button beside the ref, never a colour of its own; its Place rows under the head's row. */
 .map-new-files[hidden], .map-place[hidden] { display: none; }
+.map-drifted-chip { font-variant-numeric: tabular-nums; }
 .map-new-files-chip { font-variant-numeric: tabular-nums; }
 .map-new-files-dot { color: var(--faint); }
 .map-place { flex-basis: 100%; min-width: 0; display: grid; gap: var(--sp-3); font-size: var(--size-small); color: var(--muted); }
@@ -2085,3 +2086,17 @@ body.timeline-on .map-legend { display: none; }
 .tl-out-full summary:hover { color: var(--fg); }
 .tl-out-full[open] summary { margin-block-end: var(--sp-2); }
 .tl-out-all { max-block-size: 20lh; overflow: auto; }
+/* Update map (#1106): the estimate and the run under the head, in the muted text; a rewrite is a card of the text before and after. */
+.map-update-title { margin: 0; font-size: var(--size-read); color: var(--fg); }
+.map-update-parts, .map-update-list { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--sp-2); }
+.map-update-line { margin: 0; }
+.map-update-rewrite { display: grid; gap: var(--sp-3); padding: var(--sp-4); border: var(--hair) solid var(--line); border-radius: var(--radius); }
+.map-update-rewrite-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-3); }
+.map-update-name { color: var(--fg); font-weight: 600; }
+.map-update-change { display: grid; gap: var(--sp-2); }
+.map-update-field { font-size: var(--size-xs); color: var(--faint); }
+.map-update-change p { margin: 0; text-wrap: pretty; overflow-wrap: anywhere; }
+.map-update-before { text-decoration: line-through; color: var(--faint); }
+.map-update-after { color: var(--fg); }
+.map-update-why { margin: 0; }
+.sheet-drifted { margin: 0; font-size: var(--size-small); color: var(--muted); text-wrap: pretty; }
