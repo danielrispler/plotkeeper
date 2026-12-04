@@ -42,8 +42,9 @@ pub struct Dissolved {
     pub left: usize,
 }
 
-/// One change of the skeleton on the scan screen (`ScanEdit` in `ui/types.ts`; #753, stories 7-9).
-#[derive(Debug, Deserialize)]
+/// One change of the skeleton on the scan screen (`ScanEdit` in `ui/types.ts`; #753, stories 7-9), or of a written map through the
+/// map-edit command (`map_edits.rs`, `MapEdit` in `ui/types.ts`), which keeps it as a pending edit.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Edit {
     /// Ignore `folder` (a reference-copy candidate), or stop ignoring it.
@@ -68,6 +69,16 @@ pub enum Edit {
     Rename { part: String, name: String },
     /// Leave the part `part` off the map: it goes, and its paths are ignored.
     LeaveOff { part: String },
+    /// Set the part `part`'s name, caption or purpose, a field left out kept: the text Update map's kept rewrite gives (#1092).
+    SetText {
+        part: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        caption: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        purpose: Option<String>,
+    },
 }
 
 /// `map_scan_edit`: the skeleton `map` the page holds with `edit` made, and the scan screen for it, its lines computed again.
@@ -95,9 +106,7 @@ fn estimated(runner: &crate::runner::Runner, scan: MapScan) -> MapScan {
     }
 }
 
-/// The skeleton `map` of the main checkout of `repo` with `edit` made, and its scan screen. The parts' paths stay apart (none inside
-/// another), so which part owns a file never hangs on the parts' order: Ignore drops the paths inside the folder, a loose folder is
-/// given whole only when no part's path is inside it, and Split leaves the folder's other files to the part by their own paths.
+/// The skeleton `map` of the main checkout of `repo` with `edit` made, and its scan screen.
 fn edit_of(repo: &Path, map: &str, edit: Edit, claude: bool) -> Result<MapScan, String> {
     let main = studio_workbench::main_checkout(repo)?;
     let root = Path::new(&main);
@@ -105,58 +114,94 @@ fn edit_of(repo: &Path, map: &str, edit: Edit, claude: bool) -> Result<MapScan, 
     let files = system_map::tracked_files(root)?;
     let mut map: Value =
         serde_json::from_str(map).map_err(|e| format!("the skeleton does not read: {e}"))?;
+    let candidates: Vec<String> = found
+        .ignore_candidates
+        .iter()
+        .map(|c| c.path.clone())
+        .collect();
+    let dissolved = change(&mut map, &edit, &files, || Ok(candidates))?;
+    let mut screen = screen_of(root, map, found, files, claude);
+    screen.dissolved = dissolved;
+    Ok(screen)
+}
+
+/// Makes `edit` in the map `map` over the `files` its checks list, and gives the zones it dissolved; `candidates` gives the folders
+/// the scan asks about, which only Ignore reads. The parts' paths stay apart (none inside another), so which part owns a file never
+/// hangs on the parts' order: Ignore drops the paths inside the folder, a loose folder is given whole only when no part's path is
+/// inside it, and Split leaves the folder's other files to the part by their own paths. Refused, `map` as it was, when the edit
+/// does not apply.
+pub(crate) fn change(
+    map: &mut Value,
+    edit: &Edit,
+    files: &[String],
+    candidates: impl FnOnce() -> Result<Vec<String>, String>,
+) -> Result<Vec<Dissolved>, String> {
     if !map["parts"].is_array() {
         return Err("the skeleton has no parts".into());
     }
-    if !parts_of(&map).iter().all(Value::is_object) {
+    if !parts_of(map).iter().all(Value::is_object) {
         return Err("a part of the skeleton is not an object".into());
     }
-    if !zones_of(&map).iter().all(|zone| zone["id"].is_string()) {
+    if !zones_of(map).iter().all(|zone| zone["id"].is_string()) {
         return Err("a zone of the skeleton has no id".into());
     }
-    match edit {
+    let mut changed = map.clone();
+    make(&mut changed, edit, files, candidates)?;
+    let dissolved = dissolve(&mut changed);
+    *map = changed;
+    Ok(dissolved)
+}
+
+/// [`change`]'s edit itself, on a map whose parts and zones were checked.
+fn make(
+    map: &mut Value,
+    edit: &Edit,
+    files: &[String],
+    candidates: impl FnOnce() -> Result<Vec<String>, String>,
+) -> Result<(), String> {
+    match edit.clone() {
         Edit::Ignore { folder, ignored } => {
-            if !found.ignore_candidates.iter().any(|c| c.path == folder) {
+            if !candidates()?.contains(&folder) {
                 return Err(format!("{folder} is not a folder the scan asks about"));
             }
-            ignore(&mut map, &folder, ignored, &files);
+            ignore(map, &folder, ignored, files);
         }
         Edit::IgnoreFolder { folder, ignored } => {
-            ignore_folder(&mut map, &folder, ignored, &files)?;
+            ignore_folder(map, &folder, ignored, files)?;
         }
-        Edit::Home { files: loose, part } => home(&mut map, &loose, part.as_deref(), &files)?,
+        Edit::Home { files: loose, part } => home(map, &loose, part.as_deref(), files)?,
         Edit::Merge { part, into } => {
-            if part == into || index(&map, &into).is_none() {
+            if part == into || index(map, &into).is_none() {
                 return Err(format!("{part} cannot merge into {into}"));
             }
-            let at = index(&map, &part).ok_or_else(|| format!("no part {part}"))?;
-            let gone = parts_mut(&mut map).remove(at);
-            let to = index(&map, &into).unwrap_or_default();
-            let paths = parts_mut(&mut map)[to]["paths"]
+            let at = index(map, &part).ok_or_else(|| format!("no part {part}"))?;
+            let gone = parts_mut(map).remove(at);
+            let to = index(map, &into).unwrap_or_default();
+            let paths = parts_mut(map)[to]["paths"]
                 .as_array_mut()
                 .ok_or("a part has no paths")?;
             paths.extend(gone["paths"].as_array().cloned().unwrap_or_default());
         }
-        Edit::Split { part } => split(&mut map, &part, &files)?,
-        Edit::Fold { zone } => fold(&mut map, &zone)?,
+        Edit::Split { part } => split(map, &part, files)?,
+        Edit::Fold { zone } => fold(map, &zone)?,
         Edit::OffFiles { files: chosen } => {
             if chosen.is_empty() {
                 return Err("no loose files to leave off".into());
             }
-            loose_only(&map, &chosen, &files)?;
-            leave_out_loose(&mut map, &files, &chosen);
+            loose_only(map, &chosen, files)?;
+            leave_out_loose(map, files, &chosen);
         }
         Edit::Rename { part, name } => {
-            let at = index(&map, &part).ok_or_else(|| format!("no part {part}"))?;
+            let at = index(map, &part).ok_or_else(|| format!("no part {part}"))?;
             let name = name.trim();
             if name.is_empty() {
                 return Err("a part needs a name".into());
             }
-            parts_mut(&mut map)[at]["name"] = name.into();
+            parts_mut(map)[at]["name"] = name.into();
         }
         Edit::LeaveOff { part } => {
-            let at = index(&map, &part).ok_or_else(|| format!("no part {part}"))?;
-            let gone = parts_mut(&mut map).remove(at);
+            let at = index(map, &part).ok_or_else(|| format!("no part {part}"))?;
+            let gone = parts_mut(map).remove(at);
             let paths: Vec<&str> = strings(&gone["paths"]).collect();
             // A pattern inside a folder now ignored goes, as Ignore drops it.
             let mut list: Vec<String> = strings(&map["ignored"])
@@ -172,11 +217,28 @@ fn edit_of(repo: &Path, map: &str, edit: Edit, claude: bool) -> Result<MapScan, 
             list.dedup();
             map["ignored"] = list.into();
         }
+        Edit::SetText {
+            part,
+            name,
+            caption,
+            purpose,
+        } => {
+            let at = index(map, &part).ok_or_else(|| format!("no part {part}"))?;
+            let given = [("name", name), ("caption", caption), ("purpose", purpose)];
+            if given.iter().all(|(_, text)| text.is_none()) {
+                return Err("no text to set".into());
+            }
+            for (field, text) in given {
+                let Some(text) = text else { continue };
+                let text = text.trim();
+                if text.is_empty() {
+                    return Err(format!("a part's {field} cannot be blank"));
+                }
+                parts_mut(map)[at][field] = text.into();
+            }
+        }
     }
-    let dissolved = dissolve(&mut map);
-    let mut screen = screen_of(root, map, found, files, claude);
-    screen.dissolved = dissolved;
-    Ok(screen)
+    Ok(())
 }
 
 /// The one-part rule (#855): removes each zone that fewer than two parts name, drops its remaining part's `zone`, and gives the removed

@@ -110,6 +110,19 @@ pub struct MapState {
     pub law_patches: Vec<crate::back_a_law::LawPatch>,
     /// What Back a law, Back this law or Start the run is estimated to cost (`run_cost.rs`).
     pub law_estimate: Option<crate::run_cost::Figure>,
+    /// The pending edits drawn over a default-branch map (`map_edits.rs`, ADR 0005); none when it has none.
+    pub edits: Option<crate::map_edits::PendingEdits>,
+    /// The default branch's own map text while pending edits are drawn in `source`: what fog, history and staleness measure.
+    #[serde(skip)]
+    pub committed: Option<String>,
+}
+
+impl MapState {
+    /// The map text fog, history and staleness measure: the default branch's own while pending edits are drawn in `source`, else
+    /// `source`.
+    pub fn measured(&self) -> Option<&str> {
+        self.committed.as_deref().or(self.source.as_deref())
+    }
 }
 
 /// Daniel's choices for one project, kept in the data folder: a saved `(x, y)` per part, actor or zone id, a tier per part id
@@ -248,8 +261,20 @@ pub(crate) fn uncommitted_map(repo: &Path) -> Option<String> {
 
 /// `read_map` as the Map view shows it: for a `checkout` map that reads, also the problems `system-map check` finds in the working tree,
 /// for the banner over the map. The default branch's map gets none, since CI owns that; nor do the other readers, which need only the map.
+/// A default-branch map is drawn with its pending edits (`map_edits::drawn`), its own text kept in `committed`.
 fn read_checked(repo: &Path, pending: impl FnOnce(&str) -> Option<PathBuf>) -> MapState {
     let mut state = read_from(repo, pending);
+    if state.from == Some(ReadFrom::DefaultBranch)
+        && state.status == Status::Loaded
+        && let Ok(main) = studio_workbench::main_checkout(repo)
+        && let (Some(commit), Some(committed)) = (&state.commit, &state.source)
+        && let Some((map, edits)) = crate::map_edits::drawn(&main, commit, committed)
+    {
+        if let Some(map) = map {
+            state.committed = state.source.replace(map);
+        }
+        state.edits = Some(edits);
+    }
     if state.from == Some(ReadFrom::Checkout)
         && state.status == Status::Loaded
         && let Ok(main) = studio_workbench::main_checkout(repo)
@@ -353,6 +378,8 @@ fn read_from(repo: &Path, pending: impl FnOnce(&str) -> Option<PathBuf>) -> MapS
         micro_worlds: crate::micro_worlds::WorldsState::default(),
         law_patches: Vec::new(),
         law_estimate: None,
+        edits: None,
+        committed: None,
     };
     let Ok(main) = studio_workbench::main_checkout(repo) else {
         state.status = Status::NotGit;
@@ -603,8 +630,8 @@ fn landed(app: &crate::App, project: &str, moved: bool) {
     if !moved {
         return;
     }
-    if let Some(source) = read_checked(repo, pending_file).source {
-        crate::part_catch_ups::shown(app, project, &read_user(&file, project), &source);
+    if let Some(source) = read_checked(repo, pending_file).measured() {
+        crate::part_catch_ups::shown(app, project, &read_user(&file, project), source);
     }
     app.events.emit("map-landed", project.into());
 }
@@ -661,7 +688,9 @@ pub fn map_state(project: String, fetch: bool, app: &Arc<crate::App>) -> Result<
         pending.pr_muted = app.drafts.pr_muted(&project);
     }
     state.user = read_user(&file, &project);
-    if let Some(source) = &state.source {
+    // Fog, staleness and catch-ups measure the default branch's own map, never pending edits (ADR 0005).
+    let measured = state.measured().map(str::to_string);
+    if let Some(source) = &measured {
         state.fog = crate::fog::effective(&state.user, source);
         let born = crate::staleness::births(&app.births, repo, state.commit.as_deref(), source);
         let now = crate::ratify::now();
@@ -679,7 +708,7 @@ pub fn map_state(project: String, fetch: bool, app: &Arc<crate::App>) -> Result<
     let costs = app.runner.costs();
     state.runs = app.runner.runs_with(&project, &costs);
     // A shown map starts the part catch-ups of up to eight fogged Core parts (#396, #450).
-    if fetch && let Some(source) = &state.source {
+    if fetch && let Some(source) = &measured {
         crate::part_catch_ups::shown(app, &project, &state.user, source);
     }
     state.catch_ups = crate::part_catch_ups::offers(app, &project, &state.user, &state.fog);

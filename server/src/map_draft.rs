@@ -384,9 +384,12 @@ impl MapDrafts {
     /// before plotkeeper's copy, so the map would not show from that copy (`checkout_file`); `origin` is not on GitHub (#1098); `gh`
     /// is not found; or `gh auth status` fails. None when none of them is so.
     pub fn pr_muted(&self, project: &str) -> Option<String> {
-        if let Some(why) = checkout_file(project) {
-            return Some(why);
-        }
+        checkout_file(project).or_else(|| self.gh_muted(project))
+    }
+
+    /// Why a draft PR cannot be opened for `project` at all: `origin` is not on GitHub, `gh` is not found, or `gh auth status` fails.
+    /// Pending map edits' Open a PR is muted by these alone, since their map is in the checkout already.
+    pub(crate) fn gh_muted(&self, project: &str) -> Option<String> {
         if !crate::map_setup::on_github(Path::new(project)) {
             return Some(NOT_GITHUB.into());
         }
@@ -1154,12 +1157,17 @@ impl MapDrafts {
             return Err(why);
         }
         let earlier = self.read(&main).and_then(|draft| draft.opening);
-        let (opened, pending) = self.open_draft(root, &view.map, setup, earlier, |opening| {
+        let proposal = Proposal::First {
+            map: &view.map,
+            setup,
+        };
+        let (opened, opening) = self.open_draft(root, proposal, earlier, |opening| {
             let _guard = self.lock();
             let mut draft = self.read(&main).ok_or("The Map draft is gone")?;
             draft.opening = Some(opening.clone());
             self.write(&draft)
         })?;
+        let pending = waiting(&opened, opening);
         let guard = self.lock();
         self.keep_pending(&main, &pending, &opened)?;
         if let Err(e) = fs::remove_file(self.file(&main)) {
@@ -1171,25 +1179,29 @@ impl MapDrafts {
         Ok(opened)
     }
 
-    /// Opens the draft PR of the accepted `map` (the Map draft's, or a closed PR's) from the default branch as it is now, by Back a
-    /// law's flow: the map as `check` passes it on that branch's files (`accepted_map`). An `earlier` press that pushed and stopped
-    /// short is recovered as Back a law recovers one (`back_a_law::earlier_pr`): the PR it opened is the one, with the map it
-    /// pushed, else its branch is pushed anew. Before the push, `note` keeps this press's branch and map with what it opens from.
+    /// Opens the draft PR of `proposal` from the default branch as it is now, by Back a law's flow: First map's accepted map (the Map
+    /// draft's, or a closed PR's) as `check` passes it on that branch's files (`accepted_map`), refused once that branch has a map; or
+    /// pending map edits made on that branch's map (`map_edits::replay`), refused while it has none. An `earlier` press that pushed and
+    /// stopped short is recovered as Back a law recovers one (`back_a_law::earlier_pr`): the PR it opened is the one, with the map it
+    /// pushed, else its branch is pushed anew. Before the push, `note` keeps this press's branch and map with what it opens from. Its
+    /// answer: the PR, and the branch and map it pushed.
     fn open_draft(
         &self,
         root: &Path,
-        map: &str,
-        setup: crate::map_setup::Ticked,
+        proposal: Proposal<'_>,
         earlier: Option<Opening>,
         note: impl FnOnce(&Opening) -> Result<(), String>,
-    ) -> Result<(OpenedPr, PendingFile), String> {
+    ) -> Result<(OpenedPr, Opening), String> {
         let reference = crate::back_a_law::default_branch_now(root)?;
         let committed = crate::map::git(
             root,
             &["show", &format!("{reference}:{}", system_map::MAP_FILE)],
         );
-        if committed.is_ok() {
-            return Err(HAS_MAP.into());
+        let update = matches!(proposal, Proposal::Update { .. });
+        match (update, committed.is_ok()) {
+            (false, true) => return Err(HAS_MAP.into()),
+            (true, false) => return Err("The default branch has no map to update".into()),
+            _ => {}
         }
         let branch = match earlier {
             Some(earlier) => {
@@ -1198,29 +1210,44 @@ impl MapDrafts {
                 if let Some(url) = found {
                     let (number, url) = crate::back_a_law::pr_number(&url)
                         .ok_or_else(|| format!("gh did not say the PR's number: {url}"))?;
-                    let pending = PendingFile {
-                        number,
-                        branch: earlier.branch,
-                        closed: false,
-                        map: earlier.map,
-                        opening: None,
-                    };
-                    return Ok((OpenedPr { number, url }, pending));
+                    return Ok((OpenedPr { number, url }, earlier));
                 }
                 earlier.branch
             }
+            None if update => format!("map-edits/{}", studio_understanding::millis()),
             None => format!("first-map/{}", studio_understanding::millis()),
         };
-        let parts = serde_json::from_str::<Value>(map)
-            .map(|map| parts_of(&map).count())
-            .unwrap_or_default();
-        let title = "Add the system map";
-        let body = format!(
-            "Adds `system-map.json`, this repository's first system map: its {parts} parts, drafted by plotkeeper's First map and \
-             accepted in plotkeeper, with the imports its readers found as links. It passes `system-map check`.\n\n\
-             Until this PR merges, plotkeeper shows the map from its own copy; once it merges, the map on the default branch takes over.\n\n\
-             Opened as a draft by plotkeeper's First map.\n"
-        );
+        let (title, message, body) = match &proposal {
+            Proposal::First { map, .. } => {
+                let parts = serde_json::from_str::<Value>(map)
+                    .map(|map| parts_of(&map).count())
+                    .unwrap_or_default();
+                (
+                    "Add the system map",
+                    "Drafted by plotkeeper's First map and accepted.",
+                    format!(
+                        "Adds `system-map.json`, this repository's first system map: its {parts} parts, drafted by plotkeeper's First map and \
+                         accepted in plotkeeper, with the imports its readers found as links. It passes `system-map check`.\n\n\
+                         Until this PR merges, plotkeeper shows the map from its own copy; once it merges, the map on the default branch takes over.\n\n\
+                         Opened as a draft by plotkeeper's First map.\n"
+                    ),
+                )
+            }
+            Proposal::Update { edits } => {
+                let list: String = (edits.iter())
+                    .map(|edit| format!("- {}\n", crate::map_edits::what(edit)))
+                    .collect();
+                (
+                    "Update the system map",
+                    "Edited in plotkeeper's Map view.",
+                    format!(
+                        "Updates `system-map.json` with the edits made in plotkeeper's Map view, its import links computed again:\n\n{list}\n\
+                         Until this PR merges, plotkeeper draws these edits over the default branch's map; once it merges, they are cleared.\n\n\
+                         Opened as a draft by plotkeeper.\n"
+                    ),
+                )
+            }
+        };
         fs::create_dir_all(&self.config.store)
             .map_err(|e| format!("the temporary worktree: {e}"))?;
         let mut written = None;
@@ -1232,19 +1259,40 @@ impl MapDrafts {
                 reference: &reference,
                 branch: &branch,
                 title,
-                message: "Drafted by plotkeeper's First map and accepted.",
+                message,
                 body: &body,
             },
             |work, _| {
-                // The setup files as the default branch has them, the ones the boxes ticked write.
-                let planned = crate::map_setup::planned(work, &self.config.install, setup)?;
-                let text = accepted_map(work, map, &planned)?;
-                crate::map_setup::write(work, &planned)?;
+                let (text, mut added) = match proposal {
+                    Proposal::First { map, setup } => {
+                        // The setup files as the default branch has them, the ones the boxes ticked write.
+                        let planned = crate::map_setup::planned(work, &self.config.install, setup)?;
+                        let text = accepted_map(work, map, &planned)?;
+                        crate::map_setup::write(work, &planned)?;
+                        let files: Vec<String> = planned.into_iter().map(|one| one.file).collect();
+                        (text, files)
+                    }
+                    Proposal::Update { edits } => {
+                        let path = work.join(system_map::MAP_FILE);
+                        let text = fs::read_to_string(&path)
+                            .map_err(|e| format!("the default branch's map cannot be read: {e}"))?;
+                        let made =
+                            crate::map_edits::replay(work, &crate::map::readable(&text)?, edits)?;
+                        if made.kept.is_empty() {
+                            return Err(
+                                "None of the pending edits applies to the default branch's map now"
+                                    .into(),
+                            );
+                        }
+                        (made.map, Vec::new())
+                    }
+                };
                 fs::write(work.join(system_map::MAP_FILE), &text)
                     .map_err(|e| format!("system-map.json could not be written: {e}"))?;
-                let mut added = vec!["add", "--", system_map::MAP_FILE];
-                added.extend(planned.iter().map(|one| one.file.as_str()));
-                crate::map::git(work, &added)?;
+                added.insert(0, system_map::MAP_FILE.to_string());
+                let mut args = vec!["add", "--"];
+                args.extend(added.iter().map(String::as_str));
+                crate::map::git(work, &args)?;
                 note(&Opening {
                     branch: branch.clone(),
                     map: text.clone(),
@@ -1256,14 +1304,28 @@ impl MapDrafts {
         .unwrap_or_default();
         let (number, url) = crate::back_a_law::pr_number(&url)
             .ok_or_else(|| format!("gh did not say the PR's number: {url}"))?;
-        let pending = PendingFile {
-            number,
+        let opening = Opening {
             branch,
-            closed: false,
             map: written.unwrap_or_default(),
-            opening: None,
         };
-        Ok((OpenedPr { number, url }, pending))
+        Ok((OpenedPr { number, url }, opening))
+    }
+
+    /// Open a PR of pending map edits (`map_edits::map_edits_pr`): a draft PR of `edits` made on the default branch's map, one Open a
+    /// draft PR at a time, as [`MapDrafts::open_draft`] opens it; refused, pushing nothing, while it is muted by `gh` or `origin`
+    /// ([`MapDrafts::gh_muted`]).
+    pub(crate) fn propose_edits(
+        &self,
+        main: &str,
+        edits: &[crate::map_scan::Edit],
+        earlier: Option<Opening>,
+        note: impl FnOnce(&Opening) -> Result<(), String>,
+    ) -> Result<(OpenedPr, Opening), String> {
+        let _one = self.opening.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(why) = self.gh_muted(main) {
+            return Err(why);
+        }
+        self.open_draft(Path::new(main), Proposal::Update { edits }, earlier, note)
     }
 
     /// Keeps `pending` as `main`'s map waiting on a draft PR; else why not, naming the PR `opened` opened.
@@ -1294,17 +1356,18 @@ impl MapDrafts {
     /// default branch's; closed unmerged, the copy stays and says so; open, nothing changes. A `gh` or network error, a timeout or an
     /// answer it cannot read changes nothing, and the next lookup asks again. The Map view asks it after its fetch, under a cooldown
     /// and in-flight guard of its own (`map::fetch_and_follow`).
+    /// The pending map edits' draft PR is followed the same way (`map_edits::follow`).
     pub fn follow(&self, project: &str, fetched: bool) {
-        let Ok(main) = studio_workbench::main_checkout(Path::new(project)) else {
-            return;
-        };
-        let file = self.pending(&main);
-        let Some(found) = crate::map::read_pending(&file) else {
-            return;
-        };
-        let number = found.number.to_string();
+        self.follow_first(project, fetched);
+        crate::map_edits::follow(self, project, fetched);
+    }
+
+    /// Where PR `number` of the main checkout `main` stands, by `gh pr view`; none, logged, when `gh` fails, runs out of time or
+    /// answers what this build does not read.
+    pub(crate) fn pr_view(&self, main: &str, number: u64) -> Option<PrState> {
+        let number = number.to_string();
         let asked = run_until(
-            run::gh_at(self.gh(), Path::new(&main)).args([
+            run::gh_at(self.gh(), Path::new(main)).args([
                 "pr",
                 "view",
                 &number,
@@ -1313,7 +1376,25 @@ impl MapDrafts {
             ]),
             GH_ASK_LIMIT,
         );
-        let Some(state) = pr_state(asked) else {
+        pr_state(asked)
+    }
+
+    /// Tells that the map of the main checkout `main` changed, so the Map view draws it again.
+    pub(crate) fn tell(&self, main: &str) {
+        self.changed.tell(main);
+    }
+
+    /// [`MapDrafts::follow`] of First map's draft PR.
+    fn follow_first(&self, project: &str, fetched: bool) {
+        let Ok(main) = studio_workbench::main_checkout(Path::new(project)) else {
+            return;
+        };
+        let file = self.pending(&main);
+        let Some(found) = crate::map::read_pending(&file) else {
+            return;
+        };
+        let number = found.number.to_string();
+        let Some(state) = self.pr_view(&main, found.number) else {
             return;
         };
         let guard = self.lock();
@@ -1400,10 +1481,13 @@ impl MapDrafts {
             return Err(why);
         }
         let file = self.pending(&main);
-        let (opened, pending) = self.open_draft(
+        let proposal = Proposal::First {
+            map: &found.map,
+            setup: crate::map_setup::Ticked::default(),
+        };
+        let (opened, opening) = self.open_draft(
             Path::new(&main),
-            &found.map,
-            crate::map_setup::Ticked::default(),
+            proposal,
             found.opening.clone(),
             |opening| {
                 let _guard = self.lock();
@@ -1416,6 +1500,7 @@ impl MapDrafts {
                     .map_err(|e| format!("the map waiting on the closed PR was not saved: {e}"))
             },
         )?;
+        let pending = waiting(&opened, opening);
         let guard = self.lock();
         self.keep_pending(&main, &pending, &opened)?;
         drop(guard);
@@ -1448,7 +1533,9 @@ impl MapDrafts {
             .map(|entry| entry.path())
             .filter(|path| {
                 let name = path.file_name().unwrap_or_default().to_string_lossy();
-                name.ends_with(".json") && !name.ends_with(".pending.json")
+                name.ends_with(".json")
+                    && !name.ends_with(".pending.json")
+                    && !name.ends_with(".edits.json")
             });
         for file in files {
             let Some(main) = fs::read(&file)
@@ -1878,7 +1965,7 @@ fn accepted_map(
     map["ignored"] = ignored.into();
     let report = system_map::check_text(root, files.clone(), &map.to_string());
     map["links"] = crate::map_scan::import_links(&report, &map);
-    let text = serde_json::to_string_pretty(&Ordered(&map)).map_err(|e| e.to_string())? + "\n";
+    let text = ordered(&map)?;
     let problems = system_map::check_text(root, files, &text).problems;
     if problems.is_empty() {
         return Ok(text);
@@ -1917,6 +2004,12 @@ const KEY_ORDER: [&str; 20] = [
     "ignored",
     "laws",
 ];
+
+/// The map `map` as Accept writes it: pretty, each object's keys in [`KEY_ORDER`], and a newline at the end, so a map rewritten by an
+/// edit keeps the lines it did not change (#1092, "Key order").
+pub(crate) fn ordered(map: &Value) -> Result<String, String> {
+    Ok(serde_json::to_string_pretty(&Ordered(map)).map_err(|e| e.to_string())? + "\n")
+}
 
 /// A JSON value serialized with each object's keys in [`KEY_ORDER`].
 struct Ordered<'a>(&'a Value);
@@ -1959,9 +2052,31 @@ fn file_name(main: &str) -> String {
         .collect()
 }
 
+/// What Open a draft PR proposes (`MapDrafts::open_draft`).
+enum Proposal<'a> {
+    /// First map's accepted map, with the setup files the boxes tick.
+    First {
+        map: &'a str,
+        setup: crate::map_setup::Ticked,
+    },
+    /// Pending map edits, made on the default branch's map (ADR 0005).
+    Update { edits: &'a [crate::map_scan::Edit] },
+}
+
+/// The map waiting on the draft PR `opened`, which pushed `opening`.
+fn waiting(opened: &OpenedPr, opening: Opening) -> PendingFile {
+    PendingFile {
+        number: opened.number,
+        branch: opening.branch,
+        closed: false,
+        map: opening.map,
+        opening: None,
+    }
+}
+
 /// Where a draft PR stands, as `gh pr view` says it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum PrState {
+pub(crate) enum PrState {
     Merged,
     Closed,
     Open,
