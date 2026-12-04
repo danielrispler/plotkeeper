@@ -491,9 +491,13 @@ fn write_to_checkout_writes_the_edited_map_as_a_one_line_diff_and_the_pending_ed
         .edit(json!({ "kind": "rename", "part": "a", "name": "Front end" }))
         .unwrap();
     let written = bench.call("map_edits_write", json!({})).unwrap();
+    assert_eq!(written["kind"], "written");
+    // The same file, whichever spelling: on Windows the reply drops `canonicalize`'s `\\?\` prefix.
     assert_eq!(
-        written,
-        json!({ "kind": "written", "path": bench.main.join("system-map.json").display().to_string() })
+        std::path::Path::new(written["path"].as_str().unwrap())
+            .canonicalize()
+            .unwrap(),
+        bench.main.join("system-map.json").canonicalize().unwrap()
     );
     assert_eq!(bench.checkout(), edited["map"].as_str().unwrap());
     assert_eq!(
@@ -612,6 +616,21 @@ fn fog_and_history_read_the_default_branch_while_edits_are_pending() {
 /// `origin`'s address as GitHub spells it, which git reads as the local `origin` (`url.<origin>.insteadOf`).
 const GITHUB: &str = "https://github.com/someone/app.git";
 
+/// The folder `path` as a `file://` address, which git reads as a local repository on every platform. A bare Windows path will not do:
+/// `canonicalize` gives `\\?\C:\...`, which git reads as `host:path` with the host `\\?\C` ("hostname contains invalid characters").
+fn file_url(path: &Path) -> String {
+    let text = path.display().to_string();
+    let text = text
+        .strip_prefix(r"\\?\")
+        .unwrap_or(&text)
+        .replace('\\', "/");
+    if text.starts_with('/') {
+        format!("file://{text}")
+    } else {
+        format!("file:///{text}")
+    }
+}
+
 /// A recorded `gh` that answers every call with `stdout`; no test reaches GitHub.
 fn gh(dir: &Path, stdout: &str) -> PathBuf {
     let behaviour = studio_test_support::Behaviour {
@@ -649,7 +668,7 @@ fn pr_bench() -> PrBench {
         &main,
         &[
             "config",
-            &format!("url.{}.insteadOf", found.origin.display()),
+            &format!("url.{}.insteadOf", file_url(&found.origin)),
             GITHUB,
         ],
     );
