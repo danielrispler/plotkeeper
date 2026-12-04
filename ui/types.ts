@@ -832,7 +832,8 @@ export type SavedProject = { path: string; gone: boolean; temporary: boolean };
  * The free scan of a git repository with no map (`server/src/map_scan.rs`, #753): the skeleton map with the computed edges as `import` links, as
  * text; each part's tracked file count; the languages a reader reads and those none reads yet; whether `claude` was found; the folders that
  * look like copies, each ticked while the skeleton ignores it; the code files and tests no part owns; the subfolders each part that can
- * split would split into (#761); and the zones the edit removed, each with how many parts were left in it, one or none (#855).
+ * split would split into (#761); the zones the edit removed, each with how many parts were left in it, one or none (#855); and where the
+ * scan's placement rule puts each folder of loose files and tests, with why (#1092, "Placement").
  */
 export type MapScan = {
   map: string;
@@ -843,6 +844,7 @@ export type MapScan = {
   ignore_candidates: { path: string; ticked: boolean }[];
   loose_files: string[];
   loose_tests: string[];
+  placements: Placement[];
   splits: Record<string, string[]>;
   dissolved: { name: string; left: number }[];
   // What Draft the map is estimated to cost for the skeleton's parts, its reviewers and redrafts included (#1060).
@@ -850,9 +852,17 @@ export type MapScan = {
 };
 
 /**
+ * Where the scan's placement rule (`system_map::placements`) puts a folder of loose files and tests: `folder` is the top-level folder, `""`
+ * for the root's own files, or a copy's folder (`copy`), whose loose files it takes; off the map or a new part, with a one-line reason.
+ * `holds_parts` says a part's path is inside the folder, so leaving it off is `off-files`, not `ignore-folder`; a copy is left off by `ignore`.
+ */
+export type Placement = { folder: string; files: string[]; place: "off" | "new"; reason: string; holds_parts: boolean; copy: boolean };
+
+/**
  * One change of the skeleton on the scan screen (`Edit` in `server/src/map_scan.rs`, #761); `part: null` gives the files a new part. Split
  * of a part in no zone makes a zone of the parts that result, one in a zone adds them to it; `fold`, Back to one part, merges a zone's
- * parts into its first and removes the zone (#855).
+ * parts into its first and removes the zone (#855). `off-files` leaves loose files off by their own paths (the root's, or a folder's beside its
+ * parts); `rename` names a part; `leave-off` takes a part off the map, its paths ignored (#1092).
  */
 export type ScanEdit =
   | { kind: "ignore"; folder: string; ignored: boolean }
@@ -860,7 +870,10 @@ export type ScanEdit =
   | { kind: "home"; files: string[]; part: string | null }
   | { kind: "merge"; part: string; into: string }
   | { kind: "split"; part: string }
-  | { kind: "fold"; zone: string };
+  | { kind: "fold"; zone: string }
+  | { kind: "off-files"; files: string[] }
+  | { kind: "rename"; part: string; name: string }
+  | { kind: "leave-off"; part: string };
 
 /**
  * First map's Map draft (`server/src/map_draft.rs`, #762): `map`, the skeleton with each part's latest written text and the person's
