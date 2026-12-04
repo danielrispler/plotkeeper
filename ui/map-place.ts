@@ -17,8 +17,8 @@ let placing: Placing | null = null;
 // What the draw needs again when a press redraws.
 let last: { chip: HTMLElement; panel: HTMLElement; state: MapState | null; now: boolean; placed: (project: string) => void } | null = null;
 
-/** The chip's words for `count` new files. */
-export const newFilesWords = (count: number) => `${counted(count, "new file", "new files")} not on the map`;
+// The chip's words for `count` new files.
+const newFilesWords = (count: number) => `${counted(count, "new file", "new files")} not on the map`;
 
 const redraw = () => last && drawNewFiles(last.chip, last.panel, last.state, last.now, last.placed);
 
