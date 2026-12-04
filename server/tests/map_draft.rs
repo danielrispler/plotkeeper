@@ -40,8 +40,8 @@ struct Stub {
     root: PathBuf,
 }
 
-/// The key of a run from its prompt: `writer-<first part>`, `redraft-<part>`, `reviewer-<first part>`, `zones` or
-/// `reviewer-zones`.
+/// The key of a run from its prompt: `writer-<first part>`, `redraft-<part>`, `reviewer-<first part>`, `zones`, `reviewer-zones`
+/// or `check-<first part>`.
 fn key_of(prompt: &str) -> String {
     let first = |after: &str, end: char| {
         let from = prompt.find(after).map(|at| at + after.len());
@@ -49,7 +49,10 @@ fn key_of(prompt: &str) -> String {
             .unwrap_or_default()
             .to_string()
     };
-    if prompt.contains("You review a project's system map") && prompt.contains("\n- zone:") {
+    if prompt.contains("You review a project's system map") && prompt.contains("may no longer hold")
+    {
+        format!("check-{}", first("\n- part:", '/'))
+    } else if prompt.contains("You review a project's system map") && prompt.contains("\n- zone:") {
         "reviewer-zones".into()
     } else if prompt.contains("You review a project's system map") {
         format!("reviewer-{}", first("\n- part:", '/'))
@@ -2683,4 +2686,255 @@ fn commit_map_commits_only_the_map_and_its_setup_files_with_the_persons_identity
     let head = git(&main, &["rev-parse", "HEAD"]);
     assert!(map_setup::commit(&project).is_err());
     assert_eq!(git(&main, &["rev-parse", "HEAD"]), head);
+}
+
+/// A committed map for Update map (#1092, #1105): `a`, `b` and `c` written, `d` a new part with the scan's placeholder text, and `a`
+/// importing `b`.
+const MAPPED: &str = r#"{"version":2,"extractors":["typescript-imports"],"parts":[
+  {"id":"a","name":"A part","caption":"Does a","purpose":"a does its job.","holds":[],"tier":"interface","paths":["a/"]},
+  {"id":"b","name":"B part","caption":"Does b","purpose":"b does its job.","holds":[],"tier":"interface","paths":["b/"]},
+  {"id":"c","name":"C part","caption":"Does c","purpose":"c does its job.","holds":[],"tier":"interface","paths":["c/"]},
+  {"id":"d","name":"D","caption":"Not yet described","purpose":"Not yet described.","holds":[],"tier":"interface","paths":["d/"]}],
+  "actors":[],"links":[{"id":"a-b","from":"a","to":"b","kind":"import"}],"ignored":["vendor/"],"laws":[]}"#;
+
+/// [`bench`] with [`MAPPED`] committed on `main`, its default branch, beside `d/`'s code, then `b/y.ts` changed in a later commit:
+/// `d` is new and `b` drifted.
+fn update_bench() -> Bench {
+    let bench = bench();
+    write(&bench.work, "d/w.ts", "export const w = 1;\n");
+    write(&bench.work, "system-map.json", MAPPED);
+    git(&bench.work, &["add", "-A"]);
+    git(&bench.work, &["commit", "-qm", "map"]);
+    write(&bench.work, "b/y.ts", "export const x = 2;\n");
+    git(&bench.work, &["commit", "-qam", "b changes"]);
+    bench
+}
+
+/// The scope's parts as `(id, new, files)`.
+fn scoped(scope: &studio_server::map_draft::UpdateScope) -> Vec<(String, bool, usize)> {
+    scope
+        .parts
+        .iter()
+        .map(|part| (part.id.clone(), part.new, part.files))
+        .collect()
+}
+
+#[test]
+fn update_maps_scope_is_the_new_and_drifted_parts_starts_nothing_and_its_copy_prompt_names_them() {
+    let bench = update_bench();
+    for claude in [false, true] {
+        let scope = bench.drafts.update_scope(&bench.project(), claude).unwrap();
+        assert_eq!(
+            scoped(&scope),
+            [("b".into(), false, 1), ("d".into(), true, 1)],
+            "claude {claude}"
+        );
+        assert_eq!(scope.claude, claude);
+        assert!(scope.estimate.is_some());
+        // The copy-prompt names those parts and no other.
+        let prompt = &scope.prompt;
+        for said in ["`d`", "`b`", "npx plotkeeper map check"] {
+            assert!(prompt.contains(said), "{said}\n{prompt}");
+        }
+        for unsaid in ["`a`", "`c`"] {
+            assert!(!prompt.contains(unsaid), "{unsaid}\n{prompt}");
+        }
+    }
+    // Nothing runs before the start command.
+    assert_eq!(bench.asked(), Vec::<serde_json::Value>::new());
+    assert!(bench.runner.runs(&bench.main()).runs.is_empty());
+    assert!(bench.view().is_none());
+}
+
+/// The still-true check's answer: each of `verdicts`, an item id and its verdict.
+fn still_true(verdicts: &[(&str, &str)]) -> serde_json::Value {
+    let items: Vec<serde_json::Value> = verdicts
+        .iter()
+        .map(|(id, verdict)| {
+            serde_json::json!({
+                "id": id, "verdict": verdict, "why": format!("{id} is {verdict}."), "summary": format!("{id}: {verdict}"),
+                "cites": ["b/y.ts:1"],
+            })
+        })
+        .collect();
+    serde_json::json!({ "items": items })
+}
+
+/// The parts of `project`'s map that are drifted now, by id.
+fn drifted_now(bench: &Bench) -> Vec<String> {
+    let shown = studio_server::map::read_shown(&bench.work).source.unwrap();
+    let mut cache = studio_server::map_drift::Cache::default();
+    studio_server::map_drift::drifted(&bench.work, &bench.main(), &shown, &mut cache)
+        .into_iter()
+        .map(|part| part.id)
+        .collect()
+}
+
+#[test]
+fn update_map_sends_only_new_and_drifted_parts_and_a_still_true_pass_keeps_the_text_and_is_recorded()
+ {
+    let bench = update_bench();
+    assert_eq!(drifted_now(&bench), ["b"]);
+    bench.answer("writer-d", &wrote(&["d"]));
+    bench.answer("reviewer-d", &judged(&[("d", "supported")]));
+    bench.answer(
+        "check-b",
+        &still_true(&[
+            ("part:b/purpose", "supported"),
+            ("part:b/caption", "supported"),
+        ]),
+    );
+    let view = bench.drafts.update_start(&bench.project()).unwrap();
+    assert!(view.update);
+    let view = bench.until(|view| view.ready);
+    // A writer for the new part, then its reviewer, and the still-true check for the drifted one: nothing of `a` or `c`.
+    let mut keys: Vec<String> = (bench.asked().iter())
+        .map(|asked| asked["key"].as_str().unwrap().to_string())
+        .collect();
+    keys.sort();
+    assert_eq!(keys, ["check-b", "reviewer-d", "writer-d"]);
+    let writer = bench.asked_of("writer-d")[0]["prompt"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(writer.contains("Your parts: `d`\n"), "{writer}");
+    let check = &bench.asked_of("check-b")[0];
+    let prompt = check["prompt"].as_str().unwrap();
+    assert!(
+        prompt.contains("- part:b/purpose\n- part:b/caption\n"),
+        "{prompt}"
+    );
+    for unsaid in ["part:a/", "part:c/", "part:d/"] {
+        assert!(!prompt.contains(unsaid), "{unsaid}\n{prompt}");
+    }
+    // The check reads the shown map, over the code.
+    assert!(check["map"].as_str().unwrap().contains("b does its job."));
+    assert_eq!(check["has_code"], true);
+    // The pass keeps b's text and is recorded, so b is no longer drifted; only d's text is proposed.
+    assert_eq!(purpose_of(&view, "b"), "b does its job.");
+    let proposed: Vec<(&str, bool)> = (view.proposals.iter())
+        .map(|rewrite| (rewrite.part.as_str(), rewrite.new))
+        .collect();
+    assert_eq!(proposed, [("d", true)]);
+    assert_eq!(view.proposals[0].text.name.as_deref(), Some("D part"));
+    assert_eq!(drifted_now(&bench), Vec::<String>::new());
+    assert_eq!(bench.asked_of("redraft-b"), Vec::<serde_json::Value>::new());
+}
+
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one Update map followed from a flag to Keep and Undo"
+)]
+fn a_still_true_flag_gives_a_rewrite_that_keep_applies_as_a_set_text_edit_and_undo_leaves_out() {
+    let bench = update_bench();
+    bench.answer("writer-d", &wrote(&["d"]));
+    bench.answer("reviewer-d", &judged(&[("d", "supported")]));
+    bench.answer(
+        "check-b",
+        &still_true(&[
+            ("part:b/purpose", "supported"),
+            ("part:b/caption", "contradicted"),
+        ]),
+    );
+    let mut rewritten = wrote(&["b"]);
+    rewritten["parts"]["b"]["purpose"] = "b does its job, again.".into();
+    bench.answer("redraft-b", &rewritten);
+    bench.answer("reviewer-b", &judged(&[("b", "supported")]));
+    bench.hold("redraft-b");
+    bench.drafts.update_start(&bench.project()).unwrap();
+    // The flag starts a writer for b at once, given the flag.
+    let view = bench.until(|view| view.groups.iter().any(|group| group.redraft));
+    assert!(!view.ready);
+    assert!(view.proposals.iter().all(|rewrite| rewrite.part != "b"));
+    let prompt = bench.asked_of("redraft-b")[0]["prompt"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(prompt.contains("Your parts: `b`\n"), "{prompt}");
+    assert!(
+        prompt.contains("`contradicted`: part:b/caption is contradicted. It cited `b/y.ts:1`."),
+        "{prompt}"
+    );
+    bench.release("redraft-b");
+    let view = bench.until(|view| view.ready);
+    // Its rewrite is proposed beside d's first text, the map file untouched; b is not passed, so still drifted.
+    let b = view
+        .proposals
+        .iter()
+        .find(|rewrite| rewrite.part == "b")
+        .unwrap();
+    assert_eq!(
+        (
+            b.new,
+            b.text.purpose.as_deref(),
+            b.before.purpose.as_deref(),
+            b.why.as_deref()
+        ),
+        (
+            false,
+            Some("b does its job, again."),
+            Some("b does its job."),
+            Some("part:b/caption is contradicted.")
+        )
+    );
+    assert_eq!(view.proposals.len(), 2);
+    assert_eq!(drifted_now(&bench), ["b"]);
+    let shown = || studio_server::map::read_shown(&bench.work).source.unwrap();
+    let before = shown();
+    assert!(before.contains("b does its job.\""));
+
+    // First map's own commands are not for it.
+    let refused = [
+        bench
+            .drafts
+            .accept(&bench.project(), None, Ticked::default())
+            .err(),
+        bench.drafts.keep(&bench.project(), "b").err(),
+        bench.drafts.undo(&bench.project(), "b").err(),
+        bench.drafts.place(&bench.project(), Vec::new()).err(),
+    ];
+    let is_update = Some("This is an Update map run: keep or undo each text it wrote".to_string());
+    assert_eq!(
+        refused,
+        [
+            is_update.clone(),
+            is_update.clone(),
+            is_update.clone(),
+            is_update
+        ]
+    );
+
+    // Undo discards d's text and leaves the map as it was.
+    bench.drafts.update_undo(&bench.project(), "d").unwrap();
+    assert_eq!(shown(), before);
+    let view = bench.view().unwrap();
+    let left: Vec<&str> = view
+        .proposals
+        .iter()
+        .map(|rewrite| rewrite.part.as_str())
+        .collect();
+    assert_eq!(left, ["b"]);
+    assert!(bench.drafts.update_keep(&bench.project(), "d").is_err());
+
+    // Keep applies b's rewrite as a set text edit, over the default branch's map a pending edit, and records it as a pass.
+    let edited = bench.drafts.update_keep(&bench.project(), "b").unwrap();
+    assert_eq!(edited.pending, 1);
+    let map: serde_json::Value = serde_json::from_str(&shown()).unwrap();
+    let purpose = |id: &str| {
+        let part = map["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|part| part["id"] == id)
+            .unwrap();
+        part["purpose"].as_str().unwrap().to_string()
+    };
+    assert_eq!(
+        (purpose("b"), purpose("d")),
+        ("b does its job, again.".into(), "Not yet described.".into())
+    );
+    assert_eq!(drifted_now(&bench), Vec::<String>::new());
+    // With every rewrite kept or undone, the run is done with.
+    assert!(bench.view().is_none());
 }

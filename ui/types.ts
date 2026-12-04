@@ -914,7 +914,26 @@ export type MapDraft = {
   pr_muted: string | null;
   // What the draft's runs cost together, writers, reviewers, redrafts and retries (#1060); null while none recorded a cost.
   cost?: Figure | null;
+  // An Update map run's (#1105): its map is the shown map with the run's text in it, nothing is loose, and Accept is not for it. A past
+  // payload has neither field.
+  update?: boolean;
+  // The text an Update map run wrote, once its reviewer answered, each not kept or undone yet; empty for a First map draft.
+  proposals?: MapRewrite[];
 };
+/** A part's text as a writer gave it, or as the map has it: a field left out is not given. */
+export type MapPartText = { name?: string; caption?: string; purpose?: string; cites: string[] };
+/**
+ * A text Update map's run wrote for a part (`Rewrite` in `server/src/map_draft.rs`, #1105): a new part's first text or a drifted part's
+ * rewrite, the part's text on the map before it, and why the still-true check or the reviewer flagged the text it replaces (null for a new
+ * part's first text). Keep (`map_update_keep`) applies it as a set text edit; Undo (`map_update_undo`) discards it.
+ */
+export type MapRewrite = { part: string; new: boolean; text: MapPartText; before: MapPartText; why: string | null; summary: string | null };
+/**
+ * What Update map would cover before it spends anything (`UpdateScope` in `server/src/map_draft.rs`, #1105): the new and drifted parts in the
+ * map's order, each with its file count for the time estimate (`map-progress.ts`); what the run is estimated to cost (null with no part);
+ * whether `claude` was found; and the copy-prompt for the person's own agent, scoped to the same parts.
+ */
+export type MapUpdateScope = { parts: { id: string; new: boolean; files: number }[]; estimate: Figure | null; claude: boolean; prompt: string };
 /**
  * What Accept's Write did (`Accepted` in `server/src/map_draft.rs`, #764): wrote the map to `path`, uncommitted, or wrote nothing since a file
  * there does not read, for `problem`; Accept again with `replace: seen` replaces that file as it was asked about.
@@ -1121,6 +1140,12 @@ export interface Commands {
   map_edits_discard: { args: Project; reply: void };
   map_edits_write: { args: Project; reply: MapAccepted };
   map_edits_pr: { args: Project; reply: MapPrOpened };
+  // Update map (#1105): its scope, which starts nothing; its run, kept as the Map draft (`map_draft`); Keep, a set text edit through
+  // `map_edit`; and Undo, which leaves the map as it is.
+  map_update_scope: { args: Project; reply: MapUpdateScope };
+  map_update_start: { args: Project; reply: MapDraft };
+  map_update_keep: { args: InPart; reply: MapEdited };
+  map_update_undo: { args: InPart; reply: void };
   pr_brief: { args: InPr & { full?: boolean | null }; reply: BriefOpened | null };
   // The latest stored brief as stored, stale or not, never a since story; it starts no write (spec #957).
   pr_brief_stored: { args: InPr; reply: BriefView | null };

@@ -1369,6 +1369,36 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
         ),
         ("About", json(studio_server::about())),
         ("MapDraft", json(map_draft())),
+        ("MapDraft", json(map_update())),
+        (
+            "MapUpdateScope",
+            json(studio_server::map_draft::UpdateScope {
+                parts: vec![
+                    studio_server::map_draft::ScopedPart {
+                        id: "b".into(),
+                        new: false,
+                        files: 3,
+                    },
+                    studio_server::map_draft::ScopedPart {
+                        id: "d".into(),
+                        new: true,
+                        files: 1,
+                    },
+                ],
+                estimate: Some(figure("$0.20–$0.40 API price", false)),
+                claude: false,
+                prompt: "Update system-map.json".into(),
+            }),
+        ),
+        (
+            "MapUpdateScope",
+            json(studio_server::map_draft::UpdateScope {
+                parts: Vec::new(),
+                estimate: None,
+                claude: true,
+                prompt: String::new(),
+            }),
+        ),
         (
             "MapDraft",
             json(studio_server::map_draft::MapDraftView {
@@ -1740,6 +1770,49 @@ fn map_draft() -> studio_server::map_draft::MapDraftView {
         path: "/w/app/system-map.json".into(),
         pr_muted: None,
         cost: None,
+        update: false,
+        proposals: Vec::new(),
+    }
+}
+
+/// An Update map run (#1105) with a drifted part's rewrite and a new part's first text, each to keep or undo.
+fn map_update() -> studio_server::map_draft::MapDraftView {
+    use studio_server::map_draft::{PartText, Rewrite};
+    let text = |name: &str, purpose: &str, cites: Vec<String>| PartText {
+        name: Some(name.into()),
+        caption: Some(format!("Does {name}")),
+        purpose: Some(purpose.into()),
+        cites,
+    };
+    studio_server::map_draft::MapDraftView {
+        update: true,
+        loose: Vec::new(),
+        rewritten: BTreeMap::new(),
+        settled: Vec::new(),
+        proposals: vec![
+            Rewrite {
+                part: "b".into(),
+                new: false,
+                text: text("B", "Serves b, again.", vec!["b/y.ts:1-4".into()]),
+                before: text("B", "Serves b.", Vec::new()),
+                why: Some("b no longer logs.".into()),
+                summary: Some("b no longer logs".into()),
+            },
+            Rewrite {
+                part: "d".into(),
+                new: true,
+                text: PartText {
+                    name: Some("D".into()),
+                    caption: None,
+                    purpose: Some("Serves d.".into()),
+                    cites: Vec::new(),
+                },
+                before: text("D", "Not yet described.", Vec::new()),
+                why: None,
+                summary: None,
+            },
+        ],
+        ..map_draft()
     }
 }
 
