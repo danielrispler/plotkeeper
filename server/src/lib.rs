@@ -42,6 +42,7 @@ pub mod lock;
 pub mod map;
 pub mod map_diff;
 pub mod map_draft;
+pub mod map_edits;
 pub mod map_review;
 pub mod map_scan;
 pub mod map_setup;

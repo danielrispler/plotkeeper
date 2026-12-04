@@ -178,6 +178,17 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
             arg(a, "map")?,
             arg(a, "edit")?,
         )),
+        "map_edit" => res(crate::map_edits::map_edit(
+            arg(a, "project")?,
+            arg(a, "edit")?,
+        )),
+        "map_edits_undo" => res(crate::map_edits::map_edits_undo(arg(a, "project")?)),
+        "map_edits_discard" => res(crate::map_edits::map_edits_discard(arg(a, "project")?)),
+        "map_edits_write" => res(crate::map_edits::map_edits_write(arg(a, "project")?)),
+        "map_edits_pr" => res(crate::map_edits::map_edits_pr(
+            &app.drafts,
+            arg(a, "project")?,
+        )),
         "map_draft" => out(app.drafts.view(&arg::<String>(a, "project")?)),
         "map_draft_start" => res(app
             .drafts

@@ -562,7 +562,14 @@ export type MapState = {
   law_patches?: LawPatch[];
   // What Back a law, Back this law or Start the run is estimated to cost (#1060); a past payload has none.
   law_estimate?: Figure | null;
+  // The pending edits drawn over a default-branch map (#1099, ADR 0005), whose map `source` then is; null when it has none.
+  edits?: PendingEdits | null;
 };
+/**
+ * The pending edits over a default-branch map (`server/src/map_edits.rs`, #1099): how many there are, a note for each edit dropped because
+ * it no longer applied once the default branch's map moved, and the draft PR Open a PR opened for them while it is open.
+ */
+export type PendingEdits = { count: number; notes: string[]; pr: number | null };
 /**
  * A run cost figure (`run_cost.rs`, spec #1056): its words, such as "about 1% of the 5-hour window, under 1% of the week" or "$0.41 API
  * price", and for a share the day the trial measured the factor it rests on, for its hover; null for dollars.
@@ -908,6 +915,14 @@ export type MapDraft = {
 export type MapAccepted = { kind: "written"; path: string } | { kind: "replace"; path: string; problem: string; seen: string };
 /** The draft PR Accept's Open a draft PR opened (`OpenedPr` in `server/src/map_draft.rs`, #765): the map waits on it until it merges. */
 export type MapPrOpened = { number: number; url: string };
+// A map edit (#1099): a scan edit, or a part's text set as Update map's kept rewrite gives it; a field left out is kept.
+export type MapEdit = ScanEdit | { kind: "set-text"; part: string; name?: string; caption?: string; purpose?: string };
+/**
+ * What a map edit or its Undo did (`server/src/map_edits.rs`, #1099): the map now shown, where the edit went (the checkout's file, or the
+ * pending edits over the default branch), the parts it made and the parts whose paths it changed (for drift; none for an Undo), and how
+ * many edits are pending (0 for a checkout map).
+ */
+export type MapEdited = { map: string; from: "checkout" | "default-branch"; created: string[]; reshaped: string[]; pending: number };
 /**
  * One file a box of Finish's setup writes (`SetupFile` in `server/src/map_setup.rs`, #1098): its path from the checkout's root, whether it is
  * there, whether what the box adds is there already (the agent line, or the workflow file), so it writes nothing, and the text it writes.
@@ -1093,6 +1108,12 @@ export interface Commands {
   map_pending_write: { args: Project & { replace?: string | null }; reply: MapAccepted };
   map_pending_pr: { args: Project; reply: MapPrOpened };
   map_pending_discard: { args: Project; reply: void };
+  // Map edits on the shown map (#1099): a checkout map's file rewritten, or a pending edit over the default branch's map.
+  map_edit: { args: Project & { edit: MapEdit }; reply: MapEdited };
+  map_edits_undo: { args: Project; reply: MapEdited };
+  map_edits_discard: { args: Project; reply: void };
+  map_edits_write: { args: Project; reply: MapAccepted };
+  map_edits_pr: { args: Project; reply: MapPrOpened };
   pr_brief: { args: InPr & { full?: boolean | null }; reply: BriefOpened | null };
   // The latest stored brief as stored, stale or not, never a since story; it starts no write (spec #957).
   pr_brief_stored: { args: InPr; reply: BriefView | null };
