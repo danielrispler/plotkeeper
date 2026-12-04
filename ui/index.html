@@ -132,6 +132,8 @@
         <span id="map-ref" class="map-ref"></span>
         <!-- Commit map (#1101): a checkout map's commit, or the line to push it once committed; `map-finish.ts` fills it. -->
         <div id="map-commit" class="map-commit" hidden></div>
+        <!-- The free check's chip (#1102): "N new files not on the map · Place", opening the Place rows below; `map-place.ts` fills both. -->
+        <div id="map-new-files" class="map-new-files" hidden></div>
         <!-- Pre-flight (#394): the parts a piece of work will likely cross; the palette's `studio::PreFlight` opens it too. -->
         <button id="pre-flight-button" class="btn quiet small" type="button">Pre-flight</button>
         <!-- Fit (#669): the whole map back in view, as the palette's `studio::FitMap` and its key do. -->
@@ -146,6 +148,7 @@
         <div id="map-banner" class="map-banner"></div>
         <!-- The ways forward of a map whose draft PR closed unmerged, "Map not in the repo" (#765): `map.ts` fills it. -->
         <div id="map-pending" class="map-pending" hidden></div>
+        <section id="map-place" class="map-place" aria-label="Place the new files" hidden></section>
         <section id="map-keep" class="map-keep" aria-label="Keep it current" hidden></section>
         <!-- The check's problems of a map read from the checkout, not committed yet (#753): `map.ts` fills it. -->
         <div id="map-problems" class="map-problems" role="status" hidden></div>

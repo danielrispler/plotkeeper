@@ -802,3 +802,31 @@ fn the_checkout_banner_lists_untracked_files_that_are_not_gitignored() {
         }
     }
 }
+
+#[test]
+fn turn_ends_in_quick_succession_never_overlap_their_checks_and_the_last_one_is_listed() {
+    let checks = FreeChecks::default();
+    let calls = std::cell::RefCell::new(Vec::new());
+    let changed = checks.run("a", || {
+        calls.borrow_mut().push("first");
+        let count = calls.borrow().len();
+        if count == 1 {
+            // A second turn end while this check lists: it starts none of its own.
+            let second = checks.run("a", || {
+                calls.borrow_mut().push("second");
+                (None, Ok(Vec::new()))
+            });
+            assert!(!second);
+        }
+        (
+            Some(format!("head {count}")),
+            Ok(vec![format!("{count}.ts")]),
+        )
+    });
+    // The running check listed again for it, once, so the files the second turn end left are the ones kept.
+    assert_eq!(*calls.borrow(), ["first", "first"]);
+    assert!(changed);
+    assert_eq!(checks.files("a"), Some(vec!["2.ts".to_string()]));
+    // A check that lists the same files again changes nothing.
+    assert!(!checks.run("a", || (Some("head 2".into()), Ok(vec!["2.ts".into()]))));
+}

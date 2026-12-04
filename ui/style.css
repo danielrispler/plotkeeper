@@ -904,6 +904,14 @@ h1 { margin: 0 0 var(--sp-4); }
 .map-commit { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-3); margin-inline-start: calc(-1 * var(--sp-3)); font-size: var(--size-small); color: var(--muted); }
 .map-commit[hidden] { display: none; }
 .map-commit-note { margin: 0; flex-basis: 100%; }
+/* The free check's chip (#1102): a quiet button beside the ref, never a colour of its own; its Place rows under the head's row. */
+.map-new-files[hidden], .map-place[hidden] { display: none; }
+.map-new-files-chip { font-variant-numeric: tabular-nums; }
+.map-new-files-dot { color: var(--faint); }
+.map-place { flex-basis: 100%; min-width: 0; display: grid; gap: var(--sp-3); font-size: var(--size-small); color: var(--muted); }
+.map-place > * { max-width: 40rem; }
+.map-place-line { text-wrap: pretty; }
+.map-place-rows { display: grid; gap: var(--sp-3); }
 /* The one-time review (#314): a quiet line, in the muted colour, with one small button; never a colour of its own. */
 .review { display: flex; align-items: baseline; gap: var(--sp-4); font-size: var(--size-small); color: var(--muted); }
 .review[hidden], .map-review[hidden] { display: none; }

@@ -253,6 +253,7 @@ fn empty(status: Status) -> MapState {
         law_estimate: None,
         edits: None,
         committed: None,
+        new_files: Vec::new(),
     }
 }
 
@@ -397,6 +398,25 @@ fn edited() -> Vec<Sample> {
                         pr,
                     }),
                     committed: Some("{ \"parts\": [] }".into()),
+                    // The free check's new files (#1102): a folder made a new part, and the root's own files left off.
+                    new_files: vec![
+                        system_map::FolderPlacement {
+                            folder: "plugins/".into(),
+                            files: vec!["plugins/p.ts".into()],
+                            place: system_map::Place::New,
+                            reason: "Code no part holds, so its own part".into(),
+                            holds_parts: false,
+                            copy: false,
+                        },
+                        system_map::FolderPlacement {
+                            folder: String::new(),
+                            files: vec!["notes.txt".into()],
+                            place: system_map::Place::Off,
+                            reason: "Config files at the root".into(),
+                            holds_parts: true,
+                            copy: false,
+                        },
+                    ],
                     ..empty(Status::Loaded)
                 }),
             )

@@ -115,6 +115,9 @@ pub struct MapState {
     /// The default branch's own map text while pending edits are drawn in `source`: what fog, history and staleness measure.
     #[serde(skip)]
     pub committed: Option<String>,
+    /// The files the free check found that no part of the shown map owns, by folder, each placed by the scan's rule (`free_check`,
+    /// spec #1092, "The free check and the chip"); empty before a check, and for a map that cannot be edited.
+    pub new_files: Vec<system_map::FolderPlacement>,
 }
 
 impl MapState {
@@ -380,6 +383,7 @@ fn read_from(repo: &Path, pending: impl FnOnce(&str) -> Option<PathBuf>) -> MapS
         law_estimate: None,
         edits: None,
         committed: None,
+        new_files: Vec::new(),
     };
     let Ok(main) = studio_workbench::main_checkout(repo) else {
         state.status = Status::NotGit;
@@ -684,6 +688,16 @@ pub fn map_state(project: String, fetch: bool, app: &Arc<crate::App>) -> Result<
         log::warn!("map: staleness of {project} failed: {why}");
     }
     let mut state = read_checked(repo, pending_file);
+    // The free check (#1102): turn ends check a project once its map was read; a focus checks when `HEAD` moved, behind the answer.
+    if let Ok(main) = studio_workbench::main_checkout(repo) {
+        app.free_checks.opened(&main);
+        if fetch {
+            check_on_focus(app, &project);
+        }
+        if let Some(files) = app.free_checks.files(&main) {
+            state.new_files = new_files(&state, &files);
+        }
+    }
     if let Some(pending) = state.pending.as_mut().filter(|pending| pending.closed) {
         pending.pr_muted = app.drafts.pr_muted(&project);
     }
@@ -1111,6 +1125,167 @@ pub fn merged(
         crate::ci_laws::refresh_later(&cache, &events, &project);
         events.emit("map-landed", project.into());
     });
+}
+
+/// The free check's state per main checkout (spec #1092, "The free check and the chip"; ticket #1102): the checkout's files as the last
+/// check listed them, at which `HEAD`, and whether one is running. A project is in it once its Map view was read since plotkeeper
+/// started, and only such a project is checked on a turn end.
+#[derive(Default)]
+pub struct FreeChecks(Mutex<HashMap<String, Checked>>);
+
+#[derive(Default)]
+struct Checked {
+    /// The checkout's `HEAD` at the last check, or as claimed by the focus that started one.
+    head: Option<String>,
+    /// The checkout's files as the last check listed them; none before one.
+    files: Option<Vec<String>>,
+    running: bool,
+    /// A trigger came while the check ran, so it lists again once done.
+    again: bool,
+}
+
+/// Marks the free check of its checkout as no longer running when dropped.
+struct CheckRunning<'a>(&'a FreeChecks, &'a str);
+
+impl Drop for CheckRunning<'_> {
+    fn drop(&mut self) {
+        if let Some(slot) = self.0.slots().get_mut(self.1) {
+            slot.running = false;
+            slot.again = false;
+        }
+    }
+}
+
+impl FreeChecks {
+    fn slots(&self) -> std::sync::MutexGuard<'_, HashMap<String, Checked>> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Lists `main`'s files with `list` (its `HEAD` and its files), unless a check of it is running: that one then lists again once
+    /// done, so turn ends in quick succession never run overlapping checks and the files the last one left are the ones kept. Whether
+    /// the files listed differ from the last check's; a list that fails keeps the last.
+    pub fn run(
+        &self,
+        main: &str,
+        list: impl Fn() -> (Option<String>, Result<Vec<String>, String>),
+    ) -> bool {
+        {
+            let mut slots = self.slots();
+            let slot = slots.entry(main.to_string()).or_default();
+            if slot.running {
+                slot.again = true;
+                return false;
+            }
+            slot.running = true;
+        }
+        // The lock is not held while git runs, so a second trigger meets `running`; the guard clears it even if `list` panics.
+        let _running = CheckRunning(self, main);
+        let mut changed = false;
+        loop {
+            let (head, listed) = list();
+            let mut slots = self.slots();
+            let slot = slots.entry(main.to_string()).or_default();
+            match listed {
+                Ok(files) => {
+                    changed |= slot.files.as_ref() != Some(&files);
+                    slot.files = Some(files);
+                }
+                Err(why) => log::warn!("map: the free check of {main} failed: {why}"),
+            }
+            slot.head = head;
+            if !std::mem::take(&mut slot.again) {
+                return changed;
+            }
+        }
+    }
+
+    /// The files of `main` as the last check listed them; none before one.
+    pub fn files(&self, main: &str) -> Option<Vec<String>> {
+        self.slots().get(main).and_then(|slot| slot.files.clone())
+    }
+
+    /// `main`'s Map view was read: turn ends check it from now on.
+    fn opened(&self, main: &str) {
+        self.slots().entry(main.to_string()).or_default();
+    }
+
+    /// Whether `main`'s Map view was read since plotkeeper started.
+    fn is_open(&self, main: &str) -> bool {
+        self.slots().contains_key(main)
+    }
+
+    /// Claims a check of `main` at `head`: true when the last check, or claim, saw another `HEAD`.
+    fn claim(&self, main: &str, head: Option<String>) -> bool {
+        let mut slots = self.slots();
+        let slot = slots.entry(main.to_string()).or_default();
+        if slot.files.is_some() && slot.head == head {
+            return false;
+        }
+        slot.head = head;
+        true
+    }
+}
+
+/// The free check of the checkout at `main` through `checks`: its `HEAD` and its files (`checkout_files`, tracked plus untracked, not
+/// gitignored). Never a model run: git lists the files, and `map_state` places the ones no part owns. Whether the files changed.
+fn free_check(checks: &FreeChecks, main: &str) -> bool {
+    let root = Path::new(main);
+    checks.run(main, || {
+        (git(root, &["rev-parse", "HEAD"]).ok(), checkout_files(root))
+    })
+}
+
+/// A session in `main` ended its turn: the free check runs when its Map view was read since plotkeeper started, and the page hears
+/// `map-landed` when the files changed (`part_catch_ups::turn_ended`, on its thread).
+pub(crate) fn checked_on_turn_end(app: &crate::App, main: &str) {
+    if app.free_checks.is_open(main) && free_check(&app.free_checks, main) {
+        app.events.emit("map-landed", main.into());
+    }
+}
+
+/// The Map view's open or focus of `project`: the free check runs on a thread of its own when the checkout's `HEAD` moved since the
+/// last one (a local commit, which the default branch's fetch never sees), and the page hears `map-landed` when the files changed.
+/// The thread; none when `HEAD` did not move.
+pub fn check_on_focus(app: &Arc<crate::App>, project: &str) -> Option<std::thread::JoinHandle<()>> {
+    let main = studio_workbench::main_checkout(Path::new(project)).ok()?;
+    let head = git(Path::new(&main), &["rev-parse", "HEAD"]).ok();
+    if !app.free_checks.claim(&main, head) {
+        return None;
+    }
+    let app = app.clone();
+    Some(std::thread::spawn(move || {
+        if free_check(&app.free_checks, &main) {
+            app.events.emit("map-landed", main.into());
+        }
+    }))
+}
+
+/// The files among `files` that no part of `state`'s shown map owns, by folder, each placed by the scan's rule (`system_map::placements`);
+/// none for a map that is not drawn from the default branch or the checkout, the two the map-edit command edits. The ownership rule
+/// is the check's own (`touched_for_map` and `check_text` share it), so these are its "tracked, but no part owns it" files. The scan's
+/// copies are not asked about: it finds them among tracked files only.
+fn new_files(state: &MapState, files: &[String]) -> Vec<system_map::FolderPlacement> {
+    let editable = matches!(
+        state.from,
+        Some(ReadFrom::DefaultBranch | ReadFrom::Checkout)
+    );
+    let Some(source) = state
+        .source
+        .as_deref()
+        .filter(|_| editable && state.status == Status::Loaded)
+    else {
+        return Vec::new();
+    };
+    let (Ok(map), Ok(value)) = (
+        system_map::parse_lenient(source),
+        serde_json::from_str::<serde_json::Value>(source),
+    ) else {
+        return Vec::new();
+    };
+    let unowned = system_map::touched_for_map(&map, files).unowned;
+    system_map::placements(&value, &unowned, &[])
 }
 
 #[cfg(test)]
