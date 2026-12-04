@@ -62,6 +62,19 @@ struct Step {
     after: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     marked: Vec<String>,
+    /// The pass Update map's Keep recorded with it, which its Undo takes back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    passed: Option<Passed>,
+}
+
+/// A still-true pass Update map's Keep recorded with its set text `edit` (`map_drift::pass_kept`): the part, and its marks before,
+/// which an Undo or Discard of the edit puts back (`map_drift::put_back`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Passed {
+    edit: Edit,
+    part: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    before: Option<crate::map_drift::Marks>,
 }
 
 /// The pending edits over the default branch's map.
@@ -89,6 +102,9 @@ struct Pending {
     /// wins the read order, until that map holds it ([`drawn`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     written: Option<String>,
+    /// The passes Update map's Keep recorded with its edits, oldest first, which an Undo of the edit or a Discard takes back.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    passed: Vec<Passed>,
 }
 
 /// The draft PR proposing the pending edits: the first `asked` of them, of which it holds `carried`, those that applied on the default
@@ -275,7 +291,48 @@ fn shown(project: &str) -> Result<(String, crate::map::MapState), String> {
 /// `map_edit`: `edit` made on `project`'s shown map: on a checkout map the file is rewritten; on a default-branch map it is added to
 /// the pending edits. Refused, changing nothing, when the edit does not apply.
 pub fn map_edit(project: String, edit: Edit) -> Result<Edited, String> {
-    let (main, read) = shown(&project)?;
+    edit_shown(&project, edit, None)
+}
+
+/// Update map's Keep of a text its reviewer supported: the set text `edit` made as [`map_edit`] makes it, and its part recorded as a
+/// still-true pass at the default-branch commit `commit` (`map_drift::pass_kept`), which an Undo or Discard of the edit takes back.
+pub fn map_edit_passed(project: String, edit: Edit, commit: &str) -> Result<Edited, String> {
+    edit_shown(&project, edit, Some(commit))
+}
+
+/// The pass of `edit`'s part at `commit`, when there is one to record: what to keep with the edit. The edit is made, so a pass left
+/// unrecorded is logged.
+fn pass_of(main: &str, edit: &Edit, commit: Option<&str>) -> Option<Passed> {
+    let (Edit::SetText { part, .. }, Some(commit)) = (edit, commit) else {
+        return None;
+    };
+    match crate::map_drift::pass_kept(main, commit, part) {
+        Ok(before) => Some(Passed {
+            edit: edit.clone(),
+            part: part.clone(),
+            before,
+        }),
+        Err(why) => {
+            log::warn!("map edits: the kept text of {part} was not recorded as a pass: {why}");
+            None
+        }
+    }
+}
+
+/// Puts back each of `passed`, newest first: the edits they came with are undone or discarded.
+fn put_back(main: &str, passed: &[Passed]) {
+    for one in passed.iter().rev() {
+        if let Err(why) = crate::map_drift::put_back(main, &one.part, one.before.clone()) {
+            log::warn!(
+                "map edits: the pass of {} was not taken back: {why}",
+                one.part
+            );
+        }
+    }
+}
+
+fn edit_shown(project: &str, edit: Edit, pass: Option<&str>) -> Result<Edited, String> {
+    let (main, read) = shown(project)?;
     let root = Path::new(&main);
     let file = edits_file(&main).ok_or("no home folder")?;
     let _guard = lock();
@@ -299,6 +356,7 @@ pub fn map_edit(project: String, edit: Edit) -> Result<Edited, String> {
                 before,
                 after: made.map.clone(),
                 marked,
+                passed: pass_of(&main, &edit, pass),
             });
             let extra = stored.checkout.len().saturating_sub(UNDO_STEPS);
             stored.checkout.drain(..extra);
@@ -328,6 +386,7 @@ pub fn map_edit(project: String, edit: Edit) -> Result<Edited, String> {
                 opening: None,
                 marked: BTreeSet::new(),
                 written: None,
+                passed: Vec::new(),
             });
             catch_up(root, &mut pending, &commit, &committed)?;
             let over = if pending.edits.is_empty() {
@@ -339,16 +398,22 @@ pub fn map_edit(project: String, edit: Edit) -> Result<Edited, String> {
             if let Some((_, why)) = made.dropped.into_iter().next() {
                 return Err(why);
             }
+            let passed = pass_of(&main, &edit, pass);
+            pending.passed.extend(passed.clone());
             pending.edits.push(edit);
             pending.map = made.map.clone();
             // The checkout's file no longer holds what the edits make.
             pending.written = None;
             let count = pending.edits.len();
-            pending
-                .marked
-                .extend(mark_drifted(&main, &made.created, &made.reshaped));
+            let marked = mark_drifted(&main, &made.created, &made.reshaped);
+            pending.marked.extend(marked.iter().cloned());
             stored.pending = Some(pending);
-            write_stored(&file, &stored)?;
+            // An edit left unsaved is not made, so the marks it set go with it.
+            if let Err(why) = write_stored(&file, &stored) {
+                unmark_drifted(&main, &marked);
+                put_back(&main, passed.as_slice());
+                return Err(why);
+            }
             Ok(Edited {
                 map: made.map,
                 from: ReadFrom::DefaultBranch,
@@ -412,6 +477,7 @@ pub fn map_edits_undo(project: String) -> Result<Edited, String> {
                 log::warn!("map edits: {why}");
             }
             unmark_drifted(&main, &step.marked);
+            put_back(&main, step.passed.as_slice());
             Ok(Edited {
                 map: step.before,
                 from: ReadFrom::Checkout,
@@ -428,9 +494,10 @@ pub fn map_edits_undo(project: String) -> Result<Edited, String> {
             if let (Some(commit), Some(committed)) = (&read.commit, &read.source) {
                 catch_up(root, &mut pending, commit, committed)?;
             }
-            if pending.edits.pop().is_none() {
-                return Err("There is no map edit to undo".into());
-            }
+            let popped = pending.edits.pop().ok_or("There is no map edit to undo")?;
+            let passed = (pending.passed.iter())
+                .rposition(|one| one.edit == popped)
+                .map(|at| pending.passed.remove(at));
             pending.written = None;
             let committed = committed_at(root, &pending.base)?;
             // The parts an edit left still makes or reshapes keep their marks; the others' go.
@@ -455,6 +522,7 @@ pub fn map_edits_undo(project: String) -> Result<Edited, String> {
             stored.pending = (count > 0 || !pending.notes.is_empty()).then_some(pending);
             write_stored(&file, &stored)?;
             unmark_drifted(&main, &gone);
+            put_back(&main, passed.as_slice());
             Ok(Edited {
                 map,
                 from: ReadFrom::DefaultBranch,
@@ -476,7 +544,8 @@ fn committed_at(root: &Path, commit: &str) -> Result<String, String> {
 }
 
 /// Brings `pending` onto the default branch's map at `commit`, whose text is `committed`: when the map changed since its base, its
-/// edits are made again on the new map, and each that no longer applies is dropped with its note. Whether it changed.
+/// edits are made again on the new map, and each that no longer applies is dropped with its note; when making them again gives back
+/// the new map, it holds them already (written to the checkout and merged, or made by hand), and they all go. Whether it changed.
 fn catch_up(
     root: &Path,
     pending: &mut Pending,
@@ -489,6 +558,12 @@ fn catch_up(
     let was = committed_at(root, &pending.base).ok();
     if was.as_deref() != Some(committed) {
         let made = replay(root, committed, &pending.edits)?;
+        if same_map(&made.map, committed) {
+            pending.edits.clear();
+            pending.map = committed.to_string();
+            pending.base = commit.to_string();
+            return Ok(true);
+        }
         pending
             .notes
             .extend(made.dropped.iter().map(|(edit, why)| note(edit, why)));
@@ -534,6 +609,7 @@ pub fn map_edits_discard(project: String) -> Result<(), String> {
     let pending = (stored.pending.take()).ok_or("There are no pending map edits")?;
     write_stored(&file, &stored)?;
     unmark_drifted(&main, &pending.marked);
+    put_back(&main, &pending.passed);
     Ok(())
 }
 
@@ -778,6 +854,11 @@ pub(crate) fn drawn(
         }
     }
     match catch_up(root, &mut pending, commit, committed) {
+        Ok(true) if pending.edits.is_empty() && pending.notes.is_empty() => {
+            stored.pending = None;
+            save(&stored);
+            return None;
+        }
         Ok(true) => {
             stored.pending = Some(pending.clone());
             save(&stored);

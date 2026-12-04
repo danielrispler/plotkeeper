@@ -151,68 +151,92 @@ function commitButton(busy: boolean, waiting: string | null, run: () => void): H
 // What the bar's press is doing, and why the last one did not go through; the bar is patched, so its listeners read this module's state.
 type Press = { project: string; busy: "pr" | "write" | "discard" | "commit" | null; note: string | null };
 let press: Press | null = null;
+// What each bar last drew: a press reads the project and the edits from it, since `patch` keeps the first draw's listener.
+type Shown = { state: MapState; edits: PendingEdits; done: (project: string) => void };
+const shownBars = new WeakMap<HTMLElement, Shown>();
+
+// The bar in `box` drawn again with what it last showed.
+function redrawBar(box: HTMLElement) {
+  const shown = shownBars.get(box);
+  if (shown) drawEdits(box, shown.state, shown.done);
+}
+
+// A press of the bar in `box`: `run` on the project it shows now, one press at a time; the map is read again once it is over.
+function pressBar(box: HTMLElement, which: NonNullable<Press["busy"]>, run: (project: string) => Promise<unknown>) {
+  const shown = shownBars.get(box);
+  if (press?.busy || !shown) return;
+  const { project } = shown.state;
+  const now: Press = { project, busy: which, note: null };
+  press = now;
+  redrawBar(box);
+  run(project)
+    .catch((why: unknown) => {
+      failure(which === "commit" ? "map_git_commit" : `map_edits_${which}`)(why);
+      now.note = messageOf(why);
+    })
+    .finally(() => {
+      now.busy = null;
+      shown.done(project);
+      if (press === now) redrawBar(box);
+    });
+}
 
 /**
- * Draws the pending edits bar into `box` for `state`: hidden unless a map on the default branch has edits kept over it. `done` runs once a
- * press is over, whatever it did, to read the map again. The server refuses Open a PR with its reason (an open PR, nothing to propose), and
- * the bar says it.
+ * Draws the pending edits bar into `box` for `state`: hidden unless a map on the default branch has edits kept over it, or notes of edits
+ * dropped as it moved, which Discard clears. `done` runs once a press is over, whatever it did, to read the map again. The server refuses
+ * Open a PR with its reason (an open PR, nothing to propose), and the bar says it.
  */
 export function drawEdits(box: HTMLElement, state: MapState | null, done: (project: string) => void) {
   const edits = state?.status === "loaded" && state.from === "default-branch" ? state.edits : null;
-  if (!state || !edits || edits.count === 0) {
+  if (!state || !edits || (edits.count === 0 && edits.notes.length === 0)) {
+    shownBars.delete(box);
     box.hidden = true;
     box.replaceChildren();
     return;
   }
-  const project = state.project;
-  const mine = press?.project === project ? press : null;
+  shownBars.set(box, { state, edits, done });
+  const mine = press?.project === state.project ? press : null;
   const busy = mine?.busy ?? null;
   box.hidden = false;
   box.setAttribute("aria-busy", String(busy !== null));
   const waiting = busy ? "Wait until the press on its way is done" : null;
-  const go = (which: NonNullable<Press["busy"]>, run: () => Promise<unknown>) => {
-    if (press?.busy) return;
-    const now: Press = { project, busy: which, note: null };
-    press = now;
-    drawEdits(box, state, done);
-    run()
-      .catch((why: unknown) => {
-        failure(which === "commit" ? "map_git_commit" : `map_edits_${which}`)(why);
-        now.note = messageOf(why);
-      })
-      .finally(() => {
-        now.busy = null;
-        done(project);
-        if (press === now) drawEdits(box, state, done);
-      });
-  };
-  // Written to the checkout and not committed, the file's Commit map leads; written, Write to checkout has nothing left to do.
+  const go = (which: NonNullable<Press["busy"]>, run: (project: string) => Promise<unknown>) => pressBar(box, which, run);
+  // Written to the checkout and not committed, the file's Commit map leads; written, Write to checkout has nothing left to do. With no edit
+  // left, only Discard of the notes is.
   const uncommitted = Boolean(edits.written && !edits.committed);
   const pr = pressable(text("button", busy === "pr" ? "Opening the PR…" : "Open a PR", uncommitted ? "btn small" : "btn small primary"), null, () => {
-    if (!isUnavailable(pr)) go("pr", () => invoke("map_edits_pr", { project }));
+    if (!isUnavailable(pr)) go("pr", (project) => invoke("map_edits_pr", { project }));
   });
   pr.dataset.key = "edits pr";
   availability(pr, "Open a draft PR with the map these edits make, on a new branch, writing nothing to your checkout", waiting);
   const write = pressable(text("button", busy === "write" ? "Writing…" : "Write to checkout", "btn small"), null, () => {
-    if (!isUnavailable(write)) go("write", () => invoke("map_edits_write", { project }));
+    if (!isUnavailable(write)) go("write", (project) => invoke("map_edits_write", { project }));
   });
   write.dataset.key = "edits write";
   availability(write, "Write system-map.json into your checkout, uncommitted; these edits stay shown here until the default branch holds them", waiting);
-  const commit = commitButton(busy === "commit", waiting, () => go("commit", () => invoke("map_git_commit", { project })));
+  const commit = commitButton(busy === "commit", waiting, () => go("commit", (project) => invoke("map_git_commit", { project })));
   const discard = pressable(text("button", "Discard", "btn small"), null, async () => {
-    if (isUnavailable(discard)) return;
-    const kept = edits.written ? " The system-map.json written in your checkout stays as it is." : "";
-    const lost = `The ${counted(edits.count, "edit", "edits")} plotkeeper keeps over the default branch's map are deleted. The map goes back to what the default branch holds.${kept}`;
-    if (await confirmed({ heading: "Discard the pending edits?", lost, verb: "Discard edits" })) go("discard", () => invoke("map_edits_discard", { project }));
+    const now = shownBars.get(box)?.edits;
+    if (isUnavailable(discard) || !now) return;
+    if (await confirmed(discardAsk(now))) go("discard", (project) => invoke("map_edits_discard", { project }));
   });
   discard.dataset.key = "edits discard";
-  availability(discard, "Delete these edits; the map goes back to the default branch's", waiting);
-  const line = text("p", pendingWords(edits), "map-pending-line");
+  availability(discard, edits.count ? "Delete these edits; the map goes back to the default branch's" : "Clear these notes", waiting);
+  const line = text("p", edits.count ? pendingWords(edits) : "No pending edits left", "map-pending-line");
   line.dataset.key = "edits line";
   const actions = text("div", "", "map-pending-actions");
   actions.dataset.key = "edits actions";
-  actions.append(...(uncommitted ? [commit, pr] : edits.written ? [pr] : [pr, write]), discard);
+  const ways = edits.count === 0 ? [] : uncommitted ? [commit, pr] : edits.written ? [pr] : [pr, write];
+  actions.append(...ways, discard);
   const shown: HTMLElement[] = [line, actions];
   shown.push(...notesOf(edits, mine?.note ?? null));
   patch(box, shown);
+}
+
+// What Discard asks before it deletes `edits`, as the bar shows them now.
+function discardAsk(edits: PendingEdits) {
+  if (edits.count === 0) return { heading: "Clear the notes?", lost: "The notes of the edits that were dropped are cleared. The map does not change.", verb: "Clear notes" };
+  const kept = edits.written ? " The system-map.json written in your checkout stays as it is." : "";
+  const lost = `The ${counted(edits.count, "edit", "edits")} plotkeeper keeps over the default branch's map are deleted. The map goes back to what the default branch holds.${kept}`;
+  return { heading: "Discard the pending edits?", lost, verb: "Discard edits" };
 }

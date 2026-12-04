@@ -715,7 +715,7 @@ impl MapDrafts {
         let loose = (draft.update.is_none())
             .then(|| skeleton_of(&draft.skeleton).ok())
             .flatten()
-            .zip(system_map::tracked_files(Path::new(main)).ok())
+            .zip(crate::map::checkout_files(Path::new(main)).ok())
             .map(|(skeleton, files)| crate::map_scan::loose_of(&skeleton, &files))
             .unwrap_or_default();
         let done = draft
@@ -832,10 +832,7 @@ impl MapDrafts {
         for parts in &writers {
             request(Files::Checkout, writer_prompt(parts, &ignored, None))?;
         }
-        let items: Vec<ReviewItem> = checked
-            .iter()
-            .flat_map(|(_, items)| items.clone())
-            .collect();
+        let items = map_review::still_true_asked(&checked);
         if !items.is_empty() {
             request(
                 Files::At(&scope.tip),
@@ -895,7 +892,8 @@ impl MapDrafts {
 
     /// `map_update_keep`: the text Update map's run wrote for `part` applied to the shown map as a set text edit, through the map-edit
     /// command (`map_edits::map_edit`). A text whose reviewer supported its purpose is also recorded as a still-true pass at the update's
-    /// tip, so the part is no longer drifted. Refused, changing nothing, when the run has no such text, or when the edit is refused.
+    /// tip, so the part is no longer drifted, until an Undo or Discard of the edit takes it back (`map_edits::map_edit_passed`). Refused,
+    /// changing nothing, when the run has no such text, or when the edit is refused.
     pub fn update_keep(
         &self,
         project: &str,
@@ -905,28 +903,20 @@ impl MapDrafts {
         let edited = {
             let _guard = self.lock();
             let (draft, rewrite) = self.proposed(&main, part)?;
-            let edited = crate::map_edits::map_edit(
-                main.clone(),
-                crate::map_scan::Edit::SetText {
-                    part: part.to_string(),
-                    name: rewrite.text.name,
-                    caption: rewrite.text.caption,
-                    purpose: rewrite.text.purpose,
-                },
-            )?;
+            let edit = crate::map_scan::Edit::SetText {
+                part: part.to_string(),
+                name: rewrite.text.name,
+                caption: rewrite.text.caption,
+                purpose: rewrite.text.purpose,
+            };
             let purpose = format!("part:{part}/purpose");
             let supported = shown(&draft, part).is_some_and(|group| {
                 (group.verdicts.iter()).any(|v| v.id == purpose && v.verdict == VERDICTS[0])
             });
-            if supported && let Some(update) = &draft.update {
-                let passed =
-                    crate::map_drift::record_passes(&main, &update.tip, &[part.to_string()]);
-                if let Err(why) = passed {
-                    log::warn!(
-                        "update map: the kept text of {part} was not recorded as a pass: {why}"
-                    );
-                }
-            }
+            let edited = match draft.update.as_ref().filter(|_| supported) {
+                Some(update) => crate::map_edits::map_edit_passed(main.clone(), edit, &update.tip)?,
+                None => crate::map_edits::map_edit(main.clone(), edit)?,
+            };
             self.resolve(draft, part)?;
             edited
         };
@@ -1459,7 +1449,7 @@ impl MapDrafts {
             return Err(IS_UPDATE.into());
         }
         let mut map = skeleton_of(&draft.skeleton)?;
-        let files = system_map::tracked_files(Path::new(&main))?;
+        let files = crate::map::checkout_files(Path::new(&main))?;
         for row in rows.iter().filter(|row| !row.files.is_empty()) {
             let loose = crate::map_scan::loose_of(&map, &files);
             if let Some(file) = row.files.iter().find(|file| !loose.contains(file)) {
@@ -2293,11 +2283,7 @@ fn judged(verdict: &Verdict) -> Judged {
 /// `zone:<id>/purpose` of each zone it wrote one for, or Update map's still-true check's items. Captions are not reviewed in a draft.
 fn items_of(group: &Group) -> Vec<ReviewItem> {
     if !group.asked.is_empty() {
-        return group
-            .asked
-            .iter()
-            .flat_map(|(_, items)| items.clone())
-            .collect();
+        return map_review::still_true_asked(&group.asked);
     }
     let parts = group.parts.iter().map(|id| ("part", id));
     let zones = group.zones.iter().map(|id| ("zone", id));
@@ -2849,11 +2835,14 @@ fn fill(root: &Path, files: Files<'_>, folder: &Path, map: &str) -> Result<(), S
 }
 
 /// Copies the checkout at `root`'s files into `folder`. A file git lists that is not in the checkout now is passed over, and so is a
-/// link or anything else not a plain file, which could reach outside the checkout, as `git archive` gives no file outside it.
+/// link or anything else not a plain file, or a file under a folder that is a link, which could reach outside the checkout, as
+/// `git archive` gives no file outside it.
 fn copy_checkout(root: &Path, folder: &Path) -> Result<(), String> {
     for file in crate::map::checkout_files(root)? {
         let from = root.join(&file);
-        if !fs::symlink_metadata(&from).is_ok_and(|found| found.is_file()) {
+        if !fs::symlink_metadata(&from).is_ok_and(|found| found.is_file())
+            || crate::map_setup::linked_folder(root, &file)
+        {
             continue;
         }
         let to = folder.join(&file);
@@ -3319,5 +3308,74 @@ mod tests {
             .ok()
             .map(|draft| draft.groups.iter().map(|g| g.zones.len()).sum::<usize>());
         assert_eq!(before, Some(0), "a file from before");
+    }
+
+    #[test]
+    fn an_item_two_drifted_parts_share_is_asked_once_and_its_one_verdict_settles_both() {
+        let item = |id: &str| ReviewItem {
+            id: id.into(),
+            hash: format!("{id}-hash"),
+            kind: ItemKind::StillTrue,
+        };
+        // `a` and `b` both drifted: the reason on the link between them is a still-true item of each.
+        let mut group = group_of(vec!["a".into(), "b".into()], GroupState::Checking);
+        group.asked = vec![
+            (
+                "a".into(),
+                vec![item("part:a/purpose"), item("link:a-b/reason")],
+            ),
+            (
+                "b".into(),
+                vec![item("part:b/purpose"), item("link:a-b/reason")],
+            ),
+        ];
+        let asked: Vec<String> = items_of(&group).into_iter().map(|item| item.id).collect();
+        assert_eq!(
+            asked,
+            ["part:a/purpose", "link:a-b/reason", "part:b/purpose"]
+        );
+        let ids = ["part:a/purpose", "link:a-b/reason", "part:b/purpose"];
+        let items: Vec<Value> = (ids.iter())
+            .map(|id| serde_json::json!({"id": id, "verdict": VERDICTS[0], "why": "It holds."}))
+            .collect();
+        let result = serde_json::json!({ "items": items }).to_string();
+        let outcome = Outcome {
+            end: End::Done,
+            result: result.clone(),
+            denials: Vec::new(),
+            cost: None,
+            model: None,
+            exit: Some(0),
+        };
+        reviewed(&mut group, &outcome);
+        assert_eq!((group.state, group.why), (GroupState::Done, None));
+        assert_eq!(
+            map_review::still_true_passes(&group.asked, &result),
+            ["a", "b"]
+        );
+    }
+
+    #[test]
+    fn a_runs_copy_of_the_checkout_never_follows_a_link_out_of_it() {
+        let (_dir, main) = studio_test_support::repo();
+        let root = Path::new(&main);
+        for file in ["a/x.ts", "sub/y.ts"] {
+            fs::create_dir_all(root.join(file).parent().unwrap()).unwrap();
+            fs::write(root.join(file), "export const x = 1;\n").unwrap();
+        }
+        studio_test_support::git(root, &["add", "-A"]);
+        studio_test_support::git(root, &["commit", "-qm", "code"]);
+        // `sub/` became a link to a folder outside the checkout that holds a `y.ts` of its own; git still lists `sub/y.ts`.
+        let outside = tempfile::tempdir().unwrap();
+        fs::write(outside.path().join("y.ts"), "secret\n").unwrap();
+        fs::remove_dir_all(root.join("sub")).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(outside.path(), root.join("sub")).unwrap();
+        #[cfg(windows)]
+        std::os::windows::fs::symlink_dir(outside.path(), root.join("sub")).unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        copy_checkout(root, folder.path()).unwrap();
+        assert!(folder.path().join("a/x.ts").is_file());
+        assert!(!folder.path().join("sub/y.ts").exists());
     }
 }

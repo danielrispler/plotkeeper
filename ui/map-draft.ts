@@ -124,6 +124,9 @@ const leftOut = "left out";
 const editing = new Map<string, string>();
 const firstOpened = new Set<string>();
 let last: { body: HTMLElement; state: MapState; draft: MapDraft; acts: DraftActs; files: Record<string, number> } | null = null;
+// The latest draw's draft and presses: the panel is patched, which keeps the first draw's listeners, so each press reads them here.
+const draftNow = (draft: MapDraft) => last?.draft ?? draft;
+const actsNow = (acts: DraftActs) => last?.acts ?? acts;
 // Draws the Map draft last drawn again, as it stands.
 const redraw = () => {
   if (last) drawDraft(last.body, last.state, last.draft, last.acts, last.files);
@@ -138,10 +141,11 @@ const open = (id: string, on: boolean) => {
   redraw();
 };
 
-// The draft's one bar (#1097), by the draft's key: what its model saw and the fill it showed, kept across draws until Discard or Ready.
+// The draft's one bar (#1097), by the draft's key: what its model saw and the fill it showed, kept across draws until Discard or Ready. `retry`
+// says whether a failed group has Retry (`progressRun`).
 const bars = new Map<string, ReturnType<typeof progressRun>>();
-export function barOf(key: string) {
-  const bar = bars.get(key) ?? progressRun();
+export function barOf(key: string, retry = true) {
+  const bar = bars.get(key) ?? progressRun(retry);
   bars.set(key, bar);
   return bar;
 }
@@ -210,7 +214,7 @@ function fieldOf(part: Texts, field: Exclude<DraftField, "tier">, words: string,
   input.spellcheck = false;
   input.readOnly = readOnly;
   label.htmlFor = input.id;
-  input.addEventListener("change", () => acts.edit(part.id, field, input.value));
+  input.addEventListener("change", () => actsNow(acts).edit(part.id, field, input.value));
   const row = text("div", "", "map-drafting-field");
   row.append(label, input);
   return row;
@@ -234,7 +238,7 @@ function boxOf(kind: "review" | "rewritten", label: string, why: string, clamp: 
 function rewrittenOf(part: Texts, rewritten: MapDraft["rewritten"][string], acts: DraftActs): HTMLElement {
   const before = text("p", "", "map-drafting-before");
   before.append(text("strong", "Before: "), text("s", rewritten.before));
-  const undo = pressable(text("button", "Undo", "btn small"), null, () => acts.undo(part.id));
+  const undo = pressable(text("button", "Undo", "btn small"), null, () => actsNow(acts).undo(part.id));
   undo.dataset.key = `draft undo ${part.id}`;
   undo.setAttribute("aria-label", `Undo the rewrite of ${part.name}`);
   hint(undo, "Put the text from before back, with its flag");
@@ -279,7 +283,7 @@ function bodyOf(part: Texts & { tier?: Tier }, stage: DraftStage, draft: MapDraf
     fix.dataset.key = `draft fix ${part.id}`;
     fix.setAttribute("aria-label", `Edit ${part.name}`);
     hint(fix, "Write the purpose yourself: your words settle the flag, with no new check");
-    const keep = pressable(text("button", "Keep this text", "btn small quiet"), null, () => acts.keep(part.id));
+    const keep = pressable(text("button", "Keep this text", "btn small quiet"), null, () => actsNow(acts).keep(part.id));
     keep.dataset.key = `draft keep ${part.id}`;
     hint(keep, "Keep the purpose shown above, flag and all: the panel stops asking about it");
     const row = text("div", "", "map-drafting-choices");
@@ -302,7 +306,7 @@ function tiersOf(part: Texts & { tier?: Tier }, acts: DraftActs): HTMLElement {
   pick.setAttribute("aria-label", "Tier");
   pick.id = fieldId(part.id, "tier");
   for (const [tier, words] of tiers) {
-    const choice = pressable(text("button", words, "btn small"), null, () => acts.edit(part.id, "tier", tier));
+    const choice = pressable(text("button", words, "btn small"), null, () => actsNow(acts).edit(part.id, "tier", tier));
     choice.setAttribute("aria-pressed", String(tier === part.tier));
     choice.dataset.tier = tier;
     hint(choice, tier === "core" ? "Core parts tell you when they change" : `Mark ${part.name} as ${words.toLowerCase()}`);
@@ -322,7 +326,7 @@ export function failedOf(draft: MapDraft, doc: Doc, acts: DraftActs): HTMLElemen
     const what = group.state === "writer-failed" ? "Writing" : "Checking";
     const zones = group.zones.length ? `the ${group.zones.length === 1 ? "zone" : "zones"} ${listed(group.zones.map(nameOf))}` : null;
     const line = text("p", `${what} ${zones ?? listed(group.parts.map(nameOf))} failed: ${group.why ?? "no reason was given"}`, "map-scan-why");
-    const retry = pressable(text("button", "Retry", "btn small"), null, () => acts.retry(at));
+    const retry = pressable(text("button", "Retry", "btn small"), null, () => actsNow(acts).retry(at));
     retry.dataset.key = `draft retry ${at}`;
     const again = group.state === "writer-failed" ? "Run the zones' writer again; the parts stay as they are" : "Check the zones again; their text stays as it is";
     hint(retry, zones ? again : "Run this group again; the other parts stay as they are");
@@ -566,7 +570,8 @@ function actionsOf(draft: MapDraft, zoned: boolean, acts: DraftActs, project: st
   const locked = draft.ready || checked ? (acts.opening ? "A draft PR is being opened" : null) : unlocks;
   const finish = pressable(text("button", acts.opening ? openingWords : "Finish", "btn primary map-drafting-finish"), null, () => {
     if (isUnavailable(finish)) return;
-    finishAsk({ project, prMuted: draft.pr_muted, path: draft.path, save: (setup) => acts.accept(placesOf(key), setup), pr: (setup) => acts.openPr(placesOf(key), setup) });
+    const [now, press] = [draftNow(draft), actsNow(acts)];
+    finishAsk({ project, prMuted: now.pr_muted, path: now.path, save: (setup) => press.accept(placesOf(key), setup), pr: (setup) => press.openPr(placesOf(key), setup) });
   });
   finish.dataset.key = "draft finish";
   availability(finish, "Put the map in your repository: as a draft PR, or saved in your checkout", locked);
@@ -576,7 +581,7 @@ function actionsOf(draft: MapDraft, zoned: boolean, acts: DraftActs, project: st
     // Its bar stops, and a draft started after it fills from empty.
     stopBar();
     bars.delete(key);
-    acts.discard();
+    actsNow(acts).discard();
   });
   discard.dataset.key = "draft discard";
   hint(discard, "Throw the Map draft away and return to the scan");

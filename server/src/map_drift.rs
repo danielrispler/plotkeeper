@@ -39,8 +39,8 @@ struct Stored {
 }
 
 /// One part's marks.
-#[derive(Debug, Default, Serialize, Deserialize)]
-struct Marks {
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Marks {
     /// The default-branch commit its last still-true pass read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     passed: Option<String>,
@@ -99,6 +99,35 @@ pub fn record_passes(project: &str, commit: &str, parts: &[String]) -> Result<()
                     edited: false,
                 },
             );
+        }
+    })
+}
+
+/// Records a still-true pass of `part` at `commit`, as [`record_passes`] does, for Update map's Keep of a text its reviewer supported:
+/// the part's marks before it, which [`put_back`] restores when the kept text is undone or discarded.
+pub(crate) fn pass_kept(project: &str, commit: &str, part: &str) -> Result<Option<Marks>, String> {
+    let mut before = None;
+    update(project, |stored| {
+        let marks = Marks {
+            passed: Some(commit.to_string()),
+            edited: false,
+        };
+        before = stored.parts.insert(part.to_string(), marks);
+    })?;
+    Ok(before)
+}
+
+/// Puts `part`'s pass back as it was before [`pass_kept`], `before`, for the project that holds the folder `project`: the kept text it
+/// recorded is gone. An edit mark set since stays.
+pub(crate) fn put_back(project: &str, part: &str, before: Option<Marks>) -> Result<(), String> {
+    update(project, |stored| {
+        let edited = stored.parts.get(part).is_some_and(|marks| marks.edited);
+        let mut marks = before.unwrap_or_default();
+        marks.edited |= edited;
+        if marks == Marks::default() {
+            stored.parts.remove(part);
+        } else {
+            stored.parts.insert(part.to_string(), marks);
         }
     })
 }

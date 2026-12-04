@@ -483,6 +483,84 @@ fn on_a_default_branch_map_edits_are_drawn_over_it_and_survive_a_restart_and_und
 }
 
 #[test]
+fn a_pending_edit_that_cannot_be_saved_marks_no_part_drifted() {
+    let bench = default_bench();
+    let main = studio_workbench::main_checkout(&bench.main).unwrap();
+    // A folder where the edits file goes: the edit cannot be saved.
+    let kept = studio_server::map_edits::edits_file(&main).unwrap();
+    fs::create_dir_all(&kept).unwrap();
+    let placed = json!({ "kind": "home", "files": ["d/w.ts"], "part": "b" });
+    assert!(bench.edit(placed.clone()).is_err());
+    let drifted = || {
+        let mut cache = studio_server::map_drift::Cache::default();
+        (studio_server::map_drift::drifted(&bench.main, &main, MAP, &mut cache).into_iter())
+            .map(|part| part.id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(drifted(), Vec::<String>::new());
+    // Saved, the same edit marks the part it reshaped.
+    fs::remove_dir(&kept).unwrap();
+    bench.edit(placed).unwrap();
+    assert_eq!(drifted(), ["b"]);
+}
+
+#[test]
+fn a_kept_text_recorded_as_a_pass_takes_the_pass_back_when_it_is_undone_or_discarded() {
+    /// A case: its name, its bench, whether an earlier pass is recorded before the code moves (a checkout map's only baseline), and
+    /// the command that takes the kept text back.
+    type Case = (&'static str, fn() -> Bench, bool, &'static str);
+    let cases: [Case; 3] = [
+        (
+            "a pending text undone",
+            default_bench,
+            false,
+            "map_edits_undo",
+        ),
+        (
+            "a pending text discarded",
+            default_bench,
+            false,
+            "map_edits_discard",
+        ),
+        (
+            "a checkout text undone",
+            checkout_bench,
+            true,
+            "map_edits_undo",
+        ),
+    ];
+    for (name, bench, earlier, back) in cases {
+        let bench = bench();
+        let main = studio_workbench::main_checkout(&bench.main).unwrap();
+        if earlier {
+            let at = git(&bench.main, &["rev-parse", "HEAD"]);
+            studio_server::map_drift::record_passes(&main, &at, &["b".into()]).unwrap();
+        }
+        write(&bench.main, "b/y.ts", "export const y = 2;\n");
+        git(&bench.main, &["commit", "-qam", "b changes"]);
+        let drifted = || {
+            let mut cache = studio_server::map_drift::Cache::default();
+            (studio_server::map_drift::drifted(&bench.main, &main, MAP, &mut cache).into_iter())
+                .map(|part| part.id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(drifted(), ["b"], "{name}");
+        // Update map's Keep of a text its reviewer supported: the set text edit, and a pass at the tip.
+        let tip = git(&bench.main, &["rev-parse", "HEAD"]);
+        let kept = studio_server::map_scan::Edit::SetText {
+            part: "b".into(),
+            name: None,
+            caption: None,
+            purpose: Some("B does its job, again.".into()),
+        };
+        studio_server::map_edits::map_edit_passed(bench.project(), kept, &tip).unwrap();
+        assert_eq!(drifted(), Vec::<String>::new(), "{name}");
+        bench.call(back, json!({})).unwrap();
+        assert_eq!(drifted(), ["b"], "{name}");
+    }
+}
+
+#[test]
 fn write_to_checkout_writes_the_edited_map_as_a_one_line_diff_and_keeps_the_edits_drawn_until_the_default_branch_holds_them()
  {
     let bench = default_bench();
@@ -524,6 +602,28 @@ fn write_to_checkout_writes_the_edited_map_as_a_one_line_diff_and_keeps_the_edit
     let state = bench.state();
     assert_eq!(state["edits"], Value::Null);
     assert_eq!(state["source"], edited["map"].as_str().unwrap().trim_end());
+
+    // Merged beside another change of the map, the default branch's map holds the written edits and more: they go too.
+    let bench = default_bench();
+    bench
+        .edit(json!({ "kind": "rename", "part": "a", "name": "Front end" }))
+        .unwrap();
+    bench.call("map_edits_write", json!({})).unwrap();
+    git(&bench.main, &["checkout", "-q", "-b", "feature"]);
+    git(&bench.main, &["config", "user.name", "Daniel"]);
+    git(&bench.main, &["config", "user.email", "daniel@example.com"]);
+    bench.call("map_git_commit", json!({})).unwrap();
+    git(&bench.main, &["checkout", "-q", "main"]);
+    let theirs = bench.checkout().replace("Does c", "Does c well");
+    write(&bench.main, "system-map.json", &theirs);
+    git(&bench.main, &["commit", "-qam", "their caption"]);
+    git(&bench.main, &["merge", "-q", "--no-edit", "feature"]);
+    let state = bench.state();
+    assert_eq!(state["edits"], Value::Null);
+    assert_eq!(state["source"], bench.checkout().trim_end());
+    let main = studio_workbench::main_checkout(&bench.main).unwrap();
+    let kept = studio_server::map_edits::edits_file(&main).unwrap();
+    assert!(!kept.exists(), "{}", kept.display());
 
     // Written and then thrown away, the edits are pending again, to write or propose anew.
     let bench = default_bench();
@@ -601,6 +701,20 @@ fn a_moved_default_branch_replays_the_pending_edits_and_drops_one_that_no_longer
     );
     bench.call("map_edits_discard", json!({})).unwrap();
     assert_eq!(bench.state()["edits"], Value::Null);
+
+    // A default branch whose map came to hold the pending edits another way, beside a change of its own: the edits go.
+    let bench = default_bench();
+    bench
+        .edit(json!({ "kind": "rename", "part": "a", "name": "Front end" }))
+        .unwrap();
+    let by_hand = MAP
+        .replace("\"name\": \"A\"", "\"name\": \"Front end\"")
+        .replace("Does c", "Does c well");
+    write(&bench.main, "system-map.json", &by_hand);
+    git(&bench.main, &["commit", "-qam", "renamed by hand"]);
+    let state = bench.state();
+    assert_eq!(state["edits"], Value::Null);
+    assert_eq!(state["source"], by_hand.trim_end());
 }
 
 #[test]

@@ -55,3 +55,24 @@ test("the bar's buttons follow where the edits are: Write to checkout before, Co
   ];
   for (const [written, committed, names] of rows) assert.deepEqual(buttons(written, committed), names, `written ${written}, committed ${committed}`);
 });
+
+test("the bar's presses act on the project and edits it shows now, and dropped edits' notes show with Discard though no edit is left", async () => {
+  const { drawEdits } = await import("../../dist/map-edits.js");
+  const all = (node) => [node, ...node.childNodes.filter((child) => child instanceof El).flatMap(all)];
+  const calls = [];
+  tauri(calls);
+  const box = /** @type {any} */ (document.createElement("div"));
+  const stateOf = (project, edits) => /** @type {any} */ ({ project, status: "loaded", from: "default-branch", edits: { notes: [], pr: null, written: false, committed: false, ...edits } });
+  // The same box drawn for one project, then another: the kept button writes the project shown now.
+  drawEdits(box, stateOf("/w/one", { count: 1 }), () => {});
+  drawEdits(box, stateOf("/w/two", { count: 2 }), () => {});
+  all(box).find((node) => node.text === "Write to checkout").click();
+  assert.deepEqual(calls.at(-1), ["map_edits_write", { project: "/w/two" }]);
+  // Every edit dropped as the default branch moved: the notes still show, with Discard to clear them.
+  const dropped = stateOf("/w/three", { count: 0, notes: ["Renaming core to Engine no longer applies: no part core"] });
+  drawEdits(box, dropped, () => {});
+  assert.equal(box.hidden, false);
+  const texts = all(box).map((node) => node.text);
+  assert.ok(texts.includes("An edit was dropped: Renaming core to Engine no longer applies: no part core"), String(texts));
+  assert.deepEqual(all(box).filter((node) => node.tag === "button").map((node) => node.text), ["Discard"]);
+});
