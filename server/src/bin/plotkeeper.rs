@@ -129,9 +129,22 @@ fn open_browser(url: &str) -> std::io::Result<()> {
     Ok(())
 }
 
+const USAGE: &str = "usage: plotkeeper [install [--yes] | uninstall | statusline | map check | map scan | --version | --help]
+
+  plotkeeper            serve the page on 127.0.0.1 and open it
+  plotkeeper install    wire the agents on the PATH to report to plotkeeper (--yes: never ask)
+  plotkeeper uninstall  take that wiring out
+  plotkeeper statusline Claude Code's status line (its JSON on stdin)
+  plotkeeper map check  check the system map of the repository you are in
+  plotkeeper map scan   scan the repository for a first system map";
+
 fn main() -> ExitCode {
     if std::env::args().nth(1).as_deref() == Some("--version") {
         println!("plotkeeper {}", env!("CARGO_PKG_VERSION"));
+        return ExitCode::SUCCESS;
+    }
+    if matches!(std::env::args().nth(1).as_deref(), Some("--help" | "-h")) {
+        println!("{USAGE}");
         return ExitCode::SUCCESS;
     }
     studio_server::uptime();
@@ -162,7 +175,7 @@ fn main() -> ExitCode {
         }
         _ => {
             eprintln!(
-                "plotkeeper: unknown command {:?}; run plotkeeper, plotkeeper install [--yes], plotkeeper uninstall, plotkeeper statusline, plotkeeper map check, plotkeeper map scan or plotkeeper --version",
+                "plotkeeper: unknown command {:?}; run plotkeeper, plotkeeper install [--yes], plotkeeper uninstall, plotkeeper statusline, plotkeeper map check, plotkeeper map scan, plotkeeper --version or plotkeeper --help",
                 args.join(" ")
             );
             return ExitCode::FAILURE;
@@ -187,6 +200,12 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    // A second start says nothing of this: it only opens the first one's page.
+    if std::env::current_dir().is_ok_and(|folder| studio_server::projects::is_temporary(&folder)) {
+        eprintln!(
+            "plotkeeper: this folder is under a temporary folder, so it can't be a project; clone your repository under your home folder and start plotkeeper there"
+        );
+    }
     let copies = refresh_hook_copies(&home);
     // Before the read loop and the web server, which read only the day files (spec #1072, "The migration").
     let now = studio_workbench::clock::now_ms();

@@ -784,7 +784,7 @@ function drawEmpty(body: HTMLElement, state: MapState | null) {
     // Each empty screen says what will appear there (#526), whatever the Explanations switch says.
     box.append(
       text("p", "Run your agent in a repository; it appears here", "map-empty-title"),
-      statusLine("empty", "plotkeeper follows each agent session and maps what it changes"),
+      statusLine("empty", "plotkeeper follows each agent session and maps what it changes. Folders under /tmp aren't projects"),
       install,
     );
   } else if (state === null) {

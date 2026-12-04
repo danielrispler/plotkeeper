@@ -13,6 +13,13 @@ type InstallPrompt = Event & { prompt(): Promise<unknown> };
 // Pressing Install or × keeps the line away for good: a per-browser convenience, so a store that throws only brings it back.
 const dismissed = pageStore("install-hint");
 
+// One top-bar notice at a time: the install line wins, and the port line shows once it is not showing.
+let portDue = false;
+const showNotices = (installShowing: boolean) => {
+  element("install-hint").hidden = !installShowing;
+  element("port-line").hidden = !portDue || installShowing;
+};
+
 /**
  * Wires the install line. It shows once Chrome has said it can install (`beforeinstallprompt`), never in the installed window
  * (`display-mode: standalone`) and never after Install or ×; `appinstalled` hides it too.
@@ -22,7 +29,7 @@ export function startInstallHint() {
   let saved: InstallPrompt | null = null;
   const close = () => {
     dismissed.set("1");
-    line.hidden = true;
+    showNotices(false);
   };
   const install = pressable(text("button", "Install", "small"), null, () => {
     const prompt = saved;
@@ -40,11 +47,9 @@ export function startInstallHint() {
   window.addEventListener("beforeinstallprompt", (event) => {
     event.preventDefault();
     saved = event as InstallPrompt;
-    line.hidden = dismissed.get() !== null || matchMedia("(display-mode: standalone)").matches;
+    showNotices(dismissed.get() === null && !matchMedia("(display-mode: standalone)").matches);
   });
-  window.addEventListener("appinstalled", () => {
-    line.hidden = true;
-  });
+  window.addEventListener("appinstalled", () => showNotices(false));
 }
 
 /** The Dock badge: the needs-you count, cleared at 0, where the browser has the Badging API. */
@@ -62,10 +67,11 @@ export function startLaunchQueue() {
   });
 }
 
-/** One quiet line when the page is on a port other than 47800, where an installed window would open instead. */
+/** One quiet line when the page is on a port other than 47800, where an installed window would open instead, while the install line is not showing. */
 export function startPortLine() {
   const line = element("port-line");
   const port = location.port;
-  line.hidden = port === "" || port === String(DEFAULT_PORT);
-  if (!line.hidden) cut(line, `plotkeeper is on port ${port}: an installed app window opens ${DEFAULT_PORT}`);
+  portDue = port !== "" && port !== String(DEFAULT_PORT);
+  line.hidden = !portDue || !element("install-hint").hidden;
+  if (portDue) cut(line, `plotkeeper is on port ${port}: an installed app window opens ${DEFAULT_PORT}`);
 }
