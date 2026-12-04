@@ -523,6 +523,10 @@ fn the_proposed_map_fails_the_check_only_on_the_loose_files_and_tests() {
 }
 
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "a table test: each case a fixture repository and every placement it gets"
+)]
 fn each_loose_folder_is_placed_by_the_rule_with_its_reason() {
     use system_map::Place::{New, Off};
     /// A placement as (folder, place, reason, files, holds parts, copy).
@@ -539,8 +543,9 @@ fn each_loose_folder_is_placed_by_the_rule_with_its_reason() {
         all.extend(more.iter().map(|f| (f.to_string(), "x\n")));
         all
     };
-    // (name, files, placements)
-    let cases: Vec<(&str, Vec<(String, &str)>, Vec<Row>)> = vec![
+    /// A case: its name, the files, and the placements.
+    type Case = (&'static str, Vec<(String, &'static str)>, Vec<Row>);
+    let cases: Vec<Case> = vec![
         (
             "skill-truce's shape: bench/'s leftover beside its parts and plugins/ are new parts, though bench/ is named like tooling and \
              plugins/'s files sit in subfolders; root files, .claude-plugin/, .github/ and docs/ are off",

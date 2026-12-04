@@ -537,19 +537,15 @@ fn scan_files(root: &Path, files: &[String]) -> Scan {
         .into_iter()
         .map(|(path, ticked)| IgnoreCandidate { path, ticked })
         .collect();
-    let placements = placements(
-        &map,
-        &[loose_files.as_slice(), &loose_tests].concat(),
-        &ignore_candidates,
-    );
+    let loose = [loose_files.as_slice(), &loose_tests].concat();
     Scan {
+        placements: placements(&map, &loose, &ignore_candidates),
         map,
         ignore_candidates,
         loose_files,
         loose_tests,
         read_languages: languages.read,
         unread_languages: languages.unread,
-        placements,
     }
 }
 
