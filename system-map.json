@@ -86,6 +86,7 @@
         { "name": "The map", "text": "Reads the map from the default branch, checkout or pending PR, else scans; its fog, history, staleness, CI laws, ratify, Map diff.", "paths": ["server/src/map.rs", "server/src/map/", "server/src/map_scan.rs", "server/src/fog.rs", "server/src/fog/", "server/src/history.rs", "server/src/history/", "server/src/staleness.rs", "server/src/staleness/", "server/src/ci_laws.rs", "server/src/ci_laws/", "server/src/ratify.rs", "server/src/ratify/", "server/src/map_diff.rs", "server/src/map_diff/"] },
         { "name": "Briefs", "text": "PR lookups, PR briefs and the PR panel's `pr_panel`, part catch-ups, the pre-flight and its issue titles, the story bar.", "paths": ["server/src/prs.rs", "server/src/prs/", "server/src/pr_briefs.rs", "server/src/pr_briefs/write.rs", "server/src/part_catch_ups.rs", "server/src/part_catch_ups/", "server/src/pre_flight.rs", "server/src/story_bar.rs", "server/src/story_bar/"] },
         { "name": "Background runs", "text": "Sandboxed runs you click, one or a batch a project: First map's drafting, whose Accept writes the map or opens a PR, and map text review.", "paths": ["server/src/runner.rs", "server/src/back_a_law.rs", "server/src/micro_worlds.rs", "server/src/micro_world_guard.mjs", "server/src/map_review.rs", "server/src/map_draft.rs", "server/src/records.rs"] },
+        { "name": "Finish and Commit map", "text": "The agent line and CI check Finish writes on opt-in, the checkout map's git state, and Commit map's local commit.", "paths": ["server/src/map_setup.rs"] },
         { "name": "The quiet log", "text": "One line per thing you use, kept for the stop rules, with nothing shown.", "paths": ["server/src/stop_rules.rs", "server/src/stop_rules/"] }
       ],
       "tier": "core",
@@ -94,7 +95,7 @@
         "server/src/map.rs", "server/src/map/", "server/src/map_scan.rs", "server/src/fog.rs", "server/src/fog/", "server/src/staleness.rs", "server/src/staleness/", "server/src/history.rs", "server/src/history/", "server/src/ci_laws.rs", "server/src/ci_laws/",
         "server/src/ratify.rs", "server/src/ratify/", "server/src/map_diff.rs", "server/src/map_diff/", "server/src/stop_rules.rs", "server/src/stop_rules/", "server/src/pre_flight.rs", "server/src/pr_briefs.rs", "server/src/pr_briefs/",
         "server/src/part_catch_ups.rs", "server/src/part_catch_ups/", "server/src/prs.rs", "server/src/prs/", "server/src/story_bar.rs", "server/src/story_bar/", "server/src/runner.rs",
-        "server/src/back_a_law.rs", "server/src/micro_worlds.rs", "server/src/micro_world_guard.mjs", "server/src/map_review.rs", "server/src/map_draft.rs", "server/src/records.rs", "server/src/records/",
+        "server/src/back_a_law.rs", "server/src/micro_worlds.rs", "server/src/micro_world_guard.mjs", "server/src/map_review.rs", "server/src/map_draft.rs", "server/src/map_setup.rs", "server/src/records.rs", "server/src/records/",
         "server/tests/back_a_law.rs", "server/tests/micro_worlds.rs", "server/tests/map_review.rs", "server/tests/map_draft.rs", "server/tests/runner.rs",
         "server/tests/fake-dsh-visual/", "server/tests/ci-logs/", "server/tests/map-diff/", "server/tests/map-review/"
       ]
@@ -187,6 +188,7 @@
     { "id": "map-briefs-runs-workbench", "from": "map-briefs-runs", "to": "workbench", "kind": "import" },
     { "id": "server-map-engine", "from": "server", "to": "map-engine", "kind": "import" },
     { "id": "map-briefs-runs-map-engine", "from": "map-briefs-runs", "to": "map-engine", "kind": "import" },
+    { "id": "map-briefs-runs-install", "from": "map-briefs-runs", "to": "install", "kind": "import" },
     { "id": "understanding-map-engine", "from": "understanding", "to": "map-engine", "kind": "import" },
     { "id": "map-engine-workbench", "from": "map-engine", "to": "workbench", "kind": "import" },
     { "id": "install-hook", "from": "install", "to": "hook", "kind": "import" },

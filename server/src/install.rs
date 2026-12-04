@@ -208,11 +208,21 @@ fn plugins_dir(home: &Path) -> PathBuf {
 }
 
 fn record_dir(home: &Path) -> PathBuf {
-    studio_hook::data_dir(home).join("install")
+    record_folder(&studio_hook::data_dir(home))
+}
+
+/// The folder of install's own record in the data folder `data`.
+pub fn record_folder(data: &Path) -> PathBuf {
+    data.join("install")
 }
 
 fn load(home: &Path) -> Result<Option<State>, String> {
-    let path = record_dir(home).join("state.json");
+    load_from(&record_dir(home))
+}
+
+/// Install's record kept in `dir`; none when there is none.
+fn load_from(dir: &Path) -> Result<Option<State>, String> {
+    let path = dir.join("state.json");
     match fs::read_to_string(&path) {
         Ok(text) => serde_json::from_str(&text)
             .map(|state: State| Some(state.with_answers()))
@@ -841,6 +851,16 @@ pub fn any_wired(home: &Path) -> bool {
             .into_iter()
             .any(|h| h.answer(&state) == Some(Answer::Wired))
     })
+}
+
+/// Whether install's own record in `record` ([`record_folder`]) says Claude Code is wired (#1098): First map's Finish then adds
+/// the map line to `CLAUDE.md`. Only this record is read, never Claude Code's settings (AGENTS.md, Hard rules). A record that
+/// cannot be read counts as not wired.
+pub fn claude_wired(record: &Path) -> bool {
+    load_from(record)
+        .ok()
+        .flatten()
+        .is_some_and(|state| Harness::Claude.answer(&state) == Some(Answer::Wired))
 }
 
 /// The wiring step of a bare `plotkeeper` start (#434). First it rewires, without asking, each wired harness whose

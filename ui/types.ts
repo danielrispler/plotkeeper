@@ -883,7 +883,7 @@ export type ScanEdit =
  * each part's purpose as `map` shows it, by part id; `rewritten`, the parts whose redraft its reviewer supported, with the purpose before
  * and why it was flagged, for Undo (`map_draft_undo`); `settled`, the parts and zones whose flag the person kept (`map_draft_keep`) or
  * whose purpose they edited; what the writers left out; and `ready`, true once every group is done or set aside, for Accept; `path`, the `system-map.json` Accept writes; and `pr_muted`, why Open a draft PR is muted once Accept
- * unlocks (`gh` missing or not logged in, #765), null when it is not.
+ * unlocks (`gh` missing or not logged in, #765, or `origin` not on GitHub, #1098), null when it is not.
  */
 export type MapDraftState = "waiting" | "writing" | "checking" | "done" | "writer-failed" | "reviewer-failed";
 export type MapDraft = {
@@ -908,6 +908,23 @@ export type MapDraft = {
 export type MapAccepted = { kind: "written"; path: string } | { kind: "replace"; path: string; problem: string; seen: string };
 /** The draft PR Accept's Open a draft PR opened (`OpenedPr` in `server/src/map_draft.rs`, #765): the map waits on it until it merges. */
 export type MapPrOpened = { number: number; url: string };
+/**
+ * One file a box of Finish's setup writes (`SetupFile` in `server/src/map_setup.rs`, #1098): its path from the checkout's root, whether it is
+ * there, whether what the box adds is there already (the agent line, or the workflow file), so it writes nothing, and the text it writes.
+ */
+export type MapSetupFile = { file: string; exists: boolean; present: boolean; preview: string };
+/**
+ * Finish's setup boxes (`Setup` in `server/src/map_setup.rs`, #1098): the agent file, CLAUDE.md when Claude Code is wired (by plotkeeper install's
+ * record) or CLAUDE.md exists, else AGENTS.md when it exists, else CLAUDE.md to be made; the CI workflow, null when `origin` is not on GitHub.
+ */
+export type MapSetup = { agent: MapSetupFile; ci: MapSetupFile | null; github: boolean };
+/** The setup boxes ticked, which Accept and Open a draft PR take (`Ticked` in `server/src/map_setup.rs`); a box left out is not ticked. */
+export type MapSetupTicked = { agent?: boolean; ci?: boolean };
+/**
+ * The checkout map's git state (`MapGit` in `server/src/map_setup.rs`, #1098): whether `HEAD` holds a map, whether the working tree's differs
+ * from it, and the branch (null on a detached HEAD). Commit map (`map_git_commit`) answers it as it is after the commit.
+ */
+export type MapGit = { in_head: boolean; changed: boolean; branch: string | null };
 
 /**
  * What the page asks at start (#527): plotkeeper's package version, for the toast after an update (`whats-new.ts`), and the start's id, its start
@@ -1067,8 +1084,12 @@ export interface Commands {
   map_draft_place: { args: Project & { rows: { files: string[]; part: string | null }[] }; reply: MapDraft };
   map_draft_edit: { args: InPart & { name?: string | null; caption?: string | null; purpose?: string | null; tier?: string | null }; reply: MapDraft };
   map_draft_discard: { args: Project; reply: void };
-  map_draft_accept: { args: Project & { replace?: string | null }; reply: MapAccepted };
-  map_draft_pr: { args: Project; reply: MapPrOpened };
+  map_draft_accept: { args: Project & { replace?: string | null; setup?: MapSetupTicked | null }; reply: MapAccepted };
+  map_draft_pr: { args: Project & { setup?: MapSetupTicked | null }; reply: MapPrOpened };
+  map_setup: { args: Project; reply: MapSetup };
+  map_git: { args: Project; reply: MapGit };
+  // Commit map (#1098): a local commit of the map and the setup files that changed, never pushed.
+  map_git_commit: { args: Project; reply: MapGit };
   map_pending_write: { args: Project & { replace?: string | null }; reply: MapAccepted };
   map_pending_pr: { args: Project; reply: MapPrOpened };
   map_pending_discard: { args: Project; reply: void };

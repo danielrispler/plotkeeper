@@ -83,6 +83,13 @@ export const base = {
   map_draft_place: { map: scanFile, groups: [{ parts: ["app", "cli", "lib"], zones: [], state: "writing", why: null, redraft: false, undone: false }], verdicts: {}, rewritten: {}, settled: [], not_written: [], loose: [], ready: false, path: "/w/plotkeeper/system-map.json", pr_muted: null },
   map_draft_accept: { kind: "written", path: "/w/plotkeeper/system-map.json" },
   map_draft_pr: { number: 7, url: "https://github.com/someone/plotkeeper/pull/7" },
+  map_setup: {
+    agent: { file: "CLAUDE.md", exists: true, present: false, preview: "When you change files, update `system-map.json` and run `npx -y plotkeeper map check` until it passes.\n" },
+    ci: { file: ".github/workflows/map-check.yml", exists: false, present: false, preview: "name: Map check\n" },
+    github: true,
+  },
+  map_git: { in_head: false, changed: true, branch: "main" },
+  map_git_commit: { in_head: true, changed: false, branch: "main" },
   map_pending_write: { kind: "written", path: "/w/plotkeeper/system-map.json" },
   map_pending_pr: { number: 8, url: "https://github.com/someone/plotkeeper/pull/8" },
   map_state: { project: "/w/plotkeeper", status: "none", source: null, from: null, pending: null, problems: [], reference: "origin/main", commit: null, note: null, user: { positions: {}, tiers: {} }, fog: {}, ci: null, ready: [], ratify: [], runs: { paused: null, runs: [] }, stale: {}, stale_why: {}, catch_ups: {} },

@@ -71,17 +71,18 @@ pub fn label(subject: &str) -> String {
 
 /// `https://github.com/<owner>/<repo>/commit/<sha>` for a GitHub remote url, in either of its spellings.
 pub fn github_commit_url(remote: &str, commit: &str) -> Option<String> {
+    github_repo(remote).map(|path| format!("https://github.com/{path}/commit/{commit}"))
+}
+
+/// `<owner>/<repo>` of a GitHub remote url, in any of its spellings; none for a remote elsewhere.
+pub(crate) fn github_repo(remote: &str) -> Option<&str> {
     let path = remote
         .strip_prefix("git@github.com:")
         .or_else(|| remote.strip_prefix("https://github.com/"))
         .or_else(|| remote.strip_prefix("ssh://git@github.com/"))?;
     let path = path.trim_end_matches('/');
     let path = path.strip_suffix(".git").unwrap_or(path);
-    path.split('/')
-        .filter(|part| !part.is_empty())
-        .count()
-        .eq(&2)
-        .then(|| format!("https://github.com/{path}/commit/{commit}"))
+    (path.split('/').filter(|part| !part.is_empty()).count() == 2).then_some(path)
 }
 
 /// The empty tree, which the first commit of a repository is diffed against.

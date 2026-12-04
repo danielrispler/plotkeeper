@@ -59,6 +59,8 @@ const GH_ASK_LIMIT: Duration = Duration::from_secs(15);
 /// Why Open a draft PR is muted when `gh` is not there.
 const GH_MISSING: &str =
     "GitHub's CLI, `gh`, was not found: install it to open a draft PR, or write the file instead";
+/// Why Open a draft PR is muted when `origin` is not on GitHub (#1092, Q29).
+const NOT_GITHUB: &str = "This repository's `origin` is not on GitHub, so plotkeeper cannot open a PR for it: write the file instead";
 /// Why Open a draft PR is muted when `gh auth status` fails.
 const GH_LOGGED_OUT: &str =
     "`gh` is not logged in: run `gh auth login` to open a draft PR, or write the file instead";
@@ -69,6 +71,19 @@ pub struct Config {
     pub store: PathBuf,
     /// `gh`, for Open a draft PR and following it; none: found as the login shell finds it.
     pub gh: Option<PathBuf>,
+    /// `plotkeeper install`'s own record (`<data>/install`), the one file Finish reads to tell whether Claude Code is wired.
+    pub install: PathBuf,
+}
+
+impl Config {
+    /// The Map drafts' places in plotkeeper's data folder `data`, `gh` found as the login shell finds it.
+    pub fn in_data(data: &Path) -> Config {
+        Config {
+            store: data.join("first-map"),
+            gh: None,
+            install: crate::install::record_folder(data),
+        }
+    }
 }
 
 /// Where a group stands.
@@ -255,8 +270,8 @@ pub struct MapDraftView {
     pub ready: bool,
     /// Where Accept writes the map: `system-map.json` at the main checkout's root.
     pub path: String,
-    /// Why Open a draft PR is muted once Accept unlocks: `gh` is missing or not logged in. None while Accept is locked, or when it is
-    /// not muted.
+    /// Why Open a draft PR is muted once Accept unlocks: `gh` is missing or not logged in, or `origin` is not on GitHub. None while
+    /// Accept is locked, or when it is not muted.
     pub pr_muted: Option<String>,
     /// What the draft's runs cost together, writers, reviewers, redrafts and retries, found by the draft's id on their records once
     /// they are dismissed; none while none recorded a cost.
@@ -366,11 +381,14 @@ impl MapDrafts {
     }
 
     /// Why Open a draft PR is muted for `project` (#753, story 27): a `system-map.json` in the main checkout, which the read order puts
-    /// before plotkeeper's copy, so the map would not show from that copy (`checkout_file`); `gh` is not found; or `gh auth status`
-    /// fails. None when none of them is so.
+    /// before plotkeeper's copy, so the map would not show from that copy (`checkout_file`); `origin` is not on GitHub (#1098); `gh`
+    /// is not found; or `gh auth status` fails. None when none of them is so.
     pub fn pr_muted(&self, project: &str) -> Option<String> {
         if let Some(why) = checkout_file(project) {
             return Some(why);
+        }
+        if !crate::map_setup::on_github(Path::new(project)) {
+            return Some(NOT_GITHUB.into());
         }
         let passed = || {
             self.gh_passed
@@ -397,6 +415,13 @@ impl MapDrafts {
                 "`gh auth status` {e}: try again, or write the file instead"
             )),
         }
+    }
+
+    /// Finish's setup boxes for `project`'s main checkout (#1098): the agent file and whether its line is there, the CI workflow
+    /// when `origin` is on GitHub, and what each writes.
+    pub fn setup(&self, project: &str) -> Result<crate::map_setup::Setup, String> {
+        let main = studio_workbench::main_checkout(Path::new(project))?;
+        crate::map_setup::setup(Path::new(&main), &self.config.install)
     }
 
     fn read(&self, main: &str) -> Option<Draft> {
@@ -1053,10 +1078,15 @@ impl MapDrafts {
     }
 
     /// Accept's Write `system-map.json` to `<path>` (#753, "Accepting"): the accepted map ([`accepted_map`]) is written to the main
-    /// checkout's root, uncommitted, and the Map draft deleted. Refused, writing nothing, until every group is done, when the
+    /// checkout's root, uncommitted, with the setup files `setup` ticks (#1098, `map_setup`), and the Map draft deleted. Refused, writing nothing, until every group is done, when the
     /// repository has a map, or when the map fails `check`. A file at the path that does not read is replaced only when `replace`
     /// is the `seen` of the question about it, and still holds what was asked about; a symbolic link there is never written.
-    pub fn accept(&self, project: &str, replace: Option<&str>) -> Result<Accepted, String> {
+    pub fn accept(
+        &self,
+        project: &str,
+        replace: Option<&str>,
+        setup: crate::map_setup::Ticked,
+    ) -> Result<Accepted, String> {
         let main = studio_workbench::main_checkout(Path::new(project))?;
         let root = Path::new(&main);
         let guard = self.lock();
@@ -1073,25 +1103,34 @@ impl MapDrafts {
         ) {
             return Err(HAS_MAP.into());
         }
-        let map = accepted_map(root, &view.map)?;
+        let planned = crate::map_setup::planned(root, &self.config.install, setup)?;
+        let map = accepted_map(root, &view.map, &planned)?;
         let accepted = write_checkout(&root.join(system_map::MAP_FILE), &map, replace)?;
         if matches!(accepted, Accepted::Replace { .. }) {
             return Ok(accepted);
         }
+        // The map, written, names them in `ignored`: a file left unwritten fails the checkout's check, which says so.
+        let wrote = crate::map_setup::write(root, &planned);
         if let Err(e) = fs::remove_file(self.file(&main)) {
             // The map is written, and shows from the checkout; a draft left behind only blocks a new one.
             log::warn!("first map: the accepted Map draft of {main} was not deleted: {e}");
         }
         drop(guard);
         self.changed.tell(&main);
+        wrote.map_err(|e| format!("The map is written, but a setup file is not: {e}"))?;
         Ok(accepted)
     }
 
     /// Accept's Open a draft PR (#753, "Open a draft PR"): the accepted map goes to the default branch's remote on a new branch
-    /// `first-map/<id>`, from a temporary worktree in the data folder, and a draft PR is opened for it; nothing is written to the
-    /// checkout. The map is kept as the pending file, with the PR's number and branch, which the Map view shows until the PR merges,
-    /// and the Map draft is deleted. Refused, pushing nothing, as Write is, and when `gh` is missing or not logged in.
-    pub fn open_pr(&self, project: &str) -> Result<OpenedPr, String> {
+    /// `first-map/<id>`, from a temporary worktree in the data folder, with the setup files `setup` ticks (#1098), and a draft PR is
+    /// opened for it; nothing is written to the checkout. The map is kept as the pending file, with the PR's number and branch, which
+    /// the Map view shows until the PR merges, and the Map draft is deleted. Refused, pushing nothing, as Write is, and when it is
+    /// muted ([`MapDrafts::pr_muted`]).
+    pub fn open_pr(
+        &self,
+        project: &str,
+        setup: crate::map_setup::Ticked,
+    ) -> Result<OpenedPr, String> {
         let main = studio_workbench::main_checkout(Path::new(project))?;
         let root = Path::new(&main);
         let _one = self.opening.lock().unwrap_or_else(PoisonError::into_inner);
@@ -1115,7 +1154,7 @@ impl MapDrafts {
             return Err(why);
         }
         let earlier = self.read(&main).and_then(|draft| draft.opening);
-        let (opened, pending) = self.open_draft(root, &view.map, earlier, |opening| {
+        let (opened, pending) = self.open_draft(root, &view.map, setup, earlier, |opening| {
             let _guard = self.lock();
             let mut draft = self.read(&main).ok_or("The Map draft is gone")?;
             draft.opening = Some(opening.clone());
@@ -1140,6 +1179,7 @@ impl MapDrafts {
         &self,
         root: &Path,
         map: &str,
+        setup: crate::map_setup::Ticked,
         earlier: Option<Opening>,
         note: impl FnOnce(&Opening) -> Result<(), String>,
     ) -> Result<(OpenedPr, PendingFile), String> {
@@ -1196,10 +1236,15 @@ impl MapDrafts {
                 body: &body,
             },
             |work, _| {
-                let text = accepted_map(work, map)?;
+                // The setup files as the default branch has them, the ones the boxes ticked write.
+                let planned = crate::map_setup::planned(work, &self.config.install, setup)?;
+                let text = accepted_map(work, map, &planned)?;
+                crate::map_setup::write(work, &planned)?;
                 fs::write(work.join(system_map::MAP_FILE), &text)
                     .map_err(|e| format!("system-map.json could not be written: {e}"))?;
-                crate::map::git(work, &["add", system_map::MAP_FILE])?;
+                let mut added = vec!["add", "--", system_map::MAP_FILE];
+                added.extend(planned.iter().map(|one| one.file.as_str()));
+                crate::map::git(work, &added)?;
                 note(&Opening {
                     branch: branch.clone(),
                     map: text.clone(),
@@ -1358,6 +1403,7 @@ impl MapDrafts {
         let (opened, pending) = self.open_draft(
             Path::new(&main),
             &found.map,
+            crate::map_setup::Ticked::default(),
             found.opening.clone(),
             |opening| {
                 let _guard = self.lock();
@@ -1808,15 +1854,28 @@ fn map_with(skeleton: &str, text: &BTreeMap<String, PartText>) -> String {
 }
 
 /// The map Accept writes from the Map draft's `map` (#753, "The map written"): its parts with their latest text and edits, the edges
-/// `check_text` computes on it as `import` links with no reason, `laws: []` and `flows: []`, as `check` must pass it in `root`;
-/// else the check's problems, the first three and how many more.
-fn accepted_map(root: &Path, map: &str) -> Result<String, String> {
+/// `check_text` computes on it as `import` links with no reason, `laws: []` and `flows: []`, and each of the setup files `setup`
+/// is about to write in its `ignored` (#1098), as `check` must pass it in `root` over the checkout's files and those; else the
+/// check's problems, the first three and how many more.
+fn accepted_map(
+    root: &Path,
+    map: &str,
+    setup: &[crate::map_setup::Planned],
+) -> Result<String, String> {
     let mut map: Value =
         serde_json::from_str(map).map_err(|e| format!("The Map draft does not read: {e}"))?;
     map["links"] = Value::Array(Vec::new());
     map["laws"] = Value::Array(Vec::new());
     map["flows"] = Value::Array(Vec::new());
-    let files = system_map::tracked_files(root)?;
+    let mut ignored = ignored_of(&map);
+    let mut files = crate::map::checkout_files(root)?;
+    for planned in setup {
+        if !ignored.contains(&planned.file) {
+            ignored.push(planned.file.clone());
+        }
+        files.push(planned.file.clone());
+    }
+    map["ignored"] = ignored.into();
     let report = system_map::check_text(root, files.clone(), &map.to_string());
     map["links"] = crate::map_scan::import_links(&report, &map);
     let text = serde_json::to_string_pretty(&Ordered(&map)).map_err(|e| e.to_string())? + "\n";

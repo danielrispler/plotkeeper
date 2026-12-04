@@ -209,8 +209,15 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
         "map_draft_accept" => res(app.drafts.accept(
             &arg::<String>(a, "project")?,
             arg::<Option<String>>(a, "replace")?.as_deref(),
+            arg::<Option<crate::map_setup::Ticked>>(a, "setup")?.unwrap_or_default(),
         )),
-        "map_draft_pr" => res(app.drafts.open_pr(&arg::<String>(a, "project")?)),
+        "map_draft_pr" => res(app.drafts.open_pr(
+            &arg::<String>(a, "project")?,
+            arg::<Option<crate::map_setup::Ticked>>(a, "setup")?.unwrap_or_default(),
+        )),
+        "map_setup" => res(app.drafts.setup(&arg::<String>(a, "project")?)),
+        "map_git" => res(crate::map_setup::git_state(&arg::<String>(a, "project")?)),
+        "map_git_commit" => res(crate::map_setup::commit(&arg::<String>(a, "project")?)),
         "map_pending_write" => res(app.drafts.pending_write(
             &arg::<String>(a, "project")?,
             arg::<Option<String>>(a, "replace")?.as_deref(),
