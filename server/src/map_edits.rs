@@ -53,11 +53,14 @@ struct Stored {
     checkout: Vec<Step>,
 }
 
-/// One edit of the checkout's `system-map.json`: the file's text before it and after it.
+/// One edit of the checkout's `system-map.json`: the file's text before it and after it, and the parts whose drift mark it set, which
+/// its Undo takes back.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Step {
     before: String,
     after: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    marked: Vec<String>,
 }
 
 /// The pending edits over the default branch's map.
@@ -78,6 +81,9 @@ struct Pending {
     /// The Open a PR that pushed and stopped short, so a press again finds its PR or reuses its branch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     opening: Option<crate::map_draft::Opening>,
+    /// The parts whose drift mark the edits set, which an Undo or Discard takes back once no edit left makes or reshapes them.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    marked: BTreeSet<String>,
 }
 
 /// The draft PR proposing the pending edits.
@@ -278,9 +284,11 @@ pub fn map_edit(project: String, edit: Edit) -> Result<Edited, String> {
             }
             studio_workbench::write_atomic(&path, made.map.as_bytes())
                 .map_err(|e| format!("system-map.json could not be written: {e}"))?;
+            let marked = mark_drifted(&main, &made.created, &made.reshaped);
             stored.checkout.push(Step {
                 before,
                 after: made.map.clone(),
+                marked,
             });
             let extra = stored.checkout.len().saturating_sub(UNDO_STEPS);
             stored.checkout.drain(..extra);
@@ -288,7 +296,6 @@ pub fn map_edit(project: String, edit: Edit) -> Result<Edited, String> {
             if let Err(why) = write_stored(&file, &stored) {
                 log::warn!("map edits: {why}");
             }
-            mark_drifted(&main, &made.created, &made.reshaped);
             Ok(Edited {
                 map: made.map,
                 from: ReadFrom::Checkout,
@@ -309,6 +316,7 @@ pub fn map_edit(project: String, edit: Edit) -> Result<Edited, String> {
                 notes: Vec::new(),
                 pr: None,
                 opening: None,
+                marked: BTreeSet::new(),
             });
             catch_up(root, &mut pending, &commit, &committed)?;
             let over = if pending.edits.is_empty() {
@@ -323,9 +331,11 @@ pub fn map_edit(project: String, edit: Edit) -> Result<Edited, String> {
             pending.edits.push(edit);
             pending.map = made.map.clone();
             let count = pending.edits.len();
+            pending
+                .marked
+                .extend(mark_drifted(&main, &made.created, &made.reshaped));
             stored.pending = Some(pending);
             write_stored(&file, &stored)?;
-            mark_drifted(&main, &made.created, &made.reshaped);
             Ok(Edited {
                 map: made.map,
                 from: ReadFrom::DefaultBranch,
@@ -337,10 +347,20 @@ pub fn map_edit(project: String, edit: Edit) -> Result<Edited, String> {
     }
 }
 
-/// Marks the parts an edit `created` or `reshaped` drifted (`map_drift.rs`); the edit is made, so a mark left unsaved is logged.
-fn mark_drifted(main: &str, created: &[String], reshaped: &[String]) {
+/// Marks the parts an edit `created` or `reshaped` drifted (`map_drift.rs`): the ones it marked anew. The edit is made, so a mark left
+/// unsaved is logged.
+fn mark_drifted(main: &str, created: &[String], reshaped: &[String]) -> Vec<String> {
     let parts: Vec<String> = created.iter().chain(reshaped).cloned().collect();
-    if let Err(why) = crate::map_drift::mark_edited(main, &parts) {
+    crate::map_drift::mark_edited(main, &parts).unwrap_or_else(|why| {
+        log::warn!("map edits: {why}");
+        Vec::new()
+    })
+}
+
+/// Takes back the drift marks of `parts`, whose edit is undone or discarded; the edit is gone, so a mark left behind is logged.
+fn unmark_drifted<'a>(main: &str, parts: impl IntoIterator<Item = &'a String>) {
+    let parts: Vec<String> = parts.into_iter().cloned().collect();
+    if let Err(why) = crate::map_drift::unmark_edited(main, &parts) {
         log::warn!("map edits: {why}");
     }
 }
@@ -378,6 +398,7 @@ pub fn map_edits_undo(project: String) -> Result<Edited, String> {
             if let Err(why) = write_stored(&file, &stored) {
                 log::warn!("map edits: {why}");
             }
+            unmark_drifted(&main, &step.marked);
             Ok(Edited {
                 map: step.before,
                 from: ReadFrom::Checkout,
@@ -398,6 +419,8 @@ pub fn map_edits_undo(project: String) -> Result<Edited, String> {
                 return Err("There is no map edit to undo".into());
             }
             let committed = committed_at(root, &pending.base)?;
+            // The parts an edit left still makes or reshapes keep their marks; the others' go.
+            let mut touched = BTreeSet::new();
             let map = if pending.edits.is_empty() {
                 committed
             } else {
@@ -406,12 +429,18 @@ pub fn map_edits_undo(project: String) -> Result<Edited, String> {
                     .notes
                     .extend(made.dropped.iter().map(|(edit, why)| note(edit, why)));
                 pending.edits = made.kept;
+                touched.extend(made.created.into_iter().chain(made.reshaped));
                 made.map
             };
+            let (kept, gone): (BTreeSet<String>, BTreeSet<String>) = (pending.marked.iter())
+                .cloned()
+                .partition(|part| touched.contains(part));
+            pending.marked = kept;
             pending.map = map.clone();
             let count = pending.edits.len();
             stored.pending = (count > 0 || !pending.notes.is_empty()).then_some(pending);
             write_stored(&file, &stored)?;
+            unmark_drifted(&main, &gone);
             Ok(Edited {
                 map,
                 from: ReadFrom::DefaultBranch,
@@ -488,11 +517,10 @@ pub fn map_edits_discard(project: String) -> Result<(), String> {
     let file = edits_file(&main).ok_or("no home folder")?;
     let _guard = lock();
     let mut stored = read_stored(&file);
-    stored
-        .pending
-        .take()
-        .ok_or("There are no pending map edits")?;
-    write_stored(&file, &stored)
+    let pending = (stored.pending.take()).ok_or("There are no pending map edits")?;
+    write_stored(&file, &stored)?;
+    unmark_drifted(&main, &pending.marked);
+    Ok(())
 }
 
 /// `map_edits_write`: Write to checkout: the map `project`'s pending edits make is written to `system-map.json` in the main checkout,

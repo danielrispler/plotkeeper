@@ -341,9 +341,15 @@ fn a_part_is_drifted_when_its_files_changed_after_its_text_was_written_or_checke
         );
         assert_eq!(edited.unwrap()["reshaped"], json!(["b"]));
     };
+    let undo = |bench: &Bench| drop(bench.call("map_edits_undo", json!({})).unwrap());
+    // The map taken off the default branch and kept in the checkout only, where its parts drift only by an edit.
+    let checkout_only = |bench: &Bench| {
+        git(&bench.main, &["rm", "-q", "--cached", "system-map.json"]);
+        git(&bench.main, &["commit", "-qm", "map off the branch"]);
+    };
     // A case: its name, what happens after the map's commit, and the drifted parts.
     type Case<'a> = (&'a str, &'a dyn Fn(&Bench), &'a [&'a str]);
-    let cases: [Case; 11] = [
+    let cases: [Case; 17] = [
         ("an untouched map", &|_| {}, &[]),
         (
             "a file changed after the text's commit",
@@ -407,6 +413,64 @@ fn a_part_is_drifted_when_its_files_changed_after_its_text_was_written_or_checke
         ),
         ("a light edit made a part", &|b| made(b), &["plugins"]),
         ("a light edit reshaped a part", &|b| reshaped(b), &["b"]),
+        // Undoing or discarding the edit takes back the mark it added, unless another edit or a change still drifts the part.
+        (
+            "a light edit undone",
+            &|b| {
+                reshaped(b);
+                undo(b);
+            },
+            &[],
+        ),
+        (
+            "a light edit discarded",
+            &|b| {
+                made(b);
+                reshaped(b);
+                b.call("map_edits_discard", json!({})).unwrap();
+            },
+            &[],
+        ),
+        (
+            "the later of two edits of a part undone",
+            &|b| {
+                reshaped(b);
+                write(&b.main, "d/w.ts", "export const w = 1;\n");
+                let edited = b.call(
+                    "map_edit",
+                    json!({ "edit": { "kind": "home", "files": ["d/w.ts"], "part": "b" } }),
+                );
+                assert_eq!(edited.unwrap()["reshaped"], json!(["b"]));
+                undo(b);
+            },
+            &["b"],
+        ),
+        (
+            "a light edit undone on a part whose file changed",
+            &|b| {
+                b.commit("b/y.ts", "export const y = 2;\n");
+                reshaped(b);
+                undo(b);
+            },
+            &["b"],
+        ),
+        (
+            "a checkout map's light edit",
+            &|b| {
+                checkout_only(b);
+                reshaped(b);
+            },
+            &["b"],
+        ),
+        (
+            "a checkout map's light edit undone",
+            &|b| {
+                checkout_only(b);
+                reshaped(b);
+                undo(b);
+            },
+            &[],
+        ),
         // The check reads the shown map's text over the default branch's code, so it can pass an edited part.
         (
             "a light edit, then a pass",
