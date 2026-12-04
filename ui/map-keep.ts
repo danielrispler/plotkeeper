@@ -1,26 +1,12 @@
 // The Keep it current card (#753, "Keep it current"; ticket #766): from a quiet button in the map's head while a map is drawn, and after a
 // closed draft PR's way forward, two snippets to copy so the person's agents and CI keep the map true: a line for AGENTS.md or CLAUDE.md, and
-// a GitHub Actions job. Finish's setup box writes the same two on the person's opt-in (`map-finish.ts`, #1101, showing the server's text);
-// the card stays for copying them by hand. `map.ts` hands the head's box and button here on each draw.
+// a GitHub Actions job, offered with a GitHub `origin`. Their texts are the server's, the same Previews Finish's setup box shows (`map_setup`,
+// `map-finish.ts`, #1101), which writes them on the person's opt-in; the card stays for copying them by hand. `map.ts` hands the head's box
+// and button here on each draw.
 
 import { copyButton } from "./copy-button.js";
 import { hint, pressable, text } from "./dom.js";
-
-/** The line for `AGENTS.md` or `CLAUDE.md`. */
-export const agentsLine = "When you change files, update `system-map.json` and run `npx -y plotkeeper map check` until it passes.";
-
-/** A GitHub Actions workflow whose one job runs the check; the checker prints its own problems and exits 1 on a failure. */
-export const actionsStep = `name: Map check
-on: [pull_request]
-jobs:
-  map:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-      - run: npx -y plotkeeper map check`;
+import { setupFound } from "./map-finish.js";
 
 // The project whose card is open: Accept's (`askKeep`) or the head button's. One project's at a time; a card is shut by its project's change.
 let open: string | null = null;
@@ -60,9 +46,15 @@ export function drawKeep(box: HTMLElement, button: HTMLElement, project: string 
     delete box.dataset.key;
     return;
   }
+  // The server's texts, asked once per project: the card draws again when they come.
+  const { found, why } = setupFound(project, () => {
+    delete box.dataset.key;
+    drawKeep(box, button, project, drawn);
+  });
   // A draw with the card as it is leaves it alone, so a selection in a snippet survives.
-  if (box.dataset.key === project) return;
-  box.dataset.key = project;
+  const key = `${project} ${found === "asking" ? "asking" : found === null ? "failed" : "found"}`;
+  if (box.dataset.key === key) return;
+  box.dataset.key = key;
   const close = pressable(text("button", "Close", "btn quiet small"), null, () => {
     open = null;
     drawKeep(box, button, project, drawn);
@@ -70,10 +62,14 @@ export function drawKeep(box: HTMLElement, button: HTMLElement, project: string 
   hint(close, "Close this card; the Keep it current button in the map's head opens it again");
   const head = text("div", "", "map-keep-head");
   head.append(text("h2", "Keep it current", "map-keep-heading"), close);
-  box.replaceChildren(
-    head,
-    snippet("For your agents", "Add this line to AGENTS.md or CLAUDE.md:", agentsLine, "the agent line"),
-    snippet("For CI", "Save this as a workflow under .github/workflows/, for GitHub Actions:", actionsStep, "the Actions workflow"),
-    text("p", note, "map-keep-note"),
-  );
+  const snippets =
+    found === "asking"
+      ? [text("p", "Reading what to add…", "map-keep-words")]
+      : found === null
+        ? [text("p", `The snippets could not be read: ${why ?? "no reason was given"}.`, "map-scan-why")]
+        : [
+            snippet("For your agents", "Add this line to AGENTS.md or CLAUDE.md:", found.agent.preview, "the agent line"),
+            ...(found.ci ? [snippet("For CI", "Save this as a workflow under .github/workflows/, for GitHub Actions:", found.ci.preview, "the Actions workflow")] : []),
+          ];
+  box.replaceChildren(head, ...snippets, text("p", note, "map-keep-note"));
 }

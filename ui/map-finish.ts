@@ -41,6 +41,15 @@ function setupOf(project: string, redraw: () => void): Setup {
   return setup;
 }
 
+/**
+ * What the server says the setup boxes write for `project` (`map_setup`): asked the first time it is wanted, "asking" until it answers, and
+ * null, with why, when it failed. `redraw` draws again once it answers. The Keep it current card shows the same texts.
+ */
+export function setupFound(project: string, redraw: () => void): { found: MapSetup | "asking" | null; why: string | null } {
+  const setup = setupOf(project, redraw);
+  return { found: setup.found, why: setup.why };
+}
+
 // The boxes ticked for `project`, as Save in my checkout and Open a draft PR send them: a box not offered (no CI with no GitHub `origin`, or none while the server has not answered) is not ticked.
 function tickedOf(project: string): MapSetupTicked {
   const setup = setups.get(project);

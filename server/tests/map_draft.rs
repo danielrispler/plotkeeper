@@ -2351,8 +2351,8 @@ fn a_map_whose_pr_is_still_open_is_not_written_reopened_or_discarded() {
     assert!(!bench.map_file().exists());
 }
 
-/// The Keep it current card's line, which Finish's agent box appends (`agentsLine` in `ui/map-keep.ts`).
-const AGENT_LINE: &str = "When you change files, update `system-map.json` and run `npx -y plotkeeper map check` until it passes.";
+/// The line Finish's agent box appends, which the Keep it current card shows.
+use studio_server::map_setup::AGENT_LINE;
 
 /// A GitHub address for `origin`, which git fetches and pushes through to the test's own bare `origin`.
 const GITHUB: &str = "https://github.com/someone/app.git";
@@ -2500,19 +2500,8 @@ impl Bench {
     }
 }
 
-/// The CI workflow Finish's CI box writes (`actionsStep` in `ui/map-keep.ts`).
-const WORKFLOW: &str = "name: Map check
-on: [pull_request]
-jobs:
-  map:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-      - run: npx -y plotkeeper map check
-";
+/// The CI workflow Finish's CI box writes, which the Keep it current card shows.
+use studio_server::map_setup::CI_WORKFLOW as WORKFLOW;
 
 #[test]
 fn accept_writes_the_ticked_setup_files_into_ignored_once_and_never_over_a_workflow_and_the_map_passes_the_checkout_check()

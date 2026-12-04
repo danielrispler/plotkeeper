@@ -1,7 +1,7 @@
 //! First map's Finish and Commit map, on the server (spec #1092, "Finish" and "After writing"; ticket #1098).
 //!
-//! - **Setup targets.** Finish's two boxes write, on the person's opt-in, the Keep it current card's agent line and its CI
-//!   workflow (`ui/map-keep.ts`). The agent file is `CLAUDE.md` when Claude Code is wired, as `plotkeeper install`'s own record
+//! - **Setup targets.** Finish's two boxes write, on the person's opt-in, the agent line and the CI workflow, which the Keep it
+//!   current card shows from the same preview (`ui/map-keep.ts`). The agent file is `CLAUDE.md` when Claude Code is wired, as `plotkeeper install`'s own record
 //!   in the data folder says, never Claude Code's settings (AGENTS.md, Hard rules), or when `CLAUDE.md` exists; else
 //!   `AGENTS.md` when it exists; else `CLAUDE.md`, created. The line is appended only when the file has none. The workflow
 //!   goes to [`CI_FILE`], offered only when `origin` is on GitHub, and never over a file there.
@@ -17,13 +17,14 @@ use studio_workbench::run::{self, run_until};
 /// The longest Commit map's commit may take, the repository's hooks included.
 const HOOKS_LIMIT: Duration = Duration::from_secs(300);
 
-/// The Keep it current card's line for `AGENTS.md` or `CLAUDE.md` (`agentsLine` in `ui/map-keep.ts`).
+/// The line for `AGENTS.md` or `CLAUDE.md`: what the agent box appends, and what the Keep it current card shows (`ui/map-keep.ts`, by
+/// `map_setup`'s preview).
 pub const AGENT_LINE: &str = "When you change files, update `system-map.json` and run `npx -y plotkeeper map check` until it passes.";
 
 /// Where the CI box writes its workflow.
 pub const CI_FILE: &str = ".github/workflows/map-check.yml";
 
-/// The Keep it current card's workflow (`actionsStep` in `ui/map-keep.ts`): one job that runs the check.
+/// The CI workflow, one job that runs the check: what the CI box writes, and what the Keep it current card shows.
 pub const CI_WORKFLOW: &str = "name: Map check
 on: [pull_request]
 jobs:
