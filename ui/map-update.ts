@@ -213,19 +213,7 @@ function estimateNodes(state: MapState, now: Update): HTMLElement[] {
   });
   go.dataset.key = "update start";
   availability(go, "Run the writers and the still-true check now; this spends your Claude Code plan. Nothing is written to the map until you keep it", now.busy ? "The press on its way is not done" : leftover);
-  if (leftover) {
-    // The page shows no First map draft once a map is there, so its Discard is offered here: Update map waits on it.
-    const why = text("p", "A First map draft from before this map is still kept, so Update map cannot start. Discard it to go on; the map is not changed.", "map-scan-sub");
-    why.id = "update-leftover-why";
-    why.dataset.key = "update leftover";
-    const discard = pressable(text("button", now.busy === "leftover" ? "Discarding…" : "Discard the old draft", "btn small primary"), null, () => {
-      if (!isUnavailable(discard)) void discardLeftover(state.project);
-    });
-    discard.dataset.key = "update leftover discard";
-    discard.setAttribute("aria-describedby", why.id);
-    availability(discard, "Delete the First map draft left from before this map", now.busy ? "The press on its way is not done" : null);
-    shown.push(why, actionsOf(discard, go, closeAction("Not now")));
-  } else shown.push(actionsOf(go, closeAction("Not now")));
+  shown.push(...(leftover ? leftoverNodes(state.project, now, go) : [actionsOf(go, closeAction("Not now"))]));
   if (now.note) shown.push(failedNote(now.note));
   return shown;
 }
@@ -241,6 +229,21 @@ function failedNote(note: string): HTMLElement {
   why.dataset.key = "update why";
   why.setAttribute("role", "status");
   return why;
+}
+
+// A First map draft left from before the map holds Update map: why, and its Discard beside the muted Start. The page shows no First map draft
+// once a map is there, so its Discard is offered here.
+function leftoverNodes(project: string, now: Update, go: HTMLElement): HTMLElement[] {
+  const why = text("p", "A First map draft from before this map is still kept, so Update map cannot start. Discard it to go on; the map is not changed.", "map-scan-sub");
+  why.id = "update-leftover-why";
+  why.dataset.key = "update leftover";
+  const discard = pressable(text("button", now.busy === "leftover" ? "Discarding…" : "Discard the old draft", "btn small primary"), null, () => {
+    if (!isUnavailable(discard)) void discardLeftover(project);
+  });
+  discard.dataset.key = "update leftover discard";
+  discard.setAttribute("aria-describedby", why.id);
+  availability(discard, "Delete the First map draft left from before this map", now.busy ? "The press on its way is not done" : null);
+  return [why, actionsOf(discard, go, closeAction("Not now"))];
 }
 
 // Discard of a First map draft left from before the map, after a yes; then what the run would cover is read again.

@@ -138,6 +138,16 @@ function notesOf(edits: PendingEdits, why: string | null): HTMLElement[] {
   return [...notes, refused];
 }
 
+// Commit map for the file Write to checkout wrote: `run` commits it unless the button is muted by `waiting`.
+function commitButton(busy: boolean, waiting: string | null, run: () => void): HTMLElement {
+  const commit = pressable(text("button", busy ? "Committing…" : "Commit map", "btn small primary"), null, () => {
+    if (!isUnavailable(commit)) run();
+  });
+  commit.dataset.key = "edits commit";
+  availability(commit, "Commit the system-map.json written in your checkout, and the setup files plotkeeper wrote, with your git identity. Nothing is pushed, and your other changes stay as they are.", waiting);
+  return commit;
+}
+
 // What the bar's press is doing, and why the last one did not go through; the bar is patched, so its listeners read this module's state.
 type Press = { project: string; busy: "pr" | "write" | "discard" | "commit" | null; note: string | null };
 let press: Press | null = null;
@@ -188,11 +198,7 @@ export function drawEdits(box: HTMLElement, state: MapState | null, done: (proje
   });
   write.dataset.key = "edits write";
   availability(write, "Write system-map.json into your checkout, uncommitted; these edits stay shown here until the default branch holds them", waiting);
-  const commit = pressable(text("button", busy === "commit" ? "Committing…" : "Commit map", "btn small primary"), null, () => {
-    if (!isUnavailable(commit)) go("commit", () => invoke("map_git_commit", { project }));
-  });
-  commit.dataset.key = "edits commit";
-  availability(commit, "Commit the system-map.json written in your checkout, and the setup files plotkeeper wrote, with your git identity. Nothing is pushed, and your other changes stay as they are.", waiting);
+  const commit = commitButton(busy === "commit", waiting, () => go("commit", () => invoke("map_git_commit", { project })));
   const discard = pressable(text("button", "Discard", "btn small"), null, async () => {
     if (isUnavailable(discard)) return;
     const kept = edits.written ? " The system-map.json written in your checkout stays as it is." : "";
