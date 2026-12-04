@@ -830,3 +830,37 @@ fn turn_ends_in_quick_succession_never_overlap_their_checks_and_the_last_one_is_
     // A check that lists the same files again changes nothing.
     assert!(!checks.run("a", || (Some("head 2".into()), Ok(vec!["2.ts".into()]))));
 }
+
+#[test]
+fn a_turn_end_that_comes_as_a_check_finishes_is_listed_by_that_check_or_its_own() {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    let checks = FreeChecks::default();
+    let version = AtomicUsize::new(0);
+    // Each round, a turn end comes the moment the running check's list is back: it lands before, inside or after the check's end.
+    for round in 0..2000 {
+        let listed = AtomicBool::new(false);
+        let list = |done: bool| {
+            let files = vec![format!("{}.ts", version.load(Ordering::SeqCst))];
+            if done {
+                listed.store(true, Ordering::SeqCst);
+            }
+            (None, Ok(files))
+        };
+        std::thread::scope(|scope| {
+            scope.spawn(|| checks.run("a", || list(true)));
+            scope.spawn(|| {
+                while !listed.load(Ordering::SeqCst) {
+                    std::hint::spin_loop();
+                }
+                version.fetch_add(1, Ordering::SeqCst);
+                checks.run("a", || list(false));
+            });
+        });
+        let now = version.load(Ordering::SeqCst);
+        assert_eq!(
+            checks.files("a"),
+            Some(vec![format!("{now}.ts")]),
+            "round {round}: the last turn end was dropped"
+        );
+    }
+}

@@ -1157,7 +1157,8 @@ struct Checked {
     drift: crate::map_drift::Cache,
 }
 
-/// Marks the free check of its checkout as no longer running when dropped.
+/// Marks the free check of its checkout as no longer running when dropped, for a `list` that panics; a check that ends clears it
+/// itself, in the same lock as its last look for a trigger, and forgets this.
 struct CheckRunning<'a>(&'a FreeChecks, &'a str);
 
 impl Drop for CheckRunning<'_> {
@@ -1197,7 +1198,7 @@ impl FreeChecks {
             return false;
         }
         // The lock is not held while git runs, so a second trigger meets `running`; the guard clears it even if `list` panics.
-        let _running = CheckRunning(self, main);
+        let guard = CheckRunning(self, main);
         let mut changed = false;
         loop {
             let (head, listed) = list();
@@ -1210,9 +1211,14 @@ impl FreeChecks {
                     Err(why) => log::warn!("map: the free check of {main} failed: {why}"),
                 }
                 slot.head = head;
-                std::mem::take(&mut slot.again)
+                let again = std::mem::take(&mut slot.again);
+                // Cleared under the same lock as the look, so a trigger after it starts a check of its own rather than set `again`
+                // for a check that has stopped looking.
+                slot.running = again;
+                again
             });
             if !again {
+                std::mem::forget(guard);
                 return changed;
             }
         }
