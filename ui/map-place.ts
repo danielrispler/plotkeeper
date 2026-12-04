@@ -70,6 +70,33 @@ export function drawNewFiles(chip: HTMLElement, panel: HTMLElement, state: MapSt
   patch(panel, panelNodes(loaded, rows));
 }
 
+// A folder's row: its name, file count and reason (or "Your choice"), and its labelled picker, sent as soon as it changes.
+function rowNode(row: PlacedRow, i: number, parts: { id: string; name: string }[], busy: boolean): HTMLElement {
+  const node = text("div", "", "map-scan-row");
+  node.dataset.key = `place ${row.folder}`;
+  const what = text("div", "", "map-scan-what");
+  const label = row.folder ? row.folder.slice(0, -1) : "Root files";
+  const name = text("code", label, "map-scan-name");
+  name.setAttribute("translate", "no");
+  what.append(name, text("span", counted(row.files.length, "file", "files"), "map-scan-count"), text("p", row.choice === row.place ? row.reason : "Your choice", "map-scan-sub"));
+  const pick = text("select", "", "field map-scan-placed-pick");
+  pick.id = `map-place-pick-${i}`;
+  pick.name = "place";
+  pick.dataset.folder = row.folder;
+  pick.disabled = busy;
+  const option = (words: string, value: string) => Object.assign(text("option", words), { value, defaultSelected: value === row.choice });
+  pick.append(option("Off the map", "off"), option("Its own part", "new"), ...parts.map((part) => option(`Into ${part.name}`, part.id)));
+  pick.addEventListener("change", () => {
+    if (!placing) return;
+    placing.choices = { ...placing.choices, [pick.dataset.folder ?? ""]: pick.value };
+    redraw();
+  });
+  const named = text("label", `Where ${label} goes`, "visually-hidden");
+  named.htmlFor = pick.id;
+  node.append(what, named, pick);
+  return node;
+}
+
 // The panel: its line, a row a folder (its name, file count, reason and picker), then Place them, Not now and why the last Place stopped.
 function panelNodes(state: MapState, rows: PlacedRow[]): HTMLElement[] {
   const busy = placing?.busy ?? false;
@@ -79,33 +106,7 @@ function panelNodes(state: MapState, rows: PlacedRow[]): HTMLElement[] {
   line.dataset.key = "place line";
   const list = text("div", "", "map-place-rows");
   list.dataset.key = "place rows";
-  list.append(
-    ...rows.map((row, i) => {
-      const node = text("div", "", "map-scan-row");
-      node.dataset.key = `place ${row.folder}`;
-      const what = text("div", "", "map-scan-what");
-      const label = row.folder ? row.folder.slice(0, -1) : "Root files";
-      const name = text("code", label, "map-scan-name");
-      name.setAttribute("translate", "no");
-      what.append(name, text("span", counted(row.files.length, "file", "files"), "map-scan-count"), text("p", row.choice === row.place ? row.reason : "Your choice", "map-scan-sub"));
-      const pick = text("select", "", "field map-scan-placed-pick");
-      pick.id = `map-place-pick-${i}`;
-      pick.name = "place";
-      pick.dataset.folder = row.folder;
-      pick.disabled = busy;
-      const option = (words: string, value: string) => Object.assign(text("option", words), { value, defaultSelected: value === row.choice });
-      pick.append(option("Off the map", "off"), option("Its own part", "new"), ...parts.map((part) => option(`Into ${part.name}`, part.id)));
-      pick.addEventListener("change", () => {
-        if (!placing) return;
-        placing.choices = { ...placing.choices, [pick.dataset.folder ?? ""]: pick.value };
-        redraw();
-      });
-      const named = text("label", `Where ${label} goes`, "visually-hidden");
-      named.htmlFor = pick.id;
-      node.append(what, named, pick);
-      return node;
-    }),
-  );
+  list.append(...rows.map((row, i) => rowNode(row, i, parts, busy)));
   const go = pressable(text("button", busy ? "Placing…" : "Place them", "btn small primary"), null, () => {
     if (!isUnavailable(go)) placeThem();
   });
