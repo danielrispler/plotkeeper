@@ -33,6 +33,7 @@ import { copyButton } from "./copy-button.js";
 import { askKeep, drawKeep, startKeep } from "./map-keep.js";
 import { type DraftField, type DraftPlace, drawDraft, openingWords, replaceAsked } from "./map-draft.js";
 import { askGit, checkoutWords, drawCommit } from "./map-finish.js";
+import { drawNewFiles } from "./map-place.js";
 import { drawScan, type PlacedRow, placedRows, replayScan } from "./map-scan.js";
 import { recheckSeen } from "./seen.js";
 import { knownProjects, listedProjects, projectGone } from "./projects.js";
@@ -452,7 +453,7 @@ function fromWords(state: MapState): [string, string] | null {
 }
 
 // The head: where the map was read from, the ref for the default branch; the project's name is in the top bar (#386). Then a checkout map's
-// Commit map (#1101) and the check's problems (#753).
+// Commit map (#1101), the free check's chip with its Place rows (#1102) and the check's problems (#753).
 function drawHead(state: MapState | null) {
   const ref = element("map-ref");
   const from = state ? fromWords(state) : null;
@@ -464,6 +465,10 @@ function drawHead(state: MapState | null) {
     hint(ref, state?.note ?? "The branch this map was read from, as last fetched");
   }
   drawCommit(element("map-commit"), state, draw);
+  // The free check's chip and Place (#1102), while the map shows now; once Place them is done the map is read again.
+  drawNewFiles(element("map-new-files"), element("map-place"), state, !scrub && !timeline, (placed) => {
+    if (placed === project) load(placed, false).catch(failure("map"));
+  });
   drawProblems(state?.status === "loaded" ? state.problems : []);
   drawPending(state);
   // A folder in no git repository offers no run (#753).

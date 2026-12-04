@@ -564,6 +564,9 @@ export type MapState = {
   law_estimate?: Figure | null;
   // The pending edits drawn over a default-branch map (#1099, ADR 0005), whose map `source` then is; null when it has none.
   edits?: PendingEdits | null;
+  // The files the free check found that no part of the shown map owns (#1102), by folder, each placed by the scan's rule with its reason;
+  // empty before a check and for a map that cannot be edited; a past payload has none.
+  new_files?: Placement[];
 };
 /**
  * The pending edits over a default-branch map (`server/src/map_edits.rs`, #1099): how many there are, a note for each edit dropped because

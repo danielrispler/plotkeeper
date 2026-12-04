@@ -2851,6 +2851,68 @@ export const mapCommitChanges = (): Fixture =>
     frame("with uncommitted map changes");
     checkColours("with uncommitted map changes");
     log("base ok");`, { map_state: mapState({ from: "checkout" }), map_git: { in_head: true, changed: true, branch: "map-onboarding" } });
+// The free check's new files (#1102): the root's own file left off, and a folder of code made a new part.
+const newFiles = [
+  { folder: "", files: ["notes.txt"], place: "off" as const, reason: "Config files at the root", holds_parts: true, copy: false },
+  { folder: "relay/", files: ["relay/main.rs", "relay/net.rs"], place: "new" as const, reason: "Code no part holds, so its own part", holds_parts: false, copy: false },
+];
+/**
+ * The free check's chip and Place (#1092, stories 46-47; ticket #1102): a map with new files says "3 new files not on the map · Place" in its
+ * head, a closed disclosure; its press opens the rows, each with its reason and labelled picker, the focus on the first; a changed picker says
+ * "Your choice", and back on the rule's place its reason again.
+ */
+export const mapNewFiles = (): Fixture =>
+  mapBaseOf(`
+    ${commitHarness}
+    const chip = () => document.querySelector("#map-new-files button");
+    const place = document.getElementById("map-place");
+    if (chip()?.textContent !== "3 new files not on the map · Place") return log("snap:fail the chip says " + JSON.stringify(chip()?.textContent));
+    if (!place.hidden) log("snap:fail the Place rows show before the chip is pressed");
+    if (chip().getAttribute("aria-expanded") !== "false" || chip().getAttribute("aria-controls") !== "map-place") log("snap:fail the chip is not a closed disclosure of the rows");
+    chip().click();
+    await wait(200);
+    if (place.hidden) return log("snap:fail the chip's press opened no rows");
+    if (chip().getAttribute("aria-expanded") !== "true") log("snap:fail the open chip says it is closed");
+    const rows = [...place.querySelectorAll(".map-scan-row")].map((row) => [row.querySelector(".map-scan-name").textContent, row.querySelector(".map-scan-count").textContent, row.querySelector(".map-scan-sub").textContent, row.querySelector("select").value]);
+    const want = [["Root files", "1 file", "Config files at the root", "off"], ["relay", "2 files", "Code no part holds, so its own part", "new"]];
+    if (JSON.stringify(rows) !== JSON.stringify(want)) log("snap:fail the rows are " + JSON.stringify(rows));
+    if (document.activeElement !== place.querySelector("select")) log("snap:fail the focus is not on the first row's picker");
+    for (const pick of place.querySelectorAll("select")) if (!pick.labels?.[0]?.textContent) log("snap:fail a picker has no label");
+    frame("with the Place rows open");
+    checkColours("with the Place rows open");
+    // A changed picker says it is the person's choice, and back on the rule's place its reason again.
+    const relay = () => place.querySelectorAll("select")[1];
+    relay().value = "off";
+    relay().dispatchEvent(new Event("change"));
+    await wait(100);
+    if (place.querySelectorAll(".map-scan-row")[1].querySelector(".map-scan-sub").textContent !== "Your choice") log("snap:fail a changed row does not say it is your choice");
+    relay().value = "new";
+    relay().dispatchEvent(new Event("change"));
+    await wait(100);
+    if (place.querySelectorAll(".map-scan-row")[1].querySelector(".map-scan-sub").textContent !== "Code no part holds, so its own part") log("snap:fail a row back on the rule's place does not give its reason");
+    log("base ok");`, { map_state: mapState({ fog: { understanding: "thin" }, new_files: newFiles }) });
+/**
+ * Place in two presses (#1092, story 47; ticket #1102): the chip, then Place them, which sends each row's edit through the map-edit command,
+ * in order; the map read again with nothing new takes the chip and the rows away, and the focus goes to the map, not the page's body.
+ */
+export const mapNewFilesPlaced = (): Fixture =>
+  mapBaseOf(`
+    ${commitHarness}
+    const place = document.getElementById("map-place");
+    const chip = document.querySelector("#map-new-files button");
+    if (!chip) return log("snap:fail no chip for the new files");
+    chip.click();
+    await wait(200);
+    answer("map_state", { ...${JSON.stringify(mapState({ fog: { understanding: "thin" } }))}, new_files: [] });
+    [...place.querySelectorAll("button")].find((b) => b.textContent === "Place them").click();
+    await wait(500);
+    const edits = sentOf("map_edit");
+    const placed = [{ project: "/w/plotkeeper", edit: { kind: "off-files", files: ["notes.txt"] } }, { project: "/w/plotkeeper", edit: { kind: "home", files: ["relay/main.rs", "relay/net.rs"], part: null } }];
+    if (JSON.stringify(edits) !== JSON.stringify(placed)) log("snap:fail Place them sent " + JSON.stringify(edits));
+    if (sentOf("map_state").length === 0) log("snap:fail the map was not read again after Place them");
+    if (!document.getElementById("map-new-files").hidden || !place.hidden) log("snap:fail the chip or the rows stay once the files are placed");
+    if (document.activeElement === document.body) log("snap:fail the focus fell to the body once the rows went");
+    log("base ok");`, { map_state: mapState({ fog: { understanding: "thin" }, new_files: newFiles }) });
 /** A map waiting on its draft PR (#753, story 26): drawn from plotkeeper's copy, the head says "Map waiting on PR #7", and nothing asks more. */
 export const mapPendingOpen = (): Fixture =>
   mapBaseOf(`

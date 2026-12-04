@@ -592,7 +592,7 @@ pub fn turn_end<L: Fn(u64) -> Option<Vec<Vec<String>>>>(
     ))
 }
 
-/// A session in `folder` ended its turn: in the background, `turn_end` on its main checkout with `origin`'s fetch, CI's read
+/// A session in `folder` ended its turn: in the background, the free check of its main checkout (`map::checked_on_turn_end`), then `turn_end` on it with `origin`'s fetch, CI's read
 /// (`ci_laws::refresh_later`), the PR brief's writer and model, and the page hears `map-landed` once the fog is refreshed and as
 /// each write ends. Nothing for a project whose map was never opened, which gets no data folder either.
 pub fn turn_ended(app: &Arc<App>, folder: String) {
@@ -601,6 +601,8 @@ pub fn turn_ended(app: &Arc<App>, folder: String) {
         let Ok(project) = studio_workbench::main_checkout(Path::new(&folder)) else {
             return;
         };
+        // The free check (#1102): new files show on the map without a press, and no model runs.
+        crate::map::checked_on_turn_end(&app, &project);
         let Ok(file) = crate::map::state_file() else {
             return;
         };
