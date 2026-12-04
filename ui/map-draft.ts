@@ -4,8 +4,9 @@
 // A part the reviewer flagged was redrafted once already (the redraft round, `map_draft.rs`): one its reviewer then supported says
 // "Rewritten after check", with the text before and Undo; one still flagged "Needs review", with why in a line, Edit and Keep this text,
 // and the first of them opens by itself. Edit opens its name, caption and purpose to edit in place. Accept stays locked until every
-// reviewer answered and every tracked file has a part or is off the map (`ready`): the files in no part are listed first, each folder with
-// its part or off the map. Then its main way out writes `system-map.json` into the checkout, uncommitted, asking before it replaces a file
+// reviewer answered. The files in no part (the scan placed every loose file, so these came after it) are listed first, each folder on its
+// own new part, or off the map when it has no code, which the person may change to a part; Write and Open a draft PR place them as shown
+// first, with no Apply (#1092, story 15). Then its main way out writes `system-map.json` into the checkout, uncommitted, asking before it replaces a file
 // there that does not read (#764); its second, Open a draft PR, pushes the map on a new branch and opens a draft PR for it, writing nothing to
 // the checkout, muted while `gh` is missing or not logged in (#765). Discard asks first, then returns to the scan.
 //
@@ -30,21 +31,23 @@ export type DraftField = "name" | "caption" | "purpose" | "tier";
 type Texts = Pick<Part, "id" | "name" | "caption" | "purpose">;
 /**
  * What the Map draft's presses do: `edit` keeps one field of a part or a zone (by its id) in the Map draft, `retry` runs a failed group again, `undo` sets a
- * part's redraft aside, `keep` settles a part's or a zone's flag as it is, `accept` writes the map into the checkout, `openPr` opens a draft PR with it, `place` gives each row of files in no part its part or keeps it off
- * the map, `discard` throws the Map draft away; `note` is why the last of them did not go through, or null, and `opening` says a draft PR is being opened.
+ * part's redraft aside, `keep` settles a part's or a zone's flag as it is, `accept` writes the map into the checkout and `openPr` opens a draft PR with it, each
+ * first placing the rows of files in no part as given, `discard` throws the Map draft away; `note` is why the last of them did not go through, or null, and `opening` says a draft PR is being opened.
  */
 export type DraftActs = {
   edit: (part: string, field: DraftField, value: string) => void;
   retry: (group: number) => void;
   undo: (part: string) => void;
   keep: (part: string) => void;
-  accept: () => void;
-  openPr: () => void;
-  place: (rows: { files: string[]; part: string | null }[]) => void;
+  accept: (rows: DraftPlace[]) => void;
+  openPr: (rows: DraftPlace[]) => void;
   discard: () => void;
   note: string | null;
   opening: boolean;
 };
+
+/** A row of files in no part as placed (`map_draft_place`): into the part `part`, into a new part (`new`), or off the map. */
+export type DraftPlace = { files: string[]; part: string | null; new: boolean };
 
 /** The words of Open a draft PR while it is on its way: the fetch, the push and `gh` take some seconds. */
 export const openingWords = "Opening the draft PR…";
@@ -457,7 +460,7 @@ function panelOf(draft: MapDraft, doc: Doc, acts: DraftActs, key: string, now: n
   panel.append(...headOf(draft, doc, key, now, files));
   const failed = failedOf(draft, doc, acts);
   // What Write waits for comes first, under the head, so a long panel never hides it below the fold.
-  const loose = looseOf(draft, doc, acts, key);
+  const loose = looseOf(draft, doc, key);
   if (loose) panel.append(loose);
   if (failed.length) panel.append(sectionOf("Needs you", String(failed.length), ...failed));
   panel.append(partsOf(draft, doc, acts, key));
@@ -482,21 +485,34 @@ function panelOf(draft: MapDraft, doc: Doc, acts: DraftActs, key: string, now: n
   return panel;
 }
 
-// Where each row of files in no part goes, by the draft's key and the row's folder: a part's id, "off" for off the map, or "" for no choice
-// yet. Kept across redraws, so a pick stays while a group lands.
+// Where each row of files in no part goes, by the draft's key and the row's folder: a part's id, "new" for a new part or "off" for off the
+// map. Kept across redraws, so a pick stays while a group lands.
 const placing = new Map<string, Map<string, string>>();
+// The files in no part the latest draw showed, by the draft's key: a press reads them, since `patch` keeps the first draw's listener.
+const shownLoose = new Map<string, string[]>();
 
-// The files no part owns, which the check refuses a map for: a row a top-level folder (the root's own files one row, as the scan's Adjust
-// drawer has them), each with a picker of the draft's parts and "Not on the map", a folder with no code starting off the map; Apply sends
-// each row picked (\`map_draft_place\`). The words say the files stay in the repository either way.
-function looseOf(draft: MapDraft, doc: Doc, acts: DraftActs, key: string): HTMLElement | null {
-  const n = draft.loose.length;
-  if (!n) return null;
+// The rows of files in no part as the screen shows them: each folder on the person's pick, else a new part when it has code, off the map
+// when not.
+function looseRows(loose: string[], key: string): (LooseArea & { choice: string })[] {
   const picked = placing.get(key) ?? new Map<string, string>();
   placing.set(key, picked);
-  const areas = looseAreas(draft.loose);
-  const choiceOf = (area: LooseArea) => picked.get(area.folder) ?? (area.code ? "" : "off");
-  const rows = areas.map((area, i) => {
+  return looseAreas(loose).map((area) => ({ ...area, choice: picked.get(area.folder) ?? (area.code ? "new" : "off") }));
+}
+
+// The placements Write and Open a draft PR send first, from the rows as the latest draw showed them.
+const placesOf = (key: string): DraftPlace[] =>
+  looseRows(shownLoose.get(key) ?? [], key).map((row) => ({ files: row.files, part: row.choice === "new" || row.choice === "off" ? null : row.choice, new: row.choice === "new" }));
+
+// The files no part owns, which the check refuses a map for: a row a top-level folder (the root's own files one row, as the scan's Adjust
+// drawer has them), each with a picker of New part, the draft's parts and Not on the map. The words say the files stay in the repository
+// either way.
+function looseOf(draft: MapDraft, doc: Doc, key: string): HTMLElement | null {
+  shownLoose.set(key, draft.loose);
+  const n = draft.loose.length;
+  if (!n) return null;
+  const shown = looseRows(draft.loose, key);
+  const picked = placing.get(key) ?? new Map<string, string>();
+  const rows = shown.map((area, i) => {
     const row = text("div", "", "map-scan-row");
     row.dataset.key = `draft place ${area.folder}`;
     const what = text("div", "", "map-scan-what");
@@ -507,25 +523,16 @@ function looseOf(draft: MapDraft, doc: Doc, acts: DraftActs, key: string): HTMLE
     const pick = text("select", "", "field map-scan-pick");
     pick.id = `map-drafting-place-${i}`;
     pick.name = "place";
-    const now = choiceOf(area);
-    const option = (words: string, value: string) => Object.assign(text("option", words), { value, defaultSelected: value === now });
-    pick.append(option("Choose a part…", ""), ...doc.parts.map((part) => option(part.name, part.id)), option("Not on the map", "off"));
+    const option = (words: string, value: string) => Object.assign(text("option", words), { value, defaultSelected: value === area.choice });
+    pick.append(option("New part", "new"), ...doc.parts.map((part) => option(part.name, part.id)), option("Not on the map", "off"));
     pick.addEventListener("change", () => picked.set(area.folder, pick.value));
     const label = text("label", `Where ${area.label} go`, "visually-hidden");
     label.htmlFor = pick.id;
     row.append(what, label, pick);
     return row;
   });
-  const apply = pressable(text("button", "Apply", "btn"), null, () => {
-    if (isUnavailable(apply)) return;
-    const chosen = areas.filter((area) => choiceOf(area) !== "");
-    acts.place(chosen.map((area) => ({ files: area.files, part: choiceOf(area) === "off" ? null : choiceOf(area) })));
-  });
-  apply.dataset.key = "draft place apply";
-  const none = areas.every((area) => choiceOf(area) === "");
-  availability(apply, "Give each row its part, or keep it off the map: the map's paths change, the text stays", none ? "Pick a part, or Not on the map, for a row first" : null);
-  const why = text("p", "These files stay in your repo either way. Pick the part each one belongs to, or keep it off the map; you can change it later in system-map.json.", "pr-quiet");
-  const section = sectionOf("Not in any part", `${n} ${n === 1 ? "file" : "files"}`, why, ...rows, apply);
+  const why = text("p", "These files came after the scan. They stay in your repo either way; each goes where it shows when you accept the map, and you can change it later in system-map.json.", "pr-quiet");
+  const section = sectionOf("Not in any part", `${n} ${n === 1 ? "file" : "files"}`, why, ...rows);
   section.dataset.key = "draft loose";
   return section;
 }
@@ -539,19 +546,20 @@ function actionsOf(draft: MapDraft, zoned: boolean, acts: DraftActs, key: string
   actions.setAttribute("role", "group");
   actions.setAttribute("aria-label", "Accept or discard the Map draft");
   actions.setAttribute("aria-busy", String(acts.opening));
+  // The files in no part hold nothing back: Write and Open a draft PR place them as shown first.
   const checked = draft.groups.every((group) => group.undone || group.state === "done");
-  const unlocks = checked && draft.loose.length ? "Write unlocks once every file has a part or is off the map" : `Accept unlocks once a reviewer has checked every part${zoned ? " and zone" : ""}`;
-  const locked = draft.ready ? (acts.opening ? "A draft PR is being opened" : null) : unlocks;
+  const unlocks = `Accept unlocks once a reviewer has checked every part${zoned ? " and zone" : ""}`;
+  const locked = draft.ready || checked ? (acts.opening ? "A draft PR is being opened" : null) : unlocks;
   const folder = draft.path.slice(0, draft.path.lastIndexOf("/")) || draft.path;
   const write = text("button", "", "btn primary map-drafting-write");
   write.append("Write system-map.json to ", Object.assign(text("span", folder, "map-drafting-path"), { translate: false }));
   pressable(write, null, () => {
-    if (!isUnavailable(write)) acts.accept();
+    if (!isUnavailable(write)) acts.accept(placesOf(key));
   });
   write.dataset.key = "draft accept";
   availability(write, `Accept the map: write ${draft.path} into your checkout. It adds an uncommitted file, like a CLAUDE.md: commit it the way you commit anything.`, locked);
   const pr = pressable(text("button", acts.opening ? openingWords : "Open a draft PR", "btn"), null, () => {
-    if (!isUnavailable(pr)) acts.openPr();
+    if (!isUnavailable(pr)) acts.openPr(placesOf(key));
   });
   pr.dataset.key = "draft pr";
   const prWords = "Accept the map as a draft PR on a new branch, writing nothing to your checkout; it shows from plotkeeper's copy until the PR merges";

@@ -1604,11 +1604,18 @@ fn a_draft_that_leaves_files_in_no_part_keeps_accept_locked_until_each_has_a_par
  {
     let bench = bench();
     // Tracked files no part owns, as the scan calls loose; `vendor/` is ignored already.
-    for file in ["README.md", "docs/x.md", "docs/y.md", "vendor/notes.md"] {
+    for file in [
+        "README.md",
+        "docs/x.md",
+        "docs/y.md",
+        "tools/run.ts",
+        "vendor/notes.md",
+    ] {
         write(&bench.work, file, "text\n");
     }
     git(&bench.work, &["add", "-A"]);
     git(&bench.work, &["commit", "-qm", "loose"]);
+    fs::write(bench.root().join("gh.logged-out"), "").unwrap();
     bench.answer("writer-a", &wrote(&["a"]));
     bench.answer("writer-b", &wrote(&["b", "c"]));
     bench.answer("reviewer-a", &judged(&[("a", "supported")]));
@@ -1618,24 +1625,36 @@ fn a_draft_that_leaves_files_in_no_part_keeps_accept_locked_until_each_has_a_par
     );
     bench.start();
     let view = bench.until(|view| states(view).iter().all(|s| *s == GroupState::Done));
-    assert_eq!(view.loose, ["README.md", "docs/x.md", "docs/y.md"]);
+    assert_eq!(
+        view.loose,
+        ["README.md", "docs/x.md", "docs/y.md", "tools/run.ts"]
+    );
     assert!(!view.ready);
+    // Write and Open a draft PR place these first, so once every reviewer answered Open a draft PR says why it is muted already.
+    assert!(
+        view.pr_muted
+            .as_deref()
+            .is_some_and(|why| why.contains("gh auth login")),
+        "{:?}",
+        view.pr_muted
+    );
     let refused = bench.drafts.accept(&bench.project(), None).unwrap_err();
     assert_eq!(
         refused,
-        "Write unlocks once every file has a part or is off the map: 3 files are in no part"
+        "Write unlocks once every file has a part or is off the map: 4 files are in no part"
     );
     assert!(!bench.map_file().exists());
 
-    // Each row of files goes to a part or off the map: a folder whose every file is loose goes whole, a root file by its own path. A row
-    // of files that are not loose is refused, changing nothing.
-    let place = |files: &[&str], part: Option<&str>| Place {
+    // Each row of files goes to a part, to a new part named after its folder (#1092, story 15) or off the map: a folder whose every file
+    // is loose goes whole, a root file by its own path. A row of files that are not loose is refused, changing nothing.
+    let place = |files: &[&str], part: Option<&str>, new: bool| Place {
         files: files.iter().map(ToString::to_string).collect(),
         part: part.map(String::from),
+        new,
     };
     let refused = bench
         .drafts
-        .place(&bench.project(), vec![place(&["a/x.ts"], None)])
+        .place(&bench.project(), vec![place(&["a/x.ts"], None, false)])
         .unwrap_err();
     assert_eq!(refused, "a/x.ts is not a file in no part");
     let view = bench
@@ -1643,8 +1662,9 @@ fn a_draft_that_leaves_files_in_no_part_keeps_accept_locked_until_each_has_a_par
         .place(
             &bench.project(),
             vec![
-                place(&["docs/x.md", "docs/y.md"], Some("a")),
-                place(&["README.md"], None),
+                place(&["docs/x.md", "docs/y.md"], Some("a"), false),
+                place(&["README.md"], None, false),
+                place(&["tools/run.ts"], None, true),
             ],
         )
         .unwrap();
@@ -1656,6 +1676,11 @@ fn a_draft_that_leaves_files_in_no_part_keeps_accept_locked_until_each_has_a_par
         serde_json::from_str(&fs::read_to_string(bench.map_file()).unwrap()).unwrap();
     assert_eq!(map["ignored"], serde_json::json!(["README.md", "vendor/"]));
     assert_eq!(map["parts"][0]["paths"], serde_json::json!(["a/", "docs/"]));
+    let tools = map["parts"].as_array().unwrap().last().unwrap();
+    assert_eq!(
+        (&tools["name"], &tools["paths"]),
+        (&serde_json::json!("Tools"), &serde_json::json!(["tools/"]))
+    );
     let report = system_map::check(Path::new(&bench.main()));
     assert_eq!(report.problems, Vec::<String>::new());
 }
