@@ -14,6 +14,7 @@ const parts = [
 ];
 
 test("each edit says what it did, by the names the person sees", () => {
+  /** @type {[any, string][]} */
   const rows = [
     [{ kind: "rename", part: "core", name: "Engine" }, "Renamed Core to Engine"],
     [{ kind: "merge", part: "shell", into: "core" }, "Merged Shell into Core"],
@@ -24,6 +25,7 @@ test("each edit says what it did, by the names the person sees", () => {
 });
 
 test("the pending bar counts the edits, and says when a draft PR holds them", () => {
+  /** @type {[any, string][]} */
   const rows = [
     [{ count: 1, notes: [], pr: null }, "1 edit not in the repo"],
     [{ count: 3, notes: [], pr: null }, "3 edits not in the repo"],
