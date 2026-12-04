@@ -23,7 +23,8 @@
 //!   folder, joining the batch; its reviewer checks each zone's purpose. A redraft never rewrites it.
 //! - **Update map** (#1092, "Update map"; ticket #1105). The one press on a written map that spends quota, scoped to its new parts (text
 //!   still the scan's placeholder) and drifted parts (`map_drift.rs`); `map_update_scope` names them, with an estimate and a copy-prompt,
-//!   and runs nothing. Its run is a batch kept as a Map draft over the shown map: writer groups for the new parts, then their reviewers and
+//!   and runs nothing. Its run is a batch kept as a Map draft over the shown map, in a file of its own (`<project>.update.json`) that a build
+//!   from before Update map passes over: writer groups for the new parts, then their reviewers and
 //!   redraft round as above, and one still-true check (`map_review::still_true_of`) of the drifted parts' text at the default branch's
 //!   commit. A part it passes keeps its text and the pass is recorded (`map_drift::record_passes`); a part it flags gets a writer, given
 //!   the flag, then a reviewer. Each text written is a proposal: Keep applies it as a set text edit through the map-edit command, Undo
@@ -459,6 +460,29 @@ impl MapDrafts {
         self.config.store.join(format!("{}.json", file_name(main)))
     }
 
+    /// The file of `main`'s Update map run, beside its Map draft's: kept apart, so a build from before Update map, which reads any
+    /// `<project>.json` as a First map draft whatever its `version`, never takes the run for one and settles its still-true verdicts as
+    /// a reviewer's flags. That build passes over this file.
+    fn update_file(&self, main: &str) -> PathBuf {
+        self.config
+            .store
+            .join(format!("{}.update.json", file_name(main)))
+    }
+
+    /// Where `draft` is kept: an Update map run's file, else the Map draft's.
+    fn file_of(&self, draft: &Draft) -> PathBuf {
+        if draft.update.is_some() {
+            self.update_file(&draft.project)
+        } else {
+            self.file(&draft.project)
+        }
+    }
+
+    /// Whether `main` has a Map draft or an Update map run.
+    fn has_draft(&self, main: &str) -> bool {
+        self.file(main).exists() || self.update_file(main).exists()
+    }
+
     /// The file of the map waiting on a draft PR of the main checkout `main`, beside its Map draft's: where the Map view reads it
     /// (`map::pending_file`).
     fn pending(&self, main: &str) -> PathBuf {
@@ -527,8 +551,11 @@ impl MapDrafts {
         crate::map_setup::setup(Path::new(&main), &self.config.install)
     }
 
+    /// `main`'s Map draft, or else its Update map run; none when neither reads.
     fn read(&self, main: &str) -> Option<Draft> {
-        let text = fs::read(self.file(main)).ok()?;
+        let text = fs::read(self.file(main))
+            .or_else(|_| fs::read(self.update_file(main)))
+            .ok()?;
         match serde_json::from_slice::<Draft>(&text) {
             Ok(mut draft) => {
                 // A Map draft saved before the zone run's answer was checked (#908) can hold a done group with a zone
@@ -552,7 +579,7 @@ impl MapDrafts {
     fn write(&self, draft: &Draft) -> Result<(), String> {
         let saved = fs::create_dir_all(&self.config.store).and_then(|()| {
             let text = serde_json::to_vec(draft).map_err(io::Error::other)?;
-            studio_workbench::write_atomic(&self.file(&draft.project), &text)
+            studio_workbench::write_atomic(&self.file_of(draft), &text)
         });
         saved.map_err(|e| {
             log::error!("save the Map draft of {}: {e}", draft.project);
@@ -568,7 +595,7 @@ impl MapDrafts {
         let root = Path::new(&main);
         let runner = self.runner()?;
         let guard = self.lock();
-        if self.file(&main).exists() {
+        if self.has_draft(&main) {
             return Err("A Map draft is there already: accept or discard it first".into());
         }
         if crate::map::read_map(root).status != crate::map::Status::None {
@@ -750,7 +777,7 @@ impl MapDrafts {
         let root = Path::new(&main);
         let runner = self.runner()?;
         let guard = self.lock();
-        if self.file(&main).exists() {
+        if self.has_draft(&main) {
             return Err(
                 "A Map draft or Update map run is there already: finish or discard it first".into(),
             );
@@ -921,7 +948,7 @@ impl MapDrafts {
         let left =
             (draft.update.as_ref()).is_some_and(|update| !proposals_of(&draft, update).is_empty());
         if done && !left {
-            fs::remove_file(self.file(&draft.project)).map_err(|e| e.to_string())
+            fs::remove_file(self.file_of(&draft)).map_err(|e| e.to_string())
         } else {
             self.write(&draft)
         }
@@ -1477,17 +1504,19 @@ impl MapDrafts {
         let runner = self.runner()?;
         let guard = self.lock();
         let Some(draft) = self.read(&main) else {
-            let file = self.file(&main);
             // A draft that does not read goes too.
-            return match fs::remove_file(&file) {
-                Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e.to_string()),
-                _ => Ok(()),
-            };
+            for file in [self.file(&main), self.update_file(&main)] {
+                match fs::remove_file(&file) {
+                    Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e.to_string()),
+                    _ => {}
+                }
+            }
+            return Ok(());
         };
         if let Some(batch) = &draft.batch {
             runner.cancel_batch(batch)?;
         }
-        fs::remove_file(self.file(&main)).map_err(|e| e.to_string())?;
+        fs::remove_file(self.file_of(&draft)).map_err(|e| e.to_string())?;
         drop(guard);
         self.changed.tell(&main);
         Ok(())

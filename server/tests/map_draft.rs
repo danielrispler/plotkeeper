@@ -2811,6 +2811,10 @@ fn update_map_sends_only_new_and_drifted_parts_and_a_still_true_pass_keeps_the_t
         checks,
         [(vec!["d".into()], false), (vec!["b".into()], true)]
     );
+    // The run is kept apart from the First map draft's file, which a build before Update map would read as a First map draft and
+    // settle its still-true verdicts as a reviewer's flags.
+    assert!(!bench.file().exists());
+    assert!(bench.file().with_extension("update.json").exists());
     let view = bench.until(|view| view.ready);
     // A writer for the new part, then its reviewer, and the still-true check for the drifted one: nothing of `a` or `c`.
     let mut keys: Vec<String> = (bench.asked().iter())
