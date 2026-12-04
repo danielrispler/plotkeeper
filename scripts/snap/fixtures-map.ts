@@ -2147,7 +2147,7 @@ export const mapDraftCost = (): Fixture =>
     checkColours("with what the draft took");
     log("base ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_draft: { ...reviewDraft, cost: { text: "about 3% of the 5-hour window", measured: "2026-12-01" } } });
 // Why Open a draft PR is muted when `gh` is not logged in, as the server says it.
-const ghLoggedOut = "`gh` is not logged in: run `gh auth login` to open a draft PR, or write the file instead";
+const ghLoggedOut = "`gh` is not logged in: run `gh auth login` to open a draft PR, or save it in your checkout instead";
 /**
  * Open a draft PR muted with its reason when `gh` is not logged in (#753, story 27; #1092, story 33): in Finish's dialog the reason shows under
  * it, a press sends nothing, and Save in my checkout is the main way out. With no GitHub `origin` there is no CI box.

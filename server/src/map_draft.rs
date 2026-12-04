@@ -68,13 +68,11 @@ const TIERS: [&str; 3] = ["core", "interface", "black-box"];
 /// The longest `gh auth status` or the lookup of the pending PR may take; a lookup past it changes nothing.
 const GH_ASK_LIMIT: Duration = Duration::from_secs(15);
 /// Why Open a draft PR is muted when `gh` is not there.
-const GH_MISSING: &str =
-    "GitHub's CLI, `gh`, was not found: install it to open a draft PR, or write the file instead";
+const GH_MISSING: &str = "GitHub's CLI, `gh`, was not found: install it to open a draft PR, or save it in your checkout instead";
 /// Why Open a draft PR is muted when `origin` is not on GitHub (#1092, Q29).
-const NOT_GITHUB: &str = "This repository's `origin` is not on GitHub, so plotkeeper cannot open a PR for it: write the file instead";
+const NOT_GITHUB: &str = "This repository's `origin` is not on GitHub, so plotkeeper cannot open a PR for it: save it in your checkout instead";
 /// Why Open a draft PR is muted when `gh auth status` fails.
-const GH_LOGGED_OUT: &str =
-    "`gh` is not logged in: run `gh auth login` to open a draft PR, or write the file instead";
+const GH_LOGGED_OUT: &str = "`gh` is not logged in: run `gh auth login` to open a draft PR, or save it in your checkout instead";
 
 /// Where the Map drafts are kept.
 pub struct Config {
@@ -494,7 +492,7 @@ impl MapDrafts {
             }
             Err(RunError::Failed(_)) => Some(GH_LOGGED_OUT.into()),
             Err(e) => Some(format!(
-                "`gh auth status` {e}: try again, or write the file instead"
+                "`gh auth status` {e}: try again, or save it in your checkout instead"
             )),
         }
     }
