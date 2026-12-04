@@ -22,6 +22,13 @@ let last: { chip: HTMLElement; panel: HTMLElement; state: MapState | null; now: 
 let tick: ReturnType<typeof setInterval> | null = null;
 
 const redraw = () => last && drawUpdate(last.chip, last.panel, last.state, last.now, last.reload);
+// The project the chip and the panel show now: their buttons are patched, keeping the first draw's listener, so a press reads it here.
+const shownProject = () => (last?.now && last.state?.status === "loaded" ? last.state.project : null);
+// Runs `act` on the project shown now, if any.
+const onShown = (act: (project: string) => void) => () => {
+  const project = shownProject();
+  if (project) act(project);
+};
 const mine = (project: string): Update => {
   if (update?.project !== project) update = { project, open: false, scope: null, run: null, busy: null, note: null };
   return update;
@@ -93,7 +100,7 @@ export function drawUpdate(chip: HTMLElement, panel: HTMLElement, state: MapStat
   chip.hidden = drifted === 0 || running;
   if (chip.hidden) chip.replaceChildren();
   else {
-    const button = pressable(text("button", "", "btn small map-drifted-chip"), null, () => press(loaded.project));
+    const button = pressable(text("button", "", "btn small map-drifted-chip"), null, onShown(press));
     button.dataset.key = "drifted chip";
     button.setAttribute("aria-controls", panel.id);
     button.setAttribute("aria-expanded", String(own.open));
@@ -209,11 +216,11 @@ function estimateNodes(state: MapState, now: Update): HTMLElement[] {
   const leftover = scope.leftover ? "A First map draft from before this map is still kept: discard it first" : null;
   // While a leftover draft holds it, Discard leads and Start waits on it.
   const go = pressable(text("button", now.busy === "start" ? "Starting…" : "Start Update map", leftover ? "btn small" : "btn small primary"), null, () => {
-    if (!isUnavailable(go)) start(state.project);
+    if (!isUnavailable(go)) onShown(start)();
   });
   go.dataset.key = "update start";
   availability(go, "Run the writers and the still-true check now; this spends your Claude Code plan. Nothing is written to the map until you keep it", now.busy ? "The press on its way is not done" : leftover);
-  shown.push(...(leftover ? leftoverNodes(state.project, now, go) : [actionsOf(go, closeAction("Not now"))]));
+  shown.push(...(leftover ? leftoverNodes(now, go) : [actionsOf(go, closeAction("Not now"))]));
   if (now.note) shown.push(failedNote(now.note));
   return shown;
 }
@@ -233,12 +240,12 @@ function failedNote(note: string): HTMLElement {
 
 // A First map draft left from before the map holds Update map: why, and its Discard beside the muted Start. The page shows no First map draft
 // once a map is there, so its Discard is offered here.
-function leftoverNodes(project: string, now: Update, go: HTMLElement): HTMLElement[] {
+function leftoverNodes(now: Update, go: HTMLElement): HTMLElement[] {
   const why = text("p", "A First map draft from before this map is still kept, so Update map cannot start. Discard it to go on; the map is not changed.", "map-scan-sub");
   why.id = "update-leftover-why";
   why.dataset.key = "update leftover";
   const discard = pressable(text("button", now.busy === "leftover" ? "Discarding…" : "Discard the old draft", "btn small primary"), null, () => {
-    if (!isUnavailable(discard)) void discardLeftover(project);
+    if (!isUnavailable(discard)) onShown((project) => void discardLeftover(project))();
   });
   discard.dataset.key = "update leftover discard";
   discard.setAttribute("aria-describedby", why.id);
@@ -315,7 +322,7 @@ function changes(rewrite: MapRewrite): HTMLElement[] {
 
 // One rewrite: the part, whether it is a new part's first text or a drifted part's rewrite, why the text it replaces was flagged, the text
 // before and after, and Keep or Undo.
-function rewriteNode(state: MapState, now: Update, rewrite: MapRewrite, name: (id: string) => string): HTMLElement {
+function rewriteNode(now: Update, rewrite: MapRewrite, name: (id: string) => string): HTMLElement {
   const card = text("li", "", "map-update-rewrite");
   card.dataset.key = `update rewrite ${rewrite.part}`;
   const head = text("div", "", "map-update-rewrite-head");
@@ -329,12 +336,12 @@ function rewriteNode(state: MapState, now: Update, rewrite: MapRewrite, name: (i
   const busy = now.busy === `part ${rewrite.part}`;
   const waiting = now.busy ? "The press on its way is not done" : null;
   const keep = pressable(text("button", busy ? "Keeping…" : "Keep", "btn small primary"), null, () => {
-    if (!isUnavailable(keep)) settle(state.project, rewrite.part, "map_update_keep");
+    if (!isUnavailable(keep)) onShown((project) => settle(project, rewrite.part, "map_update_keep"))();
   });
   keep.dataset.key = `update keep ${rewrite.part}`;
   availability(keep, `Put this text on ${name(rewrite.part)} in the map, as an edit you can undo`, waiting);
   const undo = pressable(text("button", "Undo", "btn small"), null, () => {
-    if (!isUnavailable(undo)) settle(state.project, rewrite.part, "map_update_undo");
+    if (!isUnavailable(undo)) onShown((project) => settle(project, rewrite.part, "map_update_undo"))();
   });
   undo.dataset.key = `update undo ${rewrite.part}`;
   availability(undo, "Throw this text away; the map keeps what it says now", waiting);
@@ -364,10 +371,14 @@ function settle(project: string, part: string, command: "map_update_keep" | "map
   });
 }
 
-// Stop, or Done once nothing is left: the run is discarded, which frees the project for the next one.
-async function leave(project: string, stop: boolean) {
+// Whether `run` has nothing left: no step runs and no text waits to be kept or undone.
+const over = (run: MapDraft) => !stepsRun(run.groups) && (run.proposals ?? []).length === 0;
+
+// Stop, or Done once nothing is left (as the run stands at the press): the run is discarded, which frees the project for the next one.
+async function leave(project: string) {
   const now = mine(project);
-  if (now.busy) return;
+  if (now.busy || !now.run) return;
+  const stop = !over(now.run);
   if (stop && !(await confirmed({ heading: "Stop Update map?", lost: "The run stops, and the text it has written is thrown away. The map is not changed.", verb: "Stop the run" }))) return;
   now.busy = "stop";
   redraw();
@@ -413,12 +424,12 @@ function runNodes(state: MapState, now: Update, run: MapDraft): HTMLElement[] {
   if (proposals.length) {
     const list = text("ul", "", "map-update-list");
     list.dataset.key = "update rewrites";
-    list.append(...proposals.map((rewrite) => rewriteNode(state, now, rewrite, name)));
+    list.append(...proposals.map((rewrite) => rewriteNode(now, rewrite, name)));
     shown.push(list);
   }
   if (now.note) shown.push(failedNote(now.note));
-  const done = !running && proposals.length === 0;
-  const leaveButton = pressable(text("button", done ? "Done" : "Stop the run", done ? "btn small primary" : "btn small quiet"), null, () => void leave(state.project, !done));
+  const done = over(run);
+  const leaveButton = pressable(text("button", done ? "Done" : "Stop the run", done ? "btn small primary" : "btn small quiet"), null, onShown((project) => void leave(project)));
   leaveButton.dataset.key = "update leave";
   hint(leaveButton, done ? "Close the run" : "Stop the run and throw away the text it wrote; the map is not changed");
   shown.push(actionsOf(leaveButton));

@@ -46,3 +46,37 @@ test("Commit map says beside it why a setup file that changed stays out of the c
     assert.deepEqual(said, words, `changed ${changed}`);
   }
 });
+
+test("Finish's dialog says why Open a draft PR is muted as the draft says it now, though the panel's Finish was drawn before", async () => {
+  const { Live, connect } = await import("./dom.mjs");
+  const dialog = new Live("dialog");
+  globalThis.document = fakeDocument({ createElementNS: (_ns, tag) => new Live(tag), getElementById: (id) => (id === "map-finish" ? dialog : new Live("div")) }, Live);
+  globalThis.HTMLElement = Live;
+  // The canvas watches its size, which the stand-in page never changes.
+  globalThis.ResizeObserver = /** @type {any} */ (
+    class {
+      observe() {}
+      disconnect() {}
+    }
+  );
+  globalThis.setInterval = /** @type {any} */ (() => 0);
+  // The setup box asks the server what it would write; the answer never comes here.
+  tauri([], () => new Promise(() => {}));
+  globalThis.clearInterval = () => {};
+  const { drawDraft } = await import("../../dist/map-draft.js");
+  const part = (id) => ({ id, name: id, caption: "", purpose: "", holds: [], tier: "interface", paths: [`${id}/`] });
+  const map = JSON.stringify({ version: 2, parts: [part("app")], actors: [], links: [], laws: [], zones: [] });
+  const draft = (pr_muted) => /** @type {any} */ ({ map, groups: [{ parts: ["app"], zones: [], state: "done", why: null, redraft: false, undone: false }], verdicts: {}, rewritten: {}, settled: [], not_written: [], loose: [], ready: true, path: "/w/app/system-map.json", pr_muted });
+  const state = /** @type {any} */ ({ project: "/w/app", status: "none", source: null, from: null, pending: null });
+  const acts = { edit() {}, retry() {}, undo() {}, keep() {}, accept() {}, openPr() {}, place() {}, discard() {}, note: null, opening: false };
+  const body = connect(new Live("div"));
+  // The stand-in reads no descendant selector; the one the draw asks, for the fields to say the draft's text again, finds none here.
+  const all = body.querySelectorAll.bind(body);
+  body.querySelectorAll = (selector) => (selector.includes(" ") ? [] : all(selector));
+  // While the reviewers answer, `gh` is not asked yet; once it is, the draft says why Open a draft PR is muted.
+  drawDraft(body, state, draft(null), acts, {});
+  drawDraft(body, state, draft("gh is not logged in: run gh auth login"), acts, {});
+  body.querySelector(".map-drafting-finish").click();
+  assert.ok(dialog.open);
+  assert.ok(dialog.textContent.includes("Not available: gh is not logged in: run gh auth login"), dialog.textContent);
+});
