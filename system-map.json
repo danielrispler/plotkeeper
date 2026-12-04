@@ -188,6 +188,7 @@
     { "id": "map-briefs-runs-workbench", "from": "map-briefs-runs", "to": "workbench", "kind": "import" },
     { "id": "server-map-engine", "from": "server", "to": "map-engine", "kind": "import" },
     { "id": "map-briefs-runs-map-engine", "from": "map-briefs-runs", "to": "map-engine", "kind": "import" },
+    { "id": "map-briefs-runs-install", "from": "map-briefs-runs", "to": "install", "kind": "import" },
     { "id": "understanding-map-engine", "from": "understanding", "to": "map-engine", "kind": "import" },
     { "id": "map-engine-workbench", "from": "map-engine", "to": "workbench", "kind": "import" },
     { "id": "install-hook", "from": "install", "to": "hook", "kind": "import" },
