@@ -491,9 +491,13 @@ fn write_to_checkout_writes_the_edited_map_as_a_one_line_diff_and_the_pending_ed
         .edit(json!({ "kind": "rename", "part": "a", "name": "Front end" }))
         .unwrap();
     let written = bench.call("map_edits_write", json!({})).unwrap();
+    assert_eq!(written["kind"], "written");
+    // The same file, whichever spelling: on Windows the reply drops `canonicalize`'s `\\?\` prefix.
     assert_eq!(
-        written,
-        json!({ "kind": "written", "path": bench.main.join("system-map.json").display().to_string() })
+        std::path::Path::new(written["path"].as_str().unwrap())
+            .canonicalize()
+            .unwrap(),
+        bench.main.join("system-map.json").canonicalize().unwrap()
     );
     assert_eq!(bench.checkout(), edited["map"].as_str().unwrap());
     assert_eq!(
