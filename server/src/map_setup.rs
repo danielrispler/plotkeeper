@@ -269,7 +269,13 @@ fn setup_changes(root: &Path) -> Result<SetupChanges, String> {
     };
     for file in changed(root, &setup)? {
         let now = read(root, &file)?.unwrap_or_default();
-        let before = crate::map::git(root, &["show", &format!("HEAD:{file}")]).ok();
+        // As committed, byte for byte: `map::git` trims what git prints, which would drop a trailing blank line or spaces.
+        let before = run_until(
+            run::git(root).args(["show", &format!("HEAD:{file}")]),
+            crate::map::GIT_READ_LIMIT,
+        )
+        .ok()
+        .map(|out| String::from_utf8_lossy(&out.stdout).into_owned());
         let (ours, what) = if file == CI_FILE {
             (
                 before.is_none() && now == CI_WORKFLOW,
@@ -353,4 +359,52 @@ pub fn commit(project: &str) -> Result<MapGit, String> {
     // A hook may take a while, as a linter does.
     run_until(run::git(root).args(&commit), HOOKS_LIMIT).map_err(|e| e.to_string())?;
     state_of(root)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use studio_test_support::git;
+
+    /// Commit map takes an agent file whose one change is the line plotkeeper appended, whatever the committed file ends with: the
+    /// file is compared with `HEAD`'s byte for byte, so a trailing blank line, trailing spaces or CRLF line ends are not a change.
+    #[test]
+    fn an_agent_file_whose_one_change_is_the_appended_line_is_taken_whatever_it_ended_with() {
+        let cases: [(&str, &str, &str, bool); 5] = [
+            ("a plain file", "Use tabs.\n", "", true),
+            ("a trailing blank line", "Use tabs.\n\n", "", true),
+            ("trailing spaces", "Use tabs.  ", "", true),
+            (
+                "CRLF line ends",
+                "Use tabs.\r\nNo semicolons.\r\n",
+                "",
+                true,
+            ),
+            ("their own line too", "Use tabs.\n", "Use spaces.\n", false),
+        ];
+        for (name, committed, theirs, taken) in cases {
+            let (_dir, main) = studio_test_support::repo();
+            let root = Path::new(&main);
+            fs::write(root.join("CLAUDE.md"), committed).unwrap();
+            git(root, &["add", "CLAUDE.md"]);
+            git(root, &["commit", "-qm", "agents"]);
+            let planned = Planned {
+                file: "CLAUDE.md".into(),
+                text: appended(committed),
+            };
+            write(root, &[planned]).unwrap();
+            let mut file = fs::OpenOptions::new()
+                .append(true)
+                .open(root.join("CLAUDE.md"))
+                .unwrap();
+            io::Write::write_all(&mut file, theirs.as_bytes()).unwrap();
+            let found = setup_changes(root).unwrap();
+            let want = if taken {
+                (vec!["CLAUDE.md".to_string()], 0)
+            } else {
+                (Vec::new(), 1)
+            };
+            assert_eq!((found.taken, found.left_out.len()), want, "{name}");
+        }
+    }
 }
