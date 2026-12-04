@@ -1628,18 +1628,14 @@ fn accept_writes_the_map_with_its_import_links_into_the_checkout_uncommitted_and
 fn a_draft_that_leaves_files_in_no_part_keeps_accept_locked_until_each_has_a_part_or_is_off_the_map()
  {
     let (bench, _origin) = bench_with_origin();
-    // Tracked files no part owns, as the scan calls loose; `vendor/` is ignored already.
-    for file in [
-        "README.md",
-        "docs/x.md",
-        "docs/y.md",
-        "tools/run.ts",
-        "vendor/notes.md",
-    ] {
+    // Files no part owns, as the scan calls loose; `vendor/` is ignored already. `tools/run.ts` is untracked: the free check, and so
+    // Accept's, counts it, so it is loose and placeable too.
+    for file in ["README.md", "docs/x.md", "docs/y.md", "vendor/notes.md"] {
         write(&bench.work, file, "text\n");
     }
     git(&bench.work, &["add", "-A"]);
     git(&bench.work, &["commit", "-qm", "loose"]);
+    write(&bench.work, "tools/run.ts", "text\n");
     fs::write(bench.root().join("gh.logged-out"), "").unwrap();
     bench.answer("writer-a", &wrote(&["a"]));
     bench.answer("writer-b", &wrote(&["b", "c"]));
@@ -1712,6 +1708,8 @@ fn a_draft_that_leaves_files_in_no_part_keeps_accept_locked_until_each_has_a_par
         (&tools["name"], &tools["paths"]),
         (&serde_json::json!("Tools"), &serde_json::json!(["tools/"]))
     );
+    // CI's check lists tracked files only: it passes once the untracked file is committed with the map.
+    git(&bench.work, &["add", "tools/run.ts"]);
     let report = system_map::check(Path::new(&bench.main()));
     assert_eq!(report.problems, Vec::<String>::new());
 }

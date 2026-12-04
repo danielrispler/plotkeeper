@@ -715,7 +715,7 @@ impl MapDrafts {
         let loose = (draft.update.is_none())
             .then(|| skeleton_of(&draft.skeleton).ok())
             .flatten()
-            .zip(system_map::tracked_files(Path::new(main)).ok())
+            .zip(crate::map::checkout_files(Path::new(main)).ok())
             .map(|(skeleton, files)| crate::map_scan::loose_of(&skeleton, &files))
             .unwrap_or_default();
         let done = draft
@@ -1459,7 +1459,7 @@ impl MapDrafts {
             return Err(IS_UPDATE.into());
         }
         let mut map = skeleton_of(&draft.skeleton)?;
-        let files = system_map::tracked_files(Path::new(&main))?;
+        let files = crate::map::checkout_files(Path::new(&main))?;
         for row in rows.iter().filter(|row| !row.files.is_empty()) {
             let loose = crate::map_scan::loose_of(&map, &files);
             if let Some(file) = row.files.iter().find(|file| !loose.contains(file)) {
