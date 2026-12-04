@@ -2852,7 +2852,7 @@ export const mapCommitChanges = (): Fixture =>
     if (ref.textContent !== "Map has uncommitted changes") log("snap:fail after a refusal the head says " + JSON.stringify(ref.textContent));
     frame("with uncommitted map changes");
     checkColours("with uncommitted map changes");
-    log("base ok");`, { map_state: mapState({ from: "checkout" }), map_git: { in_head: true, changed: true, branch: "map-onboarding" } });
+    log("base ok");`, { map_state: mapState({ from: "checkout" }), map_git: { in_head: true, changed: true, branch: "map-onboarding", pushed: false } });
 // The free check's new files (#1102): the root's own file left off, and a folder of code made a new part.
 const newFiles = [
   { folder: "", files: ["notes.txt"], place: "off" as const, reason: "Config files at the root", holds_parts: true, copy: false },

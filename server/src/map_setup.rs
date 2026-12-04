@@ -5,7 +5,8 @@
 //!   in the data folder says, never Claude Code's settings (AGENTS.md, Hard rules), or when `CLAUDE.md` exists; else
 //!   `AGENTS.md` when it exists; else `CLAUDE.md`, created. The line is appended only when the file has none. The workflow
 //!   goes to [`CI_FILE`], offered only when `origin` is on GitHub, and never over a file there.
-//! - **Map git state.** Whether `HEAD` holds the checkout's map, whether the working tree's differs from it, and the branch.
+//! - **Map git state.** Whether `HEAD` holds the checkout's map, whether the working tree's differs from it, the branch, and whether
+//!   its upstream holds the map's commit, so the head says "not pushed yet" only when it is not.
 //! - **Commit map.** A local commit of the map and of the setup files that changed, with the person's git identity: never a
 //!   push, and never another file, staged or not.
 
@@ -206,6 +207,8 @@ pub struct MapGit {
     pub changed: bool,
     /// The checked-out branch; none on a detached `HEAD`.
     pub branch: Option<String>,
+    /// The branch's upstream holds `HEAD`'s last commit of the map: pushed. False with no upstream.
+    pub pushed: bool,
 }
 
 /// The map git state of `project`'s main checkout.
@@ -225,7 +228,27 @@ fn state_of(root: &Path) -> Result<MapGit, String> {
         in_head,
         changed,
         branch,
+        pushed: in_head && pushed(root),
     })
+}
+
+/// Whether the checkout at `root`'s branch has an upstream that holds `HEAD`'s last commit of the map, as last fetched.
+fn pushed(root: &Path) -> bool {
+    let Ok(last) = crate::map::git(
+        root,
+        &[
+            "log",
+            "-1",
+            "--format=%H",
+            "HEAD",
+            "--",
+            system_map::MAP_FILE,
+        ],
+    ) else {
+        return false;
+    };
+    !last.is_empty()
+        && crate::map::git(root, &["merge-base", "--is-ancestor", &last, "@{upstream}"]).is_ok()
 }
 
 /// Which of `files` git sees changed against `HEAD` in the checkout at `root`, staged, unstaged or untracked; a file git

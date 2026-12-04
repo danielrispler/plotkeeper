@@ -2633,6 +2633,7 @@ fn commit_map_commits_only_the_map_and_its_setup_files_with_the_persons_identity
         in_head: false,
         changed: false,
         branch: Some("trunk".into()),
+        pushed: false,
     };
     assert_eq!(map_setup::git_state(&project).unwrap(), none);
     bench.ready();
@@ -2656,6 +2657,7 @@ fn commit_map_commits_only_the_map_and_its_setup_files_with_the_persons_identity
         in_head: false,
         changed: true,
         branch: Some("trunk".into()),
+        pushed: false,
     };
     assert_eq!(map_setup::git_state(&project).unwrap(), written);
 
@@ -2664,6 +2666,7 @@ fn commit_map_commits_only_the_map_and_its_setup_files_with_the_persons_identity
         in_head: true,
         changed: false,
         branch: Some("trunk".into()),
+        pushed: false,
     };
     assert_eq!(committed, clean);
     assert_eq!(map_setup::git_state(&project).unwrap(), clean);
@@ -2686,6 +2689,7 @@ fn commit_map_commits_only_the_map_and_its_setup_files_with_the_persons_identity
         in_head: true,
         changed: true,
         branch: Some("trunk".into()),
+        pushed: false,
     };
     assert_eq!(map_setup::git_state(&project).unwrap(), edited);
     assert_eq!(map_setup::commit(&project).unwrap(), clean);
@@ -2703,6 +2707,22 @@ fn commit_map_commits_only_the_map_and_its_setup_files_with_the_persons_identity
     let head = git(&main, &["rev-parse", "HEAD"]);
     assert!(map_setup::commit(&project).is_err());
     assert_eq!(git(&main, &["rev-parse", "HEAD"]), head);
+    // Once its branch is pushed, the map's commit is on the upstream, so the head no longer says "not pushed yet".
+    git(&main, &["push", "-q", "origin", "trunk"]);
+    let pushed = MapGit {
+        pushed: true,
+        ..clean.clone()
+    };
+    assert_eq!(map_setup::git_state(&project).unwrap(), pushed);
+    // A later commit of something else keeps it pushed; a map commit not pushed is not.
+    write(&main, "b/y.ts", "export const x = 4;\n");
+    git(&main, &["commit", "-qam", "theirs"]);
+    assert_eq!(map_setup::git_state(&project).unwrap(), pushed);
+    let map = bench
+        .checkout("system-map.json")
+        .replace("Alpha", "Alpha again");
+    fs::write(bench.map_file(), map).unwrap();
+    assert_eq!(map_setup::commit(&project).unwrap(), clean);
 }
 
 /// A committed map for Update map (#1092, #1105): `a`, `b` and `c` written, `d` a new part with the scan's placeholder text, and `a`

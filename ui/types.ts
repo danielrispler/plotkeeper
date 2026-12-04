@@ -969,7 +969,8 @@ export type MapSetupTicked = { agent?: boolean; ci?: boolean };
  * The checkout map's git state (`MapGit` in `server/src/map_setup.rs`, #1098): whether `HEAD` holds a map, whether the working tree's differs
  * from it, and the branch (null on a detached HEAD). Commit map (`map_git_commit`) answers it as it is after the commit.
  */
-export type MapGit = { in_head: boolean; changed: boolean; branch: string | null };
+// `pushed`: the branch's upstream holds the map's commit (#1092, story 40), so the head says "not pushed yet" only when it is not.
+export type MapGit = { in_head: boolean; changed: boolean; branch: string | null; pushed: boolean };
 
 /**
  * What the page asks at start (#527): plotkeeper's package version, for the toast after an update (`whats-new.ts`), and the start's id, its start
