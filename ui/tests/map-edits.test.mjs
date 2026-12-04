@@ -76,3 +76,31 @@ test("the bar's presses act on the project and edits it shows now, and dropped e
   assert.ok(texts.includes("An edit was dropped: Renaming core to Engine no longer applies: no part core"), String(texts));
   assert.deepEqual(all(box).filter((node) => node.tag === "button").map((node) => node.text), ["Discard"]);
 });
+
+test("Discard deletes the edits of the project the bar showed when it was pressed, whatever it shows once the ask is answered", async () => {
+  const { drawEdits } = await import("../../dist/map-edits.js");
+  const all = (node) => [node, ...node.childNodes.filter((child) => child instanceof El).flatMap(all)];
+  const calls = [];
+  tauri(calls);
+  // The confirm dialog, answered by the test.
+  /** @type {any} */
+  const Dialog = class Dialog extends El {};
+  globalThis.HTMLDialogElement = Dialog;
+  const form = /** @type {any} */ ({ onsubmit: null });
+  const dialog = Object.assign(new Dialog("dialog"), { open: false, querySelector: () => form, showModal: () => (dialog.open = true) });
+  const was = document.getElementById;
+  document.getElementById = /** @type {any} */ ((id) => (id === "confirm-dialog" ? dialog : new El("div")));
+  try {
+    const box = /** @type {any} */ (document.createElement("div"));
+    const stateOf = (project) => /** @type {any} */ ({ project, status: "loaded", from: "default-branch", edits: { count: 1, notes: [], pr: null, written: false, committed: false } });
+    drawEdits(box, stateOf("/w/one"), () => {});
+    all(box).find((node) => node.text === "Discard").click();
+    // While the ask is open, the bar comes to show another project.
+    drawEdits(box, stateOf("/w/two"), () => {});
+    form.onsubmit({ submitter: { value: "confirm" } });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.deepEqual(calls.at(-1), ["map_edits_discard", { project: "/w/one" }]);
+  } finally {
+    document.getElementById = was;
+  }
+});
