@@ -1363,6 +1363,24 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
                 }],
                 loose_files: vec!["src/index.ts".into()],
                 loose_tests: vec!["tests/app.test.ts".into()],
+                placements: vec![
+                    system_map::FolderPlacement {
+                        folder: "src/".into(),
+                        files: vec!["src/index.ts".into()],
+                        place: system_map::Place::New,
+                        reason: "Code beside src's parts, so its own part".into(),
+                        holds_parts: true,
+                        copy: false,
+                    },
+                    system_map::FolderPlacement {
+                        folder: "vendor/".into(),
+                        files: vec![],
+                        place: system_map::Place::Off,
+                        reason: "Looks like a copy".into(),
+                        holds_parts: false,
+                        copy: true,
+                    },
+                ],
                 splits: BTreeMap::from([("app".into(), vec!["src/app/core/".into()])]),
                 dissolved: vec![studio_server::map_scan::Dissolved {
                     name: "Web".into(),
@@ -1372,6 +1390,18 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
             }),
         ),
         ("ScanEdit", fold.clone()),
+        (
+            "ScanEdit",
+            serde_json::json!({ "kind": "off-files", "files": ["README.md"] }),
+        ),
+        (
+            "ScanEdit",
+            serde_json::json!({ "kind": "rename", "part": "app", "name": "Front end" }),
+        ),
+        (
+            "ScanEdit",
+            serde_json::json!({ "kind": "leave-off", "part": "app" }),
+        ),
     ];
     samples.extend(rounds().into_iter().map(|round| ("Round", json(round))));
     samples.extend(
