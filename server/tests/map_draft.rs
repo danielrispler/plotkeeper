@@ -1624,7 +1624,7 @@ fn accept_writes_the_map_with_its_import_links_into_the_checkout_uncommitted_and
 #[test]
 fn a_draft_that_leaves_files_in_no_part_keeps_accept_locked_until_each_has_a_part_or_is_off_the_map()
  {
-    let bench = bench();
+    let (bench, _origin) = bench_with_origin();
     // Tracked files no part owns, as the scan calls loose; `vendor/` is ignored already.
     for file in [
         "README.md",
@@ -2459,6 +2459,7 @@ impl Bench {
         let rows = vec![Place {
             files: files.iter().map(|(path, _)| (*path).to_string()).collect(),
             part: None,
+            new: false,
         }];
         self.drafts.place(&self.project(), rows).unwrap();
         self.until(|view| view.ready);
