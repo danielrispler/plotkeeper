@@ -154,15 +154,7 @@ fn main() -> ExitCode {
     };
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
-        [] => {
-            if std::env::current_dir()
-                .is_ok_and(|folder| studio_server::projects::is_temporary(&folder))
-            {
-                eprintln!(
-                    "plotkeeper: this folder is under a temporary folder, so it can't be a project; clone your repository under your home folder and start plotkeeper there"
-                );
-            }
-        }
+        [] => {}
         // `--yes` is for scripts: install never asks, as running it is the consent.
         ["install"] | ["install", "--yes"] => return wire("install", &home),
         ["uninstall"] => return wire("uninstall", &home),
@@ -208,6 +200,12 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    // A second start says nothing of this: it only opens the first one's page.
+    if std::env::current_dir().is_ok_and(|folder| studio_server::projects::is_temporary(&folder)) {
+        eprintln!(
+            "plotkeeper: this folder is under a temporary folder, so it can't be a project; clone your repository under your home folder and start plotkeeper there"
+        );
+    }
     let copies = refresh_hook_copies(&home);
     // Before the read loop and the web server, which read only the day files (spec #1072, "The migration").
     let now = studio_workbench::clock::now_ms();
