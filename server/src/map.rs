@@ -710,7 +710,9 @@ pub fn map_state(project: String, fetch: bool, app: &Arc<crate::App>) -> Result<
         }
     }
     if let Some(pending) = state.pending.as_mut().filter(|pending| pending.closed) {
-        pending.pr_muted = app.drafts.pr_muted(&project);
+        pending.pr_muted = app
+            .drafts
+            .pr_muted(&project, crate::map_draft::Instead::ClosedPr);
     }
     state.user = read_user(&file, &project);
     // Fog, staleness and catch-ups measure the default branch's own map, never pending edits (ADR 0005).

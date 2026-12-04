@@ -717,6 +717,17 @@ fn open_a_pr_proposes_the_edited_map_on_a_draft_pr_that_is_followed_and_its_merg
     let edited = bench
         .edit(json!({ "kind": "rename", "part": "a", "name": "Front end" }))
         .unwrap();
+    // With `origin` off GitHub it is refused, with a reason that names the bar's own way out.
+    git(
+        &bench.main,
+        &["remote", "set-url", "origin", &file_url(&origin)],
+    );
+    let refused = open_pr().unwrap_err();
+    assert!(
+        refused.ends_with("use Write to checkout instead"),
+        "{refused:?}"
+    );
+    git(&bench.main, &["remote", "set-url", "origin", GITHUB]);
     let opened = open_pr().unwrap();
     assert_eq!(
         (opened.number, opened.url.as_str()),

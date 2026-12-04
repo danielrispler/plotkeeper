@@ -2166,6 +2166,13 @@ fn open_a_draft_pr_is_muted_with_why_when_gh_is_missing_or_not_logged_in_or_orig
             Some(word) => {
                 let why = view.pr_muted.clone().unwrap_or_default();
                 assert!(why.contains(word), "{name}: {why:?}");
+                // A reason of `gh` or `origin` names Finish's own way out.
+                if !name.contains("system-map.json") {
+                    assert!(
+                        why.ends_with("use Save in my checkout instead"),
+                        "{name}: {why:?}"
+                    );
+                }
                 let refused = bench
                     .drafts
                     .open_pr(&bench.project(), Ticked::default())
@@ -2308,6 +2315,16 @@ fn from_a_closed_pr_write_open_a_draft_pr_and_discard_each_work() {
         Some((8, false))
     );
     assert_eq!(tree(&main), files);
+
+    // With `origin` off GitHub, Open a draft PR is refused with a reason that names this panel's own way out.
+    let (bench, _) = closed_bench();
+    let reached = git(&bench.work, &["remote", "get-url", "origin"]);
+    git(&bench.work, &["remote", "set-url", "origin", &reached]);
+    let refused = bench.drafts.pending_pr(&bench.project()).unwrap_err();
+    assert!(
+        refused.ends_with("use Write system-map.json instead"),
+        "{refused:?}"
+    );
 
     // Discard deletes plotkeeper's copy, and the repository has no map again.
     let (bench, _) = closed_bench();
@@ -2790,7 +2807,10 @@ fn update_map_sends_only_new_and_drifted_parts_and_a_still_true_pass_keeps_the_t
     let checks: Vec<(Vec<String>, bool)> = (view.groups.iter())
         .map(|group| (group.parts.clone(), group.check))
         .collect();
-    assert_eq!(checks, [(vec!["d".into()], false), (vec!["b".into()], true)]);
+    assert_eq!(
+        checks,
+        [(vec!["d".into()], false), (vec!["b".into()], true)]
+    );
     let view = bench.until(|view| view.ready);
     // A writer for the new part, then its reviewer, and the still-true check for the drifted one: nothing of `a` or `c`.
     let mut keys: Vec<String> = (bench.asked().iter())

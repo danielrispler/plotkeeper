@@ -67,12 +67,27 @@ const IS_UPDATE: &str = "This is an Update map run: keep or undo each text it wr
 const TIERS: [&str; 3] = ["core", "interface", "black-box"];
 /// The longest `gh auth status` or the lookup of the pending PR may take; a lookup past it changes nothing.
 const GH_ASK_LIMIT: Duration = Duration::from_secs(15);
-/// Why Open a draft PR is muted when `gh` is not there.
-const GH_MISSING: &str = "GitHub's CLI, `gh`, was not found: install it to open a draft PR, or save it in your checkout instead";
-/// Why Open a draft PR is muted when `origin` is not on GitHub (#1092, Q29).
-const NOT_GITHUB: &str = "This repository's `origin` is not on GitHub, so plotkeeper cannot open a PR for it: save it in your checkout instead";
-/// Why Open a draft PR is muted when `gh auth status` fails.
-const GH_LOGGED_OUT: &str = "`gh` is not logged in: run `gh auth login` to open a draft PR, or save it in your checkout instead";
+
+/// Where a muted Open a draft PR shows, so its reason names that place's own way out (#1092, Q29).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Instead {
+    /// Finish's dialog, beside Save in my checkout.
+    Finish,
+    /// A closed PR's panel, beside Write system-map.json.
+    ClosedPr,
+    /// The pending edits bar, beside Write to checkout.
+    Edits,
+}
+
+impl Instead {
+    fn button(self) -> &'static str {
+        match self {
+            Instead::Finish => "Save in my checkout",
+            Instead::ClosedPr => "Write system-map.json",
+            Instead::Edits => "Write to checkout",
+        }
+    }
+}
 
 /// Where the Map drafts are kept.
 pub struct Config {
@@ -461,16 +476,20 @@ impl MapDrafts {
 
     /// Why Open a draft PR is muted for `project` (#753, story 27): a `system-map.json` in the main checkout, which the read order puts
     /// before plotkeeper's copy, so the map would not show from that copy (`checkout_file`); `origin` is not on GitHub (#1098); `gh`
-    /// is not found; or `gh auth status` fails. None when none of them is so.
-    pub fn pr_muted(&self, project: &str) -> Option<String> {
-        checkout_file(project).or_else(|| self.gh_muted(project))
+    /// is not found; or `gh auth status` fails, each naming the way out `instead` offers. None when none of them is so.
+    pub(crate) fn pr_muted(&self, project: &str, instead: Instead) -> Option<String> {
+        checkout_file(project).or_else(|| self.gh_muted(project, instead))
     }
 
-    /// Why a draft PR cannot be opened for `project` at all: `origin` is not on GitHub, `gh` is not found, or `gh auth status` fails.
-    /// Pending map edits' Open a PR is muted by these alone, since their map is in the checkout already.
-    pub(crate) fn gh_muted(&self, project: &str) -> Option<String> {
+    /// Why a draft PR cannot be opened for `project` at all: `origin` is not on GitHub, `gh` is not found, or `gh auth status` fails,
+    /// naming the button `instead` offers in its place. Pending map edits' Open a PR is muted by these alone, since their map is in the
+    /// checkout already.
+    pub(crate) fn gh_muted(&self, project: &str, instead: Instead) -> Option<String> {
+        let button = instead.button();
         if !crate::map_setup::on_github(Path::new(project)) {
-            return Some(NOT_GITHUB.into());
+            return Some(format!(
+                "This repository's `origin` is not on GitHub, so plotkeeper cannot open a PR for it: use {button} instead"
+            ));
         }
         let passed = || {
             self.gh_passed
@@ -489,12 +508,14 @@ impl MapDrafts {
                 *passed() = Some(Instant::now());
                 None
             }
-            Err(RunError::Start(e)) if e.kind() == io::ErrorKind::NotFound => {
-                Some(GH_MISSING.into())
-            }
-            Err(RunError::Failed(_)) => Some(GH_LOGGED_OUT.into()),
+            Err(RunError::Start(e)) if e.kind() == io::ErrorKind::NotFound => Some(format!(
+                "GitHub's CLI, `gh`, was not found: install it to open a draft PR, or use {button} instead"
+            )),
+            Err(RunError::Failed(_)) => Some(format!(
+                "`gh` is not logged in: run `gh auth login` to open a draft PR, or use {button} instead"
+            )),
             Err(e) => Some(format!(
-                "`gh auth status` {e}: try again, or save it in your checkout instead"
+                "`gh auth status` {e}: try again, or use {button} instead"
             )),
         }
     }
@@ -645,7 +666,7 @@ impl MapDrafts {
                 .iter()
                 .all(|group| group.undone || group.state == GroupState::Done)
         {
-            view.pr_muted = self.pr_muted(main);
+            view.pr_muted = self.pr_muted(main, Instead::Finish);
         }
         Some(view)
     }
@@ -1551,7 +1572,7 @@ impl MapDrafts {
         if mapped {
             return Err(HAS_MAP.into());
         }
-        if let Some(why) = self.pr_muted(&main) {
+        if let Some(why) = self.pr_muted(&main, Instead::Finish) {
             return Err(why);
         }
         let earlier = self.read(&main).and_then(|draft| draft.opening);
@@ -1667,7 +1688,7 @@ impl MapDrafts {
         note: impl FnOnce(&Opening) -> Result<(), String>,
     ) -> Result<(OpenedPr, Opening), String> {
         let _one = self.opening.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(why) = self.gh_muted(main) {
+        if let Some(why) = self.gh_muted(main, Instead::Edits) {
             return Err(why);
         }
         self.open_draft(Path::new(main), Proposal::Update { edits }, earlier, note)
@@ -1822,7 +1843,7 @@ impl MapDrafts {
             let _guard = self.lock();
             self.closed_pending(&main)?
         };
-        if let Some(why) = self.pr_muted(&main) {
+        if let Some(why) = self.pr_muted(&main, Instead::ClosedPr) {
             return Err(why);
         }
         let file = self.pending(&main);
