@@ -7,7 +7,8 @@
 //!   the default-branch commit it started from, and the map that list makes. The Map view draws that map (`map::read_shown`); fog,
 //!   history and laws keep reading the default branch's. Undo pops the list, Discard deletes it, Write to checkout writes the map
 //!   into the checkout, and Open a PR proposes it on a draft PR (`MapDrafts::edits_pr`), which is followed as First map's is: once it
-//!   merges, the pending edits go.
+//!   merges, the edits it carried go; one made after it opened, or one it left out as it did not apply on the default branch's files,
+//!   stays pending, the latter with a note.
 //! - **A moved base.** When the default branch's map changes under the pending edits, they are made again on the new map; an edit
 //!   that no longer applies is dropped, with a note the bar shows.
 //!
@@ -86,11 +87,16 @@ struct Pending {
     marked: BTreeSet<String>,
 }
 
-/// The draft PR proposing the pending edits.
+/// The draft PR proposing the pending edits: the first `asked` of them, of which it holds `carried`, those that applied on the default
+/// branch's files. Edits made after it opened are not on it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Pr {
     number: u64,
     branch: String,
+    #[serde(default)]
+    asked: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    carried: Vec<Edit>,
 }
 
 /// What [`replay`] made.
@@ -596,6 +602,7 @@ pub fn map_edits_pr(
         change(pending);
         write_stored(&file, &stored)
     };
+    let asked = pending.edits.len();
     let (opened, opening) =
         drafts.propose_edits(&main, &pending.edits, pending.opening.clone(), |opening| {
             keep(&|pending| pending.opening = Some(opening.clone()))
@@ -604,6 +611,8 @@ pub fn map_edits_pr(
         pending.pr = Some(Pr {
             number: opened.number,
             branch: opening.branch.clone(),
+            asked: pending.edits.len().min(asked),
+            carried: opening.carried.clone(),
         });
         pending.opening = None;
     })
@@ -611,9 +620,9 @@ pub fn map_edits_pr(
     Ok(opened)
 }
 
-/// Follows the draft PR proposing `project`'s pending edits (`MapDrafts::follow`), by `gh pr view`: merged, the pending edits go once
-/// the project's last fetch passed (`fetched`), so the default branch's map, which holds them now, takes over; closed unmerged, the
-/// edits stay and Open a PR is offered again; open, or a `gh` that fails, changes nothing.
+/// Follows the draft PR proposing `project`'s pending edits (`MapDrafts::follow`), by `gh pr view`: merged, the edits it carried go once
+/// the project's last fetch passed (`fetched`), so the default branch's map, which holds them now, takes over ([`merged`]); closed
+/// unmerged, the edits stay and Open a PR is offered again; open, or a `gh` that fails, changes nothing.
 pub(crate) fn follow(drafts: &crate::map_draft::MapDrafts, project: &str, fetched: bool) {
     use crate::map_draft::PrState;
     let Ok(main) = studio_workbench::main_checkout(Path::new(project)) else {
@@ -641,7 +650,12 @@ pub(crate) fn follow(drafts: &crate::map_draft::MapDrafts, project: &str, fetche
         return;
     };
     match state {
-        PrState::Merged if fetched => stored.pending = None,
+        PrState::Merged if fetched => {
+            merged(Path::new(&main), pending);
+            if pending.edits.is_empty() && pending.notes.is_empty() {
+                stored.pending = None;
+            }
+        }
         PrState::Closed => pending.pr = None,
         PrState::Merged | PrState::Open => return,
     }
@@ -651,6 +665,54 @@ pub(crate) fn follow(drafts: &crate::map_draft::MapDrafts, project: &str, fetche
     }
     drop(guard);
     drafts.tell(&main);
+}
+
+/// `pending`'s PR merged: the edits it carried go, as the default branch's map holds them now; the edits made after it opened stay, and
+/// so do the ones it was asked to carry but left out, as they did not apply on the default branch's files, each with a note. What is
+/// left is made again over the base, and over the default branch's map once the next read sees it moved ([`catch_up`]).
+fn merged(root: &Path, pending: &mut Pending) {
+    let Some(pr) = pending.pr.take() else {
+        return;
+    };
+    let asked = pr.asked.min(pending.edits.len());
+    // A PR kept before it said what it carried is taken to carry every edit it was asked to.
+    let mut carried = if pr.carried.is_empty() {
+        pending.edits[..asked].to_vec()
+    } else {
+        pr.carried
+    };
+    let mut left = Vec::new();
+    for (at, edit) in std::mem::take(&mut pending.edits).into_iter().enumerate() {
+        if let Some(found) = carried.iter().position(|one| *one == edit) {
+            carried.remove(found);
+            continue;
+        }
+        if at < asked {
+            let line = format!(
+                "{} was not on PR #{}, so it stays pending",
+                what(&edit),
+                pr.number
+            );
+            pending.notes.push(line);
+        }
+        left.push(edit);
+    }
+    let made = committed_at(root, &pending.base).and_then(|committed| {
+        if left.is_empty() {
+            Ok(committed)
+        } else {
+            replay(root, &committed, &left).map(|made| made.map)
+        }
+    });
+    match made {
+        Ok(map) => pending.map = map,
+        // Drawn as last made until the next read makes it again.
+        Err(why) => log::warn!(
+            "map edits: the edits left after PR #{} were not made again: {why}",
+            pr.number
+        ),
+    }
+    pending.edits = left;
 }
 
 /// What the Map view's bar says of a project's pending edits (`MapState.edits`, `PendingEdits` in `ui/types.ts`).

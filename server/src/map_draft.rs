@@ -225,6 +225,9 @@ struct Group {
 pub(crate) struct Opening {
     pub branch: String,
     pub map: String,
+    /// The pending map edits the pushed map holds, those that applied on the default branch's files; none for First map's.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub carried: Vec<crate::map_scan::Edit>,
 }
 
 /// A project's Map draft as its file keeps it. A reader ignores a field it does not know.
@@ -1705,28 +1708,31 @@ impl MapDrafts {
                 body: &body,
             },
             |work, _| {
-                let (text, mut added) = proposal.make(work, &self.config.install)?;
+                let (text, mut added, carried) = proposal.make(work, &self.config.install)?;
                 fs::write(work.join(system_map::MAP_FILE), &text)
                     .map_err(|e| format!("system-map.json could not be written: {e}"))?;
                 added.insert(0, system_map::MAP_FILE.to_string());
                 let mut args = vec!["add", "--"];
                 args.extend(added.iter().map(String::as_str));
                 crate::map::git(work, &args)?;
-                note(&Opening {
+                let opening = Opening {
                     branch: branch.clone(),
-                    map: text.clone(),
-                })?;
-                written = Some(text);
+                    map: text,
+                    carried,
+                };
+                note(&opening)?;
+                written = Some(opening);
                 Ok(true)
             },
         )?
         .unwrap_or_default();
         let (number, url) = crate::back_a_law::pr_number(&url)
             .ok_or_else(|| format!("gh did not say the PR's number: {url}"))?;
-        let opening = Opening {
+        let opening = written.unwrap_or(Opening {
             branch,
-            map: written.unwrap_or_default(),
-        };
+            map: String::new(),
+            carried: Vec::new(),
+        });
         Ok((OpenedPr { number, url }, opening))
     }
 
@@ -2678,8 +2684,12 @@ impl Proposal<'_> {
     }
 
     /// Writes what it proposes into the temporary worktree `work` of the default branch, the setup files read from `install`: the map's
-    /// text, and the other files written.
-    fn make(self, work: &Path, install: &Path) -> Result<(String, Vec<String>), String> {
+    /// text, the other files written, and the pending edits the map holds.
+    fn make(
+        self,
+        work: &Path,
+        install: &Path,
+    ) -> Result<(String, Vec<String>, Vec<crate::map_scan::Edit>), String> {
         Ok(match self {
             Proposal::First { map, setup } => {
                 // The setup files as the default branch has them, the ones the boxes ticked write.
@@ -2687,7 +2697,7 @@ impl Proposal<'_> {
                 let text = accepted_map(work, map, &planned)?;
                 crate::map_setup::write(work, &planned)?;
                 let files: Vec<String> = planned.into_iter().map(|one| one.file).collect();
-                (text, files)
+                (text, files, Vec::new())
             }
             Proposal::Update { edits } => {
                 let path = work.join(system_map::MAP_FILE);
@@ -2699,7 +2709,7 @@ impl Proposal<'_> {
                         "None of the pending edits applies to the default branch's map now".into(),
                     );
                 }
-                (made.map, Vec::new())
+                (made.map, Vec::new(), made.kept)
             }
         })
     }

@@ -700,7 +700,11 @@ fn pr_bench() -> PrBench {
 }
 
 #[test]
-fn open_a_pr_proposes_the_edited_map_on_a_draft_pr_that_is_followed_and_its_merge_clears_the_pending_edits()
+#[allow(
+    clippy::too_many_lines,
+    reason = "one PR of pending edits followed from opening to merge"
+)]
+fn open_a_pr_proposes_the_edited_map_on_a_draft_pr_that_is_followed_and_its_merge_clears_the_edits_it_carried()
  {
     let PrBench {
         bench,
@@ -798,12 +802,54 @@ fn open_a_pr_proposes_the_edited_map_on_a_draft_pr_that_is_followed_and_its_merg
         follow(closed, true),
         json!({ "count": 1, "notes": [], "pr": null })
     );
+    // A placement of a file not committed applies over the checkout but not in the PR's worktree, so PR 10 leaves it out.
+    bench
+        .edit(json!({ "kind": "home", "files": ["d/w.ts"], "part": null }))
+        .unwrap();
     gh(fakes.path(), "https://github.com/someone/app/pull/10\n");
     assert_eq!(open_pr().unwrap().number, 10);
-    // Merged: the edits go once the default branch is fetched, so its map takes over.
+    // An edit made while the PR is open is not on it.
+    bench
+        .edit(json!({ "kind": "set-text", "part": "c", "caption": "Holds one and two" }))
+        .unwrap();
+    assert_eq!(
+        bench.state()["edits"],
+        json!({ "count": 3, "notes": [], "pr": 10 })
+    );
+    // Merged: once the default branch is fetched, its map holds the rename, which goes; the placement it left out and the edit made
+    // after it stay pending over that map, with a note.
     assert_eq!(
         follow(merged, false),
-        json!({ "count": 1, "notes": [], "pr": 10 })
+        json!({ "count": 3, "notes": [], "pr": 10 })
     );
-    assert_eq!(follow(merged, true), Value::Null);
+    let branch = git(
+        &origin,
+        &[
+            "for-each-ref",
+            "--format=%(refname:short)",
+            "refs/heads/map-edits/",
+        ],
+    );
+    let pushed = branch.lines().last().unwrap().to_string();
+    git(&origin, &["update-ref", "refs/heads/trunk", &pushed]);
+    git(&bench.main, &["fetch", "-q", "origin"]);
+    assert_eq!(
+        follow(merged, true),
+        json!({ "count": 2, "notes": ["Placing d/w.ts was not on PR #10, so it stays pending"], "pr": null })
+    );
+    let parts: Vec<(String, String, String)> = (bench.shown_parts().into_iter())
+        .map(|(id, name, caption, _)| (id, name, caption))
+        .collect();
+    let part = |id: &str, name: &str, caption: &str| {
+        (id.to_string(), name.to_string(), caption.to_string())
+    };
+    assert_eq!(
+        parts,
+        [
+            part("a", "Front end", "Does a"),
+            part("b", "B", "Does b"),
+            part("c", "C", "Holds one and two"),
+            part("d", "D", "Not yet described"),
+        ]
+    );
 }
