@@ -900,6 +900,19 @@ h1 { margin: 0 0 var(--sp-4); }
 .app > .rail { display: none; }
 .map-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-5); padding: var(--sp-6) var(--map-gutter) var(--sp-4); }
 .map-ref { font-size: var(--size-small); color: var(--faint); }
+/* Commit map (#1101): beside the ref, its button or the line to push the commit, quiet; why a commit did not go through under the head's row. */
+.map-commit { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-3); margin-inline-start: calc(-1 * var(--sp-3)); font-size: var(--size-small); color: var(--muted); }
+.map-commit[hidden] { display: none; }
+.map-commit-note { margin: 0; flex-basis: 100%; }
+/* The free check's chip (#1102): a quiet button beside the ref, never a colour of its own; its Place rows under the head's row. */
+.map-new-files[hidden], .map-place[hidden] { display: none; }
+.map-drifted-chip { font-variant-numeric: tabular-nums; }
+.map-new-files-chip { font-variant-numeric: tabular-nums; }
+.map-new-files-dot { color: var(--faint); }
+.map-place { flex-basis: 100%; min-width: 0; display: grid; gap: var(--sp-3); font-size: var(--size-small); color: var(--muted); }
+.map-place > * { max-width: 40rem; }
+.map-place-line { text-wrap: pretty; }
+.map-place-rows { display: grid; gap: var(--sp-3); }
 /* The one-time review (#314): a quiet line, in the muted colour, with one small button; never a colour of its own. */
 .review { display: flex; align-items: baseline; gap: var(--sp-4); font-size: var(--size-small); color: var(--muted); }
 .review[hidden], .map-review[hidden] { display: none; }
@@ -909,6 +922,10 @@ h1 { margin: 0 0 var(--sp-4); }
 .map-banner:not(:empty) { margin-inline-start: auto; font-size: var(--size-small); color: var(--muted); }
 /* The check's problems of a checkout map (#753): a full-width line under the head's row, in the muted text, never a colour of its own. */
 .map-pending { flex-basis: 100%; min-width: 0; font-size: var(--size-small); color: var(--muted); }
+.sheet-edits { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); }
+.sheet-rename { inline-size: 12rem; max-inline-size: 100%; }
+.toast.edit { grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: var(--sp-4); padding: var(--sp-4) var(--sp-3) var(--sp-4) var(--sp-5); }
+.toast.edit > .btn.quiet.small { margin: 0; }
 .map-pending-line { margin: 0; text-wrap: pretty; }
 .map-pending-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); margin-top: var(--sp-3); }
 .map-keep { flex-basis: 100%; min-width: 0; font-size: var(--size-small); color: var(--muted); display: grid; gap: var(--sp-4); }
@@ -1216,7 +1233,7 @@ body.panel-open .map-empty { inset-inline-start: calc(var(--inset) + var(--panel
 .map-scan[aria-busy="true"] { cursor: progress; }
 .map-scan-note { margin: 0; font-size: var(--size-small); color: var(--muted); }
 .map-scan-label { font-size: var(--size-small); color: var(--muted); }
-.map-scan-pick { min-width: 0; font-size: var(--size-small); }
+.map-scan-pick, .map-scan-placed-pick { min-width: 0; font-size: var(--size-small); }
 /* The card above the plates (#753): centred, in its own row, so it covers no plate; its button the one strong thing on the screen. */
 .map-scan.scan-card { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
 .map-scan.scan-card .map-scan-canvas { grid-row: 2; }
@@ -1230,6 +1247,8 @@ body.panel-open .map-empty { inset-inline-start: calc(var(--inset) + var(--panel
 .map-scan-dissolved p { margin: 0; }
 .map-scan-links { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--sp-2) var(--sp-4); }
 .map-scan-link { background: none; border: 0; color: var(--muted); font-size: var(--size-small); text-decoration: underline; }
+/* "N loose files placed for you · Review" (#1092): its Review sits in the line's text. */
+.map-scan-placed-line .map-scan-link { display: inline; padding: 0; vertical-align: baseline; }
 /* The two drawers at the right edge, over everything, light-dismissed. */
 .map-scan-drawer { position: fixed; inset: 0 0 0 auto; margin: 0; width: min(28rem, 100vw); height: 100dvh; max-height: none; padding: var(--sp-6);
   display: none; flex-direction: column; gap: var(--sp-5); overflow-y: auto; overscroll-behavior: contain; text-align: start;
@@ -1250,7 +1269,6 @@ body.panel-open .map-empty { inset-inline-start: calc(var(--inset) + var(--panel
 .map-scan-chip-x { background: none; border: 0; border-radius: var(--radius-pane); color: var(--muted); font-size: var(--size-small); padding: var(--sp-1) var(--sp-2); }
 .btn.map-scan-chip-x:hover:not(:disabled, [aria-disabled="true"]) { color: var(--fg); }
 .map-scan-count { color: var(--muted); font-size: var(--size-small); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.map-scan-all { align-self: start; }
 .map-scan-row { display: grid; grid-template-columns: minmax(0, 1fr) 10rem; align-items: center; gap: var(--sp-3); }
 .map-scan-what { display: flex; flex-direction: column; min-width: 0; }
 .map-scan-name { background: none; padding: 0; white-space: normal; overflow: visible; overflow-wrap: anywhere; }
@@ -1271,28 +1289,26 @@ body.panel-open .map-empty { inset-inline-start: calc(var(--inset) + var(--panel
 .map-drafting .zone-head .plate-state { flex: none; font-size: var(--size-xs); color: var(--faint); }
 .map-drafting .zone-head:is(.flagged, .writer-failed, .reviewer-failed) .plate-state { color: var(--fg); font-weight: 600; }
 .map-drafting .zone-frame:has(.zone-head.flagged) { box-shadow: inset 0 0 0 var(--link-width) var(--muted); }
-/* The Map draft's panel wears the PR panel's head, sections and rows; a segment a part says how far the draft is, and the rows open their editors. */
+/* The Map draft's panel wears the PR panel's head, sections and rows; one bar says how far the draft is, and the rows open their editors. */
 .map-drafting-panel .pr-head { padding-inline-end: 0; }
-.map-drafting-eta::before { content: "·"; margin-inline-end: var(--sp-4); }
 /* The step line, its own line under the progress: what runs now and for how long, or what Write waits for. */
 .map-drafting-step { flex: 1 1 100%; color: var(--fg); }
-.map-drafting-bar { display: flex; gap: var(--sp-2); }
-.map-drafting-seg { position: relative; flex: 1; block-size: var(--sp-2); border-radius: var(--radius-pane); background: var(--selected); transition: background var(--motion); }
-.map-drafting-seg:is(.st-writing, .st-redrafting) { background: linear-gradient(90deg, var(--selected), var(--muted), var(--selected)) 0 0 / 200% 100%; animation: seg-shimmer 1.6s linear infinite; }
-.map-drafting-seg.st-checked { background: var(--fg); }
-.map-drafting-seg:is(.st-flagged, .st-writer-failed, .st-reviewer-failed) { background: var(--needs-you); }
-/* A part being written or checked fills its segment slowly toward nine tenths, an estimate that never stops short of moving, so a long
-   run does not look stuck; it fills from empty again when the part's stage changes, as the animation's name does. */
-.map-drafting-seg:is(.st-writing, .st-redrafting, .st-checking)::before { content: ""; position: absolute; inset: 0; border-radius: inherit; transform-origin: left; transform: scaleX(.9);
-  background: var(--muted); animation: seg-creep-write 40s cubic-bezier(.15, .7, .3, 1) both; }
-.map-drafting-seg.st-checking::before { background: var(--fg); opacity: .55; animation-name: seg-creep-check; animation-duration: 30s; }
-@keyframes seg-creep-write { from { transform: scaleX(0); } }
-@keyframes seg-creep-check { from { transform: scaleX(0); } }
-@keyframes seg-shimmer { to { background-position: -200% 0; } }
+/* The draft's one bar (#1097): a thin track filled by a native progress bar, the phase line and the time left under it. Its fill glides
+   between the half-second ticks; under reduced motion it steps. */
+.map-drafting-meter { display: flex; flex-direction: column; gap: var(--sp-3); }
+.map-drafting-bar { appearance: none; border: 0 solid; overflow: clip; inline-size: 100%; block-size: var(--sp-2); border-radius: var(--radius-pane); background: var(--selected); }
+.map-drafting-bar::-webkit-progress-bar { background: transparent; }
+.map-drafting-bar::-webkit-progress-value { background: var(--fg); border-radius: var(--radius-pane); transition: inline-size .5s linear; }
+.map-drafting-bar::-moz-progress-bar { background: var(--fg); border-radius: var(--radius-pane); }
+@media (prefers-reduced-motion: reduce) { .map-drafting-bar::-webkit-progress-value { transition: none; } }
+.map-drafting-meter-row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: var(--sp-2) var(--sp-5); font-size: var(--size-xs); color: var(--muted); }
+.map-drafting-phases { display: flex; flex-wrap: wrap; gap: var(--sp-5); margin: 0; padding: 0; list-style: none; }
+.map-drafting-phases .done { color: var(--fg); opacity: .6; }
+.map-drafting-phases .now { color: var(--fg); font-weight: 600; }
+.map-drafting-time { font-variant-numeric: tabular-nums; }
 .map-drafting-failed .run-cost { flex-basis: 100%; }
 .map-drafting-failed { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: var(--sp-3); padding: var(--sp-3) var(--sp-4); border-radius: var(--radius-small); background: var(--needs-you-bg); }
 .map-drafting-part { display: flex; flex-direction: column; }
-@media (prefers-reduced-motion: reduce) { .map-drafting-seg, .map-drafting-seg::before { animation: none; } .map-drafting-seg::before { transform: scaleX(.5); } }
 /* A part opens and closes from its header, its marker right before its name (the accordion guide). */
 .map-drafting-head { list-style: none; display: grid; grid-template-columns: var(--sp-6) minmax(0, 1fr); column-gap: var(--sp-3); padding: var(--sp-3) var(--sp-4);
                      border-radius: var(--radius-small); cursor: pointer; touch-action: manipulation; }
@@ -1336,12 +1352,31 @@ textarea.map-drafting-in { field-sizing: content; height: auto; min-block-size: 
 .map-drafting-left { display: flex; flex-direction: column; gap: var(--sp-2); }
 .map-drafting-tiers { align-self: flex-start; display: flex; gap: var(--sp-1); padding: var(--sp-1); border-radius: var(--radius); background: var(--chrome); }
 .map-drafting-tiers .btn[aria-pressed="true"] { background: var(--selected); color: var(--fg); }
-/* Write, Open a draft PR and Discard stay in reach at the panel's foot while the rows scroll; a field focused by Tab scrolls clear of them. */
+/* Finish and Discard stay in reach at the panel's foot while the rows scroll; a field focused by Tab scrolls clear of them. */
 .map-drafting-panel { scroll-padding-block-end: calc(6 * var(--sp-7)); }
 .map-drafting-actions { position: sticky; bottom: calc(-1 * var(--sp-6)); display: flex; flex-wrap: wrap; gap: var(--sp-3); margin-block-start: auto; padding-block: var(--sp-4) var(--sp-6);
                         border-block-start: var(--hair) solid var(--line); background: var(--bg); }
-.map-drafting-write { flex: 1 1 100%; text-align: start; }
+.map-drafting-finish { flex: 1 1 auto; }
 .map-drafting-path { font-family: var(--mono); overflow-wrap: anywhere; }
+/* The setup box (#1101), in the Map draft's panel and in Finish's dialog: each box a tick and its words, its Preview folded under it. */
+.map-setup { min-width: 0; display: flex; flex-direction: column; gap: var(--sp-3); }
+.map-setup-title { margin: 0; font-size: var(--size-small); font-weight: 500; color: var(--muted); }
+.map-setup-sub, .map-setup-present { margin: 0; font-size: var(--size-small); color: var(--muted); text-wrap: pretty; }
+.map-setup-item { display: flex; flex-direction: column; gap: var(--sp-1); }
+.map-setup-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-3); }
+.map-setup .map-setup-tick { inline-size: auto; margin: 0; }
+.map-setup .map-setup-label { display: inline-flex; align-items: baseline; gap: var(--sp-3); margin: 0; cursor: pointer; overflow-wrap: anywhere; }
+.map-setup-file { font-size: var(--size-small); color: var(--faint); overflow-wrap: anywhere; }
+.map-setup-preview { padding-inline-start: calc(1em + var(--sp-3)); }
+.map-setup-preview > summary { inline-size: fit-content; font-size: var(--size-small); color: var(--muted); cursor: pointer; }
+.map-setup-preview > summary:hover { color: var(--fg); }
+.map-setup-preview .map-keep-code { max-block-size: 12lh; overflow: auto; }
+/* Finish's dialog (#1101), "Your map is ready": the setup box, then each way out with what it does under it, Not yet at the foot. */
+.map-finish { width: min(30rem, calc(100vw - 4 * var(--inset))); max-height: calc(100dvh - 4 * var(--inset)); gap: var(--sp-5); }
+.map-finish .ask-heading { margin: 0; font-size: var(--size-read); }
+.map-finish-way { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-2); }
+.map-finish .map-finish-why { margin: 0; font-size: var(--size-small); color: var(--muted); text-wrap: pretty; }
+.map-finish-foot { display: flex; justify-content: flex-end; }
 /* Why the last press did not go through, beside the buttons, marked as needing the person. */
 .map-drafting-note { flex: 1 1 100%; padding: var(--sp-3) var(--sp-4); border-inline-start: var(--link-width) solid var(--needs-you); border-radius: var(--radius-small);
                      background: var(--needs-you-bg); color: var(--fg); overflow-wrap: anywhere; }
@@ -2051,3 +2086,17 @@ body.timeline-on .map-legend { display: none; }
 .tl-out-full summary:hover { color: var(--fg); }
 .tl-out-full[open] summary { margin-block-end: var(--sp-2); }
 .tl-out-all { max-block-size: 20lh; overflow: auto; }
+/* Update map (#1106): the estimate and the run under the head, in the muted text; a rewrite is a card of the text before and after. */
+.map-update-title { margin: 0; font-size: var(--size-read); color: var(--fg); }
+.map-update-parts, .map-update-list { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--sp-2); }
+.map-update-line { margin: 0; }
+.map-update-rewrite { display: grid; gap: var(--sp-3); padding: var(--sp-4); border: var(--hair) solid var(--line); border-radius: var(--radius); }
+.map-update-rewrite-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-3); }
+.map-update-name { color: var(--fg); font-weight: 600; }
+.map-update-change { display: grid; gap: var(--sp-2); }
+.map-update-field { font-size: var(--size-xs); color: var(--faint); }
+.map-update-change p { margin: 0; text-wrap: pretty; overflow-wrap: anywhere; }
+.map-update-before { text-decoration: line-through; color: var(--faint); }
+.map-update-after { color: var(--fg); }
+.map-update-why { margin: 0; }
+.sheet-drifted { margin: 0; font-size: var(--size-small); color: var(--muted); text-wrap: pretty; }

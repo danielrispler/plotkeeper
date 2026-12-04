@@ -1,6 +1,6 @@
 // The Map view: its states, fog and marks, the camera, broken laws, the scrubbed history, the base and its projects.
 
-import type { Ci, MapDraft, MapDraftState, MapReviewItem, MapScan, MapState, Session } from "../../ui/types.ts";
+import type { Ci, MapDraft, MapDraftState, MapReviewItem, MapRewrite, MapScan, MapState, Session } from "../../ui/types.ts";
 import { base, type Fixture } from "./base.ts";
 import { planWaiting } from "./rail-fixtures.ts";
 import { at, briefOf, busyPlace, busySessions, confirmFirst, mapBrief, mapFile, mapOpened, mapScanOf, mapState, openBrief, pairFile, panelChecks, session, step, storySteps, subagent, withSaved } from "./fixtures-shared.ts";
@@ -1077,6 +1077,7 @@ export const mapScrubbed = (): Fixture => {
       document.querySelector("#map .plate[data-id=shell]").click();
       await wait(200);
       if (!document.querySelector("#map-sheet .catch-up-card")) return log("snap:fail the live sheet has no catch-up card");
+      if (!document.querySelector("#map-sheet .sheet-edits")) log("snap:fail the live sheet has no light edits");
       const rows = [...document.querySelectorAll("#map-sheet .hist-row")];
       if (rows.length !== 4) return log("snap:fail expected 4 strip rows, saw " + rows.length);
       if (rows.filter((r) => r.classList.contains("fogged")).length !== 2 || !rows[3].classList.contains("fogged") || rows[0].classList.contains("fogged")) log("snap:fail fogged rows");
@@ -1092,6 +1093,7 @@ export const mapScrubbed = (): Fixture => {
       if (document.querySelector("#map .plate[data-id=workbench]")) log("snap:fail the workbench was not yet there");
       if (!document.querySelector("#map-sheet .sheet")) log("snap:fail the sheet closed on a scrub");
       if (document.querySelector("#map-sheet .catch-up-card")) log("snap:fail a past commit's sheet has a catch-up card");
+      if (document.querySelector("#map-sheet .sheet-edits")) log("snap:fail a past commit's sheet offers light edits");
       if (!document.querySelector("#map-sheet .hist-row.current")) log("snap:fail no current row");
       rows[1].querySelector(".hist-files").click();
       await wait(150);
@@ -1239,7 +1241,7 @@ export const mapFresh = (): Fixture =>
       if (!fresh) return log("snap:fail no fresh-install line: " + document.getElementById("map-body").textContent);
       if (fresh.querySelector(".map-empty-title").textContent !== "Run your agent in a repository; it appears here") log("snap:fail the fresh line says " + fresh.textContent);
       // The teaching sentence (#526) sits under the title, whatever the Explanations switch says.
-      if (fresh.querySelector(".map-empty-title + .empty")?.textContent !== "plotkeeper follows each agent session and maps what it changes") log("snap:fail no teaching sentence under the fresh line: " + fresh.textContent);
+      if (fresh.querySelector(".map-empty-title + .empty")?.textContent !== "plotkeeper follows each agent session and maps what it changes. Folders under /tmp aren't projects") log("snap:fail no teaching sentence under the fresh line: " + fresh.textContent);
       const link = fresh.querySelector("a.map-install");
       if (!link || !link.href.includes("plugin.md")) log("snap:fail no link to the install docs");
       if (document.getElementById("bar-project").textContent !== "plotkeeper") log("snap:fail the top bar names a project");
@@ -1298,23 +1300,16 @@ export const mapScan = (): Fixture =>
       if (draft.compareDocumentPosition(card.querySelector(".map-scan-links")) & Node.DOCUMENT_POSITION_PRECEDING) log("snap:fail the drawers' openers come before Draft the map");
       frame("on the scan");
       checkColours("on the scan");
-      // The Adjust drawer (#761): the copy to leave out as a chip, the loose code by top-level folder with a part picker, the copy left out.
+      // The Adjust drawer (#761): the copy left out.
       [...card.querySelectorAll(".map-scan-links button")].find((b) => b.textContent === "Adjust parts (optional)")?.click();
       await wait(100);
       const adjust = screen.querySelector(".map-scan-drawer:popover-open");
       if (!adjust) return log("snap:fail Adjust parts opens no drawer");
-      const chips = [...adjust.querySelectorAll(".map-scan-sec[data-key='scan leave'] .map-scan-chip")].map((c) => c.querySelector("code").textContent);
-      if (JSON.stringify(chips) !== JSON.stringify(["reference-copy"])) log("snap:fail the leave-out chips: " + JSON.stringify(chips));
-      const rows = [...adjust.querySelectorAll(".map-scan-row")].map((row) => [row.querySelector(".map-scan-name").textContent, row.querySelector(".map-scan-count").textContent]);
-      if (JSON.stringify(rows) !== JSON.stringify([["src", "2 files"], ["tests", "1 file"]])) log("snap:fail the loose rows: " + JSON.stringify(rows));
-      const offered = [...(adjust.querySelector(".map-scan-pick")?.options ?? [])].map((o) => o.textContent);
-      if (JSON.stringify(offered) !== JSON.stringify(["Leave as is", "New part", "App", "Cli", "Lib"])) log("snap:fail a loose row offers " + JSON.stringify(offered));
-      for (const pick of adjust.querySelectorAll("select")) if (!pick.labels?.length) log("snap:fail a select has no label");
       const gone = [...adjust.querySelectorAll(".map-scan-chip.out code")].map((c) => c.textContent);
       if (JSON.stringify(gone) !== JSON.stringify(["vendor"])) log("snap:fail the left-out chips: " + JSON.stringify(gone));
       frame("with the Adjust drawer open");
       checkColours("with the Adjust drawer open");
-      log("base ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_scan: mapScanOf() });
+      log("base ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_scan: mapScanOf({ placements: [], ignore_candidates: [{ path: "vendor/", ticked: true }] }) });
 /** Draft the map's card shows what the run is estimated to cost under its time hint (spec #1056); without claude it shows none. */
 export const mapScanCost = (): Fixture =>
   mapBaseOf(`
@@ -1323,7 +1318,7 @@ export const mapScanCost = (): Fixture =>
       if (JSON.stringify(lines) !== JSON.stringify(["Recommended · about 1 minute", "Costs about 2–4% of the 5-hour window, under 1% of the week"])) return log("snap:fail the card's lines: " + JSON.stringify(lines));
       frame("with Draft the map's estimate");
       checkColours("with Draft the map's estimate");
-      log("base ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_scan: mapScanOf({ estimate: { text: "about 2–4% of the 5-hour window, under 1% of the week", measured: "2026-12-01" } }) });
+      log("base ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_scan: mapScanOf({ placements: [], estimate: { text: "about 2–4% of the 5-hour window, under 1% of the week", measured: "2026-12-01" } }) });
 // The base scan with App merged into Lib: Lib holds both folders, and Cli's line to Lib is the one left.
 const mergedScan = (() => {
   const map = JSON.parse(mapScanOf().map);
@@ -1336,8 +1331,7 @@ const mergedScan = (() => {
 /**
  * Merge into… on a scan's plate (#753, story 9; ticket #761): App's press opens its actions beside it, with the other parts to merge into and
  * Split by subfolders muted, as its folder has none. Merging it into Lib sends the held skeleton and the edit; the answer redraws the plates
- * and lines (Cli's line to Lib alone) while the card stays, the same node, and focus lands on Lib's plate. Leave out in the drawer then keeps
- * the focus in the drawer across the redraw.
+ * and lines (Cli's line to Lib alone) while the card stays, the same node, and focus lands on Lib's plate.
  */
 export const mapScanMerge = (): Fixture =>
   mapBaseOf(`
@@ -1387,134 +1381,66 @@ export const mapScanMerge = (): Fixture =>
     if (lib?.querySelector(".plate-caption")?.textContent !== "src/lib/ +1 · 42 files") log("snap:fail Lib's plate says " + lib?.textContent);
     if (document.activeElement !== lib?.querySelector(".plate-open")) log("snap:fail focus is not on the part merged into, but on " + document.activeElement?.outerHTML.slice(0, 80));
     if (!side.querySelector(".map-draft")?.textContent.includes('"src/app/"') || side.querySelector(".map-scan-proposes")) log("snap:fail the copy-prompt lost the merged folder");
-    const offered = [...side.querySelector(".map-scan-pick").options].map((o) => o.textContent);
-    if (JSON.stringify(offered) !== JSON.stringify(["Leave as is", "New part", "Cli", "Lib"])) log("snap:fail a loose row still offers " + JSON.stringify(offered));
     if (!side.textContent.includes("these 2 parts")) log("snap:fail the panel still counts three parts");
     frame("after the merge");
     checkColours("after the merge");
-    // Leave out in the drawer is sent, and the redraw keeps the focus in the drawer.
-    [...side.querySelectorAll(".map-scan-links button")].find((b) => b.textContent === "Adjust parts (optional)")?.click();
-    await wait(100);
-    const leave = side.querySelector(".map-scan-drawer:popover-open .map-scan-all");
-    if (!leave) return log("snap:fail no Leave out in the open drawer");
-    leave.focus();
-    leave.click();
-    await wait(300);
-    const tick = window.__sent[1];
-    if (tick?.edit?.kind !== "ignore" || tick.edit.folder !== "reference-copy/" || tick.edit.ignored !== true) log("snap:fail Leave out sent " + JSON.stringify(tick));
-    if (!document.activeElement?.closest(".map-scan-drawer:popover-open")) log("snap:fail the focus left the drawer in the redraw: " + document.activeElement?.outerHTML.slice(0, 80));
     log("base ok");`, {
     map_state: mapState({ status: "none", source: null, from: null }),
-    map_scan: mapScanOf(),
+    // No loose files placed, so no edit is replayed before the merge: the stub answers every edit with the merged skeleton.
+    map_scan: mapScanOf({ placements: [] }),
     map_scan_edit: mapScanOf({ map: mergedScan, files: { cli: 1, lib: 42 } }),
   });
-// The base scan with docs/ and the copy left out: docs/ and reference-copy/ join vendor/ in the skeleton's `ignored`.
-const leftOut = (() => {
-  const map = JSON.parse(mapScanOf().map);
-  map.ignored = ["docs/", "reference-copy/", "vendor/"];
-  return JSON.stringify(map);
-})();
-const docsFiles = ["docs/a.md", "docs/b.md", "src/index.ts", "src/main.ts"];
 /**
- * Leave out in the Adjust drawer (#753, story 7): docs/, which holds no code, and the copy reference-copy/ are chips under "Recommended: leave
- * out"; src/, whose leaving out would take the parts' files, is no chip but a row to give a part. One press sends an edit for each with the
- * held skeleton; the answer lists them under "Left out", each with Undo, the focus on docs/'s, whose press sends the edit back.
+ * Placed for you (#1092, stories 4-13; ticket #1100): the scan placed every loose folder, so the card says "3 loose files placed for you (2 new
+ * parts) · Review", and Review opens the Adjust drawer on a row a folder, each with its reason and a picker already on the scan's choice: Off
+ * the map, Its own part or a part the scan proposed; a copy's, Keep or Off the map. A change replays the scan as it came, every placement in
+ * order with the changed one, says "Your choice" in its row and recounts the card, the focus staying on the picker.
  */
-export const mapScanIgnore = (): Fixture =>
+export const mapScanPlaced = (): Fixture =>
   mapBaseOf(`
     const screen = document.querySelector("#map .map-scan");
     if (!screen) return log("snap:fail no scan screen");
-    const side = screen.querySelector(".map-scan-panel");
+    const card = screen.querySelector(".map-scan-card");
+    const line = () => card.querySelector("[data-key='scan placed line']")?.textContent;
+    if (line() !== "3 loose files placed for you (2 new parts) · Review") log("snap:fail the card's line says " + JSON.stringify(line()));
+    const review = [...card.querySelectorAll("[data-key='scan placed line'] button")].find((b) => b.textContent === "Review");
+    if (!review) return log("snap:fail the card's line has no Review");
+    review.click();
+    await wait(100);
+    const drawer = screen.querySelector(".map-scan-drawer:popover-open");
+    if (!drawer) return log("snap:fail Review opens no drawer");
+    const section = drawer.querySelector(".map-scan-sec[data-key='scan placed']");
+    if (section?.querySelector(".map-scan-h")?.textContent !== "Placed for you") return log("snap:fail the drawer has no Placed for you list");
+    const rows = () => [...section.querySelectorAll(".map-scan-row")].map((row) => [row.querySelector(".map-scan-name").textContent, row.querySelector(".map-scan-count").textContent, row.querySelector(".map-scan-placed-why").textContent, row.querySelector("select").value]);
+    const placed = [["src", "2 files", "Code beside src's parts, so its own part", "new"], ["tests", "1 file", "Code no part holds, so its own part", "new"], ["reference-copy", "copy", "Looks like a copy", "off"]];
+    if (JSON.stringify(rows()) !== JSON.stringify(placed)) log("snap:fail the placed rows: " + JSON.stringify(rows()));
+    const offered = (name) => [...section.querySelector("[data-key='scan placed " + name + "'] select").options].map((o) => o.textContent);
+    if (JSON.stringify(offered("src/")) !== JSON.stringify(["Off the map", "Its own part", "Into App", "Into Cli", "Into Lib"])) log("snap:fail a row offers " + JSON.stringify(offered("src/")));
+    if (JSON.stringify(offered("reference-copy/")) !== JSON.stringify(["Keep on the map", "Off the map"])) log("snap:fail the copy's row offers " + JSON.stringify(offered("reference-copy/")));
+    for (const pick of drawer.querySelectorAll("select")) if (!pick.labels?.length) log("snap:fail a select has no label");
+    frame("with the Placed for you list");
+    checkColours("with the Placed for you list");
     window.__sent = [];
     const real = window.fetch;
     window.fetch = (url, init) => {
       if (String(url).endsWith("/map_scan_edit")) window.__sent.push(JSON.parse(init.body));
       return real(url, init);
     };
-    [...side.querySelectorAll(".map-scan-links button")].find((b) => b.textContent === "Adjust parts (optional)")?.click();
-    await wait(100);
-    const drawer = side.querySelector(".map-scan-drawer:popover-open");
-    if (!drawer) return log("snap:fail Adjust parts opens no drawer");
-    const chips = [...drawer.querySelectorAll(".map-scan-sec[data-key='scan leave'] .map-scan-chip code")].map((c) => c.textContent);
-    if (JSON.stringify(chips) !== JSON.stringify(["docs", "reference-copy"])) log("snap:fail the leave-out chips: " + JSON.stringify(chips));
-    const rows = [...drawer.querySelectorAll(".map-scan-row .map-scan-name")].map((c) => c.textContent);
-    if (JSON.stringify(rows) !== JSON.stringify(["src"])) log("snap:fail the rows to give a part: " + JSON.stringify(rows));
-    const all = drawer.querySelector(".map-scan-all");
-    if (all?.textContent !== "Leave out these 2") return log("snap:fail Leave out says " + all?.textContent);
-    frame("with the leave-out chips");
-    checkColours("with the leave-out chips");
-    all.focus();
-    all.click();
-    await wait(400);
-    const edits = window.__sent.map((call) => call.edit);
-    if (JSON.stringify(edits) !== JSON.stringify([{ kind: "ignore-folder", folder: "docs/", ignored: true }, { kind: "ignore", folder: "reference-copy/", ignored: true }])) log("snap:fail Leave out sent " + JSON.stringify(edits));
-    if (!window.__sent[0]?.map?.includes('"src/lib/"')) log("snap:fail Leave out did not send the held skeleton");
-    if (document.querySelector("#map .map-scan-panel") !== side) log("snap:fail the card was drawn anew, not kept");
-    const gone = [...drawer.querySelectorAll(".map-scan-chip.out code")].map((c) => c.textContent);
-    if (JSON.stringify(gone) !== JSON.stringify(["docs", "reference-copy", "vendor"])) log("snap:fail the left-out chips: " + JSON.stringify(gone));
-    if (drawer.querySelector(".map-scan-sec[data-key='scan leave']")) log("snap:fail the leave-out section stays with nothing to leave out");
-    const undo = drawer.querySelector(".map-scan-chip.out button");
-    if (undo?.getAttribute("aria-label") !== "Put docs/ back in the map") log("snap:fail Undo is named " + undo?.getAttribute("aria-label"));
-    if (document.activeElement !== undo) log("snap:fail focus is not on docs/'s Undo, but on " + document.activeElement?.outerHTML.slice(0, 80));
-    frame("after Leave out");
-    checkColours("after Leave out");
-    const sentSoFar = window.__sent.length;
-    undo.click();
-    await wait(300);
-    const back = window.__sent[sentSoFar];
-    if (back?.edit?.kind !== "ignore-folder" || back.edit.folder !== "docs/" || back.edit.ignored !== false) log("snap:fail Undo sent " + JSON.stringify(back));
-    log("base ok");`, {
-    map_state: mapState({ status: "none", source: null, from: null }),
-    map_scan: mapScanOf({ loose_files: docsFiles, loose_tests: [] }),
-    map_scan_edit: mapScanOf({ map: leftOut, loose_files: docsFiles.slice(2), loose_tests: [], ignore_candidates: [{ path: "reference-copy/", ticked: true }, { path: "vendor/", ticked: true }] }),
-  });
-/**
- * A loose folder given a part in the Adjust drawer (#753, story 8): docs/'s × keeps it in the map with no edit sent, moving it among the rows
- * with the focus on Leave out; src/, whose leaving out would take the parts' files, offers no "Leave out of the map", tests/ does. tests/'s
- * picker sends `home` with its files and the part chosen as soon as it changes, with no Add to press; the answer leaves src/ and docs/.
- */
-export const mapScanGive = (): Fixture =>
-  mapBaseOf(`
-    const screen = document.querySelector("#map .map-scan");
-    if (!screen) return log("snap:fail no scan screen");
-    const side = screen.querySelector(".map-scan-panel");
-    window.__sent = [];
-    const real = window.fetch;
-    window.fetch = (url, init) => {
-      if (String(url).endsWith("/map_scan_edit")) window.__sent.push(JSON.parse(init.body));
-      return real(url, init);
-    };
-    [...side.querySelectorAll(".map-scan-links button")].find((b) => b.textContent === "Adjust parts (optional)")?.click();
-    await wait(100);
-    const drawer = side.querySelector(".map-scan-drawer:popover-open");
-    if (!drawer) return log("snap:fail Adjust parts opens no drawer");
-    const names = () => [...drawer.querySelectorAll(".map-scan-row .map-scan-name")].map((c) => c.textContent);
-    const keep = drawer.querySelector("[aria-label='Keep docs/ in the map']");
-    if (!keep) return log("snap:fail docs/ has no × to keep it");
-    keep.click();
-    await wait(200);
-    if (window.__sent.length) log("snap:fail keeping docs/ sent an edit: " + JSON.stringify(window.__sent));
-    if (JSON.stringify(names()) !== JSON.stringify(["docs", "src", "tests"])) log("snap:fail docs/ is not among the rows after its ×: " + JSON.stringify(names()));
-    if (document.activeElement !== drawer.querySelector(".map-scan-all")) log("snap:fail focus is not on Leave out after the ×, but on " + document.activeElement?.outerHTML.slice(0, 80));
-    if (drawer.querySelector(".map-scan-row button")) log("snap:fail a row to give a part has a button to press");
-    const pickOf = (name) => [...drawer.querySelectorAll(".map-scan-row")].find((row) => row.querySelector(".map-scan-name").textContent === name)?.querySelector("select");
-    const outs = (name) => [...(pickOf(name)?.options ?? [])].some((o) => o.value === "out");
-    if (outs("src") || !outs("tests")) log("snap:fail Leave out of the map is offered on src/ or missing on tests/");
-    const pick = pickOf("tests");
+    const pick = section.querySelector("[data-key='scan placed tests/'] select");
     pick.focus();
     pick.value = "lib";
     pick.dispatchEvent(new Event("change"));
-    await wait(300);
-    const sent = window.__sent[0];
-    if (sent?.edit?.kind !== "home" || sent.edit.part !== "lib" || JSON.stringify(sent.edit.files) !== JSON.stringify(["tests/app.test.ts"])) log("snap:fail the picker sent " + JSON.stringify(sent));
-    if (JSON.stringify(names()) !== JSON.stringify(["docs", "src"])) log("snap:fail the rows after giving tests/ a part: " + JSON.stringify(names()));
-    if (document.activeElement !== pickOf("src")) log("snap:fail focus is not on src/'s picker, but on " + document.activeElement?.outerHTML.slice(0, 80));
-    frame("after giving tests/ a part");
-    log("base ok");`, {
-    map_state: mapState({ status: "none", source: null, from: null }),
-    map_scan: mapScanOf({ loose_files: docsFiles }),
-    map_scan_edit: mapScanOf({ loose_files: docsFiles, loose_tests: [] }),
-  });
+    await wait(500);
+    const edits = window.__sent.map((call) => call.edit);
+    const replayed = [{ kind: "home", files: ["src/index.ts", "src/main.ts"], part: null }, { kind: "home", files: ["tests/app.test.ts"], part: "lib" }, { kind: "ignore", folder: "reference-copy/", ignored: true }];
+    if (JSON.stringify(edits) !== JSON.stringify(replayed)) log("snap:fail the change replayed " + JSON.stringify(edits));
+    if (window.__sent[0]?.map !== ${JSON.stringify(mapScanOf().map)}) log("snap:fail the replay did not start from the scan as it came");
+    const after = drawer.querySelector(".map-scan-sec[data-key='scan placed'] [data-key='scan placed tests/']");
+    if (after?.querySelector(".map-scan-placed-why")?.textContent !== "Your choice" || after.querySelector("select").value !== "lib") log("snap:fail the changed row says " + after?.textContent);
+    if (line() !== "3 loose files placed for you (1 new part) · Review") log("snap:fail the card's line after the change says " + JSON.stringify(line()));
+    if (document.activeElement !== after?.querySelector("select")) log("snap:fail focus left the changed picker for " + document.activeElement?.outerHTML.slice(0, 80));
+    frame("after a row is changed");
+    log("base ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_scan: mapScanOf() });
 /** Draft the map muted when `claude` is not found (#753, story 12): aria-disabled with its one-line reason, a press starts nothing, and the copy-prompt's opener leads, as the card's strong button. */
 export const mapScanNoClaude = (): Fixture =>
   mapOpened(`
@@ -1526,7 +1452,7 @@ export const mapScanNoClaude = (): Fixture =>
     if (!why.includes("claude")) log("snap:fail the muted button gives no reason: " + JSON.stringify(why));
     const own = screen.querySelector(".map-scan-own");
     if (own?.textContent !== "Use your own agent" || !(draft.compareDocumentPosition(own) & Node.DOCUMENT_POSITION_PRECEDING)) log("snap:fail the copy-prompt's opener does not lead without claude");
-    log("no claude ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_scan: mapScanOf({ claude: false }) });
+    log("no claude ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_scan: mapScanOf({ claude: false, placements: [] }) });
 /**
  * The layout follows the payload while the Map view stays open (#760): a repository with no map shows a quiet line while its scan runs, then the
  * scan screen; once a map appears (the user's agent wrote it into the checkout), the window's focus draws the map, and the scan is gone.
@@ -1567,7 +1493,7 @@ const zonedSkeleton = {
   zones: [{ id: "src-lib", name: "Lib", caption: "Not yet described", purpose: "Not yet described." }],
 };
 const zonedScan = (extra: Partial<MapScan> = {}) =>
-  mapScanOf({ map: JSON.stringify(zonedSkeleton), files: { app: 12, cli: 1, lib: 2, core: 18, net: 10 }, splits: { app: ["src/app/api/", "src/app/web/"], core: ["src/lib/core/disk/", "src/lib/core/mem/"] }, ...extra });
+  mapScanOf({ placements: [], map: JSON.stringify(zonedSkeleton), files: { app: 12, cli: 1, lib: 2, core: 18, net: 10 }, splits: { app: ["src/app/api/", "src/app/web/"], core: ["src/lib/core/disk/", "src/lib/core/mem/"] }, ...extra });
 // Back to one part on the zone: Lib holds every path of the zone's parts, and the zone is gone.
 const foldedScan = (() => {
   const { zones: _, ...map } = zonedSkeleton;
@@ -1724,8 +1650,9 @@ const vendorZoned = JSON.stringify({
   zones: [...zonedSkeleton.zones, { id: "vendor", name: "Vendor", caption: "Not yet described", purpose: "Not yet described." }],
 });
 /**
- * The one-part rule when no part is left (spec #855): leaving out the folder that holds all of a zone's parts removes the zone, and the
- * card's line says none was left, "Vendor had no parts left, so it is no longer a zone.", not that one was.
+ * The one-part rule when no part is left (spec #855): vendor/, which holds all of a zone's parts, looks like a copy, so the scan places it off
+ * the map (#1092, story 8) and the zone goes, the card's line saying none was left, "Vendor had no parts left, so it is no longer a zone.",
+ * not that one was. Keep in its Placed for you row replays the scan without it, bringing the zone back and clearing the line.
  */
 export const mapScanDissolvedNone = (): Fixture =>
   mapBaseOf(`
@@ -1733,19 +1660,22 @@ export const mapScanDissolvedNone = (): Fixture =>
     if (!screen) return log("snap:fail no scan screen");
     const card = screen.querySelector(".map-scan-card");
     const region = card.querySelector("[data-key='scan dissolved']");
-    [...card.querySelectorAll(".map-scan-links button")].find((b) => b.textContent === "Adjust parts (optional)")?.click();
-    await wait(100);
-    const all = screen.querySelector(".map-scan-drawer:popover-open .map-scan-all");
-    if (all?.textContent !== "Leave it out") return log("snap:fail Leave out says " + all?.textContent);
-    all.click();
-    await wait(400);
+    await wait(300);
     if (screen.querySelector(".zone-frame[data-id=vendor]")) log("snap:fail the zone's frame stays with no part in it");
     const lines = [...region.querySelectorAll("p")].map((p) => p.textContent);
     if (JSON.stringify(lines) !== JSON.stringify(["Vendor had no parts left, so it is no longer a zone."])) log("snap:fail the card says " + JSON.stringify(region.textContent));
     frame("with a zone left with no parts");
+    const pick = card.querySelector("[data-key='scan placed vendor/'] select");
+    if (JSON.stringify([...(pick?.options ?? [])].map((o) => o.textContent)) !== JSON.stringify(["Keep on the map", "Off the map"])) return log("snap:fail the copy's row offers " + pick?.textContent);
+    pick.value = "keep";
+    pick.dispatchEvent(new Event("change"));
+    await wait(300);
+    if (!screen.querySelector(".zone-frame[data-id=vendor]")) log("snap:fail the zone is not back once the copy is kept");
+    if (region.textContent !== "") log("snap:fail the line stays once the copy is kept: " + region.textContent);
+    if (card.querySelector("[data-key='scan placed vendor/'] .map-scan-placed-why")?.textContent !== "Your choice") log("snap:fail the kept copy's row does not say it is the person's choice");
     log("base ok");`, {
     map_state: mapState({ status: "none", source: null, from: null }),
-    map_scan: zonedScan({ map: vendorZoned, files: { app: 12, cli: 1, lib: 2, core: 18, net: 10, x: 3, y: 2 }, ignore_candidates: [{ path: "vendor/", ticked: false }] }),
+    map_scan: zonedScan({ map: vendorZoned, files: { app: 12, cli: 1, lib: 2, core: 18, net: 10, x: 3, y: 2 }, ignore_candidates: [{ path: "vendor/", ticked: false }], placements: [{ folder: "vendor/", files: [], place: "off", reason: "Looks like a copy", holds_parts: false, copy: true }] }),
     map_scan_edit: { __by: "map", values: { [vendorZoned]: zonedScan({ map: JSON.stringify({ ...zonedSkeleton, ignored: ["vendor/"] }), ignore_candidates: [{ path: "vendor/", ticked: true }], dissolved: [{ name: "Vendor", left: 0 }] }) } } as never,
   });
 // First map's Map draft (#753, stories 14-22; ticket #763) on the base scan's three parts. `written` is what the writers gave each part,
@@ -1797,15 +1727,26 @@ const draftHarness = `
     const tierOf = (id) => (openCard(id), card(id)?.querySelector('[aria-pressed="true"][data-tier]')?.dataset.tier);
     const plate = (id) => document.querySelector('#map .map-drafting .plate[data-id="' + id + '"]');
     const button = (root, words) => [...(root?.querySelectorAll("button") ?? [])].find((b) => b.textContent === words);
-    const accept = () => document.querySelector('#map .map-drafting-panel [data-key="draft accept"]');
+    // Finish, the Map draft's way out (#1092, ticket #1101), and a press of one of its dialog's buttons by its words.
+    const accept = () => document.querySelector('#map .map-drafting-panel [data-key="draft finish"]');
+    const finishDialog = () => document.getElementById("map-finish");
+    const finishBy = async (words) => {
+      accept().click();
+      await wait(200);
+      if (!finishDialog()?.matches(":modal")) return log("snap:fail Finish did not open its dialog");
+      button(finishDialog(), words).click();
+      await wait(300);
+    };
+    // A setup box by its name: the agent line's or the CI check's, in the panel or in Finish's dialog.
+    const setupTick = (root, name) => root?.querySelector('input[type="checkbox"][name="setup-' + name + '"]');
     const land = async (draft) => {
       answer("map_draft", draft);
       __snapEmit("map-landed", "/w/plotkeeper");
       await wait(300);
     };`;
 /**
- * The layout steps while the Map view stays open (#753, stories 14-18 and 21): Draft the map waits for an edit still on its way and sends the
- * skeleton it left; the scan gives way to the Map draft, every plate being written and Accept locked. The plates then fill in as groups land
+ * The layout steps while the Map view stays open (#753, stories 14-18 and 21): Draft the map waits for a placed row's replay still on its way
+ * and sends the skeleton it left; the scan gives way to the Map draft, every plate being written and Accept locked. The plates then fill in as groups land
  * (`map-landed`), each the same node, "being checked" until its reviewer answers; a failed group says why and offers Retry of it alone. A
  * caption being typed keeps its words and its focus while another group lands, and is kept in the Map draft once committed, as is a tier.
  * Accept unlocks once every reviewer answered.
@@ -1816,12 +1757,14 @@ export const mapDraftSteps = (): Fixture =>
     const body = document.getElementById("map-body");
     const scan = body.querySelector(".map-scan");
     if (!scan || scan.classList.contains("map-drafting")) return log("snap:fail the scan does not show first: " + body.textContent.replace(/\\s+/g, " ").slice(0, 200));
-    // An edit on its way when Draft the map is pressed: the draft starts from the skeleton it leaves.
-    scan.querySelector(".map-scan-all").click();
+    // A placed row changed, its replay on its way when Draft the map is pressed: the draft starts from the skeleton it leaves.
+    const placed = scan.querySelector("[data-key='scan placed tests/'] select");
+    placed.value = "off";
+    placed.dispatchEvent(new Event("change"));
     button(scan, "Draft the map").click();
-    await wait(800);
+    await wait(2000);
     const order = sent.map(([c]) => c).filter((c) => c === "map_scan_edit" || c === "map_draft_start");
-    if (JSON.stringify(order) !== JSON.stringify(["map_scan_edit", "map_draft_start"])) log("snap:fail Draft the map did not wait for the edit: " + JSON.stringify(order));
+    if (order.at(-1) !== "map_draft_start" || order.filter((c) => c === "map_scan_edit").length < 3) log("snap:fail Draft the map did not wait for the replay: " + JSON.stringify(order));
     const started = sentOf("map_draft_start")[0];
     if (started?.project !== "/w/plotkeeper" || !JSON.parse(started.skeleton ?? "{}").ignored?.includes("reference-copy/")) log("snap:fail Draft the map sent " + JSON.stringify(started));
     const screen = body.querySelector(".map-scan.map-drafting");
@@ -1868,7 +1811,7 @@ export const mapDraftSteps = (): Fixture =>
     await land(${JSON.stringify(reviewDraft)});
     if (body.querySelector(".map-drafting") !== screen) log("snap:fail the Map draft was drawn anew");
     if (accept()?.hasAttribute("aria-disabled")) log("snap:fail Accept stays locked once every reviewer answered");
-    log("draft steps ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_scan_edit: { __delay: 300, value: mapScanOf({ map: JSON.stringify({ ...JSON.parse(mapScanOf().map), ignored: ["reference-copy/"] }), ignore_candidates: [{ path: "reference-copy/", ticked: true }, { path: "vendor/", ticked: true }] }) } as never, map_draft_start: draftOf([], { groups: [group(["app"], "writing"), group(["cli"], "writing"), group(["lib"], "writing")] }), budget: 9000, snapDone: "draft steps ok" });
+    log("draft steps ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_scan_edit: { __delay: 300, value: mapScanOf({ map: JSON.stringify({ ...JSON.parse(mapScanOf().map), ignored: ["reference-copy/"] }), ignore_candidates: [{ path: "reference-copy/", ticked: true }, { path: "vendor/", ticked: true }] }) } as never, map_draft_start: draftOf([], { groups: [group(["app"], "writing"), group(["cli"], "writing"), group(["lib"], "writing")] }), budget: 11000, snapDone: "draft steps ok" });
 /**
  * Drafting (#753, stories 14-16): App's group in and checked, Cli's being checked, Lib's writer failed with why and Retry, Accept locked;
  * the progress line counts the parts.
@@ -1884,26 +1827,51 @@ export const mapDrafting = (): Fixture =>
     const failed = screen.querySelector(".map-drafting-failed");
     if (!failed?.textContent.includes("Store") && !failed?.textContent.includes("Lib")) log("snap:fail the failed group does not name its part: " + failed?.textContent);
     if (!failed?.textContent.includes("rate limit")) log("snap:fail the failed group does not say why");
-    const ways = ["draft accept", "draft pr"].map((key) => screen.querySelector('[data-key="' + key + '"]')?.getAttribute("aria-disabled"));
-    if (JSON.stringify(ways) !== JSON.stringify(["true", "true"])) log("snap:fail Accept's ways out are not locked while drafting: " + JSON.stringify(ways));
+    if (screen.querySelector('[data-key="draft finish"]')?.getAttribute("aria-disabled") !== "true") log("snap:fail Finish is not locked while drafting");
     for (const pick of screen.querySelectorAll("input, textarea, select")) if (!pick.labels?.length) log("snap:fail a field has no label: " + pick.name);
-    // The bar: a segment a part, each looking as its part stands, and the one being checked filling slowly, so a long check never looks stuck.
-    const segs = [...screen.querySelectorAll(".map-drafting-seg")];
-    const looks = segs.map((seg) => getComputedStyle(seg).backgroundColor);
-    if (new Set(looks).size !== 3) log("snap:fail the bar's checked, checking and failed segments look alike: " + JSON.stringify(looks));
-    // The harness stills animations, so the fill is read by its layer: the segment being checked has one, a checked segment none.
-    const fills = segs.slice(0, 2).map((seg) => getComputedStyle(seg, "::before").content);
-    if (JSON.stringify(fills) !== JSON.stringify(["none", '""'])) log("snap:fail the segment being checked does not fill: " + JSON.stringify(fills));
-    // The step line's time counts up while it runs.
+    // The draft's one bar (#1097): its phase line in Checking, Writing behind it, and the time left in words.
+    const meter = screen.querySelector(".map-drafting-meter");
+    const phases = [...(meter?.querySelectorAll(".map-drafting-phases li") ?? [])].map((li) => li.className + ":" + li.textContent);
+    if (JSON.stringify(phases) !== JSON.stringify(["done:Writing", "now:Checking", ":Fixing flags", ":Ready"])) log("snap:fail the phase line says " + JSON.stringify(phases));
+    const time = meter?.querySelector(".map-drafting-time")?.textContent ?? "";
+    if (!/^(about \\d+ s left|a few seconds left|taking a little longer than usual)$/.test(time)) log("snap:fail the bar's time left says " + JSON.stringify(time));
+    const bar = meter?.querySelector("progress.map-drafting-bar");
+    if (bar?.getAttribute("aria-label") !== "Map draft progress" || bar.max !== 100) log("snap:fail the bar is not a named progress bar out of 100");
+    // The step line's time counts up while it runs, and the bar moves between draws, short of the room kept for Fixing flags.
     const step = () => screen.querySelector(".map-drafting-step")?.textContent;
-    const stepAt = step();
+    const [stepAt, barAt] = [step(), bar?.value ?? 0];
     await wait(2200);
     if (!stepAt?.startsWith("Now: a reviewer is checking 1 part") || step() === stepAt) log("snap:fail the step line does not count: " + JSON.stringify([stepAt, step()]));
+    if (!(bar && bar.value > barAt && bar.value < 85)) log("snap:fail the bar does not move mid-draft: " + JSON.stringify([barAt, bar?.value]));
     frame("while drafting");
     checkColours("while drafting");
     log("base ok");`, {
     map_state: mapState({ status: "none", source: null, from: null }),
     map_draft: draftOf(["app", "cli"], { groups: [group(["app"], "done"), group(["cli"], "checking"), group(["lib"], "writer-failed", "The writer hit the rate limit; it will retry after Resume.")], verdicts: { app: verdict("app") } }),
+    budget: 9000,
+  });
+/**
+ * The draft's one bar in Fixing flags (#1092, story 20; ticket #1097): every first reviewer answered and Cli's flagged purpose is being
+ * rewritten, so the phase line stands on Fixing flags, the bar past the first pass's share and still moving, with the time left in words.
+ */
+export const mapDraftFlags = (): Fixture =>
+  mapBaseOf(`
+    const meter = document.querySelector("#map .map-drafting .map-drafting-meter");
+    if (!meter) return log("snap:fail no Map draft bar: " + document.getElementById("map-body").textContent.replace(/\\s+/g, " ").slice(0, 200));
+    const phases = [...meter.querySelectorAll(".map-drafting-phases li")].map((li) => li.className + ":" + li.textContent);
+    if (JSON.stringify(phases) !== JSON.stringify(["done:Writing", "done:Checking", "now:Fixing flags", ":Ready"])) log("snap:fail the phase line says " + JSON.stringify(phases));
+    if (meter.querySelector('[aria-current="step"]')?.textContent !== "Fixing flags") log("snap:fail the current phase is not marked");
+    const time = meter.querySelector(".map-drafting-time")?.textContent ?? "";
+    if (!/^(about \\d+ s left|a few seconds left|taking a little longer than usual)$/.test(time)) log("snap:fail the bar's time left says " + JSON.stringify(time));
+    const bar = meter.querySelector("progress.map-drafting-bar");
+    const barAt = bar?.value ?? 0;
+    await wait(1200);
+    if (!(bar && bar.value > barAt && bar.value < 100)) log("snap:fail the bar does not move in Fixing flags: " + JSON.stringify([barAt, bar?.value]));
+    frame("in Fixing flags");
+    checkColours("in Fixing flags");
+    log("base ok");`, {
+    map_state: mapState({ status: "none", source: null, from: null }),
+    map_draft: draftOf(["app", "cli", "lib"], { groups: [group(["app"], "done"), group(["cli"], "done"), group(["lib"], "done"), group(["cli"], "writing", null, true)], verdicts: flagged }),
     budget: 9000,
   });
 /**
@@ -1931,8 +1899,8 @@ export const mapDraftReview = (): Fixture =>
     if (JSON.stringify(tiers) !== JSON.stringify(["interface", "interface", "interface"])) log("snap:fail the tiers start as " + JSON.stringify(tiers));
     const offered = [...screen.querySelector('.map-drafting-tiers').querySelectorAll("[data-tier]")].map((o) => o.textContent);
     if (JSON.stringify(offered) !== JSON.stringify(["Core", "Interface", "Black box"])) log("snap:fail a tier picker offers " + JSON.stringify(offered));
-    const accept = screen.querySelector('[data-key="draft accept"]');
-    if (!accept || accept.hasAttribute("aria-disabled")) log("snap:fail a flag locks Accept");
+    const accept = screen.querySelector('[data-key="draft finish"]');
+    if (!accept || accept.hasAttribute("aria-disabled")) log("snap:fail a flag locks Finish");
     // The picture shows Cli's box: the other parts close again, and the panel scrolls to it.
     for (const id of ["app", "lib"]) item(id).querySelector("summary").click();
     box?.scrollIntoView({ block: "center" });
@@ -2039,7 +2007,7 @@ export const mapDraftZoneSteps = (): Fixture =>
     if (JSON.stringify(stages()) !== JSON.stringify(["Waits for its parts", "Waits for its parts"])) log("snap:fail a waiting zone says " + JSON.stringify(stages()));
     if (JSON.stringify(readOnly()) !== '["no field","no field","no field"]') log("snap:fail a waiting zone's fields can be edited: " + JSON.stringify(readOnly()));
     if (progress() !== "0 of 5 parts checked · 5 being written · zones wait for their parts") log("snap:fail the progress line says " + JSON.stringify(progress()));
-    if (hintText(accept()) !== "Accept unlocks once a reviewer has checked every part and zone") log("snap:fail locked Accept says " + JSON.stringify(hintText(accept())));
+    if (hintText(accept()) !== "Finish unlocks once a reviewer has checked every part and zone") log("snap:fail locked Accept says " + JSON.stringify(hintText(accept())));
     const [cardNode, frameNode] = [zoneCard(), zoneFrame()];
     const kept = (when) => {
       if (zoneCard() !== cardNode) log("snap:fail the zone's card was drawn anew " + when);
@@ -2132,27 +2100,42 @@ export const mapDraftZoneFailed = (): Fixture =>
     map_draft: zonedDraftOf(zonedParts, { groups: zoneGroups("done", "writer-failed", "The writer's answer held no JSON"), verdicts: partsChecked }),
   });
 /**
- * Accept's two ways out (#753, stories 23 and 26; tickets #764 and #765) once every reviewer answered: Write system-map.json to the checkout's
- * path, with the line saying it adds an uncommitted file like a CLAUDE.md, and Open a draft PR, open to press while `gh` is logged in.
+ * Finish (#1092, stories 25-36; ticket #1101) once every reviewer answered: the Map draft's only ways out are Finish and Discard, and Finish
+ * opens the modal "Your map is ready": the setup box, the agent line for CLAUDE.md and the CI check, each ticked with a Preview of what it
+ * writes; Open a draft PR, the main one while `gh` can open it; Save in my checkout; and Not yet.
  */
 export const mapDraftAccept = (): Fixture =>
   mapBaseOf(`
+    // A block of its own: the harness's names shadow the base checks'.
+    {
+    ${draftHarness}
     const screen = document.querySelector("#map .map-scan.map-drafting");
     if (!screen) return log("snap:fail no Map draft: " + document.getElementById("map-body").textContent.replace(/\\s+/g, " ").slice(0, 200));
     const actions = screen.querySelector(".map-drafting-actions");
-    if (actions?.getAttribute("role") !== "group" || !actions.getAttribute("aria-label")) log("snap:fail Accept's ways out are not a named group");
-    const write = actions?.querySelector('[data-key="draft accept"]');
-    if (write?.textContent !== "Write system-map.json to /w/plotkeeper") log("snap:fail Write says " + JSON.stringify(write?.textContent));
-    if (!write || write.hasAttribute("aria-disabled")) log("snap:fail Write is muted on a checked draft");
-    const line = document.getElementById(write?.getAttribute("interestfor") ?? write?.getAttribute("data-hint") ?? "")?.textContent ?? "";
-    if (!line.includes("uncommitted") || !line.includes("CLAUDE.md")) log("snap:fail the line under Write says " + JSON.stringify(line));
-    const pr = [...actions.querySelectorAll("button")].find((b) => b.textContent === "Open a draft PR");
-    if (!pr || pr.hasAttribute("aria-disabled")) log("snap:fail Open a draft PR is muted with gh logged in");
+    if (actions?.getAttribute("role") !== "group" || !actions.getAttribute("aria-label")) log("snap:fail the ways out are not a named group");
     const order = [...actions.querySelectorAll("button")].map((b) => b.dataset.key);
-    if (JSON.stringify(order) !== JSON.stringify(["draft accept", "draft pr", "draft discard"])) log("snap:fail the ways out come in the order " + JSON.stringify(order));
-    frame("with Accept's ways out");
-    checkColours("with Accept's ways out");
-    log("base ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_draft: reviewDraft });
+    if (JSON.stringify(order) !== JSON.stringify(["draft finish", "draft discard"])) log("snap:fail the ways out are " + JSON.stringify(order));
+    if (!accept() || accept().hasAttribute("aria-disabled") || accept().textContent !== "Finish") log("snap:fail Finish is not open to press: " + accept()?.textContent);
+    accept().click();
+    await wait(300);
+    const dialog = finishDialog();
+    if (!dialog?.matches(":modal")) return log("snap:fail Finish did not open a modal dialog");
+    const title = document.getElementById(dialog.getAttribute("aria-labelledby") ?? "");
+    if (title?.textContent !== "Your map is ready") log("snap:fail the dialog is named " + JSON.stringify(title?.textContent));
+    const labels = [...dialog.querySelectorAll('input[type="checkbox"]')].map((tick) => [tick.labels?.[0]?.textContent, tick.checked]);
+    if (JSON.stringify(labels) !== JSON.stringify([["Add the map line to CLAUDE.md", true], ["Add a CI check", true]])) log("snap:fail the setup box offers " + JSON.stringify(labels));
+    const previews = [...dialog.querySelectorAll("details")].map((each) => each.querySelector("summary")?.textContent + ": " + each.querySelector("pre")?.textContent);
+    if (previews.length !== 2 || !previews[0].startsWith("Preview: When you change files") || !previews[1].startsWith("Preview: name: Map check")) log("snap:fail the previews are " + JSON.stringify(previews));
+    const ways = [...dialog.querySelectorAll("button")].map((b) => b.textContent);
+    if (JSON.stringify(ways) !== JSON.stringify(["Open a draft PR", "Save in my checkout", "Not yet"])) log("snap:fail the dialog offers " + JSON.stringify(ways));
+    const pr = button(dialog, "Open a draft PR");
+    if (!pr?.classList.contains("primary") || pr.hasAttribute("aria-disabled")) log("snap:fail Open a draft PR is not the main way out with gh logged in");
+    if (document.activeElement !== pr) log("snap:fail the focus is on " + document.activeElement?.textContent + ", not Open a draft PR");
+    if (button(dialog, "Save in my checkout")?.classList.contains("primary")) log("snap:fail Save in my checkout is primary beside an open Open a draft PR");
+    frame("with the Finish dialog");
+    checkColours("with the Finish dialog");
+    log("base ok");
+    }`, { map_state: mapState({ status: "none", source: null, from: null }), map_draft: reviewDraft });
 /** The Map draft's status line says what the draft's runs took once it is ready (spec #1056), and says nothing while it is not. */
 export const mapDraftCost = (): Fixture =>
   mapBaseOf(`
@@ -2164,44 +2147,64 @@ export const mapDraftCost = (): Fixture =>
     checkColours("with what the draft took");
     log("base ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_draft: { ...reviewDraft, cost: { text: "about 3% of the 5-hour window", measured: "2026-12-01" } } });
 // Why Open a draft PR is muted when `gh` is not logged in, as the server says it.
-const ghLoggedOut = "`gh` is not logged in: run `gh auth login` to open a draft PR, or write the file instead";
-/** Open a draft PR muted with its reason when `gh` is not logged in (#753, story 27): a press sends nothing, and Write stays the way out. */
+const ghLoggedOut = "`gh` is not logged in: run `gh auth login` to open a draft PR, or save it in your checkout instead";
+/**
+ * Open a draft PR muted with its reason when `gh` is not logged in (#753, story 27; #1092, story 33): in Finish's dialog the reason shows under
+ * it, a press sends nothing, and Save in my checkout is the main way out. With no GitHub `origin` there is no CI box.
+ */
 export const mapDraftPrMuted = (): Fixture =>
-  mapOpened(`
+  mapBaseOf(`
+    // A block of its own: the harness's names shadow the base checks'.
+    {
     ${draftHarness}
-    const pr = document.querySelector('#map .map-drafting [data-key="draft pr"]');
-    if (!pr) return log("snap:fail no Open a draft PR: " + document.getElementById("map-body").textContent.replace(/\\s+/g, " ").slice(0, 200));
-    if (pr.getAttribute("aria-disabled") !== "true") log("snap:fail Open a draft PR is not muted with gh logged out");
-    if (hintText(pr) !== ${JSON.stringify(ghLoggedOut)}) log("snap:fail the muted button's hint says " + JSON.stringify(hintText(pr)));
+    if (!accept()) return log("snap:fail no Finish: " + document.getElementById("map-body").textContent.replace(/\\s+/g, " ").slice(0, 200));
+    accept().click();
+    await wait(300);
+    const dialog = finishDialog();
+    if (!dialog?.matches(":modal")) return log("snap:fail Finish did not open its dialog");
+    const pr = button(dialog, "Open a draft PR");
+    if (pr?.getAttribute("aria-disabled") !== "true" || pr.classList.contains("primary")) log("snap:fail Open a draft PR is not muted with gh logged out");
+    const why = document.getElementById(pr?.getAttribute("aria-describedby") ?? "");
+    if (why?.textContent !== "Not available: " + ${JSON.stringify(ghLoggedOut)}) log("snap:fail the muted button's reason says " + JSON.stringify(why?.textContent));
     pr.click();
     await wait(200);
     if (sentOf("map_draft_pr").length) log("snap:fail a muted Open a draft PR reached the server");
-    if (document.querySelector('#map [data-key="draft accept"]')?.hasAttribute("aria-disabled")) log("snap:fail Write is muted too");
-    log("draft pr muted ok");`, {
+    if (!dialog.open) log("snap:fail a press on the muted Open a draft PR closed the dialog");
+    const save = button(dialog, "Save in my checkout");
+    if (!save?.classList.contains("primary") || save.hasAttribute("aria-disabled")) log("snap:fail Save in my checkout is not the main way out");
+    if (document.activeElement !== save && document.activeElement !== pr) log("snap:fail the focus is on " + document.activeElement?.textContent);
+    const labels = [...dialog.querySelectorAll('input[type="checkbox"]')].map((tick) => tick.labels?.[0]?.textContent);
+    if (JSON.stringify(labels) !== JSON.stringify(["Add the map line to AGENTS.md"])) log("snap:fail with no GitHub origin the setup box offers " + JSON.stringify(labels));
+    frame("with Finish's dialog, Open a draft PR muted");
+    checkColours("with Finish's dialog, Open a draft PR muted");
+    log("base ok");
+    }`, {
     map_state: mapState({ status: "none", source: null, from: null }),
     map_draft: { ...reviewDraft, pr_muted: ghLoggedOut },
-    snapDone: "draft pr muted ok",
+    map_setup: { agent: { file: "AGENTS.md", exists: true, present: false, preview: "When you change files, update `system-map.json` and run `npx -y plotkeeper map check` until it passes.\n" }, ci: null, github: false },
   });
 /**
- * Open a draft PR's steps (#753, story 26): while it is on its way the button says so and both ways out wait; once it answers, the map shows
- * from plotkeeper's copy with "Map waiting on PR #7" in its head, no Map draft and no ways forward of a closed PR.
+ * Open a draft PR's steps (#753, story 26): Finish's dialog closes on it, and while it is on its way Finish says so and waits; it carries the
+ * ticked setup files. Once it answers, the map shows from plotkeeper's copy with "Map waiting on PR #7" in its head, no Map draft and no ways
+ * forward of a closed PR.
  */
 export const mapDraftPr = (): Fixture =>
   mapOpened(`
     ${draftHarness}
-    const pr = () => document.querySelector('#map .map-drafting [data-key="draft pr"]');
-    if (!pr()) return log("snap:fail no Open a draft PR: " + document.getElementById("map-body").textContent.replace(/\\s+/g, " ").slice(0, 200));
-    pr().click();
-    await wait(300);
-    if (pr()?.textContent !== "Opening the draft PR…") log("snap:fail the button says " + JSON.stringify(pr()?.textContent) + " while the PR opens");
-    if (document.querySelector('#map [data-key="draft accept"]')?.getAttribute("aria-disabled") !== "true") log("snap:fail Write is not muted while the PR opens");
+    if (!accept()) return log("snap:fail no Finish: " + document.getElementById("map-body").textContent.replace(/\\s+/g, " ").slice(0, 200));
+    await finishBy("Open a draft PR");
+    if (finishDialog()?.open) log("snap:fail the dialog stays open on Open a draft PR");
+    if (accept()?.textContent !== "Opening the draft PR…") log("snap:fail Finish says " + JSON.stringify(accept()?.textContent) + " while the PR opens");
+    if (accept()?.getAttribute("aria-disabled") !== "true") log("snap:fail Finish is not muted while the PR opens");
     if (document.querySelector("#map .map-drafting-actions")?.getAttribute("aria-busy") !== "true") log("snap:fail the ways out are not busy while the PR opens");
-    pr().click();
-    if (sentOf("map_draft_pr").length !== 1) log("snap:fail a second press sent Open a draft PR again: " + sentOf("map_draft_pr").length);
+    accept().click();
+    await wait(100);
+    if (finishDialog()?.open) log("snap:fail a press while the PR opens opened the dialog again");
+    if (sentOf("map_draft_pr").length !== 1) log("snap:fail Open a draft PR was sent " + sentOf("map_draft_pr").length + " times");
     answer("map_state", ${JSON.stringify(pendingState(false))});
     answer("map_draft", null);
     await wait(1600);
-    if (JSON.stringify(sentOf("map_draft_pr")) !== JSON.stringify([{ project: "/w/plotkeeper" }])) log("snap:fail Open a draft PR sent " + JSON.stringify(sentOf("map_draft_pr")));
+    if (JSON.stringify(sentOf("map_draft_pr")) !== JSON.stringify([{ project: "/w/plotkeeper", setup: { agent: true, ci: true } }])) log("snap:fail Open a draft PR sent " + JSON.stringify(sentOf("map_draft_pr")));
     if (document.querySelector("#map .map-drafting, #map .map-scan")) log("snap:fail the Map draft stays once the PR is open");
     if (!document.querySelector("#map .map-canvas .plate[data-id=shell]")) log("snap:fail the map waiting on its PR is not drawn: " + document.getElementById("map-body").textContent.replace(/\\s+/g, " ").slice(0, 200));
     if (document.getElementById("map-ref").textContent !== "Map waiting on PR #7") log("snap:fail the head says " + document.getElementById("map-ref").textContent);
@@ -2213,12 +2216,13 @@ export const mapDraftPr = (): Fixture =>
     budget: 9000,
     snapDone: "draft pr ok",
   });
-// Every reviewer answered, but three tracked files are in no part, as on a repository whose scan was drafted with its loose files as they were.
+// Every reviewer answered, but tracked files came after the scan and are in no part.
 const looseDraft = { ...reviewDraft, loose: ["README.md", "docs/a.md", "docs/b.md", "tools/run.ts"], ready: false, not_written: [{ what: "What each skill does", why: "I opened only one SKILL.md" }] };
 /**
- * Files in no part: the panel lists them first, a row a top-level folder with where it goes (a part, or off the map), the step line says
- * they need a home, and Write is muted saying so. Apply sends each row's choice as \`map_draft_place\` and Write unlocks. A Write the
- * server refuses says why beside the ways out, and the line stays while a group lands, until a press goes through.
+ * Files in no part (#1092, stories 13 and 15): the panel lists them first, a row a top-level folder with where it goes, a folder with code on a
+ * new part and one with none off the map, each changeable to a part; the step line says Write places them as shown, and Write is open with no
+ * Apply. Write sends each row's choice as \`map_draft_place\`, then writes. A Write the server refuses says why beside the ways out, and the
+ * line stays while a group lands, until a press goes through.
  */
 export const mapDraftLoose = (): Fixture =>
   mapOpened(`
@@ -2226,7 +2230,7 @@ export const mapDraftLoose = (): Fixture =>
     const panel = () => document.querySelector("#map .map-drafting-panel");
     const loose = () => panel()?.querySelector('[data-key="draft loose"]');
     if (!loose()) return log("snap:fail no files in no part: " + document.getElementById("map-body").textContent.replace(/\\s+/g, " ").slice(0, 300));
-    // It is what Write waits for, so it comes first, right under the head, before the parts and what the writers left out.
+    // It is what Write places first, so it comes first, right under the head, before the parts and what the writers left out.
     const sections = [...panel().querySelectorAll(":scope > .pr-section")].map((each) => each.querySelector(".pr-section-title")?.textContent);
     if (sections[0] !== "Not in any part") log("snap:fail the files in no part are not first: " + JSON.stringify(sections));
     // What the writers left out is folded away under a line saying how much, and opens on a press.
@@ -2238,33 +2242,29 @@ export const mapDraftLoose = (): Fixture =>
     await land(${JSON.stringify(looseDraft)});
     if (!panel().querySelector('[data-key="draft left out"]')?.open) log("snap:fail what the writers left out closed when a group landed");
     // A row a top-level folder, the root's own files one row, each with where it goes: a folder with no code starts off the map, one
-    // with code waits for a part.
+    // with code on a new part.
     const picks = [...loose().querySelectorAll("select")];
     const rows = picks.map((pick) => [pick.labels?.[0]?.textContent, pick.value]);
-    if (JSON.stringify(rows) !== JSON.stringify([["Where Root files go", "off"], ["Where docs go", "off"], ["Where tools go", ""]])) log("snap:fail the loose rows are " + JSON.stringify(rows));
+    if (JSON.stringify(rows) !== JSON.stringify([["Where Root files go", "off"], ["Where docs go", "off"], ["Where tools go", "new"]])) log("snap:fail the loose rows are " + JSON.stringify(rows));
     const offered = [...picks[2].options].map((option) => option.textContent);
-    if (JSON.stringify(offered) !== JSON.stringify(["Choose a part…", "App shell", "Command line", "Store", "Not on the map"])) log("snap:fail a row offers " + JSON.stringify(offered));
+    if (JSON.stringify(offered) !== JSON.stringify(["New part", "App shell", "Command line", "Store", "Not on the map"])) log("snap:fail a row offers " + JSON.stringify(offered));
+    if (button(loose(), "Apply")) log("snap:fail the files in no part still have an Apply");
     const step = panel().querySelector(".map-drafting-step")?.textContent;
-    if (step !== "Checked · 4 files need a home before Write") log("snap:fail the step line says " + JSON.stringify(step));
-    if (accept()?.getAttribute("aria-disabled") !== "true") log("snap:fail Write is not muted while files are in no part");
-    if (hintText(accept()) !== "Write unlocks once every file has a part or is off the map") log("snap:fail muted Write's hint says " + JSON.stringify(hintText(accept())));
+    if (step !== "Ready to write · 4 files in no part go where they show") log("snap:fail the step line says " + JSON.stringify(step));
+    if (accept()?.hasAttribute("aria-disabled")) log("snap:fail Write is muted while files are in no part: " + hintText(accept()));
+    picks[1].value = "app";
+    picks[1].dispatchEvent(new Event("change", { bubbles: true }));
     answer("map_draft_place", ${JSON.stringify(reviewDraft)});
-    picks[2].value = "app";
-    picks[2].dispatchEvent(new Event("change", { bubbles: true }));
-    button(loose(), "Apply").click();
-    await wait(400);
-    const rowsSent = [{ files: ["README.md"], part: null }, { files: ["docs/a.md", "docs/b.md"], part: null }, { files: ["tools/run.ts"], part: "app" }];
-    if (JSON.stringify(sentOf("map_draft_place")) !== JSON.stringify([{ project: "/w/plotkeeper", rows: rowsSent }])) log("snap:fail Apply sent " + JSON.stringify(sentOf("map_draft_place")));
-    if (loose()) log("snap:fail the files stay listed once placed");
-    if (accept()?.hasAttribute("aria-disabled")) log("snap:fail Write stays muted once the files are placed");
-    if (panel().querySelector(".map-drafting-step")?.textContent !== "Ready to write") log("snap:fail the step line says " + panel().querySelector(".map-drafting-step")?.textContent);
     const why = "The map does not pass its check: tools/x.ts: tracked, but no part owns it";
     answer("map_draft_accept", { refuse: why });
-    accept().click();
-    await wait(400);
+    await finishBy("Save in my checkout");
+    await wait(100);
+    const rowsSent = [{ files: ["README.md"], part: null, new: false }, { files: ["docs/a.md", "docs/b.md"], part: "app", new: false }, { files: ["tools/run.ts"], part: null, new: true }];
+    if (JSON.stringify(sentOf("map_draft_place")) !== JSON.stringify([{ project: "/w/plotkeeper", rows: rowsSent }])) log("snap:fail Write placed " + JSON.stringify(sentOf("map_draft_place")));
+    if (JSON.stringify(sentOf("map_draft_accept")) !== JSON.stringify([{ project: "/w/plotkeeper", setup: { agent: true, ci: true } }])) log("snap:fail Write did not write once the files were placed: " + JSON.stringify(sentOf("map_draft_accept")));
     const note = () => panel().querySelector('.map-drafting-actions [data-key="draft note"]');
     if (note()?.textContent !== "That did not go through: " + why) log("snap:fail the refusal beside Write says " + JSON.stringify(note()?.textContent));
-    if (accept()?.getAttribute("aria-describedby") !== note()?.id) log("snap:fail Write is not described by the refusal");
+    if (accept()?.getAttribute("aria-describedby") !== note()?.id) log("snap:fail Finish is not described by the refusal");
     await land(${JSON.stringify(reviewDraft)});
     if (!note()) log("snap:fail the refusal went when a group landed");
     // A press that goes through clears it, though a group's read, asked after it, is the answer drawn, as when the server tells of the
@@ -2285,7 +2285,9 @@ export const mapDraftReplace = (): Fixture =>
   mapBaseOf(`
     const screen = document.querySelector("#map .map-scan.map-drafting");
     if (!screen) return log("snap:fail a Map draft does not show over a checkout file that does not read: " + document.getElementById("map-body").textContent.replace(/\\s+/g, " ").slice(0, 200));
-    screen.querySelector('[data-key="draft accept"]').click();
+    screen.querySelector('[data-key="draft finish"]').click();
+    await wait(200);
+    [...document.querySelectorAll("#map-finish button")].find((b) => b.textContent === "Save in my checkout").click();
     await wait(400);
     const dialog = document.getElementById("confirm-dialog");
     if (!dialog.matches(":modal")) return log("snap:fail Write did not ask before replacing the file");
@@ -2300,8 +2302,10 @@ export const mapDraftReplace = (): Fixture =>
     map_draft_accept: { kind: "replace", path: "/w/plotkeeper/system-map.json", problem: brokenFile, seen: "00c0ffee00c0ffee" },
   });
 /**
- * Write's steps (#753, stories 24 and 25): a no to the replace question writes nothing and keeps the Map draft; a yes sends what the server
- * read of the file, and once written the map shows from the checkout, "Map not committed yet" in its head, with no Map draft and no PR button.
+ * Save in my checkout's steps (#753, stories 24 and 25; #1092, stories 34 and 36): with both setup boxes unticked it writes only the map; a no
+ * to the replace question writes nothing and keeps the Map draft; a yes sends what the server read of the file, and once written the map shows
+ * from the checkout, "Map not committed yet" and Commit map in its head, with no Map draft, no PR button, and the Keep it current card shut
+ * with its button there.
  */
 export const mapDraftWrite = (): Fixture =>
   mapOpened(`
@@ -2309,36 +2313,82 @@ export const mapDraftWrite = (): Fixture =>
     const replace = { kind: "replace", path: "/w/plotkeeper/system-map.json", problem: ${JSON.stringify(brokenFile)}, seen: "00c0ffee00c0ffee" };
     answer("map_draft_accept", replace);
     const dialog = document.getElementById("confirm-dialog");
-    if (!accept()) return log("snap:fail no Write on the Map draft: " + document.getElementById("map-body").textContent.replace(/\\s+/g, " ").slice(0, 200));
+    if (!accept()) return log("snap:fail no Finish on the Map draft: " + document.getElementById("map-body").textContent.replace(/\\s+/g, " ").slice(0, 200));
     accept().click();
+    await wait(200);
+    for (const name of ["agent", "ci"]) setupTick(finishDialog(), name)?.click();
+    if (setupTick(finishDialog(), "agent")?.checked !== false || setupTick(finishDialog(), "ci")?.checked !== false) log("snap:fail the setup boxes did not untick");
+    button(finishDialog(), "Save in my checkout").click();
     await wait(300);
-    if (!dialog.matches(":modal")) return log("snap:fail Write did not ask before replacing the file");
+    if (!dialog.matches(":modal")) return log("snap:fail Save in my checkout did not ask before replacing the file");
     const reads = sentOf("map_draft").length;
     [...dialog.querySelectorAll("button")].find((b) => b.textContent === "Cancel").click();
     await wait(300);
-    if (JSON.stringify(sentOf("map_draft_accept")) !== JSON.stringify([{ project: "/w/plotkeeper" }])) log("snap:fail a no sent " + JSON.stringify(sentOf("map_draft_accept")));
+    const mapOnly = { agent: false, ci: false };
+    if (JSON.stringify(sentOf("map_draft_accept")) !== JSON.stringify([{ project: "/w/plotkeeper", setup: mapOnly }])) log("snap:fail a no sent " + JSON.stringify(sentOf("map_draft_accept")));
     if (sentOf("map_draft").length !== reads + 1) log("snap:fail a no did not read the Map draft again");
     if (!document.querySelector("#map .map-drafting")) log("snap:fail a no dropped the Map draft");
-    accept().click();
-    await wait(300);
-    if (!dialog.matches(":modal")) return log("snap:fail Write did not ask again");
+    await finishBy("Save in my checkout");
+    if (!dialog.matches(":modal")) return log("snap:fail Save in my checkout did not ask again");
     answer("map_draft_accept", { kind: "written", path: "/w/plotkeeper/system-map.json" });
     answer("map_state", ${JSON.stringify(mapState({ from: "checkout" }))});
     document.getElementById("confirm-yes").click();
     await wait(600);
     const asked = sentOf("map_draft_accept");
-    if (JSON.stringify(asked.at(-1)) !== JSON.stringify({ project: "/w/plotkeeper", replace: "00c0ffee00c0ffee" })) log("snap:fail the yes sent " + JSON.stringify(asked.at(-1)));
+    if (JSON.stringify(asked.at(-1)) !== JSON.stringify({ project: "/w/plotkeeper", replace: "00c0ffee00c0ffee", setup: mapOnly })) log("snap:fail the yes sent " + JSON.stringify(asked.at(-1)));
     if (document.querySelector("#map .map-drafting, #map .map-scan")) log("snap:fail the Map draft stays once the map is written");
     if (!document.querySelector("#map .map-canvas .plate[data-id=shell]")) log("snap:fail the written map is not drawn: " + document.getElementById("map-body").textContent.replace(/\\s+/g, " ").slice(0, 200));
     if (document.getElementById("map-ref").textContent !== "Map not committed yet") log("snap:fail the head says " + document.getElementById("map-ref").textContent);
+    if (button(document.getElementById("map-commit"), "Commit map")?.checkVisibility() !== true) log("snap:fail the written map's head offers no Commit map");
     if ([...document.querySelectorAll("#map button")].some((b) => /draft PR/.test(b.textContent))) log("snap:fail a PR button shows on the written map");
-    const keep = document.getElementById("map-keep");
-    if (keep.hidden || !keep.textContent.includes("Keep it current")) log("snap:fail the card does not open after Accept");
+    if (!document.getElementById("map-keep").hidden) log("snap:fail the Keep it current card opens after Finish wrote the setup files");
+    if (document.getElementById("keep-current-button").hidden) log("snap:fail the Keep it current button is not in the head");
     log("draft write ok");`, {
     map_state: mapState({ status: "none", source: null, from: null }),
     map_draft: reviewDraft,
     budget: 9000,
     snapDone: "draft write ok",
+  });
+/**
+ * The setup box during the draft (#1092, story 23; ticket #1101): both boxes ticked by default in the panel while the parts are written; a
+ * tick changed there survives the groups landing and carries into Finish's dialog, and one changed in the dialog carries back. Not yet closes
+ * the dialog and keeps the Map draft, sending nothing.
+ */
+export const mapDraftFinish = (): Fixture =>
+  mapOpened(`
+    ${draftHarness}
+    const panel = () => document.querySelector("#map .map-drafting-panel");
+    const setup = () => panel()?.querySelector('[data-key="draft setup"]');
+    if (!setup()) return log("snap:fail no setup box while the draft runs: " + document.getElementById("map-body").textContent.replace(/\\s+/g, " ").slice(0, 300));
+    const ticks = (root) => ["agent", "ci"].map((name) => setupTick(root, name)?.checked ?? "none");
+    if (JSON.stringify(ticks(setup())) !== "[true,true]") log("snap:fail the setup box does not start ticked: " + JSON.stringify(ticks(setup())));
+    const box = setupTick(setup(), "ci");
+    box.click();
+    await land(${JSON.stringify(draftOf(["app", "cli"], { groups: [group(["app"], "checking"), group(["cli"], "checking"), group(["lib"], "writing")] }))});
+    if (setupTick(setup(), "ci") !== box) log("snap:fail the CI box was drawn anew when a group landed");
+    if (JSON.stringify(ticks(setup())) !== "[true,false]") log("snap:fail the ticks after a group landed are " + JSON.stringify(ticks(setup())));
+    await land(${JSON.stringify(reviewDraft)});
+    if (JSON.stringify(ticks(setup())) !== "[true,false]") log("snap:fail the ticks once ready are " + JSON.stringify(ticks(setup())));
+    accept().click();
+    await wait(300);
+    if (!finishDialog()?.matches(":modal")) return log("snap:fail Finish did not open its dialog");
+    if (JSON.stringify(ticks(finishDialog())) !== "[true,false]") log("snap:fail the dialog's ticks are " + JSON.stringify(ticks(finishDialog())));
+    button(finishDialog(), "Not yet").click();
+    await wait(300);
+    if (finishDialog()?.open) log("snap:fail Not yet did not close the dialog");
+    if (sentOf("map_draft_accept").length || sentOf("map_draft_pr").length || sentOf("map_draft_discard").length) log("snap:fail Not yet sent a way out");
+    if (!document.querySelector("#map .map-drafting")) log("snap:fail Not yet dropped the Map draft");
+    accept().click();
+    await wait(300);
+    setupTick(finishDialog(), "ci").click();
+    if (JSON.stringify(ticks(setup())) !== "[true,true]") log("snap:fail a tick in the dialog did not carry back to the panel: " + JSON.stringify(ticks(setup())));
+    // The picture: the dialog, both ticked, the agent line's Preview open.
+    finishDialog().querySelector("details summary")?.click();
+    log("draft finish ok");`, {
+    map_state: mapState({ status: "none", source: null, from: null }),
+    map_draft: draftOf([], { groups: [group(["app"], "writing"), group(["cli"], "writing"), group(["lib"], "writing")] }),
+    budget: 9000,
+    snapDone: "draft finish ok",
   });
 /**
  * Keep it current (#753, ticket #766): the quiet button in the map's head is there with the map drawn and the card shut; a press opens the card
@@ -2733,6 +2783,7 @@ export const mapCheckout = () =>
   mapOpened(`
     const ref = document.getElementById("map-ref");
     if (ref.textContent !== "Map not committed yet") log("snap:fail the head says " + JSON.stringify(ref.textContent));
+    if ([...document.querySelectorAll("#map-commit button")].map((b) => b.textContent).join() !== "Commit map") log("snap:fail the head offers no Commit map");
     if (!document.querySelector("#map .plate[data-id=shell]")) return log("snap:fail a checkout map failing the check is not drawn");
     const banner = document.getElementById("map-problems");
     if (banner.hidden || banner.getAttribute("role") !== "status") return log("snap:fail no problems banner");
@@ -2747,6 +2798,199 @@ export const mapCheckout = () =>
     await wait(150);
     for (const problem of ${JSON.stringify(checkoutProblems)}) if (!window.__copied?.includes(problem)) log("snap:fail the copy lacks " + problem);
     log("checkout ok");`, { map_state: mapState({ from: "checkout", problems: checkoutProblems }) });
+// The head's Commit map (#1092, "After writing"; ticket #1101): `press` finds the head's button by its words.
+const commitHarness = `
+    const commitBox = () => document.getElementById("map-commit");
+    const commitPress = (words) => [...commitBox().querySelectorAll("button")].find((b) => b.textContent === words);
+    const sent = [];
+    const answers = {};
+    const answer = (command, reply) => void (answers[command] = reply);
+    const real = window.fetch;
+    window.fetch = async (url, init) => {
+      const command = /\\/api\\/(\\w+)$/.exec(String(url))?.[1];
+      sent.push([command, init?.body ? JSON.parse(init.body) : null]);
+      if (command in answers && answers[command]?.refuse) return { ok: false, status: 400, json: async () => answers[command].refuse };
+      if (command in answers) return { ok: true, status: 200, json: async () => answers[command] };
+      return real(url, init);
+    };
+    const sentOf = (command) => sent.filter(([c]) => c === command).map(([, args]) => args);`;
+/**
+ * Commit map (#1092, stories 38-42; ticket #1101): a checkout map not in `HEAD` says "Map not committed yet" with Commit map; a press commits
+ * it, and the head then says "Map committed on main, not pushed yet" with the hint to push it or open a PR, and no button.
+ */
+export const mapCommit = (): Fixture =>
+  mapBaseOf(`
+    ${commitHarness}
+    const ref = document.getElementById("map-ref");
+    if (ref.textContent !== "Map not committed yet") log("snap:fail the head says " + JSON.stringify(ref.textContent));
+    if (!commitPress("Commit map")) return log("snap:fail no Commit map: " + commitBox().textContent);
+    commitPress("Commit map").click();
+    await wait(400);
+    if (JSON.stringify(sentOf("map_git_commit")) !== JSON.stringify([{ project: "/w/plotkeeper" }])) log("snap:fail Commit map sent " + JSON.stringify(sentOf("map_git_commit")));
+    if (ref.textContent !== "Map committed on main, not pushed yet") log("snap:fail after the commit the head says " + JSON.stringify(ref.textContent));
+    if (commitBox().textContent !== "Push it, or open a PR, to share it") log("snap:fail after the commit the head's box says " + JSON.stringify(commitBox().textContent));
+    if (commitBox().querySelector("button")) log("snap:fail a committed map still offers a commit");
+    frame("with the map committed");
+    checkColours("with the map committed");
+    log("base ok");`, { map_state: mapState({ from: "checkout" }) });
+/**
+ * A committed map with changes in the working tree (#1092, story 41): "Map has uncommitted changes" with Commit map changes; a commit git
+ * refuses says why beside the button, which stays.
+ */
+export const mapCommitChanges = (): Fixture =>
+  mapBaseOf(`
+    ${commitHarness}
+    const ref = document.getElementById("map-ref");
+    if (ref.textContent !== "Map has uncommitted changes") log("snap:fail the head says " + JSON.stringify(ref.textContent));
+    if (!commitPress("Commit map changes")) return log("snap:fail no Commit map changes: " + commitBox().textContent);
+    answer("map_git_commit", { refuse: "Author identity unknown: set user.name and user.email" });
+    commitPress("Commit map changes").click();
+    await wait(400);
+    const note = commitBox().querySelector('[role="status"]');
+    if (note?.textContent !== "That did not go through: Author identity unknown: set user.name and user.email") log("snap:fail the refusal says " + JSON.stringify(note?.textContent));
+    if (!commitPress("Commit map changes") || commitPress("Commit map changes").hasAttribute("aria-disabled")) log("snap:fail Commit map changes is not there to try again");
+    if (ref.textContent !== "Map has uncommitted changes") log("snap:fail after a refusal the head says " + JSON.stringify(ref.textContent));
+    frame("with uncommitted map changes");
+    checkColours("with uncommitted map changes");
+    log("base ok");`, { map_state: mapState({ from: "checkout" }), map_git: { in_head: true, changed: true, branch: "map-onboarding", pushed: false, left_out: [] } });
+// The free check's new files (#1102): the root's own file left off, and a folder of code made a new part.
+const newFiles = [
+  { folder: "", files: ["notes.txt"], place: "off" as const, reason: "Config files at the root", holds_parts: true, copy: false },
+  { folder: "relay/", files: ["relay/main.rs", "relay/net.rs"], place: "new" as const, reason: "Code no part holds, so its own part", holds_parts: false, copy: false },
+];
+/**
+ * The free check's chip and Place (#1092, stories 46-47; ticket #1102): a map with new files says "3 new files not on the map · Place" in its
+ * head, a closed disclosure; its press opens the rows, each with its reason and labelled picker, the focus on the first; a changed picker says
+ * "Your choice", and back on the rule's place its reason again.
+ */
+export const mapNewFiles = (): Fixture =>
+  mapBaseOf(`
+    ${commitHarness}
+    const chip = () => document.querySelector("#map-new-files button");
+    const place = document.getElementById("map-place");
+    if (chip()?.textContent !== "3 new files not on the map · Place") return log("snap:fail the chip says " + JSON.stringify(chip()?.textContent));
+    if (!place.hidden) log("snap:fail the Place rows show before the chip is pressed");
+    if (chip().getAttribute("aria-expanded") !== "false" || chip().getAttribute("aria-controls") !== "map-place") log("snap:fail the chip is not a closed disclosure of the rows");
+    chip().click();
+    await wait(200);
+    if (place.hidden) return log("snap:fail the chip's press opened no rows");
+    if (chip().getAttribute("aria-expanded") !== "true") log("snap:fail the open chip says it is closed");
+    const rows = [...place.querySelectorAll(".map-scan-row")].map((row) => [row.querySelector(".map-scan-name").textContent, row.querySelector(".map-scan-count").textContent, row.querySelector(".map-scan-sub").textContent, row.querySelector("select").value]);
+    const want = [["Root files", "1 file", "Config files at the root", "off"], ["relay", "2 files", "Code no part holds, so its own part", "new"]];
+    if (JSON.stringify(rows) !== JSON.stringify(want)) log("snap:fail the rows are " + JSON.stringify(rows));
+    if (document.activeElement !== place.querySelector("select")) log("snap:fail the focus is not on the first row's picker");
+    for (const pick of place.querySelectorAll("select")) if (!pick.labels?.[0]?.textContent) log("snap:fail a picker has no label");
+    frame("with the Place rows open");
+    checkColours("with the Place rows open");
+    // A changed picker says it is the person's choice, and back on the rule's place its reason again.
+    const relay = () => place.querySelectorAll("select")[1];
+    relay().value = "off";
+    relay().dispatchEvent(new Event("change"));
+    await wait(100);
+    if (place.querySelectorAll(".map-scan-row")[1].querySelector(".map-scan-sub").textContent !== "Your choice") log("snap:fail a changed row does not say it is your choice");
+    relay().value = "new";
+    relay().dispatchEvent(new Event("change"));
+    await wait(100);
+    if (place.querySelectorAll(".map-scan-row")[1].querySelector(".map-scan-sub").textContent !== "Code no part holds, so its own part") log("snap:fail a row back on the rule's place does not give its reason");
+    log("base ok");`, { map_state: mapState({ fog: { understanding: "thin" }, new_files: newFiles }) });
+/**
+ * Place in two presses (#1092, story 47; ticket #1102): the chip, then Place them, which sends each row's edit through the map-edit command,
+ * in order; the map read again with nothing new takes the chip and the rows away, and the focus goes to the map, not the page's body.
+ */
+export const mapNewFilesPlaced = (): Fixture =>
+  mapBaseOf(`
+    ${commitHarness}
+    const place = document.getElementById("map-place");
+    const chip = document.querySelector("#map-new-files button");
+    if (!chip) return log("snap:fail no chip for the new files");
+    chip.click();
+    await wait(200);
+    answer("map_state", { ...${JSON.stringify(mapState({ fog: { understanding: "thin" } }))}, new_files: [] });
+    [...place.querySelectorAll("button")].find((b) => b.textContent === "Place them").click();
+    await wait(500);
+    const edits = sentOf("map_edit");
+    const placed = [{ project: "/w/plotkeeper", edit: { kind: "off-files", files: ["notes.txt"] } }, { project: "/w/plotkeeper", edit: { kind: "home", files: ["relay/main.rs", "relay/net.rs"], part: null } }];
+    if (JSON.stringify(edits) !== JSON.stringify(placed)) log("snap:fail Place them sent " + JSON.stringify(edits));
+    if (sentOf("map_state").length === 0) log("snap:fail the map was not read again after Place them");
+    if (!document.getElementById("map-new-files").hidden || !place.hidden) log("snap:fail the chip or the rows stay once the files are placed");
+    if (document.activeElement === document.body) log("snap:fail the focus fell to the body once the rows went");
+    log("base ok");`, { map_state: mapState({ fog: { understanding: "thin" }, new_files: newFiles }) });
+/**
+ * A part's light edits (#1092, stories 55-60; ticket #1103): on a default-branch map the open card has Rename (inline), Merge into…, Split by
+ * subfolders and Leave off the map; each is sent through the map-edit command at once, the edit toast says what it did, and its Undo sends the
+ * undo and the map is read again.
+ */
+export const mapPartEdits = (): Fixture =>
+  mapBaseOf(`
+    ${commitHarness}
+    const edited = { map: ${JSON.stringify(mapFile)}, from: "default-branch", created: [], reshaped: [], pending: 1 };
+    answer("map_edit", edited);
+    answer("map_edits_undo", { ...edited, pending: 0 });
+    document.querySelector("#map .plate[data-id=core] > .plate-open").click();
+    await wait(300);
+    const editRow = () => document.querySelector("#map-sheet .sheet-edits");
+    if (!editRow()) return log("snap:fail the open card has no edits");
+    const names = [...editRow().querySelectorAll("button")].map((b) => b.textContent);
+    if (JSON.stringify(names) !== JSON.stringify(["Rename", "Split by subfolders", "Leave off the map"]) || !editRow().querySelector("select")) log("snap:fail the card's edits are " + JSON.stringify(names));
+    frame("a part's edits");
+    checkColours("a part's edits");
+    editRow().querySelector("button").click();
+    const field = editRow().querySelector("input");
+    if (!field || document.activeElement !== field) return log("snap:fail Rename opened no focused field");
+    field.value = "Engine";
+    field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await wait(300);
+    if (JSON.stringify(sentOf("map_edit")) !== JSON.stringify([{ project: "/w/plotkeeper", edit: { kind: "rename", part: "core", name: "Engine" } }])) log("snap:fail Rename sent " + JSON.stringify(sentOf("map_edit")));
+    const toast = document.getElementById("edit-toast");
+    if (toast.hidden || !toast.textContent.startsWith("Renamed ")) return log("snap:fail the edit toast says " + JSON.stringify(toast.textContent) + (toast.hidden ? " (hidden)" : ""));
+    if (sentOf("map_state").length === 0) log("snap:fail the map was not read again after the edit");
+    frame("with the Undo toast");
+    checkColours("with the Undo toast");
+    [...toast.querySelectorAll("button")].find((b) => b.textContent === "Undo").click();
+    await wait(300);
+    if (sentOf("map_edits_undo").length !== 1) log("snap:fail Undo sent " + JSON.stringify(sentOf("map_edits_undo")));
+    if (!toast.hidden) log("snap:fail the toast stays after Undo");
+    const pick = editRow().querySelector("select");
+    pick.value = "shell";
+    pick.dispatchEvent(new Event("change"));
+    await wait(300);
+    const merge = sentOf("map_edit")[1]?.edit;
+    if (JSON.stringify(merge) !== JSON.stringify({ kind: "merge", part: "core", into: "shell" })) log("snap:fail Merge into sent " + JSON.stringify(merge));
+    log("base ok");`, { map_state: mapState({ fog: { understanding: "thin" } }) });
+/**
+ * The pending edits bar (#1092, stories 63-65; ticket #1103): a default-branch map with two edits kept over it says "2 edits not in the repo"
+ * with Open a PR, Write to checkout and Discard, and why an edit was dropped; Open a PR and Write to checkout send their commands and read the
+ * map again, and Discard asks first.
+ */
+export const mapEditsBar = (): Fixture =>
+  mapBaseOf(`
+    ${commitHarness}
+    answer("map_edits_pr", { number: 9, url: "https://github.com/o/r/pull/9" });
+    answer("map_edits_write", { kind: "written", path: "/w/plotkeeper/system-map.json" });
+    const box = document.getElementById("map-edits");
+    if (box.hidden) return log("snap:fail no bar over a map with pending edits");
+    if (!box.textContent.startsWith("2 edits not in the repo")) log("snap:fail the bar says " + JSON.stringify(box.textContent));
+    if (!box.textContent.includes("An edit was dropped: Renamed Gone no longer applies")) log("snap:fail the bar gives no note: " + JSON.stringify(box.textContent));
+    const editPress = (words) => [...box.querySelectorAll("button")].find((b) => b.textContent === words);
+    const names = [...box.querySelectorAll("button")].map((b) => b.textContent);
+    if (JSON.stringify(names) !== JSON.stringify(["Open a PR", "Write to checkout", "Discard"])) log("snap:fail the bar's buttons are " + JSON.stringify(names));
+    frame("the pending edits bar");
+    checkColours("the pending edits bar");
+    editPress("Open a PR").click();
+    await wait(300);
+    if (sentOf("map_edits_pr").length !== 1) log("snap:fail Open a PR sent " + JSON.stringify(sentOf("map_edits_pr")));
+    editPress("Write to checkout").click();
+    await wait(300);
+    if (sentOf("map_edits_write").length !== 1) log("snap:fail Write to checkout sent " + JSON.stringify(sentOf("map_edits_write")));
+    if (sentOf("map_state").length < 2) log("snap:fail the map was not read again after the presses");
+    editPress("Discard").click();
+    await wait(200);
+    if (!document.getElementById("confirm-dialog").open) log("snap:fail Discard did not ask first");
+    if (sentOf("map_edits_discard").length) log("snap:fail Discard sent before it was confirmed");
+    document.getElementById("confirm-yes").click();
+    await wait(300);
+    if (sentOf("map_edits_discard").length !== 1) log("snap:fail a confirmed Discard sent " + JSON.stringify(sentOf("map_edits_discard")));
+    log("base ok");`, { map_state: mapState({ edits: { count: 2, notes: ["Renamed Gone no longer applies"], pr: null, written: false, committed: false } }) });
 /** A map waiting on its draft PR (#753, story 26): drawn from plotkeeper's copy, the head says "Map waiting on PR #7", and nothing asks more. */
 export const mapPendingOpen = (): Fixture =>
   mapBaseOf(`
@@ -2822,6 +3066,7 @@ export const mapDefaultNoBanner = () =>
   mapOpened(`
     if (!document.getElementById("map-problems").hidden) log("snap:fail the default branch's map has a problems banner");
     if (document.getElementById("map-ref").textContent !== "origin/main · 35745b1") log("snap:fail the head lost its ref: " + document.getElementById("map-ref").textContent);
+    if (document.getElementById("map-commit").checkVisibility()) log("snap:fail the default branch's map offers Commit map");
     log("default ok");`, { map_state: mapState() });
 /** A project whose folder is in no git repository (#753): it says so, and offers no prompt and no button. */
 export const mapNotGit = () =>
@@ -2931,3 +3176,103 @@ export const mapPlanLight = (): Fixture => {
     snapDone: "plan light ok",
   };
 };
+// Update map's scope and run (#1106): Hook and Core drifted, Relay new; the run's groups, and a rewrite of Core and a first text of Relay.
+const updateScope = {
+  parts: [{ id: "relay", new: true, files: 12 }, { id: "hook", new: false, files: 4 }, { id: "core", new: false, files: 9 }],
+  estimate: { text: "about 1–2% of the 5-hour window", measured: "2026-12-01" },
+  claude: true,
+  prompt: "Update system-map.json: write the text of relay and re-check hook and core.",
+  leftover: false,
+};
+const updateRun = (groups: MapDraft["groups"], proposals: MapRewrite[]): MapDraft => ({
+  map: mapFile, groups, verdicts: {}, rewritten: {}, settled: [], not_written: [], loose: [], ready: false, path: "/w/plotkeeper/system-map.json", pr_muted: null, update: true, proposals,
+});
+const updateText = (extra: object) => ({ cites: [], ...extra });
+const updateProposals: MapRewrite[] = [
+  { part: "core", new: false, text: updateText({ caption: "Turns events into session state and the map's fog", purpose: "Folds each agent event into one session state." }), before: updateText({ caption: "Turns events into session state", purpose: "" }), why: "The caption leaves out the fog the part now computes.", summary: "Its caption missed the fog." },
+  { part: "hook", new: false, text: updateText({ caption: "Records every agent event" }), before: updateText({ caption: "Records every agent event" }), why: null, summary: null },
+];
+const updateDone: MapDraft["groups"] = [{ parts: ["hook", "core"], zones: [], state: "done", why: null, redraft: false, undone: false }];
+/**
+ * The drifted chip and Update map's estimate (#1092, stories 49-50, 53; ticket #1106): "2 parts drifted · Update map" in the head, a note on a
+ * drifted part's card, and a press that opens the estimate (the parts, a time, "Uses your Claude Code plan") and starts nothing; only Start
+ * sends `map_update_start`. Without `claude` the press opens the copy-prompt and offers no Start.
+ */
+export const mapUpdateEstimate = (): Fixture =>
+  mapBaseOf(`
+    ${commitHarness}
+    const chip = () => document.querySelector("#map-drifted button");
+    const upd = document.getElementById("map-update");
+    if (chip()?.textContent !== "2 parts drifted · Update map") return log("snap:fail the chip says " + JSON.stringify(chip()?.textContent));
+    if (!upd.hidden) log("snap:fail the estimate shows before the chip is pressed");
+    document.querySelector("#map .plate[data-id=core] > .plate-open").click();
+    await wait(300);
+    if (!document.querySelector("#map-sheet .sheet-drifted")) log("snap:fail a drifted part's card has no note");
+    answer("map_update_scope", ${JSON.stringify(updateScope)});
+    chip().click();
+    await wait(300);
+    if (upd.hidden || chip().getAttribute("aria-expanded") !== "true") return log("snap:fail the press opened no estimate");
+    const line = upd.querySelector("[data-key='update line']")?.textContent ?? "";
+    if (!/^3 parts · about .+ · Uses your Claude Code plan$/.test(line)) log("snap:fail the estimate line says " + JSON.stringify(line));
+    const parts = [...upd.querySelectorAll("[data-key='update parts'] li")].map((li) => li.textContent);
+    if (JSON.stringify(parts) !== JSON.stringify(["relay · new · 12 files", "Hook · drifted · 4 files", "Core · drifted · 9 files"])) log("snap:fail the parts are " + JSON.stringify(parts));
+    if (!upd.querySelector(".run-cost")) log("snap:fail the estimate has no cost line");
+    if (sentOf("map_update_start").length) log("snap:fail the run started before Start was pressed");
+    frame("with the Update map estimate");
+    checkColours("with the Update map estimate");
+    answer("map_update_start", ${JSON.stringify(updateRun([{ parts: ["hook", "core"], zones: [], state: "checking", why: null, redraft: false, undone: false }], []))});
+    [...upd.querySelectorAll("button")].find((b) => b.textContent === "Start Update map").click();
+    await wait(400);
+    if (sentOf("map_update_start").length !== 1) log("snap:fail Start sent " + sentOf("map_update_start").length + " runs");
+    const bar = upd.querySelector("progress");
+    if (!bar || bar.getAttribute("aria-label") !== "Update map progress") log("snap:fail the run shows no labelled bar");
+    frame("with the Update map run");
+    checkColours("with the Update map run");
+    log("base ok");`, { map_state: mapState({ fog: { understanding: "thin" }, drifted: ["hook", "core"] }) });
+/** Update map without \`claude\` (#1106, story 53): the press opens the copy-prompt, and there is no Start. */
+export const mapUpdateNoClaude = (): Fixture =>
+  mapBaseOf(`
+    ${commitHarness}
+    const upd = document.getElementById("map-update");
+    document.querySelector("#map-drifted button").click();
+    await wait(300);
+    if (!upd.querySelector(".map-draft")?.textContent.includes("relay")) log("snap:fail the copy-prompt is missing or does not name the parts");
+    if (!upd.querySelector(".copy-icon")) log("snap:fail the prompt has no copy button");
+    if ([...upd.querySelectorAll("button")].some((b) => b.textContent === "Start Update map")) log("snap:fail Start shows without claude");
+    if (sentOf("map_update_start").length) log("snap:fail a run started without claude");
+    frame("with the copy-prompt");
+    checkColours("with the copy-prompt");
+    log("base ok");`, { map_state: mapState({ fog: { understanding: "thin" }, drifted: ["hook", "core"] }), map_update_scope: { ...updateScope, claude: false } });
+/**
+ * A rewrite with Keep or Undo (#1092, story 51; ticket #1106): the run's finished text shows the part, why it was flagged, its text before and
+ * after, and Keep or Undo; each calls the server with the part and the map is read again.
+ */
+export const mapUpdateRewrites = (): Fixture =>
+  mapBaseOf(`
+    ${commitHarness}
+    const upd = document.getElementById("map-update");
+    if (upd.hidden) return log("snap:fail a run on the server did not show its upd");
+    if (!document.getElementById("map-drifted").hidden) log("snap:fail the chip shows while a run is on");
+    const cards = () => [...upd.querySelectorAll(".map-update-rewrite")];
+    if (cards().length !== 2) return log("snap:fail the rewrites are " + cards().length);
+    const first = cards()[0];
+    if (!first.textContent.includes("Core") || !first.textContent.includes("Rewrite") || !first.textContent.includes("Its caption missed the fog.")) log("snap:fail the first card says " + JSON.stringify(first.textContent));
+    if (!first.querySelector(".map-update-before") || !first.querySelector(".map-update-after")) log("snap:fail the first card has no before and after");
+    frame("with a rewrite to keep");
+    checkColours("with a rewrite to keep");
+    answer("map_update_keep", { map: ${JSON.stringify(mapFile)}, from: "default-branch", created: [], reshaped: [], pending: 1 });
+    answer("map_update_undo", null);
+    const stateReads = sentOf("map_state").length;
+    answer("map_draft", ${JSON.stringify(updateRun(updateDone, [updateProposals[1]]))});
+    cards()[0].querySelector("[data-key='update keep core']").click();
+    await wait(500);
+    if (JSON.stringify(sentOf("map_update_keep")) !== JSON.stringify([{ project: "/w/plotkeeper", part: "core" }])) log("snap:fail Keep sent " + JSON.stringify(sentOf("map_update_keep")));
+    if (sentOf("map_state").length <= stateReads) log("snap:fail the map was not read again after Keep");
+    if (cards().length !== 1) log("snap:fail the kept rewrite stays: " + cards().length);
+    answer("map_draft", ${JSON.stringify(updateRun(updateDone, []))});
+    cards()[0].querySelector("[data-key='update undo hook']").click();
+    await wait(500);
+    if (JSON.stringify(sentOf("map_update_undo")) !== JSON.stringify([{ project: "/w/plotkeeper", part: "hook" }])) log("snap:fail Undo sent " + JSON.stringify(sentOf("map_update_undo")));
+    if (cards().length !== 0) log("snap:fail the undone rewrite stays");
+    if (!upd.textContent.includes("Everything checked is still true")) log("snap:fail the finished run says " + JSON.stringify(upd.textContent));
+    log("base ok");`, { map_state: mapState({ fog: { understanding: "thin" }, drifted: ["hook", "core"] }), map_draft: updateRun(updateDone, updateProposals) });

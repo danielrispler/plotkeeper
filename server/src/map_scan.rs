@@ -25,6 +25,8 @@ pub struct MapScan {
     pub loose_files: Vec<String>,
     /// The tests no part owns and no ignored folder holds.
     pub loose_tests: Vec<String>,
+    /// Where each folder of loose files and tests goes, and why, by the scan's placement rule (`system_map::placements`).
+    pub placements: Vec<system_map::FolderPlacement>,
     /// The subfolders each part that Split by subfolders can split would split into, by part id.
     pub splits: BTreeMap<String, Vec<String>>,
     /// The zones the edit removed because fewer than two parts were left in them (#855); none for the scan.
@@ -40,8 +42,9 @@ pub struct Dissolved {
     pub left: usize,
 }
 
-/// One change of the skeleton on the scan screen (`ScanEdit` in `ui/types.ts`; #753, stories 7-9).
-#[derive(Debug, Deserialize)]
+/// One change of the skeleton on the scan screen (`ScanEdit` in `ui/types.ts`; #753, stories 7-9), or of a written map through the
+/// map-edit command (`map_edits.rs`, `MapEdit` in `ui/types.ts`), which keeps it as a pending edit.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Edit {
     /// Ignore `folder` (a reference-copy candidate), or stop ignoring it.
@@ -59,6 +62,23 @@ pub enum Edit {
     Split { part: String },
     /// Back to one part: merge the parts of the zone `zone` into its first part and remove the zone.
     Fold { zone: String },
+    /// Leave the loose `files` off the map: the root's own, or the leftover of a folder that holds parts, which ignoring the folder
+    /// would leave out with them (#1092, "Placement").
+    OffFiles { files: Vec<String> },
+    /// Rename the part `part` to `name`.
+    Rename { part: String, name: String },
+    /// Leave the part `part` off the map: it goes, and its paths are ignored.
+    LeaveOff { part: String },
+    /// Set the part `part`'s name, caption or purpose, a field left out kept: the text Update map's kept rewrite gives (#1092).
+    SetText {
+        part: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        caption: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        purpose: Option<String>,
+    },
 }
 
 /// `map_scan_edit`: the skeleton `map` the page holds with `edit` made, and the scan screen for it, its lines computed again.
@@ -68,9 +88,13 @@ pub fn map_scan_edit(
     map: String,
     edit: Edit,
 ) -> Result<MapScan, String> {
+    edit_of(Path::new(&project), &map, edit, claude_found()).map(|scan| estimated(runner, scan))
+}
+
+/// Whether the login shell finds `claude`, so a run can start; else the copy-prompt leads.
+pub(crate) fn claude_found() -> bool {
     let shell = std::env::var_os("SHELL").unwrap_or_else(|| "/bin/sh".into());
-    let claude = studio_understanding::find(shell.as_ref(), "claude").is_some();
-    edit_of(Path::new(&project), &map, edit, claude).map(|scan| estimated(runner, scan))
+    studio_understanding::find(shell.as_ref(), "claude").is_some()
 }
 
 /// `scan` with Draft the map's estimate for its parts.
@@ -86,9 +110,7 @@ fn estimated(runner: &crate::runner::Runner, scan: MapScan) -> MapScan {
     }
 }
 
-/// The skeleton `map` of the main checkout of `repo` with `edit` made, and its scan screen. The parts' paths stay apart (none inside
-/// another), so which part owns a file never hangs on the parts' order: Ignore drops the paths inside the folder, a loose folder is
-/// given whole only when no part's path is inside it, and Split leaves the folder's other files to the part by their own paths.
+/// The skeleton `map` of the main checkout of `repo` with `edit` made, and its scan screen.
 fn edit_of(repo: &Path, map: &str, edit: Edit, claude: bool) -> Result<MapScan, String> {
     let main = studio_workbench::main_checkout(repo)?;
     let root = Path::new(&main);
@@ -96,45 +118,131 @@ fn edit_of(repo: &Path, map: &str, edit: Edit, claude: bool) -> Result<MapScan, 
     let files = system_map::tracked_files(root)?;
     let mut map: Value =
         serde_json::from_str(map).map_err(|e| format!("the skeleton does not read: {e}"))?;
+    let candidates: Vec<String> = found
+        .ignore_candidates
+        .iter()
+        .map(|c| c.path.clone())
+        .collect();
+    let dissolved = change(&mut map, &edit, &files, || Ok(candidates))?;
+    let mut screen = screen_of(root, map, found, files, claude);
+    screen.dissolved = dissolved;
+    Ok(screen)
+}
+
+/// Makes `edit` in the map `map` over the `files` its checks list, and gives the zones it dissolved; `candidates` gives the folders
+/// the scan asks about, which only Ignore reads. The parts' paths stay apart (none inside another), so which part owns a file never
+/// hangs on the parts' order: Ignore drops the paths inside the folder, a loose folder is given whole only when no part's path is
+/// inside it, and Split leaves the folder's other files to the part by their own paths. Refused, `map` as it was, when the edit
+/// does not apply.
+pub(crate) fn change(
+    map: &mut Value,
+    edit: &Edit,
+    files: &[String],
+    candidates: impl FnOnce() -> Result<Vec<String>, String>,
+) -> Result<Vec<Dissolved>, String> {
     if !map["parts"].is_array() {
         return Err("the skeleton has no parts".into());
     }
-    if !parts_of(&map).iter().all(Value::is_object) {
+    if !parts_of(map).iter().all(Value::is_object) {
         return Err("a part of the skeleton is not an object".into());
     }
-    if !zones_of(&map).iter().all(|zone| zone["id"].is_string()) {
+    if !zones_of(map).iter().all(|zone| zone["id"].is_string()) {
         return Err("a zone of the skeleton has no id".into());
     }
-    match edit {
+    let mut changed = map.clone();
+    make(&mut changed, edit, files, candidates)?;
+    let dissolved = dissolve(&mut changed);
+    *map = changed;
+    Ok(dissolved)
+}
+
+/// [`change`]'s edit itself, on a map whose parts and zones were checked.
+fn make(
+    map: &mut Value,
+    edit: &Edit,
+    files: &[String],
+    candidates: impl FnOnce() -> Result<Vec<String>, String>,
+) -> Result<(), String> {
+    match edit.clone() {
         Edit::Ignore { folder, ignored } => {
-            if !found.ignore_candidates.iter().any(|c| c.path == folder) {
+            if !candidates()?.contains(&folder) {
                 return Err(format!("{folder} is not a folder the scan asks about"));
             }
-            ignore(&mut map, &folder, ignored, &files);
+            ignore(map, &folder, ignored, files);
         }
         Edit::IgnoreFolder { folder, ignored } => {
-            ignore_folder(&mut map, &folder, ignored, &files)?;
+            ignore_folder(map, &folder, ignored, files)?;
         }
-        Edit::Home { files: loose, part } => home(&mut map, &loose, part.as_deref(), &files)?,
+        Edit::Home { files: loose, part } => home(map, &loose, part.as_deref(), files)?,
         Edit::Merge { part, into } => {
-            if part == into || index(&map, &into).is_none() {
+            if part == into || index(map, &into).is_none() {
                 return Err(format!("{part} cannot merge into {into}"));
             }
-            let at = index(&map, &part).ok_or_else(|| format!("no part {part}"))?;
-            let gone = parts_mut(&mut map).remove(at);
-            let to = index(&map, &into).unwrap_or_default();
-            let paths = parts_mut(&mut map)[to]["paths"]
+            let at = index(map, &part).ok_or_else(|| format!("no part {part}"))?;
+            let gone = parts_mut(map).remove(at);
+            let to = index(map, &into).unwrap_or_default();
+            let paths = parts_mut(map)[to]["paths"]
                 .as_array_mut()
                 .ok_or("a part has no paths")?;
             paths.extend(gone["paths"].as_array().cloned().unwrap_or_default());
         }
-        Edit::Split { part } => split(&mut map, &part, &files)?,
-        Edit::Fold { zone } => fold(&mut map, &zone)?,
+        Edit::Split { part } => split(map, &part, files)?,
+        Edit::Fold { zone } => fold(map, &zone)?,
+        Edit::OffFiles { files: chosen } => {
+            if chosen.is_empty() {
+                return Err("no loose files to leave off".into());
+            }
+            loose_only(map, &chosen, files)?;
+            leave_out_loose(map, files, &chosen);
+        }
+        Edit::Rename { part, name } => {
+            let at = index(map, &part).ok_or_else(|| format!("no part {part}"))?;
+            let name = name.trim();
+            if name.is_empty() {
+                return Err("a part needs a name".into());
+            }
+            parts_mut(map)[at]["name"] = name.into();
+        }
+        Edit::LeaveOff { part } => {
+            let at = index(map, &part).ok_or_else(|| format!("no part {part}"))?;
+            let gone = parts_mut(map).remove(at);
+            let paths: Vec<&str> = strings(&gone["paths"]).collect();
+            // A pattern inside a folder now ignored goes, as Ignore drops it.
+            let mut list: Vec<String> = strings(&map["ignored"])
+                .filter(|p| {
+                    !paths
+                        .iter()
+                        .any(|path| path.ends_with('/') && p.starts_with(path))
+                })
+                .map(String::from)
+                .collect();
+            list.extend(paths.into_iter().map(String::from));
+            list.sort();
+            list.dedup();
+            map["ignored"] = list.into();
+        }
+        Edit::SetText {
+            part,
+            name,
+            caption,
+            purpose,
+        } => {
+            let at = index(map, &part).ok_or_else(|| format!("no part {part}"))?;
+            let given = [("name", name), ("caption", caption), ("purpose", purpose)];
+            if given.iter().all(|(_, text)| text.is_none()) {
+                return Err("no text to set".into());
+            }
+            for (field, text) in given {
+                let Some(text) = text else { continue };
+                let text = text.trim();
+                if text.is_empty() {
+                    return Err(format!("a part's {field} cannot be blank"));
+                }
+                parts_mut(map)[at][field] = text.into();
+            }
+        }
     }
-    let dissolved = dissolve(&mut map);
-    let mut screen = screen_of(root, map, found, files, claude);
-    screen.dissolved = dissolved;
-    Ok(screen)
+    Ok(())
 }
 
 /// The one-part rule (#855): removes each zone that fewer than two parts name, drops its remaining part's `zone`, and gives the removed
@@ -451,8 +559,19 @@ fn fold(map: &mut Value, zone: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Gives the loose files `loose` to the part `to`, or to a new part when it is none: their folder whole when they share one that no
-/// part's path is inside, else each by its own path.
+/// Refuses any of `chosen` that is not a loose file of `map` among the tracked `files`.
+fn loose_only(map: &Value, chosen: &[String], files: &[String]) -> Result<(), String> {
+    match chosen
+        .iter()
+        .find(|file| !files.contains(file) || ignored(map, file) || owner(map, file).is_some())
+    {
+        Some(file) => Err(format!("{file} is not a loose file")),
+        None => Ok(()),
+    }
+}
+
+/// Gives the loose files `loose` to the part `to`, or to a new part when it is none: the deepest folder holding them whole when it
+/// would own only them, else each by its own path. A new part is named after that folder's top-level folder (Root at the root).
 pub(crate) fn home(
     map: &mut Value,
     loose: &[String],
@@ -462,21 +581,27 @@ pub(crate) fn home(
     if loose.is_empty() {
         return Err("no loose files to give".into());
     }
-    for file in loose {
-        if !files.contains(file) || ignored(map, file) || owner(map, file).is_some() {
-            return Err(format!("{file} is not a loose file"));
-        }
+    loose_only(map, loose, files)?;
+    // The deepest folder that holds every file, none when it is the root.
+    let mut folder = loose[0]
+        .rsplit_once('/')
+        .map_or(String::new(), |(dir, _)| format!("{dir}/"));
+    while !loose.iter().all(|file| file.starts_with(&folder)) {
+        folder = folder
+            .trim_end_matches('/')
+            .rsplit_once('/')
+            .map_or(String::new(), |(dir, _)| format!("{dir}/"));
     }
-    let parent = |file: &str| {
-        file.rsplit_once('/')
-            .map_or(String::new(), |(dir, _)| format!("{dir}/"))
-    };
-    let folder = parent(&loose[0]);
-    let shared = !folder.is_empty() && loose.iter().all(|file| parent(file) == folder);
+    let shared = !folder.is_empty();
+    // Whole when it would own only these files: no part's path is inside it, and each other file in it is ignored.
     let whole = shared
         && !parts_of(map)
             .iter()
-            .any(|part| strings(&part["paths"]).any(|path| path.starts_with(&folder)));
+            .any(|part| strings(&part["paths"]).any(|path| path.starts_with(&folder)))
+        && files
+            .iter()
+            .filter(|file| file.starts_with(&folder))
+            .all(|file| loose.contains(file) || ignored(map, file));
     let paths: Vec<String> = if whole {
         vec![folder.clone()]
     } else {
@@ -491,8 +616,10 @@ pub(crate) fn home(
             list.extend(paths.into_iter().map(Value::from));
         }
         None => {
+            // Named after its top-level folder, so `bench/truce/` and `plugins/truce/` are Bench and Plugins, not two Truces.
             let (at, name) = if shared {
-                (folder.as_str(), system_map::folder_title(&folder))
+                let top = folder.split_once('/').map_or("", |(top, _)| top);
+                (folder.as_str(), system_map::folder_title(top))
             } else {
                 ("root", "Root".to_string())
             };
@@ -543,9 +670,7 @@ fn split_of(map: &Value, id: &str, files: &[String]) -> Option<(Vec<String>, Vec
 
 /// `map_scan`: the scan of `project`'s main checkout, and whether the runner would find `claude`.
 pub fn map_scan(runner: &crate::runner::Runner, project: String) -> Result<MapScan, String> {
-    let shell = std::env::var_os("SHELL").unwrap_or_else(|| "/bin/sh".into());
-    let claude = studio_understanding::find(shell.as_ref(), "claude").is_some();
-    scan_of(Path::new(&project), claude).map(|scan| estimated(runner, scan))
+    scan_of(Path::new(&project), claude_found()).map(|scan| estimated(runner, scan))
 }
 
 /// The scan of the main checkout of `repo`, with `claude` as found: the skeleton gets the edges `check_text` computes on it as
@@ -612,7 +737,7 @@ fn screen_of(
     let splits = ids
         .filter_map(|id| split_of(&map, id, &files).map(|(_, folders)| (id.to_string(), folders)))
         .collect();
-    let ignore_candidates = found
+    let ignore_candidates: Vec<system_map::IgnoreCandidate> = found
         .ignore_candidates
         .into_iter()
         .map(|c| system_map::IgnoreCandidate {
@@ -620,6 +745,12 @@ fn screen_of(
             path: c.path,
         })
         .collect();
+    let (loose_files, loose_tests) = (loose(false), loose(true));
+    let placements = system_map::placements(
+        &map,
+        &[loose_files.as_slice(), &loose_tests].concat(),
+        &ignore_candidates,
+    );
     MapScan {
         files: report
             .parts
@@ -630,8 +761,9 @@ fn screen_of(
         unread_languages: found.unread_languages,
         claude,
         ignore_candidates,
-        loose_files: loose(false),
-        loose_tests: loose(true),
+        loose_files,
+        loose_tests,
+        placements,
         splits,
         map: map.to_string(),
         dissolved: Vec::new(),
@@ -687,10 +819,10 @@ mod tests {
 
     /// The skeleton's zones as (id, name, the ids of the parts naming it), and the zones the edit dissolved as (name, parts left).
     type Zoned = (Vec<(String, String, Vec<String>)>, Vec<(String, usize)>);
-    /// The skeleton's parts as (id, paths), its links as (from, to), the loose files and tests, the ticked candidates, the splits
-    /// and the zones.
+    /// The skeleton's parts as (id, name, paths), its links as (from, to), the loose files and tests, the ticked candidates, the
+    /// splits and the zones.
     type Seen = (
-        Vec<(String, Vec<String>)>,
+        Vec<(String, String, Vec<String>)>,
         Vec<(String, String)>,
         Vec<String>,
         Vec<String>,
@@ -735,7 +867,8 @@ mod tests {
             parts
                 .map(|part| {
                     (
-                        part["id"].as_str().unwrap().to_string(),
+                        text(&part["id"]),
+                        text(&part["name"]),
                         strings(&part["paths"]),
                     )
                 })
@@ -783,6 +916,8 @@ mod tests {
             ("src/index.ts", "import { b } from \"./lib/b\";\n"),
             ("docs/guide.md", "# Guide\n"),
             ("docs/src/lib/notes.md", "# Notes\n"),
+            ("plugins/truce/hooks/hook.md", "# Hook\n"),
+            ("plugins/truce/readme.md", "# Truce\n"),
             ("tests/b.test.ts", "import { b } from \"../src/lib/b\";\n"),
             ("vendor/x/v.ts", "import { b } from \"../../src/lib/b\";\n"),
             ("vendor/y/w.ts", "export const w = 1;\n"),
@@ -794,7 +929,10 @@ mod tests {
         git(dir.path(), &["commit", "-q", "-m", "Code"]);
         let scan = scan_of(dir.path(), true).unwrap();
         let s = |items: &[&str]| -> Vec<String> { items.iter().map(ToString::to_string).collect() };
-        let part = |id: &str, paths: &[&str]| (id.to_string(), s(paths));
+        let named =
+            |id: &str, name: &str, paths: &[&str]| (id.to_string(), name.to_string(), s(paths));
+        // A part named as the scan names a folder's: its id's words, capitalised.
+        let part = |id: &str, paths: &[&str]| named(id, &system_map::folder_title(id), paths);
         let link = |from: &str, to: &str| (from.to_string(), to.to_string());
         let lib_splits =
             BTreeMap::from([("lib".to_string(), s(&["src/lib/core/", "src/lib/edge/"]))]);
@@ -820,7 +958,13 @@ mod tests {
             link("snapshot-copy", "lib"),
         ];
         let core_splits = BTreeMap::from([("core".to_string(), s(&["src/lib/core/deep/"]))]);
-        let loose = s(&["docs/guide.md", "docs/src/lib/notes.md", "src/index.ts"]);
+        let loose = s(&[
+            "docs/guide.md",
+            "docs/src/lib/notes.md",
+            "plugins/truce/hooks/hook.md",
+            "plugins/truce/readme.md",
+            "src/index.ts",
+        ]);
         let flat = || -> Zoned { (vec![], vec![]) };
         let cases: Vec<(&str, Vec<Edit>, Seen)> = vec![
             (
@@ -895,7 +1039,11 @@ mod tests {
                 (
                     vec![app.clone(), lib.clone(), copy.clone()],
                     first_links.clone(),
-                    s(&["src/index.ts"]),
+                    s(&[
+                        "plugins/truce/hooks/hook.md",
+                        "plugins/truce/readme.md",
+                        "src/index.ts",
+                    ]),
                     s(&[]),
                     s(&["vendor/"]),
                     lib_splits.clone(),
@@ -937,7 +1085,12 @@ mod tests {
                         copy.clone(),
                     ],
                     first_links.clone(),
-                    s(&["docs/guide.md", "docs/src/lib/notes.md"]),
+                    s(&[
+                        "docs/guide.md",
+                        "docs/src/lib/notes.md",
+                        "plugins/truce/hooks/hook.md",
+                        "plugins/truce/readme.md",
+                    ]),
                     s(&["tests/b.test.ts"]),
                     s(&["vendor/"]),
                     lib_splits.clone(),
@@ -945,7 +1098,8 @@ mod tests {
                 ),
             ),
             (
-                "a loose file that is not code given a new part makes one of its folder",
+                "a loose file that is not code given a new part makes a part named after its folder, of that file alone while the \
+                 folder holds other loose files",
                 vec![Edit::Home {
                     files: s(&["docs/guide.md"]),
                     part: None,
@@ -955,10 +1109,15 @@ mod tests {
                         app.clone(),
                         lib.clone(),
                         copy.clone(),
-                        part("docs", &["docs/"]),
+                        part("docs", &["docs/guide.md"]),
                     ],
                     first_links.clone(),
-                    s(&["src/index.ts"]),
+                    s(&[
+                        "docs/src/lib/notes.md",
+                        "plugins/truce/hooks/hook.md",
+                        "plugins/truce/readme.md",
+                        "src/index.ts",
+                    ]),
                     s(&["tests/b.test.ts"]),
                     s(&["vendor/"]),
                     lib_splits.clone(),
@@ -1190,11 +1349,16 @@ mod tests {
                 (
                     [
                         split_lib.clone(),
-                        vec![part("docs-src-lib", &["docs/src/lib/"])],
+                        vec![named("docs-src-lib", "Docs", &["docs/src/lib/"])],
                     ]
                     .concat(),
                     split_links.clone(),
-                    s(&["docs/guide.md", "src/index.ts"]),
+                    s(&[
+                        "docs/guide.md",
+                        "plugins/truce/hooks/hook.md",
+                        "plugins/truce/readme.md",
+                        "src/index.ts",
+                    ]),
                     s(&["tests/b.test.ts"]),
                     s(&["vendor/"]),
                     core_splits.clone(),
@@ -1222,10 +1386,14 @@ mod tests {
                         lib.clone(),
                         copy.clone(),
                         part("src", &["src/index.ts"]),
-                        part("docs-src-lib", &["docs/src/lib/"]),
+                        named("docs-src-lib", "Docs", &["docs/src/lib/"]),
                     ],
                     [first_links.clone(), vec![link("src", "lib")]].concat(),
-                    s(&["docs/guide.md"]),
+                    s(&[
+                        "docs/guide.md",
+                        "plugins/truce/hooks/hook.md",
+                        "plugins/truce/readme.md",
+                    ]),
                     s(&["tests/b.test.ts"]),
                     s(&["vendor/"]),
                     lib_splits.clone(),
@@ -1244,7 +1412,12 @@ mod tests {
                 (
                     [split_lib.clone(), vec![part("src", &["src/index.ts"])]].concat(),
                     [split_links.clone(), vec![link("src", "lib")]].concat(),
-                    s(&["docs/guide.md", "docs/src/lib/notes.md"]),
+                    s(&[
+                        "docs/guide.md",
+                        "docs/src/lib/notes.md",
+                        "plugins/truce/hooks/hook.md",
+                        "plugins/truce/readme.md",
+                    ]),
                     s(&["tests/b.test.ts"]),
                     s(&["vendor/"]),
                     core_splits.clone(),
@@ -1254,7 +1427,133 @@ mod tests {
                     ),
                 ),
             ),
+            (
+                "files only in subfolders given a new part make one of their deepest folder, named after its top-level folder, not Root",
+                vec![Edit::Home {
+                    files: s(&["plugins/truce/hooks/hook.md", "plugins/truce/readme.md"]),
+                    part: None,
+                }],
+                (
+                    vec![
+                        app.clone(),
+                        lib.clone(),
+                        copy.clone(),
+                        named("truce", "Plugins", &["plugins/truce/"]),
+                    ],
+                    first_links.clone(),
+                    s(&["docs/guide.md", "docs/src/lib/notes.md", "src/index.ts"]),
+                    s(&["tests/b.test.ts"]),
+                    s(&["vendor/"]),
+                    lib_splits.clone(),
+                    flat(),
+                ),
+            ),
+            (
+                "off files leave the leftover of a folder that holds parts off the map, by its own paths",
+                vec![Edit::OffFiles {
+                    files: s(&["src/index.ts"]),
+                }],
+                (
+                    vec![app.clone(), lib.clone(), copy.clone()],
+                    first_links.clone(),
+                    s(&[
+                        "docs/guide.md",
+                        "docs/src/lib/notes.md",
+                        "plugins/truce/hooks/hook.md",
+                        "plugins/truce/readme.md",
+                    ]),
+                    s(&["tests/b.test.ts"]),
+                    s(&["vendor/"]),
+                    lib_splits.clone(),
+                    flat(),
+                ),
+            ),
+            (
+                "a rename changes only the part's name",
+                vec![Edit::Rename {
+                    part: "app".into(),
+                    name: " Front end ".into(),
+                }],
+                (
+                    vec![
+                        named("app", "Front end", &["src/app/"]),
+                        lib.clone(),
+                        copy.clone(),
+                    ],
+                    first_links.clone(),
+                    loose.clone(),
+                    s(&["tests/b.test.ts"]),
+                    s(&["vendor/"]),
+                    lib_splits.clone(),
+                    flat(),
+                ),
+            ),
+            (
+                "leave off drops the part and its line, its folder ignored",
+                vec![Edit::LeaveOff {
+                    part: "snapshot-copy".into(),
+                }],
+                (
+                    vec![app.clone(), lib.clone()],
+                    vec![link("app", "lib")],
+                    loose.clone(),
+                    s(&["tests/b.test.ts"]),
+                    s(&["src/snapshot-copy/", "vendor/"]),
+                    lib_splits.clone(),
+                    flat(),
+                ),
+            ),
+            (
+                "leave off of a zone's part dissolves the zone left with one",
+                vec![
+                    Edit::Split { part: "lib".into() },
+                    Edit::LeaveOff {
+                        part: "core".into(),
+                    },
+                    Edit::LeaveOff {
+                        part: "edge".into(),
+                    },
+                ],
+                (
+                    vec![app.clone(), lib_kept.clone(), copy.clone()],
+                    vec![link("app", "lib"), link("snapshot-copy", "lib")],
+                    loose.clone(),
+                    s(&["tests/b.test.ts"]),
+                    s(&["vendor/"]),
+                    BTreeMap::new(),
+                    (vec![], vec![("Lib".to_string(), 1)]),
+                ),
+            ),
         ];
+        // The scan's own placements, by the rule: docs/ and plugins/ hold no code, src/ holds parts beside its loose code, tests/ is code
+        // no part holds, and the copy the scan asks about goes off.
+        let placed: Vec<(&str, system_map::Place, &str)> = scan
+            .placements
+            .iter()
+            .map(|row| (row.folder.as_str(), row.place, row.reason.as_str()))
+            .collect();
+        assert_eq!(
+            placed,
+            [
+                ("docs/", system_map::Place::Off, "No code"),
+                ("plugins/", system_map::Place::Off, "No code"),
+                (
+                    "src/",
+                    system_map::Place::New,
+                    "Code beside src's parts, so its own part"
+                ),
+                (
+                    "tests/",
+                    system_map::Place::New,
+                    "Code no part holds, so its own part"
+                ),
+                (
+                    "src/snapshot-copy/",
+                    system_map::Place::Off,
+                    "Looks like a copy"
+                ),
+            ]
+        );
         let files = system_map::tracked_files(dir.path()).unwrap();
         for (name, edits, want) in cases {
             let mut got = scan.clone();
@@ -1283,6 +1582,14 @@ mod tests {
             let mut loose = [got.loose_files.clone(), got.loose_tests.clone()].concat();
             loose.sort();
             assert_eq!(unowned, loose, "{name}: the check's unowned files");
+            // Every loose file is placed, once.
+            let mut placed: Vec<String> = got
+                .placements
+                .iter()
+                .flat_map(|row| row.files.clone())
+                .collect();
+            placed.sort();
+            assert_eq!(placed, loose, "{name}: the placed files");
             // Every skeleton answered passes the check's zone rules: no part names a missing zone, none holds fewer than two parts,
             // none has blank text; and no id of a part, zone or link is another's.
             let zoned: Vec<&String> = report
@@ -1362,6 +1669,22 @@ mod tests {
             Edit::IgnoreFolder {
                 folder: "src/".into(),
                 ignored: false,
+            },
+            // A file a part owns, none, a blank name, and parts that are not there.
+            Edit::OffFiles {
+                files: vec!["src/app/main.ts".into()],
+            },
+            Edit::OffFiles { files: vec![] },
+            Edit::Rename {
+                part: "app".into(),
+                name: "  ".into(),
+            },
+            Edit::Rename {
+                part: "nothing".into(),
+                name: "Nothing".into(),
+            },
+            Edit::LeaveOff {
+                part: "nothing".into(),
             },
         ]
         .into_iter()

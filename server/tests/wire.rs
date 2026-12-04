@@ -13,6 +13,7 @@ use studio_server::{
     ci_laws::{self, Ci},
     fog::{ChapterRead, Entry, FogState, PrRead, Strength},
     map::{MapState, Mark, MarkWhy, PendingPr, ReadFrom, Status, UserState, View},
+    map_edits::PendingEdits,
     micro_worlds::{Phase, View as WorldView, WorldsState},
     pr_briefs::BriefInfo,
     prs::Ready,
@@ -250,6 +251,10 @@ fn empty(status: Status) -> MapState {
         micro_worlds: WorldsState::default(),
         law_patches: Vec::new(),
         law_estimate: None,
+        edits: None,
+        committed: None,
+        new_files: Vec::new(),
+        drifted: Vec::new(),
     }
 }
 
@@ -378,6 +383,52 @@ fn runs() -> Runs {
     }
 }
 
+/// A default-branch map drawn with its pending edits (#1099): one with a note and its PR open, then one whose edits were all dropped.
+fn edited() -> Vec<Sample> {
+    [(2, Some(12)), (0, None)]
+        .into_iter()
+        .map(|(count, pr)| {
+            (
+                "MapState",
+                json(MapState {
+                    source: Some("{ \"parts\": [] }".into()),
+                    from: Some(ReadFrom::DefaultBranch),
+                    edits: Some(PendingEdits {
+                        count,
+                        notes: vec!["Renaming a to Front end no longer applies: no part a".into()],
+                        pr,
+                        written: pr.is_none(),
+                        committed: false,
+                    }),
+                    committed: Some("{ \"parts\": [] }".into()),
+                    // The free check's new files (#1102): a folder made a new part, and the root's own files left off.
+                    new_files: vec![
+                        system_map::FolderPlacement {
+                            folder: "plugins/".into(),
+                            files: vec!["plugins/p.ts".into()],
+                            place: system_map::Place::New,
+                            reason: "Code no part holds, so its own part".into(),
+                            holds_parts: false,
+                            copy: false,
+                        },
+                        system_map::FolderPlacement {
+                            folder: String::new(),
+                            files: vec!["notes.txt".into()],
+                            place: system_map::Place::Off,
+                            reason: "Config files at the root".into(),
+                            holds_parts: true,
+                            copy: false,
+                        },
+                    ],
+                    // The free check's drifted parts (#1104).
+                    drifted: vec!["a".into()],
+                    ..empty(Status::Loaded)
+                }),
+            )
+        })
+        .collect()
+}
+
 // @law: wire-types-agree
 #[test]
 fn the_wire_samples_of_the_map_view_are_written_for_tsc() {
@@ -457,6 +508,7 @@ fn the_wire_samples_of_the_map_view_are_written_for_tsc() {
             }),
         ));
     }
+    samples.extend(edited());
     samples.push(("UserMap", json(user())));
     samples.push(("UserMap", json(UserState::default())));
     samples.push((
@@ -1319,6 +1371,38 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
         ),
         ("About", json(studio_server::about())),
         ("MapDraft", json(map_draft())),
+        ("MapDraft", json(map_update())),
+        (
+            "MapUpdateScope",
+            json(studio_server::map_draft::UpdateScope {
+                parts: vec![
+                    studio_server::map_draft::ScopedPart {
+                        id: "b".into(),
+                        new: false,
+                        files: 3,
+                    },
+                    studio_server::map_draft::ScopedPart {
+                        id: "d".into(),
+                        new: true,
+                        files: 1,
+                    },
+                ],
+                estimate: Some(figure("$0.20–$0.40 API price", false)),
+                claude: false,
+                prompt: "Update system-map.json".into(),
+                leftover: true,
+            }),
+        ),
+        (
+            "MapUpdateScope",
+            json(studio_server::map_draft::UpdateScope {
+                parts: Vec::new(),
+                estimate: None,
+                claude: true,
+                prompt: String::new(),
+                leftover: false,
+            }),
+        ),
         (
             "MapDraft",
             json(studio_server::map_draft::MapDraftView {
@@ -1363,6 +1447,24 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
                 }],
                 loose_files: vec!["src/index.ts".into()],
                 loose_tests: vec!["tests/app.test.ts".into()],
+                placements: vec![
+                    system_map::FolderPlacement {
+                        folder: "src/".into(),
+                        files: vec!["src/index.ts".into()],
+                        place: system_map::Place::New,
+                        reason: "Code beside src's parts, so its own part".into(),
+                        holds_parts: true,
+                        copy: false,
+                    },
+                    system_map::FolderPlacement {
+                        folder: "vendor/".into(),
+                        files: vec![],
+                        place: system_map::Place::Off,
+                        reason: "Looks like a copy".into(),
+                        holds_parts: false,
+                        copy: true,
+                    },
+                ],
                 splits: BTreeMap::from([("app".into(), vec!["src/app/core/".into()])]),
                 dissolved: vec![studio_server::map_scan::Dissolved {
                     name: "Web".into(),
@@ -1372,6 +1474,18 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
             }),
         ),
         ("ScanEdit", fold.clone()),
+        (
+            "ScanEdit",
+            serde_json::json!({ "kind": "off-files", "files": ["README.md"] }),
+        ),
+        (
+            "ScanEdit",
+            serde_json::json!({ "kind": "rename", "part": "app", "name": "Front end" }),
+        ),
+        (
+            "ScanEdit",
+            serde_json::json!({ "kind": "leave-off", "part": "app" }),
+        ),
     ];
     samples.extend(rounds().into_iter().map(|round| ("Round", json(round))));
     samples.extend(
@@ -1602,6 +1716,8 @@ fn map_draft() -> studio_server::map_draft::MapDraftView {
         undone: redraft && state == GroupState::ReviewerFailed,
         estimate: matches!(state, GroupState::WriterFailed | GroupState::ReviewerFailed)
             .then(|| figure("$0.03–$0.05 API price", false)),
+        // Update map's still-true check is a group being checked with no writer.
+        check: part == "b",
     };
     MapDraftView {
         map: r#"{"version":2,"parts":[],"links":[]}"#.into(),
@@ -1629,6 +1745,7 @@ fn map_draft() -> studio_server::map_draft::MapDraftView {
                 redraft: false,
                 undone: false,
                 estimate: None,
+                check: false,
             },
         ],
         verdicts: BTreeMap::from([(
@@ -1660,6 +1777,49 @@ fn map_draft() -> studio_server::map_draft::MapDraftView {
         path: "/w/app/system-map.json".into(),
         pr_muted: None,
         cost: None,
+        update: false,
+        proposals: Vec::new(),
+    }
+}
+
+/// An Update map run (#1105) with a drifted part's rewrite and a new part's first text, each to keep or undo.
+fn map_update() -> studio_server::map_draft::MapDraftView {
+    use studio_server::map_draft::{PartText, Rewrite};
+    let text = |name: &str, purpose: &str, cites: Vec<String>| PartText {
+        name: Some(name.into()),
+        caption: Some(format!("Does {name}")),
+        purpose: Some(purpose.into()),
+        cites,
+    };
+    studio_server::map_draft::MapDraftView {
+        update: true,
+        loose: Vec::new(),
+        rewritten: BTreeMap::new(),
+        settled: Vec::new(),
+        proposals: vec![
+            Rewrite {
+                part: "b".into(),
+                new: false,
+                text: text("B", "Serves b, again.", vec!["b/y.ts:1-4".into()]),
+                before: text("B", "Serves b.", Vec::new()),
+                why: Some("b no longer logs.".into()),
+                summary: Some("b no longer logs".into()),
+            },
+            Rewrite {
+                part: "d".into(),
+                new: true,
+                text: PartText {
+                    name: Some("D".into()),
+                    caption: None,
+                    purpose: Some("Serves d.".into()),
+                    cites: Vec::new(),
+                },
+                before: text("D", "Not yet described.", Vec::new()),
+                why: None,
+                summary: None,
+            },
+        ],
+        ..map_draft()
     }
 }
 

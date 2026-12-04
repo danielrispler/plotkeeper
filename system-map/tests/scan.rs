@@ -521,3 +521,151 @@ fn the_proposed_map_fails_the_check_only_on_the_loose_files_and_tests() {
         assert_eq!(scan.map["parts"][0]["tier"], "interface", "{name}");
     }
 }
+
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "a table test: each case a fixture repository and every placement it gets"
+)]
+fn each_loose_folder_is_placed_by_the_rule_with_its_reason() {
+    use system_map::Place::{New, Off};
+    /// A placement as (folder, place, reason, files, holds parts, copy).
+    type Row = (
+        &'static str,
+        system_map::Place,
+        &'static str,
+        Vec<&'static str>,
+        bool,
+        bool,
+    );
+    let with = |groups: &[Vec<(String, &'static str)>], more: &[&str]| {
+        let mut all = files(groups);
+        all.extend(more.iter().map(|f| (f.to_string(), "x\n")));
+        all
+    };
+    /// A case: its name, the files, and the placements.
+    type Case = (&'static str, Vec<(String, &'static str)>, Vec<Row>);
+    let cases: Vec<Case> = vec![
+        (
+            "skill-truce's shape: bench/'s leftover beside its parts and plugins/ are new parts, though bench/ is named like tooling and \
+             plugins/'s files sit in subfolders; root files, .claude-plugin/, .github/ and docs/ are off",
+            with(
+                &[code("bench/real-pairs", 5), code("bench/skillclash", 5)],
+                &[
+                    "bench/run.ts",
+                    "bench/report.ts",
+                    "bench/README.md",
+                    "plugins/truce/hooks/h.ts",
+                    "plugins/truce/main.ts",
+                    "README.md",
+                    ".gitignore",
+                    ".claude-plugin/plugin.json",
+                    ".github/workflows/ci.yml",
+                    "docs/guide.md",
+                ],
+            ),
+            vec![
+                (
+                    "",
+                    Off,
+                    "Config files at the root",
+                    vec![".gitignore", "README.md"],
+                    true,
+                    false,
+                ),
+                (
+                    ".claude-plugin/",
+                    Off,
+                    "No code",
+                    vec![".claude-plugin/plugin.json"],
+                    false,
+                    false,
+                ),
+                (
+                    ".github/",
+                    Off,
+                    "No code",
+                    vec![".github/workflows/ci.yml"],
+                    false,
+                    false,
+                ),
+                (
+                    "bench/",
+                    New,
+                    "Code beside bench's parts, so its own part",
+                    vec!["bench/README.md", "bench/report.ts", "bench/run.ts"],
+                    true,
+                    false,
+                ),
+                ("docs/", Off, "No code", vec!["docs/guide.md"], false, false),
+                (
+                    "plugins/",
+                    New,
+                    "Code no part holds, so its own part",
+                    vec!["plugins/truce/hooks/h.ts", "plugins/truce/main.ts"],
+                    false,
+                    false,
+                ),
+            ],
+        ),
+        (
+            "a hidden folder of code, a tooling folder of code, and a folder holding parts whose leftover is no code",
+            with(
+                &[code("src/a", 4), code("src/b", 4)],
+                &["src/notes.md", "scripts/build.ts", ".husky/pre-commit.sh"],
+            ),
+            vec![
+                (
+                    ".husky/",
+                    Off,
+                    "Hidden folder, not the running system",
+                    vec![".husky/pre-commit.sh"],
+                    false,
+                    false,
+                ),
+                (
+                    "scripts/",
+                    Off,
+                    "Not part of the system",
+                    vec!["scripts/build.ts"],
+                    false,
+                    false,
+                ),
+                ("src/", Off, "No code", vec!["src/notes.md"], true, false),
+            ],
+        ),
+        (
+            "a copy the scan asks about goes off by its own row, its loose files with it",
+            files(&[code("src/a", 4), code("src/b", 4), code("deps", 1)]),
+            vec![(
+                "deps/",
+                Off,
+                "Looks like a copy",
+                vec!["deps/f0.ts"],
+                false,
+                true,
+            )],
+        ),
+    ];
+    for (name, tree, want) in cases {
+        let listed: Vec<(&str, &str)> = tree.iter().map(|(f, t)| (f.as_str(), *t)).collect();
+        let (_dir, root) = tracked(&listed);
+        let scan = system_map::scan(Path::new(&root)).unwrap();
+        let got: Vec<_> = scan
+            .placements
+            .iter()
+            .map(|p| {
+                let files: Vec<&str> = strings(&p.files);
+                (
+                    p.folder.as_str(),
+                    p.place,
+                    p.reason.as_str(),
+                    files,
+                    p.holds_parts,
+                    p.copy,
+                )
+            })
+            .collect();
+        assert_eq!(got, want, "{name}");
+    }
+}

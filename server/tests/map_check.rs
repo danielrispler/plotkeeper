@@ -127,7 +127,7 @@ fn the_other_map_commands_stay_the_checkers() {
 )]
 #[test]
 fn scan_prints_the_free_scan_as_text_or_json_and_exits_zero() {
-    let (_dir, root) = project(None);
+    let (_dir, root) = project(Some("README.md"));
     let text = plotkeeper(&["map", "scan", "--root", &root]);
     assert_eq!(text.status.code(), Some(0), "{text:?}");
     let text = String::from_utf8(text.stdout).unwrap();
@@ -137,5 +137,17 @@ fn scan_prints_the_free_scan_as_text_or_json_and_exits_zero() {
     let value: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
     assert_eq!(value["map"]["parts"][0]["paths"][0], "alpha/");
     // The tracked map is never loose: the check ignores it with no entry for it.
-    assert_eq!(value["loose_files"], serde_json::json!([]));
+    assert_eq!(value["loose_files"], serde_json::json!(["README.md"]));
+    // Each loose folder is placed by the rule, with its reason (#1092, "Placement").
+    assert_eq!(
+        value["placements"],
+        serde_json::json!([{
+            "folder": "",
+            "files": ["README.md"],
+            "place": "off",
+            "reason": "Config files at the root",
+            "holds_parts": true,
+            "copy": false,
+        }])
+    );
 }

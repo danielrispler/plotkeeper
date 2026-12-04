@@ -7,7 +7,7 @@ import type { Fixture } from "./base.ts";
 import { railFixtures } from "./rail-fixtures.ts";
 import { list, withSaved } from "./fixtures-shared.ts";
 import { alerts, listEmpty, listUnread, listUnreadHealed, cutText, cutTextStill, hints, installHint, listClearLanded, listHeld, listHints, listNarrow, listSecondLines, logDone, logFixture, logos, noticeErrors, notRecording, paletteFocus, paletteOpen, portLine, projectChevron, projectMenuScript, projectsSaved, railJumpHerdr, recording, skipLink, snapFrames, snapRealKeys, storeMoved, streamAboutFailed, streamRefused, streamRestarted, streamRetrying, toastKeys, whatsNewToast, listEsc, listEscNarrow, longNameDialogs, longNameDialogsPhone, permissionCommand, renameCap, topBarNarrow, topBarPhone, topBarSmall, streamOpenedAfterTheRead } from "./fixtures-page.ts";
-import { mapBadgeList, mapNowSubagents, mapBase, mapCheckout, mapDefaultNoBanner, mapNotGit, mapBriefPairLight, mapBriefSwitch, mapBroken, mapBusy, mapCalm, mapCamera, mapDotsOrder, mapDotsRetry, mapEmpty, mapFog, mapFogPlates, mapFresh, mapGlassMotion, mapGoneFocus, mapHeaderDot, mapMarkHints, mapScan, mapScanIgnore, mapScanMerge, mapScanGive, mapScanCost, mapScanNoClaude, mapScanSwitch, mapScanZone, mapScanDissolved, mapScanDissolvedNone, mapDraftSteps, mapDrafting, mapDraftReview, mapDraftRound, mapDraftZoneSteps, mapDraftZoneFailed, mapDraftAccept, mapDraftCost, mapDraftPr, mapDraftPrMuted, mapDraftLoose, mapDraftReplace, mapDraftWrite, mapKeepCurrent, mapPendingClosed, mapPendingOpen, mapPendingSteps, mapPartKeys, mapPartRedraw, mapSheetFocus, mapProjectGone, mapProjectRemoved, mapRefresher, mapPurposeWhole, mapSheetLongName, mapCaughtUp, mapCatchUpOlder, mapReview, mapScrubbed, mapSmallGaps, mapSpotlight, mapStale, mapSwitchSavesViews, mapTalksTo, mapZones, mapZoneMarks, mapZoneOpen, mapPlanLight, mapZoneSheet, mapZoneSheetNarrow, mapDiffZones, mapUnread, mapHistoryUnread, mapBadgeSwitch } from "./fixtures-map.ts";
+import { mapBadgeList, mapNowSubagents, mapBase, mapCheckout, mapDefaultNoBanner, mapNotGit, mapBriefPairLight, mapBriefSwitch, mapBroken, mapBusy, mapCalm, mapCamera, mapDotsOrder, mapDotsRetry, mapEmpty, mapFog, mapFogPlates, mapFresh, mapGlassMotion, mapGoneFocus, mapHeaderDot, mapMarkHints, mapScan, mapScanMerge, mapScanPlaced, mapScanCost, mapScanNoClaude, mapScanSwitch, mapScanZone, mapScanDissolved, mapScanDissolvedNone, mapDraftSteps, mapDrafting, mapDraftFlags, mapDraftReview, mapDraftRound, mapDraftZoneSteps, mapDraftZoneFailed, mapDraftAccept, mapDraftCost, mapDraftPr, mapDraftPrMuted, mapDraftLoose, mapDraftReplace, mapDraftWrite, mapDraftFinish, mapCommit, mapCommitChanges, mapNewFiles, mapNewFilesPlaced, mapUpdateEstimate, mapUpdateNoClaude, mapUpdateRewrites, mapPartEdits, mapEditsBar, mapKeepCurrent, mapPendingClosed, mapPendingOpen, mapPendingSteps, mapPartKeys, mapPartRedraw, mapSheetFocus, mapProjectGone, mapProjectRemoved, mapRefresher, mapPurposeWhole, mapSheetLongName, mapCaughtUp, mapCatchUpOlder, mapReview, mapScrubbed, mapSmallGaps, mapSpotlight, mapStale, mapSwitchSavesViews, mapTalksTo, mapZones, mapZoneMarks, mapZoneOpen, mapPlanLight, mapZoneSheet, mapZoneSheetNarrow, mapDiffZones, mapUnread, mapHistoryUnread, mapBadgeSwitch } from "./fixtures-map.ts";
 import { readmeFixtures } from "./fixtures-readme.ts";
 import { readmeBriefFixtures } from "./fixtures-readme-brief.ts";
 import { mapFootprint, mapLatePlace, mapPanelBrief, mapPanelDiff, mapNotPlacedHint, mapPanelFieldHints, mapPanelFocus, mapPanelHead, mapPanelHistory, mapPanelHistoryTimeline, mapPanelLine2, mapPanelNoSession, mapPanelPeel, mapPanelMenuEsc, mapPanelChangeEsc, mapPanelLightDismiss, mapListFold, mapPanelSettings, mapPanelStory, mapPanelToggle, mapSheetClose, mapSheetExplained, mapSheetHere, mapSheetHolds, mapSheetKeptWidth, mapSheetResizeRedraw, mapSheetScrollShort, mapSheetStill, mapSheetUnratified, mapSheetWidth, mapToastBeside, mapTurnLight, mapPanelPatched, mapPanelAskStays, mapPanelBriefFoot, mapPrPanel, mapPrPanelPlaying, mapPrPanelRatify, mapPrPanelRewriting, mapPrPanelWriting, panelCaughtUp, panelExpanded, panelNeedsYou, panelFirstOpen, panelNoTrees, panelRunning, panelTimelineEnter, panelTimelineEsc, panelTimelineFailedStep, panelTimelineKeys, panelTimelineLive, panelTimelineNeighbour, panelTimelineNoLedger, panelTimelineOpenStep, panelTimelineReadAll, panelTimelineRetry, panelTimelineRunningAgent, panelTimelineSubagents, panelTurnCard, panelWhy, panelYourTurn } from "./fixtures-panel.ts";
@@ -347,10 +347,9 @@ export const fixtures = {
   mapScan,
   mapScanNarrow: mapScan,
   mapScanMerge,
-  mapScanIgnore,
-  mapScanIgnoreNarrow: mapScanIgnore,
-  mapScanGive,
-  mapScanGiveNarrow: mapScanGive,
+  // Placed for you (#1092, ticket #1100): the card's line and the list of loose folders placed by the scan's rule.
+  mapScanPlaced,
+  mapScanPlacedNarrow: mapScanPlaced,
   mapScanNoClaude,
   mapScanCost,
   mapScanSwitch,
@@ -364,6 +363,7 @@ export const fixtures = {
   mapDraftSteps,
   mapDrafting,
   mapDraftingNarrow: mapDrafting,
+  mapDraftFlags,
   mapDraftReview,
   mapDraftRound,
   // Zones in the Map draft (spec #855): a zone's card and frame through each stage of the zone group, and a failed zone group with Retry.
@@ -374,8 +374,11 @@ export const fixtures = {
   mapDraftAcceptNarrow: mapDraftAccept,
   mapDraftReplace,
   mapDraftWrite,
-  // Open a draft PR (#765): muted while gh is logged out, and its steps to the map waiting on the PR.
+  // Finish's dialog (#1101): the setup box's ticks across the draft's redraws and into the dialog, and Not yet.
+  mapDraftFinish,
+  // Open a draft PR (#765): muted in Finish's dialog while gh is logged out, and its steps to the map waiting on the PR.
   mapDraftPrMuted,
+  mapDraftPrMutedNarrow: mapDraftPrMuted,
   mapDraftPr,
   // Files in no part: a part or off the map for each folder, Write muted until then, and a refusal kept beside the buttons until a press goes through.
   mapDraftLoose,
@@ -398,6 +401,24 @@ export const fixtures = {
   mapPendingClosed,
   mapPendingClosedNarrow: mapPendingClosed,
   mapPendingSteps,
+  // Commit map (#1101): the head's labels for the checkout map's git state, Commit map and its refusal.
+  mapCommit,
+  mapCommitNarrow: mapCommit,
+  mapCommitChanges,
+  // The free check's chip and Place (#1102).
+  mapNewFiles,
+  mapNewFilesNarrow: mapNewFiles,
+  mapNewFilesPlaced,
+  // Drifted parts and Update map (#1106).
+  mapUpdateEstimate,
+  mapUpdateEstimateNarrow: mapUpdateEstimate,
+  mapUpdateNoClaude,
+  mapUpdateRewrites,
+  mapUpdateRewritesNarrow: mapUpdateRewrites,
+  // Light edits on a part's card and the pending edits bar (#1103).
+  mapPartEdits,
+  mapPartEditsNarrow: mapPartEdits,
+  mapEditsBar,
   // Keep it current (#766): the head's button and its card of two snippets.
   mapKeepCurrent,
   mapKeepCurrentNarrow: mapKeepCurrent,

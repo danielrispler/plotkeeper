@@ -5,6 +5,8 @@
 //! - **The items** are the text the PR added or changed ([`review_items`]), read by the same join as Ratify's rows, each named by
 //!   kind and id and kept with a hash of its text; then the still-true items ([`still_true_items`]), kept with a hash of their text
 //!   and of the head's blobs of the changed files that reach them. Only a still-true item's flag is shown ([`StillTrueFlag`]).
+//! - **The still-true check is shared** (spec #1092, ticket #1104): [`still_true_of`] gives the same items for given parts over the
+//!   default branch's commit, and [`still_true_passes`] the parts an answer passes, which `map_drift::record_passes` records.
 //! - **The run** is of kind map review (`runner.rs`): Read, Glob and Grep, no `Edit` rule, no setup, 10 minutes. Its folder is a
 //!   `git archive` of the PR's head, fetched as `pull/<n>/head`, with no git data. Its prompt holds plotkeeper's instructions and
 //!   the items' kinds and ids under their kind's heading, of bounded characters and length ([`takes`]), never their text: the agent reads that from
@@ -113,6 +115,82 @@ fn still_true_items(repo: &Path, head: &str, changed: &[ReviewItem]) -> Vec<Unch
     let Some(at) = touched_at(repo, head) else {
         return Vec::new();
     };
+    let mut found: Vec<Unchanged> = Vec::new();
+    for touched in &at.touched {
+        let known = |id: &str| {
+            (changed.iter())
+                .chain(found.iter().map(|f| &f.item))
+                .any(|item| item.id == id)
+        };
+        let more = unchanged_of(&at, touched, &known);
+        found.extend(more);
+    }
+    found
+}
+
+/// The still-true check over commit `commit` of `repo` for `parts` of the map `map` (spec #1092, "Update map"; ticket #1104), each
+/// with the files that changed since its baseline (`map_drift::drifted`): each part with its own still-true items, as
+/// [`still_true_items`] picks and keys them for a touched part, read from `map`, which may hold pending edits over the commit's map,
+/// and keyed by the commit's blobs. A part `map` lacks has none.
+pub fn still_true_of(
+    repo: &Path,
+    commit: &str,
+    map: &str,
+    parts: &[system_map::PartFiles],
+) -> Vec<(String, Vec<ReviewItem>)> {
+    let Some(at) = system_map::parse_lenient(map).ok().and_then(|parsed| {
+        let parts = (parts.iter())
+            .map(|part| system_map::PartFiles {
+                id: part.id.clone(),
+                files: part.files.clone(),
+            })
+            .collect();
+        touched_in(repo, commit, map, parsed, parts)
+    }) else {
+        return Vec::new();
+    };
+    (at.touched.iter())
+        .map(|part| {
+            let items = unchanged_of(&at, part, &|_| false);
+            (
+                part.id.clone(),
+                items.into_iter().map(|found| found.item).collect(),
+            )
+        })
+        .collect()
+}
+
+/// The items of `asked` ([`still_true_of`]) the still-true check asks about, each once: an item two parts share, such as the reason
+/// on a link between two drifted parts, is one question with one verdict.
+pub fn still_true_asked(asked: &[(String, Vec<ReviewItem>)]) -> Vec<ReviewItem> {
+    let mut items: Vec<ReviewItem> = Vec::new();
+    for item in asked.iter().flat_map(|(_, items)| items) {
+        if !items.iter().any(|each| each.id == item.id) {
+            items.push(item.clone());
+        }
+    }
+    items
+}
+
+/// The parts of `asked` ([`still_true_of`]) the still-true check's answer `result` passes: each part with items, every one of them
+/// `supported`. A part with no item has no text to keep, so it never passes: Update map writes it.
+pub fn still_true_passes(asked: &[(String, Vec<ReviewItem>)], result: &str) -> Vec<String> {
+    let verdicts = read_answer(result, &still_true_asked(asked));
+    let supported =
+        |item: &ReviewItem| (verdicts.iter()).any(|v| v.id == item.id && v.verdict == VERDICTS[0]);
+    (asked.iter())
+        .filter(|(_, items)| !items.is_empty() && items.iter().all(supported))
+        .map(|(part, _)| part.clone())
+        .collect()
+}
+
+/// The still-true items of the touched part `touched` of `at`, as [`still_true_items`] names them, but those `known` already
+/// holds.
+fn unchanged_of(
+    at: &Touched,
+    touched: &system_map::PartFiles,
+    known: &dyn Fn(&str) -> bool,
+) -> Vec<Unchanged> {
     let list = |key: &str| at.value[key].as_array().cloned().unwrap_or_default();
     let field =
         |item: &serde_json::Value, name: &str| item[name].as_str().unwrap_or_default().to_string();
@@ -132,11 +210,8 @@ fn still_true_items(repo: &Path, head: &str, changed: &[ReviewItem]) -> Vec<Unch
     };
     let mut found: Vec<Unchanged> = Vec::new();
     let mut add = |id: String, map_id: &str, name: String, text: String, files: &str| {
-        let known = changed
-            .iter()
-            .chain(found.iter().map(|f| &f.item))
-            .any(|item| item.id == id);
-        if text.trim().is_empty() || !takes(map_id) || known {
+        let seen = known(&id) || found.iter().any(|f| f.item.id == id);
+        if text.trim().is_empty() || !takes(map_id) || seen {
             return;
         }
         let item = ReviewItem {
@@ -146,70 +221,68 @@ fn still_true_items(repo: &Path, head: &str, changed: &[ReviewItem]) -> Vec<Unch
         };
         found.push(Unchanged { item, name, text });
     };
-    for touched in &at.touched {
-        let id = touched.id.as_str();
-        let Some(part) = parts.iter().find(|part| part["id"] == id) else {
-            continue;
-        };
-        let (name, files) = (field(part, "name"), files_of(&[id]));
-        for words in ["purpose", "caption"] {
-            add(
-                format!("part:{id}/{words}"),
-                id,
-                format!("{name} {words}"),
-                field(part, words),
-                &files,
-            );
+    let id = touched.id.as_str();
+    let Some(part) = parts.iter().find(|part| part["id"] == id) else {
+        return found;
+    };
+    let (name, files) = (field(part, "name"), files_of(&[id]));
+    for words in ["purpose", "caption"] {
+        add(
+            format!("part:{id}/{words}"),
+            id,
+            format!("{name} {words}"),
+            field(part, words),
+            &files,
+        );
+    }
+    let reached = system_map::held_reached(&at.map, id, &touched.files);
+    let holds = part["holds"].as_array().cloned().unwrap_or_default();
+    for (n, held) in holds.iter().enumerate() {
+        let pathless = held["paths"].as_array().is_none_or(Vec::is_empty);
+        if pathless || reached.contains(&n) {
+            let id_n = format!("held:{id}/{}", n + 1);
+            add(id_n, id, field(held, "name"), field(held, "text"), &files);
         }
-        let reached = system_map::held_reached(&at.map, id, &touched.files);
-        let holds = part["holds"].as_array().cloned().unwrap_or_default();
-        for (n, held) in holds.iter().enumerate() {
-            let pathless = held["paths"].as_array().is_none_or(Vec::is_empty);
-            if pathless || reached.contains(&n) {
-                let id_n = format!("held:{id}/{}", n + 1);
-                add(id_n, id, field(held, "name"), field(held, "text"), &files);
-            }
-        }
-        // The laws on the part, then those on each link at it, each keyed by the files that reach what it is on.
-        let mut on = vec![(id.to_string(), files)];
-        for link in links
+    }
+    // The laws on the part, then those on each link at it, each keyed by the files that reach what it is on.
+    let mut on = vec![(id.to_string(), files)];
+    for link in links
+        .iter()
+        .filter(|link| link["from"] == id || link["to"] == id)
+    {
+        let (link_id, from, to) = (field(link, "id"), field(link, "from"), field(link, "to"));
+        let files = files_of(&[&from, &to]);
+        let ends = format!("{} → {}", name_of(&from), name_of(&to));
+        let reason = field(link, "reason");
+        add(
+            format!("link:{link_id}/reason"),
+            &link_id,
+            ends,
+            reason,
+            &files,
+        );
+        on.push((link_id, files));
+    }
+    for (target, files) in &on {
+        let trust = laws
             .iter()
-            .filter(|link| link["from"] == id || link["to"] == id)
-        {
-            let (link_id, from, to) = (field(link, "id"), field(link, "from"), field(link, "to"));
-            let files = files_of(&[&from, &to]);
-            let ends = format!("{} → {}", name_of(&from), name_of(&to));
-            let reason = field(link, "reason");
+            .filter(|law| law["backing"] == "trust" && law["on"] == target.as_str());
+        for law in trust {
+            let law_id = field(law, "id");
+            let text = field(law, "text");
             add(
-                format!("link:{link_id}/reason"),
-                &link_id,
-                ends,
-                reason,
-                &files,
+                format!("law:{law_id}/text"),
+                &law_id,
+                law_id.clone(),
+                text,
+                files,
             );
-            on.push((link_id, files));
-        }
-        for (target, files) in &on {
-            let trust = laws
-                .iter()
-                .filter(|law| law["backing"] == "trust" && law["on"] == target.as_str());
-            for law in trust {
-                let law_id = field(law, "id");
-                let text = field(law, "text");
-                add(
-                    format!("law:{law_id}/text"),
-                    &law_id,
-                    law_id.clone(),
-                    text,
-                    files,
-                );
-            }
         }
     }
     found
 }
 
-/// The parts PR head `head` of `repo` touched, by its map.
+/// The parts PR head `head` of `repo` touched, by its map, or the parts the still-true check is given ([`still_true_of`]).
 struct Touched {
     map: system_map::Map,
     /// The head's map as version 2.
@@ -239,11 +312,23 @@ fn touched_at(repo: &Path, head: &str) -> Option<Touched> {
         .collect();
     let text = crate::ratify::map_at(repo, head).text()?.to_string();
     let map = system_map::parse_lenient(&text).ok()?;
-    let value = system_map::convert_value(&text).ok()?;
     let touched = system_map::touched_for_map(&map, &files).parts;
     if touched.is_empty() {
         return None;
     }
+    touched_in(repo, head, &text, map, touched)
+}
+
+/// The parts `touched` of the map `text`, read as `map`, each with its files, keyed by their blobs at commit `head` of `repo`; none
+/// when the map does not read as version 2.
+fn touched_in(
+    repo: &Path,
+    head: &str,
+    text: &str,
+    map: system_map::Map,
+    touched: Vec<system_map::PartFiles>,
+) -> Option<Touched> {
+    let value = system_map::convert_value(text).ok()?;
     let changed: Vec<&str> = touched
         .iter()
         .flat_map(|part| &part.files)
@@ -270,6 +355,10 @@ fn touched_at(repo: &Path, head: &str) -> Option<Touched> {
 
 /// The blob id of each of `files` at commit `head`; a file the head does not hold has none.
 fn blobs(repo: &Path, head: &str, files: &[&str]) -> BTreeMap<String, String> {
+    // No path would list the whole tree.
+    if files.is_empty() {
+        return BTreeMap::new();
+    }
     let mut args = vec!["--literal-pathspecs", "ls-tree", "-r", "-z", head, "--"];
     args.extend(files);
     let listed = crate::map::git(repo, &args).unwrap_or_default();
@@ -546,6 +635,8 @@ pub(crate) struct Wording {
     folder: &'static str,
     /// The heading over the items the run wrote.
     heading: &'static str,
+    /// The heading over the still-true items.
+    still_true: &'static str,
 }
 
 impl Wording {
@@ -553,12 +644,23 @@ impl Wording {
     pub(crate) const REVIEW: Wording = Wording {
         folder: "the project's files at a pull request's head, with its map, `system-map.json`",
         heading: "The items the pull request changed, whose text it added or edited:",
+        still_true: STILL_TRUE_HEADING,
     };
 
     /// First map's wording: the repository with a draft map, and the items the draft wrote.
     pub(crate) const DRAFT: Wording = Wording {
         folder: "the repository, with a draft map, `system-map.json`",
         heading: "The items the draft wrote, whose text it added or edited:",
+        still_true: STILL_TRUE_HEADING,
+    };
+
+    /// Update map's still-true check (spec #1092, "Update map"): the repository at its default branch with the shown map, and the
+    /// drifted parts' items, whose code changed since their text was last written or checked.
+    pub(crate) const UPDATE: Wording = Wording {
+        folder: "the repository at its default branch, with its map, `system-map.json`",
+        heading: "The items whose text was just written:",
+        still_true: "The items whose text may no longer hold: the code of their parts changed since the text was last written or \
+checked. Judge each against the code as it stands in your folder:",
     };
 }
 
@@ -587,7 +689,8 @@ Give each item one verdict:
 Say why in one or two sentences, then say it again in `summary` in at most 12 words, as one plain sentence a reader takes in at a \
 glance, and cite the lines your verdict rests on as `path:line`, the path from your current folder.";
 
-/// The heading over the review's still-true items, with what the review is to know of them. First map writes no such item.
+/// The heading over the review's still-true items, with what the review is to know of them. First map writes no such item, and Update
+/// map's check has its own ([`Wording::UPDATE`]).
 const STILL_TRUE_HEADING: &str = "The items the pull request left unchanged, on parts whose files it changed. Their text was not \
 edited by the pull request: judge it against the code at the head, as it stands in your folder, not against the pull request's \
 changes alone:";
@@ -598,7 +701,7 @@ pub(crate) fn prompt(items: &[ReviewItem], wording: Wording) -> String {
     let mut prompt = INSTRUCTIONS.replace("{folder}", wording.folder);
     for (kind, heading) in [
         (ItemKind::Changed, wording.heading),
-        (ItemKind::StillTrue, STILL_TRUE_HEADING),
+        (ItemKind::StillTrue, wording.still_true),
     ] {
         let mut of_kind = items.iter().filter(|item| item.kind == kind).peekable();
         if of_kind.peek().is_none() {

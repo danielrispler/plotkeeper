@@ -178,6 +178,17 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
             arg(a, "map")?,
             arg(a, "edit")?,
         )),
+        "map_edit" => res(crate::map_edits::map_edit(
+            arg(a, "project")?,
+            arg(a, "edit")?,
+        )),
+        "map_edits_undo" => res(crate::map_edits::map_edits_undo(arg(a, "project")?)),
+        "map_edits_discard" => res(crate::map_edits::map_edits_discard(arg(a, "project")?)),
+        "map_edits_write" => res(crate::map_edits::map_edits_write(arg(a, "project")?)),
+        "map_edits_pr" => res(crate::map_edits::map_edits_pr(
+            &app.drafts,
+            arg(a, "project")?,
+        )),
         "map_draft" => out(app.drafts.view(&arg::<String>(a, "project")?)),
         "map_draft_start" => res(app
             .drafts
@@ -209,8 +220,26 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
         "map_draft_accept" => res(app.drafts.accept(
             &arg::<String>(a, "project")?,
             arg::<Option<String>>(a, "replace")?.as_deref(),
+            arg::<Option<crate::map_setup::Ticked>>(a, "setup")?.unwrap_or_default(),
         )),
-        "map_draft_pr" => res(app.drafts.open_pr(&arg::<String>(a, "project")?)),
+        "map_draft_pr" => res(app.drafts.open_pr(
+            &arg::<String>(a, "project")?,
+            arg::<Option<crate::map_setup::Ticked>>(a, "setup")?.unwrap_or_default(),
+        )),
+        "map_update_scope" => res(app.drafts.update_scope(
+            &arg::<String>(a, "project")?,
+            crate::map_scan::claude_found(),
+        )),
+        "map_update_start" => res(app.drafts.update_start(&arg::<String>(a, "project")?)),
+        "map_update_keep" => res(app
+            .drafts
+            .update_keep(&arg::<String>(a, "project")?, &arg::<String>(a, "part")?)),
+        "map_update_undo" => res(app
+            .drafts
+            .update_undo(&arg::<String>(a, "project")?, &arg::<String>(a, "part")?)),
+        "map_setup" => res(app.drafts.setup(&arg::<String>(a, "project")?)),
+        "map_git" => res(crate::map_setup::git_state(&arg::<String>(a, "project")?)),
+        "map_git_commit" => res(crate::map_setup::commit(&arg::<String>(a, "project")?)),
         "map_pending_write" => res(app.drafts.pending_write(
             &arg::<String>(a, "project")?,
             arg::<Option<String>>(a, "replace")?.as_deref(),

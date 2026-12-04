@@ -1,0 +1,150 @@
+// The Map draft's one bar (spec danielrispler/plotkeeper#1092, "Progress"; ticket #1097), run on the `tsc` output. Run: `npm test`.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import { progressRun } from "../../dist/map-progress.js";
+import { connect, fakeDocument, Live, tauri } from "./dom.mjs";
+
+const { runs } = JSON.parse(fs.readFileSync(new URL("./fixtures/draft-timelines.json", import.meta.url), "utf8"));
+
+// Replays `run` as the page sees it: the bar is read at each half-second tick, with the groups as they stood then, until the last step.
+function replay(run) {
+  const bar = progressRun();
+  const done = run.steps.at(-1).at;
+  const seen = [];
+  for (let tick = 0; tick <= done * 2; tick++) {
+    const at = Math.min(tick / 2, done);
+    const groups = run.steps.filter((step) => step.at <= at).at(-1).groups;
+    seen.push({ at, ...bar(groups, run.files, at * 1000) });
+  }
+  const last = run.steps.at(-1);
+  seen.push({ at: last.at, ...bar(last.groups, run.files, last.at * 1000) });
+  return { seen, done };
+}
+
+test("the bar replays the recorded drafts: never back, never still for 6 s while a step runs, Ready only at done, and honest past an estimate", () => {
+  for (const run of runs) {
+    const { seen, done } = replay(run);
+    seen.slice(1).forEach((now, i) => assert.ok(now.fill >= seen[i].fill, `${run.name}: back from ${seen[i].fill} to ${now.fill} at ${now.at} s`));
+    // Within any 6 s before done the fill moves by at least 0.3%, about a pixel of the panel's track.
+    const running = seen.filter((each) => each.at < done);
+    for (const from of running) {
+      const later = running.find((each) => each.at >= from.at + 6);
+      if (later) assert.ok(later.fill - from.fill >= 0.003, `${run.name}: still from ${from.at} s to ${later.at} s at ${from.fill}`);
+    }
+    for (const each of running) assert.ok(each.phase !== "Ready" && each.fill < 1, `${run.name}: ready at ${each.at} s, before done`);
+    assert.deepEqual([seen.at(-1).phase, seen.at(-1).fill, seen.at(-1).said], ["Ready", 1, ""], run.name);
+    // Its writer ran 38-40 s against an estimate of 35 s, its reviewer about 50 s against 28 s: past nine tenths of an estimate, the bar
+    // says so in place of a countdown until that step ends, and counts down again on the next.
+    const said = (from, to) => [...new Set(running.filter((each) => each.at >= from && each.at < to).map((each) => each.said))];
+    const longer = ["taking a little longer than usual"];
+    assert.ok(said(0, 20).every((words) => /^about \d+ (s|min) left$/.test(words)), `${run.name}: ${said(0, 20)}`);
+    assert.deepEqual(said(33, 37), longer, run.name);
+    assert.ok(said(42, 50).every((words) => /^about \d+ s left$/.test(words)), `${run.name}: ${said(42, 50)}`);
+    assert.deepEqual(said(66, 87), longer, run.name);
+  }
+});
+
+test("the phase line follows the draft: Writing, then Checking, then Fixing flags while a flagged part is rewritten", () => {
+  const phases = (run) => {
+    const { seen } = replay(run);
+    return seen.map((each) => each.phase).filter((phase, i, all) => phase !== all[i - 1]);
+  };
+  assert.deepEqual(phases(runs[0]), ["Writing", "Checking", "Ready"]);
+  assert.deepEqual(phases(runs[1]), ["Writing", "Checking", "Fixing flags", "Ready"]);
+});
+
+test("a draft first seen part way, as after a reload, starts its bar from the work its finished steps are estimated to have taken", () => {
+  const run = runs[1];
+  // Update map's still-true check (#1105): a group of drifted parts that starts being checked, with no writer before it.
+  const check = { parts: ["truce"], zones: [], state: "checking", redraft: false, undone: false, check: true };
+  // (the case, the groups the page first sees, the least and the most its bar then fills, its phase)
+  /** @type {[string, any[], number, number, string][]} */
+  const cases = [
+    ["from step 0", run.steps[0].groups, 0, 1, "Writing"],
+    ["from step 1", run.steps[1].groups, 0.25, 1, "Checking"],
+    ["from step 2", run.steps[2].groups, 0.5, 1, "Fixing flags"],
+    ["a still-true check alone, just started", [check], 0, 0.05, "Checking"],
+  ];
+  for (const [name, groups, least, most, phase] of cases) {
+    const bar = progressRun()(groups, run.files, 0);
+    assert.ok(bar.fill >= least && bar.fill <= most, `${name}: ${bar.fill}`);
+    assert.equal(bar.phase, phase, name);
+  }
+});
+
+test("a run whose steps are over is Ready and full only when nothing is left to retry: a First map draft's failed group shows its own phase", () => {
+  const group = (parts, state) => ({ parts, zones: [], state, redraft: false, undone: false });
+  // (the case, the groups at the end, whether a failed group has Retry, whether the bar is Ready and full, its phase)
+  /** @type {[string, any[], boolean, boolean, string][]} */
+  const cases = [
+    ["every group done", [group(["a"], "done"), group(["b"], "done")], true, true, "Ready"],
+    ["a reviewer failed, with Retry", [group(["a"], "done"), group(["b"], "reviewer-failed")], true, false, "Checking"],
+    ["a writer failed, with Retry", [group(["a"], "writer-failed"), group(["b"], "done")], true, false, "Writing"],
+    ["a writer failed, no Retry", [group(["a"], "writer-failed"), group(["b"], "done")], false, true, "Ready"],
+    ["a reviewer failed, no Retry", [group(["a"], "done"), group(["b"], "reviewer-failed")], false, true, "Ready"],
+    ["a group still checking", [group(["a"], "done"), group(["b"], "checking")], false, false, "Checking"],
+  ];
+  for (const [name, groups, retry, ready, phase] of cases) {
+    const bar = progressRun(retry);
+    bar([group(["a"], "writing"), group(["b"], "writing")], {}, 0);
+    const end = bar(groups, {}, 60_000);
+    assert.deepEqual([end.phase === "Ready", end.fill === 1, end.phase], [ready, ready, phase], name);
+  }
+});
+
+test("redraws during a draft leave one half-second tick running, and it stops once the draft is ready or leaves the page", async () => {
+  // The page's timers, held here: each tick runs when the test says.
+  const timers = new Set();
+  globalThis.setInterval = /** @type {any} */ (
+    (run, ms) => {
+      const timer = { run, ms };
+      timers.add(timer);
+      return timer;
+    }
+  );
+  globalThis.clearInterval = (timer) => timers.delete(timer);
+  const ticks = () => [...timers].filter((timer) => timer.ms === 500);
+  globalThis.document = fakeDocument({ createElementNS: (_ns, tag) => new Live(tag) }, Live);
+  globalThis.HTMLElement = Live;
+  tauri([]); // The panel's setup box asks the server what it would write (#1101).
+  // The canvas watches its size, which the stand-in page never changes.
+  globalThis.ResizeObserver = /** @type {any} */ (
+    class {
+      observe() {}
+      disconnect() {}
+    }
+  );
+  const { drawDraft } = await import("../../dist/map-draft.js");
+  const part = (id) => ({ id, name: id, caption: "", purpose: "", holds: [], tier: "interface", paths: [`${id}/`] });
+  const map = JSON.stringify({ version: 2, parts: [part("app"), part("cli")], actors: [], links: [], laws: [], zones: [] });
+  const group = (parts, state) => ({ parts, zones: [], state, why: null, redraft: false, undone: false });
+  const draft = (states, ready) => ({ map, groups: [group(["app"], states[0]), group(["cli"], states[1])], verdicts: {}, rewritten: {}, settled: [], not_written: [], loose: [], ready, path: "/w/app/system-map.json", pr_muted: null });
+  const state = /** @type {any} */ ({ project: "/w/app", status: "none", source: null, from: null, pending: null });
+  const acts = { edit() {}, retry() {}, undo() {}, keep() {}, accept() {}, openPr() {}, place() {}, discard() {}, note: null, opening: false };
+  const body = connect(new Live("div"));
+  // The stand-in reads no descendant selector; the one the draw asks, for the fields to say the draft's text again, finds none here.
+  const all = body.querySelectorAll.bind(body);
+  body.querySelectorAll = (selector) => (selector.includes(" ") ? [] : all(selector));
+  const files = { app: 12, cli: 3 };
+  const fill = () => body.querySelector(".map-drafting-bar")?.getAttribute("value");
+
+  for (const states of [["writing", "writing"], ["checking", "writing"], ["checking", "writing"], ["done", "checking"]]) {
+    assert.ok(drawDraft(body, state, draft(states, false), acts, files));
+    assert.equal(ticks().length, 1, `after a draw at ${states}`);
+  }
+  const before = fill();
+  ticks()[0].run();
+  assert.equal(ticks().length, 1, "a tick while the draft runs keeps the tick");
+  assert.ok(Number.parseFloat(fill()) >= Number.parseFloat(before), `${before} → ${fill()}`);
+
+  body.replaceChildren();
+  ticks()[0].run();
+  assert.equal(ticks().length, 0, "a tick once the Map draft left the page stops");
+
+  drawDraft(body, state, draft(["done", "checking"], false), acts, files);
+  assert.equal(ticks().length, 1, "a draw of a draft still running starts it again");
+  drawDraft(body, state, draft(["done", "done"], true), acts, files);
+  assert.equal(ticks().length, 0, "a ready draft stops it");
+  assert.equal(fill(), "100.0");
+});

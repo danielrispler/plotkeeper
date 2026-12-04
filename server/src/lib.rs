@@ -42,8 +42,11 @@ pub mod lock;
 pub mod map;
 pub mod map_diff;
 pub mod map_draft;
+pub mod map_drift;
+pub mod map_edits;
 pub mod map_review;
 pub mod map_scan;
+pub mod map_setup;
 pub mod micro_worlds;
 pub mod migrate;
 pub mod part_catch_ups;
@@ -135,6 +138,8 @@ pub struct App {
     pub writing: TurnWriting,
     notices: Notices,
     pub fetches: Arc<map::Fetches>,
+    /// The Map view's free check (`map::FreeChecks`, #1102): the checkout files each project's last check listed.
+    pub free_checks: map::FreeChecks,
     pub ci: Arc<ci_laws::CiCache>,
     /// The PRs found for each project's branches (`prs.rs`) and the PR briefs written for the ready ones (`pr_briefs.rs`).
     pub prs: prs::Prs,
@@ -345,13 +350,7 @@ impl App {
                 reviews.runs_changed(project);
             }
         });
-        let drafts = map_draft::MapDrafts::new(
-            map_draft::Config {
-                store: data.join("first-map"),
-                gh: None,
-            },
-            &runner,
-        );
+        let drafts = map_draft::MapDrafts::new(map_draft::Config::in_data(data), &runner);
         let told = events.clone();
         drafts.on_change(move |project| told.emit("map-landed", project.into()));
         let laws = back_a_law::LawRuns::new(runner.clone(), back_a_law::Config::beside(log));
@@ -376,6 +375,7 @@ impl App {
             writing,
             notices: Notices::default(),
             fetches: Arc::default(),
+            free_checks: map::FreeChecks::default(),
             ci: Arc::new(ci_laws::load_cache()),
             prs: prs::Prs::default(),
             briefs,

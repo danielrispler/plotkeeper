@@ -562,7 +562,23 @@ export type MapState = {
   law_patches?: LawPatch[];
   // What Back a law, Back this law or Start the run is estimated to cost (#1060); a past payload has none.
   law_estimate?: Figure | null;
+  // The pending edits drawn over a default-branch map (#1099, ADR 0005), whose map `source` then is; null when it has none.
+  edits?: PendingEdits | null;
+  // The files the free check found that no part of the shown map owns (#1102), by folder, each placed by the scan's rule with its reason;
+  // empty before a check and for a map that cannot be edited; a past payload has none.
+  new_files?: Placement[];
+  // The parts of the shown map that are drifted (#1104, `map_drift.rs`), by id in the map's order: a file each owns changed on the default
+  // branch after its text was last written or passed the still-true check, or a light edit made or reshaped it; empty before a check, and
+  // a past payload has none.
+  drifted?: string[];
 };
+/**
+ * The pending edits over a default-branch map (`server/src/map_edits.rs`, #1099): how many there are, a note for each edit dropped because
+ * it no longer applied once the default branch's map moved, and the draft PR Open a PR opened for them while it is open.
+ */
+// `written`: Write to checkout wrote the map they make into the checkout's file, where it still is; `committed`: the checkout's `HEAD` holds
+// it, not yet the default branch (#1092). A past payload has neither.
+export type PendingEdits = { count: number; notes: string[]; pr: number | null; written?: boolean; committed?: boolean };
 /**
  * A run cost figure (`run_cost.rs`, spec #1056): its words, such as "about 1% of the 5-hour window, under 1% of the week" or "$0.41 API
  * price", and for a share the day the trial measured the factor it rests on, for its hover; null for dollars.
@@ -832,7 +848,8 @@ export type SavedProject = { path: string; gone: boolean; temporary: boolean };
  * The free scan of a git repository with no map (`server/src/map_scan.rs`, #753): the skeleton map with the computed edges as `import` links, as
  * text; each part's tracked file count; the languages a reader reads and those none reads yet; whether `claude` was found; the folders that
  * look like copies, each ticked while the skeleton ignores it; the code files and tests no part owns; the subfolders each part that can
- * split would split into (#761); and the zones the edit removed, each with how many parts were left in it, one or none (#855).
+ * split would split into (#761); the zones the edit removed, each with how many parts were left in it, one or none (#855); and where the
+ * scan's placement rule puts each folder of loose files and tests, with why (#1092, "Placement").
  */
 export type MapScan = {
   map: string;
@@ -843,6 +860,7 @@ export type MapScan = {
   ignore_candidates: { path: string; ticked: boolean }[];
   loose_files: string[];
   loose_tests: string[];
+  placements: Placement[];
   splits: Record<string, string[]>;
   dissolved: { name: string; left: number }[];
   // What Draft the map is estimated to cost for the skeleton's parts, its reviewers and redrafts included (#1060).
@@ -850,9 +868,17 @@ export type MapScan = {
 };
 
 /**
+ * Where the scan's placement rule (`system_map::placements`) puts a folder of loose files and tests: `folder` is the top-level folder, `""`
+ * for the root's own files, or a copy's folder (`copy`), whose loose files it takes; off the map or a new part, with a one-line reason.
+ * `holds_parts` says a part's path is inside the folder, so leaving it off is `off-files`, not `ignore-folder`; a copy is left off by `ignore`.
+ */
+export type Placement = { folder: string; files: string[]; place: "off" | "new"; reason: string; holds_parts: boolean; copy: boolean };
+
+/**
  * One change of the skeleton on the scan screen (`Edit` in `server/src/map_scan.rs`, #761); `part: null` gives the files a new part. Split
  * of a part in no zone makes a zone of the parts that result, one in a zone adds them to it; `fold`, Back to one part, merges a zone's
- * parts into its first and removes the zone (#855).
+ * parts into its first and removes the zone (#855). `off-files` leaves loose files off by their own paths (the root's, or a folder's beside its
+ * parts); `rename` names a part; `leave-off` takes a part off the map, its paths ignored (#1092).
  */
 export type ScanEdit =
   | { kind: "ignore"; folder: string; ignored: boolean }
@@ -860,7 +886,10 @@ export type ScanEdit =
   | { kind: "home"; files: string[]; part: string | null }
   | { kind: "merge"; part: string; into: string }
   | { kind: "split"; part: string }
-  | { kind: "fold"; zone: string };
+  | { kind: "fold"; zone: string }
+  | { kind: "off-files"; files: string[] }
+  | { kind: "rename"; part: string; name: string }
+  | { kind: "leave-off"; part: string };
 
 /**
  * First map's Map draft (`server/src/map_draft.rs`, #762): `map`, the skeleton with each part's latest written text and the person's
@@ -870,13 +899,14 @@ export type ScanEdit =
  * each part's purpose as `map` shows it, by part id; `rewritten`, the parts whose redraft its reviewer supported, with the purpose before
  * and why it was flagged, for Undo (`map_draft_undo`); `settled`, the parts and zones whose flag the person kept (`map_draft_keep`) or
  * whose purpose they edited; what the writers left out; and `ready`, true once every group is done or set aside, for Accept; `path`, the `system-map.json` Accept writes; and `pr_muted`, why Open a draft PR is muted once Accept
- * unlocks (`gh` missing or not logged in, #765), null when it is not.
+ * unlocks (`gh` missing or not logged in, #765, or `origin` not on GitHub, #1098), null when it is not.
  */
 export type MapDraftState = "waiting" | "writing" | "checking" | "done" | "writer-failed" | "reviewer-failed";
 export type MapDraft = {
   map: string;
-  // `estimate`: what a failed group's Retry is estimated to cost (#1060).
-  groups: { parts: string[]; zones: string[]; state: MapDraftState; why: string | null; redraft: boolean; undone: boolean; estimate?: Figure | null }[];
+  // `estimate`: what a failed group's Retry is estimated to cost (#1060). `check`: Update map's still-true check, a group with no writer
+  // (#1105); a past payload has none.
+  groups: { parts: string[]; zones: string[]; state: MapDraftState; why: string | null; redraft: boolean; undone: boolean; estimate?: Figure | null; check?: boolean }[];
   verdicts: Record<string, MapReviewItem>;
   rewritten: Record<string, { before: string; why: string; summary: string | null }>;
   settled: string[];
@@ -887,7 +917,27 @@ export type MapDraft = {
   pr_muted: string | null;
   // What the draft's runs cost together, writers, reviewers, redrafts and retries (#1060); null while none recorded a cost.
   cost?: Figure | null;
+  // An Update map run's (#1105): its map is the shown map with the run's text in it, nothing is loose, and Accept is not for it. A past
+  // payload has neither field.
+  update?: boolean;
+  // The text an Update map run wrote, once its reviewer answered, each not kept or undone yet; empty for a First map draft.
+  proposals?: MapRewrite[];
 };
+/** A part's text as a writer gave it, or as the map has it: a field left out is not given. */
+export type MapPartText = { name?: string; caption?: string; purpose?: string; cites: string[] };
+/**
+ * A text Update map's run wrote for a part (`Rewrite` in `server/src/map_draft.rs`, #1105): a new part's first text or a drifted part's
+ * rewrite, the part's text on the map before it, and why the still-true check or the reviewer flagged the text it replaces (null for a new
+ * part's first text). Keep (`map_update_keep`) applies it as a set text edit; Undo (`map_update_undo`) discards it.
+ */
+export type MapRewrite = { part: string; new: boolean; text: MapPartText; before: MapPartText; why: string | null; summary: string | null };
+/**
+ * What Update map would cover before it spends anything (`UpdateScope` in `server/src/map_draft.rs`, #1105): the new and drifted parts in the
+ * map's order, each with its file count for the time estimate (`map-progress.ts`); what the run is estimated to cost (null with no part);
+ * whether `claude` was found; the copy-prompt for the person's own agent, scoped to the same parts; and `leftover`, a First map draft from
+ * before the map still kept, which Update map waits on until it is discarded (`map_draft_discard`).
+ */
+export type MapUpdateScope = { parts: { id: string; new: boolean; files: number }[]; estimate: Figure | null; claude: boolean; prompt: string; leftover: boolean };
 /**
  * What Accept's Write did (`Accepted` in `server/src/map_draft.rs`, #764): wrote the map to `path`, uncommitted, or wrote nothing since a file
  * there does not read, for `problem`; Accept again with `replace: seen` replaces that file as it was asked about.
@@ -895,6 +945,33 @@ export type MapDraft = {
 export type MapAccepted = { kind: "written"; path: string } | { kind: "replace"; path: string; problem: string; seen: string };
 /** The draft PR Accept's Open a draft PR opened (`OpenedPr` in `server/src/map_draft.rs`, #765): the map waits on it until it merges. */
 export type MapPrOpened = { number: number; url: string };
+// A map edit (#1099): a scan edit, or a part's text set as Update map's kept rewrite gives it; a field left out is kept.
+export type MapEdit = ScanEdit | { kind: "set-text"; part: string; name?: string; caption?: string; purpose?: string };
+/**
+ * What a map edit or its Undo did (`server/src/map_edits.rs`, #1099): the map now shown, where the edit went (the checkout's file, or the
+ * pending edits over the default branch), the parts it made and the parts whose paths it changed (for drift; none for an Undo), and how
+ * many edits are pending (0 for a checkout map).
+ */
+export type MapEdited = { map: string; from: "checkout" | "default-branch"; created: string[]; reshaped: string[]; pending: number };
+/**
+ * One file a box of Finish's setup writes (`SetupFile` in `server/src/map_setup.rs`, #1098): its path from the checkout's root, whether it is
+ * there, whether what the box adds is there already (the agent line, or the workflow file), so it writes nothing, and the text it writes.
+ */
+export type MapSetupFile = { file: string; exists: boolean; present: boolean; preview: string };
+/**
+ * Finish's setup boxes (`Setup` in `server/src/map_setup.rs`, #1098): the agent file, CLAUDE.md when Claude Code is wired (by plotkeeper install's
+ * record) or CLAUDE.md exists, else AGENTS.md when it exists, else CLAUDE.md to be made; the CI workflow, null when `origin` is not on GitHub.
+ */
+export type MapSetup = { agent: MapSetupFile; ci: MapSetupFile | null; github: boolean };
+/** The setup boxes ticked, which Accept and Open a draft PR take (`Ticked` in `server/src/map_setup.rs`); a box left out is not ticked. */
+export type MapSetupTicked = { agent?: boolean; ci?: boolean };
+/**
+ * The checkout map's git state (`MapGit` in `server/src/map_setup.rs`, #1098): whether `HEAD` holds a map, whether the working tree's differs
+ * from it, and the branch (null on a detached HEAD). Commit map (`map_git_commit`) answers it as it is after the commit.
+ */
+// `pushed`: the branch's upstream holds the map's commit (#1092, story 40), so the head says "not pushed yet" only when it is not.
+// `left_out`: why each setup file that changed is left out of Commit map, as it holds changes besides plotkeeper's, a line each.
+export type MapGit = { in_head: boolean; changed: boolean; branch: string | null; pushed: boolean; left_out: string[] };
 
 /**
  * What the page asks at start (#527): plotkeeper's package version, for the toast after an update (`whats-new.ts`), and the start's id, its start
@@ -1051,14 +1128,30 @@ export interface Commands {
   map_draft_retry: { args: Project & { group: number }; reply: MapDraft };
   map_draft_undo: { args: InPart; reply: MapDraft };
   map_draft_keep: { args: InPart; reply: MapDraft };
-  map_draft_place: { args: Project & { rows: { files: string[]; part: string | null }[] }; reply: MapDraft };
+  map_draft_place: { args: Project & { rows: { files: string[]; part: string | null; new?: boolean }[] }; reply: MapDraft };
   map_draft_edit: { args: InPart & { name?: string | null; caption?: string | null; purpose?: string | null; tier?: string | null }; reply: MapDraft };
   map_draft_discard: { args: Project; reply: void };
-  map_draft_accept: { args: Project & { replace?: string | null }; reply: MapAccepted };
-  map_draft_pr: { args: Project; reply: MapPrOpened };
+  map_draft_accept: { args: Project & { replace?: string | null; setup?: MapSetupTicked | null }; reply: MapAccepted };
+  map_draft_pr: { args: Project & { setup?: MapSetupTicked | null }; reply: MapPrOpened };
+  map_setup: { args: Project; reply: MapSetup };
+  map_git: { args: Project; reply: MapGit };
+  // Commit map (#1098): a local commit of the map and the setup files that changed, never pushed.
+  map_git_commit: { args: Project; reply: MapGit };
   map_pending_write: { args: Project & { replace?: string | null }; reply: MapAccepted };
   map_pending_pr: { args: Project; reply: MapPrOpened };
   map_pending_discard: { args: Project; reply: void };
+  // Map edits on the shown map (#1099): a checkout map's file rewritten, or a pending edit over the default branch's map.
+  map_edit: { args: Project & { edit: MapEdit }; reply: MapEdited };
+  map_edits_undo: { args: Project; reply: MapEdited };
+  map_edits_discard: { args: Project; reply: void };
+  map_edits_write: { args: Project; reply: MapAccepted };
+  map_edits_pr: { args: Project; reply: MapPrOpened };
+  // Update map (#1105): its scope, which starts nothing; its run, kept as the Map draft (`map_draft`); Keep, a set text edit through
+  // `map_edit`; and Undo, which leaves the map as it is.
+  map_update_scope: { args: Project; reply: MapUpdateScope };
+  map_update_start: { args: Project; reply: MapDraft };
+  map_update_keep: { args: InPart; reply: MapEdited };
+  map_update_undo: { args: InPart; reply: void };
   pr_brief: { args: InPr & { full?: boolean | null }; reply: BriefOpened | null };
   // The latest stored brief as stored, stale or not, never a since story; it starts no write (spec #957).
   pr_brief_stored: { args: InPr; reply: BriefView | null };

@@ -3,9 +3,15 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { El, fakeDocument, tauri } from "./dom.mjs";
 
-tauri([]);
+// The server's setup texts (`map_setup`): a project on GitHub gets the workflow too, `/w/gitlab` none.
+const file = (name, preview) => ({ file: name, exists: false, present: false, preview });
+const line = "When you change files, update `system-map.json` and run `npx -y plotkeeper map check` until it passes.\n";
+const workflow = "name: Map check\non: [pull_request]\n";
+tauri([], (command, args) =>
+  command === "map_setup" ? { agent: file("CLAUDE.md", line), ci: args.project === "/w/gitlab" ? null : file(".github/workflows/map-check.yml", workflow), github: args.project !== "/w/gitlab" } : null,
+);
 globalThis.document = fakeDocument({ body: new El("body") });
-const { askKeep, drawKeep, startKeep, agentsLine, actionsStep } = await import("../../dist/map-keep.js");
+const { askKeep, drawKeep, startKeep } = await import("../../dist/map-keep.js");
 
 const all = (node) => [node, ...node.childNodes.filter((child) => child instanceof El).flatMap(all)];
 const page = () => ({ box: /** @type {any} */ (document.createElement("div")), button: /** @type {any} */ (document.createElement("button")) });
@@ -44,17 +50,24 @@ test("Accept opens the card for its project, and a map drawn with no card asked 
   assert.equal(box.hidden, true, "no map drawn, no card");
 });
 
-test("the card holds the line for the agent instructions and the Actions step, each with Copy, and the exclude note", () => {
-  const { box, button } = page();
-  askKeep(project);
-  drawKeep(box, button, project, true);
-  const nodes = all(box);
-  const snippets = nodes.filter((node) => node.tag === "pre").map((node) => node.text);
-  assert.deepEqual(snippets, [agentsLine, actionsStep]);
-  assert.equal(agentsLine, "When you change files, update `system-map.json` and run `npx -y plotkeeper map check` until it passes.");
-  assert.match(actionsStep, /actions\/checkout@v\d+/);
-  assert.match(actionsStep, /actions\/setup-node@v\d+/);
-  assert.match(actionsStep, /run: npx -y plotkeeper map check/);
-  assert.equal(nodes.filter((node) => node.getAttribute("aria-label")?.startsWith("Copy")).length, 2);
-  assert.match(box.text, /\.git\/info\/exclude/);
+test("the card holds the server's agent line and, with a GitHub origin, its Actions workflow, each with Copy, and the exclude note", async () => {
+  // (the project, the snippets the card shows)
+  /** @type {[string, string[]][]} */
+  const rows = [
+    ["/w/github", [line, workflow]],
+    ["/w/gitlab", [line]],
+  ];
+  for (const [asked, shown] of rows) {
+    const { box, button } = page();
+    askKeep(asked);
+    drawKeep(box, button, asked, true);
+    assert.match(box.text, /Reading what to add/, asked);
+    // The server answers, and the card draws again with its texts.
+    await new Promise((done) => setTimeout(done, 0));
+    const nodes = all(box);
+    const snippets = nodes.filter((node) => node.tag === "pre").map((node) => node.text);
+    assert.deepEqual(snippets, shown, asked);
+    assert.equal(nodes.filter((node) => node.getAttribute("aria-label")?.startsWith("Copy")).length, shown.length, asked);
+    assert.match(box.text, /\.git\/info\/exclude/, asked);
+  }
 });

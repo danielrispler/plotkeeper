@@ -132,6 +132,9 @@ class StandIn {
     this.attrs.set(name, value);
     if (name === "class") this.className = value;
   }
+  get childElementCount() {
+    return this.childNodes.filter((c) => c instanceof StandIn).length;
+  }
   get firstElementChild() {
     return this.childNodes.find((c) => c instanceof StandIn) ?? null;
   }

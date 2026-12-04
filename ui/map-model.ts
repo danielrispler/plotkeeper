@@ -838,7 +838,8 @@ export function partStage(draft: MapDraft, id: string): DraftStage {
 
 /**
  * The Map draft's step line, under its progress: what runs now ("Now: a reviewer is checking 4 parts against the code"), named for a
- * rewrite by `names`, a part's name by id; once nothing runs, that loose files need a home before Write, or "Ready to write". Null while
+ * rewrite by `names`, a part's name by id; once nothing runs, "Ready to write", saying that loose files go where the panel shows them,
+ * since Write places them first (#1092, story 13). Null while
  * a failure or the zones' wait holds it, which the panel says already.
  */
 export function draftStep(draft: MapDraft, names: Record<string, string>): string | null {
@@ -858,7 +859,7 @@ export function draftStep(draft: MapDraft, names: Record<string, string>): strin
   }
   if (draft.groups.some((group) => !group.undone && group.state !== "done")) return null;
   const n = draft.loose.length;
-  if (n) return `Checked · ${n} ${n === 1 ? "file needs" : "files need"} a home before Write`;
+  if (n) return `Ready to write · ${n} ${n === 1 ? "file in no part goes where it shows" : "files in no part go where they show"}`;
   return draft.ready ? "Ready to write" : null;
 }
 

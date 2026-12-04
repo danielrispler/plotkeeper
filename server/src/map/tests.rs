@@ -734,3 +734,133 @@ fn a_file_that_does_not_parse_is_an_empty_state() {
     std::fs::write(&file, "{ broken").unwrap();
     assert_eq!(read_user(&file, "/p"), UserState::default());
 }
+
+/// One case of the checkout banner's file list (#1096): the map in the checkout, what is tracked, what lies untracked, and the
+/// banner's first problem.
+struct ListCase {
+    name: &'static str,
+    ignored: &'static str,
+    untracked: &'static [&'static str],
+    gitignore: &'static str,
+    /// A word of the first problem, or none for no banner.
+    problem: Option<&'static str>,
+}
+
+#[test]
+fn the_checkout_banner_lists_untracked_files_that_are_not_gitignored() {
+    let cases = [
+        ListCase {
+            name: "an untracked new code folder is unowned",
+            ignored: "",
+            untracked: &["fresh/lib.rs"],
+            gitignore: "",
+            problem: Some("fresh/lib.rs"),
+        },
+        ListCase {
+            name: "an untracked file named in ignored passes",
+            ignored: "setup.txt",
+            untracked: &["setup.txt"],
+            gitignore: "",
+            problem: None,
+        },
+        ListCase {
+            name: "a gitignored file is not listed",
+            ignored: ".gitignore",
+            untracked: &["scratch/lib.rs"],
+            gitignore: "scratch/\n",
+            problem: None,
+        },
+    ];
+    for c in cases {
+        let o = origin();
+        let ignored = if c.ignored.is_empty() {
+            String::new()
+        } else {
+            format!("\"{}\"", c.ignored)
+        };
+        let map = format!(
+            r#"{{"version":2,"parts":[],"actors":[],"links":[],"ignored":[{ignored}],"laws":[]}}"#
+        );
+        if !c.gitignore.is_empty() {
+            commit_file(&o.main, ".gitignore", c.gitignore);
+        }
+        std::fs::write(o.main.join(MAP_FILE), &map).unwrap();
+        for file in c.untracked {
+            let path = o.main.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "x").unwrap();
+        }
+        let state = read_checked(&o.main, |_| None);
+        let name = c.name;
+        match c.problem {
+            Some(word) => assert!(
+                state.problems.iter().any(|p| p.contains(word)),
+                "{name}: banner {:?}",
+                state.problems
+            ),
+            None => assert_eq!(state.problems, Vec::<String>::new(), "{name}: banner"),
+        }
+    }
+}
+
+#[test]
+fn turn_ends_in_quick_succession_never_overlap_their_checks_and_the_last_one_is_listed() {
+    let checks = FreeChecks::default();
+    let calls = std::cell::RefCell::new(Vec::new());
+    let changed = checks.run("a", || {
+        calls.borrow_mut().push("first");
+        let count = calls.borrow().len();
+        if count == 1 {
+            // A second turn end while this check lists: it starts none of its own.
+            let second = checks.run("a", || {
+                calls.borrow_mut().push("second");
+                (None, Ok(Vec::new()))
+            });
+            assert!(!second);
+        }
+        (
+            Some(format!("head {count}")),
+            Ok(vec![format!("{count}.ts")]),
+        )
+    });
+    // The running check listed again for it, once, so the files the second turn end left are the ones kept.
+    assert_eq!(*calls.borrow(), ["first", "first"]);
+    assert!(changed);
+    assert_eq!(checks.files("a"), Some(vec!["2.ts".to_string()]));
+    // A check that lists the same files again changes nothing.
+    assert!(!checks.run("a", || (Some("head 2".into()), Ok(vec!["2.ts".into()]))));
+}
+
+#[test]
+fn a_turn_end_that_comes_as_a_check_finishes_is_listed_by_that_check_or_its_own() {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    let checks = FreeChecks::default();
+    let version = AtomicUsize::new(0);
+    // Each round, a turn end comes the moment the running check's list is back: it lands before, inside or after the check's end.
+    for round in 0..2000 {
+        let listed = AtomicBool::new(false);
+        let list = |done: bool| {
+            let files = vec![format!("{}.ts", version.load(Ordering::SeqCst))];
+            if done {
+                listed.store(true, Ordering::SeqCst);
+            }
+            (None, Ok(files))
+        };
+        std::thread::scope(|scope| {
+            scope.spawn(|| checks.run("a", || list(true)));
+            scope.spawn(|| {
+                while !listed.load(Ordering::SeqCst) {
+                    std::hint::spin_loop();
+                }
+                version.fetch_add(1, Ordering::SeqCst);
+                checks.run("a", || list(false));
+            });
+        });
+        let now = version.load(Ordering::SeqCst);
+        assert_eq!(
+            checks.files("a"),
+            Some(vec![format!("{now}.ts")]),
+            "round {round}: the last turn end was dropped"
+        );
+    }
+}
