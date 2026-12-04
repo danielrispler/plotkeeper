@@ -266,6 +266,8 @@ pub struct GroupView {
     pub undone: bool,
     /// What Retry is estimated to cost, for a group that failed; none for any other.
     pub estimate: Option<crate::run_cost::Figure>,
+    /// Update map's still-true check: a group with no writer, which the page's bar estimates as a reviewer alone.
+    pub check: bool,
 }
 
 /// A part whose redraft its reviewer supported: its purpose before, and why it was flagged.
@@ -688,6 +690,7 @@ impl MapDrafts {
                             let parts = units_of(&group.parts).unwrap_or(1);
                             costs.retry(parts, group.state == GroupState::ReviewerFailed)
                         }),
+                    check: !group.asked.is_empty(),
                 })
                 .collect(),
             verdicts,

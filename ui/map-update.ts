@@ -33,9 +33,10 @@ const stopTick = () => {
 
 /** The words of the time the run is estimated to take, from the progress model before anything runs: "about 2 min". */
 function updateTime(scope: Pick<MapUpdateScope, "parts">): string {
-  const group = (parts: string[]) => ({ parts, zones: [], state: "waiting" as const, redraft: false, undone: false });
+  // The new parts' writers, and the drifted parts' still-true check, which has no writer.
+  const group = (parts: string[], check: boolean) => ({ parts, zones: [], state: "waiting" as const, redraft: false, undone: false, check });
   const files = Object.fromEntries(scope.parts.map((part) => [part.id, part.files]));
-  const groups = [group(scope.parts.filter((part) => part.new).map((part) => part.id)), group(scope.parts.filter((part) => !part.new).map((part) => part.id))].filter((each) => each.parts.length);
+  const groups = [group(scope.parts.filter((part) => part.new).map((part) => part.id), false), group(scope.parts.filter((part) => !part.new).map((part) => part.id), true)].filter((each) => each.parts.length);
   return progressRun()(groups, files, 0).said.replace(/ left$/, "");
 }
 

@@ -2786,6 +2786,11 @@ fn update_map_sends_only_new_and_drifted_parts_and_a_still_true_pass_keeps_the_t
     );
     let view = bench.drafts.update_start(&bench.project()).unwrap();
     assert!(view.update);
+    // The writer group of d, then the still-true check of b, which has no writer: the page's bar estimates it as a reviewer alone.
+    let checks: Vec<(Vec<String>, bool)> = (view.groups.iter())
+        .map(|group| (group.parts.clone(), group.check))
+        .collect();
+    assert_eq!(checks, [(vec!["d".into()], false), (vec!["b".into()], true)]);
     let view = bench.until(|view| view.ready);
     // A writer for the new part, then its reviewer, and the still-true check for the drifted one: nothing of `a` or `c`.
     let mut keys: Vec<String> = (bench.asked().iter())

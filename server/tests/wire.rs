@@ -1712,6 +1712,8 @@ fn map_draft() -> studio_server::map_draft::MapDraftView {
         undone: redraft && state == GroupState::ReviewerFailed,
         estimate: matches!(state, GroupState::WriterFailed | GroupState::ReviewerFailed)
             .then(|| figure("$0.03–$0.05 API price", false)),
+        // Update map's still-true check is a group being checked with no writer.
+        check: part == "b",
     };
     MapDraftView {
         map: r#"{"version":2,"parts":[],"links":[]}"#.into(),
@@ -1739,6 +1741,7 @@ fn map_draft() -> studio_server::map_draft::MapDraftView {
                 redraft: false,
                 undone: false,
                 estimate: None,
+                check: false,
             },
         ],
         verdicts: BTreeMap::from([(
