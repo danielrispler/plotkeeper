@@ -4,8 +4,8 @@
 // recorded draft through it.
 //
 // Its times come from the repository: a writer's seconds follow the parts it writes and, loosely, how many files they hold; a reviewer's
-// follow the parts alone (fitted on the 60 writer and reviewer runs of 2026-12-04, chery-platform and skill-truce: mean miss 3.7 s and
-// 5.8 s). The steps finished in this run scale the rest. The bar is time spent over time spent plus the longest path left; it never goes
+// follow the parts alone. The constants below are the prototype's fit as spec #1092 gives it ("Progress": writers over 32 runs, mean miss
+// 3.7 s; reviewers mean miss 5.8 s). The steps finished in this run scale the rest. The bar is time spent over time spent plus the longest path left; it never goes
 // back, leaves room for Fixing flags until every first reviewer answered, and keeps a minimum pace while a step runs.
 
 import type { MapDraft } from "./types.js";
