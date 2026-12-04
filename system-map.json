@@ -74,7 +74,7 @@
         { "name": "Laws", "text": "Finds the `@law:` tags that tie tests to laws.", "paths": ["system-map/src/laws.rs"] },
         { "name": "Command line", "text": "The arguments, report text and exit codes of `system-map` and of `plotkeeper map check` and `plotkeeper map scan`, which run the same code.", "paths": ["system-map/src/cli.rs", "system-map/src/main.rs"] },
         { "name": "Commit mode", "text": "Reads a commit's files and their text without checking it out, for `--commit`.", "paths": ["system-map/src/commit.rs"] },
-        { "name": "Free scan", "text": "`plotkeeper map scan`: proposes a repository's first map from its folders and build manifests, with no model, and places each loose folder off the map or as a new part, with a reason.", "paths": ["system-map/src/scan.rs"] }
+        { "name": "Free scan", "text": "`plotkeeper map scan`: a repository's first map from its folders and manifests, with no model, and each loose folder placed, with a reason.", "paths": ["system-map/src/scan.rs"] }
       ],
       "tier": "core",
       "paths": ["system-map/"]
