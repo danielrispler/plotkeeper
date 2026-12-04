@@ -270,19 +270,22 @@ pub struct MapDraftView {
     pub ready: bool,
     /// Where Accept writes the map: `system-map.json` at the main checkout's root.
     pub path: String,
-    /// Why Open a draft PR is muted once Accept unlocks: `gh` is missing or not logged in, or `origin` is not on GitHub. None while
-    /// Accept is locked, or when it is not muted.
+    /// Why Open a draft PR is muted once every reviewer answered: `gh` is missing or not logged in, or `origin` is not on GitHub. None
+    /// before, or when it is not muted.
     pub pr_muted: Option<String>,
     /// What the draft's runs cost together, writers, reviewers, redrafts and retries, found by the draft's id on their records once
     /// they are dismissed; none while none recorded a cost.
     pub cost: Option<crate::run_cost::Figure>,
 }
 
-/// One row of Apply (`map_draft_place`): `files` in no part, given to the part `part`, or kept off the map when it is none.
+/// One row of `map_draft_place`, which Write and Open a draft PR send first: `files` in no part, given to the part `part`, to a new part
+/// when it is none and `new` is set (#1092, story 15), or kept off the map.
 #[derive(Debug, Clone, Deserialize)]
 pub struct Place {
     pub files: Vec<String>,
     pub part: Option<String>,
+    #[serde(default)]
+    pub new: bool,
 }
 
 /// The draft PR Open a draft PR opened (`map_draft_pr`, `map_pending_pr`).
@@ -563,10 +566,15 @@ impl MapDrafts {
         self.view_of(&main)
     }
 
-    /// The view of `main`'s Map draft, with why Open a draft PR is muted once Accept unlocks.
+    /// The view of `main`'s Map draft, with why Open a draft PR is muted once every reviewer answered: files in no part do not hold it
+    /// back, since the page places them before it opens one.
     fn view_of(&self, main: &str) -> Option<MapDraftView> {
         let mut view = self.read_view(main)?;
-        if view.ready {
+        if view
+            .groups
+            .iter()
+            .all(|group| group.undone || group.state == GroupState::Done)
+        {
             view.pr_muted = self.pr_muted(main);
         }
         Some(view)
@@ -987,8 +995,8 @@ impl MapDrafts {
             .ok_or_else(|| "The Map draft is gone".into())
     }
 
-    /// Apply (`map_draft_place`): each row's files in no part go to its part (`map_scan::home`, as the scan gives loose code) or off
-    /// the map, into the skeleton's `ignored` (`map_scan::leave_out_loose`), in order, so the check asks no home for them and Accept may
+    /// `map_draft_place`, which Write and Open a draft PR send first: each row's files in no part go to its part or a new part
+    /// (`map_scan::home`, as the scan gives loose code) or off the map, into the skeleton's `ignored` (`map_scan::leave_out_loose`), in order, so the check asks no home for them and Accept may
     /// unlock. A row holding a file that is not in no part refuses them all, changing nothing. The written text stands; nothing is redrafted.
     pub fn place(&self, project: &str, rows: Vec<Place>) -> Result<MapDraftView, String> {
         let main = studio_workbench::main_checkout(Path::new(project))?;
@@ -1001,9 +1009,12 @@ impl MapDrafts {
             if let Some(file) = row.files.iter().find(|file| !loose.contains(file)) {
                 return Err(format!("{file} is not a file in no part"));
             }
-            match &row.part {
-                Some(part) => crate::map_scan::home(&mut map, &row.files, Some(part), &files)?,
-                None => crate::map_scan::leave_out_loose(&mut map, &files, &row.files),
+            match (&row.part, row.new) {
+                (Some(part), _) => {
+                    crate::map_scan::home(&mut map, &row.files, Some(part), &files)?;
+                }
+                (None, true) => crate::map_scan::home(&mut map, &row.files, None, &files)?,
+                (None, false) => crate::map_scan::leave_out_loose(&mut map, &files, &row.files),
             }
         }
         draft.skeleton = map.to_string();
