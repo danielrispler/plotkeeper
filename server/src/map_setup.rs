@@ -168,11 +168,18 @@ fn appended(before: &str) -> String {
 }
 
 /// Writes `planned` in `root`: the agent line appended to its file, made when none is there, and the workflow made only where
-/// nothing is, never over a file that came meanwhile. A file reached through a link outside `root` is never written.
+/// nothing is, never over a file that came meanwhile. A file reached through a link outside `root`, or under a folder that is a link,
+/// is never written.
 pub(crate) fn write(root: &Path, planned: &[Planned]) -> Result<(), String> {
     for one in planned {
         let path = root.join(&one.file);
         let failed = |e: io::Error| format!("{} could not be written: {e}", one.file);
+        if linked_folder(root, &one.file) {
+            return Err(format!(
+                "{} is under a folder that is a link: plotkeeper does not write there, so add it yourself",
+                one.file
+            ));
+        }
         if let Some(folder) = path.parent() {
             fs::create_dir_all(folder).map_err(failed)?;
         }
@@ -187,6 +194,14 @@ pub(crate) fn write(root: &Path, planned: &[Planned]) -> Result<(), String> {
         io::Write::write_all(&mut file, one.text.as_bytes()).map_err(failed)?;
     }
     Ok(())
+}
+
+/// Whether a folder on the way from `root` to its file `file` is a link, which could lead outside the checkout.
+pub(crate) fn linked_folder(root: &Path, file: &str) -> bool {
+    Path::new(file).ancestors().skip(1).any(|folder| {
+        !folder.as_os_str().is_empty()
+            && fs::symlink_metadata(root.join(folder)).is_ok_and(|found| found.is_symlink())
+    })
 }
 
 /// Refuses an agent file at `path` that is a link to somewhere outside the checkout at `root`.
@@ -406,5 +421,23 @@ mod tests {
             };
             assert_eq!((found.taken, found.left_out.len()), want, "{name}");
         }
+    }
+
+    #[test]
+    fn the_workflow_is_never_written_through_a_folder_that_is_a_link() {
+        let (_dir, main) = studio_test_support::repo();
+        let root = Path::new(&main);
+        let outside = tempfile::tempdir().unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(outside.path(), root.join(".github")).unwrap();
+        #[cfg(windows)]
+        std::os::windows::fs::symlink_dir(outside.path(), root.join(".github")).unwrap();
+        let planned = Planned {
+            file: CI_FILE.into(),
+            text: CI_WORKFLOW.into(),
+        };
+        let refused = write(root, &[planned]).unwrap_err();
+        assert!(refused.starts_with(CI_FILE), "{refused}");
+        assert!(!outside.path().join("workflows").exists());
     }
 }
