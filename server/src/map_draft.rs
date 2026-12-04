@@ -17,9 +17,10 @@
 //!   that fails, or gives its part no purpose, is set aside (`undone`), with no Retry, and the part's text stands as it was; one the person undoes is set aside the same way.
 //! - **Settled.** A flag the person kept (`map_draft_keep`), or a purpose they edited, is settled: the page no longer asks about it,
 //!   and no reviewer checks the person's own words.
-//! - **The zone run** (#855). A skeleton with zones gets one more group after the writer groups, the zone group, waiting until
-//!   every other group's text has landed and the redraft round has run. Its run then writes each zone's caption and purpose from its parts' text as the map
-//!   stands, in an empty folder, joining the batch; its reviewer checks each zone's purpose. A redraft never rewrites it.
+//! - **The zone run** (#855, #1095). A skeleton with zones gets one more group after the writer groups, the zone group, waiting
+//!   until every writer group's text has landed: each is being checked, done, or its reviewer failed. It does not wait for the
+//!   redraft round. Its run then writes each zone's caption and purpose from its parts' text as the map stands, in an empty
+//!   folder, joining the batch; its reviewer checks each zone's purpose. A redraft never rewrites it.
 //! - **The lock.** One lock serialises every read, change and write of a Map draft, and is held across a submission, so an end
 //!   told meanwhile waits until the run is written down. The runner never calls in here with its own lock held.
 
@@ -74,7 +75,7 @@ pub struct Config {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum GroupState {
-    /// The zone group before its run starts: it waits for every writer group's text to land (#855).
+    /// The zone group before its run starts: it waits for every writer group's text to land, not for redrafts (#855, #1095).
     Waiting,
     /// Its writer is queued or running.
     Writing,
@@ -762,8 +763,8 @@ impl MapDrafts {
         .map_err(|refusal| refusal.line)
     }
 
-    /// The zone group's run starts once every other group's text has landed and the redraft round has run (#855): each writer
-    /// group is done or its reviewer failed, and each redraft is done or set aside. It joins the batch; a run that cannot start fails the group, retryable.
+    /// The zone group's run starts once every writer group's text has landed (#855, #1095): each is being checked, done or its
+    /// reviewer failed. It does not wait for a redraft. It joins the batch; a run that cannot start fails the group, retryable.
     fn start_zones(&self, runner: &Runner, draft: &mut Draft) {
         let Some(at) = draft
             .groups
@@ -772,14 +773,17 @@ impl MapDrafts {
         else {
             return;
         };
-        // A writer group lands once its reviewer answered, so the redraft round has started; a redraft once it is done or set
-        // aside: the zones are written from the parts' text as it stands after the round.
-        let landed = draft.groups.iter().all(|group| {
-            !group.zones.is_empty()
-                || group.undone
-                || group.state == GroupState::Done
-                || (!group.redraft && group.state == GroupState::ReviewerFailed)
-        });
+        // The zones are written from the parts' text as it stands then; a redraft that lands later never rewrites them.
+        let landed = draft
+            .groups
+            .iter()
+            .filter(|group| group.zones.is_empty() && !group.redraft)
+            .all(|group| {
+                matches!(
+                    group.state,
+                    GroupState::Checking | GroupState::Done | GroupState::ReviewerFailed
+                )
+            });
         if !landed {
             return;
         }
@@ -1439,7 +1443,8 @@ impl MapDrafts {
                 }
             }
             if lost {
-                // A redraft lost is set aside, which may be what the zone run waited for.
+                // A draft saved while the zone run waited for the redraft round (before #1095) may hold it waiting on texts
+                // that have landed: it starts now.
                 self.start_zones(&runner, &mut draft);
                 // Logged when it fails.
                 self.write(&draft).ok();

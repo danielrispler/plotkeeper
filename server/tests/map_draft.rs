@@ -495,9 +495,10 @@ fn the_zone_run_writes_each_zones_text_from_its_parts_once_every_writer_lands_an
         [zone("y", "Y", "B and C", "The two parts b and c.")]
     );
 
-    // One writer group lands and is checked: the zone run still waits for the other.
+    // One writer group lands, being checked: the zone run still waits for the other, Writing.
+    bench.hold("reviewer-b");
     bench.release("writer-b");
-    let view = bench.until(|view| view.groups[1].state == GroupState::Done);
+    let view = bench.until(|view| view.groups[1].state == GroupState::Checking);
     assert_eq!(view.groups[2].state, GroupState::Waiting);
     // An edit made before the zone run starts reaches its prompt.
     let edit = Edit {
@@ -507,7 +508,9 @@ fn the_zone_run_writes_each_zones_text_from_its_parts_once_every_writer_lands_an
     bench.drafts.edit(&bench.project(), "b", edit).unwrap();
     bench.hold("zones");
     bench.release("writer-a");
+    // The other lands: every writer group's text has landed, so the zone run starts while the first is still being checked.
     let view = bench.until(|view| view.groups[2].state == GroupState::Writing);
+    assert_eq!(view.groups[1].state, GroupState::Checking);
     assert!(!view.ready);
     let early = bench.drafts.accept(&bench.project(), None);
     assert_eq!(
@@ -552,6 +555,7 @@ fn the_zone_run_writes_each_zones_text_from_its_parts_once_every_writer_lands_an
         [zone("y", "Y", "Serves b and c", "Y holds b and c.")]
     );
     assert!(!view.ready);
+    bench.release("reviewer-b");
     bench.release("reviewer-zones");
     let view = bench.until(|view| view.ready);
     assert_eq!(states(&view)[2], GroupState::Done);
@@ -735,13 +739,7 @@ fn the_groups_land_in_order_and_each_reviewer_checks_its_groups_purposes_alone()
         ["Not yet described.", "b does its job.", "c does its job."]
     );
 
-    // The first group lands and is checked; Accept unlocks only once the last reviewer answers.
-    bench.release("writer-a");
-    let view = bench.until(|view| view.groups[0].state == GroupState::Done);
-    assert_eq!(view.groups[1].state, GroupState::Checking);
-    assert!(!view.ready);
-    // c's flag starts its redraft, and the zone run waits for it. Its writer gives c no purpose: it is set aside, c's text stands
-    // with its flag, it is not redrafted again, and Retry refuses it.
+    // The second group is checked: c's flag starts its redraft, and the zone run still waits, the first group Writing.
     let mut no_purpose = wrote(&["c"]);
     no_purpose["parts"]["c"]
         .as_object_mut()
@@ -751,8 +749,35 @@ fn the_groups_land_in_order_and_each_reviewer_checks_its_groups_purposes_alone()
     bench.hold("redraft-c");
     bench.release("reviewer-b");
     let view = bench.until(|view| view.groups.len() == 4);
-    assert_eq!(view.groups[2].state, GroupState::Waiting);
+    assert_eq!(
+        states(&view),
+        [
+            GroupState::Writing,
+            GroupState::Done,
+            GroupState::Waiting,
+            GroupState::Writing
+        ]
+    );
     assert_eq!(bench.asked_of("zones"), Vec::<serde_json::Value>::new());
+    // The first group lands and is checked: every writer group's text has landed, so the zone run starts while c's redraft
+    // runs. Accept unlocks only once the last run answers.
+    bench.hold("zones");
+    bench.release("writer-a");
+    let view = bench.until(|view| view.groups[0].state == GroupState::Done);
+    assert_eq!(
+        states(&view),
+        [
+            GroupState::Done,
+            GroupState::Done,
+            GroupState::Writing,
+            GroupState::Writing
+        ]
+    );
+    assert_eq!(bench.asked_of("zones").len(), 1);
+    assert!(!view.ready);
+    // c's redraft gives c no purpose: it is set aside, c's text stands with its flag, it is not redrafted again, and Retry
+    // refuses it.
+    bench.release("zones");
     bench.release("redraft-c");
     let view = bench.until(|view| view.ready);
     assert_eq!(
@@ -1390,7 +1415,8 @@ fn a_restart_mid_batch_reads_the_draft_back_and_a_dead_runs_group_is_retryable()
     );
     // No run is left holding the slot.
     assert!(bench.runner.runs(&main).runs.is_empty());
-    // The retried writer's purpose is flagged: its redraft starts, and the zone run waits for it.
+    // The retried writer's purpose is flagged: its redraft starts, and the zone run starts beside it, every writer group's
+    // text landed.
     bench.answer("writer-a", &wrote(&["a"]));
     bench.answer("reviewer-a", &judged(&[("a", "overreach")]));
     bench.release("writer-a");
@@ -1398,10 +1424,18 @@ fn a_restart_mid_batch_reads_the_draft_back_and_a_dead_runs_group_is_retryable()
     bench.hold("zones");
     bench.drafts.retry(&bench.project(), 0).unwrap();
     let view = bench.until(|view| view.groups.len() == 4);
-    assert_eq!(view.groups[2].state, GroupState::Waiting);
+    assert_eq!(
+        states(&view),
+        [
+            GroupState::Done,
+            GroupState::Done,
+            GroupState::Writing,
+            GroupState::Writing
+        ]
+    );
 
     // plotkeeper stops, and the redraft's run is lost meanwhile, its folder gone, so the runner no longer knows it: the redraft
-    // is set aside, a's text stands, and the zone run it held back starts.
+    // is set aside, a's text stands, and the zone run goes on.
     let written: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(bench.file()).unwrap()).unwrap();
     let pids = [bench.pid_of(3, &written)];
