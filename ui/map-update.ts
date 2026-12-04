@@ -37,7 +37,7 @@ function updateTime(scope: Pick<MapUpdateScope, "parts">): string {
   const group = (parts: string[], check: boolean) => ({ parts, zones: [], state: "waiting" as const, redraft: false, undone: false, check });
   const files = Object.fromEntries(scope.parts.map((part) => [part.id, part.files]));
   const groups = [group(scope.parts.filter((part) => part.new).map((part) => part.id), false), group(scope.parts.filter((part) => !part.new).map((part) => part.id), true)].filter((each) => each.parts.length);
-  return progressRun()(groups, files, 0).said.replace(/ left$/, "");
+  return progressRun(false)(groups, files, 0).said.replace(/ left$/, "");
 }
 
 // The run the server holds for the project, read again: its groups, and the text it wrote for each part. A project with none says null.
@@ -119,7 +119,7 @@ function moveBar() {
   const meter = last?.panel.querySelector(".map-drafting-meter");
   const run = update?.run;
   if (!update || !run || !meter?.isConnected) return stopTick();
-  paintMeter(meter, barOf(`update ${update.project}`)(run.groups, {}, Date.now()));
+  paintMeter(meter, barOf(`update ${update.project}`, false)(run.groups, {}, Date.now()));
   if (!stepsRun(run.groups)) stopTick();
 }
 
@@ -394,7 +394,7 @@ function runNodes(state: MapState, now: Update, run: MapDraft): HTMLElement[] {
   const name = namesOf(state);
   const head = text("h3", "Update map", "map-update-title");
   head.dataset.key = "update title";
-  const bar = barOf(`update ${state.project}`)(run.groups, {}, Date.now());
+  const bar = barOf(`update ${state.project}`, false)(run.groups, {}, Date.now());
   if (bar.phase === "Ready") forgetBar(`update ${state.project}`);
   const meter = meterOf(bar);
   meter.querySelector(".map-drafting-bar")?.setAttribute("aria-label", "Update map progress");

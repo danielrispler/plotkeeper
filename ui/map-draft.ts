@@ -138,10 +138,11 @@ const open = (id: string, on: boolean) => {
   redraw();
 };
 
-// The draft's one bar (#1097), by the draft's key: what its model saw and the fill it showed, kept across draws until Discard or Ready.
+// The draft's one bar (#1097), by the draft's key: what its model saw and the fill it showed, kept across draws until Discard or Ready. `retry`
+// says whether a failed group has Retry (`progressRun`).
 const bars = new Map<string, ReturnType<typeof progressRun>>();
-export function barOf(key: string) {
-  const bar = bars.get(key) ?? progressRun();
+export function barOf(key: string, retry = true) {
+  const bar = bars.get(key) ?? progressRun(retry);
   bars.set(key, bar);
   return bar;
 }

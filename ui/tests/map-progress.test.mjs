@@ -73,21 +73,23 @@ test("a draft first seen part way, as after a reload, starts its bar from the wo
   }
 });
 
-test("a run whose steps are over is Ready and full even when a group failed, as an Update map run with no Retry ends", () => {
+test("a run whose steps are over is Ready and full only when nothing is left to retry: a First map draft's failed group shows its own phase", () => {
   const group = (parts, state) => ({ parts, zones: [], state, redraft: false, undone: false });
-  // (the case, the groups at the end, whether the bar is Ready and full)
-  /** @type {[string, any[], boolean][]} */
+  // (the case, the groups at the end, whether a failed group has Retry, whether the bar is Ready and full, its phase)
+  /** @type {[string, any[], boolean, boolean, string][]} */
   const cases = [
-    ["every group done", [group(["a"], "done"), group(["b"], "done")], true],
-    ["a reviewer failed", [group(["a"], "done"), group(["b"], "reviewer-failed")], true],
-    ["a writer failed", [group(["a"], "writer-failed"), group(["b"], "done")], true],
-    ["a group still checking", [group(["a"], "done"), group(["b"], "checking")], false],
+    ["every group done", [group(["a"], "done"), group(["b"], "done")], true, true, "Ready"],
+    ["a reviewer failed, with Retry", [group(["a"], "done"), group(["b"], "reviewer-failed")], true, false, "Checking"],
+    ["a writer failed, with Retry", [group(["a"], "writer-failed"), group(["b"], "done")], true, false, "Writing"],
+    ["a writer failed, no Retry", [group(["a"], "writer-failed"), group(["b"], "done")], false, true, "Ready"],
+    ["a reviewer failed, no Retry", [group(["a"], "done"), group(["b"], "reviewer-failed")], false, true, "Ready"],
+    ["a group still checking", [group(["a"], "done"), group(["b"], "checking")], false, false, "Checking"],
   ];
-  for (const [name, groups, ready] of cases) {
-    const bar = progressRun();
+  for (const [name, groups, retry, ready, phase] of cases) {
+    const bar = progressRun(retry);
     bar([group(["a"], "writing"), group(["b"], "writing")], {}, 0);
     const end = bar(groups, {}, 60_000);
-    assert.deepEqual([end.phase === "Ready", end.fill === 1], [ready, ready], name);
+    assert.deepEqual([end.phase === "Ready", end.fill === 1, end.phase], [ready, ready, phase], name);
   }
 });
 

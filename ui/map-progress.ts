@@ -23,8 +23,7 @@ const ratioOf = (seen: number[]) => (seen.length ? Math.min(Math.max(seen.reduce
 const words = (seconds: number) => (seconds < 10 ? "a few seconds left" : seconds < 60 ? `about ${Math.round(seconds / 5) * 5} s left` : `about ${Math.round(seconds / 60)} min left`);
 const live = (group: Group) => !group.undone;
 const runs = (group: Group) => group.state === "waiting" || group.state === "writing" || group.state === "checking";
-// Done, or failed: a failed step is over too, so a run that ends with one (an Update map run has no Retry) still reaches Ready.
-const ended = (group: Group) => group.state === "done" || group.state === "writer-failed" || group.state === "reviewer-failed";
+const failed = (group: Group) => group.state === "writer-failed" || group.state === "reviewer-failed";
 /** Whether a step of the draft still runs or waits to: a group not set aside that is not done or failed. */
 export const stepsRun = (groups: Group[]) => groups.some((group) => live(group) && runs(group));
 const zoneGroup = (group: Group) => group.zones.length > 0 && group.parts.length === 0;
@@ -47,11 +46,13 @@ function covered(groups: Group[], files: Record<string, number>): number {
   return Math.max(0, ...spent);
 }
 
+// The phase: while nothing runs, a failed group left to retry shows the step that failed.
 function phaseOf(groups: Group[], ready: boolean): Phase {
   if (ready) return "Ready";
   const now = groups.filter(live);
   if (now.some((group) => group.redraft && (group.state === "writing" || group.state === "checking"))) return "Fixing flags";
   if (now.some((group) => !group.redraft && group.parts.length && group.state === "writing")) return "Writing";
+  if (!stepsRun(groups) && now.some((group) => group.state === "writer-failed")) return "Writing";
   return "Checking";
 }
 
@@ -117,13 +118,15 @@ function runningFill(run: Memory, raw: number, top: number, left: number, now: n
 /**
  * One draft's bar: each call takes the groups as they stand, the scan's file count per part and the time in ms, and says the bar. It
  * remembers, between calls, when each group's state changed, how the finished steps compared with their estimate, and the fill shown.
+ * `retry` says whether a failed group has Retry, as a First map draft's has: it is left to do, so the bar is not Ready. An Update map run has
+ * none, so its failed step is over and a run that ends with one reaches Ready.
  */
-export function progressRun(): (groups: Group[], files: Record<string, number>, now: number) => Bar {
+export function progressRun(retry = true): (groups: Group[], files: Record<string, number>, now: number) => Bar {
   const run: Memory = { start: null, at: new Map(), writes: [], checks: [], shown: 0, last: null, anchor: null };
   return (groups, files, now) => {
     run.start ??= now - covered(groups, files) * 1000;
     const { left, over } = secondsLeft(run, groups, files, now);
-    const ready = groups.length > 0 && groups.filter(live).every(ended);
+    const ready = groups.length > 0 && groups.filter(live).every((group) => group.state === "done" || (!retry && failed(group)));
     const running = stepsRun(groups);
     const elapsed = (now - run.start) / 1000;
     // Until every first reviewer has answered, a flag and its rewrite may still come: the first pass fills to 85% and leaves the rest for
