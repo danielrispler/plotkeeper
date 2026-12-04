@@ -921,6 +921,10 @@ h1 { margin: 0 0 var(--sp-4); }
 .map-banner:not(:empty) { margin-inline-start: auto; font-size: var(--size-small); color: var(--muted); }
 /* The check's problems of a checkout map (#753): a full-width line under the head's row, in the muted text, never a colour of its own. */
 .map-pending { flex-basis: 100%; min-width: 0; font-size: var(--size-small); color: var(--muted); }
+.sheet-edits { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); }
+.sheet-rename { inline-size: 12rem; max-inline-size: 100%; }
+.toast.edit { grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: var(--sp-4); padding: var(--sp-4) var(--sp-3) var(--sp-4) var(--sp-5); }
+.toast.edit > .btn.quiet.small { margin: 0; }
 .map-pending-line { margin: 0; text-wrap: pretty; }
 .map-pending-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); margin-top: var(--sp-3); }
 .map-keep { flex-basis: 100%; min-width: 0; font-size: var(--size-small); color: var(--muted); display: grid; gap: var(--sp-4); }
