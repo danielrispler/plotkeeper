@@ -2990,7 +2990,7 @@ export const mapEditsBar = (): Fixture =>
     document.getElementById("confirm-yes").click();
     await wait(300);
     if (sentOf("map_edits_discard").length !== 1) log("snap:fail a confirmed Discard sent " + JSON.stringify(sentOf("map_edits_discard")));
-    log("base ok");`, { map_state: mapState({ edits: { count: 2, notes: ["Renamed Gone no longer applies"], pr: null } }) });
+    log("base ok");`, { map_state: mapState({ edits: { count: 2, notes: ["Renamed Gone no longer applies"], pr: null, written: false, committed: false } }) });
 /** A map waiting on its draft PR (#753, story 26): drawn from plotkeeper's copy, the head says "Map waiting on PR #7", and nothing asks more. */
 export const mapPendingOpen = (): Fixture =>
   mapBaseOf(`

@@ -24,12 +24,34 @@ test("each edit says what it did, by the names the person sees", () => {
   for (const [edit, words] of rows) assert.equal(editedWords(edit, parts), words);
 });
 
-test("the pending bar counts the edits, and says when a draft PR holds them", () => {
+test("the pending bar counts the edits, and says when a draft PR holds them or the checkout's file does", () => {
+  const bar = (count, pr, written = false, committed = false) => ({ count, notes: [], pr, written, committed });
   /** @type {[any, string][]} */
   const rows = [
-    [{ count: 1, notes: [], pr: null }, "1 edit not in the repo"],
-    [{ count: 3, notes: [], pr: null }, "3 edits not in the repo"],
-    [{ count: 2, notes: [], pr: 41 }, "2 edits not in the repo, proposed on PR #41"],
+    [bar(1, null), "1 edit not in the repo"],
+    [bar(3, null), "3 edits not in the repo"],
+    [bar(2, 41), "2 edits not in the repo, proposed on PR #41"],
+    [bar(2, null, true), "2 edits written to your checkout, not committed"],
+    [bar(1, null, true, true), "1 edit committed in your checkout, not on the default branch yet"],
   ];
   for (const [edits, words] of rows) assert.equal(pendingWords(edits), words);
+});
+
+test("the bar's buttons follow where the edits are: Write to checkout before, Commit map while the written file is not committed", async () => {
+  const { drawEdits } = await import("../../dist/map-edits.js");
+  const all = (node) => [node, ...node.childNodes.filter((child) => child instanceof El).flatMap(all)];
+  const buttons = (written, committed) => {
+    const box = /** @type {any} */ (document.createElement("div"));
+    const state = /** @type {any} */ ({ project: "/w/app", status: "loaded", from: "default-branch", edits: { count: 1, notes: [], pr: null, written, committed } });
+    drawEdits(box, state, () => {});
+    return all(box).filter((node) => node.tag === "button").map((node) => node.text);
+  };
+  // (written, committed, the buttons)
+  /** @type {[boolean, boolean, string[]][]} */
+  const rows = [
+    [false, false, ["Open a PR", "Write to checkout", "Discard"]],
+    [true, false, ["Commit map", "Open a PR", "Discard"]],
+    [true, true, ["Open a PR", "Discard"]],
+  ];
+  for (const [written, committed, names] of rows) assert.deepEqual(buttons(written, committed), names, `written ${written}, committed ${committed}`);
 });

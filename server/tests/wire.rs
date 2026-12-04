@@ -397,6 +397,8 @@ fn edited() -> Vec<Sample> {
                         count,
                         notes: vec!["Renaming a to Front end no longer applies: no part a".into()],
                         pr,
+                        written: pr.is_none(),
+                        committed: false,
                     }),
                     committed: Some("{ \"parts\": [] }".into()),
                     // The free check's new files (#1102): a folder made a new part, and the root's own files left off.

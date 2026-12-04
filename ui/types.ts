@@ -576,7 +576,9 @@ export type MapState = {
  * The pending edits over a default-branch map (`server/src/map_edits.rs`, #1099): how many there are, a note for each edit dropped because
  * it no longer applied once the default branch's map moved, and the draft PR Open a PR opened for them while it is open.
  */
-export type PendingEdits = { count: number; notes: string[]; pr: number | null };
+// `written`: Write to checkout wrote the map they make into the checkout's file, where it still is; `committed`: the checkout's `HEAD` holds
+// it, not yet the default branch (#1092). A past payload has neither.
+export type PendingEdits = { count: number; notes: string[]; pr: number | null; written?: boolean; committed?: boolean };
 /**
  * A run cost figure (`run_cost.rs`, spec #1056): its words, such as "about 1% of the 5-hour window, under 1% of the week" or "$0.41 API
  * price", and for a share the day the trial measured the factor it rests on, for its hover; null for dollars.

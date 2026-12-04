@@ -483,7 +483,8 @@ fn on_a_default_branch_map_edits_are_drawn_over_it_and_survive_a_restart_and_und
 }
 
 #[test]
-fn write_to_checkout_writes_the_edited_map_as_a_one_line_diff_and_the_pending_edits_go() {
+fn write_to_checkout_writes_the_edited_map_as_a_one_line_diff_and_keeps_the_edits_drawn_until_the_default_branch_holds_them()
+ {
     let bench = default_bench();
     // With nothing pending there is nothing to write.
     assert!(bench.call("map_edits_write", json!({})).is_err());
@@ -504,10 +505,34 @@ fn write_to_checkout_writes_the_edited_map_as_a_one_line_diff_and_the_pending_ed
         git(&bench.main, &["diff", "--numstat"]),
         "1\t1\tsystem-map.json"
     );
-    // The edits are in the checkout now; the Map view shows the default branch's map, which wins, with nothing pending.
+    // The default branch's map wins the read order, so the edits stay drawn over it, written and not committed: the bar offers
+    // Commit map for the written file.
+    let bar = |written: bool, committed: bool| json!({ "count": 1, "notes": [], "pr": null, "written": written, "committed": committed });
+    let state = bench.state();
+    assert_eq!(state["edits"], bar(true, false));
+    assert_eq!(state["source"], edited["map"]);
+    // Committed on a branch, they stay drawn until the default branch holds them.
+    git(&bench.main, &["checkout", "-q", "-b", "feature"]);
+    git(&bench.main, &["config", "user.name", "Daniel"]);
+    git(&bench.main, &["config", "user.email", "daniel@example.com"]);
+    bench.call("map_git_commit", json!({})).unwrap();
+    let state = bench.state();
+    assert_eq!(state["edits"], bar(true, true));
+    assert_eq!(state["source"], edited["map"]);
+    git(&bench.main, &["checkout", "-q", "main"]);
+    git(&bench.main, &["merge", "-q", "feature"]);
     let state = bench.state();
     assert_eq!(state["edits"], Value::Null);
-    assert_eq!(state["source"], MAP.trim_end());
+    assert_eq!(state["source"], edited["map"].as_str().unwrap().trim_end());
+
+    // Written and then thrown away, the edits are pending again, to write or propose anew.
+    let bench = default_bench();
+    bench
+        .edit(json!({ "kind": "rename", "part": "a", "name": "Front end" }))
+        .unwrap();
+    bench.call("map_edits_write", json!({})).unwrap();
+    git(&bench.main, &["checkout", "--", "system-map.json"]);
+    assert_eq!(bench.state()["edits"], bar(false, false));
 }
 
 #[test]
@@ -531,7 +556,7 @@ fn a_moved_default_branch_replays_the_pending_edits_and_drops_one_that_no_longer
     let state = bench.state();
     assert_eq!(
         state["edits"],
-        json!({ "count": 2, "notes": [], "pr": null })
+        json!({ "count": 2, "notes": [], "pr": null, "written": false, "committed": false })
     );
     assert_eq!(bench.shown_parts(), both);
 
@@ -779,7 +804,10 @@ fn open_a_pr_proposes_the_edited_map_on_a_draft_pr_that_is_followed_and_its_merg
     assert_eq!(bench.checkout(), MAP);
     assert_eq!(git(&bench.main, &["status", "--porcelain"]), "?? d/");
     let state = bench.state();
-    assert_eq!(state["edits"], json!({ "count": 1, "notes": [], "pr": 9 }));
+    assert_eq!(
+        state["edits"],
+        json!({ "count": 1, "notes": [], "pr": 9, "written": false, "committed": false })
+    );
     assert_eq!(state["source"], edited["map"]);
     assert!(open_pr().is_err(), "a second PR while one is open");
 
@@ -796,11 +824,11 @@ fn open_a_pr_proposes_the_edited_map_on_a_draft_pr_that_is_followed_and_its_merg
     );
     assert_eq!(
         follow(open, true),
-        json!({ "count": 1, "notes": [], "pr": 9 })
+        json!({ "count": 1, "notes": [], "pr": 9, "written": false, "committed": false })
     );
     assert_eq!(
         follow(closed, true),
-        json!({ "count": 1, "notes": [], "pr": null })
+        json!({ "count": 1, "notes": [], "pr": null, "written": false, "committed": false })
     );
     // A placement of a file not committed applies over the checkout but not in the PR's worktree, so PR 10 leaves it out.
     bench
@@ -814,13 +842,13 @@ fn open_a_pr_proposes_the_edited_map_on_a_draft_pr_that_is_followed_and_its_merg
         .unwrap();
     assert_eq!(
         bench.state()["edits"],
-        json!({ "count": 3, "notes": [], "pr": 10 })
+        json!({ "count": 3, "notes": [], "pr": 10, "written": false, "committed": false })
     );
     // Merged: once the default branch is fetched, its map holds the rename, which goes; the placement it left out and the edit made
     // after it stay pending over that map, with a note.
     assert_eq!(
         follow(merged, false),
-        json!({ "count": 3, "notes": [], "pr": 10 })
+        json!({ "count": 3, "notes": [], "pr": 10, "written": false, "committed": false })
     );
     let branch = git(
         &origin,
@@ -835,7 +863,7 @@ fn open_a_pr_proposes_the_edited_map_on_a_draft_pr_that_is_followed_and_its_merg
     git(&bench.main, &["fetch", "-q", "origin"]);
     assert_eq!(
         follow(merged, true),
-        json!({ "count": 2, "notes": ["Placing d/w.ts was not on PR #10, so it stays pending"], "pr": null })
+        json!({ "count": 2, "notes": ["Placing d/w.ts was not on PR #10, so it stays pending"], "pr": null, "written": false, "committed": false })
     );
     let parts: Vec<(String, String, String)> = (bench.shown_parts().into_iter())
         .map(|(id, name, caption, _)| (id, name, caption))

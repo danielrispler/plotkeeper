@@ -85,6 +85,10 @@ struct Pending {
     /// The parts whose drift mark the edits set, which an Undo or Discard takes back once no edit left makes or reshapes them.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     marked: BTreeSet<String>,
+    /// The map Write to checkout wrote into the checkout's `system-map.json`: the edits stay drawn over the default branch's map, which
+    /// wins the read order, until that map holds it ([`drawn`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    written: Option<String>,
 }
 
 /// The draft PR proposing the pending edits: the first `asked` of them, of which it holds `carried`, those that applied on the default
@@ -323,6 +327,7 @@ pub fn map_edit(project: String, edit: Edit) -> Result<Edited, String> {
                 pr: None,
                 opening: None,
                 marked: BTreeSet::new(),
+                written: None,
             });
             catch_up(root, &mut pending, &commit, &committed)?;
             let over = if pending.edits.is_empty() {
@@ -336,6 +341,8 @@ pub fn map_edit(project: String, edit: Edit) -> Result<Edited, String> {
             }
             pending.edits.push(edit);
             pending.map = made.map.clone();
+            // The checkout's file no longer holds what the edits make.
+            pending.written = None;
             let count = pending.edits.len();
             pending
                 .marked
@@ -424,6 +431,7 @@ pub fn map_edits_undo(project: String) -> Result<Edited, String> {
             if pending.edits.pop().is_none() {
                 return Err("There is no map edit to undo".into());
             }
+            pending.written = None;
             let committed = committed_at(root, &pending.base)?;
             // The parts an edit left still makes or reshapes keep their marks; the others' go.
             let mut touched = BTreeSet::new();
@@ -530,7 +538,8 @@ pub fn map_edits_discard(project: String) -> Result<(), String> {
 }
 
 /// `map_edits_write`: Write to checkout: the map `project`'s pending edits make is written to `system-map.json` in the main checkout,
-/// uncommitted, and the pending edits go.
+/// uncommitted. The edits stay drawn over the default branch's map, which wins the read order, until it holds what was written: the bar
+/// then offers Commit map for the file ([`drawn`]).
 pub fn map_edits_write(project: String) -> Result<crate::map_draft::Accepted, String> {
     let (main, read) = shown(&project)?;
     let file = edits_file(&main).ok_or("no home folder")?;
@@ -552,8 +561,10 @@ pub fn map_edits_write(project: String) -> Result<crate::map_draft::Accepted, St
     }
     studio_workbench::write_atomic(&path, pending.map.as_bytes())
         .map_err(|e| format!("system-map.json could not be written: {e}"))?;
+    pending.written = Some(pending.map.clone());
+    stored.pending = Some(pending);
     if let Err(why) = write_stored(&file, &stored) {
-        // The map is written; edits left pending only show again over the default branch.
+        // The map is written; the bar only offers Write again.
         log::warn!("map edits: {why}");
     }
     Ok(crate::map_draft::Accepted::Written {
@@ -724,6 +735,10 @@ pub struct PendingEdits {
     pub notes: Vec<String>,
     /// The draft PR Open a PR opened for them, while it is open.
     pub pr: Option<u64>,
+    /// Write to checkout wrote the map they make into the checkout's `system-map.json`, where it still is.
+    pub written: bool,
+    /// The checkout's `HEAD` holds that written map: committed, not yet on the default branch.
+    pub committed: bool,
 }
 
 /// The pending edits of the project whose main checkout is `main`, over its default branch's map at `commit`, whose text is
@@ -735,15 +750,37 @@ pub(crate) fn drawn(
     committed: &str,
 ) -> Option<(Option<String>, PendingEdits)> {
     let file = edits_file(main)?;
+    let root = Path::new(main);
     let _guard = lock();
     let mut stored = read_stored(&file);
     let mut pending = stored.pending.take()?;
-    match catch_up(Path::new(main), &mut pending, commit, committed) {
+    let save = |stored: &Stored| {
+        if let Err(why) = write_stored(&file, stored) {
+            log::warn!("map edits: {why}");
+        }
+    };
+    // What Write to checkout wrote: once the default branch's map holds it, the edits are there and go; once neither the checkout's
+    // file nor its `HEAD` holds it, it was thrown away, and the edits are pending as before.
+    let mut head_holds = false;
+    if let Some(written) = pending.written.clone() {
+        if same_map(&written, committed) {
+            save(&stored);
+            return None;
+        }
+        let file_holds = fs::read_to_string(root.join(system_map::MAP_FILE))
+            .is_ok_and(|text| same_map(&text, &written));
+        head_holds = crate::map::git(root, &["show", &format!("HEAD:{}", system_map::MAP_FILE)])
+            .is_ok_and(|text| same_map(&text, &written));
+        if !file_holds && !head_holds {
+            pending.written = None;
+            stored.pending = Some(pending.clone());
+            save(&stored);
+        }
+    }
+    match catch_up(root, &mut pending, commit, committed) {
         Ok(true) => {
             stored.pending = Some(pending.clone());
-            if let Err(why) = write_stored(&file, &stored) {
-                log::warn!("map edits: {why}");
-            }
+            save(&stored);
         }
         Ok(false) => {}
         // Drawn as last made; the next read tries again.
@@ -754,6 +791,19 @@ pub(crate) fn drawn(
         count: pending.edits.len(),
         notes: pending.notes,
         pr: pending.pr.map(|pr| pr.number),
+        written: pending.written.is_some(),
+        committed: pending.written.is_some() && head_holds,
     };
     Some((map, view))
+}
+
+/// Whether two maps' texts read as the same map, whatever their spacing or key order.
+fn same_map(one: &str, other: &str) -> bool {
+    match (
+        serde_json::from_str::<Value>(one),
+        serde_json::from_str::<Value>(other),
+    ) {
+        (Ok(one), Ok(other)) => one == other,
+        _ => false,
+    }
 }
