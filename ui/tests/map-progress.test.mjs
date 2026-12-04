@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { progressRun } from "../../dist/map-progress.js";
-import { connect, fakeDocument, Live } from "./dom.mjs";
+import { connect, fakeDocument, Live, tauri } from "./dom.mjs";
 
 const { runs } = JSON.parse(fs.readFileSync(new URL("./fixtures/draft-timelines.json", import.meta.url), "utf8"));
 
@@ -85,6 +85,7 @@ test("redraws during a draft leave one half-second tick running, and it stops on
   const ticks = () => [...timers].filter((timer) => timer.ms === 500);
   globalThis.document = fakeDocument({ createElementNS: (_ns, tag) => new Live(tag) }, Live);
   globalThis.HTMLElement = Live;
+  tauri([]); // The panel's setup box asks the server what it would write (#1101).
   // The canvas watches its size, which the stand-in page never changes.
   globalThis.ResizeObserver = /** @type {any} */ (
     class {

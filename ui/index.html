@@ -130,6 +130,8 @@
     <main id="map" class="map-view" aria-label="Map" tabindex="-1">
       <header class="map-head">
         <span id="map-ref" class="map-ref"></span>
+        <!-- Commit map (#1101): a checkout map's commit, or the line to push it once committed; `map-finish.ts` fills it. -->
+        <div id="map-commit" class="map-commit" hidden></div>
         <!-- Pre-flight (#394): the parts a piece of work will likely cross; the palette's `studio::PreFlight` opens it too. -->
         <button id="pre-flight-button" class="btn quiet small" type="button">Pre-flight</button>
         <!-- Fit (#669): the whole map back in view, as the palette's `studio::FitMap` and its key do. -->

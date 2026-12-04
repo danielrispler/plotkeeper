@@ -32,12 +32,13 @@ import { type Box, brokenParts, clickSlop, brokenText, counted, draftPrompt, dra
 import { copyButton } from "./copy-button.js";
 import { askKeep, drawKeep, startKeep } from "./map-keep.js";
 import { type DraftField, type DraftPlace, drawDraft, openingWords, replaceAsked } from "./map-draft.js";
+import { askGit, checkoutWords, drawCommit } from "./map-finish.js";
 import { drawScan, type PlacedRow, placedRows, replayScan } from "./map-scan.js";
 import { recheckSeen } from "./seen.js";
 import { knownProjects, listedProjects, projectGone } from "./projects.js";
 import { studio } from "./state.js";
 import { unsaved } from "./toast.js";
-import type { Camera, MapDiff, MapDraft, MapScan, MapState, MapTag, ScanEdit } from "./types.js";
+import type { Camera, MapDiff, MapDraft, MapScan, MapSetupTicked, MapState, MapTag, ScanEdit } from "./types.js";
 
 export type LoadedMap = Extract<MapDoc, { ok: true }>;
 /** What the view holds once a map loaded: its payload, the map as parsed, and every id's centre in the world. */
@@ -199,6 +200,8 @@ async function load(path: string, fetch: boolean) {
     throw e;
   });
   if (!state || path !== project || !mapShown()) return;
+  // Where a checkout map stands in git (#1101) is asked with each read, so a commit made in a terminal shows on the next focus.
+  if (state.status === "loaded" && state.from === "checkout") askGit(path, draw);
   const key = JSON.stringify(state);
   // A scan screen is kept too, so a focus that changes nothing never resets its panel's scroll (#760).
   if (key === drawn && (view || element("map-body").querySelector(".map-scan"))) return;
@@ -439,7 +442,8 @@ const name = (path: string) => path.split("/").filter(Boolean).pop() ?? path;
 
 // What the head says of a map not read from the default branch (#753), with its hint; null for the default branch's.
 function fromWords(state: MapState): [string, string] | null {
-  if (state.from === "checkout") return ["Map not committed yet", "This map is the system-map.json in your checkout; it is not on the default branch yet"];
+  // A checkout map says where it stands in git (#1092, "After writing").
+  if (state.from === "checkout") return checkoutWords(state.project);
   if (state.from !== "pending-pr" || !state.pending) return null;
   const pr = `PR #${state.pending.number}`;
   return state.pending.closed
@@ -447,8 +451,8 @@ function fromWords(state: MapState): [string, string] | null {
     : [`Map waiting on ${pr}`, `The map you accepted, shown from plotkeeper's copy until ${pr} merges`];
 }
 
-// The head: where the map was read from, the ref for the default branch; the project's name is in the top bar (#386). Then the check's
-// problems of a checkout map (#753).
+// The head: where the map was read from, the ref for the default branch; the project's name is in the top bar (#386). Then a checkout map's
+// Commit map (#1101) and the check's problems (#753).
 function drawHead(state: MapState | null) {
   const ref = element("map-ref");
   const from = state ? fromWords(state) : null;
@@ -459,6 +463,7 @@ function drawHead(state: MapState | null) {
     ref.textContent = state?.reference ? `${state.reference}${state.commit ? ` · ${state.commit.slice(0, 7)}` : ""}` : "";
     hint(ref, state?.note ?? "The branch this map was read from, as last fetched");
   }
+  drawCommit(element("map-commit"), state, draw);
   drawProblems(state?.status === "loaded" ? state.problems : []);
   drawPending(state);
   // A folder in no git repository offers no run (#753).
@@ -750,18 +755,18 @@ function draftActs(asked: Scanned) {
     retry: (group: number) => settleDraft(asked, "map_draft_retry", invoke("map_draft_retry", { project, group })),
     undo: (part: string) => settleDraft(asked, "map_draft_undo", invoke("map_draft_undo", { project, part })),
     keep: (part: string) => settleDraft(asked, "map_draft_keep", invoke("map_draft_keep", { project, part })),
-    accept: (rows: DraftPlace[]) => {
+    accept: (rows: DraftPlace[], setup: MapSetupTicked) => {
       // One Write at a time: a second press while the first is on its way, or its question is open, does nothing.
       if (writing) return;
       writing = true;
-      settleDraft(asked, "map_draft_accept", writeMap(project, rows).finally(() => (writing = false)));
+      settleDraft(asked, "map_draft_accept", writeMap(project, rows, setup).finally(() => (writing = false)));
     },
-    openPr: (rows: DraftPlace[]) => {
-      // One Accept at a time, as Write's; the buttons say a draft PR is being opened until it answers.
+    openPr: (rows: DraftPlace[], setup: MapSetupTicked) => {
+      // One Accept at a time, as Write's; Finish says a draft PR is being opened until it answers.
       if (writing) return;
       [writing, opening] = [true, true];
       draw();
-      settleDraft(asked, "map_draft_pr", openPr(project, rows).finally(() => ([writing, opening] = [false, false])));
+      settleDraft(asked, "map_draft_pr", openPr(project, rows, setup).finally(() => ([writing, opening] = [false, false])));
     },
     discard: () => settleDraft(asked, "map_draft_discard", invoke("map_draft_discard", { project }).then(() => null)),
     note: asked.draftNote,
@@ -773,12 +778,15 @@ function draftActs(asked: Scanned) {
 let writing = false;
 let opening = false;
 // Write to `<path>` by `command`, Accept's (#764) or a closed PR's (#765): the map goes into the checkout. A file there that does not read is
-// replaced only on a yes, sent with what the server read of it, so a file changed since is asked about again. True once written.
-async function writeFile(project: string, command: "map_draft_accept" | "map_pending_write"): Promise<boolean> {
-  let reply = await invoke(command, { project });
+// replaced only on a yes, sent with what the server read of it, so a file changed since is asked about again. Accept's carries the setup
+// boxes ticked in Finish (#1101). True once written.
+async function writeFile(project: string, command: "map_draft_accept" | "map_pending_write", setup?: MapSetupTicked): Promise<boolean> {
+  const send = (replace?: string) =>
+    command === "map_draft_accept" ? invoke(command, { project, ...(replace ? { replace } : {}), setup: setup ?? null }) : invoke(command, { project, ...(replace ? { replace } : {}) });
+  let reply = await send();
   while (reply.kind === "replace") {
     if (!(await replaceAsked(reply.problem))) return false;
-    reply = await invoke(command, { project, replace: reply.seen });
+    reply = await send(reply.seen);
   }
   return true;
 }
@@ -788,22 +796,20 @@ async function placeLoose(project: string, rows: DraftPlace[]) {
   if (rows.length) await invoke("map_draft_place", { project, rows });
 }
 
-// Accept's Write: once written, the map is read again and shows from the checkout, and there is no Map draft; on a no, the Map draft as it
-// stands.
-async function writeMap(project: string, rows: DraftPlace[]): Promise<MapDraft | null> {
+// Finish's Save in my checkout: once written, with the setup files ticked, the map is read again and shows from the checkout, and there is no
+// Map draft; on a no, the Map draft as it stands. The Keep it current card stays shut: its button is in the head.
+async function writeMap(project: string, rows: DraftPlace[], setup: MapSetupTicked): Promise<MapDraft | null> {
   await placeLoose(project, rows);
-  if (!(await writeFile(project, "map_draft_accept"))) return invoke("map_draft", { project });
-  askKeep(project);
+  if (!(await writeFile(project, "map_draft_accept", setup))) return invoke("map_draft", { project });
   await load(project, false);
   return null;
 }
 
-// Accept's Open a draft PR (#765): once it is open, the map is read again and shows from plotkeeper's copy, waiting on the PR, and there is no
-// Map draft.
-async function openPr(project: string, rows: DraftPlace[]): Promise<MapDraft | null> {
+// Finish's Open a draft PR (#765): the PR carries the setup files ticked; once it is open, the map is read again and shows from plotkeeper's
+// copy, waiting on the PR, and there is no Map draft.
+async function openPr(project: string, rows: DraftPlace[], setup: MapSetupTicked): Promise<MapDraft | null> {
   await placeLoose(project, rows);
-  await invoke("map_draft_pr", { project });
-  askKeep(project);
+  await invoke("map_draft_pr", { project, setup });
   await load(project, false);
   return null;
 }
