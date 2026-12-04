@@ -2718,13 +2718,18 @@ const MAPPED: &str = r#"{"version":2,"extractors":["typescript-imports"],"parts"
 /// `d` is new and `b` drifted.
 fn update_bench() -> Bench {
     let bench = bench();
+    mapped(&bench);
+    bench
+}
+
+/// [`MAPPED`] committed in `bench`'s repository beside `d/`'s code, then `b/y.ts` changed in a later commit.
+fn mapped(bench: &Bench) {
     write(&bench.work, "d/w.ts", "export const w = 1;\n");
     write(&bench.work, "system-map.json", MAPPED);
     git(&bench.work, &["add", "-A"]);
     git(&bench.work, &["commit", "-qm", "map"]);
     write(&bench.work, "b/y.ts", "export const x = 2;\n");
     git(&bench.work, &["commit", "-qam", "b changes"]);
-    bench
 }
 
 /// The scope's parts as `(id, new, files)`.
@@ -2966,4 +2971,30 @@ fn a_still_true_flag_gives_a_rewrite_that_keep_applies_as_a_set_text_edit_and_un
     assert_eq!(drifted_now(&bench), Vec::<String>::new());
     // With every rewrite kept or undone, the run is done with.
     assert!(bench.view().is_none());
+}
+
+#[test]
+fn a_first_map_draft_left_from_before_the_map_is_offered_for_discard_and_then_update_map_starts() {
+    let bench = bench();
+    bench.ready();
+    // The map came another way while the First map draft was kept, which the page no longer shows once a map is there.
+    mapped(&bench);
+    let project = bench.project();
+    let scope = bench.drafts.update_scope(&project, true).unwrap();
+    assert!(scope.leftover);
+    let refused = bench.drafts.update_start(&project).unwrap_err();
+    assert_eq!(
+        refused,
+        "A First map draft from before this map is still kept: discard it, then start Update map"
+    );
+    // Discard is the way out: then Update map starts.
+    bench.drafts.discard(&project).unwrap();
+    let scope = bench.drafts.update_scope(&project, true).unwrap();
+    assert!(!scope.leftover);
+    bench.answer("writer-d", &wrote(&["d"]));
+    bench.answer("reviewer-d", &judged(&[("d", "supported")]));
+    bench.answer("check-b", &still_true(&[("part:b/purpose", "supported")]));
+    assert!(bench.drafts.update_start(&project).unwrap().update);
+    // An Update map run is not a leftover.
+    assert!(!bench.drafts.update_scope(&project, true).unwrap().leftover);
 }

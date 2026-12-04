@@ -932,9 +932,10 @@ export type MapRewrite = { part: string; new: boolean; text: MapPartText; before
 /**
  * What Update map would cover before it spends anything (`UpdateScope` in `server/src/map_draft.rs`, #1105): the new and drifted parts in the
  * map's order, each with its file count for the time estimate (`map-progress.ts`); what the run is estimated to cost (null with no part);
- * whether `claude` was found; and the copy-prompt for the person's own agent, scoped to the same parts.
+ * whether `claude` was found; the copy-prompt for the person's own agent, scoped to the same parts; and `leftover`, a First map draft from
+ * before the map still kept, which Update map waits on until it is discarded (`map_draft_discard`).
  */
-export type MapUpdateScope = { parts: { id: string; new: boolean; files: number }[]; estimate: Figure | null; claude: boolean; prompt: string };
+export type MapUpdateScope = { parts: { id: string; new: boolean; files: number }[]; estimate: Figure | null; claude: boolean; prompt: string; leftover: boolean };
 /**
  * What Accept's Write did (`Accepted` in `server/src/map_draft.rs`, #764): wrote the map to `path`, uncommitted, or wrote nothing since a file
  * there does not read, for `problem`; Accept again with `replace: seen` replaces that file as it was asked about.

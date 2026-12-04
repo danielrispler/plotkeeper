@@ -1388,6 +1388,7 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
                 estimate: Some(figure("$0.20–$0.40 API price", false)),
                 claude: false,
                 prompt: "Update system-map.json".into(),
+                leftover: true,
             }),
         ),
         (
@@ -1397,6 +1398,7 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
                 estimate: None,
                 claude: true,
                 prompt: String::new(),
+                leftover: false,
             }),
         ),
         (

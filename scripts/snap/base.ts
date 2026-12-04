@@ -94,7 +94,7 @@ export const base = {
   map_pending_pr: { number: 8, url: "https://github.com/someone/plotkeeper/pull/8" },
   map_edit: { map: scanFile, from: "checkout", created: [], reshaped: [], pending: 0 },
   map_edits_undo: { map: scanFile, from: "checkout", created: [], reshaped: [], pending: 0 },
-  map_update_scope: { parts: [], estimate: null, claude: true, prompt: "" },
+  map_update_scope: { parts: [], estimate: null, claude: true, prompt: "", leftover: false },
   map_update_start: { map: scanFile, groups: [], verdicts: {}, rewritten: {}, settled: [], not_written: [], loose: [], ready: true, path: "/w/plotkeeper/system-map.json", pr_muted: null, update: true, proposals: [] },
   map_update_keep: { map: scanFile, from: "checkout", created: [], reshaped: [], pending: 0 },
   map_edits_write: { kind: "written", path: "/w/plotkeeper/system-map.json" },

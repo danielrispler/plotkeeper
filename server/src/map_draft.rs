@@ -62,6 +62,9 @@ const VERSION: u32 = 1;
 const HAS_MAP: &str = "This repository has a map already";
 /// Why a command of Update map's run is refused when the project has none.
 const NO_UPDATE: &str = "There is no Update map run";
+/// Why Update map is refused while a First map draft from before the map is kept (`UpdateScope::leftover`).
+const LEFTOVER: &str =
+    "A First map draft from before this map is still kept: discard it, then start Update map";
 /// Why a First map command is refused on an Update map run.
 const IS_UPDATE: &str = "This is an Update map run: keep or undo each text it wrote";
 /// The tiers a part may be set to.
@@ -383,6 +386,9 @@ pub struct UpdateScope {
     pub claude: bool,
     /// The copy-prompt for the person's own agent, scoped to the same parts.
     pub prompt: String,
+    /// A First map draft from before the map is still kept, which the page no longer shows once a map is there: Update map starts once
+    /// it is discarded (`map_draft_discard`).
+    pub leftover: bool,
 }
 
 /// A part's text Update map's run wrote, its reviewer having answered (`MapDraftView::proposals`): Keep applies it as a set text edit
@@ -770,17 +776,18 @@ impl MapDrafts {
     /// One batch of read-only runs: a writer group per few new parts, as Draft the map groups them, and one still-true check over the
     /// drifted parts' text (`map_review::still_true_of`), at the default branch's commit. A drifted part with no text to check is written
     /// as a new one is. Its groups feed the page's bar as a draft's do; what it writes goes to the map only by Keep (`update_keep`).
-    /// Refused when a Map draft or another run is there, when the map cannot be edited, when nothing is new or drifted, or when the runner
+    /// Refused when a First map draft is kept (`LEFTOVER`) or another run is there, when the map cannot be edited, when nothing is new or drifted, or when the runner
     /// refuses the batch.
     pub fn update_start(&self, project: &str) -> Result<MapDraftView, String> {
         let main = studio_workbench::main_checkout(Path::new(project))?;
         let root = Path::new(&main);
         let runner = self.runner()?;
         let guard = self.lock();
-        if self.has_draft(&main) {
-            return Err(
-                "A Map draft or Update map run is there already: finish or discard it first".into(),
-            );
+        if self.file(&main).exists() {
+            return Err(LEFTOVER.into());
+        }
+        if self.update_file(&main).exists() {
+            return Err("An Update map run is there already: finish or stop it first".into());
         }
         let scope = scope_of(root, &main)?;
         if scope.parts.is_empty() {
@@ -992,6 +999,7 @@ impl MapDrafts {
             parts: scope.parts,
             estimate,
             claude,
+            leftover: self.file(&main).exists(),
         })
     }
 

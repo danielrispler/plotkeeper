@@ -3182,6 +3182,7 @@ const updateScope = {
   estimate: { text: "about 1–2% of the 5-hour window", measured: "2026-12-01" },
   claude: true,
   prompt: "Update system-map.json: write the text of relay and re-check hook and core.",
+  leftover: false,
 };
 const updateRun = (groups: MapDraft["groups"], proposals: MapRewrite[]): MapDraft => ({
   map: mapFile, groups, verdicts: {}, rewritten: {}, settled: [], not_written: [], loose: [], ready: false, path: "/w/plotkeeper/system-map.json", pr_muted: null, update: true, proposals,

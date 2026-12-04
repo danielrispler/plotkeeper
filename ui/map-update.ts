@@ -16,7 +16,7 @@ import type { MapDraft, MapPartText, MapRewrite, MapState, MapUpdateScope } from
 
 // One project's Update map: whether its panel is open as the estimate, the scope read for it, the run the server holds (an update's Map draft),
 // whether a press is on its way, and why the last one did not go through.
-type Update = { project: string; open: boolean; scope: MapUpdateScope | null; run: MapDraft | null; busy: "scope" | "start" | `part ${string}` | "stop" | null; note: string | null };
+type Update = { project: string; open: boolean; scope: MapUpdateScope | null; run: MapDraft | null; busy: "scope" | "start" | `part ${string}` | "stop" | "leftover" | null; note: string | null };
 let update: Update | null = null;
 let last: { chip: HTMLElement; panel: HTMLElement; state: MapState | null; now: boolean; reload: (project: string) => void } | null = null;
 let tick: ReturnType<typeof setInterval> | null = null;
@@ -206,12 +206,25 @@ function estimateNodes(state: MapState, now: Update): HTMLElement[] {
     row.append(text("pre", scope.prompt, "map-draft"), copyButton("Copy the prompt", "Copy this prompt, to paste into a session in the project", () => scope.prompt));
     return [...shown, why, row, actionsOf(closeAction("Close"))];
   }
+  const leftover = scope.leftover ? "A First map draft from before this map is still kept: discard it first" : null;
   const go = pressable(text("button", now.busy === "start" ? "Starting…" : "Start Update map", "btn small primary"), null, () => {
     if (!isUnavailable(go)) start(state.project);
   });
   go.dataset.key = "update start";
-  availability(go, "Run the writers and the still-true check now; this spends your Claude Code plan. Nothing is written to the map until you keep it", now.busy ? "The press on its way is not done" : null);
-  shown.push(actionsOf(go, closeAction("Not now")));
+  availability(go, "Run the writers and the still-true check now; this spends your Claude Code plan. Nothing is written to the map until you keep it", now.busy ? "The press on its way is not done" : leftover);
+  if (leftover) {
+    // The page shows no First map draft once a map is there, so its Discard is offered here: Update map waits on it.
+    const why = text("p", "A First map draft from before this map is still kept, so Update map cannot start. Discard it to go on; the map is not changed.", "map-scan-sub");
+    why.id = "update-leftover-why";
+    why.dataset.key = "update leftover";
+    const discard = pressable(text("button", now.busy === "leftover" ? "Discarding…" : "Discard the old draft", "btn small"), null, () => {
+      if (!isUnavailable(discard)) void discardLeftover(state.project);
+    });
+    discard.dataset.key = "update leftover discard";
+    discard.setAttribute("aria-describedby", why.id);
+    availability(discard, "Delete the First map draft left from before this map", now.busy ? "The press on its way is not done" : null);
+    shown.push(why, actionsOf(discard, go, closeAction("Not now")));
+  } else shown.push(actionsOf(go, closeAction("Not now")));
   if (now.note) shown.push(failedNote(now.note));
   return shown;
 }
@@ -227,6 +240,33 @@ function failedNote(note: string): HTMLElement {
   why.dataset.key = "update why";
   why.setAttribute("role", "status");
   return why;
+}
+
+// Discard of a First map draft left from before the map, after a yes; then what the run would cover is read again.
+async function discardLeftover(project: string) {
+  const now = mine(project);
+  if (now.busy) return;
+  const lost = "The First map draft kept from before this map is deleted, with what its writers wrote. The map is not changed.";
+  if (!(await confirmed({ heading: "Discard the old First map draft?", lost, verb: "Discard draft" }))) return;
+  now.busy = "leftover";
+  now.note = null;
+  redraw();
+  invoke("map_draft_discard", { project })
+    .then(() => invoke("map_update_scope", { project }))
+    .then(
+      (scope) => {
+        now.scope = scope;
+      },
+      (why: unknown) => {
+        failure("map_draft_discard")(why);
+        now.note = messageOf(why);
+      },
+    )
+    .finally(() => {
+      now.busy = null;
+      redraw();
+      last?.panel.querySelector<HTMLElement>('[data-key="update start"]')?.focus();
+    });
 }
 
 // Start: the one press that spends; the server's answer is the run.
