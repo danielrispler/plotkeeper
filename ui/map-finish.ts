@@ -41,8 +41,8 @@ function setupOf(project: string, redraw: () => void): Setup {
   return setup;
 }
 
-/** The boxes ticked for `project`, as Save in my checkout and Open a draft PR send them: a box not offered (no CI with no GitHub `origin`, or none while the server has not answered) is not ticked. */
-export function tickedOf(project: string): MapSetupTicked {
+// The boxes ticked for `project`, as Save in my checkout and Open a draft PR send them: a box not offered (no CI with no GitHub `origin`, or none while the server has not answered) is not ticked.
+function tickedOf(project: string): MapSetupTicked {
   const setup = setups.get(project);
   const found = setup?.found;
   if (!setup || !found || found === "asking") return { agent: false, ci: false };
