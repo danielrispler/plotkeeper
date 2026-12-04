@@ -344,11 +344,14 @@ pub fn map_edit(project: String, edit: Edit) -> Result<Edited, String> {
             // The checkout's file no longer holds what the edits make.
             pending.written = None;
             let count = pending.edits.len();
-            pending
-                .marked
-                .extend(mark_drifted(&main, &made.created, &made.reshaped));
+            let marked = mark_drifted(&main, &made.created, &made.reshaped);
+            pending.marked.extend(marked.iter().cloned());
             stored.pending = Some(pending);
-            write_stored(&file, &stored)?;
+            // An edit left unsaved is not made, so the marks it set go with it.
+            if let Err(why) = write_stored(&file, &stored) {
+                unmark_drifted(&main, &marked);
+                return Err(why);
+            }
             Ok(Edited {
                 map: made.map,
                 from: ReadFrom::DefaultBranch,
@@ -476,7 +479,8 @@ fn committed_at(root: &Path, commit: &str) -> Result<String, String> {
 }
 
 /// Brings `pending` onto the default branch's map at `commit`, whose text is `committed`: when the map changed since its base, its
-/// edits are made again on the new map, and each that no longer applies is dropped with its note. Whether it changed.
+/// edits are made again on the new map, and each that no longer applies is dropped with its note; when making them again gives back
+/// the new map, it holds them already (written to the checkout and merged, or made by hand), and they all go. Whether it changed.
 fn catch_up(
     root: &Path,
     pending: &mut Pending,
@@ -489,6 +493,12 @@ fn catch_up(
     let was = committed_at(root, &pending.base).ok();
     if was.as_deref() != Some(committed) {
         let made = replay(root, committed, &pending.edits)?;
+        if same_map(&made.map, committed) {
+            pending.edits.clear();
+            pending.map = committed.to_string();
+            pending.base = commit.to_string();
+            return Ok(true);
+        }
         pending
             .notes
             .extend(made.dropped.iter().map(|(edit, why)| note(edit, why)));
@@ -778,6 +788,11 @@ pub(crate) fn drawn(
         }
     }
     match catch_up(root, &mut pending, commit, committed) {
+        Ok(true) if pending.edits.is_empty() && pending.notes.is_empty() => {
+            stored.pending = None;
+            save(&stored);
+            return None;
+        }
         Ok(true) => {
             stored.pending = Some(pending.clone());
             save(&stored);
