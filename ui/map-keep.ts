@@ -1,6 +1,7 @@
-// The Keep it current card (#753, "Keep it current"; ticket #766): after Accept, and later from a quiet button in the map's head while a map is
-// drawn, two snippets to copy so the person's agents and CI keep the map true: a line for AGENTS.md or CLAUDE.md, and a GitHub Actions job.
-// plotkeeper edits no file of theirs. `map.ts` hands the head's box and button here on each draw.
+// The Keep it current card (#753, "Keep it current"; ticket #766): from a quiet button in the map's head while a map is drawn, and after a
+// closed draft PR's way forward, two snippets to copy so the person's agents and CI keep the map true: a line for AGENTS.md or CLAUDE.md, and
+// a GitHub Actions job. Finish's setup box writes the same two on the person's opt-in (`map-finish.ts`, #1101, showing the server's text);
+// the card stays for copying them by hand. `map.ts` hands the head's box and button here on each draw.
 
 import { copyButton } from "./copy-button.js";
 import { hint, pressable, text } from "./dom.js";
@@ -24,7 +25,7 @@ jobs:
 // The project whose card is open: Accept's (`askKeep`) or the head button's. One project's at a time; a card is shut by its project's change.
 let open: string | null = null;
 
-/** Opens `project`'s card at its next draw: Accept's, or a closed PR's way forward, has just put the map in place. */
+/** Opens `project`'s card at its next draw: a closed PR's way forward has just put the map in place. */
 export function askKeep(project: string) {
   open = project;
 }
