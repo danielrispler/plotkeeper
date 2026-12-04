@@ -284,7 +284,8 @@ fn setup_changes(root: &Path) -> Result<SetupChanges, String> {
     };
     for file in changed(root, &setup)? {
         let now = read(root, &file)?.unwrap_or_default();
-        // As committed, byte for byte: `map::git` trims what git prints, which would drop a trailing blank line or spaces.
+        // As committed, whole: `map::git` trims what git prints, which would drop a trailing blank line or spaces. Line ends are read
+        // alike on both sides, as git with `core.autocrlf` writes CRLF over an LF blob.
         let before = run_until(
             run::git(root).args(["show", &format!("HEAD:{file}")]),
             crate::map::GIT_READ_LIMIT,
@@ -297,9 +298,9 @@ fn setup_changes(root: &Path) -> Result<SetupChanges, String> {
                 "differs from the workflow plotkeeper wrote",
             )
         } else {
-            let before = before.unwrap_or_default();
+            let before = lf(&before.unwrap_or_default());
             (
-                now == before.clone() + &appended(&before),
+                lf(&now) == before.clone() + &lf(&appended(&before)),
                 "has changes besides the map line",
             )
         };
@@ -312,6 +313,11 @@ fn setup_changes(root: &Path) -> Result<SetupChanges, String> {
         }
     }
     Ok(found)
+}
+
+/// `text` with each CRLF line end read as LF.
+fn lf(text: &str) -> String {
+    text.replace("\r\n", "\n")
 }
 
 /// Whether the checkout at `root`'s branch has an upstream that holds `HEAD`'s last commit of the map, as last fetched.
@@ -382,30 +388,44 @@ mod tests {
     use studio_test_support::git;
 
     /// Commit map takes an agent file whose one change is the line plotkeeper appended, whatever the committed file ends with: the
-    /// file is compared with `HEAD`'s byte for byte, so a trailing blank line, trailing spaces or CRLF line ends are not a change.
+    /// file is compared with `HEAD`'s whole, so a trailing blank line, trailing spaces or CRLF line ends are not a change, and line ends
+    /// are read alike on both sides, so a checkout whose git writes CRLF over an LF blob (`core.autocrlf`, as on Windows) is none either.
     #[test]
     fn an_agent_file_whose_one_change_is_the_appended_line_is_taken_whatever_it_ended_with() {
-        let cases: [(&str, &str, &str, bool); 5] = [
-            ("a plain file", "Use tabs.\n", "", true),
-            ("a trailing blank line", "Use tabs.\n\n", "", true),
-            ("trailing spaces", "Use tabs.  ", "", true),
+        // (the case, the file committed, the file as the checkout holds it when not as committed, what they add besides, taken)
+        type Case<'a> = (&'a str, &'a str, Option<&'a str>, &'a str, bool);
+        let crlf = "Use tabs.\r\nNo semicolons.\r\n\r\n";
+        let cases: [Case; 6] = [
+            ("a plain file", "Use tabs.\n", None, "", true),
+            ("a trailing blank line", "Use tabs.\n\n", None, "", true),
+            ("trailing spaces", "Use tabs.  ", None, "", true),
+            ("CRLF line ends", crlf, None, "", true),
             (
-                "CRLF line ends",
-                "Use tabs.\r\nNo semicolons.\r\n",
+                "an LF blob checked out with CRLF",
+                "Use tabs.\nNo semicolons.\n\n",
+                Some(crlf),
                 "",
                 true,
             ),
-            ("their own line too", "Use tabs.\n", "Use spaces.\n", false),
+            (
+                "their own line too",
+                "Use tabs.\n",
+                None,
+                "Use spaces.\n",
+                false,
+            ),
         ];
-        for (name, committed, theirs, taken) in cases {
+        for (name, committed, checked_out, theirs, taken) in cases {
             let (_dir, main) = studio_test_support::repo();
             let root = Path::new(&main);
             fs::write(root.join("CLAUDE.md"), committed).unwrap();
             git(root, &["add", "CLAUDE.md"]);
             git(root, &["commit", "-qm", "agents"]);
+            let held = checked_out.unwrap_or(committed);
+            fs::write(root.join("CLAUDE.md"), held).unwrap();
             let planned = Planned {
                 file: "CLAUDE.md".into(),
-                text: appended(committed),
+                text: appended(held),
             };
             write(root, &[planned]).unwrap();
             let mut file = fs::OpenOptions::new()
