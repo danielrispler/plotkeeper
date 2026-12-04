@@ -55,7 +55,11 @@ function renameButton(part: Named, apply: (name: string) => void): HTMLElement {
       else rename.focus();
     };
     field.addEventListener("keydown", (event) => {
-      if (event.key === "Enter") finish(true);
+      // An Enter that confirms an IME's conversion (`isComposing`, or Safari's keyCode 229) is not the person's apply.
+      if (event.key === "Enter") {
+        event.preventDefault();
+        if (!event.isComposing && event.keyCode !== 229) finish(true);
+      }
       if (event.key === "Escape") {
         event.stopPropagation();
         finish(false);
