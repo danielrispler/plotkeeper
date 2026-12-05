@@ -485,12 +485,16 @@ function swap(host: HTMLElement, nodes: HTMLElement[]) {
 }
 
 // "Back to the story": the round waits in the dock.
+function backToStory(key: string) {
+  back.add(key);
+  showing = null;
+  redraw();
+  const row = element("dock").querySelector<HTMLElement>(".round-row");
+  if (row?.dataset.plan === key) row.focus({ preventScroll: true });
+}
+
 function toStoryOf(key: string, round: Round): HTMLElement {
-  const toStory = pressable(text("button", "Back to the story", "plan-back small quiet"), null, () => {
-    back.add(key);
-    showing = null;
-    redraw();
-  });
+  const toStory = pressable(text("button", "Back to the story", "plan-back small quiet"), null, () => backToStory(key));
   return hint(toStory, round.status === "answered" || round.status === "closed" ? "Show the session's story" : "Show the session's story; the questions wait in the dock");
 }
 
@@ -987,7 +991,6 @@ function answersOf(round: Round, form: Form, session: Session): HTMLElement {
     return node;
   };
   const copy = () => copyReply(round, form, session, canJump);
-  const main = () => (sendable ? send(round, form, session) : copy());
   row.append(button(canJump ? "Copy & Jump" : "Copy reply", !sendable, canJump ? "Copy the reply and bring the session's terminal to the front" : "Copy the reply to paste in the session's terminal", null, copy));
   if (herdr) row.append(button("Send in Herdr", sendable, "Type the reply into the session's terminal in Herdr", sendable ? null : (guard?.reason ?? "Checking the terminal…"), () => send(round, form, session)));
   row.append(
@@ -996,7 +999,8 @@ function answersOf(round: Round, form: Form, session: Session): HTMLElement {
         const answer = form.answers[i];
         if (answer && answer.pick === null && question.recommendation !== null && !question.terminal) answer.pick = { kind: "recommended" };
       });
-      main();
+      if (sendable) send(round, form, session);
+      else copyReply(round, form, session, canJump, true);
     }),
   );
   return row;
@@ -1014,20 +1018,27 @@ const failedOn = (form: Form, command: string) => (e: unknown) => {
 const failedWords: Record<string, string> = { round_send: "Not sent", send: "Not sent", round_follow_up: "Not asked", round_reply: "Not copied", round_copied: "Not kept as copied", jump: "No jump" };
 
 // Copy & Jump, or Copy reply: the reply held from the server goes on the clipboard inside the click, on the copy button's path, is kept
-// as the copied one (`round_copied`), and the Jump brings the terminal forward.
-function copyReply(round: Round, form: Form, session: Session, andJump: boolean) {
+// as the copied one (`round_copied`), and the Jump brings the terminal forward. Accept all returns to the story for the terminal handoff.
+function copyReply(round: Round, form: Form, session: Session, andJump: boolean, returnToStory = false) {
   const picks = picksOf(round, form);
   const held = form.asked === askedOf(picks, form) ? form.reply : null;
-  const copying = held === null ? invoke("round_reply", { session: round.session_id, turn: round.turn, picks, note: noteOf(form) }) : held;
+  const args = { session: round.session_id, turn: round.turn, picks, note: noteOf(form) };
   form.error = null;
-  if (typeof copying === "string") copyText(copying);
-  else void copying.then(copyText).catch(failedOn(form, "round_reply"));
-  invoke("round_copied", { session: round.session_id, turn: round.turn, picks, note: noteOf(form) }).catch(failedOn(form, "round_copied"));
-  form.copied = true;
   form.followed = null;
-  if (andJump) jump(session.id, failedOn(form, "jump"));
-  releaseMode();
-  redraw();
+  const deliver = (reply: string) => {
+    copyText(reply);
+    invoke("round_copied", args).catch(failedOn(form, "round_copied"));
+    form.copied = true;
+    const key = keyOf(round);
+    if (showing === key) {
+      releaseMode();
+      if (returnToStory) backToStory(key);
+      else redraw();
+    }
+    if (andJump) jump(session.id, failedOn(form, "jump"));
+  };
+  if (held === null) void invoke("round_reply", args).then(deliver).catch(failedOn(form, "round_reply"));
+  else deliver(held);
 }
 
 // Send: types the reply into the session's terminal (`round_send`); once it is sent the view closes and the rail decides its mode again.
