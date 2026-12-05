@@ -2,6 +2,7 @@
 // fed by a fixture (scripts/snap/fixtures.ts) to a PNG, with headless Chrome. Run `npm run build` first.
 // Chrome never opens a window, so it takes no focus. Set CHROME to a Chrome binary to override the default.
 import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -58,31 +59,38 @@ if (framesFolder) {
 // what `element.click()` or a synthetic KeyboardEvent skips, such as pointer capture, Tab moving focus or Esc closing a popover, then
 // happens as in use. `events` are that method's params in order; it returns Chrome's replies in that order.
 function devtools(method, events) {
-  return devtoolsCalls(events.map((event) => [method, event]));
+  // A pending input fetch holds Chrome's virtual clock. Use a wall-clock deadline so the page can report the stalled event.
+  const deadline = AbortSignal.timeout(Math.min(15000, Math.max(1, Math.floor(chromeTimeout / 2))));
+  return devtoolsCalls(events.map((event) => [method, event]), deadline);
 }
 // The same for calls of different methods, `[method, params]` each, on one connection: a setting such as Emulation's lasts only as long as it.
-async function devtoolsCalls(calls) {
-  const port = readFileSync(join(profile, "DevToolsActivePort"), "utf8").split("\n")[0];
-  const targets = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
-  const socket = new WebSocket(targets.find((target) => target.type === "page").webSocketDebuggerUrl);
-  await new Promise((open, fail) => {
-    socket.onopen = open;
-    socket.onerror = fail;
-  });
-  let id = 0;
-  const waiting = new Map();
-  socket.onmessage = (message) => {
-    const reply = JSON.parse(message.data);
-    waiting.get(reply.id)?.(reply);
-  };
-  const send = (method, params) => new Promise((done) => {
-    waiting.set(++id, done);
-    socket.send(JSON.stringify({ id, method, params }));
-  });
-  const replies = [];
-  for (const [method, params] of calls) replies.push(await send(method, params));
-  socket.close();
-  return replies;
+async function devtoolsCalls(calls, deadline) {
+  let stage = "finding Chrome's page", socket;
+  try {
+    const port = readFileSync(join(profile, "DevToolsActivePort"), "utf8").split("\n")[0];
+    const targets = await (await fetch(`http://127.0.0.1:${port}/json`, { signal: deadline })).json();
+    stage = "opening Chrome's DevTools connection";
+    socket = new WebSocket(targets.find((target) => target.type === "page").webSocketDebuggerUrl);
+    const disconnected = new AbortController();
+    socket.onerror = socket.onclose = () => disconnected.abort();
+    const signal = deadline ? AbortSignal.any([deadline, disconnected.signal]) : disconnected.signal;
+    await once(socket, "open", { signal });
+    let id = 0;
+    const replies = [];
+    for (const [method, params] of calls) {
+      stage = method + " " + JSON.stringify(params);
+      const message = once(socket, "message", { signal });
+      socket.send(JSON.stringify({ id: ++id, method, params }));
+      let reply = JSON.parse((await message)[0].data);
+      while (reply.id !== id) reply = JSON.parse((await once(socket, "message", { signal }))[0].data);
+      replies.push(reply);
+    }
+    return replies;
+  } catch (error) {
+    throw new Error(`${deadline?.aborted ? "Timed out" : "DevTools failed"} while ${stage}: ${error.message}`, { cause: error });
+  } finally {
+    socket?.close();
+  }
 }
 const realMouse = (events, modifiers) => devtools("Input.dispatchMouseEvent", events.map((event) => ({ ...event, modifiers })));
 // Chrome's DevTools Protocol modifier bits.
@@ -240,6 +248,7 @@ async function answerFrame(url, res) {
   }
 }
 
+let lastInput = "";
 const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css" };
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, "http://x");
@@ -270,6 +279,7 @@ const server = createServer(async (req, res) => {
   if (url.pathname === "/__snap/frame-start" || url.pathname === "/__snap/frame") return answerFrame(url, res);
   const input = { "/__snap/click": realClick, "/__snap/dblclick": realDoubleClick, "/__snap/move": realMove, "/__snap/drag": realDrag, "/__snap/drag-start": realDragStart, "/__snap/drag-end": realDragEnd }[url.pathname];
   if (input || url.pathname === "/__snap/key") {
+    lastInput = "awaiting " + req.url;
     try {
       if (input && !fixture.realPointer) throw new Error("the fixture has no realPointer");
       if (!input && !fixture.realKeys) throw new Error("the fixture has no realKeys");
@@ -280,6 +290,7 @@ const server = createServer(async (req, res) => {
           | (url.searchParams.get("shiftKey") === "true" ? shift : 0);
         await input({ ...coords, modifiers });
       } else await realKey(url.searchParams.get("key"));
+      lastInput = "completed " + req.url;
       res.end("done");
     } catch (why) {
       res.statusCode = 500;
@@ -358,6 +369,7 @@ const log = consoleLines(run.stderr ?? "");
 if (log.length) console.log(log.join("\n"));
 if (run.timedOut) {
   console.error(`snap:fail Chrome ran past snap's time limit (${chromeTimeout} ms) and was killed`);
+  if (lastInput) console.error("last input: " + lastInput);
   console.error(chromeFailure(run.status ?? "killed", run.stderr ?? ""));
   process.exit(1);
 }
