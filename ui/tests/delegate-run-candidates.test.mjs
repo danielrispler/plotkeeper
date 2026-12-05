@@ -2,9 +2,10 @@
 // leaves holding its output, and a run that could not start. Stand-ins for `opencode`, `npm`, `gh` and `herdr` are first on the PATH. Run: `npm test`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { gone, scratchRun } from "./delegate-fixtures.mjs";
+import { gone, scratchRun, script } from "./delegate-fixtures.mjs";
 
 const two = [
   { cli: "opencode", model: "opencode/a-free", variant: { medium: null, high: "high" } },
@@ -124,6 +125,15 @@ test("run: a worker that exits 0 while a process it started holds its output giv
   assert.match(ran.stdout, /^pass\n/);
   const pid = Number(readFileSync(join(scratch.dir, "sleeper.pid"), "utf8"));
   assert.throws(() => process.kill(pid, 0), { code: "ESRCH" }, "the sleeper is gone");
+});
+
+test("run: standard tickets use ticket-routing, with an explicit file required for OpenCode", () => {
+  const ran = spawnSync(process.execPath, [script, "run", "--ticket", "7", "--integration", "int", "--effort", "medium"], {
+    cwd: scratchRun().dir,
+    encoding: "utf8",
+  });
+  assert.equal(ran.status, 2, ran.stderr);
+  assert.match(ran.stderr, /Use ticket-routing for standard ticket work.*requires --routing/);
 });
 
 test("run: with no cheap candidate, it escalates as silent without starting a worker", () => {
