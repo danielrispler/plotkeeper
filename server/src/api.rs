@@ -354,6 +354,11 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
         )),
         "map_marks" => res(crate::map_marks(app, arg(a, "projects")?)),
         "map_proof" => out(crate::map::map_proof(arg(a, "project")?, arg(a, "law")?)),
+        "map_save_layout" => res(crate::map::save_layout(
+            &crate::map::state_file().map_err(Failure::Failed)?,
+            &arg::<String>(a, "project")?,
+            arg(a, "layout")?,
+        )),
         "map_save_positions" => res(crate::map::map_save_positions(
             arg(a, "project")?,
             arg(a, "positions")?,

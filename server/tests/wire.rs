@@ -12,7 +12,7 @@ use studio_server::{
     back_a_law::{LawPatch, PatchState, Proof},
     ci_laws::{self, Ci},
     fog::{ChapterRead, Entry, FogState, PrRead, Strength},
-    map::{MapState, Mark, MarkWhy, PendingPr, ReadFrom, Status, UserState, View},
+    map::{Layout, MapState, Mark, MarkWhy, PendingPr, ReadFrom, Status, UserState, View},
     map_edits::PendingEdits,
     micro_worlds::{Phase, View as WorldView, WorldsState},
     pr_briefs::BriefInfo,
@@ -106,7 +106,8 @@ fn user() -> UserState {
         },
     )]);
     UserState {
-        positions: BTreeMap::from([("server".into(), [620.0, 190.5])]),
+        positions: BTreeMap::from([("server".into(), [-620.0, 190.5])]),
+        widths: BTreeMap::from([("server".into(), 420.0)]),
         tiers: BTreeMap::from([("core".into(), "core".into())]),
         fog: FogState {
             first: Some(COMMIT.into()),
@@ -509,6 +510,13 @@ fn the_wire_samples_of_the_map_view_are_written_for_tsc() {
         ));
     }
     samples.extend(edited());
+    let layout: Layout = serde_json::from_value(serde_json::json!({
+        "positions": {"engine": [-80, -100]}, "inside": {"engine": {"server": [220, 90]}},
+        "widths": {"server": 420}, "view": {"scale": 1.25, "x": -40, "y": 80}
+    }))
+    .unwrap();
+    samples.push(("MapLayout", json(layout)));
+    samples.push(("MapLayout", json(Layout::default())));
     samples.push(("UserMap", json(user())));
     samples.push(("UserMap", json(UserState::default())));
     samples.push((
@@ -521,7 +529,7 @@ fn the_wire_samples_of_the_map_view_are_written_for_tsc() {
     write(
         env!("CARGO_MANIFEST_DIR"),
         "server",
-        &["MapState", "UserMap", "ProjectMark"],
+        &["MapState", "UserMap", "MapLayout", "ProjectMark"],
         &samples,
     );
 }

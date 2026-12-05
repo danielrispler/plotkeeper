@@ -2,6 +2,7 @@
 // fed by a fixture (scripts/snap/fixtures.ts) to a PNG, with headless Chrome. Run `npm run build` first.
 // Chrome never opens a window, so it takes no focus. Set CHROME to a Chrome binary to override the default.
 import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -58,41 +59,54 @@ if (framesFolder) {
 // what `element.click()` or a synthetic KeyboardEvent skips, such as pointer capture, Tab moving focus or Esc closing a popover, then
 // happens as in use. `events` are that method's params in order; it returns Chrome's replies in that order.
 function devtools(method, events) {
-  return devtoolsCalls(events.map((event) => [method, event]));
+  // A wall-clock deadline reports a missing acknowledgement even if Chrome's virtual clock stops.
+  const deadline = AbortSignal.timeout(Math.min(15000, Math.max(1, Math.floor(chromeTimeout / 2))));
+  return devtoolsCalls(events.map((event) => [method, event]), deadline);
 }
 // The same for calls of different methods, `[method, params]` each, on one connection: a setting such as Emulation's lasts only as long as it.
-async function devtoolsCalls(calls) {
-  const port = readFileSync(join(profile, "DevToolsActivePort"), "utf8").split("\n")[0];
-  const targets = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
-  const socket = new WebSocket(targets.find((target) => target.type === "page").webSocketDebuggerUrl);
-  await new Promise((open, fail) => {
-    socket.onopen = open;
-    socket.onerror = fail;
-  });
-  let id = 0;
-  const waiting = new Map();
-  socket.onmessage = (message) => {
-    const reply = JSON.parse(message.data);
-    waiting.get(reply.id)?.(reply);
-  };
-  const send = (method, params) => new Promise((done) => {
-    waiting.set(++id, done);
-    socket.send(JSON.stringify({ id, method, params }));
-  });
-  const replies = [];
-  for (const [method, params] of calls) replies.push(await send(method, params));
-  socket.close();
-  return replies;
+async function devtoolsCalls(calls, deadline) {
+  let stage = "finding Chrome's page", socket;
+  try {
+    const port = readFileSync(join(profile, "DevToolsActivePort"), "utf8").split("\n")[0];
+    const targets = await (await fetch(`http://127.0.0.1:${port}/json`, { signal: deadline })).json();
+    stage = "opening Chrome's DevTools connection";
+    socket = new WebSocket(targets.find((target) => target.type === "page").webSocketDebuggerUrl);
+    const disconnected = new AbortController();
+    socket.onerror = socket.onclose = () => disconnected.abort();
+    const signal = deadline ? AbortSignal.any([deadline, disconnected.signal]) : disconnected.signal;
+    await once(socket, "open", { signal });
+    let id = 0;
+    const replies = [];
+    for (const [method, params] of calls) {
+      stage = method + " " + JSON.stringify(params);
+      const message = once(socket, "message", { signal });
+      socket.send(JSON.stringify({ id: ++id, method, params }));
+      let reply = JSON.parse((await message)[0].data);
+      while (reply.id !== id) reply = JSON.parse((await once(socket, "message", { signal }))[0].data);
+      replies.push(reply);
+    }
+    return replies;
+  } catch (error) {
+    throw new Error(`${deadline?.aborted ? "Timed out" : "DevTools failed"} while ${stage}: ${error.message}`, { cause: error });
+  } finally {
+    socket?.close();
+  }
 }
-const realMouse = (events) => devtools("Input.dispatchMouseEvent", events);
+const realMouse = (events, modifiers) => devtools("Input.dispatchMouseEvent", events.map((event) => ({ ...event, modifiers })));
+// Chrome's DevTools Protocol modifier bits.
+const ctrl = 2, meta = 4, shift = 8;
 // The keys a fixture may press: each a key down and up, with `text` for the keys that type (Enter, Space) so Chrome presses a focused
 // button with them as it does in use. Shift+Tab holds Shift (modifier 8) over the Tab.
 const keys = {
   Tab: { key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 },
-  "Shift+Tab": { key: "Tab", code: "Tab", windowsVirtualKeyCode: 9, modifiers: 8 },
+  "Shift+Tab": { key: "Tab", code: "Tab", windowsVirtualKeyCode: 9, modifiers: shift },
   Enter: { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" },
   Space: { key: " ", code: "Space", windowsVirtualKeyCode: 32, text: " " },
   Escape: { key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 },
+  ArrowLeft: { key: "ArrowLeft", code: "ArrowLeft", windowsVirtualKeyCode: 37 },
+  ArrowRight: { key: "ArrowRight", code: "ArrowRight", windowsVirtualKeyCode: 39 },
+  "Cmd+A": { key: "a", code: "KeyA", windowsVirtualKeyCode: 65, modifiers: meta },
+  "Ctrl+A": { key: "a", code: "KeyA", windowsVirtualKeyCode: 65, modifiers: ctrl },
   ArrowUp: { key: "ArrowUp", code: "ArrowUp", windowsVirtualKeyCode: 38 },
   ArrowDown: { key: "ArrowDown", code: "ArrowDown", windowsVirtualKeyCode: 40 },
 };
@@ -112,10 +126,10 @@ const press = (x, y, clickCount = 1) => [
   { type: "mousePressed", x, y, button: "left", buttons: 1, clickCount },
   { type: "mouseReleased", x, y, button: "left", buttons: 0, clickCount },
 ];
-const realClick = (x, y) => realMouse([{ type: "mouseMoved", x, y }, ...press(x, y)]);
+const realClick = ({ x, y, modifiers }) => realMouse([{ type: "mouseMoved", x, y }, ...press(x, y)], modifiers);
 // The pointer moved to (x, y) with no press, as a hover: a hint then waits its delay, as in use.
-const realMove = (x, y) => realMouse([{ type: "mouseMoved", x, y }]);
-const realDoubleClick = (x, y) => realMouse([{ type: "mouseMoved", x, y }, ...press(x, y, 1), ...press(x, y, 2)]);
+const realMove = ({ x, y, modifiers }) => realMouse([{ type: "mouseMoved", x, y }], modifiers);
+const realDoubleClick = ({ x, y, modifiers }) => realMouse([{ type: "mouseMoved", x, y }, ...press(x, y, 1), ...press(x, y, 2)], modifiers);
 // A press at (x, y), a move to (toX, toY) in eight steps with the button held, and the release there; `realDragStart` is the press and
 // the first four steps, `realDragEnd` the last four and the release, so the page can act with the button held halfway.
 const steps = (x, y, toX, toY, from, to) =>
@@ -126,9 +140,9 @@ const dragStart = (x, y, toX, toY) => [
   ...steps(x, y, toX, toY, 0, 4),
 ];
 const dragEnd = (x, y, toX, toY) => [...steps(x, y, toX, toY, 4, 8), { type: "mouseReleased", x: toX, y: toY, button: "left", buttons: 0, clickCount: 1 }];
-const realDrag = (x, y, toX, toY) => realMouse([...dragStart(x, y, toX, toY), ...dragEnd(x, y, toX, toY)]);
-const realDragStart = (x, y, toX, toY) => realMouse(dragStart(x, y, toX, toY));
-const realDragEnd = (x, y, toX, toY) => realMouse(dragEnd(x, y, toX, toY));
+const realDrag = ({ x, y, toX, toY, modifiers }) => realMouse([...dragStart(x, y, toX, toY), ...dragEnd(x, y, toX, toY)], modifiers);
+const realDragStart = ({ x, y, toX, toY, modifiers }) => realMouse(dragStart(x, y, toX, toY), modifiers);
+const realDragEnd = ({ x, y, toX, toY, modifiers }) => realMouse(dragEnd(x, y, toX, toY), modifiers);
 
 // A fixture with `contrast` asks for the page as drawn, Chrome's own screenshot (`Page.captureScreenshot`), whose pixels its contrast
 // pass samples (contrast.mjs). Chrome draws the shot only as the page's virtual time runs, which a waiting fetch holds, and that time runs
@@ -234,6 +248,28 @@ async function answerFrame(url, res) {
   }
 }
 
+let lastInput = "";
+let inputId = 0;
+const pendingInputs = new Map();
+
+// Chrome may need its next frame to deliver a mouse move. Release the page's fetch while CDP is still awaiting its reply.
+async function answerInput(path, result, res) {
+  try {
+    const done = await Promise.race([result.then(() => true), new Promise(resolve => setTimeout(() => resolve(false), 100))]);
+    if (!done) {
+      pendingInputs.set(path, result);
+      res.statusCode = 202;
+      res.end(path);
+      return;
+    }
+    res.end("done");
+  } catch (why) {
+    res.statusCode = 500;
+    res.end(String(why));
+  }
+  pendingInputs.delete(path);
+}
+
 const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css" };
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, "http://x");
@@ -262,19 +298,24 @@ const server = createServer(async (req, res) => {
     return;
   }
   if (url.pathname === "/__snap/frame-start" || url.pathname === "/__snap/frame") return answerFrame(url, res);
+  const pending = pendingInputs.get(url.pathname);
+  if (pending) return answerInput(url.pathname, pending, res);
   const input = { "/__snap/click": realClick, "/__snap/dblclick": realDoubleClick, "/__snap/move": realMove, "/__snap/drag": realDrag, "/__snap/drag-start": realDragStart, "/__snap/drag-end": realDragEnd }[url.pathname];
   if (input || url.pathname === "/__snap/key") {
-    try {
+    lastInput = "awaiting " + req.url;
+    const result = (async () => {
       if (input && !fixture.realPointer) throw new Error("the fixture has no realPointer");
       if (!input && !fixture.realKeys) throw new Error("the fixture has no realKeys");
-      if (input) await input(...["x", "y", "toX", "toY"].map((key) => Number(url.searchParams.get(key))));
-      else await realKey(url.searchParams.get("key"));
-      res.end("done");
-    } catch (why) {
-      res.statusCode = 500;
-      res.end(String(why));
-    }
-    return;
+      if (input) {
+        const coords = Object.fromEntries(["x", "y", "toX", "toY"].map((key) => [key, Number(url.searchParams.get(key))]));
+        const modifiers = (url.searchParams.get("ctrlKey") === "true" ? ctrl : 0)
+          | (url.searchParams.get("metaKey") === "true" ? meta : 0)
+          | (url.searchParams.get("shiftKey") === "true" ? shift : 0);
+        await input({ ...coords, modifiers });
+      } else await realKey(url.searchParams.get("key"));
+      lastInput = "completed " + req.url;
+    })();
+    return answerInput(`/__snap/input/${++inputId}`, result, res);
   }
   try {
     const file = join(site, new URL(req.url, "http://x").pathname.replace(/^\/$/, "/index.html"));
@@ -347,6 +388,7 @@ const log = consoleLines(run.stderr ?? "");
 if (log.length) console.log(log.join("\n"));
 if (run.timedOut) {
   console.error(`snap:fail Chrome ran past snap's time limit (${chromeTimeout} ms) and was killed`);
+  if (lastInput) console.error("last input: " + lastInput);
   console.error(chromeFailure(run.status ?? "killed", run.stderr ?? ""));
   process.exit(1);
 }

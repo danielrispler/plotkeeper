@@ -149,6 +149,10 @@ test("+ opens a closed zone in place into a frame holding its parts, − folds i
 
 test("the open set survives a reload: a zone saved open draws open with its parts where they were kept, one never opened is closed, a past commit's map draws every zone closed with no +/−, and openZone opens one", async () => {
   const { setScrub } = await import("../../dist/map.js");
+  const growing = await showZones({ open: ["srv"], inside: { srv: { server: [160, 86] } } });
+  assert.deepEqual(spotsOf(growing, ["server", "install"]), [["500px", "210px"], ["796px", "210px"]], "placing Install leaves Server at its saved world centre");
+  const growth = calls.filter(([command]) => command === "map_save_layout").map(([, args]) => [args.layout.positions, args.layout.inside.srv]);
+  assert.deepEqual(growth, [[{ srv: [648, 200] }, { install: [456, 86] }]], "the growing frame and new child are saved together");
   let canvas = await showZones({ open: ["srv", "gone"], inside: { srv: { server: [160, 86], install: [600, 200] } } });
   assert.deepEqual(canvas.querySelectorAll(".zone-frame").map((frame) => frame.getAttribute("data-id")), ["srv"]);
   assert.deepEqual(canvas.querySelectorAll(".plate.zone").map((plate) => plate.getAttribute("data-id")), ["win"]);
@@ -179,7 +183,7 @@ test("a press on an open zone's header runs onZoneClick, and Tab reaches a zone'
   onZoneClick(({ zone, open }) => pressed.push([zone.id, open]));
   const canvas = await showZones({ open: ["srv"] });
   assert.deepEqual(canvas.querySelectorAll("button").map((button) => button.getAttribute("data-key")), [
-    "zone srv", "zone-toggle srv", "plate server", "plate install", "zone win", "zone-toggle win", "plate page",
+    "zone srv", "zone-toggle srv", "plate server", "resize server", "plate install", "resize install", "zone win", "zone-toggle win", "resize win", "plate page", "resize page",
   ]);
   const toggles = canvas.querySelectorAll(".zone-toggle");
   assert.deepEqual(toggles.map((button) => [button.textContent, button.getAttribute("aria-label")]), [["−", "Fold Server crate"], ["+", "Open Window"]]);
@@ -324,7 +328,8 @@ test("a zone's sheet stands among the overlays as a part's does: it takes the le
   assert.deepEqual([sheet.sheetPlate(), frame().classList.contains("open")], [null, false], "closing it takes the frame's open mark too");
   // A part's sheet opened from it reveals the part, its first one too: the zone's sheet is the zone's, not its first part's. The map is
   // 1400 px wide, with the panel to 300 px and the sheet from 1000 px; srv closed sits inside that band, server once srv opens does not.
-  const { onCamera } = await import("../../dist/map.js");
+  const { onCamera, onPlate } = await import("../../dist/map.js");
+  onPlate(({ plate }) => Object.defineProperty(plate, "offsetWidth", { value: 264 }));
   let moves = 0;
   onCamera(() => moves++);
   const sizes = { "map-canvas": { left: 0, right: 1400, width: 1400 }, "map-panel": { left: 0, right: 300, width: 300 }, "map-sheet": { left: 1000, right: 1400, width: 400 } };
@@ -334,7 +339,7 @@ test("a zone's sheet stands among the overlays as a part's does: it takes the le
     return box ? { top: 0, bottom: 800, height: 800, ...box } : getBoundingClientRect.call(this);
   };
   Object.defineProperty(El.prototype, "clientWidth", { configurable: true, get() { return this.className === "map-canvas" ? 1400 : 0; } });
-  await showZones({});
+  await showZones({ view: { x: 0, y: 0, scale: 1 } });
   get("map-body").querySelector('.plate.zone[data-id="srv"]').listeners.click();
   assert.equal(moves, 0, "srv is in view");
   const server = get("map-sheet").querySelectorAll(".sheet-zone-part")[0].querySelector("button");

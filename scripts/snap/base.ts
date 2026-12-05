@@ -3,6 +3,7 @@
 // The stub answers a command a fixture leaves out with `null`, which only a `void` command takes: `base` answers every
 // other command, and adding one to the map without a reply here fails `tsc` too.
 
+import type { Platform } from "../../ui/settings.ts";
 import type { Command, Reply, Selection } from "../../ui/types.ts";
 
 // A reply that depends on one argument: { __by: "id", values: { <id>: reply } }.
@@ -14,7 +15,7 @@ type ReadCommand = { [C in Command]: Reply<C> extends void ? (void extends Reply
 // Beside the replies, the harness's own keys: errors for the log and a script that runs once the UI has drawn (page.mjs). `motion`
 // pins `prefers-reduced-motion` for a fixture that tests motion, since the machine's own setting differs (CI's macOS runner asks for reduce).
 // `budget` is the page's virtual time in ms, for a fixture whose script runs past the default 5 s (snap.mjs).
-export type Fixture = { [C in Command]?: Reply<C> | ByArg<Reply<C>> } & { appErrors?: string[]; snapScript?: string; snapDone?: string; realPointer?: boolean; realKeys?: boolean; motion?: "full" | "reduce"; contrast?: boolean; budget?: number; portLine?: boolean; storage?: Record<string, string> };
+export type Fixture = { [C in Command]?: Reply<C> | ByArg<Reply<C>> } & { appErrors?: string[]; snapScript?: string; snapDone?: string; realPointer?: boolean; realKeys?: boolean; platform?: Platform; motion?: "full" | "reduce"; contrast?: boolean; budget?: number; portLine?: boolean; storage?: Record<string, string> };
 
 const noSelection: Selection | null = null;
 
@@ -42,6 +43,7 @@ export const base = {
   check_output: null,
   failed_check_name: "",
   map_place: {},
+  map_save_layout: { positions: {}, tiers: {} },
   map_save_positions: { positions: {}, tiers: {} },
   map_set_tier: { positions: {}, tiers: {} },
   map_set_open: { positions: {}, tiers: {}, open: [], inside: {} },

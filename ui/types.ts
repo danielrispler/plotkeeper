@@ -503,12 +503,19 @@ type FogState = {
 export type FogEntry = { commit: string; strength: Fog; pr: number | null; why: string[] };
 /** The map's camera (#383): a world point `p` shows at `p * scale + (x, y)` in the map area. */
 export type Camera = { scale: number; x: number; y: number };
+export type MapLayout = {
+  positions?: Record<string, [number, number]>;
+  inside?: Record<string, Record<string, [number, number]>>;
+  widths?: Record<string, number>;
+  view?: Camera | null;
+};
 // `view`: the project's saved camera, none until it was first moved.
 // When Daniel last engaged with each part, and the baseline (`staleness.rs`); the window reads the bands, not this.
 type Staleness = { since: number | null; parts: Record<string, { at: number; kind: "know" | "refresher" | "catch-up" | "chapter" | "other" }> };
 // `open`: the zones Daniel opened (spec #834), a zone not listed being closed; `inside`: zone id to part id to the part's spot relative to
 // the zone's open frame's corner. A file from before zones has neither.
 export type UserMap = {
+  widths?: Record<string, number>;
   positions: Record<string, [number, number]>;
   tiers: Record<string, string>;
   fog?: FogState;
@@ -1095,6 +1102,7 @@ export interface Commands {
   delete_session: { args: { id: string }; reply: void };
   failed_check_name: { args: { tail: string; suite: string; worktree: string }; reply: string };
   map_place: { args: Project & { groups: Record<string, string[]> }; reply: Record<string, string[]> };
+  map_save_layout: { args: Project & { layout: MapLayout }; reply: UserMap };
   map_save_positions: { args: Project & { positions: Record<string, [number, number]> }; reply: UserMap };
   map_save_view: { args: Project & { view: Camera }; reply: void };
   map_set_tier: { args: InPart & { tier?: string | null }; reply: UserMap };
