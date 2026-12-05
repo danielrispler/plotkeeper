@@ -2756,6 +2756,19 @@ export const mapSignedDrag = (): Fixture => {
     if (Math.abs((before.left + before.right) / 2 - canvas.left - 912.5) > 1) return log("snap:fail saved camera was lost on first draw");
     await __snapDrag(node.querySelector(".plate-open"), -250, -200);
     if (JSON.stringify(state.user.positions.core) !== "[-150,-100]") return log("snap:fail cross-origin drag saved " + JSON.stringify(state.user.positions.core));
+    const button = node.querySelector(".plate-open");
+    const order = () => [...document.querySelectorAll("#map .plate")].map(n => n.dataset.id).join();
+    const move = Element.prototype.moveBefore;
+    for (const fallback of [false, true]) {
+      if (fallback) Element.prototype.moveBefore = undefined;
+      await __snapDrag(button, 0, -90, async () => button.focus());
+      if (order() !== "core,hook" || document.activeElement !== button) return log("snap:fail moving Core above Hook lost reading order or focus (fallback " + fallback + ")");
+      await __snapKey("Tab"); await __snapKey("Tab");
+      if (document.activeElement !== document.querySelector('#map [data-id="hook"] .plate-open')) return log("snap:fail Tab did not reach Hook after Core");
+      await __snapDrag(button, 0, 90);
+      if (order() !== "hook,core") return log("snap:fail returning Core left stale reading order");
+    }
+    Element.prototype.moveBefore = move;
     window.dispatchEvent(new Event("focus"));
     await wait(200);
     if (core() === node) return log("snap:fail the saved layout was not reloaded");
@@ -2768,7 +2781,7 @@ export const mapSignedDrag = (): Fixture => {
     if (!document.elementFromPoint(mid, y)?.closest(".link-mark")) log("snap:fail the law mark outside the world origin could not be hit");
     await __snapClick(core().querySelector(".plate-open"));
     if (!document.querySelector('#map-sheet [data-part="core"]')) log("snap:fail the reloaded signed plate could not be opened");
-    log("signed drag ok");`, { map_state: state, realPointer: true, snapDone: "signed drag ok" });
+    log("signed drag ok");`, { map_state: state, realPointer: true, realKeys: true, snapDone: "signed drag ok" });
 };
 
 /** The same scoped selection gestures with the shortcuts of each platform. */
@@ -2822,12 +2835,14 @@ export const mapSelection = (platform: "mac" | "linux"): Fixture => {
     await __snapDrag(from("engine", -60, -60), 30, 12);
     if (camera() === before) return log("snap:fail ordinary background drag did not pan");
     const stored = ${JSON.stringify(state)}, batches = [], writes = [];
+    let holdMove = false, releaseMove;
     const sent = window.fetch;
-    window.fetch = (url, init) => {
+    window.fetch = async (url, init) => {
       const name = String(url).split("/").pop();
       if (["map_save_positions", "map_save_inside", "map_save_layout"].includes(name)) writes.push(name);
       if (name === "map_save_layout") {
         const { layout } = JSON.parse(init.body); batches.push(layout);
+        if (holdMove) await new Promise(resolve => releaseMove = resolve);
         Object.assign(stored.user.positions, layout.positions);
         for (const [zone, spots] of Object.entries(layout.inside ?? {})) Object.assign((stored.user.inside ??= {})[zone] ??= {}, spots);
       }
@@ -2864,7 +2879,12 @@ export const mapSelection = (platform: "mac" | "linux"): Fixture => {
     stored.commit = "e".repeat(40);
     canvas().focus(); window.dispatchEvent(new Event("focus")); await wait(200);
     if (document.activeElement !== canvas()) return log("snap:fail redraw lost canvas focus for Select All");
+    holdMove = true;
+    await __snapDrag(button("hook"), 18, 0);
+    if (!releaseMove) return log("snap:fail the delayed move never reached storage");
     await __snapClick(node("engine").querySelector(".zone-toggle")); await wait(250);
+    releaseMove(); await wait(120);
+    if (!at("hook", 634, 558)) return log("snap:fail the frame fold hid an acknowledged move");
     if (selected() || node("core")) return log("snap:fail folding kept an inaccessible selection");
     await __snapClick(button("hook"));
     if (!document.querySelector('#map-sheet [data-part="hook"]')) return log("snap:fail ordinary click lost Hook's sheet");
@@ -2902,6 +2922,8 @@ export const mapResize = (): Fixture => {
     const before = centers();
     if (!handle()) return log("snap:fail no Core resize handle");
     await __snapDrag(handle(), -80, 0, async () => {
+      handle().dispatchEvent(new PointerEvent("lostpointercapture", { pointerId: 99 }));
+      if (!document.querySelector("#map .map-canvas.resizing")) return log("snap:fail a different pointer cancelled the resize");
       plate("understanding").querySelector(".plate-resize").focus({ preventScroll: true });
       await __snapKey("ArrowRight");
       if (batches.length || plate("understanding").offsetWidth !== 264) log("snap:fail a second resize committed during Core's drag");
@@ -3580,7 +3602,7 @@ export const mapArrange = (): Fixture => {
     };
     if (!crossed()) return log("snap:fail expected crossed links before Arrange");
     const batches = [], written = [];
-    let release, refuse = false;
+    let release, rejectResize, holdResize = false, refuse = false;
     const sent = window.fetch;
     window.fetch = async (url, init) => {
       const command = String(url).split("/").pop();
@@ -3594,8 +3616,14 @@ export const mapArrange = (): Fixture => {
         const {project,layout} = JSON.parse(init.body);
         if (project !== state.project) throw Error("wrong project");
         batches.push(layout);
+        if (holdResize && layout.widths) {
+          holdResize = false;
+          await new Promise((_, reject) => rejectResize = () => reject(Error("fixture refused resize")));
+        }
         if (refuse) throw Error("fixture refused the layout");
         Object.assign(state.user.positions,layout.positions);
+        Object.assign(state.user.widths,layout.widths);
+        for (const [zone, spots] of Object.entries(layout.inside ?? {})) Object.assign(state.user.inside[zone], spots);
         if (layout.view) state.user.view = layout.view;
         written.push("layout");
       }
@@ -3640,6 +3668,25 @@ export const mapArrange = (): Fixture => {
     if (document.activeElement !== arrange || undo.checkVisibility()) return log("snap:fail keyboard Undo lost focus");
     await __snapClick(arrange); await __snapClick(arrange); await __snapClick(undo);
     if (JSON.stringify(positions()) !== JSON.stringify(arranged) || undo.checkVisibility()) return log("snap:fail latest Arrange did not replace Undo");
+    await __snapClick(arrange);
+    const prior = JSON.stringify(positions());
+    refuse = true;
+    await __snapDrag(nodes("hook").querySelector(".plate-open"), 30, 15);
+    if (!undo.checkVisibility() || JSON.stringify(positions()) !== prior) log("snap:fail refused move lost geometry or Undo");
+    refuse = false;
+    holdResize = true;
+    const children = ["core", "understanding"].map(xy);
+    nodes("core").querySelector(".plate-resize").focus();
+    await __snapKey("ArrowRight");
+    await __snapKey("ArrowRight");
+    await __snapDrag(nodes("understanding").querySelector(".plate-open"), 0, 28);
+    if (!rejectResize) return log("snap:fail resize never reached persistence");
+    rejectResize(); await wait(120);
+    const lastResize = batches.at(-2), lastMove = batches.at(-1);
+    if (nodes("core").offsetWidth !== 326 || lastResize.widths?.core !== 326 || lastMove.inside?.engine?.understanding?.[0] !== 496)
+      return log("snap:fail later edits retained rejected width or offsets: " + JSON.stringify([lastResize, lastMove]));
+    if (children[0].join() !== xy("core").join() || Math.abs(children[1][0] - xy("understanding")[0]) > 0.01)
+      return log("snap:fail queued edits shifted children after refusal");
     await __snapClick(arrange);
     canvas().focus(); await __snapKey("Cmd+A"); await __snapDrag(nodes("hook").querySelector(".plate-open"),15,12);
     if (undo.checkVisibility() || Object.keys(batches.at(-1).positions).length !== top.length) return log("snap:fail a group move retained stale Undo");

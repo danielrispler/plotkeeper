@@ -149,6 +149,10 @@ test("+ opens a closed zone in place into a frame holding its parts, − folds i
 
 test("the open set survives a reload: a zone saved open draws open with its parts where they were kept, one never opened is closed, a past commit's map draws every zone closed with no +/−, and openZone opens one", async () => {
   const { setScrub } = await import("../../dist/map.js");
+  const growing = await showZones({ open: ["srv"], inside: { srv: { server: [160, 86] } } });
+  assert.deepEqual(spotsOf(growing, ["server", "install"]), [["500px", "210px"], ["796px", "210px"]], "placing Install leaves Server at its saved world centre");
+  const growth = calls.filter(([command]) => command === "map_save_layout").map(([, args]) => [args.layout.positions, args.layout.inside.srv]);
+  assert.deepEqual(growth, [[{ srv: [648, 200] }, { install: [456, 86] }]], "the growing frame and new child are saved together");
   let canvas = await showZones({ open: ["srv", "gone"], inside: { srv: { server: [160, 86], install: [600, 200] } } });
   assert.deepEqual(canvas.querySelectorAll(".zone-frame").map((frame) => frame.getAttribute("data-id")), ["srv"]);
   assert.deepEqual(canvas.querySelectorAll(".plate.zone").map((plate) => plate.getAttribute("data-id")), ["win"]);
