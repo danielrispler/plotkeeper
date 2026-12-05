@@ -2,9 +2,9 @@
 // that runs along the step's links. `map-brief.ts` calls it for each step it shows.
 
 import { element, svg } from "./dom.js";
-import { giveCameraBack, lendCamera, type MapView } from "./map.js";
+import { drawnBounds, giveCameraBack, lendCamera, type MapView } from "./map.js";
 import { briefCamera } from "./map-brief-model.js";
-import { type Rect, sizeOf } from "./map-model.js";
+import { type Rect, drawnAs } from "./map-model.js";
 import { chapterParts, panel, steps } from "./map-brief-player.js";
 import type { BriefStep } from "./types.js";
 
@@ -26,7 +26,6 @@ export function unlight(view: MapView) {
   root.querySelector(".map-light")?.remove();
 }
 
-const centre = (view: MapView, id: string) => view.positions[id];
 const ends = (view: MapView, [link, backwards]: [string, boolean]): [string, string] | null => {
   const found = view.doc.links.find((l) => l.id === link);
   return found ? (backwards ? [found.to, found.from] : [found.from, found.to]) : null;
@@ -35,17 +34,8 @@ const ends = (view: MapView, [link, backwards]: [string, boolean]): [string, str
 // What a brief frames: the parts its steps light and the ones their hops reach, with room around them.
 function frameOf(view: MapView, list: BriefStep[]): Rect | null {
   const ids = new Set([...list.flatMap((step) => [...step.on, ...step.hops.flatMap((hop) => ends(view, hop) ?? [])]), ...chapterParts()]);
-  const boxes = [...ids].flatMap((id) => {
-    const at = centre(view, id);
-    return at ? [{ at, size: sizeOf(view.doc, id) }] : [];
-  });
-  if (!boxes.length) return null;
-  return {
-    x0: Math.min(...boxes.map((b) => b.at.x - b.size.w / 2)) - 70,
-    y0: Math.min(...boxes.map((b) => b.at.y - b.size.h / 2)) - 56,
-    x1: Math.max(...boxes.map((b) => b.at.x + b.size.w / 2)) + 70,
-    y1: Math.max(...boxes.map((b) => b.at.y + b.size.h / 2)) + 70,
-  };
+  const box = drawnBounds(view, new Set([...ids].map((id) => drawnAs(view.zoneOf, id, view.open))));
+  return box && { x0: box.x0 - 70, y0: box.y0 - 56, x1: box.x1 + 70, y1: box.y1 + 70 };
 }
 
 /** Frames the brief's parts, else the step's own, above the panel. */

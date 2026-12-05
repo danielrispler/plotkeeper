@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { actorSize, autoPlace, draftPrompt, draftProgress, draftStep, draftTime, partStage, languagesLine, looseAreas, ignoredFolders, scanPrompt, dragMove, dragStart, dragThreshold, effectiveTier, escapeMap, layerOrder, parseMap, plateSize, plateTitle, rimPoint, scrubTickets, sheetOf, fogSource, narrowBelow, withPanel, withSheet, pressRow, pressClosesPanel, panelSession, switchProject, talksTo, linkLines, readingOrder, markPoints, placement, lineTag, tagWord, zoneOf, rolledLines, focusLines, zoneGrid, frameSize, insideSpots, openSpots, openAt, flights, arrangeInside } from "../../dist/map-model.js";
-import { cameraRig, revealPan } from "../../dist/map-camera.js";
+import { cameraRig, fitCamera, revealPan, zoomAt } from "../../dist/map-camera.js";
 import { sessionBadges } from "../../dist/map-live.js";
 import { El, fakeDocument } from "./dom.mjs";
 
@@ -31,14 +31,16 @@ test("auto-placement puts each part beside what it links to and clear of every o
 
 test("auto-placement is stable: a part with a saved position never moves, and a new one is placed beside its link", () => {
   const items = [{ id: "core" }, { id: "hook" }];
-  const saved = { core: { x: 500, y: 400 }, hook: { x: 100, y: 100 } };
-  const links = [{ from: "new", to: "core" }];
-  const added = autoPlace([...items, { id: "new" }], links, saved);
-  assert.deepEqual(Object.keys(added), ["new"]);
-  assert.ok(Math.hypot(added.new.x - 500, added.new.y - 400) < 2 * plateSize.w);
-  // Asked again with its position saved, it places nothing, and the same input gives the same answer.
-  assert.deepEqual(autoPlace([...items, { id: "new" }], links, { ...saved, ...added }), {});
-  assert.deepEqual(autoPlace([...items, { id: "new" }], links, saved), added);
+  for (const core of [{ x: 500, y: 400 }, { x: -800, y: -700 }]) {
+    const saved = { core, hook: { x: 100, y: 100 } };
+    const links = [{ from: "new", to: "core" }];
+    const added = autoPlace([...items, { id: "new" }], links, saved);
+    assert.deepEqual(Object.keys(added), ["new"]);
+    assert.ok(Math.hypot(added.new.x - core.x, added.new.y - core.y) < 2 * plateSize.w, JSON.stringify(added.new));
+    assert.ok(!overlaps(added.new, core));
+    assert.deepEqual(autoPlace([...items, { id: "new" }], links, { ...saved, ...added }), {});
+    assert.deepEqual(autoPlace([...items, { id: "new" }], links, saved), added);
+  }
 });
 
 test("a part with no link goes near the parts of its zone, and never on top of a plate", () => {
@@ -49,13 +51,12 @@ test("a part with no link goes near the parts of its zone, and never on top of a
   assert.ok(!overlaps(n, saved.a) && !overlaps(n, saved.b));
 });
 
-test("many unlinked parts spread without overlapping and stay inside the world's corner", () => {
+test("many unlinked parts spread without overlapping", () => {
   const items = Array.from({ length: 12 }, (_, i) => ({ id: `p${i}` }));
   const placed = autoPlace(items, [], {});
   const all = Object.values(placed);
   assert.equal(all.length, 12);
   for (const [i, a] of all.entries()) {
-    assert.ok(a.x >= plateSize.w / 2 && a.y >= plateSize.h / 2);
     for (const b of all.slice(i + 1)) assert.ok(!overlaps(a, b));
   }
 });
@@ -326,6 +327,12 @@ test("a scrub that reads slowly is dropped after Back to now or a later click", 
   assert.equal(tickets.live(tickets.start()), true);
 });
 
+test("Fit can frame a wide signed map below 40%, and the next zoom starts from that scale", () => {
+  const fitted = fitCamera({ x0: -2000, x1: 2000, y0: -100, y1: 100 }, { w: 864, h: 600 }, 32);
+  assert.deepEqual(fitted, { scale: 0.2, x: 432, y: 300 });
+  assert.deepEqual(zoomAt(fitted, 1.25, 432, 300), { scale: 0.25, x: 432, y: 300 });
+});
+
 // Revealing never moves a part: `revealPan` is given no positions and returns only a camera.
 test("revealing plates pans the camera just enough to bring them into the visible band", () => {
   const at = (x, scale = 1) => ({ scale, x, y: 40 });
@@ -369,6 +376,9 @@ test("the parts' tab order reads the map top to bottom, then left to right, a ro
   assert.deepEqual(readingOrder(at), ["top", "left", "middle", "right", "lower"]);
   // A plate a full half height lower starts the next row.
   assert.deepEqual(readingOrder({ a: { x: 500, y: 100 }, b: { x: 100, y: 100 + plateSize.h / 2 } }), ["a", "b"]);
+  // The open frame and the shorter plate beside it share a row.
+  const level = { zone: { x: 500, y: 100 }, part: { x: 100, y: 160 } };
+  assert.deepEqual(readingOrder(level, { zone: frameSize(zoneGrid(["a", "b"])) }), ["part", "zone"]);
   assert.deepEqual(readingOrder({}), []);
 });
 

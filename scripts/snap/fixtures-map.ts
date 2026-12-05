@@ -2439,9 +2439,14 @@ const switching = (check: string, extra: Fixture = {}): Fixture =>
 export const mapSwitchSavesViews = (): Fixture =>
   switching(`
       const zoom = () => document.querySelector("#map .map-canvas").dispatchEvent(new WheelEvent("wheel", { deltaY: -100, ctrlKey: true, clientX: 700, clientY: 400, bubbles: true, cancelable: true }));
+      const camera = () => document.querySelector("#map .map-world").style.transform;
       zoom();
+      const mine = camera();
       await open("/w/falinks");
+      if (camera() === mine) log("snap:fail falinks inherited the other project's zoom");
       zoom();
+      await open("/w/plotkeeper");
+      if (camera() !== mine) log("snap:fail returning before the delayed save lost the zoom");
       await wait(700);
       const saved = calls.filter(([command]) => command === "map_save_view").map(([, args]) => args.project).sort().join();
       if (saved !== "/w/falinks,/w/plotkeeper") log("snap:fail the views saved were of " + JSON.stringify(saved));`);
@@ -2475,11 +2480,23 @@ export const mapBriefSwitch = (): Fixture =>
   switching(`
       const media = window.matchMedia.bind(window);
       window.matchMedia = (query) => (query.includes("prefers-reduced-motion") ? { ...media(query), matches: true } : media(query));
+      const camera = () => document.querySelector("#map .map-world").style.transform;
+      const mine = camera();
       ${openBrief()}
       await wait(800);
       if (document.getElementById("map-brief").hidden) return log("snap:fail the brief did not open");
+      if (camera() === mine) log("snap:fail the brief did not borrow a camera");
+      const core = document.querySelector('#map .plate[data-id="core"] .plate-open');
+      await __snapDrag(core, 40, 30);
+      if (calls.some(([cmd]) => cmd === "map_save_positions")) log("snap:fail dragging in a brief wrote a live position");
+      document.dispatchEvent(new KeyboardEvent("keydown", { code: "Escape", key: "Escape", bubbles: true }));
+      await wait(100);
+      if (camera() !== mine) log("snap:fail closing the brief lost the fitted camera");
+      ${openBrief()}
+      await wait(200);
       await open("/w/pokedex");
       if (!document.getElementById("map-brief").hidden || document.body.classList.contains("brief-open")) log("snap:fail the brief stayed open over the gone project");`, {
+    realPointer: true, budget: 5000,
     map_state: { __by: "project", values: { "/w/plotkeeper": mapState({ ready: [{ number: 334, title: "PR briefs on the map", head: "b".repeat(40), brief: { stale: false, writing: false, chapters: ["PR briefs on the map"], quiet: false } }] }) } },
     pr_brief: briefOf(storySteps()),
   });
@@ -2595,15 +2612,17 @@ export const mapCalm = () =>
  * The map's camera (#383): an empty point of the map is the map itself (no layer over it), a drag there pans, a wheel and a pinch
  * zoom up to 200 % and never scroll the page, and `0` fits the whole map; no part's place changes. Shown fitted.
  */
-export const mapCamera = () =>
-  mapOpened(`
+export const mapCamera = () => {
+  const base = mapState();
+  const user = { ...base.user, open: ["engine"], positions: { ...base.user.positions, writer: at(-380, -180), removed: at(50000, 50000) } };
+  return mapOpened(`
     const canvas = document.querySelector("#map .map-canvas");
     const world = () => document.querySelector("#map .map-world");
     const camera = () => {
       const m = /translate\\((-?[\\d.e+-]+)px, (-?[\\d.e+-]+)px\\) scale\\(([\\d.e+-]+)\\)/.exec(world().style.transform);
       return m ? { x: +m[1], y: +m[2], scale: +m[3] } : null;
     };
-    const places = () => [...document.querySelectorAll("#map .plate, #map .actor")].map((n) => n.dataset.id + n.style.left + n.style.top).join();
+    const places = () => [...document.querySelectorAll("#map .plate, #map .actor, #map .zone-frame")].map((n) => n.dataset.id + n.style.left + n.style.top).join();
     const before = places();
     const box = canvas.getBoundingClientRect();
     const [px, py] = [box.left + 300, box.top + 60];
@@ -2653,12 +2672,15 @@ export const mapCamera = () =>
     if (camera().scale !== 0.4) log("snap:fail zoom is not held at 40 %: " + camera().scale);
     document.dispatchEvent(new KeyboardEvent("keydown", { code: "Digit0", key: "0", bubbles: true }));
     const fitted = camera();
-    if (fitted.scale === 0.4) log("snap:fail 0 did not fit the map");
+    if (JSON.stringify(start) !== JSON.stringify(fitted)) log("snap:fail first view differed from explicit Fit: " + JSON.stringify([start, fitted]));
     // Headless Chrome's virtual time does not run the fit's glide: skip to where it ends.
     world().classList.remove("glide");
     await wait(100);
-    const shown = [...document.querySelectorAll("#map .plate, #map .actor")].map((n) => n.getBoundingClientRect());
-    if (shown.some((r) => r.left < box.left || r.right > box.right || r.top < box.top || r.bottom > box.bottom)) log("snap:fail 0 left a part outside the map");
+    const shown = [...document.querySelectorAll("#map .plate, #map .actor, #map .zone-frame")].map((n) => n.getBoundingClientRect());
+    if (shown.some((r) => r.left < box.left + 31 || r.right > box.right - 31 || r.top < box.top + 31 || r.bottom > box.bottom - 31)) log("snap:fail Fit did not leave the gutter around every item");
+    const width = Math.max(...shown.map((r) => r.right)) - Math.min(...shown.map((r) => r.left));
+    const height = Math.max(...shown.map((r) => r.bottom)) - Math.min(...shown.map((r) => r.top));
+    if (fitted.scale !== 1.25 && Math.abs(box.width - width - 64) > 1 && Math.abs(box.height - height - 64) > 1) log("snap:fail Fit left room for an undrawn item");
     if (places() !== before) log("snap:fail a part's saved position changed");
     // The Fit button in the map head (#669) fits the map as 0 does, and its hint names 0.
     const fit = document.querySelector("#map .map-head #fit-map-button");
@@ -2670,7 +2692,45 @@ export const mapCamera = () =>
     if (!fitHint || !/\\(0\\)/.test(fitHint.textContent)) log("snap:fail the Fit button's hint does not name 0: " + (fitHint ? fitHint.textContent : "none"));
     world().classList.remove("glide");
     await wait(100);
-    log("camera ok: fitted at " + Math.round(fitted.scale * 100) + "% over " + shown.length + " items");`, { map_state: mapState() });
+    log("camera ok: fitted at " + Math.round(fitted.scale * 100) + "% over " + shown.length + " items");`, { map_state: mapState({ source: zonesFile(), user }) });
+};
+/** Real dragging with a saved camera: the plate, line and law diamond cross the origin together. */
+export const mapSignedDrag = (): Fixture => {
+  const parts = JSON.parse(mapFile).parts.filter((p: { id: string }) => ["core", "hook"].includes(p.id));
+  const state = mapState({
+    source: JSON.stringify({ parts, actors: [], links: [{ id: "flow", from: "core", to: "hook" }], laws: [{ id: "law", on: "flow", backing: "trust", text: "A signed connection." }] }),
+    user: { tiers: {}, positions: { core: at(50, 60), hook: at(-450, -100) }, view: { x: 850, y: 410, scale: 1.25 } },
+  });
+  return mapOpened(`
+    const state = ${JSON.stringify(state)};
+    const sent = window.fetch;
+    window.fetch = (url, init) => {
+      if (String(url).endsWith("/map_save_positions")) Object.assign(state.user.positions, JSON.parse(init.body).positions);
+      if (String(url).endsWith("/map_state")) return Promise.resolve({ ok: true, json: async () => state });
+      return sent(url, init);
+    };
+    const core = () => document.querySelector('#map .plate[data-id="core"]');
+    const node = core();
+    const before = node.getBoundingClientRect();
+    const canvas = document.querySelector("#map .map-canvas").getBoundingClientRect();
+    if (Math.abs((before.left + before.right) / 2 - canvas.left - 912.5) > 1) return log("snap:fail saved camera was lost on first draw");
+    await __snapDrag(node.querySelector(".plate-open"), -250, -200);
+    if (JSON.stringify(state.user.positions.core) !== "[-150,-100]") return log("snap:fail cross-origin drag saved " + JSON.stringify(state.user.positions.core));
+    window.dispatchEvent(new Event("focus"));
+    await wait(200);
+    if (core() === node) return log("snap:fail the saved layout was not reloaded");
+    const rect = (selector) => document.querySelector(selector).getBoundingClientRect();
+    const moved = core().getBoundingClientRect(), hook = rect('#map .plate[data-id="hook"]');
+    const link = rect('#map .link[data-link="flow"]'), mark = rect('#map .link-mark');
+    const y = (moved.top + moved.bottom) / 2, mid = (link.left + link.right) / 2;
+    if (Math.abs(link.right - moved.left) > 1 || Math.abs(link.left - hook.right) > 1 || Math.abs(link.top - y) > 1) log("snap:fail the signed link missed the plates");
+    if (Math.abs((mark.left + mark.right) / 2 - mid) > 1 || Math.abs((mark.top + mark.bottom) / 2 - y) > 1) log("snap:fail the law mark missed its link");
+    if (!document.elementFromPoint(mid, y)?.closest(".link-mark")) log("snap:fail the law mark outside the world origin could not be hit");
+    await __snapClick(core().querySelector(".plate-open"));
+    if (!document.querySelector('#map-sheet [data-part="core"]')) log("snap:fail the reloaded signed plate could not be opened");
+    log("signed drag ok");`, { map_state: state, realPointer: true, snapDone: "signed drag ok" });
+};
+
 /** The Map view with fog (#310): thin and thick fog on Core and interface parts, and the part sheet of a thick one open. */
 export const mapFog = () =>
   mapOpened(`
