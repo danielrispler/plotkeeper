@@ -59,7 +59,7 @@ if (framesFolder) {
 // what `element.click()` or a synthetic KeyboardEvent skips, such as pointer capture, Tab moving focus or Esc closing a popover, then
 // happens as in use. `events` are that method's params in order; it returns Chrome's replies in that order.
 function devtools(method, events) {
-  // A pending input fetch holds Chrome's virtual clock. Use a wall-clock deadline so the page can report the stalled event.
+  // A wall-clock deadline reports a missing acknowledgement even if Chrome's virtual clock stops.
   const deadline = AbortSignal.timeout(Math.min(15000, Math.max(1, Math.floor(chromeTimeout / 2))));
   return devtoolsCalls(events.map((event) => [method, event]), deadline);
 }
@@ -249,6 +249,27 @@ async function answerFrame(url, res) {
 }
 
 let lastInput = "";
+let inputId = 0;
+const pendingInputs = new Map();
+
+// Chrome may need its next frame to deliver a mouse move. Release the page's fetch while CDP is still awaiting its reply.
+async function answerInput(path, result, res) {
+  try {
+    const done = await Promise.race([result.then(() => true), new Promise(resolve => setTimeout(() => resolve(false), 100))]);
+    if (!done) {
+      pendingInputs.set(path, result);
+      res.statusCode = 202;
+      res.end(path);
+      return;
+    }
+    res.end("done");
+  } catch (why) {
+    res.statusCode = 500;
+    res.end(String(why));
+  }
+  pendingInputs.delete(path);
+}
+
 const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css" };
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, "http://x");
@@ -277,10 +298,12 @@ const server = createServer(async (req, res) => {
     return;
   }
   if (url.pathname === "/__snap/frame-start" || url.pathname === "/__snap/frame") return answerFrame(url, res);
+  const pending = pendingInputs.get(url.pathname);
+  if (pending) return answerInput(url.pathname, pending, res);
   const input = { "/__snap/click": realClick, "/__snap/dblclick": realDoubleClick, "/__snap/move": realMove, "/__snap/drag": realDrag, "/__snap/drag-start": realDragStart, "/__snap/drag-end": realDragEnd }[url.pathname];
   if (input || url.pathname === "/__snap/key") {
     lastInput = "awaiting " + req.url;
-    try {
+    const result = (async () => {
       if (input && !fixture.realPointer) throw new Error("the fixture has no realPointer");
       if (!input && !fixture.realKeys) throw new Error("the fixture has no realKeys");
       if (input) {
@@ -291,12 +314,8 @@ const server = createServer(async (req, res) => {
         await input({ ...coords, modifiers });
       } else await realKey(url.searchParams.get("key"));
       lastInput = "completed " + req.url;
-      res.end("done");
-    } catch (why) {
-      res.statusCode = 500;
-      res.end(String(why));
-    }
-    return;
+    })();
+    return answerInput(`/__snap/input/${++inputId}`, result, res);
   }
   try {
     const file = join(site, new URL(req.url, "http://x").pathname.replace(/^\/$/, "/index.html"));

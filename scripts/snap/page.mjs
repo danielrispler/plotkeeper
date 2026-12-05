@@ -26,7 +26,13 @@ export const stubSource = (fixture, { frames = false } = {}) => `(() => {
   // release at the node's middle (\`Input.dispatchMouseEvent\`), so pointer capture and the click's target are the browser's own.
   const serverFetch = window.fetch?.bind(window);
   const real = async (kind, query) => {
-    const reply = await serverFetch("/__snap/" + kind + "?" + new URLSearchParams(query));
+    let reply = await serverFetch("/__snap/" + kind + "?" + new URLSearchParams(query));
+    while (reply.status === 202) {
+      const status = await reply.text();
+      // A pending fetch holds virtual time. Leave a frame for Chrome to deliver the input before asking again.
+      await new Promise(done => setTimeout(done, 25));
+      reply = await serverFetch(status);
+    }
     if (!reply.ok) throw new Error("no real " + kind + ": " + (await reply.text()));
   };
   const middle = (node) => {
