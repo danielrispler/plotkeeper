@@ -324,7 +324,8 @@ test("a zone's sheet stands among the overlays as a part's does: it takes the le
   assert.deepEqual([sheet.sheetPlate(), frame().classList.contains("open")], [null, false], "closing it takes the frame's open mark too");
   // A part's sheet opened from it reveals the part, its first one too: the zone's sheet is the zone's, not its first part's. The map is
   // 1400 px wide, with the panel to 300 px and the sheet from 1000 px; srv closed sits inside that band, server once srv opens does not.
-  const { onCamera } = await import("../../dist/map.js");
+  const { onCamera, onPlate } = await import("../../dist/map.js");
+  onPlate(({ plate }) => Object.defineProperty(plate, "offsetWidth", { value: 264 }));
   let moves = 0;
   onCamera(() => moves++);
   const sizes = { "map-canvas": { left: 0, right: 1400, width: 1400 }, "map-panel": { left: 0, right: 300, width: 300 }, "map-sheet": { left: 1000, right: 1400, width: 400 } };
@@ -334,7 +335,7 @@ test("a zone's sheet stands among the overlays as a part's does: it takes the le
     return box ? { top: 0, bottom: 800, height: 800, ...box } : getBoundingClientRect.call(this);
   };
   Object.defineProperty(El.prototype, "clientWidth", { configurable: true, get() { return this.className === "map-canvas" ? 1400 : 0; } });
-  await showZones({});
+  await showZones({ view: { x: 0, y: 0, scale: 1 } });
   get("map-body").querySelector('.plate.zone[data-id="srv"]').listeners.click();
   assert.equal(moves, 0, "srv is in view");
   const server = get("map-sheet").querySelectorAll(".sheet-zone-part")[0].querySelector("button");

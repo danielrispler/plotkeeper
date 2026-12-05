@@ -392,7 +392,7 @@ const drawnSize = (current: Pick<MapView, "sizes" | "open" | "inside">, id: stri
 
 // Use the drawn nodes, so a deleted part's saved spot and the children of a closed zone cannot enlarge Fit.
 export function drawnBounds(current: MapView, ids?: ReadonlySet<string>) {
-  const nodes = current.slots.canvas.querySelectorAll<HTMLElement>(".map-world > [data-id]");
+  const nodes = current.slots.canvas.querySelectorAll<HTMLElement>(".plate, .zone-frame, .actor");
   const boxes = [...nodes].flatMap((node) => {
     const id = node.dataset.id;
     const at = id && own(current.positions, id);
@@ -1457,7 +1457,7 @@ const savedOpen = (current: MapView, zone: string) => current.state.user.open?.i
 // already so, or one only a playing brief holds open changes nothing.
 function setOpen(zone: string, opening: boolean) {
   const current = view;
-  if (!current || current.scrub || lit || !current.doc.zones.some((each) => each.id === zone) || current.open.has(zone) === opening) return;
+  if (!current || current.scrub || !current.doc.zones.some((each) => each.id === zone) || current.open.has(zone) === opening) return;
   if (!opening && !savedOpen(current, zone)) return;
   const user = current.state.user;
   user.open = opening ? [...new Set([...(user.open ?? []), zone])] : (user.open ?? []).filter((id) => id !== zone);
