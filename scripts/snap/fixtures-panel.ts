@@ -2190,8 +2190,8 @@ export const panelTimelineReadAll = (): Fixture =>
   panelTimeline(panelSession({ seen: 3, seen_at_selection: 3 }), `
       const said = () => panelNow().querySelector(".tl-said-text");
       const more = () => panelNow().querySelector(".tl-more");
-      // Read all comes once the reply arrived and was measured.
-      for (let i = 0; i < 20 && !more(); i++) await wait(50);
+      // Chrome can advance virtual timers before the frame that measures overflow. Hover the reply to drive a real input frame.
+      for (let i = 0; i < 20 && !more(); i++) await __snapMove(said() ?? panelNow());
       if (!said() || said().textContent.includes("---") || [...said().querySelectorAll("p")].some((p) => p.textContent.trim() === "…")) log("snap:fail the reply is not clean: " + said()?.textContent);
       if (!more()?.checkVisibility() || more().textContent !== "Read all") return log("snap:fail no Read all");
       if (said().scrollHeight <= said().clientHeight) log("snap:fail the reply is not cut");
@@ -2200,4 +2200,4 @@ export const panelTimelineReadAll = (): Fixture =>
       more().click();
       await wait(300);
       if (more()?.textContent !== "Show less" || more().getAttribute("aria-expanded") !== "true") log("snap:fail Read all did not open: " + more()?.textContent);
-      if (said().scrollHeight > said().clientHeight + 1) log("snap:fail the reply is still cut");`);
+      if (said().scrollHeight > said().clientHeight + 1) log("snap:fail the reply is still cut");`, { realPointer: true });
