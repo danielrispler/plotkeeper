@@ -735,6 +735,12 @@ test("dragging a part inside an open zone: the frame grows past its right and bo
     assert.deepEqual({ x: moved.spot.x - size.w / 2, y: moved.spot.y - size.h / 2 }, { x: 392, y: 324 }, `${edge}: the corner`);
     assert.deepEqual(openSpots(moved.spot, moved.inside).a.x - spot.x, 392, edge);
   }
+  // The leftmost child and the taller child impose different limits on a shared delta.
+  const children = { a: { x: 220, y: 150 }, b: { x: 510, y: 115 } };
+  const sizes = { b: { w: 300, h: 114 } };
+  const frame = frameSize(children, sizes);
+  const moved = arrangeInside({ x: frame.w / 2, y: frame.h / 2 }, children, "b", { x: 0, y: 0 }, sizes, ["a", "b"]);
+  assert.deepEqual(moved.inside, { a: { x: 160, y: 140 }, b: { x: 450, y: 105 } });
 });
 
 test("a zone's reserved rectangle follows the spots saved inside it", () => {

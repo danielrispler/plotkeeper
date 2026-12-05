@@ -542,9 +542,16 @@ export const mapDiffZones = (): Fixture => {
       off.textContent = ".map-world.briefing .plate, .map-world.briefing .actor { opacity: 1 !important; } " +
         ".map-world.briefing .plate.lit { box-shadow: inset 0 0 0 var(--hair) var(--plate-edge), var(--shadow) !important; } " +
         "#map-brief { display: none !important; } body.brief-open .map-panel > *, body.brief-open .map-side > * > * { opacity: 1 !important; }";
-      document.head.append(off);`, false, 300);
+      document.head.append(off);
+      const sent = window.fetch;
+      let writes = 0;
+      window.fetch = (url, init) => { if (String(url).includes("/map_save_")) writes++; return sent(url, init); };
+      const ghostButton = ghost.querySelector(".plate-open"), rect = ghostButton.getBoundingClientRect();
+      if (!ghost.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2))) return log("snap:fail the comparison ghost is out of reach");
+      await __snapDrag(ghostButton, 160, 0);
+      if (writes || document.querySelector("#map .layout-selected")) log("snap:fail dragging a comparison ghost wrote personal state");`, false, 300);
   return {
-    ...fixture,
+    ...fixture, realPointer: true,
     map_state: mapState({ source: JSON.stringify(today), user: { ...base.user, positions: { ...base.user.positions, surface: at(420, 900), io: at(440, 430) } }, ready: [{ number: 334, title: "The change", head: "b".repeat(40), brief: { stale: false, writing: false, chapters: ["The change"], quiet: false } }] }),
     pr_map_diff: { pr: 334, base: "a".repeat(40), head: "b".repeat(40), source: JSON.stringify(source), parts: { plugins: "edited", hook: "edited" }, zones: { engine: "edited", surface: "added", io: "removed" }, actors: {}, lines: [{ ends: ["agents", "plugins"], change: "added" }], laws: {} },
   };
@@ -1113,6 +1120,12 @@ export const mapScrubbed = (): Fixture => {
       document.querySelectorAll("#map-sheet .hist-row")[1].querySelector(".hist-commit").click();
       await wait(200);
       if (!document.getElementById("map-banner").textContent.includes("Viewing")) return log("snap:fail could not scrub again");
+      const pastPlate = document.querySelector("#map .plate[data-id=core] .plate-open");
+      const sent = window.fetch;
+      let writes = 0;
+      window.fetch = (url, init) => { if (String(url).includes("/map_save_")) writes++; return sent(url, init); };
+      await __snapDrag(pastPlate, 160, 0);
+      if (writes || document.querySelector("#map .layout-selected")) log("snap:fail dragging the historical map wrote personal state");
       log("scrubbed ok");`, {
     map_state: mapState({ ci: brokenCi, fog: { shell: "thick", core: "thin" } }),
     map_place: busyPlace(),
@@ -1122,7 +1135,7 @@ export const mapScrubbed = (): Fixture => {
     storage: { "map-sheet-folds": JSON.stringify(["history"]) },
     map_commit: { commit: "2".repeat(40), short: "2222222", label: "#150 Plates and links", url: "https://github.com/danielrispler/plotkeeper/commit/" + "2".repeat(40), files: [{ path: "src-tauri/src/map.rs", diff: "@@ -1,2 +1,2 @@\n-one\n+two" }, { path: "ui/map.ts", diff: "@@ -1 +1,2 @@\n+three" }] },
   });
-  return { ...f, sessions: busySessions(), selected: { session: busySessions()[6], agent: null } };
+  return { ...f, realPointer: true, snapDone: "scrubbed ok", sessions: busySessions(), selected: { session: busySessions()[6], agent: null } };
 };
 
 /** The map's read fails (spec #1035, "Errors and loading"): "The map could not be read." with Try again in the map's place, never "Reading the map…". */
@@ -2444,16 +2457,21 @@ export const mapSwitchSavesViews = (): Fixture =>
   switching(`
       const zoom = () => document.querySelector("#map .map-canvas").dispatchEvent(new WheelEvent("wheel", { deltaY: -100, ctrlKey: true, clientX: 700, clientY: 400, bubbles: true, cancelable: true }));
       const camera = () => document.querySelector("#map .map-world").style.transform;
+      const hook = () => document.querySelector('#map .plate[data-id="hook"]');
+      await __snapClick(hook().querySelector(".plate-open"), { metaKey: true });
+      if (!hook().classList.contains("layout-selected")) return log("snap:fail Hook was not selected before switching");
       zoom();
       const mine = camera();
-      await open("/w/falinks");
+      await __snapClick(document.querySelector('#groups .project-head[data-project="/w/falinks"] .project-toggle')); await wait(150);
+      if (document.getElementById("bar-project").textContent !== "falinks" || hook().classList.contains("layout-selected")) return log("snap:fail project switch kept the other selection");
       if (camera() === mine) log("snap:fail falinks inherited the other project's zoom");
       zoom();
       await open("/w/plotkeeper");
       if (camera() !== mine) log("snap:fail returning before the delayed save lost the zoom");
+      if (hook().classList.contains("layout-selected")) log("snap:fail returning restored an obsolete selection");
       await wait(700);
       const saved = calls.filter(([command]) => command === "map_save_view").map(([, args]) => args.project).sort().join();
-      if (saved !== "/w/falinks,/w/plotkeeper") log("snap:fail the views saved were of " + JSON.stringify(saved));`);
+      if (saved !== "/w/falinks,/w/plotkeeper") log("snap:fail the views saved were of " + JSON.stringify(saved));`, { realPointer: true, platform: "mac" });
 /**
  * A badge list open from the keyboard when another project shows (#1045): the list closes, and the keyboard is left alone, never put on
  * the new map's plate of the same id.
@@ -2492,7 +2510,7 @@ export const mapBriefSwitch = (): Fixture =>
       if (camera() === mine) log("snap:fail the brief did not borrow a camera");
       const core = document.querySelector('#map .plate[data-id="core"] .plate-open');
       await __snapDrag(core, 40, 30);
-      if (calls.some(([cmd]) => cmd === "map_save_positions")) log("snap:fail dragging in a brief wrote a live position");
+      if (calls.some(([cmd]) => cmd === "map_save_positions" || cmd === "map_save_layout")) log("snap:fail dragging in a brief wrote a live position");
       document.dispatchEvent(new KeyboardEvent("keydown", { code: "Escape", key: "Escape", bubbles: true }));
       await wait(100);
       if (camera() !== mine) log("snap:fail closing the brief lost the fitted camera");
@@ -2709,7 +2727,7 @@ export const mapSignedDrag = (): Fixture => {
     const state = ${JSON.stringify(state)};
     const sent = window.fetch;
     window.fetch = (url, init) => {
-      if (String(url).endsWith("/map_save_positions")) Object.assign(state.user.positions, JSON.parse(init.body).positions);
+      if (String(url).endsWith("/map_save_layout")) Object.assign(state.user.positions, JSON.parse(init.body).layout.positions);
       if (String(url).endsWith("/map_state")) return Promise.resolve({ ok: true, json: async () => state });
       return sent(url, init);
     };
@@ -2733,6 +2751,106 @@ export const mapSignedDrag = (): Fixture => {
     await __snapClick(core().querySelector(".plate-open"));
     if (!document.querySelector('#map-sheet [data-part="core"]')) log("snap:fail the reloaded signed plate could not be opened");
     log("signed drag ok");`, { map_state: state, realPointer: true, snapDone: "signed drag ok" });
+};
+
+/** The same scoped selection gestures with the shortcuts of each platform. */
+export const mapSelection = (platform: "mac" | "linux"): Fixture => {
+  const file = JSON.parse(zonesFile());
+  const state = mapState({
+    source: JSON.stringify({ ...file, parts: file.parts.filter((p: { id: string }) => ["core", "understanding", "hook"].includes(p.id)),
+      zones: file.zones.slice(0, 1), actors: [{ id: "person", name: "Person" }], links: [], laws: [] }),
+    user: { tiers: {}, positions: { engine: at(650, 300), hook: at(650, 540), person: at(1050, 540) }, open: ["engine"], view: { x: 0, y: 0, scale: 1 } },
+  });
+  return mapOpened(`
+    const node = (id) => document.querySelector('#map .map-world > [data-id="' + id + '"]');
+    const button = (id) => node(id).querySelector(".plate-open") ?? node(id);
+    const selected = () => [...document.querySelectorAll("#map .layout-selected")].map(n => n.dataset.id).sort().join();
+    const modifier = ${JSON.stringify(platform === "mac" ? { metaKey: true } : { ctrlKey: true })};
+    const all = () => __snapKey(${JSON.stringify(platform === "mac" ? "Cmd+A" : "Ctrl+A")});
+    await __snapClick(button("hook"), modifier);
+    if (selected() !== "hook" || document.querySelector("#map-sheet .sheet")) return log("snap:fail modified click should select Hook without opening its sheet: " + selected());
+    await __snapClick(button("engine"), modifier);
+    if (selected() !== "engine,hook") return log("snap:fail adding the zone selected " + selected());
+    await __snapClick(button("engine"), modifier);
+    if (selected() !== "hook") return log("snap:fail toggling the zone selected " + selected());
+    await __snapClick(button("core"), modifier);
+    if (selected() !== "core") return log("snap:fail switching into the zone selected " + selected());
+    button("core").focus();
+    await all();
+    if (selected() !== "core,understanding") return log("snap:fail Select All in the zone selected " + selected());
+    const canvas = () => document.querySelector("#map .map-canvas");
+    canvas().focus();
+    await all();
+    if (selected() !== "engine,hook,person") return log("snap:fail Select All on the canvas selected " + selected());
+    const field = document.createElement("input");
+    field.value = "a text field"; canvas().append(field); field.focus();
+    let fieldOwned;
+    window.addEventListener("keydown", e => { fieldOwned = !e.defaultPrevented; }, { once: true });
+    await all(); field.remove();
+    if (!fieldOwned || selected() !== "engine,hook,person") return log("snap:fail a field lost its Select All");
+    const rect = (id) => node(id).getBoundingClientRect();
+    // Input coordinates are in screen pixels; start just outside an edge to test rectangle intersection.
+    const point = (x, y) => ({ getBoundingClientRect: () => ({ left: x, top: y, width: 0, height: 0 }) });
+    const from = (id, x, y) => point(rect(id).left + x, rect(id).top + y);
+    const camera = () => canvas().firstElementChild.style.transform;
+    const before = camera();
+    await __snapDrag(from("engine", -18, -15), 35, 30, { shiftKey: true });
+    if (selected() !== "engine" || before !== camera()) return log("snap:fail top-level box selected " + selected() + " or moved the camera");
+    const core = rect("core");
+    await __snapDrag(from("core", -12, core.height - 4), 24, -10, { shiftKey: true });
+    if (selected() !== "core") return log("snap:fail box inside Engine selected " + selected());
+    await __snapDrag(from("engine", -60, -60), 20, 10, { shiftKey: true });
+    if (selected()) return log("snap:fail an empty box kept " + selected());
+    await __snapDrag(from("engine", -60, -60), 30, 12);
+    if (camera() === before) return log("snap:fail ordinary background drag did not pan");
+    const stored = ${JSON.stringify(state)}, batches = [], writes = [];
+    const sent = window.fetch;
+    window.fetch = (url, init) => {
+      const name = String(url).split("/").pop();
+      if (["map_save_positions", "map_save_inside", "map_save_layout"].includes(name)) writes.push(name);
+      if (name === "map_save_layout") {
+        const { layout } = JSON.parse(init.body); batches.push(layout);
+        Object.assign(stored.user.positions, layout.positions);
+        for (const [zone, spots] of Object.entries(layout.inside ?? {})) Object.assign((stored.user.inside ??= {})[zone] ??= {}, spots);
+      }
+      if (name === "map_state") return Promise.resolve({ ok: true, json: async () => stored });
+      return sent(url, init);
+    };
+    const xy = (id) => [parseFloat(node(id).style.left), parseFloat(node(id).style.top)];
+    const at = (id, x, y) => String(xy(id)) === [x, y].join();
+    const [cx, cy] = xy("core");
+    await __snapClick(button("hook"), modifier);
+    await __snapClick(button("engine"), modifier);
+    await __snapDrag(button("hook"), -34, 18);
+    if (!at("engine", 616, 318) || !at("hook", 616, 558) || !at("core", cx - 34, cy + 18) || !at("person", 1050, 540)) return log("snap:fail dragging Hook did not translate the selected zone with its children");
+    if (writes.join() !== "map_save_layout" || Object.keys(batches[0].positions).sort().join() !== "engine,hook") return log("snap:fail group drag writes: " + writes);
+    await __snapDrag(node("person"), 20, -10);
+    if (!at("person", 1070, 530) || !at("hook", 616, 558) || Object.keys(batches[1]?.positions ?? {}).join() !== "person") return log("snap:fail unselected actor did not move alone");
+    button("core").focus(); await all();
+    const u = xy("understanding");
+    await __snapDrag(button("understanding"), 56, 30);
+    if (!at("core", cx + 22, cy + 48) || !at("understanding", u[0] + 56, u[1] + 30) || !at("engine", 644, 333)) return log("snap:fail selected children did not translate and grow their frame");
+    const batch = batches[2];
+    if (batch?.positions?.engine?.join() !== "644,333" || Object.keys(batch.inside?.engine ?? {}).sort().join() !== "core,understanding" || writes.length !== 3) return log("snap:fail incomplete nested batch: " + JSON.stringify(batch));
+    const saved = ["engine", "hook", "person", "core", "understanding"].map(xy).join();
+    const old = node("hook");
+    await __snapDrag(button("core"), 50, 30, async () => {
+      window.dispatchEvent(new Event("focus")); await wait(200);
+    });
+    if (node("hook") === old || ["engine", "hook", "person", "core", "understanding"].map(xy).join() !== saved || batches.length !== 3) return log("snap:fail a redraw during a drag lost or committed its preview");
+    await __snapDrag(button("core"), 50, 30, async () => {
+      const captured = node("core");
+      captured.releasePointerCapture(1);
+    });
+    if (["engine", "hook", "person", "core", "understanding"].map(xy).join() !== saved || batches.length !== 3) return log("snap:fail losing pointer capture saved a partial drag");
+    stored.commit = "e".repeat(40);
+    canvas().focus(); window.dispatchEvent(new Event("focus")); await wait(200);
+    if (document.activeElement !== canvas()) return log("snap:fail redraw lost canvas focus for Select All");
+    await __snapClick(node("engine").querySelector(".zone-toggle")); await wait(250);
+    if (selected() || node("core")) return log("snap:fail folding kept an inaccessible selection");
+    await __snapClick(button("hook"));
+    if (!document.querySelector('#map-sheet [data-part="hook"]')) return log("snap:fail ordinary click lost Hook's sheet");
+    log("selection ok");`, { map_state: state, platform, realPointer: true, realKeys: true, budget: 9000, snapDone: "selection ok" });
 };
 
 /** Resizing an open zone's first child at 125%, reloading the same layout, then reading a brief over it. */

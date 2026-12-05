@@ -25,10 +25,11 @@
 // - The camera (#383): the map area pans and zooms the world rather than scrolling it. Daniel's view is saved per project (`map_save_view`);
 //   a PR brief borrows the camera with `lendCamera` and `giveCameraBack` shows Daniel's view again (`cameraRig` in `map-camera.ts`).
 
+import { primary } from "./keys.js";
 import { logStop, reviewNode, reviewOf } from "./stop-rules.js";
 import { availability, confirmed, element, failure, hint, invoke, isUnavailable, keyed, listen, mark, messageOf, newest, pageStore, patch, pressable, statusLine, svg, text } from "./dom.js";
 import { cameraRig, type CameraRig, fitCamera, panTo, revealPan, zoomAt } from "./map-camera.js";
-import { type Box, brokenParts, clickSlop, brokenText, counted, draftPrompt, dragMove, dragStart, effectiveTier, escapeMap, type Drag, arrangeInside, resizeInside, drawnAs, flights, focusLines, frameSize, insideSpots, openAt, openSpots, own, put, type Law, type Layer, type LayerName, type MapDoc, type MapLink, addressedSession, askedAddress, type Asked, startProject, switchProject, wasRemoved, parseMap, type Part, type Point, placement, plateTitle, type Size, type Sizes, actorSize, sizeOf, lineTag, markPoints, readingOrder, rimPoint, rolledLines, type Scrub, tagWord, type Tier, type Zone, zoneOf, type BriefNeeds, briefZones } from "./map-model.js";
+import { type Box, brokenParts, clickSlop, brokenText, counted, draftPrompt, dragMove, dragStart, effectiveTier, escapeMap, arrangeInside, resizeInside, drawnAs, flights, focusLines, frameSize, insideSpots, openAt, own, put, type Law, type Layer, type LayerName, type MapDoc, type MapLink, addressedSession, askedAddress, type Asked, startProject, switchProject, wasRemoved, parseMap, type Part, type Point, placement, plateTitle, type Size, type Sizes, actorSize, sizeOf, lineTag, markPoints, readingOrder, rimPoint, rolledLines, type Scrub, tagWord, type Tier, type Zone, zoneOf, type BriefNeeds, briefZones } from "./map-model.js";
 import { copyButton } from "./copy-button.js";
 import { askKeep, drawKeep, startKeep } from "./map-keep.js";
 import { type DraftField, type DraftPlace, drawDraft, openingWords, replaceAsked } from "./map-draft.js";
@@ -133,6 +134,9 @@ let diff: MapDiff | null = null;
 let lit: BriefNeeds | null = null;
 // The plate pointed at (spec #834, "Focus"), whose own links are drawn exactly: kept across draws, so a draw under a still pointer keeps them.
 let hovered: string | null = null;
+// Selection lasts across redraws of one project. An undefined scope is the top level.
+let selectionScope: string | undefined;
+let selection = new Set<string>();
 // The free scan of `project` while it has no map (#760): asked once per `openMap`, "asking" until it answers, null when it failed. Its
 // skeleton is the one the person edited (#761), each edit's answer replacing it; `note` is why the last edit did not apply, and `edits`
 // chains the edits, so each is sent with the skeleton the one before it left. Draft the map (#763) starts the drafting run (#762) from
@@ -267,6 +271,7 @@ export function openMap(path: string | null) {
   if (path !== project) {
     // A PR brief and the pre-flight belong to the project they opened on; the next may have no map to draw, so they close here, not by a draw.
     switchProject(layers);
+    selection.clear();
     [scrub, rig, revealed, diff, lit, hovered] = [null, null, null, null, null, null];
     // The ended line goes with a move from a shown project to another, not with the load's first project, which the saved list can
     // open after the address's session was read.
@@ -1101,7 +1106,7 @@ function placeAll(state: MapState, doc: LoadedMap, past: Scrub | null, shown: Ma
 
 // A part's plate: its tier and fog, its laws' marks and a broken law's, and its button. A past commit's parts get no fog or broken-law
 // mark.
-function plateNode(part: Part, current: MapView, links: SVGElement, nested?: Nested): HTMLElement {
+function plateNode(part: Part, current: MapView, links: SVGElement): HTMLElement {
   const { state, doc } = current;
   const tier = effectiveTier(part, state.user.tiers);
   // Fog under Daniel's effective tier, as the server worked it out (`fog.rs`); a part not listed is clear. Timeline mode shows none.
@@ -1137,7 +1142,7 @@ function plateNode(part: Part, current: MapView, links: SVGElement, nested?: Nes
   hint(open, plateTitle(part));
   const context: PlateContext = { view: current, part, tier, plate, fog, marks, chips };
   plateHooks.forEach((hook) => hook(context));
-  grab(plate, part.id, current, links, () => clickHooks.forEach((hook) => hook(context)), plate, undefined, nested);
+  plate.addEventListener("click", () => clickHooks.forEach((hook) => hook(context)));
   widthHandle(plate, part, current, links);
   pointable(plate, part.id, current, links);
   return plate;
@@ -1169,7 +1174,7 @@ function zoneNode(zone: Zone, current: MapView, links: SVGElement): HTMLElement 
   plate.append(fog, open, ...(current.scrub || tag === "removed" ? [] : [zoneToggle(zone, true)]), marks, chips);
   const context: ZoneContext = { view: current, zone, parts, plate, fog, marks, chips };
   zoneHooks.forEach((hook) => hook(context));
-  grab(plate, zone.id, current, links, () => zoneClickHooks.forEach((hook) => hook({ view: current, zone, parts, plate, open: false })));
+  plate.addEventListener("click", () => zoneClickHooks.forEach((hook) => hook({ view: current, zone, parts, plate, open: false })));
   widthHandle(plate, zone, current, links);
   pointable(plate, zone.id, current, links);
   return plate;
@@ -1249,7 +1254,7 @@ function widthHandle(plate: HTMLElement, item: Part | Zone, current: MapView, li
   };
   let drag: { from: ReturnType<typeof resizeStart>; x: number; scale: number; pointer: number } | null = null;
   handle.addEventListener("pointerdown", (event) => {
-    if (event.button !== 0 || current.slots.canvas.classList.contains("resizing") || rig?.lent()) return;
+    if (event.button !== 0 || current.slots.canvas.matches(".resizing, .moving") || rig?.lent()) return;
     current.slots.canvas.classList.add("resizing");
     drag = { from: resizeStart(current, id, zone), x: event.clientX, scale: rig?.shown().scale ?? 1, pointer: event.pointerId };
     handle.setPointerCapture(event.pointerId);
@@ -1271,7 +1276,7 @@ function widthHandle(plate: HTMLElement, item: Part | Zone, current: MapView, li
     drag = null;
   });
   handle.addEventListener("keydown", (event) => {
-    if (rig?.lent() || current.slots.canvas.classList.contains("resizing") || !["ArrowLeft", "ArrowRight"].includes(event.key)) return;
+    if (rig?.lent() || current.slots.canvas.matches(".resizing, .moving") || !["ArrowLeft", "ArrowRight"].includes(event.key)) return;
     event.preventDefault();
     event.stopPropagation();
     const from = resizeStart(current, id, zone);
@@ -1308,8 +1313,8 @@ function zoneToggle(zone: Zone, opening: boolean): HTMLElement {
 
 // A zone's open frame (ticket #840), centred on the zone's spot in the space it keeps: its header, the zone's sheet button and its −; its
 // parts are plates of their own, drawn after it. A press on the header that is not a drag runs `onZoneClick`'s hooks, and a drag of it
-// moves the zone's spot, `follow` moving the parts with it. The frame carries none of a closed zone's marks: its parts carry their own.
-function frameNode(zone: Zone, current: MapView, links: SVGElement, follow: (to: Point) => void): HTMLElement {
+// moves the zone with its parts. The frame carries none of a closed zone's marks: its parts carry their own.
+function frameNode(zone: Zone, current: MapView, links: SVGElement): HTMLElement {
   const parts = zoneParts(current, zone.id);
   const tag = own(current.diff?.zones, zone.id);
   const frame = text("div", "", `zone-frame${tag ? ` d-${tag}` : ""}`);
@@ -1322,34 +1327,9 @@ function frameNode(zone: Zone, current: MapView, links: SVGElement, follow: (to:
   // A zone only a playing brief holds open has no −: the brief gives the open set back when it closes.
   head.append(sheetButton(zone, parts.length, tag), ...(savedOpen(current, zone.id) ? [zoneToggle(zone, false)] : []));
   frame.append(head);
-  grab(head, zone.id, current, links, () => zoneClickHooks.forEach((hook) => hook({ view: current, zone, parts, plate: frame, open: true })), frame, follow);
+  head.addEventListener("click", () => zoneClickHooks.forEach((hook) => hook({ view: current, zone, parts, plate: frame, open: true })));
   pointable(head, zone.id, current, links);
   return frame;
-}
-
-// A part of the open zone `zone` dragged inside its frame (ticket #841): the frame grows past its right and bottom edges, and the zone's spot
-// moves with it so the frame's corner stays still. The part's spot inside it and the zone's spot are saved when it is let go.
-function arrangement(current: MapView, zone: string, part: string, follow: (to: Point) => void): Nested {
-  return {
-    move(to) {
-      const spot = current.positions[zone];
-      if (!spot) return;
-      const moved = arrangeInside(spot, current.inside[zone] ?? {}, part, to, current.sizes);
-      put(current.inside, zone, moved.inside);
-      put(current.positions, zone, moved.spot);
-      openAt(current.positions, [zone], current.inside, current.sizes);
-      sizeFrame(current, zone, moved.spot);
-      follow(moved.spot);
-    },
-    save() {
-      const [spot, at] = [current.positions[zone], current.inside[zone]?.[part]];
-      if (current.scrub || !spot || !at) return;
-      current.state.user.positions = { ...current.state.user.positions, [zone]: [spot.x, spot.y] };
-      invoke("map_save_positions", { project: current.project, positions: { [zone]: [spot.x, spot.y] } }).catch(unsaved("map_save_positions", "The new position of the zone was not saved."));
-      current.state.user.inside = { ...current.state.user.inside, [zone]: { ...own(current.state.user.inside, zone), [part]: [at.x, at.y] } };
-      invoke("map_save_inside", { project: current.project, inside: { [zone]: { [part]: [at.x, at.y] } } }).catch(unsaved("map_save_inside", "The part's new place in its zone was not saved."));
-    },
-  };
 }
 
 // The plates and labels of `current`, by id, each at its spot: the parts outside a zone and the zones, closed or open, in reading order, so
@@ -1370,16 +1350,11 @@ function drawnNodes(current: MapView, links: SVGElement): Map<string, HTMLElemen
     else if (zone && current.open.has(id)) {
       // An open zone's parts follow its header, in their own reading order.
       const inner = new Map(zoneParts(current, id).map((each) => [each.id, each]));
-      const follow = (to: Point) => {
-        const spots = openSpots(to, current.inside[id] ?? {}, current.sizes);
-        for (const [each, plate] of plates) if (spots[each]) place(plate, spots[each]);
-      };
-      const arranging = (part: string) => arrangement(current, id, part, follow);
       const plates = readingOrder(Object.fromEntries([...inner.keys()].flatMap((each) => (positions[each] ? [[each, positions[each]]] : []))), current.sizes).flatMap((each) => {
         const held = inner.get(each);
-        return held ? [[each, plateNode(held, current, links, arranging(each))] as const] : [];
+        return held ? [[each, plateNode(held, current, links)] as const] : [];
       });
-      const frame = frameNode(zone, current, links, follow);
+      const frame = frameNode(zone, current, links);
       nodes.set(id, frame);
       for (const [each, plate] of plates) nodes.set(each, plate);
     } else if (zone) nodes.set(id, zoneNode(zone, current, links));
@@ -1388,7 +1363,7 @@ function drawnNodes(current: MapView, links: SVGElement): Map<string, HTMLElemen
     const actorTag = shown?.actors[actor.id];
     const label = text("div", actor.name, `actor${actorTag ? ` d-${actorTag}` : ""}`);
     Object.assign(label.dataset, { id: actor.id, mark: `actor:${actor.id}` }); // the mark a Ratify row lights (#643)
-    grab(label, actor.id, current, links, () => {});
+    label.tabIndex = -1;
     nodes.set(actor.id, label);
   }
   for (const [id, node] of nodes) {
@@ -1413,11 +1388,14 @@ function drawMap(body: HTMLElement, state: MapState, doc: LoadedMap, past: Scrub
   const current: MapView = { project: state.project, state, doc, positions, sizes, scrub: past, timeline, diff: shown, zoneOf: of, open, inside, exact: new Set(needs.exact), slots };
 
   const nodes = drawnNodes(current, links);
+  selectionKeys(current, nodes);
   world.append(...nodes.values());
   canvas.append(world);
+  const onCanvas = document.activeElement === view?.slots.canvas;
   const onHandle = document.activeElement?.matches(".plate-resize");
   const { kept, onBadge } = focusedPart(body);
   body.replaceChildren(canvas);
+  if (onCanvas) canvas.focus({ preventScroll: true });
   if (kept) nodes.get(kept)?.querySelector<HTMLElement>(onHandle ? ".plate-resize" : ".plate-open")?.focus({ preventScroll: true });
   drawLinks(links, current);
   // A fold a playing brief still holds open flies nothing: the frame folds when the brief closes.
@@ -1440,7 +1418,8 @@ function drawMap(body: HTMLElement, state: MapState, doc: LoadedMap, past: Scrub
     }
   }
   applyCamera(false);
-  pan(canvas);
+  grab(current, nodes, links);
+  pan(current, nodes);
   drawHooks.forEach((hook) => hook(current));
   if (kept && onBadge) keepBadgeFocus(nodes.get(kept));
   syncSide(slots);
@@ -1469,31 +1448,50 @@ function keepBadgeFocus(plate: HTMLElement | undefined) {
 // The map area's own input: a drag of the empty background pans Daniel's view, and a wheel, a two-finger scroll or a pinch (a wheel
 // with Ctrl held, as Chrome reports it) zooms around the pointer and never scrolls the page.
 // A press that never moved past `clickSlop` before its release is a click on the empty map: it closes the part's sheet and its drawer (#445).
-function pan(canvas: HTMLElement) {
+function pan(current: MapView, nodes: Map<string, HTMLElement>) {
+  const canvas = current.slots.canvas;
   canvas.addEventListener("pointerdown", (event) => {
-    if (event.button !== 0 || !rig || rig.lent() || (event.target as Element).closest(".plate, .actor, .zone-head")) return;
+    if (event.button !== 0 || !event.isPrimary || canvas.matches(".resizing, .moving") || !rig || rig.lent() || (event.target as Element).closest(".plate, .actor, .zone-head")) return;
     const [start, from] = [rig.user(), { x: event.clientX, y: event.clientY }];
+    const boxing = event.shiftKey && !current.scrub && !lit && !current.diff;
+    const box = boxing ? text("div", "", "map-selection-box") : null;
+    const scope = (event.target as Element).closest<HTMLElement>(".zone-frame")?.dataset.id;
+    const canvasRect = canvas.getBoundingClientRect();
+    const bounds = (at: PointerEvent) => ({
+      left: Math.min(from.x, at.clientX), right: Math.max(from.x, at.clientX),
+      top: Math.min(from.y, at.clientY), bottom: Math.max(from.y, at.clientY),
+    });
+    if (box) canvas.append(box);
     let far = 0;
-    canvas.setPointerCapture(event.pointerId);
-    canvas.classList.add("panning");
-    const move = (moved: PointerEvent) => {
+    canvas.classList.toggle("panning", !box);
+    captureGesture(canvas, event.pointerId, (moved) => {
+      if (box) {
+        const r = bounds(moved);
+        Object.assign(box.style, { left: `${r.left - canvasRect.left}px`, top: `${r.top - canvasRect.top}px`, width: `${r.right - r.left}px`, height: `${r.bottom - r.top}px` });
+        return;
+      }
       far = Math.max(far, Math.hypot(moved.clientX - from.x, moved.clientY - from.y));
       moveCamera(panTo(start, from, { x: moved.clientX, y: moved.clientY }), false);
-    };
-    const end = (ended: PointerEvent) => {
+    }, (ended) => {
       canvas.classList.remove("panning");
-      canvas.removeEventListener("pointermove", move);
-      canvas.removeEventListener("pointerup", end);
-      canvas.removeEventListener("pointercancel", end);
-      if (ended.type !== "pointerup" || Math.max(far, Math.hypot(ended.clientX - from.x, ended.clientY - from.y)) > clickSlop) return;
+      box?.remove();
+      if (ended.type !== "pointerup" || current !== view) return;
+      if (box) {
+        const r = bounds(ended);
+        const hit = [...nodes].filter(([id, node]) => {
+          if (own(current.zoneOf, id) !== scope) return false;
+          const b = node.getBoundingClientRect();
+          return b.left <= r.right && b.right >= r.left && b.top <= r.bottom && b.bottom >= r.top;
+        });
+        selectLayout(nodes, scope, hit.map(([id]) => id));
+        return;
+      }
+      if (Math.max(far, Math.hypot(ended.clientX - from.x, ended.clientY - from.y)) > clickSlop) return;
       for (const name of ["drawer", "sheet"] as const) {
         const layer = layers[name];
         if (layer?.open()) layer.close();
       }
-    };
-    canvas.addEventListener("pointermove", move);
-    canvas.addEventListener("pointerup", end);
-    canvas.addEventListener("pointercancel", end);
+    });
   });
   canvas.addEventListener("wheel", (event) => {
     event.preventDefault();
@@ -1508,64 +1506,144 @@ function pan(canvas: HTMLElement) {
   }, { passive: false });
 }
 
-/** A part of an open zone being dragged inside its frame (ticket #841): `move` to a world centre, `save` once let go. */
-type Nested = { move: (to: Point) => void; save: () => void };
+function selectionKeys(current: MapView, nodes: Map<string, HTMLElement>) {
+  const canvas = current.slots.canvas;
+  if (current.scrub || lit || current.diff) selection.clear();
+  for (const id of selection) if (!nodes.has(id) || own(current.zoneOf, id) !== selectionScope) selection.delete(id);
+  selectLayout(nodes, selectionScope, selection);
+  canvas.tabIndex = 0;
+  canvas.setAttribute("aria-label", "Map canvas");
+  canvas.setAttribute("role", "region");
+  canvas.addEventListener("keydown", (event) => {
+    if (!primary(event) || event.key.toLowerCase() !== "a" || event.altKey || event.shiftKey || current.scrub || lit || current.diff || rig?.lent()) return;
+    const target = event.target as HTMLElement;
+    if (target !== canvas && !target.matches(".plate-open, .actor")) return;
+    event.preventDefault();
+    const id = target.closest<HTMLElement>("[data-id]")?.dataset.id;
+    const scope = id === undefined ? undefined : own(current.zoneOf, id);
+    selectLayout(nodes, scope, [...nodes.keys()].filter((each) => own(current.zoneOf, each) === scope));
+  });
+}
 
-// A press on a plate or label, which becomes a drag only past the threshold: a plate then follows the pointer and its place is
-// saved when it is let go; a press that never moved is a click, which `click` handles, and one that did swallows its click. A press on
-// an open zone's header moves its frame, `moved`, and `follow` moves the parts in it; a closed zone's parts are drawn in its place.
-function grab(node: HTMLElement, id: string, current: MapView, links: Element, click: () => void, moved: HTMLElement = node, follow?: (to: Point) => void, nested?: Nested) {
-  let drag: Drag | null = null;
-  let swallow = false;
-  // The drag runs on the screen, so its threshold is in screen pixels whatever the zoom; the plate's place is that over the scale.
-  let scale = 1;
-  node.addEventListener("pointerdown", (event) => {
-    // A press on a control on the plate, such as a session badge, is the control's: capturing it here would give its click to the plate.
-    // The part's own open button is the plate's, so a press on its text still drags (#460). A part in an open zone drags only inside
-    // its frame, `nested`; one in a closed zone has no plate.
-    if (event.button !== 0 || current.slots.canvas.classList.contains("resizing") || current.scrub || lit || rig?.lent() || (id in current.zoneOf && !nested) || (event.target as Element).closest("button:not(.plate-open)")) return;
-    scale = rig?.shown().scale ?? 1;
-    const at = current.positions[id];
-    if (!at) return;
-    drag = dragStart(id, { x: event.clientX, y: event.clientY }, { x: at.x * scale, y: at.y * scale });
-    node.setPointerCapture(event.pointerId);
-  });
-  node.addEventListener("pointermove", (event) => {
-    if (!drag || !node.hasPointerCapture(event.pointerId)) return;
-    const step = dragMove(drag, { x: event.clientX, y: event.clientY });
-    drag = step.drag;
-    if (!step.to) return;
-    const to = { x: step.to.x / scale, y: step.to.y / scale };
-    if (nested) nested.move(to);
-    else {
-      put(current.positions, id, to);
-      // A zone's parts follow it: in its frame when it is open, else in its place.
-      if (current.open.has(id)) openAt(current.positions, [id], current.inside, current.sizes);
-      else for (const [part, zone] of Object.entries(current.zoneOf)) if (zone === id) put(current.positions, part, to);
-      place(moved, to);
-      follow?.(to);
-    }
-    moved.classList.add("dragging");
-    drawLinks(links, current);
-  });
-  const end = () => {
-    const done = drag;
-    drag = null;
-    moved.classList.remove("dragging");
-    if (!done?.moved) return;
-    swallow = true;
-    if (current.scrub) return;
-    if (nested) return nested.save();
-    const at = current.positions[id];
-    if (!at) return;
-    current.state.user.positions = { ...current.state.user.positions, [id]: [at.x, at.y] };
-    invoke("map_save_positions", { project: current.project, positions: { [id]: [at.x, at.y] } }).catch(unsaved("map_save_positions", `The new position of the ${current.doc.zones.some((zone) => zone.id === id) ? "zone" : "part"} was not saved.`));
+function selectLayout(nodes: Map<string, HTMLElement>, scope: string | undefined, ids: Iterable<string>) {
+  selectionScope = scope;
+  selection = new Set(ids);
+  for (const [id, node] of nodes) {
+    const selected = selection.has(id);
+    if (node.classList.contains("layout-selected") === selected) continue;
+    node.classList.toggle("layout-selected", selected);
+    if (selected) node.append(text("span", "", "layout-selection-ring"));
+    else node.querySelector(".layout-selection-ring")?.remove();
+    const control = node.querySelector(".plate-open") ?? node;
+    if (selected) control.setAttribute("aria-description", "Selected for moving");
+    else control.removeAttribute("aria-description");
+  }
+}
+
+function captureGesture(node: HTMLElement, pointer: number, move: (event: PointerEvent) => void, end: (event: PointerEvent) => void) {
+  const listeners = new AbortController();
+  const options = { signal: listeners.signal };
+  node.setPointerCapture(pointer);
+  node.addEventListener("pointermove", (e) => { if (e.pointerId === pointer) move(e); }, options);
+  const finish = (e: PointerEvent) => {
+    if (e.pointerId !== pointer) return;
+    listeners.abort();
+    end(e);
   };
-  node.addEventListener("pointerup", end);
-  node.addEventListener("pointercancel", end);
-  node.addEventListener("click", () => {
-    if (swallow) swallow = false;
-    else click();
+  node.addEventListener("pointerup", finish, options);
+  node.addEventListener("pointercancel", finish, options);
+  node.addEventListener("lostpointercapture", finish, options);
+}
+
+// Snapshot the original group, so crossing a zone boundary and then reversing the drag preserves the pointer offset.
+function moveGroup(current: MapView, id: string, scope: string | undefined, ids: Set<string>, nodes: Map<string, HTMLElement>) {
+  const starts = Object.entries(current.positions).filter(([each]) => ids.has(each));
+  const origin = own(current.positions, id);
+  const inside = scope && own(current.inside, scope), frame = scope && own(current.positions, scope);
+  return (dx: number, dy: number) => {
+    if (scope && frame && inside && origin) {
+      const moved = arrangeInside(frame, inside, id, { x: origin.x + dx, y: origin.y + dy }, current.sizes, [...ids]);
+      put(current.inside, scope, moved.inside);
+      put(current.positions, scope, moved.spot);
+      openAt(current.positions, [scope], current.inside, current.sizes);
+      sizeFrame(current, scope, moved.spot);
+    } else {
+      for (const [each, start] of starts) {
+        const to = { x: start.x + dx, y: start.y + dy };
+        put(current.positions, each, to);
+        if (current.open.has(each)) openAt(current.positions, [each], current.inside, current.sizes);
+        else for (const child of Object.keys(own(current.inside, each) ?? {})) put(current.positions, child, to);
+      }
+    }
+    for (const [each, node] of nodes) {
+      const at = own(current.positions, each);
+      if (at && (ids.has(each) || ids.has(own(current.zoneOf, each) ?? ""))) place(node, at);
+    }
+  };
+}
+
+function saveMove(current: MapView, scope: string | undefined, ids: Set<string>) {
+  const positions = pairs(Object.fromEntries(Object.entries(current.positions).filter(([id]) => scope ? id === scope : ids.has(id))));
+  const layout: MapLayout = { positions };
+  const user = current.state.user;
+  user.positions = { ...user.positions, ...positions };
+  if (scope) {
+    const spots = pairs(Object.fromEntries(Object.entries(own(current.inside, scope) ?? {}).filter(([id]) => ids.has(id))));
+    layout.inside = { [scope]: spots };
+    user.inside = { ...user.inside, [scope]: { ...own(user.inside, scope), ...spots } };
+  }
+  saveLayout(current.project, layout);
+}
+
+// Move the selection from its original positions on every preview. Only a release on this view changes personal state.
+function grab(current: MapView, nodes: Map<string, HTMLElement>, links: Element) {
+  const canvas = current.slots.canvas;
+  let swallow = false;
+  canvas.addEventListener("click", (event) => {
+    if (swallow && event.detail) event.stopPropagation();
+    swallow = false;
+  }, true);
+  canvas.addEventListener("pointerdown", (event) => {
+    swallow = false;
+    if (event.button !== 0 || !event.isPrimary || canvas.matches(".resizing, .moving") || current.scrub || current.diff || lit || rig?.lent()) return;
+    const target = event.target as HTMLElement;
+    const handle = target.closest<HTMLElement>(".plate, .actor, .zone-head");
+    if (!handle || target.closest("button:not(.plate-open)")) return;
+    const item = handle.closest<HTMLElement>("[data-id]");
+    const id = item?.dataset.id;
+    if (!item || id === undefined) return;
+    const scope = own(current.zoneOf, id);
+    const ids = selection.has(id) ? new Set(selection) : new Set([id]);
+    const preview = moveGroup(current, id, scope, ids, nodes);
+    const scale = rig?.shown().scale ?? 1;
+    const toggle = primary(event);
+    const from = { x: event.clientX, y: event.clientY };
+    let drag = dragStart(id, from, { x: 0, y: 0 });
+    canvas.classList.add("moving");
+    captureGesture(handle, event.pointerId, (next) => {
+      if (current !== view) return;
+      const step = dragMove(drag, { x: next.clientX, y: next.clientY });
+      drag = step.drag;
+      if (!step.to) return;
+      preview(step.to.x / scale, step.to.y / scale);
+      item.classList.add("dragging");
+      drawLinks(links, current);
+    }, (next) => {
+      canvas.classList.remove("moving");
+      item.classList.remove("dragging");
+      if (current !== view) return;
+      if (next.type !== "pointerup") {
+        if (drag.moved) draw();
+        return;
+      }
+      swallow = drag.moved || toggle;
+      if (drag.moved) saveMove(current, scope, ids);
+      else if (toggle) {
+        const picked = selectionScope === scope ? new Set(selection) : new Set<string>();
+        if (!picked.delete(id)) picked.add(id);
+        selectLayout(nodes, scope, picked);
+      }
+    });
   });
 }
 
@@ -1620,6 +1698,7 @@ function draw() {
   const doc = loaded?.status === "loaded" && loaded.source !== null ? parseMap(past?.source ?? shown?.source ?? loaded.source) : null;
   if (loaded && doc?.ok) return drawMap(body, loaded, doc, past, shown);
   view = null;
+  selection.clear();
   const unreadable = loaded && doc && !doc.ok ? { ...loaded, status: "unreadable" as const, note: doc.why } : loaded;
   const scan = scanFor(unreadable);
   const draft = draftFor(unreadable);

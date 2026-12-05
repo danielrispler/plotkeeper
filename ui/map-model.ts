@@ -231,11 +231,23 @@ export function openAt(at: Record<string, Point>, zones: Iterable<string>, insid
  * frame's left and top, so it never leaves the zone, and past the right or bottom edge the frame grows. The frame's corner stays still,
  * so the zone's `spot`, its centre, moves by half the growth.
  */
-export function arrangeInside(spot: Point, inside: Record<string, Point>, part: string, to: Point, sizes: Sizes = {}): { spot: Point; inside: Record<string, Point> } {
+export function arrangeInside(spot: Point, inside: Record<string, Point>, part: string, to: Point, sizes: Sizes = {}, selected: readonly string[] = [part]): { spot: Point; inside: Record<string, Point> } {
   const { pad, head } = zoneSpacing;
   const corner = frameCorner(spot, inside, sizes);
-  const partSize = sizeOf(sizes, part);
-  const moved = { ...inside, [part]: { x: Math.max(pad + partSize.w / 2, to.x - corner.x), y: Math.max(head + partSize.h / 2, to.y - corner.y) } };
+  const origin = own(inside, part);
+  if (!origin) return { spot, inside };
+  const parts = selected.flatMap((id) => {
+    const at = own(inside, id);
+    return at ? [{ id, at }] : [];
+  });
+  let dx = to.x - corner.x - origin.x, dy = to.y - corner.y - origin.y;
+  for (const { id, at } of parts) {
+    const size = sizeOf(sizes, id);
+    dx = Math.max(dx, pad + size.w / 2 - at.x);
+    dy = Math.max(dy, head + size.h / 2 - at.y);
+  }
+  const moved = { ...inside };
+  for (const { id, at } of parts) put(moved, id, { x: at.x + dx, y: at.y + dy });
   const grown = frameSize(moved, sizes);
   return { spot: { x: corner.x + grown.w / 2, y: corner.y + grown.h / 2 }, inside: moved };
 }

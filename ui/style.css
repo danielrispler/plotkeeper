@@ -17,7 +17,7 @@ code:empty { display: none; }
              background: var(--raised); color: var(--fg); box-shadow: var(--shadow); text-decoration: none; translate: 0 calc(-100% - var(--bar)); }
 .skip-link:focus { translate: none; }
 /* The map takes focus from the skip link; its ring sits inside its box, which clips what overflows. */
-#map:focus-visible { outline-offset: calc(-1 * var(--mark)); }
+#map:focus-visible, .map-canvas:focus-visible { outline-offset: calc(-1 * var(--mark)); }
 
 /* Focus: the studio's own grey ring, not macOS blue, and only from the keyboard. */
 :focus { outline: none; }
@@ -1109,6 +1109,10 @@ button.tray-row { display: block; width: 100%; font: inherit; color: inherit; te
 .map-canvas { position: absolute; inset: 0; overflow: hidden; cursor: grab; touch-action: none; overscroll-behavior: contain;
               background-image: radial-gradient(var(--map-dot) var(--hair), transparent var(--hair));
               background-size: calc(var(--map-grid) * var(--cam-scale, 1)) calc(var(--map-grid) * var(--cam-scale, 1)); background-position: var(--cam-x, 0) var(--cam-y, 0); }
+.layout-selection-ring { position: absolute; inset: calc(-1 * var(--sp-2)); border: var(--mark) dashed var(--map-selection);
+                          border-radius: inherit; pointer-events: none; }
+.map-selection-box { position: absolute; pointer-events: none; border: var(--hair) dashed var(--map-selection);
+                     background: color-mix(in srgb, var(--map-selection) 12%, transparent); }
 .map-canvas.panning { cursor: grabbing; }
 /* Plates, lines and brief lights can extend on either side of the world origin. The canvas clips the view. */
 .map-world { position: relative; width: 100%; height: 100%; }
