@@ -381,9 +381,65 @@ test("write my own and skip answer a question; the reply the server makes is cop
 
 const context = () => byId("context-slot").querySelector(".session-panel");
 
+test("Accept all hands a copied reply back to the terminal and returns to the story", async () => {
+  const waiting = () => named(byId("dock"), "1 question waiting: open the planning view");
+  const cases = [{ id: "accept-copy", terminal: unknown, large: true }, { id: "accept-jump", terminal: ghostty, large: false }];
+  for (const { id, terminal, large } of cases) {
+    clipboard.length = 0;
+    calls.length = 0;
+    const session = sessionOf({ id, resume_id: id, terminal, state: "your_turn" });
+    const round = roundOf({ session_id: id, questions: [memory] });
+    if (large) {
+      await draw(session, []);
+      await storeChanged([round]);
+      waiting().click();
+      await later();
+    } else {
+      await draw(session, [round]);
+    }
+    const accept = named(large ? dialog() : view(), "Accept all");
+    accept.focus();
+    accept.click();
+    assert.deepEqual(clipboard, ["Q6: On disk"], "the recommendation was copied inside the click");
+    await later();
+    assert.equal(dialog().open, false, "the full-size view closes after copying");
+    assert.equal(view().hidden, true, "the story replaces the minimized form");
+    assert.equal(waiting().hidden, false, "the round still waits for the reply in the terminal");
+    assert.equal(document.activeElement, waiting(), "focus returns to the waiting round");
+    assert.deepEqual(calls.filter(([command]) => ["round_copied", "round_send", "jump"].includes(String(command))), [
+      ["round_copied", { session: id, turn: "s1@5", picks: [{ kind: "recommended" }], note: null }],
+      ...(large ? [] : [["jump", { session: id }]]),
+    ]);
+    await storeChanged([{ ...round, copied: "Q6: On disk" }]);
+    assert.equal(view().hidden, true, "the store's copy update keeps the story");
+    waiting().click();
+    assert.equal(dialog().open, true, "the dock can reopen the round");
+    assert.deepEqual(lines().map((line) => line[2]), ["On disk"], "the confirmed recommendation is kept");
+    dialog().close();
+  }
+});
+
+test("Accept all keeps the round open if the reply could not be prepared", async (t) => {
+  const id = "accept-reply-error";
+  const pending = new Promise(() => {});
+  const reply = t.mock.method(replies, "round_reply", () => pending);
+  await draw(sessionOf({ id, resume_id: id, terminal: unknown }), [roundOf({ session_id: id, questions: [memory] })]);
+  openFull();
+  reply.mock.mockImplementation(() => Promise.reject(new Error("Cannot prepare the reply")));
+  clipboard.length = 0;
+  calls.length = 0;
+  named(dialog(), "Accept all").click();
+  await later();
+  assert.equal(dialog().open, true, "the dialog stays open for a retry");
+  assert.equal(dialog().querySelector(".plan-status")?.text, "Not copied: Cannot prepare the reply");
+  assert.deepEqual(clipboard, []);
+  assert.equal(calls.some(([command]) => command === "round_copied"), false, "a missing reply isn't recorded as copied");
+  dialog().close();
+});
+
 test("Send and Accept all answer the whole round, from the minimized view or full size, see the session and release the hold: Context mode, no form left", async () => {
   /** @type {[string, boolean][]} */
-  const cases = [["Send in Herdr", false], ["Accept all", false], ["Send in Herdr", true]];
+  const cases = [["Send in Herdr", false], ["Accept all", false], ["Send in Herdr", true], ["Accept all", true]];
   for (const [press, large] of cases) {
     const id = `send-${press}-${large}`;
     replies.send_guard = () => ({ passes: true, reason: null });
