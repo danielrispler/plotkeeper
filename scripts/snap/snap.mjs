@@ -84,15 +84,21 @@ async function devtoolsCalls(calls) {
   socket.close();
   return replies;
 }
-const realMouse = (events) => devtools("Input.dispatchMouseEvent", events);
+const realMouse = (events, modifiers) => devtools("Input.dispatchMouseEvent", events.map((event) => ({ ...event, modifiers })));
+// Chrome's DevTools Protocol modifier bits.
+const ctrl = 2, meta = 4, shift = 8;
 // The keys a fixture may press: each a key down and up, with `text` for the keys that type (Enter, Space) so Chrome presses a focused
 // button with them as it does in use. Shift+Tab holds Shift (modifier 8) over the Tab.
 const keys = {
   Tab: { key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 },
-  "Shift+Tab": { key: "Tab", code: "Tab", windowsVirtualKeyCode: 9, modifiers: 8 },
+  "Shift+Tab": { key: "Tab", code: "Tab", windowsVirtualKeyCode: 9, modifiers: shift },
   Enter: { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" },
   Space: { key: " ", code: "Space", windowsVirtualKeyCode: 32, text: " " },
   Escape: { key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 },
+  ArrowLeft: { key: "ArrowLeft", code: "ArrowLeft", windowsVirtualKeyCode: 37 },
+  ArrowRight: { key: "ArrowRight", code: "ArrowRight", windowsVirtualKeyCode: 39 },
+  "Cmd+A": { key: "a", code: "KeyA", windowsVirtualKeyCode: 65, modifiers: meta },
+  "Ctrl+A": { key: "a", code: "KeyA", windowsVirtualKeyCode: 65, modifiers: ctrl },
   ArrowUp: { key: "ArrowUp", code: "ArrowUp", windowsVirtualKeyCode: 38 },
   ArrowDown: { key: "ArrowDown", code: "ArrowDown", windowsVirtualKeyCode: 40 },
 };
@@ -112,10 +118,10 @@ const press = (x, y, clickCount = 1) => [
   { type: "mousePressed", x, y, button: "left", buttons: 1, clickCount },
   { type: "mouseReleased", x, y, button: "left", buttons: 0, clickCount },
 ];
-const realClick = (x, y) => realMouse([{ type: "mouseMoved", x, y }, ...press(x, y)]);
+const realClick = ({ x, y, modifiers }) => realMouse([{ type: "mouseMoved", x, y }, ...press(x, y)], modifiers);
 // The pointer moved to (x, y) with no press, as a hover: a hint then waits its delay, as in use.
-const realMove = (x, y) => realMouse([{ type: "mouseMoved", x, y }]);
-const realDoubleClick = (x, y) => realMouse([{ type: "mouseMoved", x, y }, ...press(x, y, 1), ...press(x, y, 2)]);
+const realMove = ({ x, y, modifiers }) => realMouse([{ type: "mouseMoved", x, y }], modifiers);
+const realDoubleClick = ({ x, y, modifiers }) => realMouse([{ type: "mouseMoved", x, y }, ...press(x, y, 1), ...press(x, y, 2)], modifiers);
 // A press at (x, y), a move to (toX, toY) in eight steps with the button held, and the release there; `realDragStart` is the press and
 // the first four steps, `realDragEnd` the last four and the release, so the page can act with the button held halfway.
 const steps = (x, y, toX, toY, from, to) =>
@@ -126,9 +132,9 @@ const dragStart = (x, y, toX, toY) => [
   ...steps(x, y, toX, toY, 0, 4),
 ];
 const dragEnd = (x, y, toX, toY) => [...steps(x, y, toX, toY, 4, 8), { type: "mouseReleased", x: toX, y: toY, button: "left", buttons: 0, clickCount: 1 }];
-const realDrag = (x, y, toX, toY) => realMouse([...dragStart(x, y, toX, toY), ...dragEnd(x, y, toX, toY)]);
-const realDragStart = (x, y, toX, toY) => realMouse(dragStart(x, y, toX, toY));
-const realDragEnd = (x, y, toX, toY) => realMouse(dragEnd(x, y, toX, toY));
+const realDrag = ({ x, y, toX, toY, modifiers }) => realMouse([...dragStart(x, y, toX, toY), ...dragEnd(x, y, toX, toY)], modifiers);
+const realDragStart = ({ x, y, toX, toY, modifiers }) => realMouse(dragStart(x, y, toX, toY), modifiers);
+const realDragEnd = ({ x, y, toX, toY, modifiers }) => realMouse(dragEnd(x, y, toX, toY), modifiers);
 
 // A fixture with `contrast` asks for the page as drawn, Chrome's own screenshot (`Page.captureScreenshot`), whose pixels its contrast
 // pass samples (contrast.mjs). Chrome draws the shot only as the page's virtual time runs, which a waiting fetch holds, and that time runs
@@ -267,8 +273,13 @@ const server = createServer(async (req, res) => {
     try {
       if (input && !fixture.realPointer) throw new Error("the fixture has no realPointer");
       if (!input && !fixture.realKeys) throw new Error("the fixture has no realKeys");
-      if (input) await input(...["x", "y", "toX", "toY"].map((key) => Number(url.searchParams.get(key))));
-      else await realKey(url.searchParams.get("key"));
+      if (input) {
+        const coords = Object.fromEntries(["x", "y", "toX", "toY"].map((key) => [key, Number(url.searchParams.get(key))]));
+        const modifiers = (url.searchParams.get("ctrlKey") === "true" ? ctrl : 0)
+          | (url.searchParams.get("metaKey") === "true" ? meta : 0)
+          | (url.searchParams.get("shiftKey") === "true" ? shift : 0);
+        await input({ ...coords, modifiers });
+      } else await realKey(url.searchParams.get("key"));
       res.end("done");
     } catch (why) {
       res.statusCode = 500;
