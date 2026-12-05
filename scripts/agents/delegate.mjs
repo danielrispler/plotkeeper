@@ -8,9 +8,8 @@
 // Gemini runs as the outside review runs it (#618): in a throwaway folder with a worktree of HEAD, where the deny hook
 // allows only reads, answering in a schema. Plan mode ended the run at its first denied shell command.
 //
-// `node scripts/agents/delegate.mjs run --ticket <n> --integration <branch> --effort <medium|high> [--routing <file>]`:
-// takes a cheap ticket through an OpenCode worker in its own worktree and prints the verdict (spec #592,
-// "`delegate.mjs run`, a cheap ticket").
+// `run --ticket <n> --integration <branch> --effort <medium|high> --routing <file>` runs an explicitly configured
+// OpenCode worker. The standard ticket workflow uses the ticket-routing skill.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { appendFileSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -96,7 +95,8 @@ const parse = (argv) => {
     return { command: "critic", flags: { kind, draft: flags[kind], routing: flags.routing } };
   }
   if (verb === "run") {
-    const flags = parseFlags(argv.slice(1), ["ticket", "integration", "effort", "routing"], { routing: ROUTING });
+    const flags = parseFlags(argv.slice(1), ["ticket", "integration", "effort", "routing"], {});
+    if (!flags.routing) throw new Usage("Use ticket-routing for standard ticket work. An OpenCode run requires --routing <file>.");
     if (!/^\d+$/.test(flags.ticket ?? "")) throw new Usage("--ticket <n> is required");
     if (!flags.integration) throw new Usage("--integration <branch> is required");
     if (!["medium", "high"].includes(flags.effort)) throw new Usage("--effort <medium|high> is required");
@@ -672,6 +672,10 @@ const report = ({ verdict, attempts, effort, logs }) => {
 
 const runTicket = async ({ ticket, integration, effort, routing }) => {
   const cheap = JSON.parse(readFileSync(routing, "utf8")).cheap ?? [];
+  if (!cheap.length) {
+    console.log("escalate medium (silent)");
+    return 0;
+  }
   const branch = `issue-${ticket}-cheap`;
   let root;
   let worktree;
@@ -686,10 +690,6 @@ const runTicket = async ({ ticket, integration, effort, routing }) => {
     root = dirname(common);
     worktree = join(root, ".claude/worktrees", branch);
     removeWorktree(root, worktree, branch);
-    if (!cheap.length) {
-      console.log("escalate medium (silent)");
-      return 0;
-    }
     // The free models withdrawn: OpenCode serves none of them (spec #592, "`delegate.mjs run`, a cheap ticket").
     const served = must(root, "opencode", ["models"]).split("\n").map((line) => line.trim());
     if (!cheap.some((each) => served.includes(each.model))) throw new CouldNotStart(`opencode serves none of the cheap models ${cheap.map((each) => each.model).join(", ")}`);
@@ -736,7 +736,7 @@ if (process.argv[1] && realpathSync(process.argv[1]) === import.meta.filename) {
     else process.exitCode = await runTicket(flags);
   } catch (error) {
     if (!(error instanceof Usage)) throw error;
-    console.error(`${error.message}\nusage: delegate pick critic --spec <draft> | --breakdown <draft> [--routing <file>]\n       delegate run --ticket <n> --integration <branch> --effort <medium|high> [--routing <file>]`);
+    console.error(`${error.message}\nusage: delegate pick critic --spec <draft> | --breakdown <draft> [--routing <file>]\n       delegate run --ticket <n> --integration <branch> --effort <medium|high> --routing <file>`);
     process.exit(2);
   }
 }
