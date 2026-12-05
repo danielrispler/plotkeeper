@@ -43,7 +43,7 @@ export function revealPan(camera: Camera, left: number, right: number, band: { l
  * and `giveBack` shows Daniel's view as the brief found it. While lent, Daniel's moves are refused (`move` says false), so his view is never
  * the brief's.
  */
-export type CameraRig = { shown: () => Camera; user: () => Camera; lent: () => boolean; move: (to: Camera) => boolean; lend: (to: Camera) => void; giveBack: () => Camera };
+export type CameraRig = { shown: () => Camera; user: () => Camera; lent: () => boolean; move: (to: Camera) => boolean; setUser: (saved: Camera) => void; lend: (to: Camera) => void; giveBack: () => Camera };
 export function cameraRig(start: Camera): CameraRig {
   let user = start;
   let borrowed: Camera | null = null;
@@ -56,6 +56,8 @@ export function cameraRig(start: Camera): CameraRig {
       user = to;
       return true;
     },
+    // A layout committed while a brief is playing updates the camera returned when it ends.
+    setUser: (saved) => { user = saved; },
     lend: (to) => {
       borrowed = to;
     },

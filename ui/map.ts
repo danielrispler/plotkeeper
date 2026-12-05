@@ -199,9 +199,10 @@ const latest = newest();
 
 // Reads the project's map; `fetch` asks `origin` first, within the server's cooldown. A reply for a project no longer shown, or older than the
 // newest, is dropped; one that changes nothing draws nothing.
-async function load(path: string, fetch: boolean) {
+async function load(path: string, fetch: boolean): Promise<void> {
   const pending = pendingViews.get(path);
-  const state = await latest(invoke("map_state", { project: path, fetch })).catch((e: unknown) => {
+  const writes = layoutWrites.get(path);
+  const state = await latest((writes ?? Promise.resolve()).then(() => invoke("map_state", { project: path, fetch }))).catch((e: unknown) => {
     // Only a map not yet shown has its place to say it; one on the screen stays, and the failure is logged.
     if (path === project && loaded === null) {
       unread = true;
@@ -210,6 +211,7 @@ async function load(path: string, fetch: boolean) {
     throw e;
   });
   if (!state || path !== project || !mapShown()) return;
+  if (writes !== layoutWrites.get(path)) return load(path, fetch);
   // Where a checkout map stands in git (#1101) is asked with each read, so a commit made in a terminal shows on the next focus.
   if (state.status === "loaded" && state.from === "checkout") askGit(path, draw);
   // The read can overlap a debounced save, including one acknowledged before this reply arrives.
@@ -360,6 +362,11 @@ function applyCamera(glide: boolean) {
 const saving = new Map<string, ReturnType<typeof setTimeout>>();
 // A quick switch back can read the old saved view while the new one is still being written.
 const pendingViews = new Map<string, Camera>();
+function saveCamera(path: string, to: Camera) {
+  queueLayout(path, () => invoke("map_save_view", { project: path, view: to }).catch(failure("map_save_view")).finally(() => {
+    if (pendingViews.get(path) === to) pendingViews.delete(path);
+  }));
+}
 // Moves Daniel's view, unless a brief holds the camera, and saves it a moment after the last move (never for a past commit's map).
 function moveCamera(to: Camera, glide: boolean) {
   if (!rig?.move(to)) return;
@@ -371,21 +378,21 @@ function moveCamera(to: Camera, glide: boolean) {
   clearTimeout(saving.get(path));
   saving.set(path, setTimeout(() => {
     saving.delete(path);
-    invoke("map_save_view", { project: path, view: to }).catch(failure("map_save_view")).finally(() => {
-      if (pendingViews.get(path) === to) pendingViews.delete(path);
-    });
+    saveCamera(path, to);
   }, 400));
 }
 
 /** A PR brief's camera, shown while it plays (`map-brief.ts`); Daniel's view is kept as it was. */
 export function lendCamera(camera: Camera) {
   rig?.lend(camera);
+  arrangementControls();
   applyCamera(true);
   cameraHooks.forEach((hook) => hook());
 }
 /** Shows Daniel's view again, as the brief found it. */
 export function giveCameraBack() {
   rig?.giveBack();
+  arrangementControls();
   applyCamera(true);
 }
 
@@ -421,6 +428,72 @@ function fittedCamera(current: MapView) {
 export function fitMap() {
   const fitted = mapShown() && view && fittedCamera(view);
   if (fitted) moveCamera(fitted, true);
+}
+
+type Arrangement = { positions: Record<string, [number, number]>; view: Camera };
+const undoArrangements = new Map<string, { before: Arrangement; structure: string }>();
+const arranging = new Set<string>();
+
+// Membership and item identity determine whether a previous set of world positions can still be restored.
+const structureOf = (current: MapView) => JSON.stringify([
+  current.doc.parts.map(part => [part.id, own(current.zoneOf, part.id)]).sort(),
+  current.doc.zones.map(zone => zone.id).sort(), current.doc.actors.map(actor => actor.id).sort(),
+]);
+
+function arrangementControls() {
+  const current = view;
+  const editable = current !== null && showsNow(current) && !diff && !lit && !rig?.lent();
+  const undo = editable && undoArrangements.get(current.project);
+  if (undo && undo.structure !== structureOf(current)) undoArrangements.delete(current.project);
+  element("arrange-map-button").hidden = !editable;
+  element("undo-arrangement-button").hidden = !editable || !undoArrangements.has(current.project);
+}
+
+// Commit before displaying the new layout. A refused command leaves both the previous camera and its Undo available.
+function arrangeMap(undo: boolean) {
+  const current = view;
+  if (!current || !rig || !showsNow(current) || diff || lit || rig.lent() || arranging.has(current.project)
+    || current.slots.canvas.matches(".moving, .resizing, .panning")) return;
+  const path = current.project, { doc, sizes } = current;
+  const structure = structureOf(current);
+  const zones = doc.zones.map(({ id }) => ({ id, parts: Object.keys(own(current.inside, id) ?? {}), inside: current.inside[id] ?? {} }));
+  const items = [...doc.parts, ...doc.actors];
+  const ids = new Set([...items.filter(item => own(current.zoneOf, item.id) === undefined), ...zones].map(item => item.id));
+  if (!ids.size) return;
+  const prior = { positions: pairs(Object.fromEntries(Object.entries(current.positions).filter(([id]) => ids.has(id)))), view: rig.user() };
+  let next = undo ? undoArrangements.get(path)?.before : undefined;
+  if (!undo) {
+    const { at, save } = placement(items, doc.links, {}, [], zones, sizes);
+    openAt(at, current.open, current.inside, sizes);
+    const fitted = fittedCamera({ ...current, positions: at });
+    if (fitted) next = { positions: pairs(save), view: fitted };
+  }
+  if (!next) return;
+  const layout = next;
+  // The batch supersedes a debounced camera. An already-sent camera write finishes first on the shared queue.
+  const pending = saving.has(path) ? pendingViews.get(path) : undefined;
+  clearTimeout(saving.get(path));
+  saving.delete(path);
+  pendingViews.delete(path);
+  arranging.add(path);
+  queueLayout(path, () => invoke("map_save_layout", { project: path, layout }).then(() => {
+    if (undo) undoArrangements.delete(path);
+    else undoArrangements.set(path, { before: prior, structure });
+    if (project !== path || !loaded) return;
+    loaded.user.positions = { ...loaded.user.positions, ...layout.positions };
+    loaded.user.view = layout.view;
+    if (rig?.user() === prior.view) rig.setUser(layout.view);
+    const restoreFocus = undo && document.activeElement === element("undo-arrangement-button");
+    draw();
+    cameraHooks.forEach(hook => hook());
+    if (restoreFocus && !element("arrange-map-button").hidden) element("arrange-map-button").focus({ preventScroll: true });
+  }).catch((e: unknown) => {
+    unsaved("map_save_layout", "The new map layout was not saved.")(e);
+    if (pending && !pendingViews.has(path)) {
+      pendingViews.set(path, pending);
+      saveCamera(path, pending);
+    }
+  }).finally(() => arranging.delete(path)));
 }
 
 /**
@@ -1089,7 +1162,7 @@ function placeAll(state: MapState, doc: LoadedMap, past: Scrub | null, shown: Ma
     // Saved the first time they are placed, so they never move again on their own.
     const stored = pairs(save);
     state.user.positions = { ...state.user.positions, ...stored };
-    invoke("map_save_positions", { project: state.project, positions: stored }).catch(failure("map_save_positions"));
+    queueLayout(state.project, () => invoke("map_save_positions", { project: state.project, positions: stored }).catch(failure("map_save_positions")));
   }
   const added = Object.fromEntries(placedInside.flatMap(({ id, added: spots }) => {
     const kept = Object.entries(spots).filter(([part]) => !ghosts.includes(part));
@@ -1097,7 +1170,7 @@ function placeAll(state: MapState, doc: LoadedMap, past: Scrub | null, shown: Ma
   }));
   if (Object.keys(added).length) {
     state.user.inside = { ...state.user.inside, ...Object.fromEntries(Object.entries(added).map(([id, spots]) => [id, { ...own(state.user.inside, id), ...spots }])) };
-    invoke("map_save_inside", { project: state.project, inside: added }).catch(failure("map_save_inside"));
+    queueLayout(state.project, () => invoke("map_save_inside", { project: state.project, inside: added }).catch(failure("map_save_inside")));
   }
   const inside = Object.fromEntries(zones.map((zone) => [zone.id, zone.inside]));
   openAt(at, open, inside, sizes);
@@ -1187,10 +1260,15 @@ function showWidth(plate: HTMLElement, width: number) {
   plate.style.width = `${width}px`;
 }
 
-// Serialize completed layout writes so even rapid arrow repeats reach the store in order.
-let layoutWrites: Promise<unknown> = Promise.resolve();
+// Keep each project’s camera, automatic placements and manual layout edits in the order they were made.
+const layoutWrites = new Map<string, Promise<unknown>>();
+function queueLayout(path: string, write: () => Promise<unknown>) {
+  layoutWrites.set(path, (layoutWrites.get(path) ?? Promise.resolve()).then(write));
+}
 function saveLayout(project: string, layout: MapLayout) {
-  layoutWrites = layoutWrites.then(() => invoke("map_save_layout", { project, layout })).catch(unsaved("map_save_layout", "The new map layout was not saved."));
+  undoArrangements.delete(project);
+  arrangementControls();
+  queueLayout(project, () => invoke("map_save_layout", { project, layout }).catch(unsaved("map_save_layout", "The new map layout was not saved.")));
 }
 
 function sizeFrame(current: MapView, zone: string, spot: Point) {
@@ -1254,7 +1332,7 @@ function widthHandle(plate: HTMLElement, item: Part | Zone, current: MapView, li
   };
   let drag: { from: ReturnType<typeof resizeStart>; x: number; scale: number; pointer: number } | null = null;
   handle.addEventListener("pointerdown", (event) => {
-    if (event.button !== 0 || current.slots.canvas.matches(".resizing, .moving") || rig?.lent()) return;
+    if (event.button !== 0 || arranging.has(current.project) || current.slots.canvas.matches(".resizing, .moving") || rig?.lent()) return;
     current.slots.canvas.classList.add("resizing");
     drag = { from: resizeStart(current, id, zone), x: event.clientX, scale: rig?.shown().scale ?? 1, pointer: event.pointerId };
     handle.setPointerCapture(event.pointerId);
@@ -1276,7 +1354,7 @@ function widthHandle(plate: HTMLElement, item: Part | Zone, current: MapView, li
     drag = null;
   });
   handle.addEventListener("keydown", (event) => {
-    if (rig?.lent() || current.slots.canvas.matches(".resizing, .moving") || !["ArrowLeft", "ArrowRight"].includes(event.key)) return;
+    if (arranging.has(current.project) || rig?.lent() || current.slots.canvas.matches(".resizing, .moving") || !["ArrowLeft", "ArrowRight"].includes(event.key)) return;
     event.preventDefault();
     event.stopPropagation();
     const from = resizeStart(current, id, zone);
@@ -1402,6 +1480,7 @@ function drawMap(body: HTMLElement, state: MapState, doc: LoadedMap, past: Scrub
   if (flying && current.open.has(flying.zone) === flying.opening) fly(flying.zone, flying.opening, current, nodes);
   flying = null;
   view = current;
+  arrangementControls();
   if (!rig) {
     const initial = state.user.view ?? fittedCamera(current);
     if (initial) rig = cameraRig(initial);
@@ -1605,7 +1684,7 @@ function grab(current: MapView, nodes: Map<string, HTMLElement>, links: Element)
   }, true);
   canvas.addEventListener("pointerdown", (event) => {
     swallow = false;
-    if (event.button !== 0 || !event.isPrimary || canvas.matches(".resizing, .moving") || current.scrub || current.diff || lit || rig?.lent()) return;
+    if (event.button !== 0 || !event.isPrimary || arranging.has(current.project) || canvas.matches(".resizing, .moving") || current.scrub || current.diff || lit || rig?.lent()) return;
     const target = event.target as HTMLElement;
     const handle = target.closest<HTMLElement>(".plate, .actor, .zone-head");
     if (!handle || target.closest("button:not(.plate-open)")) return;
@@ -1698,6 +1777,7 @@ function draw() {
   const doc = loaded?.status === "loaded" && loaded.source !== null ? parseMap(past?.source ?? shown?.source ?? loaded.source) : null;
   if (loaded && doc?.ok) return drawMap(body, loaded, doc, past, shown);
   view = null;
+  arrangementControls();
   selection.clear();
   const unreadable = loaded && doc && !doc.ok ? { ...loaded, status: "unreadable" as const, note: doc.why } : loaded;
   const scan = scanFor(unreadable);
@@ -1719,6 +1799,8 @@ function draw() {
 /** Wires the view: the project menu, the window's focus and a merge the server saw. */
 export function startMap(given: MapDeps) {
   deps = given;
+  hint(element("arrange-map-button"), "Arrange the whole map and fit it in view").addEventListener("click", () => arrangeMap(false));
+  hint(element("undo-arrangement-button"), "Restore the prior positions and camera").addEventListener("click", () => arrangeMap(true));
   takeAddress();
   window.addEventListener("hashchange", takeAddress);
   startKeep(element("keep-current-button"), () => project, draw);

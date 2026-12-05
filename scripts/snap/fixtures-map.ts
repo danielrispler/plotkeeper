@@ -2514,6 +2514,24 @@ export const mapBriefSwitch = (): Fixture =>
       document.dispatchEvent(new KeyboardEvent("keydown", { code: "Escape", key: "Escape", bubbles: true }));
       await wait(100);
       if (camera() !== mine) log("snap:fail closing the brief lost the fitted camera");
+      const arrange = document.getElementById("arrange-map-button"), beforeArrange = window.fetch;
+      let resolve, saved;
+      window.fetch = async (url, init) => {
+        if (String(url).endsWith("/map_save_layout")) {
+          saved = JSON.parse(init.body).layout.view;
+          await new Promise(done => resolve = done);
+        }
+        return beforeArrange(url, init);
+      };
+      await __snapClick(arrange);
+      ${openBrief()}
+      await wait(200);
+      if (!resolve || arrange.checkVisibility()) return log("snap:fail an active brief offered Arrange");
+      resolve(); await wait(120);
+      document.dispatchEvent(new KeyboardEvent("keydown", { code: "Escape", key: "Escape", bubbles: true }));
+      await wait(150);
+      const restored = new DOMMatrix(document.querySelector("#map .map-world").style.transform);
+      if (Math.abs(restored.a-saved.scale)>0.00001 || Math.abs(restored.e-saved.x)>0.005 || Math.abs(restored.f-saved.y)>0.005) return log("snap:fail closing the brief lost the arrangement saved while it held the camera");
       ${openBrief()}
       await wait(200);
       await open("/w/pokedex");
@@ -3523,3 +3541,115 @@ export const mapUpdateRewrites = (): Fixture =>
     if (cards().length !== 0) log("snap:fail the undone rewrite stays");
     if (!upd.textContent.includes("Everything checked is still true")) log("snap:fail the finished run says " + JSON.stringify(upd.textContent));
     log("base ok");`, { map_state: mapState({ fog: { understanding: "thin" }, drifted: ["hook", "core"] }), map_draft: updateRun(updateDone, updateProposals) });
+
+/** A crossed pair of connections, one from an open Zone to an actor. */
+export const mapArrange = (): Fixture => {
+  const file = JSON.parse(zonesFile());
+  file.parts = file.parts.filter((p: { id: string }) => ["core", "understanding", "hook", "shell"].includes(p.id));
+  file.zones = file.zones.slice(0, 1);
+  file.actors = [{ id: "person", name: "Person" }];
+  file.links = [{ id: "one", from: "core", to: "person" }, { id: "two", from: "hook", to: "shell" }];
+  file.laws = [];
+  const state = mapState({ source: JSON.stringify(file), user: { tiers: {}, open: ["engine"],
+    widths: { core: 310 }, inside: { engine: { core: at(185, 121), understanding: at(490, 128) } },
+    positions: { engine: at(440, 155), hook: at(1380, 155), shell: at(440, 660), person: at(1380, 660) }, view: { x: 30, y: 10, scale: 0.9 } } });
+  return mapOpened(`
+    const state = ${JSON.stringify(state)}, original = structuredClone(state.user);
+    const arrange = document.getElementById("arrange-map-button"), undo = document.getElementById("undo-arrangement-button");
+    if (!arrange?.checkVisibility() || undo?.checkVisibility()) return log("snap:fail Arrange must be available beside Fit before an arrangement");
+    const nodes = id => document.querySelector('#map .map-world > [data-id="' + id + '"]');
+    const top = Object.keys(original.positions);
+    const xy = id => [parseFloat(nodes(id).style.left), parseFloat(nodes(id).style.top)];
+    const positions = () => Object.fromEntries(top.map(id => [id, xy(id)]));
+    const rect = id => nodes(id).getBoundingClientRect();
+    const childOffsets = () => ["core","understanding"].map(id => xy(id).map((n,i) => n - xy("engine")[i])).join();
+    const offsets = childOffsets();
+    const area = () => {
+      const edges = top.map(id => { const [x,y] = xy(id), n = nodes(id); return [x-n.offsetWidth/2, x+n.offsetWidth/2, y-n.offsetHeight/2, y+n.offsetHeight/2]; });
+      const edge = i => edges.map(e => e[i]);
+      return (Math.max(...edge(1))-Math.min(...edge(0))) * (Math.max(...edge(3))-Math.min(...edge(2)));
+    };
+    const originalArea = area();
+    const side = (a,b,c) => Math.sign((b[0]-a[0])*(c[1]-a[1]) - (b[1]-a[1])*(c[0]-a[0]));
+    const crossed = () => {
+      const [a,b,c,d] = ["one","two"].flatMap(id => {
+        const line = document.querySelector('#map .link[data-link="' + id + '"]');
+        return [1,2].map(i => [Number(line.getAttribute("x"+i)),Number(line.getAttribute("y"+i))]);
+      });
+      return side(a,b,c)*side(a,b,d)<0 && side(c,d,a)*side(c,d,b)<0;
+    };
+    if (!crossed()) return log("snap:fail expected crossed links before Arrange");
+    const batches = [], written = [];
+    let release, refuse = false;
+    const sent = window.fetch;
+    window.fetch = async (url, init) => {
+      const command = String(url).split("/").pop();
+      if (command === "map_state") return {ok:true, json:async () => structuredClone(state)};
+      if (command === "map_save_view") {
+        const {view} = JSON.parse(init.body);
+        await new Promise(resolve => release = resolve);
+        state.user.view = view; written.push("camera");
+      }
+      if (command === "map_save_layout") {
+        const {project,layout} = JSON.parse(init.body);
+        if (project !== state.project) throw Error("wrong project");
+        batches.push(layout);
+        if (refuse) throw Error("fixture refused the layout");
+        Object.assign(state.user.positions,layout.positions);
+        if (layout.view) state.user.view = layout.view;
+        written.push("layout");
+      }
+      return sent(url,init);
+    };
+    const canvas = () => document.querySelector("#map .map-canvas");
+    const pan = async () => {
+      const r = canvas().getBoundingClientRect();
+      await __snapDrag({getBoundingClientRect:()=>({left:r.right-65,top:r.top+12,width:0,height:0})},20,12);
+    };
+    const camera = () => canvas().firstElementChild.style.transform;
+    await pan(); await wait(460);
+    if (!release) return log("snap:fail the pan did not start a delayed camera save");
+    const before = camera();
+    document.getElementById("fit-map-button").focus(); await __snapKey("Tab");
+    if (document.activeElement !== arrange) return log("snap:fail Arrange did not follow Fit in Tab order");
+    await __snapKey("Enter"); release(); await wait(210);
+    if (written.join() !== "camera,layout") return log("snap:fail a late camera save overtook Arrange: " + written);
+    const arranged = positions(), framed = camera(), first = batches[0];
+    const shape = layout => Object.keys(layout ?? {}).sort().join() === "positions,view" && Object.keys(layout.positions).sort().join() === [...top].sort().join();
+    if (!shape(first) || framed === before || crossed() || area() >= originalArea) return log("snap:fail Arrange did not frame and untangle the whole map in one batch");
+    for (const [i,id] of top.entries()) {
+      const a = rect(id), c = canvas().getBoundingClientRect();
+      if (a.left < c.left+31 || a.top < c.top+31 || a.right > c.right-31 || a.bottom > c.bottom-31) return log("snap:fail Fit missed " + id);
+      for (const other of top.slice(i+1)) {
+        const b = rect(other);
+        if (a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top) return log("snap:fail overlapping " + id + " and " + other);
+      }
+      if (String(xy(id)) !== String(first.positions[id])) return log("snap:fail displayed and saved position differ for " + id);
+    }
+    const transform = new DOMMatrix(getComputedStyle(canvas().firstElementChild).transform);
+    if (Math.abs(transform.a-first.view.scale)>0.00001 || Math.abs(transform.e-first.view.x)>0.005 || Math.abs(transform.f-first.view.y)>0.005) return log("snap:fail the saved camera did not match Fit");
+    if (childOffsets() !== offsets || nodes("core").offsetWidth !== 310) return log("snap:fail Arrange changed a child's width or offset");
+    const old = nodes("hook"); window.dispatchEvent(new Event("focus")); await wait(180);
+    if (old === nodes("hook") || JSON.stringify(positions()) !== JSON.stringify(arranged) || camera() !== framed) return log("snap:fail stubbed reload lost arrangement");
+    await pan();
+    if (camera() === framed || !undo.checkVisibility()) return log("snap:fail pan retired Undo");
+    arrange.focus(); await __snapKey("Tab");
+    if (document.activeElement !== undo) return log("snap:fail Undo did not follow Arrange");
+    await __snapKey("Space"); await wait(450);
+    if (camera() !== before || !shape(batches[1]) || JSON.stringify(positions()) !== JSON.stringify(original.positions) || written.join() !== "camera,layout,layout") return log("snap:fail Undo did not restore the prior layout and camera");
+    if (document.activeElement !== arrange || undo.checkVisibility()) return log("snap:fail keyboard Undo lost focus");
+    await __snapClick(arrange); await __snapClick(arrange); await __snapClick(undo);
+    if (JSON.stringify(positions()) !== JSON.stringify(arranged) || undo.checkVisibility()) return log("snap:fail latest Arrange did not replace Undo");
+    await __snapClick(arrange);
+    canvas().focus(); await __snapKey("Cmd+A"); await __snapDrag(nodes("hook").querySelector(".plate-open"),15,12);
+    if (undo.checkVisibility() || Object.keys(batches.at(-1).positions).length !== top.length) return log("snap:fail a group move retained stale Undo");
+    const kept = JSON.stringify(state.user);
+    refuse = true; await __snapClick(arrange); await wait(120);
+    if (document.getElementById("error-toast").hidden || JSON.stringify(state.user) !== kept) return log("snap:fail refusal lost the prior saved layout or feedback");
+    refuse = false; await __snapClick(arrange);
+    const changed = JSON.parse(state.source);
+    changed.actors = []; changed.links = changed.links.filter(l => l.to !== "person"); state.source = JSON.stringify(changed);
+    window.dispatchEvent(new Event("focus")); await wait(180);
+    if (nodes("person") || undo.checkVisibility()) return log("snap:fail removing the actor kept its stale Undo");
+    log("arrange ok");`, { map_state: state, realKeys: true, realPointer: true, platform: "mac", budget: 11000, snapDone: "arrange ok" });
+};
