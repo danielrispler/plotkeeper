@@ -2131,21 +2131,20 @@ export const panelTimelineEsc = (): Fixture => {
       if (!document.querySelector("#map .session-badge, #map .spot-chip")) log("snap:fail the sessions did not come back");
       if (!document.getElementById("map-legend").checkVisibility()) log("snap:fail the legend did not come back");
       if (!document.getElementById("map-panel").checkVisibility()) log("snap:fail Esc closed the panel too");
-      // ▶ again, at the same turn, with the map zoomed away from the turn's parts: the map pans to them again. (The panel's return to its
+      // ▶ again, at the same turn, with the map panned away from the turn's parts: the map pans to them again. (The panel's return to its
       // top is settle's, in a frame callback, which this headless page does not run reliably.)
       const body = document.getElementById("panel-body");
       const story = () => panelNow().closest("#story");
       const canvas = document.querySelector("#map .map-canvas");
       const box = canvas.getBoundingClientRect();
       const core = () => document.querySelector('#map .plate[data-id="core"]')?.getBoundingClientRect();
-      const corner = core().left + core().width / 2 < box.left + box.width / 2 ? box.right - 4 : box.left + 4;
-      const inView = () => core().right > document.getElementById("map-panel").getBoundingClientRect().right && core().left < box.right;
-      // Zoomed in about the far corner only until Core leaves the view, so the turn's parts still fit in it.
-      for (let i = 0; i < 12 && inView(); i++) {
-        canvas.dispatchEvent(new WheelEvent("wheel", { deltaY: -100, clientX: corner, clientY: box.top + box.height / 2, bubbles: true, cancelable: true }));
-        await wait(50);
-      }
-      if (inView()) log("snap:fail the zoom left Core in view, so the pan is not tested");
+      const panelRight = document.getElementById("map-panel").getBoundingClientRect().right;
+      const inView = () => core().right > panelRight && core().left < box.right;
+      // Pan Core behind the panel. Holding the zoom fixed keeps the turn's two Parts narrow enough to reveal together.
+      const x = box.right - 8, y = box.top + 8;
+      if (!document.elementFromPoint(x, y)?.matches(".map-world, .map-canvas")) return log("snap:fail no empty background at the canvas corner");
+      await __snapDrag({ getBoundingClientRect: () => ({ left: x, top: y, width: 0, height: 0 }) }, panelRight - core().right - 32, 0);
+      if (inView()) return log("snap:fail the drag left Core in view, so the return pan is not tested");
       panelNow().querySelector(".since-timeline").click();
       await wait(400);
       if (!panelNow()?.querySelector(".tl-card")) return log("snap:fail ▶ did not enter again");
@@ -2162,7 +2161,7 @@ export const panelTimelineEsc = (): Fixture => {
       await __snapKey("Escape");
       await wait(300);`, {
     map_state: mapState({ source: zonesFile(), fog: { hook: "thin" }, stale: { core: 1 }, user: { ...base.user, open: ["engine"] }, ready: readyBrief }),
-    realKeys: true,
+    realKeys: true, realPointer: true,
   });
 };
 
