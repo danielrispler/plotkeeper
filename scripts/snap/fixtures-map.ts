@@ -846,6 +846,8 @@ export const mapPartKeys = (): Fixture => {
       const plates = [...document.querySelectorAll("#map .plate[data-id]")];
       for (const plate of plates) {
         const open = plate.querySelector(":scope > button.plate-open");
+        const handle = plate.querySelector(".plate-resize");
+        if (!handle || !__snapName(handle).includes(plate.querySelector(".plate-name").textContent)) return log("snap:fail missing named width handle for " + plate.dataset.id);
         const words = [".plate-name", ".plate-caption"].map((at) => plate.querySelector(at)?.textContent ?? "").filter(Boolean);
         if (!open) { log("snap:fail " + plate.dataset.id + " has no open button"); continue; }
         if (plate.hasAttribute("role") || plate.hasAttribute("tabindex")) log("snap:fail the plate " + plate.dataset.id + " takes a role or a tabindex");
@@ -869,13 +871,14 @@ export const mapPartKeys = (): Fixture => {
         if (!document.activeElement?.closest("#map .map-world")) break;
         walked.push(document.activeElement);
       }
-      const expected = [...document.querySelectorAll("#map .plate-open, #map .plate .session-badge")];
+      const expected = [...document.querySelectorAll("#map .plate-open, #map .plate .session-badge, #map .plate-resize")];
       const named = (node) => node.closest(".plate, .actor")?.dataset.id + (node.matches(".session-badge") ? " badge" : "");
       if (walked.map(named).join() !== expected.map(named).join()) log("snap:fail Tab walked " + walked.map(named).join() + ", not " + expected.map(named).join());
       if (walked.some((node) => node.closest(".actor"))) log("snap:fail Tab reached an actor");
       const core = document.querySelector("#map .plate[data-id=core] .plate-open");
       const at = walked.indexOf(core);
       if (at < 0 || !walked[at + 1]?.matches("#map .plate[data-id=core] .session-badge")) log("snap:fail Tab did not reach core's button and then its badge");
+      if (!walked[at + 2]?.matches("#map .plate[data-id=core] .plate-resize")) log("snap:fail Core's badge is not followed by its width handle");
       // Real Enter, then real Space, on the focused button open the part's sheet, and the focus ring shows.
       core.focus();
       await press("Tab");
@@ -892,6 +895,7 @@ export const mapPartKeys = (): Fixture => {
       hook.focus();
       log("part keys ok");`),
     realKeys: true,
+    budget: 8000,
     snapDone: "part keys ok",
   };
 };
@@ -2729,6 +2733,71 @@ export const mapSignedDrag = (): Fixture => {
     await __snapClick(core().querySelector(".plate-open"));
     if (!document.querySelector('#map-sheet [data-part="core"]')) log("snap:fail the reloaded signed plate could not be opened");
     log("signed drag ok");`, { map_state: state, realPointer: true, snapDone: "signed drag ok" });
+};
+
+/** Resizing an open zone's first child at 125%, reloading the same layout, then reading a brief over it. */
+export const mapResize = (): Fixture => {
+  const file = JSON.parse(zonesFile());
+  file.parts.find((part: { id: string }) => part.id === "core").caption = "A long caption with enough words to fill the narrowest plate. ".repeat(12);
+  const base = mapState();
+  const state = mapState({
+    source: JSON.stringify(file), ready: [{ number: 334, title: "Core", head: "b".repeat(40), brief: { stale: false, writing: false, chapters: ["Core"], quiet: false } }],
+    user: { ...base.user, positions: { ...base.user.positions, engine: at(600, 300) }, open: ["engine"], view: { scale: 1.25, x: -140, y: -80 } },
+  });
+  return mapOpened(`
+    const media = window.matchMedia.bind(window);
+    window.matchMedia = (q) => q.includes("prefers-reduced-motion") ? { ...media(q), matches: true } : media(q);
+    const state = ${JSON.stringify(state)}, batches = [];
+    const sent = window.fetch;
+    window.fetch = (url, init) => {
+      if (String(url).endsWith("/map_save_layout")) {
+        const { layout } = JSON.parse(init.body);
+        batches.push(layout);
+        for (const key of ["positions", "widths", "inside"]) Object.assign(state.user[key] ??= {}, layout[key]);
+      }
+      if (String(url).endsWith("/map_state")) return Promise.resolve({ ok: true, json: async () => state });
+      return sent(url, init);
+    };
+    const plate = (id) => document.querySelector('#map .plate[data-id="' + id + '"]');
+    const core = () => plate("core"), handle = () => core().querySelector(".plate-resize");
+    const rect = (node) => node.getBoundingClientRect();
+    const center = (node) => { const r = rect(node); return [r.left + r.width / 2, r.top + r.height / 2]; };
+    const centers = () => JSON.stringify([center(core()), center(plate("understanding"))]);
+    const before = centers();
+    if (!handle()) return log("snap:fail no Core resize handle");
+    await __snapDrag(handle(), -80, 0, async () => {
+      plate("understanding").querySelector(".plate-resize").focus({ preventScroll: true });
+      await __snapKey("ArrowRight");
+      if (batches.length || plate("understanding").offsetWidth !== 264) log("snap:fail a second resize committed during Core's drag");
+    });
+    if (core().offsetWidth !== 200 || core().offsetHeight !== 152) return log("snap:fail narrow Core is " + core().offsetWidth + " by " + core().offsetHeight);
+    if (batches.length !== 1 || !batches[0].positions?.engine || !batches[0].inside?.engine?.understanding || batches[0].widths?.core !== 200) log("snap:fail incomplete resize batch " + JSON.stringify(batches));
+    if (centers() !== before) log("snap:fail resize moved a child's world centre");
+    handle().focus();
+    await __snapKey("ArrowRight");
+    if (core().offsetWidth !== 216 || document.activeElement !== handle()) log("snap:fail right arrow did not widen the focused plate by 16");
+    await __snapKey("ArrowLeft");
+    await __snapDrag(handle(), 75, 0);
+    if (core().offsetWidth !== 320) log("snap:fail moving the edge 75 screen pixels at 125% gave width " + core().offsetWidth);
+    await __snapDrag(handle(), 260, 0);
+    if (core().offsetWidth !== 528) log("snap:fail maximum width was " + core().offsetWidth);
+    window.dispatchEvent(new Event("focus"));
+    await wait(220);
+    if (core().offsetWidth !== 528 || centers() !== before) log("snap:fail reloading lost the batch");
+    const toggle = () => document.querySelector('#map [data-id="engine"] .zone-toggle');
+    await __snapClick(toggle()); await wait(250);
+    const closed = plate("engine");
+    if (closed.offsetWidth !== 264) log("snap:fail the closed zone inherited its child's width");
+    closed.querySelector(".plate-resize").focus(); await __snapKey("ArrowRight");
+    if (plate("engine").offsetWidth !== 280) log("snap:fail the closed zone did not resize");
+    await __snapClick(toggle()); await wait(250);
+    if (centers() !== before) log("snap:fail reopening changed the children's centres from " + before + " to " + centers());
+    ${openBrief()}
+    await wait(750);
+    const r = rect(core()), canvas = rect(document.querySelector("#map .map-canvas")), brief = rect(document.querySelector("#map-brief"));
+    if (core().offsetWidth !== 528 || r.left < canvas.left || r.right > canvas.right || r.top < canvas.top || r.bottom > brief.top + 1) log("snap:fail brief did not frame the resized Core");
+    log("resize ok");`, { map_state: state, realPointer: true, realKeys: true, budget: 9000, snapDone: "resize ok",
+    pr_brief: briefOf([step("one", "Core", "Read Core.", ["core"])]) });
 };
 
 /** The Map view with fog (#310): thin and thick fog on Core and interface parts, and the part sheet of a thick one open. */

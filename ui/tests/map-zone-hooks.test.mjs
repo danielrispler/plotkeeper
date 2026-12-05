@@ -179,7 +179,7 @@ test("a press on an open zone's header runs onZoneClick, and Tab reaches a zone'
   onZoneClick(({ zone, open }) => pressed.push([zone.id, open]));
   const canvas = await showZones({ open: ["srv"] });
   assert.deepEqual(canvas.querySelectorAll("button").map((button) => button.getAttribute("data-key")), [
-    "zone srv", "zone-toggle srv", "plate server", "plate install", "zone win", "zone-toggle win", "plate page",
+    "zone srv", "zone-toggle srv", "plate server", "resize server", "plate install", "resize install", "zone win", "zone-toggle win", "resize win", "plate page", "resize page",
   ]);
   const toggles = canvas.querySelectorAll(".zone-toggle");
   assert.deepEqual(toggles.map((button) => [button.textContent, button.getAttribute("aria-label")]), [["−", "Fold Server crate"], ["+", "Open Window"]]);

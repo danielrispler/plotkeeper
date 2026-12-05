@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { actorSize, autoPlace, draftPrompt, draftProgress, draftStep, draftTime, partStage, languagesLine, looseAreas, ignoredFolders, scanPrompt, dragMove, dragStart, dragThreshold, effectiveTier, escapeMap, layerOrder, parseMap, plateSize, plateTitle, rimPoint, scrubTickets, sheetOf, fogSource, narrowBelow, withPanel, withSheet, pressRow, pressClosesPanel, panelSession, switchProject, talksTo, linkLines, readingOrder, markPoints, placement, lineTag, tagWord, zoneOf, rolledLines, focusLines, zoneGrid, frameSize, insideSpots, openSpots, openAt, flights, arrangeInside } from "../../dist/map-model.js";
+import { actorSize, autoPlace, draftPrompt, draftProgress, draftStep, draftTime, partStage, languagesLine, looseAreas, ignoredFolders, scanPrompt, dragMove, dragStart, dragThreshold, effectiveTier, escapeMap, layerOrder, parseMap, plateSize, plateTitle, rimPoint, scrubTickets, sheetOf, fogSource, narrowBelow, withPanel, withSheet, pressRow, pressClosesPanel, panelSession, switchProject, talksTo, linkLines, readingOrder, markPoints, placement, lineTag, tagWord, zoneOf, rolledLines, focusLines, zoneGrid, frameSize, insideSpots, openSpots, openAt, flights, arrangeInside, resizeInside } from "../../dist/map-model.js";
 import { cameraRig, fitCamera, revealPan, zoomAt } from "../../dist/map-camera.js";
 import { sessionBadges } from "../../dist/map-live.js";
 import { El, fakeDocument } from "./dom.mjs";
@@ -705,7 +705,13 @@ test("a part with no spot inside its zone goes on the zone's grid, on the first 
 test("an open zone's parts sit in the world at its frame's corner plus their spots inside it, the frame centred on the zone's spot", () => {
   const inside = zoneGrid(["a", "b"]);
   // The frame is 616 by 152, so its corner is 308 left of and 76 above the zone's spot.
-  assert.deepEqual(openSpots({ x: 700, y: 400 }, inside), { a: { x: 552, y: 410 }, b: { x: 848, y: 410 } });
+  const spot = { x: 700, y: 400 };
+  const centers = { a: { x: 552, y: 410 }, b: { x: 848, y: 410 } };
+  assert.deepEqual(openSpots(spot, inside), centers);
+  const sizes = { a: { w: 400, h: 140 } };
+  const resized = resizeInside(spot, inside, {}, sizes);
+  assert.deepEqual(resized.inside.a, { x: 228, y: 118 }, "growth at the left and top keeps room for padding and header");
+  assert.deepEqual(openSpots(resized.spot, resized.inside, sizes), centers);
 });
 
 test("dragging a part inside an open zone: the frame grows past its right and bottom edge, holds the part at its left and top, and its corner stays still", () => {

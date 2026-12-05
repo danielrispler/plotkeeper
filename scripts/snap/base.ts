@@ -43,6 +43,7 @@ export const base = {
   check_output: null,
   failed_check_name: "",
   map_place: {},
+  map_save_layout: { positions: {}, tiers: {} },
   map_save_positions: { positions: {}, tiers: {} },
   map_set_tier: { positions: {}, tiers: {} },
   map_set_open: { positions: {}, tiers: {}, open: [], inside: {} },

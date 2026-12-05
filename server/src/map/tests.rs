@@ -575,10 +575,47 @@ fn user_state_round_trips_and_keeps_other_projects() {
         u.positions.insert("x".into(), [1.0, 2.0]);
     })
     .unwrap();
+    // A pre-widths build stored no width map for either project.
+    let mut old: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    old["projects"]["/p"]
+        .as_object_mut()
+        .unwrap()
+        .remove("widths");
+    std::fs::write(&file, serde_json::to_vec(&old).unwrap()).unwrap();
+    let previous = read_user(&file, "/p");
+    assert!(previous.widths.is_empty());
+    let other = read_user(&file, "/q");
+    // An interrupted replacement leaves its temporary bytes beside the complete layout.
+    std::fs::write(file.with_extension("partial"), b"{").unwrap();
+    assert_eq!(read_user(&file, "/p"), previous);
+    let batch = serde_json::json!({
+        "positions": {"core": [-10.0, -20.5]}, "inside": {"zone": {"child": [200.0, 80.0]}},
+        "widths": {"child": 350.0}, "view": {"scale": 1.25, "x": -30.0, "y": 20.0}
+    });
+    for invalid in [
+        serde_json::json!({"widths": {"child": 529}}),
+        serde_json::json!({"view": {"scale": 0, "x": 0, "y": 0}}),
+    ] {
+        let mut refused = batch.clone();
+        refused
+            .as_object_mut()
+            .unwrap()
+            .extend(invalid.as_object().unwrap().clone());
+        assert!(save_layout(&file, "/p", serde_json::from_value(refused).unwrap()).is_err());
+        assert_eq!(read_user(&file, "/p"), previous);
+    }
+    assert!(
+        save_layout(&file, "/p", serde_json::from_value(batch).unwrap()).is_ok(),
+        "a valid batch must be saved"
+    );
     let p = read_user(&file, "/p");
-    assert_eq!(p.positions["core"], [10.0, 20.5]);
+    assert_eq!(p.positions["core"], [-10.0, -20.5]);
+    assert_eq!(p.widths["child"], 350.0);
+    assert_eq!(p.inside["zone"]["child"], [200.0, 80.0]);
+    assert_eq!(p.view.unwrap().scale, 1.25);
     assert_eq!(p.tiers["hook"], "black-box");
-    assert_eq!(read_user(&file, "/q").positions.len(), 1);
+    assert_eq!(read_user(&file, "/q"), other);
 }
 
 #[test]

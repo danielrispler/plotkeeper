@@ -1145,6 +1145,12 @@ button.tray-row { display: block; width: 100%; font: inherit; color: inherit; te
 .plate { position: absolute; transform: translate(-50%, -50%); width: var(--plate-w); height: var(--plate-h); padding: var(--sp-5);
          display: flex; flex-direction: column; gap: var(--sp-1); border-radius: var(--radius-pane); background: var(--plate); touch-action: none; user-select: none;
          box-shadow: inset 0 0 0 var(--hair) var(--plate-edge), var(--shadow); cursor: grab; transition: box-shadow var(--plate-move); }
+.plate.resized { height: auto; min-height: var(--plate-h); max-height: calc(2 * var(--plate-h)); }
+.plate.resized .btn.plate-open { min-height: 0; padding-inline-end: var(--sp-4); }
+.plate.resized .plate-caption { white-space: normal; overflow-wrap: anywhere; }
+.plate.resized :is(.plate-name, .plate-count) { flex-shrink: 0; }
+.btn.plate-resize { position: absolute; right: calc(-1 * var(--sp-2)); top: 50%; transform: translateY(-50%); width: var(--control); height: var(--control); padding: 0; background: transparent; cursor: ew-resize; touch-action: none; }
+.btn.plate-resize::after { content: ""; display: block; margin: auto; width: var(--halo); height: var(--icon); border-inline: var(--hair) solid currentColor; color: var(--muted); }
 .plate.dragging, .actor.dragging { cursor: grabbing; transition: none; }
 .plate.tier-core { background: var(--plate-core); }
 .plate.tier-black-box { background: var(--plate-black); box-shadow: inset 0 0 0 var(--hair) var(--plate-black-edge); color: var(--muted); }

@@ -28,7 +28,7 @@
 import { logStop, reviewNode, reviewOf } from "./stop-rules.js";
 import { availability, confirmed, element, failure, hint, invoke, isUnavailable, keyed, listen, mark, messageOf, newest, pageStore, patch, pressable, statusLine, svg, text } from "./dom.js";
 import { cameraRig, type CameraRig, fitCamera, panTo, revealPan, zoomAt } from "./map-camera.js";
-import { type Box, brokenParts, clickSlop, brokenText, counted, draftPrompt, dragMove, dragStart, effectiveTier, escapeMap, type Drag, arrangeInside, drawnAs, flights, focusLines, frameSize, insideSpots, openAt, openSpots, own, put, type Law, type Layer, type LayerName, type MapDoc, type MapLink, addressedSession, askedAddress, type Asked, startProject, switchProject, wasRemoved, parseMap, type Part, type Point, placement, plateTitle, type Size, type Sizes, actorSize, sizeOf, lineTag, markPoints, readingOrder, rimPoint, rolledLines, type Scrub, tagWord, type Tier, type Zone, zoneOf, type BriefNeeds, briefZones } from "./map-model.js";
+import { type Box, brokenParts, clickSlop, brokenText, counted, draftPrompt, dragMove, dragStart, effectiveTier, escapeMap, type Drag, arrangeInside, resizeInside, drawnAs, flights, focusLines, frameSize, insideSpots, openAt, openSpots, own, put, type Law, type Layer, type LayerName, type MapDoc, type MapLink, addressedSession, askedAddress, type Asked, startProject, switchProject, wasRemoved, parseMap, type Part, type Point, placement, plateTitle, type Size, type Sizes, actorSize, sizeOf, lineTag, markPoints, readingOrder, rimPoint, rolledLines, type Scrub, tagWord, type Tier, type Zone, zoneOf, type BriefNeeds, briefZones } from "./map-model.js";
 import { copyButton } from "./copy-button.js";
 import { askKeep, drawKeep, startKeep } from "./map-keep.js";
 import { type DraftField, type DraftPlace, drawDraft, openingWords, replaceAsked } from "./map-draft.js";
@@ -41,7 +41,7 @@ import { recheckSeen } from "./seen.js";
 import { knownProjects, listedProjects, projectGone } from "./projects.js";
 import { studio } from "./state.js";
 import { unsaved } from "./toast.js";
-import type { Camera, MapDiff, MapDraft, MapScan, MapSetupTicked, MapState, MapTag, ScanEdit } from "./types.js";
+import type { Camera, MapDiff, MapDraft, MapScan, MapSetupTicked, MapLayout, MapState, MapTag, ScanEdit } from "./types.js";
 
 export type LoadedMap = Extract<MapDoc, { ok: true }>;
 /** What the view holds once a map loaded: its payload, the map as parsed, and every id's centre in the world. */
@@ -1048,7 +1048,30 @@ const points = (spots: Record<string, [number, number]> = {}) => Object.fromEntr
 // saved (ticket #840); a part in an open zone is drawn in its frame, one in a closed zone as its zone.
 function placeAll(state: MapState, doc: LoadedMap, past: Scrub | null, shown: MapDiff | null, of: Record<string, string>, open: Set<string>) {
   const saved = points(state.user.positions);
-  const sizes = Object.fromEntries(doc.actors.map((actor) => [actor.id, actorSize]));
+  const sizes: Record<string, Size> = Object.fromEntries(doc.actors.map((actor) => [actor.id, actorSize]));
+  // Closed zones reserve their children's actual heights, even while those plates are off the canvas.
+  const measured = new Map<string, HTMLElement>();
+  const measure = document.createElement("div");
+  measure.style.visibility = "hidden";
+  const zonesById = new Set(doc.zones.map((zone) => zone.id));
+  for (const item of [...doc.parts, ...doc.zones]) {
+    const width = own(state.user.widths, item.id);
+    if (width === undefined) continue;
+    const zone = zonesById.has(item.id);
+    const plate = text("div", "", zone ? "plate zone" : "plate");
+    const button = text("button", "", "btn plate-open");
+    button.append(...plateWords(item));
+    if (zone) button.append(text("span", counted(doc.parts.filter((part) => of[part.id] === item.id).length, "part", "parts"), "plate-count"));
+    plate.append(button);
+    showWidth(plate, width);
+    measure.append(plate);
+    measured.set(item.id, plate);
+  }
+  if (measured.size) {
+    document.body.append(measure);
+    for (const [id, plate] of measured) put(sizes, id, { w: plate.offsetWidth, h: plate.offsetHeight });
+    measure.remove();
+  }
   const items = [...doc.parts, ...doc.actors];
   const ghosts = shown ? [...Object.entries(shown.parts), ...Object.entries(shown.zones), ...Object.entries(shown.actors)].flatMap(([id, tag]) => (tag === "removed" ? [id] : [])) : [];
   const placedInside = doc.zones.map((zone) => {
@@ -1108,13 +1131,14 @@ function plateNode(part: Part, current: MapView, links: SVGElement, nested?: Nes
   const open = pressable(text("button", "", "btn plate-open"), null);
   // The tag's word is the button's first, so the part's name reads after it ("New Install").
   if (tag) open.append(text("span", tagWord(tag), "plate-tag"));
-  open.append(text("span", part.name, "plate-name"), text("span", part.caption, "plate-caption"));
+  open.append(...plateWords(part));
   plate.append(fog, open, marks, chips);
   open.dataset.key = `plate ${part.id}`;
   hint(open, plateTitle(part));
   const context: PlateContext = { view: current, part, tier, plate, fog, marks, chips };
   plateHooks.forEach((hook) => hook(context));
   grab(plate, part.id, current, links, () => clickHooks.forEach((hook) => hook(context)), plate, undefined, nested);
+  widthHandle(plate, part, current, links);
   pointable(plate, part.id, current, links);
   return plate;
 }
@@ -1146,15 +1170,121 @@ function zoneNode(zone: Zone, current: MapView, links: SVGElement): HTMLElement 
   const context: ZoneContext = { view: current, zone, parts, plate, fog, marks, chips };
   zoneHooks.forEach((hook) => hook(context));
   grab(plate, zone.id, current, links, () => zoneClickHooks.forEach((hook) => hook({ view: current, zone, parts, plate, open: false })));
+  widthHandle(plate, zone, current, links);
   pointable(plate, zone.id, current, links);
   return plate;
+}
+
+const plateWords = (item: Part | Zone) => [text("span", item.name, "plate-name"), text("span", item.caption, "plate-caption")];
+
+function showWidth(plate: HTMLElement, width: number) {
+  plate.classList.add("resized");
+  plate.style.width = `${width}px`;
+}
+
+// Serialize completed layout writes so even rapid arrow repeats reach the store in order.
+let layoutWrites: Promise<unknown> = Promise.resolve();
+function saveLayout(project: string, layout: MapLayout) {
+  layoutWrites = layoutWrites.then(() => invoke("map_save_layout", { project, layout })).catch(unsaved("map_save_layout", "The new map layout was not saved."));
+}
+
+function sizeFrame(current: MapView, zone: string, spot: Point) {
+  const frame = current.slots.canvas.querySelector<HTMLElement>(`.zone-frame[data-id="${CSS.escape(zone)}"]`);
+  if (!frame) return;
+  const size = drawnSize(current, zone);
+  frame.style.width = `${size.w}px`;
+  frame.style.height = `${size.h}px`;
+  place(frame, spot);
+}
+
+function finishResize(current: MapView, id: string, zone: string | undefined) {
+  const width = sizeOf(current.sizes, id).w;
+  const layout: MapLayout = { widths: { [id]: width } };
+  const user = current.state.user;
+  user.widths = { ...user.widths, ...layout.widths };
+  if (zone) {
+    const spot = current.positions[zone], inside = current.inside[zone];
+    if (spot && inside) {
+      layout.positions = { [zone]: [spot.x, spot.y] };
+      layout.inside = { [zone]: pairs(inside) };
+      user.positions = { ...user.positions, ...layout.positions };
+      user.inside = { ...user.inside, [zone]: { ...own(user.inside, zone), ...layout.inside[zone] } };
+    }
+  }
+  saveLayout(current.project, layout);
+  draw();
+}
+
+const resizeStart = (current: MapView, id: string, zone: string | undefined) => ({
+  width: sizeOf(current.sizes, id).w, sizes: current.sizes,
+  zoneSpot: zone ? own(current.positions, zone) : undefined,
+  inside: zone ? own(current.inside, zone) : undefined,
+});
+
+function widthHandle(plate: HTMLElement, item: Part | Zone, current: MapView, links: SVGElement) {
+  const id = item.id;
+  const saved = own(current.state.user.widths, id);
+  if (saved !== undefined) showWidth(plate, saved);
+  if (current.scrub || lit || current.diff) return;
+  const handle = pressable(text("button", "", "btn plate-resize"), null);
+  handle.dataset.key = `resize ${id}`;
+  handle.setAttribute("aria-label", `Resize ${item.name} with the left and right arrows`);
+  hint(handle, `Drag to resize ${item.name}, or use the left and right arrows`);
+  handle.addEventListener("click", (event) => event.stopPropagation());
+  plate.append(handle);
+
+  const zone = own(current.zoneOf, id);
+  const preview = (from: ReturnType<typeof resizeStart>, width: number) => {
+    width = Math.max(200, Math.min(528, Math.round(width)));
+    if (width === sizeOf(current.sizes, id).w) return;
+    showWidth(plate, width);
+    current.sizes = { ...from.sizes, [id]: { w: width, h: plate.offsetHeight } };
+    if (zone && from.zoneSpot && from.inside) {
+      const resized = resizeInside(from.zoneSpot, from.inside, from.sizes, current.sizes);
+      put(current.positions, zone, resized.spot);
+      put(current.inside, zone, resized.inside);
+      sizeFrame(current, zone, resized.spot);
+    }
+    drawLinks(links, current);
+  };
+  let drag: { from: ReturnType<typeof resizeStart>; x: number; scale: number; pointer: number } | null = null;
+  handle.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0 || current.slots.canvas.classList.contains("resizing") || rig?.lent()) return;
+    current.slots.canvas.classList.add("resizing");
+    drag = { from: resizeStart(current, id, zone), x: event.clientX, scale: rig?.shown().scale ?? 1, pointer: event.pointerId };
+    handle.setPointerCapture(event.pointerId);
+  });
+  handle.addEventListener("pointermove", (event) => {
+    if (drag?.pointer === event.pointerId) preview(drag.from, drag.from.width + 2 * (event.clientX - drag.x) / drag.scale);
+  });
+  handle.addEventListener("pointerup", (event) => {
+    if (drag?.pointer !== event.pointerId) return;
+    const from = drag.from;
+    drag = null;
+    if (current !== view) return;
+    if (sizeOf(current.sizes, id).w !== from.width) finishResize(current, id, zone);
+    else if (current.sizes !== from.sizes) draw();
+  });
+  handle.addEventListener("lostpointercapture", () => {
+    current.slots.canvas.classList.remove("resizing");
+    if (drag && current === view) draw();
+    drag = null;
+  });
+  handle.addEventListener("keydown", (event) => {
+    if (rig?.lent() || current.slots.canvas.classList.contains("resizing") || !["ArrowLeft", "ArrowRight"].includes(event.key)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const from = resizeStart(current, id, zone);
+    preview(from, from.width + (event.key === "ArrowLeft" ? -16 : 16));
+    if (sizeOf(current.sizes, id).w !== from.width) finishResize(current, id, zone);
+  });
 }
 
 // A zone's sheet button: its name, caption and part count, the closed plate's text or the open frame's header, after a Map diff's word.
 function sheetButton(zone: Zone, count: number, tag: MapTag | undefined): HTMLElement {
   const open = pressable(text("button", "", "btn plate-open"), null);
   if (tag) open.append(text("span", tagWord(tag), "plate-tag"));
-  open.append(text("span", zone.name, "plate-name"), text("span", zone.caption, "plate-caption"), text("span", counted(count, "part", "parts"), "plate-count"));
+  open.append(...plateWords(zone), text("span", counted(count, "part", "parts"), "plate-count"));
   open.dataset.key = `zone ${zone.id}`;
   hint(open, plateTitle(zone));
   return open;
@@ -1199,7 +1329,7 @@ function frameNode(zone: Zone, current: MapView, links: SVGElement, follow: (to:
 
 // A part of the open zone `zone` dragged inside its frame (ticket #841): the frame grows past its right and bottom edges, and the zone's spot
 // moves with it so the frame's corner stays still. The part's spot inside it and the zone's spot are saved when it is let go.
-function arrangement(current: MapView, zone: string, part: string, frame: () => HTMLElement | undefined, follow: (to: Point) => void): Nested {
+function arrangement(current: MapView, zone: string, part: string, follow: (to: Point) => void): Nested {
   return {
     move(to) {
       const spot = current.positions[zone];
@@ -1208,12 +1338,7 @@ function arrangement(current: MapView, zone: string, part: string, frame: () => 
       put(current.inside, zone, moved.inside);
       put(current.positions, zone, moved.spot);
       openAt(current.positions, [zone], current.inside, current.sizes);
-      const [node, size] = [frame(), drawnSize(current, zone)];
-      if (node) {
-        node.style.width = `${size.w}px`;
-        node.style.height = `${size.h}px`;
-        place(node, moved.spot);
-      }
+      sizeFrame(current, zone, moved.spot);
       follow(moved.spot);
     },
     save() {
@@ -1245,17 +1370,16 @@ function drawnNodes(current: MapView, links: SVGElement): Map<string, HTMLElemen
     else if (zone && current.open.has(id)) {
       // An open zone's parts follow its header, in their own reading order.
       const inner = new Map(zoneParts(current, id).map((each) => [each.id, each]));
-      let frame: HTMLElement | undefined;
       const follow = (to: Point) => {
         const spots = openSpots(to, current.inside[id] ?? {}, current.sizes);
         for (const [each, plate] of plates) if (spots[each]) place(plate, spots[each]);
       };
-      const arranging = (part: string) => arrangement(current, id, part, () => frame, follow);
+      const arranging = (part: string) => arrangement(current, id, part, follow);
       const plates = readingOrder(Object.fromEntries([...inner.keys()].flatMap((each) => (positions[each] ? [[each, positions[each]]] : []))), current.sizes).flatMap((each) => {
         const held = inner.get(each);
         return held ? [[each, plateNode(held, current, links, arranging(each))] as const] : [];
       });
-      frame = frameNode(zone, current, links, follow);
+      const frame = frameNode(zone, current, links, follow);
       nodes.set(id, frame);
       for (const [each, plate] of plates) nodes.set(each, plate);
     } else if (zone) nodes.set(id, zoneNode(zone, current, links));
@@ -1291,9 +1415,10 @@ function drawMap(body: HTMLElement, state: MapState, doc: LoadedMap, past: Scrub
   const nodes = drawnNodes(current, links);
   world.append(...nodes.values());
   canvas.append(world);
+  const onHandle = document.activeElement?.matches(".plate-resize");
   const { kept, onBadge } = focusedPart(body);
   body.replaceChildren(canvas);
-  if (kept) nodes.get(kept)?.querySelector<HTMLElement>(".plate-open")?.focus({ preventScroll: true });
+  if (kept) nodes.get(kept)?.querySelector<HTMLElement>(onHandle ? ".plate-resize" : ".plate-open")?.focus({ preventScroll: true });
   drawLinks(links, current);
   // A fold a playing brief still holds open flies nothing: the frame folds when the brief closes.
   if (flying && current.open.has(flying.zone) === flying.opening) fly(flying.zone, flying.opening, current, nodes);
@@ -1325,7 +1450,7 @@ function drawMap(body: HTMLElement, state: MapState, doc: LoadedMap, past: Scrub
 // the part whose button or badge has the focus in `body`, and whether it is the badge.
 function focusedPart(body: HTMLElement): { kept: string | undefined; onBadge: boolean } {
   const focused = document.activeElement;
-  const kept = focused?.matches(".plate-open, .session-badge") && body.contains(focused) ? focused.closest<HTMLElement>(".plate, .zone-frame")?.dataset.id : undefined;
+  const kept = focused?.matches(".plate-open, .session-badge, .plate-resize") && body.contains(focused) ? focused.closest<HTMLElement>(".plate, .zone-frame")?.dataset.id : undefined;
   return { kept, onBadge: focused?.matches(".session-badge") === true };
 }
 
@@ -1398,7 +1523,7 @@ function grab(node: HTMLElement, id: string, current: MapView, links: Element, c
     // A press on a control on the plate, such as a session badge, is the control's: capturing it here would give its click to the plate.
     // The part's own open button is the plate's, so a press on its text still drags (#460). A part in an open zone drags only inside
     // its frame, `nested`; one in a closed zone has no plate.
-    if (event.button !== 0 || current.scrub || lit || rig?.lent() || (id in current.zoneOf && !nested) || (event.target as Element).closest("button:not(.plate-open)")) return;
+    if (event.button !== 0 || current.slots.canvas.classList.contains("resizing") || current.scrub || lit || rig?.lent() || (id in current.zoneOf && !nested) || (event.target as Element).closest("button:not(.plate-open)")) return;
     scale = rig?.shown().scale ?? 1;
     const at = current.positions[id];
     if (!at) return;

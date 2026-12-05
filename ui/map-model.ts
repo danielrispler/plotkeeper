@@ -240,6 +240,17 @@ export function arrangeInside(spot: Point, inside: Record<string, Point>, part: 
   return { spot: { x: corner.x + grown.w / 2, y: corner.y + grown.h / 2 }, inside: moved };
 }
 
+/** Rebase the frame around a resized child while preserving every child's world centre. */
+export function resizeInside(spot: Point, inside: Record<string, Point>, before: Sizes, after: Sizes) {
+  const corner = frameCorner(spot, inside, before);
+  const spots = Object.entries(inside);
+  const dx = Math.max(0, ...spots.map(([id, at]) => zoneSpacing.pad + sizeOf(after, id).w / 2 - at.x));
+  const dy = Math.max(0, ...spots.map(([id, at]) => zoneSpacing.head + sizeOf(after, id).h / 2 - at.y));
+  const rebased = Object.fromEntries(spots.map(([id, at]) => [id, { x: at.x + dx, y: at.y + dy }]));
+  const size = frameSize(rebased, after);
+  return { spot: { x: corner.x - dx + size.w / 2, y: corner.y - dy + size.h / 2 }, inside: rebased };
+}
+
 /** A box by its centre and its size. */
 export type Box = Point & Size;
 /**
