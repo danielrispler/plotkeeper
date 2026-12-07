@@ -23,10 +23,13 @@ pub(super) fn read(path: &str, windows_line: bool) -> Cow<'_, str> {
         return result.into();
     }
     if windows_line
-        && let [b'/', letter, b'/', ..] = path.as_bytes()
+        && let [b'/', letter, rest @ ..] = path.as_bytes()
         && letter.is_ascii_alphabetic()
+        && matches!(rest, [] | [b'/', ..])
     {
-        return format!("{}:{}", char::from(letter.to_ascii_uppercase()), &path[2..]).into();
+        // Git Bash's bare `/c` is the drive's root.
+        let rest = if rest.is_empty() { "/" } else { &path[2..] };
+        return format!("{}:{rest}", char::from(letter.to_ascii_uppercase())).into();
     }
     if let Some(share) = path.strip_prefix(r"\\?\UNC\") {
         return format!("//{}", share.replace('\\', "/")).into();

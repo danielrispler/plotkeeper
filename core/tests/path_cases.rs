@@ -6,7 +6,10 @@ pub(crate) const READ: &[(&str, bool, &str)] = &[
     (r"\\?\c:\Users\Daniel", false, "C:/Users/Daniel"),
     ("/c/Users/Daniel", true, "C:/Users/Daniel"),
     ("/c/Users/Daniel", false, "/c/Users/Daniel"),
+    ("/c", true, "C:/"),
+    ("/c", false, "/c"),
     (r"\\server\share", false, "//server/share"),
+    (r"\\?\UNC\server\share\Repo", false, "//server/share/Repo"),
     (r"/tmp/a\b//c", true, r"/tmp/a\b//c"),
     ("relative/file", false, "relative/file"),
 ];
