@@ -208,9 +208,8 @@ fn parent_pid() -> u32 {
     std::os::unix::process::parent_id()
 }
 
-/// None on Windows until #945 reads it from a Toolhelp snapshot: 0, which `agent_pid` reads as no pid, so the line
-/// carries no `studio_pid` and the session ends by its `SessionEnd`.
+/// The pid of the process that started the hook, or zero if the snapshot has no entry for us.
 #[cfg(windows)]
 fn parent_pid() -> u32 {
-    0
+    studio_hook::windows_parent_pid(std::process::id()).unwrap_or(0)
 }

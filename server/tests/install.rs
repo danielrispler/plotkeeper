@@ -3,7 +3,7 @@
 //! Daniel's setup.
 
 // Unix only: its fakes (`claude`, `agy`, the hook binaries) are `#!/bin/sh` scripts, and the settings-file laws make
-// FIFOs; #943 twins `install-never-opens-claude-settings` for Windows.
+// FIFOs. install_windows.rs checks the Claude settings law on native Windows.
 #![cfg(unix)]
 
 use std::{

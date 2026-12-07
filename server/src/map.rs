@@ -137,6 +137,9 @@ impl MapState {
 pub struct UserState {
     #[serde(default)]
     pub positions: BTreeMap<String, [f64; 2]>,
+    /// Personal widths of resized parts and closed zones, in world pixels.
+    #[serde(default)]
+    pub widths: BTreeMap<String, f64>,
     #[serde(default)]
     pub tiers: BTreeMap<String, String>,
     /// What landed on the default branch since Daniel caught up (`fog.rs`).
@@ -154,6 +157,47 @@ pub struct UserState {
     /// Where each part sits inside its zone's open frame: zone id to part id to a point relative to the frame's corner.
     #[serde(default)]
     pub inside: BTreeMap<String, BTreeMap<String, [f64; 2]>>,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Layout {
+    positions: BTreeMap<String, [f64; 2]>,
+    inside: BTreeMap<String, BTreeMap<String, [f64; 2]>>,
+    widths: BTreeMap<String, f64>,
+    view: Option<View>,
+}
+
+/// Validates the complete patch before the single locked read, merge and atomic replacement.
+pub fn save_layout(file: &Path, project: &str, layout: Layout) -> Result<UserState, String> {
+    if layout
+        .positions
+        .values()
+        .chain(layout.inside.values().flat_map(BTreeMap::values))
+        .flatten()
+        .any(|n| !n.is_finite())
+    {
+        return Err("a position must be a number".into());
+    }
+    if layout.widths.values().any(|w| !(200.0..=528.0).contains(w)) {
+        return Err("a plate width must be between 200 and 528".into());
+    }
+    if layout
+        .view
+        .is_some_and(|v| ![v.scale, v.x, v.y].iter().all(|n| n.is_finite()) || v.scale <= 0.0)
+    {
+        return Err("a view is a positive scale and a finite x and y".into());
+    }
+    update_user(file, project, |user| {
+        user.positions.extend(layout.positions);
+        user.widths.extend(layout.widths);
+        for (zone, spots) in layout.inside {
+            user.inside.entry(zone).or_default().extend(spots);
+        }
+        if let Some(view) = layout.view {
+            user.view = Some(view);
+        }
+    })
 }
 
 /// Opens zone `zone` of `project` in `file`, or folds it (spec #834): a zone not in the open set is closed.
@@ -174,19 +218,14 @@ pub fn save_inside(
     project: &str,
     inside: BTreeMap<String, BTreeMap<String, [f64; 2]>>,
 ) -> Result<UserState, String> {
-    if inside
-        .values()
-        .flat_map(BTreeMap::values)
-        .flatten()
-        .any(|n| !n.is_finite())
-    {
-        return Err("a spot inside a zone must be a number".into());
-    }
-    update_user(file, project, |user| {
-        for (zone, spots) in inside {
-            user.inside.entry(zone).or_default().extend(spots);
-        }
-    })
+    save_layout(
+        file,
+        project,
+        Layout {
+            inside,
+            ..Layout::default()
+        },
+    )
 }
 
 /// Opens or folds a zone of `project` on the Map view, in the data folder.
@@ -933,20 +972,26 @@ pub fn map_save_positions(
     project: String,
     positions: BTreeMap<String, [f64; 2]>,
 ) -> Result<UserState, String> {
-    if positions.values().flatten().any(|n| !n.is_finite()) {
-        return Err("a position must be a number".into());
-    }
-    update_user(&state_file()?, &project, |user| {
-        user.positions.extend(positions);
-    })
+    save_layout(
+        &state_file()?,
+        &project,
+        Layout {
+            positions,
+            ..Layout::default()
+        },
+    )
 }
 
 /// Saves `project`'s camera in `file`, beside its positions; a camera that is not finite numbers, or has no scale, is refused.
 pub fn save_view(file: &Path, project: &str, view: View) -> Result<UserState, String> {
-    if ![view.scale, view.x, view.y].iter().all(|n| n.is_finite()) || view.scale <= 0.0 {
-        return Err("a view is a positive scale and a finite x and y".into());
-    }
-    update_user(file, project, |user| user.view = Some(view))
+    save_layout(
+        file,
+        project,
+        Layout {
+            view: Some(view),
+            ..Layout::default()
+        },
+    )
 }
 
 /// Saves the Map view's camera for `project` in the data folder.
@@ -1046,6 +1091,7 @@ pub fn plan_files(
         .clone();
     let root = crate::switchboard::checkout_of(Path::new(&cwd))
         .ok_or("That session's folder isn't in a git repository")?;
+    let root_text = studio_core::paths::read(&root.to_string_lossy(), false).into_owned();
     let home = std::env::home_dir();
     let inside: Vec<_> = (paths.iter())
         .map(|path| match path.strip_prefix("~/") {
@@ -1054,7 +1100,7 @@ pub fn plan_files(
         })
         .map(|found| {
             let found = found?;
-            let relative = found.named.strip_prefix(&root).ok()?.to_str()?.to_string();
+            let relative = plan_relative(&root_text, &found.named)?;
             Some((relative, found.target))
         })
         .collect();
@@ -1098,9 +1144,14 @@ pub fn plan_files(
         })
         .collect();
     Ok(PlanFiles {
-        root: root.display().to_string(),
+        root: root_text,
         files,
     })
+}
+
+fn plan_relative(root: &str, named: &Path) -> Option<String> {
+    let named = studio_core::paths::read(named.to_str()?, false);
+    studio_core::paths::inside(&named, root).map(str::to_owned)
 }
 
 /// Which parts each live agent's current turn touched (ticket #311): the window sends its changed paths by agent key.
@@ -1331,3 +1382,23 @@ fn new_files(state: &MapState, files: &[String]) -> Vec<system_map::FolderPlacem
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod path_tests {
+    use super::plan_relative;
+    use std::path::Path;
+
+    #[test]
+    fn plan_files_names_paths_by_their_map_spelling() {
+        for (root, named) in [
+            ("/work/repo", "/work/repo/core/sub/a.rs"),
+            ("C:/work/repo", r"\\?\C:\work\repo\core\sub\a.rs"),
+        ] {
+            assert_eq!(
+                plan_relative(root, Path::new(named)).as_deref(),
+                Some("core/sub/a.rs"),
+                "{named}"
+            );
+        }
+    }
+}

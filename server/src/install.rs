@@ -270,24 +270,25 @@ fn write_whole(file: &Path, text: impl AsRef<[u8]>) -> std::io::Result<()> {
     written
 }
 
-/// The program `name` in a folder of `path` (a PATH value), as `command -v` finds it.
+/// Unix only: executable mode bits identify programs on the supplied PATH.
+#[cfg(unix)]
 fn on_path(name: &str, path: Option<&OsStr>) -> Option<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+
     std::env::split_paths(path?)
         .map(|dir| dir.join(name))
-        .find(|p| fs::metadata(p).is_ok_and(|m| m.is_file() && executable(&m)))
+        .find(|p| fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0))
 }
 
-/// Whether a file's mode lets someone run it.
-#[cfg(unix)]
-fn executable(meta: &fs::Metadata) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    meta.permissions().mode() & 0o111 != 0
-}
-
-/// Any file on Windows, which has no mode: the interim arm until #943 finds programs with `PATHEXT` (#942).
 #[cfg(windows)]
-fn executable(_meta: &fs::Metadata) -> bool {
-    true
+fn on_path(name: &str, path: Option<&OsStr>) -> Option<PathBuf> {
+    studio_workbench::windows_path_program_in(
+        name,
+        &std::env::current_dir().ok()?,
+        path?,
+        std::env::var("PATHEXT").ok().as_deref(),
+        Path::is_file,
+    )
 }
 
 /// Runs `program` with `args`, with no input; its stderr is the error.
@@ -423,9 +424,39 @@ fn render(template: &str, bin: &Path) -> Result<String, String> {
     Ok(template.replace(PLACEHOLDER, &path[1..path.len() - 1]))
 }
 
+/// Claude Code runs each Windows entry directly, with the binary path and arguments in separate fields.
+fn claude_hooks(bin: &Path, windows: bool) -> Result<String, String> {
+    if !windows {
+        return render(HOOKS_JSON, bin);
+    }
+    let bin = bin.display().to_string().replace('/', "\\");
+    let mut template: Value = serde_json::from_str(HOOKS_JSON).map_err(|e| e.to_string())?;
+    let events = template["hooks"]
+        .as_object_mut()
+        .ok_or("expected Claude hook events")?;
+    for groups in events.values_mut() {
+        for group in groups.as_array_mut().ok_or("expected Claude hook groups")? {
+            for entry in group["hooks"]
+                .as_array_mut()
+                .ok_or("expected Claude hook entries")?
+            {
+                let (name, words) = entry["command"]
+                    .as_str()
+                    .and_then(|cmd| cmd.strip_prefix("\"__PLOTKEEPER_BIN__/"))
+                    .and_then(|cmd| cmd.split_once('"'))
+                    .ok_or("expected a quoted hook binary in the Claude template")?;
+                let command = format!("{bin}\\{name}.exe");
+                entry["args"] = words.split_ascii_whitespace().collect::<Vec<_>>().into();
+                entry["command"] = command.into();
+            }
+        }
+    }
+    Ok(template.to_string())
+}
+
 /// Claude Code's plugin for the binaries in `bin`, as a marketplace of one plugin, which is how `claude plugin
 /// install` takes a local folder: each file by its path in that folder.
-fn claude_files(bin: &Path) -> Result<Vec<(String, String)>, String> {
+fn claude_files(bin: &Path, windows: bool) -> Result<Vec<(String, String)>, String> {
     let marketplace = serde_json::json!({
         "name": NAME,
         "owner": { "name": "plotkeeper" },
@@ -441,14 +472,17 @@ fn claude_files(bin: &Path) -> Result<Vec<(String, String)>, String> {
             format!("{NAME}/.claude-plugin/plugin.json"),
             PLUGIN_JSON.to_owned(),
         ),
-        (format!("{NAME}/hooks/hooks.json"), render(HOOKS_JSON, bin)?),
+        (
+            format!("{NAME}/hooks/hooks.json"),
+            claude_hooks(bin, windows)?,
+        ),
     ];
     Ok(files.into())
 }
 
 /// Writes Claude Code's plugin for the binaries in `bin` into `dir`.
 fn render_claude(dir: &Path, bin: &Path) -> Result<(), String> {
-    for (name, text) in claude_files(bin)? {
+    for (name, text) in claude_files(bin, cfg!(windows))? {
         let file = dir.join(name);
         fs::create_dir_all(file.parent().unwrap_or(dir)).map_err(|e| e.to_string())?;
         fs::write(&file, text).map_err(|e| format!("could not write {}: {e}", file.display()))?;
@@ -480,7 +514,7 @@ pub fn install(
     path: Option<&OsStr>,
     out: &mut dyn Write,
 ) -> Result<(), String> {
-    let failed = wire(home, beside, path, None, out)?;
+    let failed = wire(home, beside, path, None, cfg!(windows), out)?;
     if failed.is_empty() {
         return Ok(());
     }
@@ -502,6 +536,7 @@ fn wire(
     beside: &Path,
     path: Option<&OsStr>,
     only: Option<&[Harness]>,
+    claude_only: bool,
     out: &mut dyn Write,
 ) -> Result<Vec<(Harness, String)>, String> {
     let bin = studio_hook::bin_dir(home);
@@ -549,11 +584,12 @@ fn wire(
     for harness in HARNESSES {
         if !harness.found(home, path) {
             if only.is_none() {
-                say(out, harness.skipped());
+                say(out, harness.skipped(claude_only));
             }
             continue;
         }
-        if only.is_some_and(|only| !only.contains(&harness)) {
+        if only.is_some_and(|only| !only.contains(&harness)) || !harness.supported(claude_only, out)
+        {
             continue;
         }
         let wired = wire_one(harness, home, &bin, path, &backups, &mut state, out).and_then(|()| {
@@ -748,9 +784,22 @@ impl Harness {
         }
     }
 
+    /// A found agent outside this platform's wiring gets one skip line.
+    fn supported(self, claude_only: bool, out: &mut dyn Write) -> bool {
+        if claude_only && self != Harness::Claude {
+            say(
+                out,
+                format!("{}: not on native Windows yet, skipped", self.label()),
+            );
+            return false;
+        }
+        true
+    }
+
     /// The line install prints when it is not found.
-    fn skipped(self) -> String {
+    fn skipped(self, claude_only: bool) -> String {
         match self {
+            Harness::Claude if claude_only => "Claude Code: `claude.exe` not found, skipped. Install Claude Code's native build (claude.exe).".into(),
             Harness::Cursor => {
                 "Cursor: `~/.cursor`, `cursor` and `agent` not found, skipped".into()
             }
@@ -806,7 +855,7 @@ impl Harness {
             Ok(vec![("hooks".into(), ours.to_string())])
         };
         let files = match self {
-            Harness::Claude => claude_files(bin)?,
+            Harness::Claude => claude_files(bin, cfg!(windows))?,
             Harness::Agy => agy_plugin::rendered(&bin.join("plotkeeper-hook"))?
                 .map(|(name, text)| (name.to_owned(), text))
                 .into(),
@@ -873,15 +922,18 @@ pub fn wire_on_start(
     home: &Path,
     beside: &Path,
     path: Option<&OsStr>,
+    claude_only: bool,
     terminal: Option<&mut dyn BufRead>,
     out: &mut dyn Write,
 ) -> Result<(), String> {
-    rewire_changed(home, path, out)?;
-    let mut state = load(home)?.unwrap_or_default();
-    let unasked: Vec<Harness> = HARNESSES
+    let found: Vec<_> = HARNESSES
         .into_iter()
-        .filter(|h| h.found(home, path) && h.answer(&state).is_none())
+        .filter(|h| h.found(home, path) && h.supported(claude_only, out))
         .collect();
+    rewire_changed(home, path, &found, out)?;
+    let mut state = load(home)?.unwrap_or_default();
+    let mut unasked = found;
+    unasked.retain(|h| h.answer(&state).is_none());
     if unasked.is_empty() {
         return Ok(());
     }
@@ -911,7 +963,7 @@ pub fn wire_on_start(
     }
     for harness in HARNESSES {
         if !harness.found(home, path) {
-            say(out, harness.skipped());
+            say(out, harness.skipped(claude_only));
         }
     }
     say(
@@ -939,7 +991,14 @@ pub fn wire_on_start(
     }
     if matches!(answer.trim().to_lowercase().as_str(), "" | "y" | "yes") {
         // The summary above already said each step, so they are not said again as they run.
-        let failed = wire(home, beside, path, Some(&unasked), &mut std::io::sink())?;
+        let failed = wire(
+            home,
+            beside,
+            path,
+            Some(&unasked),
+            claude_only,
+            &mut std::io::sink(),
+        )?;
         let wired: Vec<_> = unasked
             .iter()
             .filter(|h| !failed.iter().any(|(f, _)| f == *h))
@@ -982,14 +1041,19 @@ pub fn wire_on_start(
 /// would render for it now, or that has none (#438), saying so in one line each; for Codex, also that its hooks must
 /// be trusted again. Runs no harness CLI when every fingerprint is equal. A declined harness is never rewired. One
 /// that fails to rewire is said, and the rest are still rewired.
-fn rewire_changed(home: &Path, path: Option<&OsStr>, out: &mut dyn Write) -> Result<(), String> {
+fn rewire_changed(
+    home: &Path,
+    path: Option<&OsStr>,
+    found: &[Harness],
+    out: &mut dyn Write,
+) -> Result<(), String> {
     let Some(mut state) = load(home)? else {
         return Ok(());
     };
     let bin = studio_hook::bin_dir(home);
     let backups = record_dir(home).join("backups");
-    for harness in HARNESSES {
-        if harness.answer(&state) != Some(Answer::Wired) || !harness.found(home, path) {
+    for &harness in found {
+        if harness.answer(&state) != Some(Answer::Wired) {
             continue;
         }
         let rewired = harness.fingerprint(home, &bin).and_then(|now| {
@@ -1928,6 +1992,149 @@ impl Undo<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn claude_plugin_preserves_the_hook_template_in_both_command_forms() {
+        for (windows, bin) in [(false, "/Agent Tools/bin"), (true, r"C:\Agent Tools\bin")] {
+            let files = claude_files(Path::new(bin), windows).unwrap();
+            let (_, hooks) = files
+                .iter()
+                .find(|(name, _)| name.ends_with("/hooks/hooks.json"))
+                .unwrap();
+            if !windows {
+                assert_eq!(hooks, &HOOKS_JSON.replace(PLACEHOLDER, bin));
+                continue;
+            }
+            // Translate just the two exec fields back to the template's shell string. Comparing the
+            // entire document also checks every event, group, entry and unrelated field.
+            let mut actual: Value = serde_json::from_str(hooks).unwrap();
+            let mut binaries = std::collections::BTreeSet::new();
+            for groups in actual["hooks"].as_object_mut().unwrap().values_mut() {
+                for group in groups.as_array_mut().unwrap() {
+                    for entry in group["hooks"].as_array_mut().unwrap() {
+                        let command = entry["command"].as_str().unwrap();
+                        assert!(command.starts_with(r"C:\Agent Tools\bin\"), "{command}");
+                        let name = command
+                            .strip_prefix(r"C:\Agent Tools\bin\")
+                            .unwrap()
+                            .strip_suffix(".exe")
+                            .unwrap()
+                            .to_owned();
+                        binaries.insert(name.clone());
+                        let args = entry.as_object_mut().unwrap().remove("args").unwrap();
+                        assert_eq!(args, serde_json::json!(["--agent", "claude"]));
+                        entry["command"] =
+                            format!("\"{PLACEHOLDER}/{name}\" --agent claude").into();
+                    }
+                }
+            }
+            assert_eq!(
+                binaries.into_iter().collect::<Vec<_>>(),
+                ["plotkeeper-answer", "plotkeeper-hook"]
+            );
+            assert_eq!(actual, serde_json::from_str::<Value>(HOOKS_JSON).unwrap());
+        }
+    }
+
+    #[test]
+    fn wiring_only_claude_skips_each_other_agent_found() {
+        use studio_test_support::fake::{Behaviour, fake};
+        let home = tempfile::tempdir().unwrap();
+        let tools = tempfile::tempdir().unwrap();
+        // Keep the data folder under the scratch home even when the user has set XDG_DATA_HOME.
+        #[cfg(target_os = "linux")]
+        // SAFETY: nextest runs this test in its own process, before any thread or fake starts.
+        unsafe {
+            std::env::remove_var("XDG_DATA_HOME")
+        };
+        for name in studio_hook::HOOK_BINARIES {
+            fs::write(tools.path().join(name), name).unwrap();
+        }
+        for harness in HARNESSES {
+            fake(tools.path(), harness.id(), &Behaviour::default());
+        }
+        let mut out = Vec::new();
+        let failed = wire(
+            home.path(),
+            tools.path(),
+            Some(tools.path().as_os_str()),
+            None,
+            true,
+            &mut out,
+        )
+        .unwrap();
+        let text = String::from_utf8(out).unwrap();
+        for label in [
+            "agy",
+            "Codex",
+            "Cursor",
+            "Copilot",
+            "Qwen Code",
+            "OpenCode",
+            "Cline",
+        ] {
+            let expected = format!("{label}: not on native Windows yet, skipped");
+            assert_eq!(
+                text.lines().filter(|line| line.trim() == expected).count(),
+                1,
+                "{text}"
+            );
+        }
+        assert!(failed.is_empty(), "{text}");
+        assert!(
+            text.contains("Claude Code: claude plugin install plotkeeper@plotkeeper"),
+            "{text}"
+        );
+        let state = load(home.path()).unwrap().unwrap();
+        assert_eq!(state.harnesses.keys().collect::<Vec<_>>(), ["claude"]);
+
+        // A prior record can still name another agent. A startup may neither rewire it nor offer it.
+        let mut stale = state;
+        stale.harnesses.remove("claude");
+        stale.harnesses.insert(
+            "codex".into(),
+            HarnessRecord {
+                answer: Answer::Wired,
+                fingerprint: None,
+            },
+        );
+        save(home.path(), &stale).unwrap();
+        let mut out = Vec::new();
+        wire_on_start(
+            home.path(),
+            tools.path(),
+            Some(tools.path().as_os_str()),
+            true,
+            Some(&mut &b"y\n"[..]),
+            &mut out,
+        )
+        .unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(
+            text.lines()
+                .any(|line| line.ends_with("plotkeeper: wired Claude Code")),
+            "{text}"
+        );
+        assert!(!home.path().join(".codex/hooks.json").exists(), "{text}");
+
+        let shims = tempfile::tempdir().unwrap();
+        fs::write(shims.path().join("claude.cmd"), "").unwrap();
+        let mut out = Vec::new();
+        wire(
+            home.path(),
+            tools.path(),
+            Some(shims.path().as_os_str()),
+            None,
+            true,
+            &mut out,
+        )
+        .unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(
+            text.contains("Install Claude Code's native build (claude.exe)"),
+            "{text}"
+        );
+    }
 
     /// A record of `harnesses` as #436's build reads and writes it: an answer, nothing else.
     #[derive(Deserialize)]

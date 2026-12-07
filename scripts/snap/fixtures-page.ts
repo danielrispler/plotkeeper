@@ -146,7 +146,7 @@ export const snapFrames = (): Fixture => ({
 /**
  * Real keys (#454): \`await __snapKey(key)\` presses a key as Chrome's own input, so Tab moves focus and Esc closes a native popover, which a
  * synthetic KeyboardEvent does neither of. From the page's start, Tab reaches the page's first control and Shift+Tab leaves it; Enter
- * and Space press a focused button; the arrows reach the page as trusted keys; Esc closes an open popover.
+ * and Space press a focused button; the arrows and modified keys and pointer gestures reach the page as trusted events; Esc closes an open popover.
  */
 export const snapRealKeys = (): Fixture => ({
   ...base,
@@ -172,20 +172,71 @@ export const snapRealKeys = (): Fixture => ({
       await press("Space");
       button.remove();
       if (clicks.join() !== "true,true") log("snap:fail Enter and Space on a focused button clicked it " + clicks.join() + " (trusted per click)");
-      const arrows = [];
-      const heard = (event) => event.isTrusted && arrows.push(event.key);
+      const flags = (event) => [event.isTrusted, event.metaKey, event.ctrlKey, event.shiftKey].join("/");
+      const keys = [];
+      const heard = (event) => keys.push([event.type, event.key, flags(event)].join(":"));
       document.addEventListener("keydown", heard);
-      await press("ArrowUp");
-      await press("ArrowDown");
+      document.addEventListener("keyup", heard);
+      const keyChecks = [
+        ["ArrowUp", "ArrowUp", "true/false/false/false"],
+        ["ArrowDown", "ArrowDown", "true/false/false/false"],
+        ["ArrowLeft", "ArrowLeft", "true/false/false/false"],
+        ["ArrowRight", "ArrowRight", "true/false/false/false"],
+        ["Cmd+A", "a", "true/true/false/false"],
+        ["Ctrl+A", "a", "true/false/true/false"],
+        ["ArrowRight", "ArrowRight", "true/false/false/false"],
+      ];
+      for (const [input, key, expected] of keyChecks) {
+        keys.length = 0;
+        try { await press(input); }
+        catch (error) { log("snap:fail " + input + " did not reach Chrome: " + error.message); continue; }
+        if (keys.join() !== "keydown:" + key + ":" + expected + ",keyup:" + key + ":" + expected) {
+          log("snap:fail " + input + " reached the page as " + keys.join());
+        }
+      }
       document.removeEventListener("keydown", heard);
-      if (arrows.join() !== "ArrowUp,ArrowDown") log("snap:fail the arrows reached the page as " + arrows.join());
+      document.removeEventListener("keyup", heard);
       const menu = document.getElementById("project-actions");
       menu.showPopover();
       if (!menu.matches(":popover-open")) return log("snap:fail the popover did not open");
       await press("Escape");
       if (menu.matches(":popover-open")) log("snap:fail Esc left the popover open");
+      const target = document.createElement("button");
+      target.type = "button";
+      target.textContent = "Pointer input";
+      target.style.cssText = "position:fixed;top:100px;left:100px;width:160px;height:80px;z-index:10000";
+      document.body.append(target);
+      const pointer = [];
+      const events = ["pointermove", "pointerdown", "pointerup", "click"];
+      for (const type of events) {
+        target.addEventListener(type, (event) => {
+          if (event.type !== "pointermove" || event.buttons) pointer.push([event.type, flags(event)].join(":"));
+        });
+      }
+      const checkPointer = async (name, gesture, types, expected) => {
+        pointer.length = 0;
+        try { await gesture(); }
+        catch (error) { log("snap:fail " + name + " did not complete: " + error.message); return; }
+        const received = pointer.map((event) => event.split(":")[0]);
+        if (received.join() !== types.join() || pointer.some((event) => !event.endsWith(":" + expected))) {
+          log("snap:fail " + name + " reached the page as " + pointer.join());
+        }
+      };
+      const click = ["pointerdown", "pointerup", "click"];
+      await checkPointer("Cmd-click", () => __snapClick(target, { metaKey: true }), click, "true/true/false/false");
+      // macOS Chromium treats Ctrl-click as a context-menu gesture after sending the pointer events.
+      const ctrlClick = navigator.userAgent.includes("Macintosh") ? click.slice(0, 2) : click;
+      await checkPointer("Ctrl-click", () => __snapClick(target, { ctrlKey: true }), ctrlClick, "true/false/true/false");
+      const drag = ["pointerdown", ...Array(8).fill("pointermove"), "pointerup", "click"];
+      await checkPointer("Shift-drag", () => __snapDrag(target, 32, 0, { shiftKey: true }), drag, "true/false/false/true");
+      await checkPointer("split Shift-drag", () => __snapDrag(target, 32, 0, { shiftKey: true }, async () => {}), drag, "true/false/false/true");
+      await checkPointer("unmodified click", () => __snapClick(target), click, "true/false/false/false");
+      target.remove();
+      if (navigator.platform !== "Linux x86_64" || (navigator.userAgentData && navigator.userAgentData.platform !== "Linux")) {
+        log("snap:fail the fixture did not override the app's shortcut platform");
+      }
       log("keys ok");`,
-  realKeys: true, snapDone: "keys ok",
+  realKeys: true, realPointer: true, platform: "linux", snapDone: "keys ok",
 });
 
 /**

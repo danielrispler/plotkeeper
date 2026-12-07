@@ -24,18 +24,20 @@ const session = (id, state, extra = {}) => /** @type {import("../../dist/types.j
 });
 
 test("map_place is asked one group per distinct path of every turn within the cut, and a Running session's in-flight edit", () => {
-  const sessions = [
-    session("a", "running", { turns: [turn(["core/x.rs"], 2 * day), turn(["core/x.rs", ["ui/w.ts", "w1"]])], last_step: { tool: "Edit", detail: "/w/p/hook/h.rs" } }),
-    session("b", "ended", { turns: [turn(["old/gone.rs"], 9 * day), turn(["server/s.rs"], 6 * day)] }),
-    // A Needs you session's last edit is not in flight; a Bash step names no file.
-    session("c", "needs_you", { turns: [turn(null)], last_step: { tool: "Write", detail: "/w/p/stale.rs" } }),
-    session("d", "running", { turns: [turn([])], last_step: { tool: "Bash", detail: "ls" } }),
-    // An agent that cd'd into a part's folder: its in-flight edit is still the repository's path.
-    session("e", "running", { cwd: "/w/p/plugins", turns: [turn([])], last_step: { tool: "Edit", detail: "/w/p/plugins/p.rs" } }),
-  ];
-  assert.deepEqual(placeGroups(sessions, now), {
-    "core/x.rs": ["core/x.rs"], "ui/w.ts": ["ui/w.ts"], "hook/h.rs": ["hook/h.rs"], "plugins/p.rs": ["plugins/p.rs"], "server/s.rs": ["server/s.rs"],
-  });
+  for (const [project, prefix] of [["/w/p", "/w/p"], ["C:/w/p", "C:/W/P"]]) {
+    const sessions = [
+      session("a", "running", { cwd: project, project, turns: [turn(["core/x.rs"], 2 * day), turn(["core/x.rs", ["ui/w.ts", "w1"]])], last_step: { tool: "Edit", detail: `${prefix}/hook/h.rs` } }),
+      session("b", "ended", { turns: [turn(["old/gone.rs"], 9 * day), turn(["server/s.rs"], 6 * day)] }),
+      // A Needs you session's last edit is not in flight; a Bash step names no file.
+      session("c", "needs_you", { turns: [turn(null)], last_step: { tool: "Write", detail: "/w/p/stale.rs" } }),
+      session("d", "running", { turns: [turn([])], last_step: { tool: "Bash", detail: "ls" } }),
+      // An agent that cd'd into a part's folder: its in-flight edit is still the repository's path.
+      session("e", "running", { cwd: `${prefix}/plugins`, project, turns: [turn([])], last_step: { tool: "Edit", detail: `${prefix}/plugins/p.rs` } }),
+    ];
+    assert.deepEqual(placeGroups(sessions, now), {
+      "core/x.rs": ["core/x.rs"], "ui/w.ts": ["ui/w.ts"], "hook/h.rs": ["hook/h.rs"], "plugins/p.rs": ["plugins/p.rs"], "server/s.rs": ["server/s.rs"],
+    }, project);
+  }
 });
 
 // The placement as `map_place` answers per path: core and ui are parts, docs is ignored and stray.txt is owned by no part.

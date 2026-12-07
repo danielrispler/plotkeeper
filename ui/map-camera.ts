@@ -9,7 +9,8 @@ import type { Camera } from "./types.js";
 const zoomLimits = { min: 0.4, max: 2 };
 /** Zooms `camera` by `factor` around the area's point (px, py), which keeps the world point under it; the scale is held to `zoomLimits`. */
 export function zoomAt(camera: Camera, factor: number, px: number, py: number): Camera {
-  const scale = Math.min(zoomLimits.max, Math.max(zoomLimits.min, camera.scale * factor));
+  const floor = Math.min(zoomLimits.min, camera.scale); // Fit may have framed the map below the manual zoom floor.
+  const scale = Math.min(zoomLimits.max, Math.max(floor, camera.scale * factor));
   const r = scale / camera.scale;
   return { scale, x: px - (px - camera.x) * r, y: py - (py - camera.y) * r };
 }
@@ -17,12 +18,11 @@ export function zoomAt(camera: Camera, factor: number, px: number, py: number): 
 export const panTo = (start: Camera, from: Point, at: Point): Camera => ({ scale: start.scale, x: start.x + at.x - from.x, y: start.y + at.y - from.y });
 /**
  * The camera that fits `box` (the whole map) into an area `area` large with `gutter` kept around it, centred; never above 125 % (a small map is
- * not blown up) nor outside `zoomLimits`.
+ * not blown up).
  */
 export function fitCamera(box: Rect, area: { w: number; h: number }, gutter: number): Camera {
   const room = { w: Math.max(1, area.w - 2 * gutter), h: Math.max(1, area.h - 2 * gutter) };
-  const wanted = Math.min(room.w / Math.max(1, box.x1 - box.x0), room.h / Math.max(1, box.y1 - box.y0), 1.25);
-  const scale = Math.min(zoomLimits.max, Math.max(zoomLimits.min, wanted));
+  const scale = Math.min(room.w / Math.max(1, box.x1 - box.x0), room.h / Math.max(1, box.y1 - box.y0), 1.25);
   return { scale, x: area.w / 2 - ((box.x0 + box.x1) / 2) * scale, y: area.h / 2 - ((box.y0 + box.y1) / 2) * scale };
 }
 /**
@@ -43,7 +43,7 @@ export function revealPan(camera: Camera, left: number, right: number, band: { l
  * and `giveBack` shows Daniel's view as the brief found it. While lent, Daniel's moves are refused (`move` says false), so his view is never
  * the brief's.
  */
-export type CameraRig = { shown: () => Camera; user: () => Camera; lent: () => boolean; move: (to: Camera) => boolean; lend: (to: Camera) => void; giveBack: () => Camera };
+export type CameraRig = { shown: () => Camera; user: () => Camera; lent: () => boolean; move: (to: Camera) => boolean; setUser: (saved: Camera) => void; lend: (to: Camera) => void; giveBack: () => Camera };
 export function cameraRig(start: Camera): CameraRig {
   let user = start;
   let borrowed: Camera | null = null;
@@ -56,6 +56,8 @@ export function cameraRig(start: Camera): CameraRig {
       user = to;
       return true;
     },
+    // A layout committed while a brief is playing updates the camera returned when it ends.
+    setUser: (saved) => { user = saved; },
     lend: (to) => {
       borrowed = to;
     },
