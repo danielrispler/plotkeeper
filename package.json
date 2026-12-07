@@ -19,7 +19,7 @@
     "check": "node scripts/check/slot.mjs npm run check:steps",
     "check:steps": "npm run check:static && npm run check:rust && npm run test:node",
     "check:static": "cargo fmt --all --check && cargo machete && npm run lint && npm run build && knip --no-progress && cargo clippy --locked --workspace --all-targets -- -D warnings && cargo run --locked -q -p studio-system-map -- check",
-    "check:rust": "rm -f scripts/wire/*.ts && cargo nextest run --locked --workspace --no-fail-fast -E 'test(install_replaces_a_running_hook_at_its_stable_path) | test(a_start_removes_stopped_old_hooks_and_keeps_running_ones) | test(uninstall_finishes_and_names_each_running_hook_left_to_delete)' && tsc -p scripts/wire",
+    "check:rust": "rm -f scripts/wire/*.ts && cargo nextest run --locked --workspace && tsc -p scripts/wire",
     "check:windows": "cargo check --workspace --all-targets --target x86_64-pc-windows-msvc"
   },
   "devDependencies": {

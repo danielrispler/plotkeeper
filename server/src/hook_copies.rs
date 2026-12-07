@@ -106,7 +106,7 @@ fn old_copy(path: &Path) -> bool {
         .file_name()
         .and_then(|s| s.to_str())
         .and_then(|s| s.strip_suffix(".exe"))
-        .and_then(|s| s.rsplit_once(".retired-"))
+        .and_then(|s| s.rsplit_once(".old-"))
     else {
         return false;
     };
@@ -121,7 +121,7 @@ fn move_aside(copy: &Path) -> io::Result<PathBuf> {
         let n = getrandom::u64().map_err(io::Error::other)?;
         let old = copy.with_extension(format!("old-{n}.exe"));
         if !old.try_exists()? {
-            fs::copy(copy, &old)?;
+            fs::rename(copy, &old)?;
             return Ok(old);
         }
     }
