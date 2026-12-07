@@ -165,6 +165,24 @@ impl Studio {
         };
     }
 
+    /// Recovers just the first observation of a cached session's current pid from a line of the saved prefix.
+    /// A different pid resets the observation, including when a session went from A to B and back to A.
+    pub fn replay_pid(&mut self, line: &str) {
+        let Some(event) = self.peek(line) else { return };
+        let Some(pid) = event.studio_pid else { return };
+        let id = self
+            .rows
+            .get(&event.session_id)
+            .unwrap_or(&event.session_id);
+        if let Some(session) = self.sessions.get_mut(id) {
+            if session.pid != Some(pid) {
+                session.pid_first_seen = None;
+            } else if session.pid_first_seen.unwrap_or(0) == 0 {
+                session.pid_first_seen = Some(event.studio_received_ms);
+            }
+        }
+    }
+
     /// Takes one event log line replayed at app start. It updates state exactly like `apply` and
     /// requests nothing, so turns that ended while the app was down get no summaries and no notices
     /// here.

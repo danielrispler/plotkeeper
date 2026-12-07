@@ -165,11 +165,16 @@ impl Studio {
         changed
     }
 
-    /// The resume ids of the sessions whose leader pid `alive` no longer lists (#330).
-    pub fn gone(&self, alive: impl Fn(u32) -> bool) -> Vec<String> {
+    /// The resume ids whose agent process is gone. Give the probe the current pid and when a hook first
+    /// reported it. If pruning removed every observation before a restart, the last event is an upper bound.
+    pub fn gone(&self, alive: impl Fn(u32, u64) -> bool) -> Vec<String> {
         let gone: Vec<&Session> = (self.sessions.values())
             .filter(|s| !s.ended && !s.deleted)
-            .filter(|s| s.pid.is_some_and(|pid| !alive(pid)))
+            .filter(|s| {
+                s.pid.is_some_and(|pid| {
+                    !alive(pid, s.pid_first_seen.unwrap_or(s.agent.last_event_at))
+                })
+            })
             .collect();
         let mut ids: Vec<String> = gone.into_iter().map(|s| s.resume_id.clone()).collect();
         ids.sort();
