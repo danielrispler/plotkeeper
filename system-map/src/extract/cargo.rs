@@ -98,6 +98,9 @@ fn metadata_with(
     root: &Path,
     deadline: Duration,
 ) -> Result<(serde_json::Value, std::path::PathBuf), String> {
+    let canonical_root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    // Cargo derives its paths from its working directory. On Windows that can preserve an 8.3 alias in %TEMP%.
+    let cwd = if cfg!(windows) { &canonical_root } else { root };
     let output = run_until(
         Command::new(program)
             .args([
@@ -107,7 +110,7 @@ fn metadata_with(
                 "1",
                 "--offline",
             ])
-            .current_dir(root),
+            .current_dir(cwd),
         deadline,
     )
     .map_err(|error| match error {
@@ -122,10 +125,7 @@ fn metadata_with(
     })?;
     let metadata = serde_json::from_slice(&output.stdout)
         .map_err(|error| format!("unreadable cargo metadata: {error}"))?;
-    Ok((
-        metadata,
-        root.canonicalize().unwrap_or_else(|_| root.to_path_buf()),
-    ))
+    Ok((metadata, canonical_root))
 }
 
 /// `path` relative to `root`, with forward slashes.
