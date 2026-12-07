@@ -2,8 +2,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { actorSize, autoPlace, draftPrompt, draftProgress, draftStep, draftTime, partStage, languagesLine, looseAreas, ignoredFolders, scanPrompt, dragMove, dragStart, dragThreshold, effectiveTier, escapeMap, layerOrder, parseMap, plateSize, plateTitle, rimPoint, scrubTickets, sheetOf, fogSource, narrowBelow, withPanel, withSheet, pressRow, pressClosesPanel, panelSession, switchProject, talksTo, linkLines, readingOrder, markPoints, placement, lineTag, tagWord, zoneOf, rolledLines, focusLines, zoneGrid, frameSize, insideSpots, openSpots, openAt, flights, arrangeInside } from "../../dist/map-model.js";
-import { cameraRig, revealPan } from "../../dist/map-camera.js";
+import { actorSize, autoPlace, draftPrompt, draftProgress, draftStep, draftTime, partStage, languagesLine, looseAreas, ignoredFolders, scanPrompt, dragMove, dragStart, dragThreshold, effectiveTier, escapeMap, layerOrder, parseMap, plateSize, plateTitle, rimPoint, scrubTickets, sheetOf, fogSource, narrowBelow, withPanel, withSheet, pressRow, pressClosesPanel, panelSession, switchProject, talksTo, linkLines, readingOrder, markPoints, placement, arrangement, crossings, lineTag, tagWord, zoneOf, rolledLines, focusLines, zoneGrid, frameSize, insideSpots, openSpots, openAt, flights, arrangeInside, resizeInside } from "../../dist/map-model.js";
+import { cameraRig, fitCamera, revealPan, zoomAt } from "../../dist/map-camera.js";
 import { sessionBadges } from "../../dist/map-live.js";
 import { El, fakeDocument } from "./dom.mjs";
 
@@ -29,16 +29,40 @@ test("auto-placement puts each part beside what it links to and clear of every o
   assert.ok(Math.hypot(a.x - b.x, a.y - b.y) < 3 * plateSize.w);
 });
 
+test("Arrange untangles a map that auto-placement crosses, keeps every item 52 px clear, and gives the same places twice", () => {
+  const items = ["p0", "p1", "p2", "p3", "p4", "p5", "srv"].map((id) => ({ id }));
+  const links = ["p4-p1", "p0-p5", "p5-p3", "p3-p0", "p5-p1", "p0-p1", "p5-p2", "p2-p4", "p2-inside"].map((pair) => {
+    const [from, to] = pair.split("-");
+    return { from, to };
+  });
+  const zones = [{ id: "srv", parts: ["inside"] }];
+  const rolled = links.map(({ from, to }) => ({ from, to: to === "inside" ? "srv" : to }));
+  const greedy = placement([...items.slice(0, 6), { id: "inside" }], links, {}, [], zones).save;
+  const { at, save } = arrangement([...items.slice(0, 6), { id: "inside" }], links, zones);
+  assert.ok(crossings(greedy, rolled) >= 3, "the fixture must start tangled");
+  assert.ok(crossings(save, rolled) < crossings(greedy, rolled));
+  assert.deepEqual(Object.keys(save).sort(), Object.keys(greedy).sort(), "Arrange places exactly the top level");
+  assert.deepEqual(at.inside, save.srv, "a closed zone's part is drawn at its zone");
+  const ids = Object.keys(save);
+  for (const [i, a] of ids.entries()) for (const b of ids.slice(i + 1)) {
+    const clear = Math.abs(save[a].x - save[b].x) >= plateSize.w + 52 || Math.abs(save[a].y - save[b].y) >= plateSize.h + 52;
+    assert.ok(clear, `${a} and ${b} overlap`);
+  }
+  assert.deepEqual(arrangement([...items.slice(0, 6), { id: "inside" }], links, zones), { at, save });
+});
+
 test("auto-placement is stable: a part with a saved position never moves, and a new one is placed beside its link", () => {
   const items = [{ id: "core" }, { id: "hook" }];
-  const saved = { core: { x: 500, y: 400 }, hook: { x: 100, y: 100 } };
-  const links = [{ from: "new", to: "core" }];
-  const added = autoPlace([...items, { id: "new" }], links, saved);
-  assert.deepEqual(Object.keys(added), ["new"]);
-  assert.ok(Math.hypot(added.new.x - 500, added.new.y - 400) < 2 * plateSize.w);
-  // Asked again with its position saved, it places nothing, and the same input gives the same answer.
-  assert.deepEqual(autoPlace([...items, { id: "new" }], links, { ...saved, ...added }), {});
-  assert.deepEqual(autoPlace([...items, { id: "new" }], links, saved), added);
+  for (const core of [{ x: 500, y: 400 }, { x: -800, y: -700 }]) {
+    const saved = { core, hook: { x: 100, y: 100 } };
+    const links = [{ from: "new", to: "core" }];
+    const added = autoPlace([...items, { id: "new" }], links, saved);
+    assert.deepEqual(Object.keys(added), ["new"]);
+    assert.ok(Math.hypot(added.new.x - core.x, added.new.y - core.y) < 2 * plateSize.w, JSON.stringify(added.new));
+    assert.ok(!overlaps(added.new, core));
+    assert.deepEqual(autoPlace([...items, { id: "new" }], links, { ...saved, ...added }), {});
+    assert.deepEqual(autoPlace([...items, { id: "new" }], links, saved), added);
+  }
 });
 
 test("a part with no link goes near the parts of its zone, and never on top of a plate", () => {
@@ -49,13 +73,12 @@ test("a part with no link goes near the parts of its zone, and never on top of a
   assert.ok(!overlaps(n, saved.a) && !overlaps(n, saved.b));
 });
 
-test("many unlinked parts spread without overlapping and stay inside the world's corner", () => {
+test("many unlinked parts spread without overlapping", () => {
   const items = Array.from({ length: 12 }, (_, i) => ({ id: `p${i}` }));
   const placed = autoPlace(items, [], {});
   const all = Object.values(placed);
   assert.equal(all.length, 12);
   for (const [i, a] of all.entries()) {
-    assert.ok(a.x >= plateSize.w / 2 && a.y >= plateSize.h / 2);
     for (const b of all.slice(i + 1)) assert.ok(!overlaps(a, b));
   }
 });
@@ -326,6 +349,12 @@ test("a scrub that reads slowly is dropped after Back to now or a later click", 
   assert.equal(tickets.live(tickets.start()), true);
 });
 
+test("Fit can frame a wide signed map below 40%, and the next zoom starts from that scale", () => {
+  const fitted = fitCamera({ x0: -2000, x1: 2000, y0: -100, y1: 100 }, { w: 864, h: 600 }, 32);
+  assert.deepEqual(fitted, { scale: 0.2, x: 432, y: 300 });
+  assert.deepEqual(zoomAt(fitted, 1.25, 432, 300), { scale: 0.25, x: 432, y: 300 });
+});
+
 // Revealing never moves a part: `revealPan` is given no positions and returns only a camera.
 test("revealing plates pans the camera just enough to bring them into the visible band", () => {
   const at = (x, scale = 1) => ({ scale, x, y: 40 });
@@ -369,6 +398,9 @@ test("the parts' tab order reads the map top to bottom, then left to right, a ro
   assert.deepEqual(readingOrder(at), ["top", "left", "middle", "right", "lower"]);
   // A plate a full half height lower starts the next row.
   assert.deepEqual(readingOrder({ a: { x: 500, y: 100 }, b: { x: 100, y: 100 + plateSize.h / 2 } }), ["a", "b"]);
+  // The open frame and the shorter plate beside it share a row.
+  const level = { zone: { x: 500, y: 100 }, part: { x: 100, y: 160 } };
+  assert.deepEqual(readingOrder(level, { zone: frameSize(zoneGrid(["a", "b"])) }), ["part", "zone"]);
   assert.deepEqual(readingOrder({}), []);
 });
 
@@ -695,7 +727,13 @@ test("a part with no spot inside its zone goes on the zone's grid, on the first 
 test("an open zone's parts sit in the world at its frame's corner plus their spots inside it, the frame centred on the zone's spot", () => {
   const inside = zoneGrid(["a", "b"]);
   // The frame is 616 by 152, so its corner is 308 left of and 76 above the zone's spot.
-  assert.deepEqual(openSpots({ x: 700, y: 400 }, inside), { a: { x: 552, y: 410 }, b: { x: 848, y: 410 } });
+  const spot = { x: 700, y: 400 };
+  const centers = { a: { x: 552, y: 410 }, b: { x: 848, y: 410 } };
+  assert.deepEqual(openSpots(spot, inside), centers);
+  const sizes = { a: { w: 400, h: 140 } };
+  const resized = resizeInside(spot, inside, {}, sizes);
+  assert.deepEqual(resized.inside.a, { x: 228, y: 118 }, "growth at the left and top keeps room for padding and header");
+  assert.deepEqual(openSpots(resized.spot, resized.inside, sizes), centers);
 });
 
 test("dragging a part inside an open zone: the frame grows past its right and bottom edge, holds the part at its left and top, and its corner stays still", () => {
@@ -719,6 +757,12 @@ test("dragging a part inside an open zone: the frame grows past its right and bo
     assert.deepEqual({ x: moved.spot.x - size.w / 2, y: moved.spot.y - size.h / 2 }, { x: 392, y: 324 }, `${edge}: the corner`);
     assert.deepEqual(openSpots(moved.spot, moved.inside).a.x - spot.x, 392, edge);
   }
+  // The leftmost child and the taller child impose different limits on a shared delta.
+  const children = { a: { x: 220, y: 150 }, b: { x: 510, y: 115 } };
+  const sizes = { b: { w: 300, h: 114 } };
+  const frame = frameSize(children, sizes);
+  const moved = arrangeInside({ x: frame.w / 2, y: frame.h / 2 }, children, "b", { x: 0, y: 0 }, sizes, ["a", "b"]);
+  assert.deepEqual(moved.inside, { a: { x: 160, y: 140 }, b: { x: 450, y: 105 } });
 });
 
 test("a zone's reserved rectangle follows the spots saved inside it", () => {

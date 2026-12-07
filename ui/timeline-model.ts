@@ -1,6 +1,7 @@
 // Timeline mode's rules (spec #1085, ticket #1087): pure functions over a session's turns, subagents and ledger calls, with no DOM, so
 // Node tests them. The mode's drawing (`timeline.ts`) reads them.
 
+import { absolutePath, pathUnder } from "./paths.js";
 import { rowLine } from "./session-panel-model.js";
 import type { Session, SessionCall, Subagent, Turn } from "./types.js";
 import { plural } from "./words.js";
@@ -33,8 +34,11 @@ export function relPath(file: string | null, where: Where): string | null {
   if (!file) return null;
   const tree = /\/\.claude\/worktrees\/[^/]+\/(.+)$/.exec(file);
   if (tree?.[1]) return tree[1];
-  for (const root of [where.project, where.cwd]) if (root && file.startsWith(`${root}/`)) return file.slice(root.length + 1);
-  return file.startsWith("/") ? null : file;
+  for (const root of [where.project, where.cwd]) {
+    const relative = root ? pathUnder(file, root) : null;
+    if (relative !== null) return relative;
+  }
+  return absolutePath(file) ? null : file;
 }
 
 /** How soon a draw asks again for what may have changed or failed: a live session's ledger, a failed call's output whose ask failed. */

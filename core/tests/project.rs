@@ -54,14 +54,25 @@ fn a_session_started_in_a_repository_s_subfolder_keeps_its_root_after_a_cd_elsew
 
 #[test]
 fn a_session_started_in_a_task_s_worktree_belongs_to_its_main_checkout() {
-    let mut studio = studio();
-    events(&mut studio, "s1", &[&format!("{TASK}/ui"), REPO]);
-
-    assert_eq!(project(&studio, "s1"), REPO);
-    assert_eq!(
-        studio.session("s1").unwrap().identity.worktree,
-        "plotkeeper"
-    );
+    for (task, repo, cwd) in [
+        (TASK, REPO, format!("{TASK}/ui")),
+        (
+            "C:/Repo/.CLAUDE/WORKTREES/issue-1",
+            "C:/Repo",
+            r"c:\Repo\.CLAUDE\WORKTREES\issue-1\ui".into(),
+        ),
+    ] {
+        let mut studio =
+            Studio::with_roots(move |folder| Some(if folder == repo { repo } else { task }.into()));
+        events(&mut studio, "s1", &[&cwd]);
+        assert_eq!(studio.task_of("s1").as_deref(), Some(task));
+        events(&mut studio, "s1", &[repo]);
+        assert_eq!(project(&studio, "s1"), repo);
+        assert_eq!(
+            studio.session("s1").unwrap().identity.worktree,
+            repo.rsplit('/').next().unwrap()
+        );
+    }
 }
 
 #[test]
@@ -86,4 +97,35 @@ fn a_session_whose_first_events_have_no_folder_takes_the_first_folder_it_gets() 
     );
 
     assert_eq!(project(&studio, "s1"), REPO);
+}
+
+// @law: paths-read-in-one-form
+#[test]
+fn recorded_paths_read_and_compare_in_one_form_on_every_platform() {
+    use studio_core::paths::{inside, read, same};
+    for (raw, windows_line, expected) in [
+        (r"C:\Users\Daniel", false, "C:/Users/Daniel"),
+        ("c:/Users/Daniel", false, "C:/Users/Daniel"),
+        (r"\\?\c:\Users\Daniel", false, "C:/Users/Daniel"),
+        ("/c/Users/Daniel", true, "C:/Users/Daniel"),
+        ("/c/Users/Daniel", false, "/c/Users/Daniel"),
+        (r"\\server\share", false, "//server/share"),
+        (r"/tmp/a\b//c", true, r"/tmp/a\b//c"),
+        ("relative/file", false, "relative/file"),
+    ] {
+        assert_eq!(read(raw, windows_line), expected, "{raw}");
+    }
+    for (path, root, relative, equal) in [
+        ("C:/Repo", "c:/repo", Some(""), true),
+        ("C:/Repo", "c:/repo/", Some(""), false),
+        ("C:/Repo/Src", "c:/repo", Some("Src"), false),
+        ("C:/Repo", "c:/", Some("Repo"), false),
+        ("C:/Repos", "c:/repo", None, false),
+        ("C:/Ä", "C:/ä", None, false),
+        ("/repo/src", "/Repo", None, false),
+        ("//HOST/share", "//host/share", None, false),
+    ] {
+        assert_eq!(inside(path, root), relative, "{path} in {root}");
+        assert_eq!(same(path, root), equal, "{path} and {root}");
+    }
 }

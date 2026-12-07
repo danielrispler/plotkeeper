@@ -11,7 +11,7 @@
 //!   line, so the page can say it timed out.
 //! - Any other tool's permission waits only while the studio watches the asking session, for up to 120 s (D5).
 //!
-//! Files, all in the studio's data directory, written whole (temp file plus rename) with mode 0600:
+//! Files, all in the studio's data directory, written whole (temp file plus rename) with mode 0600 on Unix or the inherited profile ACL on Windows:
 //! - `plotkeeper.running.json`, by the server while it runs: `{"port", "token", "version", "pid"}`.
 //! - `watching.json`, by the studio's read loop every 200 ms while its window shows life:
 //!   `{"session_id", "pid", "heartbeat_ms"}`.
@@ -27,7 +27,9 @@
 //! (`answered_line`), so the core and the decision history see it.
 //!
 //! Trust boundary: a process that could write the answer file could approve a call, so the hook takes
-//! only a file of its own user with mode 0600 that echoes this request's nonce.
+//! only a regular file that echoes this request's nonce. On Unix it must belong to the user and grant
+//! no group or other access. On Windows it must belong to the token user or BUILTIN\Administrators
+//! and have no reparse point.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -331,13 +333,7 @@ pub fn log_line(data: &Path, line: &Value, what: &str) -> bool {
 
 /// Runs the hook for `payload` with the studio's data directory `data`: the output to print, if any. `timeout`
 /// replaces the wait's own (`Wait::timeout`), as tests do.
-///
-/// On Windows it answers nothing, so Claude Code asks in its terminal: the answer file's checks there (#946) are not
-/// built yet, and without them no answer file may be trusted.
 pub fn run(payload: &Value, data: &Path, timeout: Option<Duration>) -> io::Result<Option<Value>> {
-    if cfg!(windows) {
-        return Ok(None);
-    }
     let session = payload["session_id"].as_str().unwrap_or_default();
     let Some(how) = Wait::of(payload) else {
         return Ok(None);
@@ -419,52 +415,135 @@ fn wait(data: &Path, session: &str, nonce: &str, how: Wait, timeout: Duration) -
     }
 }
 
-/// The answer file's content, removed as it is read; `None` when there is none, or when it is not a
-/// regular file of the user's own with mode 0600, which is refused. The checks and the read use one
-/// handle, opened without following a link, so the file cannot be swapped between them.
-#[cfg(unix)]
+/// Removes the answer and reads it only after checking the same handle we opened without following a link.
 fn take_private_answer(path: &Path) -> Option<Value> {
-    use std::{
-        io::Read,
-        os::unix::fs::{MetadataExt, OpenOptionsExt},
-    };
-    // O_NONBLOCK: opening a planted FIFO must not hang the hook.
-    let opened = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path);
+    use std::io::Read;
+
+    let mut options = OpenOptions::new();
+    options.read(true);
+    // Unix only: O_NONBLOCK also keeps opening a FIFO from hanging the hook.
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(
+        &mut options,
+        libc::O_NOFOLLOW | libc::O_NONBLOCK,
+    );
+    #[cfg(windows)]
+    std::os::windows::fs::OpenOptionsExt::custom_flags(
+        &mut options,
+        windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT,
+    );
+    let opened = options.open(path);
     if opened
         .as_ref()
         .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
     {
         return None;
     }
-    // Best effort: a file already gone is fine.
+    let trusted = opened.ok().filter(|file| {
+        file.metadata()
+            .is_ok_and(|meta| private_answer(file, &meta))
+    });
+    // Best effort: a file already gone is fine. The trusted handle shares delete access on Windows.
     fs::remove_file(path).ok();
-    let refuse =
-        || eprintln!("plotkeeper-answer: an answer file not private to its user was refused");
-    // A link fails to open (ELOOP), so it is refused too.
-    let Ok(mut file) = opened else {
-        refuse();
+    let Some(mut file) = trusted else {
+        eprintln!("plotkeeper-answer: an answer file not private to its user was refused");
         return None;
     };
-    let meta = file.metadata().ok()?;
-    // SAFETY: `getuid` takes no arguments, always succeeds and touches no memory.
-    let uid = unsafe { libc::getuid() };
-    if !meta.is_file() || meta.uid() != uid || meta.mode() & 0o077 != 0 {
-        refuse();
-        return None;
-    }
     let mut text = String::new();
     file.read_to_string(&mut text).ok()?;
     serde_json::from_str(&text).ok()
 }
 
-/// On Windows every answer file is refused until #946 builds its owner, reparse-point and nonce checks; [`run`] does
-/// not reach here there.
+// Unix only: file owners and group/other permissions are represented by a uid and mode bits.
+#[cfg(unix)]
+fn private_answer(_: &fs::File, meta: &fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    // SAFETY: getuid takes no arguments and always succeeds.
+    let uid = unsafe { libc::getuid() };
+    meta.is_file() && meta.uid() == uid && meta.mode() & 0o077 == 0
+}
+
 #[cfg(windows)]
-fn take_private_answer(_path: &Path) -> Option<Value> {
-    None
+fn private_answer(file: &fs::File, meta: &fs::Metadata) -> bool {
+    use std::{
+        os::windows::{fs::MetadataExt, io::AsRawHandle},
+        ptr::null_mut,
+    };
+    use windows_sys::Win32::{
+        Foundation::{ERROR_SUCCESS, LocalFree},
+        Security::{
+            Authorization::{GetSecurityInfo, SE_FILE_OBJECT},
+            IsWellKnownSid, OWNER_SECURITY_INFORMATION, WinBuiltinAdministratorsSid,
+        },
+        Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT,
+    };
+
+    if !meta.is_file() || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return false;
+    }
+    let mut owner = null_mut();
+    let mut descriptor = null_mut();
+    // SAFETY: the file handle stays open. GetSecurityInfo returns the owner within the
+    // allocated descriptor, which remains live until both SID comparisons are finished.
+    unsafe {
+        if GetSecurityInfo(
+            file.as_raw_handle(),
+            SE_FILE_OBJECT,
+            OWNER_SECURITY_INFORMATION,
+            &mut owner,
+            null_mut(),
+            null_mut(),
+            null_mut(),
+            &mut descriptor,
+        ) != ERROR_SUCCESS
+        {
+            return false;
+        }
+        let trusted = !owner.is_null()
+            && (IsWellKnownSid(owner, WinBuiltinAdministratorsSid) != 0 || token_user_owns(owner));
+        LocalFree(descriptor);
+        trusted
+    }
+}
+
+/// The owner SID from the live file security descriptor must equal the hook's process token user.
+#[cfg(windows)]
+unsafe fn token_user_owns(owner: windows_sys::Win32::Security::PSID) -> bool {
+    use std::ptr::null_mut;
+    use windows_sys::Win32::{
+        Foundation::CloseHandle,
+        Security::{
+            EqualSid, GetTokenInformation, SECURITY_MAX_SID_SIZE, TOKEN_QUERY, TOKEN_USER,
+            TokenUser,
+        },
+        System::Threading::{GetCurrentProcess, OpenProcessToken},
+    };
+
+    // TokenUser returns a TOKEN_USER followed by its SID, in one suitably aligned buffer.
+    #[repr(C)]
+    struct UserBuffer {
+        user: TOKEN_USER,
+        sid: [u8; SECURITY_MAX_SID_SIZE as usize],
+    }
+    let mut user = std::mem::MaybeUninit::<UserBuffer>::uninit();
+    let mut token = null_mut();
+    let mut len = 0;
+    // SAFETY: only a successfully opened handle is queried and closed. A successful query
+    // initializes the TOKEN_USER and its SID in user, still live when compared with owner.
+    unsafe {
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+            return false;
+        }
+        let got_user = GetTokenInformation(
+            token,
+            TokenUser,
+            user.as_mut_ptr().cast(),
+            size_of::<UserBuffer>() as u32,
+            &mut len,
+        );
+        CloseHandle(token);
+        got_user != 0 && EqualSid((*user.as_ptr()).user.User.Sid, owner) != 0
+    }
 }
 
 /// A one-time nonce: 16 random bytes from the OS, in hex.

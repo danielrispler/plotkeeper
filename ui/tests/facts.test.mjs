@@ -25,9 +25,12 @@ test("a long path shows its last 2 segments, with the full path in its title", (
   const full = "/private/tmp/claude-501/x/scratchpad/map266.md";
   assert.equal(shortPath(full), "scratchpad/map266.md");
   assert.equal(shortPath("ui/list.ts"), "ui/list.ts");
-  assert.deepEqual(shortPaths(`Read ${full}`), ["Read scratchpad/map266.md", `Read ${full}`]);
-  assert.deepEqual(shortPaths("Edit src/lib.rs"), ["Edit src/lib.rs", ""]);
-  assert.deepEqual(shortPaths("Open https://github.com/a/b/c/d"), ["Open https://github.com/a/b/c/d", ""]);
+  for (const [line, shown, title] of [
+    [`Read ${full}`, "Read scratchpad/map266.md", `Read ${full}`],
+    ["Edit src/lib.rs", "Edit src/lib.rs", ""],
+    ["Open https://github.com/a/b/c/d", "Open https://github.com/a/b/c/d", ""],
+    ["Read C:/work/repo/src/lib.rs:12:3", "Read src/lib.rs:12:3", "Read C:/work/repo/src/lib.rs:12:3"],
+  ]) assert.deepEqual(shortPaths(line), [shown, title], line);
 });
 
 test("only the row being looked at shows a clock, at minute level", () => {

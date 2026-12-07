@@ -504,15 +504,40 @@ fn a_failed_run_then_a_passing_run_in_the_same_worktree_is_one_passed_check_with
 
 #[test]
 fn a_run_is_in_the_worktree_of_the_last_absolute_cd_that_a_recorded_root_holds() {
-    let roots = json!({ "studio_touched_roots": [OTHER, "/w/third"] });
-    let command = format!("cd /w/third && cd {OTHER}/core && cargo test");
-
-    let found = checks(&[with(passes(1_000, "t1", &command, None), roots)]);
-
-    assert_eq!(
-        trees(&found),
-        [("cargo test", OTHER, CheckStatus::Passed, 0)]
-    );
+    for (cwd, root, command, expected) in [
+        (
+            CWD,
+            OTHER,
+            format!("cd /w/third && cd {OTHER}/core && cargo test"),
+            OTHER,
+        ),
+        (
+            r"c:\work",
+            r"C:\Repo",
+            r"cd c:\repo\src && cargo test".into(),
+            "C:/Repo",
+        ),
+        (
+            r"C:\work",
+            "C:/Repo",
+            r#"cd "/c/repo/src" && "C:\Program Files\cargo.EXE" test"#.into(),
+            "C:/Repo",
+        ),
+        (
+            "/work",
+            "/c/repo",
+            "cd /c/repo/src && cargo test".into(),
+            "/c/repo",
+        ),
+    ] {
+        let roots = json!({ "cwd": cwd, "studio_touched_roots": [root, "/w/third"] });
+        let found = checks(&[with(passes(1_000, "t1", &command, None), roots)]);
+        assert_eq!(
+            trees(&found),
+            [("cargo test", expected, CheckStatus::Passed, 0)],
+            "{command}"
+        );
+    }
 }
 
 #[test]

@@ -22,8 +22,8 @@
       "holds": [
         { "name": "The event log", "text": "Append-only JSON Lines, one file per UTC day in `events/`, the only source of session state; a prune deletes the days more than 30 days old.", "paths": ["hook/src/lib.rs"] },
         { "name": "The recorder", "text": "Appends each event with its agent, terminal and a Codex turn end's context size; drops another harness's event, which that harness records.", "paths": ["hook/src/main.rs", "hook/src/rollout.rs"] },
-        { "name": "IDE sessions", "text": "Records no process for an agent inside an IDE app such as VS Code, so its session goes idle, then ends after 24 hours with no events." },
-        { "name": "The answer hook", "text": "Waits for your answer on the page, the terminal's dialog open: plans and questions while plotkeeper runs, other permissions while shown.", "paths": ["hook/src/answer.rs", "hook/src/bin/plotkeeper-answer.rs"] },
+        { "name": "IDE sessions", "text": "Walks past up to three shells to find the agent. IDE processes give no pid, so their sessions go idle and end after 24 hours without events." },
+        { "name": "The answer hook", "text": "Waits for your answer on the page, taking an answer file only when its owner and nonce check out, on Unix and Windows.", "paths": ["hook/src/answer.rs", "hook/src/bin/plotkeeper-answer.rs"] },
         { "name": "The process check", "text": "The one test of whether a pid is alive, which the answer hook and the server both use.", "paths": ["hook/src/sys.rs"] }
       ],
       "tier": "core", "paths": ["hook/"]
@@ -33,7 +33,7 @@
       "purpose": "Plain Rust logic that reads the event log's lines in order and knows every session's turns, checks, subagents and whether it needs you.",
       "holds": [
         { "name": "The agent adapters", "text": "Turn each agent's hook line into one neutral event: Claude Code, agy, Codex, Copilot, Cursor, Qwen Code, OpenCode and Cline.", "paths": ["core/src/claude.rs", "core/src/agy.rs", "core/src/codex.rs", "core/src/copilot.rs", "core/src/cursor.rs", "core/src/qwen.rs", "core/src/opencode.rs", "core/src/cline.rs", "core/src/event.rs"] },
-        { "name": "Session state", "text": "The sessions, each one's project and terminal, their turns and subagents, and whether one needs you, from the events one at a time.", "paths": ["core/src/studio.rs", "core/src/studio/take.rs", "core/src/studio/roots.rs", "core/src/studio/replay.rs", "core/src/studio/turn_files.rs", "core/src/studio/tasks.rs", "core/src/studio/selection.rs", "core/src/session.rs", "core/src/terminal.rs", "core/src/output.rs", "core/src/saved.rs"] },
+        { "name": "Session state", "text": "The sessions, each one's project and terminal, their turns and subagents, and whether one needs you, from the events one at a time.", "paths": ["core/src/studio.rs", "core/src/studio/take.rs", "core/src/studio/roots.rs", "core/src/paths.rs", "core/src/studio/replay.rs", "core/src/studio/turn_files.rs", "core/src/studio/tasks.rs", "core/src/studio/selection.rs", "core/src/session.rs", "core/src/terminal.rs", "core/src/output.rs", "core/src/saved.rs"] },
         { "name": "The step ledger", "text": "One row for every tool call of a session, its workers' included, and which of them were checks.", "paths": ["core/src/ledger.rs", "core/src/checks.rs"] },
         { "name": "The transcript reader", "text": "A tolerant reader of a session's transcript, for what the session is doing and why.", "paths": ["core/src/transcript.rs"] }
       ],
@@ -55,13 +55,13 @@
     },
     {
       "id": "install", "name": "Install", "caption": "Wires the agents to the hook",
-      "purpose": "`plotkeeper install` and `uninstall`: copies the hook into the data folder and wires each agent it finds to that copy, through the agent's own command where it has one.",
+      "purpose": "`plotkeeper install` and `uninstall`: copies the hook into the data folder and wires supported agents to that copy (Claude Code only on native Windows), through the agent's own command where it has one.",
       "holds": [
-        { "name": "Agent wiring", "text": "Renders each agent's plugin or hook file with the hook's path and installs it, and takes that back on uninstall.", "paths": ["server/src/install.rs"] },
+        { "name": "Agent wiring", "text": "Renders each supported agent's hooks with the binary path, using exec form for Claude Code on Windows, and reverses the wiring on uninstall.", "paths": ["server/src/install.rs"] },
         { "name": "Hook copies", "text": "The hook binaries copied into the data folder's `bin/`, so an agent runs a copy that a rebuild does not move.", "paths": ["server/src/hook_copies.rs"] }
       ],
       "tier": "core", "zone": "server-crate",
-      "paths": ["server/src/install.rs", "server/src/hook_copies.rs", "server/tests/install.rs", "server/tests/hook_copies.rs"]
+      "paths": ["server/src/install.rs", "server/src/hook_copies.rs", "server/tests/install*.rs", "server/tests/hook_copies.rs"]
     },
     {
       "id": "map-engine", "name": "Map engine", "caption": "Reads code into parts and links",
@@ -83,7 +83,7 @@
       "id": "map-briefs-runs", "name": "Map, briefs and runs", "caption": "Map data, briefs, agent runs",
       "purpose": "What the Map view and the briefs show, and the runs started from them: the map with its fog, history and ratify, PR briefs and catch-ups, and the headless agent runs.",
       "holds": [
-        { "name": "The map", "text": "Reads the map from default branch, checkout or pending PR, or scans; free check, drift, fog, history, staleness, CI laws, ratify, Map diff.", "paths": ["server/src/map.rs", "server/src/map/", "server/src/map_drift.rs", "server/src/map_scan.rs", "server/src/fog.rs", "server/src/fog/", "server/src/history.rs", "server/src/history/", "server/src/staleness.rs", "server/src/staleness/", "server/src/ci_laws.rs", "server/src/ci_laws/", "server/src/ratify.rs", "server/src/ratify/", "server/src/map_diff.rs", "server/src/map_diff/"] },
+        { "name": "The map", "text": "Reads or scans maps, saves personal layouts atomically, tracks drift, fog, history, staleness, CI laws, ratification and Map diffs.", "paths": ["server/src/map.rs", "server/src/map/", "server/src/map_drift.rs", "server/src/map_scan.rs", "server/src/fog.rs", "server/src/fog/", "server/src/history.rs", "server/src/history/", "server/src/staleness.rs", "server/src/staleness/", "server/src/ci_laws.rs", "server/src/ci_laws/", "server/src/ratify.rs", "server/src/ratify/", "server/src/map_diff.rs", "server/src/map_diff/"] },
         { "name": "Briefs", "text": "PR lookups, PR briefs and the PR panel's `pr_panel`, part catch-ups, the pre-flight and its issue titles, the story bar.", "paths": ["server/src/prs.rs", "server/src/prs/", "server/src/pr_briefs.rs", "server/src/pr_briefs/write.rs", "server/src/part_catch_ups.rs", "server/src/part_catch_ups/", "server/src/pre_flight.rs", "server/src/story_bar.rs", "server/src/story_bar/"] },
         { "name": "Background runs", "text": "Sandboxed runs you click, one or a batch a project: First map's drafting and its Accept, Update map's run, and map text review.", "paths": ["server/src/runner.rs", "server/src/back_a_law.rs", "server/src/micro_worlds.rs", "server/src/micro_world_guard.mjs", "server/src/map_review.rs", "server/src/map_draft.rs", "server/src/records.rs"] },
         { "name": "Map edits", "text": "Edits on the shown map: a checkout map's file rewritten with Undo, or pending edits drawn over the default branch's, replayed when it moves.", "paths": ["server/src/map_edits.rs"] },
@@ -105,6 +105,7 @@
       "id": "understanding", "name": "Understanding", "caption": "Writes what you read, and keeps it",
       "purpose": "Decides what a change is worth telling you, asks the writer for it and stores what comes back.",
       "holds": [
+        { "name": "Worktree fingerprints", "text": "Track changes by Git worktree, matching Windows drive paths to the roots Git lists.", "paths": ["understanding/src/fingerprint.rs"] },
         { "name": "The writer contract", "text": "One call shape for every writer, run as a program or, for an API-key writer, over HTTP.", "paths": ["understanding/src/writer.rs", "understanding/src/http_writer.rs"] },
         { "name": "Turn writing", "text": "A turn's summary, brief and round, held to the facts and joined across wake-ups; at Your turn, each changed part's behaviour line.", "paths": ["understanding/src/turn_writing.rs", "understanding/src/part_lines.rs", "understanding/src/summary.rs", "understanding/src/brief.rs", "understanding/src/grounding.rs", "understanding/src/rounds.rs"] },
         { "name": "PR briefs and part catch-ups", "text": "Facts code assembles, the writer's story of them and the code checks on its reply.", "paths": ["understanding/src/pr_brief.rs", "understanding/src/pr_brief/build.rs", "understanding/src/pr_brief/checks.rs", "understanding/src/pr_brief_check.rs", "understanding/src/part_catch_up.rs"] },
@@ -117,9 +118,9 @@
       "id": "window", "name": "Window", "caption": "Everything you see and press",
       "purpose": "The page: the Map view as its base, beside the session list. It shows state, sends your actions to the server and says when a restart left it out of date.",
       "holds": [
-        { "name": "The Map view", "text": "Parts, zones, links, fog, scan, Map draft, new files, Update map, edits, sheets, history, ratify, PR brief, tray, plan light, Timeline.", "paths": ["ui/map.ts", "ui/map-plan-light.ts", "ui/map-scan.ts", "ui/map-draft.ts", "ui/map-progress.ts", "ui/map-keep.ts", "ui/map-finish.ts", "ui/map-place.ts", "ui/map-update.ts", "ui/map-edits.ts", "ui/map-model.ts", "ui/map-camera.ts", "ui/map-live.ts", "ui/map-sheet.ts", "ui/map-sheet-folds.ts", "ui/map-zone-sheet.ts", "ui/map-brief.ts", "ui/map-tray.ts", "ui/copy-button.ts", "ui/map-brief-player.ts", "ui/map-brief-model.ts", "ui/map-catch-up.ts", "ui/explanations.ts", "ui/overlay-focus.ts", "ui/timeline.ts", "ui/timeline-model.ts"] },
+        { "name": "The Map view", "text": "Parts, zones, links, group moves, widths, Arrange and Undo, cameras, fog, scans, drafts, edits, sheets, history, ratification and Timeline.", "paths": ["ui/map.ts", "ui/map-plan-light.ts", "ui/map-scan.ts", "ui/map-draft.ts", "ui/map-progress.ts", "ui/map-keep.ts", "ui/map-finish.ts", "ui/map-place.ts", "ui/map-update.ts", "ui/map-edits.ts", "ui/map-model.ts", "ui/map-camera.ts", "ui/map-live.ts", "ui/map-sheet.ts", "ui/map-sheet-folds.ts", "ui/map-zone-sheet.ts", "ui/map-brief.ts", "ui/map-tray.ts", "ui/copy-button.ts", "ui/map-brief-player.ts", "ui/map-brief-model.ts", "ui/map-catch-up.ts", "ui/explanations.ts", "ui/overlay-focus.ts", "ui/timeline.ts", "ui/timeline-model.ts"] },
         { "name": "The session list", "text": "A header for every project with a live session and every saved one whose folder is there and not temporary, whose headers switch the map.", "paths": ["ui/list.ts", "ui/list-model.ts", "ui/projects.ts"] },
-        { "name": "The left panel", "text": "Context and Decision stories, plans, rounds (Accept all returns to the story after copying), History, diff, log, PR and Settings.", "paths": ["ui/panel.ts", "ui/pr-panel.ts", "ui/pr-panel-model.ts", "ui/story.ts", "ui/session-panel.ts", "ui/session-panel-model.ts", "ui/banner.ts", "ui/context.ts", "ui/diff.ts", "ui/plan-view.ts", "ui/plan-rules.ts", "ui/rounds.ts"] },
+        { "name": "The left panel", "text": "Context and Decision stories, plans, rounds (Accept all returns to the story after copying), History, diff, log, PR and Settings.", "paths": ["ui/panel.ts", "ui/pr-panel.ts", "ui/pr-panel-model.ts", "ui/story.ts", "ui/session-panel.ts", "ui/session-panel-model.ts", "ui/banner.ts", "ui/context.ts", "ui/diff.ts", "ui/plan-view.ts", "ui/plan-rules.ts", "ui/paths.ts", "ui/rounds.ts"] },
         { "name": "The writer's settings", "text": "Pick the program that writes the summaries, or set up an API-key writer, and test it with one tiny call.", "paths": ["ui/settings.ts", "ui/writers.ts"] },
         { "name": "Patch review", "text": "A back a law run's proven test patch, to open as a draft PR or discard.", "paths": ["ui/patch-review.ts"] },
         { "name": "Tips and what's new", "text": "A Wait tip teaches one feature while a session runs; after an update, one toast links to its Release.", "paths": ["ui/tips.ts", "ui/whats-new.ts"] },
@@ -246,6 +247,8 @@
       "text": "The switchboard starts only `open` (`xdg-open` on Linux), Herdr, herdr-core's `hc`, the chosen editor's tool and `ps`, with arguments it builds and never through a shell; its `git` is built by the runner." },
     { "id": "projects-leave-only-by-remove", "on": "server", "backing": "check",
       "text": "A saved project stays after its sessions end or are deleted, and leaves only through Remove project; the start-up tidy only replaces a saved folder inside a git repository by that repository." },
+    { "id": "paths-read-in-one-form", "on": "core", "backing": "check",
+      "text": "A path recorded on macOS or Linux reads exactly as written; a path recorded on Windows reads in one form, `C:/…`, whichever way the agent spelled it, and two spellings of one Windows path compare equal." },
     { "id": "core-reads-only-transcripts", "on": "core", "backing": "trust",
       "text": "The core does no I/O except reading transcripts." },
     { "id": "check-result-is-last-run", "on": "core", "backing": "trust",

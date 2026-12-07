@@ -1,5 +1,5 @@
 use super::*;
-use studio_core::Studio;
+use studio_core::{Studio, paths};
 
 fn line(session: &str, event: &str, cwd: &str, at: u64) -> String {
     serde_json::json!({
@@ -30,7 +30,7 @@ fn a_project_joins_on_its_first_session_stays_after_its_sessions_end_and_are_del
     let mut studio = Studio::replayed(&[line("s1", "SessionStart", &worktree, T)]);
     see(&projects, &studio);
     let listed = vec![Project {
-        path: repo.clone(),
+        path: paths::read(&repo, false).into_owned(),
         gone: false,
         temporary: false,
     }];
@@ -46,7 +46,7 @@ fn a_project_joins_on_its_first_session_stays_after_its_sessions_end_and_are_del
     // It is in the data folder, so a restart reads it back.
     assert_eq!(Projects::at(file.clone()).list(), listed);
 
-    assert_eq!(projects.remove(&repo, T + 3).unwrap(), []);
+    assert_eq!(projects.remove(&listed[0].path, T + 3).unwrap(), []);
     see(&projects, &studio);
     assert_eq!(projects.list(), []);
     assert_eq!(Projects::at(file).list(), []);
@@ -62,7 +62,8 @@ fn a_removed_project_comes_back_only_for_a_session_active_after_its_removal() {
         line("s1", "SessionEnd", &repo, T + 1),
     ]);
     see(&projects, &studio);
-    projects.remove(&repo, T + 2).unwrap();
+    let listed = projects.list();
+    projects.remove(&listed[0].path, T + 2).unwrap();
     // The ended session is still listed in History, and older than the removal.
     see(&projects, &studio);
     assert_eq!(projects.list(), []);
@@ -81,15 +82,16 @@ fn a_saved_project_whose_folder_is_gone_is_listed_as_gone_and_removable() {
     let studio = Studio::replayed(&[line("s1", "SessionStart", &repo, T)]);
     see(&projects, &studio);
     std::fs::remove_dir(&repo).unwrap();
+    let listed = projects.list();
     assert_eq!(
-        projects.list(),
+        listed,
         [Project {
-            path: repo.clone(),
+            path: paths::read(&repo, false).into_owned(),
             gone: true,
             temporary: false,
         }]
     );
-    assert_eq!(projects.remove(&repo, T + 1).unwrap(), []);
+    assert_eq!(projects.remove(&listed[0].path, T + 1).unwrap(), []);
 }
 
 #[test]
@@ -113,15 +115,22 @@ fn a_projects_file_from_earlier_builds_a_list_of_paths_is_read_as_the_saved_list
 #[test]
 fn a_session_s_project_is_saved_not_the_folders_it_moves_to() {
     let data = tempfile::tempdir().unwrap();
-    let repo = data.path().display().to_string();
-    let projects = Projects::at(data.path().join(FILE));
-    let studio = Studio::replayed(&[
-        line("s1", "SessionStart", &repo, T),
-        line("s1", "UserPromptSubmit", &format!("{repo}/ui"), T + 1),
-    ]);
-    see(&projects, &studio);
-    let paths: Vec<String> = projects.list().into_iter().map(|p| p.path).collect();
-    assert_eq!(paths, [repo]);
+    let native = data.path().display().to_string();
+    let expected = paths::read(&native, false);
+    for (repo, expected) in [
+        (native.as_str(), expected.as_ref()),
+        (r"c:\plotkeeper-test\repo", "C:/plotkeeper-test/repo"),
+    ] {
+        let store = tempfile::tempdir().unwrap();
+        let projects = Projects::at(store.path().join(FILE));
+        let studio = Studio::replayed(&[
+            line("s1", "SessionStart", repo, T),
+            line("s1", "UserPromptSubmit", &format!("{repo}/ui"), T + 1),
+        ]);
+        see(&projects, &studio);
+        let paths: Vec<String> = projects.list().into_iter().map(|p| p.path).collect();
+        assert_eq!(paths, [expected]);
+    }
 }
 
 #[test]
@@ -144,7 +153,7 @@ fn a_session_in_a_temporary_folder_is_not_saved() {
         .into_iter()
         .map(|p| p.path)
         .collect();
-    assert_eq!(paths, [repo]);
+    assert_eq!(paths, [paths::read(&repo, false)]);
 }
 
 #[test]

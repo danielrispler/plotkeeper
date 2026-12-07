@@ -39,6 +39,27 @@ test("the stub is injected before the app's module script, and the fixture is no
   assert.ok(index.indexOf("__snapEmit") === -1);
 });
 
+test("the fixture can set the app's shortcut platform before it loads", () => {
+  for (const [platform, expectedLegacy, expectedHints] of [
+    [undefined, "Win32", "Windows"],
+    ["mac", "MacIntel", "macOS"],
+    ["linux", "Linux x86_64", "Linux"],
+  ]) {
+    for (const hasHints of [false, true]) {
+      const navigator = { platform: "Win32" };
+      if (hasHints) {
+        Object.defineProperty(navigator, "userAgentData", {
+          configurable: true,
+          get: () => ({ platform: "Windows", mobile: false }),
+        });
+      }
+      stubbed(stubSource({ platform }), { navigator });
+      assert.equal(navigator.platform, expectedLegacy);
+      if (hasHints) assert.deepEqual(navigator.userAgentData, { platform: expectedHints, mobile: false });
+    }
+  }
+});
+
 test("the list fixture has a nested, a selected and a landed row", () => {
   const f = fixtures.list();
   // This fixture answers by value, not by an argument.
@@ -327,6 +348,24 @@ echo "1 bytes written to file $out" >&2`;
     runSnapOut[row] = run.out;
   }
   for (const { row, opens } of rows) assert.equal(port(row), opens, `${row}: the DevTools port ${opens ? "did not open" : "opened"}`);
+});
+
+test("real input lets the page clock advance while Chrome delivers an event, then reports its result", async () => {
+  const poll = "/__snap/input/1";
+  for (const status of [200, 500]) {
+    const asked = [];
+    let ticks = 0;
+    const window = { fetch: (url) => {
+      asked.push(url);
+      const code = url === poll && ticks >= 2 ? status : 202;
+      return Promise.resolve({ ok: code < 400, status: code, text: () => Promise.resolve(code === 202 ? poll : "mouseMoved timed out") });
+    } };
+    vm.runInNewContext(stubSource({}), { window, URLSearchParams, setTimeout: fn => { ticks++; fn(); } });
+    const click = window.__snapClick({ getBoundingClientRect: () => ({ left: 0, top: 0, width: 10, height: 10 }) });
+    if (status === 200) await click;
+    else await assert.rejects(click, /no real click: mouseMoved timed out/);
+    assert.deepEqual(asked, ["/__snap/click?x=5&y=5", poll, poll], "one gesture, two status reads after virtual time advanced");
+  }
 });
 
 // The page's frame helper (spec #893): without a frames folder it resolves at once and asks snap for nothing; with one it starts the frame

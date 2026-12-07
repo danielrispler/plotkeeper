@@ -14,7 +14,7 @@ use std::{
     path::{Path, PathBuf},
     time::{Duration, SystemTime},
 };
-use studio_core::{Base, Change, Fingerprint, Purpose};
+use studio_core::{Base, Change, Fingerprint, Purpose, paths};
 
 /// A worktree's `HEAD`, and the files `git status` listed, by path from the worktree's root, with
 /// their content: `None` for a file that is gone.
@@ -125,12 +125,13 @@ fn resolved(folder: &str, roots: &[String]) -> Option<String> {
         return None;
     }
     let real = existing.canonicalize().ok()?;
-    let at = real.to_str()?;
-    let holds = |r: &&String| {
-        at.strip_prefix(r.as_str())
-            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
-    };
-    roots.iter().filter(holds).max_by_key(|r| r.len()).cloned()
+    listed_root(real.to_str()?, roots).cloned()
+}
+
+fn listed_root<'a>(at: &str, roots: &'a [String]) -> Option<&'a String> {
+    let at = paths::read(at, false);
+    let holds = |r: &&String| paths::inside(&at, r).is_some();
+    roots.iter().filter(holds).max_by_key(|r| r.len())
 }
 
 /// Each worktree's latest record, by the worktree's root.
@@ -424,4 +425,32 @@ fn unified(path: &str, before: Option<Content>, after: Option<Content>) -> Strin
         .unified_diff()
         .header(&format!("a/{path}"), &format!("b/{path}"))
         .to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::listed_root;
+
+    #[test]
+    fn a_canonical_folder_belongs_to_its_deepest_listed_worktree() {
+        for (folder, roots, expected) in [
+            (
+                "/work/repo/tree/src",
+                ["/work/repo", "/work/repo/tree", "/work/repo/trees"],
+                "/work/repo/tree",
+            ),
+            (
+                r"\\?\C:\Work\Repo\Tree\src",
+                ["C:/work/repo", "C:/work/repo/tree", "C:/work/repo/trees"],
+                "C:/work/repo/tree",
+            ),
+        ] {
+            let roots = roots.map(String::from);
+            assert_eq!(
+                listed_root(folder, &roots).map(String::as_str),
+                Some(expected),
+                "{folder}"
+            );
+        }
+    }
 }
