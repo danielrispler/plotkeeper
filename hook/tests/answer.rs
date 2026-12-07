@@ -116,7 +116,6 @@ fn kinds() -> [(&'static str, Value, Value); 3] {
 }
 
 /// What the hook prints once the card answers `payload` with `answer`, its nonce added.
-#[cfg(unix)]
 fn answered(name: &str, payload: &Value, answer: Value) -> String {
     let home = scratch(name);
     watch(&home, SESSION, std::process::id(), 0);
@@ -132,7 +131,6 @@ fn answered(name: &str, payload: &Value, answer: Value) -> String {
     out
 }
 
-#[cfg(unix)]
 fn decided(name: &str, payload: &Value, answer: Value) -> Value {
     serde_json::from_str(&answered(name, payload, answer)).unwrap()
 }
@@ -184,7 +182,6 @@ fn asks(home: &Path) -> Vec<Value> {
 }
 
 /// The session's first `n` requests the hook leaves for the studio, once they appear.
-#[cfg(unix)]
 fn requests(home: &Path, n: usize) -> Vec<Value> {
     let until = Instant::now() + PROMPTLY;
     while Instant::now() < until {
@@ -198,20 +195,17 @@ fn requests(home: &Path, n: usize) -> Vec<Value> {
 }
 
 /// The request the hook leaves for the studio, once it appears.
-#[cfg(unix)]
 fn request(home: &Path) -> Value {
     requests(home, 1).remove(0)
 }
 
 /// The studio's answer, to the request whose nonce it echoes.
-#[cfg(unix)]
 fn reply(home: &Path, answer: Value) {
     let nonce = answer["nonce"].as_str().unwrap();
     answer::write_private(&answer::answer_file(&data(home), SESSION, nonce), &answer).unwrap();
 }
 
 /// The event log's lines.
-#[cfg(unix)]
 fn logged(home: &Path) -> Vec<Value> {
     let text = crate::common::logged_text(&studio_hook::event_log(home));
     text.lines()
@@ -219,8 +213,6 @@ fn logged(home: &Path) -> Vec<Value> {
         .collect()
 }
 
-// Unix only: the answer hook answers nothing on Windows until #946 builds the answer file's checks.
-#[cfg(unix)]
 #[test]
 fn an_answer_allows_the_call_with_the_questions_and_each_chosen_label() {
     let home = scratch("answer");
@@ -346,7 +338,7 @@ fn plan_cases() -> [PlanCase; 9] {
 
 /// #892: a plan waits at its permission request whenever plotkeeper's server runs, whether or not the page shows its
 /// session, until the card answers it, its ask goes, its deadline passes or the server stops.
-// Unix only: the answer hook answers nothing on Windows until #946 builds the answer file's checks.
+// Unix only: the dead-server rows need real pid liveness on Windows (#948).
 #[cfg(unix)]
 #[test]
 fn a_plan_at_its_permission_request_waits_in_the_background() {
@@ -434,8 +426,6 @@ fn plan_waits(home: &Path, case: &str, then: Then) -> (Value, Duration) {
     (printed, took)
 }
 
-// Unix only: the answer hook answers nothing on Windows until #946 builds the answer file's checks.
-#[cfg(unix)]
 #[test]
 fn an_allowed_and_a_denied_permission_each_give_their_decision() {
     let allowed = decided("perm-allow", &permission(), json!({ "decision": "allow" }));
@@ -455,8 +445,6 @@ fn an_allowed_and_a_denied_permission_each_give_their_decision() {
     assert!(message.contains("plotkeeper card"), "{message}");
 }
 
-// Unix only: the answer hook answers nothing on Windows until #946 builds the answer file's checks.
-#[cfg(unix)]
 #[test]
 fn an_answer_that_does_not_fit_its_call_gives_no_decision() {
     let cases = [
@@ -494,8 +482,6 @@ fn an_answer_that_does_not_fit_its_call_gives_no_decision() {
     }
 }
 
-// Unix only: the answer hook answers nothing on Windows until #946 builds the answer file's checks.
-#[cfg(unix)]
 #[test]
 fn a_card_answer_goes_in_the_event_log_and_a_terminal_one_does_not() {
     let home = scratch("logged");
@@ -563,8 +549,6 @@ fn a_permission_with_nobody_watching_or_a_stale_watching_file_returns_at_once() 
     fs::remove_dir_all(&home).ok();
 }
 
-// Unix only: the answer hook answers nothing on Windows until #946 builds the answer file's checks.
-#[cfg(unix)]
 #[test]
 fn a_timeout_or_answer_in_the_terminal_returns_no_decision() {
     let home = scratch("terminal");
@@ -593,10 +577,10 @@ fn a_timeout_or_answer_in_the_terminal_returns_no_decision() {
     fs::remove_dir_all(&home).ok();
 }
 
-// Unix only: the answer hook answers nothing on Windows until #946 builds the answer file's checks.
+// Unix only: this row checks Unix mode bits and symlinks. The Windows file cases follow.
 #[cfg(unix)]
 #[test]
-fn an_answer_with_a_wrong_nonce_or_open_to_others_is_refused() {
+fn an_answer_with_a_wrong_nonce_or_an_untrusted_file_is_refused() {
     let home = scratch("nonce");
     serve(&home, std::process::id());
     for (kind, payload, answer) in kinds() {
@@ -607,7 +591,9 @@ fn an_answer_with_a_wrong_nonce_or_open_to_others_is_refused() {
         let ask = request(&home);
         assert_ne!(ask["nonce"], "", "{kind}");
         let path = answer::answer_file(&data(&home), SESSION, ask["nonce"].as_str().unwrap());
-        let mut wrong = answer.clone();
+        let mut linked = answer;
+        linked["nonce"] = ask["nonce"].clone();
+        let mut wrong = linked.clone();
         wrong["nonce"] = "0123456789abcdef0123456789abcdef".into();
         answer::write_private(&path, &wrong).unwrap();
         // The hook removes each answer it reads, accepted or not, so a refused one is gone while the
@@ -615,17 +601,13 @@ fn an_answer_with_a_wrong_nonce_or_open_to_others_is_refused() {
         removed(&path, kind);
 
         // The right nonce in a file others may write is refused too.
-        let mut open = answer;
-        open["nonce"] = ask["nonce"].clone();
         let temp = path.with_extension("open");
-        fs::write(&temp, open.to_string()).unwrap();
+        fs::write(&temp, linked.to_string()).unwrap();
         fs::set_permissions(&temp, std::os::unix::fs::PermissionsExt::from_mode(0o644)).unwrap();
         fs::rename(&temp, &path).unwrap();
         removed(&path, kind);
 
         // So is a link to a private file, which could point anywhere.
-        let mut linked = answer_with(&payload);
-        linked["nonce"] = ask["nonce"].clone();
         let target = path.with_extension("target");
         answer::write_private(&target, &linked).unwrap();
         std::os::unix::fs::symlink(&target, &path).unwrap();
@@ -639,25 +621,102 @@ fn an_answer_with_a_wrong_nonce_or_open_to_others_is_refused() {
     fs::remove_dir_all(&home).ok();
 }
 
+/// A refused file is consumed and the hook keeps waiting for the next, valid decision.
+#[cfg(windows)]
+#[test]
+fn windows_checks_the_answer_file_before_taking_its_decision() {
+    enum Candidate<'a> {
+        Owner(&'a str),
+        WrongNonce,
+        ReparsePoint,
+    }
+    use Candidate::*;
+    let identity = Command::new("whoami.exe")
+        .args(["/user", "/fo", "csv", "/nh"])
+        .output()
+        .unwrap();
+    assert!(identity.status.success());
+    // The SID is the final quoted CSV field, independent of the account name's spelling.
+    let identity = String::from_utf8_lossy(&identity.stdout);
+    let sid = identity
+        .trim()
+        .rsplit(',')
+        .next()
+        .unwrap()
+        .trim_matches('"');
+    assert!(sid.starts_with("S-1-"), "{identity}");
+    let user = format!("*{sid}");
+    let mut cases = vec![
+        ("user", Owner(&user), "allow"),
+        ("wrong-nonce", WrongNonce, "deny"),
+        ("reparse-point", ReparsePoint, "deny"),
+    ];
+    // Both hosted Windows runners are elevated. Setting a foreign owner requires that privilege.
+    if std::env::var_os("GITHUB_ACTIONS").is_some() {
+        cases.extend([
+            ("Administrators", Owner("*S-1-5-32-544"), "allow"),
+            ("LocalSystem", Owner("*S-1-5-18"), "deny"),
+        ]);
+    }
+    let mut actual = Vec::new();
+    let mut expected = Vec::new();
+    for (name, candidate, decision) in cases {
+        let home = scratch(&format!("windows-{name}"));
+        watch(&home, SESSION, std::process::id(), 0);
+        fs::write(data(&home).join("946-red"), []).unwrap();
+        let since = Instant::now();
+        let child = start(&home, WAIT_MS, &permission());
+        let ask = request(&home);
+        let nonce = ask["nonce"].as_str().unwrap();
+        let path = answer::answer_file(&data(&home), SESSION, nonce);
+        let temp = path.with_extension("pending");
+        let echoed = if matches!(candidate, WrongNonce) {
+            "another-request"
+        } else {
+            nonce
+        };
+        answer::write_private(&temp, &json!({ "nonce": echoed, "decision": "allow" })).unwrap();
+        if let Owner(owner) = candidate {
+            let set = Command::new("icacls.exe")
+                .arg(&temp)
+                .args(["/setowner", owner])
+                .output()
+                .unwrap();
+            assert!(set.status.success(), "{name}: {set:?}");
+        }
+        if matches!(candidate, ReparsePoint) {
+            std::os::windows::fs::symlink_file(&temp, &path).unwrap();
+        } else {
+            fs::rename(temp, &path).unwrap();
+        }
+        removed(&path, name);
+
+        // Only a refused answer leaves the hook waiting to take this second decision.
+        reply(&home, json!({ "nonce": nonce, "decision": "deny" }));
+        let out = finish(child, since).0;
+        let out: Value = serde_json::from_str(&out).unwrap_or(Value::Null);
+        actual.push((
+            name,
+            out["hookSpecificOutput"]["decision"]["behavior"].clone(),
+        ));
+        expected.push((name, json!(decision)));
+        fs::remove_dir_all(home).ok();
+    }
+    assert_eq!(actual, expected);
+}
+
 /// Waits until the hook has removed the answer file `path`, a link included.
-#[cfg(unix)]
 fn removed(path: &Path, kind: &str) {
     let until = Instant::now() + PROMPTLY;
-    while path.symlink_metadata().is_ok() {
+    while !path
+        .symlink_metadata()
+        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+    {
         assert!(Instant::now() < until, "{kind}: the answer was not removed");
         std::thread::sleep(Duration::from_millis(20));
     }
 }
 
-/// The card's answer that decides `payload`, as `kinds` gives it.
-#[cfg(unix)]
-fn answer_with(payload: &Value) -> Value {
-    let (_, _, answer) = kinds().into_iter().find(|(_, p, _)| p == payload).unwrap();
-    answer
-}
-
-// Unix only: the answer hook answers nothing on Windows until #946 builds the answer file's checks.
-#[cfg(unix)]
 #[test]
 fn a_request_names_the_agent_that_asks_so_the_studio_can_tell_whose_card_it_is() {
     let home = scratch("agent");
@@ -692,13 +751,7 @@ fn other_calls_pass_through_at_once() {
     bash["tool_name"] = "Bash".into();
     let mut notice = permission();
     notice["hook_event_name"] = "Notification".into();
-    let mut payloads = vec![bash, at_start(planned()), at_start(asked()), notice];
-    // On Windows the answer hook answers nothing until #946 builds the answer file's checks, so Claude Code asks in its
-    // terminal: every permission request passes at once too.
-    if cfg!(windows) {
-        payloads.extend(kinds().map(|(_, payload, _)| payload));
-    }
-    for payload in payloads {
+    for payload in [bash, at_start(planned()), at_start(asked()), notice] {
         let since = Instant::now();
         let out = start(&home, WAIT_MS, &payload).wait_with_output().unwrap();
         assert!(since.elapsed() < PROMPTLY, "{payload}");
