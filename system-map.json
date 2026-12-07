@@ -23,7 +23,7 @@
         { "name": "The event log", "text": "Append-only JSON Lines, one file per UTC day in `events/`, the only source of session state; a prune deletes the days more than 30 days old.", "paths": ["hook/src/lib.rs"] },
         { "name": "The recorder", "text": "Appends each event with its agent, terminal and a Codex turn end's context size; drops another harness's event, which that harness records.", "paths": ["hook/src/main.rs", "hook/src/rollout.rs"] },
         { "name": "IDE sessions", "text": "Walks past up to three shells to find the agent. IDE processes give no pid, so their sessions go idle and end after 24 hours without events." },
-        { "name": "The answer hook", "text": "Waits for your answer on the page, the terminal's dialog open: plans and questions while plotkeeper runs, other permissions while shown.", "paths": ["hook/src/answer.rs", "hook/src/bin/plotkeeper-answer.rs"] },
+        { "name": "The answer hook", "text": "Waits for your answer on the page, the terminal's dialog open: plans and questions while plotkeeper runs, other permissions while shown. It takes an answer file only when its owner and nonce check out, on Unix and Windows.", "paths": ["hook/src/answer.rs", "hook/src/bin/plotkeeper-answer.rs"] },
         { "name": "The process check", "text": "The one test of whether a pid is alive, which the answer hook and the server both use.", "paths": ["hook/src/sys.rs"] }
       ],
       "tier": "core", "paths": ["hook/"]
