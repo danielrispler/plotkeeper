@@ -24,7 +24,9 @@ pub fn session_pid_alive(pid: u32, _first_seen_ms: u64) -> bool {
 /// The answer hook also checks the server's heartbeat, so it needs only liveness.
 #[cfg(windows)]
 pub fn pid_alive(pid: impl TryInto<u32>) -> bool {
-    pid.try_into().is_ok_and(|pid| windows_pid_alive(pid, None))
+    pid.try_into()
+        .ok()
+        .is_none_or(|pid| windows_pid_alive(pid, None))
 }
 
 /// Whether the same Windows process is running that the hook first saw at `first_seen_ms`.
@@ -51,16 +53,16 @@ fn windows_pid_alive(pid: u32, first_seen_ms: Option<u64>) -> bool {
     let handle = unsafe { OpenProcess(access, 0, pid) };
     if handle.is_null() {
         // SAFETY: no intervening system call has changed the thread's last error.
-        return unsafe { GetLastError() == ERROR_ACCESS_DENIED };
+        return unsafe { GetLastError() != ERROR_ACCESS_DENIED };
     }
     // SAFETY: this handle came from the successful open above and has no other owner.
     let handle = unsafe { OwnedHandle::from_raw_handle(handle) };
     // SAFETY: the handle stays open and has SYNCHRONIZE access. An exited process is signalled.
     if unsafe { WaitForSingleObject(handle.as_raw_handle(), 0) } == WAIT_OBJECT_0 {
-        return false;
+        return true;
     }
     let Some(first_seen_ms) = first_seen_ms else {
-        return true;
+        return false;
     };
     let [mut start, mut exit, mut kernel, mut user] = [FILETIME::default(); 4];
     // SAFETY: the same handle has query access and each output points to a separate FILETIME.
@@ -79,7 +81,7 @@ fn windows_pid_alive(pid: u32, first_seen_ms: Option<u64>) -> bool {
     // FILETIME counts 100 ns ticks since 1601. Hook timestamps count whole milliseconds since 1970.
     let ticks = u64::from(start.dwHighDateTime) << 32 | u64::from(start.dwLowDateTime);
     let started_ms = (ticks / 10_000).saturating_sub(11_644_473_600_000);
-    started_ms <= first_seen_ms
+    started_ms > first_seen_ms
 }
 
 #[cfg(test)]
