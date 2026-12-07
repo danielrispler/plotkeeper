@@ -33,8 +33,8 @@ pub fn set_summaries_on(app: &App, on: bool) {
     app.writing.summaries_on(on);
 }
 
-/// What the page's writer section lists (spec #320, "Writer settings on the page"): the writers the login shell's
-/// `command -v` finds, whether summaries are on, and whether PR briefs can be written, which needs `claude`.
+/// What the page's writer section lists (spec #320): available writers, whether summaries are on, and whether PR briefs
+/// can be written, which needs `claude`.
 #[derive(serde::Serialize)]
 pub struct Writers {
     pub writers: Vec<studio_understanding::FoundWriter>,
@@ -48,17 +48,34 @@ pub struct Writers {
     pub key_store: &'static str,
 }
 
+/// The choices shown in Settings, given the platform, installed programs and API settings.
+pub fn writer_choices(
+    native_windows: bool,
+    keys: &[WriterKind],
+    base_url: Option<&str>,
+    mut installed: impl FnMut(WriterKind) -> bool,
+) -> Vec<studio_understanding::FoundWriter> {
+    WriterKind::ALL
+        .into_iter()
+        .map(|kind| {
+            studio_understanding::FoundWriter::detect(kind, native_windows, || {
+                if kind.http() {
+                    keys.contains(&kind) || (kind == WriterKind::OpenAI && base_url.is_some())
+                } else {
+                    installed(kind)
+                }
+            })
+        })
+        .collect()
+}
+
 pub fn writers(app: &App) -> Writers {
     let shell = std::env::var_os("SHELL").unwrap_or_else(|| "/bin/sh".into());
-    let mut writers = studio_understanding::found_writers(shell.as_ref());
     let keys = app.key_set().clone();
     let base_url = settings::openai_base_url();
-    // An API-key writer is found when its key is set, the OpenAI-compatible one also when its base URL is; the key itself
-    // never reaches the page.
-    for writer in writers.iter_mut().filter(|w| w.kind.http()) {
-        writer.found = keys.contains(&writer.kind)
-            || (writer.kind == WriterKind::OpenAI && base_url.is_some());
-    }
+    let writers = writer_choices(cfg!(windows), &keys, base_url.as_deref(), |kind| {
+        studio_understanding::find(shell.as_ref(), kind.program()).is_some()
+    });
     Writers {
         writers,
         summaries_on: app.summaries_on.load(Ordering::Acquire),

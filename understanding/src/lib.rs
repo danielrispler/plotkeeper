@@ -65,8 +65,8 @@ pub use turn_trees::{
 };
 pub use turn_writing::{Core, Effects, TurnWriting, Writer};
 pub use writer::{
-    AGY_LOGIN_WAIT, FailureKind, FoundWriter, Usage, WriterError, WriterKind, WriterReply,
-    WriterRequest, build_command, found_writers, login_or_quota, read_reply,
+    AGY_LOGIN_WAIT, FailureKind, FoundWriter, NO_KEYS_ON_WINDOWS, Usage, WriterError, WriterKind,
+    WriterReply, WriterRequest, build_command, found_writers, login_or_quota, read_reply,
 };
 
 /// Lines `from` to `to`, counted from 1 and both included, of a file in a card's end tree, as a card stored before
@@ -521,6 +521,7 @@ pub struct ClaudeWriter {
     api_url: String,
     openai_url: Mutex<Option<String>>,
     /// The effort of a PR brief's and a part catch-up's calls, read as each call starts; empty: `claude`'s own (#450).
+    native_windows: bool,
     brief_effort: Option<Arc<dyn Fn() -> String + Send + Sync>>,
 }
 
@@ -560,7 +561,7 @@ impl Availability {
     }
 }
 
-/// The `claude` program, as login shell `shell` finds it, or `claude` when it answers no path. An
+/// The `claude` program, found on PATH on Windows or through login shell `shell` on Unix, or `claude` if missing. An
 /// app started from Finder or `open` gets launchd's `PATH`, which lacks Homebrew's folder. Only the
 /// path is kept: the shell's environment, which a profile may give the variables the writer removes,
 /// never reaches the writer.
@@ -573,7 +574,14 @@ pub fn find_program(shell: &Path, program: &str) -> PathBuf {
     find(shell, program).unwrap_or_else(|| program.into())
 }
 
+/// `program`'s path on native Windows. No shell is started.
+#[cfg(windows)]
+pub fn find(_shell: &Path, program: &str) -> Option<PathBuf> {
+    studio_workbench::windows_path_program(program)
+}
+
 /// `program`'s path as login shell `shell`'s `command -v` answers it, or `None` when it finds none.
+#[cfg(unix)]
 pub fn find(shell: &Path, program: &str) -> Option<PathBuf> {
     let output = Command::new(shell)
         .args(["-lc", &format!("command -v {program}")])
@@ -608,6 +616,7 @@ impl ClaudeWriter {
             api_keys: Mutex::new(HashMap::new()),
             api_url: http_writer::ANTHROPIC_URL.into(),
             openai_url: Mutex::new(None),
+            native_windows: false,
             brief_effort: None,
         }
     }
@@ -681,7 +690,7 @@ impl ClaudeWriter {
         self
     }
 
-    /// Whether the login shell found `claude`, which PR briefs need whatever writer writes summaries (spec #320).
+    /// Whether lookup found `claude`, which PR briefs need whatever writer writes summaries (spec #320).
     /// `find_claude` keeps the bare name when it finds no path.
     pub fn claude_found(&self) -> bool {
         self.program.is_absolute()
@@ -698,7 +707,7 @@ impl ClaudeWriter {
     }
 
     /// The writer for event log `log`: its neutral folder, `card-writer` beside the log, made here,
-    /// and `claude` as the login shell finds it. An error when the folder cannot be made.
+    /// and the installed writer programs. An error when the folder cannot be made.
     pub fn beside(log: &Path) -> std::io::Result<Self> {
         let folder = log.with_file_name(WriterKind::Claude.folder());
         let agy_folder = log.with_file_name(WriterKind::Agy.folder());
@@ -711,11 +720,16 @@ impl ClaudeWriter {
         std::fs::create_dir_all(&copilot_folder)?;
         std::fs::create_dir_all(&cursor_folder)?;
         let shell = std::env::var_os("SHELL").unwrap_or_else(|| "/bin/sh".into());
+        let mut writer = Self::new(find_claude(shell.as_ref()), folder);
+        if cfg!(windows) {
+            writer.native_windows = true;
+            return Ok(writer);
+        }
         let agy = find_program(shell.as_ref(), WriterKind::Agy.program());
         let codex = find_program(shell.as_ref(), WriterKind::Codex.program());
         let copilot = find_program(shell.as_ref(), WriterKind::Copilot.program());
         let cursor = find_program(shell.as_ref(), WriterKind::Cursor.program());
-        Ok(Self::new(find_claude(shell.as_ref()), folder)
+        Ok(writer
             .with_agy(agy, agy_folder)
             .with_codex(codex, codex_folder)
             .with_copilot(copilot, copilot_folder)
@@ -943,6 +957,24 @@ impl ClaudeWriter {
         self.reply(kind, request.timeout, request, true)
     }
 
+    /// Stops a native Windows writer before a call can start on an unsupported path.
+    fn refuse_windows(&self, kind: WriterKind, tell: bool) -> Result<(), WriterError> {
+        if !self.native_windows {
+            return Ok(());
+        }
+        let reason = kind
+            .windows_refusal()
+            .or_else(|| (!self.claude_found()).then_some(writer::NATIVE_CLAUDE_NEEDED));
+        if let Some(reason) = reason {
+            let error = WriterError::new(FailureKind::NotInstalled, kind, reason);
+            if tell {
+                self.availability.failed(&error);
+            }
+            return Err(error);
+        }
+        Ok(())
+    }
+
     /// `request` made by writer `kind`, on its path, and its reply read, or why not; `tell`: its failure or success
     /// changes the notice. The two paths share the reading of the reply and its failure kinds (`writer::finish`).
     fn reply(
@@ -956,6 +988,7 @@ impl ClaudeWriter {
         if !kind.http() {
             return self.call_as(kind, timeout, self.build_for(kind, request), schema, tell);
         }
+        self.refuse_windows(kind, tell)?;
         let key = self.api_keys.lock().unwrap().get(&kind).cloned();
         let base = match kind {
             WriterKind::OpenAI => (self.openai_url.lock().unwrap().clone())
@@ -1052,6 +1085,7 @@ impl ClaudeWriter {
         schema: bool,
         tell: bool,
     ) -> Result<WriterReply, WriterError> {
+        self.refuse_windows(kind, tell)?;
         let tell_failed = |error: &WriterError| {
             if tell {
                 self.availability.failed(error);
@@ -1358,6 +1392,37 @@ mod call_tests {
             writer.stdout_within(writer.timeout(), run),
             Ok("plain words".into())
         );
+    }
+
+    #[test]
+    fn native_windows_refuses_unavailable_writer_calls() {
+        use super::{CardWriter, ClaudeWriter, FailureKind};
+        let dir = tempfile::tempdir().unwrap();
+        let mut writer = ClaudeWriter::new("claude".into(), dir.path().into());
+        writer.native_windows = true;
+        writer.use_base_url(Some("http://127.0.0.1:1/v1".into()));
+        for (kind, reason) in [
+            (
+                WriterKind::Claude,
+                "Install Claude Code's native build (claude.exe).",
+            ),
+            (WriterKind::Agy, "not on native Windows yet"),
+            (WriterKind::Codex, "not on native Windows yet"),
+            (WriterKind::Copilot, "not on native Windows yet"),
+            (WriterKind::Cursor, "not on native Windows yet"),
+            (
+                WriterKind::Anthropic,
+                "API keys can't be saved on native Windows yet; use Claude Code's writer.",
+            ),
+            (
+                WriterKind::OpenAI,
+                "API keys can't be saved on native Windows yet; use Claude Code's writer.",
+            ),
+        ] {
+            let error = writer.test(kind, "", "").unwrap_err();
+            assert_eq!(error.kind, FailureKind::NotInstalled, "{kind:?}");
+            assert_eq!(error.reason(), reason, "{kind:?}");
+        }
     }
 
     /// The risk judge's 15 seconds are too short for a logged-out `agy`, which waits a minute before it says so.

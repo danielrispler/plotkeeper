@@ -318,3 +318,82 @@ fn the_behaviour_lines_request_groups_paths_by_part_with_the_maps_placement() {
         ]
     );
 }
+
+#[test]
+fn native_windows_lists_only_claude_exe_and_explains_refusals() {
+    use studio_understanding::WriterKind::{
+        Agy, Anthropic, Claude, Codex, Copilot, Cursor, OpenAI,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let path = root.to_str().unwrap();
+    for (files, claude_found) in [
+        (
+            &[
+                "claude.cmd",
+                "agy.exe",
+                "codex.exe",
+                "copilot.exe",
+                "agent.exe",
+            ][..],
+            false,
+        ),
+        (
+            &[
+                "claude.cmd",
+                "claude.exe",
+                "agy.exe",
+                "codex.exe",
+                "copilot.exe",
+                "agent.exe",
+            ],
+            true,
+        ),
+    ] {
+        let writers =
+            studio_server::writer_choices(true, &[], Some("http://localhost:11434/v1"), |kind| {
+                studio_workbench::windows_path_program_in(
+                    kind.program(),
+                    root,
+                    path,
+                    Some(".EXE;.CMD"),
+                    |file| {
+                        files.iter().any(|name| {
+                            file.file_name()
+                                .unwrap()
+                                .eq_ignore_ascii_case(std::ffi::OsStr::new(name))
+                        })
+                    },
+                )
+                .is_some()
+            });
+        for (kind, found, reason) in [
+            (
+                Claude,
+                claude_found,
+                (!claude_found).then_some("Install Claude Code's native build (claude.exe)."),
+            ),
+            (Agy, false, Some("not on native Windows yet")),
+            (Codex, false, Some("not on native Windows yet")),
+            (Copilot, false, Some("not on native Windows yet")),
+            (Cursor, false, Some("not on native Windows yet")),
+            (
+                Anthropic,
+                false,
+                Some("API keys can't be saved on native Windows yet; use Claude Code's writer."),
+            ),
+            (
+                OpenAI,
+                false,
+                Some("API keys can't be saved on native Windows yet; use Claude Code's writer."),
+            ),
+        ] {
+            let writer = writers.iter().find(|writer| writer.kind == kind).unwrap();
+            assert_eq!(
+                (writer.found, writer.reason),
+                (found, reason),
+                "{kind:?} {files:?}"
+            );
+        }
+    }
+}

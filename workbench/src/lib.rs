@@ -12,11 +12,8 @@ pub mod run;
 
 use serde::Serialize;
 use std::{
-    ffi::OsStr,
     io::{self, Write},
-    path::Path,
-    process::Command,
-    sync::OnceLock,
+    path::{Path, PathBuf},
     time::Duration,
 };
 
@@ -60,9 +57,81 @@ pub fn fetch(repo: &Path) -> Result<(), String> {
     git(repo, &["fetch", "--quiet", "origin"], FETCH_LIMIT).map(drop)
 }
 
-/// The `gh` to run: the first on Daniel's login shell's `PATH`, found once; bare `gh` when it
-/// finds none, or when the lookup does not answer within [`GH_LOOKUP_LIMIT`] (#915).
+/// Finds a program on native Windows without starting a shell.
+#[cfg(windows)]
+pub fn windows_path_program(program: &str) -> Option<PathBuf> {
+    let cwd = std::env::current_dir().ok()?;
+    let path = std::env::var("PATH").ok()?;
+    let pathext = std::env::var("PATHEXT").ok();
+    windows_path_program_in(program, &cwd, &path, pathext.as_deref(), Path::is_file)
+}
+
+/// Looks for a bare program name in the supplied Windows PATH and PATHEXT with an injected file
+/// check. Relative entries are resolved against `cwd`, and quoted entries may contain semicolons.
+/// Claude Code's native executable is required, regardless of PATHEXT.
+pub fn windows_path_program_in(
+    program: &str,
+    cwd: &Path,
+    path: &str,
+    pathext: Option<&str>,
+    mut is_file: impl FnMut(&Path) -> bool,
+) -> Option<PathBuf> {
+    if program.is_empty() || program.contains(['/', '\\', ':']) || matches!(program, "." | "..") {
+        return None;
+    }
+    let pathext = pathext.unwrap_or(".COM;.EXE;.BAT;.CMD");
+    let mut quoted = false;
+    let folders = path.split(|ch| {
+        if ch == '"' {
+            quoted = !quoted;
+        }
+        ch == ';' && !quoted
+    });
+    for folder in folders {
+        let folder = folder.trim_matches('"');
+        if folder.is_empty() {
+            continue;
+        }
+        let dir = cwd.join(folder);
+        if !dir.is_absolute() {
+            continue;
+        }
+        if program.eq_ignore_ascii_case("claude") || Path::new(program).extension().is_some() {
+            let name = if program.eq_ignore_ascii_case("claude") {
+                "claude.exe"
+            } else {
+                program
+            };
+            let candidate = dir.join(name);
+            if is_file(&candidate) {
+                return Some(candidate);
+            }
+        } else {
+            for suffix in pathext
+                .split(';')
+                .filter(|suffix| suffix.starts_with('.') && !suffix.contains(['/', '\\', ':']))
+            {
+                let candidate = dir.join(format!("{program}{suffix}"));
+                if is_file(&candidate) {
+                    return Some(candidate);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// The `gh` to run: bare `gh` on Windows, or the first on Daniel's login shell's PATH elsewhere.
+/// A missing or slow login-shell lookup falls back to bare `gh` (#915).
+#[cfg(windows)]
 pub fn gh_path() -> &'static str {
+    "gh"
+}
+
+/// The `gh` to run, looked up once in the login shell on Unix.
+#[cfg(unix)]
+pub fn gh_path() -> &'static str {
+    use std::sync::OnceLock;
     static GH: OnceLock<String> = OnceLock::new();
     GH.get_or_init(|| {
         // An app started from the Dock gets launchd's `PATH`, which lacks Homebrew's folder.
@@ -72,12 +141,17 @@ pub fn gh_path() -> &'static str {
 }
 
 /// The longest the `gh` lookup may take: a login shell's start-up files can wait on anything.
+#[cfg(unix)]
 const GH_LOOKUP_LIMIT: Duration = Duration::from_secs(5);
 
 /// The path `shell`, as a login shell, finds `gh` at within `deadline`, or bare `gh` when it finds none or does not
 /// answer in time. [`gh_path`] runs it once; it takes the shell and the deadline so a test can pass a hanging one.
-pub fn gh_found_by(shell: &OsStr, deadline: Duration) -> String {
-    let found = run::run_until(Command::new(shell).args(["-lc", "command -v gh"]), deadline);
+#[cfg(unix)]
+pub fn gh_found_by(shell: &std::ffi::OsStr, deadline: Duration) -> String {
+    let found = run::run_until(
+        std::process::Command::new(shell).args(["-lc", "command -v gh"]),
+        deadline,
+    );
     found
         .ok()
         .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())

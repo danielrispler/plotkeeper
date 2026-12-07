@@ -18,7 +18,7 @@ export type Choice = { writer: WriterKind; model: string; effort: string };
 
 /** The writer picker's options: every writer, one that was not found shown but not pickable. */
 export const choiceOptions = (list: Writers): { kind: WriterKind; label: string; disabled: boolean }[] =>
-  list.writers.map((w) => ({ kind: w.kind, label: w.found ? w.name : `${w.name} (${apiWriter(w.kind) ? "not set" : "not found"})`, disabled: !w.found }));
+  list.writers.map((w) => ({ kind: w.kind, label: w.found ? w.name : `${w.name} (${w.reason ?? (apiWriter(w.kind) ? "not set" : "not found")})`, disabled: !w.found }));
 
 // The writers that call an API with a key pasted here, instead of running a program.
 const apiWriter = (kind: WriterKind) => kind === "anthropic" || kind === "openai";
@@ -138,7 +138,7 @@ function draw(panel: HTMLElement, hooks: Hooks) {
   const nodes: HTMLElement[] = [
     text("h3", "Summary writer", "side-title"),
     text("p", "The program that writes the turn summaries, the Goal and Design so far, and the sessions' names.", "writer-hint"),
-    field("Program", select("writer-pick", "The program that writes; one not found on this Mac is listed but cannot be picked",
+    field("Program", select("writer-pick", "Choose an available summary writer",
       choiceOptions(known).map((o) => ({ value: o.kind, label: o.label, disabled: o.disabled })), choice.writer, (value) => {
         const next = known.writers.find((w) => w.kind === value);
         choice = { writer: value as WriterKind, model: next?.models[0] ?? "", effort: "" };

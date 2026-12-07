@@ -22,6 +22,8 @@ const settings = (writer = "claude", model = "haiku", effort = "") => ({ model, 
 test("the list shows every writer, and one that was not found cannot be picked", () => {
   const options = choiceOptions(list([claude(false), agy(true)]));
   assert.deepEqual(options.map((o) => [o.kind, o.label, o.disabled]), [["claude", "Claude (not found)", true], ["agy", "agy", false]]);
+  const windows = choiceOptions(list([{ ...claude(false), reason: "Install Claude Code's native build (claude.exe)." }, { ...agy(false), reason: "not on native Windows yet" }]));
+  assert.deepEqual(windows.map((o) => [o.label, o.disabled]), [["Claude (Install Claude Code's native build (claude.exe).)", true], ["agy (not on native Windows yet)", true]]);
 });
 
 test("unconfigured, the choice is preset to the first writer found, in order, at its first model", () => {
