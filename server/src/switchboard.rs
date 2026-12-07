@@ -18,7 +18,7 @@ use std::{
     thread,
     time::Duration,
 };
-use studio_core::Terminal;
+use studio_core::{Terminal, paths};
 use studio_workbench::run::{RunError, git, run_until};
 
 /// How long a program that answers may take.
@@ -727,15 +727,14 @@ pub fn open_in_editor(
     if app.switchboard.platform == Platform::Windows {
         return Err(EDITOR_UNAVAILABLE.into());
     }
-    if !app
+    let project = paths::read(project, false);
+    let saved = app
         .projects
         .list()
-        .iter()
-        .any(|saved| saved.path == project)
-    {
-        return Err("That project isn't saved".into());
-    }
-    let main = Path::new(project)
+        .into_iter()
+        .find(|saved| paths::same(&saved.path, &project))
+        .ok_or("That project isn't saved")?;
+    let main = Path::new(&saved.path)
         .canonicalize()
         .map_err(|_gone| "The project's folder isn't there")?;
     let mut at_head = false;

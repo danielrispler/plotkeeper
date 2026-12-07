@@ -21,7 +21,7 @@ use std::{
     path::{Path, PathBuf},
     sync::Mutex,
 };
-use studio_core::Session;
+use studio_core::{Session, paths};
 
 /// The list's file in the data folder.
 const FILE: &str = "projects.json";
@@ -37,7 +37,29 @@ const TEMPORARY: [&str; 4] = [
 
 /// Whether `path` is under one of the system's temporary folders, where no folder is saved as a project.
 pub fn is_temporary(path: &Path) -> bool {
-    TEMPORARY.iter().any(|folder| path.starts_with(folder))
+    under_temporary(
+        &paths::read(&path.to_string_lossy(), false),
+        &temporary_folders(),
+    )
+}
+
+fn temporary_folders() -> Vec<String> {
+    let temp = std::env::temp_dir();
+    // Git uses the long spelling even when TEMP gives its 8.3 alias.
+    let resolved = temp.canonicalize().ok();
+    TEMPORARY
+        .iter()
+        .map(Path::new)
+        .chain([temp.as_path()])
+        .chain(resolved.as_deref())
+        .map(|path| paths::read(&path.to_string_lossy(), false).into_owned())
+        .collect()
+}
+
+fn under_temporary(path: &str, folders: &[String]) -> bool {
+    folders
+        .iter()
+        .any(|folder| paths::inside(path, folder).is_some())
 }
 
 /// A saved project, as the page reads it.
@@ -58,6 +80,21 @@ struct Saved {
     projects: Vec<String>,
     #[serde(default)]
     removed: BTreeMap<String, u64>,
+}
+
+impl Saved {
+    fn removed_at(&self, path: &str) -> Option<u64> {
+        self.removed
+            .iter()
+            .filter(|(p, _)| paths::same(&paths::read(p, false), path))
+            .map(|(_, &at)| at)
+            .max()
+    }
+
+    fn clear_removal(&mut self, path: &str) {
+        self.removed
+            .retain(|p, _| !paths::same(&paths::read(p, false), path));
+    }
 }
 
 /// What [`Projects::see`] reads of a session, copied out so the core is not locked while it runs `git`.
@@ -86,7 +123,7 @@ pub struct Projects {
     file: PathBuf,
     saved: Mutex<Option<Saved>>,
     /// The folders under which a folder is temporary.
-    temporary: Vec<PathBuf>,
+    temporary: Vec<String>,
     /// Each folder's git root as `project_of` looked it up, `None` for a failed lookup, kept for the server's life (#1082).
     roots: Mutex<HashMap<String, Option<String>>>,
 }
@@ -105,16 +142,14 @@ impl Projects {
     /// The list in the data folder that holds the event log `log`, with the system's temporary folders.
     pub fn beside(log: &Path) -> Self {
         Projects {
-            temporary: TEMPORARY.iter().map(PathBuf::from).collect(),
+            temporary: temporary_folders(),
             ..Self::at(log.with_file_name(FILE))
         }
     }
 
     /// Whether `path` is under one of the temporary folders.
     fn temporary(&self, path: &str) -> bool {
-        self.temporary
-            .iter()
-            .any(|folder| Path::new(path).starts_with(folder))
+        under_temporary(path, &self.temporary)
     }
 
     /// Adds the project folder of each session not yet saved, unless it is temporary; returns whether the list changed. A removed
@@ -129,23 +164,25 @@ impl Projects {
         let mut changed = false;
         for session in sessions {
             let own = session.project.as_str();
-            if own.is_empty() || self.temporary(own) || saved.projects.iter().any(|p| p == own) {
+            if own.is_empty()
+                || self.temporary(own)
+                || saved.projects.iter().any(|p| paths::same(p, own))
+            {
                 continue;
             }
             // A session whose git lookup failed once has its folder for its project (the lookup's answer is kept); it joins as the
             // repository holding it, so the start-up tidy's work is not undone.
             let repo = self.enclosing(own).unwrap_or_else(|| own.to_string());
-            if saved.projects.contains(&repo) {
+            if saved.projects.iter().any(|p| paths::same(p, &repo)) {
                 continue;
             }
             if saved
-                .removed
-                .get(&repo)
-                .is_some_and(|&at| session.last_event_at <= at)
+                .removed_at(&repo)
+                .is_some_and(|at| session.last_event_at <= at)
             {
                 continue;
             }
-            saved.removed.remove(&repo);
+            saved.clear_removal(&repo);
             saved.projects.push(repo);
             changed = true;
         }
@@ -167,6 +204,7 @@ impl Projects {
                 root
             }
         }?;
+        let root = paths::read(&root, false);
         let project = studio_core::project_of(&root);
         (!self.temporary(project)).then(|| project.to_string())
     }
@@ -175,7 +213,9 @@ impl Projects {
     /// `None` when `folder` is its own project, is in no repository or the project is temporary.
     fn enclosing(&self, folder: &str) -> Option<String> {
         let project = self.project_of(folder)?;
-        (project != folder && Path::new(folder).starts_with(&project)).then_some(project)
+        paths::inside(folder, &project)
+            .filter(|rest| !rest.is_empty())
+            .map(|_| project)
     }
 
     /// Start-up registration (spec #753, "Projects"): adds the project of `folder`, the one plotkeeper started in, with no session. Its
@@ -190,15 +230,15 @@ impl Projects {
         let Some(repo) = self.project_of(folder) else {
             return Ok(None);
         };
-        let repo = repo.as_str();
         let mut held = self.saved.lock().unwrap();
         let saved = held.get_or_insert_with(|| read(&self.file));
-        if !saved.projects.iter().any(|p| p == repo) {
-            saved.removed.remove(repo);
-            saved.projects.push(repo.to_string());
-            write(&self.file, saved)?;
+        if let Some(path) = saved.projects.iter().find(|p| paths::same(p, &repo)) {
+            return Ok(Some(path.clone()));
         }
-        Ok(Some(repo.to_string()))
+        saved.clear_removal(&repo);
+        saved.projects.push(repo.clone());
+        write(&self.file, saved)?;
+        Ok(Some(repo))
     }
 
     /// Start-up tidy (#659): replaces each saved folder that lies inside a git repository by that repository's project, as a build
@@ -216,11 +256,11 @@ impl Projects {
         for path in &saved.projects {
             let project = match self.enclosing(path) {
                 // A repository Daniel removed does not come back for its subfolder: the subfolder just goes.
-                Some(project) if saved.removed.contains_key(&project) => continue,
+                Some(project) if saved.removed_at(&project).is_some() => continue,
                 Some(project) => project,
                 None => path.clone(),
             };
-            if !tidied.contains(&project) {
+            if !tidied.iter().any(|p| paths::same(p, &project)) {
                 tidied.push(project);
             }
         }
@@ -265,8 +305,10 @@ impl Projects {
         {
             let mut held = self.saved.lock().unwrap();
             let saved = held.get_or_insert_with(|| read(&self.file));
-            saved.projects.retain(|p| p != path);
-            saved.removed.insert(path.to_string(), at);
+            let path = paths::read(path, false);
+            saved.projects.retain(|p| !paths::same(p, &path));
+            saved.clear_removal(&path);
+            saved.removed.insert(path.into_owned(), at);
             write(&self.file, saved)?;
         }
         Ok(self.list())
@@ -287,14 +329,18 @@ fn read(file: &Path) -> Saved {
     let stored = std::fs::read_to_string(file)
         .ok()
         .and_then(|text| serde_json::from_str(&text).ok());
-    match stored {
+    let mut saved = match stored {
         Some(Stored::Saved(saved)) => saved,
         Some(Stored::Paths(projects)) => Saved {
             projects,
             removed: BTreeMap::new(),
         },
         None => Saved::default(),
+    };
+    for path in &mut saved.projects {
+        *path = paths::read(path, false).into_owned();
     }
+    saved
 }
 
 /// Writes the list by a temporary file and a rename.

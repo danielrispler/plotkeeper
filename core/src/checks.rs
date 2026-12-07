@@ -46,7 +46,10 @@ impl Default for CheckLists {
 
 impl CheckLists {
     pub fn set(&mut self, projects: impl IntoIterator<Item = (String, Vec<String>)>) {
-        self.projects = projects.into_iter().collect();
+        self.projects = projects
+            .into_iter()
+            .map(|(folder, list)| (paths::read(&folder, false).into_owned(), list))
+            .collect();
     }
 
     /// The list of a session working in `cwd`.

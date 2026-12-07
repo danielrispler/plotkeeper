@@ -439,14 +439,14 @@ pub fn run_settings_in(text: &str, project: &str) -> RunSettings {
     };
     // The entry of the longest folder that holds the project.
     let entry = |key: &str| {
-        let holds = |folder: &str| {
-            let rest = project.strip_prefix(folder.trim_end_matches('/'));
-            rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
-        };
         let folders = json[key].as_object()?;
-        let found = folders.iter().filter(|(folder, _)| holds(folder));
-        found
-            .max_by_key(|(folder, _)| folder.len())
+        folders
+            .iter()
+            .filter_map(|(folder, value)| {
+                let folder = studio_core::paths::read(folder, false);
+                studio_core::paths::inside(project, &folder).map(|_| (folder.len(), value))
+            })
+            .max_by_key(|(length, _)| *length)
             .map(|(_, value)| value)
     };
     let checks = entry("checks").and_then(|list| list.as_array());

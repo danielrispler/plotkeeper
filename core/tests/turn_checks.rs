@@ -77,18 +77,22 @@ fn a_project_with_its_own_list_uses_that_list() {
     let mut lines = vec![prompt()];
     lines.extend(passes(1_000, "t1", "npm run check", None));
     lines.extend(passes(2_000, "t2", "make verify -j4", None));
-    let mut studio = Studio::default();
-    studio.set_check_lists([(CWD.to_string(), vec!["make verify".to_string()])]);
-    lines.iter().for_each(|l| studio.replay(l));
+    for (folder, cwd) in [(CWD, CWD), (r"C:\x", "C:/x")] {
+        let mut studio = Studio::default();
+        studio.set_check_lists([(folder.to_string(), vec!["make verify".to_string()])]);
+        lines
+            .iter()
+            .for_each(|l| studio.replay(&l.replace(CWD, cwd)));
 
-    let found = &studio.session(SESSION).unwrap().turns[0].checks;
+        let found = &studio.session(SESSION).unwrap().turns[0].checks;
 
-    assert_eq!(shown(found), [("make verify", CheckStatus::Passed, 0)]);
+        assert_eq!(shown(found), [("make verify", CheckStatus::Passed, 0)]);
 
-    // A list set after the replay applies to the turns already read.
-    studio.set_check_lists([]);
-    let found = &studio.session(SESSION).unwrap().turns[0].checks;
-    assert_eq!(shown(found), [("npm run check", CheckStatus::Passed, 0)]);
+        // A list set after the replay applies to the turns already read.
+        studio.set_check_lists([]);
+        let found = &studio.session(SESSION).unwrap().turns[0].checks;
+        assert_eq!(shown(found), [("npm run check", CheckStatus::Passed, 0)]);
+    }
 }
 
 #[test]
