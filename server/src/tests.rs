@@ -96,7 +96,7 @@ fn a_session_whose_agent_process_is_gone_gets_a_synthetic_end_and_ends() {
         line("unwatched", "SessionStart", 1_793_262_000_002, None),
     ];
     let studio = std::sync::Mutex::new(studio_core::Studio::replayed(&lines));
-    let alive = |pid: u32| pid == 4002;
+    let alive = |pid: u32, _| pid == 4002;
     let ends = super::process_ends(&studio, alive, 1_793_262_000_003);
     let ended: Vec<_> = ends
         .iter()

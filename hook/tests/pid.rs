@@ -273,3 +273,120 @@ fn the_real_lookup_skips_a_busybox_shell() {
     assert_eq!(shell.map(|(command, _)| command).as_deref(), Some("sh"));
     assert_eq!(found, Some(std::process::id()));
 }
+
+/// The empty DACL denies new handles. The parent keeps the one it received from spawn.
+#[cfg(windows)]
+fn deny_process_access(child: &std::process::Child) {
+    use std::{os::windows::io::AsRawHandle, ptr::null_mut};
+    use windows_sys::Win32::Security::{
+        ACL, ACL_REVISION,
+        Authorization::{SE_KERNEL_OBJECT, SetSecurityInfo},
+        DACL_SECURITY_INFORMATION, InitializeAcl,
+    };
+    let mut acl = ACL::default();
+    // SAFETY: the buffer is one writable ACL header.
+    let initialized = unsafe { InitializeAcl(&mut acl, size_of::<ACL>() as u32, ACL_REVISION) };
+    assert_ne!(initialized, 0);
+    // SAFETY: spawn owns the process handle, the ACL lives through the call, and only the DACL is changed.
+    let error = unsafe {
+        SetSecurityInfo(
+            child.as_raw_handle(),
+            SE_KERNEL_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            null_mut(),
+            null_mut(),
+            &acl,
+            std::ptr::null(),
+        )
+    };
+    assert_eq!(error, 0, "set the test child's empty DACL");
+}
+
+/// Probe with a private thread token so the CI runner's debug privilege cannot bypass the empty DACL.
+#[cfg(windows)]
+fn probe_without_privileges(pid: u32) -> (u32, bool) {
+    use std::ptr::{null, null_mut};
+    use windows_sys::Win32::{
+        Foundation::{CloseHandle, ERROR_SUCCESS, GetLastError},
+        Security::{
+            AdjustTokenPrivileges, ImpersonateSelf, RevertToSelf, SecurityImpersonation,
+            TOKEN_ADJUST_PRIVILEGES,
+        },
+        System::Threading::{GetCurrentThread, OpenProcess, OpenThreadToken, PROCESS_SYNCHRONIZE},
+    };
+
+    // SAFETY: only this thread impersonates itself. The writable token handle comes from OpenThreadToken.
+    unsafe {
+        assert_ne!(ImpersonateSelf(SecurityImpersonation), 0);
+        let mut token = null_mut();
+        assert_ne!(
+            OpenThreadToken(GetCurrentThread(), TOKEN_ADJUST_PRIVILEGES, 1, &mut token),
+            0
+        );
+        let adjusted = AdjustTokenPrivileges(token, 1, null(), 0, null_mut(), null_mut());
+        CloseHandle(token);
+        assert_ne!(adjusted, 0);
+
+        let handle = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
+        let error = if handle.is_null() {
+            GetLastError()
+        } else {
+            CloseHandle(handle);
+            ERROR_SUCCESS
+        };
+        let alive = studio_hook::sys::pid_alive(pid);
+        assert_ne!(RevertToSelf(), 0);
+        (error, alive)
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_process_lifetimes() {
+    use std::{process::Command, time::Duration};
+    use studio_hook::sys::{pid_alive, session_pid_alive};
+    use studio_test_support::{Behaviour, fake};
+    use studio_workbench::clock::now_ms;
+
+    let dir = scratch("pid-alive");
+    let mut exited = Command::new(fake(&dir, "exits", &Behaviour::default()))
+        .spawn()
+        .unwrap();
+    exited.wait().unwrap(); // Keep the handle so this pid cannot be reassigned.
+    let waits = Behaviour {
+        wait: Duration::from_secs(60),
+        ..Behaviour::default()
+    };
+    let before = now_ms() - 1000;
+    let mut child = Command::new(fake(&dir, "waits", &waits)).spawn().unwrap();
+    let pid = child.id();
+    let live = pid_alive(pid);
+    let same_process = session_pid_alive(pid, now_ms());
+    let reused = session_pid_alive(pid, before);
+    deny_process_access(&child);
+    let probe = std::thread::spawn(move || probe_without_privileges(pid)).join();
+    let still_live = child.try_wait().unwrap().is_none();
+    child.kill().unwrap();
+    child.wait().unwrap();
+    let (error, inaccessible) = probe.unwrap();
+    assert!(still_live, "the child must be running during the probe");
+    assert_eq!(
+        error,
+        windows_sys::Win32::Foundation::ERROR_ACCESS_DENIED,
+        "opening the child"
+    );
+    let cases = [
+        ("live", live, true),
+        ("exited", pid_alive(exited.id()), false),
+        ("access denied", inaccessible, true),
+        ("pid zero", pid_alive(0u32), false),
+        ("negative pid", pid_alive(-1i64), false),
+        ("started by the observation", same_process, true),
+        ("started after the observation", reused, false),
+    ];
+    let wrong: Vec<_> = cases
+        .into_iter()
+        .filter(|(_, got, want)| got != want)
+        .collect();
+    assert!(wrong.is_empty(), "wrong process checks: {wrong:?}");
+}

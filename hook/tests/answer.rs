@@ -517,7 +517,7 @@ fn a_card_answer_goes_in_the_event_log_and_a_terminal_one_does_not() {
 
 /// Other tools keep today's rule (#892, D5): a permission waits only while the page shows its session, even while the
 /// server runs.
-// Unix only: it makes a dead pid with `true`, and on Windows every pid counts as alive until #948.
+// Unix only: it makes a dead pid with the Unix `true` program.
 #[cfg(unix)]
 #[test]
 fn a_permission_with_nobody_watching_or_a_stale_watching_file_returns_at_once() {

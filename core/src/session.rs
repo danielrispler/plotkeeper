@@ -30,6 +30,10 @@ pub struct Session {
     /// could not tell, and then it never ends by a dead process (#330).
     #[serde(default)]
     pub pid: Option<u32>,
+    /// When a hook first reported the current pid in Unix milliseconds. Zero is an undated line,
+    /// and None means there is no observation in memory (for example, after restoring the cache).
+    #[serde(skip)]
+    pub(crate) pid_first_seen: Option<u64>,
     /// The terminal it runs in, `studio_terminal` of its latest event that has one, so a resumed session in another
     /// terminal moves with it; `None` when its hook recorded none (spec #873).
     #[serde(default)]

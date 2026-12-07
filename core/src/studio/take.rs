@@ -229,8 +229,11 @@ impl Take<'_> {
         // The hooks are async, so the latest event can land before an earlier one.
         session.agent.last_event_at = session.agent.last_event_at.max(event.studio_received_ms);
         // A subagent's event is the same process as its session's.
-        if event.studio_pid.is_some() {
+        if event.studio_pid.is_some()
+            && (event.studio_pid != session.pid || session.pid_first_seen.unwrap_or(0) == 0)
+        {
             session.pid = event.studio_pid;
+            session.pid_first_seen = Some(event.studio_received_ms);
         }
         if let Some(terminal) = &event.studio_terminal {
             session.terminal = Some(terminal.clone().named());
