@@ -25,6 +25,7 @@ mod naming;
 mod needs_you;
 mod notices;
 mod opencode;
+mod path_cases;
 mod phases;
 mod planning;
 mod project;

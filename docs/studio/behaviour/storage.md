@@ -12,7 +12,7 @@ plotkeeper keeps its data in one folder, the data folder: `~/Library/Application
 - `studio_event`: the event its hook entry named (`--event preToolUse`), for a payload that names none: Copilot's camelCase payloads (#361);
 - `studio_received_ms`: when the hook received the event, in Unix milliseconds.
 
-The log keeps paths as the agent spelled them. During replay the core reads Windows drive paths in one form (`C:/Repo/file`) and UNC shares as `//server/share`. Git Bash’s `/c/Repo/file` reads as `C:/Repo/file` only when that line’s own `cwd` is a drive-letter path. POSIX paths keep their spelling. Drive-letter comparisons ignore ASCII case, so git’s root and the agent’s folder can identify the same project. Permission answers still match the original tool input (#947).
+The log keeps the paths in each agent payload as the agent spelled them. The hook writes its own touched roots and the keys of its start and end trees in the spelling git lists for the worktree. On Windows they have forward slashes and an upper-case drive letter for drive paths (#949). During replay the core reads Windows drive paths in one form (`C:/Repo/file`) and UNC shares as `//server/share`. Git Bash’s `/c/Repo/file` reads as `C:/Repo/file` only when that line’s own `cwd` is a drive-letter path. POSIX paths keep their spelling. Drive-letter comparisons ignore ASCII case, so git’s root and the agent’s folder can identify the same project. Permission answers still match the original tool input (#947).
 
 Lines from before #725 may also carry `studio_terminal_id`, the studio terminal a session ran in; the log is not rewritten, and a replay ignores the field.
 

@@ -118,6 +118,75 @@ fn roots(line: &Value) -> Vec<String> {
         .collect()
 }
 
+#[test]
+fn bash_paths_keep_drive_letters_and_read_mounts_from_the_lines_cwd() {
+    for (cwd, command, expected) in [
+        (
+            r"c:\Repo",
+            r"cat C:\Repo\a 'd:/Other/b' /e/third/c",
+            vec!["C:/Repo/a", "D:/Other/b", "E:/third/c"],
+        ),
+        (
+            "/src",
+            "PATH=/c/bin:/opt/bin:/usr/bin",
+            vec!["/c/bin", "/opt/bin", "/usr/bin"],
+        ),
+        (
+            "D:/Repo",
+            r"PATH=c:\bin:D:/tools:/e/bin",
+            vec!["C:/bin", "D:/tools", "E:/bin"],
+        ),
+    ] {
+        assert_eq!(
+            studio_hook::named_paths(command, cwd),
+            expected,
+            "{command} in {cwd}"
+        );
+    }
+}
+
+// A Windows file path, the event's verbatim cwd and git's worktree list all name the same folders.
+#[cfg(windows)]
+#[test]
+fn a_windows_edit_records_touched_roots_and_both_trees_in_gits_spelling() {
+    let scene = Scene::new("windows-edit");
+    let git_root = |dir: &Path| {
+        let root = git(dir, &["rev-parse", "--show-toplevel"]);
+        studio_core::paths::read(&root, false).into_owned()
+    };
+    let main = git_root(&scene.main);
+    let other = scene.worktree(&Path::new(&main).with_file_name("Edited"));
+    let root = git_root(&other);
+    let before = scene.tree(&other);
+    let prompt = scene.hook("UserPromptSubmit", json!({ "prompt": "go" }));
+    assert_eq!(roots(&prompt), [main.as_str()], "{prompt}");
+    assert_eq!(
+        prompt["studio_turn_start"],
+        json!({ &main: scene.tree(&scene.main) })
+    );
+
+    let file = format!(r"{}\a.txt", root.to_ascii_lowercase().replace('/', r"\"));
+    let edit = scene.hook(
+        "PreToolUse",
+        json!({
+            "tool_name": "Edit", "tool_input": { "file_path": file }, "tool_use_id": "e1"
+        }),
+    );
+    assert_eq!(roots(&edit), [main.as_str(), root.as_str()], "{edit}");
+    assert_eq!(edit["studio_turn_start"], json!({ &root: before }));
+
+    fs::write(other.join("a.txt"), "edited\n").unwrap();
+    let stop = scene.hook("Stop", json!({}));
+    let end = &stop["studio_turn_end"];
+    assert_eq!(end.as_object().map(serde_json::Map::len), Some(2), "{stop}");
+    assert_eq!(end[&main], prompt["studio_turn_start"][&main]);
+    assert!(end[&root].is_string(), "{stop}");
+    assert_eq!(
+        changed(&other, &before, end[&root].as_str().unwrap()),
+        "a.txt"
+    );
+}
+
 /// A session's command that names a worktree touches it: Claude Code's `Bash`, and Cline's
 /// `run_commands`, whose commands are a list (its shape in `core/tests/fixtures/cline/run.jsonl`).
 #[cfg_attr(

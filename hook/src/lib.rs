@@ -2,6 +2,7 @@
 //! source of session state.
 
 pub mod answer;
+mod paths;
 pub mod rollout;
 pub mod sys;
 
@@ -579,6 +580,7 @@ impl Turn {
 pub fn worktree_root(folder: &Path) -> Option<String> {
     let existing = folder.ancestors().find(|p| p.is_dir())?;
     git(existing, &["rev-parse", "--show-toplevel"], None)
+        .map(|root| paths::read(&root, false).into_owned())
 }
 
 /// Whether the trees this process records still count: the hook gives them up when they run past
@@ -793,29 +795,47 @@ fn listed_worktrees(folder: &Path) -> Vec<String> {
     let roots = list
         .lines()
         .filter_map(|line| line.strip_prefix("worktree "));
-    roots.map(Into::into).collect()
+    roots
+        .map(|root| paths::read(root, false).into_owned())
+        .collect()
 }
 
 /// Whether `root` holds `path`: the path is the root or lies below it, on a path boundary.
 fn holds(root: &str, path: &str) -> bool {
-    path.strip_prefix(root)
-        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/') || root.ends_with('/'))
+    paths::inside(path, root).is_some()
 }
 
-/// The absolute paths a Bash `command` names, as the text spells them.
-fn named_paths(command: &str) -> Vec<&str> {
-    let separators = |c: char| c.is_whitespace() || "\"'`;&|<>()=,:{}$*?[]".contains(c);
-    let tokens = command.split(separators);
-    let paths = tokens.filter(|t| t.starts_with('/') && t.len() > 1);
-    paths.collect()
+/// The absolute paths a Bash command names. A drive-letter cwd identifies Git Bash drive mounts.
+pub fn named_paths<'a>(command: &'a str, cwd: &str) -> Vec<std::borrow::Cow<'a, str>> {
+    let windows_line = paths::drive(cwd);
+    let separators = |c: char| c.is_whitespace() || "\"'`;&|<>()=,{}$*?[]".contains(c);
+    let mut paths = Vec::new();
+    for mut word in command.split(separators) {
+        while !word.is_empty() {
+            // A colon separates paths unless it belongs to the drive at the start of this one.
+            let after_drive = if paths::drive(word) { 2 } else { 0 };
+            let end = word[after_drive..].find(':').map(|i| after_drive + i);
+            let token = &word[..end.unwrap_or(word.len())];
+            if paths::absolute(token) && token.len() > 1 {
+                paths.push(paths::read(token, windows_line));
+            }
+            let Some(end) = end else { break };
+            word = &word[end + 1..];
+        }
+    }
+    paths
 }
 
 /// `path` with its nearest existing folder spelled as `git` spells it, and that folder.
-fn spelled(path: &Path) -> Option<(PathBuf, PathBuf)> {
+fn spelled(path: &Path) -> Option<(String, PathBuf)> {
     let existing = path.ancestors().find(|p| p.is_dir())?;
     let real = existing.canonicalize().ok()?;
     let rest = path.strip_prefix(existing).ok()?;
-    Some((real.join(rest), real))
+    let full = real.join(rest);
+    Some((
+        paths::read(full.to_str()?, false).into_owned(),
+        PathBuf::from(paths::read(real.to_str()?, false).as_ref()),
+    ))
 }
 
 /// The worktree roots the folders and paths a call names touch (danielrispler/plotkeeper#202). A
@@ -830,37 +850,41 @@ struct Named<'a> {
 
 impl Named<'_> {
     fn root(&mut self, path: &Path) -> Option<String> {
-        let (spelled, existing) = spelled(path)?;
-        let at = spelled.to_str()?;
+        let (at, existing) = spelled(path)?;
         // A path whose nearest folder is a `worktrees` folder is a worktree to be made or one removed.
-        let below = existing.file_name().is_some_and(|n| n == "worktrees") && existing != spelled;
+        let below = existing
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| {
+                n == "worktrees" || paths::drive(&at) && n.eq_ignore_ascii_case("worktrees")
+            })
+            && existing != Path::new(&at);
         // A root the hook already knows holds the path, with no worktree made between: no listing.
-        let known = self.known.iter().filter(|r| holds(r, at));
+        let known = self.known.iter().filter(|r| holds(r, &at));
         if let Some(deepest) = known.max_by_key(|r| r.len()).filter(|_| !below) {
-            let alive = Path::new(deepest).join(".git").exists();
-            let between = |p: &&Path| {
-                let at_root = p.to_str().is_some_and(|p| p == deepest);
-                let unknown = |p: &Path| {
-                    p.to_str()
-                        .is_some_and(|p| !self.known.iter().any(|r| r == p))
-                };
-                !at_root && p.join(".git").exists() && unknown(p)
-            };
-            let made = existing.ancestors().take_while(|p| p.starts_with(deepest));
-            if !alive {
+            if !Path::new(deepest).join(".git").exists() {
                 return None;
             }
-            if made.clone().all(|p| !between(&p)) {
+            let mut ancestors = existing
+                .ancestors()
+                .filter_map(Path::to_str)
+                .take_while(|p| holds(deepest, p));
+            let new_root = |p: &str| {
+                !self.known.iter().any(|r| paths::same(r, p)) && Path::new(p).join(".git").exists()
+            };
+            if !ancestors.any(new_root) {
                 return Some(deepest.clone());
             }
         }
-        let held = |list: &Vec<String>| list.iter().any(|r| holds(r, at));
+        let held = |list: &Vec<String>| list.iter().any(|r| holds(r, &at));
         let index = match self.lists.iter().position(held) {
             Some(index) => index,
             None => {
-                let list = listed_worktrees(&existing);
-                for root in &list {
-                    if !self.known.contains(root) {
+                let mut list = listed_worktrees(&existing);
+                for root in &mut list {
+                    if let Some(known) = self.known.iter().find(|r| paths::same(r, root)) {
+                        root.clone_from(known);
+                    } else {
                         self.known.push(root.clone());
                     }
                 }
@@ -871,9 +895,9 @@ impl Named<'_> {
         let list = &self.lists[index];
         let root = list
             .iter()
-            .filter(|r| holds(r, at))
+            .filter(|r| holds(r, &at))
             .max_by_key(|r| r.len())?;
-        let gone = |r: &&String| !list.contains(r) && holds(r, at) && r.len() > root.len();
+        let gone = |r: &&String| !list.contains(r) && holds(r, &at) && r.len() > root.len();
         let removed = self.known.iter().any(|r| gone(&r));
         (!removed && !below).then(|| root.clone())
     }
@@ -1373,13 +1397,18 @@ fn claude_trees(
     let path = event
         .get("tool_input")
         .and_then(|input| input.get("file_path")?.as_str());
-    let path = path.filter(|p| p.starts_with('/') && matches!(tool, Some("Edit" | "Write")));
-    let folder = path.and_then(|p| Path::new(p).parent()?.to_str());
     let cwd = text("cwd");
+    let windows_line = cwd.is_some_and(paths::drive);
+    let path = path
+        .filter(|p| paths::absolute(p) && matches!(tool, Some("Edit" | "Write")))
+        .map(|p| paths::read(p, windows_line));
+    let folder = path.as_deref().and_then(|p| Path::new(p).parent());
     let command = text("tool_name")
         .filter(|t| *t == "Bash")
         .and_then(|_| event.get("tool_input")?.get("command")?.as_str());
-    let named = command.map(named_paths).unwrap_or_default();
+    let named = command
+        .map(|command| named_paths(command, cwd.unwrap_or_default()))
+        .unwrap_or_default();
     // The folders a turn starts in, which Cursor's prompt names (`cursor_shaped`): each gets its
     // start tree, but is no touch of the call.
     let starts = event.get("studio_turn_roots").and_then(Value::as_array);
@@ -1397,10 +1426,16 @@ fn claude_trees(
             lists: Vec::new(),
             known,
         };
-        let roots = cwd.and_then(|f| names.root(Path::new(f))).into_iter();
-        let roots = roots.chain(folder.and_then(|f| names.root(Path::new(f))));
+        let roots = cwd
+            .and_then(|f| names.root(Path::new(paths::read(f, false).as_ref())))
+            .into_iter();
+        let roots = roots.chain(folder.and_then(|f| names.root(f)));
         let mut roots: Vec<String> = roots.collect();
-        roots.extend(named.iter().filter_map(|p| names.root(Path::new(p))));
+        roots.extend(
+            named
+                .iter()
+                .filter_map(|p| names.root(Path::new(p.as_ref()))),
+        );
         for root in roots {
             if !found.contains(&root) {
                 found.push(root);
@@ -1626,7 +1661,7 @@ fn remove_record(record: &Path, end: bool) {
 
 /// Worktree `root`'s tree now, as a JSON pair.
 fn record(root: &str) -> Option<(String, serde_json::Value)> {
-    record_tree(Path::new(root)).map(|(root, tree)| (root, tree.into()))
+    record_tree(Path::new(root)).map(|(_, tree)| (root.to_owned(), tree.into()))
 }
 
 /// The commit worktree `root` was created at and the Unix second it was created, from the first
