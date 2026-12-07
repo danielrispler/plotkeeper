@@ -62,6 +62,15 @@ fn reviews(
     )
 }
 
+#[derive(Clone, Copy, Debug)]
+enum RunKind {
+    BackLaw,
+    MicroWorld,
+    Review,
+    FirstMap,
+    UpdateMap,
+}
+
 // @law: runs-refuse-without-a-sandbox
 #[test]
 fn each_kind_refuses_in_its_existing_state_without_creating_a_run() {
@@ -70,15 +79,15 @@ fn each_kind_refuses_in_its_existing_state_without_creating_a_run() {
     let root = scratch.path();
 
     for kind in [
-        "Back a law",
-        "Micro-world",
-        "Review map text",
-        "First map",
-        "Update map",
+        RunKind::BackLaw,
+        RunKind::MicroWorld,
+        RunKind::Review,
+        RunKind::FirstMap,
+        RunKind::UpdateMap,
     ] {
         let runner = runner::Runner::new(config(root));
         match kind {
-            "Back a law" => {
+            RunKind::BackLaw => {
                 let laws = back_a_law::LawRuns::new(
                     runner.clone(),
                     back_a_law::Config::beside(&root.join("events.jsonl")),
@@ -91,7 +100,7 @@ fn each_kind_refuses_in_its_existing_state_without_creating_a_run() {
                 assert_eq!(line, LINE);
                 assert!(prompt.contains("One app runs."));
             }
-            "Micro-world" => {
+            RunKind::MicroWorld => {
                 let worlds = micro_worlds::MicroWorlds::new(
                     root.join("worlds"),
                     root.join("settings.json"),
@@ -112,16 +121,16 @@ fn each_kind_refuses_in_its_existing_state_without_creating_a_run() {
                 assert_eq!(result.line.as_deref(), Some(LINE));
                 assert!(result.prompt.unwrap().contains("Runs the app."));
             }
-            "Review map text" => {
+            RunKind::Review => {
                 let reviews = reviews(root, &runner, None);
                 let view = reviews.request(&project, 7, &head).unwrap();
                 assert_eq!(view.state, map_review::ReviewState::Failed);
                 assert_eq!(view.line.as_deref(), Some(LINE));
                 assert_eq!(reviews.view(&project, 7, &head), Some(view));
             }
-            "First map" | "Update map" => {
+            RunKind::FirstMap | RunKind::UpdateMap => {
                 let drafts = map_draft::MapDrafts::new(map_draft::Config::in_data(root), &runner);
-                let result = if kind == "First map" {
+                let result = if matches!(kind, RunKind::FirstMap) {
                     drafts.start(&project, None)
                 } else {
                     drafts.update_start(&project)
@@ -129,9 +138,8 @@ fn each_kind_refuses_in_its_existing_state_without_creating_a_run() {
                 assert_eq!(result.unwrap_err(), LINE);
                 assert!(drafts.view(&project).is_none());
             }
-            _ => unreachable!(),
         }
-        assert!(!root.join("runs").exists(), "{kind} created a run folder");
+        assert!(!root.join("runs").exists(), "{kind:?} created a run folder");
     }
 }
 
@@ -215,4 +223,16 @@ fn windows_refuses_open_in_editor_before_looking_up_the_project() {
         result.unwrap_err(),
         "Open in editor isn't available on native Windows yet."
     );
+}
+
+// Windows only: verify the binary and platform selection of a native Windows build.
+#[cfg(windows)]
+#[test]
+fn native_windows_selects_its_platform_and_the_launcher_refuses_without_arguments() {
+    assert_eq!(switchboard::Switchboard::here().platform, Platform::Windows);
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_plotkeeper-run"))
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(String::from_utf8(output.stderr).unwrap().trim_end(), LINE);
 }

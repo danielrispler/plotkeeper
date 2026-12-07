@@ -228,7 +228,7 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
         )),
         "map_update_scope" => res(app.drafts.update_scope(
             &arg::<String>(a, "project")?,
-            crate::map_scan::claude_found(),
+            app.runner.require_sandbox().is_ok() && crate::map_scan::claude_found(),
         )),
         "map_update_start" => res(app.drafts.update_start(&arg::<String>(a, "project")?)),
         "map_update_keep" => res(app

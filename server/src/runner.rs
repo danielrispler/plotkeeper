@@ -1674,7 +1674,7 @@ impl Runner {
     /// order, or while the end of a batch's run is told; while that run is a batch's, a queued run of the same batch joins
     /// it and starts.
     fn advance(&self, state: &mut State) {
-        if state.paused.is_some() || self.require_sandbox().is_err() {
+        if state.paused.is_some() {
             return;
         }
         // Each project that is busy, with the batch that holds it: none for a run on its own.
@@ -1719,7 +1719,7 @@ impl Runner {
     fn start(&self, stored: &Stored) -> Phase {
         let dir = self.dir(&stored.id);
         let since_ms = millis();
-        let started = (|| -> io::Result<Child> {
+        let spawn = || -> io::Result<Child> {
             // Written first: a start that got no further is then found as a dead run, never as a queued one.
             write_json(
                 &dir.join(LAUNCH),
@@ -1746,7 +1746,16 @@ impl Runner {
             #[cfg(unix)]
             std::os::unix::process::CommandExt::process_group(&mut launcher, 0);
             launcher.spawn()
-        })();
+        };
+        let started = self
+            .require_sandbox()
+            .map_err(str::to_owned)
+            .and_then(|()| {
+                spawn().map_err(|e| {
+                    let launcher = self.config.launcher.display();
+                    format!("the launcher `{launcher}` did not start: {e}")
+                })
+            });
         match started {
             Ok(child) => {
                 let pid = child.id();
@@ -1764,12 +1773,8 @@ impl Runner {
                 self.watch(stored.id.clone(), Some(child));
                 Phase::Running { since_ms }
             }
-            Err(e) => {
-                let launcher = self.config.launcher.display();
-                let outcome = Outcome::bare(
-                    End::Failed,
-                    format!("the launcher `{launcher}` did not start: {e}"),
-                );
+            Err(line) => {
+                let outcome = Outcome::bare(End::Failed, line);
                 self.record(stored, serde_json::json!(outcome.end), Some(&outcome), 0);
                 if let Err(e) = fs::write(dir.join(RECORDED), "") {
                     log::warn!(

@@ -88,7 +88,8 @@ pub fn map_scan_edit(
     map: String,
     edit: Edit,
 ) -> Result<MapScan, String> {
-    edit_of(Path::new(&project), &map, edit, claude_found()).map(|scan| estimated(runner, scan))
+    edit_of(Path::new(&project), &map, edit, false)
+        .map(|scan| with_draft_options(runner, scan, claude_found))
 }
 
 /// Whether the login shell finds `claude`, so a run can start; else the copy-prompt leads.
@@ -97,11 +98,15 @@ pub(crate) fn claude_found() -> bool {
     studio_understanding::find(shell.as_ref(), "claude").is_some()
 }
 
-/// `scan` with Draft the map's estimate for its parts.
-fn estimated(runner: &crate::runner::Runner, scan: MapScan) -> MapScan {
+/// Adds whether Draft the map can start and the estimate for its parts.
+fn with_draft_options(
+    runner: &crate::runner::Runner,
+    scan: MapScan,
+    find_claude: impl FnOnce() -> bool,
+) -> MapScan {
     let parts = u32::try_from(scan.files.len()).unwrap_or(u32::MAX);
     MapScan {
-        claude: scan.claude && runner.require_sandbox().is_ok(),
+        claude: runner.require_sandbox().is_ok() && find_claude(),
         estimate: Some(
             runner
                 .costs()
@@ -671,7 +676,7 @@ fn split_of(map: &Value, id: &str, files: &[String]) -> Option<(Vec<String>, Vec
 
 /// `map_scan`: the scan of `project`'s main checkout, and whether the runner would find `claude`.
 pub fn map_scan(runner: &crate::runner::Runner, project: String) -> Result<MapScan, String> {
-    scan_of(Path::new(&project), claude_found()).map(|scan| estimated(runner, scan))
+    scan_of(Path::new(&project), false).map(|scan| with_draft_options(runner, scan, claude_found))
 }
 
 /// The scan of the main checkout of `repo`, with `claude` as found: the skeleton gets the edges `check_text` computes on it as
@@ -821,7 +826,10 @@ mod tests {
                 runs_supported: supported,
                 ..crate::runner::Config::beside(&dir.path().join("events.jsonl"))
             });
-            let scan = estimated(&runner, scan.clone());
+            let scan = with_draft_options(&runner, scan.clone(), || {
+                assert!(supported, "an unsupported runner must skip Claude lookup");
+                true
+            });
             assert_eq!(scan.claude, supported);
         }
     }

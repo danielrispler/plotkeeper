@@ -1798,11 +1798,21 @@ fn cancel_never_touches_a_process_whose_start_time_differs() {
 
 #[test]
 fn an_auth_or_rate_limit_failure_pauses_the_queue_until_resumed() {
-    for (said, end) in [
-        ("Invalid API key · Please run /login", End::NotLoggedIn),
+    for (said, end, runs_supported) in [
+        (
+            "Invalid API key · Please run /login",
+            End::NotLoggedIn,
+            true,
+        ),
         (
             "Claude usage limit reached. Your limit will reset at 5pm.",
             End::RateLimited,
+            true,
+        ),
+        (
+            "Invalid API key · Please run /login",
+            End::NotLoggedIn,
+            false,
         ),
     ] {
         let bench = bench();
@@ -1832,16 +1842,34 @@ fn an_auth_or_rate_limit_failure_pauses_the_queue_until_resumed() {
             changes,
         } = bench;
         drop((runner, changes));
-        let (runner, changes) = open(dir.path(), Arc::new(Script));
+        let runner = Runner::new(Config {
+            runs_supported,
+            ..config(dir.path(), Arc::new(Script))
+        });
+        let (tell, changes) = mpsc::channel();
+        runner.on_change(move |project| drop(tell.send(project.to_string())));
+        runner.pick_up();
         assert!(runner.runs(PROJECT).paused.is_some());
         assert_eq!(state(&runner, &waiting), Some(RunState::Queued));
 
         runner.resume();
         assert_eq!(runner.runs(PROJECT).paused, None);
-        until(&runner, &changes, |r| {
-            ended(&waiting)(r) && ended(&other)(r)
-        });
-        assert_eq!(runner.outcome(&waiting).unwrap().result, "resumed");
+        if runs_supported {
+            until(&runner, &changes, |r| {
+                ended(&waiting)(r) && ended(&other)(r)
+            });
+            assert_eq!(runner.outcome(&waiting).unwrap().result, "resumed");
+        } else {
+            assert!(!runner.busy(), "unsupported runs must leave the queue");
+            for id in [&waiting, &other] {
+                let outcome = runner.outcome(id).unwrap();
+                assert_eq!(outcome.end, End::Failed);
+                assert_eq!(
+                    outcome.result,
+                    "Background runs need Claude Code's OS sandbox, which native Windows does not have. Inside WSL2 they can run as on Linux."
+                );
+            }
+        }
     }
 }
 

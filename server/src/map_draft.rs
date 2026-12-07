@@ -995,16 +995,15 @@ impl MapDrafts {
         let main = studio_workbench::main_checkout(Path::new(project))?;
         let scope = scope_of(Path::new(&main), &main)?;
         let n = u32::try_from(scope.parts.len()).unwrap_or(u32::MAX);
-        let runner = self.runner().ok();
-        let estimate = runner
-            .as_ref()
-            .filter(|_| n > 0)
+        let estimate = (n > 0)
+            .then(|| self.runner().ok())
+            .flatten()
             .map(|runner| runner.costs().estimate(Kind::FirstMap, n));
         Ok(UpdateScope {
             prompt: update_prompt(&scope),
             parts: scope.parts,
             estimate,
-            claude: claude && runner.is_some_and(|runner| runner.require_sandbox().is_ok()),
+            claude,
             leftover: self.file(&main).exists(),
         })
     }

@@ -850,6 +850,7 @@ fn main() -> Result<(), String> {
             runs: g.root.join("runs"),
             settings: settings_path.clone(),
             launcher: launcher.clone(),
+            runs_supported: true,
             harness: Arc::new(Gate(variant)),
         });
         let tx = tx.clone();
