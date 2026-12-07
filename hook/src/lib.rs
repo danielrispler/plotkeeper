@@ -1400,7 +1400,7 @@ fn claude_trees(
     let cwd = text("cwd");
     let windows_line = cwd.is_some_and(paths::drive);
     let path = path
-        .filter(|p| paths::absolute(p) && matches!(tool, Some("Edit" | "Write")))
+        .filter(|p| p.starts_with('/') && matches!(tool, Some("Edit" | "Write")))
         .map(|p| paths::read(p, windows_line));
     let folder = path.as_deref().and_then(|p| Path::new(p).parent());
     let command = text("tool_name")
