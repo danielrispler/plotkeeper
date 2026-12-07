@@ -2077,8 +2077,8 @@ mod tests {
         #[cfg(target_os = "linux")]
         // SAFETY: nextest runs this test in its own process, before any thread or fake starts.
         unsafe {
-            std::env::remove_var("XDG_DATA_HOME")
-        };
+            std::env::remove_var("XDG_DATA_HOME");
+        }
         for name in studio_hook::HOOK_BINARIES {
             fs::write(tools.path().join(name), name).unwrap();
         }
