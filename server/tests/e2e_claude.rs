@@ -10,6 +10,11 @@
 //! marketplace add` and `claude plugin install` wire the hooks, offline: the marketplace is a local folder. Then
 //! `claude -p` runs in a scratch repository with `ANTHROPIC_BASE_URL` at the stand-in and `--allowedTools Write`; the
 //! stand-in asks for one `Write` of a file there, then ends the turn.
+//!
+//! `claude -p` also gets two hooks of the test's own through `--settings`: a synchronous `sleep 3` on `Stop` and a
+//! `sleep 1` on `SessionEnd`. The hooks install wires are asynchronous, and `claude -p` exits without waiting for one it
+//! has just started, so the last events' `plotkeeper-hook` would be cut off before it writes; a synchronous hook that
+//! sleeps holds the session open until they have.
 
 use std::{
     fs,
@@ -19,6 +24,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use studio_core::paths;
 use studio_server::{App, Follower, Sink};
 use studio_test_support::repo_in;
 use studio_understanding::{CardStore, Effects, FakeWriter, RiskNotes};
@@ -166,22 +172,12 @@ impl Sink for NoSink {
     fn replayed(&self) {}
 }
 
-/// `path` as the model names it to Claude Code's `Write`: without the `\\?\` prefix a canonical path has on Windows.
-fn model_path(path: &Path) -> String {
+/// `path` without the `\\?\` prefix a canonical path has on Windows, as the model names it to Claude Code's `Write`.
+fn without_verbatim_prefix(path: &Path) -> String {
     path.display()
         .to_string()
         .trim_start_matches(r"\\?\")
         .to_owned()
-}
-
-/// A path as one comparable string: no `\\?\` prefix, forward slashes, and no case on Windows.
-fn same(path: &str) -> String {
-    let path = path.trim_start_matches(r"\\?\").replace('\\', "/");
-    if cfg!(windows) {
-        path.to_lowercase()
-    } else {
-        path
-    }
 }
 
 fn lines(log: &Path) -> Vec<serde_json::Value> {
@@ -284,7 +280,7 @@ fn a_real_claude_code_session_is_recorded_with_its_file_and_project() {
     fs::create_dir(&home).unwrap();
     let repo = repo_in(scratch.path(), "repo");
     let file = repo.join(FILE);
-    let (base, seen) = stand_in(&model_path(&file));
+    let (base, seen) = stand_in(&without_verbatim_prefix(&file));
 
     let install = Command::new(env!("CARGO_BIN_EXE_plotkeeper"))
         .args(["install", "--yes"])
@@ -344,15 +340,15 @@ fn a_real_claude_code_session_is_recorded_with_its_file_and_project() {
     let sessions: Vec<_> = app.core().sessions().into_iter().cloned().collect();
     assert_eq!(sessions.len(), 1, "{sessions:?}");
     let session = &sessions[0];
-    let repo = same(&repo.display().to_string());
-    assert_eq!(same(&session.project), repo, "{session:?}");
+    let repo = paths::read(&repo.display().to_string(), false).into_owned();
+    assert!(paths::same(&session.project, &repo), "{session:?}");
     assert_eq!(session.turns.len(), 1, "{session:?}");
     let files = session.turns[0].files.as_ref();
     let files = files.unwrap_or_else(|| panic!("no files: {session:?}\n{recorded:?}"));
     let changed: Vec<_> = files
         .files
         .iter()
-        .map(|f| (same(&f.root), f.path.as_str()))
+        .map(|f| (paths::same(&f.root, &repo), f.path.as_str()))
         .collect();
-    assert_eq!(changed, [(repo, FILE)], "{recorded:?}");
+    assert_eq!(changed, [(true, FILE)], "{repo}: {recorded:?}");
 }

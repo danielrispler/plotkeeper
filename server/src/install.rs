@@ -963,12 +963,8 @@ pub fn wire_on_start(
             say(out, line);
         }
     }
-    for harness in HARNESSES {
-        if !harness.found(home, path) {
-            say(out, harness.skipped(claude_only));
-        } else if !harness.offered(claude_only) {
-            say(out, harness.not_offered());
-        }
+    for line in skips(home, path, claude_only) {
+        say(out, line);
     }
     say(
         out,
@@ -1039,6 +1035,19 @@ pub fn wire_on_start(
         "plotkeeper: not wired; plotkeeper will not ask again. To wire later, run: plotkeeper install"
     ).ok();
     Ok(())
+}
+
+/// The line a start's question says for each harness it will not wire: one not found on `path`, and one found that this
+/// platform's wiring does not take.
+fn skips(home: &Path, path: Option<&OsStr>, claude_only: bool) -> Vec<String> {
+    let skip = |harness: Harness| {
+        if !harness.found(home, path) {
+            Some(harness.skipped(claude_only))
+        } else {
+            (!harness.offered(claude_only)).then(|| harness.not_offered())
+        }
+    };
+    HARNESSES.into_iter().filter_map(skip).collect()
 }
 
 /// Rewires, without asking, each harness found on `path` that is wired and whose fingerprint differs from what install
@@ -2122,17 +2131,21 @@ mod tests {
             },
         );
         save(home.path(), &stale).unwrap();
-        let mut out = Vec::new();
-        wire_on_start(
-            home.path(),
-            tools.path(),
-            Some(tools.path().as_os_str()),
-            true,
-            Some(&mut &b"y\n"[..]),
-            &mut out,
-        )
-        .unwrap();
-        let text = String::from_utf8(out).unwrap();
+        let start = || {
+            let mut out = Vec::new();
+            let path = Some(tools.path().as_os_str());
+            wire_on_start(
+                home.path(),
+                tools.path(),
+                path,
+                true,
+                Some(&mut &b"y\n"[..]),
+                &mut out,
+            )
+            .unwrap();
+            String::from_utf8(out).unwrap()
+        };
+        let text = start();
         assert!(
             text.lines()
                 .any(|line| line.ends_with("plotkeeper: wired Claude Code")),
@@ -2141,17 +2154,7 @@ mod tests {
         assert!(!home.path().join(".codex/hooks.json").exists(), "{text}");
         // The start that asks says each skip once, beside the agents not found; a start with nothing to ask says none.
         assert_eq!(skips(&text), [1; 7], "{text}");
-        let mut out = Vec::new();
-        wire_on_start(
-            home.path(),
-            tools.path(),
-            Some(tools.path().as_os_str()),
-            true,
-            Some(&mut &b"y\n"[..]),
-            &mut out,
-        )
-        .unwrap();
-        let text = String::from_utf8(out).unwrap();
+        let text = start();
         assert_eq!(skips(&text), [0; 7], "{text}");
 
         let shims = tempfile::tempdir().unwrap();
