@@ -2781,7 +2781,7 @@ export const mapSignedDrag = (): Fixture => {
     if (!document.elementFromPoint(mid, y)?.closest(".link-mark")) log("snap:fail the law mark outside the world origin could not be hit");
     await __snapClick(core().querySelector(".plate-open"));
     if (!document.querySelector('#map-sheet [data-part="core"]')) log("snap:fail the reloaded signed plate could not be opened");
-    log("signed drag ok");`, { map_state: state, realPointer: true, realKeys: true, snapDone: "signed drag ok" });
+    log("signed drag ok");`, { map_state: state, realPointer: true, realKeys: true, snapDone: "signed drag ok", realTime: true });
 };
 
 /** The same scoped selection gestures with the shortcuts of each platform. */
@@ -2891,7 +2891,7 @@ export const mapSelection = (platform: "mac" | "linux"): Fixture => {
     if (selected() || node("core")) return log("snap:fail folding kept an inaccessible selection");
     await __snapClick(button("hook"));
     if (!document.querySelector('#map-sheet [data-part="hook"]')) return log("snap:fail ordinary click lost Hook's sheet");
-    log("selection ok");`, { map_state: state, platform, realPointer: true, realKeys: true, budget: 9000, snapDone: "selection ok" });
+    log("selection ok");`, { map_state: state, platform, realPointer: true, realKeys: true, budget: 9000, snapDone: "selection ok", realTime: true });
 };
 
 /** Resizing an open zone's first child at 125%, reloading the same layout, then reading a brief over it. */
@@ -2959,7 +2959,7 @@ export const mapResize = (): Fixture => {
     await wait(750);
     const r = rect(core()), canvas = rect(document.querySelector("#map .map-canvas")), brief = rect(document.querySelector("#map-brief"));
     if (core().offsetWidth !== 528 || r.left < canvas.left || r.right > canvas.right || r.top < canvas.top || r.bottom > brief.top + 1) log("snap:fail brief did not frame the resized Core");
-    log("resize ok");`, { map_state: state, realPointer: true, realKeys: true, budget: 9000, snapDone: "resize ok",
+    log("resize ok");`, { map_state: state, realPointer: true, realKeys: true, budget: 9000, snapDone: "resize ok", realTime: true,
     pr_brief: briefOf([step("one", "Core", "Read Core.", ["core"])]) });
 };
 
@@ -3703,5 +3703,5 @@ export const mapArrange = (): Fixture => {
     changed.actors = []; changed.links = changed.links.filter(l => l.to !== "person"); state.source = JSON.stringify(changed);
     window.dispatchEvent(new Event("focus")); await wait(180);
     if (nodes("person") || undo.checkVisibility()) return log("snap:fail removing the actor kept its stale Undo");
-    log("arrange ok");`, { map_state: state, realKeys: true, realPointer: true, platform: "mac", budget: 11000, snapDone: "arrange ok" });
+    log("arrange ok");`, { map_state: state, realKeys: true, realPointer: true, platform: "mac", budget: 11000, snapDone: "arrange ok", realTime: true });
 };

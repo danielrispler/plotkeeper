@@ -374,9 +374,14 @@ await new Promise((done) => server.listen(0, "127.0.0.1", done));
 // a budget that runs out mid-input leaves Chrome unable to take its screenshot until snap kills it. Unused virtual time costs nothing.
 const inputBudget = fixture.realPointer || fixture.realKeys ? 60000 : 0;
 const budget = Math.max(fixture.budget ?? (fixture.contrast ? 6000 : 5000), inputBudget);
+// A fixture with `realTime` runs on the clock, with no virtual time: on CI's macOS runner a long real-input script could freeze Chrome's
+// virtual time mid-gesture, the page idle and Chrome taking no input, until snap killed it. Its screenshot is taken through the DevTools
+// port once the script logs its `snapDone` line, a `snap:fail` or an uncaught error.
+const realTime = fixture.realTime === true;
 const chromeArgs = [
   "--headless=new", "--enable-logging=stderr", "--v=0", "--disable-gpu", `--force-device-scale-factor=${scale}`, `--user-data-dir=${profile}`, `--window-size=${width},${height}`,
-  `--virtual-time-budget=${budget}`, `--screenshot=${resolve(out)}`, ...(fixture.realPointer || fixture.realKeys || fixture.contrast || framesFolder ? ["--remote-debugging-port=0"] : []),
+  ...(realTime ? [] : [`--virtual-time-budget=${budget}`, `--screenshot=${resolve(out)}`]),
+  ...(realTime || fixture.realPointer || fixture.realKeys || fixture.contrast || framesFolder ? ["--remote-debugging-port=0"] : []),
   ...(fixture.motion ? [fixture.motion === "reduce" ? "--force-prefers-reduced-motion" : "--force-prefers-no-reduced-motion"] : []),
   `http://127.0.0.1:${server.address().port}/index.html`,
 ];
@@ -399,6 +404,7 @@ const run = await new Promise((done) => {
   });
   let stderr = "";
   let shot = false;
+  let finishing = false;
   let timedOut = false;
   const timer = setTimeout(async () => {
     timedOut = true;
@@ -410,6 +416,17 @@ const run = await new Promise((done) => {
     // Chrome is ended once the screenshot is written: the page's console lines came before it, and its teardown is of no use to a
     // throwaway profile. On a starved CPU that teardown can outlast Chrome's own watchdog, which then exits 2 (#413); with its
     // DevTools port open, Chrome would not end at all.
+    if (realTime && !finishing && consoleLines(stderr).some((line) => line === fixture.snapDone || line.startsWith("snap:fail") || line.startsWith("Uncaught"))) {
+      finishing = true;
+      devtools("Page.captureScreenshot", [{ format: "png" }])
+        .then(([reply]) => {
+          if (!reply.result) throw new Error(JSON.stringify(reply.error));
+          writeFileSync(resolve(out), Buffer.from(reply.result.data, "base64"));
+          shot = true;
+        })
+        .catch((why) => (stderr += `\nsnap could not take the screenshot: ${why.message}\n`))
+        .finally(killGroup);
+    }
     if (!shot && /bytes written to file/.test(stderr)) {
       shot = true;
       killGroup();
