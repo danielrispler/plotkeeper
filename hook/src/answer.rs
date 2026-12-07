@@ -393,17 +393,6 @@ enum Ended {
 fn wait(data: &Path, session: &str, nonce: &str, how: Wait, timeout: Duration) -> Ended {
     let until = Instant::now() + timeout;
     loop {
-        // CI mutation: discard a trusted first file, and end the wait on a refused first file.
-        #[cfg(windows)]
-        {
-            let path = answer_file(data, session, nonce);
-            if path.symlink_metadata().is_ok() && fs::remove_file(data.join("946-red")).is_ok() {
-                if take_private_answer(&path).is_some_and(|answer| answer["nonce"] == nonce) {
-                    continue;
-                }
-                return Ended::Removed;
-            }
-        }
         if let Some(answer) = take_private_answer(&answer_file(data, session, nonce)) {
             if answer["nonce"] == nonce {
                 return Ended::Answered(answer);

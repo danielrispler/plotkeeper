@@ -663,7 +663,6 @@ fn windows_checks_the_answer_file_before_taking_its_decision() {
     for (name, candidate, decision) in cases {
         let home = scratch(&format!("windows-{name}"));
         watch(&home, SESSION, std::process::id(), 0);
-        fs::write(data(&home).join("946-red"), []).unwrap();
         let since = Instant::now();
         let child = start(&home, WAIT_MS, &permission());
         let ask = request(&home);
