@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 use crate::common::{
     assert_only_candidate_links_relaxed, commit, extractor_map, has, pairs, repo, report, run,
-    sites, write,
+    sites, track, write,
 };
 
 /// A map naming `dotnet-projects` whose parts are `parts`, each an id with its paths, and whose import links are `links`.
@@ -134,13 +134,8 @@ fn a_reference_is_resolved_from_its_project_files_folder_and_one_that_names_no_o
     }
 }
 
-#[cfg_attr(
-    windows,
-    ignore = "the system map's extractors spell paths with backslashes on Windows (no Phase 1 ticket yet)"
-)]
 #[test]
 fn an_absolute_path_gives_nothing() {
-    // `a/` is the project file's folder, so a join would name `a/core/Core.csproj` or `a/C:/...`.
     for include in [
         "/core/Core.csproj",
         "\\core\\Core.csproj",
@@ -149,15 +144,23 @@ fn an_absolute_path_gives_nothing() {
         "c:/core/Core.csproj",
         "%2Fcore%2FCore.csproj",
     ] {
-        let found = from_app(
-            include,
+        let app = refers(include);
+        let (dir, root) = repo(
+            &map(&[("b", &["**"]), ("a", &["a/App.csproj"])], &[]),
+            &[("a/App.csproj", &app)],
+        );
+        // Track the decoys without writing them, since Windows disallows colons inside file paths.
+        track(
+            dir.path(),
             &[
                 "core/Core.csproj",
                 "a/core/Core.csproj",
+                "a/server/share/Core.csproj",
                 "a/C:/core/Core.csproj",
+                "a/c:/core/Core.csproj",
             ],
         );
-        assert_eq!(found, Vec::<String>::new(), "{include}");
+        assert_eq!(pairs(&report(&root)), Vec::<String>::new(), "{include}");
     }
 }
 

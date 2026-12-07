@@ -69,7 +69,7 @@
       "holds": [
         { "name": "Ownership", "text": "Which part owns each tracked file, by the last pattern that matches, and which parts and held items a list of paths touches.", "paths": ["system-map/src/lib.rs", "system-map/src/pattern.rs", "system-map/src/touched.rs"] },
         { "name": "Part text", "text": "A part's purpose and held items with their caps, and the conversion of a version 1 map.", "paths": ["system-map/src/parts.rs"] },
-        { "name": "Extractors and links", "text": "One module per language behind one contract, turning files into edges that prove or fail each import link.", "paths": ["system-map/src/extract/", "system-map/src/edges.rs"] },
+        { "name": "Extractors and links", "text": "Language extractors share one contract and report edges with slash-separated paths that prove or fail each import link.", "paths": ["system-map/src/extract/", "system-map/src/edges.rs"] },
         { "name": "Imports", "text": "`system-map imports`: how well the parts follow the code's imports, counted per importing file.", "paths": ["system-map/src/imports.rs", "system-map/src/imports/"] },
         { "name": "Laws", "text": "Finds the `@law:` tags that tie tests to laws.", "paths": ["system-map/src/laws.rs"] },
         { "name": "Command line", "text": "The arguments, report text and exit codes of `system-map` and of `plotkeeper map check` and `plotkeeper map scan`, which run the same code.", "paths": ["system-map/src/cli.rs", "system-map/src/main.rs"] },
