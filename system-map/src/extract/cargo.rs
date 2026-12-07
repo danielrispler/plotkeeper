@@ -129,9 +129,42 @@ fn metadata_with(
 }
 
 /// `path` relative to `root`, with forward slashes.
+#[cfg(not(windows))]
 pub(super) fn relative_to(root: &Path, path: &str) -> Option<String> {
     let path = Path::new(path).strip_prefix(root).ok()?;
     Some(path.to_str()?.replace('\\', "/"))
+}
+
+/// Compare the path components in one Windows spelling while retaining the file's own case in the report.
+#[cfg(windows)]
+pub(super) fn relative_to(root: &Path, path: &str) -> Option<String> {
+    let root = windows_path(root.to_str()?);
+    let path = windows_path(path);
+    let mut rest = Path::new(&path).components();
+    for component in Path::new(&root).components() {
+        if !component
+            .as_os_str()
+            .eq_ignore_ascii_case(rest.next()?.as_os_str())
+        {
+            return None;
+        }
+    }
+    Some(rest.as_path().to_str()?.to_owned())
+}
+
+#[cfg(windows)]
+fn windows_path(path: &str) -> String {
+    // Canonicalizing the root gives an extended-length path, while Cargo can report ordinary paths.
+    let path = path.replace('\\', "/");
+    if let Some(unc) = path.strip_prefix("//?/UNC/") {
+        format!("//{unc}")
+    } else if let Some(disk) = path.strip_prefix("//?/")
+        && matches!(disk.as_bytes(), [drive, b':', b'/', ..] if drive.is_ascii_alphabetic())
+    {
+        disk.to_owned()
+    } else {
+        path
+    }
 }
 
 /// Each workspace crate's manifest paired with the manifests of the workspace crates it depends
