@@ -1530,7 +1530,7 @@ fn open_turn_lock(path: &Path) -> io::Result<fs::File> {
 
         // Even a waiter that has yet to lock the file must keep the prune from deleting its name.
         options.share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE);
-        let deadline = Instant::now();
+        let deadline = Instant::now() + Duration::from_secs(1);
         let mut reported = false;
         loop {
             match options.open(path) {
@@ -1888,7 +1888,7 @@ pub fn windows_parent_pid(pid: u32) -> Option<u32> {
     let mut found = unsafe { Process32FirstW(snapshot.as_raw_handle(), &mut entry) };
     while found != 0 {
         if entry.th32ProcessID == pid {
-            return Some(entry.th32ProcessID);
+            return Some(entry.th32ParentProcessID);
         }
         // SAFETY: the same snapshot and entry remain valid for the next row.
         found = unsafe { Process32NextW(snapshot.as_raw_handle(), &mut entry) };
