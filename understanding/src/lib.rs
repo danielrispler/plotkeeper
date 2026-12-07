@@ -520,8 +520,9 @@ pub struct ClaudeWriter {
     api_keys: Mutex<HashMap<WriterKind, String>>,
     api_url: String,
     openai_url: Mutex<Option<String>>,
-    /// The effort of a PR brief's and a part catch-up's calls, read as each call starts; empty: `claude`'s own (#450).
+    /// The launcher's Windows policy. Tests can construct a writer over injected programs or an HTTP stand-in.
     native_windows: bool,
+    /// The effort of a PR brief's and a part catch-up's calls, read as each call starts; empty: `claude`'s own (#450).
     brief_effort: Option<Arc<dyn Fn() -> String + Send + Sync>>,
 }
 

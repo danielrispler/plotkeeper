@@ -37,6 +37,8 @@ pub const AGY_LOGIN_WAIT: Duration = Duration::from_secs(60);
 pub const NO_KEYS_ON_WINDOWS: &str =
     "API keys can't be saved on native Windows yet; use Claude Code's writer.";
 
+const CLI_UNAVAILABLE_ON_WINDOWS: &str = "not on native Windows yet";
+
 pub(crate) const NATIVE_CLAUDE_NEEDED: &str = "Install Claude Code's native build (claude.exe).";
 
 impl WriterKind {
@@ -62,7 +64,7 @@ impl WriterKind {
         match self {
             Self::Claude => None,
             Self::Anthropic | Self::OpenAI => Some(NO_KEYS_ON_WINDOWS),
-            _ => Some("not on native Windows yet"),
+            _ => Some(CLI_UNAVAILABLE_ON_WINDOWS),
         }
     }
 
@@ -317,7 +319,7 @@ impl WriterError {
         if self.kind == FailureKind::NotInstalled
             && matches!(
                 self.detail.as_str(),
-                NATIVE_CLAUDE_NEEDED | NO_KEYS_ON_WINDOWS | "not on native Windows yet"
+                NATIVE_CLAUDE_NEEDED | NO_KEYS_ON_WINDOWS | CLI_UNAVAILABLE_ON_WINDOWS
             )
         {
             return self.detail.clone();

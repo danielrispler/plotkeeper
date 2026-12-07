@@ -599,8 +599,12 @@ fn a_keyring_that_never_answers_holds_up_no_start() {
 fn the_native_windows_store_refuses_keys() {
     use studio_server::settings::{ApiKeys, NoKeys};
     use studio_understanding::WriterKind::{Anthropic, OpenAI};
+    let store: Arc<dyn ApiKeys> = if cfg!(windows) {
+        studio_server::settings::os_keys()
+    } else {
+        Arc::new(NoKeys)
+    };
     for writer in [Anthropic, OpenAI] {
-        let store = NoKeys;
         assert_eq!(store.get(writer), None);
         assert_eq!(
             store.set(writer, PLANTED).unwrap_err(),

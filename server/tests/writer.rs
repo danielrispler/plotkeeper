@@ -326,7 +326,7 @@ fn native_windows_lists_only_claude_exe_and_explains_refusals() {
     };
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    let path = root.to_str().unwrap();
+    let path = root.as_os_str();
     for (files, claude_found) in [
         (
             &[

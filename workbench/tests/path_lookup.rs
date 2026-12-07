@@ -31,19 +31,22 @@ fn windows_path_uses_directory_and_extension_order_and_requires_native_claude() 
             &["quoted; bin/tool.EXE"],
             Some("quoted; bin/tool.EXE"),
         ),
-        ("tool", ".EXE", &[], None),
+        ("missing", ".EXE", &["first/tool.EXE"], None),
         (
             "claude",
             ".CMD;.EXE",
-            &["first/claude.cmd", "last/claude.exe"],
+            &["first/claude.CMD", "last/claude.exe"],
             Some("last/claude.exe"),
         ),
-        ("claude", ".CMD", &["first/claude.cmd"], None),
+        ("claude", ".CMD", &["first/claude.CMD"], None),
     ] {
-        let found =
-            windows_path_program_in(name, root, &search, Some(extensions), |candidate: &Path| {
-                files.iter().any(|file| candidate == root.join(file))
-            });
+        let found = windows_path_program_in(
+            name,
+            root,
+            search.as_ref(),
+            Some(extensions),
+            |candidate: &Path| files.iter().any(|file| candidate == root.join(file)),
+        );
         assert_eq!(
             found,
             expected.map(|file| root.join(file)),

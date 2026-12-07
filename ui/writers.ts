@@ -29,8 +29,10 @@ const OPENAI_URL = "https://api.openai.com/v1";
 /** Whether writer `kind`'s API key is set, as its key row says it; the key itself never reaches the page. */
 export const keySet = (list: Writers, kind: WriterKind = "anthropic"): boolean => list.keys.includes(kind);
 export function keyLine(list: Writers, kind: WriterKind = "anthropic"): string {
+  const writer = list.writers.find((w) => w.kind === kind);
+  if (writer?.reason) return writer.reason;
   if (kind === "anthropic") return keySet(list) ? `Anthropic API key: set, kept in ${list.key_store}.` : "Anthropic API key: not set.";
-  if (!list.writers.some((w) => w.kind === kind && w.found)) return "OpenAI-compatible API: not set.";
+  if (!writer?.found) return "OpenAI-compatible API: not set.";
   const key = keySet(list, kind) ? `key: set, kept in ${list.key_store}` : "no key";
   return `OpenAI-compatible API at ${list.base_url ?? OPENAI_URL}, ${key}.`;
 }
@@ -71,7 +73,7 @@ const planPicks: Plan["kind"][] = ["pro", "max", "ultra", "api", "unknown"];
 export const planLine = (plan: Plan): string => `Plan: ${planNames[plan.kind]}, ${plan.confirmed ? "confirmed" : `${plan.kind === "unknown" ? "" : "detected, "}not confirmed`}.`;
 
 export const briefsLine = (list: Writers): string | null =>
-  list.briefs ? null : "PR briefs need Claude: they are written by `claude`, which was not found, whatever writer is picked here. Install Claude Code and restart plotkeeper.";
+  list.briefs ? null : `PR briefs need Claude: they are written by \`claude\`, which was not found, whatever writer is picked here. ${list.writers.find((w) => w.kind === "claude")?.reason ?? "Install Claude Code and restart plotkeeper."}`;
 
 // What the section knows: the server's list, the choice, and the last Test's outcome.
 let list: Writers | null = null;
@@ -329,7 +331,7 @@ function modelInput(models: string[]): HTMLElement {
 // which clears both, once either is set.
 // biome-ignore lint/complexity/noExcessiveLinesPerFunction: ratcheted at #554; split it rather than grow it
 function openaiRow(panel: HTMLElement, hooks: Hooks, known: Writers): HTMLElement[] {
-  const found = known.writers.some((w) => w.kind === "openai" && w.found);
+  const openai = known.writers.find((w) => w.kind === "openai");
   const state = text("p", keyLine(known, "openai"), "writer-hint");
   state.id = "writer-openai-state";
   const base = text("input", "", "field");
@@ -361,9 +363,10 @@ function openaiRow(panel: HTMLElement, hooks: Hooks, known: Writers): HTMLElemen
       .then((settings) => {
         delete keyErrors.openai;
         if (settings !== null) hooks.saved(settings);
-        const openai = known.writers.find((w) => w.kind === "openai");
-        choice = { writer: "openai", model: openai?.models[0] ?? "", effort: "" };
-        outcome = null;
+        if (!openai?.reason) {
+          choice = { writer: "openai", model: openai?.models[0] ?? "", effort: "" };
+          outcome = null;
+        }
       })
       .catch((e: unknown) => {
         keyErrors.openai = messageOf(e);
@@ -374,7 +377,7 @@ function openaiRow(panel: HTMLElement, hooks: Hooks, known: Writers): HTMLElemen
   row.append(base);
   const keyRow = text("div", "", "writer-key");
   keyRow.append(input, save);
-  if (found) {
+  if (known.base_url !== null || keySet(known, "openai")) {
     const remove = pressable(text("button", "Remove", "btn small"), null);
     remove.id = "writer-openai-remove";
     hint(remove, `Remove the base URL from settings.json and the key from ${known.key_store}`);

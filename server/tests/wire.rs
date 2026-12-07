@@ -530,8 +530,8 @@ fn the_wire_samples_of_the_map_view_are_written_for_tsc() {
 #[test]
 fn the_wire_samples_of_the_writer_section_are_written_for_tsc() {
     use studio_server::{WriterTest, Writers, plan::Detected, run_cost::PlanKind, settings::Plan};
-    let mut writers = studio_understanding::found_writers(std::path::Path::new("/no/login-shell"));
-    writers[3].found = true;
+    let writers =
+        studio_server::writer_choices(true, &[], Some("http://localhost:11434/v1"), |_| true);
     let samples: Vec<Sample> = vec![
         (
             "Writers",
@@ -539,9 +539,9 @@ fn the_wire_samples_of_the_writer_section_are_written_for_tsc() {
                 writers,
                 summaries_on: false,
                 briefs: true,
-                keys: vec![studio_understanding::WriterKind::OpenAI],
+                keys: vec![],
                 base_url: Some("http://localhost:11434/v1".into()),
-                key_store: "the Secret Service",
+                key_store: "no key store on native Windows",
             }),
         ),
         (

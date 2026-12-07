@@ -12,6 +12,7 @@ pub mod run;
 
 use serde::Serialize;
 use std::{
+    ffi::OsStr,
     io::{self, Write},
     path::{Path, PathBuf},
     time::Duration,
@@ -61,7 +62,7 @@ pub fn fetch(repo: &Path) -> Result<(), String> {
 #[cfg(windows)]
 pub fn windows_path_program(program: &str) -> Option<PathBuf> {
     let cwd = std::env::current_dir().ok()?;
-    let path = std::env::var("PATH").ok()?;
+    let path = std::env::var_os("PATH")?;
     let pathext = std::env::var("PATHEXT").ok();
     windows_path_program_in(program, &cwd, &path, pathext.as_deref(), Path::is_file)
 }
@@ -72,7 +73,7 @@ pub fn windows_path_program(program: &str) -> Option<PathBuf> {
 pub fn windows_path_program_in(
     program: &str,
     cwd: &Path,
-    path: &str,
+    path: &OsStr,
     pathext: Option<&str>,
     mut is_file: impl FnMut(&Path) -> bool,
 ) -> Option<PathBuf> {
@@ -81,18 +82,20 @@ pub fn windows_path_program_in(
     }
     let pathext = pathext.unwrap_or(".COM;.EXE;.BAT;.CMD");
     let mut quoted = false;
-    let folders = path.split(|ch| {
-        if ch == '"' {
+    let folders = path.as_encoded_bytes().split(|&byte| {
+        if byte == b'"' {
             quoted = !quoted;
         }
-        ch == ';' && !quoted
+        byte == b';' && !quoted
     });
     for folder in folders {
-        let folder = folder.trim_matches('"');
+        let folder = folder.strip_prefix(b"\"").unwrap_or(folder);
+        let folder = folder.strip_suffix(b"\"").unwrap_or(folder);
         if folder.is_empty() {
             continue;
         }
-        let dir = cwd.join(folder);
+        // SAFETY: folder comes from OsStr::as_encoded_bytes and is cut only at ASCII quotes or semicolons.
+        let dir = cwd.join(unsafe { OsStr::from_encoded_bytes_unchecked(folder) });
         if !dir.is_absolute() {
             continue;
         }

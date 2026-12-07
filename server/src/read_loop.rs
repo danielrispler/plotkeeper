@@ -248,13 +248,13 @@ pub fn uptime() -> Duration {
     STARTED.elapsed()
 }
 
-/// agy's version, from `agy --version` run in Daniel's login shell, so a Dock-started app finds it
-/// on his `PATH`; `None` when agy is missing or fails.
 #[cfg(windows)]
 fn agy_version() -> Option<String> {
     None
 }
 
+/// agy's version, from `agy --version` run in Daniel's login shell, so a Dock-started app finds it
+/// on his `PATH`; `None` when agy is missing or fails.
 #[cfg(unix)]
 fn agy_version() -> Option<String> {
     let shell = std::env::var_os("SHELL").unwrap_or_else(|| "/bin/sh".into());
