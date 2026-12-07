@@ -13,24 +13,36 @@ fn table(rows: &'static [(u32, &'static str, u32)]) -> impl Fn(u32) -> Option<(S
 }
 
 #[test]
-fn the_parent_is_the_agent_when_it_is_not_a_shell() {
-    let t = table(&[(500, "/opt/homebrew/bin/claude", 100)]);
-    assert_eq!(agent_pid(None, 500, t), Some(500));
-}
-
-#[test]
-fn a_shell_between_the_agent_and_the_hook_is_skipped() {
-    let t = table(&[(501, "/bin/sh", 500), (500, "claude", 100)]);
-    assert_eq!(agent_pid(None, 501, t), Some(500));
-}
-
-/// busybox's shell, by its applet name, as the Linux lookup gives it for a busybox executable.
-#[test]
-fn a_busybox_shell_between_the_agent_and_the_hook_is_skipped() {
-    for shell in ["sh", "ash"] {
-        let rows: &'static [(u32, &'static str, u32)] =
-            Box::leak(Box::new([(501, shell, 500), (500, "/usr/bin/claude", 100)]));
-        assert_eq!(agent_pid(None, 501, table(rows)), Some(500), "{shell}");
+fn the_hook_finds_the_agent_past_up_to_three_shells() {
+    const CLAUDE: &str = r"C:\Users\me\.local\bin\claude.exe";
+    let chains: &[(&[&str], Option<u32>)] = &[
+        (&["/opt/homebrew/bin/claude"], Some(500)),
+        (&["/bin/sh", "claude"], Some(501)),
+        (&["sh", "/usr/bin/claude"], Some(501)),
+        (&["ash", "/usr/bin/claude"], Some(501)),
+        (&[CLAUDE], Some(500)),
+        (
+            &[r"C:\Git\bin\bash.exe", r"C:\Git\usr\bin\BASH.EXE", CLAUDE],
+            Some(502),
+        ),
+        (&["/bin/zsh", "/bin/sh", "/usr/bin/claude"], Some(502)),
+        (
+            &[
+                r"C:\bin\PwSh.ExE",
+                "C:/bin/PowerShell.exe",
+                "cmd.exe",
+                CLAUDE,
+            ],
+            Some(503),
+        ),
+        (&["sh", "bash", "dash", "zsh", "claude"], None),
+    ];
+    for &(chain, expected) in chains {
+        let inspect = |pid| {
+            let command = chain.get((pid - 500u32) as usize)?;
+            Some(((*command).to_owned(), pid + 1))
+        };
+        assert_eq!(agent_pid(None, 500, inspect), expected, "{chain:?}");
     }
 }
 
@@ -91,10 +103,6 @@ fn recorded(wrapper: Option<&str>, name: &str) -> serde_json::Value {
     serde_json::from_str(log.lines().next().unwrap()).unwrap()
 }
 
-#[cfg_attr(
-    windows,
-    ignore = "the hook records no parent pid on Windows until #945"
-)]
 #[test]
 fn the_logged_line_carries_the_parent_pid_or_the_wrappers() {
     // The test binary is the hook's parent here, and it is no shell.
@@ -147,13 +155,13 @@ fn no_pid_when_the_agent_is_codexs_shared_daemon() {
     assert_eq!(agent_pid(None, 9735, t), Some(9735));
 }
 
-/// On Linux the lookup gives `/proc/<pid>/exe`, a full path, so the checks above see what macOS's
-/// `ps` gives them (#702). The rows are the paths VS Code and Cursor run from under each install shape
-/// (system package, `/opt`, snap, AppImage mount, and the remote server Remote-SSH and Remote-WSL
-/// install in the home, unverified), and Codex's daemon in a Linux release.
+/// Linux packages, remote servers and AppImages, and Windows user and system installs of VS Code and Cursor.
 #[test]
-fn no_pid_when_the_agent_is_an_ide_installed_on_linux() {
-    const IDES: [&str; 15] = [
+fn no_pid_when_the_agent_is_an_installed_ide() {
+    const IDES: &[&str] = &[
+        r"C:\Users\me\AppData\Local\Programs\Microsoft VS Code\Code.exe",
+        r"D:\PROGRAM FILES\Cursor\resources\app\node.exe",
+        "C:/Program Files (x86)/Microsoft VS Code Insiders/Code - Insiders.exe",
         "/home/me/.vscode-server/bin/0123abcd/node",
         "/home/me/.vscode-server/cli/servers/Stable-0123abcd/server/node",
         "/home/me/.cursor-server/bin/0123abcd/node",
@@ -170,7 +178,7 @@ fn no_pid_when_the_agent_is_an_ide_installed_on_linux() {
         "/tmp/.mount_cursorAb12Cd/cursor",
         "/tmp/.mount_VSCodeXy34Zq/code",
     ];
-    for ide in IDES {
+    for &ide in IDES {
         let rows: &'static [(u32, &'static str, u32)] =
             Box::leak(Box::new([(600, "/bin/dash", 700), (700, ide, 1)]));
         assert_eq!(agent_pid(None, 700, table(rows)), None, "{ide}");
@@ -209,24 +217,38 @@ fn no_pid_when_the_agent_is_codexs_shared_daemon_on_linux() {
     assert_eq!(agent_pid(None, 601, t), None);
 }
 
-/// The real lookup reads the real process table: a child's executable and its parent. A stand-in table
-/// cannot catch `ps -o comm=` giving a bare name on Linux, so this runs there against `/proc`.
-#[cfg(target_os = "linux")]
+/// The real lookup gives a full executable path and the pid of the process that launched it.
+#[cfg(any(target_os = "linux", windows))]
 #[test]
 fn the_real_lookup_finds_a_childs_executable_and_its_parent() {
-    // A shell waiting on its stdin stays the child's executable, whichever shell `/bin/sh` is.
-    let mut child = std::process::Command::new("/bin/sh")
-        .args(["-c", "read line"])
+    #[cfg(target_os = "linux")]
+    let (exe, mut command) = {
+        let mut command = std::process::Command::new("/bin/sh");
+        command.args(["-c", "read line"]);
+        ("/bin/sh", command)
+    };
+    #[cfg(windows)]
+    let (exe, mut command) = (
+        env!("CARGO_BIN_EXE_plotkeeper-hook"),
+        hook(&scratch("pid-lookup")),
+    );
+    // Both children wait on stdin, so the executable stays alive throughout the lookup.
+    let mut child = command
         .stdin(Stdio::piped())
+        .stderr(Stdio::null())
         .spawn()
         .unwrap();
     let found = studio_hook::inspect(child.id());
     drop(child.stdin.take());
     child.wait().unwrap();
-    let exe = std::fs::canonicalize("/bin/sh").unwrap();
+    let found = found.and_then(|(command, parent)| {
+        let path = std::path::Path::new(&command);
+        path.is_absolute()
+            .then(|| (std::fs::canonicalize(path).unwrap(), parent))
+    });
     assert_eq!(
         found,
-        Some((exe.to_string_lossy().into_owned(), std::process::id()))
+        Some((std::fs::canonicalize(exe).unwrap(), std::process::id()))
     );
 }
 
