@@ -302,6 +302,44 @@ fn deny_process_access(child: &std::process::Child) {
     assert_eq!(error, 0, "set the test child's empty DACL");
 }
 
+/// Probe with a private thread token so the CI runner's debug privilege cannot bypass the empty DACL.
+#[cfg(windows)]
+fn probe_without_privileges(pid: u32) -> (u32, bool) {
+    use std::ptr::{null, null_mut};
+    use windows_sys::Win32::{
+        Foundation::{CloseHandle, ERROR_SUCCESS, GetLastError},
+        Security::{
+            AdjustTokenPrivileges, ImpersonateSelf, RevertToSelf, SecurityImpersonation,
+            TOKEN_ADJUST_PRIVILEGES,
+        },
+        System::Threading::{GetCurrentThread, OpenProcess, OpenThreadToken, PROCESS_SYNCHRONIZE},
+    };
+
+    // SAFETY: only this thread impersonates itself. The writable token handle comes from OpenThreadToken.
+    unsafe {
+        assert_ne!(ImpersonateSelf(SecurityImpersonation), 0);
+        let mut token = null_mut();
+        assert_ne!(
+            OpenThreadToken(GetCurrentThread(), TOKEN_ADJUST_PRIVILEGES, 1, &mut token),
+            0
+        );
+        let adjusted = AdjustTokenPrivileges(token, 1, null(), 0, null_mut(), null_mut());
+        CloseHandle(token);
+        assert_ne!(adjusted, 0);
+
+        let handle = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
+        let error = if handle.is_null() {
+            GetLastError()
+        } else {
+            CloseHandle(handle);
+            ERROR_SUCCESS
+        };
+        let alive = studio_hook::sys::pid_alive(pid);
+        assert_ne!(RevertToSelf(), 0);
+        (error, alive)
+    }
+}
+
 #[cfg(windows)]
 #[test]
 fn windows_process_lifetimes() {
@@ -326,14 +364,16 @@ fn windows_process_lifetimes() {
     let same_process = session_pid_alive(pid, now_ms());
     let reused = session_pid_alive(pid, before);
     deny_process_access(&child);
-    let denied_while_live =
-        !studio_test_support::running(pid) && child.try_wait().unwrap().is_none();
-    let inaccessible = pid_alive(pid);
+    let probe = std::thread::spawn(move || probe_without_privileges(pid)).join();
+    let still_live = child.try_wait().unwrap().is_none();
     child.kill().unwrap();
     child.wait().unwrap();
-    assert!(
-        denied_while_live,
-        "the fixture must deny opening a live process"
+    let (error, inaccessible) = probe.unwrap();
+    assert!(still_live, "the child must be running during the probe");
+    assert_eq!(
+        error,
+        windows_sys::Win32::Foundation::ERROR_ACCESS_DENIED,
+        "opening the child"
     );
     let cases = [
         ("live", live, true),
