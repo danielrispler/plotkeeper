@@ -61,6 +61,14 @@ jobs:
       # "CI spike results").
       - run: npm config set script-shell "C:\Program Files\Git\bin\bash.exe"
       - run: npm ci
+      # Claude Code's native build, which the end-to-end test runs: the installer puts `claude.exe` in
+      # `%USERPROFILE%\.local\bin`, which later steps get through `GITHUB_PATH`.
+      - name: Install Claude Code
+        shell: pwsh
+        run: |
+          irm https://claude.ai/install.ps1 | iex
+          Add-Content -Path $env:GITHUB_PATH -Value "$env:USERPROFILE\.local\bin"
+          & "$env:USERPROFILE\.local\bin\claude.exe" --version
       # The page first, which the server embeds; then the Rust tests and the wire samples' type-check. No check slot: the
       # runner runs one check.
       - run: npm run build && npm run check:rust
