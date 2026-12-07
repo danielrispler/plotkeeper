@@ -152,18 +152,28 @@ fn open_checks(session: &Session) -> Vec<String> {
 
 #[test]
 fn a_failed_check_stays_open_after_the_suite_passes_in_another_worktree_and_closes_in_its_own() {
-    let mut session = Session::default();
-    session.turns = vec![
-        turn_in("s@1", &[("cargo test", "/r", "failed")]),
-        turn_in("s@2", &[("cargo test", "/w/other", "passed")]),
-    ];
+    for (failed, other, passed, line) in [
+        ("/r", "/w/other", "/r", "cargo test ended failed"),
+        (
+            "C:/Work/Checkout",
+            "D:/Work/Checkout",
+            "C:/work/checkout",
+            "cargo test in Checkout ended failed",
+        ),
+    ] {
+        let mut session = Session::default();
+        session.turns = vec![
+            turn_in("s@1", &[("cargo test", failed, "failed")]),
+            turn_in("s@2", &[("cargo test", other, "passed")]),
+        ];
 
-    assert_eq!(open_checks(&session), ["cargo test ended failed"]);
+        assert_eq!(open_checks(&session), [line]);
 
-    session
-        .turns
-        .push(turn_in("s@3", &[("cargo test", "/r", "passed")]));
-    assert_eq!(open_checks(&session), Vec::<String>::new());
+        session
+            .turns
+            .push(turn_in("s@3", &[("cargo test", passed, "passed")]));
+        assert_eq!(open_checks(&session), Vec::<String>::new(), "{failed}");
+    }
 }
 
 #[test]
