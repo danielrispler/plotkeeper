@@ -3,7 +3,7 @@
 
 use serde_json::json;
 use std::{fs, path::Path, process::Command, sync::Mutex};
-use studio_core::{Numstat, Planning, RootDiff, Studio, compute_turn_files};
+use studio_core::{Numstat, Planning, RootDiff, Studio, compute_turn_files, paths};
 use studio_test_support::git;
 use studio_understanding::{
     MAX_TURN_FILES, diff_turn, found_files, hunk, numstat, turn_diffs, turn_facts, turn_hunk,
@@ -384,7 +384,7 @@ fn a_workers_edits_in_its_own_worktree_count_in_its_turn_even_after_the_turn_end
             .collect();
         paths
     };
-    let in_worker = |path: &str| (worker.clone(), path.to_owned());
+    let in_worker = |path: &str| (paths::read(&worker, false).into_owned(), path.to_owned());
     assert_eq!(files(0), vec![in_worker("a.rs"), in_worker("late.rs")]);
     assert_eq!(files(1), vec![]);
 }
@@ -703,7 +703,9 @@ fn a_diff_past_the_cap_is_skipped_with_a_warning_that_names_the_count_and_no_pat
     );
     assert!(warnings[0].contains(SESSION), "{warnings:?}");
     assert!(
-        !warnings[0].contains("gen0") && !warnings[0].contains(&root),
+        !warnings[0].contains("gen0")
+            && !warnings[0].contains(&root)
+            && !warnings[0].contains(paths::read(&root, false).as_ref()),
         "{warnings:?}"
     );
 }
