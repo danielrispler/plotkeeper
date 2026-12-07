@@ -285,6 +285,7 @@ fn wire_on_start(home: &std::path::Path) {
         home,
         &beside,
         path.as_deref(),
+        cfg!(windows),
         terminal,
         // What it would change, its question and what it did go to stderr, as plotkeeper's reports do, so stdout's
         // first line stays the page's address and `plotkeeper > log` still shows the question.
