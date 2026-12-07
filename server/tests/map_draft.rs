@@ -216,6 +216,7 @@ fn open(root: &Path, work: &Path) -> (Arc<Runner>, Arc<MapDrafts>, mpsc::Receive
         settings: data.join("settings.json"),
         // The real launcher, through a link a test removes to keep a run from starting.
         launcher: root.join("launcher"),
+        runs_supported: true,
         harness: Arc::new(Stub {
             root: root.to_path_buf(),
         }),

@@ -206,6 +206,7 @@ fn start_plotkeeper_in(
         runs: root.join("runs"),
         settings: settings.clone(),
         launcher: env!("CARGO_BIN_EXE_plotkeeper-run").into(),
+        runs_supported: true,
         harness: Arc::new(Agent(agent.into())),
     });
     let laws = LawRuns::new(

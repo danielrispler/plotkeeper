@@ -836,7 +836,12 @@ impl MapReviews {
     /// it is reviewed already or every item was judged at an earlier head. Any older head's review is cancelled. A head the PR
     /// has moved on from (a brief whose write ended after a newer head was seen) starts and cancels nothing.
     pub fn brief_stored(&self, project: &str, pr: u64, head: &str) {
-        if !self.is_current(project, pr, head) {
+        if self
+            .runner
+            .upgrade()
+            .is_some_and(|runner| runner.require_sandbox().is_err())
+            || !self.is_current(project, pr, head)
+        {
             return;
         }
         let items = review_items(Path::new(project), head);
@@ -986,6 +991,7 @@ impl MapReviews {
         missing: &[ReviewItem],
     ) -> Result<String, String> {
         let runner = self.runner.upgrade().ok_or("plotkeeper is stopping")?;
+        runner.require_sandbox()?;
         let repo = Path::new(project);
         let pull = format!("refs/pull/{pr}/head");
         run_until(

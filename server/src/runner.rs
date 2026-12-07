@@ -659,6 +659,8 @@ pub struct Config {
     pub settings: PathBuf,
     /// The launcher's executable, `plotkeeper-run`.
     pub launcher: PathBuf,
+    /// Whether this machine supports Claude Code's OS sandbox for background runs.
+    pub runs_supported: bool,
     pub harness: Arc<dyn Harness>,
 }
 
@@ -678,6 +680,7 @@ impl Config {
             launcher: beside
                 .unwrap_or_default()
                 .join(format!("plotkeeper-run{}", std::env::consts::EXE_SUFFIX)),
+            runs_supported: cfg!(any(target_os = "macos", target_os = "linux")),
             harness: Arc::new(Claude),
             data,
         }
@@ -1426,6 +1429,14 @@ impl Runner {
         })
     }
 
+    /// Refuses with the platform's reason when this machine cannot start background runs.
+    pub(crate) fn require_sandbox(&self) -> Result<(), &'static str> {
+        self.config
+            .runs_supported
+            .then_some(())
+            .ok_or(RUNS_NEED_A_SANDBOX)
+    }
+
     /// Sets what is told the project whose runs changed; the first call wins.
     pub fn on_change(&self, changed: impl Fn(&str) + Send + Sync + 'static) {
         self.changed.set(changed);
@@ -1480,6 +1491,7 @@ impl Runner {
     /// Makes the folder of a new run and gives its working folder, empty, for the caller to fill and name in its
     /// [`Request`]. A folder never submitted is removed at the next start.
     pub fn new_folder(&self) -> Result<PathBuf, String> {
+        self.require_sandbox()?;
         fs::create_dir_all(&self.config.runs).map_err(|e| e.to_string())?;
         loop {
             let n = self.ids.fetch_add(1, Ordering::Relaxed);
@@ -1591,6 +1603,9 @@ impl Runner {
                 prompt: request.prompt.clone(),
             }
         };
+        if let Err(line) = self.require_sandbox() {
+            return Err(refuse(line.into()));
+        }
         let Some(dir) = &new else {
             return Err(refuse("the working folder is not a new run's".into()));
         };
@@ -1704,7 +1719,7 @@ impl Runner {
     fn start(&self, stored: &Stored) -> Phase {
         let dir = self.dir(&stored.id);
         let since_ms = millis();
-        let started = (|| -> io::Result<Child> {
+        let spawn = || -> io::Result<Child> {
             // Written first: a start that got no further is then found as a dead run, never as a queued one.
             write_json(
                 &dir.join(LAUNCH),
@@ -1731,7 +1746,16 @@ impl Runner {
             #[cfg(unix)]
             std::os::unix::process::CommandExt::process_group(&mut launcher, 0);
             launcher.spawn()
-        })();
+        };
+        let started = self
+            .require_sandbox()
+            .map_err(str::to_owned)
+            .and_then(|()| {
+                spawn().map_err(|e| {
+                    let launcher = self.config.launcher.display();
+                    format!("the launcher `{launcher}` did not start: {e}")
+                })
+            });
         match started {
             Ok(child) => {
                 let pid = child.id();
@@ -1749,12 +1773,8 @@ impl Runner {
                 self.watch(stored.id.clone(), Some(child));
                 Phase::Running { since_ms }
             }
-            Err(e) => {
-                let launcher = self.config.launcher.display();
-                let outcome = Outcome::bare(
-                    End::Failed,
-                    format!("the launcher `{launcher}` did not start: {e}"),
-                );
+            Err(line) => {
+                let outcome = Outcome::bare(End::Failed, line);
                 self.record(stored, serde_json::json!(outcome.end), Some(&outcome), 0);
                 if let Err(e) = fs::write(dir.join(RECORDED), "") {
                     log::warn!(
