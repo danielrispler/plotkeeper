@@ -92,6 +92,36 @@ async function devtoolsCalls(calls, deadline) {
     socket?.close();
   }
 }
+// Where the page's script is, as Chrome's debugger pauses it: the top frames, `function url:line` each. A page whose own script never
+// returns takes no input and never draws, so Chrome then runs past snap's limit; this names the loop. The debugger is enabled on a
+// connection kept open from the first input, while the page still answers: enabling it needs the page's thread, pausing does not.
+let watcher = null;
+function watchPage() {
+  watcher ??= (async () => {
+    const port = readFileSync(join(profile, "DevToolsActivePort"), "utf8").split("\n")[0];
+    const targets = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
+    const socket = new WebSocket(targets.find((target) => target.type === "page").webSocketDebuggerUrl);
+    await once(socket, "open");
+    const paused = [];
+    socket.onmessage = (message) => {
+      const reply = JSON.parse(message.data);
+      if (reply.method === "Debugger.paused") paused.push(reply.params.callFrames);
+    };
+    socket.send(JSON.stringify({ id: 1, method: "Debugger.enable" }));
+    return { socket, paused };
+  })();
+  watcher.catch(() => {});
+  return watcher;
+}
+async function pausedStack() {
+  if (!watcher) return [];
+  const { socket, paused } = await watcher;
+  socket.send(JSON.stringify({ id: 2, method: "Debugger.pause" }));
+  for (let tries = 0; !paused.length && tries < 50; tries++) await new Promise((done) => setTimeout(done, 100));
+  socket.close();
+  if (!paused.length) return ["the debugger did not pause the page within 5 s"];
+  return paused[0].slice(0, 12).map((frame) => `${frame.functionName || "(anonymous)"} ${frame.url.split("/").pop()}:${frame.location.lineNumber + 1}`);
+}
 const realMouse = (events, modifiers) => devtools("Input.dispatchMouseEvent", events.map((event) => ({ ...event, modifiers })));
 // Chrome's DevTools Protocol modifier bits.
 const ctrl = 2, meta = 4, shift = 8;
@@ -249,6 +279,8 @@ async function answerFrame(url, res) {
 }
 
 let lastInput = "";
+// The page's stack when Chrome ran past snap's limit (`pausedStack`).
+let stack = [];
 // The page's last requests to this server, with snap's own clock, printed if Chrome runs past its limit: they show whether the page
 // was still polling for an input or had stopped asking at all.
 const started = Date.now();
@@ -309,6 +341,7 @@ const server = createServer(async (req, res) => {
   const input = { "/__snap/click": realClick, "/__snap/dblclick": realDoubleClick, "/__snap/move": realMove, "/__snap/drag": realDrag, "/__snap/drag-start": realDragStart, "/__snap/drag-end": realDragEnd }[url.pathname];
   if (input || url.pathname === "/__snap/key") {
     lastInput = "awaiting " + req.url;
+    void watchPage();
     const result = (async () => {
       if (input && !fixture.realPointer) throw new Error("the fixture has no realPointer");
       if (!input && !fixture.realKeys) throw new Error("the fixture has no realKeys");
@@ -367,8 +400,9 @@ const run = await new Promise((done) => {
   let stderr = "";
   let shot = false;
   let timedOut = false;
-  const timer = setTimeout(() => {
+  const timer = setTimeout(async () => {
     timedOut = true;
+    stack = await pausedStack().catch((why) => [`could not pause the page: ${why.message}`]);
     killGroup();
   }, chromeTimeout);
   child.stderr.on("data", (chunk) => {
@@ -399,6 +433,7 @@ if (log.length) console.log(log.join("\n"));
 if (run.timedOut) {
   console.error(`snap:fail Chrome ran past snap's time limit (${chromeTimeout} ms) and was killed`);
   if (lastInput) console.error("last input: " + lastInput);
+  if (stack.length) console.error(`the page's script, paused:\n  ${stack.join("\n  ")}`);
   console.error(`at ${Date.now() - started} ms, the page's last requests:\n  ${recent.join("\n  ")}`);
   console.error(chromeFailure(run.status ?? "killed", run.stderr ?? ""));
   process.exit(1);
