@@ -8,6 +8,7 @@ import { element, failure, glyphOnly, hint, invoke, keyed, newest, patch, pressa
 import { currentMap, onCamera, onDraw, registerLayer, revealParts, showsNow, syncSide } from "./map.js";
 import { logStop } from "./stop-rules.js";
 import { logo, logoKey } from "./logos.js";
+import { samePath } from "./paths.js";
 import { sidebarOrder } from "./projects.js";
 import { type Badge, type BadgeRow, footprint, rollBadge, footprintNote, spotlightView, nowParts, askingOf, notPlacedLine, notPlacedTarget, placeGroups, type Placement, sessionBadges, spotlit, turnLight } from "./map-live.js";
 import type { Mark } from "./timeline-model.js";
@@ -64,8 +65,8 @@ export function hideAgents(hide: boolean) {
   paint();
 }
 
-// The shown project's sessions, whose turns are placed: none on a past commit's map.
-const shownSessions = (project: string) => (hidden ? [] : deps.sessions().filter((session) => session.project === project));
+// The shown project's sessions, whose turns are placed: none on a past commit's map. A Windows folder's are its whichever case they spell it in.
+const shownSessions = (project: string) => (hidden ? [] : deps.sessions().filter((session) => samePath(session.project, project)));
 // The sessions the map draws: none in Timeline mode (spec #1085), which shows only its own session's moment, and no badge, chip, footprint
 // or not placed line for it either; their placement is still read, so leaving the mode draws them at once.
 const drawnSessions = (view: View) => (showsNow(view) ? shownSessions(view.project) : []);
@@ -362,7 +363,7 @@ export function paint() {
   if (!view) return;
   const sessions = drawnSessions(view);
   const now = Date.now();
-  const { byPart, notPlaced } = sessionBadges(sidebarOrder(sessions), placed, now, (project) => project === view.project);
+  const { byPart, notPlaced } = sessionBadges(sidebarOrder(sessions), placed, now, (project) => samePath(project, view.project));
   const spot = spotOf(view, sessions);
   const plates = [...view.slots.canvas.querySelectorAll<HTMLElement>(".plate[data-id]")];
   // The plates are drawn in the map's reading order, a closed zone's parts at its place.

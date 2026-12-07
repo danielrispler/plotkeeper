@@ -12,11 +12,17 @@ const path = new RegExp(String.raw`(?<![\w:/.~-])${start}${segment}(?:\/${segmen
 const drive = /^[A-Za-z]:\//;
 export const absolutePath = (file: string) => file.startsWith("/") || drive.test(file);
 
+const fold = (text: string) => text.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+
+// A read path as the core's `paths::same` compares it (#936): a drive-letter path in ASCII lower case, as NTFS ignores case, any other
+// as it is.
+export const pathKey = (path: string) => (drive.test(path) ? fold(path) : path);
+export const samePath = (a: string, b: string) => pathKey(a) === pathKey(b);
+
 // Compare the slash-delimited prefix in ASCII case-insensitive form for drive-letter paths.
 export function pathUnder(file: string, root: string): string | null {
   const base = `${root.replace(/\/$/, "")}/`;
   const prefix = file.slice(0, base.length);
-  const fold = (text: string) => text.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
   const inside = drive.test(base) ? fold(prefix) === fold(base) : prefix === base;
   return inside ? file.slice(base.length) : null;
 }
