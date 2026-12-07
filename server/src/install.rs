@@ -270,7 +270,7 @@ fn write_whole(file: &Path, text: impl AsRef<[u8]>) -> std::io::Result<()> {
     written
 }
 
-/// Unix only: executable mode bits identify programs on the supplied PATH.
+/// The program `name` in a folder of `path` (a PATH value), as `command -v` finds it: the first file with an execute bit.
 #[cfg(unix)]
 fn on_path(name: &str, path: Option<&OsStr>) -> Option<PathBuf> {
     use std::os::unix::fs::PermissionsExt;
@@ -280,6 +280,7 @@ fn on_path(name: &str, path: Option<&OsStr>) -> Option<PathBuf> {
         .find(|p| fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0))
 }
 
+/// The program `name` in a folder of `path` (a PATH value), as Windows finds it: `name` with each of `PATHEXT`'s extensions.
 #[cfg(windows)]
 fn on_path(name: &str, path: Option<&OsStr>) -> Option<PathBuf> {
     studio_workbench::windows_path_program_in(
@@ -588,8 +589,11 @@ fn wire(
             }
             continue;
         }
-        if only.is_some_and(|only| !only.contains(&harness)) || !harness.supported(claude_only, out)
-        {
+        if only.is_some_and(|only| !only.contains(&harness)) {
+            continue;
+        }
+        if !harness.offered(claude_only) {
+            say(out, harness.not_offered());
             continue;
         }
         let wired = wire_one(harness, home, &bin, path, &backups, &mut state, out).and_then(|()| {
@@ -784,16 +788,14 @@ impl Harness {
         }
     }
 
-    /// A found agent outside this platform's wiring gets one skip line.
-    fn supported(self, claude_only: bool, out: &mut dyn Write) -> bool {
-        if claude_only && self != Harness::Claude {
-            say(
-                out,
-                format!("{}: not on native Windows yet, skipped", self.label()),
-            );
-            return false;
-        }
-        true
+    /// Whether this platform's wiring takes it: with `claude_only`, as on native Windows, Claude Code alone.
+    fn offered(self, claude_only: bool) -> bool {
+        !claude_only || self == Harness::Claude
+    }
+
+    /// The line install prints when it is found but not [`offered`](Self::offered).
+    fn not_offered(self) -> String {
+        format!("{}: not on native Windows yet, skipped", self.label())
     }
 
     /// The line install prints when it is not found.
@@ -928,7 +930,7 @@ pub fn wire_on_start(
 ) -> Result<(), String> {
     let found: Vec<_> = HARNESSES
         .into_iter()
-        .filter(|h| h.found(home, path) && h.supported(claude_only, out))
+        .filter(|h| h.found(home, path) && h.offered(claude_only))
         .collect();
     rewire_changed(home, path, &found, out)?;
     let mut state = load(home)?.unwrap_or_default();
@@ -964,6 +966,8 @@ pub fn wire_on_start(
     for harness in HARNESSES {
         if !harness.found(home, path) {
             say(out, harness.skipped(claude_only));
+        } else if !harness.offered(claude_only) {
+            say(out, harness.not_offered());
         }
     }
     say(
@@ -2083,22 +2087,22 @@ mod tests {
         )
         .unwrap();
         let text = String::from_utf8(out).unwrap();
-        for label in [
-            "agy",
-            "Codex",
-            "Cursor",
-            "Copilot",
-            "Qwen Code",
-            "OpenCode",
-            "Cline",
-        ] {
-            let expected = format!("{label}: not on native Windows yet, skipped");
-            assert_eq!(
-                text.lines().filter(|line| line.trim() == expected).count(),
-                1,
-                "{text}"
-            );
-        }
+        let skips = |text: &str| {
+            [
+                "agy",
+                "Codex",
+                "Cursor",
+                "Copilot",
+                "Qwen Code",
+                "OpenCode",
+                "Cline",
+            ]
+            .map(|label| {
+                let expected = format!("{label}: not on native Windows yet, skipped");
+                text.lines().filter(|line| line.trim() == expected).count()
+            })
+        };
+        assert_eq!(skips(&text), [1; 7], "{text}");
         assert!(failed.is_empty(), "{text}");
         assert!(
             text.contains("Claude Code: claude plugin install plotkeeper@plotkeeper"),
@@ -2135,6 +2139,20 @@ mod tests {
             "{text}"
         );
         assert!(!home.path().join(".codex/hooks.json").exists(), "{text}");
+        // The start that asks says each skip once, beside the agents not found; a start with nothing to ask says none.
+        assert_eq!(skips(&text), [1; 7], "{text}");
+        let mut out = Vec::new();
+        wire_on_start(
+            home.path(),
+            tools.path(),
+            Some(tools.path().as_os_str()),
+            true,
+            Some(&mut &b"y\n"[..]),
+            &mut out,
+        )
+        .unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert_eq!(skips(&text), [0; 7], "{text}");
 
         let shims = tempfile::tempdir().unwrap();
         fs::write(shims.path().join("claude.cmd"), "").unwrap();
