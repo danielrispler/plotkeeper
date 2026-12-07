@@ -158,3 +158,150 @@ fn a_start_with_the_binaries_missing_says_so_once_and_keeps_the_copies() {
     assert!(said.contains(&from.display().to_string()), "{said}");
     assert_eq!(missing(&Refresh::Current, &from), None);
 }
+
+#[cfg(windows)]
+mod running {
+    use super::*;
+    use std::{
+        io::Read,
+        process::{Child, Command, Stdio},
+        time::Duration,
+    };
+    use studio_server::install::{install, uninstall};
+    use studio_test_support::{Behaviour, fake};
+
+    struct Running(Child);
+
+    impl Running {
+        fn start(dir: &Path, name: &str) -> Self {
+            let copy = dir.join(exe(name));
+            // A separate image: the fake's usual hard link would also be in use by this test process.
+            fs::copy(std::env::current_exe().unwrap(), &copy).unwrap();
+            fake(
+                dir,
+                name,
+                &Behaviour {
+                    stdout: "R".into(),
+                    wait: Duration::from_secs(120),
+                    ..Default::default()
+                },
+            );
+            let mut child = Self(Command::new(copy).stdout(Stdio::piped()).spawn().unwrap());
+            let mut ready = [0];
+            child
+                .0
+                .stdout
+                .take()
+                .unwrap()
+                .read_exact(&mut ready)
+                .unwrap();
+            assert_eq!(&ready, b"R");
+            child
+        }
+    }
+
+    impl Drop for Running {
+        fn drop(&mut self) {
+            self.0.kill().ok();
+            self.0.wait().ok();
+        }
+    }
+
+    #[test]
+    fn install_replaces_a_running_hook_at_its_stable_path() {
+        let home = tempfile::tempdir().unwrap();
+        let from = beside(home.path(), "v2");
+        let bin = studio_hook::bin_dir(home.path());
+        fs::create_dir_all(&bin).unwrap();
+        fs::copy(
+            env!("CARGO_BIN_EXE_plotkeeper"),
+            from.join("plotkeeper-hook.exe"),
+        )
+        .unwrap();
+        let mut hook = Running::start(&bin, "plotkeeper-hook");
+        let done = install(home.path(), &from, Some(from.as_os_str()), &mut Vec::new());
+        assert!(done.is_ok(), "{done:?}");
+        let version = Command::new(bin.join("plotkeeper-hook.exe"))
+            .arg("--version")
+            .output()
+            .unwrap();
+        assert!(version.status.success(), "{version:?}");
+        assert_eq!(
+            String::from_utf8(version.stdout).unwrap().trim(),
+            concat!("plotkeeper ", env!("CARGO_PKG_VERSION"))
+        );
+        assert!(fs::read_dir(&bin).unwrap().any(|entry| {
+            let name = entry.unwrap().file_name();
+            name.to_str()
+                .and_then(|s| s.strip_prefix("plotkeeper-hook.old-"))
+                .and_then(|s| s.strip_suffix(".exe"))
+                .is_some_and(|s| s.parse::<u64>().is_ok())
+        }));
+        assert_eq!(hook.0.try_wait().unwrap(), None);
+    }
+
+    #[test]
+    fn a_start_removes_stopped_old_hooks_and_keeps_running_ones() {
+        let home = tempfile::tempdir().unwrap();
+        let from = beside(home.path(), "v2");
+        let bin = studio_hook::bin_dir(home.path());
+        refresh(&from, &bin).unwrap();
+        let live = "plotkeeper-answer.old-7";
+        let stopped = bin.join("plotkeeper-hook.old-3.exe");
+        let unrelated = bin.join("another.old-3.exe");
+        let hook = Running::start(&bin, live);
+        fs::write(&stopped, b"old hook").unwrap();
+        fs::write(&unrelated, b"keep").unwrap();
+
+        let done = refresh(&from, &bin);
+        assert!(matches!(done, Ok(Refresh::Current)), "{done:?}");
+        assert!(!stopped.exists(), "stopped copy remains");
+        assert!(bin.join(exe(live)).is_file());
+        assert!(unrelated.is_file());
+
+        drop(hook);
+        refresh(&from, &bin).unwrap();
+        assert!(
+            !bin.join(exe(live)).exists(),
+            "the next start must remove the exited hook"
+        );
+    }
+
+    #[test]
+    fn uninstall_finishes_and_names_each_running_hook_left_to_delete() {
+        let home = tempfile::tempdir().unwrap();
+        let from = beside(home.path(), "v1");
+        let bin = studio_hook::bin_dir(home.path());
+        let path = Some(from.as_os_str());
+        install(home.path(), &from, path, &mut Vec::new()).unwrap();
+        let _answer = Running::start(&bin, "plotkeeper-answer");
+        let _old = Running::start(&bin, "plotkeeper-hook.old-42");
+        fs::write(bin.join("plotkeeper-answer.old-7.exe"), b"stopped").unwrap();
+        let mut out = Vec::new();
+        let done = uninstall(home.path(), path, &mut out);
+        let text = String::from_utf8(out).unwrap();
+        assert!(done.is_ok(), "{done:?}\n{text}");
+        let left: Vec<_> = fs::read_dir(&bin)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        assert_eq!(left.len(), 2, "{left:?}");
+        assert!(left.contains(&bin.join("plotkeeper-hook.old-42.exe")));
+        assert!(left.iter().any(|path| {
+            path.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("plotkeeper-answer.old-")
+        }));
+        for path in left {
+            assert!(
+                text.lines().any(|line| line.contains("delete")
+                    && line.contains("session ends")
+                    && line.contains(&path.display().to_string())),
+                "{text}"
+            );
+        }
+        assert!(!studio_hook::data_dir(home.path()).join("install").exists());
+        assert!(!text.contains("recorded history"), "{text}");
+    }
+}
