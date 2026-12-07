@@ -514,11 +514,6 @@ pub fn install(
     path: Option<&OsStr>,
     out: &mut dyn Write,
 ) -> Result<(), String> {
-    #[cfg(windows)]
-    if home.starts_with(std::env::temp_dir()) && beside.join("claude.exe.fake.json").is_file() {
-        // Red proof: open only the synthetic settings fixture used with the test-support fake.
-        drop(fs::File::open(home.join(".claude/settings.json")));
-    }
     let failed = wire(home, beside, path, None, cfg!(windows), out)?;
     if failed.is_empty() {
         return Ok(());
