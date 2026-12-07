@@ -24,7 +24,7 @@ pub fn session_pid_alive(pid: u32, _first_seen_ms: u64) -> bool {
 /// The answer hook also checks the server's heartbeat, so it needs only liveness.
 #[cfg(windows)]
 pub fn pid_alive(pid: impl TryInto<u32>) -> bool {
-    !pid.try_into().is_ok_and(|pid| windows_pid_alive(pid, None))
+    pid.try_into().is_ok_and(|pid| windows_pid_alive(pid, None))
 }
 
 /// Whether the same Windows process is running that the hook first saw at `first_seen_ms`.
@@ -79,7 +79,7 @@ fn windows_pid_alive(pid: u32, first_seen_ms: Option<u64>) -> bool {
     // FILETIME counts 100 ns ticks since 1601. Hook timestamps count whole milliseconds since 1970.
     let ticks = u64::from(start.dwHighDateTime) << 32 | u64::from(start.dwLowDateTime);
     let started_ms = (ticks / 10_000).saturating_sub(11_644_473_600_000);
-    started_ms > first_seen_ms
+    started_ms <= first_seen_ms
 }
 
 #[cfg(test)]
