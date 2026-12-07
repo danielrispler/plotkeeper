@@ -33,7 +33,7 @@
       "purpose": "Plain Rust logic that reads the event log's lines in order and knows every session's turns, checks, subagents and whether it needs you.",
       "holds": [
         { "name": "The agent adapters", "text": "Turn each agent's hook line into one neutral event: Claude Code, agy, Codex, Copilot, Cursor, Qwen Code, OpenCode and Cline.", "paths": ["core/src/claude.rs", "core/src/agy.rs", "core/src/codex.rs", "core/src/copilot.rs", "core/src/cursor.rs", "core/src/qwen.rs", "core/src/opencode.rs", "core/src/cline.rs", "core/src/event.rs"] },
-        { "name": "Session state", "text": "The sessions, each one's project and terminal, their turns and subagents, and whether one needs you, from the events one at a time.", "paths": ["core/src/studio.rs", "core/src/studio/take.rs", "core/src/studio/roots.rs", "core/src/studio/replay.rs", "core/src/studio/turn_files.rs", "core/src/studio/tasks.rs", "core/src/studio/selection.rs", "core/src/session.rs", "core/src/terminal.rs", "core/src/output.rs", "core/src/saved.rs"] },
+        { "name": "Session state", "text": "The sessions, each one's project and terminal, their turns and subagents, and whether one needs you, from the events one at a time.", "paths": ["core/src/studio.rs", "core/src/studio/take.rs", "core/src/studio/roots.rs", "core/src/paths.rs", "core/src/studio/replay.rs", "core/src/studio/turn_files.rs", "core/src/studio/tasks.rs", "core/src/studio/selection.rs", "core/src/session.rs", "core/src/terminal.rs", "core/src/output.rs", "core/src/saved.rs"] },
         { "name": "The step ledger", "text": "One row for every tool call of a session, its workers' included, and which of them were checks.", "paths": ["core/src/ledger.rs", "core/src/checks.rs"] },
         { "name": "The transcript reader", "text": "A tolerant reader of a session's transcript, for what the session is doing and why.", "paths": ["core/src/transcript.rs"] }
       ],
@@ -246,6 +246,8 @@
       "text": "The switchboard starts only `open` (`xdg-open` on Linux), Herdr, herdr-core's `hc`, the chosen editor's tool and `ps`, with arguments it builds and never through a shell; its `git` is built by the runner." },
     { "id": "projects-leave-only-by-remove", "on": "server", "backing": "check",
       "text": "A saved project stays after its sessions end or are deleted, and leaves only through Remove project; the start-up tidy only replaces a saved folder inside a git repository by that repository." },
+    { "id": "paths-read-in-one-form", "on": "core", "backing": "check",
+      "text": "A path recorded on macOS or Linux reads exactly as written; a path recorded on Windows reads in one form, `C:/…`, whichever way the agent spelled it, and two spellings of one Windows path compare equal." },
     { "id": "core-reads-only-transcripts", "on": "core", "backing": "trust",
       "text": "The core does no I/O except reading transcripts." },
     { "id": "check-result-is-last-run", "on": "core", "backing": "trust",

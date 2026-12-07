@@ -17,6 +17,7 @@ mod ledger;
 mod notifications;
 mod opencode;
 mod output;
+pub mod paths;
 mod qwen;
 mod saved;
 mod session;

@@ -1320,3 +1320,97 @@ fn a_cursor_turns_delete_keeps_its_file_from_another_sessions_edit() {
         [("src/a.rs".to_string(), Some("cursor".to_string()))]
     );
 }
+
+#[test]
+fn overlapping_sessions_in_one_project_each_keep_the_file_their_agent_edited() {
+    for (cwd, git_root, start, end, tool, edits, project) in [
+        (
+            ROOT,
+            ROOT,
+            ROOT,
+            ROOT,
+            "Edit",
+            ["/w/repo/src/a.rs", "/w/repo/src/b.rs"],
+            ROOT,
+        ),
+        (
+            r"c:\repo\src",
+            r"\\?\C:\Repo",
+            r"c:\Repo",
+            "/c/Repo",
+            "Edit",
+            [r"C:\REPO\SRC\a.rs", "/c/Repo/Src/b.rs"],
+            "C:/Repo",
+        ),
+        (
+            "C:/My Repo",
+            "C:/My Repo",
+            "C:/My Repo",
+            "C:/My Repo",
+            "Bash",
+            [r"C:\MY REPO\SRC\a.rs", "/c/My Repo/Src/b.rs"],
+            "C:/My Repo",
+        ),
+        (
+            r"\\host\repo",
+            "//host/repo",
+            "//host/repo",
+            "//host/repo",
+            "Bash",
+            [r"\\host\repo\src\a.rs", "//host/repo/src/b.rs"],
+            "//host/repo",
+        ),
+    ] {
+        let mut studio = Studio::with_roots(move |_| Some(git_root.into()));
+        for (i, session) in ["one", "two"].into_iter().enumerate() {
+            let event = |name, ms, extra| {
+                let mut base = common::base(session, name, cwd, AT + ms);
+                base["prompt_id"] = "p1".into();
+                common::with(base, extra)
+            };
+            studio.replay(&event(
+                "UserPromptSubmit",
+                0,
+                json!({"prompt":"go", "studio_turn_start":{start:"s"}}),
+            ));
+            let input = if tool == "Bash" {
+                json!({"command":format!("touch \"{}\"", edits[i])})
+            } else {
+                json!({"file_path":edits[i]})
+            };
+            studio.replay(&event(
+                "PostToolUse",
+                1000,
+                json!({"tool_name":tool, "tool_use_id":"edit",
+                "tool_input":input, "tool_response":{}}),
+            ));
+            studio.replay(&event("Stop", 2000, json!({"studio_turn_end":{end:"e"}})));
+        }
+        let asks = ask(&mut studio, AT + 20_000);
+        assert_eq!(asks.len(), 2, "{cwd}");
+        for request in asks {
+            let session = &request.session_id;
+            assert_eq!(studio.session(session).unwrap().project, project);
+            assert_eq!(request.trees.len(), 1);
+            assert_eq!(request.trees[0].root, project);
+            assert_eq!(request.trees[0].end.as_deref(), Some("e"));
+            let diff = diffs(&request, &[(project, "src/a.rs"), (project, "src/b.rs")]);
+            studio.set_turn_files(&request, Some(diff));
+            let files = &studio.session(session).unwrap().turns[0]
+                .files
+                .as_ref()
+                .unwrap()
+                .files;
+            let expected = if session == "one" {
+                "src/a.rs"
+            } else {
+                "src/b.rs"
+            };
+            assert_eq!(
+                files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(),
+                [expected]
+            );
+            assert!(files[0].agent.is_some());
+        }
+    }
+}

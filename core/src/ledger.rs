@@ -5,6 +5,7 @@
 //! same on a large log as on a small one.
 
 use crate::event::{Event, Tool, ToolKind};
+use crate::paths;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -47,8 +48,13 @@ pub enum Outcome {
 /// The file an edit `tool` of `event` works on when its input names it under no key of its own, as a
 /// Codex `apply_patch` does in its patch (#426): from the folder the call ran in.
 fn file_of(event: &Event, tool: &Tool) -> Option<String> {
-    let path = std::path::Path::new(&event.cwd).join(tool.path.as_deref()?);
-    Some(path.to_string_lossy().into_owned())
+    let path = tool.path.as_deref()?;
+    if paths::absolute(path) || event.cwd.is_empty() {
+        return Some(path.into());
+    }
+    let separator = if event.cwd.ends_with('/') { "" } else { "/" };
+    let joined = format!("{}{separator}{path}", event.cwd);
+    Some(paths::read(&joined, false).into_owned())
 }
 
 /// One tool call of a session.
@@ -62,6 +68,9 @@ pub struct Row {
     /// The file it works on, as its input names it.
     pub file: Option<String>,
     pub command: Option<String>,
+    /// Interpret Git Bash drive mounts in the command using this line's own cwd.
+    #[serde(skip_serializing_if = "crate::saved::unsaved", default)]
+    pub(crate) windows_line: bool,
     pub pattern: Option<String>,
     /// The turn it is in (`Session::turns`): for a subagent's call, the turn that spawned it.
     pub turn: Option<usize>,
@@ -114,7 +123,7 @@ impl Row {
     /// it at its start and no longer at its end.
     fn take_roots(&mut self, roots: Vec<String>) {
         for root in roots {
-            if !self.roots.contains(&root) {
+            if !self.roots.iter().any(|r| paths::same(r, &root)) {
                 self.roots.push(root);
             }
         }
@@ -223,7 +232,7 @@ impl Ledger {
     pub fn file<'a>(&'a self, path: &'a str) -> impl Iterator<Item = &'a Row> {
         self.rows
             .iter()
-            .filter(move |r| r.file.as_deref() == Some(path))
+            .filter(move |r| r.file.as_deref().is_some_and(|f| paths::same(f, path)))
     }
 
     /// The row of call `call` of `agent`.
@@ -252,9 +261,11 @@ impl Ledger {
                     kind: tool.kind.clone(),
                     file: ["file_path", "notebook_path", "path"]
                         .iter()
-                        .find_map(|k| text(k))
+                        .find_map(|k| input[k].as_str())
+                        .map(|p| paths::read(p, paths::drive(&event.cwd)).into_owned())
                         .or_else(|| file_of(event, tool)),
                     command: tool.command.clone(),
+                    windows_line: paths::drive(&event.cwd),
                     pattern: text("pattern"),
                     turn,
                     prompt_id: event.prompt_id.clone(),

@@ -12,6 +12,8 @@ plotkeeper keeps its data in one folder, the data folder: `~/Library/Application
 - `studio_event`: the event its hook entry named (`--event preToolUse`), for a payload that names none: Copilot's camelCase payloads (#361);
 - `studio_received_ms`: when the hook received the event, in Unix milliseconds.
 
+The log keeps paths as the agent spelled them. During replay the core reads Windows drive paths in one form (`C:/Repo/file`) and UNC shares as `//server/share`. Git Bash’s `/c/Repo/file` reads as `C:/Repo/file` only when that line’s own `cwd` is a drive-letter path. POSIX paths keep their spelling. Drive-letter comparisons ignore ASCII case, so git’s root and the agent’s folder can identify the same project. Permission answers still match the original tool input (#947).
+
 Lines from before #725 may also carry `studio_terminal_id`, the studio terminal a session ran in; the log is not rewritten, and a replay ignores the field.
 
 The app appends lines of its own, named `Studio…`, such as `StudioRename`. A `StudioInterrupted` line ends a turn Daniel interrupted, by its `prompt_id`, with that turn's end trees: the hook writes it for a Codex `Interrupt`, and older logs hold the app's for Claude Code. A `StudioRound` line says a planning or triage turn's round holds questions (spec #967): its turn's id as `studio_turn` and how many questions as `studio_questions`. It is written once the round is extracted with at least one question, so a replay finds it; the core reads it and changes nothing of the session yet.

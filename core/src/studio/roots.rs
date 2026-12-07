@@ -1,6 +1,7 @@
 //! Each folder's worktree root, which events touch, and the fingerprints taken of them.
 
 use super::*;
+use crate::paths;
 
 type FindRoot = dyn Fn(&str) -> Option<String> + Send;
 
@@ -22,7 +23,10 @@ impl Roots {
             return root.clone();
         }
         let found = self.find.as_ref().and_then(|find| find(folder));
-        let root = found.unwrap_or_else(|| folder.into());
+        let root = found.map_or_else(
+            || folder.into(),
+            |r| paths::read(&r, paths::drive(folder)).into_owned(),
+        );
         known.insert(folder.into(), root.clone());
         root
     }
@@ -31,7 +35,7 @@ impl Roots {
     /// it, a path as its tool does: one through a symlink (`/tmp` for `/private/tmp`) is inside the
     /// root whose top folder holds it, the shortest of its folders that has `root` as its root.
     pub(crate) fn inside<'a>(&self, root: &str, path: &'a str) -> Option<&'a str> {
-        let direct = path.strip_prefix(root).and_then(|p| p.strip_prefix('/'));
+        let direct = paths::inside(path, root);
         if direct.is_some() || root.is_empty() {
             return direct;
         }
@@ -39,9 +43,9 @@ impl Roots {
         folders.reverse();
         let top = folders.into_iter().skip(1).find_map(|f| {
             let f = f.to_str()?;
-            (self.of(f) == root).then_some(f)
+            paths::same(&self.of(f), root).then_some(f)
         })?;
-        path.strip_prefix(top)?.strip_prefix('/')
+        paths::inside(path, top)
     }
 }
 
@@ -68,7 +72,16 @@ impl Studio {
     /// Takes the roots a launch before found, so their folders need no lookup: on the real log the
     /// lookups were most of the replay's time (danielrispler/plotkeeper#132).
     pub fn know_roots(&mut self, roots: HashMap<String, String>) {
-        self.roots.known.borrow_mut().extend(roots);
+        self.roots
+            .known
+            .borrow_mut()
+            .extend(roots.into_iter().map(|(folder, root)| {
+                let windows_line = paths::drive(&folder);
+                (
+                    paths::read(&folder, false).into_owned(),
+                    paths::read(&root, windows_line).into_owned(),
+                )
+            }));
     }
 
     /// The worktree roots that `event` of a session's own agent touches (danielrispler/Falinks#434, decision 9): its
@@ -90,10 +103,10 @@ impl Studio {
     /// and those the hook found a command touched (danielrispler/plotkeeper#203).
     pub(super) fn named_roots(&self, event: &Event) -> Vec<String> {
         let path = event.tool().and_then(|t| t.path.as_deref());
-        let path = path.filter(|p| p.starts_with('/'));
+        let path = path.filter(|p| paths::absolute(p));
         let folder = path.and_then(|p| std::path::Path::new(p).parent()?.to_str());
         // With no lookup, a path under the event's folder is in its worktree.
-        let below = |f: &&str| f.starts_with(&format!("{}/", event.cwd));
+        let below = |f: &&str| paths::inside(f, &event.cwd).is_some();
         let folder = folder.filter(|f| self.roots.find.is_some() || !below(f));
         let mut roots: Vec<String> = Vec::new();
         let listed = event.studio_touched_roots.iter().flatten();
@@ -101,7 +114,7 @@ impl Studio {
         // The hook's list holds roots already, so they need no lookup.
         let found = folders.map(|f| self.roots.of(f));
         for root in found.chain(listed.cloned()) {
-            if !root.is_empty() && !roots.contains(&root) {
+            if !root.is_empty() && !roots.iter().any(|r| paths::same(r, &root)) {
                 roots.push(root);
             }
         }
@@ -137,7 +150,8 @@ impl Studio {
         }
         let fresh = !self.sessions.contains_key(&event.session_id);
         if fresh && event.is_start_from(Start::Clear) {
-            let cleared = (self.sessions.values()).filter(|s| s.clearing && s.cwd == event.cwd);
+            let cleared =
+                (self.sessions.values()).filter(|s| s.clearing && paths::same(&s.cwd, &event.cwd));
             if let Some(s) = cleared.max_by_key(|s| s.agent.last_event_at) {
                 return s.agent.id.clone();
             }
@@ -161,7 +175,7 @@ impl Studio {
             let key = &session.agent.id;
             if agent.owner == *key && !session.in_turn() {
                 let folder = agent.root.clone();
-                let seen = |l: &Fingerprint| l.key == *key && l.folder == folder;
+                let seen = |l: &Fingerprint| l.key == *key && paths::same(&l.folder, &folder);
                 if !looks.iter().any(seen) {
                     let purpose = Purpose::Card;
                     looks.push(Fingerprint {

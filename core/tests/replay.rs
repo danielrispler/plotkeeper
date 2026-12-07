@@ -18,10 +18,25 @@ const PROBE: &str = "7f3c2a9e-4b1d-4c8e-9a2f-1d6b5e8c0a31";
 
 #[test]
 fn a_permission_prompt_keeps_the_step_it_asks_about() {
-    let studio = replay(include_str!("fixtures/permission-write.jsonl"));
-
-    let probe = studio.session(PROBE).expect("the session");
-    assert_eq!(probe.agent.last_step, step("Write", Some("probe.txt")));
+    let log = include_str!("fixtures/permission-write.jsonl");
+    for (cwd, raw_file) in [
+        (
+            "/Users/danielrispler/work/Falinks",
+            "/Users/danielrispler/work/Falinks/probe.txt",
+        ),
+        (r"c:\Repo", r"C:\REPO\probe.txt"),
+    ] {
+        let studio = Studio::replayed(log.lines().map(|line| {
+            let mut event: serde_json::Value = serde_json::from_str(line).unwrap();
+            event["cwd"] = cwd.into();
+            if event["tool_input"]["file_path"].is_string() {
+                event["tool_input"]["file_path"] = raw_file.into();
+            }
+            event.to_string()
+        }));
+        let probe = studio.session(PROBE).expect("the session");
+        assert_eq!(probe.agent.last_step, step("Write", Some("probe.txt")));
+    }
 }
 
 /// Before danielrispler/Falinks#371 the pane followed the session prompted last (danielrispler/Falinks#328, user story 33). Now only Daniel's
@@ -154,4 +169,9 @@ fn known_roots_need_no_lookup_and_replay_the_same() {
     assert!(first_asked.load(Ordering::Relaxed) > 0);
     assert_eq!(asked.load(Ordering::Relaxed), 0);
     assert_eq!(second.sessions(), first.sessions());
+
+    second.know_roots([(r"c:\Repo\src".into(), r"\\?\C:\Repo".into())].into());
+    second.replay(&crate::common::base("win", "SessionStart", "C:/Repo/src", 1).to_string());
+    assert_eq!(second.session("win").unwrap().project, "C:/Repo");
+    assert_eq!(asked.load(Ordering::Relaxed), 0);
 }

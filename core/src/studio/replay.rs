@@ -1,6 +1,48 @@
 //! Taking one event log line: live, with its fingerprints' changes, or replayed at start.
 
 use super::*;
+use crate::paths;
+
+/// Both live fingerprint lookups and replay see the same path spelling. Tool input stays
+/// exactly as logged for the permission hook's whole-input match.
+fn read_paths(mut event: Event) -> Event {
+    let windows_line = paths::drive(&event.cwd);
+    let read = |path: &mut String| {
+        let form = paths::read(path, windows_line);
+        if form.as_ref() != path {
+            *path = form.into_owned();
+        }
+    };
+    read(&mut event.cwd);
+    event
+        .studio_touched_roots
+        .iter_mut()
+        .flatten()
+        .for_each(read);
+    for trees in [&mut event.studio_turn_start, &mut event.studio_turn_end] {
+        *trees = std::mem::take(trees)
+            .into_iter()
+            .map(|(mut root, tree)| {
+                read(&mut root);
+                (root, tree)
+            })
+            .collect();
+    }
+    for happened in &mut event.happened {
+        match happened {
+            Happened::ToolStart { tool, .. }
+            | Happened::ToolEnd { tool, .. }
+            | Happened::Answered { tool, .. }
+            | Happened::PermissionAsked { tool } => {
+                if let Some(path) = &mut tool.path {
+                    read(path);
+                }
+            }
+            _ => {}
+        }
+    }
+    event
+}
 
 impl Studio {
     /// Takes one live event log line that the shell took no fingerprint for, and returns what the
@@ -49,7 +91,7 @@ impl Studio {
     /// Codex's, Qwen Code's, or none and drift for an agent plotkeeper cannot read or a line its agent's parser
     /// cannot read. A line that names none is Claude's by its shape, or else agy's.
     pub(super) fn events(&mut self, line: &str) -> Vec<Event> {
-        match claude::parse(line) {
+        let events = match claude::parse(line) {
             Ok(event) => vec![event],
             Err(_) => match Named::of(line) {
                 Named::Agy => self.agy.events(line).unwrap_or_default(),
@@ -65,7 +107,8 @@ impl Studio {
                     Vec::new()
                 }
             },
-        }
+        };
+        events.into_iter().map(read_paths).collect()
     }
 
     /// The main event `line` would give, with agy's state left as it is.
@@ -78,6 +121,7 @@ impl Studio {
                 Named::Other(_) => None,
             },
         }
+        .map(read_paths)
     }
 
     /// Sets session `id`'s estimate from the start of its phase, from the sessions of its kind that
