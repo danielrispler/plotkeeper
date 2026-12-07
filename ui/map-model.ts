@@ -28,8 +28,9 @@ export type MapDoc = { ok: true; parts: Part[]; actors: Actor[]; links: MapLink[
 /** The sizes the stylesheet draws, `--plate-w` and the rest of tokens.css; a test holds them equal. */
 export const plateSize: Size = { w: 264, h: 76 };
 export const actorSize: Size = { w: 120, h: 28 };
-/** The size drawn for `id`: an actor's, else a plate's. */
-export const sizeOf = (doc: { actors: { id: string }[] }, id: string): Size => (doc.actors.some((actor) => actor.id === id) ? actorSize : plateSize);
+export type Sizes = Readonly<Record<string, Size>>;
+/** Each item's dimensions in world units. Parts and closed zones use the default plate unless given a size. */
+export const sizeOf = (sizes: Sizes, id: string): Size => own(sizes, id) ?? plateSize;
 /** How far the pointer moves before a press on a plate becomes a drag, so a click never nudges it. */
 export const dragThreshold = 6;
 /**
@@ -120,7 +121,7 @@ export function autoPlace(items: { id: string; zone?: string }[], links: { from:
   // Read by own key only, and `all` has no prototype, so an item id such as `constructor` or `__proto__` is placed like any other.
   const all: Record<string, Point> = Object.assign(Object.create(null), placed);
   const added: Record<string, Point> = {};
-  const box = (id: string) => own(sizes, id) ?? plateSize;
+  const box = (id: string) => sizeOf(sizes, id);
   let waiting = items.filter((item) => !Object.hasOwn(placed, item.id));
   const neighbours = (id: string) => links.flatMap((link) => (link.from === id ? [link.to] : link.to === id ? [link.from] : [])).filter((other) => other in all);
   const mean = (points: Point[]): Point => ({ x: points.reduce((s, p) => s + p.x, 0) / points.length, y: points.reduce((s, p) => s + p.y, 0) / points.length });
@@ -133,7 +134,6 @@ export function autoPlace(items: { id: string; zone?: string }[], links: { from:
     const where = anchors.length ? mean(anchors) : Object.keys(all).length ? mean(Object.values(all)) : start;
     const size = box(item.id);
     const free = (at: Point) =>
-      at.x >= size.w / 2 && at.y >= size.h / 2 &&
       Object.entries(all).every(([id, other]) => Math.abs(other.x - at.x) >= (box(id).w + size.w) / 2 + gap || Math.abs(other.y - at.y) >= (box(id).h + size.h) / 2 + gap);
     let spot: Point | null = null;
     for (let ring = 0; spot === null; ring++) {
@@ -159,22 +159,24 @@ const zoneSpacing = { across: 32, down: 40, pad: 28, head: 48 };
  * A zone's parts on its grid, before any is moved inside it: each part's centre relative to the open frame's corner, as many columns as
  * the square root of the count, two at least, in the order given.
  */
-export function zoneGrid(parts: string[]): Record<string, Point> {
+export function zoneGrid(parts: string[], sizes: Sizes = {}): Record<string, Point> {
   const columns = Math.max(2, Math.ceil(Math.sqrt(parts.length)));
   const { across, down, pad, head } = zoneSpacing;
+  const w = Math.max(plateSize.w, ...parts.map((id) => sizeOf(sizes, id).w));
+  const h = Math.max(plateSize.h, ...parts.map((id) => sizeOf(sizes, id).h));
   return Object.fromEntries(parts.map((id, i) => [id, {
-    x: pad + (i % columns) * (plateSize.w + across) + plateSize.w / 2,
-    y: head + Math.floor(i / columns) * (plateSize.h + down) + plateSize.h / 2,
+    x: pad + (i % columns) * (w + across) + w / 2,
+    y: head + Math.floor(i / columns) * (h + down) + h / 2,
   }]));
 }
 
 /** The size of a zone's open frame, from its parts' centres in it (`zoneGrid`): reaching its farthest part, then its padding. */
-export function frameSize(inside: Record<string, Point>): Size {
+export function frameSize(inside: Record<string, Point>, sizes: Sizes = {}): Size {
   const { pad, head } = zoneSpacing;
-  const spots = Object.values(inside);
+  const spots = Object.entries(inside);
   return {
-    w: Math.max(pad + plateSize.w, ...spots.map((at) => at.x + plateSize.w / 2)) + pad,
-    h: Math.max(head + plateSize.h, ...spots.map((at) => at.y + plateSize.h / 2)) + pad,
+    w: Math.max(pad + plateSize.w, ...spots.map(([id, at]) => at.x + sizeOf(sizes, id).w / 2)) + pad,
+    h: Math.max(head + plateSize.h, ...spots.map(([id, at]) => at.y + sizeOf(sizes, id).h / 2)) + pad,
   };
 }
 
@@ -182,17 +184,19 @@ export function frameSize(inside: Record<string, Point>): Size {
  * Each part's spot inside its zone's open frame (spec #834, "Positions"), relative to the frame's corner: the spot `kept` for it, else the
  * first slot of the zone's grid (`zoneGrid`) that no spot already taken overlaps, in the order given; `added` holds the spots placed here.
  */
-export function insideSpots(parts: string[], kept: Record<string, Point> = {}): { at: Record<string, Point>; added: Record<string, Point> } {
+export function insideSpots(parts: string[], kept: Record<string, Point> = {}, sizes: Sizes = {}): { at: Record<string, Point>; added: Record<string, Point> } {
   const at: Record<string, Point> = Object.fromEntries(parts.flatMap((id) => {
     const spot = own(kept, id);
     return spot ? [[id, spot]] : [];
   }));
   const added: Record<string, Point> = {};
-  const slots = Object.values(zoneGrid(parts.map((_, i) => String(i))));
+  const grid = zoneGrid(parts, sizes);
+  const slots = parts.flatMap((id) => grid[id] ?? []);
   for (const id of parts.filter((part) => !Object.hasOwn(at, part))) {
-    const free = (slot: Point) => Object.values(at).every((other) => Math.abs(other.x - slot.x) >= plateSize.w || Math.abs(other.y - slot.y) >= plateSize.h);
-    // Never every slot taken: a zone has as many slots as parts, and a part kept off the grid frees one.
-    const slot = slots.find(free) ?? { x: zoneSpacing.pad + plateSize.w / 2, y: Math.max(...Object.values(at).map((other) => other.y)) + plateSize.h + zoneSpacing.down };
+    const size = sizeOf(sizes, id);
+    const occupied = Object.entries(at);
+    const free = (slot: Point) => occupied.every(([other, p]) => Math.abs(p.x - slot.x) >= (size.w + sizeOf(sizes, other).w) / 2 || Math.abs(p.y - slot.y) >= (size.h + sizeOf(sizes, other).h) / 2);
+    const slot = slots.find(free) ?? { x: zoneSpacing.pad + size.w / 2, y: Math.max(...occupied.map(([other, p]) => p.y + sizeOf(sizes, other).h / 2)) + zoneSpacing.down + size.h / 2 };
     put(at, id, slot);
     put(added, id, slot);
   }
@@ -200,14 +204,14 @@ export function insideSpots(parts: string[], kept: Record<string, Point> = {}): 
 }
 
 // The top left corner of a zone's open frame, centred on the zone's `spot` and sized by its parts' spots `inside`.
-function frameCorner(spot: Point, inside: Record<string, Point>): Point {
-  const size = frameSize(inside);
+function frameCorner(spot: Point, inside: Record<string, Point>, sizes: Sizes): Point {
+  const size = frameSize(inside, sizes);
   return { x: spot.x - size.w / 2, y: spot.y - size.h / 2 };
 }
 
 /** An open zone's parts in the world: its frame is centred on the zone's `spot`, and each part sits at the frame's corner plus its spot `inside`. */
-export function openSpots(spot: Point, inside: Record<string, Point>): Record<string, Point> {
-  const corner = frameCorner(spot, inside);
+export function openSpots(spot: Point, inside: Record<string, Point>, sizes: Sizes = {}): Record<string, Point> {
+  const corner = frameCorner(spot, inside, sizes);
   return Object.fromEntries(Object.entries(inside).map(([id, at]) => [id, { x: corner.x + at.x, y: corner.y + at.y }]));
 }
 
@@ -215,10 +219,10 @@ export function openSpots(spot: Point, inside: Record<string, Point>): Record<st
  * Each of `zones` that has a spot in `at` opened there: its parts, from `inside`, set at their spots in its frame, each its own key, so a
  * part id such as `__proto__` never sets `at`'s prototype (#917).
  */
-export function openAt(at: Record<string, Point>, zones: Iterable<string>, inside: Record<string, Record<string, Point>>) {
+export function openAt(at: Record<string, Point>, zones: Iterable<string>, inside: Record<string, Record<string, Point>>, sizes: Sizes = {}) {
   for (const zone of zones) {
     const spot = own(at, zone);
-    if (spot) putAll(at, openSpots(spot, own(inside, zone) ?? {}));
+    if (spot) putAll(at, openSpots(spot, own(inside, zone) ?? {}, sizes));
   }
 }
 
@@ -227,12 +231,36 @@ export function openAt(at: Record<string, Point>, zones: Iterable<string>, insid
  * frame's left and top, so it never leaves the zone, and past the right or bottom edge the frame grows. The frame's corner stays still,
  * so the zone's `spot`, its centre, moves by half the growth.
  */
-export function arrangeInside(spot: Point, inside: Record<string, Point>, part: string, to: Point): { spot: Point; inside: Record<string, Point> } {
+export function arrangeInside(spot: Point, inside: Record<string, Point>, part: string, to: Point, sizes: Sizes = {}, selected: readonly string[] = [part]): { spot: Point; inside: Record<string, Point> } {
   const { pad, head } = zoneSpacing;
-  const corner = frameCorner(spot, inside);
-  const moved = { ...inside, [part]: { x: Math.max(pad + plateSize.w / 2, to.x - corner.x), y: Math.max(head + plateSize.h / 2, to.y - corner.y) } };
-  const grown = frameSize(moved);
+  const corner = frameCorner(spot, inside, sizes);
+  const origin = own(inside, part);
+  if (!origin) return { spot, inside };
+  const parts = selected.flatMap((id) => {
+    const at = own(inside, id);
+    return at ? [{ id, at }] : [];
+  });
+  let dx = to.x - corner.x - origin.x, dy = to.y - corner.y - origin.y;
+  for (const { id, at } of parts) {
+    const size = sizeOf(sizes, id);
+    dx = Math.max(dx, pad + size.w / 2 - at.x);
+    dy = Math.max(dy, head + size.h / 2 - at.y);
+  }
+  const moved = { ...inside };
+  for (const { id, at } of parts) put(moved, id, { x: at.x + dx, y: at.y + dy });
+  const grown = frameSize(moved, sizes);
   return { spot: { x: corner.x + grown.w / 2, y: corner.y + grown.h / 2 }, inside: moved };
+}
+
+/** Rebase the frame around a resized child while preserving every child's world centre. */
+export function resizeInside(spot: Point, inside: Record<string, Point>, before: Sizes, after: Sizes) {
+  const corner = frameCorner(spot, inside, before);
+  const spots = Object.entries(inside);
+  const dx = Math.max(0, ...spots.map(([id, at]) => zoneSpacing.pad + sizeOf(after, id).w / 2 - at.x));
+  const dy = Math.max(0, ...spots.map(([id, at]) => zoneSpacing.head + sizeOf(after, id).h / 2 - at.y));
+  const rebased = Object.fromEntries(spots.map(([id, at]) => [id, { x: at.x + dx, y: at.y + dy }]));
+  const size = frameSize(rebased, after);
+  return { spot: { x: corner.x - dx + size.w / 2, y: corner.y - dy + size.h / 2 }, inside: rebased };
 }
 
 /** A box by its centre and its size. */
@@ -241,11 +269,11 @@ export type Box = Point & Size;
  * The moves an opening or a fold plays (spec #834, "Animation"), each a drawn node's box flown from and to: opening flies the frame and each
  * part out of the closed plate's box; folding flies the plate in from the frame's.
  */
-export function flights(zone: string, spot: Point, inside: Record<string, Point>, opening: boolean): { id: string; from: Box; to: Box }[] {
-  const plate = { ...spot, ...plateSize };
-  const frame = { ...spot, ...frameSize(inside) };
+export function flights(zone: string, spot: Point, inside: Record<string, Point>, opening: boolean, sizes: Sizes = {}): { id: string; from: Box; to: Box }[] {
+  const plate = { ...spot, ...sizeOf(sizes, zone) };
+  const frame = { ...spot, ...frameSize(inside, sizes) };
   if (!opening) return [{ id: zone, from: frame, to: plate }];
-  return [{ id: zone, from: plate, to: frame }, ...Object.entries(openSpots(spot, inside)).map(([id, at]) => ({ id, from: plate, to: { ...at, ...plateSize } }))];
+  return [{ id: zone, from: plate, to: frame }, ...Object.entries(openSpots(spot, inside, sizes)).map(([id, at]) => ({ id, from: plate, to: { ...at, ...sizeOf(sizes, id) } }))];
 }
 
 /**
@@ -725,12 +753,12 @@ export function pressHeader(page: PageView, pressed: string, projectOf: (session
  * The parts' tab order (#460): top to bottom, then left to right. A plate within half a plate's height of a row's first (highest) plate
  * reads on that row, so one dragged a little out of line keeps its place.
  */
-export function readingOrder(positions: Record<string, Point>): string[] {
+export function readingOrder(positions: Record<string, Point>, sizes: Sizes = {}): string[] {
   const rows: [string, Point][][] = [];
   for (const entry of Object.entries(positions).sort(([, a], [, b]) => a.y - b.y || a.x - b.x)) {
     const row = rows.at(-1);
     const first = row?.[0];
-    if (row && first && entry[1].y - first[1].y < plateSize.h / 2) row.push(entry);
+    if (row && first && entry[1].y - first[1].y < sizeOf(sizes, first[0]).h / 2) row.push(entry);
     else rows.push([entry]);
   }
   return rows.flatMap((row) => row.sort(([, a], [, b]) => a.x - b.x).map(([id]) => id));
@@ -748,6 +776,93 @@ export function markPoints(a: Point, b: Point, count: number): Point[] {
   });
 }
 
+// Each zoned part's zone, read by own key only: `of` has no prototype, so a part id such as `constructor` is never taken for a zoned part (#917).
+const zonedParts = (zones: { id: string; parts: string[] }[]): Record<string, string> =>
+  Object.assign(Object.create(null), Object.fromEntries(zones.flatMap((zone) => zone.parts.map((part) => [part, zone.id]))));
+
+/** Each item's box among the top level: a zone reserves the larger of its closed plate and its open frame. */
+function reservedSizes(zones: { id: string; parts: string[]; inside?: Record<string, Point> }[], sizes: Sizes): Record<string, Size> {
+  const of = zonedParts(zones);
+  const reserved = { ...sizes };
+  for (const zone of zones) {
+    const closed = sizeOf(sizes, zone.id);
+    const frame = frameSize(zone.inside ?? zoneGrid(Object.keys(of).filter((part) => of[part] === zone.id), sizes), sizes);
+    put(reserved, zone.id, { w: Math.max(closed.w, frame.w), h: Math.max(closed.h, frame.h) });
+  }
+  return reserved;
+}
+
+/** How many pairs of straight links between the `at` centres cross; links that share an end never count. */
+export function crossings(at: Record<string, Point>, links: { from: string; to: string }[]): number {
+  const side = (a: Point, b: Point, c: Point) => Math.sign((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x));
+  const lines = links.flatMap(({ from, to }) => {
+    const a = own(at, from), b = own(at, to);
+    return a && b && from !== to ? [{ from, to, a, b }] : [];
+  });
+  let count = 0;
+  for (const [i, one] of lines.entries()) {
+    for (const two of lines.slice(i + 1)) {
+      if ([two.from, two.to].some((end) => end === one.from || end === one.to)) continue;
+      if (side(one.a, one.b, two.a) * side(one.a, one.b, two.b) < 0 && side(two.a, two.b, one.a) * side(two.a, two.b, one.b) < 0) count++;
+    }
+  }
+  return count;
+}
+
+/**
+ * Arrange (spec #1117, ticket #1122): the whole top level placed afresh, with fewer crossings and compact. `autoPlace` runs over a few
+ * orders of the items; the order with the fewest crossings, then the shortest links, is kept, and then two items trade places while that
+ * removes a crossing or shortens the links and keeps every item clear of the others by `gap`. Pure: the same map gives the same places.
+ */
+export function arrangement(
+  items: { id: string; zone?: string }[],
+  links: { from: string; to: string }[],
+  zones: { id: string; parts: string[]; inside?: Record<string, Point> }[] = [],
+  sizes: Sizes = {},
+): { at: Record<string, Point>; save: Record<string, Point> } {
+  const of = zonedParts(zones);
+  const reserved = reservedSizes(zones, sizes);
+  const rolled = links.map((link) => ({ from: of[link.from] ?? link.from, to: of[link.to] ?? link.to })).filter((link) => link.from !== link.to);
+  const degree = (id: string) => rolled.filter((link) => link.from === id || link.to === id).length;
+  const length = (at: Record<string, Point>) => rolled.reduce((sum, { from, to }) => {
+    const a = own(at, from), b = own(at, to);
+    return a && b ? sum + Math.hypot(a.x - b.x, a.y - b.y) : sum;
+  }, 0);
+  type Score = { crossed: number; long: number };
+  const score = (at: Record<string, Point>): Score => ({ crossed: crossings(at, rolled), long: length(at) });
+  const better = (a: Score, b: Score) => a.crossed < b.crossed || (a.crossed === b.crossed && a.long < b.long - 0.5);
+  const byDegree = <T extends { id: string }>(list: T[]) => [...list].sort((a, b) => degree(b.id) - degree(a.id));
+  const orders = [[items, zones], [[...items].reverse(), [...zones].reverse()], [byDegree(items), byDegree(zones)]] as const;
+  let best: Record<string, Point> = {}, bestScore: Score = { crossed: Infinity, long: Infinity };
+  for (const [order, zoneOrder] of orders) {
+    const { save } = placement(order, links, {}, [], zoneOrder, sizes);
+    const candidate = score(save);
+    if (better(candidate, bestScore)) [best, bestScore] = [save, candidate];
+  }
+  const ids = Object.keys(best);
+  const clear = (at: Record<string, Point>, id: string) => ids.every((other) => {
+    if (other === id) return true;
+    const a = own(at, id), b = own(at, other), s = sizeOf(reserved, id), t = sizeOf(reserved, other);
+    return !a || !b || Math.abs(a.x - b.x) >= (s.w + t.w) / 2 + gap || Math.abs(a.y - b.y) >= (s.h + t.h) / 2 + gap;
+  });
+  for (let pass = 0, improved = true; improved && pass < 4; pass++) {
+    improved = false;
+    for (const [i, one] of ids.entries()) {
+      for (const two of ids.slice(i + 1)) {
+        const traded = { ...best };
+        const [p, q] = [own(best, one), own(best, two)];
+        if (!p || !q) continue;
+        put(traded, one, q);
+        put(traded, two, p);
+        if (!clear(traded, one) || !clear(traded, two)) continue;
+        const candidate = score(traded);
+        if (better(candidate, bestScore)) [best, bestScore, improved] = [traded, candidate, true];
+      }
+    }
+  }
+  return { at: placement(items, links, best, [], zones, sizes).at, save: best };
+}
+
 /**
  * Where each item is drawn (#640): its saved spot, else one placed once by `autoPlace`, saved (`save`) so it never moves on its own. The
  * `unsaved` ids are placed but never saved: a Map diff's ghosts, and every item of a past commit's map. `zones` are the map's zones, each
@@ -759,13 +874,14 @@ export function placement(
   saved: Record<string, Point>,
   unsaved: string[],
   zones: { id: string; parts: string[]; inside?: Record<string, Point> }[] = [],
+  sizes: Sizes = {},
 ): { at: Record<string, Point>; save: Record<string, Point> } {
   // A zone (spec #834, "Positions") is a top-level item in its parts' place, reserving its open frame. One with no spot of its own starts
   // at the centre of its parts' saved spots; a part's old world spot is never an obstacle, nor placed or saved here.
   // Read by own key only, and `of` has no prototype, so a part id such as `constructor` is never taken for a zoned part (#917).
-  const of: Record<string, string> = Object.assign(Object.create(null), Object.fromEntries(zones.flatMap((zone) => zone.parts.map((part) => [part, zone.id]))));
+  const of = zonedParts(zones);
   const partsOf = (zone: string) => Object.keys(of).filter((part) => of[part] === zone);
-  const sizes = Object.fromEntries(zones.map((zone) => [zone.id, frameSize(zone.inside ?? zoneGrid(partsOf(zone.id)))]));
+  const reserved = reservedSizes(zones, sizes);
   const kept = Object.fromEntries(Object.entries(saved).filter(([id]) => !(id in of)));
   const centred = Object.fromEntries(zones.flatMap((zone) => {
     const spots = partsOf(zone.id).flatMap((part) => own(saved, part) ?? []);
@@ -774,7 +890,7 @@ export function placement(
   }));
   const top = [...items.filter((item) => !(item.id in of)), ...zones.map((zone) => ({ id: zone.id }))];
   const rolled = links.map((link) => ({ from: of[link.from] ?? link.from, to: of[link.to] ?? link.to }));
-  const added = { ...centred, ...autoPlace(top, rolled, { ...kept, ...centred }, sizes) };
+  const added = { ...centred, ...autoPlace(top, rolled, { ...kept, ...centred }, reserved) };
   const save = Object.fromEntries(Object.entries(added).filter(([id]) => !unsaved.includes(id)));
   const at: Record<string, Point> = { ...kept, ...added };
   // A part in a closed zone is drawn as its zone.

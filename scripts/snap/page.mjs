@@ -11,30 +11,52 @@ import { hoverAudit } from "./hover.mjs";
 
 export const stubSource = (fixture, { frames = false } = {}) => `(() => {
   const fixture = ${JSON.stringify(fixture)};
+  // Set the app's shortcut platform before its modules read the browser. Chrome itself keeps the host's native behavior.
+  if (fixture.platform) {
+    const mac = fixture.platform === "mac";
+    Object.defineProperty(navigator, "platform", { value: mac ? "MacIntel" : "Linux x86_64" });
+    const userAgentData = navigator.userAgentData;
+    if (userAgentData) {
+      Object.defineProperty(userAgentData, "platform", { value: mac ? "macOS" : "Linux" });
+      // Chromium creates a fresh object each time its getter runs.
+      Object.defineProperty(navigator, "userAgentData", { value: userAgentData });
+    }
+  }
   // A fixture with \`realPointer\` clicks as a person does: \`await __snapClick(node)\` asks snap to send Chrome a real mouse press and
   // release at the node's middle (\`Input.dispatchMouseEvent\`), so pointer capture and the click's target are the browser's own.
   const serverFetch = window.fetch?.bind(window);
   const real = async (kind, query) => {
-    const reply = await serverFetch("/__snap/" + kind + "?" + new URLSearchParams(query));
+    let reply = await serverFetch("/__snap/" + kind + "?" + new URLSearchParams(query));
+    while (reply.status === 202) {
+      const status = await reply.text();
+      // A pending fetch holds virtual time. Leave a frame for Chrome to deliver the input before asking again.
+      await new Promise(done => setTimeout(done, 25));
+      reply = await serverFetch(status);
+    }
     if (!reply.ok) throw new Error("no real " + kind + ": " + (await reply.text()));
   };
   const middle = (node) => {
     const box = node.getBoundingClientRect();
     return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
   };
-  window.__snapClick = (node) => real("click", middle(node));
+  // Click and drag accept optional { ctrlKey, metaKey, shiftKey } flags for the whole gesture.
+  window.__snapClick = (node, modifiers) => real("click", { ...middle(node), ...modifiers });
   window.__snapDoubleClick = (node) => real("dblclick", middle(node));
   // \`await __snapMove(node)\` moves the real pointer to the node's middle with no press, which is a hover: a hint opens after its delay.
   window.__snapMove = (node) => real("move", middle(node));
   // A fixture with \`realKeys\` presses keys as a person does: \`await __snapKey("Tab")\` asks snap to send Chrome a real key down and up
   // (\`Input.dispatchKeyEvent\`), so Tab moves focus and Esc closes a native popover. The keys: Tab, Shift+Tab, Enter, Space, Escape,
-  // ArrowUp, ArrowDown and "Composing Enter", Enter while an input method composes a word (snap.mjs).
+  // the four arrow keys, Cmd+A, Ctrl+A and "Composing Enter", Enter while an input method composes a word (snap.mjs).
   window.__snapKey = (key) => real("key", { key });
   // \`await __snapDrag(node, dx, dy)\` presses at the node's middle, moves by (dx, dy) with the button held and lets go there. With
-  // \`midway\`, an async function, the button stays held halfway while it runs, then the rest of the move and the release follow.
-  window.__snapDrag = async (node, dx, dy, midway) => {
+  // \`midway\`, an async function, the button stays held halfway while it runs. Pass it after the modifiers, or by itself.
+  window.__snapDrag = async (node, dx, dy, modifiers, midway) => {
+    if (typeof modifiers === "function") {
+      midway = modifiers;
+      modifiers = undefined;
+    }
     const { x, y } = middle(node);
-    const query = { x, y, toX: x + dx, toY: y + dy };
+    const query = { x, y, toX: x + dx, toY: y + dy, ...modifiers };
     if (!midway) return real("drag", query);
     await real("drag-start", query);
     await midway();

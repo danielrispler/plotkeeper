@@ -130,7 +130,7 @@ test("one session badge: the count of distinct sessions on any part, accented wh
   assert.deepEqual(marks.open, [null, false, "1", "2", null]);
   assert.deepEqual(marks.folded, marks.closed);
   const order = zonePlate("srv").querySelectorAll("button").map((b) => b.getAttribute("data-key") ?? (b.className.includes("session-badge") ? "badge" : ""));
-  assert.deepEqual(order, ["zone srv", "zone-toggle srv", "badge"]);
+  assert.deepEqual(order, ["zone srv", "zone-toggle srv", "badge", "resize srv"]);
   // Its press opens the list a part's badge opens, of the zone's sessions.
   press(badge(zonePlate("srv")));
   assert.deepEqual(get("map-badge-list").querySelectorAll(".session-pick").map((row) => row.dataset.session), ["b", "a"]);

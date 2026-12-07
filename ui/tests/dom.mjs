@@ -1,6 +1,13 @@
 // One small stand-in DOM for the node tests: element and text nodes that keep their identity and children, so a test can
 // assert that a node is the same object after an update. Not a browser: it holds what the tests read and the calls the code makes.
 
+// The stand-in DOM has no layout pass; a canvas only becomes measurable in browser fixtures.
+globalThis.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};
+
 class TextNode {
   nodeType = 3;
   nodeName = "#text";
