@@ -1654,6 +1654,20 @@ pub fn uninstall(home: &Path, path: Option<&OsStr>, out: &mut dyn Write) -> Resu
         gone.push(record_dir(home));
     }
     for dir in gone {
+        #[cfg(windows)]
+        if dir == studio_hook::bin_dir(home) && dir.is_dir() && !dir.is_symlink() {
+            let left = hook_copies::remove_for_uninstall(&dir)
+                .map_err(|e| format!("could not remove {}: {e}", dir.display()))?;
+            if !left.is_empty() {
+                for path in left {
+                    say(
+                        out,
+                        format!("delete {} after its session ends", path.display()),
+                    );
+                }
+                continue;
+            }
+        }
         match fs::remove_dir_all(&dir) {
             Ok(()) => say(out, format!("removed {}", dir.display())),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -1664,7 +1678,12 @@ pub fn uninstall(home: &Path, path: Option<&OsStr>, out: &mut dyn Write) -> Resu
     let data = studio_hook::data_dir(home);
     fs::remove_dir(&data).ok();
     // Uninstall keeps what was recorded, and cannot remove the package it runs from: it says both.
-    if data.exists() {
+    let kept_history = data.exists();
+    #[cfg(windows)]
+    let kept_history = kept_history
+        && fs::read_dir(&data)
+            .is_ok_and(|mut entries| entries.any(|e| e.is_ok_and(|e| e.file_name() != "bin")));
+    if kept_history {
         say(
             out,
             format!(
