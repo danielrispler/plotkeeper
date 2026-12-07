@@ -73,7 +73,7 @@ const planPicks: Plan["kind"][] = ["pro", "max", "ultra", "api", "unknown"];
 export const planLine = (plan: Plan): string => `Plan: ${planNames[plan.kind]}, ${plan.confirmed ? "confirmed" : `${plan.kind === "unknown" ? "" : "detected, "}not confirmed`}.`;
 
 export const briefsLine = (list: Writers): string | null =>
-  list.briefs ? null : `PR briefs need Claude: they are written by \`claude\`, which was not found, whatever writer is picked here. ${list.writers.find((w) => w.kind === "claude")?.reason ?? "Install Claude Code and restart plotkeeper."}`;
+  list.briefs ? null : `PR briefs need Claude: they are written by \`claude\`, which was not found, whatever writer is picked here. ${list.writers.find((w) => w.kind === "claude")?.reason ?? "Install Claude Code."} Restart plotkeeper.`;
 
 // What the section knows: the server's list, the choice, and the last Test's outcome.
 let list: Writers | null = null;

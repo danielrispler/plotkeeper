@@ -71,7 +71,9 @@ test("without claude, briefs need Claude", () => {
   assert.match(briefsLine(list([claude(false), agy(true)], true, false)), /briefs need Claude/);
   assert.equal(briefsLine(list([claude(true)], true, true)), null);
   const reason = "Install Claude Code's native build (claude.exe).";
-  assert.ok(briefsLine(list([{ ...claude(false), reason }], false, false))?.includes(reason));
+  const windows = briefsLine(list([{ ...claude(false), reason }], false, false));
+  assert.ok(windows?.includes(reason));
+  assert.match(windows ?? "", /restart plotkeeper/i);
 });
 
 test("the API key: not set, it is listed but cannot be picked, and the key row says so", () => {
