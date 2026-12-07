@@ -142,7 +142,7 @@ impl Projects {
     /// The list in the data folder that holds the event log `log`, with the system's temporary folders.
     pub fn beside(log: &Path) -> Self {
         Projects {
-            temporary: temporary_folders(),
+            temporary: Vec::new(),
             ..Self::at(log.with_file_name(FILE))
         }
     }
