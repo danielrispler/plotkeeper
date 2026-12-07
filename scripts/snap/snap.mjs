@@ -336,8 +336,11 @@ const server = createServer(async (req, res) => {
 });
 await new Promise((done) => server.listen(0, "127.0.0.1", done));
 // The page's time: 5 s, and a second more for a fixture with `contrast`, whose pass runs after a script written against the 5 s.
-// A fixture with a long script names its own `budget`, in ms.
-const budget = fixture.budget ?? (fixture.contrast ? 6000 : 5000);
+// A fixture with a long script names its own `budget`, in ms. One that sends real input gets a minute at least: each time the page asks
+// whether Chrome has taken an input yet it lets its own time run, so a slow machine spends more of the budget on the same script, and
+// a budget that runs out mid-input leaves Chrome unable to take its screenshot until snap kills it. Unused virtual time costs nothing.
+const inputBudget = fixture.realPointer || fixture.realKeys ? 60000 : 0;
+const budget = Math.max(fixture.budget ?? (fixture.contrast ? 6000 : 5000), inputBudget);
 const chromeArgs = [
   "--headless=new", "--enable-logging=stderr", "--v=0", "--disable-gpu", `--force-device-scale-factor=${scale}`, `--user-data-dir=${profile}`, `--window-size=${width},${height}`,
   `--virtual-time-budget=${budget}`, `--screenshot=${resolve(out)}`, ...(fixture.realPointer || fixture.realKeys || fixture.contrast || framesFolder ? ["--remote-debugging-port=0"] : []),
