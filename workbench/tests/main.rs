@@ -5,6 +5,7 @@
 mod agy_plugin;
 mod fetch;
 mod json_write;
+mod path_lookup;
 mod run;
 // Unix only: `gh` is found through a login shell, which Windows never asks (#942).
 #[cfg(unix)]

@@ -143,7 +143,7 @@ fn a_planted_key_is_saved_replaced_and_removed_and_never_reaches_the_page_or_the
         json!({ "writer": "anthropic", "key": PLANTED, "base_url": null, "expected": null }),
     );
     let set = call("writers", Value::Null);
-    assert_eq!(set["writers"][0]["found"], true, "{set}");
+    assert_eq!(set["writers"][0]["found"], cfg!(unix), "{set}");
 
     // A refused key: its kind and fix, and no word of the body or header that quoted it.
     let failed = call("test_writer", test.clone());
@@ -216,7 +216,7 @@ fn a_planted_key_is_saved_replaced_and_removed_and_never_reaches_the_page_or_the
         "settings.json keeps the base URL: {saved}"
     );
     let set = call("writers", Value::Null);
-    assert_eq!(set["writers"][1]["found"], true, "{set}");
+    assert_eq!(set["writers"][1]["found"], cfg!(unix), "{set}");
     assert_eq!(set["keys"], json!(["openai"]), "{set}");
     assert_eq!(set["base_url"], openai_base, "{set}");
     let expected = read(&mut call);
@@ -250,7 +250,7 @@ fn a_planted_key_is_saved_replaced_and_removed_and_never_reaches_the_page_or_the
         json!({ "writer": "openai", "key": null, "base_url": openai_base, "expected": expected }),
     );
     let keyless = call("writers", Value::Null);
-    assert_eq!(keyless["writers"][1]["found"], true, "{keyless}");
+    assert_eq!(keyless["writers"][1]["found"], cfg!(unix), "{keyless}");
     assert_eq!(keyless["keys"], json!([]), "{keyless}");
     let expected = read(&mut call);
     let passed = call("test_writer", openai_test(expected));
@@ -593,4 +593,24 @@ fn a_keyring_that_never_answers_holds_up_no_start() {
         refusal(&app, "remove_api_key", args),
         "The keyring did not answer; it may be locked and waiting to be unlocked. Unlock it, then remove again."
     );
+}
+
+#[test]
+fn the_native_windows_store_refuses_keys() {
+    use studio_server::settings::{ApiKeys, NoKeys};
+    use studio_understanding::WriterKind::{Anthropic, OpenAI};
+    let store: Arc<dyn ApiKeys> = if cfg!(windows) {
+        studio_server::settings::os_keys()
+    } else {
+        Arc::new(NoKeys)
+    };
+    for writer in [Anthropic, OpenAI] {
+        assert_eq!(store.get(writer), None);
+        assert_eq!(
+            store.set(writer, PLANTED).unwrap_err(),
+            "API keys can't be saved on native Windows yet; use Claude Code's writer.",
+        );
+        assert_eq!(store.get(writer), None);
+        store.remove(writer).unwrap();
+    }
 }

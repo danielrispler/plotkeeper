@@ -871,21 +871,15 @@ pub fn os_keys() -> std::sync::Arc<dyn ApiKeys> {
 
 /// Native Windows' store until a later phase brings API keys there (#936, "Refusals"): it holds no key and refuses a
 /// save.
-#[cfg(windows)]
 pub struct NoKeys;
 
-#[cfg(windows)]
-const NO_KEYS_ON_WINDOWS: &str =
-    "API keys can't be saved on native Windows yet; use Claude Code's writer.";
-
-#[cfg(windows)]
 impl ApiKeys for NoKeys {
     fn get(&self, _kind: WriterKind) -> Option<String> {
         None
     }
 
     fn set(&self, _kind: WriterKind, _key: &str) -> Result<(), String> {
-        Err(NO_KEYS_ON_WINDOWS.into())
+        Err(studio_understanding::NO_KEYS_ON_WINDOWS.into())
     }
 
     fn remove(&self, _kind: WriterKind) -> Result<(), String> {

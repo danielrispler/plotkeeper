@@ -22,6 +22,8 @@ const settings = (writer = "claude", model = "haiku", effort = "") => ({ model, 
 test("the list shows every writer, and one that was not found cannot be picked", () => {
   const options = choiceOptions(list([claude(false), agy(true)]));
   assert.deepEqual(options.map((o) => [o.kind, o.label, o.disabled]), [["claude", "Claude (not found)", true], ["agy", "agy", false]]);
+  const windows = choiceOptions(list([{ ...claude(false), reason: "Install Claude Code's native build (claude.exe)." }, { ...agy(false), reason: "not on native Windows yet" }]));
+  assert.deepEqual(windows.map((o) => [o.label, o.disabled]), [["Claude (Install Claude Code's native build (claude.exe).)", true], ["agy (not on native Windows yet)", true]]);
 });
 
 test("unconfigured, the choice is preset to the first writer found, in order, at its first model", () => {
@@ -68,6 +70,10 @@ test("each Test outcome is its line, passed or failed", () => {
 test("without claude, briefs need Claude", () => {
   assert.match(briefsLine(list([claude(false), agy(true)], true, false)), /briefs need Claude/);
   assert.equal(briefsLine(list([claude(true)], true, true)), null);
+  const reason = "Install Claude Code's native build (claude.exe).";
+  const windows = briefsLine(list([{ ...claude(false), reason }], false, false));
+  assert.ok(windows?.includes(reason));
+  assert.match(windows ?? "", /restart plotkeeper/i);
 });
 
 test("the API key: not set, it is listed but cannot be picked, and the key row says so", () => {
@@ -179,6 +185,27 @@ test("a writer list that could not be read says so with Try again, and Try again
   await later();
   assert.equal(box.find("p").some((one) => one.getAttribute("role") === "alert"), false);
   assert.ok(under(box, "button", "writer-test"), "the section has its Test");
+});
+
+test("a saved base URL stays removable without selecting an unavailable Windows writer", async () => {
+  const url = "http://localhost:11434/v1";
+  const reason = "API keys can't be saved on native Windows yet; use Claude Code's writer.";
+  const { box, calls, confirm } = await section((command) =>
+    command === "writers" ? list([claude(true), { ...openai(false), reason }], false, true, [], url) : "{}");
+  await later();
+  const save = under(box, "button", "writer-openai-save");
+  const remove = under(box, "button", "writer-openai-remove");
+  assert.ok(remove, "a saved base URL can be removed");
+  assert.equal(under(box, "p", "writer-openai-state").text, reason);
+  under(box, "input", "writer-openai-key").value = "";
+  save.listeners.click();
+  await later();
+  assert.equal(under(box, "select", "writer-pick").value, "claude");
+  remove.listeners.click();
+  await later();
+  confirm();
+  await later();
+  assert.ok(calls.some(([command, args]) => command === "remove_api_key" && args.writer === "openai"));
 });
 
 // Each row's failure has its own words, so a line left from an earlier row never passes for this one's: the writers module is one per run.

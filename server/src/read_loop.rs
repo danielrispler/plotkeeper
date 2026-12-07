@@ -13,7 +13,6 @@ use std::{
     fs::File,
     io::{self, BufRead, BufReader, ErrorKind, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
-    process::Command,
     sync::{Arc, LazyLock, Mutex, OnceLock, Weak, atomic::Ordering},
     thread,
     time::{Duration, Instant},
@@ -249,11 +248,17 @@ pub fn uptime() -> Duration {
     STARTED.elapsed()
 }
 
+#[cfg(windows)]
+fn agy_version() -> Option<String> {
+    None
+}
+
 /// agy's version, from `agy --version` run in Daniel's login shell, so a Dock-started app finds it
 /// on his `PATH`; `None` when agy is missing or fails.
+#[cfg(unix)]
 fn agy_version() -> Option<String> {
     let shell = std::env::var_os("SHELL").unwrap_or_else(|| "/bin/sh".into());
-    let out = Command::new(shell)
+    let out = std::process::Command::new(shell)
         .args(["-lc", "agy --version"])
         .output()
         .ok()?;

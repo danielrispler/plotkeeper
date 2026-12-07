@@ -33,6 +33,14 @@ pub enum WriterKind {
 /// How long a logged-out `agy` waits for a pasted OAuth code before it gives up.
 pub const AGY_LOGIN_WAIT: Duration = Duration::from_secs(60);
 
+/// The API-key refusal shared by the writers and Settings on native Windows.
+pub const NO_KEYS_ON_WINDOWS: &str =
+    "API keys can't be saved on native Windows yet; use Claude Code's writer.";
+
+const CLI_UNAVAILABLE_ON_WINDOWS: &str = "not on native Windows yet";
+
+pub(crate) const NATIVE_CLAUDE_NEEDED: &str = "Install Claude Code's native build (claude.exe).";
+
 impl WriterKind {
     /// Every writer, in the order the page presets the first found (spec #320, "Writer settings on the page").
     /// An API key comes first: it is found only when one is set.
@@ -49,6 +57,15 @@ impl WriterKind {
     /// Whether the writer takes the contract's HTTP path with an API key, instead of running a program.
     pub fn http(self) -> bool {
         matches!(self, WriterKind::Anthropic | WriterKind::OpenAI)
+    }
+
+    /// Why this writer cannot run on native Windows. Claude Code can run when its native executable is found.
+    pub fn windows_refusal(self) -> Option<&'static str> {
+        match self {
+            Self::Claude => None,
+            Self::Anthropic | Self::OpenAI => Some(NO_KEYS_ON_WINDOWS),
+            _ => Some(CLI_UNAVAILABLE_ON_WINDOWS),
+        }
     }
 
     /// The writer's name on the page.
@@ -184,12 +201,37 @@ impl WriterKind {
 pub struct FoundWriter {
     pub kind: WriterKind,
     pub name: &'static str,
-    /// Whether the login shell's `command -v` finds its program. Nothing is run to see whether it is logged in. For an
-    /// HTTP writer: whether its API key is set, which the server, which keeps the key, fills in.
+    /// Whether the writer is available. No call is made to check its login or its API settings.
     pub found: bool,
+    /// Why a Windows writer is unavailable, when there is a platform-specific reason.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<&'static str>,
     pub models: &'static [&'static str],
     /// The efforts it takes; none where the effort is part of the model id.
     pub efforts: &'static [&'static str],
+}
+
+impl FoundWriter {
+    /// The row for `kind`, with the platform's refusal taking precedence over programs and API settings.
+    pub fn detect(
+        kind: WriterKind,
+        native_windows: bool,
+        available: impl FnOnce() -> bool,
+    ) -> Self {
+        let mut reason = native_windows.then(|| kind.windows_refusal()).flatten();
+        let found = reason.is_none() && available();
+        if native_windows && kind == WriterKind::Claude && !found {
+            reason = Some(NATIVE_CLAUDE_NEEDED);
+        }
+        Self {
+            kind,
+            name: kind.name(),
+            found,
+            reason,
+            models: kind.models(),
+            efforts: kind.efforts(),
+        }
+    }
 }
 
 /// Today's writers in the order the page presets the first found (#320): an API key, Claude, Codex, agy, Copilot, then
@@ -197,12 +239,10 @@ pub struct FoundWriter {
 pub fn found_writers(shell: &Path) -> Vec<FoundWriter> {
     WriterKind::ALL
         .into_iter()
-        .map(|kind| FoundWriter {
-            kind,
-            name: kind.name(),
-            found: !kind.http() && crate::find(shell, kind.program()).is_some(),
-            models: kind.models(),
-            efforts: kind.efforts(),
+        .map(|kind| {
+            FoundWriter::detect(kind, cfg!(windows), || {
+                !kind.http() && crate::find(shell, kind.program()).is_some()
+            })
         })
         .collect()
 }
@@ -276,6 +316,14 @@ impl WriterError {
     /// Why the call failed and what to do about it, each writer with its own fix: what a Test shows, and the notice's
     /// words after its opening.
     pub fn reason(&self) -> String {
+        if self.kind == FailureKind::NotInstalled
+            && matches!(
+                self.detail.as_str(),
+                NATIVE_CLAUDE_NEEDED | NO_KEYS_ON_WINDOWS | CLI_UNAVAILABLE_ON_WINDOWS
+            )
+        {
+            return self.detail.clone();
+        }
         let program = self.program;
         let todo = match (self.kind, program) {
             (FailureKind::NotLoggedIn, "agy") => {
