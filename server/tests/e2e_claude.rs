@@ -115,9 +115,18 @@ fn stand_in(file: &str) -> (String, Arc<Mutex<Vec<String>>>) {
             let mut body = String::new();
             std::io::Read::read_to_string(request.as_reader(), &mut body).ok();
             let url = request.url().to_owned();
+            // The tail of a request holds the tool result, which says why a write failed.
+            let tail: String = body
+                .chars()
+                .rev()
+                .take(500)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect();
             log.lock()
                 .unwrap()
-                .push(format!("{} {url}", request.method()));
+                .push(format!("{} {url} ...{tail}", request.method()));
             let response = if url.starts_with("/v1/messages/count_tokens") {
                 tiny_http::Response::from_string(r#"{"input_tokens":1}"#).with_header(
                     "Content-Type: application/json"
@@ -155,6 +164,14 @@ impl Sink for NoSink {
         false
     }
     fn replayed(&self) {}
+}
+
+/// `path` as the model names it to Claude Code's `Write`: without the `\\?\` prefix a canonical path has on Windows.
+fn model_path(path: &Path) -> String {
+    path.display()
+        .to_string()
+        .trim_start_matches(r"\\?\")
+        .to_owned()
 }
 
 /// A path as one comparable string: no `\\?\` prefix, forward slashes, and no case on Windows.
@@ -267,7 +284,7 @@ fn a_real_claude_code_session_is_recorded_with_its_file_and_project() {
     fs::create_dir(&home).unwrap();
     let repo = repo_in(scratch.path(), "repo");
     let file = repo.join(FILE);
-    let (base, seen) = stand_in(&file.display().to_string());
+    let (base, seen) = stand_in(&model_path(&file));
 
     let install = Command::new(env!("CARGO_BIN_EXE_plotkeeper"))
         .args(["install", "--yes"])
@@ -287,7 +304,9 @@ fn a_real_claude_code_session_is_recorded_with_its_file_and_project() {
     // `Stop` or `SessionEnd` hook would be cut off. A synchronous hook that sleeps holds the session open for it.
     let settings = scratch.path().join("hold.json");
     let hold = serde_json::json!([{ "hooks": [{ "type": "command", "command": "sleep 3" }] }]);
-    let hooks = serde_json::json!({ "hooks": { "Stop": hold, "SessionEnd": hold } });
+    // `SessionEnd` hooks are cut off after a second and a half.
+    let end = serde_json::json!([{ "hooks": [{ "type": "command", "command": "sleep 1" }] }]);
+    let hooks = serde_json::json!({ "hooks": { "Stop": hold, "SessionEnd": end } });
     fs::write(&settings, hooks.to_string()).unwrap();
 
     let (claude_pid, said) = run_claude(&claude, &home, &repo, &base, &settings);
