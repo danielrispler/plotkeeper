@@ -337,6 +337,7 @@ fn bench() -> Bench {
         runs: root.join("runs"),
         settings: data.join("settings.json"),
         launcher: env!("CARGO_BIN_EXE_plotkeeper-run").into(),
+        runs_supported: true,
         harness: Arc::new(Reviewer {
             log: root.join("commands.jsonl"),
             script,

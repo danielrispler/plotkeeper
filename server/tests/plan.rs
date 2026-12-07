@@ -186,6 +186,7 @@ fn runner_config(dir: &Path) -> runner::Config {
         runs: dir.join("runs"),
         settings: dir.join("settings.json"),
         launcher: dir.join("no-launcher"),
+        runs_supported: true,
         harness: Arc::new(NoHarness),
     }
 }
@@ -233,6 +234,7 @@ fn until_calls(bench: &Bench, calls: usize, limit: Duration) {
 fn a_run_that_ended_before_its_before_reading_opens_no_pair() {
     let bench = bench(UNSET, &max_at(24), Duration::ZERO);
     let runner = Runner::new(runner::Config {
+        runs_supported: true,
         harness: Arc::new(Builds("claude".into())),
         ..runner_config(bench.dir.path())
     });
@@ -265,6 +267,7 @@ fn a_pair_counts_the_cost_of_a_run_another_module_dismissed_as_it_ended() {
         },
     );
     let runner = Runner::new(runner::Config {
+        runs_supported: true,
         harness: Arc::new(Builds(harness)),
         launcher: env!("CARGO_BIN_EXE_plotkeeper-run").into(),
         ..runner_config(bench.dir.path())

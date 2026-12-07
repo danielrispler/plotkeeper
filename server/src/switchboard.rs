@@ -30,11 +30,14 @@ const SEND_DEADLINE: Duration = Duration::from_secs(65);
 /// Herdr.app's bundle id, which `open -b` raises.
 const HERDR_BUNDLE: &str = "dev.herdr.app";
 
-/// The platform the switchboard runs on: a parameter, so a test on macOS runs Linux's case too.
+const EDITOR_UNAVAILABLE: &str = "Open in editor isn't available on native Windows yet.";
+
+/// The platform the switchboard runs on, a parameter so every CI can test each platform.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Platform {
     Mac,
     Linux,
+    Windows,
 }
 
 /// Where the switchboard finds the programs it starts, and the platform it runs on.
@@ -74,14 +77,18 @@ impl Switchboard {
         let mut path: Vec<PathBuf> = std::env::var_os("PATH")
             .map(|path| std::env::split_paths(&path).collect())
             .unwrap_or_default();
-        path.extend(["/usr/bin", "/bin"].map(PathBuf::from));
         let platform = if cfg!(target_os = "macos") {
             Platform::Mac
+        } else if cfg!(windows) {
+            Platform::Windows
         } else {
             Platform::Linux
         };
         let home = std::env::var_os("HOME").map(PathBuf::from);
-        path.extend(home.as_ref().map(|h| h.join(".local/bin")));
+        if platform != Platform::Windows {
+            path.extend(["/usr/bin", "/bin"].map(PathBuf::from));
+            path.extend(home.as_ref().map(|h| h.join(".local/bin")));
+        }
         let applications = match platform {
             Platform::Mac => [
                 Some(PathBuf::from("/Applications")),
@@ -91,6 +98,7 @@ impl Switchboard {
                 home.map(|h| h.join(".local/share/applications")),
                 Some(PathBuf::from("/usr/share/applications")),
             ],
+            Platform::Windows => [None, None],
         };
         Switchboard {
             platform,
@@ -127,6 +135,7 @@ impl Switchboard {
                 Platform::Mac => bundled(&format!("{}.app/{}", tool.app, tool.bundled))
                     .or_else(|| named(tool.named)),
                 Platform::Linux => named(tool.named),
+                Platform::Windows => None,
             },
         }
     }
@@ -160,11 +169,13 @@ impl Switchboard {
 
     /// The process list: each process's executable, its path on macOS (`ps -axo comm`), its name on Linux.
     fn processes(&self) -> Result<Vec<String>, String> {
-        let mut ps = self.command(Program::Ps)?;
-        match self.platform {
-            Platform::Mac => ps.args(["-axo", "comm"]),
-            Platform::Linux => ps.args(["-e", "-o", "comm="]),
+        let args: &[&str] = match self.platform {
+            Platform::Mac => &["-axo", "comm"],
+            Platform::Linux => &["-e", "-o", "comm="],
+            Platform::Windows => return Err(EDITOR_UNAVAILABLE.into()),
         };
+        let mut ps = self.command(Program::Ps)?;
+        ps.args(args);
         let listed = run_until(&mut ps, DEADLINE)
             .map_err(|e| format!("The process list couldn't be read: {e}"))?;
         Ok(String::from_utf8_lossy(&listed.stdout)
@@ -499,6 +510,7 @@ impl Tool {
                 .split_once(&folder)
                 .is_some_and(|(_, name)| !name.contains('/')),
             Platform::Linux => names.contains(&line.as_str()),
+            Platform::Windows => false,
         })
     }
 
@@ -542,6 +554,7 @@ impl Switchboard {
         let file = match self.platform {
             Platform::Mac => Some(format!("{}.app", tool.app)),
             Platform::Linux => tool.desktop.map(String::from),
+            Platform::Windows => None,
         };
         file.is_some_and(|file| self.applications.iter().any(|dir| dir.join(&file).exists()))
     }
@@ -555,6 +568,11 @@ impl Switchboard {
         file: &Path,
         line: Option<u32>,
     ) -> Result<(), String> {
+        let opener = match self.platform {
+            Platform::Mac => Program::Open,
+            Platform::Linux => Program::XdgOpen,
+            Platform::Windows => return Err(EDITOR_UNAVAILABLE.into()),
+        };
         let tools: Vec<&'static Tool> = (TOOLS.iter())
             .filter(|tool| setting == OpenFilesIn::Auto || tool.editor == setting)
             .collect();
@@ -575,10 +593,6 @@ impl Switchboard {
         if let Some(scheme) = scheme {
             let line = line.map(|line| format!(":{line}")).unwrap_or_default();
             let url = format!("{scheme}://file{}{line}", url_path(file));
-            let opener = match self.platform {
-                Platform::Mac => Program::Open,
-                Platform::Linux => Program::XdgOpen,
-            };
             return self.launch(opener, &[url]);
         }
         Err(match setting {
@@ -710,6 +724,9 @@ pub fn open_in_editor(
     path: &str,
     line: Option<u32>,
 ) -> Result<Opened, String> {
+    if app.switchboard.platform == Platform::Windows {
+        return Err(EDITOR_UNAVAILABLE.into());
+    }
     if !app
         .projects
         .list()

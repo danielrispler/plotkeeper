@@ -71,6 +71,7 @@ fn config(dir: &Path, harness: Arc<dyn Harness>) -> Config {
         runs: dir.join("runs"),
         settings: dir.join("data/settings.json"),
         launcher: env!("CARGO_BIN_EXE_plotkeeper-run").into(),
+        runs_supported: true,
         harness,
     }
 }

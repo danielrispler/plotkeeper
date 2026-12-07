@@ -600,9 +600,10 @@ impl MapDrafts {
     /// fresh scan when the page gives none: one batch of writers, a writer per group. Refused when a Map draft is there
     /// already, when the repository has a map, or when the runner refuses the batch.
     pub fn start(&self, project: &str, skeleton: Option<String>) -> Result<MapDraftView, String> {
+        let runner = self.runner()?;
+        runner.require_sandbox()?;
         let main = studio_workbench::main_checkout(Path::new(project))?;
         let root = Path::new(&main);
-        let runner = self.runner()?;
         let guard = self.lock();
         if self.has_draft(&main) {
             return Err("A Map draft is there already: accept or discard it first".into());
@@ -782,9 +783,10 @@ impl MapDrafts {
     /// Refused when a First map draft is kept (`LEFTOVER`) or another run is there, when the map cannot be edited, when nothing is new or drifted, or when the runner
     /// refuses the batch.
     pub fn update_start(&self, project: &str) -> Result<MapDraftView, String> {
+        let runner = self.runner()?;
+        runner.require_sandbox()?;
         let main = studio_workbench::main_checkout(Path::new(project))?;
         let root = Path::new(&main);
-        let runner = self.runner()?;
         let guard = self.lock();
         self.free_for_update(&main)?;
         let scope = scope_of(root, &main)?;
@@ -993,15 +995,16 @@ impl MapDrafts {
         let main = studio_workbench::main_checkout(Path::new(project))?;
         let scope = scope_of(Path::new(&main), &main)?;
         let n = u32::try_from(scope.parts.len()).unwrap_or(u32::MAX);
-        let estimate = (n > 0)
-            .then(|| self.runner().ok())
-            .flatten()
+        let runner = self.runner().ok();
+        let estimate = runner
+            .as_ref()
+            .filter(|_| n > 0)
             .map(|runner| runner.costs().estimate(Kind::FirstMap, n));
         Ok(UpdateScope {
             prompt: update_prompt(&scope),
             parts: scope.parts,
             estimate,
-            claude,
+            claude: claude && runner.is_some_and(|runner| runner.require_sandbox().is_ok()),
             leftover: self.file(&main).exists(),
         })
     }
@@ -1244,8 +1247,9 @@ impl MapDrafts {
     /// Retry of failed group `group` (its index in the view): its writer or its reviewer runs again as a new run, joining the
     /// batch; the other groups stand.
     pub fn retry(&self, project: &str, group: usize) -> Result<MapDraftView, String> {
-        let main = studio_workbench::main_checkout(Path::new(project))?;
         let runner = self.runner()?;
+        runner.require_sandbox()?;
+        let main = studio_workbench::main_checkout(Path::new(project))?;
         let guard = self.lock();
         let mut draft = self.read(&main).ok_or("There is no Map draft")?;
         let state = draft

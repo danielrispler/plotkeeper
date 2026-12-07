@@ -423,6 +423,11 @@ impl MicroWorlds {
             line: Some(line),
             prompt: Some(prompt.clone()),
         };
+        if let Some(runner) = self.runner.upgrade()
+            && let Err(line) = runner.require_sandbox()
+        {
+            return copy(line.into());
+        }
         if self.scripts().is_none() {
             return copy("Set microWorlds.dshVisual for a run to build it".into());
         }

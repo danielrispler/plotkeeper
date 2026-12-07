@@ -1,0 +1,218 @@
+//! Background run refusals through the same entry points on every platform.
+
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+};
+use studio_server::{
+    App, back_a_law, map_draft, map_review, micro_worlds, runner,
+    switchboard::{self, Platform},
+};
+use studio_test_support::{Behaviour, calls, fake, git, repo};
+use studio_understanding::{CardStore, Effects, FakeWriter, RiskNotes};
+
+const LINE: &str = "Background runs need Claude Code's OS sandbox, which native Windows does not have. Inside WSL2 they can run as on Linux.";
+
+const MAP: &str = r#"{
+    "version": 2,
+    "parts": [{"id":"app","name":"App","caption":"The app","purpose":"Runs the app.","tier":"core","paths":["src/"],"holds":[]}],
+    "laws": [{"id":"one-app","on":"app","backing":"trust","text":"One app runs."}]
+}"#;
+
+fn config(root: &Path) -> runner::Config {
+    runner::Config {
+        runs: root.join("runs"),
+        runs_supported: false,
+        ..runner::Config::beside(&root.join("events.jsonl"))
+    }
+}
+
+fn commit_map(repo: &Path, map: &str) -> String {
+    fs::write(repo.join("system-map.json"), map).unwrap();
+    git(repo, &["add", "system-map.json"]);
+    git(repo, &["commit", "-qm", "Map"]);
+    git(repo, &["rev-parse", "HEAD"])
+}
+
+fn changed_map() -> (tempfile::TempDir, String, String) {
+    let (checkout, _) = repo();
+    let project = git(checkout.path(), &["rev-parse", "--show-toplevel"]);
+    commit_map(checkout.path(), MAP);
+    git(checkout.path(), &["checkout", "-qb", "change"]);
+    let head = commit_map(
+        checkout.path(),
+        &MAP.replace("Runs the app.", "Starts one app."),
+    );
+    (checkout, project, head)
+}
+
+fn reviews(
+    root: &Path,
+    runner: &Arc<runner::Runner>,
+    gh: Option<PathBuf>,
+) -> Arc<map_review::MapReviews> {
+    map_review::MapReviews::new(
+        map_review::Config {
+            store: root.join("map-reviews"),
+            gh,
+            ratify: root.join("ratify.json"),
+        },
+        runner,
+    )
+}
+
+// @law: runs-refuse-without-a-sandbox
+#[test]
+fn each_kind_refuses_in_its_existing_state_without_creating_a_run() {
+    let (_checkout, project, head) = changed_map();
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path();
+
+    for kind in [
+        "Back a law",
+        "Micro-world",
+        "Review map text",
+        "First map",
+        "Update map",
+    ] {
+        let runner = runner::Runner::new(config(root));
+        match kind {
+            "Back a law" => {
+                let laws = back_a_law::LawRuns::new(
+                    runner.clone(),
+                    back_a_law::Config::beside(&root.join("events.jsonl")),
+                );
+                let back_a_law::Started::Refused { line, prompt } =
+                    laws.start(&project, "one-app").unwrap()
+                else {
+                    panic!("Back a law started");
+                };
+                assert_eq!(line, LINE);
+                assert!(prompt.contains("One app runs."));
+            }
+            "Micro-world" => {
+                let worlds = micro_worlds::MicroWorlds::new(
+                    root.join("worlds"),
+                    root.join("settings.json"),
+                    &runner,
+                );
+                let result = worlds.explore(
+                    &project,
+                    micro_worlds::Topic {
+                        key: "flow:app".into(),
+                        name: "App".into(),
+                        parts: vec!["app".into()],
+                        paths: vec!["src/".into()],
+                        text: "Runs the app.".into(),
+                    },
+                    &head,
+                );
+                assert!(!result.started);
+                assert_eq!(result.line.as_deref(), Some(LINE));
+                assert!(result.prompt.unwrap().contains("Runs the app."));
+            }
+            "Review map text" => {
+                let reviews = reviews(root, &runner, None);
+                let view = reviews.request(&project, 7, &head).unwrap();
+                assert_eq!(view.state, map_review::ReviewState::Failed);
+                assert_eq!(view.line.as_deref(), Some(LINE));
+                assert_eq!(reviews.view(&project, 7, &head), Some(view));
+            }
+            "First map" | "Update map" => {
+                let drafts = map_draft::MapDrafts::new(map_draft::Config::in_data(root), &runner);
+                let result = if kind == "First map" {
+                    drafts.start(&project, None)
+                } else {
+                    drafts.update_start(&project)
+                };
+                assert_eq!(result.unwrap_err(), LINE);
+                assert!(drafts.view(&project).is_none());
+            }
+            _ => unreachable!(),
+        }
+        assert!(!root.join("runs").exists(), "{kind} created a run folder");
+    }
+}
+
+#[test]
+fn an_automatic_review_skips_even_a_pr_by_the_signed_in_author() {
+    let (_checkout, project, head) = changed_map();
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path();
+    let gh = fake(
+        root,
+        "gh",
+        &Behaviour {
+            stdout: "daniel\n".into(),
+            record: true,
+            ..Behaviour::default()
+        },
+    );
+    let runner = runner::Runner::new(config(root));
+    let reviews = reviews(root, &runner, Some(gh.clone()));
+
+    reviews.brief_stored(&project, 7, &head);
+
+    assert!(calls(&gh).is_empty());
+    assert_eq!(
+        reviews.view(&project, 7, &head).unwrap().state,
+        map_review::ReviewState::Idle
+    );
+    assert!(!root.join("map-reviews").exists());
+    assert!(!root.join("runs").exists());
+}
+
+#[test]
+fn submitting_directly_still_refuses_and_removes_the_new_folder() {
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path();
+    let runner = runner::Runner::new(config(root));
+    let folder = root.join("runs/new/work");
+    fs::create_dir_all(&folder).unwrap();
+
+    let refusal = runner
+        .submit(runner::Request {
+            kind: runner::Kind::BackLaw,
+            project: "project".into(),
+            folder: folder.clone(),
+            prompt: "Back the law".into(),
+            limits: runner::Limits::of(runner::Kind::BackLaw),
+            units: None,
+            subject: None,
+        })
+        .unwrap_err();
+
+    assert_eq!(refusal.line, LINE);
+    assert_eq!(refusal.prompt, "Back the law");
+    assert!(!folder.parent().unwrap().exists());
+}
+
+struct NoEffects;
+
+impl Effects for NoEffects {
+    fn list(&self) {}
+    fn name(&self, _: &str, _: &str) {}
+    fn log(&self, _: String) {}
+}
+
+#[test]
+fn windows_refuses_open_in_editor_before_looking_up_the_project() {
+    let scratch = tempfile::tempdir().unwrap();
+    let log = scratch.path().join("events.jsonl");
+    let mut app = App::open_with(
+        &log,
+        Arc::new(Mutex::new(CardStore::open_beside(&log).unwrap())),
+        Arc::new(Mutex::new(RiskNotes::open_beside(&log).unwrap())),
+        Arc::new(FakeWriter),
+        Arc::new(NoEffects),
+    )
+    .unwrap();
+    app.switchboard.platform = Platform::Windows;
+
+    let result = switchboard::open_in_editor(&app, "not-a-project", None, None, "README.md", None);
+    assert_eq!(
+        result.unwrap_err(),
+        "Open in editor isn't available on native Windows yet."
+    );
+}

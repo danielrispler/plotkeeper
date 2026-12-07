@@ -147,6 +147,7 @@ fn bench(script: &str, dsh: bool) -> Bench {
         runs: dir.path().join("runs"),
         settings: data.join("settings.json"),
         launcher: env!("CARGO_BIN_EXE_plotkeeper-run").into(),
+        runs_supported: true,
         harness: Arc::new(Writes(script.into())),
     });
     let worlds = MicroWorlds::new(
@@ -465,6 +466,7 @@ fn a_host_check_plotkeeper_stopped_in_fails_with_why_at_the_next_start() {
         runs: bench.dir.path().join("runs"),
         settings: data.join("settings.json"),
         launcher: env!("CARGO_BIN_EXE_plotkeeper-run").into(),
+        runs_supported: true,
         harness: Arc::new(Writes(String::new())),
     });
     let worlds = MicroWorlds::new(

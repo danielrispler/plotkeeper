@@ -17,7 +17,7 @@ pub struct MapScan {
     pub read_languages: Vec<String>,
     /// The languages of the code that no reader reads yet.
     pub unread_languages: Vec<String>,
-    /// Whether `claude` was found, so Draft the map can start; else the copy-prompt leads.
+    /// Whether Draft the map can run with `claude`; otherwise the copy-prompt leads.
     pub claude: bool,
     /// The folders that look like copies or vendored code, each ticked while the skeleton ignores it.
     pub ignore_candidates: Vec<system_map::IgnoreCandidate>,
@@ -101,6 +101,7 @@ pub(crate) fn claude_found() -> bool {
 fn estimated(runner: &crate::runner::Runner, scan: MapScan) -> MapScan {
     let parts = u32::try_from(scan.files.len()).unwrap_or(u32::MAX);
     MapScan {
+        claude: scan.claude && runner.require_sandbox().is_ok(),
         estimate: Some(
             runner
                 .costs()
@@ -815,6 +816,14 @@ mod tests {
         assert_eq!(scan.read_languages, ["TypeScript"]);
         assert_eq!(scan.unread_languages, ["Ruby"]);
         assert!(scan.claude);
+        for supported in [true, false] {
+            let runner = crate::runner::Runner::new(crate::runner::Config {
+                runs_supported: supported,
+                ..crate::runner::Config::beside(&dir.path().join("events.jsonl"))
+            });
+            let scan = estimated(&runner, scan.clone());
+            assert_eq!(scan.claude, supported);
+        }
     }
 
     /// The skeleton's zones as (id, name, the ids of the parts naming it), and the zones the edit dissolved as (name, parts left).

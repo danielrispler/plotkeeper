@@ -659,6 +659,8 @@ pub struct Config {
     pub settings: PathBuf,
     /// The launcher's executable, `plotkeeper-run`.
     pub launcher: PathBuf,
+    /// Whether this machine supports Claude Code's OS sandbox for background runs.
+    pub runs_supported: bool,
     pub harness: Arc<dyn Harness>,
 }
 
@@ -678,6 +680,7 @@ impl Config {
             launcher: beside
                 .unwrap_or_default()
                 .join(format!("plotkeeper-run{}", std::env::consts::EXE_SUFFIX)),
+            runs_supported: cfg!(any(target_os = "macos", target_os = "linux")),
             harness: Arc::new(Claude),
             data,
         }
@@ -1426,6 +1429,14 @@ impl Runner {
         })
     }
 
+    /// Refuses with the platform's reason when this machine cannot start background runs.
+    pub(crate) fn require_sandbox(&self) -> Result<(), &'static str> {
+        self.config
+            .runs_supported
+            .then_some(())
+            .ok_or(RUNS_NEED_A_SANDBOX)
+    }
+
     /// Sets what is told the project whose runs changed; the first call wins.
     pub fn on_change(&self, changed: impl Fn(&str) + Send + Sync + 'static) {
         self.changed.set(changed);
@@ -1480,6 +1491,7 @@ impl Runner {
     /// Makes the folder of a new run and gives its working folder, empty, for the caller to fill and name in its
     /// [`Request`]. A folder never submitted is removed at the next start.
     pub fn new_folder(&self) -> Result<PathBuf, String> {
+        self.require_sandbox()?;
         fs::create_dir_all(&self.config.runs).map_err(|e| e.to_string())?;
         loop {
             let n = self.ids.fetch_add(1, Ordering::Relaxed);
@@ -1591,6 +1603,9 @@ impl Runner {
                 prompt: request.prompt.clone(),
             }
         };
+        if let Err(line) = self.require_sandbox() {
+            return Err(refuse(line.into()));
+        }
         let Some(dir) = &new else {
             return Err(refuse("the working folder is not a new run's".into()));
         };
@@ -1659,7 +1674,7 @@ impl Runner {
     /// order, or while the end of a batch's run is told; while that run is a batch's, a queued run of the same batch joins
     /// it and starts.
     fn advance(&self, state: &mut State) {
-        if state.paused.is_some() {
+        if state.paused.is_some() || self.require_sandbox().is_err() {
             return;
         }
         // Each project that is busy, with the batch that holds it: none for a run on its own.

@@ -509,6 +509,9 @@ impl LawRuns {
                 prompt: prompt.clone(),
             })
         };
+        if let Err(line) = self.runner.require_sandbox() {
+            return refuse(line.into());
+        }
         if self.sandbox().is_none() {
             return refuse("`srt` was not found, so plotkeeper cannot prove a patch: install it with `npm install -g @anthropic-ai/sandbox-runtime`".into());
         }
