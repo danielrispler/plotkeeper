@@ -40,8 +40,10 @@ pub fn read(path: &str, windows_line: bool) -> Cow<'_, str> {
     path.into()
 }
 
-/// A comparison key for a path or a relative name inside a known worktree.
-pub(crate) fn key<'a>(root: &str, path: &'a str) -> Cow<'a, str> {
+/// A comparison key for `path`, a read path or a relative name inside the worktree `root`: ASCII lower case when `root` is a
+/// drive-letter path, as [`same`] and [`inside`] fold it, and `path` as it is otherwise, so a map keyed by it holds one entry
+/// per file whichever case each spelling used.
+pub fn key<'a>(root: &str, path: &'a str) -> Cow<'a, str> {
     if drive(root) {
         path.to_ascii_lowercase().into()
     } else {

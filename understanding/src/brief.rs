@@ -4,7 +4,6 @@
 
 use crate::{CardStore, CardWriter, LineKind};
 use serde::{Deserialize, Serialize};
-use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 use studio_core::{Answer, Check, CheckStatus, Decision, Session, TaskFacts, paths};
@@ -89,11 +88,7 @@ pub fn open_items(session: &Session, task: Option<TaskFacts>, store: &CardStore)
         .flat_map(|turn| &turn.checks)
         .filter(ended)
     {
-        let worktree = if paths::drive(&check.worktree) {
-            Cow::Owned(check.worktree.to_ascii_lowercase())
-        } else {
-            Cow::Borrowed(check.worktree.as_str())
-        };
+        let worktree = paths::key(&check.worktree, &check.worktree);
         checks.insert((&check.suite, worktree), check);
     }
     for check in checks.into_values() {
