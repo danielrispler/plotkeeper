@@ -776,6 +776,93 @@ export function markPoints(a: Point, b: Point, count: number): Point[] {
   });
 }
 
+// Each zoned part's zone, read by own key only: `of` has no prototype, so a part id such as `constructor` is never taken for a zoned part (#917).
+const zonedParts = (zones: { id: string; parts: string[] }[]): Record<string, string> =>
+  Object.assign(Object.create(null), Object.fromEntries(zones.flatMap((zone) => zone.parts.map((part) => [part, zone.id]))));
+
+/** Each item's box among the top level: a zone reserves the larger of its closed plate and its open frame. */
+function reservedSizes(zones: { id: string; parts: string[]; inside?: Record<string, Point> }[], sizes: Sizes): Record<string, Size> {
+  const of = zonedParts(zones);
+  const reserved = { ...sizes };
+  for (const zone of zones) {
+    const closed = sizeOf(sizes, zone.id);
+    const frame = frameSize(zone.inside ?? zoneGrid(Object.keys(of).filter((part) => of[part] === zone.id), sizes), sizes);
+    put(reserved, zone.id, { w: Math.max(closed.w, frame.w), h: Math.max(closed.h, frame.h) });
+  }
+  return reserved;
+}
+
+/** How many pairs of straight links between the `at` centres cross; links that share an end never count. */
+export function crossings(at: Record<string, Point>, links: { from: string; to: string }[]): number {
+  const side = (a: Point, b: Point, c: Point) => Math.sign((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x));
+  const lines = links.flatMap(({ from, to }) => {
+    const a = own(at, from), b = own(at, to);
+    return a && b && from !== to ? [{ from, to, a, b }] : [];
+  });
+  let count = 0;
+  for (const [i, one] of lines.entries()) {
+    for (const two of lines.slice(i + 1)) {
+      if ([two.from, two.to].some((end) => end === one.from || end === one.to)) continue;
+      if (side(one.a, one.b, two.a) * side(one.a, one.b, two.b) < 0 && side(two.a, two.b, one.a) * side(two.a, two.b, one.b) < 0) count++;
+    }
+  }
+  return count;
+}
+
+/**
+ * Arrange (spec #1117, ticket #1122): the whole top level placed afresh, with fewer crossings and compact. `autoPlace` runs over a few
+ * orders of the items; the order with the fewest crossings, then the shortest links, is kept, and then two items trade places while that
+ * removes a crossing or shortens the links and keeps every item clear of the others by `gap`. Pure: the same map gives the same places.
+ */
+export function arrangement(
+  items: { id: string; zone?: string }[],
+  links: { from: string; to: string }[],
+  zones: { id: string; parts: string[]; inside?: Record<string, Point> }[] = [],
+  sizes: Sizes = {},
+): { at: Record<string, Point>; save: Record<string, Point> } {
+  const of = zonedParts(zones);
+  const reserved = reservedSizes(zones, sizes);
+  const rolled = links.map((link) => ({ from: of[link.from] ?? link.from, to: of[link.to] ?? link.to })).filter((link) => link.from !== link.to);
+  const degree = (id: string) => rolled.filter((link) => link.from === id || link.to === id).length;
+  const length = (at: Record<string, Point>) => rolled.reduce((sum, { from, to }) => {
+    const a = own(at, from), b = own(at, to);
+    return a && b ? sum + Math.hypot(a.x - b.x, a.y - b.y) : sum;
+  }, 0);
+  type Score = { crossed: number; long: number };
+  const score = (at: Record<string, Point>): Score => ({ crossed: crossings(at, rolled), long: length(at) });
+  const better = (a: Score, b: Score) => a.crossed < b.crossed || (a.crossed === b.crossed && a.long < b.long - 0.5);
+  const byDegree = <T extends { id: string }>(list: T[]) => [...list].sort((a, b) => degree(b.id) - degree(a.id));
+  const orders = [[items, zones], [[...items].reverse(), [...zones].reverse()], [byDegree(items), byDegree(zones)]] as const;
+  let best: Record<string, Point> = {}, bestScore: Score = { crossed: Infinity, long: Infinity };
+  for (const [order, zoneOrder] of orders) {
+    const { save } = placement(order, links, {}, [], zoneOrder, sizes);
+    const candidate = score(save);
+    if (better(candidate, bestScore)) [best, bestScore] = [save, candidate];
+  }
+  const ids = Object.keys(best);
+  const clear = (at: Record<string, Point>, id: string) => ids.every((other) => {
+    if (other === id) return true;
+    const a = own(at, id), b = own(at, other), s = sizeOf(reserved, id), t = sizeOf(reserved, other);
+    return !a || !b || Math.abs(a.x - b.x) >= (s.w + t.w) / 2 + gap || Math.abs(a.y - b.y) >= (s.h + t.h) / 2 + gap;
+  });
+  for (let pass = 0, improved = true; improved && pass < 4; pass++) {
+    improved = false;
+    for (const [i, one] of ids.entries()) {
+      for (const two of ids.slice(i + 1)) {
+        const traded = { ...best };
+        const [p, q] = [own(best, one), own(best, two)];
+        if (!p || !q) continue;
+        put(traded, one, q);
+        put(traded, two, p);
+        if (!clear(traded, one) || !clear(traded, two)) continue;
+        const candidate = score(traded);
+        if (better(candidate, bestScore)) [best, bestScore, improved] = [traded, candidate, true];
+      }
+    }
+  }
+  return { at: placement(items, links, best, [], zones, sizes).at, save: best };
+}
+
 /**
  * Where each item is drawn (#640): its saved spot, else one placed once by `autoPlace`, saved (`save`) so it never moves on its own. The
  * `unsaved` ids are placed but never saved: a Map diff's ghosts, and every item of a past commit's map. `zones` are the map's zones, each
@@ -792,14 +879,9 @@ export function placement(
   // A zone (spec #834, "Positions") is a top-level item in its parts' place, reserving its open frame. One with no spot of its own starts
   // at the centre of its parts' saved spots; a part's old world spot is never an obstacle, nor placed or saved here.
   // Read by own key only, and `of` has no prototype, so a part id such as `constructor` is never taken for a zoned part (#917).
-  const of: Record<string, string> = Object.assign(Object.create(null), Object.fromEntries(zones.flatMap((zone) => zone.parts.map((part) => [part, zone.id]))));
+  const of = zonedParts(zones);
   const partsOf = (zone: string) => Object.keys(of).filter((part) => of[part] === zone);
-  const reserved = { ...sizes };
-  for (const zone of zones) {
-    const closed = sizeOf(sizes, zone.id);
-    const frame = frameSize(zone.inside ?? zoneGrid(partsOf(zone.id), sizes), sizes);
-    put(reserved, zone.id, { w: Math.max(closed.w, frame.w), h: Math.max(closed.h, frame.h) });
-  }
+  const reserved = reservedSizes(zones, sizes);
   const kept = Object.fromEntries(Object.entries(saved).filter(([id]) => !(id in of)));
   const centred = Object.fromEntries(zones.flatMap((zone) => {
     const spots = partsOf(zone.id).flatMap((part) => own(saved, part) ?? []);

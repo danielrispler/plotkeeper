@@ -2819,6 +2819,9 @@ export const mapSelection = (platform: "mac" | "linux"): Fixture => {
     window.addEventListener("keydown", e => { fieldOwned = !e.defaultPrevented; }, { once: true });
     await all(); field.remove();
     if (!fieldOwned || selected() !== "engine,hook,person") return log("snap:fail a field lost its Select All");
+    node("core").querySelector(".plate-resize").focus();
+    await all();
+    if (selected() !== "core,understanding") return log("snap:fail Select All from Core's resize handle selected " + selected());
     const rect = (id) => node(id).getBoundingClientRect();
     // Input coordinates are in screen pixels; start just outside an edge to test rectangle intersection.
     const point = (x, y) => ({ getBoundingClientRect: () => ({ left: x, top: y, width: 0, height: 0 }) });
@@ -2928,7 +2931,9 @@ export const mapResize = (): Fixture => {
       await __snapKey("ArrowRight");
       if (batches.length || plate("understanding").offsetWidth !== 264) log("snap:fail a second resize committed during Core's drag");
     });
-    if (core().offsetWidth !== 200 || core().offsetHeight !== 152) return log("snap:fail narrow Core is " + core().offsetWidth + " by " + core().offsetHeight);
+    if (core().offsetWidth !== 200 || core().offsetHeight <= 76 || core().offsetHeight > 152) return log("snap:fail narrow Core is " + core().offsetWidth + " by " + core().offsetHeight);
+    const caption = core().querySelector(".plate-caption"), lines = caption.clientHeight / parseFloat(getComputedStyle(caption).lineHeight);
+    if (caption.scrollHeight <= caption.clientHeight || Math.abs(lines - Math.round(lines)) > 0.05 || rect(caption).bottom > rect(core()).bottom - 12 * 1.25 + 1) log("snap:fail the long caption was not cut on a whole line: " + lines + " lines");
     if (batches.length !== 1 || !batches[0].positions?.engine || !batches[0].inside?.engine?.understanding || batches[0].widths?.core !== 200) log("snap:fail incomplete resize batch " + JSON.stringify(batches));
     if (centers() !== before) log("snap:fail resize moved a child's world centre");
     handle().focus();

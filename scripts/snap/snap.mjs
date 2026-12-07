@@ -249,6 +249,10 @@ async function answerFrame(url, res) {
 }
 
 let lastInput = "";
+// The page's last requests to this server, with snap's own clock, printed if Chrome runs past its limit: they show whether the page
+// was still polling for an input or had stopped asking at all.
+const started = Date.now();
+const recent = [];
 let inputId = 0;
 const pendingInputs = new Map();
 
@@ -273,6 +277,8 @@ async function answerInput(path, result, res) {
 const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css" };
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, "http://x");
+  recent.push(`${Date.now() - started} ms ${req.url.slice(0, 160)}`);
+  if (recent.length > 12) recent.shift();
   if (url.pathname === "/__snap/shot-start" || url.pathname === "/__snap/shot") {
     if (!fixture.contrast) {
       res.statusCode = 500;
@@ -315,6 +321,7 @@ const server = createServer(async (req, res) => {
       } else await realKey(url.searchParams.get("key"));
       lastInput = "completed " + req.url;
     })();
+    result.catch((why) => (lastInput = `failed ${req.url}: ${why.message}`));
     return answerInput(`/__snap/input/${++inputId}`, result, res);
   }
   try {
@@ -389,6 +396,7 @@ if (log.length) console.log(log.join("\n"));
 if (run.timedOut) {
   console.error(`snap:fail Chrome ran past snap's time limit (${chromeTimeout} ms) and was killed`);
   if (lastInput) console.error("last input: " + lastInput);
+  console.error(`at ${Date.now() - started} ms, the page's last requests:\n  ${recent.join("\n  ")}`);
   console.error(chromeFailure(run.status ?? "killed", run.stderr ?? ""));
   process.exit(1);
 }

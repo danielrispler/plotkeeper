@@ -29,7 +29,7 @@ import { primary } from "./keys.js";
 import { logStop, reviewNode, reviewOf } from "./stop-rules.js";
 import { availability, confirmed, element, failure, held, hint, invoke, isUnavailable, keyed, listen, mark, messageOf, newest, pageStore, patch, pressable, statusLine, svg, text } from "./dom.js";
 import { cameraRig, type CameraRig, fitCamera, panTo, revealPan, zoomAt } from "./map-camera.js";
-import { type Box, brokenParts, clickSlop, brokenText, counted, draftPrompt, dragMove, dragStart, effectiveTier, escapeMap, arrangeInside, resizeInside, drawnAs, flights, focusLines, frameSize, insideSpots, openSpots, openAt, own, put, type Law, type Layer, type LayerName, type MapDoc, type MapLink, addressedSession, askedAddress, type Asked, startProject, switchProject, wasRemoved, parseMap, type Part, type Point, placement, plateTitle, type Size, type Sizes, actorSize, sizeOf, lineTag, markPoints, readingOrder, rimPoint, rolledLines, type Scrub, tagWord, type Tier, type Zone, zoneOf, type BriefNeeds, briefZones } from "./map-model.js";
+import { type Box, brokenParts, clickSlop, brokenText, counted, draftPrompt, dragMove, dragStart, effectiveTier, escapeMap, arrangeInside, resizeInside, drawnAs, flights, focusLines, frameSize, insideSpots, openSpots, openAt, own, put, type Law, type Layer, type LayerName, type MapDoc, type MapLink, addressedSession, askedAddress, type Asked, startProject, switchProject, wasRemoved, parseMap, type Part, type Point, arrangement, placement, plateTitle, type Size, type Sizes, actorSize, sizeOf, lineTag, markPoints, readingOrder, rimPoint, rolledLines, type Scrub, tagWord, type Tier, type Zone, zoneOf, type BriefNeeds, briefZones } from "./map-model.js";
 import { copyButton } from "./copy-button.js";
 import { askKeep, drawKeep, startKeep } from "./map-keep.js";
 import { type DraftField, type DraftPlace, drawDraft, openingWords, replaceAsked } from "./map-draft.js";
@@ -471,7 +471,7 @@ function arrangeMap(undo: boolean) {
   const prior = { positions: pairs(Object.fromEntries(Object.entries(current.positions).filter(([id]) => ids.has(id)))), view: rig.user() };
   let next = undo ? undoArrangements.get(path)?.before : undefined;
   if (!undo) {
-    const { at, save } = placement(items, doc.links, {}, [], zones, sizes);
+    const { at, save } = arrangement(items, doc.links, zones, sizes);
     openAt(at, current.open, current.inside, sizes);
     const fitted = fittedCamera({ ...current, positions: at });
     if (fitted) next = { positions: pairs(save), view: fitted };
@@ -1644,7 +1644,8 @@ function selectionKeys(current: MapView, nodes: Map<string, HTMLElement>) {
   canvas.addEventListener("keydown", (event) => {
     if (!primary(event) || event.key.toLowerCase() !== "a" || event.altKey || event.shiftKey || current.scrub || lit || current.diff || rig?.lent()) return;
     const target = event.target as HTMLElement;
-    if (target !== canvas && !target.matches(".plate-open, .actor")) return;
+    // From the canvas or any control of a plate, a zone or an actor (its handle, badge or toggle too); a text field keeps its own.
+    if (target !== canvas && (!target.closest("[data-id]") || target.matches("input, textarea, select, [contenteditable]"))) return;
     event.preventDefault();
     const id = target.closest<HTMLElement>("[data-id]")?.dataset.id;
     const scope = id === undefined ? undefined : own(current.zoneOf, id);

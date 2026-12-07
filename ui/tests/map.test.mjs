@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { actorSize, autoPlace, draftPrompt, draftProgress, draftStep, draftTime, partStage, languagesLine, looseAreas, ignoredFolders, scanPrompt, dragMove, dragStart, dragThreshold, effectiveTier, escapeMap, layerOrder, parseMap, plateSize, plateTitle, rimPoint, scrubTickets, sheetOf, fogSource, narrowBelow, withPanel, withSheet, pressRow, pressClosesPanel, panelSession, switchProject, talksTo, linkLines, readingOrder, markPoints, placement, lineTag, tagWord, zoneOf, rolledLines, focusLines, zoneGrid, frameSize, insideSpots, openSpots, openAt, flights, arrangeInside, resizeInside } from "../../dist/map-model.js";
+import { actorSize, autoPlace, draftPrompt, draftProgress, draftStep, draftTime, partStage, languagesLine, looseAreas, ignoredFolders, scanPrompt, dragMove, dragStart, dragThreshold, effectiveTier, escapeMap, layerOrder, parseMap, plateSize, plateTitle, rimPoint, scrubTickets, sheetOf, fogSource, narrowBelow, withPanel, withSheet, pressRow, pressClosesPanel, panelSession, switchProject, talksTo, linkLines, readingOrder, markPoints, placement, arrangement, crossings, lineTag, tagWord, zoneOf, rolledLines, focusLines, zoneGrid, frameSize, insideSpots, openSpots, openAt, flights, arrangeInside, resizeInside } from "../../dist/map-model.js";
 import { cameraRig, fitCamera, revealPan, zoomAt } from "../../dist/map-camera.js";
 import { sessionBadges } from "../../dist/map-live.js";
 import { El, fakeDocument } from "./dom.mjs";
@@ -27,6 +27,28 @@ test("auto-placement puts each part beside what it links to and clear of every o
   assert.ok(!overlaps(a, b) && !overlaps(a, c) && !overlaps(b, c));
   // Linked parts sit near each other, not at the far edge of the world.
   assert.ok(Math.hypot(a.x - b.x, a.y - b.y) < 3 * plateSize.w);
+});
+
+test("Arrange untangles a map that auto-placement crosses, keeps every item 52 px clear, and gives the same places twice", () => {
+  const items = ["p0", "p1", "p2", "p3", "p4", "p5", "srv"].map((id) => ({ id }));
+  const links = ["p4-p1", "p0-p5", "p5-p3", "p3-p0", "p5-p1", "p0-p1", "p5-p2", "p2-p4", "p2-inside"].map((pair) => {
+    const [from, to] = pair.split("-");
+    return { from, to };
+  });
+  const zones = [{ id: "srv", parts: ["inside"] }];
+  const rolled = links.map(({ from, to }) => ({ from, to: to === "inside" ? "srv" : to }));
+  const greedy = placement([...items.slice(0, 6), { id: "inside" }], links, {}, [], zones).save;
+  const { at, save } = arrangement([...items.slice(0, 6), { id: "inside" }], links, zones);
+  assert.ok(crossings(greedy, rolled) >= 3, "the fixture must start tangled");
+  assert.ok(crossings(save, rolled) < crossings(greedy, rolled));
+  assert.deepEqual(Object.keys(save).sort(), Object.keys(greedy).sort(), "Arrange places exactly the top level");
+  assert.deepEqual(at.inside, save.srv, "a closed zone's part is drawn at its zone");
+  const ids = Object.keys(save);
+  for (const [i, a] of ids.entries()) for (const b of ids.slice(i + 1)) {
+    const clear = Math.abs(save[a].x - save[b].x) >= plateSize.w + 52 || Math.abs(save[a].y - save[b].y) >= plateSize.h + 52;
+    assert.ok(clear, `${a} and ${b} overlap`);
+  }
+  assert.deepEqual(arrangement([...items.slice(0, 6), { id: "inside" }], links, zones), { at, save });
 });
 
 test("auto-placement is stable: a part with a saved position never moves, and a new one is placed beside its link", () => {

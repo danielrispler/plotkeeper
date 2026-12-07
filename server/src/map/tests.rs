@@ -586,8 +586,10 @@ fn user_state_round_trips_and_keeps_other_projects() {
     let previous = read_user(&file, "/p");
     assert!(previous.widths.is_empty());
     let other = read_user(&file, "/q");
-    // An interrupted replacement leaves its temporary bytes beside the complete layout.
-    std::fs::write(file.with_extension("partial"), b"{").unwrap();
+    // An interrupted replacement leaves its temporary bytes beside the complete layout, under the name `write_atomic`'s
+    // temporary file takes (`.tmp` and six random characters, in the same folder), cut off mid-way through a newer layout.
+    let abandoned = file.with_file_name(".tmpAb12Cd");
+    std::fs::write(&abandoned, br#"{"projects":{"/p":{"positions":{"core":[99"#).unwrap();
     assert_eq!(read_user(&file, "/p"), previous);
     let batch = serde_json::json!({
         "positions": {"core": [-10.0, -20.5]}, "inside": {"zone": {"child": [200.0, 80.0]}},
@@ -616,6 +618,10 @@ fn user_state_round_trips_and_keeps_other_projects() {
     assert_eq!(p.view.unwrap().scale, 1.25);
     assert_eq!(p.tiers["hook"], "black-box");
     assert_eq!(read_user(&file, "/q"), other);
+    assert!(
+        abandoned.exists(),
+        "a save leaves another write's temporary file alone"
+    );
 }
 
 #[test]
