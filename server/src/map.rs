@@ -1091,6 +1091,7 @@ pub fn plan_files(
         .clone();
     let root = crate::switchboard::checkout_of(Path::new(&cwd))
         .ok_or("That session's folder isn't in a git repository")?;
+    let root_text = studio_core::paths::read(&root.to_string_lossy(), false).into_owned();
     let home = std::env::home_dir();
     let inside: Vec<_> = (paths.iter())
         .map(|path| match path.strip_prefix("~/") {
@@ -1099,7 +1100,7 @@ pub fn plan_files(
         })
         .map(|found| {
             let found = found?;
-            let relative = found.named.strip_prefix(&root).ok()?.to_str()?.to_string();
+            let relative = plan_relative(&root_text, &found.named)?;
             Some((relative, found.target))
         })
         .collect();
@@ -1143,9 +1144,14 @@ pub fn plan_files(
         })
         .collect();
     Ok(PlanFiles {
-        root: root.display().to_string(),
+        root: root_text,
         files,
     })
+}
+
+fn plan_relative(root: &str, named: &Path) -> Option<String> {
+    let named = studio_core::paths::read(named.to_str()?, false);
+    studio_core::paths::inside(&named, root).map(str::to_owned)
 }
 
 /// Which parts each live agent's current turn touched (ticket #311): the window sends its changed paths by agent key.
@@ -1376,3 +1382,23 @@ fn new_files(state: &MapState, files: &[String]) -> Vec<system_map::FolderPlacem
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod path_tests {
+    use super::plan_relative;
+    use std::path::Path;
+
+    #[test]
+    fn plan_files_names_paths_by_their_map_spelling() {
+        for (root, named) in [
+            ("/work/repo", "/work/repo/core/sub/a.rs"),
+            ("C:/work/repo", r"\\?\C:\work\repo\core\sub\a.rs"),
+        ] {
+            assert_eq!(
+                plan_relative(root, Path::new(named)).as_deref(),
+                Some("core/sub/a.rs"),
+                "{named}"
+            );
+        }
+    }
+}
