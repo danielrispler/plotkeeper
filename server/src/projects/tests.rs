@@ -1,6 +1,10 @@
 use super::*;
 use studio_core::{Studio, paths};
 
+fn read_path(path: &Path) -> String {
+    paths::read(&path.to_string_lossy(), false).into_owned()
+}
+
 fn line(session: &str, event: &str, cwd: &str, at: u64) -> String {
     serde_json::json!({
         "session_id": session, "hook_event_name": event, "cwd": cwd, "studio_received_ms": at,
@@ -56,20 +60,24 @@ fn a_project_joins_on_its_first_session_stays_after_its_sessions_end_and_are_del
 fn a_removed_project_comes_back_only_for_a_session_active_after_its_removal() {
     let data = tempfile::tempdir().unwrap();
     let repo = data.path().display().to_string();
-    let projects = Projects::at(data.path().join(FILE));
-    let mut studio = Studio::replayed(&[
-        line("s1", "SessionStart", &repo, T),
-        line("s1", "SessionEnd", &repo, T + 1),
-    ]);
-    see(&projects, &studio);
-    let listed = projects.list();
-    projects.remove(&listed[0].path, T + 2).unwrap();
-    // The ended session is still listed in History, and older than the removal.
-    see(&projects, &studio);
-    assert_eq!(projects.list(), []);
-    studio.replay(&line("s2", "SessionStart", &repo, T + 3));
-    see(&projects, &studio);
-    assert_eq!(projects.list().len(), 1);
+    let repo = paths::read(&repo, false);
+    for (log, remove) in [(repo.as_ref(), repo.as_ref()), ("C:/repo", r"c:\REPO")] {
+        let store = tempfile::tempdir().unwrap();
+        let projects = Projects::at(store.path().join(FILE));
+        let mut studio = Studio::replayed(&[
+            line("s1", "SessionStart", log, T),
+            line("s1", "SessionEnd", log, T + 1),
+        ]);
+        see(&projects, &studio);
+        assert_eq!(projects.list().len(), 1);
+        assert_eq!(projects.remove(remove, T + 2).unwrap(), []);
+        // The ended session is still listed in History, and older than the removal.
+        see(&projects, &studio);
+        assert_eq!(projects.list(), []);
+        studio.replay(&line("s2", "SessionStart", log, T + 3));
+        see(&projects, &studio);
+        assert_eq!(projects.list().len(), 1);
+    }
 }
 
 #[test]
@@ -98,18 +106,21 @@ fn a_saved_project_whose_folder_is_gone_is_listed_as_gone_and_removable() {
 fn a_projects_file_from_earlier_builds_a_list_of_paths_is_read_as_the_saved_list() {
     let data = tempfile::tempdir().unwrap();
     let file = data.path().join(FILE);
-    let repo = data.path().display().to_string();
-    std::fs::write(&file, format!("[{repo:?}, \"/w/falinks\"]")).unwrap();
+    let original = serde_json::json!(["/w/falinks", "/w/Falinks", r"/w/back\slash", r"c:\Repo"]);
+    std::fs::write(&file, original.to_string()).unwrap();
     let projects = Projects::at(file.clone());
     let paths = |listed: Vec<Project>| listed.into_iter().map(|p| p.path).collect::<Vec<_>>();
-    assert_eq!(paths(projects.list()), [repo.clone(), "/w/falinks".into()]);
+    let mut expected = vec!["/w/falinks", "/w/Falinks", r"/w/back\slash", "C:/Repo"];
+    assert_eq!(paths(projects.list()), expected);
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        original.to_string()
+    );
     // A write keeps them, in the new format.
     let studio = Studio::replayed(&[line("s1", "SessionStart", "/w/pokedex", T)]);
     see(&projects, &studio);
-    assert_eq!(
-        paths(Projects::at(file).list()),
-        [repo, "/w/falinks".into(), "/w/pokedex".into()]
-    );
+    expected.push("/w/pokedex");
+    assert_eq!(paths(Projects::at(file).list()), expected);
 }
 
 #[test]
@@ -138,22 +149,44 @@ fn a_session_in_a_temporary_folder_is_not_saved() {
     let data = tempfile::tempdir().unwrap();
     let scratch = data.path().join("tmp/scratch").display().to_string();
     let repo = data.path().join("repo").display().to_string();
-    let file = data.path().join(FILE);
-    let projects = Projects {
-        temporary: vec![data.path().join("tmp")],
-        ..Projects::at(file.clone())
-    };
-    let studio = Studio::replayed(&[
-        line("s1", "SessionStart", &scratch, T),
-        line("s2", "SessionStart", &repo, T),
-    ]);
-    see(&projects, &studio);
-    let paths: Vec<String> = Projects::at(file)
-        .list()
-        .into_iter()
-        .map(|p| p.path)
-        .collect();
-    assert_eq!(paths, [paths::read(&repo, false)]);
+    for (temp, scratch, repo) in [
+        (data.path().join("tmp"), scratch.as_str(), repo.as_str()),
+        (
+            PathBuf::from(r"c:\Temp"),
+            "C:/TEMP/scratch",
+            "C:/Temporary/repo",
+        ),
+    ] {
+        let store = tempfile::tempdir().unwrap();
+        let file = store.path().join(FILE);
+        let projects = Projects {
+            temporary: vec![read_path(&temp)],
+            ..Projects::at(file.clone())
+        };
+        let studio = Studio::replayed(&[
+            line("s1", "SessionStart", scratch, T),
+            line("s2", "SessionStart", repo, T),
+        ]);
+        see(&projects, &studio);
+        let paths: Vec<String> = Projects::at(file)
+            .list()
+            .into_iter()
+            .map(|p| p.path)
+            .collect();
+        assert_eq!(paths, [paths::read(repo, false)]);
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn registration_skips_a_git_repository_under_windows_temp() {
+    let data = tempfile::tempdir().unwrap();
+    git_init(data.path());
+    let git_root = studio_test_support::git(data.path(), &["rev-parse", "--show-toplevel"]);
+    let projects = Projects::beside(&data.path().join("events.jsonl"));
+    assert_eq!(projects.register(&git_root).unwrap(), None);
+    assert!(projects.list().is_empty());
+    assert!(is_temporary(data.path()));
 }
 
 #[test]
@@ -167,17 +200,17 @@ fn a_saved_temporary_project_is_reported_temporary_and_stays_in_the_file() {
     let text = serde_json::json!({ "projects": [trial, repo], "removed": {} }).to_string();
     std::fs::write(&file, &text).unwrap();
     let projects = Projects {
-        temporary: vec![data.path().join("tmp")],
+        temporary: vec![read_path(&data.path().join("tmp"))],
         ..Projects::at(file.clone())
     };
     let listed = [
         Project {
-            path: trial.clone(),
+            path: paths::read(&trial, false).into_owned(),
             gone: false,
             temporary: true,
         },
         Project {
-            path: repo.clone(),
+            path: paths::read(&repo, false).into_owned(),
             gone: false,
             temporary: false,
         },
@@ -260,17 +293,41 @@ fn git_init(folder: &Path) {
     studio_test_support::git(folder, &["init", "-q"]);
 }
 
+#[test]
+fn registration_and_a_logged_session_share_one_saved_project() {
+    use studio_test_support::fake::{Behaviour, fake};
+    let data = tempfile::tempdir().unwrap();
+    fake(
+        data.path(),
+        "git",
+        &Behaviour {
+            stdout: "c:\\Repo\n".into(),
+            ..Behaviour::default()
+        },
+    );
+    // SAFETY: nextest runs this test in its own process, and it starts no threads.
+    unsafe { std::env::set_var("PATH", data.path()) };
+    let file = data.path().join(FILE);
+    let projects = Projects::at(file.clone());
+    let folder = data.path().to_str().unwrap();
+    assert_eq!(
+        projects.register(folder).unwrap().as_deref(),
+        Some("C:/Repo")
+    );
+    let projects = Projects::at(file);
+    let studio = Studio::replayed(&[line("s1", "SessionStart", "C:/repo", T)]);
+    assert!(!projects.see(&Seen::of(&studio.sessions())).unwrap());
+    assert_eq!(projects.list().len(), 1);
+    assert_eq!(projects.list()[0].path, "C:/Repo");
+}
+
 // @law: projects-leave-only-by-remove
 // A build before #692 saved the folder a session started in, so a subfolder of a repository was a project of its own.
-#[cfg_attr(
-    windows,
-    ignore = "Windows path spellings (verbatim folders, backslash joins) until #947 reads paths in one form"
-)]
 #[test]
 fn start_up_replaces_a_saved_folder_inside_a_repository_by_its_project() {
     let data = tempfile::tempdir().unwrap();
     let base = data.path().canonicalize().unwrap();
-    let path = |p: &str| base.join(p).display().to_string();
+    let path = |p: &str| read_path(&base.join(p));
     git_init(&base.join("repo"));
     std::fs::create_dir_all(base.join("repo/ui/deep")).unwrap();
     git_init(&base.join("repo/vendor/inner"));
@@ -334,7 +391,7 @@ fn start_up_replaces_a_saved_folder_inside_a_repository_by_its_project() {
         let file = data.path().join(FILE);
         std::fs::write(&file, serde_json::to_string(&saved).unwrap()).unwrap();
         let projects = Projects {
-            temporary: vec![base.join("scratch")],
+            temporary: vec![read_path(&base.join("scratch"))],
             ..Projects::at(file.clone())
         };
         let changed = projects.tidy().unwrap();
@@ -343,7 +400,7 @@ fn start_up_replaces_a_saved_folder_inside_a_repository_by_its_project() {
         assert_eq!(changed, saved != kept, "{case}");
         // The file holds the tidied list, so a restart reads it back and tidies nothing.
         let again = Projects {
-            temporary: vec![base.join("scratch")],
+            temporary: vec![read_path(&base.join("scratch"))],
             ..Projects::at(file)
         };
         assert_eq!(listed(&again), kept, "{case}");
@@ -352,10 +409,6 @@ fn start_up_replaces_a_saved_folder_inside_a_repository_by_its_project() {
 }
 
 // @law: projects-leave-only-by-remove
-#[cfg_attr(
-    windows,
-    ignore = "Windows path spellings (verbatim folders, backslash joins) until #947 reads paths in one form"
-)]
 #[test]
 fn a_subfolder_never_brings_back_a_removed_repository_and_a_session_in_one_joins_as_the_repository()
 {
@@ -364,10 +417,7 @@ fn a_subfolder_never_brings_back_a_removed_repository_and_a_session_in_one_joins
     let repo = base.join("repo");
     git_init(&repo);
     std::fs::create_dir_all(repo.join("ui")).unwrap();
-    let (repo, ui) = (
-        repo.display().to_string(),
-        repo.join("ui").display().to_string(),
-    );
+    let (repo, ui) = (read_path(&repo), read_path(&repo.join("ui")));
     let projects = Projects::at(base.join(FILE));
     let paths = |p: &Projects| p.list().into_iter().map(|p| p.path).collect::<Vec<_>>();
 
