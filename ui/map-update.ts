@@ -54,8 +54,11 @@ function readRun(project: string, refocus = false) {
       const now = mine(project);
       now.run = draft?.update ? draft : null;
       redraw();
-      // The card just settled is gone: the focus goes to the next card's button, or the panel's, not the page's body.
-      if (refocus && (!document.activeElement || document.activeElement === document.body)) last?.panel.querySelector<HTMLElement>("button")?.focus();
+      // The settled card is gone. Return focus to the next action in the panel or map head.
+      if (refocus && shownProject() === project && (!document.activeElement || document.activeElement === document.body)) {
+        const next = last?.panel.querySelector<HTMLElement>("button") ?? last?.chip.querySelector<HTMLElement>("button") ?? document.getElementById("fit-map-button");
+        next?.focus();
+      }
     },
     failure("map_draft"),
   );

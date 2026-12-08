@@ -3524,9 +3524,12 @@ export const mapUpdateEstimate = (): Fixture =>
     __snapEmit("map-landed", "/w/plotkeeper");
     await wait(400);
     answer("map_draft", null);
-    upd.querySelector("[data-key='update keep core']").click();
+    const keep = upd.querySelector("[data-key='update keep core']");
+    keep.focus();
+    keep.click();
     await wait(500);
     if (!upd.hidden || upd.children.length) log("snap:fail the old estimate returned after the last Keep");
+    if (document.activeElement !== chip()) log("snap:fail focus did not return to the remaining drifted chip");
     log("base ok");`, { map_state: mapState({ fog: { understanding: "thin" }, drifted: ["hook", "core"] }) });
 /** Update map without \`claude\` (#1106, story 53): the press opens the copy-prompt, and there is no Start. */
 export const mapUpdateNoClaude = (): Fixture =>
