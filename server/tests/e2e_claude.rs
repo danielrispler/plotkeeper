@@ -15,6 +15,7 @@
 //! `sleep 1` on `SessionEnd`. The hooks install wires are asynchronous, and `claude -p` exits without waiting for one it
 //! has just started, so the last events' `plotkeeper-hook` would be cut off before it writes; a synchronous hook that
 //! sleeps holds the session open until they have.
+//! `docs/studio/plugin.md` ("What the Claude Code plugin does") states this headless limit for real runs (#1128).
 
 use std::{
     fs,
