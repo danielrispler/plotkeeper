@@ -3520,7 +3520,28 @@ export const mapUpdateEstimate = (): Fixture =>
     if (!bar || bar.getAttribute("aria-label") !== "Update map progress") log("snap:fail the run shows no labelled bar");
     frame("with the Update map run");
     checkColours("with the Update map run");
-    log("base ok");`, { map_state: mapState({ fog: { understanding: "thin" }, drifted: ["hook", "core"] }) });
+    answer("map_draft", ${JSON.stringify(updateRun(updateDone, [updateProposals[0]]))});
+    __snapEmit("map-landed", "/w/plotkeeper");
+    await wait(400);
+    answer("map_draft", null);
+    const keep = upd.querySelector("[data-key='update keep core']");
+    keep.focus();
+    keep.click();
+    await wait(500);
+    if (!upd.hidden || upd.children.length) log("snap:fail the old estimate returned after the last Keep");
+    if (document.activeElement !== chip()) log("snap:fail focus did not return to the remaining drifted chip");
+    chip().click();
+    await wait(300);
+    if (!upd.querySelector("[data-key='update start']")) return log("snap:fail the chip did not reopen the estimate");
+    // A run started in another window replaces this window's open estimate.
+    answer("map_draft", ${JSON.stringify(updateRun(updateDone, [updateProposals[1]]))});
+    __snapEmit("map-landed", "/w/plotkeeper");
+    await wait(400);
+    answer("map_draft", null);
+    upd.querySelector("[data-key='update undo hook']").click();
+    await wait(500);
+    if (!upd.hidden || upd.children.length) log("snap:fail the old estimate returned after the last Undo");
+    log("base ok");`, { budget: 9000, map_state: mapState({ fog: { understanding: "thin" }, drifted: ["hook", "core"] }) });
 /** Update map without \`claude\` (#1106, story 53): the press opens the copy-prompt, and there is no Start. */
 export const mapUpdateNoClaude = (): Fixture =>
   mapBaseOf(`
