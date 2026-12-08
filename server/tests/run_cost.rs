@@ -246,6 +246,7 @@ fn on(model: Option<&str>, records: Vec<Record>) -> Vec<Record> {
 }
 
 #[allow(
+    clippy::too_many_lines,
     clippy::type_complexity,
     reason = "one table with a row for each rule of the assumed model"
 )]
