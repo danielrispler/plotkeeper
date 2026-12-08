@@ -4,6 +4,8 @@
 use studio_server::run_cost::{PlanKind, Record, actual, convert, estimate, retry, total};
 use studio_server::runner::Kind;
 
+const SONNET: Option<&str> = Some("claude-sonnet-5-5");
+
 const DAY: u64 = 86_400_000;
 
 fn rec(kind: Kind, units: Option<u32>, cost: Option<f64>, at_ms: u64) -> Record {
@@ -13,6 +15,7 @@ fn rec(kind: Kind, units: Option<u32>, cost: Option<f64>, at_ms: u64) -> Record 
         subject: None,
         cost,
         at_ms,
+        model: SONNET.map(str::to_string),
     }
 }
 
@@ -222,23 +225,165 @@ fn the_estimate_comes_from_recent_records_or_the_trials_figures() {
         ),
     ];
     for (name, records, kind, units, plan, text) in rows {
-        assert_eq!(estimate(&records, kind, units, plan).text(), text, "{name}");
+        assert_eq!(
+            estimate(&records, kind, units, plan, SONNET).text(),
+            text,
+            "{name}"
+        );
+    }
+}
+
+/// `records` as runs of `model` (none: a line from before #1060, which names none).
+fn on(model: Option<&str>, records: Vec<Record>) -> Vec<Record> {
+    let model = model.map(str::to_string);
+    records
+        .into_iter()
+        .map(|r| Record {
+            model: model.clone(),
+            ..r
+        })
+        .collect()
+}
+
+#[allow(
+    clippy::too_many_lines,
+    clippy::type_complexity,
+    reason = "one table with a row for each rule of the assumed model"
+)]
+#[test]
+fn the_estimate_assumes_the_model_the_runs_will_use() {
+    let opus = Some("claude-opus-5-5");
+    let reviews = |model, costs: &[f64], from: u64| -> Vec<Record> {
+        let records = costs.iter().enumerate();
+        on(
+            model,
+            records
+                .map(|(i, c)| rec(Kind::MapReview, None, Some(*c), from + i as u64))
+                .collect(),
+        )
+    };
+    let mut opus_newest = reviews(SONNET, &[0.1], 1);
+    opus_newest.extend(reviews(opus, &[0.1], 2));
+    let mut sonnet_newest = reviews(opus, &[0.1], 1);
+    sonnet_newest.extend(reviews(SONNET, &[0.1], 2));
+    let mut both = reviews(opus, &[0.2, 0.4, 0.6, 0.8], 1);
+    both.extend(reviews(SONNET, &[50.0, 50.0, 50.0], 10));
+    both.extend(reviews(None, &[90.0, 90.0, 90.0], 20));
+
+    // (name, records, backgroundRuns.model, kind, units, text), on an API key. First map's starting figure a part:
+    // Sonnet $0.034–0.051, Opus $0.123–0.146.
+    let rows: Vec<(&str, Vec<Record>, Option<&str>, Kind, u32, &str)> = vec![
+        (
+            "no setting, no records: Opus, the dearest measured",
+            vec![],
+            None,
+            Kind::FirstMap,
+            4,
+            "$0.49–$0.58",
+        ),
+        (
+            "the setting's full id",
+            vec![],
+            SONNET,
+            Kind::FirstMap,
+            4,
+            "$0.14–$0.20",
+        ),
+        (
+            "the setting's alias",
+            vec![],
+            Some("sonnet"),
+            Kind::FirstMap,
+            4,
+            "$0.14–$0.20",
+        ),
+        (
+            "an Opus alias",
+            vec![],
+            Some("opus"),
+            Kind::FirstMap,
+            4,
+            "$0.49–$0.58",
+        ),
+        (
+            "a model with no figures of its own: Opus's",
+            vec![],
+            Some("haiku"),
+            Kind::FirstMap,
+            4,
+            "$0.49–$0.58",
+        ),
+        (
+            "no setting: the newest run's model, Sonnet",
+            sonnet_newest,
+            None,
+            Kind::FirstMap,
+            4,
+            "$0.14–$0.20",
+        ),
+        (
+            "no setting: the newest run's model, Opus",
+            opus_newest,
+            None,
+            Kind::FirstMap,
+            4,
+            "$0.49–$0.58",
+        ),
+        (
+            "Sonnet drafts do not count for an Opus estimate: its starting figure",
+            three_drafts(),
+            Some("opus"),
+            Kind::FirstMap,
+            4,
+            "$0.49–$0.58",
+        ),
+        (
+            "Opus drafts count for an Opus estimate",
+            on(opus, three_drafts()),
+            Some("opus"),
+            Kind::FirstMap,
+            10,
+            "$1.00–$1.40",
+        ),
+        (
+            "drafts that name no model count for none",
+            on(None, three_drafts()),
+            SONNET,
+            Kind::FirstMap,
+            10,
+            "$0.34–$0.51",
+        ),
+        (
+            "other kinds: only the assumed model's runs",
+            both,
+            Some("opus"),
+            Kind::MapReview,
+            1,
+            "$0.25–$0.75",
+        ),
+    ];
+    for (name, records, model, kind, units, text) in rows {
+        let shown = estimate(&records, kind, units, PlanKind::Api, model).text();
+        assert_eq!(shown, text, "{name}");
     }
 }
 
 #[test]
 fn a_map_draft_retry_costs_its_groups_share_of_a_draft() {
-    // (the records, the group's parts, whether only its reviewer runs again, the text). A writer's Retry sets the group going
-    // again, writer, reviewer and redrafts: its parts of a whole draft. A reviewer's runs the reviewer alone: half that.
+    // (the records, backgroundRuns.model, the group's parts, whether only its reviewer runs again, the text). A writer's Retry
+    // sets the group going again, writer, reviewer and redrafts: its parts of a whole draft. A reviewer's runs the reviewer
+    // alone: half that. The model is picked as for the estimate.
     let rows = [
-        (vec![], 2, false, "$0.07–$0.10"),
-        (vec![], 2, true, "$0.03–$0.05"),
-        (three_drafts(), 10, false, "$1.00–$1.40"),
-        (three_drafts(), 10, true, "$0.50–$0.70"),
+        (vec![], SONNET, 2, false, "$0.07–$0.10"),
+        (vec![], SONNET, 2, true, "$0.03–$0.05"),
+        (three_drafts(), SONNET, 10, false, "$1.00–$1.40"),
+        (three_drafts(), SONNET, 10, true, "$0.50–$0.70"),
+        (vec![], None, 4, false, "$0.49–$0.58"),
+        (three_drafts(), Some("opus"), 4, false, "$0.49–$0.58"),
     ];
-    for (records, parts, reviewer, text) in rows {
-        let shown = retry(&records, parts, reviewer, PlanKind::Api).text();
-        assert_eq!(shown, text, "{parts} parts, reviewer {reviewer}");
+    for (records, model, parts, reviewer, text) in rows {
+        let shown = retry(&records, parts, reviewer, PlanKind::Api, model).text();
+        assert_eq!(shown, text, "{model:?}, {parts} parts, reviewer {reviewer}");
     }
 }
 

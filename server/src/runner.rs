@@ -597,6 +597,8 @@ struct Line {
 pub struct Costs {
     lines: Vec<Line>,
     plan: PlanKind,
+    /// `backgroundRuns.model`; none: the harness's own default.
+    model: Option<String>,
     now_ms: u64,
 }
 
@@ -608,18 +610,33 @@ impl Costs {
             subject: line.subject.clone(),
             cost: line.cost,
             at_ms: line.at.saturating_mul(1000),
+            model: line.model.clone(),
         };
         self.lines.iter().map(record).collect()
     }
 
     /// What `units` of `kind` are estimated to cost: parts for First map, runs for every other kind.
     pub fn estimate(&self, kind: Kind, units: u32) -> Figure {
-        run_cost::estimate(&self.records(), kind, units, self.plan).into()
+        run_cost::estimate(
+            &self.records(),
+            kind,
+            units,
+            self.plan,
+            self.model.as_deref(),
+        )
+        .into()
     }
 
     /// What Retry of a failed Map draft group of `parts` parts is estimated to cost; `reviewer` when only its reviewer runs again.
     pub fn retry(&self, parts: u32, reviewer: bool) -> Figure {
-        run_cost::retry(&self.records(), parts, reviewer, self.plan).into()
+        run_cost::retry(
+            &self.records(),
+            parts,
+            reviewer,
+            self.plan,
+            self.model.as_deref(),
+        )
+        .into()
     }
 
     /// `cost` in the plan's unit; none when it is none.
@@ -2312,6 +2329,8 @@ impl Runner {
                 .filter_map(|line| serde_json::from_str(line).ok())
                 .collect(),
             plan: crate::settings::plan_in(&text).kind,
+            // `backgroundRuns.model` is global: the project only picks `checks` and `setup`.
+            model: crate::settings::run_settings_in(&text, "").model,
             now_ms: millis(),
         }
     }

@@ -118,13 +118,32 @@ Shapes the trial could not produce, which the plan-detection ticket (#1061) writ
 - **API key:** no `rate_limits`, and `apiKeySource` other than `"none"`.
 - **`null` report:** `"usage_report": null`, when the OAuth token lacks the `user:profile` scope.
 
+## The Opus trial
+
+Run on 8 December 2026 for #1111, after the #1108 real run on Opus cost $0.164 a part against an estimate of $0.034–0.051 (`local-evidence/2026-12-04-first-map-real-run-1108/`, `background-runs.jsonl`). It ran the same chery drafts as above, with the same skeletons, prompts and flags, plus `--model claude-opus-5-5`. It measured dollars per part only, not the plan factor, so other sessions were not kept idle. The raw runs are in `local-evidence/2026-12-08-run-cost-opus-trial/` (`run-opus-trial.sh`, `log.txt`, `runs/`).
+
+All 15 runs ended `success` on `claude-opus-5-5` alone (verified, each result's `subtype` and `modelUsage`). The two observability-sdk drafts did not run: Daniel's checkout at `~/work/observability-sdk` no longer exists, so the clone failed and both drafts wrote nothing (verified, `runs/obs*.wall` with no results).
+
+| Draft | Parts | Runs (session ids) | Cost | Per part |
+|---|---|---|---|---|
+| chery 1 | 15 | writers `0fe8484c` $0.270, `653e7fb4` $0.377, `8cbed392` $0.233, `df75af2b` $0.398; reviewer `584ad28d` $0.908 | $2.185 | $0.146 |
+| chery 2 | 15 | writers `d61d7a1b` $0.311, `93785e7f` $0.272, `894bef14` $0.217, `d3e64e42` $0.216; reviewer `abe5fd82` $1.073 | $2.088 | $0.139 |
+| chery 3 | 15 | writers `fe73eebd` $0.222, `42b3cf75` $0.216, `4584b100` $0.163, `bb50ae7a` $0.250; reviewer `c64122ef` $0.996 | $1.847 | $0.123 |
+
+On chery, Opus cost about 2.5–3.3 times as much a part as Sonnet ($0.123–0.146 against $0.042–0.059, draft for draft), close to the 2026-11-27 trial's $2.17 Opus draft. The reviewers took 42–54% of each draft, inside the 44–57% that sets the reviewer's Retry share. The range rests on chery alone. Sonnet's smaller observability-sdk drafts cost less a part than its chery ones, so the Opus range may run a little high for small projects (unverified).
+
+Replayed on #1108's inputs (Opus, 4 parts, no records), the estimate becomes $0.49–$0.58 against the $0.655 actual. The draft's actual cost included a redraft and a writer run recorded `denied`, so it sat above a clean draft's cost.
+
 ## The trial's figures for the cost estimate
 
 Under 3 records of a kind, the estimate uses these (#1056, "The cost estimate"). All are API price on Sonnet 5.5 unless said otherwise.
 
+The estimate first picks a model (#1111): `backgroundRuns.model` when set, otherwise the newest recorded run's model, otherwise Opus. A model with no figures of its own (Haiku, Fable) gets Opus's, the dearest measured. Names are matched by family, so `opus` and `claude-opus-5-5` are one model. Only recorded runs of that family count toward the 3 records and the quartiles, and a run that names no model (a line from before #1060) counts for none.
+
 | Kind | Unit | Range | Source |
 |---|---|---|---|
-| `first-map` | a part | $0.034–0.051 | this trial, the five drafts' per-part figures ($0.025–0.059) |
+| `first-map` | a part | $0.034–0.051 on Sonnet | this trial, the five drafts' per-part figures ($0.025–0.059) |
+| `first-map` | a part | $0.123–0.146 on Opus | the Opus trial, the three chery drafts' per-part figures (0.123, 0.139, 0.146), quartiles by the same method |
 | `map-review` | a run | $0.35–0.82 | the 26 costed `map-review` lines in Daniel's `background-runs.jsonl` (median $0.41; model not recorded, mostly the Opus-default era) |
 | `back-law` | a run | $0.32–0.39 | no run of the kind recorded; the lowest and highest of this trial's three chery reviewer runs, a read-heavy single run, as a stand-in (unverified as Back a law's cost) |
 | `micro-world` | a run | $0.32–0.39 | no run of the kind recorded; the same stand-in (unverified) |
@@ -133,4 +152,4 @@ The quartiles of `first-map` are of the five per-part figures (0.025, 0.042, 0.0
 
 ## Re-running
 
-The factor drifts when Anthropic changes limits, and the hover shows its date. To re-run: the evidence folder's `run-cost-trial.sh`, in a quiet hour; for the weekly factor, about ten times the batch (some 50 drafts, about $25 API price), or the five drafts on Opus to measure the model's effect.
+The factor drifts when Anthropic changes limits, and the hover shows its date. To re-run: the evidence folder's `run-cost-trial.sh`, in a quiet hour; for the weekly factor, about ten times the batch (some 50 drafts, about $25 API price), or `run-opus-trial.sh` in the Opus trial's evidence folder for Opus's per-part figure, with an observability-sdk checkout restored for its two small drafts.
