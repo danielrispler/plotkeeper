@@ -290,6 +290,10 @@ function start(project: string) {
   invoke("map_update_start", { project }).then(
     (run) => {
       now.run = run.update ? run : null;
+      if (now.run) {
+        now.open = false;
+        now.scope = null;
+      }
       forgetBar(`update ${project}`);
     },
     (why: unknown) => {
