@@ -4,8 +4,10 @@
 //! (`TurnDiff`), and the shell hands back git's numstat (`RootDiff`).
 
 use crate::ledger::Row;
+use crate::paths;
 use crate::studio::Roots;
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// A worktree's two trees of a turn, which the shell diffs. A running turn has no `end` yet: the
@@ -118,7 +120,7 @@ fn mentions(command: &str, path: &str) -> bool {
             .chars()
             .next_back()
             .is_none_or(|c| !word(c) && c != '/' && c != '.')
-            || path.starts_with('/') && before.chars().next_back().is_none_or(|c| !word(c));
+            || paths::absolute(path) && before.chars().next_back().is_none_or(|c| !word(c));
         let mut rest = after;
         let closes = match rest.next() {
             None => true,
@@ -135,6 +137,7 @@ struct Command {
     /// The row's place among the turn's own calls, which the first call to name a file is found by.
     seq: usize,
     text: String,
+    windows_line: bool,
     roots: Vec<String>,
 }
 
@@ -177,7 +180,9 @@ impl TurnFilesSnapshot {
         // The path an edit names inside each root, found once per edit row.
         let inside = |row: &Row, root: &str| {
             let file = row.file.as_deref()?;
-            roots_of.inside(root, file).map(str::to_string)
+            roots_of
+                .inside(root, file)
+                .map(|path| paths::key(root, path).into_owned())
         };
         for row in others.iter().filter(|r| r.command.is_some() || r.edits()) {
             if row.edits() {
@@ -190,6 +195,7 @@ impl TurnFilesSnapshot {
                 let (text, roots) = (text.clone(), row.roots.clone());
                 snapshot.others_commands.push(Command {
                     seq: 0,
+                    windows_line: row.windows_line,
                     text,
                     roots,
                 });
@@ -207,7 +213,12 @@ impl TurnFilesSnapshot {
                 }
             } else if let Some(text) = &row.command {
                 let (text, roots) = (text.clone(), row.roots.clone());
-                snapshot.ours_commands.push(Command { seq, text, roots });
+                snapshot.ours_commands.push(Command {
+                    seq,
+                    text,
+                    roots,
+                    windows_line: row.windows_line,
+                });
             }
         }
         snapshot
@@ -217,35 +228,58 @@ impl TurnFilesSnapshot {
 /// The commands that can name a file of worktree `root`, once per root: those holding `root/`, which
 /// can name it by its absolute path, and those that touched `root`, which can by its path from it.
 struct Partition<'a> {
-    absolute: Vec<&'a Command>,
-    relative: Vec<&'a Command>,
+    absolute: Vec<(usize, Cow<'a, str>)>,
+    relative: Vec<(usize, Cow<'a, str>)>,
 }
 
 impl<'a> Partition<'a> {
     fn of(commands: &'a [Command], root: &str, prefix: &str) -> Partition<'a> {
-        Partition {
-            absolute: (commands.iter())
-                .filter(|c| c.text.contains(prefix))
-                .collect(),
-            relative: (commands.iter())
-                .filter(|c| c.roots.iter().any(|r| r == root))
-                .collect(),
+        let mut partition = Partition {
+            absolute: vec![],
+            relative: vec![],
+        };
+        for command in commands {
+            // Only the search copy changes. The ledger keeps the command as the agent ran it.
+            let text: Cow<'_, str> = if paths::drive(root) || root.starts_with("//") {
+                let mut read = String::with_capacity(command.text.len());
+                for word in command
+                    .text
+                    .split_inclusive(|c: char| c.is_whitespace() || "'\"=;|&()<>\x60".contains(c))
+                {
+                    let part = paths::read(word, command.windows_line);
+                    read.extend(part.chars().map(|c| if c == '\\' { '/' } else { c }));
+                }
+                if paths::drive(root) {
+                    read.make_ascii_lowercase();
+                }
+                read.into()
+            } else {
+                command.text.as_str().into()
+            };
+            if text.contains(prefix) {
+                partition.absolute.push((command.seq, text.clone()));
+            }
+            if command.roots.iter().any(|r| paths::same(r, root)) {
+                partition.relative.push((command.seq, text));
+            }
         }
+        partition
     }
 
-    /// The first command to name `path` (`absolute` is its absolute path), by its `seq`. A root-level
-    /// file's path from the root is its bare name, which a command names only in full.
+    /// The first command to name the file, by its absolute path or a path from the root.
     fn naming(&self, absolute: &str, path: &str) -> Option<usize> {
-        let by_absolute = (self.absolute.iter()).find(|c| mentions(&c.text, absolute));
-        let by_relative = if path.contains('/') {
-            (self.relative.iter()).find(|c| mentions(&c.text, path))
-        } else {
-            None
-        };
+        let by_absolute = self
+            .absolute
+            .iter()
+            .find(|(_, text)| mentions(text, absolute));
+        let by_relative = path
+            .contains('/')
+            .then(|| self.relative.iter().find(|(_, text)| mentions(text, path)))
+            .flatten();
         [by_absolute, by_relative]
             .into_iter()
             .flatten()
-            .map(|c| c.seq)
+            .map(|(seq, _)| *seq)
             .min()
     }
 }
@@ -260,7 +294,7 @@ pub fn compute_turn_files(snapshot: &TurnFilesSnapshot, diffs: Vec<RootDiff>) ->
     let mut found = TurnFiles::default();
     for diff in diffs {
         let root = diff.root.trim_end_matches('/');
-        let prefix = format!("{root}/");
+        let prefix = format!("{}/", paths::key(&diff.root, root));
         let others = Partition::of(&snapshot.others_commands, &diff.root, &prefix);
         let ours = Partition::of(&snapshot.ours_commands, &diff.root, &prefix);
         let other_edits = snapshot.others_edits.get(&diff.root);
@@ -271,15 +305,22 @@ pub fn compute_turn_files(snapshot: &TurnFilesSnapshot, diffs: Vec<RootDiff>) ->
             let paths = [Some(file.path.as_str()), file.from.as_deref()]
                 .into_iter()
                 .flatten();
-            let paths: Vec<(&str, String)> = paths.map(|p| (p, format!("{prefix}{p}"))).collect();
-            let named = paths.iter().any(|(p, abs)| {
-                other_edits.is_some_and(|e| e.contains(*p)) || others.naming(abs, p).is_some()
+            let paths: Vec<_> = paths
+                .map(|p| {
+                    let key = paths::key(&diff.root, p);
+                    let absolute = format!("{prefix}{key}");
+                    (p, key, absolute)
+                })
+                .collect();
+            let named = paths.iter().any(|(_, key, abs)| {
+                other_edits.is_some_and(|e| e.contains(key.as_ref()))
+                    || others.naming(abs, key).is_some()
             });
-            let moved = paths.iter().any(|(p, _)| moved.contains(p));
+            let moved = paths.iter().any(|(p, _, _)| moved.contains(p));
             // The first of the turn's calls to name the file, by its path and then its old path.
-            let calling = |(p, abs): &(&str, String)| {
-                let edit = our_edits.and_then(|e| e.get(*p)).copied();
-                [edit, ours.naming(abs, p)].into_iter().flatten().min()
+            let calling = |(_, key, abs): &(&str, Cow<'_, str>, String)| {
+                let edit = our_edits.and_then(|e| e.get(key.as_ref())).copied();
+                [edit, ours.naming(abs, key)].into_iter().flatten().min()
             };
             let call = paths.iter().find_map(calling);
             if named && call.is_none() {

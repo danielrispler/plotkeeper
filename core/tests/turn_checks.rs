@@ -77,18 +77,22 @@ fn a_project_with_its_own_list_uses_that_list() {
     let mut lines = vec![prompt()];
     lines.extend(passes(1_000, "t1", "npm run check", None));
     lines.extend(passes(2_000, "t2", "make verify -j4", None));
-    let mut studio = Studio::default();
-    studio.set_check_lists([(CWD.to_string(), vec!["make verify".to_string()])]);
-    lines.iter().for_each(|l| studio.replay(l));
+    for (folder, cwd) in [(CWD, CWD), (r"C:\x", "C:/x")] {
+        let mut studio = Studio::default();
+        studio.set_check_lists([(folder.to_string(), vec!["make verify".to_string()])]);
+        lines
+            .iter()
+            .for_each(|l| studio.replay(&l.replace(CWD, cwd)));
 
-    let found = &studio.session(SESSION).unwrap().turns[0].checks;
+        let found = &studio.session(SESSION).unwrap().turns[0].checks;
 
-    assert_eq!(shown(found), [("make verify", CheckStatus::Passed, 0)]);
+        assert_eq!(shown(found), [("make verify", CheckStatus::Passed, 0)]);
 
-    // A list set after the replay applies to the turns already read.
-    studio.set_check_lists([]);
-    let found = &studio.session(SESSION).unwrap().turns[0].checks;
-    assert_eq!(shown(found), [("npm run check", CheckStatus::Passed, 0)]);
+        // A list set after the replay applies to the turns already read.
+        studio.set_check_lists([]);
+        let found = &studio.session(SESSION).unwrap().turns[0].checks;
+        assert_eq!(shown(found), [("npm run check", CheckStatus::Passed, 0)]);
+    }
 }
 
 #[test]
@@ -504,15 +508,40 @@ fn a_failed_run_then_a_passing_run_in_the_same_worktree_is_one_passed_check_with
 
 #[test]
 fn a_run_is_in_the_worktree_of_the_last_absolute_cd_that_a_recorded_root_holds() {
-    let roots = json!({ "studio_touched_roots": [OTHER, "/w/third"] });
-    let command = format!("cd /w/third && cd {OTHER}/core && cargo test");
-
-    let found = checks(&[with(passes(1_000, "t1", &command, None), roots)]);
-
-    assert_eq!(
-        trees(&found),
-        [("cargo test", OTHER, CheckStatus::Passed, 0)]
-    );
+    for (cwd, root, command, expected) in [
+        (
+            CWD,
+            OTHER,
+            format!("cd /w/third && cd {OTHER}/core && cargo test"),
+            OTHER,
+        ),
+        (
+            r"c:\work",
+            r"C:\Repo",
+            r"cd c:\repo\src && cargo test".into(),
+            "C:/Repo",
+        ),
+        (
+            r"C:\work",
+            "C:/Repo",
+            r#"cd "/c/repo/src" && "C:\Program Files\cargo.EXE" test"#.into(),
+            "C:/Repo",
+        ),
+        (
+            "/work",
+            "/c/repo",
+            "cd /c/repo/src && cargo test".into(),
+            "/c/repo",
+        ),
+    ] {
+        let roots = json!({ "cwd": cwd, "studio_touched_roots": [root, "/w/third"] });
+        let found = checks(&[with(passes(1_000, "t1", &command, None), roots)]);
+        assert_eq!(
+            trees(&found),
+            [("cargo test", expected, CheckStatus::Passed, 0)],
+            "{command}"
+        );
+    }
 }
 
 #[test]

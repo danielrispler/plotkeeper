@@ -412,11 +412,11 @@ fn an_ide_session_with_no_pid_goes_idle_and_is_never_ended_by_the_process_check(
         let session = studio.session(id).unwrap();
         assert_eq!(session.pid, None, "{agent}");
         assert_eq!(session.state, State::Running, "{agent}");
-        assert!(studio.gone(|_| false).iter().all(|g| g != id), "{agent}");
+        assert!(studio.gone(|_, _| false).iter().all(|g| g != id), "{agent}");
 
         studio.tick(last + quiet);
         assert_eq!(studio.session(id).unwrap().state, State::Idle, "{agent}");
-        assert!(studio.gone(|_| false).iter().all(|g| g != id), "{agent}");
+        assert!(studio.gone(|_, _| false).iter().all(|g| g != id), "{agent}");
     }
 }
 

@@ -607,6 +607,15 @@ fn editor_rows() -> Vec<EditorRow> {
             )
         },
         EditorRow {
+            ask: with(json!({ "project": r"c:\PLOTKEEPER-TEST\Gone" })),
+            ..row(
+                "a saved drive-letter project is recognized even when its folder is gone",
+                vec![],
+                Err("The project's folder isn't there"),
+                vec![],
+            )
+        },
+        EditorRow {
             ask: with(json!({ "head": { "branch": "feature", "commit": "0000000" } })),
             ..row(
                 "head by branch: the worktree on it",
@@ -779,7 +788,9 @@ fn editor_world(row: &EditorRow) -> EditorWorld {
         Arc::new(NoEffects),
     )
     .unwrap();
-    app.projects = studio_server::projects::Projects::at(real.join("projects.json"));
+    let saved = real.join("projects.json");
+    fs::write(&saved, r#"["C:/plotkeeper-test/gone"]"#).unwrap();
+    app.projects = studio_server::projects::Projects::at(saved);
     app.projects.register(main.to_str().unwrap()).unwrap();
     app.switchboard = Switchboard {
         platform: row.platform,

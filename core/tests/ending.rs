@@ -34,8 +34,8 @@ fn started(session: &str, pid: Option<u32>) -> String {
 }
 
 /// A process table that lists `pids` as alive.
-fn table(pids: &'static [u32]) -> impl Fn(u32) -> bool {
-    move |pid| pids.contains(&pid)
+fn table(pids: &'static [u32]) -> impl Fn(u32, u64) -> bool {
+    move |pid, _| pids.contains(&pid)
 }
 
 #[test]
@@ -78,11 +78,37 @@ fn the_latest_pid_wins() {
     // A resume in a new process reports its own pid.
     let lines = vec![
         started(SESSION, Some(4001)),
-        prompt(SESSION, START + 1, Some(4005)),
+        event(
+            SESSION,
+            "SessionStart",
+            START + 10,
+            json!({ "source": "resume", "studio_pid": 4005 }),
+        ),
+        prompt(SESSION, START + 20, Some(4005)),
     ];
     let studio = Studio::replayed(&lines);
     assert_eq!(studio.gone(table(&[4005])), Vec::<String>::new());
     assert_eq!(studio.gone(table(&[4001])), [SESSION]);
+    for (started, gone) in [(START + 5, false), (START + 11, true)] {
+        let ends = studio.gone(|pid, seen| pid == 4005 && started <= seen);
+        assert_eq!(!ends.is_empty(), gone, "process started at {started}");
+    }
+    let mut undated = Studio::replayed([
+        started(SESSION, Some(4001)),
+        event(SESSION, "SessionStart", 0, json!({ "studio_pid": 4005 })),
+    ]);
+    assert!(
+        undated
+            .gone(|pid, seen| pid == 4005 && seen == 0)
+            .is_empty(),
+        "an undated resume has no timestamp from its new process yet"
+    );
+    undated.apply(&prompt(SESSION, START + 10, Some(4005)));
+    undated.apply(&prompt(SESSION, START + 20, Some(4005)));
+    assert!(
+        undated.gone(|_, seen| seen == START + 10).is_empty(),
+        "a pid first reported on an undated line takes its first dated observation"
+    );
 }
 
 #[test]

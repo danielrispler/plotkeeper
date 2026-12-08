@@ -122,6 +122,46 @@ fn the_replay_sends_the_list_once_and_a_live_line_sends_it_again() {
     assert!(ids(&lists[0]).contains(&"third"));
 }
 
+/// A warm Windows start checks the process against its first hook observation even when a later
+/// hook with the same pid was already in the saved prefix.
+#[cfg(windows)]
+#[test]
+fn the_read_loop_ends_a_reused_pid_and_keeps_a_resumed_process_after_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("events");
+    std::fs::create_dir(&log).unwrap();
+    let now = studio_workbench::clock::now_ms();
+    let file = format!("{}.jsonl", studio_workbench::clock::utc_date(now));
+    let pid = std::process::id();
+    let mut cached = studio_core::Studio::default();
+    cached.next_file(&file);
+    for (session, seen, agent) in [
+        ("reused", now - DAY_MS, pid),
+        ("resumed", now - DAY_MS, pid + 1),
+        ("resumed", now, pid),
+        ("reused", now, pid),
+    ] {
+        let line = serde_json::json!({ "session_id": session, "hook_event_name": "SessionStart",
+            "studio_pid": agent, "studio_received_ms": seen })
+        .to_string();
+        append(&log.join(&file), &format!("{line}\n"));
+        cached.replay(&line);
+    }
+    studio_server::save_state(&log, &cached.save());
+    let (app, _sink) = app(&log);
+    let mut follower = Follower::start_at(&app, &log, now);
+    follower.pass(); // Finish replay.
+    follower.pass(); // Write the synthetic ends.
+    let ends: Vec<_> = studio_hook::day_lines(&log)
+        .unwrap()
+        .iter()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter(|line| line["reason"] == "process_gone")
+        .map(|line| line["session_id"].clone())
+        .collect();
+    assert_eq!(ends, ["reused"]);
+}
+
 /// A turn's kept files (#1082), as `turn-files.jsonl` holds them, of a turn that ended at `at`.
 fn kept(turn: usize, at: u64) -> String {
     let kept = studio_core::KeptTurnFiles {

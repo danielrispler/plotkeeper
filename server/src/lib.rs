@@ -612,7 +612,47 @@ pub fn saved_roots(log: &Path) -> HashMap<String, String> {
 pub fn resume(studio: &Mutex<Studio>, log: &Path) -> Option<studio_core::Position> {
     let saved = std::fs::read(studio_hook::state_file(log)).ok()?;
     let file_len = |file: &str| std::fs::metadata(log.join(file)).ok().map(|m| m.len());
-    studio.lock().unwrap().resume(&saved, file_len)
+    let mut studio = studio.lock().unwrap();
+    let at = studio.resume(&saved, file_len)?;
+    #[cfg(windows)]
+    if let Some(first) = studio
+        .sessions()
+        .into_iter()
+        .filter(|s| s.state != studio_core::State::Ended && s.pid.is_some())
+        .map(|s| s.agent.started_at)
+        .min()
+    {
+        // Only the timestamp of the current pid needs the cached prefix. Keep the cached sessions,
+        // including those whose day files the prune already removed.
+        use std::io::{BufRead, BufReader, Read};
+        let first_day = studio_workbench::clock::utc_date(first);
+        for file in studio_hook::day_files(log).unwrap_or_default() {
+            let Some(name) = file.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            let last = name == at.file;
+            if !last && name < first_day.as_str() {
+                continue;
+            }
+            let limit = if last { at.offset } else { u64::MAX };
+            if let Ok(file) = std::fs::File::open(file) {
+                for line in BufReader::new(file.take(limit))
+                    .split(b'\n')
+                    .map_while(Result::ok)
+                {
+                    let line = String::from_utf8_lossy(&line);
+                    if line.contains("\"studio_pid\"") {
+                        studio.replay_pid(&line);
+                    }
+                }
+            }
+            if last {
+                break;
+            }
+        }
+    }
+    drop(studio);
+    Some(at)
 }
 
 /// Keeps the replayed state beside the log, through a new file that takes the old one's place.

@@ -111,8 +111,12 @@ test("fenced shell lines are runs, unmarked too; another language is a code bloc
 
 test("file candidates drop :line suffixes, become relative to the checkout, and drop when outside it; `~/` ones are kept for the server, which knows the home", () => {
   const { steps } = plan("paths");
-  assert.deepEqual(steps[0].files, ["ui/main.ts", "~/work/repo/ui/list.ts", "~/notes/a.md", "server/src/web.rs", "docs/"]);
   assert.equal(steps[0].lead, "Change `/Users/d/work/repo/ui/main.ts:120` and `~/work/repo/ui/list.ts:10-20`.");
+  const windows = planRules("Change `c:/Work/Repo/ui/main.ts:120`, `C:/work/repository/no.ts` and `D:/work/repo/no.ts`.", { root: "C:/work/repo" });
+  for (const [files, expected] of [
+    [steps[0].files, ["ui/main.ts", "~/work/repo/ui/list.ts", "~/notes/a.md", "server/src/web.rs", "docs/"]],
+    [windows.steps[0].files, ["ui/main.ts"]],
+  ]) assert.deepEqual(files, expected);
 });
 
 test("check titles are whole words: Latest status and Checkout the branch are not checks", () => {

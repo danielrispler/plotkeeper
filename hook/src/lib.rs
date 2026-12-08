@@ -2,6 +2,7 @@
 //! source of session state.
 
 pub mod answer;
+mod paths;
 pub mod rollout;
 pub mod sys;
 
@@ -579,6 +580,7 @@ impl Turn {
 pub fn worktree_root(folder: &Path) -> Option<String> {
     let existing = folder.ancestors().find(|p| p.is_dir())?;
     git(existing, &["rev-parse", "--show-toplevel"], None)
+        .map(|root| paths::read(&root, false).into_owned())
 }
 
 /// Whether the trees this process records still count: the hook gives them up when they run past
@@ -793,29 +795,47 @@ fn listed_worktrees(folder: &Path) -> Vec<String> {
     let roots = list
         .lines()
         .filter_map(|line| line.strip_prefix("worktree "));
-    roots.map(Into::into).collect()
+    roots
+        .map(|root| paths::read(root, false).into_owned())
+        .collect()
 }
 
 /// Whether `root` holds `path`: the path is the root or lies below it, on a path boundary.
 fn holds(root: &str, path: &str) -> bool {
-    path.strip_prefix(root)
-        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/') || root.ends_with('/'))
+    paths::inside(path, root).is_some()
 }
 
-/// The absolute paths a Bash `command` names, as the text spells them.
-fn named_paths(command: &str) -> Vec<&str> {
-    let separators = |c: char| c.is_whitespace() || "\"'`;&|<>()=,:{}$*?[]".contains(c);
-    let tokens = command.split(separators);
-    let paths = tokens.filter(|t| t.starts_with('/') && t.len() > 1);
-    paths.collect()
+/// The absolute paths a Bash command names. A drive-letter cwd identifies Git Bash drive mounts.
+pub fn named_paths<'a>(command: &'a str, cwd: &str) -> Vec<std::borrow::Cow<'a, str>> {
+    let windows_line = paths::drive(cwd);
+    let separators = |c: char| c.is_whitespace() || "\"'`;&|<>()=,{}$*?[]".contains(c);
+    let mut paths = Vec::new();
+    for mut word in command.split(separators) {
+        while !word.is_empty() {
+            // A colon separates paths unless it belongs to the drive at the start of this one.
+            let after_drive = if paths::drive(word) { 2 } else { 0 };
+            let end = word[after_drive..].find(':').map(|i| after_drive + i);
+            let token = &word[..end.unwrap_or(word.len())];
+            if paths::absolute(token) && token.len() > 1 {
+                paths.push(paths::read(token, windows_line));
+            }
+            let Some(end) = end else { break };
+            word = &word[end + 1..];
+        }
+    }
+    paths
 }
 
 /// `path` with its nearest existing folder spelled as `git` spells it, and that folder.
-fn spelled(path: &Path) -> Option<(PathBuf, PathBuf)> {
+fn spelled(path: &Path) -> Option<(String, PathBuf)> {
     let existing = path.ancestors().find(|p| p.is_dir())?;
     let real = existing.canonicalize().ok()?;
     let rest = path.strip_prefix(existing).ok()?;
-    Some((real.join(rest), real))
+    let full = real.join(rest);
+    Some((
+        paths::read(full.to_str()?, false).into_owned(),
+        PathBuf::from(paths::read(real.to_str()?, false).as_ref()),
+    ))
 }
 
 /// The worktree roots the folders and paths a call names touch (danielrispler/plotkeeper#202). A
@@ -830,37 +850,41 @@ struct Named<'a> {
 
 impl Named<'_> {
     fn root(&mut self, path: &Path) -> Option<String> {
-        let (spelled, existing) = spelled(path)?;
-        let at = spelled.to_str()?;
+        let (at, existing) = spelled(path)?;
         // A path whose nearest folder is a `worktrees` folder is a worktree to be made or one removed.
-        let below = existing.file_name().is_some_and(|n| n == "worktrees") && existing != spelled;
+        let below = existing
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| {
+                n == "worktrees" || paths::drive(&at) && n.eq_ignore_ascii_case("worktrees")
+            })
+            && existing != Path::new(&at);
         // A root the hook already knows holds the path, with no worktree made between: no listing.
-        let known = self.known.iter().filter(|r| holds(r, at));
+        let known = self.known.iter().filter(|r| holds(r, &at));
         if let Some(deepest) = known.max_by_key(|r| r.len()).filter(|_| !below) {
-            let alive = Path::new(deepest).join(".git").exists();
-            let between = |p: &&Path| {
-                let at_root = p.to_str().is_some_and(|p| p == deepest);
-                let unknown = |p: &Path| {
-                    p.to_str()
-                        .is_some_and(|p| !self.known.iter().any(|r| r == p))
-                };
-                !at_root && p.join(".git").exists() && unknown(p)
-            };
-            let made = existing.ancestors().take_while(|p| p.starts_with(deepest));
-            if !alive {
+            if !Path::new(deepest).join(".git").exists() {
                 return None;
             }
-            if made.clone().all(|p| !between(&p)) {
+            let mut ancestors = existing
+                .ancestors()
+                .filter_map(Path::to_str)
+                .take_while(|p| holds(deepest, p));
+            let new_root = |p: &str| {
+                !self.known.iter().any(|r| paths::same(r, p)) && Path::new(p).join(".git").exists()
+            };
+            if !ancestors.any(new_root) {
                 return Some(deepest.clone());
             }
         }
-        let held = |list: &Vec<String>| list.iter().any(|r| holds(r, at));
+        let held = |list: &Vec<String>| list.iter().any(|r| holds(r, &at));
         let index = match self.lists.iter().position(held) {
             Some(index) => index,
             None => {
-                let list = listed_worktrees(&existing);
-                for root in &list {
-                    if !self.known.contains(root) {
+                let mut list = listed_worktrees(&existing);
+                for root in &mut list {
+                    if let Some(known) = self.known.iter().find(|r| paths::same(r, root)) {
+                        root.clone_from(known);
+                    } else {
                         self.known.push(root.clone());
                     }
                 }
@@ -871,9 +895,9 @@ impl Named<'_> {
         let list = &self.lists[index];
         let root = list
             .iter()
-            .filter(|r| holds(r, at))
+            .filter(|r| holds(r, &at))
             .max_by_key(|r| r.len())?;
-        let gone = |r: &&String| !list.contains(r) && holds(r, at) && r.len() > root.len();
+        let gone = |r: &&String| !list.contains(r) && holds(r, &at) && r.len() > root.len();
         let removed = self.known.iter().any(|r| gone(&r));
         (!removed && !below).then(|| root.clone())
     }
@@ -1345,11 +1369,7 @@ fn claude_trees(
         return Ok(None);
     }
     fs::create_dir_all(&turns)?;
-    let file = fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(&lock)?;
+    let file = open_turn_lock(&lock)?;
     // Hooks of one session that fire together take turns, so each sees the last one's record.
     file.lock()?;
     let kept = match fs::read_to_string(&state) {
@@ -1377,13 +1397,18 @@ fn claude_trees(
     let path = event
         .get("tool_input")
         .and_then(|input| input.get("file_path")?.as_str());
-    let path = path.filter(|p| p.starts_with('/') && matches!(tool, Some("Edit" | "Write")));
-    let folder = path.and_then(|p| Path::new(p).parent()?.to_str());
     let cwd = text("cwd");
+    let windows_line = cwd.is_some_and(paths::drive);
+    let path = path
+        .filter(|p| paths::absolute(p) && matches!(tool, Some("Edit" | "Write")))
+        .map(|p| paths::read(p, windows_line));
+    let folder = path.as_deref().and_then(|p| Path::new(p).parent());
     let command = text("tool_name")
         .filter(|t| *t == "Bash")
         .and_then(|_| event.get("tool_input")?.get("command")?.as_str());
-    let named = command.map(named_paths).unwrap_or_default();
+    let named = command
+        .map(|command| named_paths(command, cwd.unwrap_or_default()))
+        .unwrap_or_default();
     // The folders a turn starts in, which Cursor's prompt names (`cursor_shaped`): each gets its
     // start tree, but is no touch of the call.
     let starts = event.get("studio_turn_roots").and_then(Value::as_array);
@@ -1401,10 +1426,16 @@ fn claude_trees(
             lists: Vec::new(),
             known,
         };
-        let roots = cwd.and_then(|f| names.root(Path::new(f))).into_iter();
-        let roots = roots.chain(folder.and_then(|f| names.root(Path::new(f))));
+        let roots = cwd
+            .and_then(|f| names.root(Path::new(paths::read(f, false).as_ref())))
+            .into_iter();
+        let roots = roots.chain(folder.and_then(|f| names.root(f)));
         let mut roots: Vec<String> = roots.collect();
-        roots.extend(named.iter().filter_map(|p| names.root(Path::new(p))));
+        roots.extend(
+            named
+                .iter()
+                .filter_map(|p| names.root(Path::new(p.as_ref()))),
+        );
         for root in roots {
             if !found.contains(&root) {
                 found.push(root);
@@ -1520,10 +1551,59 @@ fn turn_lock(record: &Path) -> PathBuf {
     record.with_extension("lock")
 }
 
+/// Open the stable lock before waiting to read or replace the record.
+fn open_turn_lock(path: &Path) -> io::Result<fs::File> {
+    let mut options = fs::File::options();
+    options.create(true).truncate(false).write(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::{
+            Foundation::{ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION},
+            Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE},
+        };
+
+        // Even a waiter that has yet to lock the file must keep the prune from deleting its name.
+        options.share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE);
+        let deadline = Instant::now() + Duration::from_secs(1);
+        let mut reported = false;
+        loop {
+            match options.open(path) {
+                Err(e)
+                    if matches!(
+                        e.raw_os_error().map(i32::cast_unsigned),
+                        Some(ERROR_ACCESS_DENIED | ERROR_SHARING_VIOLATION)
+                    ) && Instant::now() < deadline =>
+                {
+                    if !reported {
+                        eprintln!(
+                            "plotkeeper-hook: waiting to open the turn lock {}",
+                            path.display()
+                        );
+                        reported = true;
+                    }
+                    thread::sleep(Duration::from_millis(20));
+                }
+                result => return result,
+            }
+        }
+    }
+    // Unix only: an unlink does not make an open fail with Windows' delete-pending error.
+    #[cfg(unix)]
+    options.open(path)
+}
+
+fn older_than_a_week(path: &Path) -> bool {
+    fs::metadata(path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.elapsed().ok())
+        .is_some_and(|age| age > Duration::from_secs(7 * 24 * 3600))
+}
+
 /// Deletes the files in `turns` whose record is unchanged for 7 days, each record with its lock. A lock, never
 /// written, is judged by its record's mtime, or by its own when it has none.
 fn prune_turns(turns: &Path) {
-    let week = Duration::from_secs(7 * 24 * 3600);
     let Ok(entries) = fs::read_dir(turns) else {
         return;
     };
@@ -1535,9 +1615,7 @@ fn prune_turns(turns: &Path) {
         } else {
             &path
         };
-        let modified = fs::metadata(judged).and_then(|m| m.modified());
-        let age = modified.ok().and_then(|t| t.elapsed().ok());
-        if age.is_some_and(|age| age > week) {
+        if older_than_a_week(judged) {
             if path == record {
                 remove_record(&record, false);
             } else if !record.exists() {
@@ -1555,13 +1633,8 @@ fn prune_turns(turns: &Path) {
 /// Best effort: a file already gone is fine.
 fn remove_record(record: &Path, end: bool) {
     let lock = turn_lock(record);
-    let options = fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(&lock);
     // No `turns` folder: no record and no lock to remove.
-    let Ok(file) = options else {
+    let Ok(file) = open_turn_lock(&lock) else {
         return;
     };
     if file.try_lock().is_err() {
@@ -1569,17 +1642,26 @@ fn remove_record(record: &Path, end: bool) {
             return;
         }
         eprintln!("plotkeeper-hook: the session's end waits for its record's lock");
-        file.lock().ok();
+        if file.lock().is_err() {
+            return;
+        }
+    }
+    // A writer may have refreshed the record between the directory scan and this lock.
+    if !end && !older_than_a_week(record) {
+        return;
     }
     fs::remove_file(record).ok();
     if !end {
+        // On Windows any other hook that already opened the lock keeps this unlink from succeeding.
+        #[cfg(windows)]
+        drop(file);
         fs::remove_file(&lock).ok();
     }
 }
 
 /// Worktree `root`'s tree now, as a JSON pair.
 fn record(root: &str) -> Option<(String, serde_json::Value)> {
-    record_tree(Path::new(root)).map(|(root, tree)| (root, tree.into()))
+    record_tree(Path::new(root)).map(|(_, tree)| (root.to_owned(), tree.into()))
 }
 
 /// The commit worktree `root` was created at and the Unix second it was created, from the first
@@ -1616,7 +1698,7 @@ fn first_tree(root: &str, began: Option<u64>) -> Option<(String, serde_json::Val
 
 /// The agent's process for the hook that runs now (#330): `wrapper`, the pid a wrapper script passed in
 /// `PLOTKEEPER_AGENT_PID` (agy's, which runs the hook from a backgrounded subshell), else the hook's
-/// `parent`, or its parent's parent when that is a shell the agent started the hook through.
+/// first non-shell ancestor, looking past up to three shells that the agent started the hook through.
 /// `inspect` gives a process's command and parent pid. `None` when no agent can be told, as for a hook
 /// reparented to init, or for a process that outlives its sessions: one inside an IDE app's bundle
 /// (spec #320, "IDE-hosted pids") or Codex's shared daemon (#369); the session then takes the idle
@@ -1631,15 +1713,17 @@ pub fn agent_pid(
     if let Some(pid) = wrapper.and_then(|w| w.trim().parse().ok()).and_then(real) {
         return Some(pid);
     }
-    let parent = real(parent)?;
-    let (agent, command) = match inspect(parent) {
-        Some((command, up)) if is_shell(&command) => (real(up)?, inspect(up).map(|(c, _)| c)),
-        found => (parent, found.map(|(c, _)| c)),
-    };
-    match command {
-        Some(command) if in_app(&command) || codex_daemon(&command) => None,
-        _ => Some(agent),
+    let mut pid = real(parent)?;
+    for _ in 0..=3 {
+        let Some((command, up)) = inspect(pid) else {
+            return Some(pid);
+        };
+        if !is_shell(&command) {
+            return (!in_app(&command) && !codex_daemon(&command)).then_some(pid);
+        }
+        pid = real(up)?;
     }
+    None
 }
 
 /// The variables `terminal` reads, by the key each goes under: the host app's bundle id, which macOS sets in every
@@ -1688,6 +1772,25 @@ fn in_app(command: &str) -> bool {
         return true;
     }
     let path = command.to_ascii_lowercase();
+    if path.as_bytes().get(1) == Some(&b':') {
+        let path = path.replace('\\', "/");
+        return [
+            "/appdata/local/programs/",
+            "/program files/",
+            "/program files (x86)/",
+        ]
+        .iter()
+        .filter_map(|base| path.split_once(base))
+        .any(|(_, installed)| {
+            [
+                "microsoft vs code/",
+                "microsoft vs code insiders/",
+                "cursor/",
+            ]
+            .iter()
+            .any(|editor| installed.starts_with(editor))
+        });
+    }
     const INSTALLS: [&str; 12] = [
         "/.vscode-server/",
         "/.cursor-server/",
@@ -1721,9 +1824,12 @@ fn in_app(command: &str) -> bool {
 }
 
 fn is_shell(command: &str) -> bool {
-    let name = command.rsplit('/').next().unwrap_or(command);
-    let name = name.trim_start_matches('-');
-    matches!(name, "sh" | "ash" | "bash" | "zsh" | "dash" | "fish")
+    let name = command.rsplit(['/', '\\']).next().unwrap_or(command);
+    let name = name.trim_start_matches('-').to_ascii_lowercase();
+    matches!(
+        name.strip_suffix(".exe").unwrap_or(&name),
+        "sh" | "ash" | "bash" | "zsh" | "dash" | "fish" | "pwsh" | "powershell" | "cmd"
+    )
 }
 
 /// The harness whose own payload `event` is, by a marker field only its payloads carry, when that is
@@ -1790,10 +1896,69 @@ pub fn inspect(pid: u32) -> Option<(String, u32)> {
     Some((command, parent))
 }
 
-/// Nothing on Windows until #945 reads the process through `QueryFullProcessImageNameW`.
+/// The parent of `pid` at the time of the Windows process snapshot.
 #[cfg(windows)]
-pub fn inspect(_pid: u32) -> Option<(String, u32)> {
+pub fn windows_parent_pid(pid: u32) -> Option<u32> {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::{
+        Foundation::INVALID_HANDLE_VALUE,
+        System::Diagnostics::ToolHelp::{
+            CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+            TH32CS_SNAPPROCESS,
+        },
+    };
+
+    // SAFETY: a process snapshot ignores its pid argument and returns a new handle or INVALID_HANDLE_VALUE.
+    let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+    if snapshot == INVALID_HANDLE_VALUE {
+        return None;
+    }
+    // SAFETY: the valid snapshot handle is ours to close.
+    let snapshot = unsafe { OwnedHandle::from_raw_handle(snapshot) };
+    let mut entry = PROCESSENTRY32W {
+        dwSize: size_of::<PROCESSENTRY32W>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: the snapshot stays open and entry is writable with the required size.
+    let mut found = unsafe { Process32FirstW(snapshot.as_raw_handle(), &mut entry) };
+    while found != 0 {
+        if entry.th32ProcessID == pid {
+            return Some(entry.th32ParentProcessID);
+        }
+        // SAFETY: the same snapshot and entry remain valid for the next row.
+        found = unsafe { Process32NextW(snapshot.as_raw_handle(), &mut entry) };
+    }
     None
+}
+
+/// The full Win32 image path and parent pid of a running process.
+#[cfg(windows)]
+pub fn inspect(pid: u32) -> Option<(String, u32)> {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+    };
+
+    // SAFETY: OpenProcess takes scalar arguments and returns a new handle or null.
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if process.is_null() {
+        return None;
+    }
+    // SAFETY: the valid process handle is ours to close.
+    let process = unsafe { OwnedHandle::from_raw_handle(process) };
+    let mut path = vec![0u16; 32768]; // The maximum extended Windows path, including its terminator.
+    let mut len = path.len() as u32;
+    // SAFETY: the handle stays open and len is the capacity of the writable UTF-16 buffer.
+    if unsafe {
+        QueryFullProcessImageNameW(process.as_raw_handle(), 0, path.as_mut_ptr(), &mut len)
+    } == 0
+    {
+        return None;
+    }
+    Some((
+        String::from_utf16_lossy(&path[..len as usize]),
+        windows_parent_pid(pid)?,
+    ))
 }
 
 /// The process name and parent pid of a `/proc/<pid>/stat` line, `pid (name) state ppid ...`. The

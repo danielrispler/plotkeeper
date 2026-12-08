@@ -75,9 +75,9 @@ A git repository with no map opens on **First map**: a free scan, then **Draft t
 ## Platforms
 
 - **macOS:** Apple silicon and Intel.
-- **Linux:** x86_64 and arm64, a desktop as the target. Background runs need `bubblewrap` and `socat`; API keys need `libsecret-tools` and a keyring (GNOME Keyring or KWallet). A Docker trial confirmed Claude Code, Codex and the sandbox; other agents and a real keyring are untried.
+- **Linux:** x86_64 and arm64, desktop target. Background runs need `bubblewrap` and `socat`; API keys need `libsecret-tools` and a keyring (GNOME Keyring or KWallet). A Docker trial confirmed Claude Code, Codex and the sandbox; other agents and a real keyring are untried.
 - **WSL2** (untried): agents inside WSL2 should work as on Linux; API keys and Windows-side agents do not.
-- **Windows:** not yet ([native port](https://github.com/danielrispler/plotkeeper/issues/847)).
+- **Windows** (preview, source build): Claude Code ([native port](https://github.com/danielrispler/plotkeeper/issues/847)).
 - **Remote box:** `ssh -L <port>:127.0.0.1:<port> <host>` reaches its page.
 
 ## Local-first & privacy

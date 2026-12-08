@@ -15,8 +15,8 @@ const inCut = (turn: Pick<Turn, "started_at" | "ended_at">, now: number) => (tur
 
 const editing = ["Edit", "Write", "MultiEdit", "NotebookEdit"];
 
-// The file of a Running session's edit in flight (Edit, Write, MultiEdit, NotebookEdit), as the map places it (`relPath`); null otherwise,
-// so the last edit of a session that stopped never counts.
+// Place a Running session's edit by its checkout-relative path when available. `relPath` also strips drive-letter roots.
+// The last edit of a session that stopped never counts.
 function inFlight(session: Pick<Session, "state" | "last_step" | "cwd" | "project">): string | null {
   const step = session.last_step;
   const path = session.state === "running" && step && editing.includes(step.tool) ? step.detail : null;

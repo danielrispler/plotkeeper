@@ -1,6 +1,8 @@
 // The plan view's rules (spec #892, "The rules (no model)"): a plan's Markdown to steps, by rules only. Nothing draws
 // it yet; the plan-view ticket (#899) does. Run its tests with `npm test`.
 
+import { absolutePath, pathUnder } from "./paths.js";
+
 /** A fenced block in a language that is not a shell's, shown as a code block of its step. */
 type PlanCode = { lang: string; text: string };
 
@@ -105,9 +107,7 @@ function fileOf(code: string, root: string): string | null {
   if (/\s/.test(code) || !code.includes("/") || code.includes("://")) return null;
   const path = code.replace(/:\d+(?:-\d+)?$/, "");
   if (!path.endsWith("/") && !/\.[A-Za-z0-9]+$/.test(path.slice(path.lastIndexOf("/") + 1))) return null;
-  if (!path.startsWith("/")) return path;
-  const base = `${root.replace(/\/$/, "")}/`;
-  return path.startsWith(base) ? path.slice(base.length) : null;
+  return absolutePath(path) ? pathUnder(path, root) : path;
 }
 
 const inlineCode = (text: string): string[] => [...text.matchAll(/`([^`]+)`/g)].map((m) => m[1] ?? "");

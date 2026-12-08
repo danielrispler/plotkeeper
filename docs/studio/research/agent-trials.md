@@ -77,6 +77,17 @@ cd <repo> && TRIAL_RAW=raw.jsonl PLOTKEEPER_INTERNAL=1 agy -p "<prompt>" </dev/n
 - `SessionStart` reaches the hook in `-p` and in `-i`, when the conversation is created. `agy -p /hooks` lists every loaded hook, `SessionStart` included, without a turn; the interactive `/hooks` panel left it out in #862.
 - A pty drives `agy` headless under auto mode: `python3 -I` with `pty.fork`, typing Enter for the trust question and the prompt at set times, then Ctrl+C three times.
 
+## Claude Code in CI, with a stand-in model (#952)
+
+`server/tests/e2e_claude.rs` runs a real `claude -p` (2.1.332 on macOS, 2.1.337 on the Windows runners) against a Messages API the test serves itself, with `HOME` and `USERPROFILE` in a scratch folder and `ANTHROPIC_API_KEY` set to any text. It needs no login and runs on any OS with `PLOTKEEPER_E2E_CLAUDE=1`.
+
+- `plotkeeper install --yes` in the scratch home wires the hooks through `claude plugin marketplace add` and `claude plugin install` of a local folder, offline, on both Windows architectures: no `--settings` is needed for the hooks.
+- The installed hooks are `async`, and `claude -p` does not wait for an async hook it has just started: with a stand-in that answers at once, `UserPromptSubmit`, `Stop` and the tool events were lost, and a `Write` ran before the `UserPromptSubmit` hook took the turn's start tree, so the turn's files were empty. Two fixes, both in the test: the stand-in waits 3 s before it asks for the `Write`, and a `--settings` file adds a synchronous `sleep 3` `Stop` hook (`sleep 1` for `SessionEnd`, which Claude Code cancels after about 1.5 s) to hold the session open while the async hook finishes.
+- The stand-in answers `POST /v1/messages?beta=true` as a stream (`message_start`, a `tool_use` block with an `input_json_delta`, `message_delta` with `stop_reason` `tool_use`; then, once the request holds a `tool_result`, a text block and `end_turn`) and `POST /v1/messages/count_tokens` with `{"input_tokens":1}`.
+- The `Write`'s `file_path` is a plain absolute path: with the canonical `\\?\C:\...` that `repo_in` returns, the first Windows run ended with no file and exit code 0. The same push also dropped the `SessionEnd` sleep to 1 s, so which change fixed it is not isolated.
+- The hook's `studio_pid` is the `claude` process the test started, so a test can name the agent by its pid.
+- On Windows the native installer is `irm https://claude.ai/install.ps1 | iex`; it puts `claude.exe` in `%USERPROFILE%\.local\bin`, which later steps get through `GITHUB_PATH`. It worked on `windows-latest` and `windows-11-arm`.
+
 ## The summaries writer over a dataset (#973)
 
 A by-hand run of a writer prompt, such as #973's rounds over #931's 44 turns, runs plotkeeper's own request and code checks, not a copy of the prompt in a script:

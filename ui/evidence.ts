@@ -10,6 +10,7 @@ import { diffRequest } from "./diff.js";
 import type { Capabilities, Check, CheckOutput, Hunk, Session, Turn, TurnFile } from "./types.js";
 import { HOVERS } from "./hovers.js";
 import { pathLink } from "./editor-link.js";
+import { samePath } from "./paths.js";
 import { studio } from "./state.js";
 import { plural } from "./words.js";
 
@@ -196,7 +197,7 @@ export function fileRow(at: At, index: number, row: EvidenceRow & { file: TurnFi
   // Whether it is open is its own to each place that draws it; the hunk read is shared.
   const openKey = `${scope}${key}`;
   // Keyed by what its listeners read, so the rail's `patch` keeps it only while that holds (spec #661).
-  const saved = studio.projects.some((project) => project.path === at.project);
+  const saved = studio.projects.some((project) => samePath(project.path, at.project));
   const item = keyed(document.createElement("li"), `file-row ${openKey} ${file.from ?? ""} ${file.added} ${file.removed} ${ended} ${saved}`);
   item.className = "evidence-file";
   // What is kept of its hunk: final, or the read of an open turn while the turn is still open.

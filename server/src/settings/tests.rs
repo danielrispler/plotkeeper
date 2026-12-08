@@ -12,6 +12,15 @@ fn a_runs_settings_are_its_projects_own_and_nothing_is_borrowed() {
         "checks": { "/w": ["make"], "/w/app/": ["cargo test", " npm run check ", "", 3] },
         "setup": { "/w/app": " npm ci " },
     }"#;
+    for (folder, project) in [("/w/app", "/w/app"), (r"\\?\c:\X\app", "C:/x/app")] {
+        let settings = json!({
+            "checks": {folder: ["cargo test"]},
+            "setup": {folder: "npm ci"},
+        });
+        let run = run_settings_in(&settings.to_string(), project);
+        assert_eq!(run.checks, ["cargo test"], "{folder}");
+        assert_eq!(run.setup.as_deref(), Some("npm ci"), "{folder}");
+    }
     let app = run_settings_in(text, "/w/app");
     assert_eq!(app.harness, "claude");
     assert_eq!(app.model.as_deref(), Some("sonnet"));

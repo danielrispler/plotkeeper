@@ -66,6 +66,7 @@ fn resumed(lines: &[String], at: usize) -> Studio {
         },
         "it goes on from where the state stopped"
     );
+    log[..offset].lines().for_each(|l| studio.replay_pid(l));
     log[offset..]
         .split_inclusive('\n')
         .for_each(|l| studio.replay(l));
@@ -114,6 +115,20 @@ fn planning() -> (String, Vec<String>) {
     ("planning, built here".into(), lines)
 }
 
+/// A resume starts a new process between two events of the same session.
+fn resumed_pid() -> (String, Vec<String>) {
+    let lines = [(10, 100), (20, 200), (30, 200)].map(|(ms, pid)| {
+        crate::common::event(
+            "s",
+            "SessionStart",
+            "/w",
+            ms,
+            serde_json::json!({ "studio_pid": pid }),
+        )
+    });
+    ("resumed pid".into(), lines.into())
+}
+
 /// The planning session's saved state holds its round's block: resumed before the newer round, it needs Daniel since
 /// that round.
 #[test]
@@ -130,7 +145,7 @@ fn saved_state_holds_a_rounds_block() {
 
 #[test]
 fn a_launch_with_saved_state_gives_what_a_full_replay_gives() {
-    for (name, lines) in fixtures().into_iter().chain([planning()]) {
+    for (name, lines) in [resumed_pid(), planning()].into_iter().chain(fixtures()) {
         let full = format!("{:#?}", replayed(&file(&lines)));
         for at in [1, lines.len() / 2, lines.len().saturating_sub(1)] {
             let restored = format!("{:#?}", resumed(&lines, at));
@@ -169,7 +184,7 @@ fn saved_state_of_another_format_or_beside_a_shorter_or_missing_day_file_is_igno
     // Format 10 is the build's before #824, whose turns kept a pasted prompt's tag as their line; 12 the build's
     // before spec #967, with no planning state and Herdr's tags in its turns' lines; 13 the build's before #974, whose
     // replay opened no block for a round's line; 14 the build's before the day files (spec #1072), whose positions were
-    // offsets in the one log file.
+    // offsets in the one log file; 15 kept the agent’s spelling of Windows paths.
     let len = Some(log.len() as u64);
     for format in [
         "studio-state 0",
@@ -177,6 +192,7 @@ fn saved_state_of_another_format_or_beside_a_shorter_or_missing_day_file_is_igno
         "studio-state 12",
         "studio-state 13",
         "studio-state 14",
+        "studio-state 15",
     ] {
         let mut other_format = format.as_bytes().to_vec();
         other_format.extend(&saved[newline..]);

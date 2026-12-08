@@ -143,7 +143,7 @@ pub const PROCESS_CHECK: Duration = Duration::from_secs(30);
 /// event for 24 hours at `now`, reason `stale` (#854).
 pub fn process_ends(
     studio: &Mutex<Studio>,
-    alive: impl Fn(u32) -> bool,
+    alive: impl Fn(u32, u64) -> bool,
     now: u64,
 ) -> Vec<serde_json::Value> {
     let (gone, stale) = {

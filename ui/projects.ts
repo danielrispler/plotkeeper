@@ -3,6 +3,7 @@
 // project. The page never derives a project from a session's folder. The server keeps them as the saved project list
 // (`server/src/projects.rs`), so a project keeps its header after its sessions go; the Map view lists the same.
 
+import { pathKey, samePath } from "./paths.js";
 import { studio } from "./state.js";
 import type { SavedProject, Session, SessionState } from "./types.js";
 
@@ -36,17 +37,25 @@ const urgency = (sessions: Pick<Session, "state">[]): Rollup =>
 // live session, as a header only, in the saved order, but for one that is gone or temporary (spec #659), which the server still lists so a
 // gone one comes back with its folder. Inside a group the sessions are by state, and the header's rollup is its most urgent state. Ended
 // sessions are in History. The sessions in `hidden` (Clear landed's, #382) are left out of the groups, but still make their project live.
+// A Windows folder is one group whichever case each spelled it in (`pathKey`, #936), keyed by the saved project's spelling, else by its
+// first session's.
 export function projectGroups<S extends Pick<Session, "project" | "state" | "id">>(sessions: S[], saved: SavedProject[] = [], hidden: ReadonlySet<string> = new Set()): ProjectGroup<S>[] {
-  const by = new Map<string, S[]>();
+  const by = new Map<string, { key: string; members: S[] }>();
   const live = new Set<string>();
+  const spelled = new Map(saved.map((project) => [pathKey(project.path), project.path]));
   for (const session of sessions.filter(({ state }) => liveStates.includes(state))) {
-    const key = session.project;
-    live.add(key);
-    if (!hidden.has(session.id)) by.set(key, [...(by.get(key) ?? []), session]);
+    const folded = pathKey(session.project);
+    live.add(folded);
+    if (hidden.has(session.id)) continue;
+    const group = by.get(folded) ?? { key: spelled.get(folded) ?? session.project, members: [] };
+    by.set(folded, { ...group, members: [...group.members, session] });
   }
-  const gone = new Set(saved.filter((project) => project.gone).map((project) => project.path));
-  for (const project of saved) if (!by.has(project.path) && (live.has(project.path) || !(project.gone || project.temporary))) by.set(project.path, []);
-  return [...by].map(([key, members]) => ({
+  const gone = new Set(saved.filter((project) => project.gone).map((project) => pathKey(project.path)));
+  for (const project of saved) {
+    const folded = pathKey(project.path);
+    if (!by.has(folded) && (live.has(folded) || !(project.gone || project.temporary))) by.set(folded, { key: project.path, members: [] });
+  }
+  return [...by].map(([folded, { key, members }]) => ({
     key,
     name: projectName(key),
     rollup: urgency(members),
@@ -54,8 +63,8 @@ export function projectGroups<S extends Pick<Session, "project" | "state" | "id"
       const here = members.filter((session) => session.state === state);
       return here.length ? [{ state, sessions: here }] : [];
     }),
-    gone: gone.has(key),
-    live: live.has(key),
+    gone: gone.has(folded),
+    live: live.has(folded),
   }));
 }
 
@@ -101,7 +110,11 @@ export function listedProjects(): string[] {
 }
 
 // Whether `path` is a saved project whose folder was moved or deleted.
-export const projectGone = (path: string): boolean => studio.projects.some((project) => project.path === path && project.gone);
+export const projectGone = (path: string): boolean => studio.projects.some((project) => samePath(project.path, path) && project.gone);
 
-// The project the selected session belongs to.
-export const selectedProject = (): string | null => studio.selection?.session.project || null;
+// The project the selected session belongs to, in the saved project's spelling when one is the same folder (#936).
+export function selectedProject(): string | null {
+  const own = studio.selection?.session.project;
+  if (!own) return null;
+  return studio.projects.find((project) => samePath(project.path, own))?.path ?? own;
+}

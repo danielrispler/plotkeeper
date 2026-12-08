@@ -104,10 +104,6 @@ fn skips(kit: &Fixture, case: Case) -> bool {
     kit.skip.iter().any(|(c, _)| *c == case)
 }
 
-#[cfg_attr(
-    windows,
-    ignore = "the system map's extractors spell paths with backslashes on Windows (no Phase 1 ticket yet)"
-)]
 #[test]
 fn the_pairs_from_a_file_importing_another_are_exactly_that_one() {
     for (extractor, kit) in kits() {

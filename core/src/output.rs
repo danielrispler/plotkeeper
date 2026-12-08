@@ -359,16 +359,12 @@ pub(crate) fn step_detail(input: &Value, cwd: &str) -> Option<String> {
         return Some(question.into());
     }
     if let Some(path) = input["file_path"].as_str() {
-        return Some(relative(path, cwd).into());
+        let path = crate::paths::read(path, crate::paths::drive(cwd));
+        let relative = crate::paths::inside(&path, cwd).filter(|s| !s.is_empty());
+        return Some(relative.unwrap_or(&path).into());
     }
     ["pattern", "url", "query", "description"]
         .iter()
         .find_map(|key| input[key].as_str())
         .map(Into::into)
-}
-
-/// `path` relative to `folder`, or else `path` as it is.
-fn relative<'a>(path: &'a str, folder: &str) -> &'a str {
-    let relative = path.strip_prefix(folder).and_then(|p| p.strip_prefix('/'));
-    relative.unwrap_or(path)
 }

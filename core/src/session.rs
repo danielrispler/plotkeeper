@@ -1,5 +1,6 @@
 //! One session, its turns, subagents, blocks and cards.
 
+use crate::paths;
 use crate::{
     Asker, Capabilities, CardRequest, Change, Check, CheckStatus, Facts, Ledger, Listed, Output,
     SummaryRequest, Transcript, TurnFiles, Work, checks, claude,
@@ -29,6 +30,10 @@ pub struct Session {
     /// could not tell, and then it never ends by a dead process (#330).
     #[serde(default)]
     pub pid: Option<u32>,
+    /// When a hook first reported the current pid in Unix milliseconds. Zero is an undated line,
+    /// and None means there is no observation in memory (for example, after restoring the cache).
+    #[serde(skip)]
+    pub(crate) pid_first_seen: Option<u64>,
     /// The terminal it runs in, `studio_terminal` of its latest event that has one, so a resumed session in another
     /// terminal moves with it; `None` when its hook recorded none (spec #873).
     #[serde(default)]
@@ -231,7 +236,7 @@ impl Identity {
 /// maps the folder plotkeeper started in through it too (spec #753, "Projects").
 pub fn project_of(root: &str) -> &str {
     const MARK: &str = "/.claude/worktrees/";
-    match root.rfind(MARK) {
+    match paths::key(root, root).rfind(MARK) {
         Some(at) if at > 0 && root.len() > at + MARK.len() => &root[..at],
         _ => root,
     }
@@ -241,7 +246,7 @@ pub fn project_of(root: &str) -> &str {
 /// `.claude/worktrees/`; `None` outside one, as in a main checkout.
 pub(crate) fn task_path(cwd: &str) -> Option<String> {
     const MARK: &str = "/.claude/worktrees/";
-    let at = cwd.find(MARK)? + MARK.len();
+    let at = paths::key(cwd, cwd).find(MARK)? + MARK.len();
     let name = cwd[at..].split('/').next().filter(|n| !n.is_empty())?;
     Some(format!("{}{name}", &cwd[..at]))
 }
@@ -466,7 +471,7 @@ impl BlockedCommand {
     /// the agent that was blocked or by the session's own agent, which a subagent's card asks to run it.
     pub(crate) fn retried_by(&self, tool: &event::Tool, cwd: &str, agent: Option<&str>) -> bool {
         Some(self.command.as_str()) == tool.command.as_deref()
-            && self.cwd == cwd
+            && paths::same(&self.cwd, cwd)
             && (agent.is_none() || self.agent.as_deref() == agent)
     }
 }
@@ -1022,7 +1027,7 @@ impl Session {
             && self
                 .agents
                 .iter()
-                .any(|a| a.root == root && a.owner == a.agent.id)
+                .any(|a| paths::same(&a.root, &root) && a.owner == a.agent.id)
     }
 
     /// Updates the subagent tree with one event. A spawn's response names its child (`agentId`),
@@ -1065,9 +1070,9 @@ impl Session {
             let owner = match self.subagent(id).and_then(|a| self.spawner(a)) {
                 Some(parent) => self
                     .subagent(parent)
-                    .filter(|p| !p.owner.is_empty() && p.root == root)
+                    .filter(|p| !p.owner.is_empty() && paths::same(&p.root, &root))
                     .map(|p| p.owner.clone()),
-                None => (roots.of(&self.cwd) == root).then(|| self.agent.id.clone()),
+                None => paths::same(&roots.of(&self.cwd), &root).then(|| self.agent.id.clone()),
             };
             let home = self.new_home(id, event, roots);
             let turn = self.current_turn();
@@ -1268,10 +1273,10 @@ impl Session {
         let agent = self.subagent(id).filter(|a| a.folder.is_some());
         let in_session = match agent {
             Some(a) => a.owner == self.agent.id,
-            None => roots.of(&event.cwd) == session_root,
+            None => paths::same(&roots.of(&event.cwd), &session_root),
         };
         let mut listed = event.studio_touched_roots.iter().flatten();
-        let other = listed.find(|r| !r.is_empty() && **r != session_root);
+        let other = listed.find(|r| !r.is_empty() && !paths::same(r, &session_root));
         other.filter(|_| in_session).cloned()
     }
 
@@ -1310,7 +1315,7 @@ impl Session {
     pub(crate) fn workers_own(&self, root: &str) -> bool {
         let running = self.agents.iter().filter(|a| a.ended_at.is_none());
         running
-            .filter(|a| a.root == root)
+            .filter(|a| paths::same(&a.root, root))
             .any(|a| self.has_cards(&a.agent.id))
     }
 

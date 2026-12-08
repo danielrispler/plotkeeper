@@ -406,7 +406,12 @@ fn files_under(dir: &std::path::Path) -> Vec<String> {
             if path.is_dir() {
                 todo.push(path);
             } else {
-                let name = path.strip_prefix(dir).unwrap().display().to_string();
+                let name = path
+                    .strip_prefix(dir)
+                    .unwrap()
+                    .display()
+                    .to_string()
+                    .replace(std::path::MAIN_SEPARATOR, "/");
                 found.push(name);
             }
         }
@@ -415,10 +420,6 @@ fn files_under(dir: &std::path::Path) -> Vec<String> {
     found
 }
 
-#[cfg_attr(
-    windows,
-    ignore = "the system map's extractors spell paths with backslashes on Windows (no Phase 1 ticket yet)"
-)]
 #[test]
 fn an_untrusted_commit_s_cargo_folder_holds_no_toolchain_file() {
     let (dir, _) = studio_test_support::repo();

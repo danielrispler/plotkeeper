@@ -13,24 +13,36 @@ fn table(rows: &'static [(u32, &'static str, u32)]) -> impl Fn(u32) -> Option<(S
 }
 
 #[test]
-fn the_parent_is_the_agent_when_it_is_not_a_shell() {
-    let t = table(&[(500, "/opt/homebrew/bin/claude", 100)]);
-    assert_eq!(agent_pid(None, 500, t), Some(500));
-}
-
-#[test]
-fn a_shell_between_the_agent_and_the_hook_is_skipped() {
-    let t = table(&[(501, "/bin/sh", 500), (500, "claude", 100)]);
-    assert_eq!(agent_pid(None, 501, t), Some(500));
-}
-
-/// busybox's shell, by its applet name, as the Linux lookup gives it for a busybox executable.
-#[test]
-fn a_busybox_shell_between_the_agent_and_the_hook_is_skipped() {
-    for shell in ["sh", "ash"] {
-        let rows: &'static [(u32, &'static str, u32)] =
-            Box::leak(Box::new([(501, shell, 500), (500, "/usr/bin/claude", 100)]));
-        assert_eq!(agent_pid(None, 501, table(rows)), Some(500), "{shell}");
+fn the_hook_finds_the_agent_past_up_to_three_shells() {
+    const CLAUDE: &str = r"C:\Users\me\.local\bin\claude.exe";
+    let chains: &[(&[&str], Option<u32>)] = &[
+        (&["/opt/homebrew/bin/claude"], Some(500)),
+        (&["/bin/sh", "claude"], Some(501)),
+        (&["sh", "/usr/bin/claude"], Some(501)),
+        (&["ash", "/usr/bin/claude"], Some(501)),
+        (&[CLAUDE], Some(500)),
+        (
+            &[r"C:\Git\bin\bash.exe", r"C:\Git\usr\bin\BASH.EXE", CLAUDE],
+            Some(502),
+        ),
+        (&["/bin/zsh", "/bin/sh", "/usr/bin/claude"], Some(502)),
+        (
+            &[
+                r"C:\bin\PwSh.ExE",
+                "C:/bin/PowerShell.exe",
+                "cmd.exe",
+                CLAUDE,
+            ],
+            Some(503),
+        ),
+        (&["sh", "bash", "dash", "zsh", "claude"], None),
+    ];
+    for &(chain, expected) in chains {
+        let inspect = |pid| {
+            let command = chain.get((pid - 500u32) as usize)?;
+            Some(((*command).to_owned(), pid + 1))
+        };
+        assert_eq!(agent_pid(None, 500, inspect), expected, "{chain:?}");
     }
 }
 
@@ -91,10 +103,6 @@ fn recorded(wrapper: Option<&str>, name: &str) -> serde_json::Value {
     serde_json::from_str(log.lines().next().unwrap()).unwrap()
 }
 
-#[cfg_attr(
-    windows,
-    ignore = "the hook records no parent pid on Windows until #945"
-)]
 #[test]
 fn the_logged_line_carries_the_parent_pid_or_the_wrappers() {
     // The test binary is the hook's parent here, and it is no shell.
@@ -147,13 +155,13 @@ fn no_pid_when_the_agent_is_codexs_shared_daemon() {
     assert_eq!(agent_pid(None, 9735, t), Some(9735));
 }
 
-/// On Linux the lookup gives `/proc/<pid>/exe`, a full path, so the checks above see what macOS's
-/// `ps` gives them (#702). The rows are the paths VS Code and Cursor run from under each install shape
-/// (system package, `/opt`, snap, AppImage mount, and the remote server Remote-SSH and Remote-WSL
-/// install in the home, unverified), and Codex's daemon in a Linux release.
+/// Linux packages, remote servers and AppImages, and Windows user and system installs of VS Code and Cursor.
 #[test]
-fn no_pid_when_the_agent_is_an_ide_installed_on_linux() {
-    const IDES: [&str; 15] = [
+fn no_pid_when_the_agent_is_an_installed_ide() {
+    const IDES: &[&str] = &[
+        r"C:\Users\me\AppData\Local\Programs\Microsoft VS Code\Code.exe",
+        r"D:\PROGRAM FILES\Cursor\resources\app\node.exe",
+        "C:/Program Files (x86)/Microsoft VS Code Insiders/Code - Insiders.exe",
         "/home/me/.vscode-server/bin/0123abcd/node",
         "/home/me/.vscode-server/cli/servers/Stable-0123abcd/server/node",
         "/home/me/.cursor-server/bin/0123abcd/node",
@@ -170,7 +178,7 @@ fn no_pid_when_the_agent_is_an_ide_installed_on_linux() {
         "/tmp/.mount_cursorAb12Cd/cursor",
         "/tmp/.mount_VSCodeXy34Zq/code",
     ];
-    for ide in IDES {
+    for &ide in IDES {
         let rows: &'static [(u32, &'static str, u32)] =
             Box::leak(Box::new([(600, "/bin/dash", 700), (700, ide, 1)]));
         assert_eq!(agent_pid(None, 700, table(rows)), None, "{ide}");
@@ -209,24 +217,38 @@ fn no_pid_when_the_agent_is_codexs_shared_daemon_on_linux() {
     assert_eq!(agent_pid(None, 601, t), None);
 }
 
-/// The real lookup reads the real process table: a child's executable and its parent. A stand-in table
-/// cannot catch `ps -o comm=` giving a bare name on Linux, so this runs there against `/proc`.
-#[cfg(target_os = "linux")]
+/// The real lookup gives a full executable path and the pid of the process that launched it.
+#[cfg(any(target_os = "linux", windows))]
 #[test]
 fn the_real_lookup_finds_a_childs_executable_and_its_parent() {
-    // A shell waiting on its stdin stays the child's executable, whichever shell `/bin/sh` is.
-    let mut child = std::process::Command::new("/bin/sh")
-        .args(["-c", "read line"])
+    #[cfg(target_os = "linux")]
+    let (exe, mut command) = {
+        let mut command = std::process::Command::new("/bin/sh");
+        command.args(["-c", "read line"]);
+        ("/bin/sh", command)
+    };
+    #[cfg(windows)]
+    let (exe, mut command) = (
+        env!("CARGO_BIN_EXE_plotkeeper-hook"),
+        hook(&scratch("pid-lookup")),
+    );
+    // Both children wait on stdin, so the executable stays alive throughout the lookup.
+    let mut child = command
         .stdin(Stdio::piped())
+        .stderr(Stdio::null())
         .spawn()
         .unwrap();
     let found = studio_hook::inspect(child.id());
     drop(child.stdin.take());
     child.wait().unwrap();
-    let exe = std::fs::canonicalize("/bin/sh").unwrap();
+    let found = found.and_then(|(command, parent)| {
+        let path = std::path::Path::new(&command);
+        path.is_absolute()
+            .then(|| (std::fs::canonicalize(path).unwrap(), parent))
+    });
     assert_eq!(
         found,
-        Some((exe.to_string_lossy().into_owned(), std::process::id()))
+        Some((std::fs::canonicalize(exe).unwrap(), std::process::id()))
     );
 }
 
@@ -250,4 +272,121 @@ fn the_real_lookup_skips_a_busybox_shell() {
     child.wait().unwrap();
     assert_eq!(shell.map(|(command, _)| command).as_deref(), Some("sh"));
     assert_eq!(found, Some(std::process::id()));
+}
+
+/// The empty DACL denies new handles. The parent keeps the one it received from spawn.
+#[cfg(windows)]
+fn deny_process_access(child: &std::process::Child) {
+    use std::{os::windows::io::AsRawHandle, ptr::null_mut};
+    use windows_sys::Win32::Security::{
+        ACL, ACL_REVISION,
+        Authorization::{SE_KERNEL_OBJECT, SetSecurityInfo},
+        DACL_SECURITY_INFORMATION, InitializeAcl,
+    };
+    let mut acl = ACL::default();
+    // SAFETY: the buffer is one writable ACL header.
+    let initialized = unsafe { InitializeAcl(&mut acl, size_of::<ACL>() as u32, ACL_REVISION) };
+    assert_ne!(initialized, 0);
+    // SAFETY: spawn owns the process handle, the ACL lives through the call, and only the DACL is changed.
+    let error = unsafe {
+        SetSecurityInfo(
+            child.as_raw_handle(),
+            SE_KERNEL_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            null_mut(),
+            null_mut(),
+            &acl,
+            std::ptr::null(),
+        )
+    };
+    assert_eq!(error, 0, "set the test child's empty DACL");
+}
+
+/// Probe with a private thread token so the CI runner's debug privilege cannot bypass the empty DACL.
+#[cfg(windows)]
+fn probe_without_privileges(pid: u32) -> (u32, bool) {
+    use std::ptr::{null, null_mut};
+    use windows_sys::Win32::{
+        Foundation::{CloseHandle, ERROR_SUCCESS, GetLastError},
+        Security::{
+            AdjustTokenPrivileges, ImpersonateSelf, RevertToSelf, SecurityImpersonation,
+            TOKEN_ADJUST_PRIVILEGES,
+        },
+        System::Threading::{GetCurrentThread, OpenProcess, OpenThreadToken, PROCESS_SYNCHRONIZE},
+    };
+
+    // SAFETY: only this thread impersonates itself. The writable token handle comes from OpenThreadToken.
+    unsafe {
+        assert_ne!(ImpersonateSelf(SecurityImpersonation), 0);
+        let mut token = null_mut();
+        assert_ne!(
+            OpenThreadToken(GetCurrentThread(), TOKEN_ADJUST_PRIVILEGES, 1, &mut token),
+            0
+        );
+        let adjusted = AdjustTokenPrivileges(token, 1, null(), 0, null_mut(), null_mut());
+        CloseHandle(token);
+        assert_ne!(adjusted, 0);
+
+        let handle = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
+        let error = if handle.is_null() {
+            GetLastError()
+        } else {
+            CloseHandle(handle);
+            ERROR_SUCCESS
+        };
+        let alive = studio_hook::sys::pid_alive(pid);
+        assert_ne!(RevertToSelf(), 0);
+        (error, alive)
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_process_lifetimes() {
+    use std::{process::Command, time::Duration};
+    use studio_hook::sys::{pid_alive, session_pid_alive};
+    use studio_test_support::{Behaviour, fake};
+    use studio_workbench::clock::now_ms;
+
+    let dir = scratch("pid-alive");
+    let mut exited = Command::new(fake(&dir, "exits", &Behaviour::default()))
+        .spawn()
+        .unwrap();
+    exited.wait().unwrap(); // Keep the handle so this pid cannot be reassigned.
+    let waits = Behaviour {
+        wait: Duration::from_secs(60),
+        ..Behaviour::default()
+    };
+    let before = now_ms() - 1000;
+    let mut child = Command::new(fake(&dir, "waits", &waits)).spawn().unwrap();
+    let pid = child.id();
+    let live = pid_alive(pid);
+    let same_process = session_pid_alive(pid, now_ms());
+    let reused = session_pid_alive(pid, before);
+    deny_process_access(&child);
+    let probe = std::thread::spawn(move || probe_without_privileges(pid)).join();
+    let still_live = child.try_wait().unwrap().is_none();
+    child.kill().unwrap();
+    child.wait().unwrap();
+    let (error, inaccessible) = probe.unwrap();
+    assert!(still_live, "the child must be running during the probe");
+    assert_eq!(
+        error,
+        windows_sys::Win32::Foundation::ERROR_ACCESS_DENIED,
+        "opening the child"
+    );
+    let cases = [
+        ("live", live, true),
+        ("exited", pid_alive(exited.id()), false),
+        ("access denied", inaccessible, true),
+        ("pid zero", pid_alive(0u32), false),
+        ("negative pid", pid_alive(-1i64), false),
+        ("started by the observation", same_process, true),
+        ("started after the observation", reused, false),
+    ];
+    let wrong: Vec<_> = cases
+        .into_iter()
+        .filter(|(_, got, want)| got != want)
+        .collect();
+    assert!(wrong.is_empty(), "wrong process checks: {wrong:?}");
 }

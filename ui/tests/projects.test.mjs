@@ -2,7 +2,7 @@
 // folder on the page. Run: `npm test`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { holdGroups, knownProjects, listedProjects, projectGroups, selectedProject, sessionProjectName, sidebarOrder } from "../../dist/projects.js";
+import { holdGroups, knownProjects, listedProjects, projectGone, projectGroups, selectedProject, sessionProjectName, sidebarOrder } from "../../dist/projects.js";
 import { studio } from "../../dist/state.js";
 
 // A session with only the fields the projects read: its project, the core's, and its folder, which a `cd` moves. The project of a
@@ -105,6 +105,38 @@ test("the projects the list shows leave out a gone or temporary one, but for one
   ];
   studio.listed = [at("a", "idle", "/tmp/b"), at("b", "ended", "/tmp/c")];
   assert.deepEqual(listedProjects(), ["/r/p", "/tmp/b"]);
+});
+
+// #936's review: a Windows folder is one project whichever case each source spelled it in (NTFS ignores it, and the core keeps the case the
+// agent's folder had); the saved project's spelling, the server's, names it. A POSIX path keeps its case.
+test("one Windows folder is one header and one project whichever case its sessions and saved project used", () => {
+  const ids = (groups) => groups.map((g) => [g.key, g.states.flatMap((s) => s.sessions.map((x) => x.id)), g.gone, g.live]);
+  const notes = (path, gone = false) => [{ path, gone, temporary: false }];
+  const rows = [
+    // Two live sessions in a folder with no git, typed in two cases.
+    { sessions: [at("a", "idle", "C:/Users/D/notes"), at("b", "running", "C:/users/d/notes")], saved: [], expected: [["C:/Users/D/notes", ["b", "a"], false, true]] },
+    // A saved project spelled differently from its live session's.
+    { sessions: [at("a", "idle", "C:/users/d/notes")], saved: notes("C:/Users/D/notes"), expected: [["C:/Users/D/notes", ["a"], false, true]] },
+    // A gone saved project whose live session spells it differently still says it is gone.
+    { sessions: [at("a", "idle", "C:/users/d/notes")], saved: notes("C:/Users/D/notes", true), expected: [["C:/Users/D/notes", ["a"], true, true]] },
+    // A POSIX path's case is its own.
+    {
+      sessions: [at("a", "idle", "/r/Notes"), at("b", "idle", "/r/notes")],
+      saved: notes("/r/NOTES"),
+      expected: [["/r/Notes", ["a"], false, true], ["/r/notes", ["b"], false, true], ["/r/NOTES", [], false, false]],
+    },
+  ];
+  for (const { sessions, saved, expected } of rows) assert.deepEqual(ids(projectGroups(sessions, saved)), expected, JSON.stringify(sessions));
+  studio.projects = notes("C:/Users/D/notes", true);
+  studio.listed = [at("a", "idle", "C:/users/d/notes")];
+  assert.deepEqual(listedProjects(), ["C:/Users/D/notes"]);
+  studio.selection = { session: studio.listed[0], agent: null };
+  assert.equal(selectedProject(), "C:/Users/D/notes");
+  assert.equal(projectGone("c:/users/d/NOTES"), true);
+  studio.projects = notes("/r/Notes", true);
+  studio.selection = { session: at("a", "idle", "/r/notes"), agent: null };
+  assert.equal(selectedProject(), "/r/notes");
+  assert.equal(projectGone("/r/notes"), false);
 });
 
 // The held order (spec #659): while the pointer is in the list, the groups and the rows in each keep the last draw's places.

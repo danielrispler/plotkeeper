@@ -1,5 +1,7 @@
 //! The hook binaries' copies in the data folder's `bin/` (#356, spec #320 "Hooks call binaries at a stable path").
 
+#[cfg(windows)]
+use std::path::PathBuf;
 use std::{
     fs,
     io::{self, Write},
@@ -21,6 +23,19 @@ pub enum Refresh {
 /// Makes each copy in `bin` match the binary of its name in `beside`.
 /// When one is missing beside the executable it touches no copy, so the hooks never run a mix of two builds.
 pub fn refresh(beside: &Path, bin: &Path) -> io::Result<Refresh> {
+    #[cfg(windows)]
+    if bin.is_dir() {
+        for entry in fs::read_dir(bin)? {
+            let path = entry?.path();
+            if old_copy(&path)
+                && let Err(e) = fs::remove_file(&path)
+                && !in_use(&path, &e)
+                && e.kind() != io::ErrorKind::NotFound
+            {
+                return Err(e);
+            }
+        }
+    }
     let missing: Vec<_> = HOOK_BINARIES
         .into_iter()
         .filter(|name| !beside.join(name).is_file())
@@ -45,8 +60,7 @@ pub fn refresh(beside: &Path, bin: &Path) -> io::Result<Refresh> {
     })
 }
 
-/// Writes `bytes` to a temporary file beside `copy`, makes it executable and renames it over `copy`, so the path
-/// holds the old binary or the new one, never part of one. A failure removes the temporary file.
+/// Stage the whole binary beside its destination before publishing it at the stable path.
 fn replace(bytes: &[u8], copy: &Path) -> io::Result<()> {
     let folder = copy.parent().unwrap_or(Path::new("."));
     let mut file = tempfile::NamedTempFile::new_in(folder)?;
@@ -57,8 +71,94 @@ fn replace(bytes: &[u8], copy: &Path) -> io::Result<()> {
         file.path(),
         std::os::unix::fs::PermissionsExt::from_mode(0o755),
     )?;
-    file.persist(copy).map_err(|e| e.error)?;
-    Ok(())
+    match file.persist(copy) {
+        Ok(_) => Ok(()),
+        // Windows refuses to rename over a running image, but lets its current session keep using it under a new name.
+        #[cfg(windows)]
+        Err(e) if in_use(copy, &e.error) => {
+            let old = move_aside(copy)?;
+            if let Err(e) = e.file.persist(copy) {
+                if !copy.try_exists()? {
+                    fs::rename(&old, copy)?;
+                }
+                return Err(e.error);
+            }
+            Ok(())
+        }
+        Err(e) => Err(e.error),
+    }
+}
+
+#[cfg(windows)]
+fn in_use(path: &Path, error: &io::Error) -> bool {
+    use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION};
+    matches!(
+        error.raw_os_error().and_then(|n| u32::try_from(n).ok()),
+        Some(ERROR_ACCESS_DENIED | ERROR_SHARING_VIOLATION)
+    ) && path
+        .symlink_metadata()
+        .is_ok_and(|m| m.is_file() && !m.permissions().readonly())
+}
+
+#[cfg(windows)]
+fn old_copy(path: &Path) -> bool {
+    let Some((stem, number)) = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .and_then(|s| s.strip_suffix(".exe"))
+        .and_then(|s| s.rsplit_once(".old-"))
+    else {
+        return false;
+    };
+    HOOK_BINARIES.contains(&format!("{stem}.exe").as_str())
+        && !number.is_empty()
+        && number.bytes().all(|b| b.is_ascii_digit())
+}
+
+#[cfg(windows)]
+fn move_aside(copy: &Path) -> io::Result<PathBuf> {
+    loop {
+        let n = getrandom::u64().map_err(io::Error::other)?;
+        let old = copy.with_extension(format!("old-{n}.exe"));
+        if !old.try_exists()? {
+            fs::rename(copy, &old)?;
+            return Ok(old);
+        }
+    }
+}
+
+/// Remove the contents of the real bin directory for uninstall. Only locked hook images may remain.
+#[cfg(windows)]
+pub(crate) fn remove_for_uninstall(bin: &Path) -> io::Result<Vec<PathBuf>> {
+    let mut left = Vec::new();
+    // A rename during enumeration could return the same running image a second time.
+    let entries = fs::read_dir(bin)?.collect::<io::Result<Vec<_>>>()?;
+    for entry in entries {
+        let path = entry.path();
+        if path.is_dir() {
+            fs::remove_dir_all(&path)?;
+            continue;
+        }
+        match fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) if in_use(&path, &e) => {
+                if old_copy(&path) {
+                    left.push(path);
+                } else if path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| HOOK_BINARIES.contains(&name))
+                {
+                    left.push(move_aside(&path)?);
+                } else {
+                    return Err(e);
+                }
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(left)
 }
 
 /// Which binaries `done` found missing beside the executable, the folder `beside`, said in a phrase; `None` when the

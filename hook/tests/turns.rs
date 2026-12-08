@@ -153,3 +153,56 @@ fn a_turn_record_is_replaced_whole_never_rewritten_in_place() {
     assert_eq!(held, before);
     assert_eq!(left, Vec::<String>::new(), "no temporary file is left");
 }
+
+/// Keep a handle across a real prune, as a hook that opened the lock just before taking it can.
+/// Each following hook adds a distinct worker to the same session record.
+#[cfg(windows)]
+#[test]
+fn hooks_racing_a_prune_each_write_their_worker_to_the_turn_record() {
+    use std::io::{BufRead, BufReader};
+
+    let home = scratch("hook-turns-prune-race");
+    let record = turns(&home).join("s-race.json");
+    hook(
+        &home,
+        serde_json::json!({"hook_event_name": "UserPromptSubmit", "session_id": "s-race", "prompt_id": "old"}),
+    );
+    age(&record);
+    let held = fs::File::open(record.with_extension("lock")).unwrap();
+    hook(
+        &home,
+        serde_json::json!({"hook_event_name": "SessionStart", "session_id": "pruner"}),
+    );
+    assert!(!record.exists(), "the stale record should have been pruned");
+
+    let workers = ["reader", "writer", "reviewer"];
+    let writer = |worker: &str| {
+        let mut cmd = hook_command(&home);
+        cmd.stderr(std::process::Stdio::piped());
+        feed(
+            cmd,
+            &serde_json::json!({"hook_event_name": "PreToolUse", "session_id": "s-race", "agent_id": worker}),
+        )
+    };
+    let mut first = writer(workers[0]);
+    // The hook reports its first denied open. A hook that gives up also reports the error and exits.
+    let mut line = String::new();
+    BufReader::new(first.stderr.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    drop(held);
+    for mut child in [first, writer(workers[1]), writer(workers[2])] {
+        assert!(child.wait().unwrap().success());
+    }
+    let saved = fs::read_to_string(record)
+        .ok()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok());
+    for worker in workers {
+        assert!(
+            saved
+                .as_ref()
+                .is_some_and(|r| r["workers"][worker].is_object()),
+            "missing {worker}: {saved:?}; first hook: {line}"
+        );
+    }
+}

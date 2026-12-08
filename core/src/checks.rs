@@ -2,6 +2,7 @@
 //! turn's checks ended, from the step ledger's rows of the main agent and its workers.
 
 use crate::ledger::{Ledger, Outcome, Row};
+use crate::paths;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashMap},
@@ -45,20 +46,18 @@ impl Default for CheckLists {
 
 impl CheckLists {
     pub fn set(&mut self, projects: impl IntoIterator<Item = (String, Vec<String>)>) {
-        self.projects = projects.into_iter().collect();
+        self.projects = projects
+            .into_iter()
+            .map(|(folder, list)| (paths::read(&folder, false).into_owned(), list))
+            .collect();
     }
 
     /// The list of a session working in `cwd`.
     pub fn of(&self, cwd: &str) -> &[String] {
-        let holds = |folder: &str| {
-            let folder = folder.trim_end_matches('/');
-            cwd.strip_prefix(folder)
-                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
-        };
         let project = self
             .projects
             .iter()
-            .filter(|(folder, _)| holds(folder))
+            .filter(|(folder, _)| paths::inside(cwd, folder).is_some())
             .max_by_key(|(folder, _)| folder.len());
         project.map_or(&self.default, |(_, list)| list)
     }
@@ -421,24 +420,32 @@ fn command_at(words: &[Word]) -> usize {
 /// <entry>` runs a one-word entry.
 fn runs_entry(entry: &str, words: &[Word]) -> bool {
     let mut entry = entry.split_whitespace();
-    let (Some(first), Some(command)) = (entry.next(), words.first().filter(|w| w.plain)) else {
+    let (Some(first), Some(command)) = (entry.next(), words.first()) else {
         return false;
     };
     let rest: Vec<&str> = entry.collect();
     let args: Vec<&Word> = words[1..].iter().collect();
-    let command = command.text.rsplit('/').next();
+    let program = command.text.trim_matches(['"', '\'']);
+    if !command.plain && !paths::drive(program) && !program.starts_with(r"\\") {
+        return false;
+    }
+    let name = program.rsplit(['/', '\\']).next().unwrap_or(program);
+    let name = name
+        .rsplit_once('.')
+        .filter(|(_, ext)| ext.eq_ignore_ascii_case("exe"))
+        .map_or(name, |(stem, _)| stem);
     let positional = || {
         args.iter()
             .filter(|w| !(w.plain && w.text.starts_with(['-', '+'])))
     };
-    if command == Some(first) {
+    if name == first {
         let matching = positional()
             .zip(&rest)
             .filter(|(w, r)| w.plain && w.text == **r)
             .count();
         return matching == rest.len();
     }
-    command == Some("cargo")
+    name == "cargo"
         && rest.is_empty()
         && positional()
             .next()
@@ -481,8 +488,8 @@ pub(crate) fn statements<'a, S: AsRef<str>>(list: &'a [S], command: &str) -> Vec
             if own.first().is_some_and(|w| w.plain && w.text == "cd") {
                 let target = own[1..].iter().find(|w| !w.text.starts_with('-'));
                 let target = target.map(|w| w.text.trim_matches(['"', '\'']));
-                if let Some(folder) = target.filter(|f| f.starts_with('/')) {
-                    cd = Some(folder.trim_end_matches('/').to_string());
+                if let Some(folder) = target.filter(|f| paths::absolute(f)) {
+                    cd = Some(folder.to_string());
                 }
             }
             let suite = list
@@ -684,16 +691,11 @@ pub struct Check {
 /// one of the call's roots does; else the call's first root; else `home`, the worktree of the session's
 /// folder or of the worker that made the call.
 fn worktree(row: &Row, cd: Option<&str>, home: &str) -> String {
-    let holds = |root: &&String, folder: &str| {
-        folder == root.as_str()
-            || folder
-                .strip_prefix(root.as_str())
-                .is_some_and(|r| r.starts_with('/'))
-    };
-    let held = cd.and_then(|folder| {
+    let held = cd.and_then(|target| {
+        let folder = paths::read(target, row.windows_line);
         row.roots
             .iter()
-            .filter(|root| holds(root, folder))
+            .filter(|root| paths::inside(&folder, root).is_some())
             .max_by_key(|root| root.len())
     });
     held.or(row.roots.first())
@@ -762,13 +764,13 @@ pub(crate) fn of_turn(
         for (suite, worktree, run) in runs(row, list, &home(row.agent.as_deref())) {
             let at = checks
                 .iter()
-                .position(|c| c.suite == suite && c.worktree == worktree);
+                .position(|c| c.suite == suite && paths::same(&c.worktree, &worktree));
             let check = match at {
                 Some(at) => &mut checks[at],
                 None => {
                     checks.push(Check {
                         suite: suite.into(),
-                        foreign: worktree != own,
+                        foreign: !paths::same(&worktree, &own),
                         worktree,
                         status: run.status,
                         retries: 0,

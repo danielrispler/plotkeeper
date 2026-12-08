@@ -293,7 +293,8 @@ impl Studio {
         };
         let worker = |root: &str| {
             let spawned = session.agents.iter().filter(|a| a.turn == Some(turn));
-            let mut own = spawned.filter(|a| a.root == root && session.has_cards(&a.agent.id));
+            let mut own = spawned
+                .filter(|a| crate::paths::same(&a.root, root) && session.has_cards(&a.agent.id));
             own.next().map(|a| name(&Some(a.agent.id.clone())))
         };
         TurnFilesSnapshot::of(
