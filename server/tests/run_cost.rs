@@ -2,9 +2,9 @@
 //! tables over the module's public functions. Whether the factors are right is the trial's to say, not a test's.
 
 use studio_server::run_cost::{PlanKind, Record, actual, convert, estimate, retry, total};
+use studio_server::runner::Kind;
 
 const SONNET: Option<&str> = Some("claude-sonnet-5-5");
-use studio_server::runner::Kind;
 
 const DAY: u64 = 86_400_000;
 
@@ -366,27 +366,24 @@ fn the_estimate_assumes_the_model_the_runs_will_use() {
         let shown = estimate(&records, kind, units, PlanKind::Api, model).text();
         assert_eq!(shown, text, "{name}");
     }
-    // Retry follows the same model.
-    assert_eq!(
-        retry(&[], 4, false, PlanKind::Api, None).text(),
-        "$0.49–$0.58",
-        "retry"
-    );
 }
 
 #[test]
 fn a_map_draft_retry_costs_its_groups_share_of_a_draft() {
-    // (the records, the group's parts, whether only its reviewer runs again, the text). A writer's Retry sets the group going
-    // again, writer, reviewer and redrafts: its parts of a whole draft. A reviewer's runs the reviewer alone: half that.
+    // (the records, backgroundRuns.model, the group's parts, whether only its reviewer runs again, the text). A writer's Retry
+    // sets the group going again, writer, reviewer and redrafts: its parts of a whole draft. A reviewer's runs the reviewer
+    // alone: half that. The model is picked as for the estimate.
     let rows = [
-        (vec![], 2, false, "$0.07–$0.10"),
-        (vec![], 2, true, "$0.03–$0.05"),
-        (three_drafts(), 10, false, "$1.00–$1.40"),
-        (three_drafts(), 10, true, "$0.50–$0.70"),
+        (vec![], SONNET, 2, false, "$0.07–$0.10"),
+        (vec![], SONNET, 2, true, "$0.03–$0.05"),
+        (three_drafts(), SONNET, 10, false, "$1.00–$1.40"),
+        (three_drafts(), SONNET, 10, true, "$0.50–$0.70"),
+        (vec![], None, 4, false, "$0.49–$0.58"),
+        (three_drafts(), Some("opus"), 4, false, "$0.49–$0.58"),
     ];
-    for (records, parts, reviewer, text) in rows {
-        let shown = retry(&records, parts, reviewer, PlanKind::Api, SONNET).text();
-        assert_eq!(shown, text, "{parts} parts, reviewer {reviewer}");
+    for (records, model, parts, reviewer, text) in rows {
+        let shown = retry(&records, parts, reviewer, PlanKind::Api, model).text();
+        assert_eq!(shown, text, "{model:?}, {parts} parts, reviewer {reviewer}");
     }
 }
 

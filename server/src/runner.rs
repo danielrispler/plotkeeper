@@ -2329,6 +2329,7 @@ impl Runner {
                 .filter_map(|line| serde_json::from_str(line).ok())
                 .collect(),
             plan: crate::settings::plan_in(&text).kind,
+            // `backgroundRuns.model` is global: the project only picks `checks` and `setup`.
             model: crate::settings::run_settings_in(&text, "").model,
             now_ms: millis(),
         }

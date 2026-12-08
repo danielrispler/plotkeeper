@@ -42,6 +42,8 @@ const ULTRA_WEEKLY_RATIO: f64 = 2.0;
 /// The share of a First map draft's cost its reviewers take: 44–57% of each of the trial's five drafts
 /// (`docs/studio/research/run-cost.md`, "The runs").
 const REVIEWER_SHARE: f64 = 0.5;
+/// First map's dollars a part on Sonnet 5.5 (`docs/studio/research/run-cost.md`, "The runs").
+const SONNET_FIRST_MAP: (f64, f64) = (0.034, 0.051);
 /// First map's dollars a part on Opus 5.5 (`docs/studio/research/run-cost.md`, "The Opus trial").
 const OPUS_FIRST_MAP: (f64, f64) = (0.123, 0.146);
 /// Records an estimate needs before it stops using the trial's figures.
@@ -295,7 +297,7 @@ fn drafts(records: &[&Record]) -> Vec<(u64, f64)> {
 fn trial_range(kind: Kind, family: Family) -> (f64, f64) {
     match kind {
         Kind::FirstMap => match family {
-            Family::Sonnet => (0.034, 0.051),
+            Family::Sonnet => SONNET_FIRST_MAP,
             Family::Opus => OPUS_FIRST_MAP,
         },
         Kind::MapReview => (0.35, 0.82),
