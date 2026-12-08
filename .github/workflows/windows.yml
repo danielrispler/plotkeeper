@@ -74,11 +74,11 @@ jobs:
       # runner runs one check.
       - run: npm run build && npm run check:rust
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
-      - if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/issue-1132-crt-static')
+      - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: cargo build --locked --release -p studio-server -p studio-hook
       # The binaries must start on a Windows without the VC++ runtime, so none may import it: `.cargo/config.toml` links
       # the C runtime statically (#1132). dumpbin comes with the runner's Visual Studio.
-      - if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/issue-1132-crt-static')
+      - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         name: Check the binaries import no VC++ runtime
         shell: pwsh
         run: |
