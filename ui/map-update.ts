@@ -47,12 +47,21 @@ function updateTime(scope: Pick<MapUpdateScope, "parts">): string {
   return progressRun(false)(groups, files, 0).said.replace(/ left$/, "");
 }
 
+// A run replaces any open estimate, whether started here or reported by the server.
+function showRun(now: Update, draft: MapDraft | null) {
+  now.run = draft?.update ? draft : null;
+  if (now.run) {
+    now.open = false;
+    now.scope = null;
+  }
+}
+
 // The run the server holds for the project, read again: its groups, and the text it wrote for each part. A project with none says null.
 function readRun(project: string, refocus = false) {
   invoke("map_draft", { project }).then(
     (draft) => {
       const now = mine(project);
-      now.run = draft?.update ? draft : null;
+      showRun(now, draft);
       redraw();
       // The settled card is gone. Return focus to the next action in the panel or map head.
       if (refocus && shownProject() === project && (!document.activeElement || document.activeElement === document.body)) {
@@ -292,11 +301,7 @@ function start(project: string) {
   redraw();
   invoke("map_update_start", { project }).then(
     (run) => {
-      now.run = run.update ? run : null;
-      if (now.run) {
-        now.open = false;
-        now.scope = null;
-      }
+      showRun(now, run);
       forgetBar(`update ${project}`);
     },
     (why: unknown) => {
