@@ -42,6 +42,8 @@ const ULTRA_WEEKLY_RATIO: f64 = 2.0;
 /// The share of a First map draft's cost its reviewers take: 44–57% of each of the trial's five drafts
 /// (`docs/studio/research/run-cost.md`, "The runs").
 const REVIEWER_SHARE: f64 = 0.5;
+/// First map's dollars a part on Opus 5.5 (`docs/studio/research/run-cost.md`, "The Opus trial").
+const OPUS_FIRST_MAP: (f64, f64) = (0.123, 0.146);
 /// Records an estimate needs before it stops using the trial's figures.
 const MIN_RECORDS: usize = 3;
 /// Records an estimate reads, the newest.
@@ -74,6 +76,46 @@ pub struct Record {
     pub cost: Option<f64>,
     /// When the run ended, in epoch milliseconds.
     pub at_ms: u64,
+    /// The model that cost the most in the run; none on a line from before #1060.
+    pub model: Option<String>,
+}
+
+/// A model family the estimate has figures for (#1111): a run's model, or `backgroundRuns.model`, read by its name, so an
+/// alias such as `opus` and a full id such as `claude-opus-5-5` are one family.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Family {
+    Sonnet,
+    Opus,
+}
+
+impl Family {
+    /// The family `model` names; none for a model with no figures of its own, such as Haiku or Fable.
+    fn of(model: &str) -> Option<Family> {
+        let model = model.to_ascii_lowercase();
+        if model.contains("opus") {
+            Some(Family::Opus)
+        } else if model.contains("sonnet") {
+            Some(Family::Sonnet)
+        } else {
+            None
+        }
+    }
+
+    /// The family an estimate assumes: `setting`'s (`backgroundRuns.model`) when set, else the newest recorded run's that
+    /// names a model, else Opus. A model with no figures of its own gets Opus's, the dearest measured, so the estimate errs high.
+    fn assumed(records: &[Record], setting: Option<&str>) -> Family {
+        let newest = || {
+            records
+                .iter()
+                .filter(|r| r.model.is_some())
+                .max_by_key(|r| r.at_ms)
+                .and_then(|r| r.model.as_deref())
+        };
+        setting
+            .or_else(newest)
+            .and_then(Family::of)
+            .unwrap_or(Family::Opus)
+    }
 }
 
 /// A figure in the plan's unit, in percent or dollars.
@@ -164,9 +206,16 @@ pub fn total(records: &[Record], now_ms: u64, plan: PlanKind) -> Option<Shown> {
     })
 }
 
-/// What `units` of a kind cost: First map's units are parts, every other kind's are runs.
-pub fn estimate(records: &[Record], kind: Kind, units: u32, plan: PlanKind) -> Estimate {
-    let (low, high) = per_unit(records, kind);
+/// What `units` of a kind cost: First map's units are parts, every other kind's are runs. `model` is `backgroundRuns.model`, which
+/// picks the model whose records and figures the estimate uses ([`Family::assumed`]).
+pub fn estimate(
+    records: &[Record],
+    kind: Kind,
+    units: u32,
+    plan: PlanKind,
+    model: Option<&str>,
+) -> Estimate {
+    let (low, high) = per_unit(records, kind, Family::assumed(records, model));
     let units = f64::from(units);
     Estimate {
         low: convert(plan, low * units),
@@ -176,9 +225,15 @@ pub fn estimate(records: &[Record], kind: Kind, units: u32, plan: PlanKind) -> E
 
 /// What Retry of a failed Map draft group of `parts` parts costs, from the same per-part figure as Draft the map's, recorded or
 /// the trial's. A writer's Retry sets the group going again, writer, reviewer and any redraft: the group's parts of a whole
-/// draft. A `reviewer`'s Retry runs the reviewer alone: [`REVIEWER_SHARE`] of that.
-pub fn retry(records: &[Record], parts: u32, reviewer: bool, plan: PlanKind) -> Estimate {
-    let (low, high) = per_unit(records, Kind::FirstMap);
+/// draft. A `reviewer`'s Retry runs the reviewer alone: [`REVIEWER_SHARE`] of that. `model` as for [`estimate`].
+pub fn retry(
+    records: &[Record],
+    parts: u32,
+    reviewer: bool,
+    plan: PlanKind,
+    model: Option<&str>,
+) -> Estimate {
+    let (low, high) = per_unit(records, Kind::FirstMap, Family::assumed(records, model));
     let share = f64::from(parts) * if reviewer { REVIEWER_SHARE } else { 1.0 };
     Estimate {
         low: convert(plan, low * share),
@@ -187,11 +242,16 @@ pub fn retry(records: &[Record], parts: u32, reviewer: bool, plan: PlanKind) -> 
 }
 
 /// The 25th and 75th percentiles of a unit's cost: of the last 20 drafts' per part for First map, of the last 20 runs with a
-/// cost for every other kind; the trial's figures with fewer than 3.
-fn per_unit(records: &[Record], kind: Kind) -> (f64, f64) {
+/// cost for every other kind; the trial's figures with fewer than 3. Only runs of `family` count: a run that names no model counts
+/// for none.
+fn per_unit(records: &[Record], kind: Kind, family: Family) -> (f64, f64) {
+    let records: Vec<&Record> = records
+        .iter()
+        .filter(|r| r.model.as_deref().and_then(Family::of) == Some(family))
+        .collect();
     // (when, dollars per unit) of each run, or for First map of each draft.
     let mut costs: Vec<(u64, f64)> = if kind == Kind::FirstMap {
-        drafts(records)
+        drafts(&records)
     } else {
         records
             .iter()
@@ -203,7 +263,7 @@ fn per_unit(records: &[Record], kind: Kind) -> (f64, f64) {
     let start = costs.len().saturating_sub(LAST_RECORDS);
     let mut per_unit: Vec<f64> = costs[start..].iter().map(|(_, cost)| *cost).collect();
     if per_unit.len() < MIN_RECORDS {
-        return trial_range(kind);
+        return trial_range(kind, family);
     }
     per_unit.sort_by(f64::total_cmp);
     (quantile(&per_unit, 1), quantile(&per_unit, 3))
@@ -212,7 +272,7 @@ fn per_unit(records: &[Record], kind: Kind) -> (f64, f64) {
 /// Each First map draft's (last run's time, dollars per part): every run's cost that keeps the draft's id, writers, reviewers,
 /// redrafts, retries and the zone run, over the parts its first writer groups recorded, which are each of the draft's parts
 /// once. A run with no draft id, a draft with no parts recorded or no cost, gives none.
-fn drafts(records: &[Record]) -> Vec<(u64, f64)> {
+fn drafts(records: &[&Record]) -> Vec<(u64, f64)> {
     let mut drafts: std::collections::BTreeMap<&str, (u64, u32, f64)> = Default::default();
     for record in records.iter().filter(|r| r.kind == Kind::FirstMap) {
         let Some(subject) = record.subject.as_deref() else {
@@ -230,10 +290,14 @@ fn drafts(records: &[Record]) -> Vec<(u64, f64)> {
         .collect()
 }
 
-/// The trial's per-unit dollars (`docs/studio/research/run-cost.md`, "The trial's figures for the cost estimate").
-fn trial_range(kind: Kind) -> (f64, f64) {
+/// The trials' per-unit dollars (`docs/studio/research/run-cost.md`, "The trial's figures for the cost estimate"). First map's
+/// were measured on each family; the other kinds' have one figure.
+fn trial_range(kind: Kind, family: Family) -> (f64, f64) {
     match kind {
-        Kind::FirstMap => (0.034, 0.051),
+        Kind::FirstMap => match family {
+            Family::Sonnet => (0.034, 0.051),
+            Family::Opus => OPUS_FIRST_MAP,
+        },
         Kind::MapReview => (0.35, 0.82),
         Kind::BackLaw | Kind::MicroWorld => (0.32, 0.39),
     }
