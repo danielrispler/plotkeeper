@@ -76,6 +76,24 @@ jobs:
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: cargo build --locked --release -p studio-server -p studio-hook
+      # The binaries must start on a Windows without the VC++ runtime, so none may import it: `.cargo/config.toml` links
+      # the C runtime statically (#1132). dumpbin comes with the runner's Visual Studio.
+      - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        name: Check the binaries import no VC++ runtime
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+          $dumpbin = Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\Host*\*\dumpbin.exe" | Select-Object -First 1
+          if (-not $dumpbin) { throw "dumpbin.exe not found under $vs" }
+          $failed = @()
+          foreach ($name in 'plotkeeper', 'plotkeeper-run', 'plotkeeper-hook', 'plotkeeper-answer') {
+            $deps = & $dumpbin.FullName /nologo /dependents "target\release\$name.exe"
+            if ($LASTEXITCODE -ne 0) { throw "dumpbin failed on $name.exe" }
+            $deps
+            $runtime = $deps | Select-String -Pattern '^\s*(VCRUNTIME|MSVCP)\S*\.dll\s*$'
+            if ($runtime) { $failed += "$name.exe imports $(($runtime.Line.Trim()) -join ', ')" }
+          }
+          if ($failed) { $failed | ForEach-Object { Write-Output "::error::$_" }; exit 1 }
       - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/upload-artifact@v7
         with:

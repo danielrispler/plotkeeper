@@ -1,0 +1,8 @@
+# The Windows binaries link the C runtime statically, so they start on a Windows without the VC++ runtime (#1132).
+# Linked dynamically, each imported VCRUNTIME140.dll and exited at once with 0xC0000135 on a clean Windows 11 (#953).
+# `windows.yml` checks the release binaries' imports on `main`. A RUSTFLAGS set in the environment replaces these.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.aarch64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
