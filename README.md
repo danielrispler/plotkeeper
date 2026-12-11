@@ -92,7 +92,7 @@ Coding agents write code faster than I can read their diffs. I was losing track 
 
 ## Status
 
-Early preview. [Issues](https://github.com/danielrispler/plotkeeper/issues) are welcome; pull requests are not reviewed yet.
+Early preview. [Issues](https://github.com/danielrispler/plotkeeper/issues), feedback and pull requests are welcome. For a bigger change, open an issue first so we can plan it together.
 
 ## Documentation
 
