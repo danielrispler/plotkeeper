@@ -1546,6 +1546,27 @@ body.narrow .map-scan-card { max-block-size: none; padding-inline: var(--sp-6); 
 .sheet-here-headline { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sheet-here-age { flex: none; color: var(--faint); font-variant-numeric: tabular-nums; }
 .sheet-here-older { margin: 0; font-size: var(--size-xs); color: var(--faint); }
+/* "Ruled out" (spec #1134): one row per note, its text then its tag and age; a row opens to its quotes. "Agent said" is lightly marked by a dotted underline, no colour; agent wording sits in a dashed, muted quote. */
+.sheet-ruled { display: grid; gap: var(--sp-3); }
+.sheet-ruled-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-1); }
+.sheet-ruled-note.dismissed { opacity: .55; }
+.sheet-ruled-line { display: grid; gap: var(--sp-1); width: 100%; text-align: start; background: none; border: 0; padding: var(--sp-2) var(--sp-3); border-radius: var(--radius-small); color: var(--fg); font-size: var(--size-small); line-height: 1.4; cursor: pointer; }
+.sheet-ruled-line:hover { background: var(--hover); }
+.sheet-ruled-text { overflow-wrap: anywhere; text-wrap: pretty; }
+.sheet-ruled-meta { font-size: var(--size-xs); color: var(--faint); font-variant-numeric: tabular-nums; }
+.sheet-ruled-who.agent { text-decoration: underline dotted; text-underline-offset: var(--sp-2); }
+.sheet-ruled-detail { display: grid; gap: var(--sp-3); padding: var(--sp-2) var(--sp-3) var(--sp-4); font-size: var(--size-small); }
+.sheet-ruled-detail > * { margin: 0; }
+.sheet-ruled-you, .sheet-ruled-quote { display: grid; padding-inline-start: var(--sp-4); border-inline-start: var(--mark) solid var(--edge); overflow-wrap: anywhere; }
+.sheet-ruled-you { border-inline-start-color: var(--muted); }
+.sheet-ruled-agent { border-inline-start-style: dashed; color: var(--muted); }
+.sheet-ruled-q-who { font-size: var(--size-xs); color: var(--faint); }
+.sheet-ruled-pick { justify-self: start; }
+.sheet-ruled-was { color: var(--muted); }
+.sheet-ruled-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); }
+.sheet-ruled-gone { font-size: var(--size-xs); color: var(--faint); }
+.sheet-ruled-foot { display: flex; align-items: center; gap: var(--sp-3); }
+.sheet-ruled-more { margin-inline-start: auto; }
 /* Its press flashes the story's turn once, the warm ring fading; under reduced motion the ring holds still until the flash ends. */
 .turn.flash, .since-turn.flash {
   outline: var(--mark) solid var(--ring-warm); outline-offset: var(--sp-1); border-radius: var(--radius-small);

@@ -6,7 +6,8 @@
 //! a Host of `127.0.0.1:<port>` or `localhost:<port>`, and, when it has an Origin, one of those too; every one but the web app
 //! manifest's and its icons' also needs the cookie.
 //!
-//! A second `plotkeeper` calls the running one's `register_folder` as the page does, with the token as the cookie ([`register_with`]).
+//! A second `plotkeeper` calls the running one's `register_folder` as the page does, with the token as the cookie ([`register_with`]), and
+//! `plotkeeper ruled-out` its run commands ([`call_with`]).
 
 use crate::{
     App, Sink,
@@ -162,24 +163,42 @@ const REGISTER_WAIT: Duration = Duration::from_secs(40);
 /// A second start's call (spec #753, "Projects"): sends `folder` to the `register_folder` command of the plotkeeper serving on `port`,
 /// with its `token` as the page's cookie, and returns the project it added, as [`crate::register_folder`] does.
 pub fn register_with(port: u16, token: &str, folder: &str) -> Result<Option<String>, String> {
-    let body = serde_json::json!({ "folder": folder }).to_string();
+    let args = serde_json::json!({ "folder": folder });
+    let reply = call_with(port, token, "register_folder", &args, Some(REGISTER_WAIT))?;
+    serde_json::from_value(reply).map_err(|e| e.to_string())
+}
+
+/// Command `command` of the plotkeeper serving on `port`, called with `args` and its `token` as the page's cookie, as the page calls
+/// it; waits at most `wait` for the answer, or as long as it takes with `None`. Returns its reply, or why there is none: the
+/// command's own reason when it refused.
+pub fn call_with(
+    port: u16,
+    token: &str,
+    command: &str,
+    args: &Value,
+    wait: Option<Duration>,
+) -> Result<Value, String> {
+    let body = args.to_string();
     let request = format!(
-        "POST /api/register_folder HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nCookie: {}={token}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        "POST /api/{command} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nCookie: {}={token}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
         cookie_name(port),
         body.len()
     );
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).map_err(|e| {
+        format!("nothing answers on port {port} ({e}); plotkeeper may have stopped")
+    })?;
     let mut raw = String::new();
-    TcpStream::connect(("127.0.0.1", port))
-        .and_then(|mut stream| {
-            stream.set_read_timeout(Some(REGISTER_WAIT))?;
-            stream.write_all(request.as_bytes())?;
-            stream.read_to_string(&mut raw)
-        })
+    stream
+        .set_read_timeout(wait)
+        .and_then(|()| stream.write_all(request.as_bytes()))
+        .and_then(|()| stream.read_to_string(&mut raw))
         .map_err(|e| e.to_string())?;
     let (head, body) = raw.split_once("\r\n\r\n").unwrap_or((&raw, ""));
     let status = head.split(' ').nth(1).unwrap_or_default();
     if status != "200" {
-        return Err(format!("it answered {status}: {}", body.trim()));
+        // A command that refused answers its reason as a JSON string.
+        let reason = serde_json::from_str::<String>(body);
+        return Err(reason.unwrap_or_else(|_| format!("it answered {status}: {}", body.trim())));
     }
     serde_json::from_str(body).map_err(|e| e.to_string())
 }

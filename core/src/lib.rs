@@ -54,7 +54,7 @@ pub use session::{
 };
 pub use studio::{BranchQuery, Selection, Studio, TaskFacts, TaskQuery};
 pub use terminal::Terminal;
-pub use transcript::{Context, LogEntry, SubagentLog, SubagentLogFile, Transcript};
+pub use transcript::{Context, Cut, LogEntry, SubagentLog, SubagentLogFile, Transcript, cuts};
 pub use turn_files::{
     KeptTurnFiles, Numstat, RootDiff, TurnDiff, TurnFile, TurnFiles, TurnFilesSnapshot, TurnTrees,
     compute_turn_files,

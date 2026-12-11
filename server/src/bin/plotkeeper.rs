@@ -10,6 +10,9 @@
 //!
 //! `plotkeeper statusline` is Claude Code's status line: it prints a link to the page for the session on its stdin (spec #873).
 //!
+//! `plotkeeper ruled-out <session> [--redo]` distils a past session's ruled-out notes through the running server's API (spec #1134,
+//! "The CLI").
+//!
 //! `plotkeeper --version` prints the version, the npm package's (#368).
 //!
 //! A start in a git repository adds its project to the saved list and opens the page on its map (spec #753, "Projects"): a first
@@ -129,14 +132,17 @@ fn open_browser(url: &str) -> std::io::Result<()> {
     Ok(())
 }
 
-const USAGE: &str = "usage: plotkeeper [install [--yes] | uninstall | statusline | map check | map scan | --version | --help]
+const USAGE: &str = "usage: plotkeeper [install [--yes] | uninstall | statusline | map check | map scan | ruled-out <session> [--redo] | --version | --help]
 
   plotkeeper            serve the page on 127.0.0.1 and open it
   plotkeeper install    wire the agents on the PATH to report to plotkeeper (--yes: never ask)
   plotkeeper uninstall  take that wiring out
   plotkeeper statusline Claude Code's status line (its JSON on stdin)
   plotkeeper map check  check the system map of the repository you are in
-  plotkeeper map scan   scan the repository for a first system map";
+  plotkeeper map scan   scan the repository for a first system map
+  plotkeeper ruled-out <session> [--redo]
+                        write the ruled-out notes of a session's ended turns, by its id or a unique prefix, through the
+                        running plotkeeper (--redo: from scratch, keeping dismissals)";
 
 fn main() -> ExitCode {
     if std::env::args().nth(1).as_deref() == Some("--version") {
@@ -173,9 +179,11 @@ fn main() -> ExitCode {
         ["map", "check" | "scan", ..] => {
             return system_map::cli::main("plotkeeper map", args[1..].to_vec(), &["check", "scan"]);
         }
+        ["ruled-out", session] => return ruled_out(&home, session, false),
+        ["ruled-out", session, "--redo"] => return ruled_out(&home, session, true),
         _ => {
             eprintln!(
-                "plotkeeper: unknown command {:?}; run plotkeeper, plotkeeper install [--yes], plotkeeper uninstall, plotkeeper statusline, plotkeeper map check, plotkeeper map scan, plotkeeper --version or plotkeeper --help",
+                "plotkeeper: unknown command {:?}; run plotkeeper, plotkeeper install [--yes], plotkeeper uninstall, plotkeeper statusline, plotkeeper map check, plotkeeper map scan, plotkeeper ruled-out <session> [--redo], plotkeeper --version or plotkeeper --help",
                 args.join(" ")
             );
             return ExitCode::FAILURE;
@@ -229,6 +237,49 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// `plotkeeper ruled-out` (spec #1134, "The CLI"): asks the running plotkeeper for the plan of session `session`'s run, then the run,
+/// so the server stays the only writer of the store and the writer's queue; prints the calls, then the notes stored and their count.
+/// The API answers once per call, so the notes print when the run ends.
+fn ruled_out(home: &std::path::Path, session: &str, redo: bool) -> ExitCode {
+    let fail = |why: String| {
+        eprintln!("plotkeeper ruled-out: {why}");
+        ExitCode::FAILURE
+    };
+    let Some(running) = lock::running(&studio_hook::data_dir(home)) else {
+        return fail(
+            "plotkeeper is not running; start it with plotkeeper, then run this again".into(),
+        );
+    };
+    let args = serde_json::json!({ "session": session, "redo": redo });
+    // The run takes a writer call per turn, so neither waits on a clock.
+    let call = |command: &str| web::call_with(running.port, &running.token, command, &args, None);
+    let plural = |n: usize| if n == 1 { "" } else { "s" };
+    let calls = call("ruled_out_plan")
+        .and_then(|n| serde_json::from_value::<usize>(n).map_err(|e| e.to_string()));
+    let calls = match calls {
+        Ok(calls) => calls,
+        Err(why) => return fail(why),
+    };
+    println!("{calls} call{} to the summaries writer", plural(calls));
+    if calls == 0 {
+        return ExitCode::SUCCESS;
+    }
+    let notes = call("ruled_out_run").and_then(|notes| {
+        serde_json::from_value::<Vec<studio_understanding::RuledOutNote>>(notes)
+            .map_err(|e| e.to_string())
+    });
+    let notes = match notes {
+        Ok(notes) => notes,
+        Err(why) => return fail(why),
+    };
+    for note in &notes {
+        let who = note.who();
+        println!("{who} · {} · {}", note.parts.join(", "), note.text);
+    }
+    println!("{} note{} stored", notes.len(), plural(notes.len()));
+    ExitCode::SUCCESS
 }
 
 /// The folder this executable is in, where the hook binaries ship.

@@ -1496,6 +1496,7 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
         ),
     ];
     samples.extend(rounds().into_iter().map(|round| ("Round", json(round))));
+    samples.extend(ruled_out().into_iter().map(|n| ("RuledOutNote", json(n))));
     samples.extend(
         session_calls()
             .into_iter()
@@ -1552,9 +1553,85 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
             "MapAccepted",
             "MapPrOpened",
             "SessionCall",
+            "RuledOutNote",
         ],
         &samples,
     );
+}
+
+/// Ruled-out notes, as `ruled_out` sends them (spec #1134): each kind of Daniel's side, an Agent said note, and every optional field
+/// filled once and left empty once.
+fn ruled_out() -> Vec<studio_understanding::RuledOutNote> {
+    use studio_understanding::{RuledOutNote, Tag, You};
+    let note = |tag, you| RuledOutNote {
+        id: "1761743990000#1".into(),
+        session: "c41d8e27".into(),
+        turn: "1761743990000".into(),
+        at: 1_761_743_990_000,
+        tag,
+        text: "Ruled out a hook sequence number: separate processes share no counter.".into(),
+        quote: "separate processes share no counter".into(),
+        source: "Q16".into(),
+        you,
+        agent_quote: Some("separate processes share no counter".into()),
+        parts: vec!["core".into(), "server".into()],
+        was: Some("Ruled out a sequence number: too slow.".into()),
+        dismissed_at: Some(1_761_744_000_000),
+    };
+    let raw = || Some("Q16: b".into());
+    vec![
+        note(
+            Tag::You,
+            Some(You::Said {
+                said: "No counter.".into(),
+            }),
+        ),
+        note(
+            Tag::You,
+            Some(You::Picked {
+                picked: "b".into(),
+                round: "Q16".into(),
+                raw: raw(),
+            }),
+        ),
+        note(
+            Tag::You,
+            Some(You::Agreed {
+                agreed: "Q10".into(),
+                raw: raw(),
+            }),
+        ),
+        note(
+            Tag::You,
+            Some(You::SentBack {
+                sent_back: "No counter, please.".into(),
+            }),
+        ),
+        RuledOutNote {
+            source: "agent".into(),
+            parts: vec!["core".into()],
+            agent_quote: None,
+            was: None,
+            dismissed_at: None,
+            ..note(Tag::Agent, None)
+        },
+        // A pick and an agreement with no raw reply.
+        note(
+            Tag::You,
+            Some(You::Picked {
+                picked: "b".into(),
+                round: "Q16".into(),
+                raw: None,
+            }),
+        ),
+        note(
+            Tag::You,
+            Some(You::Agreed {
+                agreed: "Q10".into(),
+                raw: None,
+            }),
+        ),
+    ]
 }
 
 /// A session's calls (spec #1085): one with every field filled, then one of each other kind with every optional field
@@ -1911,7 +1988,8 @@ fn command_arguments() -> Vec<(String, Vec<String>)> {
 // @law: wire-types-agree
 /// The page's `Commands` (`ui/types.ts`) against the server's handlers (#554): `scripts/wire/server-args.ts` lists each command's
 /// argument names as `api::call` reads them, and `tsc -p scripts/wire` fails when the page has a command the server lacks, lacks one it
-/// has, or names a command's arguments otherwise. `register_folder` is a second plotkeeper's, never the page's.
+/// has, or names a command's arguments otherwise. `register_folder` is a second plotkeeper's, never the page's, and `ruled_out_plan`
+/// and `ruled_out_run` are `plotkeeper ruled-out`'s.
 #[test]
 fn the_command_arguments_are_written_for_tsc() {
     use std::fmt::Write;
@@ -1941,8 +2019,9 @@ fn the_command_arguments_are_written_for_tsc() {
     }
     ts.push_str(
         "};\n\n\
-         // The commands posted outside `invoke`: the transport's own, and a second plotkeeper's `register_folder` (#756).\n\
-         type Own = \"log\" | \"page_focus\" | \"register_folder\";\n\
+         // The commands posted outside `invoke`: the transport's own, a second plotkeeper's `register_folder` (#756), and\n\
+         // `plotkeeper ruled-out`'s plan and run (spec #1134).\n\
+         type Own = \"log\" | \"page_focus\" | \"register_folder\" | \"ruled_out_plan\" | \"ruled_out_run\";\n\
          type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;\n\
          // A command with no arguments takes `Record<string, never>`, whose keys are any string.\n\
          type Names<T> = string extends keyof T ? never : keyof T;\n\
@@ -1950,7 +2029,14 @@ fn the_command_arguments_are_written_for_tsc() {
          export const names: { [C in Command]: C extends keyof Server ? Same<Names<Args<C>>, Server[C]> : false } = {\n",
     );
     for (command, _) in &commands {
-        if !["log", "page_focus", "register_folder"].contains(&command.as_str()) {
+        let own = [
+            "log",
+            "page_focus",
+            "register_folder",
+            "ruled_out_plan",
+            "ruled_out_run",
+        ];
+        if !own.contains(&command.as_str()) {
             writeln!(ts, "  {command}: true,").expect("a String takes a write");
         }
     }

@@ -5,7 +5,9 @@ import fs from "node:fs";
 import { actorSize, autoPlace, draftPrompt, draftProgress, draftStep, draftTime, partStage, languagesLine, looseAreas, ignoredFolders, scanPrompt, dragMove, dragStart, dragThreshold, effectiveTier, escapeMap, layerOrder, parseMap, plateSize, plateTitle, rimPoint, scrubTickets, sheetOf, fogSource, narrowBelow, withPanel, withSheet, pressRow, pressClosesPanel, panelSession, switchProject, talksTo, linkLines, readingOrder, markPoints, placement, arrangement, crossings, lineTag, tagWord, zoneOf, rolledLines, focusLines, zoneGrid, frameSize, insideSpots, openSpots, openAt, flights, arrangeInside, resizeInside } from "../../dist/map-model.js";
 import { cameraRig, fitCamera, revealPan, zoomAt } from "../../dist/map-camera.js";
 import { sessionBadges } from "../../dist/map-live.js";
-import { El, fakeDocument } from "./dom.mjs";
+import { El, fakeDocument, tauri } from "./dom.mjs";
+// The sheet reads its part's ruled-out notes (spec #1134): the server says none.
+tauri([], () => []);
 
 // The map's lines are drawn on the tests' small DOM (`dom.mjs`).
 globalThis.document = fakeDocument({ createElementNS: (_ns, tag) => new El(tag) });

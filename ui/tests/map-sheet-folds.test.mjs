@@ -5,7 +5,28 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { El, fakeDocument, tauri } from "./dom.mjs";
 
-tauri([], (command) => (command === "map_history" ? [] : null));
+// The part's ruled-out notes (spec #1134) as the server holds them: dismiss and restore flip `dismissed_at`.
+/** @type {any[]} */
+let ruledNotes = [];
+const ruledCalls = [];
+// While set, a dismiss or restore is saved only once it settles.
+/** @type {Promise<void> | null} */
+let held = null;
+tauri(ruledCalls, (command, args) => {
+  if (command === "map_history") return [];
+  if (command === "ruled_out") return ruledNotes.filter((note) => note.parts.includes(args.part)).map((note) => ({ ...note }));
+  if (command === "ruled_out_dismiss" || command === "ruled_out_restore") {
+    const save = () => {
+      for (const note of ruledNotes.filter((each) => each.id === args.id)) {
+        if (command === "ruled_out_dismiss") note.dismissed_at = Date.now();
+        else delete note.dismissed_at;
+      }
+      return null;
+    };
+    return held === null ? save() : held.then(save);
+  }
+  return null;
+});
 globalThis.document = fakeDocument({ body: new El("body") });
 // The stand-in media query: never reduced motion.
 globalThis.matchMedia = () => /** @type {any} */ ({ matches: false, addEventListener() {} });
@@ -367,4 +388,195 @@ test("a family's open-at-first key opens when nothing is kept, and a kept state 
   const drawn = drawFold(family("fam-first-toggle", ["a"]), "a", "", false, []);
   /** @type {any} */ (drawn.node).listeners.toggle();
   assert.equal(stored.has("fam-first-toggle"), false, "the drawn state's toggle wrote the page store");
+});
+
+// The Ruled out fold (spec #1134, ticket #1139): its place, its count, its rows and what dismissing does.
+const { ruledAge, ruledCopy, startRuledOut } = await import("../../dist/map-ruled-out.js");
+const opened = [];
+let kept = false;
+startRuledOut({ kept: () => kept, open: (...args) => void opened.push(args) });
+const day = 24 * 60 * 60 * 1000;
+const later = () => new Promise((done) => setTimeout(done, 20));
+/** @returns {import("../../dist/types.js").RuledOutNote} */
+const noteAt = (id, ago, over = {}) => ({
+  id, session: "s1", turn: "t1", at: Date.now() - ago * day, tag: "you", text: `Ruled out ${id}: no.`, quote: "q", source: "prompt",
+  you: { said: `my words for ${id}` }, parts: ["store"], ...over,
+});
+const drawn = async (given = view()) => {
+  const { card } = sheetCard(given, store);
+  await later();
+  return card;
+};
+
+test("the Ruled out fold is absent with no notes, sits after Holds (or after This session here) and before History, and its glance counts the live ones", async () => {
+  explanations(false);
+  fresh();
+  const rows = [
+    { name: "no notes", notes: [], titles: ["Laws", "Talks to", "Holds", "History"] },
+    { name: "only a dismissed note", notes: [noteAt("a", 1, { dismissed_at: 1 })], titles: ["Laws", "Talks to", "Holds", "Ruled out", "History"], glance: "0" },
+    { name: "two live, one dismissed", notes: [noteAt("a", 1), noteAt("b", 2), noteAt("c", 3, { dismissed_at: 1 })], titles: ["Laws", "Talks to", "Holds", "Ruled out", "History"], glance: "2" },
+    { name: "with This session here", notes: [noteAt("a", 1)], story: true, titles: ["Laws", "Talks to", "This session here", "Holds", "Ruled out", "History"], glance: "1" },
+    { name: "a part with no Holds", notes: [noteAt("a", 1)], part: { ...store, holds: [] }, titles: ["Laws", "Talks to", "Ruled out", "History"], glance: "1" },
+    { name: "another part's notes", notes: [noteAt("a", 1, { parts: ["server"] })], titles: ["Laws", "Talks to", "Holds", "History"] },
+  ];
+  for (const { name, notes, story: beside = false, part = store, titles: expected, glance } of rows) {
+    ruledNotes = notes;
+    story = beside;
+    studio.selection = beside ? /** @type {any} */ ({ session, agent: null }) : null;
+    const { card } = sheetCard(view(), part);
+    await later();
+    assert.deepEqual(titles(card), expected, name);
+    if (glance !== undefined) assert.equal(classed(fold(card, "Ruled out"), "sheet-fold-value")[0].text, glance, `${name}: glance`);
+  }
+  story = false;
+  studio.selection = null;
+  ruledNotes = [];
+});
+
+test("ruledAge counts days under a week, then weeks, then months", () => {
+  const now = Date.UTC(2026, 11, 11);
+  /** @type {[number, string][]} */
+  const rows = [[0, "0d"], [5, "5d"], [6.9, "6d"], [7, "1w"], [28, "4w"], [29.9, "4w"], [30, "1mo"], [75, "2mo"]];
+  for (const [days, words] of rows) assert.equal(ruledAge(now - days * day, now), words, `${days} days`);
+});
+
+test("a row is its text, then its tag and age; Agent said is the dotted one; a You picked row opens to Daniel's pick, the agent's reason and its actions, and agent wording never sits under You", async () => {
+  explanations(false);
+  fresh();
+  ruledNotes = [
+    noteAt("p", 2, { text: "Ruled out a counter.", you: { picked: "(b) a drop file", round: "Q16", raw: "b please" }, agent_quote: "processes share no counter", was: "Ruled out a lock." }),
+    noteAt("s", 9, { text: "Ruled out a second machine.", you: { said: "no second machine" } }),
+    noteAt("h", 20, { text: "Ruled out a helper.", tag: "agent", you: undefined, quote: "shared helper", agent_quote: "a shared helper is too much" }),
+  ];
+  const card = await drawn();
+  const list = classed(card, "sheet-ruled-note");
+  assert.deepEqual(list.map((row) => classed(row, "sheet-ruled-text")[0].text), ["Ruled out a counter.", "Ruled out a second machine.", "Ruled out a helper."]);
+  assert.deepEqual(list.map((row) => classed(row, "sheet-ruled-meta")[0].childNodes.map((n) => n.text ?? "").join("")), ["You picked (b) a drop file · Q16 · 2d", "You said · 1w", "Agent said · 2w"]);
+  assert.deepEqual(list.map((row) => classed(row, "sheet-ruled-who").map((who) => who.className.includes("agent"))), [[false], [false], [true]]);
+  // Closed first: no quotes drawn.
+  assert.ok(list.every((row) => classed(row, "sheet-ruled-detail").length === 0));
+  const [picked, said, agent] = list;
+  kept = true;
+  classed(picked, "sheet-ruled-line")[0].listeners.click();
+  const detail = classed(picked, "sheet-ruled-detail")[0];
+  assert.equal(classed(picked, "sheet-ruled-line")[0].getAttribute("aria-expanded"), "true");
+  const you = classed(detail, "sheet-ruled-you")[0];
+  assert.ok(you.text.includes("(b) a drop file") && !you.text.includes("processes share no counter"), "Daniel's side holds only his pick");
+  assert.equal(hintOf(classed(you, "sheet-ruled-pick")[0])?.textContent, "Your reply: \u201Cb please\u201D");
+  const reason = classed(detail, "sheet-ruled-agent")[0];
+  assert.ok(reason.text.includes("Agent's reason") && reason.text.includes("processes share no counter"));
+  assert.ok(detail.text.includes("Replaced an earlier note: Ruled out a lock."));
+  assert.deepEqual(classed(detail, "btn").map((b) => b.text), ["Open turn", "Dismiss"]);
+  classed(detail, "sheet-ruled-open")[0].listeners.click();
+  assert.deepEqual(opened, [["s1", "t1"]]);
+  kept = false;
+  // A said row quotes his words; an agent row says unverified and has no You block.
+  classed(said, "sheet-ruled-line")[0].listeners.click();
+  assert.ok(classed(said, "sheet-ruled-you")[0].text.includes("no second machine"));
+  classed(agent, "sheet-ruled-line")[0].listeners.click();
+  assert.equal(classed(agent, "sheet-ruled-you").length, 0);
+  assert.ok(classed(agent, "sheet-ruled-agent")[0].text.includes("Agent said · unverified"));
+  // A session the list no longer keeps: no Open turn, "(session no longer kept)", the quote shown in full.
+  assert.ok(classed(agent, "sheet-ruled-gone")[0].text.includes("session no longer kept"));
+  assert.equal(classed(agent, "sheet-ruled-open").length, 0);
+  assert.ok(!classed(agent, "sheet-ruled-agent")[0].className.includes("clamp"));
+  ruledNotes = [];
+});
+
+test("Dismiss hides a row at once and adds it to N dismissed, Restore brings it back, and another part's sheet opened after shows the change", async () => {
+  explanations(false);
+  fresh();
+  ruledNotes = [noteAt("a", 1, { parts: ["store", "server"] }), noteAt("b", 2)];
+  const card = await drawn();
+  const rows = () => classed(card, "sheet-ruled-note").filter((row) => !row.className.includes("dismissed"));
+  assert.equal(rows().length, 2);
+  classed(rows()[0], "sheet-ruled-line")[0].listeners.click();
+  const dismiss = classed(rows()[0], "btn").find((b) => b.text === "Dismiss");
+  assert.ok(hintOf(dismiss)?.textContent);
+  dismiss.listeners.click();
+  await later();
+  assert.deepEqual(ruledCalls.filter(([c]) => c === "ruled_out_dismiss").at(-1)[1], { id: "a" });
+  assert.deepEqual(rows().map((row) => classed(row, "sheet-ruled-text")[0].text), ["Ruled out b: no."]);
+  assert.equal(classed(fold(card, "Ruled out"), "sheet-fold-value")[0].text, "1");
+  const more = classed(card, "sheet-ruled-more")[0];
+  assert.equal(more.text, "1 dismissed");
+  assert.ok(hintOf(more)?.textContent);
+  // Another part's sheet, drawn after, has the note dismissed too.
+  const other = sheetCard(view(), { ...store, id: "server", holds: [{ name: "x", text: "y", paths: [] }] }).card;
+  await later();
+  assert.equal(classed(other, "sheet-ruled-note").length, 0);
+  assert.equal(classed(fold(other, "Ruled out"), "sheet-fold-value")[0].text, "0");
+  assert.equal(classed(other, "sheet-ruled-more")[0].text, "1 dismissed");
+  // N dismissed shows the dismissed row, dimmed, with Restore.
+  more.listeners.click();
+  const gone = classed(card, "sheet-ruled-note").find((row) => row.className.includes("dismissed"));
+  // It stays open as he left it.
+  classed(gone, "btn").find((b) => b.text === "Restore").listeners.click();
+  await later();
+  assert.equal(classed(fold(card, "Ruled out"), "sheet-fold-value")[0].text, "2");
+  assert.equal(classed(card, "sheet-ruled-more").length, 0);
+  ruledNotes = [];
+});
+
+test("the map drawing the sheet again keeps the rows he opened and N dismissed shown, and a row's age shows its date on hover", async () => {
+  explanations(false);
+  fresh();
+  const at = Date.UTC(2026, 10, 14, 12);
+  ruledNotes = [noteAt("r1", 0, { at }), noteAt("r2", 0, { at: at - day }), noteAt("r3", 0, { at, dismissed_at: 1 })];
+  const given = view({ project: "/w/redraw" });
+  const first = await drawn(given);
+  const line = classed(first, "sheet-ruled-line")[0];
+  assert.equal(hintOf(line)?.textContent, "Ruled out on 14 Nov 2026\nShow or hide what was said, and its actions");
+  line.listeners.click();
+  classed(first, "sheet-ruled-more")[0].listeners.click();
+  const again = await drawn(given);
+  const expanded = classed(again, "sheet-ruled-line").map((each) => each.getAttribute("aria-expanded"));
+  assert.deepEqual(expanded, ["true", "false", "false"], "r1 open, r2 closed, r3 shown");
+  assert.equal(classed(again, "sheet-ruled-more")[0].getAttribute("aria-expanded"), "true");
+  ruledNotes = [];
+});
+
+test("a Dismiss whose read comes back after the map drew the sheet again fills the new sheet", async () => {
+  explanations(false);
+  fresh();
+  ruledNotes = [noteAt("f1", 1), noteAt("f2", 2)];
+  const given = view({ project: "/w/flight" });
+  const first = await drawn(given);
+  classed(first, "sheet-ruled-line")[0].listeners.click();
+  /** @type {() => void} */
+  let answer = () => {};
+  held = new Promise((done) => {
+    answer = done;
+  });
+  classed(first, "btn").find((b) => b.text === "Dismiss").listeners.click();
+  const again = await drawn(given);
+  assert.equal(classed(fold(again, "Ruled out"), "sheet-fold-value")[0].text, "2", "drawn before the dismissal is saved");
+  answer();
+  await later();
+  held = null;
+  assert.equal(classed(fold(again, "Ruled out"), "sheet-fold-value")[0].text, "1");
+  assert.deepEqual(classed(again, "sheet-ruled-text").map((each) => each.text), ["Ruled out f2: no."]);
+  ruledNotes = [];
+});
+
+test("Copy for agent copies the spec's text: live notes only, You said first, newest first, at most ten", () => {
+  const at = Date.UTC(2026, 10, 14, 12);
+  const mk = (id, over) => noteAt(id, 0, { at, ...over });
+  const copied = ruledCopy("Hook", [
+    mk("a", { text: "Ruled out an agent thing.", tag: "agent", you: undefined, at: at + 3 * day }),
+    mk("b", { text: "Ruled out a sequence number.", you: { picked: "(a)", round: "Q1" } }),
+    mk("c", { text: "Ruled out gone.", dismissed_at: 1 }),
+    mk("d", { text: "Ruled out a second one.", you: { sent_back: "no" }, at: at + day }),
+  ]);
+  assert.equal(
+    copied,
+    [
+      "Before changing Hook: earlier sessions ruled these out. Don't retry them without a new reason.",
+      "- Ruled out a second one. (You sent back, 15 Nov)",
+      "- Ruled out a sequence number. (You picked, 14 Nov)",
+      "- Ruled out an agent thing. (Agent said, unverified, 17 Nov)",
+    ].join("\n"),
+  );
+  const many = Array.from({ length: 12 }, (_, i) => mk(`n${i}`, { text: `Ruled out ${i}.`, at: at + i * day }));
+  assert.equal(ruledCopy("Hook", many).split("\n").length, 11);
 });

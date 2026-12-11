@@ -27,6 +27,11 @@ pub struct Transcript {
     pub steps_ago: usize,
     /// The agent's full texts in the turn, oldest first.
     pub responses: Vec<String>,
+    /// The report of the latest subagent hand-back since the turn's prompt, cleared at the turn's end: the body of its
+    /// `<agent-message>` (spec #1134, "Reading hand-backs"). Agent text, never Daniel's prompt; the responses do not hold it. Neither
+    /// sent nor saved.
+    #[serde(skip)]
+    pub handback: Option<String>,
     /// Why the transcript cannot be read, `None` while it can.
     pub unavailable: Option<String>,
     /// How full the context is, from the agent's latest message (danielrispler/Falinks#461, decision 19); kept across
@@ -70,10 +75,18 @@ impl Transcript {
     /// its tool calls, which the session view reads as the intention and the steps since. Any other
     /// record is skipped; the adapter counts the ones it does not know.
     pub(crate) fn read_agy(&mut self, line: &str) -> Result<(), String> {
+        self.take_agy(line).map(drop)
+    }
+
+    /// [`Transcript::read_agy`], returning whether the line started a turn.
+    fn take_agy(&mut self, line: &str) -> Result<bool, String> {
         let line: Value =
             serde_json::from_str(line).map_err(|e| format!("a line does not parse: {e}"))?;
         match line["type"].as_str() {
-            Some("USER_INPUT") => self.new_turn(),
+            Some("USER_INPUT") => {
+                self.new_turn();
+                return Ok(true);
+            }
             Some("PLANNER_RESPONSE") => {
                 if let Some(model) = line["model"].as_str() {
                     self.model = Some(model.into());
@@ -95,20 +108,33 @@ impl Transcript {
             }
             _ => {}
         }
-        Ok(())
+        Ok(false)
     }
 
     /// Takes in transcript line `line`, or says why it cannot.
     pub fn read(&mut self, line: &str) -> Result<(), String> {
+        self.take(line).map(drop)
+    }
+
+    /// [`Transcript::read`], returning whether the line started a turn.
+    fn take(&mut self, line: &str) -> Result<bool, String> {
         let line: Value =
             serde_json::from_str(line).map_err(|e| format!("a line does not parse: {e}"))?;
         let kind = line["type"].as_str().unwrap_or_default();
+        // A subagent's hand-back is a meta line, which starts no turn here: its report is kept apart from the responses.
+        if kind == "user"
+            && line["isMeta"] == true
+            && line["isSidechain"] != true
+            && let Some(report) = line["message"]["content"].as_str().and_then(handback_of)
+        {
+            self.handback = Some(report.into());
+        }
         // A helper's lines are its own; meta lines (a skill's text, a command's caveat) are no prompt.
         if !matches!(kind, "user" | "assistant")
             || line["isSidechain"] == true
             || line["isMeta"] == true
         {
-            return Ok(());
+            return Ok(false);
         }
         if let Some(branch) = line["gitBranch"].as_str().filter(|b| !b.is_empty()) {
             self.branch = Some(branch.into());
@@ -133,14 +159,18 @@ impl Transcript {
         let blocks = match content {
             Value::String(_) if kind == "user" => {
                 self.new_turn();
-                return Ok(());
+                return Ok(true);
             }
             Value::Array(blocks) => blocks,
             _ => return Err(format!("a {kind} line has no message.content")),
         };
+        let mut opened = false;
         for block in blocks {
             match (kind, block["type"].as_str()) {
-                ("user", Some("text")) if line["isCompactSummary"] != true => self.new_turn(),
+                ("user", Some("text")) if line["isCompactSummary"] != true => {
+                    self.new_turn();
+                    opened = true;
+                }
                 ("assistant", Some("tool_use")) => self.steps_ago += 1,
                 ("assistant", Some("text")) => {
                     let text = block["text"].as_str().unwrap_or_default().trim();
@@ -154,7 +184,7 @@ impl Transcript {
                 _ => {}
             }
         }
-        Ok(())
+        Ok(opened)
     }
 
     /// The turn's intentions, one per response, oldest first: each its last line, but the final
@@ -187,6 +217,93 @@ impl Transcript {
             ..Transcript::default()
         };
     }
+}
+
+/// One turn of a transcript file as the reader cuts it (spec #1134, "The CLI"): when its first line was written, and what the agent
+/// wrote in it. A subagent's hand-back starts one too, as Claude Code wakes the session with it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Cut {
+    /// In Unix milliseconds; `None` when its first line has no time.
+    pub at: Option<u64>,
+    /// The agent's texts, oldest first.
+    pub responses: Vec<String>,
+    /// The report of the hand-back that started it.
+    pub handback: Option<String>,
+}
+
+/// The turns of the transcript at `path` in `format`, oldest first, read whole by the reader that follows a session, or why it
+/// cannot be read. Only a `.jsonl` path is opened, and a last line with no newline yet waits, as when it is followed.
+pub fn cuts(path: &Path, format: TranscriptFormat) -> Result<Vec<Cut>, String> {
+    if path.extension().is_none_or(|e| e != "jsonl") {
+        return Err("the transcript path is not a .jsonl file".into());
+    }
+    let mut reader = BufReader::new(File::open(path).map_err(|e| e.to_string())?);
+    let (mut transcript, mut cuts, mut line) =
+        (Transcript::default(), Vec::<Cut>::new(), Vec::new());
+    while reader
+        .read_until(b'\n', &mut line)
+        .map_err(|e| e.to_string())?
+        > 0
+        && line.ends_with(b"\n")
+    {
+        let text = String::from_utf8_lossy(&line);
+        let opened = match format {
+            TranscriptFormat::Claude => transcript.take(&text)?,
+            TranscriptFormat::Agy => transcript.take_agy(&text)?,
+            TranscriptFormat::Unread => false,
+        };
+        let handback = transcript.handback.take();
+        if opened || handback.is_some() {
+            let line: Value = serde_json::from_str(&text).unwrap_or_default();
+            let at = line["timestamp"].as_str().or(line["created_at"].as_str());
+            cuts.push(Cut {
+                at: at.and_then(unix_ms),
+                responses: Vec::new(),
+                handback,
+            });
+        }
+        // Texts before the first prompt belong to no turn.
+        let responses = transcript.responses.drain(..);
+        if let Some(cut) = cuts.last_mut() {
+            cut.responses.extend(responses);
+        }
+        line.clear();
+    }
+    Ok(cuts)
+}
+
+/// The Unix milliseconds of a UTC time as the transcripts write it, `2026-11-04T09:00:01.000Z`; `None` for any other text.
+fn unix_ms(time: &str) -> Option<u64> {
+    let time = time
+        .strip_suffix('Z')
+        .or_else(|| time.strip_suffix("+00:00"))?;
+    let (date, clock) = time.split_once('T')?;
+    let mut date = date.split('-').map(str::parse::<i64>);
+    let (year, month, day) = (date.next()?.ok()?, date.next()?.ok()?, date.next()?.ok()?);
+    let (clock, fraction) = clock.split_once('.').unwrap_or((clock, ""));
+    let mut clock = clock.split(':').map(str::parse::<i64>);
+    let (hour, minute, second) = (
+        clock.next()?.ok()?,
+        clock.next()?.ok()?,
+        clock.next()?.ok()?,
+    );
+    let millis: i64 = format!("{fraction:0<3}").get(..3)?.parse().ok()?;
+    // Days since 1970-01-01 of a civil date (Howard Hinnant's `days_from_civil`).
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = year.div_euclid(400);
+    let year_of_era = year - era * 400;
+    let day_of_year = (153 * (month + if month > 2 { -3 } else { 9 }) + 2) / 5 + day - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    let days = era * 146_097 + day_of_era - 719_468;
+    u64::try_from(((days * 24 + hour) * 60 + minute) * 60_000 + second * 1000 + millis).ok()
+}
+
+/// The report inside a hand-back's `<agent-message from="…">`, trimmed; `None` when `text` holds no such element.
+fn handback_of(text: &str) -> Option<&str> {
+    let (_, opened) = text.split_once("<agent-message from=")?;
+    let (_, body) = opened.split_once('>')?;
+    let body = body.split_once("</agent-message>").map_or(body, |(b, _)| b);
+    Some(body.trim())
 }
 
 /// The first or else the last non-empty line of `text`, trimmed.

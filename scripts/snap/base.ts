@@ -156,6 +156,7 @@ export const base = {
   session_calls: [],
   turn_summary: null,
   part_lines: [],
+  ruled_out: [],
   watch: [],
   wired: true,
   about: { version: "0.2.0", start: 1 },

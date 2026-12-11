@@ -11,7 +11,7 @@ use std::path::Path;
 use studio_core::CheckStatus as Status;
 use studio_core::{PlanMode, Source};
 use studio_understanding::{AnswerSource, CardStore, Level, Pick, PromptFrom, Reason, RoundStatus};
-use studio_understanding::{CheckResult, RiskLevel, RiskNotes, RiskView, Surface, Tap};
+use studio_understanding::{CheckResult, RiskLevel, RiskNotes, RiskView, Surface, Tag, Tap, You};
 
 const FILES: [&str; 7] = [
     "cards-v2.json",
@@ -686,5 +686,99 @@ fn the_sample_of_the_turn_cards_lists_and_prompts_loads_with_its_values() {
             (&None, &None, &None),
             "{sample}"
         );
+    }
+}
+
+/// Spec #1134, ticket #1135: `ruled-out.json`, each session's ruled-out notes with its project and the turns distilled. `full-11/`
+/// holds that file alone: an Agent said note dismissed, a You picked note that replaced another, a You agreed, a You said and a You
+/// sent back note, and a session with only its project. The older samples, with no `ruled-out.json`, read with no notes.
+// @law: old-stored-files-load
+#[test]
+fn the_sample_of_the_ruled_out_notes_loads_with_its_values() {
+    let from =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/stored/full-11/ruled-out.json");
+    let data = tempfile::tempdir().unwrap();
+    fs::copy(&from, data.path().join("ruled-out.json")).expect("sample `full-11/ruled-out.json`");
+    let store =
+        CardStore::open(data.path().join("cards-v2.json")).expect("the `full-11` sample loads");
+
+    let sessions = store.ruled_out();
+    let first = &sessions["sess-1"];
+    assert_eq!(first.project, "/repo");
+    assert_eq!(
+        first.distilled,
+        ["sess-1@1761743800000", "sess-1@1761743900000"]
+    );
+    let [dismissed, picked, agreed] = &first.notes[..] else {
+        panic!("three notes")
+    };
+    assert_eq!(
+        (
+            dismissed.tag,
+            &dismissed.parts[..],
+            dismissed.dismissed_at,
+            &dismissed.you
+        ),
+        (
+            Tag::Agent,
+            &["core".to_string(), "hook".into()][..],
+            Some(1_761_744_000_000),
+            &None
+        )
+    );
+    assert_eq!(
+        dismissed.agent_quote.as_deref(),
+        Some("Separate processes share no counter.")
+    );
+    assert_eq!(
+        picked.you,
+        Some(You::Picked {
+            picked: "Shared events".into(),
+            round: "Q16".into(),
+            raw: Some("Q16: b".into())
+        })
+    );
+    assert_eq!(
+        picked.was.as_deref(),
+        Some("Ruled out a neutral event enum: too broad.")
+    );
+    assert_eq!(
+        (picked.source.as_str(), picked.at),
+        ("Q16", 1_761_743_900_000)
+    );
+    assert_eq!(
+        agreed.you,
+        Some(You::Agreed {
+            agreed: "Q7".into(),
+            raw: None
+        })
+    );
+    let second: Vec<_> = sessions["sess-2"]
+        .notes
+        .iter()
+        .map(|n| n.you.clone())
+        .collect();
+    assert_eq!(
+        second,
+        [
+            Some(You::Said {
+                said: "Don't point agy's hooks at studio-hook.".into()
+            }),
+            Some(You::SentBack {
+                sent_back: "No polling.".into()
+            })
+        ]
+    );
+    assert_eq!(
+        (
+            sessions["sess-3"].notes.len(),
+            sessions["sess-3"].distilled.len()
+        ),
+        (0, 0)
+    );
+
+    for sample in ["full", "minimal"] {
+        let (_data, store) = open(sample);
+        assert!(store.ruled_out().is_empty(), "{sample}");
     }
 }

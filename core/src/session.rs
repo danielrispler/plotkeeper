@@ -852,6 +852,11 @@ impl Session {
         self.seen
     }
 
+    /// Where its agent's transcript is, as its hooks last said; empty when none said.
+    pub fn transcript_path(&self) -> &str {
+        &self.transcript_file.path
+    }
+
     /// What its turns after the last one Daniel saw before he selected it did.
     pub fn since(&self) -> SinceSeen {
         self.since_looked
@@ -1391,7 +1396,9 @@ impl Session {
         }
         turn.ended = true;
         let daniels = self.prompts.iter().rfind(|p| p.sender.is_daniels());
+        let woken = self.turns.last().is_some_and(|t| t.wake_up);
         SummaryRequest {
+            handback: turn.handback.take().filter(|_| woken),
             session_id: self.agent.id.clone(),
             id,
             prompt: daniels.map(|p| p.text.clone()).unwrap_or_default(),

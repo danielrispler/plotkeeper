@@ -6,8 +6,14 @@ import { rowLine } from "./session-panel-model.js";
 import type { Session, SessionCall, Subagent, Turn } from "./types.js";
 import { plural } from "./words.js";
 
-/** The turn entering starts at: the first unseen one (`seen` counts those seen), else the latest; null with no turn. */
-export function entryTurn(count: number, seen: number): number | null {
+/**
+ * The turn entering starts at: the turn whose id is `at` (a ruled-out note's Open turn, spec #1134) when the session has it, else the first
+ * unseen one (`seen` counts those seen), else the latest; null with no turn.
+ */
+export function entryTurn(turns: readonly Pick<Turn, "id">[], seen: number, at: string | null = null): number | null {
+  const asked = at === null ? -1 : turns.findIndex((turn) => turn.id === at);
+  if (asked >= 0) return asked;
+  const count = turns.length;
   if (count <= 0) return null;
   return seen < count ? Math.max(0, seen) : count - 1;
 }

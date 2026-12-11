@@ -8,21 +8,25 @@
 //! jobs in order themselves.
 
 use crate::{
-    CardStore, CardWriter, PartGroup, PartLinesRequest, Round, RoundStatus, StoredSummary,
-    SummarySetup, TurnPaths, millis,
+    CardStore, CardWriter, MapParts, PartGroup, PartLinesRequest, Round, RoundStatus, RuledOutNote,
+    RuledOutRequest, StoredSummary, SummarySetup, TurnPaths, millis,
     part_lines::changed_in,
     rounds::{joining, read_prompts, replace_open},
+    ruled_out::distil,
     turn_facts, write_design, write_goal, write_name, write_part_lines, write_round, write_summary,
 };
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{BTreeMap, HashMap, VecDeque},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
     thread,
 };
-use studio_core::{CardRequest, NameRequest, RoundRequest, Session, Studio, SummaryRequest};
+use studio_core::{
+    CardRequest, NameRequest, RoundRequest, Session, Studio, SummaryRequest, TranscriptFormat,
+    prompt_text,
+};
 
 /// What only the shell can do, called from the module's jobs with no lock of the core or the store held.
 pub trait Effects: Send + Sync {
@@ -39,6 +43,11 @@ pub trait Effects: Send + Sync {
     /// (spec #1019, "Behaviour lines"): only the shell can place a path. None for a shell with no map.
     fn part_groups(&self, _changed: &[TurnPaths]) -> Vec<PartGroup> {
         Vec::new()
+    }
+    /// The project and parts of the map that a session in folder `cwd` works on (spec #1134): only the shell can read a map. None
+    /// for a shell with no map, or a folder whose project has none.
+    fn map_parts(&self, _cwd: &str) -> Option<MapParts> {
+        None
     }
 }
 
@@ -285,17 +294,18 @@ impl TurnWriting {
     /// the caller must run off its main thread. `None` when the turn has none. A failed write keeps the
     /// turn waiting and is an error, so the window asks again only at the next opening.
     pub fn opened(&self, id: &str) -> Result<Option<StoredSummary>, String> {
-        let (summary, designed) = self.state.opened(id)?;
-        // Design so far is written on the session's queue, after the summary is on its way back.
-        if let Some(session) = designed {
+        let (summary, written) = self.state.opened(id)?;
+        // Design so far, then the turn's ruled-out notes, are written on the session's queue, after the summary is on its way back.
+        if let Some(request) = written {
             let state = self.state.clone();
-            let owner = session.clone();
+            let owner = request.session_id.clone();
             self.queue(
-                session,
+                owner.clone(),
                 Box::new(move || {
                     if state.design(&owner) {
                         state.effects.list();
                     }
+                    state.ruled_out(&request, true);
                 }),
             );
         }
@@ -311,6 +321,23 @@ impl TurnWriting {
             .lock()
             .unwrap()
             .set_summaries_on_open(on_open);
+    }
+
+    /// Whether turn `request` gets its ruled-out notes distilled now (spec #1134, "When the call runs"), its facts filled in: summaries
+    /// are on, its agent's transcript is read, it was not distilled yet, and it gets a summary, answered a round or a decision, or a
+    /// subagent's hand-back woke it. With `again`, a turn distilled already counts as not distilled, for a run from scratch.
+    pub fn ruled_out_due(&self, request: &mut SummaryRequest, again: bool) -> bool {
+        let summarised = self.state.settle(request);
+        self.state
+            .ruled_out_input(request, summarised, again)
+            .is_some()
+    }
+
+    /// Distils turn `request`'s ruled-out notes on this thread, when it is due (`ruled_out_due`): one writer call, its items checked
+    /// and kept. Returns the notes kept, new or rewritten in place; `None` when the turn was not due or the call failed.
+    pub fn distil(&self, mut request: SummaryRequest) -> Option<Vec<RuledOutNote>> {
+        let summarised = self.state.settle(&mut request);
+        self.state.ruled_out(&request, summarised)
     }
 
     /// The summary writer's setup, for the writes that stay the shell's calls.
@@ -395,9 +422,87 @@ impl State {
     /// Fills in `request`'s facts from its turn's trees. Returns whether the summary is written: one that is wanted for
     /// itself, or, with summaries on, one whose turn changed files, which a row shows as its headline (spec #1019, Q19
     /// and Q36). With summaries off a wanted one is still handed to the writer, whose own switch decides, as before.
+    ///
+    /// A request with no card that is not wanted came for its ruled-out notes alone, and gets no summary.
     fn settle(&self, request: &mut SummaryRequest) -> bool {
         request.facts = turn_facts(&self.core, &request.id, &mut |w| self.effects.log(w));
-        request.wanted || (self.on.load(Ordering::Acquire) && !request.facts.files.is_empty())
+        request.wanted
+            || (request.card.is_some()
+                && self.on.load(Ordering::Acquire)
+                && !request.facts.files.is_empty())
+    }
+
+    /// What turn `request`'s ruled-out call reads, when it is due (`TurnWriting::ruled_out_due`); `summarised`: the turn gets a
+    /// summary.
+    fn ruled_out_input(
+        &self,
+        request: &SummaryRequest,
+        summarised: bool,
+        again: bool,
+    ) -> Option<RuledOutRequest> {
+        if !self.on.load(Ordering::Acquire) {
+            return None;
+        }
+        let session = self.present(&request.session_id)?;
+        if session.capabilities.transcript_format == TranscriptFormat::Unread {
+            return None;
+        }
+        let index = (session.turns.iter()).position(|t| t.id.as_ref() == Some(&request.id))?;
+        let turn = &session.turns[index];
+        let row = &session.agent.id;
+        let store = self.store.lock().unwrap();
+        let entry = store.ruled_out().get(row);
+        if !again && entry.is_some_and(|e| e.distilled.contains(&request.id)) {
+            return None;
+        }
+        // The round the turn before asked is answered by this turn's prompt, never by a wake-up.
+        let asked = index
+            .checked_sub(1)
+            .and_then(|i| session.turns[i].id.as_ref());
+        let round = (store.rounds(row).iter())
+            .find(|r| !turn.wake_up && Some(&r.turn) == asked && r.answer.is_some())
+            .cloned();
+        let stored = entry.map(|e| e.notes.clone()).unwrap_or_default();
+        drop(store);
+        let end = turn.ended_at.unwrap_or(u64::MAX);
+        let decisions: Vec<_> = (session.decisions.iter())
+            .filter(|d| (turn.started_at..=end).contains(&d.at))
+            .cloned()
+            .collect();
+        let handback = request.handback.clone().filter(|_| turn.wake_up);
+        if !summarised && round.is_none() && decisions.is_empty() && handback.is_none() {
+            return None;
+        }
+        let map = self.effects.map_parts(&session.cwd)?;
+        let changed = changed_parts(request, index, &*self.effects);
+        let prompt = Some(prompt_text(&request.prompt)).filter(|p| !turn.wake_up && !p.is_empty());
+        Some(RuledOutRequest {
+            session_id: row.clone(),
+            turn: request.id.clone(),
+            at: turn.ended_at.unwrap_or_else(millis),
+            project: map.project,
+            prompt,
+            responses: request.responses.clone(),
+            handback,
+            round,
+            decisions,
+            parts: map.parts,
+            changed,
+            stored,
+        })
+    }
+
+    /// The ruled-out job of turn `request`, after its summary and Design so far: one writer call when it is due.
+    fn ruled_out(&self, request: &SummaryRequest, summarised: bool) -> Option<Vec<RuledOutNote>> {
+        let input = self.ruled_out_input(request, summarised, false)?;
+        let setup = self.setup.lock().unwrap().clone();
+        let notes = distil(&self.store, &*self.writer, &setup, &input, |l| {
+            self.effects.log(l);
+        });
+        if notes.as_ref().is_some_and(|n| !n.is_empty()) {
+            self.effects.list();
+        }
+        notes
     }
 
     /// The behaviour-lines job of session `row`'s `turns`: those after the last turn a stored line covers, read when the job runs, so a
@@ -446,16 +551,17 @@ impl State {
             return;
         }
         let setup = self.setup.lock().unwrap().clone();
-        if !self.settle(&mut request) {
-            return;
+        let summarised = self.settle(&mut request);
+        if summarised {
+            let session = request.session_id.clone();
+            let written = write_summary(&self.store, &*self.writer, &setup, request.clone(), |l| {
+                self.effects.log(l);
+            });
+            if written.is_some() {
+                self.design(&session);
+            }
         }
-        let session = request.session_id.clone();
-        let written = write_summary(&self.store, &*self.writer, &setup, request, |l| {
-            self.effects.log(l);
-        });
-        if written.is_some() {
-            self.design(&session);
-        }
+        self.ruled_out(&request, summarised);
     }
 
     /// The summary job of a summary that waits for Daniel to open its turn.
@@ -472,8 +578,9 @@ impl State {
         }
     }
 
-    /// The summary of turn `id`, written when it waits, and the session whose design is due.
-    fn opened(&self, id: &str) -> Result<(Option<StoredSummary>, Option<String>), String> {
+    /// The summary of turn `id`, written when it waits, and the request it was written from, whose design and ruled-out notes are
+    /// due.
+    fn opened(&self, id: &str) -> Result<(Option<StoredSummary>, Option<SummaryRequest>), String> {
         if let Some(kept) = self.store.lock().unwrap().turn_summary(id) {
             return Ok((Some(kept.clone()), None));
         }
@@ -489,7 +596,7 @@ impl State {
             return Err(format!("no summary on {id}"));
         }
         let summary = self.store.lock().unwrap().turn_summary(id).cloned();
-        Ok((summary, Some(request.session_id)))
+        Ok((summary, Some(request)))
     }
 
     /// The round job: the writer's round, checked and kept, joined to the open round when a wake-up opened its turn, and
@@ -556,4 +663,30 @@ impl State {
             self.effects.name(&request.session_id, &name);
         }
     }
+}
+
+/// The parts turn `request`, at `index` in its session, changed: its files placed by the shell.
+fn changed_parts(request: &SummaryRequest, index: usize, effects: &dyn Effects) -> Vec<String> {
+    let mut roots: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+    for fact in &request.facts.files {
+        roots
+            .entry(&fact.file.root)
+            .or_default()
+            .push(fact.file.path.clone());
+    }
+    let changed: Vec<TurnPaths> = (roots.into_iter())
+        .map(|(root, paths)| TurnPaths {
+            turn: index,
+            root: root.into(),
+            paths,
+        })
+        .collect();
+    if changed.is_empty() {
+        return Vec::new();
+    }
+    effects
+        .part_groups(&changed)
+        .into_iter()
+        .map(|g| g.part)
+        .collect()
 }

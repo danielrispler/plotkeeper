@@ -5,7 +5,7 @@
 use crate::App;
 use std::{collections::BTreeMap, path::Path};
 use studio_core::TurnPath;
-use studio_understanding::{PartGroup, PartLine, TurnPaths};
+use studio_understanding::{MapPart, MapParts, PartGroup, PartLine, TurnPaths};
 
 /// A placement: the parts that own each of a worktree's paths, given its root and the paths. The map's is [`placed`]; a test's may be
 /// fake.
@@ -91,10 +91,51 @@ pub fn placed(root: &str, paths: &[String]) -> BTreeMap<String, Vec<String>> {
     crate::map::place(Path::new(&project), &one_each)
 }
 
+/// The project of a session in folder `cwd`, its main checkout as `placed` finds it, and the parts of its map as `read_map` reads it,
+/// for the turn's ruled-out notes (spec #1134); none when the folder is in no project with a map that reads.
+pub fn map_parts(cwd: &str) -> Option<MapParts> {
+    let project = studio_workbench::main_checkout(Path::new(cwd)).ok()?;
+    let text = crate::map::read_map(Path::new(&project)).source?;
+    let parts = parts_of(&text)?;
+    Some(MapParts { project, parts })
+}
+
+/// The id, name and caption of each part of the map `text`; none when it does not read.
+fn parts_of(text: &str) -> Option<Vec<MapPart>> {
+    let map = system_map::convert_value(text).ok()?;
+    let field =
+        |part: &serde_json::Value, key: &str| part[key].as_str().unwrap_or_default().to_string();
+    let parts = map["parts"].as_array()?.iter().map(|part| MapPart {
+        id: field(part, "id"),
+        name: field(part, "name"),
+        caption: field(part, "caption"),
+    });
+    Some(parts.filter(|p| !p.id.is_empty()).collect())
+}
+
 /// Session `id`'s behaviour lines, one per part, as the store keeps them.
 pub fn part_lines(app: &App, id: &str) -> Vec<PartLine> {
     let row = app.core().session(id).map(|s| s.agent.id.clone());
     app.cards()
         .part_lines(row.as_deref().unwrap_or(id))
         .to_vec()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parts_of;
+
+    #[test]
+    fn a_maps_parts_are_read_with_their_names_and_captions() {
+        let map = r#"{"version":1,"parts":[
+            {"id":"core","name":"Core","caption":"The rules","description":"","tier":"core","paths":["core/"]}],
+            "actors":[],"links":[],"ignored":[],"laws":[]}"#;
+        let parts = parts_of(map).unwrap();
+        let read: Vec<_> = parts
+            .iter()
+            .map(|p| (p.id.as_str(), p.name.as_str(), p.caption.as_str()))
+            .collect();
+        assert_eq!(read, [("core", "Core", "The rules")]);
+        assert_eq!(parts_of("not json"), None);
+    }
 }

@@ -408,6 +408,62 @@ const leftPanel = async () => {
   return showPanel;
 };
 
+// Spec #1134, ticket #1138: a ruled-out note's Open turn selects its session as History's ▶ does, and the panel's draw enters Timeline mode
+// at the note's turn; a session the list no longer keeps (past the prune) is gone, and nothing is selected.
+test("Open turn shows its turn in Timeline mode, from another session's Timeline mode or none selected; only the last turn sends see_session; a session past the prune is gone", async () => {
+  // The page's map, which a selection opens, on stand-ins for the browser's address and frames, as `rounds.test.mjs` starts it.
+  globalThis.location = /** @type {any} */ ({ hash: "", pathname: "/", search: "" });
+  globalThis.history = /** @type {any} */ ({ replaceState() {} });
+  globalThis.matchMedia = /** @type {any} */ (() => ({ matches: false, addEventListener() {} }));
+  const { setListed } = await import("../../dist/state.js");
+  const { openTurn, select, sessionKept } = await import("../../dist/selection.js");
+  const lookUp = document.querySelector;
+  const showPanel = await leftPanel();
+  (await import("../../dist/map.js")).startMap({ selectedProject: () => null, removeProject() {}, shown() {}, select, history() {} });
+  const note = played();
+  const other = { ...played(), id: "z1", resume_id: "z1" };
+  setListed([note, other]);
+  /** @type {any[][]} */
+  const calls = [];
+  replies.select = ({ id }) => {
+    calls.push(["select", id]);
+    return { session: id === "z1" ? other : note, agent: null };
+  };
+  replies.cards = () => ({ brief: null, goal: null, answers: [], open: [], design: [], decisions: [], risk_notes: [], decision_notes: [] });
+  replies.see_session = ({ id }) => void calls.push(["see_session", id]);
+  const at = () => panel()?.querySelector(".tl-where")?.text.split(" · ")[0] ?? null;
+  for (const [name, from, turn, want, sent] of rows([
+    ["an earlier turn than the first unseen, none selected", null, "t1", "Turn 2 of 7", []],
+    ["a later turn that is not the last, from another session's Timeline mode", "z1", "t5", "Turn 6 of 7", []],
+    ["the last turn", null, "t6", "Turn 7 of 7", ["y1"]],
+    ["a turn the session no longer has: the first unseen", null, "t42", "Turn 3 of 7", []],
+  ])) {
+    forgetPanel();
+    setSelection(null);
+    if (from) {
+      showPanel({ kind: "story", session: from });
+      await draw(other);
+      panel().querySelector(".since-timeline").click();
+      assert.equal(timelineOn(from), true, name);
+    }
+    calls.length = 0;
+    assert.equal(sessionKept("y1"), true, name);
+    openTurn("y1", turn);
+    for (let i = 0; i < 4; i++) await later();
+    assert.deepEqual([timelineOn("y1"), at()], [true, want], name);
+    assert.deepEqual(calls, [["select", "y1"], ...sent.map((id) => ["see_session", id])], name);
+  }
+  calls.length = 0;
+  assert.equal(sessionKept("gone1"), false, "past the prune");
+  openTurn("gone1", "t1");
+  await later();
+  assert.deepEqual(calls, [], "a gone session selects nothing");
+  forgetPanel();
+  setListed([]);
+  for (const command of ["select", "cards", "see_session"]) delete replies[command];
+  document.querySelector = lookUp;
+});
+
 test("Esc leaves Timeline mode before it closes the panel; leaving the session or its panel leaves the mode, and the arrows do nothing after", async () => {
   forgetPanel();
   const p = player(played());

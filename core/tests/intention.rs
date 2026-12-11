@@ -250,3 +250,40 @@ fn a_turn_ends_on_its_final_replys_first_line_not_its_footer() {
         ["Reading the probe first.", "Fixed the typo."]
     );
 }
+
+/// A subagent's hand-back as Claude Code writes it: a meta user line, the report inside `<agent-message>`.
+fn handback(report: &str) -> String {
+    let text = format!(
+        "Another Claude session sent a message:\n<agent-message from=\"a5e41930c3828ffc0\">\n{report}\n</agent-message>\n\nThat \"other Claude session\" is an agent working inside this same session."
+    );
+    let text = serde_json::to_string(&text).unwrap();
+    format!(
+        r#"{{"isSidechain":false,"isMeta":true,"type":"user","message":{{"role":"user","content":{text}}}}}"#
+    ) + "\n"
+}
+
+/// Spec #1134, "Reading hand-backs": the turn a hand-back woke keeps the report as its hand-back, for the ruled-out notes, and
+/// its responses, which the summary reads, are as they were without it. A prompt of Daniel's starts a turn with none.
+#[test]
+fn a_wake_up_turn_keeps_its_hand_back_body_and_its_responses_as_before() {
+    let report = "[Subagent hand-back] The report follows:\n  Ruled out a shared helper: the two callers differ.";
+    let after = assistant_text("Read the worker's report.");
+    let read = |lines: String| {
+        let file = common::temp_file(&lines);
+        let mut studio = session_at(file.path());
+        follow(&mut studio);
+        studio.session(SESSION).unwrap().transcript.clone()
+    };
+
+    let woken = read(first(14) + &handback(report) + &after);
+    let without = read(first(14) + &after);
+
+    assert_eq!(woken.handback.as_deref(), Some(report));
+    assert_eq!(woken.responses, without.responses);
+    assert_eq!(without.handback, None);
+    let prompted = read(first(14) + &handback(report) + CHAIN.lines().nth(14).unwrap() + "\n");
+    assert_eq!(
+        prompted.handback, None,
+        "a prompt of Daniel's starts a turn with none"
+    );
+}

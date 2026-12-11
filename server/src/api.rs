@@ -167,6 +167,31 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
         )),
         "turn_summary" => res(crate::turn_summary(app, arg(a, "id")?)),
         "part_lines" => out(crate::part_lines::part_lines(app, &arg::<String>(a, "id")?)),
+        "ruled_out" => out(crate::ruled_out::ruled_out(
+            app,
+            &arg::<String>(a, "project")?,
+            &arg::<String>(a, "part")?,
+        )),
+        "ruled_out_dismiss" => res(crate::ruled_out::ruled_out_dismiss(
+            app,
+            &arg::<String>(a, "id")?,
+            true,
+        )),
+        "ruled_out_restore" => res(crate::ruled_out::ruled_out_dismiss(
+            app,
+            &arg::<String>(a, "id")?,
+            false,
+        )),
+        "ruled_out_plan" => res(crate::ruled_out::ruled_out_plan(
+            app,
+            &arg::<String>(a, "session")?,
+            arg(a, "redo")?,
+        )),
+        "ruled_out_run" => res(crate::ruled_out::ruled_out_run(
+            app,
+            &arg::<String>(a, "session")?,
+            arg(a, "redo")?,
+        )),
         "turn_reply" => out(crate::turn_reply(app, arg(a, "id")?, arg(a, "index")?)),
         "session_calls" => out(crate::session_calls(app, arg(a, "id")?)),
         "agent_summary" => out(crate::agent_summary(app, arg(a, "agent_id")?)),

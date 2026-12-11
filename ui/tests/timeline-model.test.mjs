@@ -8,15 +8,21 @@ import { callsOf, cleanReply, commandLabel, entryTurn, ledgerAsk, stepMarks, ste
 /** @param {any[][]} table */
 const rows = (table) => table;
 
-test("entering starts at the first unseen turn, else the latest; a session with no turn has none", () => {
-  for (const [name, count, seen, want] of rows([
+test("entering starts at the asked turn when the session has it, else the first unseen turn, else the latest; a session with no turn has none", () => {
+  // Turn i's id is `t<i>`; the last one is still running, with no id yet.
+  const turnsOf = (count) => Array.from({ length: count }, (_, i) => ({ id: i === count - 1 && count > 1 ? null : `t${i}` }));
+  for (const [name, count, seen, want, at = null] of rows([
     ["3 of 9 seen: the 4th", 9, 3, 3],
     ["none seen: the first", 9, 0, 0],
     ["all seen: the latest", 9, 9, 8],
     ["a read point past the turns (cleared): the latest", 4, 6, 3],
     ["one turn, unseen", 1, 0, 0],
     ["no turns", 0, 0, null],
-  ])) assert.equal(entryTurn(count, seen), want, name);
+    ["an Open turn: that turn, before the first unseen", 9, 3, 1, "t1"],
+    ["an Open turn: that turn, past the first unseen", 9, 3, 6, "t6"],
+    ["an Open turn at a turn the session no longer has: the first unseen", 9, 3, 3, "t42"],
+    ["an Open turn with no turns", 0, 0, null, "t0"],
+  ])) assert.equal(entryTurn(turnsOf(count), seen, at), want, name);
 });
 
 test("the reply as prose: rule lines and lone ellipses go, runs of blank lines fold to one, the ends are trimmed", () => {

@@ -59,6 +59,11 @@ files as missing; `full-4/` to `full-7/`, with no `context`, read with an empty 
 and a `suggested` one with none, and one of a turn that asks nothing, with empty lists. The store reads the other files as missing;
 the older samples, with none of these fields, read with `None`.
 
+`full-11/` holds one file, `ruled-out.json`, the store of each session's ruled-out notes (spec #1134, ticket #1135): a session with an Agent
+said note that was dismissed, a You picked note that replaced another, with its raw reply, and a You agreed note; a session of another
+project with a You said and a You sent back note; and a session with only its project. The store reads the other files as missing; the
+older samples, with no `ruled-out.json`, read with no notes.
+
 `pr-brief-v4/` holds a stored PR brief and a stored part catch-up as written once chapters carry a gist (#397): `gist` and its
 `gist_flags` on a Core chapter, an empty gist on a chapter of no Core part. `understanding/tests/pr_brief.rs` loads them beside
 `pr-brief-v3/`, whose replies and stored briefs have no gist and still read.
