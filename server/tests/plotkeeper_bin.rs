@@ -125,6 +125,18 @@ fn help_prints_the_usage_and_an_unknown_command_fails() {
     for (args, ok, stream, says) in [
         (vec!["--help"], true, "stdout", "usage: plotkeeper"),
         (vec!["-h"], true, "stdout", "usage: plotkeeper"),
+        (
+            vec!["--help"],
+            true,
+            "stdout",
+            "plotkeeper ruled-out <session> [--redo]",
+        ),
+        (
+            vec!["ruled-out"],
+            false,
+            "stderr",
+            "plotkeeper ruled-out <session> [--redo]",
+        ),
         (vec!["nonsense"], false, "stderr", "unknown command"),
     ] {
         let out = Command::new(env!("CARGO_BIN_EXE_plotkeeper"))
@@ -398,6 +410,90 @@ fn the_token_is_kept_across_starts_until_its_file_is_deleted() {
     let after_empty = token_of_a_start();
     assert_eq!(after_empty.len(), 64, "{after_empty}");
     assert_eq!(std::fs::read_to_string(&file).unwrap(), after_empty);
+}
+
+/// `plotkeeper ruled-out` (spec #1134, "The CLI") asks the running plotkeeper: with none it says so; with one it prints the calls it
+/// will make, then the notes stored and their count, and a session the server cannot run is its reason. Each failure exits non-zero.
+#[test]
+fn ruled_out_runs_a_session_through_the_running_plotkeeper() {
+    isolated_home::set();
+    let home = tempfile::tempdir().unwrap();
+    let ruled_out = |session: &str| {
+        Command::new(env!("CARGO_BIN_EXE_plotkeeper"))
+            .args(["ruled-out", session])
+            .env("HOME", home.path())
+            .env("USERPROFILE", home.path())
+            .output()
+            .unwrap()
+    };
+    let out = ruled_out("5e55a1a0");
+    assert!(!out.status.success(), "{out:?}");
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(said.contains("plotkeeper is not running"), "{said}");
+
+    // A session of one turn, two minutes ago, in a project with a map, with summaries on.
+    let data = studio_hook::data_dir(home.path());
+    std::fs::create_dir_all(data.join("events")).unwrap();
+    std::fs::write(
+        data.join("settings.json"),
+        r#"{"summaries": {"writer": "claude"}}"#,
+    )
+    .unwrap();
+    let repo = repo_in(home.path(), "project");
+    let map = r#"{"version": 2, "parts": [{"id": "alpha", "name": "Alpha", "caption": "First", "purpose": "The first part.", "holds": [], "tier": "core", "paths": ["alpha/"]}], "actors": [], "links": [], "ignored": ["system-map.json"], "laws": []}"#;
+    std::fs::write(repo.join("system-map.json"), map).unwrap();
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-q", "-m", "Map"]);
+    let now = studio_workbench::clock::now_ms();
+    let start = now - 120_000;
+    let iso = |ms: u64| {
+        let date = studio_workbench::clock::utc_date(ms);
+        let (h, m, s) = (ms / 3_600_000 % 24, ms / 60_000 % 60, ms / 1000 % 60);
+        format!("{date}T{h:02}:{m:02}:{s:02}.{:03}Z", ms % 1000)
+    };
+    let transcript = home.path().join("5e55a1a0.jsonl");
+    let reply = "Planned it; shall I go on?";
+    let lines = [
+        serde_json::json!({"type": "user", "timestamp": iso(start - 12), "message": {"role": "user", "content": "Plan it."}}),
+        serde_json::json!({"type": "assistant", "timestamp": iso(start + 1000), "message": {"role": "assistant", "content": [{"type": "text", "text": reply}]}}),
+    ];
+    let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
+    std::fs::write(&transcript, text).unwrap();
+    let event = |at: u64, fields: serde_json::Value| {
+        let mut event = serde_json::json!({
+            "session_id": "5e55a1a0", "cwd": repo, "transcript_path": transcript, "prompt_id": "p1", "studio_received_ms": at,
+        });
+        (event.as_object_mut().unwrap()).extend(fields.as_object().unwrap().clone());
+        format!("{event}\n")
+    };
+    let events = event(
+        start,
+        serde_json::json!({"hook_event_name": "UserPromptSubmit", "prompt": "Plan it."}),
+    ) + &event(
+        start + 4000,
+        serde_json::json!({"hook_event_name": "Stop", "last_assistant_message": reply, "stop_hook_active": false}),
+    );
+    let day = studio_workbench::clock::utc_date(now);
+    std::fs::write(data.join("events").join(format!("{day}.jsonl")), events).unwrap();
+
+    let mut running = Stopped(plotkeeper(home.path()));
+    let url = address(&mut running.0);
+    let until = Instant::now() + Duration::from_secs(15);
+    while ask(&url, "sessions").as_array().is_none_or(Vec::is_empty) {
+        assert!(Instant::now() < until, "the session was not read");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let out = ruled_out("5e55");
+    assert!(out.status.success(), "{out:?}");
+    // The fake writer finds nothing to rule out.
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "1 call to the summaries writer\n0 notes stored\n"
+    );
+    let out = ruled_out("nope");
+    assert!(!out.status.success(), "{out:?}");
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(said.contains("no session's id starts with nope"), "{said}");
 }
 
 /// A running plotkeeper, stopped by Ctrl+C when the test ends, passed or failed.

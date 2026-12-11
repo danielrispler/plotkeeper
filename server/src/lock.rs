@@ -87,7 +87,12 @@ pub fn acquire(dir: &Path) -> io::Result<Instance> {
 
 /// The port the running file in `dir` names, `None` with no running file.
 pub fn running_port(dir: &Path) -> Option<u16> {
-    read_running(&dir.join(RUNNING)).map(|running| running.port)
+    running(dir).map(|running| running.port)
+}
+
+/// Where the plotkeeper of data folder `dir` serves, as its running file says; `None` with no running file.
+pub fn running(dir: &Path) -> Option<Running> {
+    read_running(&dir.join(RUNNING))
 }
 
 fn read_running(file: &Path) -> Option<Running> {

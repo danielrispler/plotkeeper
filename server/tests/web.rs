@@ -17,8 +17,8 @@ use studio_server::{
 };
 use studio_test_support::{git, repo_in};
 use studio_understanding::{
-    CardStore, Effects, FakeWriter, Pick, RiskNotes, Round, RoundOption, RoundQuestion,
-    RoundStatus, RuledOutNote, Tag,
+    CardStore, CardWriter, Effects, FakeWriter, MapParts, Pick, RiskNotes, Round, RoundOption,
+    RoundQuestion, RoundStatus, RuledOutNote, RuledOutRequest, SummarySetup, Tag,
 };
 
 const LOG: &str = include_str!("../../core/tests/fixtures/two-sessions.jsonl");
@@ -54,6 +54,15 @@ fn fixture() -> Fixture {
 
 /// A fixture over the event log `events` writes, given the fixture's folder.
 fn fixture_of(events: impl FnOnce(&std::path::Path) -> String) -> Fixture {
+    fixture_with(events, Arc::new(FakeWriter), Arc::new(NoEffects))
+}
+
+/// [`fixture_of`] with turn writing's `writer` and `effects`.
+fn fixture_with(
+    events: impl FnOnce(&std::path::Path) -> String,
+    writer: Arc<dyn CardWriter + Send + Sync>,
+    effects: Arc<dyn Effects>,
+) -> Fixture {
     isolated_home::set();
     let dir = tempfile::tempdir().unwrap();
     let log = dir.path().join("events");
@@ -62,14 +71,7 @@ fn fixture_of(events: impl FnOnce(&std::path::Path) -> String) -> Fixture {
     std::fs::write(log.join(format!("{day}.jsonl")), events(dir.path())).unwrap();
     let cards = Arc::new(Mutex::new(CardStore::open_beside(&log).unwrap()));
     let notes = Arc::new(Mutex::new(RiskNotes::open_beside(&log).unwrap()));
-    let app = App::open_with(
-        &log,
-        cards,
-        notes,
-        Arc::new(FakeWriter),
-        Arc::new(NoEffects),
-    )
-    .unwrap();
+    let app = App::open_with(&log, cards, notes, writer, effects).unwrap();
     let app = Arc::new(app);
     let mut follower = Follower::start_at(&app, &log, NOW);
     follower.pass();
@@ -902,4 +904,303 @@ fn a_parts_ruled_out_notes_are_read_dismissed_and_restored() {
         (unknown.status, unknown.body.trim()),
         (500, "\"No such note\"")
     );
+}
+
+/// The start of the ruled-out runs' sessions, an hour before `NOW`: 2026-10-30T07:00:00Z.
+const RUN_T: u64 = 1_793_343_600_000;
+
+/// `RUN_T` plus `ms`, under an hour, as a transcript line writes its time.
+fn iso(ms: u64) -> String {
+    format!(
+        "2026-10-30T07:{:02}:{:02}.{:03}Z",
+        ms / 60_000,
+        ms / 1000 % 60,
+        ms % 1000
+    )
+}
+
+/// A Claude Code hook event of session `session` in `cwd`, its transcript at `transcript`, received at `RUN_T + ms`, with `fields`.
+fn hook(
+    session: &str,
+    cwd: &std::path::Path,
+    transcript: &std::path::Path,
+    ms: u64,
+    fields: serde_json::Value,
+) -> String {
+    let mut event = serde_json::json!({
+        "session_id": session, "cwd": cwd, "transcript_path": transcript, "studio_received_ms": RUN_T + ms,
+    });
+    (event.as_object_mut().unwrap()).extend(fields.as_object().unwrap().clone());
+    event.to_string() + "\n"
+}
+
+/// A main-agent transcript line of `kind`, `user` or `assistant`, saying `text`, written at `RUN_T + ms`.
+fn said(kind: &str, text: &str, ms: u64) -> (u64, String) {
+    let content = if kind == "user" {
+        serde_json::json!(text)
+    } else {
+        serde_json::json!([{ "type": "text", "text": text }])
+    };
+    let line = serde_json::json!({
+        "type": kind, "isSidechain": false, "timestamp": iso(ms), "message": { "role": kind, "content": content },
+    });
+    (ms, line.to_string() + "\n")
+}
+
+/// A recorded Claude Code session `session` in `cwd` of `turns`, each its prompt, its reply and its start and end in ms after
+/// `RUN_T`: the hooks' events, returned, and its transcript, written to `transcript` with `more` lines, each prompt's line 12 ms
+/// before its hook, as Claude Code writes it. A prompt that is a subagent's `<agent-message>` is a hand-back, a meta line.
+fn recorded(
+    session: &str,
+    cwd: &std::path::Path,
+    transcript: &std::path::Path,
+    turns: &[(&str, &str, u64, u64)],
+    more: Vec<(u64, String)>,
+) -> String {
+    let mut events = hook(
+        session,
+        cwd,
+        transcript,
+        0,
+        serde_json::json!({"hook_event_name": "SessionStart", "source": "startup"}),
+    );
+    let mut lines = more;
+    for (i, (prompt, reply, start, end)) in turns.iter().enumerate() {
+        let id = format!("p{i}");
+        // The subagent a hand-back names started before it, so the hand-back wakes the session.
+        if let Some(agent) = prompt.strip_prefix("<agent-message from=\"") {
+            let agent = agent.split('"').next().unwrap();
+            events += &hook(
+                session,
+                cwd,
+                transcript,
+                start - 100,
+                serde_json::json!({"hook_event_name": "SubagentStart", "agent_id": agent, "agent_type": "general-purpose"}),
+            );
+        }
+        events += &hook(
+            session,
+            cwd,
+            transcript,
+            *start,
+            serde_json::json!({"hook_event_name": "UserPromptSubmit", "prompt_id": id, "prompt": prompt}),
+        );
+        events += &hook(
+            session,
+            cwd,
+            transcript,
+            *end,
+            serde_json::json!({
+                "hook_event_name": "Stop", "prompt_id": id, "last_assistant_message": reply, "stop_hook_active": false,
+            }),
+        );
+        let (ms, mut line) = said("user", prompt, start - 12);
+        if prompt.starts_with("<agent-message") {
+            let mut meta: serde_json::Value = serde_json::from_str(&line).unwrap();
+            meta["isMeta"] = true.into();
+            line = meta.to_string() + "\n";
+        }
+        lines.push((ms, line));
+        lines.push(said("assistant", reply, start + 1000));
+    }
+    lines.sort_by_key(|(ms, _)| *ms);
+    let text: String = lines.into_iter().map(|(_, line)| line).collect();
+    std::fs::write(transcript, text).unwrap();
+    events
+}
+
+/// A project with a map of one part, `alpha`, in a new folder `name` under `base`.
+fn mapped(base: &std::path::Path, name: &str) -> std::path::PathBuf {
+    let repo = repo_in(base, name);
+    let map = r#"{"version": 2, "parts": [{"id": "alpha", "name": "Alpha", "caption": "First", "purpose": "The first part.", "holds": [], "tier": "core", "paths": ["alpha/"]}], "actors": [], "links": [], "ignored": ["system-map.json"], "laws": []}"#;
+    std::fs::write(repo.join("system-map.json"), map).unwrap();
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-q", "-m", "Map"]);
+    repo
+}
+
+/// A writer whose ruled-out reply is one Agent said item on part `alpha` quoting the turn's first response; it keeps each call's
+/// request.
+#[derive(Default)]
+struct Distiller(Mutex<Vec<RuledOutRequest>>);
+
+impl CardWriter for Distiller {
+    fn ruled_out(&self, _: &SummarySetup, request: &RuledOutRequest) -> Result<String, String> {
+        self.0.lock().unwrap().push(request.clone());
+        let quote = &request.responses[0];
+        let item = serde_json::json!({
+            "text": format!("Ruled out: {quote}"), "tag": "agent", "quote": quote, "source": "agent", "parts": ["alpha"],
+        });
+        Ok(serde_json::json!({ "items": [item] }).to_string())
+    }
+}
+
+/// The server's effects that turn writing needs here: a session's project and its map's parts.
+struct MapEffects;
+
+impl Effects for MapEffects {
+    fn list(&self) {}
+    fn name(&self, _: &str, _: &str) {}
+    fn log(&self, _: String) {}
+    fn map_parts(&self, cwd: &str) -> Option<MapParts> {
+        studio_server::part_lines::map_parts(cwd)
+    }
+}
+
+/// The run commands' reply to session `session`: the status and body.
+fn run_command(f: &Fixture, command: &str, session: &str, redo: bool) -> (u16, String) {
+    let body = serde_json::json!({ "session": session, "redo": redo }).to_string();
+    let reply = post(f, command, &body);
+    (reply.status, reply.body.trim().to_string())
+}
+
+/// Spec #1134, "The CLI": a run over a recorded session distils its ended turns that pass the gate, oldest first, each read from
+/// the transcript's cut written in it, though a prompt's line is written a few ms before its hook; a cut in no turn is read by no
+/// call, and a second run makes none. A subagent's hand-back starts a cut, which the turn it woke reads as its hand-back. `redo` runs the session again from scratch, and a dismissed note stays dismissed and is not
+/// stored again.
+#[test]
+fn a_run_distils_a_sessions_ended_turns_once_each_paired_by_time() {
+    const SESSION: &str = "5e55a1a0-0000-4000-8000-000000000001";
+    let first = "Ruled out a hook sequence number, as processes share no counter; shall I go on?";
+    let third = "Ruled out a second state machine for agy; shall I add the tests too?";
+    let report = "Ruled out a shared helper: the two callers differ.";
+    let woken = "Read the report.";
+    let writer = Arc::new(Distiller::default());
+    let f = fixture_with(
+        |dir| {
+            let repo = mapped(dir, "project");
+            let orphan = vec![
+                said("user", "Are you there?", 7_000),
+                said("assistant", "An orphan reply in no turn.", 7_500),
+            ];
+            let turns = [
+                ("Plan the hook.", first, 1_000, 5_000),
+                // A short reply that asks nothing gets no summary, so no call.
+                ("Rename it.", "Done.", 10_000, 12_000),
+                ("Now the server.", third, 20_000, 25_000),
+                // A short reply, in a turn a hand-back woke.
+                (
+                    &*format!("<agent-message from=\"a1\">\n{report}\n</agent-message>"),
+                    woken,
+                    30_000,
+                    32_000,
+                ),
+            ];
+            let transcript = dir.join(format!("{SESSION}.jsonl"));
+            recorded(SESSION, &repo, &transcript, &turns, orphan)
+        },
+        writer.clone(),
+        Arc::new(MapEffects),
+    );
+    let calls = || writer.0.lock().unwrap().len();
+    let quotes = |notes: &str| {
+        let notes: Vec<RuledOutNote> = serde_json::from_str(notes).unwrap();
+        notes.into_iter().map(|n| n.quote).collect::<Vec<_>>()
+    };
+
+    // By a prefix of its id.
+    assert_eq!(
+        run_command(&f, "ruled_out_plan", "5e55a1a0", false),
+        (200, "3".into())
+    );
+    let (status, notes) = run_command(&f, "ruled_out_run", "5e55a1a0", false);
+    assert_eq!(status, 200, "{notes}");
+    assert_eq!(quotes(&notes), [first, third, woken]);
+    let read: Vec<(String, Option<String>)> = (writer.0.lock().unwrap().iter())
+        .flat_map(|r| {
+            r.responses
+                .iter()
+                .map(|text| (text.clone(), r.handback.clone()))
+        })
+        .collect();
+    let read_by_each = [
+        (first.into(), None),
+        (third.into(), None),
+        (woken.into(), Some(report.into())),
+    ];
+    assert_eq!(read, read_by_each, "the cut in no turn is read by no call");
+
+    assert_eq!(
+        run_command(&f, "ruled_out_plan", SESSION, false),
+        (200, "0".into())
+    );
+    assert_eq!(
+        run_command(&f, "ruled_out_run", SESSION, false),
+        (200, "[]".into())
+    );
+    assert_eq!(calls(), 3, "a second run makes no call");
+
+    let notes: Vec<RuledOutNote> = serde_json::from_str(&notes).unwrap();
+    let id = serde_json::json!({ "id": notes[0].id }).to_string();
+    assert_eq!(post(&f, "ruled_out_dismiss", &id).status, 200);
+    assert_eq!(
+        run_command(&f, "ruled_out_plan", SESSION, true),
+        (200, "3".into())
+    );
+    let (status, again) = run_command(&f, "ruled_out_run", SESSION, true);
+    assert_eq!(status, 200, "{again}");
+    assert_eq!(calls(), 6);
+    let not_again = "the dismissed note's quote is not stored again";
+    assert_eq!(quotes(&again), [third, woken], "{not_again}");
+    let stored: Vec<(String, bool)> = (f.app.cards().ruled_out()[SESSION].notes.iter())
+        .map(|n| (n.quote.clone(), n.dismissed_at.is_some()))
+        .collect();
+    let kept = [
+        (first.into(), true),
+        (third.into(), false),
+        (woken.into(), false),
+    ];
+    assert_eq!(stored, kept);
+}
+
+/// Spec #1134, "The CLI": each reason a run cannot start is its own message.
+#[test]
+fn a_run_says_why_it_cannot_start() {
+    let f = fixture_with(
+        |dir| {
+            let repo = mapped(dir, "project");
+            let turn = [("Plan it.", "Planned; go on?", 1_000, 2_000)];
+            let mut events = String::new();
+            for session in ["abc11111", "abc22222"] {
+                let transcript = dir.join(format!("{session}.jsonl"));
+                events += &recorded(session, &repo, &transcript, &turn, Vec::new());
+            }
+            let gone = dir.join("dead0000.jsonl");
+            events += &recorded("dead0000", &repo, &gone, &turn, Vec::new());
+            std::fs::remove_file(&gone).unwrap();
+            events += &hook(
+                "c0de0000",
+                &repo,
+                &dir.join("rollout.jsonl"),
+                1_000,
+                serde_json::json!({"hook_event_name": "UserPromptSubmit", "prompt": "Plan it.", "studio_agent": "codex"}),
+            );
+            events
+        },
+        Arc::new(FakeWriter),
+        Arc::new(MapEffects),
+    );
+    // A session the card store remembers, whose events were pruned.
+    (f.app.cards())
+        .update_ruled_out("01d00000", "/repo", |_| {})
+        .unwrap();
+    for (session, says) in [
+        ("zzz", "no session's id starts with zzz"),
+        ("abc", "abc starts the ids of 2 sessions"),
+        ("01d", "past the 30-day prune"),
+        ("c0de", "whose transcript plotkeeper does not read"),
+        ("dead", "transcript file is missing"),
+    ] {
+        let (status, why) = run_command(&f, "ruled_out_plan", session, false);
+        assert_eq!(status, 500, "{session}: {why}");
+        assert!(why.contains(says), "{session}: {why}");
+        assert_eq!(
+            run_command(&f, "ruled_out_run", session, false),
+            (status, why)
+        );
+    }
+    studio_server::set_summaries_on(&f.app, false);
+    let (status, why) = run_command(&f, "ruled_out_plan", "abc11111", false);
+    assert_eq!(status, 500);
+    assert!(why.contains("summaries are off"), "{why}");
 }

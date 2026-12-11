@@ -852,6 +852,11 @@ impl Session {
         self.seen
     }
 
+    /// Where its agent's transcript is, as its hooks last said; empty when none said.
+    pub fn transcript_path(&self) -> &str {
+        &self.transcript_file.path
+    }
+
     /// What its turns after the last one Daniel saw before he selected it did.
     pub fn since(&self) -> SinceSeen {
         self.since_looked
