@@ -9,7 +9,7 @@ use crate::{
     Source, Span, State, Step, Stopped, Transcript, Turn, agy,
     checks::{self, matched},
     claude,
-    event::{Event, Happened, Origin, Start, Tool, ToolKind},
+    event::{Event, Happened, Origin, Start, Tool, ToolKind, TranscriptFormat},
     output::{Call, is_bare_command},
     session::{Block, Cause, STALE_AFTER_MS, card_id, claimed},
     transcript, wants_summary,
@@ -976,8 +976,18 @@ impl Take<'_> {
             }
         }
         // A turn that changed code has its summary requested: written when it is wanted, and for its headline when it
-        // changed files.
-        if !self.replay && (wanted || card.is_some()) {
+        // changed files. A turn whose ruled-out notes may be due asks too, with no card and not wanted (spec #1134): one a
+        // subagent's hand-back woke, one that answered a decision, or one of Daniel's in planning after a turn that replied,
+        // whose round it may answer.
+        let read = session.capabilities.transcript_format != TranscriptFormat::Unread;
+        let replied = (session.turns.iter().rev().nth(1)).is_some_and(|t| !t.reply.is_empty());
+        let distils = read
+            && session.turns.last().is_some_and(|t| {
+                (t.wake_up && session.transcript.handback.is_some())
+                    || (!t.wake_up && replied && session.work.planning.is_some())
+                    || session.decisions.iter().any(|d| d.at >= t.started_at)
+            });
+        if !self.replay && (wanted || card.is_some() || distils) {
             ended.push(Output::Summary(session.summary_request(
                 card_id(&event.session_id, at),
                 reply,

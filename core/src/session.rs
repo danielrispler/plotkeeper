@@ -1391,7 +1391,9 @@ impl Session {
         }
         turn.ended = true;
         let daniels = self.prompts.iter().rfind(|p| p.sender.is_daniels());
+        let woken = self.turns.last().is_some_and(|t| t.wake_up);
         SummaryRequest {
+            handback: turn.handback.take().filter(|_| woken),
             session_id: self.agent.id.clone(),
             id,
             prompt: daniels.map(|p| p.text.clone()).unwrap_or_default(),

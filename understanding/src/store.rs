@@ -3,6 +3,7 @@
 //! them.
 
 use crate::risk::RiskView;
+use crate::ruled_out::SessionNotes;
 use crate::{
     Answered, Card, DesignLine, OpenItem, PartLine, Quiz, Round, RoundStatus, TurnSummary, answered,
 };
@@ -283,6 +284,9 @@ pub struct CardStore {
     rounds: BTreeMap<String, Vec<Round>>,
     /// Each session's behaviour lines, one per part, by its row's id, in `part-lines.json` beside the cards (spec #1019).
     part_lines: BTreeMap<String, Vec<PartLine>>,
+    /// Each session's ruled-out notes, with its project and the turns distilled, by its row's id, in `ruled-out.json` beside the cards
+    /// (spec #1134).
+    ruled_out: BTreeMap<String, SessionNotes>,
     /// The files that did not parse at open, by where they were moved aside (`read`), oldest first.
     moved: Vec<PathBuf>,
     /// Rises on every change, briefs included, so the shell sends the cards only when it moves.
@@ -360,6 +364,7 @@ impl CardStore {
             }
         }
         let part_lines = read(&beside("part-lines.json"), &mut broken)?;
+        let ruled_out = read(&beside("ruled-out.json"), &mut broken)?;
         let moved = broken
             .iter()
             .map(|path| move_aside(path))
@@ -370,6 +375,7 @@ impl CardStore {
             retests,
             rounds,
             part_lines,
+            ruled_out,
             cards,
             briefs,
             facts,
@@ -651,6 +657,44 @@ impl CardStore {
             &self.path.with_file_name("part-lines.json"),
             &self.part_lines,
         )
+    }
+
+    /// The ruled-out notes of every session, by its row's id (spec #1134).
+    pub fn ruled_out(&self) -> &BTreeMap<String, SessionNotes> {
+        &self.ruled_out
+    }
+
+    /// Applies `change` to session `session`'s ruled-out entry, made for `project` when it has none, and saves the notes; returns
+    /// what `change` returns.
+    pub fn update_ruled_out<T>(
+        &mut self,
+        session: &str,
+        project: &str,
+        change: impl FnOnce(&mut SessionNotes) -> T,
+    ) -> io::Result<T> {
+        let entry = self
+            .ruled_out
+            .entry(session.into())
+            .or_insert_with(|| SessionNotes {
+                project: project.into(),
+                ..SessionNotes::default()
+            });
+        let changed = change(entry);
+        self.revision += 1;
+        write(&self.path.with_file_name("ruled-out.json"), &self.ruled_out)?;
+        Ok(changed)
+    }
+
+    /// Dismisses ruled-out note `id` at `at`, or restores it with `None`, and saves the notes. Returns whether a note has that id.
+    pub fn dismiss_note(&mut self, id: &str, at: Option<u64>) -> io::Result<bool> {
+        let notes = self.ruled_out.values_mut().flat_map(|s| &mut s.notes);
+        let Some(note) = notes.into_iter().find(|n| n.id == id) else {
+            return Ok(false);
+        };
+        note.dismissed_at = at;
+        self.revision += 1;
+        write(&self.path.with_file_name("ruled-out.json"), &self.ruled_out)?;
+        Ok(true)
     }
 
     /// The live-only facts kept so far.

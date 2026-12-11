@@ -19,8 +19,8 @@ use std::{
 };
 use studio_core::{KeptTurnFiles, Output, State::NeedsYou, compute_turn_files};
 use studio_understanding::{
-    AGY_FIXTURE_VERSION, AgyVersions, Effects, Fingerprints, PartGroup, TurnPaths, Versions,
-    diff_turn, fingerprint_changes, found_files, millis,
+    AGY_FIXTURE_VERSION, AgyVersions, Effects, Fingerprints, MapParts, PartGroup, TurnPaths,
+    Versions, diff_turn, fingerprint_changes, found_files, millis,
 };
 
 /// What the read loop last sent, so it sends each again only when it changes.
@@ -203,6 +203,10 @@ impl Effects for ServerEffects {
 
     fn part_groups(&self, changed: &[TurnPaths]) -> Vec<PartGroup> {
         crate::part_lines::groups(changed, crate::part_lines::placed)
+    }
+
+    fn map_parts(&self, cwd: &str) -> Option<MapParts> {
+        crate::part_lines::map_parts(cwd)
     }
 
     fn round(&self, session_id: &str, turn: &str, questions: usize) {

@@ -139,6 +139,10 @@ pub struct SummaryRequest {
     /// written for its headline all the same (spec #1019).
     #[serde(default = "wanted")]
     pub wanted: bool,
+    /// The report of the subagent hand-back that woke the turn (`Transcript::handback`), which its ruled-out notes read as the
+    /// agent's text (spec #1134); `None` for any other turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handback: Option<String>,
 }
 
 fn wanted() -> bool {

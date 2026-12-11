@@ -1,0 +1,79 @@
+{
+  "sess-1": {
+    "project": "/repo",
+    "distilled": ["sess-1@1761743800000", "sess-1@1761743900000"],
+    "notes": [
+      {
+        "id": "sess-1@1761743800000#1",
+        "session": "sess-1",
+        "turn": "sess-1@1761743800000",
+        "at": 1761743800000,
+        "tag": "agent",
+        "text": "Ruled out a sequence number from the hook: separate processes share no counter.",
+        "quote": "Separate processes share no counter.",
+        "source": "agent",
+        "agent_quote": "Separate processes share no counter.",
+        "parts": ["core", "hook"],
+        "dismissed_at": 1761744000000
+      },
+      {
+        "id": "sess-1@1761743800000#2",
+        "session": "sess-1",
+        "turn": "sess-1@1761743900000",
+        "at": 1761743900000,
+        "tag": "you",
+        "text": "Ruled out a second state machine for agy: the turn rules would drift.",
+        "quote": "(b) a second state machine",
+        "source": "Q16",
+        "you": { "picked": "Shared events", "round": "Q16", "raw": "Q16: b" },
+        "agent_quote": "(b) a second state machine",
+        "parts": ["core"],
+        "was": "Ruled out a neutral event enum: too broad."
+      },
+      {
+        "id": "sess-1@1761743900000#1",
+        "session": "sess-1",
+        "turn": "sess-1@1761743900000",
+        "at": 1761743900000,
+        "tag": "you",
+        "text": "Ruled out a writer of their own: one switch turns both off.",
+        "quote": "Recommended: (a).",
+        "source": "Q7",
+        "you": { "agreed": "Q7" },
+        "agent_quote": "Recommended: (a).",
+        "parts": ["understanding"]
+      }
+    ]
+  },
+  "sess-2": {
+    "project": "/other",
+    "distilled": ["sess-2@1761745000000"],
+    "notes": [
+      {
+        "id": "sess-2@1761745000000#1",
+        "session": "sess-2",
+        "turn": "sess-2@1761745000000",
+        "at": 1761745000000,
+        "tag": "you",
+        "text": "Ruled out pointing agy's hooks at studio-hook directly.",
+        "quote": "Don't point agy's hooks at studio-hook.",
+        "source": "prompt",
+        "you": { "said": "Don't point agy's hooks at studio-hook." },
+        "parts": ["shell"]
+      },
+      {
+        "id": "sess-2@1761745000000#2",
+        "session": "sess-2",
+        "turn": "sess-2@1761745000000",
+        "at": 1761745000000,
+        "tag": "you",
+        "text": "Ruled out polling the log: too slow.",
+        "quote": "No polling.",
+        "source": "decision",
+        "you": { "sent_back": "No polling." },
+        "parts": ["shell"]
+      }
+    ]
+  },
+  "sess-3": { "project": "/repo" }
+}

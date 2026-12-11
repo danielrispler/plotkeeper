@@ -27,6 +27,10 @@ pub struct Transcript {
     pub steps_ago: usize,
     /// The agent's full texts in the turn, oldest first.
     pub responses: Vec<String>,
+    /// The report of the latest subagent hand-back since the turn's prompt: the body of its `<agent-message>` (spec #1134,
+    /// "Reading hand-backs"). Agent text, never Daniel's prompt; the responses do not hold it. Neither sent nor saved.
+    #[serde(skip)]
+    pub handback: Option<String>,
     /// Why the transcript cannot be read, `None` while it can.
     pub unavailable: Option<String>,
     /// How full the context is, from the agent's latest message (danielrispler/Falinks#461, decision 19); kept across
@@ -103,6 +107,14 @@ impl Transcript {
         let line: Value =
             serde_json::from_str(line).map_err(|e| format!("a line does not parse: {e}"))?;
         let kind = line["type"].as_str().unwrap_or_default();
+        // A subagent's hand-back is a meta line, which starts no turn here: its report is kept apart from the responses.
+        if kind == "user"
+            && line["isMeta"] == true
+            && line["isSidechain"] != true
+            && let Some(report) = line["message"]["content"].as_str().and_then(handback_of)
+        {
+            self.handback = Some(report.into());
+        }
         // A helper's lines are its own; meta lines (a skill's text, a command's caveat) are no prompt.
         if !matches!(kind, "user" | "assistant")
             || line["isSidechain"] == true
@@ -187,6 +199,14 @@ impl Transcript {
             ..Transcript::default()
         };
     }
+}
+
+/// The report inside a hand-back's `<agent-message from="…">`, trimmed; `None` when `text` holds no such element.
+fn handback_of(text: &str) -> Option<&str> {
+    let (_, opened) = text.split_once("<agent-message from=")?;
+    let (_, body) = opened.split_once('>')?;
+    let body = body.split_once("</agent-message>").map_or(body, |(b, _)| b);
+    Some(body.trim())
 }
 
 /// The first or else the last non-empty line of `text`, trimmed.

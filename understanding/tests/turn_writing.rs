@@ -27,8 +27,9 @@ use studio_core::{
 use studio_test_support::git;
 use studio_understanding::{
     AnswerSource, CardStore, CardWriter, Core, Effects, FakeWriter, Fingerprints, FormAnswers,
-    Pick, Round, RoundAnswer, RoundStatus, StoredSummary, SummarySetup, TurnSummary, TurnWriting,
-    Writer, answer_by_form, copy_reply, diff_turn, fingerprint_changes, found_files, worktree_root,
+    MapPart, MapParts, PartGroup, Pick, Round, RoundAnswer, RoundStatus, RuledOutNote,
+    RuledOutRequest, StoredSummary, SummarySetup, Tag, TurnPaths, TurnSummary, TurnWriting, Writer,
+    You, answer_by_form, copy_reply, diff_turn, fingerprint_changes, found_files, worktree_root,
 };
 
 /// What the callback and the writer were told, in order, as short lines.
@@ -45,6 +46,10 @@ struct Recorded {
     round: Arc<Mutex<Option<Result<String, String>>>>,
     /// What the page does while the round writer runs, once.
     meanwhile: Meanwhile,
+    /// What the ruled-out writer replies; `None`: the fake writer's.
+    ruled_out: Arc<Mutex<Option<String>>>,
+    /// The ruled-out calls' requests, in order.
+    distilled: Arc<Mutex<Vec<RuledOutRequest>>>,
 }
 
 /// A step taken once, while the round writer runs.
@@ -104,6 +109,12 @@ impl CardWriter for Recorded {
             None => FakeWriter.round(setup, request),
         }
     }
+
+    fn ruled_out(&self, setup: &SummarySetup, request: &RuledOutRequest) -> Result<String, String> {
+        self.distilled.lock().unwrap().push(request.clone());
+        let scripted = self.ruled_out.lock().unwrap().clone();
+        scripted.map_or_else(|| FakeWriter.ruled_out(setup, request), Ok)
+    }
 }
 
 /// The shell's effects, recorded with the number of cards in the store when each was told.
@@ -135,6 +146,30 @@ impl Effects for Recorder {
         let line = format!("round of {session_id} at {turn}: {questions} questions");
         self.events.lock().unwrap().push(line);
     }
+
+    /// Every changed path is on the part `shell`.
+    fn part_groups(&self, changed: &[TurnPaths]) -> Vec<PartGroup> {
+        let paths = changed.iter().flat_map(|t| t.paths.clone()).collect();
+        let turns = changed.iter().map(|t| t.turn).collect();
+        vec![PartGroup {
+            part: "shell".into(),
+            paths,
+            turns,
+        }]
+    }
+
+    /// Every folder's project is `proj`, whose map has the parts `core`, `window` and `shell`.
+    fn map_parts(&self, _cwd: &str) -> Option<MapParts> {
+        let part = |id: &str| MapPart {
+            id: id.into(),
+            name: id.to_uppercase(),
+            caption: format!("The {id}"),
+        };
+        Some(MapParts {
+            project: "proj".into(),
+            parts: vec![part("core"), part("window"), part("shell")],
+        })
+    }
 }
 
 /// The Unix time now, in milliseconds.
@@ -165,6 +200,10 @@ struct Day {
     why: Arc<AtomicBool>,
     round: Arc<Mutex<Option<Result<String, String>>>>,
     meanwhile: Meanwhile,
+    ruled_out: Arc<Mutex<Option<String>>>,
+    distilled: Arc<Mutex<Vec<RuledOutRequest>>>,
+    /// The session's transcript, which the events name when set.
+    transcript: Option<PathBuf>,
     writing: TurnWriting,
     /// The lines taken so far, the event log a restart replays.
     lines: Vec<String>,
@@ -202,7 +241,10 @@ impl Day {
         let why = Arc::new(AtomicBool::new(false));
         let round = Arc::<Mutex<_>>::default();
         let meanwhile = Meanwhile::default();
+        let (ruled_out, distilled) = (Arc::<Mutex<_>>::default(), Arc::<Mutex<_>>::default());
         let writer = wrap(Recorded {
+            ruled_out: Arc::clone(&ruled_out),
+            distilled: Arc::clone(&distilled),
             events: events.clone(),
             failing: failing.clone(),
             summaries: Arc::clone(&summaries),
@@ -226,6 +268,9 @@ impl Day {
             why,
             round,
             meanwhile,
+            ruled_out,
+            distilled,
+            transcript: None,
             writing,
             lines: Vec::new(),
             agent: None,
@@ -244,6 +289,9 @@ impl Day {
             .as_object_mut()
             .unwrap()
             .extend(fields.as_object().unwrap().clone());
+        if let Some(path) = &self.transcript {
+            event["transcript_path"] = json!(path);
+        }
         if let Some(agent) = self.agent {
             event["studio_agent"] = json!(agent);
             // Codex names a turn by its `turn_id`.
@@ -466,6 +514,11 @@ fn a_summary_set_to_write_on_open_waits_and_opening_the_turn_writes_it_once() {
     let id = on_open(&mut day);
     assert_eq!(day.summary(&id), None, "the turn waits");
     assert_eq!(day.summaries.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        day.ruled_out_calls(),
+        0,
+        "its ruled-out notes wait for the summary (spec #1134)"
+    );
 
     let written = day
         .writing
@@ -477,9 +530,18 @@ fn a_summary_set_to_write_on_open_waits_and_opening_the_turn_writes_it_once() {
     // The design follows the summary, which was written on open.
     assert!(day.events().contains(&"summary written".to_string()));
 
+    day.writing.run_queued();
+    assert_eq!(
+        day.ruled_out_calls(),
+        1,
+        "the ruled-out notes follow the summary"
+    );
+
     // A second opening of the same turn writes nothing.
     assert_eq!(day.writing.opened(&id).unwrap(), Some(written));
+    day.writing.run_queued();
     assert_eq!(day.summaries.load(Ordering::SeqCst), 1);
+    assert_eq!(day.ruled_out_calls(), 1);
     assert_eq!(day.writing.opened("s1@1"), Ok(None));
 }
 
@@ -593,6 +655,8 @@ fn on_an_empty_core() -> (Arc<TurnWriting>, tempfile::TempDir) {
         why: Arc::default(),
         round: Arc::default(),
         meanwhile: Arc::default(),
+        ruled_out: Arc::default(),
+        distilled: Arc::default(),
     });
     let core: Core = Arc::new(Mutex::new(Studio::default()));
     let writing = TurnWriting::stepped(core, store, writer, recorder);
@@ -664,6 +728,8 @@ fn the_threaded_module_writes_the_goal_on_its_sessions_queue_and_its_queue_ends(
             why: Arc::default(),
             round: Arc::default(),
             meanwhile: Arc::default(),
+            ruled_out: Arc::default(),
+            distilled: Arc::default(),
         }),
         day.recorder.clone(),
     );
@@ -702,6 +768,8 @@ fn a_turn_opened_in_an_ended_session_gets_its_summary_and_design_and_its_queue_e
             why: Arc::new(AtomicBool::new(true)),
             round: Arc::default(),
             meanwhile: Arc::default(),
+            ruled_out: Arc::default(),
+            distilled: Arc::default(),
         }),
         day.recorder.clone(),
     );
@@ -2641,4 +2709,495 @@ fn a_copy_or_send_while_the_wake_up_turns_round_is_written_is_kept() {
         assert_eq!(newest.copied.as_deref(), reply, "{case}");
         assert_eq!(newest.copied_form, form, "{case}");
     }
+}
+
+/// A wanted reply that rules a path out, in the agent's words.
+fn reasoned() -> String {
+    format!(
+        "We could add a sequence number from the hook. Separate processes share no counter, so that is out.\n\n{}",
+        "word ".repeat(150)
+    )
+}
+
+/// Daniel's prompt that rules a path out in his own words.
+const RULING: &str = "Explain the build. Don't point agy's hooks at studio-hook directly.";
+
+/// An item of the ruled-out writer's reply.
+fn item(tag: &str, source: &str, quote: &str, parts: &[&str]) -> Value {
+    json!({"text": "Ruled out a path: a reason.", "tag": tag, "quote": quote, "source": source,
+        "parts": parts, "replaces": null})
+}
+
+impl Day {
+    /// The ruled-out writer replies with `items` from now on.
+    fn ruling(&self, items: Value) {
+        *self.ruled_out.lock().unwrap() = Some(json!({ "items": items }).to_string());
+    }
+
+    /// The session's stored ruled-out notes.
+    fn notes(&self) -> Vec<RuledOutNote> {
+        let store = self.store.lock().unwrap();
+        (store.ruled_out().get("s1")).map_or_else(Vec::new, |s| s.notes.clone())
+    }
+
+    /// The id of the session's latest turn.
+    fn last_turn(&self) -> String {
+        let turns = self
+            .core
+            .lock()
+            .unwrap()
+            .session("s1")
+            .unwrap()
+            .turns
+            .clone();
+        turns.last().and_then(|t| t.id.clone()).unwrap()
+    }
+
+    /// How many ruled-out calls were made.
+    fn ruled_out_calls(&self) -> usize {
+        self.distilled.lock().unwrap().len()
+    }
+}
+
+/// A case of `a_turns_ruled_out_items_are_stored_only_when_code_checks_pass`.
+struct RulingCase {
+    case: &'static str,
+    item: Value,
+    /// The files the turn wrote.
+    files: &'static [&'static str],
+    /// The note stored; `None`: the item is dropped.
+    stored: Option<Stored>,
+}
+
+/// A stored note as a case gives it: its tag, parts, Daniel's side and the agent's quote.
+type Stored = (Tag, Vec<&'static str>, Option<You>, Option<&'static str>);
+
+/// The cases of `a_turns_ruled_out_items_are_stored_only_when_code_checks_pass`.
+fn ruling_cases() -> Vec<RulingCase> {
+    let agent_quote = "Separate processes share no counter, so that is out.";
+    let daniels = "Don't point agy's hooks at studio-hook directly.";
+    let said = || {
+        Some(You::Said {
+            said: daniels.into(),
+        })
+    };
+    vec![
+        RulingCase {
+            case: "the agent's own words",
+            item: item("agent", "agent", agent_quote, &["core"]),
+            files: &[],
+            stored: Some((Tag::Agent, vec!["core"], None, Some(agent_quote))),
+        },
+        RulingCase {
+            case: "Daniel's prompt",
+            item: item("you", "prompt", daniels, &["window"]),
+            files: &[],
+            stored: Some((Tag::You, vec!["window"], said(), None)),
+        },
+        RulingCase {
+            case: "a quote that is not in the agent's text",
+            item: item(
+                "agent",
+                "agent",
+                "Separate processes share a counter.",
+                &["core"],
+            ),
+            files: &[],
+            stored: None,
+        },
+        RulingCase {
+            case: "Daniel's words quoted as the agent's",
+            item: item("agent", "agent", daniels, &["core"]),
+            files: &[],
+            stored: None,
+        },
+        RulingCase {
+            case: "the agent's words tagged as Daniel's",
+            item: item("you", "agent", agent_quote, &["core"]),
+            files: &[],
+            stored: None,
+        },
+        RulingCase {
+            case: "Daniel's prompt tagged as the agent's",
+            item: item("agent", "prompt", daniels, &["core"]),
+            files: &[],
+            stored: None,
+        },
+        RulingCase {
+            case: "parts all off the map, and no changed part",
+            item: item("agent", "agent", agent_quote, &["nowhere"]),
+            files: &[],
+            stored: None,
+        },
+        RulingCase {
+            case: "parts all off the map, falling back to the changed part",
+            item: item("agent", "agent", agent_quote, &["nowhere"]),
+            files: &["a.rs"],
+            stored: Some((Tag::Agent, vec!["shell"], None, Some(agent_quote))),
+        },
+        RulingCase {
+            case: "at most two parts, the writer's first, off-map and repeated ids left out",
+            item: item(
+                "agent",
+                "agent",
+                agent_quote,
+                &["nowhere", "window", "window", "core", "shell"],
+            ),
+            files: &["a.rs"],
+            stored: Some((Tag::Agent, vec!["window", "core"], None, Some(agent_quote))),
+        },
+    ]
+}
+
+/// Spec #1134, "The call's output and the checks code makes": a turn that passes the gate stores the writer's items as notes with
+/// their parts, tag, quote and turn id, and drops an item whose quote is not in the text its source names, whose tag does not
+/// match its source, or whose parts are all off the map with no changed part to fall back to.
+#[test]
+fn a_turns_ruled_out_items_are_stored_only_when_code_checks_pass() {
+    for row in ruling_cases() {
+        let case = row.case;
+        let mut day = Day::new();
+        day.ruling(json!([row.item]));
+        let outputs = day.turn_with_files(RULING, &[], row.files, &reasoned());
+        day.pass(outputs);
+
+        assert_eq!(day.ruled_out_calls(), 1, "{case}");
+        let notes = day.notes();
+        let got: Vec<_> = (notes.iter())
+            .map(|n| {
+                let parts: Vec<&str> = n.parts.iter().map(String::as_str).collect();
+                (n.tag, parts, n.you.clone(), n.agent_quote.as_deref())
+            })
+            .collect();
+        let want: Vec<_> = row.stored.clone().into_iter().collect();
+        assert_eq!(got, want, "{case}");
+        if let Some(note) = notes.first() {
+            assert_eq!(note.turn, day.last_turn(), "{case}");
+            assert_eq!(note.session, "s1", "{case}");
+            assert!(
+                !note.quote.is_empty() && note.text == "Ruled out a path: a reason.",
+                "{case}"
+            );
+        }
+        let entry = day.store.lock().unwrap().ruled_out()["s1"].clone();
+        assert_eq!(
+            (entry.project.as_str(), &entry.distilled),
+            ("proj", &vec![day.last_turn()]),
+            "{case}"
+        );
+    }
+}
+
+/// Spec #1134, check 3: a round's pick is Daniel's side of its note, from the stored answer, whatever words the writer gives; a
+/// skipped question gives no You said note. The round goes with the turn whose prompt answered it.
+#[test]
+fn a_round_picks_note_takes_daniels_side_from_the_stored_answer() {
+    let mut day = Day::new();
+    let round = day.mixed();
+    copy_reply(
+        &mut day.store.lock().unwrap(),
+        "s1",
+        &round.turn,
+        &mixed_form(),
+    )
+    .unwrap();
+    let claimed = json!({"said": "Keep everything in memory, I said so."});
+    let mut picked = item("you", "Q6", "(a) in the store, per session", &["core"]);
+    picked["you"] = claimed;
+    day.ruling(json!([
+        picked,
+        item("you", "Q7", "Which writer extracts them?", &["core"]),
+        item("you", "Q8", "Should a reply be typed or pasted?", &["core"]),
+        item("you", "4", "Yes, last.", &["window"]),
+    ]));
+    let outputs = day.turn_with_files(MIXED_REPLY, &[], &[], "Noted.");
+    day.pass(outputs);
+
+    assert_eq!(day.ruled_out_calls(), 1, "the answering turn is distilled");
+    let asked = &day.distilled.lock().unwrap()[0];
+    assert_eq!(asked.round.as_ref().map(|r| &r.turn), Some(&round.turn));
+    let sides: Vec<_> = (day.notes().into_iter())
+        .map(|n| (n.source, n.you, n.agent_quote))
+        .collect();
+    let own = "Keep \"rounds.json\", it's 'fine'.\nNo second file.";
+    assert_eq!(
+        sides,
+        [
+            (
+                "Q6".to_string(),
+                Some(You::Picked {
+                    picked: "Memory".into(),
+                    round: "Q6".into(),
+                    raw: None
+                }),
+                Some("(a) in the store, per session".to_string())
+            ),
+            (
+                "Q7".into(),
+                Some(You::Said { said: own.into() }),
+                Some("Which writer extracts them?".into())
+            ),
+            (
+                "4".into(),
+                Some(You::Agreed {
+                    agreed: "4".into(),
+                    raw: None
+                }),
+                Some("Yes, last.".into())
+            ),
+        ]
+    );
+}
+
+/// Spec #1134, checks 5 and 6: `replaces` rewrites the stored note in place (same id, its old text as `was`, a dismissal
+/// cleared), an unknown id stores a new note, and a quote the session already has is skipped, a dismissed note's too.
+#[test]
+fn a_flip_rewrites_its_note_in_place_and_a_repeated_quote_is_skipped() {
+    let first = "Separate processes share no counter, so that is out.";
+    let second = "A shared file would lock the hooks.";
+    let mut day = Day::new();
+    day.ruling(json!([
+        item("agent", "agent", first, &["core"]),
+        item("agent", "agent", second, &["window"]),
+    ]));
+    let outputs = day.turn_with_files(RULING, &[], &[], &format!("{} {second}", reasoned()));
+    day.pass(outputs);
+    let [flipped, kept] = <[RuledOutNote; 2]>::try_from(day.notes()).unwrap();
+    day.store
+        .lock()
+        .unwrap()
+        .dismiss_note(&flipped.id, Some(5))
+        .unwrap();
+    day.store
+        .lock()
+        .unwrap()
+        .dismiss_note(&kept.id, Some(6))
+        .unwrap();
+
+    let (now, other) = (
+        "We use a sequence number after all.",
+        "Polling the log is too slow.",
+    );
+    let mut flip = item("agent", "agent", now, &["core"]);
+    flip["text"] = json!("Ruled out going without a sequence number: order is lost.");
+    flip["replaces"] = json!(flipped.id);
+    let mut unknown = item("agent", "agent", other, &["shell"]);
+    unknown["replaces"] = json!("s1@0#9");
+    day.ruling(json!([
+        item("agent", "agent", second, &["core"]),
+        flip,
+        unknown
+    ]));
+    let reply = format!("{now} {other} {second} {}", "word ".repeat(150));
+    let outputs = day.turn_with_files("Go on.", &[], &[], &reply);
+    day.pass(outputs);
+
+    let notes = day.notes();
+    assert_eq!(notes.len(), 3, "{notes:#?}");
+    assert_eq!(notes[0].id, flipped.id);
+    assert_eq!(
+        notes[0].text,
+        "Ruled out going without a sequence number: order is lost."
+    );
+    assert_eq!(notes[0].quote, now);
+    assert_eq!(notes[0].was.as_deref(), Some("Ruled out a path: a reason."));
+    assert_eq!(notes[0].dismissed_at, None);
+    assert_eq!(notes[0].turn, day.last_turn());
+    assert_eq!(
+        notes[1],
+        RuledOutNote {
+            dismissed_at: Some(6),
+            ..kept
+        },
+        "the repeated quote left it as it was"
+    );
+    assert_eq!(
+        (notes[2].quote.as_str(), notes[2].was.as_deref()),
+        (other, None)
+    );
+    assert_ne!(notes[2].id, flipped.id);
+}
+
+/// A worker's report, handed back to the session that delegated to it.
+const REPORT: &str = "[Subagent hand-back] The report follows:\n  Ruled out a shared helper: the two callers differ.";
+
+/// A transcript line as Claude Code writes it: a `kind` line with `content`, meta when `meta`.
+fn transcript_line(kind: &str, content: Value, meta: bool) -> String {
+    json!({"type": kind, "isSidechain": false, "isMeta": meta, "message": {"role": kind, "content": content}})
+        .to_string()
+        + "\n"
+}
+
+/// Daniel's prompt, a worker spawned, its hand-back in the transcript and the turn it woke, which replies briefly.
+fn woken_by_a_hand_back(day: &mut Day) {
+    let path = day.data.join("transcript.jsonl");
+    let text = |t: &str| json!([{ "type": "text", "text": t }]);
+    let message = format!(
+        "Another Claude session sent a message:\n<agent-message from=\"w1\">\n{REPORT}\n</agent-message>"
+    );
+    let lines = [
+        transcript_line("user", json!("Implement #378"), false),
+        transcript_line("assistant", text("Spawning a worker."), false),
+        transcript_line("user", json!(message), true),
+        transcript_line("assistant", text("Read it."), false),
+    ];
+    fs::write(&path, lines.concat()).unwrap();
+    day.transcript = Some(path);
+    let mut spawn = spawn_child("w1", "Implement #378", false);
+    spawn["prompt_id"] = json!("p1");
+    day.take(
+        "UserPromptSubmit",
+        json!({ "prompt": "Implement #378", "prompt_id": "p1" }),
+    );
+    day.take("PostToolUse", spawn);
+    day.take(
+        "Stop",
+        json!({ "last_assistant_message": "Spawning a worker.", "prompt_id": "p1" }),
+    );
+    day.take(
+        "UserPromptSubmit",
+        json!({ "prompt": message, "prompt_id": "p2" }),
+    );
+    let read =
+        json!({"tool_name": "Read", "tool_input": {}, "tool_use_id": "r1", "prompt_id": "p2"});
+    day.take("PreToolUse", read);
+    day.core.lock().unwrap().follow_transcripts(|_| {});
+    day.take(
+        "Stop",
+        json!({ "last_assistant_message": "Read it.", "prompt_id": "p2" }),
+    );
+}
+
+/// A plan Daniel sent back from the card during a turn that replies briefly.
+fn plan_sent_back(day: &mut Day) {
+    let id = json!("p1");
+    let plan = json!({"tool_name": "ExitPlanMode", "tool_input": {"plan": "# Add a second state machine for agy"},
+        "prompt_id": id});
+    day.take(
+        "UserPromptSubmit",
+        json!({ "prompt": "Plan the agy support", "prompt_id": id }),
+    );
+    let mut pre = plan.clone();
+    pre["tool_use_id"] = json!("toolu_plan");
+    day.take("PreToolUse", pre);
+    day.take("PermissionRequest", plan.clone());
+    let mut answer = plan;
+    answer["studio_asked_by"] = json!("PermissionRequest");
+    answer["studio_answer"] = json!({"decision": "deny", "message": SENT_BACK});
+    day.take("StudioAnswer", answer);
+    day.take(
+        "Stop",
+        json!({ "last_assistant_message": "Revising.", "prompt_id": id }),
+    );
+}
+
+/// What Daniel wrote when he sent the plan back.
+const SENT_BACK: &str = "No second state machine: the turn rules would drift.";
+
+/// A case of `the_ruled_out_call_runs_only_on_turns_its_gate_passes`.
+struct GateCase {
+    case: &'static str,
+    run: fn(&mut Day),
+    /// The call's input, or `None` when no call runs.
+    asked: Option<fn(&RuledOutRequest)>,
+}
+
+/// Spec #1134, "When the call runs": with summaries on, a turn that gets a summary, a turn a subagent's hand-back woke (its report
+/// in the call's input, read as the agent's, with no prompt of Daniel's) and a turn that answered a decision (in the input) make
+/// the call; summaries off make none, even for a wanted reply, and so does a short turn that changed nothing, or an agent whose
+/// transcript is not read.
+#[test]
+fn the_ruled_out_call_runs_only_on_turns_its_gate_passes() {
+    let rows = [
+        GateCase {
+            case: "a wanted reply",
+            run: explain,
+            asked: Some(|asked| assert_eq!(asked.prompt.as_deref(), Some("Explain the build"))),
+        },
+        GateCase {
+            case: "summaries off, a wanted reply",
+            run: |day| {
+                day.writing.summaries_on(false);
+                explain(day);
+            },
+            asked: None,
+        },
+        GateCase {
+            case: "a short reply that changed nothing",
+            run: |day| {
+                let outputs = day.turn_with_files("Hi", &[], &[], "Hello.");
+                day.pass(outputs);
+            },
+            asked: None,
+        },
+        GateCase {
+            case: "a Codex session's wanted reply",
+            run: |day| {
+                day.agent = Some("codex");
+                explain(day);
+            },
+            asked: None,
+        },
+        GateCase {
+            case: "a turn a hand-back woke",
+            run: woken_by_a_hand_back,
+            asked: Some(|asked| {
+                assert_eq!(asked.handback.as_deref(), Some(REPORT));
+                assert_eq!(
+                    asked.prompt, None,
+                    "a wake-up's turn has no prompt of Daniel's"
+                );
+            }),
+        },
+        GateCase {
+            case: "a turn that answered a decision",
+            run: plan_sent_back,
+            asked: Some(|asked| {
+                let messages: Vec<_> = asked
+                    .decisions
+                    .iter()
+                    .map(|d| d.message.as_deref())
+                    .collect();
+                assert_eq!(messages, [Some(SENT_BACK)]);
+            }),
+        },
+    ];
+    for row in rows {
+        let case = row.case;
+        let mut day = Day::new();
+        (row.run)(&mut day);
+        let distilled = day.distilled.lock().unwrap().clone();
+        assert_eq!(distilled.len(), usize::from(row.asked.is_some()), "{case}");
+        if let (Some(check), [asked]) = (row.asked, distilled.as_slice()) {
+            check(asked);
+        }
+    }
+}
+
+/// Daniel asks to have the build explained, and the reply is long.
+fn explain(day: &mut Day) {
+    let outputs = day.turn_with_files("Explain the build", &[], &[], &long_reply());
+    day.pass(outputs);
+}
+
+/// Spec #1134, "The CLI": a turn already distilled is not due again, so a run over its session makes no second call.
+#[test]
+fn a_turn_already_distilled_is_not_due_again() {
+    let mut day = Day::new();
+    let outputs = day.turn_with_files("Explain the build", &[], &[], &long_reply());
+    let request = outputs.iter().find_map(|o| match o {
+        Output::Summary(request) => Some(request.clone()),
+        _ => None,
+    });
+    let mut request = request.expect("a summary request");
+    assert!(
+        day.writing.ruled_out_due(&mut request.clone()),
+        "due before its turn's end is written"
+    );
+    day.pass(outputs);
+    assert_eq!(day.ruled_out_calls(), 1);
+
+    assert!(!day.writing.ruled_out_due(&mut request));
+    assert_eq!(day.writing.distil(request), None);
+    assert_eq!(day.ruled_out_calls(), 1);
 }

@@ -86,6 +86,7 @@ fn summaries(checks: &Studio) -> [StoredSummary; 2] {
             external: 0,
         },
         wanted: true,
+        handback: None,
     };
     let kinds = [
         LineKind::Why,

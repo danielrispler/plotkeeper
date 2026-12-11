@@ -31,6 +31,7 @@ pub mod pr_brief_check;
 pub mod pre_flight;
 mod risk;
 mod rounds;
+mod ruled_out;
 mod store;
 mod summary;
 mod turn_trees;
@@ -50,6 +51,7 @@ pub use rounds::{
     AnswerSource, FormAnswers, Pick, Round, RoundAnswer, RoundOption, RoundQuestion, RoundStatus,
     answer_by_form, copy_reply, write_round,
 };
+pub use ruled_out::{MapPart, MapParts, RuledOutNote, RuledOutRequest, SessionNotes, Tag, You};
 pub use store::{
     Arm, Brief, CardStore, CheckResult, Guess, Level, QuizTap, Rating, Reason, Retest, Row,
     SessionCards, StoredCard, StoredSummary, Surface, Tap, millis,
@@ -208,6 +210,16 @@ pub trait CardWriter {
         &self,
         _setup: &SummarySetup,
         _request: &PartLinesRequest,
+    ) -> Result<String, String> {
+        Err("this writer writes no summaries".into())
+    }
+
+    /// The writer's reply with the ruled-out notes of `request`'s turn, at `setup`'s model and effort (spec #1134), or one line when it
+    /// gave none. A writer that writes no summaries says so.
+    fn ruled_out(
+        &self,
+        _setup: &SummarySetup,
+        _request: &RuledOutRequest,
     ) -> Result<String, String> {
         Err("this writer writes no summaries".into())
     }
@@ -464,6 +476,10 @@ impl CardWriter for FakeWriter {
             .map(|group| serde_json::json!({ "part": group.part, "line": line }))
             .collect();
         Ok(serde_json::json!({ "lines": lines }).to_string())
+    }
+
+    fn ruled_out(&self, _: &SummarySetup, _: &RuledOutRequest) -> Result<String, String> {
+        Ok(serde_json::json!({ "items": [] }).to_string())
     }
 
     fn summarize_agent(&self, _: &SummarySetup, prompt: &str, _: &str) -> Result<String, String> {
@@ -1229,6 +1245,10 @@ impl CardWriter for ClaudeWriter {
         request: &PartLinesRequest,
     ) -> Result<String, String> {
         self.text(self.part_lines_request(setup, request))
+    }
+
+    fn ruled_out(&self, setup: &SummarySetup, request: &RuledOutRequest) -> Result<String, String> {
+        self.text(self.ruled_out_request(setup, request))
     }
 
     fn risk(&self, command: &str, folder: &str) -> Result<Risk, String> {
