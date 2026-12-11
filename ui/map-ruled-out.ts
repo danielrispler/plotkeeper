@@ -50,8 +50,10 @@ export function ruledCopy(part: string, notes: RuledOutNote[]): string {
 
 // What each part's last read said, so a sheet drawn again shows its rows at once while the read comes back.
 const seen = new Map<string, RuledOutNote[]>();
-// A body's rows opened and whether its dismissed ones show, kept across its own redraws.
-const kept = new WeakMap<HTMLElement, { open: Set<string>; dismissed: boolean }>();
+// Each part's rows opened, by note id, and whether its dismissed ones show: by project and part, as the map draws a new sheet each time.
+const kept = new Map<string, { open: Set<string>; dismissed: boolean }>();
+// Each part's sheet drawn last: a read that comes back after the map drew it again fills that one, not the sheet it replaced.
+const drawers = new Map<string, (notes: RuledOutNote[]) => void>();
 
 const quote = (who: string, words: string, className: string): HTMLElement => {
   const block = text("blockquote", "", `sheet-ruled-quote ${className}`);
@@ -68,8 +70,8 @@ export function fillRuled(fold: HTMLElement, project: string, part: string, name
   const value = fold.querySelector<HTMLElement>(".sheet-fold-value");
   if (!box || !value || !live) return;
   const key = `${project}\0${part}`;
-  const state = kept.get(box) ?? { open: new Set<string>(), dismissed: false };
-  kept.set(box, state);
+  const state = kept.get(key) ?? { open: new Set<string>(), dismissed: false };
+  kept.set(key, state);
   const draw = (notes: RuledOutNote[]) => {
     const now = notes.filter((note) => note.dismissed_at === undefined);
     const gone = notes.filter((note) => note.dismissed_at !== undefined);
@@ -92,12 +94,13 @@ export function fillRuled(fold: HTMLElement, project: string, part: string, name
     }
     box.replaceChildren(list, ...(foot.childNodes.length ? [foot] : []));
   };
+  drawers.set(key, draw);
   const load = () =>
     invoke("ruled_out", { project, part })
       .then((found) => {
         const notes = Array.isArray(found) ? found : [];
         seen.set(key, notes);
-        draw(notes);
+        drawers.get(key)?.(notes);
       })
       .catch(failure("ruled_out"));
   // A dismissal or a restore is saved at once; the read after it is the truth, and what another part's sheet reads later.
@@ -115,7 +118,8 @@ function row(note: RuledOutNote, state: { open: Set<string> }, act: (command: "r
     if (!state.open.delete(note.id)) state.open.add(note.id);
     show();
   });
-  hint(line, "Show or hide what was said, and its actions");
+  const date = new Date(note.at).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+  hint(line, `Ruled out on ${date}\nShow or hide what was said, and its actions`);
   const meta = text("span", "", "sheet-ruled-meta");
   meta.append(text("span", whoOf(note), note.tag === "agent" ? "sheet-ruled-who agent" : "sheet-ruled-who"), ` · ${ruledAge(note.at)}`);
   line.append(text("span", note.text, "sheet-ruled-text"), meta);

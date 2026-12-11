@@ -275,11 +275,8 @@ fn ruled_out(home: &std::path::Path, session: &str, redo: bool) -> ExitCode {
         Err(why) => return fail(why),
     };
     for note in &notes {
-        let tag = match note.tag {
-            studio_understanding::Tag::You => "You said",
-            studio_understanding::Tag::Agent => "Agent said",
-        };
-        println!("{tag} · {} · {}", note.parts.join(", "), note.text);
+        let who = note.who();
+        println!("{who} · {} · {}", note.parts.join(", "), note.text);
     }
     println!("{} note{} stored", notes.len(), plural(notes.len()));
     ExitCode::SUCCESS

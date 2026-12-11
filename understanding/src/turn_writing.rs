@@ -325,10 +325,12 @@ impl TurnWriting {
 
     /// Whether turn `request` gets its ruled-out notes distilled now (spec #1134, "When the call runs"), its facts filled in: summaries
     /// are on, its agent's transcript is read, it was not distilled yet, and it gets a summary, answered a round or a decision, or a
-    /// subagent's hand-back woke it.
-    pub fn ruled_out_due(&self, request: &mut SummaryRequest) -> bool {
+    /// subagent's hand-back woke it. With `again`, a turn distilled already counts as not distilled, for a run from scratch.
+    pub fn ruled_out_due(&self, request: &mut SummaryRequest, again: bool) -> bool {
         let summarised = self.state.settle(request);
-        self.state.ruled_out_input(request, summarised).is_some()
+        self.state
+            .ruled_out_input(request, summarised, again)
+            .is_some()
     }
 
     /// Distils turn `request`'s ruled-out notes on this thread, when it is due (`ruled_out_due`): one writer call, its items checked
@@ -436,6 +438,7 @@ impl State {
         &self,
         request: &SummaryRequest,
         summarised: bool,
+        again: bool,
     ) -> Option<RuledOutRequest> {
         if !self.on.load(Ordering::Acquire) {
             return None;
@@ -449,7 +452,7 @@ impl State {
         let row = &session.agent.id;
         let store = self.store.lock().unwrap();
         let entry = store.ruled_out().get(row);
-        if entry.is_some_and(|e| e.distilled.contains(&request.id)) {
+        if !again && entry.is_some_and(|e| e.distilled.contains(&request.id)) {
             return None;
         }
         // The round the turn before asked is answered by this turn's prompt, never by a wake-up.
@@ -491,7 +494,7 @@ impl State {
 
     /// The ruled-out job of turn `request`, after its summary and Design so far: one writer call when it is due.
     fn ruled_out(&self, request: &SummaryRequest, summarised: bool) -> Option<Vec<RuledOutNote>> {
-        let input = self.ruled_out_input(request, summarised)?;
+        let input = self.ruled_out_input(request, summarised, false)?;
         let setup = self.setup.lock().unwrap().clone();
         let notes = distil(&self.store, &*self.writer, &setup, &input, |l| {
             self.effects.log(l);

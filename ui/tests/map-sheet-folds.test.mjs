@@ -9,14 +9,21 @@ import { El, fakeDocument, tauri } from "./dom.mjs";
 /** @type {any[]} */
 let ruledNotes = [];
 const ruledCalls = [];
+// While set, a dismiss or restore is saved only once it settles.
+/** @type {Promise<void> | null} */
+let held = null;
 tauri(ruledCalls, (command, args) => {
   if (command === "map_history") return [];
   if (command === "ruled_out") return ruledNotes.filter((note) => note.parts.includes(args.part)).map((note) => ({ ...note }));
   if (command === "ruled_out_dismiss" || command === "ruled_out_restore") {
-    for (const note of ruledNotes.filter((each) => each.id === args.id)) {
-      if (command === "ruled_out_dismiss") note.dismissed_at = Date.now();
-      else delete note.dismissed_at;
-    }
+    const save = () => {
+      for (const note of ruledNotes.filter((each) => each.id === args.id)) {
+        if (command === "ruled_out_dismiss") note.dismissed_at = Date.now();
+        else delete note.dismissed_at;
+      }
+      return null;
+    };
+    return held === null ? save() : held.then(save);
   }
   return null;
 });
@@ -439,7 +446,7 @@ test("a row is its text, then its tag and age; Agent said is the dotted one; a Y
   ruledNotes = [
     noteAt("p", 2, { text: "Ruled out a counter.", you: { picked: "(b) a drop file", round: "Q16", raw: "b please" }, agent_quote: "processes share no counter", was: "Ruled out a lock." }),
     noteAt("s", 9, { text: "Ruled out a second machine.", you: { said: "no second machine" } }),
-    noteAt("a", 20, { text: "Ruled out a helper.", tag: "agent", you: undefined, quote: "shared helper", agent_quote: "a shared helper is too much" }),
+    noteAt("h", 20, { text: "Ruled out a helper.", tag: "agent", you: undefined, quote: "shared helper", agent_quote: "a shared helper is too much" }),
   ];
   const card = await drawn();
   const list = classed(card, "sheet-ruled-note");
@@ -508,6 +515,47 @@ test("Dismiss hides a row at once and adds it to N dismissed, Restore brings it 
   await later();
   assert.equal(classed(fold(card, "Ruled out"), "sheet-fold-value")[0].text, "2");
   assert.equal(classed(card, "sheet-ruled-more").length, 0);
+  ruledNotes = [];
+});
+
+test("the map drawing the sheet again keeps the rows he opened and N dismissed shown, and a row's age shows its date on hover", async () => {
+  explanations(false);
+  fresh();
+  const at = Date.UTC(2026, 10, 14, 12);
+  ruledNotes = [noteAt("r1", 0, { at }), noteAt("r2", 0, { at: at - day }), noteAt("r3", 0, { at, dismissed_at: 1 })];
+  const given = view({ project: "/w/redraw" });
+  const first = await drawn(given);
+  const line = classed(first, "sheet-ruled-line")[0];
+  assert.equal(hintOf(line)?.textContent, "Ruled out on 14 Nov 2026\nShow or hide what was said, and its actions");
+  line.listeners.click();
+  classed(first, "sheet-ruled-more")[0].listeners.click();
+  const again = await drawn(given);
+  const expanded = classed(again, "sheet-ruled-line").map((each) => each.getAttribute("aria-expanded"));
+  assert.deepEqual(expanded, ["true", "false", "false"], "r1 open, r2 closed, r3 shown");
+  assert.equal(classed(again, "sheet-ruled-more")[0].getAttribute("aria-expanded"), "true");
+  ruledNotes = [];
+});
+
+test("a Dismiss whose read comes back after the map drew the sheet again fills the new sheet", async () => {
+  explanations(false);
+  fresh();
+  ruledNotes = [noteAt("f1", 1), noteAt("f2", 2)];
+  const given = view({ project: "/w/flight" });
+  const first = await drawn(given);
+  classed(first, "sheet-ruled-line")[0].listeners.click();
+  /** @type {() => void} */
+  let answer = () => {};
+  held = new Promise((done) => {
+    answer = done;
+  });
+  classed(first, "btn").find((b) => b.text === "Dismiss").listeners.click();
+  const again = await drawn(given);
+  assert.equal(classed(fold(again, "Ruled out"), "sheet-fold-value")[0].text, "2", "drawn before the dismissal is saved");
+  answer();
+  await later();
+  held = null;
+  assert.equal(classed(fold(again, "Ruled out"), "sheet-fold-value")[0].text, "1");
+  assert.deepEqual(classed(again, "sheet-ruled-text").map((each) => each.text), ["Ruled out f2: no."]);
   ruledNotes = [];
 });
 

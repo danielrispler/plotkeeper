@@ -118,6 +118,19 @@ pub struct RuledOutNote {
     pub dismissed_at: Option<u64>,
 }
 
+impl RuledOutNote {
+    /// Its tag word as the part sheet says it: You said, You picked, You agreed, You sent back, or Agent said.
+    pub fn who(&self) -> &'static str {
+        match (self.tag, &self.you) {
+            (Tag::Agent, _) | (_, None) => "Agent said",
+            (Tag::You, Some(You::Said { .. })) => "You said",
+            (Tag::You, Some(You::Picked { .. })) => "You picked",
+            (Tag::You, Some(You::Agreed { .. })) => "You agreed",
+            (Tag::You, Some(You::SentBack { .. })) => "You sent back",
+        }
+    }
+}
+
 /// One session's entry in `ruled-out.json`: its project, so part ids from two projects never mix, the turns distilled, and the notes.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct SessionNotes {
@@ -387,7 +400,8 @@ fn keep(kept: &mut SessionNotes, mut note: RuledOutNote) -> Option<RuledOutNote>
 
 /// The ruled-out notes of `request`'s turn from one call to `writer`, checked by code and kept in `store`, with the turn marked
 /// distilled. Returns the notes kept, new or rewritten in place; `None` when the call failed or its reply does not read, which marks
-/// nothing, and is one line for `log`. The store is not locked while the writer runs.
+/// nothing, and is one line for `log`; none when another distil marked the turn while the writer ran, as the store is not locked
+/// then.
 pub(crate) fn distil(
     store: &Mutex<CardStore>,
     writer: &(impl CardWriter + ?Sized),
@@ -419,9 +433,11 @@ pub(crate) fn distil(
             .lock()
             .unwrap()
             .update_ruled_out(&request.session_id, &request.project, |entry| {
-                if !entry.distilled.contains(&request.turn) {
-                    entry.distilled.push(request.turn.clone());
+                // Another distil of the turn, the queue's or a run's, saved while this call ran: its notes stand.
+                if entry.distilled.contains(&request.turn) {
+                    return Vec::new();
                 }
+                entry.distilled.push(request.turn.clone());
                 let kept: Vec<RuledOutNote> = (notes.into_iter())
                     .filter_map(|note| keep(entry, note))
                     .collect();

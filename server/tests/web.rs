@@ -1056,7 +1056,7 @@ fn run_command(f: &Fixture, command: &str, session: &str, redo: bool) -> (u16, S
 
 /// Spec #1134, "The CLI": a run over a recorded session distils its ended turns that pass the gate, oldest first, each read from
 /// the transcript's cut written in it, though a prompt's line is written a few ms before its hook; a cut in no turn is read by no
-/// call, and a second run makes none. A subagent's hand-back starts a cut, which the turn it woke reads as its hand-back. `redo` runs the session again from scratch, and a dismissed note stays dismissed and is not
+/// call, and a second run makes none; a plan only counts. A subagent's hand-back starts a cut, which the turn it woke reads as its hand-back. `redo` runs the session again from scratch, and a dismissed note stays dismissed and is not
 /// stored again.
 #[test]
 fn a_run_distils_a_sessions_ended_turns_once_each_paired_by_time() {
@@ -1065,6 +1065,8 @@ fn a_run_distils_a_sessions_ended_turns_once_each_paired_by_time() {
     let third = "Ruled out a second state machine for agy; shall I add the tests too?";
     let report = "Ruled out a shared helper: the two callers differ.";
     let woken = "Read the report.";
+    let fourth = "Ruled out a lock file for the store; shall I wire it?";
+    let fifth = "Ruled out a second page for the notes; shall I style it?";
     let writer = Arc::new(Distiller::default());
     let f = fixture_with(
         |dir| {
@@ -1085,6 +1087,9 @@ fn a_run_distils_a_sessions_ended_turns_once_each_paired_by_time() {
                     30_000,
                     32_000,
                 ),
+                // Back to back: the next prompt's line is within 2 s of this turn's, yet each cut is its own turn's.
+                ("Plan the store.", fourth, 41_000, 42_200),
+                ("Now the page.", fifth, 42_900, 46_000),
             ];
             let transcript = dir.join(format!("{SESSION}.jsonl"));
             recorded(SESSION, &repo, &transcript, &turns, orphan)
@@ -1101,22 +1106,20 @@ fn a_run_distils_a_sessions_ended_turns_once_each_paired_by_time() {
     // By a prefix of its id.
     assert_eq!(
         run_command(&f, "ruled_out_plan", "5e55a1a0", false),
-        (200, "3".into())
+        (200, "5".into())
     );
     let (status, notes) = run_command(&f, "ruled_out_run", "5e55a1a0", false);
     assert_eq!(status, 200, "{notes}");
-    assert_eq!(quotes(&notes), [first, third, woken]);
-    let read: Vec<(String, Option<String>)> = (writer.0.lock().unwrap().iter())
-        .flat_map(|r| {
-            r.responses
-                .iter()
-                .map(|text| (text.clone(), r.handback.clone()))
-        })
+    assert_eq!(quotes(&notes), [first, third, woken, fourth, fifth]);
+    let read: Vec<(Vec<String>, Option<String>)> = (writer.0.lock().unwrap().iter())
+        .map(|r| (r.responses.clone(), r.handback.clone()))
         .collect();
     let read_by_each = [
-        (first.into(), None),
-        (third.into(), None),
-        (woken.into(), Some(report.into())),
+        (vec![first.into()], None),
+        (vec![third.into()], None),
+        (vec![woken.into()], Some(report.into())),
+        (vec![fourth.into()], None),
+        (vec![fifth.into()], None),
     ];
     assert_eq!(read, read_by_each, "the cut in no turn is read by no call");
 
@@ -1128,20 +1131,26 @@ fn a_run_distils_a_sessions_ended_turns_once_each_paired_by_time() {
         run_command(&f, "ruled_out_run", SESSION, false),
         (200, "[]".into())
     );
-    assert_eq!(calls(), 3, "a second run makes no call");
+    assert_eq!(calls(), 5, "a second run makes no call");
 
     let notes: Vec<RuledOutNote> = serde_json::from_str(&notes).unwrap();
     let id = serde_json::json!({ "id": notes[0].id }).to_string();
     assert_eq!(post(&f, "ruled_out_dismiss", &id).status, 200);
     assert_eq!(
         run_command(&f, "ruled_out_plan", SESSION, true),
-        (200, "3".into())
+        (200, "5".into())
+    );
+    let entry = f.app.cards().ruled_out()[SESSION].clone();
+    assert_eq!(
+        (entry.notes.len(), entry.distilled.len()),
+        (5, 5),
+        "the plan clears nothing"
     );
     let (status, again) = run_command(&f, "ruled_out_run", SESSION, true);
     assert_eq!(status, 200, "{again}");
-    assert_eq!(calls(), 6);
+    assert_eq!(calls(), 10);
     let not_again = "the dismissed note's quote is not stored again";
-    assert_eq!(quotes(&again), [third, woken], "{not_again}");
+    assert_eq!(quotes(&again), [third, woken, fourth, fifth], "{not_again}");
     let stored: Vec<(String, bool)> = (f.app.cards().ruled_out()[SESSION].notes.iter())
         .map(|n| (n.quote.clone(), n.dismissed_at.is_some()))
         .collect();
@@ -1149,6 +1158,8 @@ fn a_run_distils_a_sessions_ended_turns_once_each_paired_by_time() {
         (first.into(), true),
         (third.into(), false),
         (woken.into(), false),
+        (fourth.into(), false),
+        (fifth.into(), false),
     ];
     assert_eq!(stored, kept);
 }

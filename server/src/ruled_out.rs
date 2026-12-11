@@ -37,19 +37,23 @@ pub fn ruled_out_dismiss(app: &App, id: &str, dismissed: bool) -> Result<(), Str
 const WRITTEN_BEFORE: u64 = 2_000;
 
 /// How many writer calls a run over session `session`, its id or a unique prefix, makes: one per ended turn that passes the gate
-/// of a turn's end and was not distilled. With `redo`, the session's distilled turns and live notes are cleared first.
+/// of a turn's end and was not distilled, or with `redo` was distilled too, as the run clears them. It changes nothing.
 pub fn ruled_out_plan(app: &App, session: &str, redo: bool) -> Result<usize, String> {
-    let requests = turn_requests(app, session, redo)?;
+    let requests = turn_requests(app, session)?;
     let due = requests
         .into_iter()
-        .filter(|r| app.writing.ruled_out_due(&mut r.clone()));
+        .filter(|r| app.writing.ruled_out_due(&mut r.clone(), redo));
     Ok(due.count())
 }
 
 /// Distils session `session`'s ended turns that are due, oldest first, on this thread, as [`ruled_out_plan`] counts them; returns
-/// the notes stored.
+/// the notes stored. With `redo`, the session's distilled turns and live notes are cleared first.
 pub fn ruled_out_run(app: &App, session: &str, redo: bool) -> Result<Vec<RuledOutNote>, String> {
-    let requests = turn_requests(app, session, redo)?;
+    let requests = turn_requests(app, session)?;
+    // A session with no turn to run has nothing distilled to clear.
+    if let (true, Some(first)) = (redo, requests.first()) {
+        clear(app, &first.session_id)?;
+    }
     Ok(requests
         .into_iter()
         .filter_map(|r| app.writing.distil(r))
@@ -60,7 +64,7 @@ pub fn ruled_out_run(app: &App, session: &str, redo: bool) -> Result<Vec<RuledOu
 /// The requests of session `session`'s ended turns, as a turn's end would make them: the session keeps only each turn's final
 /// reply, so its transcript is read again and cut into turns, each cut read for the turn that holds its first line's time. A cut
 /// in no turn is skipped; two in one turn, as a queued prompt or a hand-back during it makes, are read together.
-fn turn_requests(app: &App, session: &str, redo: bool) -> Result<Vec<SummaryRequest>, String> {
+fn turn_requests(app: &App, session: &str) -> Result<Vec<SummaryRequest>, String> {
     let session = find(app, session)?;
     let row = &session.agent.id;
     let format = session.capabilities.transcript_format;
@@ -85,16 +89,18 @@ fn turn_requests(app: &App, session: &str, redo: bool) -> Result<Vec<SummaryRequ
     }
     let cuts = studio_core::cuts(path, format)
         .map_err(|e| format!("the transcript of session {row} does not read: {e}"))?;
-    if redo {
-        clear(app, row)?;
-    }
     let mut paired: Vec<Option<Cut>> = vec![None; session.turns.len()];
     for cut in cuts {
+        // A turn that holds the time wins; else the first whose allowance does, the next to start, so a cut written just before its
+        // turn is not read by the turn after when the two are back to back.
         let held = cut.at.and_then(|at| {
-            (session.turns.iter()).rposition(|t| {
-                let start = t.started_at.saturating_sub(WRITTEN_BEFORE);
-                t.ended_at.is_some_and(|end| (start..=end).contains(&at))
-            })
+            let within = |early: u64| {
+                (session.turns.iter()).position(|t| {
+                    let start = t.started_at.saturating_sub(early);
+                    t.ended_at.is_some_and(|end| (start..=end).contains(&at))
+                })
+            };
+            within(0).or_else(|| within(WRITTEN_BEFORE))
         });
         match held.map(|i| &mut paired[i]) {
             Some(Some(kept)) => {

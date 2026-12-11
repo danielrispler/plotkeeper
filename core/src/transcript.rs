@@ -27,8 +27,9 @@ pub struct Transcript {
     pub steps_ago: usize,
     /// The agent's full texts in the turn, oldest first.
     pub responses: Vec<String>,
-    /// The report of the latest subagent hand-back since the turn's prompt: the body of its `<agent-message>` (spec #1134,
-    /// "Reading hand-backs"). Agent text, never Daniel's prompt; the responses do not hold it. Neither sent nor saved.
+    /// The report of the latest subagent hand-back since the turn's prompt, cleared at the turn's end: the body of its
+    /// `<agent-message>` (spec #1134, "Reading hand-backs"). Agent text, never Daniel's prompt; the responses do not hold it. Neither
+    /// sent nor saved.
     #[serde(skip)]
     pub handback: Option<String>,
     /// Why the transcript cannot be read, `None` while it can.

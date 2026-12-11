@@ -44,7 +44,7 @@ struct Recorded {
     why: Arc<AtomicBool>,
     /// What the round writer replies; `None`: the fake writer's.
     round: Arc<Mutex<Option<Result<String, String>>>>,
-    /// What the page does while the round writer runs, once.
+    /// What the page, or another distil of the turn, does while the round or ruled-out writer runs, once.
     meanwhile: Meanwhile,
     /// What the ruled-out writer replies; `None`: the fake writer's.
     ruled_out: Arc<Mutex<Option<String>>>,
@@ -52,7 +52,7 @@ struct Recorded {
     distilled: Arc<Mutex<Vec<RuledOutRequest>>>,
 }
 
-/// A step taken once, while the round writer runs.
+/// A step taken once, while the round or ruled-out writer runs.
 type Meanwhile = Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>;
 
 impl CardWriter for Recorded {
@@ -112,6 +112,10 @@ impl CardWriter for Recorded {
 
     fn ruled_out(&self, setup: &SummarySetup, request: &RuledOutRequest) -> Result<String, String> {
         self.distilled.lock().unwrap().push(request.clone());
+        let meanwhile = self.meanwhile.lock().unwrap().take();
+        if let Some(step) = meanwhile {
+            step();
+        }
         let scripted = self.ruled_out.lock().unwrap().clone();
         scripted.map_or_else(|| FakeWriter.ruled_out(setup, request), Ok)
     }
@@ -2763,14 +2767,34 @@ impl Day {
 struct RulingCase {
     case: &'static str,
     item: Value,
-    /// The files the turn wrote.
-    files: &'static [&'static str],
+    /// The turn the item is of.
+    run: fn(&mut Day),
     /// The note stored; `None`: the item is dropped.
     stored: Option<Stored>,
 }
 
 /// A stored note as a case gives it: its tag, parts, Daniel's side and the agent's quote.
 type Stored = (Tag, Vec<&'static str>, Option<You>, Option<&'static str>);
+
+/// A turn of Daniel's prompt that rules a path out, writing `files`, whose reply rules one out too.
+fn ruled(day: &mut Day, files: &[&str]) {
+    let outputs = day.turn_with_files(RULING, &[], files, &reasoned());
+    day.pass(outputs);
+}
+
+/// A turn that answered round Q6 to Q8 of `mixed_round` by the form.
+fn answered(day: &mut Day) {
+    let round = day.mixed();
+    copy_reply(
+        &mut day.store.lock().unwrap(),
+        "s1",
+        &round.turn,
+        &mixed_form(),
+    )
+    .unwrap();
+    let outputs = day.turn_with_files(MIXED_REPLY, &[], &[], "Noted.");
+    day.pass(outputs);
+}
 
 /// The cases of `a_turns_ruled_out_items_are_stored_only_when_code_checks_pass`.
 fn ruling_cases() -> Vec<RulingCase> {
@@ -2785,13 +2809,13 @@ fn ruling_cases() -> Vec<RulingCase> {
         RulingCase {
             case: "the agent's own words",
             item: item("agent", "agent", agent_quote, &["core"]),
-            files: &[],
+            run: |day| ruled(day, &[]),
             stored: Some((Tag::Agent, vec!["core"], None, Some(agent_quote))),
         },
         RulingCase {
             case: "Daniel's prompt",
             item: item("you", "prompt", daniels, &["window"]),
-            files: &[],
+            run: |day| ruled(day, &[]),
             stored: Some((Tag::You, vec!["window"], said(), None)),
         },
         RulingCase {
@@ -2802,37 +2826,37 @@ fn ruling_cases() -> Vec<RulingCase> {
                 "Separate processes share a counter.",
                 &["core"],
             ),
-            files: &[],
+            run: |day| ruled(day, &[]),
             stored: None,
         },
         RulingCase {
             case: "Daniel's words quoted as the agent's",
             item: item("agent", "agent", daniels, &["core"]),
-            files: &[],
+            run: |day| ruled(day, &[]),
             stored: None,
         },
         RulingCase {
             case: "the agent's words tagged as Daniel's",
             item: item("you", "agent", agent_quote, &["core"]),
-            files: &[],
+            run: |day| ruled(day, &[]),
             stored: None,
         },
         RulingCase {
             case: "Daniel's prompt tagged as the agent's",
             item: item("agent", "prompt", daniels, &["core"]),
-            files: &[],
+            run: |day| ruled(day, &[]),
             stored: None,
         },
         RulingCase {
             case: "parts all off the map, and no changed part",
             item: item("agent", "agent", agent_quote, &["nowhere"]),
-            files: &[],
+            run: |day| ruled(day, &[]),
             stored: None,
         },
         RulingCase {
             case: "parts all off the map, falling back to the changed part",
             item: item("agent", "agent", agent_quote, &["nowhere"]),
-            files: &["a.rs"],
+            run: |day| ruled(day, &["a.rs"]),
             stored: Some((Tag::Agent, vec!["shell"], None, Some(agent_quote))),
         },
         RulingCase {
@@ -2843,8 +2867,33 @@ fn ruling_cases() -> Vec<RulingCase> {
                 agent_quote,
                 &["nowhere", "window", "window", "core", "shell"],
             ),
-            files: &["a.rs"],
+            run: |day| ruled(day, &["a.rs"]),
             stored: Some((Tag::Agent, vec!["window", "core"], None, Some(agent_quote))),
+        },
+        RulingCase {
+            case: "the words Daniel sent a plan back with",
+            item: item("you", "decision", "the turn rules would drift", &["core"]),
+            run: plan_sent_back,
+            stored: Some((
+                Tag::You,
+                vec!["core"],
+                Some(You::SentBack {
+                    sent_back: SENT_BACK.into(),
+                }),
+                None,
+            )),
+        },
+        RulingCase {
+            case: "a quote that is not in the words a plan was sent back with",
+            item: item("you", "decision", "Polling is too slow.", &["core"]),
+            run: plan_sent_back,
+            stored: None,
+        },
+        RulingCase {
+            case: "a quote that is not in the round question its source names",
+            item: item("you", "Q6", "Which writer extracts them?", &["core"]),
+            run: answered,
+            stored: None,
         },
     ]
 }
@@ -2858,8 +2907,7 @@ fn a_turns_ruled_out_items_are_stored_only_when_code_checks_pass() {
         let case = row.case;
         let mut day = Day::new();
         day.ruling(json!([row.item]));
-        let outputs = day.turn_with_files(RULING, &[], row.files, &reasoned());
-        day.pass(outputs);
+        (row.run)(&mut day);
 
         assert_eq!(day.ruled_out_calls(), 1, "{case}");
         let notes = day.notes();
@@ -2885,6 +2933,58 @@ fn a_turns_ruled_out_items_are_stored_only_when_code_checks_pass() {
             ("proj", &vec![day.last_turn()]),
             "{case}"
         );
+    }
+}
+
+/// Spec #1134, "The CLI": a note's tag word is the part sheet's, by Daniel's side: You said, You picked, You agreed, You sent back,
+/// or Agent said.
+#[test]
+fn a_notes_tag_word_names_daniels_side() {
+    let rows = [
+        (Tag::You, Some(You::Said { said: "No.".into() }), "You said"),
+        (
+            Tag::You,
+            Some(You::Picked {
+                picked: "(b)".into(),
+                round: "Q1".into(),
+                raw: None,
+            }),
+            "You picked",
+        ),
+        (
+            Tag::You,
+            Some(You::Agreed {
+                agreed: "Q2".into(),
+                raw: None,
+            }),
+            "You agreed",
+        ),
+        (
+            Tag::You,
+            Some(You::SentBack {
+                sent_back: "No.".into(),
+            }),
+            "You sent back",
+        ),
+        (Tag::Agent, None, "Agent said"),
+    ];
+    for (tag, you, word) in rows {
+        let note = RuledOutNote {
+            id: "s1@1#1".into(),
+            session: "s1".into(),
+            turn: "s1@1".into(),
+            at: 1,
+            tag,
+            text: "Ruled out a path: a reason.".into(),
+            quote: "q".into(),
+            source: "prompt".into(),
+            you,
+            agent_quote: None,
+            parts: vec!["core".into()],
+            was: None,
+            dismissed_at: None,
+        };
+        assert_eq!(note.who(), word, "{word}");
     }
 }
 
@@ -3105,7 +3205,7 @@ struct GateCase {
 /// Spec #1134, "When the call runs": with summaries on, a turn that gets a summary, a turn a subagent's hand-back woke (its report
 /// in the call's input, read as the agent's, with no prompt of Daniel's) and a turn that answered a decision (in the input) make
 /// the call; summaries off make none, even for a wanted reply, and so does a short turn that changed nothing, or an agent whose
-/// transcript is not read.
+/// transcript is not read. A turn already distilled is not due again, so a run over its session makes no second call.
 #[test]
 fn the_ruled_out_call_runs_only_on_turns_its_gate_passes() {
     let rows = [
@@ -3139,6 +3239,16 @@ fn the_ruled_out_call_runs_only_on_turns_its_gate_passes() {
             asked: None,
         },
         GateCase {
+            case: "a turn already distilled, distilled again as a run would",
+            run: distilled_again,
+            asked: Some(|asked| assert_eq!(asked.prompt.as_deref(), Some("Explain the build"))),
+        },
+        GateCase {
+            case: "a turn another run distilled while its call ran",
+            run: distilled_meanwhile,
+            asked: Some(|asked| assert_eq!(asked.prompt.as_deref(), Some(RULING))),
+        },
+        GateCase {
             case: "a turn a hand-back woke",
             run: woken_by_a_hand_back,
             asked: Some(|asked| {
@@ -3148,6 +3258,11 @@ fn the_ruled_out_call_runs_only_on_turns_its_gate_passes() {
                     "a wake-up's turn has no prompt of Daniel's"
                 );
             }),
+        },
+        GateCase {
+            case: "a turn a hand-back woke, then a wake-up with none, its line not read yet",
+            run: woken_twice,
+            asked: Some(|asked| assert_eq!(asked.handback.as_deref(), Some(REPORT))),
         },
         GateCase {
             case: "a turn that answered a decision",
@@ -3174,30 +3289,58 @@ fn the_ruled_out_call_runs_only_on_turns_its_gate_passes() {
     }
 }
 
-/// Daniel asks to have the build explained, and the reply is long.
-fn explain(day: &mut Day) {
-    let outputs = day.turn_with_files("Explain the build", &[], &[], &long_reply());
-    day.pass(outputs);
-}
-
-/// Spec #1134, "The CLI": a turn already distilled is not due again, so a run over its session makes no second call.
-#[test]
-fn a_turn_already_distilled_is_not_due_again() {
-    let mut day = Day::new();
+/// A wanted reply's turn distilled at its end, then due and distilled again as a run would ask: not due, unless from scratch.
+fn distilled_again(day: &mut Day) {
     let outputs = day.turn_with_files("Explain the build", &[], &[], &long_reply());
     let request = outputs.iter().find_map(|o| match o {
         Output::Summary(request) => Some(request.clone()),
         _ => None,
     });
-    let mut request = request.expect("a summary request");
-    assert!(
-        day.writing.ruled_out_due(&mut request.clone()),
-        "due before its turn's end is written"
-    );
+    let request = request.expect("a summary request");
+    assert!(day.writing.ruled_out_due(&mut request.clone(), false));
     day.pass(outputs);
-    assert_eq!(day.ruled_out_calls(), 1);
-
-    assert!(!day.writing.ruled_out_due(&mut request));
+    assert!(!day.writing.ruled_out_due(&mut request.clone(), false));
+    assert!(
+        day.writing.ruled_out_due(&mut request.clone(), true),
+        "due again from scratch"
+    );
     assert_eq!(day.writing.distil(request), None);
-    assert_eq!(day.ruled_out_calls(), 1);
+}
+
+/// A turn whose ruled-out call ran while another distil of it, a run's, saved: this call's notes are dropped.
+fn distilled_meanwhile(day: &mut Day) {
+    let quote = "Separate processes share no counter, so that is out.";
+    day.ruling(json!([item("agent", "agent", quote, &["core"])]));
+    let (core, store) = (day.core.clone(), day.store.clone());
+    *day.meanwhile.lock().unwrap() = Some(Box::new(move || {
+        let turns = core.lock().unwrap().session("s1").unwrap().turns.clone();
+        let id = turns.last().and_then(|t| t.id.clone()).unwrap();
+        (store.lock().unwrap())
+            .update_ruled_out("s1", "proj", |entry| entry.distilled.push(id))
+            .unwrap();
+    }));
+    let outputs = day.turn_with_files(RULING, &[], &[], &reasoned());
+    day.pass(outputs);
+    assert_eq!(day.notes(), [], "the second distil's notes are dropped");
+}
+
+/// `woken_by_a_hand_back`, then a wake-up with no hand-back whose transcript line is not read by its end.
+fn woken_twice(day: &mut Day) {
+    woken_by_a_hand_back(day);
+    let wake_up =
+        "<task-notification><task-id>w1</task-id><status>completed</status></task-notification>";
+    day.take(
+        "UserPromptSubmit",
+        json!({ "prompt": wake_up, "prompt_id": "p3" }),
+    );
+    day.take(
+        "Stop",
+        json!({ "last_assistant_message": "Done.", "prompt_id": "p3" }),
+    );
+}
+
+/// Daniel asks to have the build explained, and the reply is long.
+fn explain(day: &mut Day) {
+    let outputs = day.turn_with_files("Explain the build", &[], &[], &long_reply());
+    day.pass(outputs);
 }

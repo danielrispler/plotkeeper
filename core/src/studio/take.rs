@@ -995,6 +995,8 @@ impl Take<'_> {
                 wanted,
             )));
         }
+        // A hand-back is the turn's it was read in: a later wake-up whose own line is not read yet must not send it again.
+        session.transcript.handback = None;
         // A round waits for the turn's files, which may leave planning, and the summary waits behind it.
         let turn = session
             .turns
