@@ -31,27 +31,32 @@ let input: PanelInput | null = null;
 /** Whether Timeline mode is on: for `session`, or for any session without one. */
 export const timelineOn = (session?: string): boolean => on !== null && (session === undefined || on.session === session);
 
-// History's ▶ (#1089): the session whose next panel draw enters the mode, as the selection it asks for makes that draw.
-let wanted: string | null = null;
-/** Asks for Timeline mode on the next draw of `session`'s panel. */
-export function wantTimeline(session: string) {
-  wanted = session;
+// History's ▶ (#1089) and a ruled-out note's Open turn (spec #1134): the session whose next panel draw enters the mode, as the selection
+// it asks for makes that draw, and the turn (its id) Open turn asked for.
+let wanted: { session: string; turn: string | null } | null = null;
+/** Asks for Timeline mode on the next draw of `session`'s panel, at its turn whose id is `turn` when given. */
+export function wantTimeline(session: string, turn: string | null = null) {
+  wanted = { session, turn };
 }
 /** Drops `session`'s ask, once its selection is done; a later ▶'s ask for another session stays. */
 export function unwantTimeline(session: string) {
-  if (wanted === session) wanted = null;
+  if (wanted?.session === session) wanted = null;
 }
 
-/** Called by the panel's draw: enters the mode, with no redraw (the draw in hand shows it), when History's ▶ asked for this session. */
+/** Called by the panel's draw: enters the mode, with no redraw (the draw in hand shows it), when ▶ or Open turn asked for this session. */
 export function enterWanted(given: PanelInput) {
-  if (wanted !== given.session.id) return;
+  if (wanted?.session !== given.session.id) return;
+  const { turn } = wanted;
   wanted = null;
-  enterTimeline(given, false);
+  enterTimeline(given, false, turn);
 }
 
-/** ▶: the mode opens on `given.session` at its first unseen turn, else its latest. A session with no turn has nothing to show. */
-export function enterTimeline(given: PanelInput, redraw = true) {
-  const turn = entryTurn(given.session.turns.length, given.session.seen);
+/**
+ * ▶: the mode opens on `given.session` at its first unseen turn, else its latest; Open turn at turn `at` (its id) when the session has it.
+ * A session with no turn has nothing to show.
+ */
+export function enterTimeline(given: PanelInput, redraw = true, at: string | null = null) {
+  const turn = entryTurn(given.session.turns, given.session.seen, at);
   if (turn === null) return;
   if (!on) {
     window.addEventListener("keydown", onKey);

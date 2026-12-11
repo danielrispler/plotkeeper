@@ -82,6 +82,20 @@ onPlay((id) => {
 });
 
 /**
+ * A ruled-out note's Open turn (spec #1134): Timeline mode on session `id` at its turn whose id is `turn`, the session selected as History's
+ * ▶ selects it, from the map with another session or none selected. Read points move only as Timeline mode moves them. A session the list
+ * no longer keeps (`sessionKept`) is left alone.
+ */
+export function openTurn(id: string, turn: string) {
+  if (!sessionKept(id)) return;
+  wantTimeline(id, turn);
+  void select(id).finally(() => unwantTimeline(id));
+}
+
+/** Whether the list still keeps session `id` (a row id); a ruled-out note of a session past the prune shows "(session no longer kept)". */
+export const sessionKept = (id: string): boolean => studio.listed.some((session) => session.id === id);
+
+/**
  * Selects no session, as closing the left panel's story does (#385): the core clears the selection and what is viewed, and the bare map stays.
  */
 export async function deselect() {
