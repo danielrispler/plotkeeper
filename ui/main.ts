@@ -18,6 +18,7 @@ import { arrange, listOverlaid, type LayoutMode } from "./layout.js";
 import { currentMap, fitMap, listRead, mapEscape, onDraw, openMap, projectsChanged, shownProject, startMap } from "./map.js";
 import { startMapHistory } from "./map-history.js";
 import { startMapSheet } from "./map-sheet.js";
+import { startRuledOut } from "./map-ruled-out.js";
 import { startMapTray } from "./map-tray.js";
 import { startMapRuns } from "./map-runs.js";
 import { startMicroWorld } from "./micro-world.js";
@@ -26,7 +27,7 @@ import { openPreFlight, startPreFlight } from "./map-pre-flight.js";
 import { startMapAgents } from "./map-agents.js";
 import { drawSidebar, holdList, listOrder, listUnread, showSessions, staleDots, startList } from "./list.js";
 import { listSpace, secondLine, sessionName } from "./list-model.js";
-import { deselect, pressSession, select, show } from "./selection.js";
+import { deselect, openTurn, pressSession, select, sessionKept, show } from "./selection.js";
 import { diffIn, historyIn, logIn, startPanes } from "./panes.js";
 import { besideSheet, closePanel, panelShown, showHistory, showPanel, startPanel } from "./panel.js";
 import { followProject, openPrPanel, prPanelIn } from "./pr-panel.js";
@@ -269,6 +270,7 @@ window.addEventListener("focus", () => actions.get("studio::RefreshLanded")?.())
 // The Map view's overlays hook into its draws and Esc's layers, in the order their imports gave them.
 startMicroWorld();
 startMapHistory({ openPrPanel });
+startRuledOut({ kept: sessionKept, open: openTurn });
 startMapSheet({ besideSheet, panelShown, headline: turnHeadline, show: showTurn, openPrPanel });
 startMapTray();
 startMapRuns();

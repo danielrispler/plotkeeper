@@ -33,6 +33,7 @@ import type { Session } from "./types.js";
 import { enterRefresher, refresherNode, staleWhy } from "./map-stale.js";
 import { changesLine, fogActions, fogChanges, olderLine } from "./map-catch-up.js";
 import { type Fold, fold, partFolds } from "./map-sheet-folds.js";
+import { fillRuled } from "./map-ruled-out.js";
 import { pathLink } from "./editor-link.js";
 import { ciDrawer, ciWord, effectiveTier, type FoldKey, foldOrder, fogSource, type PanelContent, type Part, own, proofDrawer, type Sheet, sheetCi, sheetGlances, sheetOf, talksTo, type Tier, type Zone } from "./map-model.js";
 import { openCatchUpOf } from "./map-brief.js";
@@ -279,11 +280,18 @@ function sheetFolds(view: MapView, part: Part, sheet: Sheet, explain: boolean) {
     talks: () => fold(partFolds, "talks", glances.talks, explain, talks.length ? [listOf("sheet-links", talks)] : [statusLine("empty", "No link at this part")]),
     here: () => fold(partFolds, "here", "", explain, [here]),
     holds: () => fold(partFolds, "holds", glances.holds, explain, [heldList(view.project, sheet.holds)]),
+    ruled: () => fold(partFolds, "ruled", "", explain, [text("div", "", "sheet-ruled")]),
     history: () => fold(partFolds, "history", "", explain, [extra]),
   };
   const drawn = new Map(foldOrder(sheet.holds.length > 0).map((key) => [key, make[key]()]));
   const herefold = drawn.get("here");
   if (herefold) fillHere(herefold.node, part.id, !view.scrub, explain);
+  const ruled = drawn.get("ruled");
+  if (ruled) {
+    // Hidden until the part has a note, and of now only.
+    ruled.node.hidden = true;
+    fillRuled(ruled.node, view.project, part.id, part.name, !view.scrub);
+  }
   const folds = text("div", "", "sheet-folds");
   folds.append(...[...drawn.values()].map((each) => each.node));
   return { folds, extra };

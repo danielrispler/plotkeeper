@@ -24,6 +24,7 @@ export const SHEET = {
   } satisfies Record<LinkKind, string>,
   // The spec's wording was 13 words; one "it" went to keep the 12-word rule.
   notYet: "Not yet ratified: the agent added it; Accept keeps, Overturn undoes it.",
+  ruled: "Paths earlier sessions rejected for this part, and why",
   history: "Commits on main that changed this part, newest last.",
   // "This session here" (#561), shown while a session's story is open beside the sheet.
   here: "The open session's turns that changed this part, newest first.",
@@ -35,6 +36,7 @@ export const SHEET_FOLDS = {
   talks: SHEET.talksTo,
   here: SHEET.here,
   holds: SHEET.holds,
+  ruled: SHEET.ruled,
   history: SHEET.history,
 } satisfies Record<FoldKey, string>;
 
