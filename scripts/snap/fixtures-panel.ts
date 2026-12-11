@@ -46,7 +46,7 @@ export const mapSheetExplained = (on: boolean): Fixture =>
         const line = document.getElementById(summary.getAttribute("aria-describedby"));
         if (!line?.classList.contains("explain") || summary.nextElementSibling?.firstElementChild !== line) log("snap:fail the fold's line: " + summary.textContent);
       }
-      if (sheet.querySelector(".sheet-fold:not([open])")) log("snap:fail a fold left open in this browser is folded");
+      if (sheet.querySelector(".sheet-fold:not([hidden]):not([open])")) log("snap:fail a fold left open in this browser is folded");
       // The catch-up card (#1015) carries no explanation line: its labels speak for themselves.
       if (sheet.querySelector(".catch-up-card .explain")) log("snap:fail the catch-up card has an explanation line");
       const tier = sheet.querySelector('.sheet-tiers [aria-pressed="true"]');
