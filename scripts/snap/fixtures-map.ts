@@ -1,6 +1,6 @@
 // The Map view: its states, fog and marks, the camera, broken laws, the scrubbed history, the base and its projects.
 
-import type { Ci, MapDraft, MapDraftState, MapReviewItem, MapRewrite, MapScan, MapState, Session } from "../../ui/types.ts";
+import type { Ci, MapDraft, MapDraftState, MapReviewItem, MapRewrite, MapScan, MapState, RuledOutNote, Session } from "../../ui/types.ts";
 import { base, type Fixture } from "./base.ts";
 import { planWaiting } from "./rail-fixtures.ts";
 import { at, briefOf, busyPlace, busySessions, confirmFirst, mapBrief, mapFile, mapOpened, mapScanOf, mapState, openBrief, pairFile, panelChecks, session, step, storySteps, subagent, withSaved } from "./fixtures-shared.ts";
@@ -219,6 +219,53 @@ export const mapTalksTo = (): Fixture =>
     map_state: mapState({ source: pairFile, ratify: [{ pr: 334, kind: "link", id: "understanding-shell" }] }),
     snapDone: "talks to ok",
   });
+/**
+ * The part sheet's Ruled out fold (spec #1134, ticket #1139) on Shell's sheet: closed at first with its count (the dismissed note is not
+ * counted); open, a You picked row and an Agent said row; the picked row opens to Daniel's pick, the agent's reason, Open turn (its session
+ * is kept) and Dismiss; "1 dismissed" shows the dismissed row, which opens to Restore. Every button has its own hint (`hover.mjs`).
+ */
+export const mapRuledOut = (): Fixture => {
+  const day = 24 * 60 * 60 * 1000;
+  const note = (id: string, session: string, over: Partial<RuledOutNote>): RuledOutNote => ({ id, session, turn: "t1", at: Date.now() - 2 * day, tag: "you", text: "", quote: "q", source: "prompt", parts: ["shell"], ...over });
+  const ruled = [
+    note("n1", "s1", { text: "Ruled out a sequence number from the hook: separate processes share no counter.", you: { picked: "(b) a drop file", round: "Q16", raw: "b, and yes to Q17" }, agent_quote: "a counter would need shared state between the processes" }),
+    note("n2", "gone", { text: "Ruled out a second state machine for agy.", tag: "agent", at: Date.now() - 20 * day, quote: "a second state machine", agent_quote: "a second state machine would fix the turn rules twice" }),
+    note("n3", "s1", { text: "Ruled out polling the log.", you: { said: "no polling, ever" }, dismissed_at: Date.now() - day }),
+  ];
+  return mapOpened(`
+      document.querySelector("#map .plate[data-id=shell]").click();
+      await wait(300);
+      const sheet = document.getElementById("map-sheet");
+      const fold = sheet.querySelector(".sheet-fold-ruled");
+      if (!fold || fold.hidden) return log("snap:fail no Ruled out fold");
+      if (fold.open) log("snap:fail Ruled out is open at first");
+      if (fold.querySelector(".sheet-fold-value")?.textContent !== "2") log("snap:fail the count: " + fold.querySelector(".sheet-fold-value")?.textContent);
+      const titles = [...sheet.querySelectorAll(".sheet-fold-title")].map((t) => t.textContent);
+      if (titles.indexOf("Ruled out") !== titles.indexOf("History") - 1) log("snap:fail the fold's place: " + titles.join("|"));
+      fold.querySelector("summary").click();
+      await wait(200);
+      const rows = [...fold.querySelectorAll(".sheet-ruled-note")];
+      if (rows.length !== 2) return log("snap:fail rows: " + rows.length);
+      if (!rows[1].querySelector(".sheet-ruled-who.agent") || rows[0].querySelector(".sheet-ruled-who.agent")) log("snap:fail the Agent said mark");
+      rows[0].querySelector(".sheet-ruled-line").click();
+      await wait(100);
+      const open = fold.querySelector(".sheet-ruled-note");
+      if (!open.querySelector(".sheet-ruled-you")?.textContent.includes("(b) a drop file") || !open.querySelector(".sheet-ruled-agent")?.textContent.includes("Agent's reason")) log("snap:fail the picked row's quotes");
+      if (!open.querySelector(".sheet-ruled-open") || !open.querySelector(".sheet-ruled-dismiss")) log("snap:fail Open turn or Dismiss is missing");
+      fold.querySelector(".sheet-ruled-more").click();
+      await wait(100);
+      const gone = fold.querySelector(".sheet-ruled-note.dismissed");
+      if (!gone) return log("snap:fail no dismissed row");
+      gone.querySelector(".sheet-ruled-line").click();
+      await wait(100);
+      if (gone.querySelector(".sheet-ruled-dismiss")?.textContent !== "Restore") log("snap:fail Restore is missing");
+      if (fold.getBoundingClientRect().right > sheet.getBoundingClientRect().right + 1) log("snap:fail the fold overflows the sheet");
+      log("ruled out ok");`, {
+    map_state: mapState({ source: pairFile }),
+    ruled_out: ruled,
+    snapDone: "ruled out ok",
+  });
+};
 /**
  * Closed zones (spec #834, ticket #839): Engine holds Core and Understanding, Terminals holds the daemon and the Workbench. Each is drawn
  * closed, a part's size with its stacked edge, name, caption and part count, its parts not drawn, in the plates' reading order by its spot,

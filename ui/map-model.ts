@@ -560,14 +560,14 @@ export function sheetCi(ci: Ci | null, part: string, backed: boolean): { line: s
 
 /**
  * The part sheet's folds (spec #633, ticket #637; spec #1011), from most to least used: Laws, Talks to, This session here (hidden while no
- * session's story is open beside the sheet), Holds (none when the part holds nothing) and History. The tier and CI are the status row's.
+ * session's story is open beside the sheet), Holds (none when the part holds nothing), Ruled out (spec #1134; hidden until the part has a note) and History. The tier and CI are the status row's.
  */
-export type FoldKey = "laws" | "talks" | "here" | "holds" | "history";
-export const foldTitles: Record<FoldKey, string> = { laws: "Laws", talks: "Talks to", here: "This session here", holds: "Holds", history: "History" };
+export type FoldKey = "laws" | "talks" | "here" | "holds" | "ruled" | "history";
+export const foldTitles: Record<FoldKey, string> = { laws: "Laws", talks: "Talks to", here: "This session here", holds: "Holds", ruled: "Ruled out", history: "History" };
 /** The zone sheet's folds (spec #1029), from the way in to the links: Parts, Laws, Talks to, Inside. */
 export type ZoneFoldKey = "parts" | "laws" | "talks" | "inside";
 export const zoneFoldTitles: Record<ZoneFoldKey, string> = { parts: "Parts", laws: "Laws", talks: "Talks to", inside: "Inside" };
-export const foldOrder = (holds: boolean): FoldKey[] => ["laws", "talks", "here", ...(holds ? (["holds"] as const) : []), "history"];
+export const foldOrder = (holds: boolean): FoldKey[] => ["laws", "talks", "here", ...(holds ? (["holds"] as const) : []), "ruled", "history"];
 
 /** `n` and the word for it, `one` or `many`. */
 export const counted = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
