@@ -17,7 +17,8 @@ use studio_server::{
 };
 use studio_test_support::{git, repo_in};
 use studio_understanding::{
-    CardStore, Effects, FakeWriter, Pick, RiskNotes, Round, RoundOption, RoundQuestion, RoundStatus,
+    CardStore, Effects, FakeWriter, Pick, RiskNotes, Round, RoundOption, RoundQuestion,
+    RoundStatus, RuledOutNote, Tag,
 };
 
 const LOG: &str = include_str!("../../core/tests/fixtures/two-sessions.jsonl");
@@ -820,5 +821,85 @@ fn the_round_commands_list_a_sessions_rounds_and_make_and_keep_the_forms_reply()
     assert_eq!(
         (unknown.status, unknown.body.trim()),
         (500, "\"No such round\"")
+    );
+}
+
+/// Spec #1134, "API": a part's ruled-out notes are its project's only, newest first, live and dismissed; one Dismiss hides a note on
+/// every part it is on, Restore brings it back, and both are kept in `ruled-out.json` across a restart.
+#[test]
+fn a_parts_ruled_out_notes_are_read_dismissed_and_restored() {
+    let f = fixture();
+    let note = |id: &str, at: u64, parts: &[&str]| RuledOutNote {
+        id: id.into(),
+        session: FIRST.into(),
+        turn: "t".into(),
+        at,
+        tag: Tag::Agent,
+        text: format!("Ruled out {id}: no."),
+        quote: format!("not {id}"),
+        source: "agent".into(),
+        you: None,
+        agent_quote: Some(format!("not {id}")),
+        parts: parts.iter().map(|p| (*p).into()).collect(),
+        was: None,
+        dismissed_at: None,
+    };
+    let mut cards = f.app.cards();
+    cards
+        .update_ruled_out(FIRST, "/repo/a", |e| {
+            e.notes = vec![
+                note("old", 1, &["core"]),
+                note("both", 3, &["core", "server"]),
+                note("elsewhere", 2, &["server"]),
+            ];
+        })
+        .unwrap();
+    // Another project's session with a part of the same id.
+    cards
+        .update_ruled_out("other", "/repo/b", |e| {
+            e.notes = vec![note("other", 4, &["core"])];
+        })
+        .unwrap();
+    drop(cards);
+    let read = |part: &str| {
+        let body = serde_json::json!({"project": "/repo/a", "part": part}).to_string();
+        let reply = post(&f, "ruled_out", &body);
+        assert_eq!(reply.status, 200, "{}", reply.body);
+        let notes: Vec<RuledOutNote> = serde_json::from_str(&reply.body).unwrap();
+        (notes.into_iter())
+            .map(|n| (n.id, n.dismissed_at.is_some()))
+            .collect::<Vec<_>>()
+    };
+    let id = |id: &str| serde_json::json!({ "id": id }).to_string();
+    assert_eq!(
+        read("core"),
+        [("both".into(), false), ("old".into(), false)]
+    );
+
+    assert_eq!(post(&f, "ruled_out_dismiss", &id("both")).status, 200);
+    assert_eq!(read("core"), [("both".into(), true), ("old".into(), false)]);
+    assert_eq!(
+        read("server"),
+        [("both".into(), true), ("elsewhere".into(), false)]
+    );
+    let stored = |id: &str| {
+        let log = f._dir.path().join("events");
+        let reopened = CardStore::open_beside(&log).unwrap();
+        (reopened.ruled_out().values())
+            .flat_map(|s| &s.notes)
+            .find(|n| n.id == id)
+            .unwrap()
+            .dismissed_at
+    };
+    assert!(stored("both").is_some());
+
+    assert_eq!(post(&f, "ruled_out_restore", &id("both")).status, 200);
+    assert_eq!(read("server")[0], ("both".into(), false));
+    assert_eq!(stored("both"), None);
+
+    let unknown = post(&f, "ruled_out_dismiss", &id("none"));
+    assert_eq!(
+        (unknown.status, unknown.body.trim()),
+        (500, "\"No such note\"")
     );
 }

@@ -59,6 +59,7 @@ pub mod prs;
 pub mod ratify;
 mod read_loop;
 mod records;
+pub mod ruled_out;
 pub mod run_cost;
 pub mod runner;
 pub mod session_view;

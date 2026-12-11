@@ -1496,6 +1496,7 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
         ),
     ];
     samples.extend(rounds().into_iter().map(|round| ("Round", json(round))));
+    samples.extend(ruled_out().into_iter().map(|n| ("RuledOutNote", json(n))));
     samples.extend(
         session_calls()
             .into_iter()
@@ -1552,9 +1553,85 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
             "MapAccepted",
             "MapPrOpened",
             "SessionCall",
+            "RuledOutNote",
         ],
         &samples,
     );
+}
+
+/// Ruled-out notes, as `ruled_out` sends them (spec #1134): each kind of Daniel's side, an Agent said note, and every optional field
+/// filled once and left empty once.
+fn ruled_out() -> Vec<studio_understanding::RuledOutNote> {
+    use studio_understanding::{RuledOutNote, Tag, You};
+    let note = |tag, you| RuledOutNote {
+        id: "1761743990000#1".into(),
+        session: "c41d8e27".into(),
+        turn: "1761743990000".into(),
+        at: 1_761_743_990_000,
+        tag,
+        text: "Ruled out a hook sequence number: separate processes share no counter.".into(),
+        quote: "separate processes share no counter".into(),
+        source: "Q16".into(),
+        you,
+        agent_quote: Some("separate processes share no counter".into()),
+        parts: vec!["core".into(), "server".into()],
+        was: Some("Ruled out a sequence number: too slow.".into()),
+        dismissed_at: Some(1_761_744_000_000),
+    };
+    let raw = || Some("Q16: b".into());
+    vec![
+        note(
+            Tag::You,
+            Some(You::Said {
+                said: "No counter.".into(),
+            }),
+        ),
+        note(
+            Tag::You,
+            Some(You::Picked {
+                picked: "b".into(),
+                round: "Q16".into(),
+                raw: raw(),
+            }),
+        ),
+        note(
+            Tag::You,
+            Some(You::Agreed {
+                agreed: "Q10".into(),
+                raw: raw(),
+            }),
+        ),
+        note(
+            Tag::You,
+            Some(You::SentBack {
+                sent_back: "No counter, please.".into(),
+            }),
+        ),
+        RuledOutNote {
+            source: "agent".into(),
+            parts: vec!["core".into()],
+            agent_quote: None,
+            was: None,
+            dismissed_at: None,
+            ..note(Tag::Agent, None)
+        },
+        // A pick and an agreement with no raw reply.
+        note(
+            Tag::You,
+            Some(You::Picked {
+                picked: "b".into(),
+                round: "Q16".into(),
+                raw: None,
+            }),
+        ),
+        note(
+            Tag::You,
+            Some(You::Agreed {
+                agreed: "Q10".into(),
+                raw: None,
+            }),
+        ),
+    ]
 }
 
 /// A session's calls (spec #1085): one with every field filled, then one of each other kind with every optional field

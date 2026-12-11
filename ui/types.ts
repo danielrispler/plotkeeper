@@ -1068,6 +1068,30 @@ export type Round = {
   joined: boolean;
 } & ({ status: "extracting" | "open" | "answered" | "closed" } | { status: "failed"; reason: string });
 type RoundArgs = RoundForm & { session: string; turn: string };
+// A ruled-out note (spec #1134; `RuledOutNote` in `understanding/src/ruled_out.rs`): a path a turn rejected, "Ruled out X: reason.", with
+// the verbatim `quote` code checked against `source` (`prompt`, `agent`, a round question's label or `decision`). `you` is Daniel's side of
+// a You said note, from his prompt or the stored round or decision, never the agent's words; `agent_quote` is the agent's own words. `at`
+// is the turn's end and `dismissed_at` when Daniel dismissed it, in Unix ms; `was` is the text of the note it replaced in place.
+export type RuledOutYou =
+  | { said: string }
+  | { picked: string; round: string; raw?: string }
+  | { agreed: string; raw?: string }
+  | { sent_back: string };
+export type RuledOutNote = {
+  id: string;
+  session: string;
+  turn: string;
+  at: number;
+  tag: "you" | "agent";
+  text: string;
+  quote: string;
+  source: string;
+  you?: RuledOutYou;
+  agent_quote?: string;
+  parts: string[];
+  was?: string;
+  dismissed_at?: number;
+};
 // A plan's candidate paths, placed (spec #892, "Placing the files"; `plan_files` in `server/src/map.rs`). `root` is the session's
 // checkout. A path starting with `~/` is read from the home folder. Each path, in the order sent: `relative` to `root` (null outside it); `place`, by the project's map, or `outside` when it
 // leaves the checkout by `..`, an absolute path or a link; `part` when `place` is `part`; `exists`, a file is there; `file`, it is one
@@ -1202,6 +1226,11 @@ export interface Commands {
   round_copied: { args: RoundArgs; reply: string };
   // Sends the reply with `send` and records the round answered by the form; a refused or failed send rejects and leaves it open.
   round_send: { args: RoundArgs; reply: void };
+  // A part's ruled-out notes, its project's only, live and dismissed, newest first (spec #1134).
+  ruled_out: { args: Project & { part: string }; reply: RuledOutNote[] };
+  // Dismiss and Restore a note by id, on every part it is on; each rejects for an id no note has.
+  ruled_out_dismiss: { args: { id: string }; reply: void };
+  ruled_out_restore: { args: { id: string }; reply: void };
   open_in_editor: { args: EditorArgs; reply: "worktree" | "main" | "head" };
   plan_files: { args: { session: string; paths: string[] }; reply: PlanFiles };
   mark_unseen: { args: { id: string }; reply: void };
