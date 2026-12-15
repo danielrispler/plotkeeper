@@ -9,7 +9,10 @@
 use crate::common::{feed, hold, hook};
 use serde_json::Value;
 use std::{fs, path::Path, time::Duration};
-use studio_test_support::git;
+use studio_test_support::{
+    fake::{Behaviour, calls, fake, fake_by_args},
+    git,
+};
 
 const CODEX: &str = include_str!("../../core/tests/fixtures/codex/trial.jsonl");
 const CURSOR: &str = include_str!("../../core/tests/fixtures/cursor/trial.jsonl");
@@ -50,7 +53,7 @@ fn replay(
     }
     git(&trial, &["add", "."]);
     git(&trial, &["commit", "-qm", "init"]);
-    let root = trial.to_str().unwrap().to_string();
+    let root = studio_core::paths::read(trial.to_str().unwrap(), false).into_owned();
     for line in recorded.lines() {
         let line: Value = serde_json::from_str(&line.replace(folder, &root)).unwrap();
         // The server's own lines never reach the hook.
@@ -119,10 +122,6 @@ fn first_turn(recorded: &str, session: &str, ends: &str) -> String {
     turn.join("\n")
 }
 
-#[cfg_attr(
-    windows,
-    ignore = "Cursor, OpenCode and the timed harnesses are Phase 2 on Windows, and their roots need #947's path rule"
-)]
 #[test]
 fn a_harness_turn_that_edits_a_file_records_its_worktrees_start_and_end_trees() {
     let opencode = first_turn(
@@ -234,7 +233,7 @@ fn repository(base: &Path, name: &str) -> String {
     fs::write(root.join("README"), "hi\n").unwrap();
     git(&root, &["add", "."]);
     git(&root, &["commit", "-qm", "init"]);
-    root.to_str().unwrap().to_string()
+    studio_core::paths::read(root.to_str().unwrap(), false).into_owned()
 }
 
 /// Feeds Cursor's hook entry `payload`, in Cursor's names, with `home` as `HOME`, and returns the line it logged.
@@ -249,10 +248,6 @@ fn cursor(home: &Path, payload: Value) -> Value {
 /// Cursor sends no event before a call, only `postToolUse` after it: a turn's start trees are taken
 /// at its prompt for every workspace root, so a file written in a root other than the first is
 /// still the turn's (#426 review).
-#[cfg_attr(
-    windows,
-    ignore = "Cursor, OpenCode and the timed harnesses are Phase 2 on Windows, and their roots need #947's path rule"
-)]
 #[test]
 fn a_cursor_turn_that_writes_in_its_second_workspace_root_lists_the_file() {
     let base = std::env::temp_dir().join(format!("studio-cursor-roots-{}", std::process::id()));
@@ -290,10 +285,6 @@ fn a_cursor_turn_that_writes_in_its_second_workspace_root_lists_the_file() {
 /// The prompt's start trees of every workspace root are no touch of the roots it did not work in:
 /// it touches only its folder's, so another session's change in a root this turn never touched is
 /// not fingerprinted as this turn's (#426 review).
-#[cfg_attr(
-    windows,
-    ignore = "Cursor, OpenCode and the timed harnesses are Phase 2 on Windows, and their roots need #947's path rule"
-)]
 #[test]
 fn a_cursor_prompt_starts_every_workspace_root_but_touches_only_its_folders() {
     let base = std::env::temp_dir().join(format!("studio-cursor-touch-{}", std::process::id()));
@@ -322,10 +313,6 @@ fn a_cursor_prompt_starts_every_workspace_root_but_touches_only_its_folders() {
 
 /// A `Shell` call names the folder it ran in, which it touches, though it lies outside every
 /// workspace root.
-#[cfg_attr(
-    windows,
-    ignore = "Cursor, OpenCode and the timed harnesses are Phase 2 on Windows, and their roots need #947's path rule"
-)]
 #[test]
 fn a_cursor_shell_call_touches_the_folder_it_ran_in() {
     let base = std::env::temp_dir().join(format!("studio-cursor-shell-{}", std::process::id()));
@@ -353,8 +340,6 @@ fn a_cursor_shell_call_touches_the_folder_it_ran_in() {
 
 /// Codex's, Cursor's, Qwen Code's and Cline's entries give the hook 5 seconds, and one `git` call may take 20:
 /// a turn's trees that take too long are left out, and the line is still logged in time.
-// Unix only: its hanging `git` is a `#!/bin/sh` fake on a `:`-joined PATH, and these agents are Phase 2's on Windows.
-#[cfg(unix)]
 #[test]
 fn a_hook_agents_line_is_logged_in_time_when_git_hangs() {
     for agent in ["cursor", "qwen", "cline", "copilot"] {
@@ -366,10 +351,15 @@ fn a_hook_agents_line_is_logged_in_time_when_git_hangs() {
         fs::create_dir_all(&bin).unwrap();
         let a = repository(&base, "a");
         // A `git` that hangs, as on a huge or locked repository.
-        let fake = bin.join("git");
-        fs::write(&fake, "#!/bin/sh\nexec sleep 30\n").unwrap();
-        fs::set_permissions(&fake, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-        let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+        let git = fake(
+            &bin,
+            "git",
+            &Behaviour {
+                wait: Duration::from_secs(30),
+                record: true,
+                ..Behaviour::default()
+            },
+        );
         let payload = if agent == "cursor" {
             serde_json::json!({
                 "conversation_id": "c-1", "generation_id": "g-1", "hook_event_name": "beforeSubmitPrompt",
@@ -391,7 +381,7 @@ fn a_hook_agents_line_is_logged_in_time_when_git_hangs() {
             })
         };
         let mut cmd = hook(&home);
-        cmd.args(["--agent", agent]).env("PATH", path);
+        cmd.args(["--agent", agent]).env("PATH", &bin);
         if agent == "copilot" {
             cmd.args(["--event", "userPromptSubmitted"]);
         }
@@ -399,9 +389,11 @@ fn a_hook_agents_line_is_logged_in_time_when_git_hangs() {
         assert!(feed(cmd, &payload).wait().unwrap().success());
         let took = began.elapsed();
         let log = crate::common::logged_text(&studio_hook::event_log(&home));
+        let attempted = calls(&git);
         // Cleanup: a leftover temp file fails no test.
         fs::remove_dir_all(&base).ok();
 
+        assert!(!attempted.is_empty(), "{agent}: Git was never called");
         assert!(
             took < std::time::Duration::from_secs(5),
             "{agent} took {took:?}"
@@ -413,8 +405,6 @@ fn a_hook_agents_line_is_logged_in_time_when_git_hangs() {
 /// A turn's start trees that finish past the budget, while the line waits for the log's lock, are
 /// not kept for a line logged without them: the turn's next touch of the worktree records its start
 /// tree, so its end tree has a start to go with (#426 review).
-// Unix only: its hanging `git` is a `#!/bin/sh` fake on a `:`-joined PATH, and these agents are Phase 2's on Windows.
-#[cfg(unix)]
 #[test]
 fn a_cursor_prompts_late_trees_leave_the_worktrees_start_to_its_next_touch() {
     let base = std::env::temp_dir().join(format!("studio-cursor-late-{}", std::process::id()));
@@ -424,20 +414,41 @@ fn a_cursor_prompts_late_trees_leave_the_worktrees_start_to_its_next_touch() {
     fs::create_dir_all(&home).unwrap();
     fs::create_dir_all(&bin).unwrap();
     let a = repository(&base, "a");
-    // A `git` whose `write-tree` is slow, past the budget but before the hook gives up the lock.
-    let real = std::process::Command::new("sh")
-        .args(["-c", "command -v git"])
-        .output()
-        .unwrap();
-    let real = String::from_utf8(real.stdout).unwrap();
-    let fake = bin.join("git");
-    let script = format!(
-        "#!/bin/sh\nfor a in \"$@\"; do [ \"$a\" = write-tree ] && sleep 3.5; done\nexec {} \"$@\"\n",
-        real.trim()
+    // Git can answer all the preliminary calls, but writing the tree goes past the hook's budget.
+    let output = |text: &str| Behaviour {
+        stdout: format!("{text}\n"),
+        ..Behaviour::default()
+    };
+    let tree = git(Path::new(&a), &["rev-parse", "HEAD^{tree}"]);
+    let slow = fake_by_args(
+        &bin,
+        "git",
+        &Behaviour {
+            code: 1,
+            record: true,
+            ..Behaviour::default()
+        },
+        &[
+            (
+                &["worktree", "list", "--porcelain"],
+                output(&format!("worktree {a}")),
+            ),
+            (&["rev-parse", "--show-toplevel"], output(&a)),
+            (
+                &["ls-files", "-z", "--others", "--exclude-standard"],
+                Behaviour::default(),
+            ),
+            (&["rev-parse", "--git-path", "index"], output(".git/index")),
+            (&["add", "-A"], Behaviour::default()),
+            (
+                &["write-tree"],
+                Behaviour {
+                    wait: Duration::from_secs(4),
+                    ..output(&tree)
+                },
+            ),
+        ],
     );
-    fs::write(&fake, script).unwrap();
-    fs::set_permissions(&fake, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
     let event = |name: &str| {
         serde_json::json!({
             "conversation_id": "c-1", "generation_id": "g-1", "hook_event_name": name,
@@ -450,15 +461,28 @@ fn a_cursor_prompts_late_trees_leave_the_worktrees_start_to_its_next_touch() {
     let held = hold(&log);
     let mut cmd = hook(&home);
     cmd.args(["--agent", "cursor"])
-        .env("PATH", path)
-        .env("PLOTKEEPER_HOOK_PATIENCE_MS", "2000");
-    assert!(
-        feed(cmd, &event("beforeSubmitPrompt"))
-            .wait()
-            .unwrap()
-            .success()
-    );
+        .env("PATH", &bin)
+        .env("PLOTKEEPER_HOOK_TREES_BUDGET_MS", "3000")
+        .env("PLOTKEEPER_HOOK_PATIENCE_MS", "5000");
+    let mut child = feed(cmd, &event("beforeSubmitPrompt"));
+    let began = std::time::Instant::now();
+    while !calls(&slow)
+        .iter()
+        .any(|call| call.args.last().is_some_and(|arg| arg == "write-tree"))
+    {
+        assert!(
+            began.elapsed() < Duration::from_secs(3),
+            "Git never reached write-tree"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    // The prompt runs out of trees budget while another hook still holds the log.
+    std::thread::sleep(Duration::from_millis(3100));
     drop(held);
+    assert!(child.wait().unwrap().success());
+    let lines = crate::common::logged(&log);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0]["studio_turn_start"].is_null(), "{lines:?}");
     let file = format!("{a}/f.py");
     fs::write(&file, "print(1)\n").unwrap();
     let mut write = event("postToolUse");
@@ -534,10 +558,6 @@ fn turn(agent: &str, root: &str, k: u64) -> [Value; 4] {
 /// payload. The log they wrote, replayed through the core, still has each turn list its own edit
 /// (#744): the log holds a session's lines in the order the hook took them, and the core takes no
 /// turn end from a line of a turn already past, and puts its call in the turn before.
-#[cfg_attr(
-    windows,
-    ignore = "Cursor, OpenCode and the timed harnesses are Phase 2 on Windows, and their roots need #947's path rule"
-)]
 #[test]
 fn turns_whose_hooks_run_at_once_out_of_order_each_list_their_own_edit() {
     use std::io::Write;
@@ -554,14 +574,15 @@ fn turns_whose_hooks_run_at_once_out_of_order_each_list_their_own_edit() {
         fs::create_dir_all(log.parent().unwrap()).unwrap();
         let run = |lines: Vec<Value>| {
             let held = hold(&log);
-            // Started in order, each in a millisecond of its own, waiting for its payload.
+            // Started in order, far enough apart that a slow process start (13 ms late on Windows arm64) keeps it: agy's
+            // lines are ordered by each hook's own start.
             let mut children: Vec<_> = (lines.iter())
                 .map(|payload| {
                     let mut cmd = hook(&home);
                     cmd.args(["--agent", agent])
                         .stdin(std::process::Stdio::piped());
                     let child = cmd.spawn().unwrap();
-                    std::thread::sleep(Duration::from_millis(5));
+                    std::thread::sleep(Duration::from_millis(100));
                     (child, payload)
                 })
                 .collect();
