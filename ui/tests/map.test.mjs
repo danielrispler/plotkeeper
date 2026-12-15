@@ -911,14 +911,17 @@ test("a click closes the open panel unless it lands in the panel or in what work
   for (const [name, panel, moved, inside, closes] of rows) assert.equal(press(panel, moved, ...inside), closes, name);
 });
 
-test("Draft the map shows its estimate under the time hint, and none without one or without claude (#1056)", async () => {
+test("Draft the map shows its estimate under the time hint, or the server’s reason when the run is unavailable (#1056, #1156)", async () => {
   const { draftBlock } = await import("../../dist/map-scan.js");
   const figure = (words) => ({ text: words, measured: "2026-12-01" });
   const costWords = (node) => node.find("p").filter((each) => /\brun-cost\b/.test(each.className)).map((each) => each.text);
   const acts = { edit() {}, redraw() {}, note: null, draft() {}, refused: null, placed: [], targets: [], choose() {} };
-  assert.deepEqual(costWords(draftBlock(10, true, acts, figure("about 2–4% of the 5-hour window"))), ["Costs about 2–4% of the 5-hour window"]);
-  assert.deepEqual(costWords(draftBlock(10, true, acts)), [], "no estimate, no line");
-  assert.deepEqual(costWords(draftBlock(10, false, acts, figure("about 2–4%"))), [], "without claude there is no run");
+  assert.deepEqual(costWords(draftBlock(10, null, acts, figure("about 2–4% of the 5-hour window"))), ["Costs about 2–4% of the 5-hour window"]);
+  assert.deepEqual(costWords(draftBlock(10, null, acts)), [], "no estimate, no line");
+  for (const reason of ["Needs the claude CLI, which is not on your PATH.", "Background runs need Claude Code's OS sandbox, which native Windows does not have. Inside WSL2 they can run as on Linux."]) {
+    const block = draftBlock(10, reason, acts, figure("about 2–4%"));
+    assert.deepEqual(Array.from(block.querySelectorAll("p"), (node) => node.textContent), [reason], "the reason replaces the estimate");
+  }
 });
 
 test("a failed Map draft group shows its Retry's estimate, and the ready draft's status line what its runs took (#1056)", async () => {
