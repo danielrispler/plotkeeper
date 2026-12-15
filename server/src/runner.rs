@@ -43,6 +43,8 @@ use studio_understanding::{FailureKind, login_or_quota, millis};
 #[cfg(unix)]
 use studio_workbench::run::RunError;
 
+/// What [`Runner::cancel`] says of an id no run has.
+const NO_SUCH_RUN: &str = "no such run";
 const RUN: &str = "run.json";
 const LOCK: &str = "lock";
 const LAUNCH: &str = "launch.json";
@@ -2058,7 +2060,7 @@ impl Runner {
             .runs
             .iter()
             .position(|run| run.stored.id == id)
-            .ok_or("no such run")?;
+            .ok_or(NO_SUCH_RUN)?;
         if state.held.contains_key(id) {
             return Err(
                 "plotkeeper is still checking what this run made: dismiss it once that is done"
@@ -2111,8 +2113,14 @@ impl Runner {
 
     /// Discard of a batch: every run of it is cancelled ([`Runner::cancel`]), the queued ones first, so none of them starts
     /// while the running ones are stopped; once the last is gone its project's slot is free. Every run is tried, and the
-    /// first refusal is told.
+    /// first refusal is told. A run dismissed after the listing is already gone, which counts as cancelled.
     pub fn cancel_batch(&self, batch: &str) -> Result<(), String> {
+        self.cancel_runs(self.batch_runs(batch))
+    }
+
+    /// The ids of the batch's runs, the queued ones first. Apart from [`Runner::cancel_runs`] so a test can dismiss a run
+    /// between the two, as a run that ends on its own does.
+    pub fn batch_runs(&self, batch: &str) -> Vec<String> {
         let state = self.state();
         let mut runs: Vec<(bool, String)> = state
             .runs
@@ -2123,9 +2131,16 @@ impl Runner {
         drop(state);
         // `false` sorts first: the queued runs.
         runs.sort_by_key(|(started, _)| *started);
+        runs.into_iter().map(|(_, id)| id).collect()
+    }
+
+    /// Cancels each run listed by [`Runner::batch_runs`]; the first refusal other than a run already gone is told.
+    pub fn cancel_runs(&self, ids: Vec<String>) -> Result<(), String> {
         let mut refused = None;
-        for (_, id) in runs {
-            if let Err(e) = self.cancel(&id) {
+        for id in ids {
+            if let Err(e) = self.cancel(&id)
+                && e != NO_SUCH_RUN
+            {
                 refused.get_or_insert(e);
             }
         }
