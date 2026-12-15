@@ -60,7 +60,7 @@
       "holds": [
         { "name": "Agent wiring", "text": "Renders each agent's hooks with the binary path, in exec form or PowerShell's call form on Windows, and removes them on uninstall.", "paths": ["server/src/install.rs"] },
         { "name": "Hook copies", "text": "Agents run hooks from stable paths in `bin/`. On Windows, a running copy moves aside during an upgrade or uninstall.", "paths": ["server/src/hook_copies.rs"] },
-        { "name": "Windows hook check", "text": "Install and startup check both installed copies. The terminal reports each result and the page shows a refusal.", "paths": ["server/src/hook_check.rs"] }
+        { "name": "Windows hook check", "text": "Install and startup check both installed copies. Install prints each result, a start only the problems; the page shows a refusal.", "paths": ["server/src/hook_check.rs"] }
       ],
       "tier": "core", "zone": "server-crate",
       "paths": ["server/src/install.rs", "server/src/hook_copies.rs", "server/src/hook_check.rs", "server/tests/install*.rs", "server/tests/hook_copies.rs", "server/tests/hook_check.rs"]

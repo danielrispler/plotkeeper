@@ -31,16 +31,23 @@ fn checks_both_copies_without_changing_the_data_folder() {
     let hook = fake(&bin, "plotkeeper-hook", &Behaviour::default());
     let answer = fake(&bin, "plotkeeper-answer", &Behaviour::default());
     let before = contents(data.path());
-    let mut out = Vec::new();
-    assert_eq!(hook_check::check(&bin, true, &mut out), None);
-    let text = String::from_utf8(out).unwrap();
-    for file in [hook, answer] {
-        assert!(
-            text.contains(&format!("{} started", file.display())),
-            "{text:?}"
-        );
+    // Install says every result; a start says nothing of a copy that starts.
+    for (started_too, said) in [
+        (
+            true,
+            format!(
+                "plotkeeper: {} started\nplotkeeper: {} started\n",
+                hook.display(),
+                answer.display()
+            ),
+        ),
+        (false, String::new()),
+    ] {
+        let mut out = Vec::new();
+        assert_eq!(hook_check::check(&bin, true, started_too, &mut out), None);
+        assert_eq!(String::from_utf8(out).unwrap(), said);
+        assert_eq!(contents(data.path()), before);
     }
-    assert_eq!(contents(data.path()), before);
 }
 
 #[test]
@@ -70,7 +77,10 @@ fn reports_each_result_and_only_runs_the_check_on_windows() {
             ["plotkeeper-hook", "plotkeeper-answer"].map(|n| fake(bin.path(), n, &behaviour));
         let mut out = Vec::new();
         let began = Instant::now();
-        assert_eq!(hook_check::check(bin.path(), windows, &mut out), None);
+        assert_eq!(
+            hook_check::check(bin.path(), windows, false, &mut out),
+            None
+        );
         let text = String::from_utf8(out).unwrap();
         for path in paths {
             let calls = calls(&path);
@@ -103,7 +113,7 @@ fn a_refusal_names_the_copy_and_os_error_in_the_terminal_and_on_the_page() {
     let answer = bin.path().join(studio_hook::HOOK_BINARIES[1]);
     let assert_refusal = |error| {
         let mut out = Vec::new();
-        let blocked = hook_check::check(bin.path(), true, &mut out);
+        let blocked = hook_check::check(bin.path(), true, false, &mut out);
         let expected = format!(
             "Windows could not start {}: {}",
             answer.display(),
