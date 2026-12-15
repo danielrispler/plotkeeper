@@ -4,7 +4,7 @@
 // server's events to the regions and lays the list out by the width rule in `layout.ts`.
 
 import "./transport.js";
-import { dismissNotice, dropUnreachable, NOT_RECORDING, setSettingsErrors, showError, showNotice } from "./notice.js";
+import { dismissNotice, dropUnreachable, notRecording, setSettingsErrors, showError, showNotice } from "./notice.js";
 import { withGateNotice, withWriterNotice } from "./writer-notice.js";
 import { startWatching } from "./answer.js";
 import { forgetAsks } from "./ask.js";
@@ -439,13 +439,14 @@ const editNotice = (edit: (text: string) => string) => {
 };
 const showWriterNotice = (notice: string | null) => editNotice((text) => withWriterNotice(text, notice));
 listen<string | null>("writer-notice", showWriterNotice);
-// No harness wired (#437): "not recording" in the map's head until one is. `plotkeeper install` runs in a terminal, so the page asks again at its focus.
+// Install may have wired a harness since the last focus. The same reply carries any hook refusal from this start.
 const checkWired = () =>
   invoke("wired")
     .then((wired) => {
       const line = element("map-wiring");
-      line.textContent = wired ? "" : NOT_RECORDING;
-      line.hidden = wired;
+      const message = notRecording(wired);
+      line.hidden = !message;
+      if (line.textContent !== message) line.textContent = message;
     })
     .catch(failure("wired"));
 window.addEventListener("focus", checkWired);

@@ -430,6 +430,19 @@ fn edited() -> Vec<Sample> {
         .collect()
 }
 
+fn wiring() -> [Sample; 2] {
+    let refusal = "Windows could not start plotkeeper-answer.exe: Access is denied (os error 5)";
+    [None, Some(refusal.into())].map(|blocked| {
+        (
+            "Wired",
+            json(studio_server::Wired {
+                wired: true,
+                blocked,
+            }),
+        )
+    })
+}
+
 // @law: wire-types-agree
 #[test]
 fn the_wire_samples_of_the_map_view_are_written_for_tsc() {
@@ -515,6 +528,7 @@ fn the_wire_samples_of_the_map_view_are_written_for_tsc() {
         "widths": {"server": 420}, "view": {"scale": 1.25, "x": -40, "y": 80}
     }))
     .unwrap();
+    samples.extend(wiring());
     samples.push(("MapLayout", json(layout)));
     samples.push(("MapLayout", json(Layout::default())));
     samples.push(("UserMap", json(user())));
@@ -529,7 +543,7 @@ fn the_wire_samples_of_the_map_view_are_written_for_tsc() {
     write(
         env!("CARGO_MANIFEST_DIR"),
         "server",
-        &["MapState", "UserMap", "MapLayout", "ProjectMark"],
+        &["MapState", "UserMap", "MapLayout", "ProjectMark", "Wired"],
         &samples,
     );
 }
