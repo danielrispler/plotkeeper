@@ -840,7 +840,8 @@ h1 { margin: 0 0 var(--sp-4); }
 .since-head { display: flex; align-items: center; gap: var(--sp-3); min-height: var(--control); }
 .since-lead { flex: 1; margin: 0; color: var(--faint); font-size: var(--size-xs); font-weight: 400; letter-spacing: .02em; text-transform: uppercase; }
 .since-nothing { margin: 0; color: var(--faint); font-size: var(--size-small); }
-.since-turns { display: grid; gap: var(--hair); margin: 0; padding: 0; list-style: none; }
+/* The column may shrink, so a long step is cut at the panel's edge and never widens it (#1147). */
+.since-turns { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--hair); margin: 0; padding: 0; list-style: none; }
 .since-turn { border-radius: var(--radius); }
 .since-turn:is(:hover, :focus-within) { background: var(--hover); }
 .btn.since-line { display: grid; grid-template-columns: var(--sp-7) minmax(0, 1fr) auto; align-items: baseline; gap: var(--sp-3); width: 100%;

@@ -1736,7 +1736,7 @@ export const panelRunning = (): Fixture => {
     state: "running",
     turns: [...turns, live],
     agents: [...panelSession().agents, runner("r1r1r1r1", "Render the fixtures"), runner("r2r2r2r2", "Check the hover audit")],
-    last_step: { tool: "Bash", detail: "cd /w/plotkeeper && npm run snap -- panelRunning /w/plotkeeper/out.png", command: null },
+    last_step: { tool: "Bash", detail: "cd /w/plotkeeper && npm run snap -- panelRunning /w/plotkeeper/out.png && npm run snap -- panelNeedsYou /w/plotkeeper/needs-you.png", command: null },
     transcript: { ...panelSession().transcript, intention: "Rendering the panel's fixtures to look at each one." },
   });
   return sessionPanel(s, `
@@ -1745,6 +1745,10 @@ export const panelRunning = (): Fixture => {
       if (!live?.classList.contains("live")) return log("snap:fail the live turn is not on top");
       if (live.querySelector(".since-h").textContent !== "Rendering the panel's fixtures to look at each one.") log("snap:fail the live line: " + live.querySelector(".since-h").textContent);
       if (!live.querySelector(".since-step")?.textContent.startsWith("Bash · npm run snap")) log("snap:fail the live step: " + live.querySelector(".since-step")?.textContent);
+      // #1147: a step longer than the panel is cut with an ellipsis, and never widens the panel.
+      const step = live.querySelector(".since-step");
+      if (step.scrollWidth <= step.clientWidth) log("snap:fail the long step is not cut: " + step.scrollWidth + " in " + step.clientWidth);
+      for (let box = step.parentElement; box && box.id !== "map-panel"; box = box.parentElement) if (box.scrollWidth > box.clientWidth + 1) log("snap:fail " + (box.id || box.className) + " scrolls sideways: " + box.scrollWidth + " in " + box.clientWidth);
       const subs = [...live.querySelectorAll(".since-sub .since-sub-name")].map((n) => n.textContent);
       if (subs.join("|") !== "Render the fixtures|Check the hover audit") log("snap:fail the live subagents: " + subs.join("|"));`);
 };
