@@ -59,10 +59,11 @@
       "purpose": "`plotkeeper install` and `uninstall`: copies the hook into the data folder and wires supported agents to that copy (Claude Code only on native Windows), through the agent's own command where it has one.",
       "holds": [
         { "name": "Agent wiring", "text": "Renders each supported agent's hooks with the binary path, using exec form for Claude Code on Windows, and reverses the wiring on uninstall.", "paths": ["server/src/install.rs"] },
-        { "name": "Hook copies", "text": "Agents run hooks from stable paths in `bin/`. On Windows, a running copy moves aside during an upgrade or uninstall.", "paths": ["server/src/hook_copies.rs"] }
+        { "name": "Hook copies", "text": "Agents run hooks from stable paths in `bin/`. On Windows, a running copy moves aside during an upgrade or uninstall.", "paths": ["server/src/hook_copies.rs"] },
+        { "name": "Windows hook check", "text": "Install and startup check both installed copies. The terminal reports each result and the page shows a refusal.", "paths": ["server/src/hook_check.rs"] }
       ],
       "tier": "core", "zone": "server-crate",
-      "paths": ["server/src/install.rs", "server/src/hook_copies.rs", "server/tests/install*.rs", "server/tests/hook_copies.rs"]
+      "paths": ["server/src/install.rs", "server/src/hook_copies.rs", "server/src/hook_check.rs", "server/tests/install*.rs", "server/tests/hook_copies.rs", "server/tests/hook_check.rs"]
     },
     {
       "id": "map-engine", "name": "Map engine", "caption": "Reads code into parts and links",
@@ -195,6 +196,8 @@
     { "id": "map-briefs-runs-install", "from": "map-briefs-runs", "to": "install", "kind": "import" },
     { "id": "understanding-map-engine", "from": "understanding", "to": "map-engine", "kind": "import" },
     { "id": "map-engine-workbench", "from": "map-engine", "to": "workbench", "kind": "import" },
+    { "id": "install-check-hook", "from": "install", "to": "hook", "kind": "spawn",
+      "reason": "On Windows, install and startup run both installed hook copies with `--check` to find a refusal to start." },
     { "id": "install-hook", "from": "install", "to": "hook", "kind": "import" },
     { "id": "install-workbench", "from": "install", "to": "workbench", "kind": "import" },
     { "id": "understanding-core", "from": "understanding", "to": "core", "kind": "import" },
