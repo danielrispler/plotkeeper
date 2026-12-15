@@ -186,10 +186,15 @@ impl State {
 
 impl HarnessRecord {
     /// The record of `harness` just wired to the hook binaries in `bin`.
-    fn wired(harness: Harness, home: &Path, bin: &Path) -> Result<HarnessRecord, String> {
+    fn wired(
+        harness: Harness,
+        home: &Path,
+        bin: &Path,
+        windows: bool,
+    ) -> Result<HarnessRecord, String> {
         Ok(HarnessRecord {
             answer: Answer::Wired,
-            fingerprint: Some(harness.fingerprint(home, bin)?),
+            fingerprint: Some(harness.fingerprint(home, bin, windows)?),
         })
     }
 }
@@ -311,6 +316,37 @@ fn run(program: &Path, args: &[&OsStr]) -> Result<(), String> {
     ))
 }
 
+/// The first Claude Code with exec-form hooks, the form Windows needs (`docs/studio/research/windows.md`, "Claude Code's
+/// exec form and older versions").
+const CLAUDE_FOR_WINDOWS: [u32; 3] = [2, 1, 139];
+
+/// Whether `claude` can run plotkeeper's hooks on Windows, by its `--version`: an error when it is too old, and a line
+/// to say when its version cannot be read.
+fn claude_for_windows(claude: &Path) -> Result<Option<String>, String> {
+    let needed = CLAUDE_FOR_WINDOWS.map(|part| part.to_string()).join(".");
+    let out = Command::new(claude)
+        .arg("--version")
+        .stdin(Stdio::null())
+        .output();
+    // `2.1.139 (Claude Code)`.
+    let version = out.ok().and_then(|out| {
+        let text = String::from_utf8(out.stdout).ok()?;
+        let parts = text.split_whitespace().next()?.split('.');
+        let parts: Vec<u32> = parts.map(|part| part.parse().ok()).collect::<Option<_>>()?;
+        <[u32; 3]>::try_from(parts).ok()
+    });
+    match version {
+        Some(version) if version < CLAUDE_FOR_WINDOWS => Err(format!(
+            "version {} is too old for plotkeeper's hooks on Windows, which need {needed} or later",
+            version.map(|part| part.to_string()).join(".")
+        )),
+        Some(_) => Ok(None),
+        None => Ok(Some(format!(
+            "Claude Code: could not read its version; plotkeeper's hooks on Windows need {needed} or later"
+        ))),
+    }
+}
+
 fn say(out: &mut dyn Write, line: impl AsRef<str>) {
     // Output only: a closed terminal is no error.
     writeln!(out, "  {}", line.as_ref()).ok();
@@ -425,6 +461,34 @@ fn render(template: &str, bin: &Path) -> Result<String, String> {
     Ok(template.replace(PLACEHOLDER, &path[1..path.len() - 1]))
 }
 
+/// The folder `bin`, with its separator, as an entry of Codex's or Cursor's names it. On Windows the entry is
+/// PowerShell's, which expands `$` and the backtick inside double quotes and takes a curly double quote for one.
+fn entry_bin(bin: &Path, windows: bool) -> String {
+    if !windows {
+        return format!("{}/", bin.display());
+    }
+    let mut named = String::new();
+    for c in bin.display().to_string().replace('/', "\\").chars() {
+        if matches!(c, '$' | '`' | '\u{201c}' | '\u{201d}' | '\u{201e}') {
+            named.push('`');
+        }
+        named.push(c);
+    }
+    named + "\\"
+}
+
+/// [`render`] for Codex's and Cursor's templates: on Windows each quoted hook binary becomes PowerShell's call of it,
+/// as PowerShell reads a quoted path alone as a string (`docs/studio/research/windows.md`, "Round 2").
+fn render_entries(template: &str, bin: &Path, windows: bool) -> Result<String, String> {
+    if !windows {
+        return render(template, bin);
+    }
+    let call = format!("& \"{}plotkeeper-hook.exe\"", entry_bin(bin, windows));
+    let call = serde_json::to_string(&call).map_err(|e| e.to_string())?;
+    let hook = format!(r#"\"{PLACEHOLDER}/plotkeeper-hook\""#);
+    Ok(template.replace(&hook, &call[1..call.len() - 1]))
+}
+
 /// Claude Code runs each Windows entry directly, with the binary path and arguments in separate fields.
 fn claude_hooks(bin: &Path, windows: bool) -> Result<String, String> {
     if !windows {
@@ -482,8 +546,8 @@ fn claude_files(bin: &Path, windows: bool) -> Result<Vec<(String, String)>, Stri
 }
 
 /// Writes Claude Code's plugin for the binaries in `bin` into `dir`.
-fn render_claude(dir: &Path, bin: &Path) -> Result<(), String> {
-    for (name, text) in claude_files(bin, cfg!(windows))? {
+fn render_claude(dir: &Path, bin: &Path, windows: bool) -> Result<(), String> {
+    for (name, text) in claude_files(bin, windows)? {
         let file = dir.join(name);
         fs::create_dir_all(file.parent().unwrap_or(dir)).map_err(|e| e.to_string())?;
         fs::write(&file, text).map_err(|e| format!("could not write {}: {e}", file.display()))?;
@@ -525,7 +589,7 @@ fn install_on(
     windows: bool,
     out: &mut dyn Write,
 ) -> Result<(), String> {
-    let failed = wire(home, beside, path, None, windows, out)?;
+    let Wired { failed, .. } = wire(home, beside, path, None, windows, out)?;
     crate::hook_check::check(&studio_hook::bin_dir(home), windows, out);
     if failed.is_empty() {
         return Ok(());
@@ -540,17 +604,26 @@ fn install_on(
     ))
 }
 
+/// What [`wire`] leaves to say.
+struct Wired {
+    /// The harnesses that failed, with their errors.
+    failed: Vec<(Harness, String)>,
+    /// What the user should know of one that was wired.
+    notes: Vec<String>,
+}
+
 /// Wires the harnesses found on `path`, or of those only the ones in `only`, and records each as wired. With `only`,
 /// the harnesses not found are not said. A harness that fails is said to `out` and goes on to the next; the failed
-/// ones come back with their errors. An error before the harnesses (the hook copies, the record) stops it all.
+/// ones come back with their errors, and the notes said to `out` come back too. An error before the harnesses (the hook
+/// copies, the record) stops it all.
 fn wire(
     home: &Path,
     beside: &Path,
     path: Option<&OsStr>,
     only: Option<&[Harness]>,
-    claude_only: bool,
+    windows: bool,
     out: &mut dyn Write,
-) -> Result<Vec<(Harness, String)>, String> {
+) -> Result<Wired, String> {
     let bin = studio_hook::bin_dir(home);
     match hook_copies::refresh(beside, &bin)
         .map_err(|e| format!("could not copy the hook binaries: {e}"))?
@@ -565,7 +638,6 @@ fn wire(
         _ => say(out, format!("hook binaries: copied into {}", bin.display())),
     }
     let mut state = load(home)?.unwrap_or_default();
-    let backups = record_dir(home).join("backups");
 
     // The archived app's line in `~/.zshrc`, once: a second install keeps the first record. Only the removed lines
     // are recorded, never a copy of the file, which may export a token.
@@ -592,52 +664,67 @@ fn wire(
     }
     save(home, &state)?;
 
-    let mut failed = Vec::new();
+    let (mut failed, mut notes) = (Vec::new(), Vec::new());
     for harness in HARNESSES {
         if !harness.found(home, path) {
             if only.is_none() {
-                say(out, harness.skipped(claude_only));
+                say(out, harness.skipped(windows));
             }
             continue;
         }
         if only.is_some_and(|only| !only.contains(&harness)) {
             continue;
         }
-        if !harness.offered(claude_only) {
+        if !harness.offered(windows) {
             say(out, harness.not_offered());
             continue;
         }
-        let wired = wire_one(harness, home, &bin, path, &backups, &mut state, out).and_then(|()| {
-            state.harnesses.insert(
-                harness.id().to_owned(),
-                HarnessRecord::wired(harness, home, &bin)?,
-            );
-            save(home, &state)
-        });
-        if let Err(e) = wired {
-            say(out, format!("{}: failed: {e}", harness.label()));
-            failed.push((harness, e));
+        let wired =
+            wire_one(harness, home, &bin, path, windows, &mut state, out).and_then(|note| {
+                state.harnesses.insert(
+                    harness.id().to_owned(),
+                    HarnessRecord::wired(harness, home, &bin, windows)?,
+                );
+                save(home, &state)?;
+                Ok(note)
+            });
+        match wired {
+            Ok(note) => {
+                if let Some(note) = note {
+                    say(out, &note);
+                    notes.push(note);
+                }
+            }
+            Err(e) => {
+                say(out, format!("{}: failed: {e}", harness.label()));
+                failed.push((harness, e));
+            }
         }
     }
-    Ok(failed)
+    Ok(Wired { failed, notes })
 }
 
 /// Wires one harness found on `path` to the hook binaries in `bin`, recording each step in `state` for uninstall.
+/// Gives a line the user should see even where the steps are not said.
 fn wire_one(
     harness: Harness,
     home: &Path,
     bin: &Path,
     path: Option<&OsStr>,
-    backups: &Path,
+    windows: bool,
     state: &mut State,
     out: &mut dyn Write,
-) -> Result<(), String> {
+) -> Result<Option<String>, String> {
     let found = |name: &str| on_path(name, path).ok_or_else(|| format!("`{name}` not found"));
+    let mut note = None;
     match harness {
         Harness::Claude => {
             let claude = found("claude")?;
+            if windows {
+                note = claude_for_windows(&claude)?;
+            }
             let dir = plugins_dir(home).join("claude");
-            render_claude(&dir, bin)?;
+            render_claude(&dir, bin, windows)?;
             if state.claude {
                 // A second install starts from none; either may already be gone.
                 run(
@@ -687,6 +774,7 @@ fn wire_one(
         }
         Harness::Agy => {
             let agy = found("agy")?;
+            let backups = record_dir(home).join("backups");
             for name in [OLD_AGY_PLUGIN, agy_plugin::NAME] {
                 let installed = agy_plugin::installed(home, name);
                 let ours = name == agy_plugin::NAME && state.agy;
@@ -716,18 +804,18 @@ fn wire_one(
             say(out, format!("agy: agy plugin install {}", dir.display()));
         }
         Harness::Codex => {
-            codex_file(home).install(home, bin, state, |s| &mut s.codex, out)?;
+            codex_file(home, windows).install(home, bin, state, |s| &mut s.codex, out)?;
             say(out, CODEX_TRUST);
         }
         Harness::Cursor => {
-            cursor_file(home).install(home, bin, state, |s| &mut s.cursor, out)?;
+            cursor_file(home, windows).install(home, bin, state, |s| &mut s.cursor, out)?;
         }
         Harness::Copilot => install_copilot(home, bin, &found("copilot")?, state, out)?,
         Harness::Qwen => install_qwen(home, bin, &found("qwen")?, state, out)?,
         Harness::Opencode => install_opencode(home, bin, state, out)?,
         Harness::Cline => install_cline(home, bin, &found("cline")?, state, out)?,
     }
-    Ok(())
+    Ok(note)
 }
 
 /// The harnesses plotkeeper wires, in the order install goes through them.
@@ -799,9 +887,9 @@ impl Harness {
         }
     }
 
-    /// Whether this platform's wiring takes it: with `claude_only`, as on native Windows, Claude Code alone.
-    fn offered(self, claude_only: bool) -> bool {
-        !claude_only || self == Harness::Claude
+    /// Whether this platform's wiring takes it: with `windows`, as on native Windows, Claude Code and Codex.
+    fn offered(self, windows: bool) -> bool {
+        !windows || matches!(self, Harness::Claude | Harness::Codex)
     }
 
     /// The line install prints when it is found but not [`offered`](Self::offered).
@@ -810,9 +898,9 @@ impl Harness {
     }
 
     /// The line install prints when it is not found.
-    fn skipped(self, claude_only: bool) -> String {
+    fn skipped(self, windows: bool) -> String {
         match self {
-            Harness::Claude if claude_only => "Claude Code: `claude.exe` not found, skipped. Install Claude Code's native build (claude.exe).".into(),
+            Harness::Claude if windows => "Claude Code: `claude.exe` not found, skipped. Install Claude Code's native build (claude.exe).".into(),
             Harness::Cursor => {
                 "Cursor: `~/.cursor`, `cursor` and `agent` not found, skipped".into()
             }
@@ -821,7 +909,7 @@ impl Harness {
     }
 
     /// What wiring it would change, in the words install prints when it does.
-    fn plan(self, home: &Path) -> Vec<String> {
+    fn plan(self, home: &Path, windows: bool) -> Vec<String> {
         let plugins = plugins_dir(home);
         match self {
             Harness::Claude => vec![
@@ -838,13 +926,13 @@ impl Harness {
             Harness::Codex => vec![
                 format!(
                     "Codex: add plotkeeper's hooks to {} (a backup is kept)",
-                    codex_file(home).shown()
+                    codex_file(home, windows).shown()
                 ),
                 CODEX_TRUST.to_owned(),
             ],
             Harness::Cursor => vec![format!(
                 "Cursor: add plotkeeper's hooks to {} (a backup is kept)",
-                cursor_file(home).shown()
+                cursor_file(home, windows).shown()
             )],
             Harness::Copilot => vec![format!(
                 "Copilot: copilot plugin install {}",
@@ -862,18 +950,18 @@ impl Harness {
     /// The fingerprint of what install renders for it with the hook binaries in `bin`: Claude Code's, agy's and
     /// Copilot's plugin folders, Codex's and Cursor's entries, Qwen Code's extension, OpenCode's and Cline's plugins. It changes
     /// when a template does, and when the binaries' path does.
-    fn fingerprint(self, home: &Path, bin: &Path) -> Result<String, String> {
+    fn fingerprint(self, home: &Path, bin: &Path, windows: bool) -> Result<String, String> {
         let entries = |file: HookFile| -> Result<Vec<(String, String)>, String> {
             let ours = Value::Object(file.ours(bin)?);
             Ok(vec![("hooks".into(), ours.to_string())])
         };
         let files = match self {
-            Harness::Claude => claude_files(bin, cfg!(windows))?,
+            Harness::Claude => claude_files(bin, windows)?,
             Harness::Agy => agy_plugin::rendered(&bin.join("plotkeeper-hook"))?
                 .map(|(name, text)| (name.to_owned(), text))
                 .into(),
-            Harness::Codex => entries(codex_file(home))?,
-            Harness::Cursor => entries(cursor_file(home))?,
+            Harness::Codex => entries(codex_file(home, windows))?,
+            Harness::Cursor => entries(cursor_file(home, windows))?,
             Harness::Copilot => copilot_files(bin)?,
             Harness::Qwen => vec![(
                 "qwen-extension.json".into(),
@@ -935,15 +1023,15 @@ pub fn wire_on_start(
     home: &Path,
     beside: &Path,
     path: Option<&OsStr>,
-    claude_only: bool,
+    windows: bool,
     terminal: Option<&mut dyn BufRead>,
     out: &mut dyn Write,
 ) -> Result<(), String> {
     let found: Vec<_> = HARNESSES
         .into_iter()
-        .filter(|h| h.found(home, path) && h.offered(claude_only))
+        .filter(|h| h.found(home, path) && h.offered(windows))
         .collect();
-    rewire_changed(home, path, &found, out)?;
+    rewire_changed(home, path, &found, windows, out)?;
     let mut state = load(home)?.unwrap_or_default();
     let mut unasked = found;
     unasked.retain(|h| h.answer(&state).is_none());
@@ -970,11 +1058,11 @@ pub fn wire_on_start(
     )
     .ok();
     for harness in &unasked {
-        for line in harness.plan(home) {
+        for line in harness.plan(home, windows) {
             say(out, line);
         }
     }
-    for line in skips(home, path, claude_only) {
+    for line in skips(home, path, windows) {
         say(out, line);
     }
     say(
@@ -1002,12 +1090,12 @@ pub fn wire_on_start(
     }
     if matches!(answer.trim().to_lowercase().as_str(), "" | "y" | "yes") {
         // The summary above already said each step, so they are not said again as they run.
-        let failed = wire(
+        let Wired { failed, notes } = wire(
             home,
             beside,
             path,
             Some(&unasked),
-            claude_only,
+            windows,
             &mut std::io::sink(),
         )?;
         let wired: Vec<_> = unasked
@@ -1019,6 +1107,7 @@ pub fn wire_on_start(
         if !wired.is_empty() {
             writeln!(out, "plotkeeper: wired {}", wired.join(", ")).ok();
         }
+        notes.iter().for_each(|note| say(out, note));
         for (harness, e) in &failed {
             // Output only: a closed terminal is no error.
             writeln!(
@@ -1050,12 +1139,12 @@ pub fn wire_on_start(
 
 /// The line a start's question says for each harness it will not wire: one not found on `path`, and one found that this
 /// platform's wiring does not take.
-fn skips(home: &Path, path: Option<&OsStr>, claude_only: bool) -> Vec<String> {
+fn skips(home: &Path, path: Option<&OsStr>, windows: bool) -> Vec<String> {
     let skip = |harness: Harness| {
         if !harness.found(home, path) {
-            Some(harness.skipped(claude_only))
+            Some(harness.skipped(windows))
         } else {
-            (!harness.offered(claude_only)).then(|| harness.not_offered())
+            (!harness.offered(windows)).then(|| harness.not_offered())
         }
     };
     HARNESSES.into_iter().filter_map(skip).collect()
@@ -1069,18 +1158,19 @@ fn rewire_changed(
     home: &Path,
     path: Option<&OsStr>,
     found: &[Harness],
+    windows: bool,
     out: &mut dyn Write,
 ) -> Result<(), String> {
     let Some(mut state) = load(home)? else {
         return Ok(());
     };
     let bin = studio_hook::bin_dir(home);
-    let backups = record_dir(home).join("backups");
     for &harness in found {
         if harness.answer(&state) != Some(Answer::Wired) {
             continue;
         }
-        let rewired = harness.fingerprint(home, &bin).and_then(|now| {
+        let mut note = None;
+        let rewired = harness.fingerprint(home, &bin, windows).and_then(|now| {
             let stored = state
                 .harnesses
                 .get(harness.id())
@@ -1089,18 +1179,18 @@ fn rewire_changed(
                 return Ok(false);
             }
             // Its steps are install's; the start says it in one line.
-            wire_one(
+            note = wire_one(
                 harness,
                 home,
                 &bin,
                 path,
-                &backups,
+                windows,
                 &mut state,
                 &mut std::io::sink(),
             )?;
             state.harnesses.insert(
                 harness.id().to_owned(),
-                HarnessRecord::wired(harness, home, &bin)?,
+                HarnessRecord::wired(harness, home, &bin, windows)?,
             );
             save(home, &state)?;
             Ok(true)
@@ -1126,6 +1216,9 @@ fn rewire_changed(
             harness.label()
         )
         .ok();
+        if let Some(note) = note {
+            say(out, note);
+        }
         if harness == Harness::Codex {
             // Output only: a closed terminal is no error.
             writeln!(out, "  {CODEX_RETRUST}").ok();
@@ -1384,28 +1477,32 @@ struct HookFile {
     backup: &'static str,
     /// plotkeeper's entries, with the binaries' path a placeholder.
     template: &'static str,
+    /// Whether its commands run in PowerShell, as on native Windows.
+    windows: bool,
     /// The file's content when install makes it.
     fresh: fn() -> Value,
 }
 
 /// `~/.codex/hooks.json`: one recording group per event (#359).
-fn codex_file(home: &Path) -> HookFile {
+fn codex_file(home: &Path, windows: bool) -> HookFile {
     HookFile {
         label: "Codex",
         file: home.join(".codex").join("hooks.json"),
         backup: "codex-hooks.json",
         template: CODEX_HOOKS_JSON,
+        windows,
         fresh: || Value::Object(Default::default()),
     }
 }
 
 /// `~/.cursor/hooks.json`, never a project's: one entry per event (#362).
-fn cursor_file(home: &Path) -> HookFile {
+fn cursor_file(home: &Path, windows: bool) -> HookFile {
     HookFile {
         label: "Cursor",
         file: home.join(".cursor").join("hooks.json"),
         backup: "cursor-hooks.json",
         template: CURSOR_HOOKS_JSON,
+        windows,
         fresh: || serde_json::json!({ "version": 1 }),
     }
 }
@@ -1462,7 +1559,8 @@ impl HookFile {
     /// plotkeeper's entries, rendered for the binaries in `bin`, by event.
     fn ours(&self, bin: &Path) -> Result<serde_json::Map<String, Value>, String> {
         let rendered: Value =
-            serde_json::from_str(&render(self.template, bin)?).map_err(|e| e.to_string())?;
+            serde_json::from_str(&render_entries(self.template, bin, self.windows)?)
+                .map_err(|e| e.to_string())?;
         match rendered.get("hooks") {
             Some(Value::Object(events)) => Ok(events.clone()),
             _ => Err(format!(
@@ -1485,7 +1583,7 @@ impl HookFile {
     /// Takes plotkeeper's entries out of `hooks`: those whose command names `bin`, whatever template wrote them, so a
     /// rewire leaves no stale entry (#434, "The fingerprint"). An event left empty goes. Whether any was taken out.
     fn remove_ours(&self, hooks: &mut Value, bin: &Path) -> Result<bool, String> {
-        let bin = format!("{}/", bin.display());
+        let bin = entry_bin(bin, self.windows);
         let names_bin = |handler: &Value| {
             handler
                 .get("command")
@@ -1631,6 +1729,16 @@ impl HookFile {
 /// recorded step runs: one that fails, such as a harness's CLI no longer on the PATH, is said and stays recorded, with
 /// everything in the data folder kept, so running uninstall again retries only the steps that failed.
 pub fn uninstall(home: &Path, path: Option<&OsStr>, out: &mut dyn Write) -> Result<(), String> {
+    unwire(home, path, cfg!(windows), out)
+}
+
+/// [`uninstall`] for entries rendered for native Windows, or not.
+fn unwire(
+    home: &Path,
+    path: Option<&OsStr>,
+    windows: bool,
+    out: &mut dyn Write,
+) -> Result<(), String> {
     let Some(mut state) = load(home)? else {
         say(out, "plotkeeper install has not run here; nothing to undo");
         return Ok(());
@@ -1640,6 +1748,7 @@ pub fn uninstall(home: &Path, path: Option<&OsStr>, out: &mut dyn Write) -> Resu
     let mut undo = Undo {
         home,
         path,
+        windows,
         out,
         backups: record_dir(home).join("backups"),
         bin: studio_hook::bin_dir(home),
@@ -1728,6 +1837,7 @@ pub fn uninstall(home: &Path, path: Option<&OsStr>, out: &mut dyn Write) -> Resu
 struct Undo<'a> {
     home: &'a Path,
     path: Option<&'a OsStr>,
+    windows: bool,
     out: &'a mut dyn Write,
     /// Where install kept the files it replaced.
     backups: PathBuf,
@@ -1745,13 +1855,17 @@ impl Undo<'_> {
     /// Codex's and Cursor's hooks files.
     fn hook_files(&mut self) {
         if let Some(codex) = &self.state.codex {
-            match codex_file(self.home).uninstall(self.home, codex, &self.bin, self.out) {
+            match codex_file(self.home, self.windows)
+                .uninstall(self.home, codex, &self.bin, self.out)
+            {
                 Ok(()) => self.state.codex = None,
                 Err(e) => self.fail(e),
             }
         }
         if let Some(cursor) = &self.state.cursor {
-            match cursor_file(self.home).uninstall(self.home, cursor, &self.bin, self.out) {
+            match cursor_file(self.home, self.windows)
+                .uninstall(self.home, cursor, &self.bin, self.out)
+            {
                 Ok(()) => self.state.cursor = None,
                 Err(e) => self.fail(e),
             }
@@ -2079,24 +2193,217 @@ mod tests {
         }
     }
 
-    fn windows_skips(text: &str) -> [usize; 7] {
-        [
-            "agy",
-            "Codex",
-            "Cursor",
-            "Copilot",
-            "Qwen Code",
-            "OpenCode",
-            "Cline",
-        ]
-        .map(|label| {
+    fn windows_skips(text: &str) -> [usize; 6] {
+        ["agy", "Cursor", "Copilot", "Qwen Code", "OpenCode", "Cline"].map(|label| {
             let expected = format!("{label}: not on native Windows yet, skipped");
             text.lines().filter(|line| line.trim() == expected).count()
         })
     }
 
+    /// Every command in `events`, a hook file's `hooks`: Cursor's entries are handlers, Codex's are groups of them.
+    fn commands(events: &mut serde_json::Map<String, Value>) -> Vec<&mut Value> {
+        let entries = events
+            .values_mut()
+            .flat_map(|e| e.as_array_mut().unwrap().iter_mut());
+        entries
+            .flat_map(|entry| match entry.get("hooks") {
+                Some(_) => entry["hooks"].as_array_mut().unwrap().iter_mut(),
+                None => std::slice::from_mut(entry).iter_mut(),
+            })
+            .map(|handler| &mut handler["command"])
+            .collect()
+    }
+
     #[test]
-    fn wiring_only_claude_skips_each_other_agent_found() {
+    fn codex_and_cursor_entries_call_the_hook_in_the_platforms_shell() {
+        for (windows, bin, hook) in [
+            (
+                false,
+                "/Agent Tools/$bin",
+                r#""/Agent Tools/$bin/plotkeeper-hook""#,
+            ),
+            (
+                true,
+                r"C:\Agent Tools\bin",
+                r#"& "C:\Agent Tools\bin\plotkeeper-hook.exe""#,
+            ),
+            (
+                true,
+                "C:\\$HOME `n \u{201c}x\u{201d}\\bin",
+                "& \"C:\\`$HOME ``n `\u{201c}x`\u{201d}\\bin\\plotkeeper-hook.exe\"",
+            ),
+        ] {
+            let home = Path::new("/home");
+            for (file, agent) in [
+                (codex_file(home, windows), "codex"),
+                (cursor_file(home, windows), "cursor"),
+            ] {
+                let mut ours = file.ours(Path::new(bin)).unwrap();
+                for command in commands(&mut ours) {
+                    assert_eq!(*command, format!("{hook} --agent {agent}"));
+                    *command = format!("\"{PLACEHOLDER}/plotkeeper-hook\" --agent {agent}").into();
+                }
+                // Nothing but the commands differs from the template.
+                let template: Value = serde_json::from_str(file.template).unwrap();
+                assert_eq!(Value::Object(ours), template["hooks"]);
+            }
+        }
+    }
+
+    /// A scratch home whose name has a space and a `$`, and a folder with the hook binaries and the fake `agent`.
+    fn machine(
+        agent: &str,
+        behaviour: &studio_test_support::fake::Behaviour,
+    ) -> (tempfile::TempDir, PathBuf, PathBuf) {
+        // Keep the data folder under the scratch home even when the user has set XDG_DATA_HOME.
+        #[cfg(target_os = "linux")]
+        // SAFETY: nextest runs each test in its own process, before any thread or fake starts.
+        unsafe {
+            std::env::remove_var("XDG_DATA_HOME");
+        }
+        let root = tempfile::tempdir().unwrap();
+        let (home, tools) = (root.path().join("my $home"), root.path().join("tools"));
+        fs::create_dir(&home).unwrap();
+        fs::create_dir(&tools).unwrap();
+        for name in studio_hook::HOOK_BINARIES {
+            fs::write(tools.join(name), name).unwrap();
+        }
+        studio_test_support::fake::fake(&tools, agent, behaviour);
+        (root, home, tools)
+    }
+
+    #[test]
+    fn codex_entries_of_either_platform_are_replaced_and_removed_beside_the_users_own() {
+        for windows in [false, true] {
+            let (_root, home, tools) = machine("codex", &Default::default());
+            let path = Some(tools.as_os_str());
+            let file = codex_file(&home, windows);
+            let own = |event: &str, command: &str| {
+                let mut hooks = fs::read_to_string(&file.file)
+                    .map_or(serde_json::json!({}), |text| {
+                        serde_json::from_str(&text).unwrap()
+                    });
+                let entry =
+                    serde_json::json!({ "hooks": [{ "type": "command", "command": command }] });
+                match hooks["hooks"][event].as_array_mut() {
+                    Some(entries) => entries.push(entry),
+                    None => hooks["hooks"][event] = serde_json::json!([entry]),
+                }
+                fs::write(&file.file, hooks.to_string()).unwrap();
+            };
+            let found = || -> Vec<String> {
+                let text = fs::read_to_string(&file.file).unwrap();
+                let mut hooks: Value = serde_json::from_str(&text).unwrap();
+                let mut found: Vec<_> = commands(hooks["hooks"].as_object_mut().unwrap())
+                    .into_iter()
+                    .map(|c| c.as_str().unwrap().to_owned())
+                    .collect();
+                found.sort();
+                found
+            };
+            fs::create_dir(home.join(".codex")).unwrap();
+            own("Stop", "echo mine");
+            let mut wired = file.ours(&studio_hook::bin_dir(&home)).unwrap();
+            let mut wired: Vec<_> = commands(&mut wired)
+                .into_iter()
+                .map(|c| c.as_str().unwrap().to_owned())
+                .chain(["echo mine".to_owned()])
+                .collect();
+            wired.sort();
+
+            for install in ["first", "second"] {
+                let wired_now = wire(&home, &tools, path, None, windows, &mut std::io::sink());
+                assert_eq!(wired_now.unwrap().failed, [], "windows {windows}");
+                assert_eq!(found(), wired, "windows {windows}, {install} install");
+            }
+
+            // As an older template left it.
+            let old = fs::read_to_string(&file.file)
+                .unwrap()
+                .replace("--agent codex", "--agent codex --old");
+            fs::write(&file.file, &old).unwrap();
+            let mut state = load(&home).unwrap().unwrap();
+            state.codex.as_mut().unwrap().written = old;
+            state.harnesses.get_mut("codex").unwrap().fingerprint = None;
+            save(&home, &state).unwrap();
+            let mut out = Vec::new();
+            wire_on_start(&home, &tools, path, windows, None, &mut out).unwrap();
+            let said = String::from_utf8(out).unwrap();
+            assert!(said.contains("rewired Codex"), "windows {windows}: {said}");
+            assert_eq!(found(), wired, "windows {windows}, rewired");
+
+            own("SessionStart", "echo later");
+            unwire(&home, path, windows, &mut std::io::sink()).unwrap();
+            assert_eq!(
+                found(),
+                ["echo later", "echo mine"],
+                "windows {windows}, uninstalled"
+            );
+        }
+    }
+
+    #[test]
+    fn claude_code_too_old_for_windows_hooks_is_not_wired_there() {
+        use studio_test_support::fake::{Behaviour, calls, fake};
+        let too_old =
+            "2.1.138 is too old for plotkeeper's hooks on Windows, which need 2.1.139 or later";
+        let unread =
+            "could not read its version; plotkeeper's hooks on Windows need 2.1.139 or later";
+        for (windows, version, wired, line) in [
+            (true, "2.1.138 (Claude Code)", false, Some(too_old)),
+            (true, "2.1.139 (Claude Code)", true, None),
+            (true, "2.2.0 (Claude Code)", true, None),
+            (true, "no version here", true, Some(unread)),
+            (false, "2.1.138 (Claude Code)", true, None),
+        ] {
+            for start in [false, true] {
+                let row = format!("{version}, windows {windows}, start {start}");
+                let (_root, home, tools) = machine("codex", &Behaviour::default());
+                let claude = fake(
+                    &tools,
+                    "claude",
+                    &Behaviour {
+                        stdout: version.into(),
+                        record: true,
+                        ..Default::default()
+                    },
+                );
+                let path = Some(tools.as_os_str());
+                let mut out = Vec::new();
+                if start {
+                    let mut yes = &b"y\n"[..];
+                    wire_on_start(&home, &tools, path, windows, Some(&mut yes), &mut out).unwrap();
+                } else {
+                    wire(&home, &tools, path, None, windows, &mut out).unwrap();
+                }
+                let said = String::from_utf8(out).unwrap();
+
+                let state = load(&home).unwrap().unwrap();
+                assert_eq!(
+                    Harness::Claude.answer(&state),
+                    wired.then_some(Answer::Wired),
+                    "{row}: {said}"
+                );
+                assert_eq!(
+                    Harness::Codex.answer(&state),
+                    Some(Answer::Wired),
+                    "{row}: {said}"
+                );
+                for known in [too_old, unread] {
+                    let times = said.matches(known).count();
+                    assert_eq!(times, usize::from(line == Some(known)), "{row}: {said}");
+                }
+                let calls: Vec<_> = calls(&claude).into_iter().map(|c| c.args).collect();
+                let asked = calls.contains(&vec!["--version".to_owned()]);
+                assert_eq!(asked, windows, "{row}: {calls:?}");
+                let plugin = calls.iter().any(|args| args[0] == "plugin");
+                assert_eq!(plugin, wired, "{row}: {calls:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn on_windows_claude_code_and_codex_are_wired_and_each_other_agent_found_is_skipped() {
         use studio_test_support::fake::{Behaviour, fake};
         let home = tempfile::tempdir().unwrap();
         let tools = tempfile::tempdir().unwrap();
@@ -2125,7 +2432,7 @@ mod tests {
         )
         .unwrap();
         let text = String::from_utf8(out).unwrap();
-        assert_eq!(windows_skips(&text), [1; 7], "{text}");
+        assert_eq!(windows_skips(&text), [1; 6], "{text}");
         let after_wiring = text
             .split_once("Claude Code: claude plugin install plotkeeper@plotkeeper")
             .unwrap()
@@ -2136,14 +2443,19 @@ mod tests {
                 "{text}"
             );
         }
+        let trust = "run `/hooks` in Codex and trust plotkeeper's hooks";
+        assert_eq!(text.matches(trust).count(), 1, "{text}");
         let state = load(home.path()).unwrap().unwrap();
-        assert_eq!(state.harnesses.keys().collect::<Vec<_>>(), ["claude"]);
+        assert_eq!(
+            state.harnesses.keys().collect::<Vec<_>>(),
+            ["claude", "codex"]
+        );
 
         // A prior record can still name another agent. A startup may neither rewire it nor offer it.
         let mut stale = state;
-        stale.harnesses.remove("claude");
+        stale.harnesses.clear();
         stale.harnesses.insert(
-            "codex".into(),
+            "cursor".into(),
             HarnessRecord {
                 answer: Answer::Wired,
                 fingerprint: None,
@@ -2167,14 +2479,14 @@ mod tests {
         let text = start();
         assert!(
             text.lines()
-                .any(|line| line.ends_with("plotkeeper: wired Claude Code")),
+                .any(|line| line.ends_with("plotkeeper: wired Claude Code, Codex")),
             "{text}"
         );
-        assert!(!home.path().join(".codex/hooks.json").exists(), "{text}");
+        assert!(!home.path().join(".cursor/hooks.json").exists(), "{text}");
         // The start that asks says each skip once, beside the agents not found; a start with nothing to ask says none.
-        assert_eq!(windows_skips(&text), [1; 7], "{text}");
+        assert_eq!(windows_skips(&text), [1; 6], "{text}");
         let text = start();
-        assert_eq!(windows_skips(&text), [0; 7], "{text}");
+        assert_eq!(windows_skips(&text), [0; 6], "{text}");
 
         let shims = tempfile::tempdir().unwrap();
         fs::write(shims.path().join("claude.cmd"), "").unwrap();
