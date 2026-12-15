@@ -53,7 +53,7 @@ Rust is formatted by `cargo fmt`. TS, JS and Markdown have no formatter, so neve
 
 ## The system map
 
-A change that adds, moves or removes files, changes what a part does or how parts connect, or changes a law, changes `system-map.json` in the same PR. `npm run check` runs `system-map check` and fails on what it can see; `docs/studio/behaviour/map.md` says how to edit the map and tag a test with `@law: <id>`.
+A change that adds, moves or removes files, changes what a part does or how parts connect, or changes a law, changes `system-map.json` in the same PR. `npm run check` runs `system-map check` and fails on what it can see. Never remove or loosen a law, or add a link, only to make it pass: say so in the PR instead. `docs/studio/behaviour/map.md` says how to edit the map and tag a test with `@law: <id>`.
 
 ## Agent skills
 

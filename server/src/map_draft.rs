@@ -2101,7 +2101,7 @@ check that its name, caption, purpose and held items are still true; rewrite onl
         .ok();
     }
     prompt += "Change no other part, and keep every id, path, zone, link and law. Then run `npx plotkeeper map check` and fix what it \
-reports until it passes.";
+reports until it passes. Never remove or loosen a law, or add a link, only to make it pass: say so in the PR instead.";
     prompt
 }
 
