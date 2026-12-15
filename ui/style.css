@@ -753,8 +753,10 @@ h1 { margin: 0 0 var(--sp-4); }
    the Intention's box keeps only a Wait tip or "Steps only". Colour is for what needs Daniel (the amber ◆) and for a failure (a failed subagent, in the failure red); a failed check also stands out by glyph,
    weight and --fg (law colour-for-needs-you-and-failure). Hover only tints and lights the map: nothing it changes moves a row. */
 #view[data-session-panel] > :is(.feed, .decisions) { display: none; }
-.session-panel { display: grid; gap: var(--sp-4); margin: 0 0 var(--sp-5); }
-.session-card { display: grid; gap: var(--sp-3); padding: var(--sp-4) var(--sp-5); border: var(--hair) solid var(--line); border-radius: var(--radius); }
+/* The panel's grids (this one, the cards', the rows' and an open row's) have a column that may shrink, so a long line in them is cut, wraps
+   or scrolls in itself and never widens the panel (#1147). */
+.session-panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-4); margin: 0 0 var(--sp-5); }
+.session-card { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-3); padding: var(--sp-4) var(--sp-5); border: var(--hair) solid var(--line); border-radius: var(--radius); }
 /* The turn card (spec #1062, ticket #1068): read-only, above the session card at Your turn and Idle. Variant A of the prototype: the line in
    the larger weight, uppercase small labels, numbered lists, "Not done" muted, the Full reply fold at the foot. No colour: nothing here needs Daniel. */
 .turn-card { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: var(--sp-3); padding: var(--sp-4) var(--sp-5); border-radius: var(--radius); background: var(--raised); box-shadow: inset 0 0 0 var(--hair) var(--edge); }
@@ -800,7 +802,7 @@ h1 { margin: 0 0 var(--sp-4); }
 .btn.card-up { color: inherit; font-weight: 600; }
 /* A part row: its dot, its name, a quiet why? in a column of its own, then its line under the name. Hover tints the row and shows why? by
    its opacity alone, so nothing moves or is covered. */
-.card-parts { display: grid; gap: var(--hair); margin: 0 calc(-1 * var(--sp-3)); padding: 0; list-style: none; }
+.card-parts { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--hair); margin: 0 calc(-1 * var(--sp-3)); padding: 0; list-style: none; }
 .btn.card-part { display: grid; grid-template-columns: var(--sp-5) minmax(0, 1fr) auto; column-gap: var(--sp-3); align-items: baseline; width: 100%;
                  padding: var(--sp-2) var(--sp-3); background: none; color: var(--muted); }
 .btn.card-part:is(:hover, :focus-visible):not([aria-disabled="true"]), .btn.card-part[aria-expanded="true"] { background: var(--hover); }
@@ -840,7 +842,6 @@ h1 { margin: 0 0 var(--sp-4); }
 .since-head { display: flex; align-items: center; gap: var(--sp-3); min-height: var(--control); }
 .since-lead { flex: 1; margin: 0; color: var(--faint); font-size: var(--size-xs); font-weight: 400; letter-spacing: .02em; text-transform: uppercase; }
 .since-nothing { margin: 0; color: var(--faint); font-size: var(--size-small); }
-/* The column may shrink, so a long step is cut at the panel's edge and never widens it (#1147). */
 .since-turns { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--hair); margin: 0; padding: 0; list-style: none; }
 .since-turn { border-radius: var(--radius); }
 .since-turn:is(:hover, :focus-within) { background: var(--hover); }
@@ -863,9 +864,9 @@ h1 { margin: 0 0 var(--sp-4); }
 .btn.since-sub { display: flex; justify-content: space-between; gap: var(--sp-3); width: 100%; padding: var(--sp-1) var(--sp-2); background: none;
                  font-size: var(--size-small); }
 .since-sub-name { min-width: 0; overflow-wrap: anywhere; }
-.since-detail { display: grid; gap: var(--sp-3); margin: 0 var(--sp-3) var(--sp-3) calc(var(--sp-7) + 2 * var(--sp-3)); color: var(--muted);
+.since-detail { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-3); margin: 0 var(--sp-3) var(--sp-3) calc(var(--sp-7) + 2 * var(--sp-3)); color: var(--muted);
                 font-size: var(--size-small); line-height: 1.5; }
-.since-detail p { margin: 0; overflow-wrap: anywhere; }
+.since-detail p { margin: 0; overflow-wrap: anywhere; white-space: normal; }
 .since-said { margin: 0; padding-inline-start: var(--sp-5); }
 .since-said li { overflow-wrap: anywhere; }
 .btn.since-earlier { justify-self: start; }
