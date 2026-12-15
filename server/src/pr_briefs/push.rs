@@ -343,6 +343,11 @@ pub(super) fn carried(
     if copy.short {
         if !copy.loosenings.is_empty() || !old.loosenings.is_empty() {
             // A head with loosenings needs its own story, and a recount keeps the old head's loosening step.
+            let rewrite = Push::Rewrite(Some(PUSHED.into()));
+            seen.lock()
+                .unwrap()
+                .pushes
+                .insert(pr, (head.to_string(), rewrite, true));
             return None;
         }
         recount(&mut copy, &reading.map_counts(head)?);

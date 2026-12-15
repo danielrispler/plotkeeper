@@ -2294,6 +2294,11 @@ fn a_short_brief_read_in_full_is_carried_over_a_quiet_push_and_counts_the_new_he
                 )
             };
             assert_eq!(on_lookup(&with, &seen, 7, &h2, unread, |_| {}), Did::Staled);
+            assert_eq!(
+                seen.lock().unwrap().note(7, &h2).as_deref(),
+                Some("Rewritten after a new push"),
+                "the read did not carry"
+            );
             let user = crate::map::read_user(&reading.file, &reading.project);
             assert!(!crate::fog::fully_read_at(&user, 7, &h2));
             assert_eq!(on_lookup(&with, &seen, 7, &h2, next, |_| {}), Did::Wrote);
@@ -2305,6 +2310,11 @@ fn a_short_brief_read_in_full_is_carried_over_a_quiet_push_and_counts_the_new_he
         }
         if loosened {
             assert_eq!(on_lookup(&with, &seen, 7, &h2, unread, |_| {}), Did::Staled);
+            assert_eq!(
+                seen.lock().unwrap().note(7, &h2).as_deref(),
+                Some("Rewritten after a new push"),
+                "the read did not carry"
+            );
             let next = || {
                 commands::gathered(
                     &reading.project,

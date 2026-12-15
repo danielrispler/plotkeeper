@@ -224,6 +224,12 @@ fn x_imports_gamma(d: &Path) {
     write(d, "alpha/x.ts", "import '../gamma/g.ts';\n");
 }
 
+/// An undeclared import, and a head map that is JSON but does not parse: a field no map has.
+fn unparsed_map(d: &Path) {
+    x_imports_gamma(d);
+    edit_map(d, |m| m["unknown"] = 1.into());
+}
+
 #[cfg_attr(
     windows,
     ignore = "it looks for `system-map` without `.exe`, and runs git in a verbatim folder, until #939 and #947"
@@ -242,7 +248,7 @@ fn a_map_change_that_clears_a_problem_against_the_base_is_noted_and_never_fails(
         bool,
         usize,
     );
-    let cases: [Case; 12] = [
+    let cases: [Case; 14] = [
         (
             "a law moved to trust with its tag removed",
             law_to_trust,
@@ -358,6 +364,22 @@ fn a_map_change_that_clears_a_problem_against_the_base_is_noted_and_never_fails(
             1,
         ),
         (
+            "a head map that does not parse",
+            unparsed_map,
+            true,
+            &["--base", "HEAD~1", "--commit", "HEAD"],
+            false,
+            0,
+        ),
+        (
+            "a working-tree map that does not parse",
+            unparsed_map,
+            false,
+            &["--base", "HEAD"],
+            false,
+            0,
+        ),
+        (
             "uncommitted edits in the working tree",
             law_to_trust,
             false,
@@ -416,8 +438,13 @@ fn a_map_change_that_clears_a_problem_against_the_base_is_noted_and_never_fails(
             &env,
         );
         let theirs = system_map_with(&args, &env);
-        // A loosening never changes the exit code: every row here is a pass.
-        assert_eq!(ours.status.code(), Some(0), "{name}: {ours:?}");
+        // A loosening never changes the exit code: every row here is a pass, but for a map that does not parse.
+        let fails = name.contains("does not parse");
+        assert_eq!(
+            ours.status.code(),
+            Some(i32::from(fails)),
+            "{name}: {ours:?}"
+        );
         assert_eq!(ours.status.code(), theirs.status.code(), "{name}");
         assert_eq!(ours.stdout, theirs.stdout, "{name}");
         assert_eq!(ours.stderr, theirs.stderr, "{name}");

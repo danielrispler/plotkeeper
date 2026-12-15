@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use crate::{MAP_FILE, check_with, commit, tracked_files};
+use crate::{MAP_FILE, check_with, commit, load, missing_map, parse, tracked_files};
 
 /// The problem kinds that count: a part depending on another with no import link, a law that says `check` with no tagged
 /// test, and a tracked file no part owns. Any other kind (stale links, unmatched patterns, held items) is a cleanup or a
@@ -40,6 +40,19 @@ impl Head {
         }
     }
 
+    /// Whether this head's own map parses: run A of a map that does not finds only that, so nothing can be a loosening.
+    fn map_parses(&self, root: &Path) -> bool {
+        match &self.snapshot {
+            Some(snapshot) => snapshot
+                .texts
+                .get(MAP_FILE)
+                .ok_or_else(missing_map)
+                .and_then(|text| parse(text))
+                .is_ok(),
+            None => load(root).is_ok(),
+        }
+    }
+
     /// The problems of this head's files against `map_text` (its own map when none), with `left_out` ignored.
     fn problems(
         &self,
@@ -58,7 +71,7 @@ impl Head {
 /// keeps its toolchain file out of the run.
 ///
 /// # Errors
-/// When git cannot read the head.
+/// When `map_text` does not parse, or git cannot read the head.
 pub fn problems_against_map(
     root: &Path,
     head: Option<&str>,
@@ -66,6 +79,7 @@ pub fn problems_against_map(
     map_text: &str,
     left_out: &BTreeSet<String>,
 ) -> Result<Vec<String>, String> {
+    parse(map_text)?;
     let head = Head::read(root, head)?;
     let mut lines = head.problems(root, trusted, Some(map_text), left_out);
     lines.retain(|line| is_loosening_kind(line));
@@ -73,7 +87,7 @@ pub fn problems_against_map(
 }
 
 /// The loosenings of the head (the working tree, or `head`'s commit) against the commit `base`, as the check's own problem
-/// lines. A base with no map has none.
+/// lines. A base with no map has none, and so has a head whose own map does not parse.
 ///
 /// # Errors
 /// When `base` or `head` is no commit in `root`, or git cannot read them.
@@ -88,6 +102,9 @@ pub fn loosenings(
         return Ok(Vec::new());
     };
     let head = Head::read(root, head)?;
+    if !head.map_parses(root) {
+        return Ok(Vec::new());
+    }
     let had: BTreeSet<&String> = base.files.iter().collect();
     let added: BTreeSet<String> = head
         .files
