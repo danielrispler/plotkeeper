@@ -59,7 +59,7 @@ fn on_dependency(item: &MapItem, old: &Value, new: &Value, problem: &str) -> boo
     };
     [old, new]
         .iter()
-        .flat_map(|map| crate::map_diff::on_map(map, &item.kind, &item.id))
+        .flat_map(|map| studio_understanding::pr_brief::map_item_lights(map, &item.kind, &item.id))
         .any(|id| [from, to].contains(&format!("{id:?}").as_str()))
 }
 

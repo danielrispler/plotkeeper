@@ -143,6 +143,7 @@ impl Reading for GitReading {
         // The same head as the full brief's, so the same map check (#641).
         source.map_problems = full.map_problems.clone();
         source.loosenings = full.loosenings.clone();
+        source.loosening_base_map = full.loosening_base_map.clone();
         source.since = Some(from.to_string());
         Ok(source)
     }
@@ -340,6 +341,10 @@ pub(super) fn carried(
     };
     // A short brief counts the new head's Map diff (#644); one whose map no longer changes is no brief, so it is not carried.
     if copy.short {
+        if !copy.loosenings.is_empty() {
+            // The new head needs its own story before its chapters can be marked read.
+            return None;
+        }
         recount(&mut copy, &reading.map_counts(head)?);
     }
     match reading.carry(pr, &old.head, head).and_then(|()| {

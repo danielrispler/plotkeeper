@@ -129,46 +129,14 @@ fn count(diff: &MapDiff, items: &[crate::ratify::MapItem], old: &Value, new: &Va
         };
         *slot += 1;
         let side = if item.change == "removed" { old } else { new };
-        lit.extend(on_map(side, &item.kind, &item.id));
+        lit.extend(studio_understanding::pr_brief::map_item_lights(
+            side, &item.kind, &item.id,
+        ));
     }
     lit.sort();
     lit.dedup();
     counts.lit = lit;
     counts
-}
-
-/// The parts and actors a marked item of `kind` and `id` sits on in `map`: a part or actor itself, a zone's parts, a link's ends, a
-/// law's part, or its link's ends.
-pub(crate) fn on_map(map: &Value, kind: &str, id: &str) -> Vec<String> {
-    let link_ends = |id: &str| -> Vec<String> {
-        by_id(map, "links")
-            .get(id)
-            .and_then(|link| ends(link))
-            .map(Vec::from)
-            .unwrap_or_default()
-    };
-    match kind {
-        "part" | "actor" => vec![id.to_string()],
-        "zone" => by_id(map, "parts")
-            .into_iter()
-            .filter(|(_, part)| part["zone"] == id)
-            .map(|(part, _)| part.to_string())
-            .collect(),
-        "link" => link_ends(id),
-        "law" => by_id(map, "laws")
-            .get(id)
-            .and_then(|law| law["on"].as_str())
-            .map(|on| {
-                let ends = link_ends(on);
-                if ends.is_empty() {
-                    vec![on.to_string()]
-                } else {
-                    ends
-                }
-            })
-            .unwrap_or_default(),
-        _ => vec![],
-    }
 }
 
 /// The two commits `ratify::pr_changes` compares for PR `number`: the merge base and the head while it is open, else its squash

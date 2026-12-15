@@ -25,7 +25,7 @@ import { logStop } from "./stop-rules.js";
 import { expectedLine } from "./map-pre-flight.js";
 import { exploreRow } from "./micro-world.js";
 import { guardRow } from "./patch-review.js";
-import { branchOf, lightsMark, mapCheckNode, mapReviewNode, overturnNote, ratifyActions, ratifyDetail, ratifyEvidence, ratifyHead, unlightMarks } from "./map-ratify.js";
+import { branchOf, lightsMark, looseningMark, mapCheckNode, mapReviewNode, overturnNote, ratifyActions, ratifyDetail, ratifyEvidence, ratifyHead, unlightMarks } from "./map-ratify.js";
 import { reviewFlags, reviewLine, statusWords, stillTrueFlags } from "./ratify.js";
 import { copyButton, type Prompt } from "./copy-button.js";
 import { type Bar, explainsBack, storyBar } from "./story-bar.js";
@@ -456,7 +456,7 @@ export function stepNode(view: MapView, step: BriefStep, pr: number, also: PrBri
     // Ratify's head (#641): how the PR's head stands, above the items: the Map text review's line (#645), then the map check's.
     const review = pr > 0 && !view.scrub ? mapReviewNode(mapReview(), () => startReview(view.project, pr)) : null;
     const check = playing && pr > 0 ? mapCheckNode(`${view.project}|${pr}|${playing.brief.head}`, playing.brief.map_problems ?? []) : null;
-    const head = ratifyHead([review, check].filter((line): line is HTMLElement => line !== null));
+    const head = ratifyHead([review, check].filter((line): line is HTMLElement => line !== null), playing?.brief.loosenings);
     if (head) words.append(head);
     words.append(ratifyNode(view, ratifyRows(pr)));
     const guard = playing?.brief.guard;
@@ -643,6 +643,8 @@ function ratifyNode(view: MapView, rows: RatifyRow[]) {
       const copy = () => agentPrompt(row.pr, branchOf(row.pr), still ? { of: "map-text", kind: "still-true item", id: still.id, flags } : { of: "map-text", kind: row.kind, id: row.id, flags });
       item.append(unconfirmedMark(view, row.pr, flags, `review:${row.kind}:${row.id}`, copy));
     }
+    const loosening = looseningMark(playing?.brief.loosenings, row);
+    if (loosening) item.append(loosening);
     list.append(item);
   }
   const note = overturnNote(view.project, (item) => rows.some((row) => row.pr === item.pr && row.kind === item.kind && row.id === item.id));

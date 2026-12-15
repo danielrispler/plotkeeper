@@ -194,11 +194,11 @@ export const ratifyStep = (rows: RatifyRow[], on: string[] = [], guard = false, 
 
 /**
  * The Ratify step of the stored brief `stored`, lighting `on`: its `rows` (its own and its review's Still true? rows) not yet ratified, its
- * Guard with a law, and its head's lines from its map check and its Map text review `review`; null with none of them. The last chapter ends
+ * Guard with a law, and its head's lines from its map check, loosenings and Map text review `review`; null with none of them. The last chapter ends
  * with it, and the PR panel plays it alone (#963).
  */
-export const briefRatify = (stored: Pick<BriefView["brief"], "guard" | "map_problems">, rows: RatifyRow[], review: MapReview | null, on: string[]): BriefStep | null =>
-  ratifyStep(rows.filter((row) => row.status !== "ratified"), on, !!stored.guard, headBrings(stored.map_problems, review));
+export const briefRatify = (stored: Pick<BriefView["brief"], "guard" | "map_problems" | "loosenings">, rows: RatifyRow[], review: MapReview | null, on: string[]): BriefStep | null =>
+  ratifyStep(rows.filter((row) => row.status !== "ratified"), on, !!stored.guard, headBrings(stored.map_problems, review) || !!mapLooseningLine(stored.loosenings));
 
 // A link the part sheet marks, as an item to ratify: its ends by id as the brief's row says them, and its kind and reason as the new side
 // an overturn quotes. The sheet has no old side, so `before` is null.
@@ -211,6 +211,15 @@ export function sheetLinkItem(link: { id: string; from: string; to: string; kind
 // brief; none when the check passed, the head has no map, or the brief was stored before it.
 export const mapCheckLine = (problems: string[] | undefined): string | null =>
   problems?.length ? `The map check fails at this head: ${problems.length} ${problems.length === 1 ? "problem" : "problems"}` : null;
+
+export function mapLooseningLine(loosenings: BriefView["brief"]["loosenings"]): string | null {
+  const problems = loosenings?.filter((l) => !l.owners.length).map((l) => l.problem) ?? [];
+  return problems.length ? `The map change made the check pass: ${problems.join(" · ")}` : null;
+}
+
+export function rowLoosenings(loosenings: BriefView["brief"]["loosenings"], row: Pick<RatifyRow, "kind" | "id">): string[] {
+  return loosenings?.filter((l) => l.owners.some((owner) => owner.kind === row.kind && owner.id === row.id)).map((l) => l.problem) ?? [];
+}
 
 // The Map text review's item ids (#642) by the Ratify row they belong to: a part's own text and its held items are its part row's.
 const reviewPrefixes: Record<string, string[]> = { part: ["part"], zone: ["zone"], link: ["link"], law: ["law"] };

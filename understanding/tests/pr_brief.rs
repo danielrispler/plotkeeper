@@ -94,21 +94,65 @@ fn one_or_two_fogging_parts_are_a_single_story_and_three_are_chapters() {
 }
 
 #[test]
-fn an_interface_part_fogs_only_when_the_maps_diff_names_it_and_a_black_box_never() {
-    let mut s = source(&["alpha/a.rs", "face/f.rs", "box/x.rs"]);
-    let quiet = build_facts(&s).unwrap();
-    assert_eq!(quiet.shape.required, ["alpha"]);
-    assert_eq!(quiet.shape.also, ["face", "box"]);
-
-    s.map_diff = "-    { \"id\": \"face\", \"name\": \"Face\" }\n+    { \"id\": \"face\", \"name\": \"Face 2\" }".into();
-    let named = build_facts(&s).unwrap();
-    assert_eq!(named.shape.required.len(), 2);
-    assert!(named.shape.required.contains(&"face".to_string()));
-    assert_eq!(named.shape.also, ["box"]);
-
-    // Daniel's own tier wins over the map's.
-    s.tier_overrides.insert("box".into(), "core".into());
-    assert!(build_facts(&s).unwrap().shape.chapters);
+fn the_plan_uses_effective_tiers_and_fogs_loosened_parts_even_without_touched_files() {
+    let map_diff = "-    { \"id\": \"face\", \"name\": \"Face\" }\n+    { \"id\": \"face\", \"name\": \"Face 2\" }";
+    for (diff, tier, loosened, required, also) in [
+        ("", None, false, &["alpha"][..], &["face", "box"][..]),
+        (map_diff, None, false, &["alpha", "face"][..], &["box"][..]),
+        (
+            map_diff,
+            Some("core"),
+            false,
+            &["alpha", "face", "box"][..],
+            &[][..],
+        ),
+        (
+            "",
+            Some("black-box"),
+            true,
+            &["alpha", "box", "face"][..],
+            &[][..],
+        ),
+    ] {
+        let mut s = if loosened {
+            source(&["alpha/a.rs", "box/x.rs"])
+        } else {
+            source(&["alpha/a.rs", "face/f.rs", "box/x.rs"])
+        };
+        s.map_diff = diff.into();
+        if let Some(tier) = tier {
+            s.tier_overrides.insert("box".into(), tier.into());
+        }
+        if loosened {
+            let mut map: serde_json::Value = serde_json::from_str(MAP).unwrap();
+            map["links"].as_array_mut().unwrap().push(json!({
+                "id": "box-face", "from": "box", "to": "face"
+            }));
+            s.map_text = map.to_string();
+            s.loosenings = vec![
+                Loosening {
+                    problem: "Box depends on Face".into(),
+                    owners: vec![LooseningOwner {
+                        kind: "link".into(),
+                        id: "box-face".into(),
+                    }],
+                },
+                Loosening {
+                    problem: "notes.txt is tracked but no part owns it".into(),
+                    owners: vec![],
+                },
+            ];
+        }
+        let facts = build_facts(&s).unwrap();
+        assert_eq!(facts.shape.required, required);
+        assert_eq!(facts.shape.also, also);
+        assert_eq!(facts.shape.chapters, required.len() > 2);
+        if loosened {
+            let section = "=== LOOSENINGS ===\n- link box-face: Box depends on Face\n- map: notes.txt is tracked but no part owns it";
+            assert!(facts.text.contains(section), "writer facts");
+            assert!(facts.context.facts.contains(section), "claim check facts");
+        }
+    }
 }
 
 #[test]

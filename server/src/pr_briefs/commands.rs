@@ -121,6 +121,11 @@ pub(super) fn gathered(project: &str, meta: PrMeta, trusted: bool) -> Result<PrS
     source.link_evidence = check.link_evidence;
     source.map_problems = check.map_problems;
     source.loosenings = check.loosenings;
+    if source.loosenings.iter().any(|l| !l.owners.is_empty()) {
+        source.loosening_base_map = crate::ratify::map_at(repo, &base)
+            .text()
+            .and_then(|text| serde_json::from_str(text).ok());
+    }
     source.map_counts = crate::map_diff::counts(repo, &base, &head);
     Ok(source)
 }

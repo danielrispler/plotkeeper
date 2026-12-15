@@ -1841,9 +1841,11 @@ fn map_only_pr(
                             "paths": [format!("{id}/")] })
     };
     let mut base = serde_json::json!({ "version": 2, "parts": [part("alpha")], "actors": [], "links": [],
-        "ignored": ["system-map.json"], "laws": [], "flows": [] });
+        "ignored": ["system-map.json"], "laws": [
+            { "id": "alpha-check", "on": "alpha", "backing": "check", "text": "Alpha keeps order." }
+        ], "flows": [] });
     put(at, "system-map.json", &base.to_string());
-    put(at, "alpha/a.rs", "1\n");
+    put(at, "alpha/a.rs", "// @law: alpha-check\n");
     git(at, &["add", "-A"]);
     git(at, &["commit", "-q", "-m", "base"]);
     git(at, &["checkout", "-q", "-b", "pr"]);
@@ -1988,55 +1990,68 @@ fn a_pr_that_changes_the_map_but_fogs_nothing_stores_a_short_brief_with_no_write
         // A file no part owns: the map check fails at the head (#641).
         &[("beta/b.rs", "1\n"), ("stray/s.rs", "1\n")],
     );
-    let head = source.meta.head.clone();
-    let dir = tempfile::tempdir().unwrap();
-    let store = BriefStore::open(dir.path()).unwrap();
-    let (seen, fake) = (Mutex::new(Seen::default()), Fake::new());
-    let with = Writing {
-        writer: Some(&fake),
-        model: "opus",
-        store: &store,
-        reading: None,
-    };
-    assert_eq!(
-        on_lookup(
-            &with,
-            &seen,
-            7,
-            &head,
-            || Ok(source),
-            |l| eprintln!("LOG {l}")
-        ),
-        Did::Wrote
-    );
-    assert_eq!(fake.0.get(), 0, "no writer call, and no claim check");
-    let stored = store
-        .get(7, &head)
-        .expect("the short brief is stored at the head");
-    assert!(stored.short);
-    assert_eq!(stored.brief.title, "Add beta");
-    let steps: Vec<_> = stored
-        .brief
-        .steps()
-        .map(|s| (s.h.as_str(), s.b.as_str()))
-        .collect();
-    assert_eq!(
-        steps,
-        [("The map in this PR", "1 part added, 1 link added.")]
-    );
-    // It lights what the Map diff marks: the new part and the new line's ends. The PR fogs nothing, so reading it clears no fog.
-    assert_eq!(lit_parts(&stored.brief), [names(&["alpha", "beta"])]);
-    assert!(
-        stored.map_problems.iter().any(|p| p.contains("stray/s.rs")),
-        "the head's map check is stored with it: {:?}",
-        stored.map_problems
-    );
-    assert!(store.records().is_empty(), "no writer, so no record line");
-    // The tray says the map changed.
-    let briefs = PrBriefs::new(None);
-    let mut tray = [ready_pr(7, &head)];
-    briefs.annotate_with("/p", &store, None, &mut tray);
-    assert!(tray[0].brief.as_ref().unwrap().short);
+    let mut loosened = source.clone();
+    loosened
+        .loosenings
+        .push(studio_understanding::pr_brief::Loosening {
+            problem: "stray/s.rs is tracked but no part owns it".into(),
+            owners: vec![],
+        });
+    for (source, short) in [(source, true), (loosened, false)] {
+        let head = source.meta.head.clone();
+        let dir = tempfile::tempdir().unwrap();
+        let store = BriefStore::open(dir.path()).unwrap();
+        let (seen, fake) = (Mutex::new(Seen::default()), Fake::new());
+        let with = Writing {
+            writer: Some(&fake),
+            model: "opus",
+            store: &store,
+            reading: None,
+        };
+        assert_eq!(
+            on_lookup(
+                &with,
+                &seen,
+                7,
+                &head,
+                || Ok(source),
+                |l| eprintln!("LOG {l}")
+            ),
+            Did::Wrote
+        );
+        let stored = store
+            .get(7, &head)
+            .expect("the short brief is stored at the head");
+        assert_eq!(stored.short, short);
+        if !short {
+            assert!(fake.0.get() > 0, "the writer tells the map-level loosening");
+            continue;
+        }
+        assert_eq!(fake.0.get(), 0, "no writer call, and no claim check");
+        assert_eq!(stored.brief.title, "Add beta");
+        let steps: Vec<_> = stored
+            .brief
+            .steps()
+            .map(|s| (s.h.as_str(), s.b.as_str()))
+            .collect();
+        assert_eq!(
+            steps,
+            [("The map in this PR", "1 part added, 1 link added.")]
+        );
+        // It lights what the Map diff marks: the new part and the new line's ends. The PR fogs nothing, so reading it clears no fog.
+        assert_eq!(lit_parts(&stored.brief), [names(&["alpha", "beta"])]);
+        assert!(
+            stored.map_problems.iter().any(|p| p.contains("stray/s.rs")),
+            "the head's map check is stored with it: {:?}",
+            stored.map_problems
+        );
+        assert!(store.records().is_empty(), "no writer, so no record line");
+        // The tray says the map changed.
+        let briefs = PrBriefs::new(None);
+        let mut tray = [ready_pr(7, &head)];
+        briefs.annotate_with("/p", &store, None, &mut tray);
+        assert!(tray[0].brief.as_ref().unwrap().short);
+    }
 }
 
 #[test]
@@ -2051,6 +2066,65 @@ fn without_claude_a_pr_that_changes_the_map_but_fogs_nothing_still_gets_its_shor
         &[("beta/b.rs", "1\n"), ("stray/s.rs", "1\n")],
     );
     let head = short.meta.head.clone();
+    let problem = "law alpha-check has no tagged test";
+    let mut owned = short.clone();
+    let mut base: serde_json::Value = serde_json::from_str(&short.map_text).unwrap();
+    base["laws"] = serde_json::json!([{ "id": "alpha-check", "on": "alpha", "backing": "check", "text": "Alpha keeps order." }]);
+    owned
+        .loosenings
+        .push(studio_understanding::pr_brief::Loosening {
+            problem: problem.into(),
+            owners: vec![studio_understanding::pr_brief::LooseningOwner {
+                kind: "law".into(),
+                id: "alpha-check".into(),
+            }],
+        });
+    owned.loosening_base_map = Some(base);
+    let mut map_only = short.clone();
+    map_only.map_counts = None;
+    map_only
+        .loosenings
+        .push(studio_understanding::pr_brief::Loosening {
+            problem: problem.into(),
+            owners: vec![],
+        });
+    for (source, expected_lights) in [
+        (short, None),
+        (owned, Some(&["alpha"][..])),
+        (map_only, Some(&[][..])),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let store = BriefStore::open(dir.path()).unwrap();
+        let seen = Mutex::new(Seen::default());
+        let with = Writing {
+            writer: None,
+            model: "opus",
+            store: &store,
+            reading: None,
+        };
+        assert_eq!(
+            on_lookup(&with, &seen, 7, &head, || Ok(source), |_| {}),
+            Did::Wrote,
+            "loosening step lights: {expected_lights:?}"
+        );
+        let stored = store.get(7, &head).expect("the short brief is stored");
+        assert!(stored.short);
+        assert!(
+            stored.map_problems.iter().any(|p| p.contains("stray/s.rs")),
+            "{:?}",
+            stored.map_problems
+        );
+        let steps: Vec<_> = stored.brief.steps().collect();
+        assert_eq!(steps[0].h, "The map in this PR");
+        if let Some(lights) = expected_lights {
+            assert_eq!(steps.len(), 2);
+            assert_eq!(steps[1].h, "The map change made the check pass");
+            assert_eq!(steps[1].list, [problem]);
+            assert_eq!(steps[1].on, lights);
+        } else {
+            assert_eq!(steps.len(), 1);
+        }
+    }
     let dir = tempfile::tempdir().unwrap();
     let store = BriefStore::open(dir.path()).unwrap();
     let seen = Mutex::new(Seen::default());
@@ -2060,17 +2134,6 @@ fn without_claude_a_pr_that_changes_the_map_but_fogs_nothing_still_gets_its_shor
         store: &store,
         reading: None,
     };
-    assert_eq!(
-        on_lookup(&with, &seen, 7, &head, || Ok(short), |_| {}),
-        Did::Wrote
-    );
-    let stored = store.get(7, &head).expect("the short brief is stored");
-    assert!(stored.short);
-    assert!(
-        stored.map_problems.iter().any(|p| p.contains("stray/s.rs")),
-        "{:?}",
-        stored.map_problems
-    );
     // A PR that fogs something needs the writer: nothing is stored, no failure is kept for the tray to offer again, and the head
     // is not gathered again.
     let full = source(&head);
@@ -2153,65 +2216,93 @@ fn a_short_brief_read_in_full_is_carried_over_a_quiet_push_and_counts_the_new_he
             { "id": "beta", "name": "Beta", "caption": "c", "purpose": "p", "holds": [], "tier": "black-box", "paths": ["beta/"] }
         ));
     };
-    let (repo, source) = map_only_pr(beta, &[("beta/b.rs", "1\n")]);
-    let state = tempfile::tempdir().unwrap();
-    let reading = GitReading {
-        project: repo.path().canonicalize().unwrap().display().to_string(),
-        file: state.path().join("map-state.json"),
-        reference: Some("main".into()),
-        gh: fake_gh(state.path()),
-    };
-    let h1 = source.meta.head.clone();
-    let dir = tempfile::tempdir().unwrap();
-    let store = BriefStore::open(dir.path()).unwrap();
-    let (seen, fake) = (Mutex::new(Seen::default()), Fake::new());
-    let with = Writing {
-        writer: Some(&fake),
-        model: "opus",
-        store: &store,
-        reading: Some(&reading),
-    };
-    assert_eq!(
-        on_lookup(&with, &seen, 7, &h1, || Ok(source), |_| {}),
-        Did::Wrote
-    );
-    let lit = lit_parts(&store.get(7, &h1).unwrap().brief);
-    crate::fog::mark_read(&reading.file, &reading.project, 7, 0, &h1, lit, 1).unwrap();
-    // A quiet push adds a second black-box part.
-    let mut map: serde_json::Value = serde_json::from_str(&store_map(repo.path())).unwrap();
-    map["parts"].as_array_mut().unwrap().push(serde_json::json!(
+    for loosens in [false, true] {
+        let (repo, source) = map_only_pr(beta, &[("beta/b.rs", "1\n")]);
+        let state = tempfile::tempdir().unwrap();
+        let reading = GitReading {
+            project: repo.path().canonicalize().unwrap().display().to_string(),
+            file: state.path().join("map-state.json"),
+            reference: Some("main".into()),
+            gh: fake_gh(state.path()),
+        };
+        let h1 = source.meta.head.clone();
+        let dir = tempfile::tempdir().unwrap();
+        let store = BriefStore::open(dir.path()).unwrap();
+        let (seen, fake) = (Mutex::new(Seen::default()), Fake::new());
+        let with = Writing {
+            writer: Some(&fake),
+            model: "opus",
+            store: &store,
+            reading: Some(&reading),
+        };
+        assert_eq!(
+            on_lookup(&with, &seen, 7, &h1, || Ok(source), |_| {}),
+            Did::Wrote
+        );
+        let lit = lit_parts(&store.get(7, &h1).unwrap().brief);
+        crate::fog::mark_read(&reading.file, &reading.project, 7, 0, &h1, lit, 1).unwrap();
+        // A quiet push adds a second black-box part.
+        let mut map: serde_json::Value = serde_json::from_str(&store_map(repo.path())).unwrap();
+        map["parts"].as_array_mut().unwrap().push(serde_json::json!(
         { "id": "gamma", "name": "Gamma", "caption": "c", "purpose": "p", "holds": [], "tier": "black-box", "paths": ["gamma/"] }
     ));
-    put(repo.path(), "system-map.json", &map.to_string());
-    put(repo.path(), "gamma/g.rs", "1\n");
-    studio_test_support::git(repo.path(), &["add", "-A"]);
-    studio_test_support::git(repo.path(), &["commit", "-q", "-m", "gamma"]);
-    let h2 = studio_test_support::git(repo.path(), &["rev-parse", "HEAD"]);
-    let unread = || -> Result<PrSource, String> { Err("the carry reads no source".into()) };
-    assert_eq!(
-        on_lookup(&with, &seen, 7, &h2, unread, |_| {}),
-        Did::Carried
-    );
-    let copy = store
-        .get(7, &h2)
-        .expect("the short brief is carried to the new head");
-    assert!(copy.short);
-    assert_eq!(
-        copy.brief.steps().map(|s| s.b.as_str()).collect::<Vec<_>>(),
-        ["2 parts added."],
-        "its sentence counts the new head's Map diff"
-    );
-    assert_eq!(
-        lit_parts(&copy.brief),
-        [names(&["beta", "gamma"])],
-        "and lights what it marks"
-    );
-    let user = crate::map::read_user(&reading.file, &reading.project);
-    assert!(
-        waiting_numbers(&store, &[ready_pr(7, &h2)], Some(&user)).is_empty(),
-        "the read carried over"
-    );
-    assert_eq!(fake.0.get(), 0);
+        if loosens {
+            map["laws"] = serde_json::json!([]);
+            put(repo.path(), "alpha/a.rs", "fn changed() {}\n");
+        }
+        put(repo.path(), "system-map.json", &map.to_string());
+        put(repo.path(), "gamma/g.rs", "1\n");
+        studio_test_support::git(repo.path(), &["add", "-A"]);
+        studio_test_support::git(repo.path(), &["commit", "-q", "-m", "gamma"]);
+        let h2 = studio_test_support::git(repo.path(), &["rev-parse", "HEAD"]);
+        let unread = || -> Result<PrSource, String> { Err("the carry reads no source".into()) };
+        if loosens {
+            let next = || {
+                commands::gathered(
+                    &reading.project,
+                    PrMeta {
+                        number: 7,
+                        head: h2.clone(),
+                        ..PrMeta::default()
+                    },
+                    true,
+                )
+            };
+            assert_eq!(on_lookup(&with, &seen, 7, &h2, unread, |_| {}), Did::Staled);
+            let user = crate::map::read_user(&reading.file, &reading.project);
+            assert!(!crate::fog::fully_read_at(&user, 7, &h2));
+            assert_eq!(on_lookup(&with, &seen, 7, &h2, next, |_| {}), Did::Wrote);
+            let rewritten = store.get(7, &h2).unwrap();
+            assert!(!rewritten.short);
+            assert_eq!(rewritten.loosenings.len(), 1);
+            assert_eq!(rewritten.loosenings[0].owners[0].id, "alpha-check");
+            continue;
+        }
+        assert_eq!(
+            on_lookup(&with, &seen, 7, &h2, unread, |_| {}),
+            Did::Carried
+        );
+        let copy = store
+            .get(7, &h2)
+            .expect("the short brief is carried to the new head");
+        assert!(copy.short);
+        assert_eq!(
+            copy.brief.steps().map(|s| s.b.as_str()).collect::<Vec<_>>(),
+            ["2 parts added."],
+            "its sentence counts the new head's Map diff"
+        );
+        assert_eq!(
+            lit_parts(&copy.brief),
+            [names(&["beta", "gamma"])],
+            "and lights what it marks"
+        );
+        let user = crate::map::read_user(&reading.file, &reading.project);
+        assert!(
+            waiting_numbers(&store, &[ready_pr(7, &h2)], Some(&user)).is_empty(),
+            "the read carried over"
+        );
+        assert_eq!(fake.0.get(), 0);
+    }
 }
 
 /// The map in `repo`'s working tree.
