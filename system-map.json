@@ -232,7 +232,7 @@
       "text": "The launcher passes plotkeeper its arguments, standard streams and stop signals, and exits as plotkeeper did." },
     { "id": "a-loosening-never-changes-the-check-s-exit-code", "on": "map-engine", "backing": "check",
       "text": "A loosening never changes the map check's exit code." },
-    { "id": "git-and-gh-go-through-the-runner", "on": "workbench", "backing": "trust",
+    { "id": "git-and-gh-go-through-the-runner", "on": "workbench", "backing": "check",
       "text": "Every `git` and `gh` the workspace starts is built by the runner, so none can wait on a prompt." },
     { "id": "install-never-opens-claude-settings", "on": "install", "backing": "check",
       "text": "Install and uninstall reach Claude Code only through `claude plugin` and never open its settings file." },
