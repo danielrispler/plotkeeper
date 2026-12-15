@@ -13,6 +13,9 @@
 //! The hooks install wires are asynchronous and `codex exec` exits without waiting for them, so the stand-in answers
 //! only once the prompt is recorded, with the turn's start tree, and a `Stop` hook of the user's own, which install
 //! must keep, holds the session open until plotkeeper's has written.
+//!
+//! The last tests run Codex as the summaries' writer instead, by the writer's own command: what its read-only mode
+//! refuses (spec #1150, "Testing Decisions", 2), and a call from each program Windows has.
 
 use std::{
     fs,

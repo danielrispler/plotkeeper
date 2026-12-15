@@ -469,16 +469,10 @@ pub fn build_command(
             // No flag turns Codex's tools off: its lockout is the read-only sandbox, without the user's config (and so
             // without their MCP servers) or their rules, as a command they allow runs outside the sandbox, in the empty
             // folder. `--json` prints events, which hold the reply and usage.
-            command.args([
-                "exec",
-                "--skip-git-repo-check",
-                "-s",
-                "read-only",
-                "--ephemeral",
-                "--ignore-user-config",
-                "--ignore-rules",
-                "--json",
-            ]);
+            command
+                .args(["exec", "--skip-git-repo-check", "-s", "read-only"])
+                .args(["--ephemeral", "--ignore-user-config", "--ignore-rules"])
+                .arg("--json");
             if let Some(model) = &request.model {
                 command.args(["--model", kind.model(model)]);
             }
