@@ -1120,8 +1120,22 @@ mod git_repo {
         );
     }
 
+    fn one_loosening(problem: &str, owners: &[(&str, &str)]) -> Vec<Loosening> {
+        use studio_understanding::pr_brief::LooseningOwner;
+        vec![Loosening {
+            problem: problem.into(),
+            owners: owners
+                .iter()
+                .map(|&(kind, id)| LooseningOwner {
+                    kind: kind.into(),
+                    id: id.into(),
+                })
+                .collect(),
+        }]
+    }
+
     #[test]
-    fn the_head_s_map_check_keeps_its_problems_when_the_pr_adds_no_link() {
+    fn the_head_check_keeps_problems_and_attributes_loosenings_to_changed_items() {
         let (dir, main) = repo();
         let root = dir.path();
         let put = |path: &str, text: &str| {
@@ -1131,38 +1145,98 @@ mod git_repo {
         for part in ["alpha", "beta", "gamma"] {
             put(&format!("{part}/a.ts"), "export const a = 1;\n");
         }
-        commit(
-            root,
-            &evidence_map(serde_json::json!([])),
-            "Map (#1)",
-            "1000000000",
-        );
+        put("beta/other.ts", "export const b = 2;");
+        let mut map: Value = serde_json::from_str(&evidence_map(serde_json::json!([]))).unwrap();
+        map["laws"] =
+            serde_json::json!([{"id":"order","on":"alpha","text":"In order.","backing":"check"}]);
+        put("alpha/order.ts", "// @law: order\n");
+        commit(root, &map.to_string(), "Map (#1)", "1000000000");
         let base = run(root, &["rev-parse", "HEAD"]);
-        let repo = Path::new(&main);
-        let at = |head: &str, trusted| head_check(repo, base.trim(), head.trim(), trusted);
+        let at =
+            |head: &str, trusted| head_check(Path::new(&main), base.trim(), head.trim(), trusted);
         assert_eq!(
             at(&base, true),
             HeadCheck::default(),
             "the map holds at its base"
         );
-        // A file no part owns, and no link added: the check still runs at the head.
+
+        let mut law = map.clone();
+        law["laws"][0]["backing"] = "trust".into();
+        let mut link = map.clone();
+        link["links"] = serde_json::json!([{"id":"ab","from":"alpha","to":"beta","kind":"import"}]);
+        let mut ignored = map.clone();
+        ignored["ignored"]
+            .as_array_mut()
+            .unwrap()
+            .push("alpha/a.ts".into());
+        // A changed Ratify item on the same part as the ignored file did not clear the problem.
+        ignored["parts"][0]["caption"] = "Reworded".into();
+        let mut joint = map.clone();
+        joint["parts"][0]["paths"] = serde_json::json!(["alpha/a.ts"]);
+        joint["parts"][1]["paths"] = serde_json::json!(["beta/other.ts"]);
+        let dep = r#"part "alpha" depends on part "beta" in the code, and no import link runs from "alpha" to "beta"; add { "from": "alpha", "to": "beta", "kind": "import" }, even beside a run-time link"#;
+        let tag = r#"law "order" says check, but no test is tagged for it; tag a test with a comment line "@law: order" or mark the law trust"#;
         put("stray/s.ts", "export const s = 1;\n");
-        commit(
-            root,
-            &evidence_map(serde_json::json!([])),
-            "Stray (#2)",
-            "1100000000",
-        );
-        let head = run(root, &["rev-parse", "HEAD"]);
-        for trusted in [true, false] {
-            let check = at(&head, trusted);
-            assert!(check.link_evidence.is_empty());
-            assert_eq!(check.map_problems.len(), 1, "{:?}", check.map_problems);
-            assert!(
-                check.map_problems[0].contains("stray/s.ts"),
-                "{:?}",
-                check.map_problems
-            );
+        let source = r#"import { a } from "../beta/a";"#;
+        let tagged = "// @law: order\n";
+        let second = "// @law: order\nimport { b } from \"../beta/other\";";
+        for (case, head_map, caller, test, count, loosenings) in [
+            ("no loosening", map, "", tagged, 1, vec![]),
+            (
+                "changed law",
+                law,
+                "",
+                "",
+                1,
+                one_loosening(tag, &[("law", "order")]),
+            ),
+            (
+                "added link",
+                link,
+                source,
+                tagged,
+                1,
+                one_loosening(dep, &[("link", "ab")]),
+            ),
+            (
+                "map-level",
+                ignored,
+                source,
+                tagged,
+                1,
+                one_loosening(dep, &[]),
+            ),
+            (
+                "joint paths",
+                joint,
+                source,
+                second,
+                3,
+                one_loosening(dep, &[("part", "alpha"), ("part", "beta")]),
+            ),
+        ] {
+            put("alpha/order.ts", test);
+            put("alpha/a.ts", caller);
+            commit(root, &head_map.to_string(), case, "1100000000");
+            for trusted in [false, true] {
+                let check = at("HEAD", trusted);
+                assert_eq!(
+                    check.map_problems.len(),
+                    count,
+                    "{case}: {:?}",
+                    check.map_problems
+                );
+                assert!(
+                    check.map_problems.iter().any(|p| p.contains("stray/s.ts")),
+                    "{case}"
+                );
+                assert_eq!(
+                    check.link_evidence.is_empty(),
+                    case != "added link",
+                    "{case}"
+                );
+                assert_eq!(check.loosenings, loosenings, "{case}, trusted={trusted}");
+            }
         }
     }
 

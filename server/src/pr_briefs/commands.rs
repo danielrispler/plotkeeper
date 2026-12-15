@@ -120,6 +120,7 @@ pub(super) fn gathered(project: &str, meta: PrMeta, trusted: bool) -> Result<PrS
     let check = crate::ratify::head_check(repo, &base, &head, trusted);
     source.link_evidence = check.link_evidence;
     source.map_problems = check.map_problems;
+    source.loosenings = check.loosenings;
     source.map_counts = crate::map_diff::counts(repo, &base, &head);
     Ok(source)
 }

@@ -1283,7 +1283,16 @@ fn the_entry_stores_the_head_s_map_problems_it_was_given_beside_the_brief() {
     let data = tempfile::tempdir().unwrap();
     let store = BriefStore::open(data.path()).unwrap();
     let problems = vec!["stray/s.rs: no part owns it".to_string()];
+    let loosenings = vec![Loosening {
+        problem: "a cleared problem".into(),
+        owners: vec![],
+    }];
     let given = PrSource {
+        loosenings: loosenings.clone(),
+        map_counts: Some(MapCounts {
+            unmarked: 1,
+            ..Default::default()
+        }),
         map_problems: problems.clone(),
         ..source(&["alpha/a.rs"])
     };
@@ -1293,7 +1302,10 @@ fn the_entry_stores_the_head_s_map_problems_it_was_given_beside_the_brief() {
         Ok(no_rewrites()),
     ]);
     let stored = write_pr_brief(&writer, "opus", &given, &store, |_| {}).unwrap();
-    assert_eq!(stored.map_problems, problems);
+    for brief in [stored, short_brief(&given).unwrap()] {
+        assert_eq!(brief.map_problems, problems);
+        assert_eq!(brief.loosenings, loosenings, "short={}", brief.short);
+    }
     assert_eq!(store.get(7, "abc123").unwrap().map_problems, problems);
 }
 
@@ -1781,6 +1793,16 @@ fn a_short_brief_reads_as_short_and_older_briefs_as_written() {
             .collect::<Vec<_>>(),
         [("The map in this PR", "1 part added, 1 link added.")]
     );
+    for (sample, has_loosenings) in [
+        ("pr-brief-v11/stored-brief-short.json", false),
+        ("pr-brief-v12/stored-brief-loosenings.json", true),
+    ] {
+        let sample: serde_json::Value = serde_json::from_str(&read(sample)).unwrap();
+        let loaded: StoredBrief = serde_json::from_value(sample.clone()).unwrap();
+        let written = serde_json::to_value(loaded).unwrap();
+        assert_eq!(written.get("loosenings").is_some(), has_loosenings);
+        assert_eq!(written.get("loosenings"), sample.get("loosenings"));
+    }
     for older in [
         "pr-brief-v3/stored-brief-full.json",
         "pr-brief-v3/stored-brief-minimal.json",

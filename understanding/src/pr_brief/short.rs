@@ -131,6 +131,7 @@ pub fn short_brief(source: &PrSource) -> Option<StoredBrief> {
         },
         link_evidence: source.link_evidence.clone(),
         map_problems: source.map_problems.clone(),
+        loosenings: source.loosenings.clone(),
         ..StoredBrief::default()
     })
 }

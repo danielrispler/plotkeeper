@@ -97,3 +97,6 @@ head's map check"): `map_problems` with two problems. `understanding/tests/pr_br
 `short` set, one chapter of one step, "The map in this PR", whose body counts the Map diff and which lights the parts its marks are on,
 no model, and the head's `map_problems`.
 `understanding/tests/pr_brief.rs` loads it; the older samples, with no `short`, read as written by the writer.
+
+`pr-brief-v12/` holds a brief with `loosenings` (#1144). Each entry keeps the map check's problem line and the owning Ratify
+items by kind and id. A map-level loosening has an empty list of owners. Older samples load with no loosenings.

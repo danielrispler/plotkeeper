@@ -139,7 +139,7 @@ fn count(diff: &MapDiff, items: &[crate::ratify::MapItem], old: &Value, new: &Va
 
 /// The parts and actors a marked item of `kind` and `id` sits on in `map`: a part or actor itself, a zone's parts, a link's ends, a
 /// law's part, or its link's ends.
-fn on_map(map: &Value, kind: &str, id: &str) -> Vec<String> {
+pub(crate) fn on_map(map: &Value, kind: &str, id: &str) -> Vec<String> {
     let link_ends = |id: &str| -> Vec<String> {
         by_id(map, "links")
             .get(id)

@@ -1507,32 +1507,39 @@ fn a_carried_brief_holds_the_link_evidence_and_map_problems_of_the_new_head() {
         serde_json::json!({ "id": id, "name": id, "caption": "c", "purpose": "p", "holds": [], "tier": "core",
                             "paths": [format!("{id}/")] })
     };
-    let map = serde_json::json!({
+    let mut map = serde_json::json!({
         "version": 2, "extractors": ["typescript-imports"],
         "parts": [part("alpha"), part("beta")], "actors": [],
-        "links": [{ "id": "alpha-beta", "from": "alpha", "to": "beta", "kind": "import" }],
+        "links": [],
         "ignored": ["system-map.json", "docs/"], "laws": [], "flows": []
-    })
-    .to_string();
-    // The PR adds the link and its one import.
-    let h1 = rig.repo.commit(&[
-        ("system-map.json", &map),
-        ("alpha/a.ts", "import { b } from \"../beta/b\";\n"),
+    });
+    rig.repo.git(&["checkout", "-q", "main"]);
+    rig.repo.commit(&[
+        ("system-map.json", &map.to_string()),
+        ("alpha/a.ts", "// old file\n"),
         ("beta/b.ts", "export const b = 1;\n"),
     ]);
-    let repo = Path::new(&rig.repo.path);
-    let at = |head: &str| {
-        let mut s = source(head);
-        let check = crate::ratify::head_check(repo, "main", head, true);
-        s.link_evidence = check.link_evidence;
-        s.map_problems = check.map_problems;
-        s
-    };
+    rig.repo.git(&["checkout", "-q", "pr"]);
+    rig.repo.git(&["rebase", "-q", "main"]);
+    map["links"] = serde_json::json!([{ "id": "alpha-beta", "from": "alpha", "to": "beta", "kind": "import" }]);
+    // The PR adds the link and its one import.
+    let h1 = rig.repo.commit(&[
+        ("system-map.json", &map.to_string()),
+        ("alpha/a.ts", "import { b } from \"../beta/b\";\n"),
+    ]);
+    let at = |head: &str| gathered(&rig.repo.path, source(head).meta, false);
     assert_eq!(
-        on_lookup(&with, &seen, 7, &h1, || Ok(at(&h1)), |_| {}),
+        on_lookup(&with, &seen, 7, &h1, || at(&h1), |_| {}),
         Did::Wrote
     );
-    let lit = lit_parts(&store.get(7, &h1).unwrap().brief);
+    let first = store.get(7, &h1).unwrap();
+    assert_eq!(
+        first.loosenings.len(),
+        1,
+        "the PR added a link for a new import in an existing file"
+    );
+    assert_eq!(first.loosenings[0].owners[0].id, "alpha-beta");
+    let lit = lit_parts(&first.brief);
     crate::fog::mark_read(&reading.file, &rig.repo.path, 7, 0, &h1, lit, 1).unwrap();
     // Main gains a second import of beta, and the PR is rebased onto it: the read carries over.
     rig.repo.git(&["checkout", "-q", "main"]);
@@ -1545,7 +1552,7 @@ fn a_carried_brief_holds_the_link_evidence_and_map_problems_of_the_new_head() {
     rig.repo.git(&["rebase", "-q", "main"]);
     let h2 = rig.repo.head();
     assert_eq!(
-        on_lookup(&with, &seen, 7, &h2, || Ok(at(&h2)), |_| {}),
+        on_lookup(&with, &seen, 7, &h2, || at(&h2), |_| {}),
         Did::Carried
     );
     let site = |file: &str, line: u32| ImportSite {
@@ -1560,7 +1567,11 @@ fn a_carried_brief_holds_the_link_evidence_and_map_problems_of_the_new_head() {
             sites: vec![site("alpha/a.ts", 1), site("alpha/z.ts", 2)],
         }]
     );
-    assert!(store.get(7, &h1).unwrap().map_problems.is_empty());
+    assert!(
+        carried.loosenings.is_empty(),
+        "the missing link already breaks the new base"
+    );
+    assert!(first.map_problems.is_empty());
     assert_eq!(carried.map_problems.len(), 1, "{:?}", carried.map_problems);
     assert!(carried.map_problems[0].contains("stray/s.ts"));
     // Whether the head is Daniel's was asked of the reading's own `gh`, never the real one.
@@ -1672,7 +1683,25 @@ fn a_push_that_fogs_something_after_a_full_read_writes_a_since_story_apart_and_t
         store: &store,
         reading: Some(&reading),
     };
-    let look = |head: &str| on_lookup(&with, &seen, 7, head, || Ok(source(head)), |_| {});
+    let loosenings = vec![studio_understanding::pr_brief::Loosening {
+        problem: "a cleared problem".into(),
+        owners: vec![],
+    }];
+    let look = |head: &str| {
+        on_lookup(
+            &with,
+            &seen,
+            7,
+            head,
+            || {
+                Ok(PrSource {
+                    loosenings: loosenings.clone(),
+                    ..source(head)
+                })
+            },
+            |_| {},
+        )
+    };
     let h1 = rig.repo.head();
     assert_eq!(look(&h1), Did::Wrote);
     let lit = lit_parts(&store.get(7, &h1).unwrap().brief);
@@ -1690,7 +1719,8 @@ fn a_push_that_fogs_something_after_a_full_read_writes_a_since_story_apart_and_t
         h2,
         "the latest brief is the full one at H2"
     );
-    assert!(store.get(7, &h2).is_some());
+    assert_eq!(story.loosenings, loosenings);
+    assert_eq!(store.get(7, &h2).unwrap().loosenings, loosenings);
     // The tray opens the story first.
     let briefs = PrBriefs::new(None);
     *briefs.seen_of("/p").lock().unwrap() = std::mem::take(&mut *seen.lock().unwrap());

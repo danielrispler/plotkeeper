@@ -774,6 +774,8 @@ type BriefShape = { chapters: boolean; required: string[]; also: string[]; overv
 type StoredBrief = {
   version: number; pr: number; head: string; written_at: number; stale: boolean; model: string; shape?: BriefShape; brief: PrBrief; guard?: Guard | null;
   partial_facts?: PartialFacts; link_evidence?: { link: string; sites: ImportSite[] }[]; map_problems?: string[];
+  // Each problem cleared by the PR's map change. A map-level change has no owning Ratify item.
+  loosenings?: { problem: string; owners: { kind: string; id: string }[] }[];
   // A short brief (#644): one step made by code, "The map in this PR", then Ratify.
   short?: boolean;
 };
