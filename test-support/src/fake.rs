@@ -109,6 +109,28 @@ fn place_with(file: &Path, link: impl Fn(&Path, &Path) -> std::io::Result<()>) {
 /// Makes the fake `name` in `dir` behave as `behaviour` and returns its path (`name.exe` on
 /// Windows). Calling it again for the same name rewrites the behaviour and keeps the record.
 pub fn fake(dir: &Path, name: &str, behaviour: &Behaviour) -> PathBuf {
+    place_fake(dir, name, spec(behaviour))
+}
+
+/// A fake with a response for each argument suffix. The first match wins; otherwise it uses
+/// `default`. Call recording is controlled by `default` for every response.
+pub fn fake_by_args(
+    dir: &Path,
+    name: &str,
+    default: &Behaviour,
+    responses: &[(&[&str], Behaviour)],
+) -> PathBuf {
+    let mut default_spec = spec(default);
+    default_spec["responses"] = Value::Array(
+        responses
+            .iter()
+            .map(|(suffix, response)| json!({ "suffix": suffix, "response": spec(response) }))
+            .collect(),
+    );
+    place_fake(dir, name, default_spec)
+}
+
+fn place_fake(dir: &Path, name: &str, spec: Value) -> PathBuf {
     let file = dir.join(if cfg!(windows) {
         format!("{name}.exe")
     } else {
@@ -117,7 +139,12 @@ pub fn fake(dir: &Path, name: &str, behaviour: &Behaviour) -> PathBuf {
     if !file.exists() {
         place(&file);
     }
-    let spec = json!({
+    write_whole(&behaviour_file(&file), &spec.to_string());
+    file
+}
+
+fn spec(behaviour: &Behaviour) -> Value {
+    json!({
         "stdout": behaviour.stdout,
         "stderr": behaviour.stderr,
         "code": behaviour.code,
@@ -127,9 +154,7 @@ pub fn fake(dir: &Path, name: &str, behaviour: &Behaviour) -> PathBuf {
             "program": h.program.display().to_string(),
             "holds_output": h.holds_output,
         })),
-    });
-    write_whole(&behaviour_file(&file), &spec.to_string());
-    file
+    })
 }
 
 /// The id of the helper the fake at `fake` started last, once it has started one.
@@ -269,6 +294,19 @@ fn act_as_a_fake_when_started_as_one() {
         write_whole(&file, &serde_json::to_string(&all).unwrap());
         drop(lock);
     }
+    let spec = spec["responses"]
+        .as_array()
+        .and_then(|responses| {
+            let args: Vec<_> = std::env::args_os().skip(1).collect();
+            responses.iter().find(|rule| {
+                let suffix = rule["suffix"].as_array().unwrap();
+                args.len() >= suffix.len()
+                    && args[args.len() - suffix.len()..].iter().zip(suffix).all(
+                        |(arg, expected)| expected.as_str().is_some_and(|expected| arg == expected),
+                    )
+            })
+        })
+        .map_or(&spec, |rule| &rule["response"]);
     if spec["helper"].is_object() {
         start_helper(&exe, &spec["helper"]);
     }

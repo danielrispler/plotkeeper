@@ -242,8 +242,6 @@ fn the_saved_list_in_the_data_folder_marks_the_system_s_temporary_folders() {
 
 /// A session in a subfolder of a saved repository, and one in a removed repository, look up their folder's project on every
 /// pass; one in a folder git fails on, too. Each folder's lookup runs `git` once in the server's life (#1082).
-// Unix only: the fake `git` is found on a `PATH` of `:`-joined folders.
-#[cfg(unix)]
 #[test]
 fn a_folders_project_is_looked_up_in_git_once_whatever_git_answered() {
     use studio_test_support::fake::{Behaviour, calls, fake};
@@ -251,7 +249,7 @@ fn a_folders_project_is_looked_up_in_git_once_whatever_git_answered() {
     let repo = data.path().canonicalize().unwrap().join("repo");
     let sub = repo.join("sub");
     std::fs::create_dir_all(&sub).unwrap();
-    let (repo, sub) = (repo.display().to_string(), sub.display().to_string());
+    let (repo, sub) = (read_path(&repo), read_path(&sub));
     let answered = Behaviour {
         stdout: format!("{repo}\n"),
         record: true,
@@ -268,7 +266,7 @@ fn a_folders_project_is_looked_up_in_git_once_whatever_git_answered() {
         let bin = tempfile::tempdir().unwrap();
         let git = fake(bin.path(), "git", &behaviour);
         // SAFETY: nextest runs each test in a process of its own, and this test starts no thread.
-        unsafe { std::env::set_var("PATH", format!("{}:/usr/bin:/bin", bin.path().display())) };
+        unsafe { std::env::set_var("PATH", bin.path()) };
         let projects = Projects::at(data.path().join(format!("{row}.json")));
         let seen = || {
             vec![Seen {
