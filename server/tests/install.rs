@@ -10,6 +10,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Child, Command, Output, Stdio},
     sync::{Arc, Mutex},
+    thread::JoinHandle,
     time::{Duration, Instant},
 };
 
@@ -329,7 +330,7 @@ esac"#,
 
 /// Reads what `child` prints, its stdout and stderr, until it exits, calling `each` with all of it so far and whether
 /// the server's address is in it, so `each` can answer and, once the server serves, stop it. A start that does not
-/// end within 30 seconds fails.
+/// end within 30 seconds, or whose output something it started still holds then, fails.
 fn served(child: &mut Child, mut each: impl FnMut(&mut Child, &str, bool)) -> String {
     let text = Arc::new(Mutex::new(String::new()));
     let readers: Vec<_> = [
@@ -369,6 +370,15 @@ fn served(child: &mut Child, mut each: impl FnMut(&mut Child, &str, bool)) -> St
             child.kill().unwrap();
             panic!("the start did not end:\n{now}");
         }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // A process the start left running may hold its output open: the same deadline turns that into a failure too.
+    while !readers.iter().all(JoinHandle::is_finished) {
+        assert!(
+            Instant::now() < deadline,
+            "the start ended, but something it started still holds its output:\n{}",
+            text.lock().unwrap()
+        );
         std::thread::sleep(Duration::from_millis(20));
     }
     for reader in readers {
