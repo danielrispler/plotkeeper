@@ -148,7 +148,7 @@ fn the_agy_command_takes_the_schema_runs_in_its_own_folder_and_is_marked_interna
 }
 
 // Codex cannot turn its tools off: its lockout is the read-only sandbox, without the user's config (and so without
-// their MCP servers), in an empty folder.
+// their MCP servers) or their rules, which would let a command out of the sandbox, in an empty folder.
 // @law: writer-has-no-tools
 #[test]
 fn the_codex_command_is_read_only_takes_the_schema_from_a_file_and_is_marked_internal() {
@@ -174,6 +174,7 @@ fn the_codex_command_is_read_only_takes_the_schema_from_a_file_and_is_marked_int
             "read-only",
             "--ephemeral",
             "--ignore-user-config",
+            "--ignore-rules",
             "--json",
             "--model",
             "gpt-5.6-luna",

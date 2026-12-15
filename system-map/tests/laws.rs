@@ -236,20 +236,22 @@ mod resolver {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
         let laws = system_map::check(&root).laws;
         let tests = law_tests(&root, &laws);
-        let name = |law: &str| {
-            tests
-                .iter()
-                .find(|t| t.law == law)
-                .and_then(|t| t.test.clone())
-        };
-        assert_eq!(
-            name("writer-has-no-tools").as_deref(),
-            Some("the_claude_command_has_no_tools_a_schema_and_the_internal_mark")
-        );
-        assert_eq!(
-            name("session-pieces-in-order").as_deref(),
-            Some("jobs_run_in_the_order_they_were_asked_for_on_the_session_queue")
-        );
+        for (law, test) in [
+            (
+                "writer-has-no-tools",
+                "the_claude_command_has_no_tools_a_schema_and_the_internal_mark",
+            ),
+            (
+                "session-pieces-in-order",
+                "jobs_run_in_the_order_they_were_asked_for_on_the_session_queue",
+            ),
+        ] {
+            let named: Vec<_> = (tests.iter())
+                .filter(|t| t.law == law)
+                .filter_map(|t| t.test.as_deref())
+                .collect();
+            assert!(named.contains(&test), "{law}: {named:?}");
+        }
     }
 
     #[test]

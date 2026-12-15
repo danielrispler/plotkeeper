@@ -332,7 +332,7 @@ fn the_behaviour_lines_request_groups_paths_by_part_with_the_maps_placement() {
 }
 
 #[test]
-fn native_windows_lists_only_claude_exe_and_explains_refusals() {
+fn native_windows_lists_claude_exe_and_codex_and_explains_refusals() {
     use studio_understanding::WriterKind::{
         Agy, Anthropic, Claude, Codex, Copilot, Cursor, OpenAI,
     };
@@ -344,7 +344,7 @@ fn native_windows_lists_only_claude_exe_and_explains_refusals() {
             &[
                 "claude.cmd",
                 "agy.exe",
-                "codex.exe",
+                "codex.cmd",
                 "copilot.exe",
                 "agent.exe",
             ][..],
@@ -386,18 +386,22 @@ fn native_windows_lists_only_claude_exe_and_explains_refusals() {
                 (!claude_found).then_some("Install Claude Code's native build (claude.exe)."),
             ),
             (Agy, false, Some("not on native Windows yet")),
-            (Codex, false, Some("not on native Windows yet")),
+            (Codex, true, None),
             (Copilot, false, Some("not on native Windows yet")),
             (Cursor, false, Some("not on native Windows yet")),
             (
                 Anthropic,
                 false,
-                Some("API keys can't be saved on native Windows yet; use Claude Code's writer."),
+                Some(
+                    "API keys can't be saved on native Windows yet; use Claude Code's or Codex's writer.",
+                ),
             ),
             (
                 OpenAI,
                 false,
-                Some("API keys can't be saved on native Windows yet; use Claude Code's writer."),
+                Some(
+                    "API keys can't be saved on native Windows yet; use Claude Code's or Codex's writer.",
+                ),
             ),
         ] {
             let writer = writers.iter().find(|writer| writer.kind == kind).unwrap();

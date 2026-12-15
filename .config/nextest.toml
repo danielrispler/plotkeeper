@@ -4,7 +4,3 @@
 platform = 'cfg(windows)'
 filter = 'test(=the_codex_writer_refuses_every_write_a_model_asks_for)'
 success-output = "final"
-
-# For this branch's red Windows run only: every failing test shows.
-[profile.default]
-fail-fast = false
