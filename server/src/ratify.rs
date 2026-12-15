@@ -16,7 +16,9 @@ use std::{
     path::{Path, PathBuf},
     sync::Mutex,
 };
-use studio_understanding::pr_brief::{ImportSite, LinkEvidence};
+use studio_understanding::pr_brief::{ImportSite, LinkEvidence, Loosening};
+
+mod loosenings;
 
 pub const FILE: &str = "ratify.json";
 pub const DECISION: &str = "decision";
@@ -991,9 +993,10 @@ pub(crate) fn pending(cache: &ChangesCache, repo: &Path, project: &Project) -> V
 pub struct HeadCheck {
     pub link_evidence: Vec<LinkEvidence>,
     pub map_problems: Vec<String>,
+    pub loosenings: Vec<Loosening>,
 }
 
-/// What `head` says of its map, from one `system_map::check_at` (#641): the import sites behind each link it adds to the map at
+/// What `head` says of its map: loosenings attributed to Ratify items, the import sites behind each link it adds to the map at
 /// `base` (#499, spec #477 "When it is computed"), and the check's problems, kept for every PR, not only one that adds a link. It
 /// reads `head` in commit mode, so an import the PR did not edit counts and the working tree is never read. Only an `import` link has
 /// evidence: a run-time link has none, even beside an import edge between the same parts, and neither has a removed link in v1. A
@@ -1008,7 +1011,9 @@ pub fn head_check(repo: &Path, base: &str, head: &str, trusted: bool) -> HeadChe
     };
     let report = system_map::check_at(repo, head, trusted);
     let links = map["links"].as_array().cloned().unwrap_or_default();
-    let link_evidence = map_items(old.text(), new.text())
+    let items = map_items(old.text(), new.text());
+    let loosenings = loosenings::attributed(repo, base, head, trusted, old.text(), &map, &items);
+    let link_evidence = items
         .into_iter()
         .filter(|item| item.kind == "link" && item.change == "added")
         .filter_map(|item| {
@@ -1036,6 +1041,7 @@ pub fn head_check(repo: &Path, base: &str, head: &str, trusted: bool) -> HeadChe
     HeadCheck {
         link_evidence,
         map_problems: report.problems,
+        loosenings,
     }
 }
 

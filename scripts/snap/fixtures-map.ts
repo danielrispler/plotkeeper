@@ -2248,7 +2248,7 @@ export const mapDraftPrMuted = (): Fixture =>
     }`, {
     map_state: mapState({ status: "none", source: null, from: null }),
     map_draft: { ...reviewDraft, pr_muted: ghLoggedOut },
-    map_setup: { agent: { file: "AGENTS.md", exists: true, present: false, preview: "When you change files, update `system-map.json` and run `npx -y plotkeeper map check` until it passes.\n" }, ci: null, github: false },
+    map_setup: { agent: { file: "AGENTS.md", exists: true, present: false, preview: "When you change files, update `system-map.json` and run `npx -y plotkeeper map check` until it passes. Never remove or loosen a law, or add a link, only to make it pass: say so in the PR instead.\n" }, ci: null, github: false },
   });
 /**
  * Open a draft PR's steps (#753, story 26): Finish's dialog closes on it, and while it is on its way Finish says so and waits; it carries the
@@ -3523,7 +3523,7 @@ const updateScope = {
   parts: [{ id: "relay", new: true, files: 12 }, { id: "hook", new: false, files: 4 }, { id: "core", new: false, files: 9 }],
   estimate: { text: "about 1–2% of the 5-hour window", measured: "2026-12-01" },
   run_unavailable: null,
-  prompt: "Update system-map.json: write the text of relay and re-check hook and core.",
+  prompt: "Update system-map.json: write the text of relay and re-check hook and core. Run `npx plotkeeper map check` until it passes. Never remove or loosen a law, or add a link, only to make it pass: say so in the PR instead.",
   leftover: false,
 };
 const updateRun = (groups: MapDraft["groups"], proposals: MapRewrite[]): MapDraft => ({

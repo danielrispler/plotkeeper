@@ -1,6 +1,6 @@
 //! The source: what git and gh give, as plain data.
 
-use super::{Decision, LinkEvidence, MapCounts};
+use super::{Decision, LinkEvidence, Loosening, MapCounts};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 /// A spec or ticket the PR closes.
@@ -73,7 +73,72 @@ pub struct PrSource {
     pub link_evidence: Vec<LinkEvidence>,
     /// The map check's problems at its head (#641), read by the server; stored on the brief as they are.
     pub map_problems: Vec<String>,
+    /// Problems the PR's map change clears and the Ratify items responsible.
+    pub loosenings: Vec<Loosening>,
+    /// The PR's base map, when needed to locate removed owners or the parts they lit.
+    pub loosening_base_map: Option<serde_json::Value>,
     /// What its Map diff marks (#644), counted by the server; none when the map did not change, or only its layout. A PR that fogs
     /// nothing gets a short brief from it (`short_brief`).
     pub map_counts: Option<MapCounts>,
+}
+
+/// The parts and actors a marked item of `kind` and `id` sits on in `map`: a part or actor itself, a zone's parts, a link's ends, a
+/// law's part, or its link's ends.
+pub fn map_item_lights(map: &serde_json::Value, kind: &str, id: &str) -> Vec<String> {
+    let items = |key: &str| map[key].as_array().into_iter().flatten();
+    let link_ends = |id: &str| -> Vec<String> {
+        let Some(link) = items("links").find(|link| link["id"] == id) else {
+            return vec![];
+        };
+        let (Some(from), Some(to)) = (link["from"].as_str(), link["to"].as_str()) else {
+            return vec![];
+        };
+        let mut ends = vec![from.to_string(), to.to_string()];
+        ends.sort();
+        ends
+    };
+    match kind {
+        "part" | "actor" => vec![id.to_string()],
+        "zone" => items("parts")
+            .filter(|part| part["zone"] == id)
+            .filter_map(|part| part["id"].as_str().map(String::from))
+            .collect(),
+        "link" => link_ends(id),
+        "law" => items("laws")
+            .find(|law| law["id"] == id)
+            .and_then(|law| law["on"].as_str())
+            .map(|on| {
+                let ends = link_ends(on);
+                if ends.is_empty() {
+                    vec![on.to_string()]
+                } else {
+                    ends
+                }
+            })
+            .unwrap_or_default(),
+        _ => vec![],
+    }
+}
+
+impl PrSource {
+    pub(super) fn loosened_parts(
+        &self,
+        head: &serde_json::Value,
+    ) -> std::collections::BTreeSet<String> {
+        let owners: Vec<_> = self.loosenings.iter().flat_map(|l| &l.owners).collect();
+        if owners.is_empty() {
+            return Default::default();
+        }
+        [Some(head), self.loosening_base_map.as_ref()]
+            .into_iter()
+            .flatten()
+            .flat_map(|map| {
+                let parts = super::ids(map, "parts");
+                owners
+                    .iter()
+                    .flat_map(|owner| map_item_lights(map, &owner.kind, &owner.id))
+                    .filter(move |id| parts.contains(id))
+            })
+            .collect()
+    }
 }

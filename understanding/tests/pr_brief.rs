@@ -94,21 +94,86 @@ fn one_or_two_fogging_parts_are_a_single_story_and_three_are_chapters() {
 }
 
 #[test]
-fn an_interface_part_fogs_only_when_the_maps_diff_names_it_and_a_black_box_never() {
-    let mut s = source(&["alpha/a.rs", "face/f.rs", "box/x.rs"]);
-    let quiet = build_facts(&s).unwrap();
-    assert_eq!(quiet.shape.required, ["alpha"]);
-    assert_eq!(quiet.shape.also, ["face", "box"]);
-
-    s.map_diff = "-    { \"id\": \"face\", \"name\": \"Face\" }\n+    { \"id\": \"face\", \"name\": \"Face 2\" }".into();
-    let named = build_facts(&s).unwrap();
-    assert_eq!(named.shape.required.len(), 2);
-    assert!(named.shape.required.contains(&"face".to_string()));
-    assert_eq!(named.shape.also, ["box"]);
-
-    // Daniel's own tier wins over the map's.
-    s.tier_overrides.insert("box".into(), "core".into());
-    assert!(build_facts(&s).unwrap().shape.chapters);
+fn the_plan_uses_effective_tiers_and_fogs_loosened_parts_even_without_touched_files() {
+    let map_diff = "-    { \"id\": \"face\", \"name\": \"Face\" }\n+    { \"id\": \"face\", \"name\": \"Face 2\" }";
+    for (diff, tier, loosened, required, also) in [
+        ("", None, false, &["alpha"][..], &["face", "box"][..]),
+        (map_diff, None, false, &["alpha", "face"][..], &["box"][..]),
+        (
+            map_diff,
+            Some("core"),
+            false,
+            &["alpha", "face", "box"][..],
+            &[][..],
+        ),
+        (
+            "",
+            Some("black-box"),
+            true,
+            &["alpha", "box", "face", "gone"][..],
+            &[][..],
+        ),
+    ] {
+        let mut s = if loosened {
+            source(&["alpha/a.rs", "box/x.rs"])
+        } else {
+            source(&["alpha/a.rs", "face/f.rs", "box/x.rs"])
+        };
+        s.map_diff = diff.into();
+        if let Some(tier) = tier {
+            s.tier_overrides.insert("box".into(), tier.into());
+        }
+        if loosened {
+            let mut map: serde_json::Value = serde_json::from_str(MAP).unwrap();
+            map["links"].as_array_mut().unwrap().push(json!({
+                "id": "box-face", "from": "box", "to": "face"
+            }));
+            s.map_text = map.to_string();
+            // Part gone, removed by the PR, is on the base map only.
+            let mut base: serde_json::Value = serde_json::from_str(MAP).unwrap();
+            base["parts"].as_array_mut().unwrap().push(json!({
+                "id": "gone", "name": "Gone", "caption": "c", "description": "d", "tier": "core", "paths": ["gone/"]
+            }));
+            s.loosening_base_map = Some(base);
+            s.loosenings = vec![
+                Loosening {
+                    problem: "gone/g.rs is tracked but no part owns it".into(),
+                    owners: vec![LooseningOwner {
+                        kind: "part".into(),
+                        id: "gone".into(),
+                    }],
+                },
+                Loosening {
+                    problem: "Box depends on Face".into(),
+                    owners: vec![LooseningOwner {
+                        kind: "link".into(),
+                        id: "box-face".into(),
+                    }],
+                },
+                Loosening {
+                    problem: "notes.txt is tracked but no part owns it".into(),
+                    owners: vec![],
+                },
+            ];
+        }
+        let facts = build_facts(&s).unwrap();
+        assert_eq!(facts.shape.required, required);
+        assert_eq!(facts.shape.also, also);
+        assert_eq!(facts.shape.chapters, required.len() > 2);
+        if loosened {
+            let section = "=== LOOSENINGS ===\n- part gone: gone/g.rs is tracked but no part owns it\n- link box-face: Box depends on Face\n- map: notes.txt is tracked but no part owns it";
+            assert!(facts.text.contains(section), "writer facts");
+            assert!(facts.context.facts.contains(section), "claim check facts");
+            // A step may light the base-only part: the claim check knows it.
+            let mut brief = good_brief();
+            brief["chapters"][0]["steps"][1]["on"] = json!(["alpha", "gone"]);
+            let flags: Vec<_> = checked(&facts, brief)
+                .steps()
+                .flat_map(|s| s.flags.clone())
+                .collect();
+            assert!(!flags.iter().any(|f| f.contains("`gone`")), "{flags:?}");
+        }
+    }
 }
 
 #[test]
@@ -1283,7 +1348,16 @@ fn the_entry_stores_the_head_s_map_problems_it_was_given_beside_the_brief() {
     let data = tempfile::tempdir().unwrap();
     let store = BriefStore::open(data.path()).unwrap();
     let problems = vec!["stray/s.rs: no part owns it".to_string()];
+    let loosenings = vec![Loosening {
+        problem: "a cleared problem".into(),
+        owners: vec![],
+    }];
     let given = PrSource {
+        loosenings: loosenings.clone(),
+        map_counts: Some(MapCounts {
+            unmarked: 1,
+            ..Default::default()
+        }),
         map_problems: problems.clone(),
         ..source(&["alpha/a.rs"])
     };
@@ -1293,7 +1367,10 @@ fn the_entry_stores_the_head_s_map_problems_it_was_given_beside_the_brief() {
         Ok(no_rewrites()),
     ]);
     let stored = write_pr_brief(&writer, "opus", &given, &store, |_| {}).unwrap();
-    assert_eq!(stored.map_problems, problems);
+    for brief in [stored, short_brief(&given).unwrap()] {
+        assert_eq!(brief.map_problems, problems);
+        assert_eq!(brief.loosenings, loosenings, "short={}", brief.short);
+    }
     assert_eq!(store.get(7, "abc123").unwrap().map_problems, problems);
 }
 
@@ -1783,6 +1860,16 @@ fn a_short_brief_reads_as_short_and_older_briefs_as_written() {
             .collect::<Vec<_>>(),
         [("The map in this PR", "1 part added, 1 link added.")]
     );
+    for (sample, has_loosenings) in [
+        ("pr-brief-v11/stored-brief-short.json", false),
+        ("pr-brief-v12/stored-brief-loosenings.json", true),
+    ] {
+        let sample: serde_json::Value = serde_json::from_str(&read(sample)).unwrap();
+        let loaded: StoredBrief = serde_json::from_value(sample.clone()).unwrap();
+        let written = serde_json::to_value(loaded).unwrap();
+        assert_eq!(written.get("loosenings").is_some(), has_loosenings);
+        assert_eq!(written.get("loosenings"), sample.get("loosenings"));
+    }
     for older in [
         "pr-brief-v3/stored-brief-full.json",
         "pr-brief-v3/stored-brief-minimal.json",

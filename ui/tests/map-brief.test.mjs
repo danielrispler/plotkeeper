@@ -530,6 +530,7 @@ test("a flagged Ratify row carries the not-confirmed mark beside Accept, and Rat
   const { fakeDocument } = await import("./dom.mjs");
   globalThis.IntersectionObserver = /** @type {any} */ (class { observe() {} disconnect() {} });
   globalThis.document = fakeDocument();
+  const { hintOf } = await import("../../dist/dom.js");
   const { stepNode } = await import("../../dist/map-brief.js");
   const { setPlaying, setReview, steps, player } = await import("../../dist/map-brief-player.js");
   const view = /** @type {import("../../dist/map.js").MapView} */ (/** @type {unknown} */ ({ project: "/p", doc: { parts: [], laws: [] }, scrub: null }));
@@ -538,27 +539,47 @@ test("a flagged Ratify row carries the not-confirmed mark beside Accept, and Rat
     { pr: 7, kind: "part", id: "server", text: "Server", change: "edited", status: "not-yet", detail: null },
     { pr: 7, kind: "link", id: "server-ui", text: "Server to UI", change: "added", status: "not-yet", detail: null },
   ];
-  setPlaying(/** @type {any} */ ({ brief: stored, partial: false }), null, /** @type {any} */ (rows));
-  setReview({ head: "bbb", state: "done", checked: 2, flagged: 1, line: null, left_out: 0, still_true: [], changed: true, items: [
-    { id: "part:server/purpose", verdict: "overreach", why: "It also writes the page.", summary: null, cites: ["server/src/lib.rs:41"], flagged: true },
-    { id: "link:server-ui/reason", verdict: "supported", why: "", summary: null, cites: [], flagged: false },
-  ] });
-  player.open("/p", 7, 0);
-  const ratify = steps().at(-1);
-  assert.equal(ratify?.k, "Ratify");
-  const node = /** @type {any} */ (stepNode(view, /** @type {any} */ (ratify), 7));
-  const [head] = node.find("div").filter((each) => each.className === "ratify-head");
-  assert.ok(head, "Ratify has a head");
-  const lines = head.childNodes.filter((line) => line.tag);
-  assert.deepEqual(lines.map((line) => line.className), ["ratify-review", "ratify-check"], "the review's line, then the map check's");
-  assert.equal(lines[0].text, "Map text review: 2 checked, 1 flagged");
-  const [part, link] = node.find("li").filter((each) => each.className === "ratify-row");
-  const marks = (row) => row.find("button").filter((button) => button.className.includes("brief-why-mark"));
-  assert.equal(marks(part).length, 1, "the flagged row carries the mark");
-  assert.equal(marks(link).length, 0, "an unflagged row shows nothing");
-  const accept = part.find("button").find((button) => button.text === "Accept");
-  assert.equal(accept?.disabled ?? false, false, "Accept stays enabled on a flagged row");
-  player.close();
+  const owned = (problem) => ({ problem, owners: [{ kind: "part", id: "server" }, { kind: "law", id: "server-ui" }] });
+  const cases = [[], [
+    owned("server/a.ts is tracked but no part owns it"),
+    owned("server/b.ts is tracked but no part owns it"),
+    { problem: "client/c.ts is tracked but no part owns it", owners: [] },
+  ]];
+  for (const loosenings of cases) {
+    setPlaying(/** @type {any} */ ({ brief: { ...stored, loosenings }, partial: false }), null, /** @type {any} */ (rows));
+    setReview({ head: "bbb", state: "done", checked: 2, flagged: 1, line: null, left_out: 0, still_true: [], changed: true, items: [
+      { id: "part:server/purpose", verdict: "overreach", why: "It also writes the page.", summary: null, cites: ["server/src/lib.rs:41"], flagged: true },
+      { id: "link:server-ui/reason", verdict: "supported", why: "", summary: null, cites: [], flagged: false },
+    ] });
+    player.open("/p", 7, 0);
+    const ratify = steps().at(-1);
+    assert.equal(ratify?.k, "Ratify");
+    const node = /** @type {any} */ (stepNode(view, /** @type {any} */ (ratify), 7));
+    const [head] = node.find("div").filter((each) => each.className === "ratify-head");
+    assert.ok(head, "Ratify has a head");
+    const lines = head.childNodes.filter((line) => line.tag);
+    const [part, link] = node.find("li").filter((each) => each.className === "ratify-row");
+    const marks = (row) => row.find("button").filter((button) => button.text === "not confirmed from the facts");
+    assert.equal(marks(part).length, 1, "the flagged row carries the mark");
+    assert.equal(marks(link).length, 0, "an unflagged row shows nothing");
+    const accept = part.find("button").find((button) => button.text === "Accept");
+    assert.equal(accept?.disabled ?? false, false, "Accept stays enabled on a flagged row");
+    const loosened = (row) => row.find("button").find((button) => button.text === "made the check pass");
+    assert.equal(loosened(link), undefined, "the same id with another kind does not own the loosening");
+    if (loosenings.length) {
+      const mark = loosened(part);
+      assert.ok(mark, "the owning row has a mark beside the review flag");
+      const hint = hintOf(mark);
+      assert.equal(hint?.getAttribute("role"), "tooltip");
+      assert.equal(hint?.textContent, "server/a.ts is tracked but no part owns it\nserver/b.ts is tracked but no part owns it");
+    } else {
+      assert.equal(loosened(part), undefined);
+    }
+    assert.deepEqual(lines.map((line) => line.className), ["ratify-review", "ratify-check", ...(loosenings.length ? ["ratify-loosening"] : [])], "the head lines in order");
+    assert.equal(lines[0].text, "Map text review: 2 checked, 1 flagged");
+    if (loosenings.length) assert.equal(lines[2]?.text, "The map change made the check pass: client/c.ts is tracked but no part owns it");
+    player.close();
+  }
 });
 
 test("the Ratify step shows while the review runs, with nothing to ratify (#645)", async () => {
@@ -673,18 +694,19 @@ test("Ratify alone shows only the Ratify step, with Guard and the head's lines w
   const row = { pr: 9, kind: "part", id: "server", text: "Server", change: "edited", status: "not-yet", detail: null };
   const ratified = { ...row, id: "ui", status: "ratified" };
   const guard = { parts: ["server"], laws: [] };
-  /** @type {[string, { chapter: number; rows?: any[]; guard?: any; problems?: string[] }, [string, string][]][]} */
+  /** @type {[string, { chapter: number; rows?: any[]; guard?: any; problems?: string[]; mapLoosening?: string }, [string, string][]][]} */
   const cases = [
     ["alone, with a row to ratify", { chapter: RATIFY_ALONE, rows: [row] }, [["Ratify", "Accept or overturn"]]],
     ["alone, with Guard with a law and nothing to ratify", { chapter: RATIFY_ALONE, rows: [ratified], guard }, [["Ratify", "Guard with a law"]]],
     ["alone, with the head's lines and nothing to ratify", { chapter: RATIFY_ALONE, problems: ["stray.ts is tracked but no part owns it"] }, [["Ratify", "The map at this head"]]],
+    ["alone, with a map-level loosening and no rows", { chapter: RATIFY_ALONE, mapLoosening: "The src import has no link" }, [["Ratify", "The map at this head"]]],
     ["alone, with nothing to show", { chapter: RATIFY_ALONE, rows: [ratified] }, []],
     // Played after Ratify alone, the first chapter opened still carries the overview.
     ["the last chapter ends with Ratify", { chapter: 1, rows: [row], guard }, [["Where", "Where"], ["Before", "Before"], ["Could break", "Could break"], ["Ratify", "Accept or overturn"]]],
     ["another chapter has none", { chapter: 0, rows: [row] }, [["Now", "Now"]]],
   ];
-  for (const [name, { chapter: at, rows = [], guard: offer = null, problems }, want] of cases) {
-    const stored = { version: 1, pr: 9, head: "bbb", written_at: 1, stale: false, model: "opus", guard: offer, ...(problems ? { map_problems: problems } : {}), brief: two };
+  for (const [name, { chapter: at, rows = [], guard: offer = null, problems, mapLoosening }, want] of cases) {
+    const stored = { version: 1, pr: 9, head: "bbb", written_at: 1, stale: false, model: "opus", guard: offer, ...(problems ? { map_problems: problems } : {}), loosenings: mapLoosening ? [{ problem: mapLoosening, owners: [] }] : [], brief: two };
     setPlaying(/** @type {any} */ ({ brief: stored, partial: false }), null, /** @type {any} */ (rows));
     setReview(null);
     player.open("/p", 9, at);

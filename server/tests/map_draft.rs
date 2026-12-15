@@ -2352,7 +2352,8 @@ fn a_map_whose_pr_is_still_open_is_not_written_reopened_or_discarded() {
 }
 
 /// The line Finish's agent box appends, which the Keep it current card shows.
-use studio_server::map_setup::AGENT_LINE;
+const AGENT_LINE: &str = "When you change files, update `system-map.json` and run `npx -y plotkeeper map check` until it passes. \
+Never remove or loosen a law, or add a link, only to make it pass: say so in the PR instead.";
 
 /// A GitHub address for `origin`, which git fetches and pushes through to the test's own bare `origin`.
 const GITHUB: &str = "https://github.com/someone/app.git";
@@ -2501,7 +2502,20 @@ impl Bench {
 }
 
 /// The CI workflow Finish's CI box writes, which the Keep it current card shows.
-use studio_server::map_setup::CI_WORKFLOW as WORKFLOW;
+const WORKFLOW: &str = "name: Map check
+on: [pull_request]
+jobs:
+  map:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: npx -y plotkeeper map check
+";
 
 #[test]
 fn accept_writes_the_ticked_setup_files_into_ignored_once_and_never_over_a_workflow_and_the_map_passes_the_checkout_check()
@@ -2589,6 +2603,9 @@ fn accept_writes_the_ticked_setup_files_into_ignored_once_and_never_over_a_workf
             );
         }
         bench.ready_with(files);
+        let ci = bench.drafts.setup(&bench.project()).unwrap().ci;
+        let preview = ci.as_ref().map(|ci| ci.preview.as_str());
+        assert_eq!(preview, github.then_some(WORKFLOW), "{name}");
         let accepted = bench.drafts.accept(&bench.project(), None, ticked).unwrap();
         assert!(
             matches!(accepted, Accepted::Written { .. }),
@@ -2769,9 +2786,14 @@ fn update_maps_scope_is_the_new_and_drifted_parts_starts_nothing_and_its_copy_pr
         );
         assert_eq!(scope.run_unavailable.is_none(), claude);
         assert!(scope.estimate.is_some());
-        // The copy-prompt names those parts and no other.
+        // The copy-prompt names those parts and carries the map check guidance.
         let prompt = &scope.prompt;
-        for said in ["`d`", "`b`", "npx plotkeeper map check"] {
+        for said in [
+            "`d`",
+            "`b`",
+            "npx plotkeeper map check",
+            "Never remove or loosen a law, or add a link, only to make it pass: say so in the PR instead.",
+        ] {
             assert!(prompt.contains(said), "{said}\n{prompt}");
         }
         for unsaid in ["`a`", "`c`"] {
@@ -3079,7 +3101,7 @@ fn commit_map_commits_a_setup_file_only_when_its_one_change_is_plotkeepers_and_r
         fn(&Path),
         Result<(&'static str, Vec<&'static str>), &'static str>,
     );
-    let cases: [Case; 4] = [
+    let cases: [Case; 5] = [
         (
             "only plotkeeper's changes",
             |_| {},
@@ -3105,6 +3127,14 @@ fn commit_map_commits_a_setup_file_only_when_its_one_change_is_plotkeepers_and_r
                 let path = main.join(".github/workflows/map-check.yml");
                 let text = fs::read_to_string(&path).unwrap();
                 fs::write(path, text.replace("22", "24")).unwrap();
+            },
+            Ok(("CLAUDE.md\nsystem-map.json", vec![workflow])),
+        ),
+        (
+            "the old workflow without full history",
+            |main| {
+                let old = WORKFLOW.replace("        with:\n          fetch-depth: 0\n", "");
+                fs::write(main.join(".github/workflows/map-check.yml"), old).unwrap();
             },
             Ok(("CLAUDE.md\nsystem-map.json", vec![workflow])),
         ),

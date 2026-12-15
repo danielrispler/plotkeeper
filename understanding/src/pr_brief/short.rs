@@ -1,6 +1,6 @@
 //! The short brief (#644, spec #634 "Short brief"): a PR that changes the map but fogs nothing at Daniel's tiers gets a brief made by
 //! code, with no writer call and no claim check: one step, "The map in this PR", whose sentence counts what the Map diff marks, then
-//! the page's Ratify step.
+//! the page's Ratify step. Without a writer, a PR with loosenings also uses this brief, with a step listing those problems.
 
 use super::{Brief, Chapter, PrSource, STORED_VERSION, Step, StoredBrief};
 use serde::{Deserialize, Serialize};
@@ -95,19 +95,40 @@ impl MapCounts {
     }
 }
 
-/// The short brief of `source`'s PR at its head, made by code: none when its Map diff is empty (`map_counts` unset, a reformatted
-/// file included). Its step lights the parts the marks are on; the PR fogs nothing at Daniel's tiers, so reading it clears no fog. Its
-/// link evidence and map check are the source's, as for any brief.
+/// The short brief of `source`'s PR at its head, made by code. The map step lights the marks counted in the Map diff. The optional
+/// loosening step lights the responsible parts and lists the problems. An empty Map diff needs a brief only when there are loosenings.
 pub fn short_brief(source: &PrSource) -> Option<StoredBrief> {
-    let counts = source.map_counts.as_ref()?;
+    let counts = source.map_counts.as_ref();
+    if counts.is_none() && source.loosenings.is_empty() {
+        return None;
+    }
     let meta = &source.meta;
-    let step = Step {
+    let mut parts = counts.map_or_else(Vec::new, |counts| counts.lit.clone());
+    let mut steps = vec![Step {
         k: "Where".into(),
         h: SHORT_HEADING.into(),
-        b: counts.sentence(),
-        on: counts.lit.clone(),
+        b: counts.map_or_else(|| "The PR changes the map.".into(), MapCounts::sentence),
+        on: parts.clone(),
         ..Step::default()
-    };
+    }];
+    if !source.loosenings.is_empty() {
+        let map = serde_json::from_str(&source.map_text).unwrap_or_default();
+        let on: Vec<_> = source.loosened_parts(&map).into_iter().collect();
+        parts.extend(on.iter().cloned());
+        parts.sort();
+        parts.dedup();
+        steps.push(Step {
+            k: "Now".into(),
+            h: "The map change made the check pass".into(),
+            list: source
+                .loosenings
+                .iter()
+                .map(|l| l.problem.clone())
+                .collect(),
+            on,
+            ..Step::default()
+        });
+    }
     Some(StoredBrief {
         version: STORED_VERSION,
         pr: meta.number,
@@ -123,14 +144,15 @@ pub fn short_brief(source: &PrSource) -> Option<StoredBrief> {
             chapters: vec![Chapter {
                 behaviour: "story".into(),
                 title: SHORT_HEADING.into(),
-                parts: counts.lit.clone(),
-                steps: vec![step],
+                parts,
+                steps,
                 ..Chapter::default()
             }],
             ..Brief::default()
         },
         link_evidence: source.link_evidence.clone(),
         map_problems: source.map_problems.clone(),
+        loosenings: source.loosenings.clone(),
         ..StoredBrief::default()
     })
 }

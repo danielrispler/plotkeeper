@@ -779,6 +779,13 @@ fn brief() -> studio_understanding::pr_brief::StoredBrief {
         }],
         // Ratify's head lists them (#641).
         map_problems: vec!["stray/s.ts: no part owns it".into()],
+        loosenings: vec![Loosening {
+            problem: "law \"order\" says check, but no test is tagged for it".into(),
+            owners: vec![LooseningOwner {
+                kind: "law".into(),
+                id: "order".into(),
+            }],
+        }],
         // The tray says "map changed" (#644).
         short: true,
     }

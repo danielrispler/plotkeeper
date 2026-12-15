@@ -142,6 +142,8 @@ impl Reading for GitReading {
         source.earlier_decisions = full.earlier_decisions.clone();
         // The same head as the full brief's, so the same map check (#641).
         source.map_problems = full.map_problems.clone();
+        source.loosenings = full.loosenings.clone();
+        source.loosening_base_map = full.loosening_base_map.clone();
         source.since = Some(from.to_string());
         Ok(source)
     }
@@ -334,10 +336,20 @@ pub(super) fn carried(
         written_at: studio_understanding::millis().max(old.written_at + 1),
         link_evidence: check.link_evidence,
         map_problems: check.map_problems,
+        loosenings: check.loosenings,
         ..old.clone()
     };
     // A short brief counts the new head's Map diff (#644); one whose map no longer changes is no brief, so it is not carried.
     if copy.short {
+        if !copy.loosenings.is_empty() || !old.loosenings.is_empty() {
+            // A head with loosenings needs its own story, and a recount keeps the old head's loosening step.
+            let rewrite = Push::Rewrite(Some(PUSHED.into()));
+            seen.lock()
+                .unwrap()
+                .pushes
+                .insert(pr, (head.to_string(), rewrite, true));
+            return None;
+        }
         recount(&mut copy, &reading.map_counts(head)?);
     }
     match reading.carry(pr, &old.head, head).and_then(|()| {
