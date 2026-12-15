@@ -9,7 +9,7 @@ let present = true;
 globalThis.document = /** @type {any} */ ({ getElementById: (id) => (id === "connection" ? connection : present ? line : null) });
 const logged = [];
 globalThis.window = /** @type {any} */ ({ __TAURI__: { log: { warn: async (m) => logged.push(["warn", m]), error: async (m) => logged.push(["error", m]) } } });
-const { showError, dismissNotice, dropUnreachable, setSettingsErrors, showNotice } = await import("../../dist/notice.js");
+const { notRecording, showError, dismissNotice, dropUnreachable, setSettingsErrors, showNotice } = await import("../../dist/notice.js");
 const { failure, logLine } = await import("../../dist/dom.js");
 // What the page does with a `server-error` event (`main.ts`), whose payload is the error's message.
 const serverError = showError;
@@ -143,4 +143,12 @@ test("a drawn unreachable error goes when the connection changes, and the other 
   dropUnreachable();
   assert.deepEqual(lines(), []);
   assert.equal(line.hidden, true, "a line left empty hides");
+});
+
+test("the recording status shows a Windows refusal for either wiring answer", () => {
+  const blocked = "Windows could not start plotkeeper-answer.exe: Access is denied (os error 5)";
+  for (const wired of [true, false]) {
+    assert.equal(notRecording({ wired, blocked }), `Not recording: ${blocked}`);
+    assert.equal(notRecording({ wired, blocked: null }), wired ? "" : "Not recording: no agent is wired. Run `plotkeeper install` in a terminal to wire them.");
+  }
 });

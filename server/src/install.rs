@@ -579,7 +579,18 @@ pub fn install(
     path: Option<&OsStr>,
     out: &mut dyn Write,
 ) -> Result<(), String> {
-    let Wired { failed, .. } = wire(home, beside, path, None, cfg!(windows), out)?;
+    install_on(home, beside, path, cfg!(windows), out)
+}
+
+fn install_on(
+    home: &Path,
+    beside: &Path,
+    path: Option<&OsStr>,
+    windows: bool,
+    out: &mut dyn Write,
+) -> Result<(), String> {
+    let Wired { failed, .. } = wire(home, beside, path, None, windows, out)?;
+    crate::hook_check::check(&studio_hook::bin_dir(home), windows, out);
     if failed.is_empty() {
         return Ok(());
     }
@@ -2182,6 +2193,13 @@ mod tests {
         }
     }
 
+    fn windows_skips(text: &str) -> [usize; 6] {
+        ["agy", "Cursor", "Copilot", "Qwen Code", "OpenCode", "Cline"].map(|label| {
+            let expected = format!("{label}: not on native Windows yet, skipped");
+            text.lines().filter(|line| line.trim() == expected).count()
+        })
+    }
+
     /// Every command in `events`, a hook file's `hooks`: Cursor's entries are handlers, Codex's are groups of them.
     fn commands(events: &mut serde_json::Map<String, Value>) -> Vec<&mut Value> {
         let entries = events
@@ -2395,35 +2413,36 @@ mod tests {
         unsafe {
             std::env::remove_var("XDG_DATA_HOME");
         }
-        for name in studio_hook::HOOK_BINARIES {
-            fs::write(tools.path().join(name), name).unwrap();
+        let bin = studio_hook::bin_dir(home.path());
+        fs::create_dir_all(&bin).unwrap();
+        for name in ["plotkeeper-hook", "plotkeeper-answer"] {
+            fake(tools.path(), name, &Behaviour::default());
+            fake(&bin, name, &Behaviour::default());
         }
         for harness in HARNESSES {
             fake(tools.path(), harness.id(), &Behaviour::default());
         }
         let mut out = Vec::new();
-        let Wired { failed, .. } = wire(
+        install_on(
             home.path(),
             tools.path(),
             Some(tools.path().as_os_str()),
-            None,
             true,
             &mut out,
         )
         .unwrap();
         let text = String::from_utf8(out).unwrap();
-        let skips = |text: &str| {
-            ["agy", "Cursor", "Copilot", "Qwen Code", "OpenCode", "Cline"].map(|label| {
-                let expected = format!("{label}: not on native Windows yet, skipped");
-                text.lines().filter(|line| line.trim() == expected).count()
-            })
-        };
-        assert_eq!(skips(&text), [1; 6], "{text}");
-        assert!(failed.is_empty(), "{text}");
-        assert!(
-            text.contains("Claude Code: claude plugin install plotkeeper@plotkeeper"),
-            "{text}"
-        );
+        assert_eq!(windows_skips(&text), [1; 6], "{text}");
+        let after_wiring = text
+            .split_once("Claude Code: claude plugin install plotkeeper@plotkeeper")
+            .unwrap()
+            .1;
+        for name in studio_hook::HOOK_BINARIES {
+            assert!(
+                after_wiring.contains(&format!("{} started", bin.join(name).display())),
+                "{text}"
+            );
+        }
         let trust = "run `/hooks` in Codex and trust plotkeeper's hooks";
         assert_eq!(text.matches(trust).count(), 1, "{text}");
         let state = load(home.path()).unwrap().unwrap();
@@ -2465,9 +2484,9 @@ mod tests {
         );
         assert!(!home.path().join(".cursor/hooks.json").exists(), "{text}");
         // The start that asks says each skip once, beside the agents not found; a start with nothing to ask says none.
-        assert_eq!(skips(&text), [1; 6], "{text}");
+        assert_eq!(windows_skips(&text), [1; 6], "{text}");
         let text = start();
-        assert_eq!(skips(&text), [0; 6], "{text}");
+        assert_eq!(windows_skips(&text), [0; 6], "{text}");
 
         let shims = tempfile::tempdir().unwrap();
         fs::write(shims.path().join("claude.cmd"), "").unwrap();

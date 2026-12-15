@@ -112,7 +112,7 @@ fn run(
         })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let mut child = Tree::start(command).map_err(RunError::Start)?;
+    let mut child = Tree::start(command, false).map_err(RunError::Start)?;
     let (stdin, stdout, stderr) = child.take_stdio();
     // Threads, so a command that reads no input cannot hold back the deadline, and one that fills one pipe while the
     // other is read cannot stall.
@@ -138,25 +138,9 @@ fn run(
             send.send((is_stdout, bytes)).ok();
         });
     }
-    let mut nap = Duration::from_millis(1);
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) => {}
-            Err(error) => {
-                child.kill();
-                return Err(RunError::Start(error));
-            }
-        }
-        if Instant::now() >= end || given_up() {
-            child.kill();
-            // Reaped, so it is no zombie; a killed child's wait cannot fail in a way to act on.
-            child.wait().ok();
-            return Err(RunError::TimedOut(deadline));
-        }
-        thread::sleep(nap);
-        nap = (nap * 2).min(Duration::from_millis(5));
-    };
+    let status = wait_until(&mut child, end, given_up)
+        .map_err(RunError::Start)?
+        .ok_or(RunError::TimedOut(deadline))?;
     let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
     // A helper the command left behind may hold the pipes open: it gets what is left of the deadline, and at least a
     // moment for the output of a command that exited right at it. Waited in slices, so a caller that gives up meanwhile
@@ -188,6 +172,63 @@ fn run(
     }
 }
 
+/// A probe only needs the exit status. Only a failure to start is a refusal.
+pub enum Probe {
+    /// The probe could not start.
+    Refused(io::Error),
+    /// The process exited before its deadline.
+    Exited(ExitStatus),
+    /// The deadline elapsed and the process tree was killed.
+    TimedOut,
+    /// The process started but its status could not be read.
+    WaitFailed(io::Error),
+}
+
+/// Runs a probe without a console window or any input or output, killing its tree at the deadline.
+pub fn probe(command: &mut Command, deadline: Duration) -> Probe {
+    let end = Instant::now() + deadline;
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let mut child = match Tree::start(command, true) {
+        Ok(child) => child,
+        Err(e) => return Probe::Refused(e),
+    };
+    match wait_until(&mut child, end, &|| false) {
+        Ok(Some(status)) => Probe::Exited(status),
+        Ok(None) => Probe::TimedOut,
+        Err(e) => Probe::WaitFailed(e),
+    }
+}
+
+fn wait_until(
+    child: &mut Tree,
+    end: Instant,
+    given_up: &dyn Fn() -> bool,
+) -> io::Result<Option<ExitStatus>> {
+    let mut nap = Duration::from_millis(1);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Ok(Some(status)),
+            Ok(None) => {}
+            Err(error) => {
+                child.kill();
+                child.wait().ok();
+                return Err(error);
+            }
+        }
+        if Instant::now() >= end || given_up() {
+            child.kill();
+            // Reaped, so it is no zombie; a killed child's wait cannot fail in a way to act on.
+            child.wait().ok();
+            return Ok(None);
+        }
+        thread::sleep(nap);
+        nap = (nap * 2).min(Duration::from_millis(5));
+    }
+}
+
 /// `command` set to start in a process group of its own, so killing the group reaches whatever it starts.
 #[cfg(unix)]
 fn in_own_group(command: &mut Command) -> &mut Command {
@@ -207,7 +248,7 @@ struct Tree(Box<dyn process_wrap::std::ChildWrapper>);
 
 #[cfg(unix)]
 impl Tree {
-    fn start(command: &mut Command) -> io::Result<Tree> {
+    fn start(command: &mut Command, _hidden: bool) -> io::Result<Tree> {
         in_own_group(command).spawn().map(Tree)
     }
 
@@ -239,12 +280,18 @@ impl Tree {
 
 #[cfg(windows)]
 impl Tree {
-    /// Starts `command` in a Job Object of its own, which whatever it starts joins too. The job is not killed when
-    /// its handle closes, so a helper left behind after a clean exit keeps running, as on Unix.
-    fn start(command: &mut Command) -> io::Result<Tree> {
+    /// Starts the command and its descendants in one Job Object. A hidden probe also kills the job on close.
+    fn start(command: &mut Command, hidden: bool) -> io::Result<Tree> {
         use process_wrap::std::{CommandWrap, JobObject};
         let mut wrap = CommandWrap::from(std::mem::replace(command, Command::new("")));
-        let started = wrap.wrap(JobObject).spawn();
+        wrap.wrap(JobObject);
+        if hidden {
+            // JobObject combines its own flags with CreationFlags. A raw Command flag would be overwritten.
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            wrap.wrap(process_wrap::std::CreationFlags(CREATE_NO_WINDOW))
+                .wrap(process_wrap::std::KillOnDrop);
+        }
+        let started = wrap.spawn();
         *command = wrap.into_command();
         started.map(Tree)
     }

@@ -1007,6 +1007,9 @@ export type WriterTest = { outcome: WriterOutcome; line: string; settings: strin
 /** Why the session didn't touch a name (`ask_why_not`): its recorded facts, and the writer's possible reasons when it has any. */
 export type WhyNot = { facts: Facts; reasons: string | null };
 
+/** Install's current wiring record and any refusal from this start's Windows hook check. */
+export type Wired = { wired: boolean; blocked: string | null };
+
 // Every command the window invokes (`server/src/api.rs`): its arguments, by the names the page writes them in camel case, and what the
 // server replies, `void` where the window ignores the reply, `null` where the server may answer none. An argument the server reads as
 // an `Option` may be left out. `invoke` takes only these names with these arguments, and the wire check (`server/tests/wire.rs`, #554)
@@ -1270,7 +1273,7 @@ export interface Commands {
   // A session's behaviour lines, one per part (spec #1019): none before its first Your turn that changed a part.
   part_lines: { args: { id: string }; reply: PartLine[] };
   watch: { args: { session?: string | null }; reply: Ask[] };
-  wired: { args: None; reply: boolean };
+  wired: { args: None; reply: Wired };
   writer_notice: { args: None; reply: string | null };
   writers: { args: None; reply: Writers };
 }

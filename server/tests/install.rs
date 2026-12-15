@@ -1958,7 +1958,10 @@ fn wired(url: &str) -> bool {
     stream.read_to_string(&mut raw).unwrap();
     let (head, body) = raw.split_once("\r\n\r\n").unwrap_or((&raw, ""));
     assert!(head.starts_with("HTTP/1.1 200"), "{raw}");
-    serde_json::from_str(body).unwrap_or_else(|e| panic!("{e}: {raw}"))
+    let reply: serde_json::Value =
+        serde_json::from_str(body).unwrap_or_else(|e| panic!("{e}: {raw}"));
+    assert!(reply["blocked"].is_null(), "{raw}");
+    reply["wired"].as_bool().unwrap()
 }
 
 #[test]
