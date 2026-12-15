@@ -19,36 +19,20 @@
 
 use std::{
     fs,
-    path::{Path, PathBuf},
+    path::Path,
     process::{Command, Stdio},
-    sync::{Arc, Mutex},
     thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
-use studio_core::paths;
-use studio_server::{App, Follower, Sink};
 use studio_test_support::repo_in;
-use studio_understanding::{CardStore, Effects, FakeWriter, RiskNotes};
 
+mod e2e_session;
 mod isolated_home;
+
+use e2e_session::{on_path, one_turn, recorded, run_agent, sse, stand_in, without_verbatim_prefix};
 
 const VARIABLE: &str = "PLOTKEEPER_E2E_CLAUDE";
 const FILE: &str = "hello.txt";
-
-/// The first file of `name` (`claude`, or `claude.exe` on Windows) in a folder of `PATH`.
-fn on_path(name: &str) -> Option<PathBuf> {
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path)
-        .map(|dir| dir.join(name))
-        .find(|candidate| candidate.is_file())
-}
-
-fn sse(events: &[(&str, serde_json::Value)]) -> String {
-    events
-        .iter()
-        .map(|(name, data)| format!("event: {name}\ndata: {data}\n\n"))
-        .collect()
-}
 
 /// The stand-in's answer to `/v1/messages`: one `Write` of `file` while the conversation holds no tool result, then a
 /// short text that ends the turn.
@@ -111,88 +95,21 @@ fn reply(request: &str, file: &str) -> String {
     ])
 }
 
-/// The stand-in on a free port of 127.0.0.1: its address, and the lines of the requests it has seen.
-fn stand_in(file: &str) -> (String, Arc<Mutex<Vec<String>>>) {
-    let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
-    let address = format!("http://{}", server.server_addr().to_ip().unwrap());
-    let seen = Arc::new(Mutex::new(Vec::new()));
-    let (log, file) = (seen.clone(), file.to_owned());
-    thread::spawn(move || {
-        for mut request in server.incoming_requests() {
-            let mut body = String::new();
-            std::io::Read::read_to_string(request.as_reader(), &mut body).ok();
-            let url = request.url().to_owned();
-            // The tail of a request holds the tool result, which says why a write failed.
-            let tail: String = body
-                .chars()
-                .rev()
-                .take(500)
-                .collect::<Vec<_>>()
-                .into_iter()
-                .rev()
-                .collect();
-            log.lock()
-                .unwrap()
-                .push(format!("{} {url} ...{tail}", request.method()));
-            let response = if url.starts_with("/v1/messages/count_tokens") {
-                tiny_http::Response::from_string(r#"{"input_tokens":1}"#).with_header(
-                    "Content-Type: application/json"
-                        .parse::<tiny_http::Header>()
-                        .unwrap(),
-                )
-            } else if url.starts_with("/v1/messages") {
-                tiny_http::Response::from_string(reply(&body, &file)).with_header(
-                    "Content-Type: text/event-stream"
-                        .parse::<tiny_http::Header>()
-                        .unwrap(),
-                )
-            } else {
-                tiny_http::Response::from_string("").with_status_code(404)
-            };
-            request.respond(response).ok();
-        }
-    });
-    (address, seen)
-}
-
-struct NoEffects;
-
-impl Effects for NoEffects {
-    fn list(&self) {}
-    fn name(&self, _: &str, _: &str) {}
-    fn log(&self, _: String) {}
-}
-
-struct NoSink;
-
-impl Sink for NoSink {
-    fn emit(&self, _: &str, _: serde_json::Value) {}
-    fn focused(&self) -> bool {
-        false
+/// The stand-in's answer to a request, whose `Write` names `file`.
+fn answer(url: &str, body: &str, file: &str) -> Option<(&'static str, String)> {
+    if url.starts_with("/v1/messages/count_tokens") {
+        Some(("application/json", r#"{"input_tokens":1}"#.into()))
+    } else if url.starts_with("/v1/messages") {
+        Some(("text/event-stream", reply(body, file)))
+    } else {
+        None
     }
-    fn replayed(&self) {}
-}
-
-/// `path` without the `\\?\` prefix a canonical path has on Windows, as the model names it to Claude Code's `Write`.
-fn without_verbatim_prefix(path: &Path) -> String {
-    path.display()
-        .to_string()
-        .trim_start_matches(r"\\?\")
-        .to_owned()
-}
-
-fn lines(log: &Path) -> Vec<serde_json::Value> {
-    studio_hook::day_lines(log)
-        .unwrap_or_default()
-        .iter()
-        .filter_map(|line| serde_json::from_str(line).ok())
-        .collect()
 }
 
 const EVENTS: [&str; 4] = ["SessionStart", "UserPromptSubmit", "Stop", "SessionEnd"];
 
-/// `claude -p` in `repo` against the stand-in at `base`, with `home` as its home: its process id, and what it said, with
-/// the stand-in's requests, for a failure message. Fails when it does not end well within two minutes.
+/// `claude -p` in `repo` against the stand-in at `base`, with `home` as its home: its process id, and what it said.
+/// Fails when it does not end well.
 fn run_claude(
     claude: &Path,
     home: &Path,
@@ -200,69 +117,27 @@ fn run_claude(
     base: &str,
     settings: &Path,
 ) -> (u32, String) {
-    let mut child = Command::new(claude)
-        .args([
-            "-p",
-            "write the file",
-            "--allowedTools",
-            "Write",
-            "--settings",
-        ])
-        .arg(settings)
-        .current_dir(repo)
-        .env("HOME", home)
-        .env("USERPROFILE", home)
-        .env("ANTHROPIC_API_KEY", "e2e-not-a-key")
-        .env("ANTHROPIC_BASE_URL", base)
-        .env("DISABLE_AUTOUPDATER", "1")
-        .env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let pid = child.id();
-    let until = Instant::now() + Duration::from_secs(120);
-    let status = loop {
-        if let Some(status) = child.try_wait().unwrap() {
-            break status;
-        }
-        if Instant::now() > until {
-            child.kill().ok();
-        }
-        thread::sleep(Duration::from_millis(100));
-    };
-    let output = child.wait_with_output().unwrap();
-    let said = format!(
-        "claude {status}: {}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
+    let (pid, status, said) = run_agent(
+        Command::new(claude)
+            .args([
+                "-p",
+                "write the file",
+                "--allowedTools",
+                "Write",
+                "--settings",
+            ])
+            .arg(settings)
+            .current_dir(repo)
+            .env("HOME", home)
+            .env("USERPROFILE", home)
+            .env("ANTHROPIC_API_KEY", "e2e-not-a-key")
+            .env("ANTHROPIC_BASE_URL", base)
+            .env("DISABLE_AUTOUPDATER", "1")
+            .env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")
+            .stdin(Stdio::null()),
     );
-    assert!(status.success(), "{said}");
+    assert!(status.success(), "claude {said}");
     (pid, said)
-}
-
-/// The core's reading of `log`, once the shell has diffed the turn's trees: its sessions.
-fn read_core(log: &Path) -> Arc<App> {
-    let cards = Arc::new(Mutex::new(CardStore::open_beside(log).unwrap()));
-    let notes = Arc::new(Mutex::new(RiskNotes::open_beside(log).unwrap()));
-    let app = App::open_with(log, cards, notes, Arc::new(FakeWriter), Arc::new(NoEffects)).unwrap();
-    app.events.set(Arc::new(NoSink));
-    let app = Arc::new(app);
-    let mut follower = Follower::start_at(&app, log, studio_workbench::clock::now_ms());
-    let until = Instant::now() + Duration::from_secs(30);
-    loop {
-        follower.pass();
-        let diffed = app
-            .core()
-            .sessions()
-            .first()
-            .is_some_and(|s| s.turns.first().is_some_and(|t| t.files.is_some()));
-        if diffed || Instant::now() > until {
-            return app;
-        }
-        thread::sleep(Duration::from_millis(250));
-    }
 }
 
 #[test]
@@ -281,7 +156,8 @@ fn a_real_claude_code_session_is_recorded_with_its_file_and_project() {
     fs::create_dir(&home).unwrap();
     let repo = repo_in(scratch.path(), "repo");
     let file = repo.join(FILE);
-    let (base, seen) = stand_in(&without_verbatim_prefix(&file));
+    let named = without_verbatim_prefix(&file).display().to_string();
+    let (base, seen) = stand_in(move |url, body| answer(url, body, &named));
 
     let install = Command::new(env!("CARGO_BIN_EXE_plotkeeper"))
         .args(["install", "--yes"])
@@ -316,15 +192,7 @@ fn a_real_claude_code_session_is_recorded_with_its_file_and_project() {
 
     // The hooks are asynchronous: wait for the four events.
     let log = studio_hook::event_log(&home);
-    let until = Instant::now() + Duration::from_secs(30);
-    let recorded = loop {
-        let recorded = lines(&log);
-        let named = |name: &str| recorded.iter().any(|l| l["hook_event_name"] == name);
-        if EVENTS.iter().all(|name| named(name)) || Instant::now() > until {
-            break recorded;
-        }
-        thread::sleep(Duration::from_millis(200));
-    };
+    let recorded = recorded(&log, &EVENTS);
     let drops = fs::read_to_string(studio_hook::drops_file(&log)).unwrap_or_default();
     for name in EVENTS {
         let line = recorded.iter().find(|l| l["hook_event_name"] == name);
@@ -337,19 +205,5 @@ fn a_real_claude_code_session_is_recorded_with_its_file_and_project() {
         );
     }
 
-    let app = read_core(&log);
-    let sessions: Vec<_> = app.core().sessions().into_iter().cloned().collect();
-    assert_eq!(sessions.len(), 1, "{sessions:?}");
-    let session = &sessions[0];
-    let repo = paths::read(&repo.display().to_string(), false).into_owned();
-    assert!(paths::same(&session.project, &repo), "{session:?}");
-    assert_eq!(session.turns.len(), 1, "{session:?}");
-    let files = session.turns[0].files.as_ref();
-    let files = files.unwrap_or_else(|| panic!("no files: {session:?}\n{recorded:?}"));
-    let changed: Vec<_> = files
-        .files
-        .iter()
-        .map(|f| (paths::same(&f.root, &repo), f.path.as_str()))
-        .collect();
-    assert_eq!(changed, [(true, FILE)], "{repo}: {recorded:?}");
+    one_turn(&log, &repo, FILE);
 }

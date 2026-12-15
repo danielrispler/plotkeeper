@@ -88,6 +88,18 @@ cd <repo> && TRIAL_RAW=raw.jsonl PLOTKEEPER_INTERNAL=1 agy -p "<prompt>" </dev/n
 - The hook's `studio_pid` is the `claude` process the test started, so a test can name the agent by its pid.
 - On Windows the native installer is `irm https://claude.ai/install.ps1 | iex`; it puts `claude.exe` in `%USERPROFILE%\.local\bin`, which later steps get through `GITHUB_PATH`. It worked on `windows-latest` and `windows-11-arm`.
 
+## Codex in CI, with a stand-in model (#1153)
+
+`server/tests/e2e_codex.rs` runs a real `codex exec` (0.177.4, from npm) against a Responses API the test serves itself, on both Windows runners, with `PLOTKEEPER_E2E_CODEX=1`. It needs no login. It runs in CI only: it passes `--dangerously-bypass-hook-trust`, which auto mode blocks in a session.
+
+- **The provider** is a `config.toml` in a scratch `CODEX_HOME`: `model_provider` names a `[model_providers.<id>]` with `base_url` and `wire_api = "responses"`, and no key. `CODEX_HOME` must exist, and must be set: on Windows Codex finds its default home through the system, not `USERPROFILE`.
+- **The model's name matters.** An unknown model gets no `apply_patch` tool, and most known ones are `code_mode_only` in Codex's `models-manager/models.json`, which hides the tools in a code tool. `gpt-5.5` has both `apply_patch` and plain tools.
+- **The stream** is `response.created`, one `response.output_item.done` (a `custom_tool_call` named `apply_patch` whose `input` is the patch, then a `message` once the request holds a `custom_tool_call_output`) and `response.completed` with `usage`. Any other path gets a 404, which Codex takes.
+- **The sandbox** is `danger-full-access`: with no Windows sandbox set up and approvals never asked, Codex refuses even a patch in the working folder.
+- **Async hooks are cut off** when `codex exec` ends (`hooks/src/engine/command_runner.rs`, `shutdown`). The stand-in answers only once `UserPromptSubmit` is in the log, so the turn's start tree is taken before the file exists, and a synchronous `sleep 5` `Stop` hook of the user's own in `hooks.json` holds the session open for plotkeeper's. `sleep` works in PowerShell and in `sh`.
+- **The hook's shell** is PowerShell 7 when Codex finds one, as on the runners, else Windows PowerShell 5.1, so a second test runs the entry in 5.1 itself, as Codex builds the command.
+- The prompt goes on standard input (`codex exec -`), so no quoting of `codex.cmd`'s arguments touches it.
+
 ## The summaries writer over a dataset (#973)
 
 A by-hand run of a writer prompt, such as #973's rounds over #931's 44 turns, runs plotkeeper's own request and code checks, not a copy of the prompt in a script:
