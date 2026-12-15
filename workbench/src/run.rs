@@ -1,9 +1,10 @@
 //! The one process runner (#548, "One process runner in `studio-workbench`"): every `git` and `gh` the workspace
 //! starts is built here, so none waits on a prompt nobody sees. Every wait on a child with a deadline goes through it:
 //! [`run_until`] for a command whose output is read whole, [`run_logged`] for one whose output goes to a file (the
-//! background runs' launcher and the micro-world checks, #568). Both leave no helper of a stopped command behind. The
-//! one exception is a command whose output is read as it comes and cut short: the hook's untracked-file listing
-//! (`hook/src/lib.rs`, `untracked_within`) is built here and waited on by its caller.
+//! background runs' launcher and the micro-world checks, #568), and [`probe`] for one that starts nothing of its own and
+//! is run for its exit status alone. The first two leave no helper of a stopped command behind. The one exception is a
+//! command whose output is read as it comes and cut short: the hook's untracked-file listing (`hook/src/lib.rs`,
+//! `untracked_within`) is built here and waited on by its caller.
 
 use std::{
     ffi::OsStr,
@@ -186,6 +187,52 @@ fn run(
     } else {
         Err(RunError::Failed(output))
     }
+}
+
+/// How a [`probe`] ended. Only a failure to start is a refusal.
+pub enum Probe {
+    /// The probe could not start.
+    Refused(io::Error),
+    /// The process exited before its deadline.
+    Exited(ExitStatus),
+    /// The deadline elapsed and the process was killed.
+    TimedOut,
+    /// The process started but its status could not be read.
+    WaitFailed(io::Error),
+}
+
+/// Runs `command`, which starts nothing of its own, for its exit status: with no input, output or console window, and
+/// killed at the deadline. It gets no group or Job Object: a Job Object starts it suspended, and a caller killed before
+/// it resumes leaves it suspended for good, holding the caller's output open.
+pub fn probe(command: &mut Command, deadline: Duration) -> Probe {
+    let end = Instant::now() + deadline;
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    let started = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+    let mut child = match started {
+        Ok(child) => child,
+        Err(e) => return Probe::Refused(e),
+    };
+    let failed = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Probe::Exited(status),
+            Ok(None) if Instant::now() >= end => break Probe::TimedOut,
+            Ok(None) => thread::sleep(Duration::from_millis(5)),
+            Err(e) => break Probe::WaitFailed(e),
+        }
+    };
+    // Reaped, so it is no zombie; a killed child's wait cannot fail in a way to act on.
+    child.kill().ok();
+    child.wait().ok();
+    failed
 }
 
 /// `command` set to start in a process group of its own, so killing the group reaches whatever it starts.

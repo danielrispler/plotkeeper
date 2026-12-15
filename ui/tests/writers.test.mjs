@@ -189,7 +189,7 @@ test("a writer list that could not be read says so with Try again, and Try again
 
 test("a saved base URL stays removable without selecting an unavailable Windows writer", async () => {
   const url = "http://localhost:11434/v1";
-  const reason = "API keys can't be saved on native Windows yet; use Claude Code's writer.";
+  const reason = "API keys can't be saved on native Windows yet; use Claude Code's or Codex's writer.";
   const { box, calls, confirm } = await section((command) =>
     command === "writers" ? list([claude(true), { ...openai(false), reason }], false, true, [], url) : "{}");
   await later();

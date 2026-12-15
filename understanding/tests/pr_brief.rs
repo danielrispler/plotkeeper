@@ -1545,30 +1545,32 @@ fn a_briefs_facts_with_a_nul_byte_still_spawn() {
 
 // The brief effort covers the brief and catch-up writer and its retry only: pre-flight and the law draft call plain
 // `write`, which runs at `claude`'s own effort (#443 review).
-// Unix only: its stand-in `claude` is a `#!/bin/sh` script (Phase 2 moves it to the Rust fake).
-#[cfg(unix)]
 #[test]
 fn a_plain_write_runs_at_claudes_own_effort_whatever_the_brief_effort() {
-    use std::os::unix::fs::PermissionsExt;
+    use studio_test_support::{Behaviour, calls, fake};
     use studio_understanding::ClaudeWriter;
     let dir = tempfile::tempdir().unwrap();
-    let args = dir.path().join("args");
-    let claude = dir.path().join("claude");
-    std::fs::write(
-        &claude,
-        format!(
-            "#!/bin/sh\ncat > /dev/null\necho \"$@\" > '{}'\necho '{{\"result\":\"ok\"}}'\n",
-            args.display()
-        ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let writer = ClaudeWriter::new(claude, dir.path().into()).with_brief_effort(|| "low".into());
+    let claude = fake(
+        dir.path(),
+        "claude",
+        &Behaviour {
+            stdout: r#"{"result":"ok"}"#.into(),
+            record: true,
+            ..Default::default()
+        },
+    );
+    let writer =
+        ClaudeWriter::new(claude.clone(), dir.path().into()).with_brief_effort(|| "low".into());
 
     assert_eq!(writer.write("opus", "p").unwrap().text, "ok");
-    let got = std::fs::read_to_string(&args).unwrap();
-    assert!(got.contains("--model opus"), "{got}");
-    assert!(!got.contains("--effort"), "{got}");
+    let recorded = calls(&claude);
+    assert_eq!(recorded.len(), 1);
+    let got = &recorded[0].args;
+    assert!(
+        got.windows(2).any(|pair| pair == ["--model", "opus"]),
+        "{got:?}"
+    );
+    assert!(!got.iter().any(|arg| arg == "--effort"), "{got:?}");
 }
 
 #[test]

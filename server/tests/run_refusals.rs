@@ -16,6 +16,7 @@ const LINE: &str = "Background runs need Claude Code's OS sandbox, which native 
 
 const MAP: &str = r#"{
     "version": 2,
+    "actors": [], "links": [], "ignored": [],
     "parts": [{"id":"app","name":"App","caption":"The app","purpose":"Runs the app.","tier":"core","paths":["src/"],"holds":[]}],
     "laws": [{"id":"one-app","on":"app","backing":"trust","text":"One app runs."}]
 }"#;
@@ -140,6 +141,35 @@ fn each_kind_refuses_in_its_existing_state_without_creating_a_run() {
             }
         }
         assert!(!root.join("runs").exists(), "{kind:?} created a run folder");
+    }
+}
+
+#[test]
+fn update_map_scope_gives_the_reason_the_run_cannot_start() {
+    let (checkout, project) = repo();
+    commit_map(checkout.path(), MAP);
+    let scratch = tempfile::tempdir().unwrap();
+    for (supported, found, reason) in [
+        (false, false, Some(LINE)),
+        (true, false, Some("Claude Code was not found.")),
+        (true, true, None),
+    ] {
+        let runner = runner::Runner::new(runner::Config {
+            runs_supported: supported,
+            ..config(scratch.path())
+        });
+        let drafts = map_draft::MapDrafts::new(map_draft::Config::in_data(scratch.path()), &runner);
+        let scope = drafts
+            .update_scope(&project, || {
+                assert!(supported, "an unsupported runner must skip Claude lookup");
+                found
+            })
+            .unwrap();
+        let answer = serde_json::to_value(scope).unwrap();
+        assert_eq!(
+            answer.get("run_unavailable"),
+            Some(&serde_json::json!(reason))
+        );
     }
 }
 

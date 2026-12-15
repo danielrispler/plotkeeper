@@ -34,6 +34,7 @@ pub mod back_a_law;
 pub mod ci_laws;
 pub mod fog;
 pub mod history;
+pub mod hook_check;
 pub mod hook_copies;
 pub mod install;
 mod json_file;
@@ -156,6 +157,8 @@ pub struct App {
     /// The notice naming the store files that did not parse at open and were moved aside, kept for the start's life, so a page
     /// opened after it shows it (#908, "Corrupt store").
     store_notice: Option<String>,
+    /// The Windows hook check fills this before the first wiring answer. Ready with no block on other platforms.
+    pub hook_block: OnceLock<Option<String>>,
     /// Whether summaries are written: off until a writer passes Test for a user who arrived with none (spec #320).
     pub summaries_on: AtomicBool,
     /// The list changed outside the read loop since it last sent it: a PR was found, or Daniel marked a session unseen or the page saw it.
@@ -386,6 +389,7 @@ impl App {
             events,
             writer_notice: Mutex::new(None),
             store_notice,
+            hook_block: OnceLock::from(None),
             summaries_on: AtomicBool::new(true),
             list_changed: AtomicBool::new(false),
             keys: Arc::new(settings::MemoryKeys::default()),
@@ -576,10 +580,19 @@ pub fn about() -> About {
     }
 }
 
-/// Whether any harness is wired (#437), from install's record, read on each ask: the page shows "not recording: run
-/// `plotkeeper install`" while none is, and asks again at its focus. No home folder counts as nothing wired.
-pub fn wired() -> bool {
-    std::env::home_dir().is_some_and(|home| install::any_wired(&home))
+/// The current installation record and the hook refusal found by this start.
+#[derive(serde::Serialize)]
+pub struct Wired {
+    pub wired: bool,
+    pub blocked: Option<String>,
+}
+
+pub fn wired(app: &App) -> Wired {
+    let blocked = app.hook_block.wait().clone();
+    Wired {
+        wired: std::env::home_dir().is_some_and(|home| install::any_wired(&home)),
+        blocked,
+    }
 }
 
 // The event log and what is kept beside it.

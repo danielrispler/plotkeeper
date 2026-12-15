@@ -6,6 +6,9 @@ use std::{env, error::Error, io::Read, time::Duration};
 use studio_hook::answer;
 
 fn main() {
+    if env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--check")) {
+        return;
+    }
     match run() {
         Ok(Some(out)) => println!("{out}"),
         Ok(None) => {}

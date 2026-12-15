@@ -10,10 +10,8 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use studio_server::{App, Follower, Sink};
-use studio_test_support::git;
-#[cfg(unix)]
-use studio_understanding::ClaudeWriter;
-use studio_understanding::{CardStore, Effects, FakeWriter, RiskNotes};
+use studio_test_support::{Behaviour, fake, git};
+use studio_understanding::{CardStore, ClaudeWriter, Effects, FakeWriter, RiskNotes};
 
 struct NoEffects;
 
@@ -129,28 +127,35 @@ fn replaying_a_log_twice_over_a_store_changes_no_summary_and_writes_no_card() {
     );
 }
 
-// Unix only: its stand-in `claude` is a `#!/bin/sh` script (Phase 2 moves it to the Rust fake).
-#[cfg(unix)]
 #[test]
 fn a_writer_that_is_not_logged_in_shows_what_to_do_on_the_page_and_clears_when_it_works() {
     let dir = tempfile::tempdir().unwrap();
     let log = dir.path().join("events.jsonl");
-    let program = dir.path().join("claude");
-    let write = |body: &str| {
-        fs::write(&program, format!("#!/bin/sh\n{body}\n")).unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
-    };
-    write("echo 'Not logged in. Please run /login'; exit 1");
+    let program = fake(
+        dir.path(),
+        "claude",
+        &Behaviour {
+            stdout: "Not logged in. Please run /login".into(),
+            code: 1,
+            ..Default::default()
+        },
+    );
     let (tx, rx) = mpsc::channel();
     let tx = Mutex::new(tx);
-    let writer = ClaudeWriter::new(program.clone(), dir.path().into())
+    let writer = ClaudeWriter::new(program, dir.path().into())
         .on_availability(move |notice| tx.lock().unwrap().send(notice).unwrap());
     let (app, heard) = app_with(&log, Arc::new(writer));
     studio_server::forward_writer_notices(&app, rx);
 
     assert!(app.writer.goal(&["hello"]).is_err());
-    write("echo ok");
+    fake(
+        dir.path(),
+        "claude",
+        &Behaviour {
+            stdout: "ok".into(),
+            ..Default::default()
+        },
+    );
     assert!(app.writer.goal(&["hello"]).is_ok());
 
     let wait = || {
@@ -214,20 +219,21 @@ fn a_page_opened_after_the_notice_asks_for_it() {
 
 // Picking and testing the writer on the page (spec #320, "Writer settings on the page" and "The Test gate").
 
-// Unix only: its stand-in `claude` is a `#!/bin/sh` script (Phase 2 moves it to the Rust fake).
-#[cfg(unix)]
 #[test]
 fn a_passed_test_saves_the_choice_and_turns_summaries_on_and_a_failed_one_changes_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let log = dir.path().join("events.jsonl");
-    let agy = dir.path().join("agy");
-    let script = |body: &str| {
-        fs::write(&agy, format!("#!/bin/sh\n{body}\n")).unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&agy, fs::Permissions::from_mode(0o755)).unwrap();
-    };
+    let agy = fake(
+        dir.path(),
+        "agy",
+        &Behaviour {
+            stdout: r#"{"status":"ERROR","error":"please log in"}"#.into(),
+            code: 1,
+            ..Default::default()
+        },
+    );
     let writer = ClaudeWriter::new(dir.path().join("no-claude"), dir.path().into())
-        .with_agy(agy.clone(), dir.path().into());
+        .with_agy(agy, dir.path().into());
     let (app, _) = app_with(&log, Arc::new(writer));
     studio_server::set_summaries_on(&app, false);
     let settings = studio_server::settings::paths().unwrap()[0].clone();
@@ -241,7 +247,6 @@ fn a_passed_test_saves_the_choice_and_turns_summaries_on_and_a_failed_one_change
         .unwrap()
     };
 
-    script(r#"echo '{"status":"ERROR","error":"please log in"}'; exit 1"#);
     let failed = test(None);
     assert_eq!(failed["outcome"], "not_logged_in", "{failed}");
     assert!(
@@ -253,7 +258,14 @@ fn a_passed_test_saves_the_choice_and_turns_summaries_on_and_a_failed_one_change
     let off = studio_server::api::call(&app, &NoPage, "writers", serde_json::Value::Null).unwrap();
     assert_eq!(off["summaries_on"], false, "{off}");
 
-    script(r#"echo '{"status":"SUCCESS","response":"ok"}'"#);
+    fake(
+        dir.path(),
+        "agy",
+        &Behaviour {
+            stdout: r#"{"status":"SUCCESS","response":"ok"}"#.into(),
+            ..Default::default()
+        },
+    );
     let passed = test(None);
     assert_eq!(passed["outcome"], "passed", "{passed}");
     let saved = passed["settings"].as_str().unwrap();
@@ -320,7 +332,7 @@ fn the_behaviour_lines_request_groups_paths_by_part_with_the_maps_placement() {
 }
 
 #[test]
-fn native_windows_lists_only_claude_exe_and_explains_refusals() {
+fn native_windows_lists_claude_exe_and_codex_and_explains_refusals() {
     use studio_understanding::WriterKind::{
         Agy, Anthropic, Claude, Codex, Copilot, Cursor, OpenAI,
     };
@@ -332,7 +344,7 @@ fn native_windows_lists_only_claude_exe_and_explains_refusals() {
             &[
                 "claude.cmd",
                 "agy.exe",
-                "codex.exe",
+                "codex.cmd",
                 "copilot.exe",
                 "agent.exe",
             ][..],
@@ -374,18 +386,22 @@ fn native_windows_lists_only_claude_exe_and_explains_refusals() {
                 (!claude_found).then_some("Install Claude Code's native build (claude.exe)."),
             ),
             (Agy, false, Some("not on native Windows yet")),
-            (Codex, false, Some("not on native Windows yet")),
+            (Codex, true, None),
             (Copilot, false, Some("not on native Windows yet")),
             (Cursor, false, Some("not on native Windows yet")),
             (
                 Anthropic,
                 false,
-                Some("API keys can't be saved on native Windows yet; use Claude Code's writer."),
+                Some(
+                    "API keys can't be saved on native Windows yet; use Claude Code's or Codex's writer.",
+                ),
             ),
             (
                 OpenAI,
                 false,
-                Some("API keys can't be saved on native Windows yet; use Claude Code's writer."),
+                Some(
+                    "API keys can't be saved on native Windows yet; use Claude Code's or Codex's writer.",
+                ),
             ),
         ] {
             let writer = writers.iter().find(|writer| writer.kind == kind).unwrap();
@@ -396,4 +412,43 @@ fn native_windows_lists_only_claude_exe_and_explains_refusals() {
             );
         }
     }
+}
+
+/// The way a start on native Windows with no `claude.exe` goes: Codex is found on the PATH, and its Test passes and saves
+/// the choice, while every writer not ported yet still says so.
+// Windows only: elsewhere a login shell finds the programs, and no writer is refused.
+#[cfg(windows)]
+#[test]
+fn with_no_claude_exe_codexs_test_passes_and_saves_the_choice() {
+    isolated_home::set();
+    let dir = tempfile::tempdir().unwrap();
+    let reply = r#"{"type":"item.completed","item":{"type":"agent_message","text":"ok"}}"#;
+    for name in ["codex", "agy", "copilot", "agent"] {
+        let behaviour = Behaviour {
+            stdout: reply.into(),
+            ..Default::default()
+        };
+        fake(dir.path(), name, &behaviour);
+    }
+    // SAFETY: nextest runs each test in its own process, and this one has started no thread yet.
+    unsafe { std::env::set_var("PATH", dir.path()) };
+    let log = dir.path().join("events.jsonl");
+    let (app, _) = app_with(&log, Arc::new(ClaudeWriter::beside(&log).unwrap()));
+    let test = |writer: &str| {
+        let args =
+            json!({ "writer": writer, "model": "gpt-6-luna", "effort": "low", "expected": null });
+        studio_server::api::call(&app, &NoPage, "test_writer", args).unwrap()
+    };
+
+    let lines = ["agy", "copilot", "cursor"].map(|writer| test(writer)["line"].clone());
+    assert_eq!(lines, ["not on native Windows yet"; 3]);
+    let passed = test("codex");
+    assert_eq!(passed["outcome"], "passed", "{passed}");
+    let settings = studio_server::settings::paths().unwrap()[0].clone();
+    let saved: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(settings).unwrap()).unwrap();
+    assert_eq!(
+        saved["summaries"],
+        json!({ "writer": "codex", "model": "gpt-6-luna", "effort": "low" })
+    );
 }

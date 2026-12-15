@@ -499,7 +499,11 @@ The spike ran once on 2026-11-28: [run 46141976334](https://github.com/danielris
 **What moved:**
 - Job Objects kill a real grandchild, on both architectures; the runner's Windows arm waits on the direct child, not on the job.
 - Claude Code records every event, Stop included, in the exec form on native Windows, with `claude.exe` as the hook's parent.
-- The first round's Codex reading was wrong: hooks run through the session's shell, PowerShell on the runner, not `cmd.exe /C`. Phase 2 uses `commandWindows` with PowerShell's call operator.
+- The first round's Codex reading was wrong: hooks run through the session's shell, PowerShell on the runner, not `cmd.exe /C`. Phase 2 uses PowerShell's call operator, in `command`: `commandWindows` would change the macOS entry, and every Codex user would have to trust it again (spec #1150, Q12).
+
+**Phase 2's proofs, on x64 and arm64 (2026-12-15), with Codex 0.177.4:**
+- Codex runs `& "<path>" --agent codex` in `command` (#1153; [red](https://github.com/danielrispler/plotkeeper/actions/runs/49521867831), [green](https://github.com/danielrispler/plotkeeper/actions/runs/49525337595)). Windows PowerShell 5.1 runs the same entry.
+- Codex's read-only mode refused every write a model asked for (#1159; [run](https://github.com/danielrispler/plotkeeper/actions/runs/49531316771)). Its own policy refused them: its Windows sandbox was `disabled`.
 
 ## Claude Code's exec form and older versions
 
@@ -557,7 +561,7 @@ Three ways for the spec:
 
 ## Still open
 
-- From the spike: when Codex's shell is `cmd.exe` rather than PowerShell, and whether `& "<path>"` in `commandWindows` runs (round 2 settled the rest).
+- From the spike: when Codex's shell is `cmd.exe` rather than PowerShell (round 2 and Phase 2's proofs settled the rest).
 - Needs a real Windows machine: the Cursor desktop app's and CLI's hook forms, Qwen extensions, agy and Cline; console windows under GUI hosts; Smart App Control's block on an unsigned `plotkeeper-hook.exe`; Ctrl+C in a Windows console; the ACL of a real user's profile.
 - No Microsoft page states `%LOCALAPPDATA%`'s default ACL, or whether SmartScreen checks a file with no mark started from a terminal.
 - Whether Claude Code runs inside srt-win (`srt claude …`), and whether `codex exec` refuses or silently downgrades when an `elevated` setup was configured but never run.

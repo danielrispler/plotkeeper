@@ -84,22 +84,23 @@ fn windows_pid_alive(pid: u32, first_seen_ms: Option<u64>) -> bool {
 
 #[cfg(test)]
 mod tests {
-    #[cfg(unix)]
     use super::pid_alive;
 
-    // Unix only: it starts the Unix `true` program.
-    #[cfg(unix)]
     #[test]
     fn this_process_is_alive_and_a_vanished_pid_is_not() {
         assert!(pid_alive(std::process::id()));
         // A child that has exited and been waited for.
-        let mut child = std::process::Command::new("true").spawn().unwrap();
+        let dir = std::env::temp_dir().join(format!("plotkeeper-pid-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let program = studio_test_support::fake(&dir, "done", &Default::default());
+        let mut child = std::process::Command::new(program).spawn().unwrap();
         let pid = child.id();
         child.wait().unwrap();
+        std::fs::remove_dir_all(dir).ok();
         assert!(!pid_alive(pid));
     }
 
-    // Unix only: pid 1 is launchd or init, root's.
+    // Unix only: Windows has no reserved pid for a root-owned init process.
     #[cfg(unix)]
     #[test]
     fn a_process_of_another_user_is_alive() {

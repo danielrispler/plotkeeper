@@ -54,11 +54,13 @@ fn serve(home: &Path, pid: u32) {
 }
 
 /// A pid no process has any more.
-#[cfg(unix)]
 fn dead_pid() -> u32 {
-    let gone = Command::new("true").spawn().unwrap();
+    let dir = scratch("dead-pid");
+    let program = studio_test_support::fake(&dir, "done", &Default::default());
+    let gone = Command::new(program).spawn().unwrap();
     let dead = gone.id();
     gone.wait_with_output().unwrap();
+    fs::remove_dir_all(dir).ok();
     dead
 }
 
@@ -167,6 +169,7 @@ fn asks(home: &Path) -> Vec<Value> {
         })
         .filter_map(|path| {
             let text = fs::read_to_string(&path).ok()?;
+            // Unix only: Windows uses ACLs for private files.
             #[cfg(unix)]
             assert_eq!(
                 std::os::unix::fs::PermissionsExt::mode(
@@ -239,7 +242,6 @@ fn an_answer_allows_the_call_with_the_questions_and_each_chosen_label() {
 }
 
 /// What happens while a plan waits, in `a_plan_at_its_permission_request_waits_in_the_background`.
-#[cfg(unix)]
 enum Then {
     /// Nothing: the hook is expected not to wait at all.
     Nothing,
@@ -257,11 +259,9 @@ enum Then {
 
 /// One case of `a_plan_at_its_permission_request_waits_in_the_background`: its name, the server's pid in its running
 /// file, if any, what happens, the hook's output and the reason of the `StudioWaitEnded` line it appends, if any.
-#[cfg(unix)]
 type PlanCase = (&'static str, Option<u32>, Then, Value, Option<&'static str>);
 
 /// The cases of `a_plan_at_its_permission_request_waits_in_the_background`.
-#[cfg(unix)]
 fn plan_cases() -> [PlanCase; 9] {
     let me = std::process::id();
     let input = planned()["tool_input"].clone();
@@ -338,8 +338,6 @@ fn plan_cases() -> [PlanCase; 9] {
 
 /// #892: a plan waits at its permission request whenever plotkeeper's server runs, whether or not the page shows its
 /// session, until the card answers it, its ask goes, its deadline passes or the server stops.
-// Unix only: the dead-server rows need real pid liveness on Windows (#948).
-#[cfg(unix)]
 #[test]
 fn a_plan_at_its_permission_request_waits_in_the_background() {
     let input = planned()["tool_input"].clone();
@@ -381,7 +379,6 @@ fn a_plan_at_its_permission_request_waits_in_the_background() {
 
 /// Runs the hook on `planned()` in `home` while `then` happens: what it printed (`null` for nothing) and how long it
 /// took.
-#[cfg(unix)]
 fn plan_waits(home: &Path, case: &str, then: Then) -> (Value, Duration) {
     let timeout = if matches!(then, Then::Deadline) {
         300
@@ -517,8 +514,6 @@ fn a_card_answer_goes_in_the_event_log_and_a_terminal_one_does_not() {
 
 /// Other tools keep today's rule (#892, D5): a permission waits only while the page shows its session, even while the
 /// server runs.
-// Unix only: it makes a dead pid with the Unix `true` program.
-#[cfg(unix)]
 #[test]
 fn a_permission_with_nobody_watching_or_a_stale_watching_file_returns_at_once() {
     let home = scratch("stale");
@@ -577,7 +572,7 @@ fn a_timeout_or_answer_in_the_terminal_returns_no_decision() {
     fs::remove_dir_all(&home).ok();
 }
 
-// Unix only: this row checks Unix mode bits and symlinks. The Windows file cases follow.
+// Unix only: Windows uses ACLs and reparse points for the file checks below.
 #[cfg(unix)]
 #[test]
 fn an_answer_with_a_wrong_nonce_or_an_untrusted_file_is_refused() {

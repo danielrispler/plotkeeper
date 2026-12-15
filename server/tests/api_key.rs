@@ -608,7 +608,7 @@ fn the_native_windows_store_refuses_keys() {
         assert_eq!(store.get(writer), None);
         assert_eq!(
             store.set(writer, PLANTED).unwrap_err(),
-            "API keys can't be saved on native Windows yet; use Claude Code's writer.",
+            "API keys can't be saved on native Windows yet; use Claude Code's or Codex's writer.",
         );
         assert_eq!(store.get(writer), None);
         store.remove(writer).unwrap();
