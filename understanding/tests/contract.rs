@@ -7,6 +7,7 @@ use std::{
     process::{Command, ExitStatus},
     time::Duration,
 };
+use studio_test_support::{Behaviour, fake};
 use studio_understanding::{
     CardWriter, ClaudeWriter, FailureKind, SummarySetup, Usage, WriterKind, WriterRequest,
     build_command, read_reply,
@@ -629,8 +630,6 @@ fn cursors_failures_are_told_apart() {
     assert_eq!(kind(error, 1), FailureKind::NotLoggedIn);
 }
 
-// Unix only: its stand-in programs are `#!/bin/sh` scripts (Phase 2 moves them to the Rust fake).
-#[cfg(unix)]
 #[test]
 fn a_program_that_is_not_installed_and_one_that_hangs_are_typed_failures() {
     let dir = tempfile::tempdir().unwrap();
@@ -655,9 +654,14 @@ fn a_program_that_is_not_installed_and_one_that_hangs_are_typed_failures() {
         assert_eq!(error.to_string().lines().count(), 1);
     }
 
-    let hang = dir.path().join("hang");
-    std::fs::write(&hang, "#!/bin/sh\nsleep 600\n").unwrap();
-    std::fs::set_permissions(&hang, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let hang = fake(
+        dir.path(),
+        "hang",
+        &Behaviour {
+            wait: Duration::from_secs(20),
+            ..Default::default()
+        },
+    );
     let writer = ClaudeWriter::new(hang, dir.path().into());
     let request = WriterRequest {
         timeout: Duration::from_millis(200),
@@ -732,7 +736,8 @@ fn the_failure_notice_says_summaries_are_off_and_gives_each_writer_its_own_fix()
     );
 }
 
-/// A stand-in login shell that answers `-lc <command>` with only `bin` on its `PATH`, and an executable `name` in `bin`.
+/// A login shell that runs the real `command -v` with only the fixture's programs on PATH.
+// Unix only: Windows does not use a login shell for writer discovery (#942).
 #[cfg(unix)]
 fn faked_path(dir: &Path, programs: &[&str]) -> std::path::PathBuf {
     use std::os::unix::fs::PermissionsExt;
@@ -857,23 +862,30 @@ fn the_writers_found_are_the_ones_command_v_finds_in_their_order() {
     assert!(writers[5].efforts.is_empty() && writers[6].efforts.is_empty());
 }
 
-// Unix only: its stand-in programs are `#!/bin/sh` scripts (Phase 2 moves them to the Rust fake).
-#[cfg(unix)]
 #[test]
 fn a_test_of_codex_passes_or_fails_with_a_typed_outcome() {
     let dir = tempfile::tempdir().unwrap();
-    let codex = dir.path().join("codex");
-    let script = |body: &str| {
-        std::fs::write(&codex, format!("#!/bin/sh\ncat > /dev/null\n{body}\n")).unwrap();
-        std::fs::set_permissions(&codex, std::os::unix::fs::PermissionsExt::from_mode(0o755))
-            .unwrap();
-    };
+    let codex = fake(
+        dir.path(),
+        "codex",
+        &Behaviour {
+            stdout: CODEX_OK.into(),
+            ..Default::default()
+        },
+    );
     let writer = ClaudeWriter::new(dir.path().join("no-claude"), dir.path().into())
-        .with_codex(codex.clone(), dir.path().into());
-    script(&format!("cat <<'EOF'\n{CODEX_OK}EOF"));
+        .with_codex(codex, dir.path().into());
     assert_eq!(writer.test(WriterKind::Codex, "gpt-6-luna", "low"), Ok(()));
-    script(
-        r#"echo '{"type":"turn.failed","error":{"message":"unexpected status 401 Unauthorized"}}'; exit 1"#,
+    fake(
+        dir.path(),
+        "codex",
+        &Behaviour {
+            stdout:
+                r#"{"type":"turn.failed","error":{"message":"unexpected status 401 Unauthorized"}}"#
+                    .into(),
+            code: 1,
+            ..Default::default()
+        },
     );
     let error = writer
         .test(WriterKind::Codex, "gpt-6-luna", "")
@@ -886,34 +898,35 @@ fn a_test_of_codex_passes_or_fails_with_a_typed_outcome() {
     );
 }
 
-/// An executable `name` in `dir` that reads its input and runs `body`.
-#[cfg(unix)]
-fn stub_program(dir: &Path, name: &str, body: &str) -> std::path::PathBuf {
-    let program = dir.join(name);
-    std::fs::write(&program, format!("#!/bin/sh\ncat > /dev/null\n{body}\n")).unwrap();
-    std::fs::set_permissions(
-        &program,
-        std::os::unix::fs::PermissionsExt::from_mode(0o755),
-    )
-    .unwrap();
-    program
-}
-
-// Unix only: its stand-in programs are `#!/bin/sh` scripts (Phase 2 moves them to the Rust fake).
-#[cfg(unix)]
 #[test]
 fn a_test_of_copilot_passes_or_fails_with_a_typed_outcome() {
     let dir = tempfile::tempdir().unwrap();
-    let writer = |body: &str| {
-        ClaudeWriter::new(dir.path().join("no-claude"), dir.path().into())
-            .with_copilot(stub_program(dir.path(), "copilot", body), dir.path().into())
-    };
-    let ok = writer(&format!("cat <<'EOF'\n{COPILOT_OK}EOF"));
-    assert_eq!(ok.test(WriterKind::Copilot, "claude-haiku-4.5", ""), Ok(()));
-    let error =
-        writer(r#"echo '{"type":"session.error","data":{"message":"Not authenticated"}}'; exit 1"#)
-            .test(WriterKind::Copilot, "claude-haiku-4.5", "")
-            .unwrap_err();
+    let copilot = fake(
+        dir.path(),
+        "copilot",
+        &Behaviour {
+            stdout: COPILOT_OK.into(),
+            ..Default::default()
+        },
+    );
+    let writer = ClaudeWriter::new(dir.path().join("no-claude"), dir.path().into())
+        .with_copilot(copilot, dir.path().into());
+    assert_eq!(
+        writer.test(WriterKind::Copilot, "claude-haiku-4.5", ""),
+        Ok(())
+    );
+    fake(
+        dir.path(),
+        "copilot",
+        &Behaviour {
+            stdout: r#"{"type":"session.error","data":{"message":"Not authenticated"}}"#.into(),
+            code: 1,
+            ..Default::default()
+        },
+    );
+    let error = writer
+        .test(WriterKind::Copilot, "claude-haiku-4.5", "")
+        .unwrap_err();
     assert_eq!(error.kind, FailureKind::NotLoggedIn);
     assert!(
         error.reason().contains("`copilot login`"),
@@ -922,45 +935,66 @@ fn a_test_of_copilot_passes_or_fails_with_a_typed_outcome() {
     );
 }
 
-// Unix only: its stand-in programs are `#!/bin/sh` scripts (Phase 2 moves them to the Rust fake).
-#[cfg(unix)]
 #[test]
 fn a_test_of_cursor_passes_or_fails_with_a_typed_outcome_read_from_standard_error() {
     let dir = tempfile::tempdir().unwrap();
-    let writer = |body: &str| {
-        ClaudeWriter::new(dir.path().join("no-claude"), dir.path().into())
-            .with_cursor(stub_program(dir.path(), "agent", body), dir.path().into())
-    };
-    let ok = writer(&format!("cat <<'EOF'\n{CURSOR_OK}\nEOF"));
-    assert_eq!(ok.test(WriterKind::Cursor, "auto", ""), Ok(()));
+    let agent = fake(
+        dir.path(),
+        "agent",
+        &Behaviour {
+            stdout: CURSOR_OK.into(),
+            ..Default::default()
+        },
+    );
+    let writer = ClaudeWriter::new(dir.path().join("no-claude"), dir.path().into())
+        .with_cursor(agent, dir.path().into());
+    assert_eq!(writer.test(WriterKind::Cursor, "auto", ""), Ok(()));
     // Cursor writes its failure on standard error only.
-    let error = writer("echo 'Error: Not authenticated' >&2; exit 1")
-        .test(WriterKind::Cursor, "auto", "")
-        .unwrap_err();
+    fake(
+        dir.path(),
+        "agent",
+        &Behaviour {
+            stderr: "Error: Not authenticated".into(),
+            code: 1,
+            ..Default::default()
+        },
+    );
+    let error = writer.test(WriterKind::Cursor, "auto", "").unwrap_err();
     assert_eq!(error.kind, FailureKind::NotLoggedIn);
     assert!(
         error.reason().contains("`agent login`"),
         "{}",
         error.reason()
     );
-    let error = writer("echo 'Error: You hit your usage limit' >&2; exit 1")
-        .test(WriterKind::Cursor, "auto", "")
-        .unwrap_err();
+    fake(
+        dir.path(),
+        "agent",
+        &Behaviour {
+            stderr: "Error: You hit your usage limit".into(),
+            code: 1,
+            ..Default::default()
+        },
+    );
+    let error = writer.test(WriterKind::Cursor, "auto", "").unwrap_err();
     assert_eq!(error.kind, FailureKind::Quota);
 }
 
-// Unix only: its stand-in programs are `#!/bin/sh` scripts (Phase 2 moves them to the Rust fake).
-#[cfg(unix)]
 #[test]
 fn a_cursor_reply_is_read_from_standard_output_whatever_standard_error_says() {
     let dir = tempfile::tempdir().unwrap();
     let reply =
         r#"{"type":"result","subtype":"success","is_error":false,"result":"Ship the writer."}"#;
-    let body = format!(
-        "echo 'warning: {{x}} is deprecated' >&2\ncat <<'EOF'\n{reply}\nEOF\necho 'note: {{y}}' >&2"
+    let agent = fake(
+        dir.path(),
+        "agent",
+        &Behaviour {
+            stdout: reply.into(),
+            stderr: "warning: {x} is deprecated\nnote: {y}".into(),
+            ..Default::default()
+        },
     );
     let writer = ClaudeWriter::new(dir.path().join("no-claude"), dir.path().into())
-        .with_cursor(stub_program(dir.path(), "agent", &body), dir.path().into());
+        .with_cursor(agent, dir.path().into());
     writer.use_writer(WriterKind::Cursor);
     assert_eq!(writer.goal(&["Ship it."]), Ok("Ship the writer.".into()));
 }

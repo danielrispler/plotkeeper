@@ -2,22 +2,17 @@
 //! without running it, and the summaries, goals and notes come from its reply. Cards are retired (danielrispler/plotkeeper#348).
 
 use crate::common::{Answer, Scripted};
-use std::{ffi::OsStr, path::Path, sync::Mutex};
-#[cfg(unix)]
-use std::{
-    fs,
-    process::{Command, Stdio},
-    time::Duration,
-};
+use std::{ffi::OsStr, path::Path, sync::Mutex, time::Duration};
 use studio_core::{
     Check, CheckRun, CheckStatus, FactFile, Facts, RoundRequest, SummaryRequest, TurnFile,
 };
-use studio_understanding::{
-    CardStore, ClaudeWriter, Risk, SummarySetup, TurnSummary, write_agent_summary, write_name,
-    write_summary,
-};
+use studio_test_support::{Behaviour, Helper, calls, fake, helper_pid, running};
 #[cfg(unix)]
-use studio_understanding::{CardWriter, RISK_TIMEOUT, RiskLevel, find_claude};
+use studio_understanding::find_claude;
+use studio_understanding::{
+    CardStore, CardWriter, ClaudeWriter, RISK_TIMEOUT, Risk, RiskLevel, SummarySetup, TurnSummary,
+    write_agent_summary, write_name, write_summary,
+};
 
 const CLAUDE: &str = "/opt/homebrew/bin/claude";
 
@@ -141,15 +136,6 @@ fn every_prompt_asks_for_english_and_none_for_hebrew() {
     }
 }
 
-/// A stand-in login shell named `name`, which runs `script` and never `claude`.
-#[cfg(unix)]
-fn shell(dir: &Path, name: &str, script: &str) -> std::path::PathBuf {
-    let path = dir.join(name);
-    fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
-    fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-    path
-}
-
 // #408: in #358's trial "list the files here and say hi" was named "List card-writer files and greet": `claude -p`
 // still names its own working directory to the model, which read "here" as the writer's folder.
 #[test]
@@ -215,20 +201,34 @@ fn the_name_writer_asks_for_a_short_title_not_the_start_of_the_prompt() {
     assert!(system.contains("not the start of the prompt"), "{system}");
 }
 
-// Unix only: its stand-in `claude` is a `#!/bin/sh` script (Phase 2 moves it to the Rust fake).
+// Unix only: Windows writer discovery does not ask a login shell for `command -v`.
 #[cfg(unix)]
 #[test]
 fn the_login_shell_finds_claude_and_without_its_answer_the_path_does() {
     let dir = tempfile::tempdir().unwrap();
     // A profile may print before the answer.
-    let answers = shell(
+    let answers = fake(
         dir.path(),
         "answers",
-        &format!(r#"[ "$1|$2" = "-lc|command -v claude" ] || exit 2; echo Welcome; echo {CLAUDE}"#),
+        &Behaviour {
+            stdout: format!("Welcome\n{CLAUDE}\n"),
+            record: true,
+            ..Default::default()
+        },
     );
-    let fails = shell(dir.path(), "fails", "exit 1");
+    let fails = fake(
+        dir.path(),
+        "fails",
+        &Behaviour {
+            code: 1,
+            ..Default::default()
+        },
+    );
 
     assert_eq!(find_claude(&answers), Path::new(CLAUDE));
+    let recorded = calls(&answers);
+    assert_eq!(recorded.len(), 1);
+    assert_eq!(recorded[0].args, ["-lc", "command -v claude"]);
     assert_eq!(find_claude(&fails), Path::new("claude"));
     assert_eq!(
         find_claude(&dir.path().join("missing")),
@@ -236,68 +236,107 @@ fn the_login_shell_finds_claude_and_without_its_answer_the_path_does() {
     );
 }
 
-/// The writer on a stub `claude` in `dir` that runs `script`. Its timeout is long: a stub that has
-/// to start and finish is not racing a clock, however loaded the machine is; a test of the timeout
-/// itself sets a short one.
-#[cfg(unix)]
-fn stub(dir: &Path, script: &str) -> ClaudeWriter {
-    let claude = shell(dir, "claude", script);
+/// The writer on a fake `claude` in `dir`, with time for the fake to run on a loaded machine.
+fn stub(dir: &Path, behaviour: &Behaviour) -> ClaudeWriter {
+    let claude = fake(dir, "claude", behaviour);
     ClaudeWriter::new(claude, dir.into()).with_timeout(Duration::from_secs(30))
 }
 
-/// Whether process `pid` still runs, given a moment to go once it was stopped.
-#[cfg(unix)]
-fn running(pid: &str) -> bool {
-    (0..50).all(|_| {
-        let kill = Command::new("kill")
-            .args(["-0", pid])
-            .stderr(Stdio::null())
-            .status();
-        let alive = kill.unwrap().success();
-        alive && {
-            std::thread::sleep(Duration::from_millis(20));
-            true
-        }
-    })
-}
-
-// Unix only: its stand-in `claude` is a `#!/bin/sh` script (Phase 2 moves it to the Rust fake).
-#[cfg(unix)]
-#[test]
-fn a_claude_that_fails_prints_nothing_or_hangs_gives_nothing_and_leaves_nothing_running() {
-    // Stubs that start `sh` and reply keep a second; only the hang is cut short.
-    let scripts = [
-        ("echo 'Not logged in'; exit 1", Duration::from_secs(1)),
-        ("cat > /dev/null", Duration::from_secs(1)),
-        // A hung call whose own child also hangs.
-        (
-            "sleep 600 & echo $! > child; sleep 600",
-            Duration::from_millis(200),
-        ),
-    ];
-    for (script, timeout) in scripts {
-        let dir = tempfile::tempdir().unwrap();
-
-        let writer = stub(dir.path(), script).with_timeout(timeout);
-        let line = writer.goal(&["a prompt"]).expect_err(script);
-
-        assert_eq!(line.lines().count(), 1, "{line}");
-        if let Ok(child) = fs::read_to_string(dir.path().join("child")) {
-            assert!(!running(child.trim()), "{script}");
-        }
+fn failed_call(stdout: &str) -> Behaviour {
+    Behaviour {
+        stdout: stdout.into(),
+        code: 1,
+        ..Default::default()
     }
 }
 
-// Unix only: its stand-in `claude` is a `#!/bin/sh` script (Phase 2 moves it to the Rust fake).
-#[cfg(unix)]
+fn prints(stdout: &str) -> Behaviour {
+    Behaviour {
+        stdout: stdout.into(),
+        ..Default::default()
+    }
+}
+
+fn hung_claude(dir: &Path) -> std::path::PathBuf {
+    let wait = Duration::from_secs(20);
+    let helper = fake(
+        dir,
+        "helper",
+        &Behaviour {
+            wait,
+            ..Default::default()
+        },
+    );
+    fake(
+        dir,
+        "claude",
+        &Behaviour {
+            wait,
+            helper: Some(Helper {
+                program: helper,
+                holds_output: true,
+            }),
+            ..Default::default()
+        },
+    )
+}
+
+fn assert_helper_stopped(claude: &Path) {
+    let child = helper_pid(claude).expect("the fake started its child");
+    // Unix counts the process as running until its parent reaps it.
+    assert!(
+        (0..200).any(|_| {
+            std::thread::sleep(Duration::from_millis(10));
+            !running(child)
+        }),
+        "child {child} outlived the call"
+    );
+}
+
+#[test]
+fn a_claude_that_fails_prints_nothing_or_hangs_gives_nothing_and_leaves_nothing_running() {
+    for (behaviour, reason) in [
+        (failed_call("Not logged in"), "not logged in"),
+        (Behaviour::default(), "printed nothing"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let line = stub(dir.path(), &behaviour)
+            .goal(&["a prompt"])
+            .expect_err(reason);
+        assert_eq!(line.lines().count(), 1, "{line}");
+        assert!(line.contains(reason), "{line}");
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let claude = hung_claude(dir.path());
+    let writer =
+        ClaudeWriter::new(claude.clone(), dir.path().into()).with_timeout(Duration::from_secs(2));
+    let line = writer
+        .goal(&["a prompt"])
+        .expect_err("a timeout is a failure");
+    assert_eq!(line.lines().count(), 1, "{line}");
+    assert!(line.contains("stopped"), "{line}");
+    assert_helper_stopped(&claude);
+}
+
 #[test]
 fn a_prompt_holding_nul_bytes_reaches_the_writer_on_standard_input_without_them() {
     let dir = tempfile::tempdir().unwrap();
-    let writer = stub(dir.path(), r#"cat > input; echo '{"goal": "x"}'"#);
+    let claude = fake(
+        dir.path(),
+        "claude",
+        &Behaviour {
+            record: true,
+            ..prints(r#"{"goal": "x"}"#)
+        },
+    );
+    let writer = ClaudeWriter::new(claude.clone(), dir.path().into());
 
     writer.goal(&["a\0b"]).unwrap();
 
-    let input = fs::read_to_string(dir.path().join("input")).unwrap();
+    let recorded = calls(&claude);
+    assert_eq!(recorded.len(), 1);
+    let input = &recorded[0].stdin;
     assert!(input.ends_with("<prompt>\nab\n</prompt>\n"), "{input}");
 }
 
@@ -608,7 +647,6 @@ fn a_failed_subagent_summary_keeps_nothing_and_logs_one_line() {
 
 /// A writer on `program` whose availability notices go to the returned list: `Some(text)` when no
 /// call can start, `None` when one works again (danielrispler/plotkeeper#51).
-#[cfg(unix)]
 fn watched(
     program: &Path,
     dir: &Path,
@@ -621,24 +659,26 @@ fn watched(
     (writer, heard)
 }
 
-// Unix only: its stand-in `claude` is a `#!/bin/sh` script (Phase 2 moves it to the Rust fake).
-#[cfg(unix)]
 #[test]
 fn a_writer_that_cannot_start_or_fails_gives_one_notice_telling_why_until_a_call_works() {
     // (a claude that is missing or fails, what the one notice says)
-    let cases: [(Option<&str>, &[&str]); 2] = [
+    let cases: [(Option<Behaviour>, &[&str]); 2] = [
         (None, &["Summaries are off"]),
         (
-            Some("echo 'Not logged in. Please run /login'; exit 1"),
+            Some(failed_call("Not logged in. Please run /login")),
             &["Summaries are off: ", "not logged in", "claude"],
         ),
     ];
-    for (body, says) in cases {
+    for (behaviour, says) in cases {
         let dir = tempfile::tempdir().unwrap();
-        let claude = match body {
-            Some(body) => shell(dir.path(), "claude", body),
-            None => dir.path().join("claude"),
-        };
+        let claude = fake(
+            dir.path(),
+            "claude",
+            behaviour.as_ref().unwrap_or(&Behaviour::default()),
+        );
+        if behaviour.is_none() {
+            std::fs::remove_file(&claude).unwrap();
+        }
         let (writer, heard) = watched(&claude, dir.path());
 
         for _ in 0..3 {
@@ -651,32 +691,30 @@ fn a_writer_that_cannot_start_or_fails_gives_one_notice_telling_why_until_a_call
             for part in says {
                 assert!(text.contains(part), "{part} in {text}");
             }
-            if body.is_some() {
+            if behaviour.is_some() {
                 assert!(text.starts_with("Summaries are off: "), "{text}");
             }
         }
 
-        shell(dir.path(), "claude", "echo ok");
+        fake(dir.path(), "claude", &prints("ok"));
         assert_eq!(writer.goal(&["a prompt"]).unwrap().trim(), "ok");
         assert_eq!(heard.lock().unwrap().last(), Some(&None));
         assert_eq!(heard.lock().unwrap().len(), 2);
     }
 }
 
-// Unix only: its stand-in `claude` is a `#!/bin/sh` script (Phase 2 moves it to the Rust fake).
-#[cfg(unix)]
 #[test]
 fn each_failure_kind_has_its_own_notice() {
     let dir = tempfile::tempdir().unwrap();
-    let heard_after = |body: &str| {
-        let claude = shell(dir.path(), "claude", body);
+    let heard_after = |behaviour: &Behaviour| {
+        let claude = fake(dir.path(), "claude", behaviour);
         let (writer, heard) = watched(&claude, dir.path());
         assert!(writer.goal(&["a prompt"]).is_err());
         let heard = heard.lock().unwrap();
         heard.first().cloned().flatten().unwrap_or_default()
     };
-    assert!(heard_after("echo 'rate limit reached'; exit 1").contains("quota"));
-    assert!(heard_after("exit 0").contains("printed nothing"));
+    assert!(heard_after(&failed_call("rate limit reached")).contains("quota"));
+    assert!(heard_after(&Behaviour::default()).contains("printed nothing"));
 }
 
 // The grounded turn writer (danielrispler/plotkeeper#115).
@@ -1106,8 +1144,6 @@ fn a_command_holding_a_fence_cannot_close_it() {
     );
 }
 
-// Unix only: its stand-in `claude` is a `#!/bin/sh` script (Phase 2 moves it to the Rust fake).
-#[cfg(unix)]
 #[test]
 fn a_canned_reply_reads_into_each_of_the_six_levels() {
     let cases = [
@@ -1124,8 +1160,16 @@ fn a_canned_reply_reads_into_each_of_the_six_levels() {
         let reply = format!(
             "```json\n{{\"level\": \"{name}\", \"line\": \" Reads a file {name}. \"}}\n```"
         );
-        fs::write(dir.path().join("reply"), reply).unwrap();
-        let writer = stub(dir.path(), "cat > input; cat reply");
+        let claude = fake(
+            dir.path(),
+            "claude",
+            &Behaviour {
+                stdout: reply,
+                record: true,
+                ..Default::default()
+            },
+        );
+        let writer = ClaudeWriter::new(claude.clone(), dir.path().into());
 
         let risk = writer.risk("cat notes.txt", "/work/repo");
 
@@ -1138,8 +1182,12 @@ fn a_canned_reply_reads_into_each_of_the_six_levels() {
             "{name}"
         );
         // The call's input is the prompt of `risk_command`.
-        let input = fs::read_to_string(dir.path().join("input")).unwrap();
-        assert_eq!(input, writer.risk_command("cat notes.txt", "/work/repo").1);
+        let recorded = calls(&claude);
+        assert_eq!(recorded.len(), 1);
+        assert_eq!(
+            recorded[0].stdin,
+            writer.risk_command("cat notes.txt", "/work/repo").1
+        );
     }
 }
 
@@ -1158,15 +1206,14 @@ fn an_unreadable_reply_is_a_failure_of_one_line() {
     }
 }
 
-// Unix only: its stand-in `claude` is a `#!/bin/sh` script (Phase 2 moves it to the Rust fake).
-#[cfg(unix)]
 #[test]
 fn the_judge_stops_after_its_own_limit_and_leaves_nothing_running_while_other_calls_keep_theirs() {
     assert_eq!(RISK_TIMEOUT, Duration::from_secs(15));
     let dir = tempfile::tempdir().unwrap();
-    // A hung call whose own child also hangs; the writer's own limit is 30 s. The judge's limit leaves `sh` time to write
-    // `child` on a loaded machine: at 800 ms, 165 of 180 parallel runs stopped it first (#469); at 5 s, none did.
-    let hung = stub(dir.path(), "sleep 600 & echo $! > child; sleep 600")
+    // Leave time for the fake to start its child under load (#469).
+    let claude = hung_claude(dir.path());
+    let hung = ClaudeWriter::new(claude.clone(), dir.path().into())
+        .with_timeout(Duration::from_secs(30))
         .with_risk_timeout(Duration::from_secs(5));
     let started = std::time::Instant::now();
 
@@ -1176,13 +1223,15 @@ fn the_judge_stops_after_its_own_limit_and_leaves_nothing_running_while_other_ca
     let line = risk.expect_err("a timeout is a failure");
     assert_eq!(line.lines().count(), 1, "{line}");
     assert!(line.contains("stopped"), "{line}");
-    let child = fs::read_to_string(dir.path().join("child")).expect("the stub started its child");
-    assert!(!running(child.trim()));
+    assert_helper_stopped(&claude);
 
     // A call that takes longer than the judge's limit still works under the writer's own.
     let slow = stub(
         dir.path(),
-        "cat > /dev/null; sleep 1; echo '{\"goal\": \"A goal.\"}'",
+        &Behaviour {
+            wait: Duration::from_secs(1),
+            ..prints(r#"{"goal": "A goal."}"#)
+        },
     )
     .with_risk_timeout(Duration::from_millis(100));
     assert!(slow.goal(&["a prompt"]).is_ok());
@@ -1190,15 +1239,13 @@ fn the_judge_stops_after_its_own_limit_and_leaves_nothing_running_while_other_ca
 
 // Picking and testing the writer on the page (spec #320, "Writer settings on the page" and "The Test gate").
 
-// Unix only: its stand-in `claude` is a `#!/bin/sh` script (Phase 2 moves it to the Rust fake).
-#[cfg(unix)]
 #[test]
 fn a_test_makes_one_call_and_gives_its_typed_outcome_without_a_notice() {
     use studio_understanding::{FailureKind, WriterKind};
     let dir = tempfile::tempdir().unwrap();
-    let outcome = |kind: WriterKind, body: Option<&str>| {
-        let program = match body {
-            Some(body) => shell(dir.path(), kind.program(), body),
+    let outcome = |kind: WriterKind, behaviour: Option<Behaviour>| {
+        let program = match behaviour {
+            Some(behaviour) => fake(dir.path(), kind.program(), &behaviour),
             None => dir.path().join("missing"),
         };
         let (writer, heard) = watched(&program, dir.path());
@@ -1212,68 +1259,73 @@ fn a_test_makes_one_call_and_gives_its_typed_outcome_without_a_notice() {
         outcome
     };
     let claude = WriterKind::Claude;
-    assert_eq!(outcome(claude, Some("echo ok")), Ok(()));
+    assert_eq!(outcome(claude, Some(prints("ok"))), Ok(()));
     assert_eq!(
         outcome(
             claude,
-            Some("echo 'Not logged in. Please run /login'; exit 1")
+            Some(failed_call("Not logged in. Please run /login"))
         ),
         Err(FailureKind::NotLoggedIn)
     );
     assert_eq!(
-        outcome(claude, Some("echo 'rate limit reached'; exit 1")),
+        outcome(claude, Some(failed_call("rate limit reached"))),
         Err(FailureKind::Quota)
     );
     assert_eq!(outcome(claude, None), Err(FailureKind::NotInstalled));
-    assert_eq!(outcome(claude, Some("exit 0")), Err(FailureKind::Empty));
+    assert_eq!(
+        outcome(claude, Some(Behaviour::default())),
+        Err(FailureKind::Empty)
+    );
     let agy = WriterKind::Agy;
     assert_eq!(
-        outcome(agy, Some(r#"echo '{"status":"SUCCESS","response":"ok"}'"#)),
+        outcome(agy, Some(prints(r#"{"status":"SUCCESS","response":"ok"}"#))),
         Ok(())
     );
     assert_eq!(
         outcome(
             agy,
-            Some(r#"echo '{"status":"ERROR","error":"please log in"}'; exit 1"#)
+            Some(failed_call(r#"{"status":"ERROR","error":"please log in"}"#))
         ),
         Err(FailureKind::NotLoggedIn)
     );
     // The Test runs the writer it names, not the one that writes now.
-    let ran = dir.path().join("ran");
-    let agy_program = shell(
+    let agy_program = fake(
         dir.path(),
         "agy-marked",
-        &format!(
-            r#"touch '{}'; echo '{{"status":"SUCCESS","response":"ok"}}'"#,
-            ran.display()
-        ),
+        &Behaviour {
+            record: true,
+            ..prints(r#"{"status":"SUCCESS","response":"ok"}"#)
+        },
     );
     let writer = ClaudeWriter::new(dir.path().join("missing"), dir.path().into())
-        .with_agy(agy_program, dir.path().into());
+        .with_agy(agy_program.clone(), dir.path().into());
     assert_eq!(
         writer
             .test(agy, "gemini-4-neon-low", "")
             .map_err(|e| e.kind),
         Ok(())
     );
-    assert!(ran.exists());
+    assert_eq!(calls(&agy_program).len(), 1);
 }
 
-// Unix only: its stand-in `claude` is a `#!/bin/sh` script (Phase 2 moves it to the Rust fake).
-#[cfg(unix)]
 #[test]
 fn with_summaries_off_the_writer_runs_nothing_but_a_test() {
     let dir = tempfile::tempdir().unwrap();
-    let ran = dir.path().join("ran");
-    let claude = shell(
+    let claude = fake(
         dir.path(),
         "claude",
-        &format!("touch '{}'; echo ok", ran.display()),
+        &Behaviour {
+            record: true,
+            ..prints("ok")
+        },
     );
     let (writer, heard) = watched(&claude, dir.path());
     writer.summaries_on(false);
     assert!(writer.goal(&["a prompt"]).is_err());
-    assert!(!ran.exists(), "no call is made while summaries are off");
+    assert!(
+        calls(&claude).is_empty(),
+        "no call is made while summaries are off"
+    );
     assert!(
         heard.lock().unwrap().is_empty(),
         "being off is no failure notice"
@@ -1284,9 +1336,8 @@ fn with_summaries_off_the_writer_runs_nothing_but_a_test() {
             .map_err(|e| e.kind),
         Ok(())
     );
-    assert!(ran.exists());
-    std::fs::remove_file(&ran).unwrap();
+    assert_eq!(calls(&claude).len(), 1);
     writer.summaries_on(true);
     assert_eq!(writer.goal(&["a prompt"]).unwrap().trim(), "ok");
-    assert!(ran.exists());
+    assert_eq!(calls(&claude).len(), 2);
 }

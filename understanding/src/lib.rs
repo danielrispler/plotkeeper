@@ -1388,20 +1388,19 @@ mod call_tests {
     use std::time::Duration;
 
     /// A call is read by the writer its command was built for, even when the settings switch writers in between.
-    // Unix only: its `agy` is a `#!/bin/sh` fake (Phase 2 moves it to the Rust fake).
-    #[cfg(unix)]
     #[test]
     fn a_call_is_read_by_the_writer_it_was_built_for() {
         use super::{CardWriter, ClaudeWriter};
-        use std::os::unix::fs::PermissionsExt;
+        use studio_test_support::{Behaviour, fake};
         let dir = tempfile::tempdir().unwrap();
-        let agy = dir.path().join("agy");
-        std::fs::write(
-            &agy,
-            "#!/bin/sh\necho '{\"status\":\"SUCCESS\",\"response\":\"plain words\"}'\n",
-        )
-        .unwrap();
-        std::fs::set_permissions(&agy, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let agy = fake(
+            dir.path(),
+            "agy",
+            &Behaviour {
+                stdout: r#"{"status":"SUCCESS","response":"plain words"}"#.into(),
+                ..Default::default()
+            },
+        );
         let writer = ClaudeWriter::new(dir.path().join("claude"), dir.path().into())
             .with_agy(agy, dir.path().into())
             .with_kind(WriterKind::Agy);
