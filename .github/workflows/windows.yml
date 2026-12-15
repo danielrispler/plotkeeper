@@ -43,7 +43,6 @@ jobs:
     env:
       PLOTKEEPER_E2E_CLAUDE: "1"
       PLOTKEEPER_E2E_CODEX: "1"
-      NEXTEST_NO_FAIL_FAST: "true"
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
