@@ -558,6 +558,10 @@ const holdToNeeds = () => {
   const card = document.querySelector("#dock .decision");
   const answers = [...(card?.querySelectorAll(".answer-buttons button") ?? [])].map((b) => b.textContent);
   if (!shows("dock") || answers.join("|") !== "Allow|Deny") log("snap:fail the permission is not in the dock at once: " + answers.join(", "));
+  for (const answer of card.querySelectorAll(".answer-buttons button")) {
+    const look = getComputedStyle(answer);
+    if (look.backgroundColor === "rgba(0, 0, 0, 0)" || look.color !== getComputedStyle(card.querySelector(".asked") ?? card).color) log("snap:fail " + answer.textContent + " is quiet while it needs Daniel: " + look.color + " on " + look.backgroundColor);
+  }
   log("held: Context mode, the dock asks " + answers.join(", "));`,
   } satisfies Fixture;
 };

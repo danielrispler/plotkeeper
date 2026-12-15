@@ -2167,7 +2167,8 @@ body.timeline-on .map-legend { display: none; }
 
 /* Quiet surroundings (#1167). Keep layout and focus rings while the controls' paint recedes. */
 :where(.map-head, #map-sheet, .map-panel:is([data-kind="story"], [data-kind="pr"], [data-kind="history"]), .map-brief, .map-pre-flight, .timeline-banner) {
-  & .btn:not(.primary):not(:where(.failed, .needs-you, .sheet-ci-log, .card-up)) {
+  /* What asks Daniel, in the dock and the plan view, stays as strong as it was. */
+  & .btn:not(.primary):not(:where(.failed, .needs-you, .sheet-ci-log, .card-up, .dock *, .plan-view *)) {
     &:not(:where(:hover, :focus-visible, :active, .lit, .dragging, [aria-pressed="true"], [aria-expanded="true"], [aria-current]:not([aria-current="false"]))) {
       background: none;
       border-color: transparent;
