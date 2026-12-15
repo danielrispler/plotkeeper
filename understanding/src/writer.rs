@@ -35,7 +35,7 @@ pub const AGY_LOGIN_WAIT: Duration = Duration::from_secs(60);
 
 /// The API-key refusal shared by the writers and Settings on native Windows.
 pub const NO_KEYS_ON_WINDOWS: &str =
-    "API keys can't be saved on native Windows yet; use Claude Code's writer.";
+    "API keys can't be saved on native Windows yet; use Claude Code's or Codex's writer.";
 
 const CLI_UNAVAILABLE_ON_WINDOWS: &str = "not on native Windows yet";
 
@@ -59,10 +59,11 @@ impl WriterKind {
         matches!(self, WriterKind::Anthropic | WriterKind::OpenAI)
     }
 
-    /// Why this writer cannot run on native Windows. Claude Code can run when its native executable is found.
+    /// Why this writer cannot run on native Windows. Claude Code can run when its native executable is found, and Codex
+    /// because its read-only mode stops every write there (`server/tests/e2e_codex.rs`).
     pub fn windows_refusal(self) -> Option<&'static str> {
         match self {
-            Self::Claude => None,
+            Self::Claude | Self::Codex => None,
             Self::Anthropic | Self::OpenAI => Some(NO_KEYS_ON_WINDOWS),
             _ => Some(CLI_UNAVAILABLE_ON_WINDOWS),
         }
@@ -466,16 +467,12 @@ pub fn build_command(
         }
         WriterKind::Codex => {
             // No flag turns Codex's tools off: its lockout is the read-only sandbox, without the user's config (and so
-            // without their MCP servers), in the empty folder. `--json` prints events, which hold the reply and usage.
-            command.args([
-                "exec",
-                "--skip-git-repo-check",
-                "-s",
-                "read-only",
-                "--ephemeral",
-                "--ignore-user-config",
-                "--json",
-            ]);
+            // without their MCP servers) or their rules, as a command they allow runs outside the sandbox, in the empty
+            // folder. `--json` prints events, which hold the reply and usage.
+            command
+                .args(["exec", "--skip-git-repo-check", "-s", "read-only"])
+                .args(["--ephemeral", "--ignore-user-config", "--ignore-rules"])
+                .arg("--json");
             if let Some(model) = &request.model {
                 command.args(["--model", kind.model(model)]);
             }

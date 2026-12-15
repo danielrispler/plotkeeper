@@ -332,7 +332,7 @@ fn the_behaviour_lines_request_groups_paths_by_part_with_the_maps_placement() {
 }
 
 #[test]
-fn native_windows_lists_only_claude_exe_and_explains_refusals() {
+fn native_windows_lists_claude_exe_and_codex_and_explains_refusals() {
     use studio_understanding::WriterKind::{
         Agy, Anthropic, Claude, Codex, Copilot, Cursor, OpenAI,
     };
@@ -344,7 +344,7 @@ fn native_windows_lists_only_claude_exe_and_explains_refusals() {
             &[
                 "claude.cmd",
                 "agy.exe",
-                "codex.exe",
+                "codex.cmd",
                 "copilot.exe",
                 "agent.exe",
             ][..],
@@ -386,18 +386,22 @@ fn native_windows_lists_only_claude_exe_and_explains_refusals() {
                 (!claude_found).then_some("Install Claude Code's native build (claude.exe)."),
             ),
             (Agy, false, Some("not on native Windows yet")),
-            (Codex, false, Some("not on native Windows yet")),
+            (Codex, true, None),
             (Copilot, false, Some("not on native Windows yet")),
             (Cursor, false, Some("not on native Windows yet")),
             (
                 Anthropic,
                 false,
-                Some("API keys can't be saved on native Windows yet; use Claude Code's writer."),
+                Some(
+                    "API keys can't be saved on native Windows yet; use Claude Code's or Codex's writer.",
+                ),
             ),
             (
                 OpenAI,
                 false,
-                Some("API keys can't be saved on native Windows yet; use Claude Code's writer."),
+                Some(
+                    "API keys can't be saved on native Windows yet; use Claude Code's or Codex's writer.",
+                ),
             ),
         ] {
             let writer = writers.iter().find(|writer| writer.kind == kind).unwrap();
@@ -408,4 +412,43 @@ fn native_windows_lists_only_claude_exe_and_explains_refusals() {
             );
         }
     }
+}
+
+/// The way a start on native Windows with no `claude.exe` goes: Codex is found on the PATH, and its Test passes and saves
+/// the choice, while every writer not ported yet still says so.
+// Windows only: elsewhere a login shell finds the programs, and no writer is refused.
+#[cfg(windows)]
+#[test]
+fn with_no_claude_exe_codexs_test_passes_and_saves_the_choice() {
+    isolated_home::set();
+    let dir = tempfile::tempdir().unwrap();
+    let reply = r#"{"type":"item.completed","item":{"type":"agent_message","text":"ok"}}"#;
+    for name in ["codex", "agy", "copilot", "agent"] {
+        let behaviour = Behaviour {
+            stdout: reply.into(),
+            ..Default::default()
+        };
+        fake(dir.path(), name, &behaviour);
+    }
+    // SAFETY: nextest runs each test in its own process, and this one has started no thread yet.
+    unsafe { std::env::set_var("PATH", dir.path()) };
+    let log = dir.path().join("events.jsonl");
+    let (app, _) = app_with(&log, Arc::new(ClaudeWriter::beside(&log).unwrap()));
+    let test = |writer: &str| {
+        let args =
+            json!({ "writer": writer, "model": "gpt-6-luna", "effort": "low", "expected": null });
+        studio_server::api::call(&app, &NoPage, "test_writer", args).unwrap()
+    };
+
+    let lines = ["agy", "copilot", "cursor"].map(|writer| test(writer)["line"].clone());
+    assert_eq!(lines, ["not on native Windows yet"; 3]);
+    let passed = test("codex");
+    assert_eq!(passed["outcome"], "passed", "{passed}");
+    let settings = studio_server::settings::paths().unwrap()[0].clone();
+    let saved: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(settings).unwrap()).unwrap();
+    assert_eq!(
+        saved["summaries"],
+        json!({ "writer": "codex", "model": "gpt-6-luna", "effort": "low" })
+    );
 }

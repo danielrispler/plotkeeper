@@ -1,0 +1,6 @@
+# The Windows job's log shows which Windows sandbox Codex chose and what it answered each write (`server/tests/e2e_codex.rs`),
+# which nextest hides for a test that passes.
+[[profile.default.overrides]]
+platform = 'cfg(windows)'
+filter = 'test(=the_codex_writer_refuses_every_write_a_model_asks_for)'
+success-output = "final"

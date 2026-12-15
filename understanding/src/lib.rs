@@ -737,18 +737,18 @@ impl ClaudeWriter {
         std::fs::create_dir_all(&copilot_folder)?;
         std::fs::create_dir_all(&cursor_folder)?;
         let shell = std::env::var_os("SHELL").unwrap_or_else(|| "/bin/sh".into());
-        let mut writer = Self::new(find_claude(shell.as_ref()), folder);
+        let codex = find_program(shell.as_ref(), WriterKind::Codex.program());
+        let mut writer =
+            Self::new(find_claude(shell.as_ref()), folder).with_codex(codex, codex_folder);
         if cfg!(windows) {
             writer.native_windows = true;
             return Ok(writer);
         }
         let agy = find_program(shell.as_ref(), WriterKind::Agy.program());
-        let codex = find_program(shell.as_ref(), WriterKind::Codex.program());
         let copilot = find_program(shell.as_ref(), WriterKind::Copilot.program());
         let cursor = find_program(shell.as_ref(), WriterKind::Cursor.program());
         Ok(writer
             .with_agy(agy, agy_folder)
-            .with_codex(codex, codex_folder)
             .with_copilot(copilot, copilot_folder)
             .with_cursor(cursor, cursor_folder))
     }
@@ -979,9 +979,10 @@ impl ClaudeWriter {
         if !self.native_windows {
             return Ok(());
         }
+        let no_claude = kind == WriterKind::Claude && !self.claude_found();
         let reason = kind
             .windows_refusal()
-            .or_else(|| (!self.claude_found()).then_some(writer::NATIVE_CLAUDE_NEEDED));
+            .or_else(|| no_claude.then_some(writer::NATIVE_CLAUDE_NEEDED));
         if let Some(reason) = reason {
             let error = WriterError::new(FailureKind::NotInstalled, kind, reason);
             if tell {
@@ -1417,6 +1418,7 @@ mod call_tests {
     #[test]
     fn native_windows_refuses_unavailable_writer_calls() {
         use super::{CardWriter, ClaudeWriter, FailureKind};
+        use studio_test_support::{Behaviour, fake};
         let dir = tempfile::tempdir().unwrap();
         let mut writer = ClaudeWriter::new("claude".into(), dir.path().into());
         writer.native_windows = true;
@@ -1427,22 +1429,30 @@ mod call_tests {
                 "Install Claude Code's native build (claude.exe).",
             ),
             (WriterKind::Agy, "not on native Windows yet"),
-            (WriterKind::Codex, "not on native Windows yet"),
             (WriterKind::Copilot, "not on native Windows yet"),
             (WriterKind::Cursor, "not on native Windows yet"),
             (
                 WriterKind::Anthropic,
-                "API keys can't be saved on native Windows yet; use Claude Code's writer.",
+                "API keys can't be saved on native Windows yet; use Claude Code's or Codex's writer.",
             ),
             (
                 WriterKind::OpenAI,
-                "API keys can't be saved on native Windows yet; use Claude Code's writer.",
+                "API keys can't be saved on native Windows yet; use Claude Code's or Codex's writer.",
             ),
         ] {
             let error = writer.test(kind, "", "").unwrap_err();
             assert_eq!(error.kind, FailureKind::NotInstalled, "{kind:?}");
             assert_eq!(error.reason(), reason, "{kind:?}");
         }
+        // Codex needs no `claude.exe`.
+        let codex = Behaviour {
+            stdout: r#"{"type":"item.completed","item":{"type":"agent_message","text":"ok"}}"#
+                .into(),
+            ..Default::default()
+        };
+        let codex = fake(dir.path(), "codex", &codex);
+        let writer = writer.with_codex(codex, dir.path().into());
+        assert_eq!(writer.test(WriterKind::Codex, "", ""), Ok(()));
     }
 
     /// The risk judge's 15 seconds are too short for a logged-out `agy`, which waits a minute before it says so.

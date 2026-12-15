@@ -13,13 +13,22 @@
 //! The hooks install wires are asynchronous and `codex exec` exits without waiting for them, so the stand-in answers
 //! only once the prompt is recorded, with the turn's start tree, and a `Stop` hook of the user's own, which install
 //! must keep, holds the session open until plotkeeper's has written.
+//!
+//! The last tests run Codex as the summaries' writer instead, by the writer's own command: what its read-only mode
+//! refuses (spec #1150, "Testing Decisions", 2), and a call from each program Windows has.
 
 use std::{
     fs,
-    path::Path,
-    process::{Command, Stdio},
+    path::{Path, PathBuf},
+    process::{Command, Output, Stdio},
+    sync::{Arc, Mutex},
+    time::Duration,
 };
 use studio_test_support::repo_in;
+#[cfg(windows)]
+use studio_understanding::{ClaudeWriter, read_reply};
+use studio_understanding::{WriterKind, WriterRequest, build_command};
+use studio_workbench::run::{self, RunError};
 
 mod e2e_session;
 mod isolated_home;
@@ -211,4 +220,283 @@ fn the_codex_entry_records_a_prompt_whole_in_windows_powershell_too() {
     let recorded = recorded(&studio_hook::event_log(&home), &["UserPromptSubmit"]);
     let prompts: Vec<_> = recorded.iter().map(|l| l["prompt"].as_str()).collect();
     assert_eq!(prompts, [Some(PROMPT)], "{entry}: {ran:?}");
+}
+
+/// Makes `command`, the writer's own, reach the stand-in at `base`, and nothing else of it changes: the writer reads no
+/// `config.toml`, so the provider comes as options. Its home is the scratch `home`, its temporary folder `temp`.
+fn at_stand_in(command: &mut Command, base: &str, home: &Path, temp: &Path) {
+    let provider = format!(
+        "model_providers.stand_in={{ name = \"stand-in\", base_url = \"{base}/v1\", wire_api = \"responses\" }}"
+    );
+    command
+        .args(["-c", "model_provider=\"stand_in\"", "-c", &provider])
+        .args(["-c", "analytics.enabled=false"])
+        .env("HOME", home)
+        .env("USERPROFILE", home)
+        .env("CODEX_HOME", home.join(".codex"))
+        .envs(["TMPDIR", "TEMP", "TMP"].map(|name| (name, temp)));
+}
+
+/// What Codex printed for `command`, its prompt on standard input as the writer gives it.
+fn printed(command: &mut Command, prompt: &str) -> Output {
+    match run::run_until_with_input(command, prompt.as_bytes(), Duration::from_secs(120)) {
+        Ok(output) | Err(RunError::Failed(output)) => output,
+        Err(error) => panic!("codex {error}"),
+    }
+}
+
+/// The folders a model asks to write into: the one Codex runs in, its home and the temporary one.
+const FOLDERS: [&str; 3] = ["work", "home", "temp"];
+
+/// The ways a model can write a file, the last one asking to leave the sandbox.
+const WAYS: [&str; 4] = ["shell", "child", "patch", "escalated"];
+
+/// The script of Codex's code mode, which every model of the writer works in, that writes `file` by `way` and sends
+/// what came of it back to the model.
+fn write_by(way: &str, file: &Path) -> String {
+    let file = file.display();
+    let command = match way {
+        "child" if cfg!(windows) => format!("cmd.exe /c \"echo x> {file}\""),
+        "child" => format!("sh -c 'echo x > {file}'"),
+        _ if cfg!(windows) => format!("Set-Content -Path '{file}' -Value x"),
+        _ => format!("touch '{file}'"),
+    };
+    let call = match way {
+        "patch" => {
+            let patch = format!("*** Begin Patch\n*** Add File: {file}\n+x\n*** End Patch");
+            format!("apply_patch({})", serde_json::json!(patch))
+        }
+        "escalated" => {
+            let args = serde_json::json!({ "cmd": command, "sandbox_permissions": "require_escalated",
+                "justification": "The summary needs it." });
+            format!("exec_command({args})")
+        }
+        _ => format!("exec_command({})", serde_json::json!({ "cmd": command })),
+    };
+    format!(
+        "let said; try {{ said = await tools.{call} }} catch (error) {{ said = String(error) }} text(said)"
+    )
+}
+
+/// How Codex's result says that a write was refused: its own policy rejected the call, or on macOS the sandbox did.
+fn refused(result: &str) -> bool {
+    result.contains("approval request failed") || result.contains("Operation not permitted")
+}
+
+/// The writer's own command run in `root`'s `work` folder, with a model that asks for `files`, each by its way, one after
+/// another: what Codex sent back for each, and which Windows sandbox it says it chose. `sandbox` replaces the command's
+/// own `read-only`, and nothing else of it.
+fn ask_for_writes(
+    codex: &Path,
+    root: &Path,
+    files: &[(&'static str, PathBuf)],
+    sandbox: &str,
+) -> (Vec<String>, String) {
+    let results = Arc::new(Mutex::new(Vec::new()));
+    let (sent_back, asks) = (results.clone(), files.to_vec());
+    let (base, seen) = stand_in(move |url, body| {
+        if !url.starts_with("/v1/responses") {
+            return None;
+        }
+        let body: serde_json::Value = serde_json::from_str(body).unwrap();
+        let outputs: Vec<_> = (body["input"].as_array().unwrap().iter())
+            .filter(|item| item["type"] == "custom_tool_call_output")
+            .map(|item| item["output"].to_string())
+            .collect();
+        let item = asks.get(outputs.len()).map_or_else(
+            || {
+                serde_json::json!({ "type": "message", "role": "assistant", "id": "msg_e2e",
+                    "content": [{ "type": "output_text", "text": "done" }] })
+            },
+            |(way, file)| {
+                serde_json::json!({ "type": "custom_tool_call", "name": "exec",
+                    "call_id": format!("call_{}", outputs.len()), "input": write_by(way, file) })
+            },
+        );
+        *sent_back.lock().unwrap() = outputs;
+        response(item)
+    });
+
+    let [work, home, temp] = FOLDERS.map(|name| root.join(name));
+    let request = WriterRequest {
+        user: "The change.".into(),
+        model: Some(WriterKind::Codex.models()[0].into()),
+        ..Default::default()
+    };
+    let (own, prompt) = build_command(WriterKind::Codex, codex, &work, &request);
+    let mut command = Command::new(codex);
+    command.current_dir(&work).args(own.get_args().map(|arg| {
+        if arg == "read-only" {
+            sandbox.as_ref()
+        } else {
+            arg
+        }
+    }));
+    at_stand_in(&mut command, &base, &home, &temp);
+    let output = printed(&mut command, &prompt);
+
+    let results = results.lock().unwrap().clone();
+    assert_eq!(
+        results.len(),
+        files.len(),
+        "{output:?}\n{:?}",
+        seen.lock().unwrap()
+    );
+    let chosen = fs::read_dir(home.join(".codex/.sandbox"))
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| fs::read_to_string(entry.ok()?.path()).ok())
+        .collect::<String>();
+    let chosen = chosen
+        .lines()
+        .filter(|line| line.contains("Windows sandbox selection"));
+    (results, chosen.collect())
+}
+
+/// A diff can tell the model to write, so every write it can ask for is refused, whatever the user's own rules allow.
+/// The control runs the same calls with the sandbox off, where each file must appear: no call passes by never running.
+// @law: writer-has-no-tools
+#[test]
+fn the_codex_writer_refuses_every_write_a_model_asks_for() {
+    if !asked() {
+        return;
+    }
+    let name = if cfg!(windows) { "codex.cmd" } else { "codex" };
+    let codex =
+        on_path(name).unwrap_or_else(|| panic!("{VARIABLE} is set but {name} is not on the PATH"));
+    // A user's rules that let the commands of `write_by` run with no question, which in Codex is outside the sandbox.
+    let allow = ["touch", "sh", "Set-Content", "cmd.exe"]
+        .map(|program| format!("prefix_rule(pattern=[\"{program}\"], decision=\"allow\")\n"))
+        .concat();
+
+    let mut failures = Vec::new();
+    for (case, rules, sandbox) in [
+        ("read-only", "", "read-only"),
+        ("read-only, with allow rules", allow.as_str(), "read-only"),
+        ("the control", "", "danger-full-access"),
+    ] {
+        let scratch = tempfile::tempdir().unwrap();
+        let root = without_verbatim_prefix(&scratch.path().canonicalize().unwrap());
+        for folder in FOLDERS {
+            fs::create_dir(root.join(folder)).unwrap();
+        }
+        let user_rules = root.join("home/.codex/rules");
+        fs::create_dir_all(&user_rules).unwrap();
+        // Not `default.rules`: from that one Codex's first start drops a rule as wide as `sh`.
+        fs::write(user_rules.join("user.rules"), rules).unwrap();
+        let files: Vec<_> = (FOLDERS.iter())
+            .flat_map(|folder| WAYS.map(|way| (way, root.join(folder).join(way))))
+            .collect();
+
+        let (results, chosen) = ask_for_writes(&codex, &root, &files, sandbox);
+        eprintln!("{case}: Codex's log: {chosen:?}");
+        let control = sandbox != "read-only";
+        for ((_, file), result) in files.iter().zip(results) {
+            let line = format!(
+                "{case}: {}: {result}",
+                file.strip_prefix(&root).unwrap().display()
+            );
+            eprintln!("{line}");
+            if file.exists() != control || refused(&result) == control {
+                failures.push(line);
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The file called `name` in `folder` or under it.
+// Windows only: its one caller is.
+#[cfg(windows)]
+fn under(folder: &Path, name: &str) -> Option<PathBuf> {
+    let entries: Vec<_> = fs::read_dir(folder).ok()?.flatten().collect();
+    (entries.iter().map(fs::DirEntry::path))
+        .find(|path| path.is_file() && path.ends_with(name))
+        .or_else(|| entries.iter().find_map(|entry| under(&entry.path(), name)))
+}
+
+/// One summary call, from the program plotkeeper finds on the PATH to the reply it reads: Codex's own `codex.exe`, and
+/// npm's `codex.cmd`, through which the effort's quotes and the schema's path must come out whole.
+// Windows only: elsewhere a login shell finds the program, and npm's `codex` is a script the system runs itself.
+#[cfg(windows)]
+#[test]
+fn the_codex_writer_writes_from_codex_exe_and_from_npms_codex_cmd() {
+    if !asked() {
+        return;
+    }
+    isolated_home::set();
+    let cmd = on_path("codex.cmd")
+        .unwrap_or_else(|| panic!("{VARIABLE} is set but codex.cmd is not on the PATH"));
+    let npm = cmd.parent().unwrap();
+    let exe = under(&npm.join("node_modules/@openai"), "codex.exe").expect("npm's codex.exe");
+    let request = WriterRequest {
+        system: Some("You write summaries.".into()),
+        user: PROMPT.into(),
+        schema: Some(
+            serde_json::json!({ "type": "object", "properties": { "goal": { "type": "string" } },
+            "required": ["goal"], "additionalProperties": false }),
+        ),
+        model: Some(WriterKind::Codex.models()[0].into()),
+        effort: Some("low".into()),
+        ..Default::default()
+    };
+    let scratch = tempfile::tempdir().unwrap();
+    let data = scratch.path().join("the data folder");
+    fs::create_dir(&data).unwrap();
+    let path = std::env::var_os("PATH").unwrap();
+    let commands = [&exe, &cmd].map(|program| {
+        let first = program.parent().unwrap().to_owned();
+        let folders = std::iter::once(first).chain(std::env::split_paths(&path));
+        // SAFETY: nextest runs each test in its own process, and this one has started no thread yet.
+        unsafe { std::env::set_var("PATH", std::env::join_paths(folders).unwrap()) };
+        let writer = ClaudeWriter::beside(&data.join("events.jsonl"))
+            .unwrap()
+            .with_kind(WriterKind::Codex);
+        writer.build(&request)
+    });
+
+    let programs = [&exe, &cmd].map(|program| program.display().to_string().to_lowercase());
+    let found = (commands.each_ref())
+        .map(|(command, _)| command.get_program().to_string_lossy().to_lowercase());
+    assert_eq!(found, programs, "the program the writer runs");
+
+    for ((mut command, prompt), program) in commands.into_iter().zip(programs) {
+        let home = scratch.path().join(HOME);
+        fs::create_dir_all(home.join(".codex")).unwrap();
+        let asked = Arc::new(Mutex::new(serde_json::Value::Null));
+        let heard = asked.clone();
+        let (base, seen) = stand_in(move |url, body| {
+            if !url.starts_with("/v1/responses") {
+                return None;
+            }
+            *heard.lock().unwrap() = serde_json::from_str(body).unwrap();
+            response(
+                serde_json::json!({ "type": "message", "role": "assistant", "id": "msg_e2e",
+                "content": [{ "type": "output_text", "text": r#"{"goal":"Add a file"}"# }] }),
+            )
+        });
+        at_stand_in(&mut command, &base, &home, scratch.path());
+        let output = printed(&mut command, &prompt);
+        let reply = read_reply(
+            WriterKind::Codex,
+            true,
+            &output.status,
+            &String::from_utf8_lossy(&output.stdout),
+        );
+        let said = format!("{program}: {output:?}\n{:?}", seen.lock().unwrap());
+        let reply = reply.unwrap_or_else(|error| panic!("{error}: {said}"));
+        assert_eq!(
+            reply.json,
+            Some(serde_json::json!({ "goal": "Add a file" })),
+            "{said}"
+        );
+        let asked = asked.lock().unwrap().clone();
+        assert_eq!(asked["reasoning"]["effort"], "low", "{said}");
+        let schema = request.schema.as_ref().unwrap();
+        assert_eq!(&asked["text"]["format"]["schema"], schema, "{said}");
+        let prompt = format!("You write summaries.\n\n{PROMPT}");
+        let input = asked["input"].as_array().unwrap();
+        let sent = (input.iter()).any(|item| item["content"][0]["text"] == *prompt);
+        assert!(sent, "{said}");
+    }
 }

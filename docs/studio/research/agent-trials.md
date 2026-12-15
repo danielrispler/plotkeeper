@@ -100,6 +100,15 @@ cd <repo> && TRIAL_RAW=raw.jsonl PLOTKEEPER_INTERNAL=1 agy -p "<prompt>" </dev/n
 - **The hook's shell** is PowerShell 7 when Codex finds one, as on the runners, else Windows PowerShell 5.1, so a second test runs the entry in 5.1 itself, as Codex builds the command.
 - The prompt goes on standard input (`codex exec -`), so no quoting of `codex.cmd`'s arguments touches it.
 
+### The writer's command (#1159)
+
+The writer passes `--ignore-user-config`, so its `config.toml` is never read; the same file runs it with the stand-in given as options after the writer's own arguments (`-c model_provider=...`, `-c 'model_providers.stand_in={ ... }'`). This part passes no hook-trust bypass, and auto mode ran it on macOS: `PLOTKEEPER_E2E_CODEX=1 cargo nextest run -p studio-server --test e2e_codex refuses_every`, outside Claude Code's Bash sandbox, as Codex starts a sandbox of its own.
+
+- **Every model of the writer is `code_mode_only`**: the request has no `tools` field, and the model calls one custom tool, `exec`, whose `input` is JavaScript. `tools.exec_command({cmd})` and `tools.apply_patch("...")` run inside it, a refused call throws, and `text(...)` sends a result back.
+- **An allow rule opens the sandbox.** Without `--ignore-rules`, a user's `prefix_rule(pattern=["touch"], decision="allow")` let `touch` write into the home from `-s read-only`, on macOS and on both Windows runners. It was not run on Linux, where the same code decides (`core/src/exec_policy.rs`, `bypass_sandbox`).
+- **Codex edits `rules/default.rules` once.** The first start with a new `CODEX_HOME` drops wide allow rules, such as `["sh"]` or `["cmd.exe"]`, from that file (`execpolicy/src/sandbox_migration.rs`), so a test's rules go in another `.rules` file.
+- **Windows sandbox**: `CODEX_HOME/.sandbox/sandbox.<date>.log` says `Windows sandbox selection: disabled` on both runners, and each call comes back as `approval request failed`: Codex's policy wants an approval, which `codex exec` always rejects. On macOS a command starts and fails with `Operation not permitted`.
+
 ## The summaries writer over a dataset (#973)
 
 A by-hand run of a writer prompt, such as #973's rounds over #931's 44 turns, runs plotkeeper's own request and code checks, not a copy of the prompt in a script:
