@@ -116,6 +116,7 @@ fn a_refusal_names_the_copy_and_os_error_in_the_terminal_and_on_the_page() {
     #[cfg(windows)]
     {
         fs::write(&answer, b"not a program").unwrap();
-        assert_refusal(193);
+        // ERROR_EXE_MACHINE_TYPE_MISMATCH, as the x64 and arm64 runners answered for a text file.
+        assert_refusal(216);
     }
 }
