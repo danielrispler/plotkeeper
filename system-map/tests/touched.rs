@@ -123,6 +123,10 @@ mod binary {
 
     fn run(root: &str, args: &[&str], stdin: Option<&str>) -> Output {
         let mut child = Command::new(env!("CARGO_BIN_EXE_system-map"))
+            .env_remove("GITHUB_ACTIONS")
+            .env_remove("GITHUB_EVENT_NAME")
+            .env_remove("GITHUB_BASE_REF")
+            .env_remove("GITHUB_STEP_SUMMARY")
             .arg("touched")
             .args(args)
             .args(["--root", root])

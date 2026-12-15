@@ -106,9 +106,9 @@ pub fn imports(root: &Path) -> Result<Imports, Vec<String>> {
     let map = crate::load_checked(root)?;
     let files = crate::tracked_files(root).map_err(|problem| vec![problem])?;
     // Unowned files are `check`'s to report; here they only fall out of the counts.
-    let (parts, _, _) = crate::ownership(&map, &files);
+    let (parts, _, _) = crate::ownership(&map, &files, &Default::default());
     let names = map.extractors.as_deref().unwrap_or_default();
-    let repo = crate::repo(root, &map, &files);
+    let repo = crate::repo(root, &map, &files, &Default::default());
     let found = crate::extract::run(crate::extract::registry::EXTRACTORS, names, &repo);
     Ok(Imports {
         unsure: crate::edges::owned_unsure(found.unsure, &parts),

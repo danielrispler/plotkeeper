@@ -137,6 +137,10 @@ fn a_crate_roots_mod_lines_are_left_out_but_its_paths_count() {
 fn run(root: &str, args: &[&str]) -> Output {
     git_repo(root);
     Command::new(env!("CARGO_BIN_EXE_system-map"))
+        .env_remove("GITHUB_ACTIONS")
+        .env_remove("GITHUB_EVENT_NAME")
+        .env_remove("GITHUB_BASE_REF")
+        .env_remove("GITHUB_STEP_SUMMARY")
         .arg("imports")
         .args(args)
         .args(["--root", root])
