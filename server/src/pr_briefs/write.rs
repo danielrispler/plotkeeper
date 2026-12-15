@@ -128,7 +128,13 @@ fn write_now(
     mut log: impl FnMut(String),
 ) -> Result<Wrote, String> {
     let written = source().and_then(|source| {
-        if fogs_nothing(&source)? {
+        let has_loosenings = !source.loosenings.is_empty();
+        let short = if has_loosenings {
+            with.writer.is_none()
+        } else {
+            fogs_nothing(&source)?
+        };
+        if short {
             return Ok(store_short(with, &source)?
                 .map_or(Wrote::Quiet, |brief| Wrote::Brief(Box::new(brief))));
         }

@@ -49,6 +49,14 @@ test("Ratify's head holds its lines in one slot, and is absent with none (#641)"
   const head = /** @type {any} */ (ratifyHead([one, two]));
   assert.equal(head.className, "ratify-head");
   assert.deepEqual(elements(head), [one, two], "more than one line, in order");
+  const owned = { problem: "law core-order has no tagged test", owners: [{ kind: "law", id: "core-order" }] };
+  const map = { problem: "stray/a.ts is tracked but no part owns it", owners: [] };
+  assert.equal(ratifyHead([], [owned]), null, "owned loosenings belong to rows");
+  const withLoosening = /** @type {any} */ (ratifyHead([one], [owned, map]));
+  const [first, line] = elements(withLoosening);
+  assert.equal(first, one);
+  assert.equal(line?.text, "The map change made the check pass: stray/a.ts is tracked but no part owns it");
+
 });
 
 test("the head's map check opens to its problems, stays open when the step is drawn again, and is absent when the check passes (#641)", () => {

@@ -499,11 +499,30 @@ export const mapBriefMapCheck = (alone: boolean): Fixture => {
 // reviewer's why and cites and the copy icon, and Accept stays. `running`: the review runs with nothing to ratify, so its line alone brings
 // the step, titled "The map at this head".
 const reviewWhy = "Two queues run: the brief writer's and the background runs'.";
+const reviewLoosening = 'law "brief-check" has backing "check" but no @law: brief-check tag';
+const reviewMapLoosening = "stray.ts is tracked but no part owns it";
+function reviewBrief(flag: boolean): BriefView {
+  const view = briefOf(storySteps());
+  if (flag) view.brief.loosenings = [
+    { problem: reviewLoosening, owners: [{ kind: "law", id: "brief-check" }] },
+    { problem: reviewMapLoosening, owners: [] },
+  ];
+  return view;
+}
 export const mapBriefReview = (at: "flag" | "running"): Fixture => ({
-  ...mapBrief(briefOf(storySteps()), 4, at === "flag" ? `
+  ...mapBrief(reviewBrief(at === "flag"), 4, at === "flag" ? `
       const head = document.querySelector("#map-brief .ratify-head .ratify-review");
       if (head?.textContent !== "Map text review: 2 checked, 1 flagged") log("snap:fail the review's line says " + head?.textContent);
-      if (document.querySelectorAll("#map-brief .ratify-row .brief-why-mark").length !== 1) log("snap:fail only the flagged row carries the mark");
+      const marks = [...document.querySelectorAll("#map-brief .ratify-row .brief-why-mark")];
+      const loosened = document.querySelector("#map-brief .ratify-row[data-id=brief-check]");
+      const markForLoosening = loosened?.querySelector(".brief-why-mark");
+      if (marks.length !== 2 || markForLoosening?.textContent !== "made the check pass") log("snap:fail the loosening mark is missing");
+      const problem = document.getElementById(markForLoosening?.getAttribute("aria-describedby"));
+      if (problem?.textContent !== ${JSON.stringify(reviewLoosening)}) log("snap:fail the loosening mark lacks its problem");
+      markForLoosening?.click();
+      if (!problem?.matches(":popover-open")) log("snap:fail activating the loosening mark did not open its problems");
+      problem?.hidePopover();
+      if (document.querySelector("#map-brief .ratify-loosening")?.textContent !== ${JSON.stringify(`The map change made the check pass: ${reviewMapLoosening}`)}) log("snap:fail Ratify omits the map-level loosening");
       const row = document.querySelector("#map-brief .ratify-row[data-id=window-quiet]");
       if (row?.querySelector(".ratify-accept")?.disabled !== false) log("snap:fail Accept is not enabled on the flagged row");
       const mark = row?.querySelector(".brief-why-mark");
@@ -522,7 +541,7 @@ export const mapBriefReview = (at: "flag" | "running"): Fixture => ({
       const title = document.querySelector("#map-brief .brief-title")?.textContent;
       if (title !== "The map at this head") log("snap:fail the step's title: " + title);
       log("review running ok");`, false, 100),
-  pr_ratify: at === "flag" ? ratifyRows : [],
+  pr_ratify: at === "flag" ? [...ratifyRows, { pr: 334, kind: "law", id: "brief-check", text: "A brief's checks have tagged tests.", change: "changed", status: "not-yet", detail: null }] : [],
   pr_map_review: at === "flag"
     ? { head: "cafe", state: "done", checked: 2, flagged: 1, line: null, left_out: 0, still_true: [], changed: true, items: [
       { id: "law:window-quiet/text", verdict: "contradicted", why: reviewWhy, summary: null, cites: ["server/src/runner.rs:83", "server/src/pr_briefs/queue.rs:12"], flagged: true },

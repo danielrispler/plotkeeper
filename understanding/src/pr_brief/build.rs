@@ -24,12 +24,14 @@ pub fn build_facts(source: &PrSource) -> Result<Facts, String> {
     } else {
         source.map_note.clone().unwrap_or_else(|| "none".into())
     };
+    let loosened = source.loosened_parts(&mj);
     let pr = Pr {
         source,
         mj: &mj,
         files: &files,
         touched: &touched,
         map_diff: &map_diff,
+        loosened: &loosened,
     };
     let plan = pr.plan();
     let tagged = pr.tagged();
@@ -158,6 +160,7 @@ struct Pr<'a> {
     files: &'a [FileDiff],
     touched: &'a system_map::Touched,
     map_diff: &'a str,
+    loosened: &'a BTreeSet<String>,
 }
 
 impl Pr<'_> {
@@ -219,10 +222,15 @@ impl Pr<'_> {
                 .filter(|f| kind(f) == "core")
                 .map(|f| self.size(f))
                 .sum();
-            if tier == "core" || (tier == "interface" && named) {
+            if self.loosened.contains(&p.id) || tier == "core" || (tier == "interface" && named) {
                 fogging.push((p.id.clone(), logic));
             } else {
                 quiet.push(p.id.clone());
+            }
+        }
+        for id in self.loosened {
+            if !fogging.iter().any(|(part, _)| part == id) {
+                fogging.push((id.clone(), 0));
             }
         }
         fogging.sort_by_key(|a| std::cmp::Reverse(a.1));
@@ -409,6 +417,28 @@ impl Pr<'_> {
             ("PR".into(), pr_text(meta)),
             ("SPEC".into(), spec_text(meta, spec_same_day)),
         ];
+        if !source.loosenings.is_empty() {
+            let mut lines = source
+                .loosenings
+                .iter()
+                .map(|l| {
+                    let owner = if l.owners.is_empty() {
+                        "map".into()
+                    } else {
+                        l.owners
+                            .iter()
+                            .map(|owner| format!("{} {}", owner.kind, owner.id))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    };
+                    format!("- {owner}: {}", l.problem)
+                })
+                .collect::<Vec<_>>();
+            lines.push(
+                "Tell how the map changes made these problems stop failing the check.".into(),
+            );
+            sections.push(("LOOSENINGS".into(), lines.join("\n")));
+        }
         if let Some(from) = &source.since {
             sections.push((
                 "SINCE YOU READ".into(),
@@ -511,7 +541,8 @@ impl Pr<'_> {
         spec_same_day: bool,
     ) -> CheckContext {
         let (mj, source) = (self.mj, self.source);
-        let all_parts = ids(mj, "parts");
+        let mut all_parts = ids(mj, "parts");
+        all_parts.extend(self.loosened.iter().cloned());
         let mut flow_keys = BTreeMap::new();
         for flow in mj["flows"].as_array().into_iter().flatten() {
             let id = flow["id"].as_str().unwrap_or("");

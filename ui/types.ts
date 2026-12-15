@@ -771,9 +771,12 @@ type BriefShape = { chapters: boolean; required: string[]; also: string[]; overv
 // `partial_facts` (#477, #491): what the brief was written without, absent when nothing was missing or in a brief from before it.
 // `link_evidence` (#499): the import sites behind each link the PR adds, read from its head; Ratify reads it through `pr_ratify`.
 // `map_problems` (#641): the map check's problems at its head, which Ratify's head lists; absent when the check passed.
+// A problem the PR's map change clears, and the Ratify items that clear it: none for a map-level change.
+export type Loosening = { problem: string; owners: { kind: string; id: string }[] };
 type StoredBrief = {
   version: number; pr: number; head: string; written_at: number; stale: boolean; model: string; shape?: BriefShape; brief: PrBrief; guard?: Guard | null;
   partial_facts?: PartialFacts; link_evidence?: { link: string; sites: ImportSite[] }[]; map_problems?: string[];
+  loosenings?: Loosening[];
   // A short brief (#644): one step made by code, "The map in this PR", then Ratify.
   short?: boolean;
 };

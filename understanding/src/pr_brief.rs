@@ -171,6 +171,7 @@ pub fn write_pr_brief(
         },
         link_evidence: source.link_evidence.clone(),
         map_problems: source.map_problems.clone(),
+        loosenings: source.loosenings.clone(),
         short: false,
     };
     match &source.since {

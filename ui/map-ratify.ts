@@ -3,13 +3,13 @@
 // too, then copies a prompt that quotes the item to the clipboard for him to paste into his agent (port decision Q2); when the clipboard
 // refuses, the prompt shows in a small box with a Copy button.
 
-import { failure, hint, invoke, pressable, promptBox, sayAction, text } from "./dom.js";
+import { failure, hint, hintOf, invoke, pressable, promptBox, sayAction, text } from "./dom.js";
 import { currentMap } from "./map.js";
 import { openDrawer } from "./map-drawer.js";
-import { copyOverturn, decideWith, detailLines, evidenceLine, mapCheckLine, noteFor, overturnPrompt, overturnReport, reviewLine, siteDrawer, sitesDrawer, type Overturned } from "./ratify.js";
+import { copyOverturn, decideWith, detailLines, evidenceLine, mapCheckLine, mapLooseningLine, noteFor, overturnPrompt, overturnReport, reviewLine, rowLoosenings, siteDrawer, sitesDrawer, type Overturned } from "./ratify.js";
 import { estimateLine, spentLine } from "./run-cost.js";
 import { logStop } from "./stop-rules.js";
-import type { ImportSite, LinkSites, MapReview, RatifyRow } from "./types.js";
+import type { ImportSite, LinkSites, Loosening, MapReview, RatifyRow } from "./types.js";
 
 // `flags`: what the Map text review flagged on it (`reviewFlags`, #645), which an overturn quotes; `item`: a Still true? row's review item
 // id (#698).
@@ -137,13 +137,37 @@ export function ratifyActions(project: string, item: Ratifiable, done: (state: "
 
 /**
  * Ratify's head (#641): the lines above the step's items that say how the PR's head stands, the map check's and, later, the Map text
- * review's (spec #634), in the order given. Null with none.
+ * review's (spec #634), in the order given, then any map-level loosenings. Null with none.
  */
-export function ratifyHead(lines: HTMLElement[]): HTMLElement | null {
-  if (!lines.length) return null;
+export function ratifyHead(lines: HTMLElement[], loosenings?: Loosening[]): HTMLElement | null {
+  const line = mapLooseningLine(loosenings);
+  if (!lines.length && !line) return null;
   const head = text("div", "", "ratify-head");
   head.append(...lines);
+  if (line) {
+    const note = text("p", line, "ratify-loosening");
+    note.translate = false;
+    head.append(note);
+  }
   return head;
+}
+
+/** The check's problem lines on the Ratify row whose change cleared them. */
+export function looseningMark(loosenings: Loosening[] | undefined, row: Pick<RatifyRow, "pr" | "kind" | "id">): HTMLElement | null {
+  const problems = rowLoosenings(loosenings, row);
+  if (!problems.length) return null;
+  const wrap = text("p", "", "brief-quiet brief-unconfirmed");
+  const mark = pressable(text("button", "made the check pass", "btn quiet brief-why-mark"), null);
+  mark.dataset.key = `loosening:${row.pr}:${row.kind}:${row.id}`;
+  hint(mark, problems.join("\n"));
+  const tip = hintOf(mark);
+  if (tip) {
+    tip.translate = false;
+    mark.popoverTargetElement = tip;
+    mark.popoverTargetAction = "show";
+  }
+  wrap.append(mark);
+  return wrap;
 }
 
 // The map check lines left open, by project, PR and head: the step is drawn again on every map draw, and an open list stays open.

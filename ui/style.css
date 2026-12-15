@@ -1581,6 +1581,7 @@ body.narrow .map-scan-card { max-block-size: none; padding-inline: var(--sp-6); 
    say it fails, and colour keeps meaning "needs you" and a broken law. */
 .ratify-head { margin: var(--sp-4) 0 0; max-width: 60ch; display: grid; gap: var(--sp-2); font-size: var(--size-small); color: var(--muted); }
 .ratify-head > * { margin: 0; }
+.ratify-loosening { overflow-wrap: anywhere; }
 .ratify-check summary { width: fit-content; color: var(--fg); cursor: pointer; }
 .ratify-check summary:hover { text-decoration: underline; text-underline-offset: .2em; }
 /* The Map text review's line (#645): its state, and "Review map text" or "Run again" beside it. */
