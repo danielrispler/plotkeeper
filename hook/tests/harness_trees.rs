@@ -574,14 +574,15 @@ fn turns_whose_hooks_run_at_once_out_of_order_each_list_their_own_edit() {
         fs::create_dir_all(log.parent().unwrap()).unwrap();
         let run = |lines: Vec<Value>| {
             let held = hold(&log);
-            // Started in order, each in a millisecond of its own, waiting for its payload.
+            // Started in order, far enough apart that a slow process start (13 ms late on Windows arm64) keeps it: agy's
+            // lines are ordered by each hook's own start.
             let mut children: Vec<_> = (lines.iter())
                 .map(|payload| {
                     let mut cmd = hook(&home);
                     cmd.args(["--agent", agent])
                         .stdin(std::process::Stdio::piped());
                     let child = cmd.spawn().unwrap();
-                    std::thread::sleep(Duration::from_millis(5));
+                    std::thread::sleep(Duration::from_millis(100));
                     (child, payload)
                 })
                 .collect();
