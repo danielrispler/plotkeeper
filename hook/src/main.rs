@@ -31,6 +31,9 @@ const TIMED_PATIENCE: Duration = Duration::from_secs(1);
 const STOP_BUDGET: Duration = Duration::from_millis(200);
 
 fn main() {
+    if env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--check")) {
+        return;
+    }
     if let Err(e) = append() {
         eprintln!("plotkeeper-hook: {e}");
     }
@@ -40,7 +43,10 @@ fn append() -> Result<(), Box<dyn Error>> {
     let received_ms = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as u64;
     let mut payload = Vec::new();
     std::io::stdin().read_to_end(&mut payload)?;
-    let mut event: Map<String, Value> = serde_json::from_slice(&payload)?;
+    let payload = payload
+        .strip_prefix(&[0xef, 0xbb, 0xbf])
+        .unwrap_or(&payload);
+    let mut event: Map<String, Value> = serde_json::from_slice(payload)?;
     // Plotkeeper's own model runs (the outside review, the card writer) are never recorded (#323).
     if env::var_os("PLOTKEEPER_INTERNAL").is_some_and(|v| v == "1") {
         return Ok(());

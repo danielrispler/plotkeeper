@@ -9,7 +9,9 @@ const calls = [];
 // The run the server holds, which `map_draft` answers.
 /** @type {any} */
 let held = null;
-tauri(calls, (command) => (command === "map_draft" ? held : null));
+const reason = "Background runs need Claude Code's OS sandbox, which native Windows does not have. Inside WSL2 they can run as on Linux.";
+const scope = { parts: [{ id: "a", new: false, files: 2 }], estimate: null, run_unavailable: reason, prompt: "Update a", leftover: false };
+tauri(calls, (command) => command === "map_update_scope" ? scope : command === "map_draft" ? held : null);
 const { drawUpdate, updateLanded } = await import("../../dist/map-update.js");
 
 const all = (node) => [node, ...node.childNodes.filter((child) => child instanceof El).flatMap(all)];
@@ -27,6 +29,10 @@ test("the chip and the run's Stop or Done act on the project and the run they sh
   button(chip, "Update map").click();
   assert.deepEqual(calls.at(-1), ["map_update_scope", { project: "/w/two" }]);
   await settled();
+
+  assert.ok(all(panel).some((node) => node.text === reason + " Give this to your own agent, in the project:"), panel.text);
+  assert.ok(all(panel).some((node) => node.tag === "pre" && node.text === scope.prompt));
+  assert.equal(button(panel, "Start Update map"), undefined);
 
   // A run still checking offers Stop the run; once it ends with nothing left, the same button is Done, which asks nothing.
   const group = (state) => ({ parts: ["a"], zones: [], state, why: null, redraft: false, undone: false, check: true });
