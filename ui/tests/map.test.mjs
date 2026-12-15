@@ -343,14 +343,14 @@ test("a sheet says how the part's fog stands and offers to clear the fog only wh
   assert.match(line("interface", undefined).fogLine, /only when/i);
 });
 
-test("the fog card's source line names the newest thick entry's PR and why, the step's law as \"the law below\" and first", () => {
+test("the fog card's source line names the newest thick entry's PR and why, the step's law as \"the Must stay true law\" and first", () => {
   const entry = (commit, strength, pr, why) => ({ commit: commit.repeat(40), strength, pr, why });
   const thick = entry("1", "thick", 410, ["paths", "law wire-types-agree", "link a-b"]);
   const thin = entry("2", "thin", 412, ["3 files"]);
   /** @type {any[][]} */
   const cases = [
     ["the newest thick entry, with a PR and its why", [thick, thin], undefined, "Latest thick change: #410 · paths, law wire-types-agree, link a-b"],
-    ["the step's law among the why items: the law below, first", [thick, thin], "wire-types-agree", "Latest thick change: #410 · the law below, paths, link a-b"],
+    ["the step's law among the why items: the Must stay true law, first", [thick, thin], "wire-types-agree", "Latest thick change: #410 · the Must stay true law, paths, link a-b"],
     ["another law than the step's: its id stays", [thick], "other-law", "Latest thick change: #410 · paths, law wire-types-agree, link a-b"],
     ["no thick entry: the newest, called a change", [entry("1", "thin", 411, ["1 file"]), thin], undefined, "Latest change: #412 · 3 files"],
     ["a thin entry with no PR: its short commit", [thin, entry("3", "thin", null, ["1 file"])], undefined, "Latest change: 3333333 · 1 file"],

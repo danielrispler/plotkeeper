@@ -458,7 +458,7 @@ export function sheetOf(part: Part, laws: Law[], tier: Tier, fog: Fog | undefine
 /**
  * The fog card's source line (spec #1011, ticket #1015), from the part's fog entries (filed oldest first) and the law the catch-up's Must
  * stay true step names (`stepLaw`): `Latest thick change: #PR · <why>`, or `Latest change:` when no entry is thick, the newest one of its
- * strength. An entry with no PR gives its short commit; `<why>` is its why list with the step's own law written "the law below", first.
+ * strength. An entry with no PR gives its short commit; `<why>` is its why list with the step's own law written "the Must stay true law", first.
  * Null where there is no entry. The ids it names are code tokens.
  */
 export function fogSource(entries: FogEntry[], stepLaw?: string): string | null {
@@ -467,7 +467,7 @@ export function fogSource(entries: FogEntry[], stepLaw?: string): string | null 
   if (!shown) return null;
   const own = `law ${stepLaw}`;
   const why = shown.why ?? [];
-  const items = stepLaw && why.includes(own) ? ["the law below", ...why.filter((item) => item !== own)] : why;
+  const items = stepLaw && why.includes(own) ? ["the Must stay true law", ...why.filter((item) => item !== own)] : why;
   const from = shown.pr ? `#${shown.pr}` : shown.commit.slice(0, 7);
   return [`${shown.strength === "thick" ? "Latest thick change" : "Latest change"}: ${from}`, ...(items.length ? [items.join(", ")] : [])].join(" · ");
 }

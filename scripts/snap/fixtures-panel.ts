@@ -60,7 +60,7 @@ export const mapSheetExplained = (on: boolean): Fixture =>
       log("explained ok");`, {
     map_state: mapState({ source: pairFile, ratify: [{ pr: 334, kind: "link", id: "understanding-shell" }, { pr: 334, kind: "link", id: "shell-daemon" }] }),
     ...(on ? {} : { settings_files: { settings: '{ "explanations": false }', keymap: null } }),
-    storage: { "map-sheet-folds": JSON.stringify(["laws", "talks", "here", "holds", "history"]) },
+    storage: { "map-sheet-folds": JSON.stringify(["laws", "talks", "here", "holds", "history"]), "map-sheet-details": "true" },
     snapDone: "explained ok",
   });
 // PR #334's brief, waiting in the tray.
@@ -1084,6 +1084,63 @@ export const mapSheetHolds = (): Fixture =>
       // The glass's rise ends before the picture is taken.
       await wait(400);
       log("sheet holds ok");`, { map_state: mapState({ source: heldSheet }), storage: { "map-sheet-folds": JSON.stringify(["holds"]) } });
+/** Details keeps its state across parts and a reload, and keeps focus and scroll while empty rows come and go. */
+export const mapSheetDetails = (): Fixture => {
+  const doc = JSON.parse(longSheet);
+  doc.links = doc.links.filter((link: { from: string; to: string }) => link.from !== "shell" && link.to !== "shell");
+  doc.laws = doc.laws.filter((law: { on: string }) => law.on !== "shell");
+  return {
+    ...mapOpened(`
+      const plate = (id) => document.querySelector("#map .plate[data-id=" + id + "]");
+      const sheet = () => document.querySelector("#map-sheet .sheet");
+      const details = () => sheet().querySelector(".sheet-details");
+      const empty = (key) => sheet().querySelector(".sheet-fold-" + key);
+      const expanded = () => details()?.getAttribute("aria-expanded");
+      const shown = (node) => node.checkVisibility();
+      plate("shell").click();
+      await wait(350);
+      if (location.search === "?details-reloaded") {
+        if (expanded() !== "true" || !shown(empty("laws")) || !shown(empty("talks"))) log("snap:fail Details was not restored on reload");
+        return log("details ok");
+      }
+      if (expanded() !== "false") return log("snap:fail Details did not start closed");
+      if (shown(empty("laws")) || shown(empty("talks"))) log("snap:fail a closed None row is visible");
+      const side = document.getElementById("map-side");
+      side.scrollTop = 20;
+      const scroll = side.scrollTop;
+      if (scroll === 0) log("snap:fail the fixture has no scroll to preserve");
+      const button = details();
+      button.focus({ preventScroll: true });
+      button.click();
+      await wait(100);
+      if (document.activeElement !== button || side.scrollTop !== scroll || expanded() !== "true") log("snap:fail opening Details moved focus or scroll");
+      const laws = empty("laws");
+      if (!shown(laws) || !shown(empty("talks"))) log("snap:fail Details did not reveal both None rows");
+      laws.querySelector("summary").click();
+      await wait(100);
+      side.scrollTop = scroll;
+      button.click();
+      await wait(100);
+      if (document.activeElement !== button || side.scrollTop !== scroll || expanded() !== "false") log("snap:fail closing Details moved focus or scroll");
+      if (!shown(laws) || !laws.open || shown(empty("talks"))) log("snap:fail an open empty row was hidden or a closed one stayed visible");
+      const summary = laws.querySelector("summary");
+      summary.focus({ preventScroll: true });
+      summary.click();
+      await wait(100);
+      if (shown(laws) || document.activeElement !== button) log("snap:fail closing an empty row lost focus or left the row visible");
+      button.click();
+      plate("core").click();
+      await wait(350);
+      if (sheet()?.dataset.part !== "core" || expanded() !== "true") log("snap:fail Details was not kept on another part");
+      location.search = "?details-reloaded";`, {
+      map_state: mapState({ source: JSON.stringify(doc) }),
+      storage: { "map-sheet-folds": JSON.stringify(["holds"]) },
+    }),
+    realTime: true,
+    motion: "reduce",
+    snapDone: "details ok",
+  };
+};
 const longProof = [{ file: "workbench/tests/wire.rs", line: 11, test: "wire_types_match", first: 11, snippet: ["// @law: wire-types-agree", "#[test]", "fn wire_types_match() {", ...Array.from({ length: 40 }, (_, i) => `    let sample_${i} = studio_test_support::sample(${i});`), "}"].join("\n") }];
 const sheetHelpers = `
       const esc = async () => { document.dispatchEvent(new KeyboardEvent("keydown", { code: "Escape", key: "Escape", bubbles: true })); await wait(100); };
@@ -1106,7 +1163,7 @@ export const mapSheetScrollShort = (): Fixture =>
       const inWindow = (node) => { const r = node.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; };
       side.scrollTop = 1e6;
       await wait(50);
-      const last = [...sheet.querySelectorAll("button")].at(-1);
+      const last = [...sheet.querySelectorAll("button")].filter((button) => button.checkVisibility()).at(-1);
       if (!inWindow(last)) log("snap:fail the sheet's last button (" + last.textContent + ") is outside the window with the side column scrolled to its end: bottom " + Math.round(last.getBoundingClientRect().bottom) + " of " + innerHeight);
       await proof();
       const drawer = document.getElementById("map-drawer"), code = drawer.querySelector(".drawer-code");

@@ -16,6 +16,17 @@ export type FoldFamily<K extends string> = { store: string; titles: Record<K, st
 /** The part sheet's family: nothing open at first. */
 export const partFolds: FoldFamily<FoldKey> = { store: "map-sheet-folds", titles: foldTitles, hints: SHEET_FOLDS, open: [] };
 
+// Details is remembered across parts, independently of which rows are open.
+const detailsStore = pageStore("map-sheet-details");
+let detailsOpen: boolean | undefined;
+export const partDetails = {
+  get: () => detailsOpen ?? (detailsStore.get() === "true"),
+  set(open: boolean) {
+    detailsOpen = open;
+    detailsStore.set(String(open));
+  },
+};
+
 // What this page keeps, by family, when the browser keeps nothing.
 const remembered = new Map<string, Set<string>>();
 const keptOpen = (family: FoldFamily<string>): Set<string> => {

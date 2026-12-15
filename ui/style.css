@@ -1437,6 +1437,10 @@ body.narrow .map-scan-card { max-block-size: none; padding-inline: var(--sp-6); 
 /* The sheet's header (#522): the explanations' `?` beside the ×, at the sheet's top right. */
 .sheet-header { position: absolute; top: 0; right: 0; display: flex; align-items: center; gap: var(--sp-2); }
 .sheet-header .sheet-close { position: static; }
+.sheet[data-part] > .sheet-header { position: static; align-items: start; justify-content: space-between; gap: var(--sp-3); }
+.sheet[data-part] .sheet-name { min-inline-size: 0; padding: 0; overflow-wrap: anywhere; }
+.sheet-header-actions { display: flex; flex: none; align-items: center; gap: var(--sp-2); }
+.sheet-details-content { display: flex; flex-direction: column; gap: var(--sp-3); }
 .sheet-name { margin: 0; font-size: var(--size-large); font-weight: 600; padding-right: calc(2 * var(--sp-7) + var(--sp-4)); text-wrap: balance; }
 /* The `?` toggle: filled while the explanations show, a muted ring while they don't, so it reads as a switch. */
 .btn.explain-toggle { display: grid; place-items: center; width: calc(var(--sp-6) + var(--sp-2)); height: calc(var(--sp-6) + var(--sp-2)); padding: 0;
@@ -1456,9 +1460,9 @@ body.narrow .map-scan-card { max-block-size: none; padding-inline: var(--sp-6); 
 .sheet-purpose code { white-space: normal; overflow-wrap: anywhere; }
 .sheet-purpose { margin: var(--sp-3) 0 0; font-size: var(--size-read); line-height: 1.5; text-wrap: pretty; }
 /* A part's or a zone's purpose (#1015, #1032): whole, muted and small. */
+.sheet[data-part] > .sheet-purpose { margin: 0; }
 .sheet-purpose.whole { font-size: var(--size-small); color: var(--muted); }
-/* The status row (spec #1011): the tier and the CI chip on one line, nowrap so a failing run's red row, which fills the rest of the line,
-   stays beside the tier at the sheet's first width. The tier's buttons open in place under it. */
+/* Under Details, the tier and passing CI share a row. Other CI states use a row of their own. */
 .sheet-status { display: flex; align-items: stretch; gap: var(--sp-3); font-size: var(--size-small); color: var(--muted); }
 .sheet-status > .btn, .sheet-status > .sheet-tier, .sheet-ci-chip { display: inline-flex; align-items: center; min-block-size: var(--control); padding: 0 var(--sp-4); border-radius: var(--radius-pane); background: var(--hover); font-size: var(--size-small); color: var(--muted); white-space: nowrap; }
 .sheet-status > .btn:hover:not(:disabled, [aria-disabled="true"]) { background: var(--pressed); color: var(--fg); }
@@ -1468,9 +1472,9 @@ body.narrow .map-scan-card { max-block-size: none; padding-inline: var(--sp-6); 
 .btn.sheet-ci-log { flex: none; margin-inline-start: auto; padding: 0 var(--sp-3); min-block-size: var(--control); color: var(--failed); text-decoration: underline; }
 .sheet-tier-panel { display: flex; flex-direction: column; gap: var(--sp-3); }
 /* Each fold opens on its own: its marker before its title, which turns open, and a short value at the line's end. */
-.sheet-folds { display: flex; flex-direction: column; margin-top: var(--sp-4); border-top: var(--hair) solid var(--edge); }
-.sheet-fold { border-bottom: var(--hair) solid var(--edge); scroll-margin-block: var(--sp-6); }
-.sheet-fold-summary { list-style: none; display: flex; align-items: baseline; gap: var(--sp-3); padding: var(--sp-4) var(--sp-2); border-radius: var(--radius-small); cursor: pointer; }
+.sheet-folds { display: flex; flex-direction: column; margin-top: var(--sp-4); padding: var(--sp-2); border-radius: var(--radius-pane); background: var(--raised); }
+.sheet-fold { scroll-margin-block: var(--sp-6); }
+.sheet-fold-summary { list-style: none; display: flex; align-items: baseline; gap: var(--sp-3); padding: var(--sp-4) var(--sp-2); min-block-size: var(--control); border-radius: var(--radius-small); cursor: pointer; }
 .sheet-fold-summary::-webkit-details-marker { display: none; }
 .sheet-fold-summary:hover { background: var(--hover); }
 .sheet-fold-summary::before { content: "›" / ""; flex: none; inline-size: var(--glyph); color: var(--faint); transition: rotate var(--motion); }
@@ -1481,6 +1485,19 @@ body.narrow .map-scan-card { max-block-size: none; padding-inline: var(--sp-6); 
 .sheet-fold-body { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-2) var(--sp-2) var(--sp-5) calc(var(--glyph) + var(--sp-2) + var(--sp-3)); }
 .sheet-fold-body > .explain { margin: 0; }
 @media (prefers-reduced-motion: reduce) { .sheet-fold-summary::before { transition: none; } }
+/* Let the native disclosure own visibility on browsers that cannot interpolate its content size. */
+@supports selector(::details-content) and (interpolate-size: allow-keywords) and (transition-behavior: allow-discrete) {
+  @media (prefers-reduced-motion: no-preference) {
+    .sheet-fold::details-content {
+      contain: layout;
+      block-size: auto;
+      interpolate-size: allow-keywords;
+      overflow: clip;
+      transition: block-size var(--glass-in) var(--glass-ease), content-visibility var(--glass-in) allow-discrete;
+    }
+    .sheet-fold:not([open])::details-content { block-size: 0; }
+  }
+}
 .sheet-holds { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-4); }
 .sheet-held { display: flex; flex-direction: column; gap: var(--sp-1); font-size: var(--size-small); line-height: 1.45; }
 .sheet-held-name { font-weight: 600; }
@@ -1611,19 +1628,18 @@ body.narrow .map-scan-card { max-block-size: none; padding-inline: var(--sp-6); 
 .guard-part, .guard-id, .guard-sentence { font-size: var(--size); }
 .guard-sentence { resize: vertical; }
 .guard-foot { display: flex; gap: var(--sp-2); }
-/* The catch-up card (#636), first under the plate's marks: a fogged part's in the mist's tone, with the waiting catch-up's outline (its
-   title and each step's kind and headline) and its buttons; a part with no fog's says "Caught up" and holds the Refresher. */
+/* A fogged part leads with its catch-up title, law and actions. A clear part has its caught-up row and Refresher here. */
 .catch-up-card { margin-top: var(--sp-4); padding: var(--sp-5); border-radius: var(--radius-pane); display: flex; flex-direction: column; gap: var(--sp-4); background: var(--raised); box-shadow: inset 0 0 0 var(--hair) var(--mist-thin); }
 .catch-up-card.clear { box-shadow: inset 0 0 0 var(--hair) var(--edge); }
 .catch-up-eyebrow { display: flex; align-items: center; gap: var(--sp-3); margin: 0; font-size: var(--size-xs); letter-spacing: .1em; text-transform: uppercase; color: var(--mist); }
 .catch-up-eyebrow::before { content: ""; flex: none; inline-size: var(--catch-up-dot); block-size: var(--catch-up-dot); border-radius: 50%; background: currentColor; }
 .catch-up-title { margin: 0; font-size: var(--size-read); font-weight: 600; line-height: 1.35; text-wrap: balance; overflow-wrap: anywhere; }
 /* The Must stay true row (#1015): its label, the law's own mark when the card knows the law, and the step's headline. */
-.catch-up-law { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-2) var(--sp-3); margin: 0; font-size: var(--size-small); line-height: 1.4; }
-.catch-up-law-label { font-size: var(--size-xs); color: var(--faint); }
-.catch-up-law-text { min-width: 0; overflow-wrap: anywhere; text-wrap: pretty; }
-/* One muted line under the count: the newest thick change's PR and why. */
-.catch-up-source { margin: calc(-1 * var(--sp-2)) 0 0; font-size: var(--size-small); color: var(--muted); overflow-wrap: anywhere; }
+.catch-up-law { margin: 0; color: var(--muted); font-size: var(--size-small); line-height: 1.4; overflow-wrap: anywhere; text-wrap: pretty; }
+.catch-up-law-label { color: var(--faint); font-size: var(--size-xs); }
+.catch-up-law .law-mark { margin-inline: var(--sp-1); }
+/* The newest thick change's PR and why, under Details. */
+.catch-up-source { margin: 0; font-size: var(--size-small); color: var(--muted); overflow-wrap: anywhere; }
 .catch-up-line { margin: 0; font-size: var(--size-small); color: var(--muted); }
 .catch-up-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); }
 .catch-up-actions .sheet-catch-up { flex: 1 1 auto; text-align: center; }

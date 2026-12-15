@@ -90,7 +90,7 @@ export const mapPurposeWhole = (): Fixture => {
       log("purpose whole ok");`, { sessions: [], selected: null, projects: [{ path: "/w/plotkeeper", gone: false, temporary: false }], map_state: mapState({ source: JSON.stringify(file) }) });
 };
 /**
- * A part named in three long words (spec #1011, ticket #1014): its name wraps in balanced lines beside the `?` and ×, and never runs under them.
+ * A part named in three long words (spec #1011, ticket #1014): its name wraps in balanced lines beside the `?` and ×, and never runs under the header controls.
  */
 export const mapSheetLongName = (): Fixture => {
   const file = JSON.parse(mapFile);
@@ -99,35 +99,52 @@ export const mapSheetLongName = (): Fixture => {
       document.querySelector("#map .plate[data-id=shell]").click();
       await wait(300);
       const name = document.querySelector("#map-sheet .sheet-name");
-      const buttons = document.querySelector("#map-sheet .sheet-header").getBoundingClientRect();
+      const buttons = document.querySelector("#map-sheet .sheet-header-actions").getBoundingClientRect();
       if (name.textContent !== "Understanding summarisation writer") return log("snap:fail the name: " + name.textContent);
       if (getComputedStyle(name).textWrap !== "balance") log("snap:fail the name does not wrap balanced: " + getComputedStyle(name).textWrap);
       const range = document.createRange();
       range.selectNodeContents(name);
       const lines = new Set([...range.getClientRects()].map((r) => Math.round(r.top)));
       if (lines.size < 2) log("snap:fail the long name stays on one line");
-      for (const r of range.getClientRects()) if (r.right > buttons.left + 1 && r.top < buttons.bottom) log("snap:fail the name runs under the ? and ×");
+      for (const r of range.getClientRects()) if (r.right > buttons.left + 1 && r.top < buttons.bottom) log("snap:fail the name runs under the header controls");
       // The glass's rise ends before the picture is taken.
       await wait(900);
       log("sheet long name ok");`, { sessions: [], selected: null, projects: [{ path: "/w/plotkeeper", gone: false, temporary: false }], map_state: mapState({ source: JSON.stringify(file) }) });
 };
-/**
- * A part with no fog (#636, #1015): Shell's card is one row under the status row, "Caught up" with the Refresher on its right.
- */
-export const mapCaughtUp = (): Fixture =>
-  mapOpened(`
+/** A part with no fog has its caught-up row and Refresher directly after the purpose. */
+export const mapCaughtUp = (motion: "full" | "reduce" = "full"): Fixture => ({
+  ...mapOpened(`
       document.querySelector("#map .plate[data-id=shell]").click();
       await wait(300);
       const sheet = document.querySelector("#map-sheet .sheet");
       const card = sheet.querySelector(".catch-up-card");
       if (!card) return log("snap:fail no catch-up card");
-      if (card.previousElementSibling?.className !== "sheet-tier-panel" || card.previousElementSibling.previousElementSibling?.className !== "sheet-status") log("snap:fail the card does not follow the status row: " + card.previousElementSibling?.className);
+      if (card.previousElementSibling !== sheet.querySelector(".sheet-purpose, .sheet-caption")) log("snap:fail the caught-up row does not follow the description");
       if (!card.classList.contains("clear")) log("snap:fail the card is not the clear one");
       if (card.querySelector(".catch-up-caught")?.textContent !== "Caught up") log("snap:fail the row: " + card.querySelector(".catch-up-caught")?.textContent);
       if ([...card.querySelectorAll("button")].map((b) => b.textContent).join("|") !== "Refresher") log("snap:fail the card's buttons");
       if (card.querySelector(".catch-up-title, .sheet-know")) log("snap:fail a clear part offers a catch-up");
       if ([...sheet.querySelectorAll(".sheet-heading")].some((h) => h.textContent === "Fog")) log("snap:fail the Fog section is still drawn");
-      log("caught up ok");`, { map_state: mapState(), snapDone: "caught up ok" });
+      const laws = sheet.querySelector(".sheet-fold-laws");
+      const summary = laws.querySelector("summary");
+      const height = () => laws.getBoundingClientRect().height;
+      // Chrome does not list the disclosure's own transition in getAnimations, so the row's drawn heights say whether it slid.
+      const press = async () => {
+        const from = height(), seen = [];
+        summary.click();
+        for (const end = performance.now() + 500; performance.now() < end; await new Promise(requestAnimationFrame)) seen.push(height());
+        const to = height();
+        return { from, to, slid: seen.some((at) => at > Math.min(from, to) + 1 && at < Math.max(from, to) - 1) };
+      };
+      const animated = ${motion === "full"} && CSS.supports("selector(::details-content)") && CSS.supports("interpolate-size: allow-keywords") && CSS.supports("transition-behavior: allow-discrete");
+      const opened = await press();
+      if (opened.to <= opened.from || opened.slid !== animated) log("snap:fail the row's opening: " + JSON.stringify(opened));
+      const closed = await press();
+      if (closed.to !== opened.from || closed.slid !== animated) log("snap:fail the row's closing: " + JSON.stringify(closed));
+      log("caught up ok");`, { map_state: mapState(), snapDone: "caught up ok" }),
+  motion,
+  realTime: true,
+});
 /**
  * A part whose fog grew since its catch-up was written (#638): while the new one is written, Understanding's catch-up card says so and offers
  * "Read the one you have", described by the line naming the two of its three changes the stored one covers.
@@ -372,7 +389,7 @@ export const mapZoneSheet = (): Fixture => {
       const reasons = [...opening.querySelectorAll(".sheet-sentence-reason")].map((n) => n.textContent).join("|");
       if (reasons !== "Shell → Core · The Shell starts the core when a session opens.|Shell → Understanding · The Shell runs understanding write once a turn ends.") log("snap:fail the reasons: " + reasons);
       if (opening.querySelector(".sheet-sentence-reason code")?.textContent !== "understanding write") log("snap:fail a reason's code is not code");
-      if (card.querySelector(".sheet-tiers, .sheet-status, .catch-up-card, .sheet-more")) log("snap:fail a part's cards are on the zone's sheet");
+      if (card.querySelector(".sheet-tiers, .sheet-status, .catch-up-card, .sheet-details")) log("snap:fail a part's cards are on the zone's sheet");
       if (card.scrollWidth > card.clientWidth + 1) log("snap:fail the sheet runs off its edge");
       // A part's button opens that part's sheet, opening its zone first.
       card.querySelector('.sheet-zone-part button[data-part="core"]').click();
@@ -380,6 +397,7 @@ export const mapZoneSheet = (): Fixture => {
       if (!document.querySelector("#map-sheet .sheet[data-part=core]")) log("snap:fail the part's sheet did not open");
       if (!document.querySelector("#map .zone-frame[data-id=engine]")) log("snap:fail the part's zone did not open");
       // Core's tier buttons, opened and then left for the zone's sheet, start closed when Core's sheet opens again.
+      document.querySelector("#map-sheet .sheet-details").click();
       document.querySelector("#map-sheet .sheet-tier").click();
       if (document.querySelector("#map-sheet .sheet-tier").getAttribute("aria-expanded") !== "true") log("snap:fail Core ▾ did not open");
       document.querySelector("#map .zone-head .plate-open").click();
@@ -1048,9 +1066,9 @@ export const mapBroken = (open: "none" | "sheet" | "proof" | "log"): Fixture => 
   const sessions = busySessions();
   const opened = {
     none: "",
-    // The shell's sheet (spec #1011, ticket #1014): the status row holds the tier and the red row on one line, the folds stay folded and
-    // none is CI on main; no chips row and no broken-law line above the card.
-    sheet: `document.querySelector("#map .plate[data-id=shell]").click();
+    // A broken law stays visible with Details closed. The tier keeps its quiet, hover, focus and selected states when revealed.
+    sheet: `${commitHarness}
+      document.querySelector("#map .plate[data-id=shell]").click();
       await wait(400);
       const sheet = document.querySelector("#map-sheet .sheet");
       const folds = [...sheet.querySelectorAll(".sheet-fold:not([hidden])")];
@@ -1059,13 +1077,12 @@ export const mapBroken = (open: "none" | "sheet" | "proof" | "log"): Fixture => 
       if (sheet.querySelector(".sheet-chips, .sheet-mark-broken, .sheet-ci")) log("snap:fail an old CI or chips element is on the sheet");
       const tierButton = () => document.querySelector("#map-sheet .sheet-tier");
       const tier = tierButton(), row = sheet.querySelector(".sheet-ci-fail");
-      if (tier?.textContent !== "Core" || tier.getAttribute("aria-expanded") !== "false") log("snap:fail the tier: " + tier?.textContent);
+      if (tier?.textContent !== "Core" || tier.getAttribute("aria-expanded") !== "false" || tier.checkVisibility()) log("snap:fail the tier is not under Details");
       if (row?.querySelector(".sheet-ci-words")?.textContent !== "✕ A law's test failed on main" || row.querySelector("button")?.textContent !== "Log") log("snap:fail the red row: " + row?.textContent);
       if (row.textContent.includes("wire-types-agree")) log("snap:fail the red row names the law");
-      // One line at the sheet's first width: the tier and the red row share a top and the row is one line high.
-      const at = tier.getBoundingClientRect(), bar = row.getBoundingClientRect(), words = row.querySelector(".sheet-ci-words").getBoundingClientRect();
-      if (Math.abs(at.top - bar.top) > 2 || bar.height > at.height + 2 || words.height > 20) log("snap:fail the tier and the red row are not on one line: " + at.top + "/" + bar.top + " " + bar.height + " " + words.height);
-      if (getComputedStyle(row).color === getComputedStyle(sheet.querySelector(".sheet-caption")).color) log("snap:fail the red row reads as the caption");
+      if (!row.checkVisibility() || row.querySelector(".sheet-ci-words").getBoundingClientRect().height > 20) log("snap:fail the red warning is hidden or wraps at the first width");
+      if (getComputedStyle(row).color === getComputedStyle(sheet.querySelector(".sheet-purpose, .sheet-caption")).color) log("snap:fail the red row reads as the description");
+      sheet.querySelector(".sheet-details").click();
       const column = document.getElementById("map-side").getBoundingClientRect().width;
       if (Math.abs(column - 360) > 2) log("snap:fail the sheet is not at its first width, 360 px: " + column);
       await wait(900);
@@ -1090,7 +1107,21 @@ export const mapBroken = (open: "none" | "sheet" | "proof" | "log"): Fixture => 
       const picked = document.querySelector('#map-sheet .sheet-tiers [aria-pressed="true"]');
       if (getComputedStyle(picked).backgroundColor === "rgba(0, 0, 0, 0)") log("snap:fail the pressed tier choice is still quiet");
       tierButton().click();
-      await wait(250);`,
+      sheet.querySelector(".sheet-details").click();
+      const live = () => document.querySelector("#map-sheet .sheet");
+      const ci = () => live().querySelector(".sheet-ci-chip, .sheet-ci-fail");
+      const refresh = async (status) => {
+        answer("map_state", { ...${JSON.stringify(mapState({ ci: brokenCi }))}, ci: { ...${JSON.stringify(brokenCi)}, status } });
+        window.dispatchEvent(new Event("focus"));
+        await wait(350);
+        if (live().dataset.part !== "shell" || live().querySelector(".sheet-details").getAttribute("aria-expanded") !== "false") log("snap:fail a CI refresh changed the open sheet or Details");
+      };
+      await refresh("passed");
+      if (ci()?.textContent !== "✓ CI passing" || ci().checkVisibility()) log("snap:fail a passing refresh did not move CI into Details");
+      await refresh("not-run");
+      if (ci()?.textContent !== "CI failed" || !ci().checkVisibility()) log("snap:fail a failed refresh was hidden");
+      await refresh("broken");
+      if (!ci()?.checkVisibility() || !ci().textContent.includes("A law's test failed on main")) log("snap:fail a broken-law refresh was hidden");`,
     proof: `document.querySelector("#map .plate[data-id=shell]").click();
       await wait(300);
       const see = [...document.querySelectorAll("#map-sheet .sheet-law button")].find((b) => b.textContent === "See the proof");
@@ -1153,7 +1184,8 @@ export const mapScrubbed = (): Fixture => {
       document.querySelector("#map .plate[data-id=shell]").click();
       await wait(200);
       if (!document.querySelector("#map-sheet .catch-up-card")) return log("snap:fail the live sheet has no catch-up card");
-      if (!document.querySelector("#map-sheet .sheet-edits")) log("snap:fail the live sheet has no light edits");
+      const liveEdits = document.querySelector("#map-sheet .sheet-edits");
+      if (!liveEdits || liveEdits.checkVisibility()) log("snap:fail the live sheet's light edits are not under Details");
       const rows = [...document.querySelectorAll("#map-sheet .hist-row")];
       if (rows.length !== 4) return log("snap:fail expected 4 strip rows, saw " + rows.length);
       if (rows.filter((r) => r.classList.contains("fogged")).length !== 2 || !rows[3].classList.contains("fogged") || rows[0].classList.contains("fogged")) log("snap:fail fogged rows");
@@ -1169,6 +1201,13 @@ export const mapScrubbed = (): Fixture => {
       if (document.querySelector("#map .plate[data-id=workbench]")) log("snap:fail the workbench was not yet there");
       if (!document.querySelector("#map-sheet .sheet")) log("snap:fail the sheet closed on a scrub");
       if (document.querySelector("#map-sheet .catch-up-card")) log("snap:fail a past commit's sheet has a catch-up card");
+      const pastSheet = document.querySelector("#map-sheet .sheet");
+      const rowsSurface = pastSheet.querySelector(".sheet-folds");
+      if (!rowsSurface.previousElementSibling?.matches(".sheet-purpose, .sheet-caption")) log("snap:fail the past sheet's rows do not follow its description");
+      pastSheet.querySelector(".sheet-details").click();
+      const pastTier = pastSheet.querySelector(".sheet-tier");
+      if (pastTier?.tagName !== "SPAN" || !pastTier.checkVisibility() || pastSheet.querySelector(".sheet-ci-chip, .sheet-ci-fail")) log("snap:fail the past sheet has no plain tier or shows live CI");
+      pastSheet.querySelector(".sheet-details").click();
       if (document.querySelector("#map-sheet .sheet-edits")) log("snap:fail a past commit's sheet offers light edits");
       if (!document.querySelector("#map-sheet .hist-row.current")) log("snap:fail no current row");
       rows[1].querySelector(".hist-files").click();
@@ -3378,7 +3417,8 @@ export const mapPartEdits = (): Fixture =>
     document.querySelector("#map .plate[data-id=core] > .plate-open").click();
     await wait(300);
     const editRow = () => document.querySelector("#map-sheet .sheet-edits");
-    if (!editRow()) return log("snap:fail the open card has no edits");
+    if (!editRow() || editRow().checkVisibility()) return log("snap:fail the edits are not under Details");
+    document.querySelector("#map-sheet .sheet-details").click();
     const names = [...editRow().querySelectorAll("button")].map((b) => b.textContent);
     if (JSON.stringify(names) !== JSON.stringify(["Rename", "Split by subfolders", "Leave off the map"]) || !editRow().querySelector("select")) log("snap:fail the card's edits are " + JSON.stringify(names));
     frame("a part's edits");
@@ -3656,7 +3696,10 @@ export const mapUpdateEstimate = (): Fixture =>
     if (!upd.hidden) log("snap:fail the estimate shows before the chip is pressed");
     document.querySelector("#map .plate[data-id=core] > .plate-open").click();
     await wait(300);
-    if (!document.querySelector("#map-sheet .sheet-drifted")) log("snap:fail a drifted part's card has no note");
+    const drifted = document.querySelector("#map-sheet .sheet-drifted");
+    if (!drifted || drifted.checkVisibility()) log("snap:fail the drifted note is not under Details");
+    document.querySelector("#map-sheet .sheet-details").click();
+    if (!drifted?.checkVisibility()) log("snap:fail Details did not reveal the drifted note");
     answer("map_update_scope", ${JSON.stringify(updateScope)});
     chip().click();
     await wait(300);
