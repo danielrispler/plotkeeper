@@ -1,21 +1,17 @@
 use super::*;
+use studio_test_support::fake::{Behaviour, calls, fake_by_args};
 
-// Unix only: its stand-in `gh` is a `#!/bin/sh` script (Phase 2 moves it to the Rust fake).
-#[cfg(unix)]
 #[test]
 fn an_author_gh_cannot_tell_is_not_daniels_and_his_own_login_is_not_asked() {
     let dir = tempfile::tempdir().unwrap();
-    let (gh, calls) = (dir.path().join("gh"), dir.path().join("calls"));
-    std::fs::write(
-        &gh,
-        format!("#!/bin/sh\necho \"$@\" >> '{}'\ncase \"$1 $2\" in\n  'api user') echo daniel ;;\n  *) exit 1 ;;\nesac\n", calls.display()),
-    )
-    .unwrap();
-    std::fs::set_permissions(&gh, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let gh = fake_gh(dir.path(), "", "daniel");
     assert!(!by_own_login_with(&gh.to_string_lossy(), dir.path(), 7));
-    let asked = std::fs::read_to_string(&calls).unwrap();
-    assert!(asked.contains("pr view 7"), "{asked}");
-    assert!(!asked.contains("api user"), "{asked}");
+    let asked: Vec<_> = calls(&gh).into_iter().map(|call| call.args).collect();
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert!(
+        asked[0].starts_with(&["pr".into(), "view".into(), "7".into()]),
+        "{asked:?}"
+    );
 }
 
 const OPEN: &str = r#"{"number":7,"title":"Fog on the map","isDraft":false,"state":"OPEN","headRefOid":"aaa111","body":"Closes #5","closingIssuesReferences":[{"number":5}]}"#;
@@ -343,30 +339,53 @@ fn a_branch_is_asked_about_in_its_project_s_folder_where_its_session_went() {
     );
 }
 
-/// A `gh` that prints `author` for `pr view` and `me` for `api user`, and fails when either is empty.
-#[cfg(unix)]
-fn fake_gh(dir: &Path, author: &str, me: &str) -> String {
-    let path = dir.join("gh");
-    let script = format!(
-        "#!/bin/sh\ncase \"$1 $2\" in\n  \"pr view\") out='{author}' ;;\n  \"api user\") out='{me}' ;;\nesac\n\
-         [ -n \"$out\" ] || exit 1\necho \"$out\"\n"
-    );
-    std::fs::write(&path, script).unwrap();
-    let mut perms = std::fs::metadata(&path).unwrap().permissions();
-    std::os::unix::fs::PermissionsExt::set_mode(&mut perms, 0o755);
-    std::fs::set_permissions(&path, perms).unwrap();
-    path.display().to_string()
+/// A `gh` that prints the requested login and fails when that login is empty.
+fn fake_gh(dir: &Path, author: &str, me: &str) -> std::path::PathBuf {
+    let login = |name: &str| Behaviour {
+        stdout: format!("{name}\n"),
+        code: i32::from(name.is_empty()),
+        ..Behaviour::default()
+    };
+    fake_by_args(
+        dir,
+        "gh",
+        &Behaviour {
+            code: 1,
+            record: true,
+            ..Behaviour::default()
+        },
+        &[
+            (
+                &[
+                    "pr",
+                    "view",
+                    "7",
+                    "--json",
+                    "author",
+                    "--jq",
+                    ".author.login",
+                ],
+                login(author),
+            ),
+            (&["api", "user", "--jq", ".login"], login(me)),
+        ],
+    )
 }
 
-// Unix only: its stand-in `gh` is a `#!/bin/sh` script (Phase 2 moves it to the Rust fake).
-#[cfg(unix)]
 #[test]
 fn a_pr_is_by_daniel_s_own_login_only_when_gh_says_both_logins_match() {
     let dir = tempfile::tempdir().unwrap();
-    let at = |author, me| by_own_login_with(&fake_gh(dir.path(), author, me), dir.path(), 7);
-    assert!(at("danielrispler", "danielrispler"));
-    assert!(!at("someone-else", "danielrispler"));
-    // `gh` cannot say who wrote it, or who is signed in: not trusted.
-    assert!(!at("", "danielrispler"));
-    assert!(!at("danielrispler", ""));
+    for (author, me, expected) in [
+        ("danielrispler", "danielrispler", true),
+        ("someone-else", "danielrispler", false),
+        ("", "danielrispler", false),
+        ("danielrispler", "", false),
+    ] {
+        let gh = fake_gh(dir.path(), author, me);
+        assert_eq!(
+            by_own_login_with(&gh.to_string_lossy(), dir.path(), 7),
+            expected,
+            "author {author:?}, login {me:?}"
+        );
+    }
 }
