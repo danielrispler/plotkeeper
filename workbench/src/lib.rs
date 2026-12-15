@@ -59,7 +59,6 @@ pub fn fetch(repo: &Path) -> Result<(), String> {
 }
 
 /// Finds a program on native Windows without starting a shell.
-#[cfg(windows)]
 pub fn windows_path_program(program: &str) -> Option<PathBuf> {
     let cwd = std::env::current_dir().ok()?;
     let path = std::env::var_os("PATH")?;

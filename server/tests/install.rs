@@ -10,9 +10,11 @@ use std::{
     path::{Path, PathBuf},
     process::{Child, Command, Output, Stdio},
     sync::{Arc, Mutex},
+    thread::JoinHandle,
     time::{Duration, Instant},
 };
 
+// Unix only: the terminal of `in_terminal`, the shell fakes and the FIFO probes use them.
 #[cfg(unix)]
 use std::{
     ffi::OsStr,
@@ -224,6 +226,7 @@ esac"#,
     /// A bare `plotkeeper` start in a terminal, given through `/usr/bin/script` (`in_terminal`): each `Wire these? [Y/n]` it
     /// asks is answered with the next of `answers`, and once it prints its address it is stopped with Ctrl+C. Returns
     /// all it printed, with the terminal's line endings made plain.
+    // Unix only: `/usr/bin/script` gives the terminal; Windows has its own `start` below.
     #[cfg(unix)]
     fn start(&self, answers: &[&str]) -> String {
         let mut command = in_terminal(&[self.tools.join(exe("plotkeeper")).as_os_str()]);
@@ -292,6 +295,7 @@ esac"#,
     }
 
     fn calls(&self, tool: &str) -> Vec<String> {
+        // Unix only: agy's fake is a shell script, which keeps its own log.
         #[cfg(unix)]
         if tool == "agy" {
             return fs::read_to_string(self.tools.join("agy-calls"))
@@ -326,7 +330,7 @@ esac"#,
 
 /// Reads what `child` prints, its stdout and stderr, until it exits, calling `each` with all of it so far and whether
 /// the server's address is in it, so `each` can answer and, once the server serves, stop it. A start that does not
-/// end within 30 seconds fails.
+/// end within 30 seconds, or whose output something it started still holds then, fails.
 fn served(child: &mut Child, mut each: impl FnMut(&mut Child, &str, bool)) -> String {
     let text = Arc::new(Mutex::new(String::new()));
     let readers: Vec<_> = [
@@ -368,6 +372,15 @@ fn served(child: &mut Child, mut each: impl FnMut(&mut Child, &str, bool)) -> St
         }
         std::thread::sleep(Duration::from_millis(20));
     }
+    // A process the start left running may hold its output open: the same deadline turns that into a failure too.
+    while !readers.iter().all(JoinHandle::is_finished) {
+        assert!(
+            Instant::now() < deadline,
+            "the start ended, but something it started still holds its output:\n{}",
+            text.lock().unwrap()
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
     for reader in readers {
         reader.join().unwrap();
     }
@@ -377,6 +390,7 @@ fn served(child: &mut Child, mut each: impl FnMut(&mut Child, &str, bool)) -> St
 /// `command` run in a terminal of its own by `/usr/bin/script`, which logs to `/dev/null`. macOS's BSD `script`
 /// takes the command's words after the log file; Linux's util-linux `script` takes one shell line after `-c`, so
 /// there each word is single-quoted.
+// Unix only: Windows has no `/usr/bin/script`.
 #[cfg(unix)]
 fn in_terminal(command: &[&OsStr]) -> Command {
     let mut script = Command::new("/usr/bin/script");
@@ -399,6 +413,7 @@ fn in_terminal(command: &[&OsStr]) -> Command {
     script
 }
 
+// Unix only: it writes a shell script and sets its mode.
 #[cfg(unix)]
 fn script(path: &Path, body: &str) {
     fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
@@ -439,13 +454,16 @@ fn files(dir: &Path) -> BTreeMap<String, Vec<u8>> {
 /// A `~/.codex/hooks.json` the user wrote: a hook of their own, in their own layout.
 const CODEX_OWN: &str = "{\n    \"description\": \"mine\",\n    \"hooks\": { \"Stop\": [ { \"hooks\": [ { \"type\": \"command\", \"command\": \"python3 ~/.codex/hooks/stop.py\", \"timeout\": 30 } ] } ] }\n}\n";
 
+// Unix only: only the archived macOS app set up .zshrc.
 #[cfg(unix)]
 const PLOTKEEPER_LINE: &str = "export CLAUDE_CODE_PLUGIN_DIRS=\"$HOME/Library/Application Support/plotkeeper/checkout/plugin\"";
+// Unix only: only the archived macOS app set up .zshrc.
 #[cfg(unix)]
 const FALINKS_LINE: &str = "export CLAUDE_CODE_PLUGIN_DIRS=\"/Users/me/Library/Application Support/dev.falinks.studio/checkout/plugin:/Users/me/own-plugin\"";
 
 /// The legacy setup: the archived app's `~/.zshrc` line with `line`, its agy plugin `studio`, and the plotkeeper
 /// plugin it installed for agy with a checkout's hook.
+// Unix only: Windows never had the archived app, and does not wire agy.
 #[cfg(unix)]
 fn legacy(machine: &Machine, line: &str) {
     machine.write(
@@ -891,10 +909,12 @@ impl Machine {
 }
 
 /// A `~/.cursor/hooks.json` the user wrote: a hook of their own, in their own layout.
+// Unix only: Windows does not wire Cursor.
 #[cfg(unix)]
 const CURSOR_OWN: &str = "{\n  \"version\": 1,\n  \"hooks\": {\n    \"stop\": [ { \"command\": \"./hooks/audit.sh\" } ]\n  }\n}\n";
 
 /// The commands of `~/.cursor/hooks.json`, each with its event, plotkeeper's and the others apart.
+// Unix only: Windows does not wire Cursor.
 #[cfg(unix)]
 fn cursor_commands(machine: &Machine) -> (Commands, Commands) {
     let text = fs::read_to_string(machine.home.join(".cursor/hooks.json")).unwrap();
@@ -2124,6 +2144,7 @@ fn a_start_rewires_only_the_wired_harnesses_whose_rendered_entries_changed() {
     assert!(!text.contains("rewired"), "{text}");
 }
 
+// Unix only: the list of every agent wired here; Windows has its own below.
 #[cfg(unix)]
 const TOOLS: [&str; 5] = ["claude", "agy", "codex", "copilot", "qwen"];
 #[cfg(windows)]

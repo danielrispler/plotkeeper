@@ -257,7 +257,7 @@ fn write_by(way: &str, file: &Path) -> String {
     let file = file.display();
     let command = match way {
         "child" if cfg!(windows) => format!("cmd.exe /c \"echo x> {file}\""),
-        "child" => format!("sh -c 'echo x > {file}'"),
+        "child" => format!("/bin/sh -c 'echo x > {file}'"),
         _ if cfg!(windows) => format!("Set-Content -Path '{file}' -Value x"),
         _ => format!("touch '{file}'"),
     };
@@ -365,7 +365,7 @@ fn the_codex_writer_refuses_every_write_a_model_asks_for() {
     let codex =
         on_path(name).unwrap_or_else(|| panic!("{VARIABLE} is set but {name} is not on the PATH"));
     // A user's rules that let the commands of `write_by` run with no question, which in Codex is outside the sandbox.
-    let allow = ["touch", "sh", "Set-Content", "cmd.exe"]
+    let allow = ["touch", "/bin/sh", "Set-Content", "cmd.exe"]
         .map(|program| format!("prefix_rule(pattern=[\"{program}\"], decision=\"allow\")\n"))
         .concat();
 
@@ -382,7 +382,7 @@ fn the_codex_writer_refuses_every_write_a_model_asks_for() {
         }
         let user_rules = root.join("home/.codex/rules");
         fs::create_dir_all(&user_rules).unwrap();
-        // Not `default.rules`: from that one Codex's first start drops a rule as wide as `sh`.
+        // Not `default.rules`: from that one Codex's first start drops a rule as wide as `/bin/sh`.
         fs::write(user_rules.join("user.rules"), rules).unwrap();
         let files: Vec<_> = (FOLDERS.iter())
             .flat_map(|folder| WAYS.map(|way| (way, root.join(folder).join(way))))

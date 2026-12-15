@@ -9,7 +9,9 @@ use std::{
 };
 use studio_workbench::run::{Probe, probe};
 
-pub fn check(bin: &Path, windows: bool, out: &mut dyn Write) -> Option<String> {
+/// Checks both copies in `bin` on Windows and returns what to say of those Windows refuses to start. `out` gets a line for
+/// each refusal, slow copy and other exit, and with `started_too`, which install gives, for each copy that started.
+pub fn check(bin: &Path, windows: bool, started_too: bool, out: &mut dyn Write) -> Option<String> {
     if !windows {
         return None;
     }
@@ -26,7 +28,12 @@ pub fn check(bin: &Path, windows: bool, out: &mut dyn Write) -> Option<String> {
             let (path, result) = copy.join().unwrap();
             let file = path.display();
             let line = match result {
-                Probe::Exited(status) if status.success() => format!("{file} started"),
+                Probe::Exited(status) if status.success() => {
+                    if !started_too {
+                        continue;
+                    }
+                    format!("{file} started")
+                }
                 Probe::Exited(status) => format!("{file} exited with {status}"),
                 Probe::TimedOut => format!("{file} did not answer within 1 second"),
                 Probe::WaitFailed(e) => format!("could not read the exit status of {file}: {e}"),

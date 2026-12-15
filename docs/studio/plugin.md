@@ -42,7 +42,7 @@ On Windows, install can update a hook while its session is running. Uninstall mo
 
 ## Checking the installed hooks on Windows
 
-After wiring, `plotkeeper install` runs both installed copies in the data folder’s `bin/` with `--check` and prints the result for each. A server start repeats the check in the background after refreshing the copies. Both run together without input or a console window. A copy still running after one second is killed. A timeout or unsuccessful exit appears only in the terminal. If Windows refuses to start a copy, the terminal names its file and shows the Windows error. The running server also shows that refusal in the page’s “Not recording” line. Error 4551 points to Smart App Control as the likely cause.
+After wiring, `plotkeeper install` runs both installed copies in the data folder’s `bin/` with `--check` and prints the result for each. A server start repeats the check in the background after refreshing the copies. Both run together without input or a console window. A copy still running after one second is killed. A start prints nothing for a copy that started. A timeout or unsuccessful exit appears only in the terminal. If Windows refuses to start a copy, the terminal names its file and shows the Windows error. The running server also shows that refusal in the page’s “Not recording” line. Error 4551 points to Smart App Control as the likely cause.
 
 The check confirms the binaries can start. To confirm the agent calls its hooks, look for its session after a prompt. The check writes no data or events. macOS and Linux skip it.
 

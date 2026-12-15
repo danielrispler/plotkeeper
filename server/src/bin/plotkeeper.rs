@@ -417,7 +417,7 @@ fn run(
             scope.spawn(|| {
                 // Publish the result even if a redirected terminal stops reading.
                 let mut report = Vec::new();
-                let blocked = hook_check::check(bin, windows, &mut report);
+                let blocked = hook_check::check(bin, windows, false, &mut report);
                 app.hook_block
                     .set(blocked)
                     .expect("one hook check per start");
@@ -445,106 +445,124 @@ mod tests {
     };
     use studio_test_support::fake::{Behaviour, fake};
 
+    /// The first start in this process's home, with a hook's copy that answers after `seconds` and no answer copy.
+    fn start_with_a_hook_that_takes(seconds: u64) {
+        let home = std::env::var_os("HOME").unwrap();
+        let home = std::path::Path::new(&home);
+        let bin = studio_hook::bin_dir(home);
+        fs::create_dir_all(&bin).unwrap();
+        fake(
+            &bin,
+            "plotkeeper-hook",
+            &Behaviour {
+                wait: Duration::from_secs(seconds),
+                ..Behaviour::default()
+            },
+        );
+        // The absent answer copy must reach the first wired reply even while its peer is being checked.
+        assert_eq!(start(home, true), ExitCode::SUCCESS);
+    }
+
     #[test]
     fn the_address_precedes_the_timeout_and_wired_waits_for_the_block() {
-        // Run the real first start in a fresh process, with the Windows decision on every host.
-        const CHILD: &str = "PLOTKEEPER_TEST_HANGING_CHECK";
-        if let Some(home) = std::env::var_os(CHILD) {
-            let home = std::path::Path::new(&home);
-            let bin = studio_hook::bin_dir(home);
-            fs::create_dir_all(&bin).unwrap();
-            fake(
-                &bin,
-                "plotkeeper-hook",
-                &Behaviour {
-                    wait: Duration::from_secs(8),
-                    ..Behaviour::default()
-                },
-            );
-            // The absent answer copy must reach the first wired reply even while its peer is being checked.
-            assert_eq!(start(home, true), ExitCode::SUCCESS);
-            return;
+        // Run the real first start in a fresh process, with the Windows decision on every host. The variable holds how
+        // many seconds the hook's copy takes to answer.
+        const CHILD: &str = "PLOTKEEPER_TEST_CHECK_SECONDS";
+        if let Ok(seconds) = std::env::var(CHILD) {
+            return start_with_a_hook_that_takes(seconds.parse().unwrap());
         }
-        let home = tempfile::tempdir().unwrap();
-        let log = home.path().join("terminal");
-        // The isolated executable has no sibling hooks to refresh over the deliberately missing answer copy.
-        let exe = home
-            .path()
-            .join(format!("start-test{}", std::env::consts::EXE_SUFFIX));
-        fs::copy(std::env::current_exe().unwrap(), &exe).unwrap();
-        let began = Instant::now();
-        let mut child = Command::new(exe)
-            .args([
-                "--exact",
-                "tests::the_address_precedes_the_timeout_and_wired_waits_for_the_block",
-                "--nocapture",
-            ])
-            .env(CHILD, home.path())
-            .env("HOME", home.path())
-            .env("USERPROFILE", home.path())
-            .env_remove("XDG_DATA_HOME")
-            .env_remove("XDG_CACHE_HOME")
-            .env("PLOTKEEPER_CARD_WRITER", "fake")
-            .env("PLOTKEEPER_NO_BROWSER", "1")
-            .env("PATH", home.path())
-            .current_dir(home.path())
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(fs::File::create(&log).unwrap())
-            .spawn()
-            .unwrap();
-        let address = BufReader::new(child.stdout.take().unwrap())
-            .lines()
-            .map_while(Result::ok)
-            .find_map(|line| {
-                line.split_once("plotkeeper: http://127.0.0.1:")
-                    .map(|(_, address)| address.to_owned())
-            });
-        let before = fs::read_to_string(&log).unwrap();
-        let reply = address
-            .as_deref()
-            .and_then(|address| address.split_once("/?token="))
-            .map(|(port, token)| {
-                web::call_with(
-                    port.parse().unwrap(),
-                    token,
-                    "wired",
-                    &serde_json::json!({}),
-                    Some(Duration::from_secs(5)),
-                )
-            });
-        let waited = began.elapsed();
-        // The page can receive the result just before the worker writes its terminal line.
-        let until = Instant::now() + Duration::from_secs(2);
-        let after = loop {
-            let text = fs::read_to_string(&log).unwrap();
-            if text.contains("did not answer within 1 second") || Instant::now() >= until {
-                break text;
-            }
-            thread::sleep(Duration::from_millis(10));
-        };
-        child.kill().ok();
-        child.wait().unwrap();
-        assert!(address.is_some(), "no address: {before}");
-        assert!(
-            !before.contains("did not answer within 1 second"),
-            "start waited: {before}"
-        );
-        assert!(
-            waited >= Duration::from_secs(1),
-            "wired answered in {waited:?}"
-        );
-        assert!(
-            after.contains("did not answer within 1 second"),
-            "missing timeout: {after}"
-        );
-        let reply = reply.unwrap().unwrap();
-        assert_eq!(reply["wired"], false);
-        assert!(
-            reply["blocked"]
-                .as_str()
-                .is_some_and(|s| s.contains("plotkeeper-answer")),
-            "{reply}"
-        );
+        for (seconds, hangs) in [("8", true), ("0", false)] {
+            let home = tempfile::tempdir().unwrap();
+            let log = home.path().join("terminal");
+            // The isolated executable has no sibling hooks to refresh over the deliberately missing answer copy.
+            let exe = home
+                .path()
+                .join(format!("start-test{}", std::env::consts::EXE_SUFFIX));
+            fs::copy(std::env::current_exe().unwrap(), &exe).unwrap();
+            let began = Instant::now();
+            let mut child = Command::new(exe)
+                .args([
+                    "--exact",
+                    "tests::the_address_precedes_the_timeout_and_wired_waits_for_the_block",
+                    "--nocapture",
+                ])
+                .env(CHILD, seconds)
+                .env("HOME", home.path())
+                .env("USERPROFILE", home.path())
+                .env_remove("XDG_DATA_HOME")
+                .env_remove("XDG_CACHE_HOME")
+                .env("PLOTKEEPER_CARD_WRITER", "fake")
+                .env("PLOTKEEPER_NO_BROWSER", "1")
+                .env("PATH", home.path())
+                .current_dir(home.path())
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(fs::File::create(&log).unwrap())
+                .spawn()
+                .unwrap();
+            let address = BufReader::new(child.stdout.take().unwrap())
+                .lines()
+                .map_while(Result::ok)
+                .find_map(|line| {
+                    line.split_once("plotkeeper: http://127.0.0.1:")
+                        .map(|(_, address)| address.to_owned())
+                });
+            let before = fs::read_to_string(&log).unwrap();
+            let reply = address
+                .as_deref()
+                .and_then(|address| address.split_once("/?token="))
+                .map(|(port, token)| {
+                    web::call_with(
+                        port.parse().unwrap(),
+                        token,
+                        "wired",
+                        &serde_json::json!({}),
+                        Some(Duration::from_secs(5)),
+                    )
+                });
+            let waited = began.elapsed();
+            // The page can receive the result just before the worker writes its terminal line.
+            let until = Instant::now() + Duration::from_secs(2);
+            let after = loop {
+                let text = fs::read_to_string(&log).unwrap();
+                // The answer copy's refusal is said last.
+                if text.contains("plotkeeper-answer") || Instant::now() >= until {
+                    break text;
+                }
+                thread::sleep(Duration::from_millis(10));
+            };
+            child.kill().ok();
+            child.wait().unwrap();
+            assert!(address.is_some(), "no address: {before}");
+            assert!(
+                !before.contains("did not answer within 1 second"),
+                "start waited: {before}"
+            );
+            assert!(
+                !hangs || waited >= Duration::from_secs(1),
+                "wired answered in {waited:?}"
+            );
+            assert_eq!(
+                after.contains("did not answer within 1 second"),
+                hangs,
+                "the timeout: {after}"
+            );
+            assert!(
+                after.contains("Windows could not start"),
+                "missing block: {after}"
+            );
+            assert!(
+                !after.contains(" started"),
+                "a healthy copy is said: {after}"
+            );
+            let reply = reply.unwrap().unwrap();
+            assert_eq!(reply["wired"], false);
+            assert!(
+                reply["blocked"]
+                    .as_str()
+                    .is_some_and(|s| s.contains("plotkeeper-answer")),
+                "{reply}"
+            );
+        }
     }
 }

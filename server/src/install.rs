@@ -52,8 +52,12 @@ use std::{
     io::{BufRead, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    time::Duration,
 };
-use studio_workbench::agy_plugin;
+use studio_workbench::{
+    agy_plugin,
+    run::{RunError, run_until},
+};
 
 use crate::hook_copies::{self, Refresh};
 
@@ -321,15 +325,20 @@ fn run(program: &Path, args: &[&OsStr]) -> Result<(), String> {
 const CLAUDE_FOR_WINDOWS: [u32; 3] = [2, 1, 139];
 
 /// Whether `claude` can run plotkeeper's hooks on Windows, by its `--version`: an error when it is too old, and a line
-/// to say when its version cannot be read.
+/// to say when its version cannot be read, or does not come in 5 seconds.
 fn claude_for_windows(claude: &Path) -> Result<Option<String>, String> {
     let needed = CLAUDE_FOR_WINDOWS.map(|part| part.to_string()).join(".");
-    let out = Command::new(claude)
-        .arg("--version")
-        .stdin(Stdio::null())
-        .output();
+    // The wiring of a start runs before the page is served, so a `claude` that hangs must not hold it back.
+    let out = run_until(
+        Command::new(claude).arg("--version"),
+        Duration::from_secs(5),
+    );
+    let out = match out {
+        Ok(out) | Err(RunError::Failed(out)) => Some(out),
+        Err(_) => None,
+    };
     // `2.1.139 (Claude Code)`.
-    let version = out.ok().and_then(|out| {
+    let version = out.and_then(|out| {
         let text = String::from_utf8(out.stdout).ok()?;
         let parts = text.split_whitespace().next()?.split('.');
         let parts: Vec<u32> = parts.map(|part| part.parse().ok()).collect::<Option<_>>()?;
@@ -590,7 +599,7 @@ fn install_on(
     out: &mut dyn Write,
 ) -> Result<(), String> {
     let Wired { failed, .. } = wire(home, beside, path, None, windows, out)?;
-    crate::hook_check::check(&studio_hook::bin_dir(home), windows, out);
+    crate::hook_check::check(&studio_hook::bin_dir(home), windows, true, out);
     if failed.is_empty() {
         return Ok(());
     }
@@ -2344,30 +2353,40 @@ mod tests {
 
     #[test]
     fn claude_code_too_old_for_windows_hooks_is_not_wired_there() {
-        use studio_test_support::fake::{Behaviour, calls, fake};
+        use studio_test_support::fake::{Behaviour, calls, fake_by_args};
         let too_old =
             "2.1.138 is too old for plotkeeper's hooks on Windows, which need 2.1.139 or later";
         let unread =
             "could not read its version; plotkeeper's hooks on Windows need 2.1.139 or later";
-        for (windows, version, wired, line) in [
-            (true, "2.1.138 (Claude Code)", false, Some(too_old)),
-            (true, "2.1.139 (Claude Code)", true, None),
-            (true, "2.2.0 (Claude Code)", true, None),
-            (true, "no version here", true, Some(unread)),
-            (false, "2.1.138 (Claude Code)", true, None),
+        // Longer than the version's deadline: the version it printed is not waited for.
+        let hangs = Duration::from_secs(8);
+        for (windows, version, wait, wired, line) in [
+            (
+                true,
+                "2.1.138 (Claude Code)",
+                Duration::ZERO,
+                false,
+                Some(too_old),
+            ),
+            (true, "2.1.139 (Claude Code)", Duration::ZERO, true, None),
+            (true, "2.2.0 (Claude Code)", Duration::ZERO, true, None),
+            (true, "no version here", Duration::ZERO, true, Some(unread)),
+            (true, "2.1.139 (Claude Code)", hangs, true, Some(unread)),
+            (false, "2.1.138 (Claude Code)", Duration::ZERO, true, None),
         ] {
             for start in [false, true] {
-                let row = format!("{version}, windows {windows}, start {start}");
+                let row = format!("{version}, waits {wait:?}, windows {windows}, start {start}");
                 let (_root, home, tools) = machine("codex", &Behaviour::default());
-                let claude = fake(
-                    &tools,
-                    "claude",
-                    &Behaviour {
-                        stdout: version.into(),
-                        record: true,
-                        ..Default::default()
-                    },
-                );
+                let recorded = Behaviour {
+                    record: true,
+                    ..Default::default()
+                };
+                let answer = Behaviour {
+                    stdout: version.into(),
+                    wait,
+                    ..Default::default()
+                };
+                let claude = fake_by_args(&tools, "claude", &recorded, &[(&["--version"], answer)]);
                 let path = Some(tools.as_os_str());
                 let mut out = Vec::new();
                 if start {
