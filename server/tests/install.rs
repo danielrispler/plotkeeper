@@ -2,27 +2,56 @@
 //! `claude`, a fake `agy` and a fake `codex` on the PATH. The real ones are never on it, so nothing here touches
 //! Daniel's setup.
 
-// Unix only: its fakes (`claude`, `agy`, the hook binaries) are `#!/bin/sh` scripts, and the settings-file laws make
-// FIFOs. install_windows.rs checks the Claude settings law on native Windows.
-#![cfg(unix)]
-
 use std::{
     collections::BTreeMap,
-    ffi::OsStr,
+    ffi::OsString,
     fs,
     io::{Read, Write},
-    os::unix::fs::{FileTypeExt, PermissionsExt},
     path::{Path, PathBuf},
     process::{Child, Command, Output, Stdio},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
+#[cfg(unix)]
+use std::{
+    ffi::OsStr,
+    os::unix::fs::{FileTypeExt, PermissionsExt},
+};
+use studio_test_support::fake::{Behaviour, calls, fake, fake_by_args};
+
 /// The data folder, relative to the home, where `plotkeeper` puts it with no `XDG_DATA_HOME`, which no start here has.
 #[cfg(target_os = "macos")]
 const DATA: &str = "Library/Application Support/plotkeeper";
 #[cfg(target_os = "linux")]
 const DATA: &str = ".local/share/plotkeeper";
+#[cfg(windows)]
+const DATA: &str = "AppData/Local/plotkeeper";
+
+fn exe(name: &str) -> String {
+    format!("{name}{}", std::env::consts::EXE_SUFFIX)
+}
+
+fn recording() -> Behaviour {
+    Behaviour {
+        record: true,
+        ..Default::default()
+    }
+}
+
+/// A current Claude Code, optionally failing selected plugin calls.
+fn claude(tools: &Path, default: &Behaviour, responses: &[(&[&str], Behaviour)]) {
+    let version = (
+        ["--version"].as_slice(),
+        Behaviour {
+            stdout: "2.1.139 (Claude Code)\n".into(),
+            ..Default::default()
+        },
+    );
+    let mut responses = responses.to_vec();
+    responses.insert(0, version);
+    fake_by_args(tools, "claude", default, &responses);
+}
 
 /// A scratch machine: `home`, and `tools` holding a copy of `plotkeeper` with fake hook binaries beside it and,
 /// when asked, the fake `claude` and `agy`.
@@ -33,23 +62,29 @@ struct Machine {
 }
 
 impl Machine {
-    fn new(claude: bool, agy: bool) -> Machine {
+    fn new(claude_code: bool, agy: bool) -> Machine {
         let root = tempfile::tempdir().unwrap();
-        let home = root.path().join("home");
+        let home = root.path().join(if cfg!(windows) {
+            "scratch $home `folder"
+        } else {
+            "scratch home"
+        });
         let tools = root.path().join("tools");
         fs::create_dir_all(&home).unwrap();
         fs::create_dir_all(&tools).unwrap();
-        fs::copy(env!("CARGO_BIN_EXE_plotkeeper"), tools.join("plotkeeper")).unwrap();
+        fs::copy(
+            env!("CARGO_BIN_EXE_plotkeeper"),
+            tools.join(exe("plotkeeper")),
+        )
+        .unwrap();
         for name in ["plotkeeper-hook", "plotkeeper-answer"] {
-            script(&tools.join(name), &format!("echo {name}"));
+            fake(&tools, name, &Behaviour::default());
         }
-        if claude {
-            // Logs its arguments and writes nothing, as plotkeeper may not look at what the real one writes.
-            script(
-                &tools.join("claude"),
-                r#"echo "$@" >> "$(dirname "$0")/claude-calls""#,
-            );
+        if claude_code {
+            claude(&tools, &recording(), &[]);
         }
+        // Unix only: Windows does not wire agy. The legacy plugin migration tests need its file copies.
+        #[cfg(unix)]
         if agy {
             // Copies and removes plugin folders by name, like the real one.
             script(
@@ -63,6 +98,8 @@ install) name=$(basename "$3"); mkdir -p "$plugins/$name" && cp -R "$3"/. "$plug
 esac"#,
             );
         }
+        #[cfg(windows)]
+        assert!(!agy, "Windows does not wire agy");
         Machine {
             _root: root,
             home,
@@ -72,51 +109,54 @@ esac"#,
 
     /// Puts a fake `codex` on the PATH, which logs any call: install edits Codex's hook file itself, so it calls none.
     fn with_codex(self) -> Machine {
-        script(
-            &self.tools.join("codex"),
-            r#"echo "$@" >> "$(dirname "$0")/codex-calls""#,
-        );
+        fake(&self.tools, "codex", &recording());
         self
     }
 
     /// Puts a fake `copilot` on the PATH, which logs its arguments and writes nothing, as plotkeeper may not look at
     /// what the real one writes (#361).
+    // Unix only: Windows does not wire copilot.
+    #[cfg(unix)]
     fn with_copilot(self) -> Machine {
-        script(
-            &self.tools.join("copilot"),
-            r#"echo "$@" >> "$(dirname "$0")/copilot-calls""#,
-        );
+        fake(&self.tools, "copilot", &recording());
         self
     }
 
     /// Puts a fake `qwen` on the PATH, which logs its arguments and writes nothing, as plotkeeper may not look at what
     /// the real one writes (#379).
+    // Unix only: Windows does not wire qwen.
+    #[cfg(unix)]
     fn with_qwen(self) -> Machine {
-        script(
-            &self.tools.join("qwen"),
-            r#"echo "$@" >> "$(dirname "$0")/qwen-calls""#,
-        );
+        fake(&self.tools, "qwen", &recording());
         self
     }
 
     /// Puts a fake `opencode` on the PATH, which logs any call: install writes OpenCode's plugin file itself, so it
     /// calls none (#370).
+    // Unix only: Windows does not wire opencode.
+    #[cfg(unix)]
     fn with_opencode(self) -> Machine {
-        script(
-            &self.tools.join("opencode"),
-            r#"echo "$@" >> "$(dirname "$0")/opencode-calls""#,
-        );
+        fake(&self.tools, "opencode", &recording());
         self
     }
 
     /// Puts a fake `cline` on the PATH, which logs its arguments and writes nothing, as plotkeeper may not look at what
     /// the real one writes (#371).
+    // Unix only: Windows does not wire cline.
+    #[cfg(unix)]
     fn with_cline(self) -> Machine {
-        script(
-            &self.tools.join("cline"),
-            r#"echo "$@" >> "$(dirname "$0")/cline-calls""#,
-        );
+        fake(&self.tools, "cline", &recording());
         self
+    }
+
+    fn path(&self) -> OsString {
+        let dirs = [self.tools.as_path()];
+        // agy's Unix-only fixture needs cp, mkdir and rm.
+        #[cfg(unix)]
+        let dirs = dirs
+            .into_iter()
+            .chain([Path::new("/usr/bin"), Path::new("/bin")]);
+        std::env::join_paths(dirs).unwrap()
     }
 
     fn run(&self, verb: &str) -> Output {
@@ -143,16 +183,10 @@ esac"#,
 
     fn run_with(&self, args: &[&str]) -> Output {
         let verb = args.join(" ");
-        let mut child = Command::new(self.tools.join("plotkeeper"))
+        let mut child = self
+            .command()
             .args(args)
-            .env("HOME", &self.home)
-            .env("USERPROFILE", &self.home)
-            .env_remove("XDG_DATA_HOME")
-            .env("PATH", format!("{}:/usr/bin:/bin", self.tools.display()))
-            .env("PLOTKEEPER_NO_BROWSER", "1")
             .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
             .spawn()
             .unwrap();
         // A process that opens a FIFO waits for a writer forever: the deadline turns that into a failure.
@@ -167,34 +201,37 @@ esac"#,
         child.wait_with_output().unwrap()
     }
 
-    fn starting(&self, terminal: bool) -> Command {
-        let mut command = if terminal {
-            in_terminal(&[self.tools.join("plotkeeper").as_os_str()])
-        } else {
-            Command::new(self.tools.join("plotkeeper"))
-        };
-        // In the home folder, in no git repository, so the start adds no project and its address carries none (#756).
+    fn command(&self) -> Command {
+        let mut command = Command::new(self.tools.join(exe("plotkeeper")));
+        self.configure(&mut command);
+        command
+    }
+
+    fn configure(&self, command: &mut Command) {
+        // Starting outside a git repository keeps a project fragment out of the address (#756).
         command
             .current_dir(&self.home)
             .env("HOME", &self.home)
             .env("USERPROFILE", &self.home)
             .env_remove("XDG_DATA_HOME")
-            .env("PATH", format!("{}:/usr/bin:/bin", self.tools.display()))
+            .env("PATH", self.path())
             .env("PLOTKEEPER_NO_BROWSER", "1")
             .env("PLOTKEEPER_CARD_WRITER", "fake")
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        command
     }
 
     /// A bare `plotkeeper` start in a terminal, given through `/usr/bin/script` (`in_terminal`): each `Wire these? [Y/n]` it
     /// asks is answered with the next of `answers`, and once it prints its address it is stopped with Ctrl+C. Returns
     /// all it printed, with the terminal's line endings made plain.
+    #[cfg(unix)]
     fn start(&self, answers: &[&str]) -> String {
-        let mut child = self.starting(true).stdin(Stdio::piped()).spawn().unwrap();
+        let mut command = in_terminal(&[self.tools.join(exe("plotkeeper")).as_os_str()]);
+        self.configure(&mut command);
+        let mut child = command.stdin(Stdio::piped()).spawn().unwrap();
         let mut stdin = child.stdin.take().unwrap();
         let mut answered = 0;
-        let text = served(&mut child, |text, up| {
+        let text = served(&mut child, |_, text, up| {
             let asked = text.matches("Wire these? [Y/n]").count();
             while answered < asked.min(answers.len()) {
                 writeln!(stdin, "{}", answers[answered]).unwrap();
@@ -209,24 +246,65 @@ esac"#,
         text.replace("\r\n", "\n")
     }
 
-    /// A bare `plotkeeper` start with no terminal: its stdin is not one. Stopped with SIGINT once it prints its
-    /// address; returns all it printed.
+    /// Supply the answer at the startup wiring entry point, then run the server with pipes on Windows.
+    #[cfg(windows)]
+    fn start(&self, answers: &[&str]) -> String {
+        let input = answers
+            .iter()
+            .map(|answer| format!("{answer}\n"))
+            .collect::<String>();
+        let mut out = Vec::new();
+        studio_server::install::wire_on_start(
+            &self.home,
+            &self.tools,
+            Some(&self.path()),
+            true,
+            Some(&mut input.as_bytes()),
+            &mut out,
+        )
+        .unwrap();
+        let text = String::from_utf8(out).unwrap();
+        // The wiring step already ran with a terminal. Keep the agents off PATH for the serve check.
+        format!("{text}{}", Self::serve(self.command().env("PATH", "")))
+    }
+
+    /// Start with no terminal and stop the child after it prints its address.
     fn start_without_terminal(&self) -> String {
-        let mut child = self.starting(false).stdin(Stdio::null()).spawn().unwrap();
-        let pid = child.id().to_string();
-        served(&mut child, |_, up| {
+        Self::serve(&mut self.command())
+    }
+
+    fn serve(command: &mut Command) -> String {
+        let mut child = command.stdin(Stdio::null()).spawn().unwrap();
+        let text = served(&mut child, |child, _, up| {
             if up {
-                // The server may have stopped already.
-                Command::new("kill").args(["-INT", &pid]).status().ok();
+                // Unix stops as at the terminal. Windows has no equivalent signal for this piped child.
+                #[cfg(unix)]
+                Command::new("/bin/kill")
+                    .args(["-INT", &child.id().to_string()])
+                    .status()
+                    .ok();
+                #[cfg(windows)]
+                child.kill().ok();
             }
-        })
+        });
+        assert!(text.contains("plotkeeper: http"), "{text}");
+        text
     }
 
     fn calls(&self, tool: &str) -> Vec<String> {
-        fs::read_to_string(self.tools.join(format!("{tool}-calls")))
-            .unwrap_or_default()
-            .lines()
-            .map(str::to_owned)
+        #[cfg(unix)]
+        if tool == "agy" {
+            return fs::read_to_string(self.tools.join("agy-calls"))
+                .unwrap_or_default()
+                .lines()
+                .map(str::to_owned)
+                .collect();
+        }
+        calls(&self.tools.join(exe(tool)))
+            .into_iter()
+            // Some tests count plugin calls specifically; Windows also probes the version.
+            .filter(|call| call.args != ["--version"])
+            .map(|call| call.args.join(" "))
             .collect()
     }
 
@@ -237,7 +315,8 @@ esac"#,
     }
 
     fn data(&self) -> PathBuf {
-        self.home.join(DATA)
+        DATA.split('/')
+            .fold(self.home.clone(), |path, part| path.join(part))
     }
 
     fn bin(&self) -> String {
@@ -248,7 +327,7 @@ esac"#,
 /// Reads what `child` prints, its stdout and stderr, until it exits, calling `each` with all of it so far and whether
 /// the server's address is in it, so `each` can answer and, once the server serves, stop it. A start that does not
 /// end within 30 seconds fails.
-fn served(child: &mut Child, mut each: impl FnMut(&str, bool)) -> String {
+fn served(child: &mut Child, mut each: impl FnMut(&mut Child, &str, bool)) -> String {
     let text = Arc::new(Mutex::new(String::new()));
     let readers: Vec<_> = [
         child
@@ -280,7 +359,7 @@ fn served(child: &mut Child, mut each: impl FnMut(&str, bool)) -> String {
         let now = text.lock().unwrap().clone();
         let up = now.contains("plotkeeper: http");
         if !stopped {
-            each(&now, up);
+            each(child, &now, up);
             stopped = up;
         }
         if Instant::now() > deadline {
@@ -298,6 +377,7 @@ fn served(child: &mut Child, mut each: impl FnMut(&str, bool)) -> String {
 /// `command` run in a terminal of its own by `/usr/bin/script`, which logs to `/dev/null`. macOS's BSD `script`
 /// takes the command's words after the log file; Linux's util-linux `script` takes one shell line after `-c`, so
 /// there each word is single-quoted.
+#[cfg(unix)]
 fn in_terminal(command: &[&OsStr]) -> Command {
     let mut script = Command::new("/usr/bin/script");
     #[cfg(target_os = "macos")]
@@ -319,6 +399,7 @@ fn in_terminal(command: &[&OsStr]) -> Command {
     script
 }
 
+#[cfg(unix)]
 fn script(path: &Path, body: &str) {
     fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
     fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
@@ -332,7 +413,13 @@ fn files(dir: &Path) -> BTreeMap<String, Vec<u8>> {
         };
         for entry in entries {
             let path = entry.unwrap().path();
-            let rel = path.strip_prefix(root).unwrap().display().to_string();
+            let rel = path
+                .strip_prefix(root)
+                .unwrap()
+                .iter()
+                .map(|part| part.to_str().unwrap())
+                .collect::<Vec<_>>()
+                .join("/");
             let kind = fs::symlink_metadata(&path).unwrap().file_type();
             if kind.is_symlink() {
                 let target = fs::read_link(&path).unwrap();
@@ -352,11 +439,14 @@ fn files(dir: &Path) -> BTreeMap<String, Vec<u8>> {
 /// A `~/.codex/hooks.json` the user wrote: a hook of their own, in their own layout.
 const CODEX_OWN: &str = "{\n    \"description\": \"mine\",\n    \"hooks\": { \"Stop\": [ { \"hooks\": [ { \"type\": \"command\", \"command\": \"python3 ~/.codex/hooks/stop.py\", \"timeout\": 30 } ] } ] }\n}\n";
 
+#[cfg(unix)]
 const PLOTKEEPER_LINE: &str = "export CLAUDE_CODE_PLUGIN_DIRS=\"$HOME/Library/Application Support/plotkeeper/checkout/plugin\"";
+#[cfg(unix)]
 const FALINKS_LINE: &str = "export CLAUDE_CODE_PLUGIN_DIRS=\"/Users/me/Library/Application Support/dev.falinks.studio/checkout/plugin:/Users/me/own-plugin\"";
 
 /// The legacy setup: the archived app's `~/.zshrc` line with `line`, its agy plugin `studio`, and the plotkeeper
 /// plugin it installed for agy with a checkout's hook.
+#[cfg(unix)]
 fn legacy(machine: &Machine, line: &str) {
     machine.write(
         ".zshrc",
@@ -392,6 +482,8 @@ fn install_then_uninstall_leaves_every_file_byte_identical() {
         m.write(&format!("{DATA}/events.jsonl"), "{}\n");
     };
     let customised = |m: &Machine| {
+        // Unix only: include old agy and .zshrc setup where the legacy tests run.
+        #[cfg(unix)]
         legacy(m, FALINKS_LINE);
         m.write(".claude/settings.json", "{ \"enabledPlugins\": {} }\n");
         m.write(".gemini/config/plugins/other/plugin.json", "{}");
@@ -412,12 +504,16 @@ fn install_then_uninstall_leaves_every_file_byte_identical() {
     ];
     for (name, setup) in homes {
         for (claude, agy) in [(true, true), (false, false)] {
-            let machine = Machine::new(claude, agy);
-            // Codex, Copilot, Qwen Code, OpenCode and Cline go with the others, so Codex's hook file and OpenCode's
-            // plugin folder are changed and put back too.
+            let machine = Machine::new(claude, agy && cfg!(unix));
+            let machine = if claude {
+                machine.with_codex()
+            } else {
+                machine
+            };
+            // Unix only: exercise the other agents' round trip where install wires them.
+            #[cfg(unix)]
             let machine = if claude {
                 machine
-                    .with_codex()
                     .with_copilot()
                     .with_qwen()
                     .with_opencode()
@@ -501,12 +597,17 @@ fn installed_hooks(machine: &Machine) -> Vec<PathBuf> {
                 || p.starts_with(".gemini/config/plugins/")
                 || p == ".codex/hooks.json"
         })
-        .map(|p| machine.home.join(p))
+        .map(|p| {
+            p.split('/')
+                .fold(machine.home.clone(), |path, part| path.join(part))
+        })
         .collect();
     found.sort();
     found
 }
 
+// Unix only: it checks agy and the archived app’s migration.
+#[cfg(unix)]
 #[test]
 fn with_the_legacy_setup_present_exactly_one_hook_records_each_event() {
     for line in [PLOTKEEPER_LINE, FALINKS_LINE] {
@@ -564,22 +665,46 @@ fn with_the_legacy_setup_present_exactly_one_hook_records_each_event() {
 
 #[test]
 fn after_install_every_hook_command_names_the_data_folders_bin() {
-    let machine = Machine::new(true, true).with_codex();
+    let machine = Machine::new(true, cfg!(unix)).with_codex();
+    // Unix only: Windows does not migrate agy's archived plugin.
+    #[cfg(unix)]
     legacy(&machine, PLOTKEEPER_LINE);
     machine.run("install");
     let hooks = installed_hooks(&machine);
+    let claude_hooks = machine
+        .data()
+        .join("plugins/claude/plotkeeper/hooks/hooks.json");
+    assert!(hooks.contains(&claude_hooks), "{hooks:?}");
     assert!(
-        hooks.iter().any(|p| p.starts_with(machine.data()))
-            && hooks
-                .iter()
-                .any(|p| p.starts_with(machine.home.join(".gemini")))
-            && hooks.contains(&machine.home.join(".codex/hooks.json")),
+        hooks.contains(&machine.home.join(".codex").join("hooks.json")),
+        "{hooks:?}"
+    );
+    // Unix only: Windows does not wire agy.
+    #[cfg(unix)]
+    assert!(
+        hooks
+            .iter()
+            .any(|p| p.starts_with(machine.home.join(".gemini"))),
         "{hooks:?}"
     );
     for path in hooks {
         for (_, command) in commands(&path) {
-            let quoted_bin = format!("\"{}/plotkeeper-", machine.bin());
-            assert!(command.contains(&quoted_bin), "{command}");
+            let bin = machine.bin();
+            if cfg!(windows) && path == claude_hooks {
+                assert!(
+                    studio_hook::HOOK_BINARIES
+                        .iter()
+                        .any(|name| command == format!("{bin}\\{name}")),
+                    "{command}"
+                );
+            } else if cfg!(windows) {
+                assert_eq!(command, codex_hook_command(&machine));
+            } else {
+                assert!(
+                    command.contains(&format!("\"{bin}/plotkeeper-")),
+                    "{command}"
+                );
+            }
             for elsewhere in [
                 "target/",
                 "checkout",
@@ -591,15 +716,18 @@ fn after_install_every_hook_command_names_the_data_folders_bin() {
             }
         }
     }
-    for name in ["plotkeeper-hook", "plotkeeper-answer"] {
-        assert_eq!(
-            fs::read_to_string(machine.data().join("bin").join(name)).unwrap(),
-            format!("#!/bin/sh\necho {name}\n")
+    for name in studio_hook::HOOK_BINARIES {
+        assert!(
+            fs::read(machine.data().join("bin").join(name)).unwrap()
+                == fs::read(machine.tools.join(name)).unwrap(),
+            "the installed copy of {name} differs from its source"
         );
     }
 }
 
 // @law: install-never-opens-claude-settings
+// Unix only: opening a FIFO is the probe. install_windows.rs checks the law with a named pipe.
+#[cfg(unix)]
 #[test]
 fn claude_code_goes_through_claude_plugin_and_its_settings_file_is_never_opened() {
     let machine = Machine::new(true, false);
@@ -615,7 +743,7 @@ fn claude_code_goes_through_claude_plugin_and_its_settings_file_is_never_opened(
     );
 
     machine.run("install");
-    let marketplace = machine.data().join("plugins/claude");
+    let marketplace = machine.data().join("plugins").join("claude");
     assert_eq!(
         machine.calls("claude"),
         [
@@ -641,12 +769,34 @@ fn claude_code_goes_through_claude_plugin_and_its_settings_file_is_never_opened(
 
 #[test]
 fn a_second_install_keeps_the_first_backups() {
-    let machine = Machine::new(true, true);
+    let machine = Machine::new(true, cfg!(unix)).with_codex();
+    // Unix only: keep the original agy and .zshrc backups in the round trip.
+    #[cfg(unix)]
     legacy(&machine, PLOTKEEPER_LINE);
+    machine.write(".codex/hooks.json", CODEX_OWN);
     let before = files(&machine.home);
     machine.run("install");
     machine.run("install");
+    let marketplace = format!(
+        "plugin marketplace add {}",
+        machine.data().join("plugins").join("claude").display()
+    );
+    let install = "plugin install plotkeeper@plotkeeper";
+    let uninstall = "plugin uninstall plotkeeper@plotkeeper";
+    let remove = "plugin marketplace remove plotkeeper";
+    assert_eq!(
+        machine.calls("claude"),
+        [
+            marketplace.as_str(),
+            install,
+            uninstall,
+            remove,
+            &marketplace,
+            install
+        ]
+    );
     machine.run("uninstall");
+    assert_eq!(machine.calls("claude")[6..], [uninstall, remove]);
     assert_eq!(files(&machine.home), before);
 }
 
@@ -655,9 +805,21 @@ type Commands = Vec<(String, String)>;
 
 /// plotkeeper's commands in `~/.codex/hooks.json`, by event, and every other command.
 fn codex_commands(machine: &Machine) -> (Commands, Commands) {
-    let all = commands(&machine.home.join(".codex/hooks.json"));
+    let path = machine.home.join(".codex/hooks.json");
+    assert!(path.is_file(), "{} was never written", path.display());
+    let all = commands(&path);
     all.into_iter()
         .partition(|(_, c)| c.contains("plotkeeper-hook"))
+}
+
+fn codex_hook_command(machine: &Machine) -> String {
+    let bin = machine.bin();
+    if cfg!(windows) {
+        let quoted_bin = bin.replace('`', "``").replace('$', "`$");
+        format!("& \"{quoted_bin}\\plotkeeper-hook.exe\" --agent codex")
+    } else {
+        format!("\"{bin}/plotkeeper-hook\" --agent codex")
+    }
 }
 
 #[test]
@@ -691,7 +853,7 @@ fn codex_gets_one_recording_hook_per_event_beside_the_users_own_and_the_trust_st
             "UserPromptSubmit"
         ]
     );
-    let command = format!("\"{}/plotkeeper-hook\" --agent codex", machine.bin());
+    let command = codex_hook_command(&machine);
     assert!(ours.iter().all(|(_, c)| *c == command), "{ours:?}");
     // Install edits the file itself: Codex has no command for its hooks.
     assert!(machine.calls("codex").is_empty());
@@ -720,19 +882,20 @@ fn a_codex_hook_file_changed_after_install_loses_only_plotkeepers_hooks_at_unins
 
 impl Machine {
     /// Puts a fake Cursor CLI, `agent`, on the PATH, which logs any call: install edits Cursor's hook file itself.
+    // Unix only: Windows does not wire cursor.
+    #[cfg(unix)]
     fn with_cursor(self) -> Machine {
-        script(
-            &self.tools.join("agent"),
-            r#"echo "$@" >> "$(dirname "$0")/agent-calls""#,
-        );
+        fake(&self.tools, "agent", &recording());
         self
     }
 }
 
 /// A `~/.cursor/hooks.json` the user wrote: a hook of their own, in their own layout.
+#[cfg(unix)]
 const CURSOR_OWN: &str = "{\n  \"version\": 1,\n  \"hooks\": {\n    \"stop\": [ { \"command\": \"./hooks/audit.sh\" } ]\n  }\n}\n";
 
 /// The commands of `~/.cursor/hooks.json`, each with its event, plotkeeper's and the others apart.
+#[cfg(unix)]
 fn cursor_commands(machine: &Machine) -> (Commands, Commands) {
     let text = fs::read_to_string(machine.home.join(".cursor/hooks.json")).unwrap();
     let file: serde_json::Value = serde_json::from_str(&text).unwrap();
@@ -748,6 +911,8 @@ fn cursor_commands(machine: &Machine) -> (Commands, Commands) {
 }
 
 /// Cursor's user-level hook file absent (with and without `~/.cursor`), present and customised (#362).
+// Unix only: Windows does not wire Cursor.
+#[cfg(unix)]
 #[test]
 fn cursor_install_then_uninstall_leaves_its_hook_file_byte_identical() {
     let setups: [(&str, Setup); 4] = [
@@ -772,6 +937,8 @@ fn cursor_install_then_uninstall_leaves_its_hook_file_byte_identical() {
     }
 }
 
+// Unix only: Windows does not wire Cursor.
+#[cfg(unix)]
 #[test]
 fn cursor_gets_one_recording_hook_per_event_beside_the_users_own() {
     let machine = Machine::new(false, false).with_cursor();
@@ -803,6 +970,8 @@ fn cursor_gets_one_recording_hook_per_event_beside_the_users_own() {
     assert!(!machine.home.join(".cursor/.cursor").exists());
 }
 
+// Unix only: Windows does not wire Cursor.
+#[cfg(unix)]
 #[test]
 fn a_cursor_hook_file_changed_after_install_loses_only_plotkeepers_hooks_at_uninstall() {
     let machine = Machine::new(false, false).with_cursor();
@@ -838,6 +1007,8 @@ fn cursor_not_found_is_skipped_with_one_line() {
 /// Copilot goes through its own plugin channel (#361; #320, "Install obeys the credentials rule"): install renders
 /// `plugin-copilot/` into the data folder and runs `copilot plugin install` on it, uninstall runs `copilot plugin
 /// uninstall`, and neither opens a file of Copilot's: each one that can hold its login or settings is a FIFO here.
+// Unix only: Windows does not wire Copilot, and the probes are FIFOs.
+#[cfg(unix)]
 #[test]
 fn copilot_goes_through_copilot_plugin_and_never_opens_its_files() {
     let machine = Machine::new(false, false).with_copilot();
@@ -891,13 +1062,23 @@ fn copilot_goes_through_copilot_plugin_and_never_opens_its_files() {
 
 /// A second install whose `qwen extensions install` fails, after it took the first extension out, leaves nothing for
 /// uninstall to take out of Qwen Code, so uninstall does not fail on an extension that is gone.
+// Unix only: Windows does not wire Qwen Code.
+#[cfg(unix)]
 #[test]
 fn a_second_qwen_install_that_fails_leaves_uninstall_nothing_to_undo_there() {
     let machine = Machine::new(false, false).with_qwen();
     machine.run("install");
-    script(
-        &machine.tools.join("qwen"),
-        r#"echo "$@" >> "$(dirname "$0")/qwen-calls"; [ "$2" = install ] && exit 1; exit 0"#,
+    fake_by_args(
+        &machine.tools,
+        "qwen",
+        &recording(),
+        &[(
+            &["--consent"],
+            Behaviour {
+                code: 1,
+                ..Default::default()
+            },
+        )],
     );
     assert!(!machine.run_any("install").status.success());
     let calls = machine.calls("qwen").len();
@@ -907,13 +1088,20 @@ fn a_second_qwen_install_that_fails_leaves_uninstall_nothing_to_undo_there() {
 
 /// A second install whose `qwen extensions uninstall` fails for another reason than the extension being gone keeps
 /// its record, so uninstall still takes the extension out.
+// Unix only: Windows does not wire Qwen Code.
+#[cfg(unix)]
 #[test]
 fn a_second_qwen_install_whose_uninstall_fails_keeps_the_extension_recorded() {
     let machine = Machine::new(false, false).with_qwen();
     machine.run("install");
-    script(
-        &machine.tools.join("qwen"),
-        r#"echo "$@" >> "$(dirname "$0")/qwen-calls"; echo "Permission denied" >&2; exit 1"#,
+    fake(
+        &machine.tools,
+        "qwen",
+        &Behaviour {
+            code: 1,
+            stderr: "Permission denied".into(),
+            ..recording()
+        },
     );
     assert!(!machine.run_any("install").status.success());
     assert!(!machine.run_any("uninstall").status.success());
@@ -924,6 +1112,8 @@ fn a_second_qwen_install_whose_uninstall_fails_keeps_the_extension_recorded() {
     assert!(machine.data().join("bin/plotkeeper-hook").exists());
 }
 
+// Unix only: Windows does not wire Copilot.
+#[cfg(unix)]
 #[test]
 fn a_second_copilot_install_replaces_its_plugin() {
     let machine = Machine::new(false, false).with_copilot();
@@ -946,6 +1136,8 @@ fn a_second_copilot_install_replaces_its_plugin() {
 /// on it, uninstall runs `qwen extensions uninstall`, and neither opens a file of Qwen Code's: each one that can hold
 /// its keys or settings is a FIFO here.
 // @law: install-never-opens-qwen-settings
+// Unix only: Windows does not wire Qwen Code, and the probes are FIFOs.
+#[cfg(unix)]
 #[test]
 fn qwen_goes_through_qwen_extensions_and_never_opens_its_files() {
     let machine = Machine::new(false, false).with_qwen();
@@ -1025,6 +1217,8 @@ fn qwen_goes_through_qwen_extensions_and_never_opens_its_files() {
 /// one), uninstall runs `cline plugin uninstall`, and neither opens a file of
 /// Cline's: its provider settings, which hold its keys, and its global settings are FIFOs here.
 // @law: install-never-opens-cline-config
+// Unix only: Windows does not wire Cline, and the probes are FIFOs.
+#[cfg(unix)]
 #[test]
 fn cline_goes_through_cline_plugin_and_never_opens_its_files() {
     let machine = Machine::new(false, false).with_cline();
@@ -1079,14 +1273,23 @@ fn cline_goes_through_cline_plugin_and_never_opens_its_files() {
 
 /// Cline's "No plugin found matching", as a first install's uninstall gets, or an uninstall after the user took
 /// plotkeeper's plugin out of Cline themselves, is the plugin gone already, not a failure.
+// Unix only: Windows does not wire Cline.
+#[cfg(unix)]
 #[test]
 fn a_cline_plugin_already_gone_is_uninstalled() {
     let machine = Machine::new(false, false).with_cline();
-    script(
-        &machine.tools.join("cline"),
-        r#"echo "$@" >> "$(dirname "$0")/cline-calls"
-[ "$2" = uninstall ] && { echo 'error: No plugin found matching "plotkeeper"' >&2; exit 1; }
-exit 0"#,
+    fake_by_args(
+        &machine.tools,
+        "cline",
+        &recording(),
+        &[(
+            &["uninstall", "plotkeeper"],
+            Behaviour {
+                code: 1,
+                stderr: "error: No plugin found matching \"plotkeeper\"".into(),
+                ..Default::default()
+            },
+        )],
     );
     machine.run("install");
 
@@ -1102,6 +1305,8 @@ exit 0"#,
 /// install writes plotkeeper's there itself and uninstall removes it, with the folders install made for it (#370).
 /// OpenCode's config and login files, which can hold API keys, are FIFOs here: opening one would hang the test.
 // @law: install-never-opens-opencode-config
+// Unix only: Windows does not wire OpenCode, and the probes are FIFOs.
+#[cfg(unix)]
 #[test]
 fn opencode_gets_its_plugin_file_and_its_other_files_are_never_opened() {
     let machine = Machine::new(false, false).with_opencode();
@@ -1140,6 +1345,8 @@ fn opencode_gets_its_plugin_file_and_its_other_files_are_never_opened() {
 
 /// On a home with no `~/.config`, uninstall removes the folders install made for OpenCode's plugin, which a list of
 /// files cannot show (#370).
+// Unix only: Windows does not wire OpenCode.
+#[cfg(unix)]
 #[test]
 fn opencode_install_then_uninstall_leaves_no_folder_it_made() {
     let machine = Machine::new(false, false).with_opencode();
@@ -1163,6 +1370,8 @@ fn opencode_install_then_uninstall_leaves_no_folder_it_made() {
 
 /// A `plotkeeper.js` of the user's own in OpenCode's plugins folder is backed up at install and put back at uninstall,
 /// and one the user wrote over plotkeeper's after install is left as it is (#370).
+// Unix only: Windows does not wire OpenCode.
+#[cfg(unix)]
 #[test]
 fn opencode_keeps_a_plotkeeper_js_that_is_not_plotkeepers() {
     let machine = Machine::new(false, false).with_opencode();
@@ -1208,8 +1417,12 @@ fn add_own_hook(machine: &Machine, rel: &str, event: &str, entry: serde_json::Va
 
 #[test]
 fn a_hook_the_user_added_between_two_installs_stays_at_uninstall() {
-    let machine = Machine::new(false, false).with_codex().with_cursor();
+    let machine = Machine::new(false, false).with_codex();
+    // Unix only: Windows does not wire Cursor.
+    #[cfg(unix)]
+    let machine = machine.with_cursor();
     machine.write(".codex/hooks.json", CODEX_OWN);
+    #[cfg(unix)]
     machine.write(".cursor/hooks.json", CURSOR_OWN);
     machine.run("install");
     add_own_hook(
@@ -1218,6 +1431,7 @@ fn a_hook_the_user_added_between_two_installs_stays_at_uninstall() {
         "Stop",
         serde_json::json!({ "hooks": [{ "type": "command", "command": "say done" }] }),
     );
+    #[cfg(unix)]
     add_own_hook(
         &machine,
         ".cursor/hooks.json",
@@ -1239,17 +1453,22 @@ fn a_hook_the_user_added_between_two_installs_stays_at_uninstall() {
             ("Stop".to_owned(), "say done".to_owned())
         ]
     );
-    let (ours, theirs) = cursor_commands(&machine);
-    assert!(ours.is_empty(), "{ours:?}");
-    assert_eq!(
-        theirs,
-        [
-            ("stop".to_owned(), "./hooks/audit.sh".to_owned()),
-            ("stop".to_owned(), "say done".to_owned())
-        ]
-    );
+    #[cfg(unix)]
+    {
+        let (ours, theirs) = cursor_commands(&machine);
+        assert!(ours.is_empty(), "{ours:?}");
+        assert_eq!(
+            theirs,
+            [
+                ("stop".to_owned(), "./hooks/audit.sh".to_owned()),
+                ("stop".to_owned(), "say done".to_owned())
+            ]
+        );
+    }
 }
 
+// Unix only: it checks a failed agy uninstall, and Windows does not wire agy.
+#[cfg(unix)]
 #[test]
 fn uninstall_runs_every_step_and_a_rerun_retries_only_the_failed_one() {
     let machine = Machine::new(true, true).with_codex();
@@ -1292,15 +1511,15 @@ fn uninstall_runs_every_step_and_a_rerun_retries_only_the_failed_one() {
     assert_eq!(files(&machine.home), before);
 }
 
-/// A `claude` on the machine's PATH whose every call fails.
+/// A `claude` on the machine's PATH whose plugin calls fail.
 fn failing_claude(machine: &Machine) {
-    studio_test_support::fake(
+    claude(
         &machine.tools,
-        "claude",
-        &studio_test_support::Behaviour {
+        &Behaviour {
             code: 1,
-            ..Default::default()
+            ..recording()
         },
+        &[],
     );
 }
 
@@ -1310,7 +1529,7 @@ fn failing_claude(machine: &Machine) {
 fn install_runs_every_step_past_a_failed_one() {
     let machine = Machine::new(false, false).with_codex();
     machine.write(".codex/hooks.json", CODEX_OWN);
-    // Claude Code comes first, and its every call fails.
+    // Claude Code comes first, and its plugin calls fail.
     failing_claude(&machine);
 
     let out = machine.run_any("install");
@@ -1330,6 +1549,8 @@ fn install_runs_every_step_past_a_failed_one() {
     );
 }
 
+// Unix only: checks an agy install with the archived app’s legacy setup.
+#[cfg(unix)]
 #[test]
 fn no_line_of_zshrc_but_the_removed_ones_is_kept_in_the_data_folder() {
     const TOKEN: &str = "export OPENAI_API_KEY=sk-planted-token-0123456789";
@@ -1340,7 +1561,11 @@ fn no_line_of_zshrc_but_the_removed_ones_is_kept_in_the_data_folder() {
     fs::write(&zshrc, format!("{TOKEN}\n{text}")).unwrap();
     let before = files(&machine.home);
     machine.run("install");
+    // The copied Rust fakes embed this test's string literals. Check the other files install leaves.
     for (path, bytes) in files(&machine.data()) {
+        if path.starts_with("bin/") {
+            continue;
+        }
         let text = String::from_utf8_lossy(&bytes);
         for line in [TOKEN, "alias g=git", "export EDITOR=vim"] {
             assert!(!text.contains(line), "{path} holds `{line}`:\n{text}");
@@ -1352,8 +1577,9 @@ fn no_line_of_zshrc_but_the_removed_ones_is_kept_in_the_data_folder() {
 
 /// Off macOS the archived app cannot have left a `~/.zshrc` line: install and uninstall neither read nor rewrite the
 /// file, and keep no backup of it (#701).
-#[test]
+// Unix only: it checks the archived macOS setup was ignored on Linux.
 #[cfg(target_os = "linux")]
+#[test]
 fn off_macos_install_and_uninstall_leave_zshrc_alone_and_back_nothing_up() {
     let machine = Machine::new(true, true);
     legacy(&machine, FALINKS_LINE);
@@ -1361,7 +1587,11 @@ fn off_macos_install_and_uninstall_leave_zshrc_alone_and_back_nothing_up() {
     let before = fs::read(&zshrc).unwrap();
     machine.run("install");
     assert_eq!(fs::read(&zshrc).unwrap(), before);
+    // The copied Rust fakes embed this test's string literals. Check the other files install leaves.
     for (path, bytes) in files(&machine.data()) {
+        if path.starts_with("bin/") {
+            continue;
+        }
         let text = String::from_utf8_lossy(&bytes);
         assert!(!path.contains("zshrc"), "a backup of ~/.zshrc: {path}");
         assert!(
@@ -1375,8 +1605,9 @@ fn off_macos_install_and_uninstall_leave_zshrc_alone_and_back_nothing_up() {
 
 /// A dotfile manager links `~/.zshrc` to its own copy. Install replaces the copy whole, by a rename, so the link stays
 /// a link, and a reader that opened the old file still reads all of it: nothing is ever cut short in place.
-#[test]
+// Unix only: the archived app only ran on macOS, and the test checks file modes.
 #[cfg(target_os = "macos")]
+#[test]
 fn a_symlinked_zshrc_stays_a_symlink_and_is_replaced_whole() {
     let machine = Machine::new(true, true);
     legacy(&machine, FALINKS_LINE);
@@ -1414,8 +1645,9 @@ fn a_symlinked_zshrc_stays_a_symlink_and_is_replaced_whole() {
 
 /// A record written before install kept only the removed lines held the whole old `~/.zshrc` in `backups/zshrc` and
 /// the text install wrote in `state.json`'s `zshrc`.
-#[test]
+// Unix only: only the archived macOS app set up .zshrc.
 #[cfg(target_os = "macos")]
+#[test]
 fn uninstall_from_a_record_with_a_whole_zshrc_backup_puts_it_back_and_deletes_the_backup() {
     let machine = Machine::new(false, false);
     let old = "alias g=git\nexport CLAUDE_CODE_PLUGIN_DIRS=\"/x/plotkeeper/checkout/plugin\"\n";
@@ -1541,7 +1773,8 @@ fn a_first_start_answered_no_wires_nothing_serves_and_never_asks_again() {
     );
     assert!(!machine.home.join(".codex/hooks.json").exists());
 
-    let text = machine.start(&[]);
+    // Answer an unexpected question so a regression fails at the assertion.
+    let text = machine.start(&["n"]);
     assert!(!text.contains(ASK), "{text}");
     assert!(text.contains("plotkeeper: http"), "{text}");
     assert!(machine.calls("claude").is_empty());
@@ -1613,7 +1846,7 @@ fn uninstall_says_what_it_keeps_and_how_to_remove_the_rest() {
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(
         text.contains("your recorded history stays in")
-            && text.contains(DATA)
+            && text.contains(&machine.data().display().to_string())
             && text.contains("npm uninstall -g plotkeeper"),
         "{text}"
     );
@@ -1653,11 +1886,13 @@ fn a_declined_harness_is_wired_by_install_and_the_round_trip_stays_byte_identica
     assert!(machine.start(&["n"]).contains(ASK));
 }
 
+// Unix only: it needs a terminal on the second process while the first process holds the lock.
+#[cfg(unix)]
 #[test]
 fn a_second_start_never_asks() {
     let machine = Machine::new(true, false);
     let mut first = machine
-        .starting(false)
+        .command()
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
@@ -1727,30 +1962,42 @@ fn as_an_older_template_left_it(machine: &Machine, rel: &str, key: &str, extra: 
 
 #[test]
 fn a_reinstall_after_a_template_change_leaves_only_the_new_entries_beside_the_users_own() {
-    let machine = Machine::new(false, false).with_codex().with_cursor();
+    let machine = Machine::new(false, false).with_codex();
+    // Unix only: Windows does not wire Cursor.
+    #[cfg(unix)]
+    let machine = machine.with_cursor();
     machine.write(".codex/hooks.json", CODEX_OWN);
+    #[cfg(unix)]
     machine.write(".cursor/hooks.json", CURSOR_OWN);
     machine.run("install");
     let codex_new = codex_commands(&machine);
+    #[cfg(unix)]
     let cursor_new = cursor_commands(&machine);
     as_an_older_template_left_it(&machine, ".codex/hooks.json", "codex", "Notification");
+    #[cfg(unix)]
     as_an_older_template_left_it(&machine, ".cursor/hooks.json", "cursor", "afterFileEdit");
 
     machine.run("install");
 
     assert_eq!(codex_commands(&machine), codex_new);
+    #[cfg(unix)]
     assert_eq!(cursor_commands(&machine), cursor_new);
 }
 
 #[test]
 fn install_then_a_reinstall_after_a_template_change_then_uninstall_leaves_the_hook_files_byte_identical()
  {
-    let machine = Machine::new(false, false).with_codex().with_cursor();
+    let machine = Machine::new(false, false).with_codex();
+    // Unix only: Windows does not wire Cursor.
+    #[cfg(unix)]
+    let machine = machine.with_cursor();
     machine.write(".codex/hooks.json", CODEX_OWN);
+    #[cfg(unix)]
     machine.write(".cursor/hooks.json", CURSOR_OWN);
     let before = files(&machine.home);
     machine.run("install");
     as_an_older_template_left_it(&machine, ".codex/hooks.json", "codex", "Notification");
+    #[cfg(unix)]
     as_an_older_template_left_it(&machine, ".cursor/hooks.json", "cursor", "afterFileEdit");
     machine.run("install");
     machine.run("uninstall");
@@ -1759,11 +2006,16 @@ fn install_then_a_reinstall_after_a_template_change_then_uninstall_leaves_the_ho
 
 #[test]
 fn a_hook_the_user_added_after_an_older_template_stays_alone_at_uninstall() {
-    let machine = Machine::new(false, false).with_codex().with_cursor();
+    let machine = Machine::new(false, false).with_codex();
+    // Unix only: Windows does not wire Cursor.
+    #[cfg(unix)]
+    let machine = machine.with_cursor();
     machine.write(".codex/hooks.json", CODEX_OWN);
+    #[cfg(unix)]
     machine.write(".cursor/hooks.json", CURSOR_OWN);
     machine.run("install");
     as_an_older_template_left_it(&machine, ".codex/hooks.json", "codex", "Notification");
+    #[cfg(unix)]
     as_an_older_template_left_it(&machine, ".cursor/hooks.json", "cursor", "afterFileEdit");
     add_own_hook(
         &machine,
@@ -1771,6 +2023,7 @@ fn a_hook_the_user_added_after_an_older_template_stays_alone_at_uninstall() {
         "Stop",
         serde_json::json!({ "hooks": [{ "type": "command", "command": "say done" }] }),
     );
+    #[cfg(unix)]
     add_own_hook(
         &machine,
         ".cursor/hooks.json",
@@ -1792,15 +2045,18 @@ fn a_hook_the_user_added_after_an_older_template_stays_alone_at_uninstall() {
             ("Stop".to_owned(), "say done".to_owned())
         ]
     );
-    let (ours, theirs) = cursor_commands(&machine);
-    assert!(ours.is_empty(), "{ours:?}");
-    assert_eq!(
-        theirs,
-        [
-            ("stop".to_owned(), "./hooks/audit.sh".to_owned()),
-            ("stop".to_owned(), "say done".to_owned())
-        ]
-    );
+    #[cfg(unix)]
+    {
+        let (ours, theirs) = cursor_commands(&machine);
+        assert!(ours.is_empty(), "{ours:?}");
+        assert_eq!(
+            theirs,
+            [
+                ("stop".to_owned(), "./hooks/audit.sh".to_owned()),
+                ("stop".to_owned(), "say done".to_owned())
+            ]
+        );
+    }
 }
 
 /// Sets the fingerprint install's record holds for `harness` to `value`, or takes it out with `None`, as a record
@@ -1821,36 +2077,46 @@ const RETRUST: &str = "run `/hooks` in Codex";
 
 #[test]
 fn a_start_rewires_only_the_wired_harnesses_whose_rendered_entries_changed() {
-    let machine = Machine::new(true, false)
-        .with_codex()
-        .with_cursor()
-        .with_copilot();
+    let machine = Machine::new(true, false).with_codex();
+    // Unix only: Windows does not wire Cursor or Copilot.
+    #[cfg(unix)]
+    let machine = machine.with_cursor().with_copilot();
     machine.write(".codex/hooks.json", CODEX_OWN);
+    #[cfg(unix)]
     machine.write(".cursor/hooks.json", CURSOR_OWN);
     machine.start(&["y"]);
     let codex_new = codex_commands(&machine);
+    #[cfg(unix)]
     let cursor_new = cursor_commands(&machine);
     let claude_calls = machine.calls("claude").len();
     // An older build rendered other entries for Codex and Cursor, and wired them.
     as_an_older_template_left_it(&machine, ".codex/hooks.json", "codex", "Notification");
+    #[cfg(unix)]
     as_an_older_template_left_it(&machine, ".cursor/hooks.json", "cursor", "afterFileEdit");
     set_fingerprint(&machine, "codex", Some("older"));
+    #[cfg(unix)]
     set_fingerprint(&machine, "cursor", Some("older"));
     // Copilot's plugin, as a build before its `notification` entry (#862) rendered it.
+    #[cfg(unix)]
     set_fingerprint(&machine, "copilot", Some("older"));
+    #[cfg(unix)]
     let copilot_calls = machine.calls("copilot").len();
 
     let text = machine.start(&[]);
 
     assert!(!text.contains(ASK), "{text}");
+    #[cfg(unix)]
     assert!(text.contains("plotkeeper: rewired Copilot"), "{text}");
+    #[cfg(unix)]
     assert!(machine.calls("copilot").len() > copilot_calls);
     assert!(text.contains("plotkeeper: rewired Codex"), "{text}");
+    #[cfg(unix)]
     assert!(text.contains("plotkeeper: rewired Cursor"), "{text}");
     assert!(text.contains(RETRUST), "{text}");
     assert!(!text.contains("rewired Claude Code"), "{text}");
     assert_eq!(machine.calls("claude").len(), claude_calls);
     assert_eq!(codex_commands(&machine), codex_new);
+    #[cfg(unix)]
     assert_eq!(cursor_commands(&machine), cursor_new);
 
     // Rewired, they hold this build's fingerprints: the next start rewires nothing.
@@ -1858,15 +2124,17 @@ fn a_start_rewires_only_the_wired_harnesses_whose_rendered_entries_changed() {
     assert!(!text.contains("rewired"), "{text}");
 }
 
+#[cfg(unix)]
 const TOOLS: [&str; 5] = ["claude", "agy", "codex", "copilot", "qwen"];
+#[cfg(windows)]
+const TOOLS: [&str; 2] = ["claude", "codex"];
 
 #[test]
 fn a_start_with_nothing_changed_runs_no_harness_cli() {
-    let machine = Machine::new(true, true)
-        .with_codex()
-        .with_cursor()
-        .with_copilot()
-        .with_qwen();
+    let machine = Machine::new(true, cfg!(unix)).with_codex();
+    // Unix only: Windows does not wire Cursor, Copilot or Qwen Code.
+    #[cfg(unix)]
+    let machine = machine.with_cursor().with_copilot().with_qwen();
     machine.start(&["y"]);
     let calls: Vec<_> = TOOLS.iter().map(|t| machine.calls(t)).collect();
     assert!(!calls[0].is_empty(), "the first start wired Claude Code");
@@ -1919,14 +2187,20 @@ fn a_declined_harness_whose_entries_changed_is_not_rewired() {
 #[test]
 fn install_then_a_rewire_on_start_then_uninstall_leaves_every_file_outside_the_data_folder_byte_identical()
  {
-    let machine = Machine::new(true, false).with_codex().with_cursor();
+    let machine = Machine::new(true, false).with_codex();
+    // Unix only: Windows does not wire Cursor.
+    #[cfg(unix)]
+    let machine = machine.with_cursor();
     machine.write(".codex/hooks.json", CODEX_OWN);
+    #[cfg(unix)]
     machine.write(".cursor/hooks.json", CURSOR_OWN);
     let before = files(&machine.home);
     machine.run("install");
     as_an_older_template_left_it(&machine, ".codex/hooks.json", "codex", "Notification");
+    #[cfg(unix)]
     as_an_older_template_left_it(&machine, ".cursor/hooks.json", "cursor", "afterFileEdit");
     set_fingerprint(&machine, "codex", Some("older"));
+    #[cfg(unix)]
     set_fingerprint(&machine, "cursor", Some("older"));
     assert!(machine.start(&[]).contains("rewired Codex"));
     machine.run("uninstall");
@@ -1969,7 +2243,7 @@ fn the_server_says_nothing_is_wired_after_a_declined_start_and_wired_after_insta
     let machine = Machine::new(true, false).with_codex();
     machine.start(&["n"]);
     let mut server = machine
-        .starting(false)
+        .command()
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
@@ -2001,11 +2275,16 @@ fn a_start_after_an_uninstall_that_failed_partway_never_rewires_and_asks_again()
     let machine = Machine::new(true, false);
     machine.run_args(&["install", "--yes"]);
     // Claude Code's marketplace cannot be removed: the plugin goes, the record keeps the marketplace.
-    script(
-        &machine.tools.join("claude"),
-        r#"echo "$@" >> "$(dirname "$0")/claude-calls"
-[ "$2 $3" = "marketplace remove" ] && exit 1
-exit 0"#,
+    claude(
+        &machine.tools,
+        &recording(),
+        &[(
+            &["marketplace", "remove", "plotkeeper"],
+            Behaviour {
+                code: 1,
+                ..Default::default()
+            },
+        )],
     );
     assert!(!machine.run_any("uninstall").status.success());
     let calls = machine.calls("claude").len();
@@ -2031,12 +2310,20 @@ fn a_rewire_that_fails_for_one_harness_still_rewires_the_others_and_asks_about_n
     set_fingerprint(&machine, "claude", Some("older"));
     set_fingerprint(&machine, "codex", Some("older"));
     // Claude Code's plugin cannot be installed now, and Cursor is new.
-    script(
-        &machine.tools.join("claude"),
-        r#"echo "$@" >> "$(dirname "$0")/claude-calls"
-[ "$2" = "install" ] && { echo "no network" >&2; exit 1; }
-exit 0"#,
+    claude(
+        &machine.tools,
+        &recording(),
+        &[(
+            &["install", "plotkeeper@plotkeeper"],
+            Behaviour {
+                code: 1,
+                stderr: "no network".into(),
+                ..Default::default()
+            },
+        )],
     );
+    // Unix only: Windows does not offer Cursor when it finds it.
+    #[cfg(unix)]
     let machine = machine.with_cursor();
 
     let text = machine.start_without_terminal();
@@ -2045,16 +2332,19 @@ exit 0"#,
     assert!(text.contains("no network"), "{text}");
     assert!(text.contains("plotkeeper: rewired Codex"), "{text}");
     assert_eq!(codex_commands(&machine), codex_new);
+    #[cfg(unix)]
     assert!(text.contains("Cursor not wired"), "{text}");
 }
 
+// Unix only: it redirects stdout within a real terminal using /bin/sh.
+#[cfg(unix)]
 #[test]
 fn with_stdout_sent_to_a_file_the_question_still_reaches_the_terminal_and_stdout_holds_the_address()
 {
     let machine = Machine::new(true, false);
     let log = machine.home.join("log");
     // As `plotkeeper > log` in a terminal: stdin and stderr are the terminal, stdout the file.
-    let plotkeeper = machine.tools.join("plotkeeper");
+    let plotkeeper = machine.tools.join(exe("plotkeeper"));
     let mut command = in_terminal(&[
         "/bin/sh".as_ref(),
         "-c".as_ref(),
@@ -2062,12 +2352,7 @@ fn with_stdout_sent_to_a_file_the_question_still_reaches_the_terminal_and_stdout
         plotkeeper.as_os_str(),
         log.as_os_str(),
     ]);
-    for (key, value) in machine.starting(true).get_envs() {
-        match value {
-            Some(value) => command.env(key, value),
-            None => command.env_remove(key),
-        };
-    }
+    machine.configure(&mut command);
     let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -2076,7 +2361,7 @@ fn with_stdout_sent_to_a_file_the_question_still_reaches_the_terminal_and_stdout
         .unwrap();
     let mut stdin = child.stdin.take().unwrap();
     let (mut answered, mut stopped) = (false, false);
-    let text = served(&mut child, |text, _| {
+    let text = served(&mut child, |_, text, _| {
         if !answered && text.contains(ASK) {
             writeln!(stdin, "n").unwrap();
             answered = true;
@@ -2099,11 +2384,7 @@ fn with_stdout_sent_to_a_file_the_question_still_reaches_the_terminal_and_stdout
 fn a_start_with_no_terminal_says_what_it_did_not_wire_on_stderr_and_prints_only_the_address_on_stdout()
  {
     let machine = Machine::new(true, false);
-    let mut child = machine
-        .starting(false)
-        .stdin(Stdio::null())
-        .spawn()
-        .unwrap();
+    let mut child = machine.command().stdin(Stdio::null()).spawn().unwrap();
     let mut first = String::new();
     std::io::BufRead::read_line(
         &mut std::io::BufReader::new(child.stdout.take().unwrap()),
@@ -2141,8 +2422,8 @@ fn a_harness_wired_before_answers_stays_wired_when_a_start_saves_without_it_on_t
     let machine = Machine::new(true, false).with_codex();
     machine.run("install");
     as_before_answers(&machine);
-    let codex = machine.tools.join("codex");
-    let kept = machine.tools.join("codex-kept");
+    let codex = machine.tools.join(exe("codex"));
+    let kept = machine.tools.join(exe("codex-kept"));
     fs::rename(&codex, &kept).unwrap();
     // Claude Code's rewire saves the record while Codex is off the PATH.
     assert!(
@@ -2163,13 +2444,10 @@ fn a_decline_keeps_a_harness_wired_before_answers_that_is_off_the_path() {
     let machine = Machine::new(false, false).with_codex();
     machine.run("install");
     as_before_answers(&machine);
-    let codex = machine.tools.join("codex");
-    let kept = machine.tools.join("codex-kept");
+    let codex = machine.tools.join(exe("codex"));
+    let kept = machine.tools.join(exe("codex-kept"));
     fs::rename(&codex, &kept).unwrap();
-    script(
-        &machine.tools.join("claude"),
-        r#"echo "$@" >> "$(dirname "$0")/claude-calls""#,
-    );
+    claude(&machine.tools, &recording(), &[]);
     assert!(machine.start(&["n"]).contains(ASK));
     fs::rename(&kept, &codex).unwrap();
 
