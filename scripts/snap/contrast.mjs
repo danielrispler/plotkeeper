@@ -98,7 +98,9 @@ export const contrastAudit = `
   const borders = [];
   for (const field of fields) {
     const rect = field.getBoundingClientRect();
-    const box = drawn(field, rect);
+    // Cut by what holds the field only: \`inner\` takes its own border off.
+    const cut = clipped(field.parentElement, rect);
+    const box = cut && shown(field, cut);
     if (!box) continue;
     const style = getComputedStyle(field);
     const inner = { columns: null, left: box.left + parseFloat(style.borderLeftWidth) + 2, top: box.top + parseFloat(style.borderTopWidth) + 2, right: box.right - parseFloat(style.borderRightWidth) - 2, bottom: box.bottom - parseFloat(style.borderBottomWidth) - 2 };

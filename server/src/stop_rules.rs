@@ -1,6 +1,6 @@
 //! Always-on stop-rule tracking (spec danielrispler/plotkeeper#306, ticket #314): the window tells the shell what Daniel uses, and the
-//! shell appends one line per event to `stop-rules.jsonl` in the data folder (no setting, nothing shown). The window decides whether the
-//! one-time review is due (`ui/stop-rules.ts`) from the counts `facts` gives it.
+//! shell appends one line per event to `stop-rules.jsonl` in the data folder (no setting, nothing shown). `facts` counts them;
+//! no review is shown from the counts any more (#1167).
 //!
 //! A day is a local calendar day the window names (`2026-11-03`); the shell has no clock zone of its own. An active day is one with a
 //! `session` or a `map-open` event; an engaged day is an active day with an entered action on the project's map (spec #380, "Stop
@@ -100,7 +100,7 @@ pub struct Event {
     pub module: Option<String>,
 }
 
-/// What the window needs of one project to decide on the review. Counts only; the window shows none of them.
+/// What was counted of one project. Counts only; the window shows none of them.
 #[derive(Debug, Default, Clone, PartialEq, Serialize)]
 pub struct Facts {
     pub active_days: u32,
@@ -117,7 +117,7 @@ pub struct Facts {
     pub briefs_opened: u32,
     /// Chapters read to their end, to set against `knows`.
     pub chapters_done: u32,
-    /// Every kind's count for the project (kinds with none are left out), for the review table's bars and offer counts.
+    /// Every kind's count for the project (kinds with none are left out).
     pub counts: BTreeMap<Kind, u32>,
     /// The local day of the project's first event, where a module's calendar wait starts at the latest.
     pub began: Option<String>,
@@ -372,7 +372,7 @@ pub fn stop_log(
     append(&file, &event)
 }
 
-/// The counts the review is decided from, for `project`.
+/// The counts for `project`.
 pub fn stop_facts(project: String) -> Result<Facts, String> {
     let mut found = facts_in(&log_file()?, &project);
     found.stale_since = crate::map::read_user(&crate::map::state_file()?, &project)

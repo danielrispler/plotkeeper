@@ -48,12 +48,13 @@ code:empty { display: none; }
 /* A disabled button keeps its hover, which says why it is off (#220). */
 .btn:disabled, .btn[aria-disabled="true"] { opacity: .45; cursor: default; }
 /* Quiet: no fill until hovered, for actions that should recede; pressed, a step brighter than its hover. */
-.btn.quiet, .btn.row, .strip .btn { background: none; }
+.btn:where(.quiet, .row), .btn.quiet[aria-pressed="true"], .strip .btn { background: none; }
 .btn.quiet:hover:not(:disabled, [aria-disabled="true"]), .btn.row:hover:not(:disabled, [aria-disabled="true"]), .strip .btn:hover { background: var(--hover); }
 .btn.quiet:active:not(:disabled, [aria-disabled="true"]), .btn.row:active:not(:disabled, [aria-disabled="true"]), .strip .btn:active { background: var(--selected); }
 /* The selected row: a fill and an edge bar at its start (danielrispler/Falinks#570). */
 .btn.row[aria-pressed="true"], .strip .btn[aria-pressed="true"] { background: var(--selected); box-shadow: inset var(--mark) 0 0 var(--fg); }
-.btn.small { font-size: var(--size-small); padding: var(--sp-1) var(--sp-4); color: var(--muted); }
+.btn.small { font-size: var(--size-small); padding: var(--sp-1) var(--sp-4); }
+.btn:where(.small) { color: var(--muted); }
 .btn.small:hover:not(:disabled, [aria-disabled="true"]) { color: var(--fg); }
 /* Link: text that acts, never a filled box; its hover is the brighter text alone, its press a step brighter still. A quiet button's hover
    is its faint fill. */
@@ -475,6 +476,7 @@ h1 { margin: 0 0 var(--sp-4); }
                    box-shadow: inset 0 0 0 var(--plan-ring) var(--edge); font-variant-numeric: tabular-nums; }
 .plan-steps .btn:not(:last-child)::after { content: ""; position: absolute; top: 100%; left: calc(50% - var(--hair) / 2); width: var(--hair);
                                            height: var(--plan-num-gap); background: var(--line); }
+:where(.map-panel) .plan-steps .btn:focus-visible { background: var(--selected); }
 .plan-steps .btn:hover:not([aria-current="step"]) { background: var(--bg); color: var(--fg); box-shadow: inset 0 0 0 var(--plan-ring) var(--muted); }
 .plan-steps .btn.seen { color: var(--muted); box-shadow: inset 0 0 0 var(--plan-ring) var(--faint); }
 .plan-steps .btn[aria-current="step"] { background: var(--brief-light); color: var(--chrome); box-shadow: 0 0 0 var(--halo) var(--selected); }
@@ -597,7 +599,7 @@ h1 { margin: 0 0 var(--sp-4); }
 .btn.round-line { display: grid; grid-template-columns: var(--sp-7) minmax(0, 1fr) minmax(0, max-content); align-items: baseline; gap: var(--sp-4);
                   width: 100%; padding: var(--sp-3) var(--sp-4); text-align: start; background: none; }
 .btn.round-line:hover:not([aria-disabled="true"]) { background: var(--hover); }
-.btn.round-line:active:not([aria-disabled="true"]) { background: var(--selected); }
+.btn.round-line:is(:active, :focus-visible):not([aria-disabled="true"]) { background: var(--selected); }
 .round-line-n { color: var(--faint); font: 600 var(--size-xs) var(--mono); font-variant-numeric: tabular-nums; }
 .round-line-title { min-width: 0; font-weight: 600; }
 .round-line-answer { display: flex; gap: var(--sp-2); min-width: 0; max-width: 14rem; color: var(--muted); font-size: var(--size-small); }
@@ -670,7 +672,7 @@ h1 { margin: 0 0 var(--sp-4); }
 /* Earlier plans (#901), above the decisions: each plan's title opens it read-only in the plan view, its answer muted under it. */
 .earlier-plans { margin: var(--sp-3) 0 0; }
 .earlier-plans .label { margin: 0; color: var(--muted); font-size: var(--size-xs); font-weight: 500; }
-.earlier-plans .btn { margin-inline-start: calc(-1 * var(--sp-4)); max-width: 100%; color: var(--fg); text-align: start; overflow-wrap: anywhere; }
+.earlier-plans .btn { margin-inline-start: calc(-1 * var(--sp-4)); max-width: 100%; text-align: start; overflow-wrap: anywhere; }
 /* A turn's subagents (danielrispler/Falinks#535, danielrispler/Falinks#574): each entry a button that opens its subagent, its lines stacked. */
 .subagents button { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-1); width: 100%; text-align: start; overflow-wrap: anywhere; }
 /* A subagent's log in the pane's place (danielrispler/plotkeeper#54): read-only; tool calls are rows, folded once they have a result. */
@@ -742,11 +744,13 @@ h1 { margin: 0 0 var(--sp-4); }
 .evidence-more[hidden] { display: none; }
 /* Open in editor (spec #873, S1): a link button marked as a link, always, by its underline and its ↗, which is not underlined;
    quiet until hovered, with the link's states. A turn's file rows hold one each, under the row's own press. */
-.btn.editor-link { display: inline-block; margin-top: var(--sp-2); padding: 0; color: var(--muted); font-size: var(--size-small);
+.btn:where(.editor-link) { color: var(--muted); }
+.btn.editor-link { display: inline-block; margin-top: var(--sp-2); padding: 0; font-size: var(--size-small);
                    text-decoration: underline; text-underline-offset: .2em; }
 .editor-link span { display: inline-block; margin-inline-start: var(--sp-1); text-decoration: none; }
 /* A file path as the link (a part's held files, a brief's Also touched): the row's own type, not the button's. */
 .btn.editor-link.path-link { margin-top: 0; font: inherit; color: inherit; text-align: start; overflow-wrap: anywhere; }
+.btn.editor-link.path-link:focus-visible { color: var(--fg); }
 .path-link code { font: inherit; }
 .brief-also-copy { margin: var(--sp-2) 0 0; }
 .brief-also-copy:empty { display: none; }
@@ -758,7 +762,6 @@ h1 { margin: 0 0 var(--sp-4); }
 #view[data-session-panel] > :is(.feed, .decisions) { display: none; }
 /* The panel's grids (this one, the cards', the rows' and an open row's) have a column that may shrink, so a long line in them is cut, wraps
    or scrolls in itself and never widens the panel (#1147). */
-.story:has(.session-card) { overflow-anchor: none; }
 .session-panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-4); margin: 0 0 var(--sp-5); }
 .session-card, .turn-card { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: var(--sp-3); padding: var(--sp-5); border-radius: var(--radius-pane); background: var(--raised); }
 /* The turn card reads down to the reply. Only a multi-item You next is numbered. */
@@ -780,18 +783,20 @@ h1 { margin: 0 0 var(--sp-4); }
    dashed and muted after its ✦; a pill too long for the row ends in an ellipsis, its hint holding the whole text. The box is one line that
    grows with what is typed (`field-sizing`; where it is missing, a one-line box that scrolls), up to about 8 lines. */
 .turn-pills { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
-.btn.turn-pill { max-width: 100%; padding: var(--sp-1) var(--sp-4); border: var(--hair) solid var(--edge); border-radius: 1lh; background: var(--hover);
+.btn.turn-pill { max-width: 100%; padding: var(--sp-1) var(--sp-4); border: var(--hair) solid var(--edge); border-radius: 1lh; background: var(--hover); color: var(--muted);
                  font-size: var(--size-small); line-height: 1.4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.btn.turn-pill.suggested { border-style: dashed; background: none; color: var(--muted); }
-.btn.turn-pill.suggested:hover:not([aria-disabled="true"]) { background: var(--hover); color: var(--fg); }
+.btn.turn-pill:is(:hover, :focus-visible) { color: var(--fg); }
+.btn.turn-pill:where(:focus-visible) { background: var(--selected); }
+.btn.turn-pill.suggested { border-style: dashed; background: none; }
+.btn.turn-pill.suggested:is(:hover, :focus-visible) { background: var(--hover); }
 .turn-reply { display: block; width: 100%; min-block-size: calc(1lh + 2 * var(--sp-2)); max-block-size: calc(8lh + 2 * var(--sp-2)); resize: none;
               field-sizing: content; background: var(--bg); line-height: 1.45; }
 .turn-reply-foot { display: flex; flex-wrap: wrap; gap: var(--sp-2) var(--sp-4); align-items: center; justify-content: space-between;
                    margin-block-start: calc(-1 * var(--sp-1)); }
-.turn-card:not(:focus-within) > .turn-reply:placeholder-shown + .turn-reply-foot:not(.has-status) { display: none; }
+.turn-card:not(:focus-within, .pressed) > .turn-reply:placeholder-shown + .turn-reply-foot:not(.has-status) { display: none; }
 .turn-reply-status { min-width: 0; color: var(--faint); font-size: var(--size-xs); overflow-wrap: anywhere; }
 .turn-reply-buttons { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-inline-start: auto; }
-.turn-reply-buttons > .btn { box-shadow: inset 0 0 0 var(--hair) var(--edge); }
+.btn:where(.turn-reply-buttons > *), .turn-reply-buttons > .btn:is(:hover, :focus-visible) { box-shadow: inset 0 0 0 var(--hair) var(--edge); }
 .btn.card-purpose { display: flex; gap: var(--sp-3); align-items: baseline; width: 100%; padding: 0; background: none; color: var(--fg);
                     font-size: var(--size-read); font-weight: 600; }
 .btn.card-purpose:hover:not([aria-disabled="true"]) { background: none; }
@@ -813,8 +818,9 @@ h1 { margin: 0 0 var(--sp-4); }
 /* A part row: its dot, its name, a quiet why? in a column of its own, then its line under the name. Hover tints the row and shows why? by
    its opacity alone, so nothing moves or is covered. */
 .card-parts { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--hair); margin: 0 calc(-1 * var(--sp-3)); padding: 0; list-style: none; }
+.btn:where(.card-part) { background: none; color: var(--muted); }
 .btn.card-part { display: grid; grid-template-columns: var(--sp-5) minmax(0, 1fr) auto; column-gap: var(--sp-3); align-items: baseline; width: 100%;
-                 padding: var(--sp-2) var(--sp-3); background: none; color: var(--muted); }
+                 padding: var(--sp-2) var(--sp-3); }
 .btn.card-part:is(:hover, :focus-visible):not([aria-disabled="true"]), .btn.card-part[aria-expanded="true"] { background: var(--hover); }
 .part-dot { grid-row: span 2; color: var(--faint); font-size: var(--size-xs); }
 .part-dot.new { color: var(--fg); font-weight: 700; }
@@ -871,7 +877,8 @@ h1 { margin: 0 0 var(--sp-4); }
 .since-subs { margin: 0 var(--sp-3) var(--sp-3) calc(var(--sp-7) + 2 * var(--sp-3)); padding: 0 0 0 var(--sp-3); border-inline-start: var(--hair) solid var(--line);
               list-style: none; }
 .since-detail .since-subs { margin: 0; }
-.btn.since-sub { display: flex; justify-content: space-between; gap: var(--sp-3); width: 100%; padding: var(--sp-1) var(--sp-2); background: none;
+.btn:where(.since-sub) { background: none; }
+.btn.since-sub { display: flex; justify-content: space-between; gap: var(--sp-3); width: 100%; padding: var(--sp-1) var(--sp-2);
                  font-size: var(--size-small); }
 .since-sub-name { min-width: 0; overflow-wrap: anywhere; }
 .since-detail { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-3); margin: 0 var(--sp-3) var(--sp-3) calc(var(--sp-7) + 2 * var(--sp-3)); color: var(--muted);
@@ -893,7 +900,8 @@ h1 { margin: 0 0 var(--sp-4); }
 /* The header's chip and issue (Q23): a small pill and a link on the muted second line; neither shrinks, the block's kind and the phase do. */
 .line-2 > .chip { padding: 0 var(--sp-3); border: var(--hair) solid var(--line); border-radius: var(--radius-pane); color: var(--fg); font-size: var(--size-xs); }
 .line-2 > .issue a, .session-name a { color: inherit; text-underline-offset: .2em; }
-.line-2 > .issue a:hover, .session-name a:hover { color: var(--fg); }
+.line-2 > .issue a:is(:hover, :focus-visible), .session-name a:hover { color: var(--fg); }
+.map-panel .line-2 > .chip { border-color: transparent; color: var(--faint); }
 /* The name clips its overflow, so the title's issue link keeps its focus ring inside it. */
 .session-name a:focus-visible { outline-offset: calc(-1 * var(--mark)); }
 .ask-why { margin-top: var(--sp-4); }
@@ -979,7 +987,7 @@ body[data-panel="diff"] .map-stage { --panel-w: min(var(--panel-wide), calc(100%
 .btn.sheet-resize { position: absolute; top: 0; bottom: 0; left: 0; width: var(--sheet-handle); padding: 0; border: 0; border-radius: var(--glass-radius) 0 0 var(--glass-radius);
                 background: transparent; cursor: col-resize; touch-action: none; -webkit-user-select: none; user-select: none; transition: background var(--motion); }
 .btn.sheet-resize:hover:not(:disabled, [aria-disabled="true"]), .btn.sheet-resize.dragging { background: var(--selected); }
-.btn.sheet-resize:focus-visible { outline-offset: calc(-1 * var(--mark)); background: var(--selected); }
+.btn.sheet-resize:focus-visible { outline-offset: calc(-1 * var(--mark)); background: var(--hover); }
 body.resizing { -webkit-user-select: none; user-select: none; cursor: col-resize; }
 /* The left panel (#385): the story, History, the diff (widened to at most 780 px) or Settings, inset like the sheet and in its glass. */
 .map-panel { position: absolute; left: var(--inset); top: var(--inset); bottom: var(--inset); width: var(--panel-w); z-index: var(--z-panel); display: flex; flex-direction: column;
@@ -1014,11 +1022,10 @@ body.resizing { -webkit-user-select: none; user-select: none; cursor: col-resize
 .pr-meta { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-4); font-size: var(--size-small); color: var(--faint); overflow-wrap: anywhere; }
 .pr-section { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-5) 0 var(--sp-3); border-top: var(--hair) solid var(--line); }
 .pr-section-head, .pr-group-head { display: flex; align-items: baseline; gap: var(--sp-4); }
-.pr-section-title { margin: 0; font-size: var(--size-small); font-weight: 500; color: var(--muted); }
-.pr-group-name { margin: 0; font-size: var(--size-small); font-weight: 500; }
+.pr-section-title, .pr-group-name { margin: 0; font-size: var(--size-small); font-weight: 400; color: var(--faint); }
 .pr-count { margin-inline-start: auto; font-size: var(--size-small); color: var(--faint); font-variant-numeric: tabular-nums; }
 .pr-section-head .pr-count + .pr-code { margin-inline-start: 0; }
-.btn.pr-code, .btn.pr-ratify { margin-inline-start: auto; font-size: var(--size-small); color: var(--muted); }
+.btn.pr-code, .btn.pr-ratify { margin-inline-start: auto; font-size: var(--size-small); }
 .btn.pr-ratify[aria-current="true"] { background: var(--selected); color: var(--fg); }
 .pr-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-1); }
 .btn.pr-row { display: flex; gap: var(--sp-4); align-items: flex-start; width: 100%; padding: var(--sp-3) var(--sp-4); min-block-size: var(--control); }
@@ -1452,9 +1459,10 @@ body.narrow .map-scan-card { max-block-size: none; padding-inline: var(--sp-6); 
 .sheet-header-actions { display: flex; flex: none; align-items: center; gap: var(--sp-2); }
 .sheet-details-content { display: flex; flex-direction: column; gap: var(--sp-3); }
 .sheet-name { margin: 0; font-size: var(--size-large); font-weight: 600; padding-right: calc(2 * var(--sp-7) + var(--sp-4)); text-wrap: balance; }
-/* The `?` toggle: filled while the explanations show, a muted ring while they don't, so it reads as a switch. */
+/* The `?` toggle: filled while the explanations show. */
 .btn.explain-toggle { display: grid; place-items: center; width: calc(var(--sp-6) + var(--sp-2)); height: calc(var(--sp-6) + var(--sp-2)); padding: 0;
-                      border-radius: 50%; font-size: var(--size-xs); font-weight: 600; line-height: 1; color: var(--muted); box-shadow: inset 0 0 0 var(--hair) var(--muted); }
+                      border-radius: 50%; font-size: var(--size-xs); font-weight: 600; line-height: 1; }
+.btn.explain-toggle:is(:hover, :focus-visible, :active) { box-shadow: inset 0 0 0 var(--hair) var(--muted); }
 .btn.explain-toggle[aria-pressed="true"] { background: var(--fg); color: var(--bg); box-shadow: none; }
 .btn.explain-toggle[aria-pressed="true"]:hover:not(:disabled, [aria-disabled="true"]) { background: var(--muted); }
 /* An explanation: one short muted line under its heading, pulled up to it; the selected option's and the fog actions' sit under their
@@ -1474,8 +1482,10 @@ body.narrow .map-scan-card { max-block-size: none; padding-inline: var(--sp-6); 
 .sheet-purpose.whole { font-size: var(--size-small); color: var(--muted); }
 /* Under Details, the tier and passing CI share a row. Other CI states use a row of their own. */
 .sheet-status { display: flex; align-items: stretch; gap: var(--sp-3); font-size: var(--size-small); color: var(--muted); }
-.sheet-status > .btn, .sheet-status > .sheet-tier, .sheet-ci-chip { display: inline-flex; align-items: center; min-block-size: var(--control); padding: 0 var(--sp-4); border-radius: var(--radius-pane); background: var(--hover); font-size: var(--size-small); color: var(--muted); white-space: nowrap; }
-.sheet-status > .btn:hover:not(:disabled, [aria-disabled="true"]) { background: var(--pressed); color: var(--fg); }
+.sheet-ci-chip, .sheet-status > :where(.btn, .sheet-tier) { display: inline-flex; align-items: center; min-block-size: var(--control); padding: 0 var(--sp-4); border-radius: var(--radius-pane); background: var(--hover); font-size: var(--size-small); color: var(--muted); white-space: nowrap; }
+.sheet-status > .btn:is(:hover, :focus-visible, [aria-expanded="true"]):not(:disabled, [aria-disabled="true"]) { background: var(--pressed); color: var(--fg); }
+/* A failing run keeps its fill, its words in the failure's colour; a passing one is quiet. */
+.sheet-status > .sheet-ci-chip.failed { background: var(--hover); color: var(--failed); }
 .btn.sheet-tier::after { content: "▾" / ""; margin-inline-start: var(--sp-2); }
 .sheet-ci-fail { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: var(--sp-3); padding: 0 var(--sp-2) 0 var(--sp-4); border-radius: var(--radius-pane); background: color-mix(in srgb, var(--failed) 12%, transparent); color: var(--failed); }
 .sheet-ci-words { min-width: 0; overflow-wrap: anywhere; }
@@ -1486,11 +1496,12 @@ body.narrow .map-scan-card { max-block-size: none; padding-inline: var(--sp-6); 
 .sheet-fold { scroll-margin-block: var(--sp-6); }
 .sheet-fold-summary { list-style: none; display: flex; align-items: baseline; gap: var(--sp-3); padding: var(--sp-4) var(--sp-2); min-block-size: var(--control); border-radius: var(--radius-small); cursor: pointer; }
 .sheet-fold-summary::-webkit-details-marker { display: none; }
-.sheet-fold-summary:hover { background: var(--hover); }
+.sheet-fold-summary:is(:hover, :focus-visible), .sheet-fold[open] > .sheet-fold-summary { background: var(--hover); }
 .sheet-fold-summary::before { content: "›" / ""; flex: none; inline-size: var(--glyph); color: var(--faint); transition: rotate var(--motion); }
 .sheet-fold[open] > .sheet-fold-summary::before { rotate: 90deg; }
 .sheet-fold-summary:dir(rtl)::before { scale: -1 1; }
-.sheet-fold-title { font-size: var(--size-xs); letter-spacing: .12em; text-transform: uppercase; color: var(--faint); font-weight: 500; }
+.sheet-fold-title { font-size: var(--size-xs); letter-spacing: .12em; text-transform: uppercase; color: var(--faint); font-weight: 400; }
+:is(.sheet-fold-summary:is(:hover, :focus-visible), .sheet-fold[open] > .sheet-fold-summary) > .sheet-fold-title { color: var(--fg); }
 .sheet-fold-value { margin-inline-start: auto; min-width: 0; font-size: var(--size-small); color: var(--muted); text-align: end; font-variant-numeric: tabular-nums; }
 .sheet-fold-body { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-2) var(--sp-2) var(--sp-5) calc(var(--glyph) + var(--sp-2) + var(--sp-3)); }
 .sheet-fold-body > .explain { margin: 0; }
@@ -1516,7 +1527,7 @@ body.narrow .map-scan-card { max-block-size: none; padding-inline: var(--sp-6); 
 .sheet-held-text { overflow-wrap: anywhere; }
 .sheet-held-files { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-3); font-size: var(--size-xs); color: var(--muted); }
 .sheet-held-files code { min-width: 0; overflow-wrap: anywhere; }
-.sheet-heading { margin: var(--sp-5) 0 0; font-size: var(--size-xs); letter-spacing: .12em; text-transform: uppercase; color: var(--faint); font-weight: 500; }
+.sheet-heading { margin: var(--sp-5) 0 0; font-size: var(--size-xs); letter-spacing: .12em; text-transform: uppercase; color: var(--faint); font-weight: 400; }
 .sheet-tiers { display: flex; gap: var(--sp-2); flex-wrap: wrap; }
 .sheet-laws { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-4); }
 .sheet-law { display: grid; grid-template-columns: auto 1fr; column-gap: var(--sp-4); align-items: baseline; font-size: var(--size-small); }
@@ -1651,7 +1662,7 @@ summary.sheet-link-line:is(:hover, :focus-visible) { background: var(--hover); }
 /* A fogged part leads with its catch-up title, law and actions. A clear part has its caught-up row and Refresher here. */
 .catch-up-card { margin-top: var(--sp-4); padding: var(--sp-5); border-radius: var(--radius-pane); display: flex; flex-direction: column; gap: var(--sp-4); background: var(--raised); box-shadow: inset 0 0 0 var(--hair) var(--mist-thin); }
 .catch-up-card.clear { box-shadow: inset 0 0 0 var(--hair) var(--edge); }
-.catch-up-eyebrow { display: flex; align-items: center; gap: var(--sp-3); margin: 0; font-size: var(--size-xs); letter-spacing: .1em; text-transform: uppercase; color: var(--mist); }
+.catch-up-eyebrow { display: flex; align-items: center; gap: var(--sp-3); margin: 0; font-size: var(--size-xs); letter-spacing: .1em; text-transform: uppercase; color: var(--faint); }
 .catch-up-eyebrow::before { content: ""; flex: none; inline-size: var(--catch-up-dot); block-size: var(--catch-up-dot); border-radius: 50%; background: currentColor; }
 .catch-up-title { margin: 0; font-size: var(--size-read); font-weight: 600; line-height: 1.35; text-wrap: balance; overflow-wrap: anywhere; }
 /* The Must stay true row (#1015): its label, the law's own mark when the card knows the law, and the step's headline. */
@@ -1679,7 +1690,7 @@ summary.sheet-link-line:is(:hover, :focus-visible) { background: var(--hover); }
 .hist-dot { width: var(--sp-4); height: var(--sp-4); border-radius: 50%; box-shadow: inset 0 0 0 var(--hair) var(--faint); align-self: center; }
 .hist-row.fogged .hist-dot { background: var(--mist); box-shadow: none; }
 .hist-commit { text-align: start; padding: 0; color: var(--fg); overflow-wrap: anywhere; }
-.hist-row.fogged .hist-commit { color: var(--mist); }
+.hist-row.fogged .hist-commit:not(:hover, :focus-visible, :active) { color: var(--mist); }
 .hist-sha { grid-column: 3; font: var(--size-xs) var(--mono); color: var(--faint); }
 .hist-actions { grid-column: 2 / 4; justify-self: start; display: flex; gap: var(--sp-3); }
 .banner-text { color: var(--fg); }
@@ -1817,7 +1828,7 @@ body[data-panel="pr"] .map-brief { margin-inline-start: max(0%, min(var(--inset)
 /* The not-confirmed mark (#491): quiet words that open, under them, a popover of the item's reasons, through the popover's implicit anchor;
    it flips over the mark, or to its other side, when it would leave the window. Needs Chrome 157+, as the rail's menu does. */
 .btn.brief-why-mark { padding: 0 var(--sp-1); margin-inline-start: calc(-1 * var(--sp-1)); font-style: italic; text-decoration: underline dotted; text-underline-offset: var(--sp-1); }
-.btn.brief-why-mark:is(:hover, :focus-visible) { color: var(--muted); text-decoration-style: solid; }
+.btn.brief-why-mark:is(:hover, :focus-visible) { text-decoration-style: solid; }
 .ratify-row > .brief-unconfirmed { grid-column: 1 / -1; margin: var(--sp-1) 0 0; }
 .brief-why { position: fixed; inset: auto; margin: 0; margin-block: var(--sp-2); position-area: block-end span-inline-end; position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
              width: max-content; max-width: min(var(--popover), calc(100vw - 2 * var(--sp-5))); border: 0; padding: var(--sp-4) var(--sp-5); border-radius: var(--radius);
@@ -1841,7 +1852,8 @@ body[data-panel="pr"] .map-brief { margin-inline-start: max(0%, min(var(--inset)
 .brief-step-code { margin-top: var(--sp-5); display: flex; align-items: center; gap: var(--sp-2); }
 /* Copy for the agent (#493): a quiet icon, a 24px target with a 14px glyph, beside a See the code, in the not-confirmed popover and on
    "No map yet" (#669). */
-.btn.copy-icon { display: inline-grid; place-items: center; min-width: var(--control); min-height: var(--control); padding: 0; color: var(--muted); }
+.btn.copy-icon { display: inline-grid; place-items: center; min-width: var(--control); min-height: var(--control); padding: 0; }
+.btn:where(.copy-icon) { color: var(--muted); }
 .btn.copy-icon:hover, .btn.copy-icon:focus-visible { color: var(--fg); }
 .btn.copy-icon svg { width: var(--icon); height: var(--icon); }
 .brief-why-copy { display: flex; justify-content: flex-end; margin-top: var(--sp-3); }
@@ -1865,7 +1877,8 @@ body[data-panel="pr"] .map-brief { margin-inline-start: max(0%, min(var(--inset)
 .brief-opt { flex: 1; padding: var(--sp-4) var(--sp-5); }
 .brief-opt[aria-pressed="true"] { background: var(--brief-light); color: var(--bg); }
 .brief-opt.right { background: var(--brief-light); color: var(--bg); }
-.brief-opt.miss { opacity: .45; }
+/* The missed pick, dimmed only so far that its words still read. */
+.brief-opt.miss[aria-pressed="true"] { background: color-mix(in srgb, var(--brief-light) 50%, var(--bg)); }
 .brief-slots { display: flex; gap: var(--sp-4); margin-top: var(--sp-5); }
 .brief-slot { flex: 1; display: flex; gap: var(--sp-4); align-items: center; padding: var(--sp-4) var(--sp-5); border-radius: var(--radius-pane); color: var(--faint);
               font-size: var(--size-read); box-shadow: inset 0 0 0 var(--hair) var(--plate-edge); transition: background var(--motion), color var(--motion); }
@@ -1915,7 +1928,7 @@ body[data-panel="pr"] .map-brief { margin-inline-start: max(0%, min(var(--inset)
 /* The brief's header (#524): the explanations' `?` beside Leave, over the panel's top right corner. */
 .brief-header { position: absolute; top: var(--sp-5); right: var(--sp-5); z-index: var(--z-raise); display: flex; align-items: center; gap: var(--sp-2); }
 .brief-leave { color: var(--faint); }
-.btn.quiet.brief-leave { background: var(--surface); }
+.btn.quiet.brief-leave:where(:not(:focus-visible)) { background: var(--surface); }
 .brief-next { min-inline-size: var(--brief-next); }
 .map-world.glide { transition: transform var(--brief-camera); }
 .map-world.briefing .plate:not(.lit), .map-world.briefing .actor:not(.lit) { opacity: var(--brief-dim); transition: opacity var(--motion); }
@@ -2079,7 +2092,7 @@ body.timeline-on .map-legend { display: none; }
 .tl-banner-where { font-variant-numeric: tabular-nums; }
 .tl-keys { display: inline-flex; gap: var(--sp-1); }
 :is(.tl-keys, .tl-exit) kbd { font: var(--size-xs) var(--mono); color: var(--faint); border: var(--hair) solid var(--line); border-radius: var(--radius-small); padding: 0 var(--sp-1); }
-.btn.tl-exit { display: inline-flex; align-items: center; gap: var(--sp-3); color: var(--fg); }
+.btn.tl-exit { display: inline-flex; align-items: center; gap: var(--sp-3); }
 .timeline-strip { bottom: var(--inset); padding: var(--sp-4) var(--sp-5); animation: glass-in var(--glass-in) var(--glass-ease); }
 .tl-lanes { display: grid; grid-template-columns: minmax(0, 8em) minmax(0, 1fr); column-gap: var(--sp-5); row-gap: var(--sp-2); }
 .tl-names, .tl-tracks { display: grid; grid-auto-rows: var(--sp-6); row-gap: var(--sp-2); align-content: start; min-width: 0; }
@@ -2099,8 +2112,8 @@ body.timeline-on .map-legend { display: none; }
 .tl-play { position: absolute; inset-block: calc(-1 * var(--sp-2)); inline-size: var(--mark); margin-inline-start: calc(-1 * var(--hair)); background: var(--fg); box-shadow: 0 0 0 var(--hair) var(--bg); pointer-events: none; z-index: var(--z-raise-2); }
 @media (forced-colors: active) { .btn.tl-seg.on, .tl-play { background: Highlight; } }
 /* The panel in the mode: the turn before, the card, the turn after. */
-.btn.tl-near { display: flex; align-items: baseline; gap: var(--sp-3); inline-size: 100%; min-width: 0; padding: var(--sp-3) var(--sp-5); color: var(--muted); text-align: start; }
-.btn.tl-near:hover:not(:disabled, [aria-disabled="true"]) { color: var(--fg); }
+.btn:where(.tl-near, .tl-step) { color: var(--muted); }
+.btn.tl-near { display: flex; align-items: baseline; gap: var(--sp-3); inline-size: 100%; min-width: 0; padding: var(--sp-3) var(--sp-5); text-align: start; }
 .btn.tl-near[aria-disabled="true"] { justify-content: center; cursor: default; }
 .tl-near-end { font-size: var(--size-xs); color: var(--faint); }
 .tl-arrow, .tl-n { flex: none; color: var(--faint); font-variant-numeric: tabular-nums; }
@@ -2137,7 +2150,7 @@ body.timeline-on .map-legend { display: none; }
 .tl-did-count { color: var(--faint); font-variant-numeric: tabular-nums; }
 .tl-steps, .tl-calls { margin: 0; padding: 0; list-style: none; display: grid; }
 .tl-steps { gap: var(--sp-1); }
-.btn.tl-step { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; column-gap: var(--sp-3); inline-size: 100%; padding: var(--sp-2) var(--sp-3); border-radius: var(--radius-small); text-align: start; color: var(--muted); }
+.btn.tl-step { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; column-gap: var(--sp-3); inline-size: 100%; padding: var(--sp-2) var(--sp-3); border-radius: var(--radius-small); text-align: start; }
 .btn.tl-step:is(:hover, :focus-visible) { color: var(--fg); background: var(--hover); }
 .btn.tl-step[aria-current="step"] { color: var(--fg); background: var(--selected); box-shadow: inset var(--mark) 0 0 var(--fg); }
 .tl-caret { grid-row: 1 / span 2; color: var(--faint); }
@@ -2172,46 +2185,21 @@ body.timeline-on .map-legend { display: none; }
 .map-update-why { margin: 0; }
 .sheet-drifted { margin: 0; font-size: var(--size-small); color: var(--muted); text-wrap: pretty; }
 
-/* Quiet surroundings (#1167). Keep layout and focus rings while the controls' paint recedes. */
-:where(.map-head, #map-sheet, .map-panel:is([data-kind="story"], [data-kind="pr"], [data-kind="history"]), .map-brief, .map-pre-flight, .timeline-banner) {
-  /* What asks Daniel, in the dock and the plan view, stays as strong as it was. */
-  & .btn:not(.primary):not(:where(.failed, .needs-you, .sheet-ci-log, .card-up, .dock *, .plan-view *)) {
-    &:not(:where(.turn-pill, :hover, :focus-visible, :active, .lit, .dragging, [aria-pressed="true"], [aria-expanded="true"], [aria-current]:not([aria-current="false"]))) {
-      background: none;
-      border-color: transparent;
-      box-shadow: none;
-    }
-    &:not(:where(.card-purpose, :hover, :focus-visible, :active, .lit, [aria-pressed="true"], [aria-expanded="true"], [aria-current]:not([aria-current="false"]))) {
-      color: var(--faint);
-      &.turn-pill { color: var(--muted); }
-    }
-    &:is(:hover, :focus-visible, :active, .lit, [aria-pressed="true"], [aria-expanded="true"], [aria-current]:not([aria-current="false"])):not(:where(:disabled, [aria-disabled="true"], .explain-toggle[aria-pressed="true"])) {
-      color: var(--fg);
-    }
-    &:is(:disabled, [aria-disabled="true"]) {
-      color: var(--faint);
-      opacity: 1;
-    }
+/* Quiet surroundings (#1167): a control's paint recedes until it is pointed at, focused or on; its layout and focus ring stay. Each rule
+   weighs one class, as the base button and its variants at rest do, so a component's own state (picked, right, failed, needs you), which
+   weighs two or more, always wins and is never listed here (#1151). What asks Daniel, in the dock and the plan view, stays as strong as it was. */
+:where(.map-head, #map-sheet, .map-panel:is([data-kind="story"], [data-kind="pr"], [data-kind="history"]), .map-brief, .map-pre-flight, .timeline-banner) .btn {
+  &:where(:not(.dock *, .plan-view *)) {
+    background: none;
+    border-color: transparent;
+    box-shadow: none;
+    color: var(--faint);
+    &:where(:hover, :focus-visible, :active, .lit, [aria-pressed="true"], [aria-expanded="true"], [aria-current]:not([aria-current="false"])):where(:not(:disabled, [aria-disabled="true"])) { color: var(--fg); }
   }
-
-  & .btn:focus-visible:not(:where(.primary)):not(:where(.card-purpose, .since-line, .sheet-resize, .sheet-tier, .link, .quiet, .row, :disabled, [aria-disabled="true"], :active)) {
-    background-color: var(--selected);
-  }
-  & .btn:is(.quiet, .row, .card-part, .turn-pill.suggested):focus-visible:not(:where(.primary)):not(:where(.link, :disabled, [aria-disabled="true"], :active, [aria-pressed="true"], [aria-current="true"])) {
-    background-color: var(--hover);
-  }
-  & .btn[aria-expanded="true"]:not(:where(.primary)):not(:where(.card-purpose, .since-line, .card-part, .sheet-tier, :hover, :focus-visible, :active)) {
-    background-color: var(--hover);
-  }
+  &:where([aria-expanded="true"]) { background: var(--hover); }
+  &:where(:focus-visible:not(.link, :disabled, [aria-disabled="true"])) { background: var(--selected); }
+  &:where(.quiet, .row):where(:focus-visible:not(.link, :disabled, [aria-disabled="true"])) { background: var(--hover); }
 }
-
-.sheet-status > .btn:is(:focus-visible, [aria-expanded="true"]):not(:disabled, [aria-disabled="true"]) { background: var(--pressed); color: var(--fg); }
-.sheet-fold-summary:focus-visible, .sheet-fold[open] > .sheet-fold-summary { background: var(--hover); }
-.sheet-fold-summary:is(:hover, :focus-visible) > .sheet-fold-title,
-.sheet-fold[open] > .sheet-fold-summary > .sheet-fold-title { color: var(--fg); }
-:is(.sheet-fold-title, .sheet-heading, .pr-section-title, .pr-group-name, .catch-up-eyebrow) { color: var(--faint); font-weight: 400; }
-.map-panel .line-2 > .chip { border-color: transparent; color: var(--faint); }
-.map-panel .line-2 > .issue a:is(:hover, :focus-visible) { color: var(--fg); }
 
 .map-links .link:not(:where(.focus, .exact, .dim, .plan-lit, .ratify-lit, .d-added, .d-removed)) {
   stroke: color-mix(in srgb, var(--link), var(--link-dim));
@@ -2219,12 +2207,12 @@ body.timeline-on .map-legend { display: none; }
 .map-links .link-mark:not(:where(:hover, :focus-visible, .focus, .exact, .link-law-focus, .ratify-lit, .d-added, .d-removed)) {
   opacity: .55;
 }
-:is(.plate, .zone-head, .sheet-law):not(:where(:hover, :focus-within, .open, .lit, .turn-lit, .plan-lit, .moment-lit, .moment-now, .ratify-lit)) .law-mark:not(:where(.ratify-lit, .d-added, .d-removed)) {
-  --law-check: color-mix(in srgb, var(--fg) 55%, transparent);
-  --law-trust: color-mix(in srgb, var(--muted) 55%, transparent);
-}
-.plate:not(:where(:hover, :focus-within, .open, .lit, .turn-lit, .plan-lit, .moment-lit, .moment-now, .ratify-lit)) > .plate-resize::after {
-  color: color-mix(in srgb, var(--muted) 50%, transparent);
+:is(.plate, .zone-head, .sheet-law):not(:where(:hover, :focus-within, .open, .lit, .turn-lit, .plan-lit, .moment-lit, .moment-now, .ratify-lit)) {
+  & .law-mark:not(:where(.ratify-lit, .d-added, .d-removed)) {
+    --law-check: color-mix(in srgb, var(--fg) 55%, transparent);
+    --law-trust: color-mix(in srgb, var(--muted) 55%, transparent);
+  }
+  & > .plate-resize::after { color: color-mix(in srgb, var(--muted) 50%, transparent); }
 }
 
 /* A folded live project still has a chevron. Only an inactive header with no live sessions loses weight. */

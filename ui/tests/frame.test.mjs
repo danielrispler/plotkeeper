@@ -52,14 +52,12 @@ test("every button the scripts build is the button component", () => {
 
 // Spec #1035, "Buttons": one white primary and its light modifier own every `primary` rule, and no rule re-colours a disabled button.
 test("the stylesheet has one primary variant, its light modifier, and no disabled override", () => {
-  const rules = stripped().split("\n").filter((line) => /\bprimary\b/.test(
-    line.replaceAll(":not(.primary)", "").replaceAll(":not(:where(.primary))", ""),
-  ));
-  assert.ok(rules.length > 0);
-  assert.deepEqual(rules.filter((line) => !/^\.btn\.primary(\.light)?(:hover|:active)?(:not\(:disabled, \[aria-disabled="true"\]\))? \{/.test(line)), []);
-  const disabledLooks = read("style.css").replace(/\/\*[\s\S]*?\*\//g, "").split("\n")
-    .filter((line) => /(:disabled|\[aria-disabled="true"\])[^{]*\{/.test(line) && !/:not\([^)]*(:disabled|aria-disabled)/.test(line));
-  assert.deepEqual(disabledLooks.filter((line) => /background|color|opacity/.test(line) && !/^\.btn:disabled, \.btn\[aria-disabled="true"\] \{/.test(line)), []);
+  const lines = stripped().split("\n").filter((line) => /\bprimary\b/.test(line));
+  assert.ok(lines.length > 0);
+  assert.deepEqual(lines.filter((line) => !/^\.btn\.primary(\.light)?(:hover|:active)?(:not\(:disabled, \[aria-disabled="true"\]\))? \{/.test(line)), []);
+  const disabled = rules().filter(({ selector }) => /:disabled|\[aria-disabled="true"\]/.test(selector.replace(/:not\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)/g, "")));
+  assert.ok(disabled.length > 1);
+  assert.deepEqual(disabled.filter(({ selector, own }) => /background|color|opacity/.test(own) && selector !== '.btn:disabled, .btn[aria-disabled="true"]'), []);
 });
 
 test("the base button's hover is the selected fill and its press the pressed one", () => {
@@ -70,6 +68,16 @@ test("the base button's hover is the selected fill and its press the pressed one
 
 // Spec #1035, "The design system": z-index only through the scale, no spacing token as a radius, one voice in the words.
 const stripped = () => read("style.css").replace(/\/\*[\s\S]*?\*\//g, "");
+// Every rule's selector and own declarations, over however many lines; a nested rule is one of its own, its selector as written.
+const rules = () => {
+  const found = [], open = [];
+  for (const [, words, mark] of stripped().matchAll(/([^{};]*)([{};])/g)) {
+    if (mark === "{") found.push(open[open.push({ selector: words.trim(), own: "" }) - 1]);
+    else if (open.length) open.at(-1).own += words.trim() + ";";
+    if (mark === "}") open.pop();
+  }
+  return found;
+};
 
 test("z-index is only ever a --z-* token", () => {
   const offending = stripped().split("\n").filter((line) => /z-index\s*:/.test(line))

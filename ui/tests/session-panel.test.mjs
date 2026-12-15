@@ -265,6 +265,10 @@ test("Details keeps failed and opened groups in view on either side of the read 
   collapse.focus();
   collapse.click();
   assert.equal(document.activeElement, earlier(), "closing the last visible detail returns focus to the earlier turns toggle");
+  // A first open folds its recent turns the same way, so its heading counts them too.
+  await draw({ ...session, id: "p3", resume_id: "p3", seen: 0, seen_at_selection: 0 });
+  assert.deepEqual(visible(), ["6"]);
+  assert.equal(lead(), "Recent · 4");
 });
 
 test("Needs you's ↑ opens the round, as the dock's row does", async () => {
@@ -639,6 +643,28 @@ test("redrawing a turn keeps its work line open, and a new turn starts closed", 
   await draw({ ...session, turns: [...session.turns, turn(3, null, { id: "workfold-next" })] });
   assert.equal(disclosure().open, false, "the new turn starts closed");
   delete replies.turn_summary;
+});
+
+test("a revised summary keeps the turn's work line open and focused, with the new words and lists", async () => {
+  const { patch } = await import("../../dist/dom.js");
+  const box = connect(document.createElement("div"));
+  const drawn = (did, open) => patch(box, [panelElement({
+    session: sessionOf({ id: "workrevised", turns: [turn(1, null)] }), read: () => ({ headline: null, body: [] }), purpose: "Why", opened: [], up: { questions: null, open() {} }, lit, name: (part) => part,
+    lights() {}, reveal() {}, select() {}, foot: [], flash: null, redraw() {}, now: NOW,
+    turn: { card: turnCardOf(/** @type {any} */ (written({ headline: "Finished.", did })), { headline: "Finished.", body: open.map((text) => ({ kind: "open", text })) }), fold: null },
+  })]);
+  const work = () => box.querySelector("details.turn-card-work");
+  forgetPanel();
+  drawn(["Filed #7"], []);
+  work().open = true;
+  work().querySelector("summary").focus();
+  drawn(["Filed #7", "Fixed the name"], ["Docs not updated"]);
+  assert.equal(work().open, true, "the open work stays open");
+  assert.equal(document.activeElement, work().querySelector("summary"), "its line keeps the focus");
+  assert.equal(work().querySelector("summary").text, "Agent did 2 things · 1 not done");
+  assert.deepEqual(items(work(), ".turn-card-did"), ["Filed #7", "Fixed the name"]);
+  assert.equal(work().querySelector(".turn-card-open").text, "Not done: Docs not updated");
+  forgetPanel();
 });
 
 test("the turn card's content passes the summary's prompts through whole, and null where a summary has none; Not done lines are the open ones, plain", () => {

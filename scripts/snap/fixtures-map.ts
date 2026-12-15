@@ -1165,8 +1165,11 @@ export const mapBroken = (open: "none" | "sheet" | "proof" | "log"): Fixture => 
       };
       await refresh("passed");
       if (ci()?.textContent !== "✓ CI passing" || ci().checkVisibility()) log("snap:fail a passing refresh did not move CI into Details");
+      if (getComputedStyle(ci()).backgroundColor !== "rgba(0, 0, 0, 0)") log("snap:fail a passing CI chip is not quiet");
       await refresh("not-run");
       if (ci()?.textContent !== "CI failed" || !ci().checkVisibility()) log("snap:fail a failed refresh was hidden");
+      const chip = getComputedStyle(ci());
+      if (chip.color !== red || chip.backgroundColor === "rgba(0, 0, 0, 0)") log("snap:fail a failed CI chip is as quiet as a passing one: " + chip.color + " on " + chip.backgroundColor);
       await refresh("broken");
       if (!ci()?.checkVisibility() || !ci().textContent.includes("A law's test failed on main")) log("snap:fail a broken-law refresh was hidden");`,
     proof: `document.querySelector("#map .plate[data-id=shell]").click();

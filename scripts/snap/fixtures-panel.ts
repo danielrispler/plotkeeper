@@ -1932,6 +1932,25 @@ export const panelTurnCardOpen = (): Fixture =>
       box.value = "";
       box.dispatchEvent(new Event("input", { bubbles: true }));
       if (foot.checkVisibility()) log("snap:fail clearing the reply left its controls visible");
+      // A press below the card takes the focus from it: the controls fold only after the click, so it lands on what was pressed.
+      const pressBelow = async (from, selector) => {
+        const below = panelNode.querySelector(selector);
+        document.getElementById("story").scrollTop = 0;
+        below.scrollIntoView({ block: "nearest" });
+        if (!foot.checkVisibility()) log("snap:fail the reply controls are folded with the focus in the card");
+        await __snapClick(below);
+        if (below.getAttribute("aria-expanded") !== "true") log("snap:fail with " + from + ", the click on " + selector + " was lost");
+        if (foot.checkVisibility()) log("snap:fail the reply controls stayed open after a press on " + selector);
+      };
+      box.focus();
+      await pressBelow("the empty reply focused", ".card-purpose");
+      const fullLine = full.querySelector("summary");
+      fullLine.scrollIntoView({ block: "center" });
+      await __snapClick(fullLine);
+      fullLine.scrollIntoView({ block: "center" });
+      await __snapClick(fullLine);
+      await wait(400);
+      await pressBelow("Full reply opened and closed", ".card-part");
       await __snapMove(document.querySelector("#map .map-canvas"));`, {
     turn_summary: { __by: "id", values: { pt5: cardSummary } }, realKeys: true, realPointer: true, budget: 12000,
   });
@@ -1945,7 +1964,18 @@ export const panelTurnCardFailed = (): Fixture =>
       box.value = "Make notes its own step";
       box.dispatchEvent(new Event("input", { bubbles: true }));
       box.setSelectionRange(5, 10);
+      // Daniel reads further down as the summary arrives above: what he reads stays where it is.
+      const story = document.getElementById("story");
+      story.style.maxHeight = "240px";
+      const reading = panelNode.querySelector(".since-head");
+      reading.scrollIntoView({ block: "start" });
+      await wait(100);
+      const readAt = reading.getBoundingClientRect().top;
       for (let i = 0; i < 80 && !panelNode.querySelector(".turn-pill"); i++) await wait(50);
+      await wait(100);
+      const readNow = reading.getBoundingClientRect().top;
+      if (Math.abs(readNow - readAt) > 1) log("snap:fail the arriving summary moved what Daniel reads from " + readAt + " to " + readNow);
+      story.style.maxHeight = "";
       if (!panelNode.querySelector(".turn-pill") || field() !== box || document.activeElement !== box ||
           box.value !== "Make notes its own step" || box.selectionStart !== 5 || box.selectionEnd !== 10) log("snap:fail the arriving summary lost the draft, selection or focus");
       const foot = panelNode.querySelector(".turn-reply-foot");
@@ -1997,7 +2027,7 @@ export const panelRunning = (): Fixture => {
  */
 export const panelNeedsYou = (): Fixture => {
   const running = panelSession({ state: "running", turns: panelTurns().map((t, i, all) => (i === all.length - 1 ? { ...t, ended_at: null } : t)) });
-  const needs = { ...panelSession(), state: "needs_you" as const, asker: { agent: null, since: Date.now() } };
+  const needs: Session = { ...panelSession(), state: "needs_you", asker: { agent: null, since: Date.now() }, questions: [{ tool_use_id: "q", agent: null, answer: "open", turn: 9, questions: [{ question: "Keep the base per session or per window?", options: [] }] }] };
   const question = { label: "Q1", question: "Keep the base per session or per window?", context: "", title: "Where the base lives", kind: "", dilemma: "", example: "", why: "", added: false, recommendation: null, recommended: null, options: [], terminal: false, dropped: 0 };
   const round: Round = { session_id: "p1", turn: "pt5", status: "open", questions: [question, { ...question, label: "Q2", question: "Show ◆ on the list too?", title: "◆ in the list" }], accept_all: true, answer: null, copied: null, copied_form: null, added_at: Date.now(), joined: false };
   return sessionPanel(running, `
@@ -2012,7 +2042,11 @@ export const panelNeedsYou = (): Fixture => {
       const line = document.querySelector("#session-panel .card-state");
       if (line?.textContent !== "Needs you · 2 questions ↑") return log("snap:fail the state reads " + line?.textContent);
       const up = line.querySelector(".card-up");
-      if (up.getAttribute("aria-label") !== "Go to the questions") log("snap:fail ↑ is named " + up.getAttribute("aria-label"));`);
+      if (up.getAttribute("aria-label") !== "Go to the questions") log("snap:fail ↑ is named " + up.getAttribute("aria-label"));
+      // Details is closed, and the header still says who waits and for what.
+      if (document.getElementById("session-details").getAttribute("aria-expanded") !== "false") log("snap:fail Details is open");
+      const headed = ["state", "block"].map((id) => document.getElementById(id)).map((node) => (node.checkVisibility() ? node.textContent : "hidden")).join(" | ");
+      if (headed !== "Needs you | question") log("snap:fail the closed header says " + headed);`);
 };
 
 /**
@@ -2040,10 +2074,10 @@ export const panelWhy = (): Fixture =>
     ask_anchor: "Turn 5's `cargo test` failed in a worktree that had no build of its own, so the worker moved how a check finds its target into the shell's runner.\n\n```\ncargo test --manifest-path /w/plotkeeper/.claude/worktrees/issue-1147-a-long-step/Cargo.toml --package studio-server\n```",
   });
 
-/** A session's first open (#1019, D2): no read point, so its last 5 turns show as Recent, with no ◆: nothing is unseen. */
+/** A session's first open (#1019, D2): no read point, so its last 5 turns are Recent, counted in rows as Details folds them, with no ◆: nothing is unseen. */
 export const panelFirstOpen = (): Fixture =>
   sessionPanel(panelSession({ seen: 0, seen_at_selection: 0 }), `
-      if (panelNode.querySelector(".since-lead")?.textContent !== "Recent") log("snap:fail the first open's lead is " + panelNode.querySelector(".since-lead")?.textContent);
+      if (panelNode.querySelector(".since-lead")?.textContent !== "Recent · 3") log("snap:fail the first open's lead is " + panelNode.querySelector(".since-lead")?.textContent);
       if (panelNode.querySelector(".part-dot.new")) log("snap:fail ◆ shows on a first open");`);
 
 /** An agent with no turn trees (#1023): the timeline only, with no part rows, ◆, why? or Show on map. */

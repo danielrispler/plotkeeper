@@ -369,13 +369,14 @@ export const mapBriefWhyDecision = (): Fixture => ({
   pr_ratify: ratifyRows,
 });
 // The prediction check (#340). A pick on a case inside one part: pick, take back, Check, then the right option and the way on.
+// `no` is long, so the contrast pass, which reads a scroller's background at its left edge halfway down, doesn't read it on an option.
 const pickCheck: NonNullable<BriefStep["check"]> = {
   kind: "pick", q: "A worker's card comes from a turn that ended in Needs you. Is its Quiz stored?", opts: ["Yes: workers skip the rule", "No: the card is stored without its Quiz"], key: 1,
-  yes: "Right: worker and check cards follow the same rule as turns.", no: "Not any more: review made worker and check cards lose it too.", flow: null, test: "a_workers_card_is_stored_without_a_quiz",
+  yes: "Right: worker and check cards follow the same rule as turns.", no: "Not any more: review made worker and check cards lose it too, as every other card that comes from a turn in Needs you does, so nothing is asked about a half-done step.", flow: null, test: "a_workers_card_is_stored_without_a_quiz",
 };
 const pickStep = () => step("Your turn", "A worker's card comes from a turn that asked you something", "", ["understanding"], { check: pickCheck, cites: [{ from: "the PR body", quote: "worker cards lose their Quiz" }] });
-export const mapBriefPick = (option: number): Fixture =>
-  mapBrief(briefOf([pickStep()]), 0, `
+export const mapBriefPick = (option: number): Fixture => ({
+  ...mapBrief(briefOf([pickStep()]), 0, `
       const next = document.getElementById("brief-next");
       const opts = [...document.querySelectorAll("#map-brief .brief-opt")];
       if (opts.length !== 2 || !next.disabled || next.textContent !== "Check") return log("snap:fail a pick check starts with Check off");
@@ -384,15 +385,28 @@ export const mapBriefPick = (option: number): Fixture =>
       opts[${option}].click();
       if (!next.disabled || opts[${option}].getAttribute("aria-pressed") !== "false") log("snap:fail a pick was not taken back");
       opts[${option}].click();
+      // Drawn (#1151): the picked answer, then the right one, in the brief's light as Check is, also with the focus on it.
+      const paint = (node) => getComputedStyle(node).color + " on " + getComputedStyle(node).backgroundColor;
+      const light = paint(next);
+      const lit = (node, what) => {
+        if (paint(node) !== light) log("snap:fail " + what + " is drawn " + paint(node) + ", not " + light);
+        node.focus();
+        if (!node.matches(":focus-visible") || paint(node) !== light) log("snap:fail " + what + " with the focus is drawn " + paint(node) + ", not " + light);
+        node.blur();
+      };
+      lit(document.querySelectorAll("#map-brief .brief-opt")[${option}], "the picked answer");
       next.click();
       await wait(100);
       const body = document.querySelector("#map-brief .brief-check .brief-body").textContent;
       const done = [...document.querySelectorAll("#map-brief .brief-opt")];
       if (!done[1].classList.contains("right")) log("snap:fail the right option is not shown");
+      lit(done[1], "the right answer");
       if (${option} === 0 && !done[0].classList.contains("miss")) log("snap:fail the wrong pick is not marked");
       if (done[0].classList.contains("right")) log("snap:fail the wrong option is shown as right");
       if (body !== ${JSON.stringify(option === 1 ? pickCheck.yes : pickCheck.no)}) log("snap:fail the answer's words: " + body);
-      if (next.textContent !== "Done" || next.disabled) log("snap:fail the way on after Check: " + next.textContent);`, true);
+      if (next.textContent !== "Done" || next.disabled) log("snap:fail the way on after Check: " + next.textContent);`, true),
+  contrast: true,
+});
 
 // An order check on a flow change, answered by tapping parts on the map: the writer-ticket's synthetic flow change as the UI plays it, an
 // overview of two steps that runs the flow's hops, closed by the order check, then the chapter. The key is Core, Shell, Understanding.

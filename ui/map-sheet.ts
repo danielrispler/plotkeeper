@@ -393,7 +393,7 @@ function ciChip(view: MapView, state: NonNullable<ReturnType<typeof sheetCi>>): 
   }
   const words = found?.status === "passed" ? "✓ CI passing" : `CI ${ciWord(found)}`;
   if (!open) return hint(text("span", words, "sheet-ci-chip"), state.line);
-  return hint(pressable(text("button", words, "btn sheet-ci-chip"), null, open), state.line);
+  return hint(pressable(text("button", words, `btn sheet-ci-chip${found?.status === "passed" ? "" : " failed"}`), null, open), state.line);
 }
 
 // The tier buttons, the selected one's meaning under them with the explanations on.
