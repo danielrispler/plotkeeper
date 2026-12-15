@@ -525,8 +525,8 @@ mod tests {
             let until = Instant::now() + Duration::from_secs(2);
             let after = loop {
                 let text = fs::read_to_string(&log).unwrap();
-                // The answer copy's refusal is said last.
-                if text.contains("plotkeeper-answer") || Instant::now() >= until {
+                // The answer copy's refusal is said last. Its name alone is not enough: the missing copies' line has it too.
+                if text.contains("Windows could not start") || Instant::now() >= until {
                     break text;
                 }
                 thread::sleep(Duration::from_millis(10));
