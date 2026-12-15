@@ -483,7 +483,6 @@ fn a_logged_program_that_is_not_there_failed_to_start() {
 
 /// Every `git` and `gh` is built by the runner: outside it, `archive/` and the tests' own helpers, no source file
 /// names either program to `Command::new`.
-// @law: git-and-gh-go-through-the-runner
 #[test]
 fn no_git_or_gh_is_built_outside_the_runner() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
