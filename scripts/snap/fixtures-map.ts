@@ -1208,6 +1208,8 @@ export const mapScrubbed = (): Fixture => {
       const pastTier = pastSheet.querySelector(".sheet-tier");
       if (pastTier?.tagName !== "SPAN" || !pastTier.checkVisibility() || pastSheet.querySelector(".sheet-ci-chip, .sheet-ci-fail")) log("snap:fail the past sheet has no plain tier or shows live CI");
       pastSheet.querySelector(".sheet-details").click();
+      // Else closing the drawer gives Details the focus back, and the next Esc closes its hint first.
+      document.activeElement.blur();
       if (document.querySelector("#map-sheet .sheet-edits")) log("snap:fail a past commit's sheet offers light edits");
       if (!document.querySelector("#map-sheet .hist-row.current")) log("snap:fail no current row");
       rows[1].querySelector(".hist-files").click();
