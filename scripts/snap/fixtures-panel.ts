@@ -1603,6 +1603,8 @@ const sessionPanel = (s: Session, check: string, extra: Fixture = {}): Fixture =
       if (!panelNode?.checkVisibility()) return log("snap:fail no session panel");
       const texts = (selector) => [...panelNode.querySelectorAll(selector)].map((node) => node.textContent);
       ${check}
+      // Nothing the panel holds widens it (#1147): a long line is cut or wraps, and a code block scrolls in itself.
+      for (let box = document.getElementById("session-panel"); box && box.id !== "map-panel"; box = box.parentElement) if (box.scrollWidth > box.clientWidth + 1) log("snap:fail " + (box.id || box.className) + " scrolls sideways: " + box.scrollWidth + " in " + box.clientWidth);
       checkAll("with the session panel open");
       log("panel ok");`, {
     sessions,
@@ -1669,14 +1671,14 @@ export const panelYourTurn = (): Fixture =>
 
 /** An expanded row (#1023): turn 5's detail, once each: what was asked, its files, the failed check, what came back, its subagent and one Ask. */
 export const panelExpanded = (): Fixture =>
-  sessionPanel(panelSession(), `
+  sessionPanel(panelSession({ turns: panelTurns().map((t) => (t.checks.length ? { ...t, checks: [{ ...parserCheck, worktree: "/w/plotkeeper/.claude/worktrees/issue-1147-a-long-step", foreign: true }] } : t)) }), `
       const turnRow = panelNode.querySelector('.since-turn[data-turn="4"]');
       turnRow.querySelector(".since-line").click();
       await wait(200);
       const detail = turnRow.querySelector(".since-detail");
       if (!detail) return log("snap:fail the row did not open in place");
       const said = detail.textContent;
-      for (const words of ["You asked Fix the failing parser test", "2 files", "core/lib.rs", "shell/run.rs", "✗ cargo test failed", "Came back 1 background command", "Fix the parser"]) if (!said.includes(words)) log("snap:fail the detail lacks " + JSON.stringify(words));
+      for (const words of ["You asked Fix the failing parser test", "2 files", "core/lib.rs", "shell/run.rs", "✗ cargo test in /w/plotkeeper/.claude/worktrees/issue-1147-a-long-step failed", "Came back 1 background command", "Fix the parser"]) if (!said.includes(words)) log("snap:fail the detail lacks " + JSON.stringify(words));
       if (detail.querySelectorAll(".ask-about").length !== 1) log("snap:fail the detail has " + detail.querySelectorAll(".ask-about").length + " Asks, not one");
       if ((said.match(/Fix the parser/g) ?? []).length !== 1) log("snap:fail the subagent is named twice");
       // The row that has a writer's Headline shows it, and its lines without "Agent says".
@@ -1736,7 +1738,7 @@ export const panelRunning = (): Fixture => {
     state: "running",
     turns: [...turns, live],
     agents: [...panelSession().agents, runner("r1r1r1r1", "Render the fixtures"), runner("r2r2r2r2", "Check the hover audit")],
-    last_step: { tool: "Bash", detail: "cd /w/plotkeeper && npm run snap -- panelRunning /w/plotkeeper/out.png", command: null },
+    last_step: { tool: "Bash", detail: "cd /w/plotkeeper && npm run snap -- panelRunning /w/plotkeeper/out.png && npm run snap -- panelNeedsYou /w/plotkeeper/needs-you.png", command: null },
     transcript: { ...panelSession().transcript, intention: "Rendering the panel's fixtures to look at each one." },
   });
   return sessionPanel(s, `
@@ -1745,6 +1747,9 @@ export const panelRunning = (): Fixture => {
       if (!live?.classList.contains("live")) return log("snap:fail the live turn is not on top");
       if (live.querySelector(".since-h").textContent !== "Rendering the panel's fixtures to look at each one.") log("snap:fail the live line: " + live.querySelector(".since-h").textContent);
       if (!live.querySelector(".since-step")?.textContent.startsWith("Bash · npm run snap")) log("snap:fail the live step: " + live.querySelector(".since-step")?.textContent);
+      // #1147: a step longer than the panel is cut with an ellipsis.
+      const step = live.querySelector(".since-step");
+      if (step.scrollWidth <= step.clientWidth) log("snap:fail the long step is not cut: " + step.scrollWidth + " in " + step.clientWidth);
       const subs = [...live.querySelectorAll(".since-sub .since-sub-name")].map((n) => n.textContent);
       if (subs.join("|") !== "Render the fixtures|Check the hover audit") log("snap:fail the live subagents: " + subs.join("|"));`);
 };
@@ -1796,7 +1801,7 @@ export const panelWhy = (): Fixture =>
       if (!box.querySelector(".why-answer")?.textContent.includes("so the worker moved how a check finds its target")) log("snap:fail the answer: " + box.querySelector(".why-answer")?.textContent);
       if ([...box.querySelectorAll(".panel-files li")].map((li) => li.textContent).join() !== "shell/run.rs") log("snap:fail the files: " + texts(".part-files .panel-files li"));
       if (box.querySelector(".why-earlier")) log("snap:fail a fresh answer says it is earlier");`, {
-    ask_anchor: "Turn 5's `cargo test` failed in a worktree that had no build of its own, so the worker moved how a check finds its target into the shell's runner.",
+    ask_anchor: "Turn 5's `cargo test` failed in a worktree that had no build of its own, so the worker moved how a check finds its target into the shell's runner.\n\n```\ncargo test --manifest-path /w/plotkeeper/.claude/worktrees/issue-1147-a-long-step/Cargo.toml --package studio-server\n```",
   });
 
 /** A session's first open (#1019, D2): no read point, so its last 5 turns show as Recent, with no ◆: nothing is unseen. */
