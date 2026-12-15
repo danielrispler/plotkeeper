@@ -1396,7 +1396,7 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
                     },
                 ],
                 estimate: Some(figure("$0.20–$0.40 API price", false)),
-                claude: false,
+                run_unavailable: Some(studio_server::runner::RUNS_NEED_A_SANDBOX),
                 prompt: "Update system-map.json".into(),
                 leftover: true,
             }),
@@ -1406,7 +1406,7 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
             json(studio_server::map_draft::UpdateScope {
                 parts: Vec::new(),
                 estimate: None,
-                claude: true,
+                run_unavailable: None,
                 prompt: String::new(),
                 leftover: false,
             }),
@@ -1441,45 +1441,10 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
                 seen: "00c0ffee00c0ffee".into(),
             }),
         ),
+        ("MapScan", json(map_scan(None))),
         (
             "MapScan",
-            json(studio_server::map_scan::MapScan {
-                map: r#"{"version":2,"parts":[],"links":[]}"#.into(),
-                files: BTreeMap::from([("app".into(), 2)]),
-                read_languages: vec!["TypeScript".into()],
-                unread_languages: vec!["Ruby".into()],
-                claude: true,
-                ignore_candidates: vec![system_map::IgnoreCandidate {
-                    path: "vendor/".into(),
-                    ticked: true,
-                }],
-                loose_files: vec!["src/index.ts".into()],
-                loose_tests: vec!["tests/app.test.ts".into()],
-                placements: vec![
-                    system_map::FolderPlacement {
-                        folder: "src/".into(),
-                        files: vec!["src/index.ts".into()],
-                        place: system_map::Place::New,
-                        reason: "Code beside src's parts, so its own part".into(),
-                        holds_parts: true,
-                        copy: false,
-                    },
-                    system_map::FolderPlacement {
-                        folder: "vendor/".into(),
-                        files: vec![],
-                        place: system_map::Place::Off,
-                        reason: "Looks like a copy".into(),
-                        holds_parts: false,
-                        copy: true,
-                    },
-                ],
-                splits: BTreeMap::from([("app".into(), vec!["src/app/core/".into()])]),
-                dissolved: vec![studio_server::map_scan::Dissolved {
-                    name: "Web".into(),
-                    left: 1,
-                }],
-                estimate: Some(figure("$0.07–$0.10 API price", false)),
-            }),
+            json(map_scan(Some(studio_server::runner::RUNS_NEED_A_SANDBOX))),
         ),
         ("ScanEdit", fold.clone()),
         (
@@ -1557,6 +1522,46 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
         ],
         &samples,
     );
+}
+
+fn map_scan(run_unavailable: Option<&'static str>) -> studio_server::map_scan::MapScan {
+    studio_server::map_scan::MapScan {
+        map: r#"{"version":2,"parts":[],"links":[]}"#.into(),
+        files: BTreeMap::from([("app".into(), 2)]),
+        read_languages: vec!["TypeScript".into()],
+        unread_languages: vec!["Ruby".into()],
+        run_unavailable,
+        ignore_candidates: vec![system_map::IgnoreCandidate {
+            path: "vendor/".into(),
+            ticked: true,
+        }],
+        loose_files: vec!["src/index.ts".into()],
+        loose_tests: vec!["tests/app.test.ts".into()],
+        placements: vec![
+            system_map::FolderPlacement {
+                folder: "src/".into(),
+                files: vec!["src/index.ts".into()],
+                place: system_map::Place::New,
+                reason: "Code beside src's parts, so its own part".into(),
+                holds_parts: true,
+                copy: false,
+            },
+            system_map::FolderPlacement {
+                folder: "vendor/".into(),
+                files: vec![],
+                place: system_map::Place::Off,
+                reason: "Looks like a copy".into(),
+                holds_parts: false,
+                copy: true,
+            },
+        ],
+        splits: BTreeMap::from([("app".into(), vec!["src/app/core/".into()])]),
+        dissolved: vec![studio_server::map_scan::Dissolved {
+            name: "Web".into(),
+            left: 1,
+        }],
+        estimate: Some(figure("$0.07–$0.10 API price", false)),
+    }
 }
 
 /// Ruled-out notes, as `ruled_out` sends them (spec #1134): each kind of Daniel's side, an Agent said note, and every optional field

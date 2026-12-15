@@ -17,8 +17,8 @@ pub struct MapScan {
     pub read_languages: Vec<String>,
     /// The languages of the code that no reader reads yet.
     pub unread_languages: Vec<String>,
-    /// Whether Draft the map can run with `claude`; otherwise the copy-prompt leads.
-    pub claude: bool,
+    /// Why Draft the map cannot run, or none when it can.
+    pub run_unavailable: Option<&'static str>,
     /// The folders that look like copies or vendored code, each ticked while the skeleton ignores it.
     pub ignore_candidates: Vec<system_map::IgnoreCandidate>,
     /// The tracked files no part owns and no ignored folder holds, code or not, tests apart: the check asks a home for each.
@@ -88,7 +88,7 @@ pub fn map_scan_edit(
     map: String,
     edit: Edit,
 ) -> Result<MapScan, String> {
-    edit_of(Path::new(&project), &map, edit, false)
+    edit_of(Path::new(&project), &map, edit)
         .map(|scan| with_draft_options(runner, scan, claude_found))
 }
 
@@ -98,7 +98,19 @@ pub(crate) fn claude_found() -> bool {
     studio_understanding::find(shell.as_ref(), "claude").is_some()
 }
 
-/// Adds whether Draft the map can start and the estimate for its parts.
+/// The runner's refusal takes precedence over looking for the CLI.
+pub(crate) fn run_unavailable(
+    runner: &crate::runner::Runner,
+    find_claude: impl FnOnce() -> bool,
+    missing: &'static str,
+) -> Option<&'static str> {
+    runner
+        .require_sandbox()
+        .err()
+        .or_else(|| (!find_claude()).then_some(missing))
+}
+
+/// Adds why Draft the map cannot start and the estimate for its parts.
 fn with_draft_options(
     runner: &crate::runner::Runner,
     scan: MapScan,
@@ -106,7 +118,11 @@ fn with_draft_options(
 ) -> MapScan {
     let parts = u32::try_from(scan.files.len()).unwrap_or(u32::MAX);
     MapScan {
-        claude: runner.require_sandbox().is_ok() && find_claude(),
+        run_unavailable: run_unavailable(
+            runner,
+            find_claude,
+            "Needs the claude CLI, which is not on your PATH.",
+        ),
         estimate: Some(
             runner
                 .costs()
@@ -117,7 +133,7 @@ fn with_draft_options(
 }
 
 /// The skeleton `map` of the main checkout of `repo` with `edit` made, and its scan screen.
-fn edit_of(repo: &Path, map: &str, edit: Edit, claude: bool) -> Result<MapScan, String> {
+fn edit_of(repo: &Path, map: &str, edit: Edit) -> Result<MapScan, String> {
     let main = studio_workbench::main_checkout(repo)?;
     let root = Path::new(&main);
     let found = system_map::scan(root)?;
@@ -130,7 +146,7 @@ fn edit_of(repo: &Path, map: &str, edit: Edit, claude: bool) -> Result<MapScan, 
         .map(|c| c.path.clone())
         .collect();
     let dissolved = change(&mut map, &edit, &files, || Ok(candidates))?;
-    let mut screen = screen_of(root, map, found, files, claude);
+    let mut screen = screen_of(root, map, found, files);
     screen.dissolved = dissolved;
     Ok(screen)
 }
@@ -674,20 +690,20 @@ fn split_of(map: &Value, id: &str, files: &[String]) -> Option<(Vec<String>, Vec
     (folders.len() + usize::from(keeps_code) >= 2).then_some((keep, folders))
 }
 
-/// `map_scan`: the scan of `project`'s main checkout, and whether the runner would find `claude`.
+/// `map_scan`: the scan of `project`'s main checkout, and its drafting options.
 pub fn map_scan(runner: &crate::runner::Runner, project: String) -> Result<MapScan, String> {
-    scan_of(Path::new(&project), false).map(|scan| with_draft_options(runner, scan, claude_found))
+    scan_of(Path::new(&project)).map(|scan| with_draft_options(runner, scan, claude_found))
 }
 
-/// The scan of the main checkout of `repo`, with `claude` as found: the skeleton gets the edges `check_text` computes on it as
+/// The scan of the main checkout of `repo`: the skeleton gets the edges `check_text` computes on it as
 /// `import` links, one per pair of parts in the edge's direction, with no reason, as Accept writes them (#753, "The map written").
-pub(crate) fn scan_of(repo: &Path, claude: bool) -> Result<MapScan, String> {
+pub(crate) fn scan_of(repo: &Path) -> Result<MapScan, String> {
     let main = studio_workbench::main_checkout(repo)?;
     let root = Path::new(&main);
     let found = system_map::scan(root)?;
     let files = system_map::tracked_files(root)?;
     let map = found.map.clone();
-    Ok(screen_of(root, map, found, files, claude))
+    Ok(screen_of(root, map, found, files))
 }
 
 /// The edges `report` computed on `map`, as `import` links: one per pair of parts in the edge's direction, `<from>-<to>`, with no
@@ -722,13 +738,7 @@ pub(crate) fn import_links(report: &system_map::Report, map: &Value) -> Value {
 
 /// The scan screen of the skeleton `map`: it gets the edges `check_text` computes on it as `import` links, one per pair of parts in the
 /// edge's direction, with no reason, as Accept writes them (#753, "The map written"); its loose files, ticks and splits are its own.
-fn screen_of(
-    root: &Path,
-    mut map: Value,
-    found: system_map::Scan,
-    files: Vec<String>,
-    claude: bool,
-) -> MapScan {
+fn screen_of(root: &Path, mut map: Value, found: system_map::Scan, files: Vec<String>) -> MapScan {
     let report = system_map::check_text(root, files.clone(), &map.to_string());
     map["links"] = import_links(&report, &map);
     let loose = |tests: bool| -> Vec<String> {
@@ -765,7 +775,7 @@ fn screen_of(
             .collect(),
         read_languages: found.read_languages,
         unread_languages: found.unread_languages,
-        claude,
+        run_unavailable: None,
         ignore_candidates,
         loose_files,
         loose_tests,
@@ -801,7 +811,7 @@ mod tests {
         write(dir.path(), "src/lib/tool.rb", "puts 1\n");
         git(dir.path(), &["add", "-A"]);
         git(dir.path(), &["commit", "-q", "-m", "Code"]);
-        let scan = scan_of(dir.path(), true).unwrap();
+        let scan = scan_of(dir.path()).unwrap();
         let map: serde_json::Value = serde_json::from_str(&scan.map).unwrap();
         let paths: Vec<&str> = map["parts"]
             .as_array()
@@ -820,17 +830,28 @@ mod tests {
         );
         assert_eq!(scan.read_languages, ["TypeScript"]);
         assert_eq!(scan.unread_languages, ["Ruby"]);
-        assert!(scan.claude);
-        for supported in [true, false] {
+        for (supported, found, reason) in [
+            (false, false, Some(crate::runner::RUNS_NEED_A_SANDBOX)),
+            (
+                true,
+                false,
+                Some("Needs the claude CLI, which is not on your PATH."),
+            ),
+            (true, true, None),
+        ] {
             let runner = crate::runner::Runner::new(crate::runner::Config {
                 runs_supported: supported,
                 ..crate::runner::Config::beside(&dir.path().join("events.jsonl"))
             });
             let scan = with_draft_options(&runner, scan.clone(), || {
                 assert!(supported, "an unsupported runner must skip Claude lookup");
-                true
+                found
             });
-            assert_eq!(scan.claude, supported);
+            let answer = serde_json::to_value(scan).unwrap();
+            assert_eq!(
+                answer.get("run_unavailable"),
+                Some(&serde_json::json!(reason))
+            );
         }
     }
 
@@ -944,7 +965,7 @@ mod tests {
         }
         git(dir.path(), &["add", "-A"]);
         git(dir.path(), &["commit", "-q", "-m", "Code"]);
-        let scan = scan_of(dir.path(), true).unwrap();
+        let scan = scan_of(dir.path()).unwrap();
         let s = |items: &[&str]| -> Vec<String> { items.iter().map(ToString::to_string).collect() };
         let named =
             |id: &str, name: &str, paths: &[&str]| (id.to_string(), name.to_string(), s(paths));
@@ -1575,7 +1596,7 @@ mod tests {
         for (name, edits, want) in cases {
             let mut got = scan.clone();
             for edit in edits {
-                got = edit_of(dir.path(), &got.map, edit, true).unwrap();
+                got = edit_of(dir.path(), &got.map, edit).unwrap();
             }
             assert_eq!(seen(&got), want, "{name}");
             let map: serde_json::Value = serde_json::from_str(&got.map).unwrap();
@@ -1631,7 +1652,7 @@ mod tests {
         write(dir.path(), "README.md", "# Readme\n");
         git(dir.path(), &["add", "-A"]);
         git(dir.path(), &["commit", "-q", "-m", "Code"]);
-        let scan = scan_of(dir.path(), true).unwrap();
+        let scan = scan_of(dir.path()).unwrap();
         // Each edit on the scan's own skeleton, then a merge on malformed ones, each with one flaw, so each guard is held by its own row.
         let malformed = [
             (
@@ -1714,7 +1735,7 @@ mod tests {
             };
             (name.to_string(), map.to_string(), edit)
         })) {
-            assert!(edit_of(dir.path(), &map, edit, true).is_err(), "{name}");
+            assert!(edit_of(dir.path(), &map, edit).is_err(), "{name}");
         }
     }
 
@@ -1775,7 +1796,7 @@ mod tests {
     #[test]
     fn a_folder_in_no_git_repository_has_no_scan() {
         let dir = tempfile::tempdir().unwrap();
-        let refused = scan_of(dir.path(), true).err().unwrap_or_default();
+        let refused = scan_of(dir.path()).err().unwrap_or_default();
         assert!(refused.contains("not in a git repository"), "{refused:?}");
     }
 }

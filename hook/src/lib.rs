@@ -1758,7 +1758,9 @@ pub fn terminal(
 /// and outlives them (#369, Codex 0.172.0), under `$CODEX_HOME/packages/` (`~/.codex` by default);
 /// `codex exec` runs its hooks itself.
 fn codex_daemon(command: &str) -> bool {
-    command.contains("/packages/app-server-daemon/") && command.ends_with("/codex")
+    let path = command.replace('\\', "/").to_ascii_lowercase();
+    path.contains("/packages/app-server-daemon/")
+        && (path.ends_with("/codex") || path.ends_with("/codex.exe"))
 }
 
 /// Whether `command`, a process's executable path, belongs to an IDE, as its processes do; an agent's
