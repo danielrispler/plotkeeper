@@ -2,7 +2,7 @@
 // and what an overturn copies. `map-sheet.ts` and `map-brief.ts` draw it, the server (`server/src/ratify.rs`) keeps the records.
 
 import type { Drawer } from "./map-model.js";
-import type { BriefStep, BriefView, ImportSite, LinkSites, MapReview, MapReviewFlag, PendingItem, RatifyDetail, RatifyRow, SiteSnippet } from "./types.js";
+import type { BriefStep, BriefView, ImportSite, LinkSites, Loosening, MapReview, MapReviewFlag, PendingItem, RatifyDetail, RatifyRow, SiteSnippet } from "./types.js";
 import { plural } from "./words.js";
 
 // The state of an item as the brief says it: nothing to ratify when it landed before the first run.
@@ -212,12 +212,12 @@ export function sheetLinkItem(link: { id: string; from: string; to: string; kind
 export const mapCheckLine = (problems: string[] | undefined): string | null =>
   problems?.length ? `The map check fails at this head: ${problems.length} ${problems.length === 1 ? "problem" : "problems"}` : null;
 
-export function mapLooseningLine(loosenings: BriefView["brief"]["loosenings"]): string | null {
+export function mapLooseningLine(loosenings: Loosening[] | undefined): string | null {
   const problems = loosenings?.filter((l) => !l.owners.length).map((l) => l.problem) ?? [];
   return problems.length ? `The map change made the check pass: ${problems.join(" · ")}` : null;
 }
 
-export function rowLoosenings(loosenings: BriefView["brief"]["loosenings"], row: Pick<RatifyRow, "kind" | "id">): string[] {
+export function rowLoosenings(loosenings: Loosening[] | undefined, row: Pick<RatifyRow, "kind" | "id">): string[] {
   return loosenings?.filter((l) => l.owners.some((owner) => owner.kind === row.kind && owner.id === row.id)).map((l) => l.problem) ?? [];
 }
 

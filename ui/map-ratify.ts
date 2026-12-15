@@ -9,7 +9,7 @@ import { openDrawer } from "./map-drawer.js";
 import { copyOverturn, decideWith, detailLines, evidenceLine, mapCheckLine, mapLooseningLine, noteFor, overturnPrompt, overturnReport, reviewLine, rowLoosenings, siteDrawer, sitesDrawer, type Overturned } from "./ratify.js";
 import { estimateLine, spentLine } from "./run-cost.js";
 import { logStop } from "./stop-rules.js";
-import type { BriefView, ImportSite, LinkSites, MapReview, RatifyRow } from "./types.js";
+import type { ImportSite, LinkSites, Loosening, MapReview, RatifyRow } from "./types.js";
 
 // `flags`: what the Map text review flagged on it (`reviewFlags`, #645), which an overturn quotes; `item`: a Still true? row's review item
 // id (#698).
@@ -139,7 +139,7 @@ export function ratifyActions(project: string, item: Ratifiable, done: (state: "
  * Ratify's head (#641): the lines above the step's items that say how the PR's head stands, the map check's and, later, the Map text
  * review's (spec #634), in the order given, then any map-level loosenings. Null with none.
  */
-export function ratifyHead(lines: HTMLElement[], loosenings?: BriefView["brief"]["loosenings"]): HTMLElement | null {
+export function ratifyHead(lines: HTMLElement[], loosenings?: Loosening[]): HTMLElement | null {
   const line = mapLooseningLine(loosenings);
   if (!lines.length && !line) return null;
   const head = text("div", "", "ratify-head");
@@ -153,7 +153,7 @@ export function ratifyHead(lines: HTMLElement[], loosenings?: BriefView["brief"]
 }
 
 /** The check's problem lines on the Ratify row whose change cleared them. */
-export function looseningMark(loosenings: BriefView["brief"]["loosenings"], row: Pick<RatifyRow, "pr" | "kind" | "id">): HTMLElement | null {
+export function looseningMark(loosenings: Loosening[] | undefined, row: Pick<RatifyRow, "pr" | "kind" | "id">): HTMLElement | null {
   const problems = rowLoosenings(loosenings, row);
   if (!problems.length) return null;
   const wrap = text("p", "", "brief-quiet brief-unconfirmed");

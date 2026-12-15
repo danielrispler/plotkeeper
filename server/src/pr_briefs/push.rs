@@ -341,8 +341,8 @@ pub(super) fn carried(
     };
     // A short brief counts the new head's Map diff (#644); one whose map no longer changes is no brief, so it is not carried.
     if copy.short {
-        if !copy.loosenings.is_empty() {
-            // The new head needs its own story before its chapters can be marked read.
+        if !copy.loosenings.is_empty() || !old.loosenings.is_empty() {
+            // A head with loosenings needs its own story, and a recount keeps the old head's loosening step.
             return None;
         }
         recount(&mut copy, &reading.map_counts(head)?);

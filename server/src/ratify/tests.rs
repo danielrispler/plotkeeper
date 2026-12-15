@@ -1135,7 +1135,11 @@ mod git_repo {
     }
 
     #[test]
+    #[allow(clippy::too_many_lines, reason = "a table of cases, one per row")]
     fn the_head_check_keeps_problems_and_attributes_loosenings_to_changed_items() {
+        // `cargo` under a test inherits rustup's pick, which overrides any toolchain file.
+        // SAFETY: nextest runs each test in a process of its own, and no thread has started yet.
+        unsafe { std::env::remove_var("RUSTUP_TOOLCHAIN") };
         let (dir, main) = repo();
         let root = dir.path();
         let put = |path: &str, text: &str| {
@@ -1150,6 +1154,28 @@ mod git_repo {
         map["laws"] =
             serde_json::json!([{"id":"order","on":"alpha","text":"In order.","backing":"check"}]);
         put("alpha/order.ts", "// @law: order\n");
+        // Two workspace crates for the cargo extractor, which runs the toolchain a trusted head's toolchain file names.
+        map["extractors"]
+            .as_array_mut()
+            .unwrap()
+            .push("cargo".into());
+        map["ignored"]
+            .as_array_mut()
+            .unwrap()
+            .push("Cargo.toml".into());
+        put(
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"alpha\", \"beta\"]\nresolver = \"2\"\n",
+        );
+        let manifest = |name: &str, deps: &str| {
+            format!(
+                "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\n{deps}"
+            )
+        };
+        for part in ["alpha", "beta"] {
+            put(&format!("{part}/Cargo.toml"), &manifest(part, ""));
+            put(&format!("{part}/src/lib.rs"), "");
+        }
         commit(root, &map.to_string(), "Map (#1)", "1000000000");
         let base = run(root, &["rev-parse", "HEAD"]);
         let at =
@@ -1172,8 +1198,24 @@ mod git_repo {
         // A changed Ratify item on the same part as the ignored file did not clear the problem.
         ignored["parts"][0]["caption"] = "Reworded".into();
         let mut joint = map.clone();
-        joint["parts"][0]["paths"] = serde_json::json!(["alpha/a.ts"]);
-        joint["parts"][1]["paths"] = serde_json::json!(["beta/other.ts"]);
+        joint["parts"][0]["paths"] =
+            serde_json::json!(["alpha/a.ts", "alpha/Cargo.toml", "alpha/src/"]);
+        joint["parts"][1]["paths"] =
+            serde_json::json!(["beta/other.ts", "beta/Cargo.toml", "beta/src/"]);
+        // An added part before beta in head order claims beta's file, which beta, the later part, still owns.
+        let mut order = link.clone();
+        order["parts"].as_array_mut().unwrap().insert(
+            1,
+            serde_json::json!({ "id": "delta", "name": "delta", "caption": "c", "purpose": "p", "holds": [],
+                                "tier": "core", "paths": ["beta/a.ts"] }),
+        );
+        // A Cargo dependency and its link, and a reworded part that does not clear it.
+        let mut toolchain = link.clone();
+        toolchain["parts"][0]["caption"] = "Reworded".into();
+        toolchain["ignored"]
+            .as_array_mut()
+            .unwrap()
+            .push("rust-toolchain.toml".into());
         let dep = r#"part "alpha" depends on part "beta" in the code, and no import link runs from "alpha" to "beta"; add { "from": "alpha", "to": "beta", "kind": "import" }, even beside a run-time link"#;
         let tag = r#"law "order" says check, but no test is tagged for it; tag a test with a comment line "@law: order" or mark the law trust"#;
         put("stray/s.ts", "export const s = 1;\n");
@@ -1181,7 +1223,14 @@ mod git_repo {
         let tagged = "// @law: order\n";
         let second = "// @law: order\nimport { b } from \"../beta/other\";";
         for (case, head_map, caller, test, count, loosenings) in [
-            ("no loosening", map, "", tagged, 1, vec![]),
+            (
+                "no loosening",
+                map,
+                "export const a = 1;\n",
+                tagged,
+                1,
+                vec![],
+            ),
             (
                 "changed law",
                 law,
@@ -1214,12 +1263,46 @@ mod git_repo {
                 3,
                 one_loosening(dep, &[("part", "alpha"), ("part", "beta")]),
             ),
+            (
+                "head order",
+                order,
+                source,
+                tagged,
+                1,
+                one_loosening(dep, &[("link", "ab")]),
+            ),
+            (
+                "toolchain file",
+                toolchain,
+                "",
+                tagged,
+                1,
+                one_loosening(dep, &[("link", "ab")]),
+            ),
         ] {
             put("alpha/order.ts", test);
             put("alpha/a.ts", caller);
+            if case == "toolchain file" {
+                put(
+                    "alpha/Cargo.toml",
+                    &manifest("alpha", "beta = { path = \"../beta\" }\n"),
+                );
+                // A toolchain that cannot run: only a trusted head's check may use it.
+                put(
+                    "rust-toolchain.toml",
+                    "[toolchain]\npath = \"/no-such-toolchain\"\n",
+                );
+            }
             commit(root, &head_map.to_string(), case, "1100000000");
             for trusted in [false, true] {
                 let check = at("HEAD", trusted);
+                // Trusted, the head's toolchain file breaks `cargo metadata`: one more problem, and no Cargo dependency.
+                let broken = trusted && case == "toolchain file";
+                let (count, loosenings) = if broken {
+                    (count + 1, vec![])
+                } else {
+                    (count, loosenings.clone())
+                };
                 assert_eq!(
                     check.map_problems.len(),
                     count,
@@ -1232,8 +1315,8 @@ mod git_repo {
                 );
                 assert_eq!(
                     check.link_evidence.is_empty(),
-                    case != "added link",
-                    "{case}"
+                    broken || !["added link", "head order", "toolchain file"].contains(&case),
+                    "{case}, trusted={trusted}"
                 );
                 assert_eq!(check.loosenings, loosenings, "{case}, trusted={trusted}");
             }

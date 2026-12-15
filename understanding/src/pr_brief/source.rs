@@ -73,7 +73,7 @@ pub struct PrSource {
     pub link_evidence: Vec<LinkEvidence>,
     /// The map check's problems at its head (#641), read by the server; stored on the brief as they are.
     pub map_problems: Vec<String>,
-    /// Problems the PR’s map change clears and the Ratify items responsible.
+    /// Problems the PR's map change clears and the Ratify items responsible.
     pub loosenings: Vec<Loosening>,
     /// The PR's base map, when needed to locate removed owners or the parts they lit.
     pub loosening_base_map: Option<serde_json::Value>,

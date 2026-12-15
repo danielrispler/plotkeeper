@@ -110,7 +110,7 @@ fn the_plan_uses_effective_tiers_and_fogs_loosened_parts_even_without_touched_fi
             "",
             Some("black-box"),
             true,
-            &["alpha", "box", "face"][..],
+            &["alpha", "box", "face", "gone"][..],
             &[][..],
         ),
     ] {
@@ -129,7 +129,20 @@ fn the_plan_uses_effective_tiers_and_fogs_loosened_parts_even_without_touched_fi
                 "id": "box-face", "from": "box", "to": "face"
             }));
             s.map_text = map.to_string();
+            // Part gone, removed by the PR, is on the base map only.
+            let mut base: serde_json::Value = serde_json::from_str(MAP).unwrap();
+            base["parts"].as_array_mut().unwrap().push(json!({
+                "id": "gone", "name": "Gone", "caption": "c", "description": "d", "tier": "core", "paths": ["gone/"]
+            }));
+            s.loosening_base_map = Some(base);
             s.loosenings = vec![
+                Loosening {
+                    problem: "gone/g.rs is tracked but no part owns it".into(),
+                    owners: vec![LooseningOwner {
+                        kind: "part".into(),
+                        id: "gone".into(),
+                    }],
+                },
                 Loosening {
                     problem: "Box depends on Face".into(),
                     owners: vec![LooseningOwner {
@@ -148,9 +161,17 @@ fn the_plan_uses_effective_tiers_and_fogs_loosened_parts_even_without_touched_fi
         assert_eq!(facts.shape.also, also);
         assert_eq!(facts.shape.chapters, required.len() > 2);
         if loosened {
-            let section = "=== LOOSENINGS ===\n- link box-face: Box depends on Face\n- map: notes.txt is tracked but no part owns it";
+            let section = "=== LOOSENINGS ===\n- part gone: gone/g.rs is tracked but no part owns it\n- link box-face: Box depends on Face\n- map: notes.txt is tracked but no part owns it";
             assert!(facts.text.contains(section), "writer facts");
             assert!(facts.context.facts.contains(section), "claim check facts");
+            // A step may light the base-only part: the claim check knows it.
+            let mut brief = good_brief();
+            brief["chapters"][0]["steps"][1]["on"] = json!(["alpha", "gone"]);
+            let flags: Vec<_> = checked(&facts, brief)
+                .steps()
+                .flat_map(|s| s.flags.clone())
+                .collect();
+            assert!(!flags.iter().any(|f| f.contains("`gone`")), "{flags:?}");
         }
     }
 }

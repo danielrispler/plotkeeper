@@ -2210,14 +2210,28 @@ fn a_pr_that_only_reformats_the_map_and_fogs_nothing_stores_no_brief() {
 // Unix only: its stand-in `gh` is a `#!/bin/sh` script (Phase 2 moves it to the Rust fake).
 #[cfg(unix)]
 #[test]
+#[allow(clippy::too_many_lines, reason = "a table of cases, one per row")]
 fn a_short_brief_read_in_full_is_carried_over_a_quiet_push_and_counts_the_new_heads_map() {
     let beta = |m: &mut serde_json::Value| {
         m["parts"].as_array_mut().unwrap().push(serde_json::json!(
             { "id": "beta", "name": "Beta", "caption": "c", "purpose": "p", "holds": [], "tier": "black-box", "paths": ["beta/"] }
         ));
     };
-    for loosens in [false, true] {
-        let (repo, source) = map_only_pr(beta, &[("beta/b.rs", "1\n")]);
+    // (the old head loosens, the new head loosens): a brief with loosenings at either head is never carried as short.
+    for (loosened, loosens) in [(false, false), (false, true), (true, false)] {
+        let (repo, source) = if loosened {
+            // The PR drops law alpha-check and its tag; without `claude` its brief is short with a loosening step.
+            let drop_law = |m: &mut serde_json::Value| {
+                beta(m);
+                m["laws"] = serde_json::json!([]);
+            };
+            map_only_pr(
+                drop_law,
+                &[("beta/b.rs", "1\n"), ("alpha/a.rs", "fn a() {}\n")],
+            )
+        } else {
+            map_only_pr(beta, &[("beta/b.rs", "1\n")])
+        };
         let state = tempfile::tempdir().unwrap();
         let reading = GitReading {
             project: repo.path().canonicalize().unwrap().display().to_string(),
@@ -2230,7 +2244,7 @@ fn a_short_brief_read_in_full_is_carried_over_a_quiet_push_and_counts_the_new_he
         let store = BriefStore::open(dir.path()).unwrap();
         let (seen, fake) = (Mutex::new(Seen::default()), Fake::new());
         let with = Writing {
-            writer: Some(&fake),
+            writer: if loosened { None } else { Some(&fake) },
             model: "opus",
             store: &store,
             reading: Some(&reading),
@@ -2239,7 +2253,11 @@ fn a_short_brief_read_in_full_is_carried_over_a_quiet_push_and_counts_the_new_he
             on_lookup(&with, &seen, 7, &h1, || Ok(source), |_| {}),
             Did::Wrote
         );
-        let lit = lit_parts(&store.get(7, &h1).unwrap().brief);
+        let first = store.get(7, &h1).unwrap();
+        assert!(first.short);
+        assert_eq!(first.loosenings.is_empty(), !loosened);
+        assert_eq!(first.brief.steps().count(), if loosened { 2 } else { 1 });
+        let lit = lit_parts(&first.brief);
         crate::fog::mark_read(&reading.file, &reading.project, 7, 0, &h1, lit, 1).unwrap();
         // A quiet push adds a second black-box part.
         let mut map: serde_json::Value = serde_json::from_str(&store_map(repo.path())).unwrap();
@@ -2249,6 +2267,13 @@ fn a_short_brief_read_in_full_is_carried_over_a_quiet_push_and_counts_the_new_he
         if loosens {
             map["laws"] = serde_json::json!([]);
             put(repo.path(), "alpha/a.rs", "fn changed() {}\n");
+        }
+        if loosened {
+            // The push restores the law and its tag: the new head loosens nothing.
+            map["laws"] = serde_json::json!([
+                { "id": "alpha-check", "on": "alpha", "backing": "check", "text": "Alpha keeps order." }
+            ]);
+            put(repo.path(), "alpha/a.rs", "// @law: alpha-check\n");
         }
         put(repo.path(), "system-map.json", &map.to_string());
         put(repo.path(), "gamma/g.rs", "1\n");
@@ -2276,6 +2301,33 @@ fn a_short_brief_read_in_full_is_carried_over_a_quiet_push_and_counts_the_new_he
             assert!(!rewritten.short);
             assert_eq!(rewritten.loosenings.len(), 1);
             assert_eq!(rewritten.loosenings[0].owners[0].id, "alpha-check");
+            continue;
+        }
+        if loosened {
+            assert_eq!(on_lookup(&with, &seen, 7, &h2, unread, |_| {}), Did::Staled);
+            let next = || {
+                commands::gathered(
+                    &reading.project,
+                    PrMeta {
+                        number: 7,
+                        head: h2.clone(),
+                        ..PrMeta::default()
+                    },
+                    true,
+                )
+            };
+            assert_eq!(on_lookup(&with, &seen, 7, &h2, next, |_| {}), Did::Wrote);
+            let rewritten = store.get(7, &h2).unwrap();
+            assert!(rewritten.short && rewritten.loosenings.is_empty());
+            assert_eq!(
+                rewritten
+                    .brief
+                    .steps()
+                    .map(|s| s.b.as_str())
+                    .collect::<Vec<_>>(),
+                ["2 parts added."],
+                "no loosening step survives"
+            );
             continue;
         }
         assert_eq!(
