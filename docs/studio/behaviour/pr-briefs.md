@@ -189,6 +189,8 @@ A fixed bug can leave a law behind it (spec #378, ticket #401). When a brief is 
 
 The brief's last step then holds a **Guard with a law** row beside Ratify's items (the step titled "Guard with a law" when nothing is left to ratify). It lists each law on trust of a part the PR touched, with **Back this law**, which starts a [back a law](background-runs.md#back-a-law) run, and **Add a new law**. Add a new law asks the PR briefs' writer, which has no tools, to draft one law from the brief's facts on one of those parts: the brief's steps (where the PR's and the issue's text reach it), the parts and their laws. The PR's text goes only to that writer. A confirm step shows the draft in fields Daniel may edit, the part, the id and the sentence, with **Start the run** and Cancel; when the writer gives no draft the fields are empty and the step says why. Only what he confirms reaches the run, which adds the law to the map with its tagged test in one patch, proven and reviewed like back a law ([a new law](background-runs.md#back-a-law)). Each run the row started says where its patch stands, as a law's row in the part's sheet does; a new law's rejected run offers Dismiss, not a second run.
 
+Secondary controls in the PR panel and the brief and catch-up steps rest as faint text with no fill or outline. Hover, keyboard focus and active states restore their emphasis. The primary action keeps its fill.
+
 ## Stop rules
 
 The brief's use is counted quietly in `stop-rules.jsonl`, with no setting and nothing shown, beside the map's own events ([map doc, Stop rules](map.md)). Each brief event names its project and PR:
@@ -202,6 +204,4 @@ The brief's use is counted quietly in `stop-rules.jsonl`, with no setting and no
 - `guard-offered`, `guard-started`: a brief's Guard with a law row was drawn (once per PR, kept to one line by the server as `brief-offered` is), or a run was started from it, backing a law or adding a new one. Started is an entered action.
 - `catch-up-offered`, `catch-up-opened`, `catch-up-done`: a part catch-up was offered on a part's sheet (once per part in a window), opened, or read to its end. Opened and done are entered actions; the sheet's `Clear fog` (once "I know this") stays `know`, counted apart.
 
-The review lists **part catch-ups** among the little-used modules when fewer than 3 were read to their end in the window (`table`, `ui/stop-rules.ts`). It lists **Guard with a law** when no run was started from it, judged only once it was offered at least 3 times.
-
-The one-time review (14 active days and 20 merged PRs, whichever comes last) lists **PR briefs** among the little-used modules when briefs were opened for fewer than a quarter of the merged PRs that had one offered. Offered and opened are counted among the PRs merged since tracking began, so an abandoned PR counts for nothing. It also adds a sentence when `Clear fog` (`know`) cleared more fog than `chapter-done` did, but only where briefs were offered. Never a score, a streak or a count on screen.
+The page logs these events as it did before the little-used review was retired. The server still counts offers and opens among PRs merged since tracking began.

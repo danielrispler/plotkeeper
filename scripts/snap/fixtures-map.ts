@@ -603,10 +603,6 @@ export const mapDiffZones = (): Fixture => {
     pr_map_diff: { pr: 334, base: "a".repeat(40), head: "b".repeat(40), source: JSON.stringify(source), parts: { plugins: "edited", hook: "edited" }, zones: { engine: "edited", surface: "added", io: "removed" }, actors: {}, lines: [{ ends: ["agents", "plugins"], change: "added" }], laws: {} },
   };
 };
-// The stop-rule review (#314, #384): Studio has run 20 active days and merged 25 PRs, and the Map view was engaged with on one of them, so
-// the Map view fell below its threshold, and so did the history strip and "See the proof".
-// Pre-flight (#394) was run twice and three explain-back lines (#397) were written, so the review lists only the modules of project 2.
-const dueFacts = { active_days: 20, merged_prs: 25, engaged_days: 1, scrubs: 0, proofs: 0, knows: 0, dismissed: [], briefs_offered: 0, briefs_opened: 0, chapters_done: 0, counts: { "pre-flight-run": 2, "catch-up-done": 3, "explain-back-given": 3, "micro-world-opened": 2, "back-law-started": 1 }, began: "2026-10-01", stale_since: null };
 export const mapBusy = (): Fixture => {
     const sessions = busySessions();
     const f = mapOpened(`
@@ -1061,7 +1057,8 @@ export const mapBroken = (open: "none" | "sheet" | "proof" | "log"): Fixture => 
       const order = folds.map((f) => f.querySelector(".sheet-fold-title").textContent + (f.open ? "+" : "")).join("|");
       if (order !== "Laws|Talks to|History") log("snap:fail the folds: " + order);
       if (sheet.querySelector(".sheet-chips, .sheet-mark-broken, .sheet-ci")) log("snap:fail an old CI or chips element is on the sheet");
-      const tier = sheet.querySelector(".sheet-tier"), row = sheet.querySelector(".sheet-ci-fail");
+      const tierButton = () => document.querySelector("#map-sheet .sheet-tier");
+      const tier = tierButton(), row = sheet.querySelector(".sheet-ci-fail");
       if (tier?.textContent !== "Core" || tier.getAttribute("aria-expanded") !== "false") log("snap:fail the tier: " + tier?.textContent);
       if (row?.querySelector(".sheet-ci-words")?.textContent !== "✕ A law's test failed on main" || row.querySelector("button")?.textContent !== "Log") log("snap:fail the red row: " + row?.textContent);
       if (row.textContent.includes("wire-types-agree")) log("snap:fail the red row names the law");
@@ -1071,8 +1068,29 @@ export const mapBroken = (open: "none" | "sheet" | "proof" | "log"): Fixture => 
       if (getComputedStyle(row).color === getComputedStyle(sheet.querySelector(".sheet-caption")).color) log("snap:fail the red row reads as the caption");
       const column = document.getElementById("map-side").getBoundingClientRect().width;
       if (Math.abs(column - 360) > 2) log("snap:fail the sheet is not at its first width, 360 px: " + column);
-      // The glass's rise ends before the picture is taken.
-      await wait(900);`,
+      await wait(900);
+      const paint = () => {
+        const look = getComputedStyle(tierButton());
+        return [look.color, look.backgroundColor, look.borderColor, look.boxShadow];
+      };
+      if (paint()[1] !== "rgba(0, 0, 0, 0)" || paint()[3] !== "none") log("snap:fail the collapsed tier still has button chrome");
+      await __snapMove(tier);
+      await wait(250);
+      const hover = paint().join();
+      if (paint()[1] === "rgba(0, 0, 0, 0)") log("snap:fail the hovered tier has no fill");
+      await __snapMove(document.querySelector(".map-legend"));
+      await __snapKey("Tab");
+      tier.focus();
+      await wait(250);
+      if (!tier.matches(":focus-visible") || paint().join() !== hover) log("snap:fail the focused tier looks weaker than hover");
+      tierButton().click();
+      tierButton().blur();
+      await wait(250);
+      if (tierButton().getAttribute("aria-expanded") !== "true" || paint()[1] === "rgba(0, 0, 0, 0)") log("snap:fail the expanded tier is still quiet: aria-expanded=" + tierButton().getAttribute("aria-expanded") + ", paint=" + paint().join());
+      const picked = document.querySelector('#map-sheet .sheet-tiers [aria-pressed="true"]');
+      if (getComputedStyle(picked).backgroundColor === "rgba(0, 0, 0, 0)") log("snap:fail the pressed tier choice is still quiet");
+      tierButton().click();
+      await wait(250);`,
     proof: `document.querySelector("#map .plate[data-id=shell]").click();
       await wait(300);
       const see = [...document.querySelectorAll("#map-sheet .sheet-law button")].find((b) => b.textContent === "See the proof");
@@ -1116,7 +1134,7 @@ export const mapBroken = (open: "none" | "sheet" | "proof" | "log"): Fixture => 
     map_place: busyPlace(),
     map_proof: [{ file: "workbench/tests/wire.rs", line: 11, test: "studio_workbench::wire::the_wire_types_the_server_sends_match_the_types_the_page_reads_for_every_command", first: 11, snippet: "// @law: wire-types-agree\n#[test]\nfn wire_types_match() {\n    studio_test_support::assert_wire_types_agree();\n}" }],
   });
-  return { ...f, sessions, selected: { session: sessions[6], agent: null } };
+  return { ...f, sessions, selected: { session: sessions[6], agent: null }, ...(open === "sheet" ? { contrast: true, realPointer: true, realKeys: true, motion: "reduce" as const } : {}) };
 };
 
 // A part's history strip and a past commit (#313): the shell's sheet open on a part with four commits, the newest two not caught up on;
@@ -3077,14 +3095,77 @@ export const mapGlassMotion = () =>
       if (opacity !== "0" || moved !== transform) log("snap:fail " + name + " starts at opacity " + opacity + ", " + moved + ", not a 12 px slide with a fade");
     }
     log("motion ok");`, { map_state: mapState(), snapDone: "motion ok" });
-/** The one-time review under the Map view's head, listing the modules below their thresholds (#314). */
-export const mapReview = () =>
-  mapOpened(`
-    const review = document.querySelector("#map-review .review");
-    if (!review || document.getElementById("map-review").hidden) return log("snap:fail the review is not shown");
-    if (!review.textContent.includes("Little used so far: the Map view, the history strip and See the proof")) log("snap:fail the review's words: " + review.textContent);
-    if (/\\d/.test(review.querySelector(".review-text").textContent)) log("snap:fail the review shows a count");
-    log("review ok");`, { map_state: mapState(), stop_facts: dueFacts });
+/** Opening a map records its use even when the server would have had review facts. */
+export const mapUsage = (): Fixture => ({ ...mapBaseOf(`
+    const calls = [];
+    const fetchFromFixture = window.fetch;
+    window.fetch = (url, init) => {
+      calls.push([String(url).split("/").at(-1), init?.body ? JSON.parse(init.body) : null]);
+      return fetchFromFixture(url, init);
+    };
+    document.querySelector('[data-project="/w/falinks"] .project-toggle').click();
+    await wait(400);
+    if (/Little used so far|Worth pruning|cleared more fog than finishing/.test(document.getElementById("map").textContent)) log("snap:fail the little-used review is still on the page");
+    if (calls.some(([command]) => command === "stop_facts")) log("snap:fail the map asked for stop_facts");
+    document.querySelector('#map .plate[data-id="core"] .plate-open').click();
+    await wait(200);
+    for (const kind of ["map-open", "map-action"]) {
+      if (!calls.some(([command, args]) => command === "stop_log" && args.kind === kind && args.project === "/w/falinks")) log("snap:fail missing stop_log " + kind);
+    }
+    log("map usage ok");`, { map_state: { __by: "project", values: { "/w/plotkeeper": mapState(), "/w/falinks": mapState({ project: "/w/falinks" }) } }, stop_facts: { ...base.stop_facts, active_days: 20, merged_prs: 25, briefs_offered: 4, briefs_opened: 4, knows: 3 } }), snapDone: "map usage ok" });
+/** Map controls and marks recede at rest and return when pointed at or focused. */
+export const mapQuiet = (): Fixture => mapOpened(`
+    const fit = document.getElementById("fit-map-button");
+    const part = document.querySelector('#map .plate[data-id="core"]');
+    const law = part.querySelector(".law-mark.check");
+    const resize = part.querySelector(".plate-resize");
+    const stroke = () => getComputedStyle(document.querySelector('.map-links .link[data-link="shell-core"]')).stroke;
+    const looks = (node, pseudo) => getComputedStyle(node, pseudo);
+    const paint = (button) => [looks(button).color, looks(button).backgroundColor];
+    const clear = "rgba(0, 0, 0, 0)";
+    const ink = (property, token) => {
+      const probe = document.createElement("span");
+      probe.style[property] = "var(--" + token + ")";
+      document.body.append(probe);
+      const value = looks(probe)[property];
+      probe.remove();
+      return value;
+    };
+    const fitRest = paint(fit), linkRest = stroke(), lawRest = looks(law).backgroundColor;
+    const handleRest = looks(resize, "::after").color;
+    if (fitRest.join() !== [ink("color", "faint"), clear].join()) log("snap:fail the toolbar button is not plain faint text at rest");
+    if (linkRest === ink("color", "link")) log("snap:fail the resting link still has its old stroke");
+    if (lawRest === ink("color", "law-check")) log("snap:fail the resting law is still at full strength");
+    if (handleRest === ink("color", "muted")) log("snap:fail the resting handle is still at full strength");
+    const linkLaw = document.querySelector('.map-links [data-mark="law:understanding-answers"]');
+    if (looks(linkLaw).opacity === "1") log("snap:fail the resting link law is at full strength");
+    const broken = document.querySelector('#map .plate[data-id="shell"] .law-broken');
+    if (looks(broken).backgroundColor !== ink("color", "failed") || looks(broken).opacity !== "1") log("snap:fail the broken law lost its full strength");
+    await __snapMove(fit);
+    await wait(250);
+    const hovered = paint(fit).join();
+    if (hovered === fitRest.join() || looks(fit).backgroundColor === clear) log("snap:fail the toolbar button does not strengthen on hover");
+    await __snapMove(part.querySelector(".plate-open"));
+    await wait(250);
+    const focusedLink = () => document.querySelector('.map-links .link.focus[data-link="shell-core"]');
+    if (!focusedLink() || looks(focusedLink()).stroke !== ink("color", "link-focus")) log("snap:fail the hovered part's link is not at full strength");
+    if (looks(law).backgroundColor !== ink("color", "law-check")) log("snap:fail the hovered part's law is not at full strength");
+    await __snapMove(document.getElementById("map-ref"));
+    await __snapKey("Tab");
+    fit.focus();
+    await wait(250);
+    if (!fit.matches(":focus-visible") || paint(fit).join() !== hovered) log("snap:fail the focused toolbar button looks weaker than hover");
+    resize.focus();
+    await wait(250);
+    if (!focusedLink() || looks(focusedLink()).stroke !== ink("color", "link-focus")) log("snap:fail the focused part's link is not at full strength");
+    if (looks(law).backgroundColor !== ink("color", "law-check") || looks(resize, "::after").color !== ink("color", "muted")) log("snap:fail keyboard focus did not restore the law and handle");
+    resize.blur();
+    document.querySelector('#map .plate[data-id="understanding"] .plate-open').focus();
+    await wait(250);
+    if (looks(linkLaw).opacity !== "1") log("snap:fail focusing a link's part did not strengthen the link law");
+    document.activeElement.blur();
+    log("quiet map ok");`, { map_state: mapState({ ci: brokenCi, source: pairFile }), contrast: true, realPointer: true, realKeys: true, motion: "reduce" });
+
 /** A repository whose scan failed keeps the first map's plain prompt (#669) in the map's place. */
 export const mapEmpty = () =>
   mapOpened(`

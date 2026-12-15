@@ -7,7 +7,7 @@ import type { Fixture } from "./base.ts";
 import { railFixtures } from "./rail-fixtures.ts";
 import { list, withSaved } from "./fixtures-shared.ts";
 import { alerts, listEmpty, listUnread, listUnreadHealed, cutText, cutTextStill, hints, installHint, listClearLanded, listHeld, listHints, listNarrow, listSecondLines, logDone, logFixture, logos, noticeErrors, notRecording, paletteFocus, paletteOpen, portLine, projectChevron, projectMenuScript, projectsSaved, railJumpHerdr, recording, skipLink, snapFrames, snapRealKeys, storeMoved, streamAboutFailed, streamRefused, streamRestarted, streamRetrying, toastKeys, whatsNewToast, listEsc, listEscNarrow, longNameDialogs, longNameDialogsPhone, permissionCommand, renameCap, topBarNarrow, topBarPhone, topBarSmall, streamOpenedAfterTheRead } from "./fixtures-page.ts";
-import { mapBadgeList, mapNowSubagents, mapBase, mapCheckout, mapDefaultNoBanner, mapNotGit, mapBriefPairLight, mapBriefSwitch, mapBroken, mapBusy, mapCalm, mapCamera, mapSignedDrag, mapSelection, mapArrange, mapResize, mapDotsOrder, mapDotsRetry, mapEmpty, mapFog, mapFogPlates, mapFresh, mapGlassMotion, mapGoneFocus, mapHeaderDot, mapMarkHints, mapScan, mapScanMerge, mapScanPlaced, mapScanCost, mapScanNoClaude, mapScanSwitch, mapScanZone, mapScanDissolved, mapScanDissolvedNone, mapDraftSteps, mapDrafting, mapDraftFlags, mapDraftReview, mapDraftRound, mapDraftZoneSteps, mapDraftZoneFailed, mapDraftAccept, mapDraftCost, mapDraftPr, mapDraftPrMuted, mapDraftLoose, mapDraftReplace, mapDraftWrite, mapDraftFinish, mapCommit, mapCommitChanges, mapNewFiles, mapNewFilesPlaced, mapUpdateEstimate, mapUpdateNoClaude, mapUpdateRewrites, mapPartEdits, mapEditsBar, mapKeepCurrent, mapPendingClosed, mapPendingOpen, mapPendingSteps, mapPartKeys, mapPartRedraw, mapSheetFocus, mapProjectGone, mapProjectRemoved, mapRefresher, mapPurposeWhole, mapSheetLongName, mapCaughtUp, mapCatchUpOlder, mapReview, mapScrubbed, mapSmallGaps, mapSpotlight, mapStale, mapSwitchSavesViews, mapTalksTo, mapRuledOut, mapZones, mapZoneMarks, mapZoneOpen, mapPlanLight, mapZoneSheet, mapZoneSheetNarrow, mapDiffZones, mapUnread, mapHistoryUnread, mapBadgeSwitch } from "./fixtures-map.ts";
+import { mapBadgeList, mapNowSubagents, mapBase, mapCheckout, mapDefaultNoBanner, mapNotGit, mapBriefPairLight, mapBriefSwitch, mapBroken, mapBusy, mapCalm, mapCamera, mapSignedDrag, mapSelection, mapArrange, mapResize, mapDotsOrder, mapDotsRetry, mapEmpty, mapFog, mapFogPlates, mapFresh, mapGlassMotion, mapGoneFocus, mapHeaderDot, mapMarkHints, mapScan, mapScanMerge, mapScanPlaced, mapScanCost, mapScanNoClaude, mapScanSwitch, mapScanZone, mapScanDissolved, mapScanDissolvedNone, mapDraftSteps, mapDrafting, mapDraftFlags, mapDraftReview, mapDraftRound, mapDraftZoneSteps, mapDraftZoneFailed, mapDraftAccept, mapDraftCost, mapDraftPr, mapDraftPrMuted, mapDraftLoose, mapDraftReplace, mapDraftWrite, mapDraftFinish, mapCommit, mapCommitChanges, mapNewFiles, mapNewFilesPlaced, mapUpdateEstimate, mapUpdateNoClaude, mapUpdateRewrites, mapPartEdits, mapEditsBar, mapKeepCurrent, mapPendingClosed, mapPendingOpen, mapPendingSteps, mapPartKeys, mapPartRedraw, mapSheetFocus, mapProjectGone, mapProjectRemoved, mapRefresher, mapPurposeWhole, mapSheetLongName, mapCaughtUp, mapCatchUpOlder, mapUsage, mapQuiet, mapScrubbed, mapSmallGaps, mapSpotlight, mapStale, mapSwitchSavesViews, mapTalksTo, mapRuledOut, mapZones, mapZoneMarks, mapZoneOpen, mapPlanLight, mapZoneSheet, mapZoneSheetNarrow, mapDiffZones, mapUnread, mapHistoryUnread, mapBadgeSwitch } from "./fixtures-map.ts";
 import { readmeFixtures } from "./fixtures-readme.ts";
 import { readmeBriefFixtures } from "./fixtures-readme-brief.ts";
 import { launchFixtures } from "./fixtures-launch.ts";
@@ -19,7 +19,7 @@ import { writersBriefsNeedClaude, writersFailed, writersKeyError, writersTestUnr
 export const fixtures = {
   ...railFixtures,
   // The session panel: the rail's Context mode as a card and a "since you looked" timeline (#1023).
-  mapSessionPanel: panelYourTurn,
+  mapSessionPanel: (): Fixture => ({ ...panelYourTurn(), contrast: true }),
   // The turn card above the session card at Your turn (spec #1062, #1068).
   mapSessionPanelTurnCard: panelTurnCard,
   mapSessionPanelExpanded: panelExpanded,
@@ -223,7 +223,29 @@ export const fixtures = {
   logRunning: () => logFixture("running"),
   logDone,
   // The contrast pass (#455) runs here too.
-  list: (): Fixture => ({ ...list(), contrast: true }),
+  list: (): Fixture => ({
+    ...list(),
+    projects: [{ path: "/w/plotkeeper", gone: false, temporary: false }, { path: "/w/falinks", gone: false, temporary: false }],
+    contrast: true,
+    snapScript: `
+      await new Promise((done) => setTimeout(done, 300));
+      const name = (id) => document.querySelector('#groups .session-row[data-key="' + id + ' "] .name');
+      const style = (id) => getComputedStyle(name(id));
+      const selected = style("s1").color;
+      if (style("s2").color === selected || style("s2").fontWeight !== "400" || style("s3").color !== style("s2").color) log("snap:fail seen, unselected session names are not plain and muted");
+      const agents = [...document.querySelectorAll("#groups .row:is(.worker, .helper) .name")];
+      if (!agents.length || agents.some((agent) => getComputedStyle(agent).color !== style("s2").color)) log("snap:fail a subagent's name is brighter than a seen session's");
+      if (style("s4").color !== selected || Number(style("s4").fontWeight) < 600) log("snap:fail the unseen session name is not bright and bold");
+      const project = document.querySelector('[data-project="/w/falinks"] .project-toggle .name');
+      if (getComputedStyle(project).fontWeight !== "400") log("snap:fail the empty, inactive project name is not plain");
+      const row = name("s2").closest("button");
+      const pill = row.querySelector('[data-glyph="pill"]');
+      if (getComputedStyle(pill).color === selected || getComputedStyle(pill).opacity !== "1") log("snap:fail Needs you lost its accent");
+      row.focus();
+      if (!row.matches(":focus-visible") || style("s2").color !== selected) log("snap:fail keyboard focus did not brighten the session name");
+      row.blur();
+      log("quiet list ok");`,
+  }),
   listSecondLines,
   listClearLanded,
   listHeld,
@@ -331,7 +353,8 @@ export const fixtures = {
   // A part's history strip scrubbed to an older commit, with the sheet open (#313).
   // The contrast pass (#455) runs here too.
   mapScrubbed: (): Fixture => ({ ...mapScrubbed(), contrast: true }),
-  mapReview,
+  mapUsage,
+  mapQuiet,
   // No map on the default branch: the empty state shows the drafting prompt to give to a session.
   // The map as the page's base (#386), each also below 1007 px, where the list is its strip.
   mapBase,

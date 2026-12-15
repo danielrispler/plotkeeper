@@ -26,7 +26,7 @@
 //   a PR brief borrows the camera with `lendCamera` and `giveCameraBack` shows Daniel's view again (`cameraRig` in `map-camera.ts`).
 
 import { primary } from "./keys.js";
-import { logStop, reviewNode, reviewOf } from "./stop-rules.js";
+import { logStop } from "./stop-rules.js";
 import { availability, confirmed, element, failure, held, hint, invoke, isUnavailable, keyed, listen, mark, messageOf, newest, pageStore, patch, pressable, statusLine, svg, text } from "./dom.js";
 import { cameraRig, type CameraRig, fitCamera, panTo, revealPan, zoomAt } from "./map-camera.js";
 import { type Box, brokenParts, clickSlop, brokenText, counted, draftPrompt, dragMove, dragStart, effectiveTier, escapeMap, arrangeInside, resizeInside, drawnAs, flights, focusLines, frameSize, insideSpots, openSpots, openAt, own, put, type Law, type Layer, type LayerName, type MapDoc, type MapLink, addressedSession, askedAddress, type Asked, startProject, switchProject, wasRemoved, parseMap, type Part, type Point, arrangement, placement, plateTitle, type Size, type Sizes, actorSize, sizeOf, lineTag, markPoints, readingOrder, rimPoint, rolledLines, type Scrub, tagWord, type Tier, type Zone, zoneOf, type BriefNeeds, briefZones } from "./map-model.js";
@@ -297,20 +297,8 @@ export function openMap(path: string | null) {
   // A gone folder has no map to read: its empty state says so, and nothing asks the server about it (#381).
   if (path !== null && !projectGone(path)) {
     logStop("map-open", path);
-    showReview(path).catch(failure("stop_facts"));
     load(path, true).catch(failure("map"));
   }
-}
-
-// The quiet one-time review, under the head, when it is due for `path` and not dismissed (read when the view opens, never on a timer).
-async function showReview(path: string) {
-  const box = element("map-review");
-  box.hidden = true;
-  box.replaceChildren();
-  const modules = await reviewOf(path);
-  if (!modules?.length || path !== project || !mapShown()) return;
-  box.replaceChildren(reviewNode(modules, [path], () => (box.hidden = true)));
-  box.hidden = false;
 }
 
 // The saved project list changed (#381): its first arrival opens the project the address asks for (#756), else the last viewed one, else
@@ -1025,6 +1013,7 @@ export function drawLinks(layer: Element, view: MapView, focus: string | null = 
   const [exact, focused] = [exactNodes(view), focusNodes(view, focus)];
   layer.setAttribute("data-focus", focus ?? "");
   layer.replaceChildren(...lines, ...exact.lines, ...focused.lines, ...marks, ...exact.marks, ...focused.marks);
+  focusLinkLaws(layer, focused.lines);
   linkHooks.forEach((hook) => hook(layer, view));
 }
 
@@ -1039,6 +1028,7 @@ function lawMarks(view: MapView, ids: string[], laws: Law[], at: { a: Point; b: 
     const ring = lawTag === "added" ? [svg("rect", { class: `link-ring${extra ? ` ${extra}` : ""}`, width: "13", height: "13", x: "-6.5", y: "-6.5", transform: `translate(${point.x} ${point.y}) rotate(45)` })] : [];
     const diamond = linkMark(ids, law, point);
     diamond.setAttribute("data-mark", `law:${law.id}`);
+    diamond.setAttribute("data-law-link", law.on);
     if (lawTag) diamond.classList.add(`d-${lawTag}`);
     if (extra) diamond.classList.add(extra);
     return [...ring, diamond];
@@ -1066,7 +1056,7 @@ function exactNodes(view: MapView) {
   return gathered(view.doc.links.flatMap((link) => {
     if (!drawnExactly(view, link)) return [];
     const tag = lineTag(view.diff, link.from, link.to);
-    return [linkAlone(view, link, drawnAs(view.zoneOf, link.from, view.open), drawnAs(view.zoneOf, link.to, view.open), `link exact${tag ? ` d-${tag}` : ""}`)];
+    return [linkAlone(view, link, drawnAs(view.zoneOf, link.from, view.open), drawnAs(view.zoneOf, link.to, view.open), `link exact${tag ? ` d-${tag}` : ""}`, "exact")];
   }));
 }
 
@@ -1089,6 +1079,14 @@ function focusNodes(view: MapView, focus: string | null) {
   }));
 }
 
+// A link's rolled diamond stays in place while a plate's hover or focus draws its link at full strength.
+function focusLinkLaws(layer: Element, lines: Element[]) {
+  const links = new Set(lines.map((line) => line.getAttribute("data-link")));
+  for (const mark of layer.querySelectorAll(".link-mark")) {
+    mark.classList.toggle("link-law-focus", links.has(mark.getAttribute("data-law-link")));
+  }
+}
+
 // The focus moved (a plate pointed at or left, a sheet opened or closed): only the focus lines and their marks are drawn again and the rest
 // dim or brighten, so the other lines and law marks stay the same nodes and a mark's open hint stays with it.
 function refocus(layer: Element, view: MapView) {
@@ -1100,6 +1098,7 @@ function refocus(layer: Element, view: MapView) {
   const marks = layer.querySelector(".link-mark, .link-ring");
   for (const line of focused.lines) layer.insertBefore(line, marks);
   layer.append(...focused.marks);
+  focusLinkLaws(layer, focused.lines);
   layer.setAttribute("data-focus", focus ?? "");
   linkHooks.forEach((hook) => hook(layer, view));
 }

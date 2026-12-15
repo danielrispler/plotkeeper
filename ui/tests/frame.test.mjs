@@ -52,7 +52,9 @@ test("every button the scripts build is the button component", () => {
 
 // Spec #1035, "Buttons": one white primary and its light modifier own every `primary` rule, and no rule re-colours a disabled button.
 test("the stylesheet has one primary variant, its light modifier, and no disabled override", () => {
-  const rules = read("style.css").replace(/\/\*[\s\S]*?\*\//g, "").split("\n").filter((line) => /\bprimary\b/.test(line));
+  const rules = stripped().split("\n").filter((line) => /\bprimary\b/.test(
+    line.replaceAll(":not(.primary)", "").replaceAll(":not(:where(.primary))", ""),
+  ));
   assert.ok(rules.length > 0);
   assert.deepEqual(rules.filter((line) => !/^\.btn\.primary(\.light)?(:hover|:active)?(:not\(:disabled, \[aria-disabled="true"\]\))? \{/.test(line)), []);
   const disabledLooks = read("style.css").replace(/\/\*[\s\S]*?\*\//g, "").split("\n")

@@ -1439,7 +1439,10 @@ const mapPrPanelOf = (check: string, budget?: number, extra: Fixture = {}): Fixt
     ...extra,
   });
 /** The PR panel of a chaptered PR, partly read. */
-export const mapPrPanel = (): Fixture => mapPrPanelOf("");
+export const mapPrPanel = (): Fixture => mapPrPanelOf(`
+      if (getComputedStyle(document.querySelector(".pr-section-title")).fontWeight !== "400") log("snap:fail the PR section title is not plain weight");
+      const look = getComputedStyle(go);
+      if (look.backgroundColor === "rgba(0, 0, 0, 0)" || Number(look.fontWeight) < 600 || look.opacity !== "1") log("snap:fail Continue reading lost its primary emphasis");`, undefined, { contrast: true });
 /**
  * A chapter playing beside the PR panel: Continue reading plays the third chapter on the map, its step card centred in the band right of the
  * panel; the panel stays open, dimmed with the map, the chapter marked. Esc closes the brief and leaves the panel; the next Esc closes it.
@@ -1636,7 +1639,9 @@ export const panelYourTurn = (): Fixture =>
       if (!does("Core")?.matches(".stale:not(.made)") || does("Core").textContent !== "(earlier) Keeps the read point until Daniel acts") log("snap:fail Core's line is not stale with (earlier): " + does("Core")?.textContent);
       if (getComputedStyle(does("Core")).color === getComputedStyle(does("Window")).color) log("snap:fail Core's stale line is not muted");
       if (getComputedStyle(panelNode.querySelector(".part-dot.new")).fontWeight < 600) log("snap:fail the ◆ does not stand out by weight");
-      if (!panelNode.querySelector(".card-show")) log("snap:fail no Show on map");
+      const showOnMap = panelNode.querySelector(".card-show");
+      if (!showOnMap) log("snap:fail no Show on map");
+      else if (getComputedStyle(showOnMap).color !== getComputedStyle(document.getElementById("panel-close")).color) log("snap:fail Show on map is brighter than other resting controls");
       if (texts(".since-lead").join() !== "Since you looked · 4") log("snap:fail the timeline's label: " + texts(".since-lead"));
       if (texts(".since-turns:not(.earlier) .since-n").join() !== "9,8,5,4") log("snap:fail the rows: " + texts(".since-n"));
       const failed = panelNode.querySelector('.since-turn[data-turn="4"] .since-fail');

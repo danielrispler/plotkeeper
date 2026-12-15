@@ -538,7 +538,7 @@ A repository on plotkeeper's saved project list: added the first time a session 
 _Avoid_: Workspace (a checkout inside a project), repository list (it is plotkeeper's own list)
 
 **Engaged day**:
-An active day with at least one entered action on that project's map: a part's sheet opened, a PR brief or part catch-up entered, a **Session badge** or a row of its list pressed, a law or proof opened, or a scrub. A day the map was only on screen is not one. The Map view's stop rule counts them: it passes at 4 or more in the review window (14 active days and 20 merged PRs).
+An active day with at least one entered action on that project's map: a part's sheet opened, a PR brief or part catch-up entered, a **Session badge** or a row of its list pressed, a law or proof opened, or a scrub. A day the map was only on screen is not one. The usage log counts them per project.
 _Avoid_: Map opened (opening is no longer engagement, since the map is the page)
 
 **Settings**:
