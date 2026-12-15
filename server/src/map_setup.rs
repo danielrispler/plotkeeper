@@ -19,7 +19,8 @@ const HOOKS_LIMIT: Duration = Duration::from_secs(300);
 
 /// The line for `AGENTS.md` or `CLAUDE.md`: what the agent box appends, and what the Keep it current card shows (`ui/map-keep.ts`, by
 /// `map_setup`'s preview).
-pub const AGENT_LINE: &str = "When you change files, update `system-map.json` and run `npx -y plotkeeper map check` until it passes.";
+pub const AGENT_LINE: &str = "When you change files, update `system-map.json` and run `npx -y plotkeeper map check` until it passes. \
+Never remove or loosen a law, or add a link, only to make it pass: say so in the PR instead.";
 
 /// Where the CI box writes its workflow.
 pub const CI_FILE: &str = ".github/workflows/map-check.yml";
@@ -32,6 +33,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v7
         with:
           node-version: 22
