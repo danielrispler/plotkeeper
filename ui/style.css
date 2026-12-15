@@ -1163,7 +1163,7 @@ button.tray-row { display: block; width: 100%; font: inherit; color: inherit; te
 /* A zone's closed plate (spec #834): a part's size on a stack of two plates, its part count under the caption, and no tier. */
 .plate.zone { padding-block: var(--sp-4); box-shadow: inset 0 0 0 var(--hair) var(--plate-edge), var(--zone-stack), var(--shadow); }
 /* A closed zone's rolled-up marks keep its stacked edge (#843). */
-.plate.zone.fog-thick { box-shadow: inset 0 0 0 var(--hair) var(--mist), var(--zone-stack), var(--shadow); }
+.plate.zone.fog-next { box-shadow: inset 0 0 0 var(--hair) var(--mist), var(--zone-stack), var(--shadow); }
 .plate.zone.broken { box-shadow: inset 0 0 0 var(--hair) var(--failed), var(--zone-stack), var(--shadow); }
 .plate.zone:is(.turn-lit, .plan-lit, .moment-lit, .moment-now) { box-shadow: inset 0 0 0 var(--hair) var(--ring-warm), 0 0 0 var(--sp-2) color-mix(in srgb, var(--ring-warm) 35%, transparent), var(--zone-stack), var(--shadow); }
 .plate.zone.broken:is(.turn-lit, .plan-lit, .moment-lit, .moment-now) { box-shadow: inset 0 0 0 var(--hair) var(--failed), 0 0 0 var(--sp-2) color-mix(in srgb, var(--ring-warm) 35%, transparent), var(--zone-stack), var(--shadow); }
@@ -1401,16 +1401,19 @@ body.narrow .map-scan-card { max-block-size: none; padding-inline: var(--sp-6); 
 .map-install:hover { color: var(--fg); }
 .map-legend { display: flex; justify-content: flex-end; align-items: center; gap: var(--sp-3); padding: var(--sp-4) var(--map-gutter); font-size: var(--size-xs); color: var(--faint); }
 .map-legend .law-mark { margin-inline: var(--sp-2); }
-/* Fog (#310): a cool-grey mist around the plate, under its text. Thin is the plain halo; thick is the denser
-   halo with a rim and a slow drift, so the two read apart at a glance without a number. Clear fog lifts it. */
-.plate.fog-thin .plate-fog, .plate.fog-thick .plate-fog { inset: calc(-1 * var(--sp-7)); border-radius: var(--radius-fog); filter: blur(var(--sp-5)); }
+/* Thin and thick mist keep their densities. Only the next plate to read gets the full mist and rim (#1168).
+   The mask keeps mist away from the name, caption and marks, even as it drifts (#455). */
+.plate:is(.fog-thin, .fog-thick) .plate-fog {
+  inset: calc(-1 * var(--sp-7)); border-radius: var(--radius-fog); filter: blur(var(--sp-5)); mask-image: var(--mist-mask);
+}
 .plate.fog-thin .plate-fog { background: var(--mist-thin); }
-.plate.fog-thick .plate-fog { background: var(--mist-thick); animation: mist-drift var(--mist-drift) ease-in-out infinite alternate; }
-.plate.fog-thick { box-shadow: inset 0 0 0 var(--hair) var(--mist), var(--shadow); }
-/* The mist keeps to the plate's edges and beyond (#455): it thins to nothing over the text, so the name, caption and chips read at
-   full contrast, and the drift never carries it under them. Thin and thick still differ by density, rim and drift. */
-.plate.fog-thin .plate-fog, .plate.fog-thick .plate-fog { mask-image: var(--mist-mask); }
-.plate-fog.lifting { animation: mist-lift var(--mist-lift) forwards; }
+.plate.fog-thick .plate-fog { background: var(--mist-thick); }
+.plate:is(.fog-thin, .fog-thick):not(.fog-next) .plate-fog { opacity: .4; }
+.plate.fog-next { box-shadow: inset 0 0 0 var(--hair) var(--mist), var(--shadow); }
+@media (prefers-reduced-motion: no-preference) {
+  .plate.fog-next .plate-fog:not(.lifting) { animation: mist-drift var(--mist-drift) ease-in-out infinite alternate; }
+  .plate-fog.lifting { animation: mist-lift var(--mist-lift) forwards; }
+}
 @keyframes mist-drift { from { transform: translateX(calc(-1 * var(--sp-2))); } to { transform: translateX(var(--sp-2)); } }
 @keyframes mist-lift { to { opacity: 0; transform: translateY(calc(-1 * var(--sp-6))); } }
 .plate.open { box-shadow: inset 0 0 0 var(--hair) var(--ring-warm), var(--shadow); }
@@ -1889,7 +1892,7 @@ body[data-panel="pr"] .map-brief { margin-inline-start: max(0%, min(var(--inset)
 /* The plan's light (#900), in the brief's own light and no colour of its own: the current step's parts take the brief's ring (above) and
    the links between them its light; the plan's other parts a dashed cream outline, solid while their step's number is hovered. Every
    other plate's body dims to the brief's dim, its background under a veil of the map and its text and marks faded, while its chips (the
-   session's badge or chip), its footprint brackets (::after) and its fog stay full. Each planned part's steps and new files sit under it. */
+   session's badge or chip), its footprint brackets (::after) and its mist keep their usual strength. Each planned part's steps and new files sit under it. */
 .plate:is(.plan-planned, .plan-preview) { outline: var(--hair) dashed var(--plan-dash); outline-offset: var(--halo); }
 .plate.plan-preview { outline-style: solid; }
 .map-links .link.plan-lit { stroke: var(--plan-link); stroke-width: var(--link-focus-width); }

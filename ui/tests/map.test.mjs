@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { actorSize, autoPlace, draftPrompt, draftProgress, draftStep, draftTime, partStage, languagesLine, looseAreas, ignoredFolders, scanPrompt, dragMove, dragStart, dragThreshold, effectiveTier, escapeMap, layerOrder, parseMap, plateSize, plateTitle, rimPoint, scrubTickets, sheetOf, fogSource, narrowBelow, withPanel, withSheet, pressRow, pressClosesPanel, panelSession, switchProject, talksTo, linkLines, readingOrder, markPoints, placement, arrangement, crossings, lineTag, tagWord, zoneOf, rolledLines, focusLines, zoneGrid, frameSize, insideSpots, openSpots, openAt, flights, arrangeInside, resizeInside } from "../../dist/map-model.js";
+import { actorSize, autoPlace, draftPrompt, draftProgress, draftStep, draftTime, partStage, languagesLine, looseAreas, ignoredFolders, scanPrompt, dragMove, dragStart, dragThreshold, effectiveTier, nextToRead, escapeMap, layerOrder, parseMap, plateSize, plateTitle, rimPoint, scrubTickets, sheetOf, fogSource, narrowBelow, withPanel, withSheet, pressRow, pressClosesPanel, panelSession, switchProject, talksTo, linkLines, readingOrder, markPoints, placement, arrangement, crossings, lineTag, tagWord, zoneOf, rolledLines, focusLines, zoneGrid, frameSize, insideSpots, openSpots, openAt, flights, arrangeInside, resizeInside } from "../../dist/map-model.js";
 import { cameraRig, fitCamera, revealPan, zoomAt } from "../../dist/map-camera.js";
 import { sessionBadges } from "../../dist/map-live.js";
 import { El, fakeDocument, tauri } from "./dom.mjs";
@@ -237,6 +237,29 @@ test("Daniel's tier beats the map's, and a part with no choice keeps the map's",
   assert.equal(effectiveTier(part("core"), { core: "black-box" }), "black-box");
   assert.equal(effectiveTier(part("hook", { tier: "interface" }), { core: "black-box" }), "interface");
   assert.equal(effectiveTier(part("x"), { x: "not-a-tier" }), "core");
+});
+
+test("next to read ranks fogged parts by density, effective tier, entry count and map order", async (t) => {
+  const parts = [part("first"), part("second", { tier: "interface" })];
+  /** @type {import("../../dist/types.js").FogEntry} */
+  const entry = { commit: "a", strength: "thick", pr: null, why: [] };
+  /** @type {{ name: string; fog: Record<string, import("../../dist/types.js").Fog>; counts: number[]; tiers: Record<string, string>; want?: string }[]} */
+  const rows = [
+    { name: "thick beats thin even with fewer entries and a lower tier", fog: { first: "thin", second: "thick" }, counts: [3, 1], tiers: {}, want: "second" },
+    { name: "Core beats Interface-only at the same density even with fewer entries", fog: { first: "thick", second: "thick" }, counts: [1, 3], tiers: {}, want: "first" },
+    { name: "more entries win with density and tier tied", fog: { first: "thick", second: "thick" }, counts: [1, 3], tiers: { second: "core" }, want: "second" },
+    { name: "map order breaks a complete tie even when fog keys come in reverse order", fog: { second: "thick", first: "thick" }, counts: [1, 1], tiers: { second: "core" }, want: "first" },
+    { name: "chosen tiers reverse the map's Core and Interface-only priority", fog: { first: "thick", second: "thick" }, counts: [1, 1], tiers: { first: "interface", second: "core" }, want: "second" },
+    { name: "clear map parts and entries for absent parts cannot win", fog: { absent: "thick" }, counts: [1, 1], tiers: {} },
+  ];
+  for (const { name, fog, counts, tiers, want } of rows) {
+    await t.test(name, () => {
+      const entries = Object.fromEntries(parts.map(({ id }, i) => [id, Array.from({ length: counts[i] ?? 0 }, () => entry)]));
+      assert.equal(nextToRead(parts, {
+        fog, user: { tiers, positions: {}, fog: { first: null, processed: null, reads: {}, parts: entries } },
+      }), want);
+    });
+  }
 });
 
 test("a map that reads gives its parts, actors, links and laws; one that does not gives a reason", () => {

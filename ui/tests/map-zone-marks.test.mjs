@@ -89,13 +89,24 @@ async function cycle(read) {
   return { closed, open, folded: read() };
 }
 
-test("the mist: a closed zone shows thin or thick fog by its thickest part, its parts carry their own once open, and the frame none", async () => {
-  await show({}, { fog: { server: "thin", sheet: "thick", hook: "thin" } });
-  const fog = () => ["srv", "win"].map((id) => (frame(id) ? "frame" : classes(zonePlate(id)).filter((c) => c.startsWith("fog-")).join()));
-  const marks = await cycle(() => [fog(), classes(plate("server")).filter((c) => c.startsWith("fog-")).join(), classes(frame("srv")).filter((c) => c.startsWith("fog-")).join()]);
-  assert.deepEqual(marks.closed, [["fog-thin", "fog-thick"], "", ""]);
-  assert.deepEqual(marks.open, [["frame", "fog-thick"], "fog-thin", ""]);
-  assert.deepEqual(marks.folded, marks.closed);
+test("the mist rolls up to a closed zone and follows the next part to read when its zone opens", async (t) => {
+  const rows = [
+    { name: "opening a different zone keeps the strong mist where it is", fog: { server: "thin", sheet: "thick", hook: "thin" },
+      closed: [["fog-thin", "fog-thick,fog-next"], "", ""], open: [["frame", "fog-thick,fog-next"], "fog-thin", ""] },
+    { name: "opening the next part's zone gives it the strong mist", fog: { server: "thick", sheet: "thick", hook: "thin" },
+      closed: [["fog-thick,fog-next", "fog-thick"], "", ""], open: [["frame", "fog-thick"], "fog-thick,fog-next", ""] },
+  ];
+  for (const { name, fog, closed, open } of rows) {
+    await t.test(name, async () => {
+      await show({}, { fog });
+      const mist = (node) => classes(node).filter((c) => c.startsWith("fog-")).join();
+      const zones = () => ["srv", "win"].map((id) => (frame(id) ? "frame" : mist(zonePlate(id))));
+      const marks = await cycle(() => [zones(), mist(plate("server")), mist(frame("srv"))]);
+      assert.deepEqual(marks.closed, closed);
+      assert.deepEqual(marks.open, open);
+      assert.deepEqual(marks.folded, closed);
+    });
+  }
 });
 
 test("the broken-law dot and rim: a closed zone with a part whose law broke carries both; open, the part does and the frame does not", async () => {

@@ -501,8 +501,11 @@ A law backed by a check whose tagged test failed in the latest CI on the default
 How much of a part Daniel wants in his head: Core, Interface-only or Black box. The system map holds each part's default; his own choice is his state, outside the repository.
 
 **Fog**:
-The mark on a part when changes landed on `origin`'s default branch that Daniel has not caught up on: a cool mist, never a number. It is thin when only the part's files changed, and thick when a law on it, a link at its edge or a flow through it changed. A Black box part never fogs, and an Interface-only part fogs only thick.
+The mark on a part when changes landed on `origin`'s default branch that Daniel has not caught up on: a cool mist, never a number. It is thin when only the part's files changed, and thick when a law on it, a link at its edge or a flow through it changed. A Black box part never fogs, and an Interface-only part fogs only thick. The mist is soft on every fogged plate except the **Next to read**.
 _Avoid_: Stale, unread, debt
+
+**Next to read**:
+The fogged part whose plate shows full-strength **Fog**, a bright rim and a slow drift. It is picked by density, then effective tier (Core first), then number of fog entries, then map order. A closed zone shows the mark for the part it holds.
 
 **Footprint**:
 Every **Part** a session's **Turn**s of the last 7 days changed, its **Worker**s' files included, drawn on the **Map view** as corner brackets just outside each plate: firm for the parts of its **Now** turns (with a Running session's edit in flight), faint for its other turns'. A turn counts when its end, or its start if it never ended, is within 7 days, whatever files it still holds; files owned by no part and ignored files mark nothing. Only the **Spotlit session**'s footprint shows, one at a time.

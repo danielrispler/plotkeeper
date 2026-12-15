@@ -4,7 +4,7 @@
 
 import { messageOf } from "./dom.js";
 import { isObject } from "./settings.js";
-import type { Ci, CommitFiles, Fog, FogEntry, HistoricalMap, HistoryEntry, MapDiff, MapTag, Proof, MapDraft, MapDraftState } from "./types.js";
+import type { Ci, CommitFiles, Fog, FogEntry, HistoricalMap, HistoryEntry, MapDiff, MapTag, MapState, Proof, MapDraft, MapDraftState } from "./types.js";
 
 export type Tier = "core" | "interface" | "black-box";
 export type Point = { x: number; y: number };
@@ -105,6 +105,22 @@ export const effectiveTier = (part: Part, chosen: Record<string, string>): Tier 
   const mine = own(chosen, part.id) as Tier | undefined;
   return mine && tiers.includes(mine) ? mine : part.tier;
 };
+
+/** The next fogged part to read. A stable sort leaves complete ties in the map's order. */
+export function nextToRead(parts: readonly Part[], state: Pick<MapState, "fog" | "user">): string | undefined {
+  const fogged = parts.flatMap((part) => {
+    const fog = own(state.fog, part.id);
+    if (!fog) return [];
+    return [{
+      id: part.id,
+      thick: Number(fog === "thick"),
+      core: Number(effectiveTier(part, state.user.tiers) === "core"),
+      count: own(state.user.fog?.parts, part.id)?.length ?? 0,
+    }];
+  });
+  fogged.sort((a, b) => b.thick - a.thick || b.core - a.core || b.count - a.count);
+  return fogged[0]?.id;
+}
 
 // The gap kept between top-level items (spec #834, "Geometry": 52 px, tuned on the prototype), and where the world starts placing.
 const gap = 52;

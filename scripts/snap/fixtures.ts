@@ -280,6 +280,7 @@ export const fixtures = {
   mapFog,
   mapPreFlightPick,
   mapFogPlates,
+  mapFogClear: () => mapFogPlates("reduce"),
   // The Map view busy (#311, #562): a badge on each part a session's latest turn touched, a Worker's part counting its session, a Needs-you
   // badge, and the not placed line for the one that needs Daniel (the others have no files yet, are agy, status-only Codex or ignored-only edits); a Helper and a finished session never show.
   mapBusy,

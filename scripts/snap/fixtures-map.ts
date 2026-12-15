@@ -1165,7 +1165,7 @@ export const mapScrubbed = (): Fixture => {
       if (!banner.textContent.includes("Viewing 2222222") || !banner.textContent.includes("Back to now")) return log("snap:fail banner: " + banner.textContent);
       if (document.querySelector("#map .session-badge, #map .spot-chip, #map-not-placed .not-placed-line")) log("snap:fail a live session shows in the past");
       if (document.querySelector("#map .plate .law-broken")) log("snap:fail a broken-law mark shows in the past");
-      if (document.querySelector("#map .plate.fog-thin, #map .plate.fog-thick")) log("snap:fail fog shows in the past");
+      if (document.querySelector("#map .plate:is(.fog-thin, .fog-thick, .fog-next)")) log("snap:fail fog shows in the past");
       if (document.querySelector("#map .plate[data-id=workbench]")) log("snap:fail the workbench was not yet there");
       if (!document.querySelector("#map-sheet .sheet")) log("snap:fail the sheet closed on a scrub");
       if (document.querySelector("#map-sheet .catch-up-card")) log("snap:fail a past commit's sheet has a catch-up card");
@@ -3059,24 +3059,53 @@ export const mapFog = () =>
       if (at.left < box.right && box.left < at.right && at.top < box.bottom && box.top < at.bottom) log("snap:fail the not placed line is over the " + plate.dataset.id + " plate");
     }
     log("thin " + thin + ", thick " + thick);`, { map_state: mapState({ fog: { shell: "thick", window: "thick", core: "thin", hook: "thin" } }), map_know: { positions: {}, tiers: {} }, contrast: true });
-/**
- * Thin and thick fog (#455) under the contrast pass, with nothing over the plates: the text on each reads at full contrast, and
- * the two still differ by density, rim and drift.
- */
-export const mapFogPlates = (): Fixture => ({
-  ...mapOpened(`
-    await wait(200);
-    const [thin, thick] = ["thin", "thick"].map((kind) => document.querySelector("#map .plate.fog-" + kind));
-    if (!thin || !thick) return log("snap:fail expected a thin and a thick plate");
-    const mist = (plate) => getComputedStyle(plate.querySelector(".plate-fog"));
-    const alpha = (plate) => Number(/,\\s*([\\d.]+)\\)$/.exec(mist(plate).backgroundColor)?.[1] ?? 1);
-    if (!(alpha(thick) > alpha(thin))) log("snap:fail thick fog is not denser than thin: " + mist(thick).backgroundColor + " against " + mist(thin).backgroundColor);
-    if (getComputedStyle(thick).boxShadow === getComputedStyle(thin).boxShadow) log("snap:fail thick fog has no rim of its own");
-    if (mist(thick).animationName !== "mist-drift" || mist(thin).animationName !== "none") log("snap:fail only thick fog drifts: " + mist(thick).animationName + ", " + mist(thin).animationName);
-    log("fog plates ok");`, { map_state: mapState({ fog: { shell: "thick", window: "thick", core: "thin", hook: "thin", understanding: "thin" } }) }),
-  snapDone: "fog plates ok",
-  contrast: true,
-});
+/** Full and soft mist under the contrast pass, including the handoff to Window after clearing Shell with reduced motion. */
+export const mapFogPlates = (motion: "full" | "reduce" = "full"): Fixture => {
+  const state = mapState({ fog: { shell: "thick", window: "thick", core: "thin", hook: "thin", understanding: "thin" } });
+  const cleared = { ...state, fog: { window: "thick", core: "thin", hook: "thin", understanding: "thin" } };
+  return {
+    ...mapOpened(`
+      const plate = (id) => document.querySelector("#map .plate[data-id=" + id + "]");
+      const mist = (id) => getComputedStyle(plate(id).querySelector(".plate-fog"));
+      const fogged = () => [...document.querySelectorAll("#map .plate.fog-thick, #map .plate.fog-thin")];
+      const full = () => fogged().filter((p) => mist(p.dataset.id).opacity === "1").map((p) => p.dataset.id).join();
+      const drift = () => fogged().filter((p) => mist(p.dataset.id).animationName === "mist-drift").map((p) => p.dataset.id).join();
+      const shadow = (id) => getComputedStyle(plate(id)).boxShadow;
+      const alpha = (id) => Number(/,\\s*([\\d.]+)\\)$/.exec(mist(id).backgroundColor)?.[1] ?? 1) * Number(mist(id).opacity);
+      if (full() !== "shell") log("snap:fail full mist on " + full() + ", expected Shell only");
+      for (const id of ["window", "core", "hook", "understanding"]) {
+        if (mist(id).opacity !== "0.4") log("snap:fail " + id + " does not have soft mist");
+        if (shadow(id) !== shadow("daemon")) log("snap:fail " + id + " has a fog rim");
+      }
+      if (!(alpha("window") > alpha("core") && alpha("shell") > alpha("window"))) log("snap:fail the fog densities are not distinct");
+      if (shadow("shell") === shadow("daemon")) log("snap:fail Shell has no fog rim");
+      if (drift() !== ${JSON.stringify(motion === "full" ? "shell" : "")}) log("snap:fail unexpected drift on " + drift());
+      ${motion === "reduce" ? `
+        plate("shell").click();
+        await wait(300);
+        const clear = [...document.querySelectorAll("#map-sheet button")].find((b) => b.textContent === "Clear fog");
+        if (!clear) return log("snap:fail Shell has no Clear fog button");
+        let clearedShell = false;
+        const fetch = window.fetch;
+        window.fetch = (url, init) => {
+          if (String(url).endsWith("/api/map_know") && JSON.parse(init.body).part === "shell") clearedShell = true;
+          if (clearedShell && String(url).endsWith("/api/map_state")) {
+            return Promise.resolve({ ok: true, json: async () => (${JSON.stringify(cleared)}) });
+          }
+          return fetch(url, init);
+        };
+        clear.click();
+        await wait(400);
+        if (full() !== "window" || shadow("window") === shadow("daemon")) log("snap:fail Window did not take over the full mist and rim");
+        if (fogged().some((p) => p.dataset.id === "shell")) log("snap:fail Shell still has fog");
+        if (drift()) log("snap:fail the new next part drifts under reduced motion");
+      ` : ""}
+      log("fog plates ok");`, { map_state: state }),
+    motion,
+    snapDone: "fog plates ok",
+    contrast: true,
+  };
+};
 /** Story 34: every card over the map, the left panel and the sheet and drawer alike, arrives by a 12 px slide with a fade. */
 export const mapGlassMotion = () =>
   mapOpened(`
