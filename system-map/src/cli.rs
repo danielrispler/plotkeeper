@@ -26,7 +26,7 @@ fn run(args: Vec<String>, commands: &[&str]) -> Result<ExitCode, String> {
     let command = args.next();
     if !command.as_deref().is_some_and(|c| commands.contains(&c)) {
         return Err(
-            "usage: system-map check [--json] [--root <dir>] [--commit <rev>] | system-map touched [--json] [--root <dir>] [path...] | system-map imports [--json] [--root <dir>]"
+            "usage: system-map check [--json] [--root <dir>] [--commit <rev>] [--base <rev>] | system-map touched [--json] [--root <dir>] [path...] | system-map imports [--json] [--root <dir>]"
                 .into(),
         );
     }
@@ -34,6 +34,7 @@ fn run(args: Vec<String>, commands: &[&str]) -> Result<ExitCode, String> {
     let mut json = false;
     let mut root = None;
     let mut commit = None;
+    let mut base = None;
     let mut paths = Vec::new();
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -41,6 +42,9 @@ fn run(args: Vec<String>, commands: &[&str]) -> Result<ExitCode, String> {
             "--root" => root = Some(PathBuf::from(args.next().ok_or("--root needs a folder")?)),
             "--commit" if command.as_deref() == Some("check") => {
                 commit = Some(args.next().ok_or("--commit needs a commit")?);
+            }
+            "--base" if command.as_deref() == Some("check") => {
+                base = Some(args.next().ok_or("--base needs a commit")?);
             }
             other if touched && !other.starts_with("--") => paths.push(other.to_string()),
             other => return Err(format!("unknown argument {other:?}")),
@@ -59,11 +63,22 @@ fn run(args: Vec<String>, commands: &[&str]) -> Result<ExitCode, String> {
     if command.as_deref() == Some("imports") {
         return run_imports(&root, json);
     }
-    let report = match &commit {
+    let mut report = match &commit {
         // The command is run by hand in your own repository, so its commit is trusted.
         Some(commit) => crate::check_at(&root, commit, true),
         None => crate::check(&root),
     };
+    match base
+        .map(Ok)
+        .or_else(|| actions_base(&root, commit.as_deref()))
+    {
+        Some(Ok(base)) => match crate::loosenings(&root, &base, commit.as_deref(), true) {
+            Ok(found) => report.loosenings = found,
+            Err(_) => report.loosenings_unchecked = Some(UNCHECKED.into()),
+        },
+        Some(Err(())) => report.loosenings_unchecked = Some(UNCHECKED.into()),
+        None => {}
+    }
     print_check(
         &report,
         json,
@@ -71,11 +86,69 @@ fn run(args: Vec<String>, commands: &[&str]) -> Result<ExitCode, String> {
         &mut std::io::stderr(),
     )
     .map_err(|e| e.to_string())?;
+    report_in_actions(&report, json).map_err(|e| e.to_string())?;
     Ok(if report.problems.is_empty() {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
     })
+}
+
+/// The note for a base that cannot be read.
+const UNCHECKED: &str =
+    "the base commit is not in this clone (add `fetch-depth: 0` to `actions/checkout`)";
+
+/// The base in GitHub Actions on a `pull_request` event: the merge base of the head and `origin/$GITHUB_BASE_REF`, or
+/// `Err` when there is none to find. Nothing outside Actions.
+fn actions_base(root: &Path, head: Option<&str>) -> Option<Result<String, ()>> {
+    use studio_workbench::run::{git, run_until};
+    let on = |name: &str| std::env::var(name).ok();
+    if on("GITHUB_ACTIONS").as_deref() != Some("true")
+        || on("GITHUB_EVENT_NAME").as_deref() != Some("pull_request")
+    {
+        return None;
+    }
+    let target = format!(
+        "origin/{}",
+        on("GITHUB_BASE_REF").filter(|r| !r.is_empty())?
+    );
+    let mut merge_base = git(root);
+    let found = run_until(
+        merge_base.args(["merge-base", head.unwrap_or("HEAD"), &target]),
+        GIT_LIMIT,
+    );
+    Some(match found {
+        Ok(output) => Ok(String::from_utf8_lossy(&output.stdout).trim().to_string()),
+        Err(_) => Err(()),
+    })
+}
+
+/// In GitHub Actions: a `::warning` workflow command per loosening on standard output (not with `--json`, which keeps its
+/// standard output whole), and a "Loosenings" section in the job summary.
+fn report_in_actions(report: &crate::Report, json: bool) -> std::io::Result<()> {
+    if std::env::var("GITHUB_ACTIONS").as_deref() != Ok("true") || report.loosenings.is_empty() {
+        return Ok(());
+    }
+    if !json {
+        for line in &report.loosenings {
+            let data = line
+                .replace('%', "%25")
+                .replace('\r', "%0D")
+                .replace('\n', "%0A");
+            println!("::warning title=Loosening::{data}");
+        }
+    }
+    if let Some(path) = std::env::var_os("GITHUB_STEP_SUMMARY") {
+        let mut summary = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)?;
+        writeln!(summary, "## Loosenings\n")?;
+        for line in &report.loosenings {
+            writeln!(summary, "- `{line}`")?;
+        }
+    }
+    Ok(())
 }
 
 /// Prints what `check` found: its notes on `err`, so `out` keeps exactly the problems and the pass line, or the JSON, and
@@ -104,6 +177,12 @@ fn print_check(
         if report.problems.is_empty() {
             writeln!(out, "{}", pass_line(&report.counts))?;
         }
+    }
+    for line in &report.loosenings {
+        writeln!(err, "Loosening: {line}")?;
+    }
+    if let Some(why) = &report.loosenings_unchecked {
+        writeln!(err, "Loosenings not checked: {why}.")?;
     }
     Ok(())
 }

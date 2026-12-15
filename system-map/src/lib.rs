@@ -12,6 +12,7 @@ mod edges;
 mod extract;
 mod imports;
 mod laws;
+mod loosen;
 mod parts;
 mod pattern;
 mod scan;
@@ -30,6 +31,7 @@ pub use edges::{Edge, FilePair, Site};
 pub use extract::Unsure;
 pub use imports::{Across, Count, Hub, Imports, Inside, Share, imports};
 pub use laws::{LawReport, LawTest, Tag, attribute_brackets, law_tests, tag_id, test_name_after};
+pub use loosen::{loosenings, problems_against_map};
 pub use parts::{convert, convert_value, part_text};
 use pattern::Pattern;
 pub use scan::{
@@ -63,6 +65,14 @@ pub struct Report {
     pub notes: Vec<String>,
     /// What the check covered, for the line a pass prints.
     pub counts: Counts,
+    /// The problem lines the head's map change cleared against the base's map, which `check --base` fills; never a failure.
+    /// Left out of the JSON when empty.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub loosenings: Vec<String>,
+    /// Why the loosenings were not checked, when a base was asked for or implied and could not be read. Left out of the JSON
+    /// when none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub loosenings_unchecked: Option<String>,
     /// The registered extractors the map does not name that could read the repository, which `check` notes.
     pub suggested: Vec<String>,
 }
@@ -322,14 +332,20 @@ struct Hop {
 
 /// Reads the map in `root` and checks it against the files git tracks there.
 pub fn check(root: &Path) -> Report {
-    check_with(root, tracked_files(root), None, None)
+    check_with(root, tracked_files(root), None, None, &BTreeSet::new())
 }
 
 /// `check` against `files`, the tracked files as a caller listed them: plotkeeper lists a clone's inside its sandbox, since
 /// git outside it would read the clone's own config (back a law, #398).
 pub fn check_files(root: &Path, files: Vec<String>) -> Report {
     let files: BTreeSet<String> = files.into_iter().collect();
-    check_with(root, Ok(files.into_iter().collect()), None, None)
+    check_with(
+        root,
+        Ok(files.into_iter().collect()),
+        None,
+        None,
+        &BTreeSet::new(),
+    )
 }
 
 /// `check` of the map `map_text` as if `system-map.json` in `root` held it, against `files`, the tracked files as a caller
@@ -337,7 +353,13 @@ pub fn check_files(root: &Path, files: Vec<String>) -> Report {
 /// the working tree at `root`.
 pub fn check_text(root: &Path, files: Vec<String>, map_text: &str) -> Report {
     let files: BTreeSet<String> = files.into_iter().collect();
-    check_with(root, Ok(files.into_iter().collect()), None, Some(map_text))
+    check_with(
+        root,
+        Ok(files.into_iter().collect()),
+        None,
+        Some(map_text),
+        &BTreeSet::new(),
+    )
 }
 
 /// `check` of the commit `commit` of the repository at `root`, read from git with nothing checked out (spec #477, "Reading
@@ -351,6 +373,7 @@ pub fn check_at(root: &Path, commit: &str, trusted: bool) -> Report {
             Ok(snapshot.files.clone()),
             Some((&snapshot.texts, trusted)),
             None,
+            &BTreeSet::new(),
         ),
         Err(problem) => Report {
             problems: vec![problem],
@@ -375,12 +398,14 @@ pub fn law_reports(
 }
 
 /// `check` of the tracked `files`, their texts read from the working tree at `root`, or in commit mode from the commit's
-/// texts, with whether the commit is trusted. `map_text` is the map when it is given as text rather than read.
+/// texts, with whether the commit is trusted. `map_text` is the map when it is given as text rather than read. The files in
+/// `left_out` count as ignored, as if the map listed them (the loosening check's run B).
 fn check_with(
     root: &Path,
     files: Result<Vec<String>, String>,
     commit: Option<(&BTreeMap<String, String>, bool)>,
     map_text: Option<&str>,
+    left_out: &BTreeSet<String>,
 ) -> Report {
     let texts = commit.map(|(texts, _)| texts);
     let mut report = Report::default();
@@ -411,7 +436,7 @@ fn check_with(
         .extend(edges::check_link_fields(&map.links, &actors));
     match files {
         Ok(files) => {
-            let (parts, ignored, problems) = ownership(&map, &files);
+            let (parts, ignored, problems) = ownership(&map, &files, left_out);
             report.problems.extend(problems);
             report.problems.extend(parts::check_paths(&map, &parts));
             let read = |file: &str| match texts {
@@ -422,7 +447,7 @@ fn check_with(
             report.laws = laws;
             report.problems.extend(problems);
             let names = map.extractors.as_deref().unwrap_or_default();
-            let repo = repo(root, &map, &files);
+            let repo = repo(root, &map, &files, left_out);
             let repo = match commit {
                 Some((texts, trusted)) => repo.at_commit(texts, trusted),
                 None => repo,
@@ -729,10 +754,15 @@ impl Owners {
 }
 
 /// The extractors' view of the repository at `root`, whose tracked files are `files`, the map's ignored ones marked.
-fn repo<'a>(root: &'a Path, map: &Map, files: &'a [String]) -> extract::Repo<'a> {
+fn repo<'a>(
+    root: &'a Path,
+    map: &Map,
+    files: &'a [String],
+    left_out: &BTreeSet<String>,
+) -> extract::Repo<'a> {
     let owners = Owners::new(map);
     extract::Repo::new(root, files, |file| {
-        matches!(owners.place(file), Placement::Ignored)
+        left_out.contains(file) || matches!(owners.place(file), Placement::Ignored)
     })
 }
 
@@ -748,7 +778,11 @@ pub(crate) fn read_tracked(root: &Path, file: &str) -> Option<String> {
 
 /// Which part owns each file, how many files are ignored, and the problems of files nobody owns
 /// and patterns that match none.
-fn ownership(map: &Map, files: &[String]) -> (Vec<PartFiles>, usize, Vec<String>) {
+fn ownership(
+    map: &Map,
+    files: &[String],
+    left_out: &BTreeSet<String>,
+) -> (Vec<PartFiles>, usize, Vec<String>) {
     let mut problems = Vec::new();
     let mut ignored = 0;
     let owners = Owners::new(map);
@@ -761,6 +795,10 @@ fn ownership(map: &Map, files: &[String]) -> (Vec<PartFiles>, usize, Vec<String>
         })
         .collect();
     for file in files {
+        if left_out.contains(file) {
+            ignored += 1;
+            continue;
+        }
         match owners.place(file) {
             Placement::Ignored => ignored += 1,
             Placement::Part(index) => parts[index].files.push(file.clone()),

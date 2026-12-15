@@ -10,6 +10,10 @@ use crate::common::{FILES, base, git_repo, project};
 fn run(root: &str, args: &[&str]) -> Output {
     git_repo(root);
     Command::new(env!("CARGO_BIN_EXE_system-map"))
+        .env_remove("GITHUB_ACTIONS")
+        .env_remove("GITHUB_EVENT_NAME")
+        .env_remove("GITHUB_BASE_REF")
+        .env_remove("GITHUB_STEP_SUMMARY")
         .arg("check")
         .args(args)
         .args(["--root", root])

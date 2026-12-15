@@ -486,6 +486,10 @@ A named path of behaviour across the system, as ordered hops along links, each w
 Something that must stay true, in one plain sentence, attached to a part, a link or a flow. It is backed by a check when a tagged test stands behind it, and on trust when none does.
 _Avoid_: Invariant, rule
 
+**Loosening**:
+A change to the system map in a PR that clears a problem the map check finds in that PR's code against the default branch's map: a law removed or moved from `check` to `trust`, a link added for an import in a file that already existed, paths moved over files that already existed, a file added to `ignored`, or an extractor dropped. A new file placed by the map is not a loosening. `plotkeeper map check --base` notes each one and never fails on it.
+_Avoid_: fitted map, map override
+
 **CI on the default branch**:
 The latest finished run, on a project's default branch, of the CI job that runs its law tests. The studio asks GitHub for it, never on a timer. It is not a check: a check is run in a worktree.
 _Avoid_: Check (a command run in one worktree), main's build
