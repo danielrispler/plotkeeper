@@ -7,6 +7,7 @@ mod common;
 mod data_folder;
 mod deadline;
 mod harness_trees;
+mod input;
 mod named_roots;
 mod names;
 mod pid;

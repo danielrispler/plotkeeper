@@ -217,6 +217,20 @@ fn no_pid_when_the_agent_is_codexs_shared_daemon_on_linux() {
     assert_eq!(agent_pid(None, 601, t), None);
 }
 
+#[test]
+fn windows_codex_daemon_path_is_dropped_but_codex_exe_is_kept() {
+    const DAEMON: &str = r"C:\Users\me\.codex\packages\app-server-daemon\releases\0.172.0-x86_64-pc-windows-msvc\bin\codex.exe";
+    let t = table(&[(37109, DAEMON, 1)]);
+    assert_eq!(agent_pid(None, 37109, t), None);
+
+    let t = table(&[(
+        37110,
+        r"C:\Users\me\AppData\Local\Programs\codex\codex.exe",
+        1,
+    )]);
+    assert_eq!(agent_pid(None, 37110, t), Some(37110));
+}
+
 /// The real lookup gives a full executable path and the pid of the process that launched it.
 #[cfg(any(target_os = "linux", windows))]
 #[test]
