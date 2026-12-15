@@ -567,12 +567,21 @@ export const storeMoved = () => {
  */
 export const notRecording = () => ({
   ...base,
-  wired: false,
-  snapScript: `
-    await new Promise((r) => setTimeout(r, 100));
-    const shown = [...document.querySelectorAll("[role=status]")].filter((el) => el.checkVisibility() && /^Not recording: .*\`plotkeeper install\`/.test(el.textContent));
-    if (shown.length !== 1) log("snap:fail the not-recording line is not visible once on the base Map view: " + shown.length);`,
+  wired: { wired: false, blocked: null },
+  snapScript: recordingLine("Not recording: no agent is wired. Run `plotkeeper install` in a terminal to wire them."),
 });
+
+function recordingLine(expected: string) {
+  return `
+    await new Promise((r) => setTimeout(r, 100));
+    const shown = [...document.querySelectorAll('[role="status"]')].filter((el) => el.checkVisibility() && el.textContent.startsWith("Not recording:"));
+    if (shown.length !== 1 || shown[0].id !== "map-wiring" || shown[0].textContent !== ${JSON.stringify(expected)}) log("snap:fail recording status: " + shown.map((el) => el.textContent).join(", "));`;
+}
+
+export const hookBlocked = () => {
+  const blocked = String.raw`Windows could not start C:\Users\Daniel\AppData\Local\plotkeeper\bin\plotkeeper-hook.exe: An Application Control policy has blocked this file. (os error 4551). Smart App Control is the likely cause.`;
+  return { ...base, wired: { wired: true, blocked }, snapScript: recordingLine(`Not recording: ${blocked}`) };
+};
 // The tab across a drop or a restart (#909): the top bar's line, and what the page asks for, from the moment the script starts; `before` runs
 // before the stream's first open, the load's.
 const streamScript = (body: string, before = "") => `
@@ -796,7 +805,6 @@ export const streamRefused = (): Fixture => ({
 /** A harness wired (#437): no not-recording line anywhere on the page. */
 export const recording = () => ({
   ...base,
-  wired: true,
   snapScript: `
     await new Promise((r) => setTimeout(r, 100));
     if (document.body.textContent.includes("Not recording")) log("snap:fail a not-recording line is on the page");`,

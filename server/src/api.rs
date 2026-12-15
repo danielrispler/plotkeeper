@@ -96,7 +96,7 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
         "cards" => out(crate::cards(app)),
         "writer_notice" => out(app.writer_notice().clone()),
         "store_notice" => out(app.store_notice()),
-        "wired" => out(crate::wired()),
+        "wired" => out(crate::wired(app)),
         "about" => out(crate::about()),
         "ask" => res(crate::ask(
             app,
@@ -251,10 +251,9 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
             &arg::<String>(a, "project")?,
             arg::<Option<crate::map_setup::Ticked>>(a, "setup")?.unwrap_or_default(),
         )),
-        "map_update_scope" => res(app.drafts.update_scope(
-            &arg::<String>(a, "project")?,
-            app.runner.require_sandbox().is_ok() && crate::map_scan::claude_found(),
-        )),
+        "map_update_scope" => res(app
+            .drafts
+            .update_scope(&arg::<String>(a, "project")?, crate::map_scan::claude_found)),
         "map_update_start" => res(app.drafts.update_start(&arg::<String>(a, "project")?)),
         "map_update_keep" => res(app
             .drafts

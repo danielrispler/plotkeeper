@@ -4,7 +4,6 @@ use std::cell::{Cell, RefCell};
 use std::{collections::BTreeSet, path::Path, sync::Mutex};
 use studio_understanding::pr_brief::{BriefReply, CallUsage, PrMeta};
 use studio_understanding::pr_brief::{BriefStore, BriefWriter, PrSource, StoredBrief};
-#[cfg(unix)]
 use studio_understanding::pr_brief::{ImportSite, LinkEvidence};
 
 const MAP: &str = r#"{ "version": 1,
@@ -497,7 +496,7 @@ fn a_brief_is_waiting_for_a_ready_pr_that_has_one_stored() {
     assert!(waiting_numbers(&store, &[], None).is_empty());
 }
 
-// Unix only: a read-only folder is a mode.
+// Unix only: Windows lacks the POSIX directory mode used to make the write fail.
 #[cfg(unix)]
 #[test]
 fn a_stale_mark_that_fails_is_told_and_not_reported_as_staled() {
@@ -1396,31 +1395,48 @@ fn a_partial_read_rewrites_the_brief_and_says_how_much_was_read() {
     assert_eq!(repo.push(None, &h1, &h2), Push::Rewrite(None));
 }
 
-/// A fake `gh` in `dir`, which says the PR is by someone other than Daniel and writes each call to `dir/gh.calls`: no test runs
-/// the real one.
-#[cfg(unix)]
+/// A fake `gh` that says the PR is by someone other than Daniel and records each call.
 fn fake_gh(dir: &Path) -> String {
-    let gh = dir.join("gh");
-    std::fs::write(
-        &gh,
-        format!(
-            "#!/bin/sh\necho \"$@\" >> '{}'\ncase \"$1 $2\" in\n  'api user') echo daniel ;;\n  'pr view') echo someone ;;\n  *) exit 1 ;;\nesac\n",
-            dir.join("gh.calls").display()
-        ),
+    use studio_test_support::fake::{Behaviour, fake_by_args};
+
+    let login = |name| Behaviour {
+        stdout: format!("{name}\n"),
+        ..Behaviour::default()
+    };
+    fake_by_args(
+        dir,
+        "gh",
+        &Behaviour {
+            code: 1,
+            record: true,
+            ..Behaviour::default()
+        },
+        &[
+            (
+                &[
+                    "pr",
+                    "view",
+                    "7",
+                    "--json",
+                    "author",
+                    "--jq",
+                    ".author.login",
+                ],
+                login("someone"),
+            ),
+            (&["api", "user", "--jq", ".login"], login("daniel")),
+        ],
     )
-    .unwrap();
-    std::fs::set_permissions(&gh, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-    gh.to_string_lossy().into_owned()
+    .to_string_lossy()
+    .into_owned()
 }
 
 /// Daniel's read kept in a state file, as the server's `Reading`.
-#[cfg(unix)]
 struct Rig {
     repo: Repo,
     state: tempfile::TempDir,
     store_dir: tempfile::TempDir,
 }
-#[cfg(unix)]
 impl Rig {
     fn new() -> Rig {
         Rig {
@@ -1429,7 +1445,6 @@ impl Rig {
             store_dir: tempfile::tempdir().unwrap(),
         }
     }
-    #[cfg(unix)]
     fn reading(&self) -> GitReading {
         GitReading {
             project: self.repo.path.clone(),
@@ -1438,14 +1453,11 @@ impl Rig {
             gh: fake_gh(self.state.path()),
         }
     }
-    #[cfg(unix)]
     fn user(&self) -> crate::map::UserState {
         crate::map::read_user(&self.reading().file, &self.repo.path)
     }
 }
 
-// Unix only: its stand-in `gh` is a `#!/bin/sh` script (Phase 2 moves it to the Rust fake).
-#[cfg(unix)]
 #[test]
 fn after_a_carry_over_the_pr_stops_waiting_and_the_next_lookup_keeps_the_copied_brief() {
     let rig = Rig::new();
@@ -1489,8 +1501,6 @@ fn after_a_carry_over_the_pr_stops_waiting_and_the_next_lookup_keeps_the_copied_
     assert!(info.read && !info.stale);
 }
 
-// Unix only: its stand-in `gh` is a `#!/bin/sh` script (Phase 2 moves it to the Rust fake).
-#[cfg(unix)]
 #[test]
 fn a_carried_brief_holds_the_link_evidence_and_map_problems_of_the_new_head() {
     let rig = Rig::new();
@@ -1575,12 +1585,18 @@ fn a_carried_brief_holds_the_link_evidence_and_map_problems_of_the_new_head() {
     assert_eq!(carried.map_problems.len(), 1, "{:?}", carried.map_problems);
     assert!(carried.map_problems[0].contains("stray/s.ts"));
     // Whether the head is Daniel's was asked of the reading's own `gh`, never the real one.
-    let calls = std::fs::read_to_string(rig.state.path().join("gh.calls")).unwrap_or_default();
-    assert!(calls.contains("pr view 7"), "{calls}");
+    let calls: Vec<_> = studio_test_support::fake::calls(Path::new(&reading.gh))
+        .into_iter()
+        .map(|call| call.args)
+        .collect();
+    assert!(
+        calls
+            .iter()
+            .any(|args| args.starts_with(&["pr".into(), "view".into(), "7".into()])),
+        "{calls:?}"
+    );
 }
 
-// Unix only: its stand-in `gh` is a `#!/bin/sh` script (Phase 2 moves it to the Rust fake).
-#[cfg(unix)]
 #[test]
 fn a_push_that_does_not_carry_stales_the_brief_as_before_and_the_tray_says_why() {
     let rig = Rig::new();
@@ -1622,8 +1638,6 @@ fn a_push_that_does_not_carry_stales_the_brief_as_before_and_the_tray_says_why()
     );
 }
 
-// Unix only: its stand-in `gh` is a `#!/bin/sh` script (Phase 2 moves it to the Rust fake).
-#[cfg(unix)]
 #[test]
 fn a_read_finished_at_the_old_head_after_a_push_was_judged_still_carries_over() {
     let rig = Rig::new();
@@ -1668,8 +1682,6 @@ fn a_read_finished_at_the_old_head_after_a_push_was_judged_still_carries_over() 
 
 // ---- The since story (#497).
 
-// Unix only: its stand-in `gh` is a `#!/bin/sh` script (Phase 2 moves it to the Rust fake).
-#[cfg(unix)]
 #[test]
 fn a_push_that_fogs_something_after_a_full_read_writes_a_since_story_apart_and_the_full_brief_as_before()
  {
@@ -1750,8 +1762,6 @@ fn a_push_that_fogs_something_after_a_full_read_writes_a_since_story_apart_and_t
     );
 }
 
-// Unix only: its stand-in `gh` is a `#!/bin/sh` script (Phase 2 moves it to the Rust fake).
-#[cfg(unix)]
 #[test]
 fn opening_the_since_case_writes_the_story_first_and_reading_it_to_the_end_carries_every_chapters_read_over()
  {
@@ -2207,8 +2217,6 @@ fn a_pr_that_only_reformats_the_map_and_fogs_nothing_stores_no_brief() {
     assert!(store.latest(7).is_none());
 }
 
-// Unix only: its stand-in `gh` is a `#!/bin/sh` script (Phase 2 moves it to the Rust fake).
-#[cfg(unix)]
 #[test]
 #[allow(clippy::too_many_lines, reason = "a table of cases, one per row")]
 fn a_short_brief_read_in_full_is_carried_over_a_quiet_push_and_counts_the_new_heads_map() {
@@ -2368,7 +2376,6 @@ fn a_short_brief_read_in_full_is_carried_over_a_quiet_push_and_counts_the_new_he
 }
 
 /// The map in `repo`'s working tree.
-#[cfg(unix)]
 fn store_map(repo: &Path) -> String {
     std::fs::read_to_string(repo.join("system-map.json")).unwrap()
 }

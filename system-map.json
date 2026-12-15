@@ -21,10 +21,10 @@
       "purpose": "Runs on each agent event and appends it to the event log. It also holds a question, a plan or a permission open until you answer.",
       "holds": [
         { "name": "The event log", "text": "Append-only JSON Lines, one file per UTC day in `events/`, the only source of session state; a prune deletes the days more than 30 days old.", "paths": ["hook/src/lib.rs"] },
-        { "name": "The recorder", "text": "Appends each event with its agent, terminal and a Codex turn end's context size; drops another harness's event, which that harness records.", "paths": ["hook/src/main.rs", "hook/src/rollout.rs"] },
+        { "name": "The recorder", "text": "Drops one leading BOM; records agent, terminal and Codex context; drops foreign harness events. `--check` exits before input.", "paths": ["hook/src/main.rs", "hook/src/rollout.rs"] },
         { "name": "Turn trees", "text": "Records the trees before and after a turn under the same git-spelled worktree roots it records for each touch.", "paths": ["hook/src/lib.rs"] },
         { "name": "IDE sessions", "text": "Walks past up to three shells to find the agent. IDE processes give no pid, so their sessions go idle and end after 24 hours without events." },
-        { "name": "The answer hook", "text": "Waits for your answer on the page, taking an answer file only when its owner and nonce check out, on Unix and Windows.", "paths": ["hook/src/answer.rs", "hook/src/bin/plotkeeper-answer.rs"] },
+        { "name": "The answer hook", "text": "Waits for your answer on the page, taking an answer file only when its owner and nonce check out; `--check` exits before reading input.", "paths": ["hook/src/answer.rs", "hook/src/bin/plotkeeper-answer.rs"] },
         { "name": "The process check", "text": "Checks whether a pid is alive for the answer hook and server, including when the process started for a Windows session.", "paths": ["hook/src/sys.rs"] }
       ],
       "tier": "core", "paths": ["hook/"]
@@ -56,13 +56,14 @@
     },
     {
       "id": "install", "name": "Install", "caption": "Wires the agents to the hook",
-      "purpose": "`plotkeeper install` and `uninstall`: copies the hook into the data folder and wires supported agents to that copy (Claude Code only on native Windows), through the agent's own command where it has one.",
+      "purpose": "`plotkeeper install` and `uninstall`: copies the hook into the data folder and wires supported agents to that copy (Claude Code and Codex on native Windows), through the agent's own command where it has one.",
       "holds": [
-        { "name": "Agent wiring", "text": "Renders each supported agent's hooks with the binary path, using exec form for Claude Code on Windows, and reverses the wiring on uninstall.", "paths": ["server/src/install.rs"] },
-        { "name": "Hook copies", "text": "Agents run hooks from stable paths in `bin/`. On Windows, a running copy moves aside during an upgrade or uninstall.", "paths": ["server/src/hook_copies.rs"] }
+        { "name": "Agent wiring", "text": "Renders each agent's hooks with the binary path, in exec form or PowerShell's call form on Windows, and removes them on uninstall.", "paths": ["server/src/install.rs"] },
+        { "name": "Hook copies", "text": "Agents run hooks from stable paths in `bin/`. On Windows, a running copy moves aside during an upgrade or uninstall.", "paths": ["server/src/hook_copies.rs"] },
+        { "name": "Windows hook check", "text": "Install and startup check both installed copies. Install prints each result, a start only the problems; the page shows a refusal.", "paths": ["server/src/hook_check.rs"] }
       ],
       "tier": "core", "zone": "server-crate",
-      "paths": ["server/src/install.rs", "server/src/hook_copies.rs", "server/tests/install*.rs", "server/tests/hook_copies.rs"]
+      "paths": ["server/src/install.rs", "server/src/hook_copies.rs", "server/src/hook_check.rs", "server/tests/install*.rs", "server/tests/hook_copies.rs", "server/tests/hook_check.rs"]
     },
     {
       "id": "map-engine", "name": "Map engine", "caption": "Reads code into parts and links",
@@ -86,7 +87,7 @@
       "holds": [
         { "name": "The map", "text": "Reads or scans maps, saves personal layouts atomically, tracks drift, fog, history, staleness, CI laws, ratification and Map diffs.", "paths": ["server/src/map.rs", "server/src/map/", "server/src/map_drift.rs", "server/src/map_scan.rs", "server/src/fog.rs", "server/src/fog/", "server/src/history.rs", "server/src/history/", "server/src/staleness.rs", "server/src/staleness/", "server/src/ci_laws.rs", "server/src/ci_laws/", "server/src/ratify.rs", "server/src/ratify/", "server/src/map_diff.rs", "server/src/map_diff/"] },
         { "name": "Briefs", "text": "PR lookups and panel, part catch-ups, pre-flight and the story bar. Loosenings reach the brief facts or short step and Ratify marks.", "paths": ["server/src/prs.rs", "server/src/prs/", "server/src/pr_briefs.rs", "server/src/pr_briefs/write.rs", "server/src/part_catch_ups.rs", "server/src/part_catch_ups/", "server/src/pre_flight.rs", "server/src/story_bar.rs", "server/src/story_bar/"] },
-        { "name": "Background runs", "text": "Sandboxed runs you click, one or a batch a project: First map's drafting and its Accept, Update map's run, and map text review.", "paths": ["server/src/runner.rs", "server/src/back_a_law.rs", "server/src/micro_worlds.rs", "server/src/micro_world_guard.mjs", "server/src/map_review.rs", "server/src/map_draft.rs", "server/src/records.rs"] },
+        { "name": "Background runs", "text": "One sandboxed run or batch per project for First map, Update map and map text review. Draft and Update report why a run cannot start.", "paths": ["server/src/runner.rs", "server/src/back_a_law.rs", "server/src/micro_worlds.rs", "server/src/micro_world_guard.mjs", "server/src/map_review.rs", "server/src/map_draft.rs", "server/src/records.rs"] },
         { "name": "Map edits", "text": "Edits on the shown map: a checkout map's file rewritten with Undo, or pending edits drawn over the default branch's, replayed when it moves.", "paths": ["server/src/map_edits.rs"] },
         { "name": "Finish and Commit map", "text": "The agent line and CI with full history that Finish writes on opt-in, the checkout map's git state, and Commit map's local commit.", "paths": ["server/src/map_setup.rs"] },
         { "name": "The quiet log", "text": "One line per thing you use. The server keeps usage counts and stored dismissals.", "paths": ["server/src/stop_rules.rs", "server/src/stop_rules/"] }
@@ -195,6 +196,8 @@
     { "id": "map-briefs-runs-install", "from": "map-briefs-runs", "to": "install", "kind": "import" },
     { "id": "understanding-map-engine", "from": "understanding", "to": "map-engine", "kind": "import" },
     { "id": "map-engine-workbench", "from": "map-engine", "to": "workbench", "kind": "import" },
+    { "id": "install-check-hook", "from": "install", "to": "hook", "kind": "spawn",
+      "reason": "On Windows, install and startup run both installed hook copies with `--check` to find a refusal to start." },
     { "id": "install-hook", "from": "install", "to": "hook", "kind": "import" },
     { "id": "install-workbench", "from": "install", "to": "workbench", "kind": "import" },
     { "id": "understanding-core", "from": "understanding", "to": "core", "kind": "import" },
@@ -221,7 +224,7 @@
       "reason": "Workbench runs the `agy` command to install and remove agy's plugin." }
   ],
   "ignored": [
-    ".agents/", ".cargo/", ".claude/", ".github/", ".gitignore", "AGENTS.md", "CHANGELOG.md", "CLAUDE.md", "Cargo.lock", "Cargo.toml", "LICENSE",
+    ".agents/", ".cargo/", ".claude/", ".config/", ".github/", ".gitignore", "AGENTS.md", "CHANGELOG.md", "CLAUDE.md", "Cargo.lock", "Cargo.toml", "LICENSE",
     "README.md", "package-lock.json", "package.json", "rust-toolchain.toml", "tsconfig.json", "biome.json", "knip.jsonc",
     "skills-lock.json", ".gitattributes", ".out-of-scope/",
     "docs/", "scripts/agents/", "scripts/check/", "scripts/review/", "scripts/snap/", "scripts/system-map/", "scripts/wire/", "archive/",

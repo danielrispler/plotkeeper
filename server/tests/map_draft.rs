@@ -2775,13 +2775,16 @@ fn scoped(scope: &studio_server::map_draft::UpdateScope) -> Vec<(String, bool, u
 fn update_maps_scope_is_the_new_and_drifted_parts_starts_nothing_and_its_copy_prompt_names_them() {
     let bench = update_bench();
     for claude in [false, true] {
-        let scope = bench.drafts.update_scope(&bench.project(), claude).unwrap();
+        let scope = bench
+            .drafts
+            .update_scope(&bench.project(), || claude)
+            .unwrap();
         assert_eq!(
             scoped(&scope),
             [("b".into(), false, 1), ("d".into(), true, 1)],
             "claude {claude}"
         );
-        assert_eq!(scope.claude, claude);
+        assert_eq!(scope.run_unavailable.is_none(), claude);
         assert!(scope.estimate.is_some());
         // The copy-prompt names those parts and carries the map check guidance.
         let prompt = &scope.prompt;
@@ -3018,7 +3021,7 @@ fn a_first_map_draft_left_from_before_the_map_is_offered_for_discard_and_then_up
     // The map came another way while the First map draft was kept, which the page no longer shows once a map is there.
     mapped(&bench);
     let project = bench.project();
-    let scope = bench.drafts.update_scope(&project, true).unwrap();
+    let scope = bench.drafts.update_scope(&project, || true).unwrap();
     assert!(scope.leftover);
     let refused = bench.drafts.update_start(&project).unwrap_err();
     assert_eq!(
@@ -3027,14 +3030,20 @@ fn a_first_map_draft_left_from_before_the_map_is_offered_for_discard_and_then_up
     );
     // Discard is the way out: then Update map starts.
     bench.drafts.discard(&project).unwrap();
-    let scope = bench.drafts.update_scope(&project, true).unwrap();
+    let scope = bench.drafts.update_scope(&project, || true).unwrap();
     assert!(!scope.leftover);
     bench.answer("writer-d", &wrote(&["d"]));
     bench.answer("reviewer-d", &judged(&[("d", "supported")]));
     bench.answer("check-b", &still_true(&[("part:b/purpose", "supported")]));
     assert!(bench.drafts.update_start(&project).unwrap().update);
     // An Update map run is not a leftover.
-    assert!(!bench.drafts.update_scope(&project, true).unwrap().leftover);
+    assert!(
+        !bench
+            .drafts
+            .update_scope(&project, || true)
+            .unwrap()
+            .leftover
+    );
 }
 
 #[test]
@@ -3050,7 +3059,10 @@ fn update_maps_writers_read_the_checkout_with_its_untracked_files() {
         },
     )
     .unwrap();
-    let scope = bench.drafts.update_scope(&bench.project(), true).unwrap();
+    let scope = bench
+        .drafts
+        .update_scope(&bench.project(), || true)
+        .unwrap();
     assert!(scoped(&scope).contains(&("e".into(), true, 1)), "{scope:?}");
     bench.answer("writer-d", &wrote(&["d", "e"]));
     bench.answer(

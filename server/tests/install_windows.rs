@@ -61,10 +61,17 @@ fn one_connection(settings: &Path) -> thread::JoinHandle<()> {
 fn claude_code_goes_through_claude_plugin_and_its_settings_file_is_never_opened() {
     let home = tempfile::tempdir().unwrap();
     let tools = tempfile::tempdir().unwrap();
-    for name in studio_hook::HOOK_BINARIES {
-        fs::write(tools.path().join(name), name).unwrap();
+    for name in ["plotkeeper-hook", "plotkeeper-answer"] {
+        fake(tools.path(), name, &Behaviour::default());
     }
-    fake(tools.path(), "claude", &Behaviour::default());
+    fake(
+        tools.path(),
+        "claude",
+        &Behaviour {
+            stdout: "2.1.139 (Claude Code)\n".into(),
+            ..Default::default()
+        },
+    );
     fs::create_dir(home.path().join(".claude")).unwrap();
     let settings = home.path().join(".claude/settings.json");
     let listener = one_connection(&settings);

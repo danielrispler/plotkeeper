@@ -181,7 +181,7 @@ const closeAction = (label: string) =>
     "Close this; nothing runs",
   );
 
-// The estimate: the parts the run covers, its time and plan use, then Start or, without `claude`, the copy-prompt.
+// The estimate: the parts the run covers, its time and plan use, then Start or the reason and copy-prompt when the run is unavailable.
 function estimateNodes(state: MapState, now: Update): HTMLElement[] {
   const name = namesOf(state);
   const head = text("h3", "Update map", "map-update-title");
@@ -216,10 +216,10 @@ function estimateNodes(state: MapState, now: Update): HTMLElement[] {
     cost.dataset.key = "update cost";
     shown.push(cost);
   }
-  if (!scope.claude) {
-    // Without `claude` the press gives the prompt for the person's own agent: nothing is started.
-    const why = text("p", "Claude Code was not found. Give this to your own agent, in the project:", "map-scan-sub");
-    why.dataset.key = "update no claude";
+  if (scope.run_unavailable !== null) {
+    const why = text("p", `${scope.run_unavailable} Give this to your own agent, in the project:`, "map-scan-sub");
+    why.dataset.key = "update unavailable";
+    why.setAttribute("role", "status");
     const row = text("div", "", "map-draft-row");
     row.dataset.key = "update prompt";
     row.append(text("pre", scope.prompt, "map-draft"), copyButton("Copy the prompt", "Copy this prompt, to paste into a session in the project", () => scope.prompt));

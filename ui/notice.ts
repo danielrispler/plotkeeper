@@ -2,6 +2,7 @@
 // as a `server-error` event (`main.ts`) and from the UI's own helper (`logLine` in dom.ts), once per distinct message
 // until Daniel dismisses it. Settings errors and the Claude Code version notice share the line and keep their rules.
 
+import type { Wired } from "./types.js";
 import { UNREACHABLE } from "./transport.js";
 
 // The error lines this module added, so a dismiss removes them and nothing else.
@@ -71,5 +72,8 @@ export function setSettingsErrors(settingsErrors: string[]) {
   else if (!others.length) notice.hidden = true;
 }
 
-// The map head's line while no harness is wired (#437): the user declined at the first start, or it had no terminal to ask in.
-export const NOT_RECORDING = "Not recording: no agent is wired. Run `plotkeeper install` in a terminal to wire them.";
+// The map head shows a refusal even when install has a record of a wired harness.
+export function notRecording({ wired, blocked }: Wired): string {
+  if (blocked) return `Not recording: ${blocked}`;
+  return wired ? "" : "Not recording: no agent is wired. Run `plotkeeper install` in a terminal to wire them.";
+}

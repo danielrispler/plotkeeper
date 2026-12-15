@@ -1187,6 +1187,28 @@ fn a_batch_with_a_request_refused_is_refused_whole_and_leaves_no_folder() {
 }
 
 #[test]
+fn discarding_a_batch_counts_a_run_dismissed_after_the_listing_as_cancelled() {
+    let bench = bench();
+    let before = bench.run(&waits("before"));
+    let batch = bench
+        .runner
+        .submit_batch(vec![
+            bench.request(PROJECT, "touch started"),
+            bench.request(PROJECT, "touch started"),
+        ])
+        .unwrap();
+    bench.until(|_| bench.state(&before) == Some(RunState::Running));
+    let listed = bench.runner.batch_runs(&batch[0]);
+    assert_eq!(listed, batch);
+    // A run that ends on its own is dismissed between the listing and its cancel.
+    bench.runner.cancel(&batch[0]).unwrap();
+    bench.runner.cancel_runs(listed).unwrap();
+    assert_eq!(bench.state(&batch[1]), None);
+    // Cancelling one run by its id still says it is gone.
+    assert_eq!(bench.runner.cancel(&batch[0]), Err("no such run".into()));
+}
+
+#[test]
 fn discarding_a_batch_cancels_every_run_of_it_and_frees_the_slot() {
     let bench = bench();
     // A module that listens is told each end: a cancelled run's as `Cancelled`, a run that ended on its own as it ended, and once.

@@ -385,8 +385,8 @@ pub struct UpdateScope {
     pub parts: Vec<ScopedPart>,
     /// What the run is estimated to cost for those parts (`run_cost.rs`); none when there are none.
     pub estimate: Option<crate::run_cost::Figure>,
-    /// Whether `claude` was found, so the run can start; else the copy-prompt leads.
-    pub claude: bool,
+    /// Why the background run cannot start, or none when it can.
+    pub run_unavailable: Option<&'static str>,
     /// The copy-prompt for the person's own agent, scoped to the same parts.
     pub prompt: String,
     /// A First map draft from before the map is still kept, which the page no longer shows once a map is there: Update map starts once
@@ -613,7 +613,7 @@ impl MapDrafts {
         }
         let skeleton = match skeleton {
             Some(skeleton) => skeleton,
-            None => crate::map_scan::scan_of(root, true)?.map,
+            None => crate::map_scan::scan_of(root)?.map,
         };
         let map = skeleton_of(&skeleton)?;
         let head = crate::map::git(root, &["rev-parse", "HEAD"])
@@ -989,21 +989,27 @@ impl MapDrafts {
             .ok_or_else(|| "The Map draft is gone".into())
     }
 
-    /// `map_update_scope`: what Update map would cover on `project`'s shown map, its estimate and its copy-prompt, `claude` as found.
+    /// `map_update_scope`: what Update map would cover on `project`'s shown map, its estimate, copy-prompt and reason it cannot run.
     /// Nothing runs.
-    pub fn update_scope(&self, project: &str, claude: bool) -> Result<UpdateScope, String> {
+    pub fn update_scope(
+        &self,
+        project: &str,
+        find_claude: impl FnOnce() -> bool,
+    ) -> Result<UpdateScope, String> {
         let main = studio_workbench::main_checkout(Path::new(project))?;
         let scope = scope_of(Path::new(&main), &main)?;
         let n = u32::try_from(scope.parts.len()).unwrap_or(u32::MAX);
-        let estimate = (n > 0)
-            .then(|| self.runner().ok())
-            .flatten()
-            .map(|runner| runner.costs().estimate(Kind::FirstMap, n));
+        let runner = self.runner()?;
+        let estimate = (n > 0).then(|| runner.costs().estimate(Kind::FirstMap, n));
         Ok(UpdateScope {
             prompt: update_prompt(&scope),
             parts: scope.parts,
             estimate,
-            claude,
+            run_unavailable: crate::map_scan::run_unavailable(
+                &runner,
+                find_claude,
+                "Claude Code was not found.",
+            ),
             leftover: self.file(&main).exists(),
         })
     }

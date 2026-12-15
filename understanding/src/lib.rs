@@ -710,7 +710,7 @@ impl ClaudeWriter {
     /// Whether lookup found `claude`, which PR briefs need whatever writer writes summaries (spec #320).
     /// `find_claude` keeps the bare name when it finds no path.
     pub fn claude_found(&self) -> bool {
-        self.program.is_absolute()
+        self.program_of(WriterKind::Claude).0.is_absolute()
     }
 
     /// The program that writes now.
@@ -737,18 +737,18 @@ impl ClaudeWriter {
         std::fs::create_dir_all(&copilot_folder)?;
         std::fs::create_dir_all(&cursor_folder)?;
         let shell = std::env::var_os("SHELL").unwrap_or_else(|| "/bin/sh".into());
-        let mut writer = Self::new(find_claude(shell.as_ref()), folder);
+        let codex = find_program(shell.as_ref(), WriterKind::Codex.program());
+        let mut writer =
+            Self::new(find_claude(shell.as_ref()), folder).with_codex(codex, codex_folder);
         if cfg!(windows) {
             writer.native_windows = true;
             return Ok(writer);
         }
         let agy = find_program(shell.as_ref(), WriterKind::Agy.program());
-        let codex = find_program(shell.as_ref(), WriterKind::Codex.program());
         let copilot = find_program(shell.as_ref(), WriterKind::Copilot.program());
         let cursor = find_program(shell.as_ref(), WriterKind::Cursor.program());
         Ok(writer
             .with_agy(agy, agy_folder)
-            .with_codex(codex, codex_folder)
             .with_copilot(copilot, copilot_folder)
             .with_cursor(cursor, cursor_folder))
     }
@@ -891,12 +891,14 @@ impl ClaudeWriter {
             kind
         };
         let (program, folder) = self.program_of(kind);
-        build_command(kind, program, folder, request)
+        build_command(kind, &program, folder, request)
     }
 
-    /// Writer `kind`'s program and its neutral folder. An HTTP writer has none.
-    fn program_of(&self, kind: WriterKind) -> (&PathBuf, &PathBuf) {
-        match kind {
+    /// Writer `kind`'s program and its neutral folder. An HTTP writer has none. On native Windows a program not found at
+    /// the start is looked up again, as the settings list it once it is installed, and Rust finds no `codex.cmd` by the
+    /// bare name.
+    fn program_of(&self, kind: WriterKind) -> (PathBuf, &PathBuf) {
+        let (program, folder) = match kind {
             WriterKind::Claude => (&self.program, &self.folder),
             WriterKind::Agy => (&self.agy_program, &self.agy_folder),
             WriterKind::Codex => (&self.codex_program, &self.codex_folder),
@@ -905,7 +907,13 @@ impl ClaudeWriter {
             WriterKind::Anthropic | WriterKind::OpenAI => {
                 unreachable!("an HTTP writer runs no program")
             }
-        }
+        };
+        let look_up =
+            self.native_windows && !program.is_absolute() && kind.windows_refusal().is_none();
+        let found = look_up
+            .then(|| studio_workbench::windows_path_program(kind.program()))
+            .flatten();
+        (found.unwrap_or_else(|| program.clone()), folder)
     }
 
     /// The writer whose HTTP-path calls go to `url`, a test's fake server, instead of `http_writer::ANTHROPIC_URL`.
@@ -979,9 +987,10 @@ impl ClaudeWriter {
         if !self.native_windows {
             return Ok(());
         }
+        let no_claude = kind == WriterKind::Claude && !self.claude_found();
         let reason = kind
             .windows_refusal()
-            .or_else(|| (!self.claude_found()).then_some(writer::NATIVE_CLAUDE_NEEDED));
+            .or_else(|| no_claude.then_some(writer::NATIVE_CLAUDE_NEEDED));
         if let Some(reason) = reason {
             let error = WriterError::new(FailureKind::NotInstalled, kind, reason);
             if tell {
@@ -1388,20 +1397,19 @@ mod call_tests {
     use std::time::Duration;
 
     /// A call is read by the writer its command was built for, even when the settings switch writers in between.
-    // Unix only: its `agy` is a `#!/bin/sh` fake (Phase 2 moves it to the Rust fake).
-    #[cfg(unix)]
     #[test]
     fn a_call_is_read_by_the_writer_it_was_built_for() {
         use super::{CardWriter, ClaudeWriter};
-        use std::os::unix::fs::PermissionsExt;
+        use studio_test_support::{Behaviour, fake};
         let dir = tempfile::tempdir().unwrap();
-        let agy = dir.path().join("agy");
-        std::fs::write(
-            &agy,
-            "#!/bin/sh\necho '{\"status\":\"SUCCESS\",\"response\":\"plain words\"}'\n",
-        )
-        .unwrap();
-        std::fs::set_permissions(&agy, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let agy = fake(
+            dir.path(),
+            "agy",
+            &Behaviour {
+                stdout: r#"{"status":"SUCCESS","response":"plain words"}"#.into(),
+                ..Default::default()
+            },
+        );
         let writer = ClaudeWriter::new(dir.path().join("claude"), dir.path().into())
             .with_agy(agy, dir.path().into())
             .with_kind(WriterKind::Agy);
@@ -1418,7 +1426,11 @@ mod call_tests {
     #[test]
     fn native_windows_refuses_unavailable_writer_calls() {
         use super::{CardWriter, ClaudeWriter, FailureKind};
+        use studio_test_support::{Behaviour, fake};
         let dir = tempfile::tempdir().unwrap();
+        // SAFETY: nextest runs each test in its own process, so no other thread reads the environment. The scratch PATH
+        // hides a `claude.exe` the machine has.
+        unsafe { std::env::set_var("PATH", dir.path()) };
         let mut writer = ClaudeWriter::new("claude".into(), dir.path().into());
         writer.native_windows = true;
         writer.use_base_url(Some("http://127.0.0.1:1/v1".into()));
@@ -1428,21 +1440,62 @@ mod call_tests {
                 "Install Claude Code's native build (claude.exe).",
             ),
             (WriterKind::Agy, "not on native Windows yet"),
-            (WriterKind::Codex, "not on native Windows yet"),
             (WriterKind::Copilot, "not on native Windows yet"),
             (WriterKind::Cursor, "not on native Windows yet"),
             (
                 WriterKind::Anthropic,
-                "API keys can't be saved on native Windows yet; use Claude Code's writer.",
+                "API keys can't be saved on native Windows yet; use Claude Code's or Codex's writer.",
             ),
             (
                 WriterKind::OpenAI,
-                "API keys can't be saved on native Windows yet; use Claude Code's writer.",
+                "API keys can't be saved on native Windows yet; use Claude Code's or Codex's writer.",
             ),
         ] {
             let error = writer.test(kind, "", "").unwrap_err();
             assert_eq!(error.kind, FailureKind::NotInstalled, "{kind:?}");
             assert_eq!(error.reason(), reason, "{kind:?}");
+        }
+        // Codex needs no `claude.exe`.
+        let codex = Behaviour {
+            stdout: r#"{"type":"item.completed","item":{"type":"agent_message","text":"ok"}}"#
+                .into(),
+            ..Default::default()
+        };
+        let codex = fake(dir.path(), "codex", &codex);
+        let writer = writer.with_codex(codex, dir.path().into());
+        assert_eq!(writer.test(WriterKind::Codex, "", ""), Ok(()));
+    }
+
+    /// A CLI installed while plotkeeper runs is listed as found in the settings, so its writer finds it too, with no
+    /// restart.
+    #[test]
+    fn native_windows_finds_a_writer_installed_after_the_start() {
+        use super::{CardWriter, ClaudeWriter, FailureKind, WriterRequest};
+        let dir = tempfile::tempdir().unwrap();
+        // SAFETY: nextest runs each test in its own process, so no other thread reads the environment.
+        unsafe {
+            std::env::set_var("PATH", dir.path());
+            std::env::set_var("PATHEXT", ".EXE;.CMD");
+        }
+        let mut writer = ClaudeWriter::new("claude".into(), dir.path().into())
+            .with_codex("codex".into(), dir.path().into());
+        writer.native_windows = true;
+        // npm's `codex` is a batch file, which Rust does not find by the bare name.
+        for (kind, file) in [
+            (WriterKind::Codex, "codex.CMD"),
+            (WriterKind::Claude, "claude.exe"),
+        ] {
+            let test = || writer.test(kind, "", "").unwrap_err();
+            assert_eq!(test().kind, FailureKind::NotInstalled, "{kind:?} before");
+
+            let installed = dir.path().join(file);
+            std::fs::write(&installed, "").unwrap();
+
+            let (command, _) = writer.build_for(kind, &WriterRequest::default());
+            assert_eq!(command.get_program(), installed, "{kind:?}");
+            assert_eq!(writer.built_for(&command), kind, "{kind:?}");
+            // The empty file cannot answer, so the call still fails, but as a program that is there.
+            assert_ne!(test().kind, FailureKind::NotInstalled, "{kind:?} after");
         }
     }
 
