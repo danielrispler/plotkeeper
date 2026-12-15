@@ -1,6 +1,6 @@
 //! The crate's one test binary: each file beside this one is a module of it.
 
-// Unix only: agy's wrapper is a shell script, and agy is Phase 2's on Windows (#936).
+// Unix only: agy is not wired on native Windows, and these tests run the `sh` wrapper its plugin ships.
 #[cfg(unix)]
 mod agy_plugin;
 mod fetch;

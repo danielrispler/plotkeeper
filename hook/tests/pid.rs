@@ -140,19 +140,31 @@ fn an_ide_bundle_gives_no_pid_but_cursors_window_does() {
 /// "idle?" path; `codex exec` runs them itself, and its pid ends with the run.
 #[test]
 fn no_pid_when_the_agent_is_codexs_shared_daemon() {
-    const DAEMON: &str = "/Users/me/.codex/packages/app-server-daemon/releases/0.172.0-aarch64-apple-darwin/bin/codex";
-    let t = table(&[(37109, DAEMON, 70019), (70019, DAEMON, 1)]);
-    assert_eq!(agent_pid(None, 37109, t), None);
-    let t = table(&[(601, "/bin/zsh", 37109), (37109, DAEMON, 70019)]);
-    assert_eq!(agent_pid(None, 601, t), None);
+    const MAC: &str = "/Users/me/.codex/packages/app-server-daemon/releases/0.172.0-aarch64-apple-darwin/bin/codex";
     // Under a `CODEX_HOME` of its own too.
     const ELSEWHERE: &str = "/Users/me/codex-home/packages/app-server-daemon/releases/0.172.0-aarch64-apple-darwin/bin/codex";
-    assert_eq!(
-        agent_pid(None, 37110, table(&[(37110, ELSEWHERE, 70019)])),
-        None
-    );
-    let t = table(&[(9735, "/opt/homebrew/bin/codex", 100)]);
-    assert_eq!(agent_pid(None, 9735, t), Some(9735));
+    const LINUX: &str = "/home/me/.codex/packages/app-server-daemon/releases/0.172.0-x86_64-unknown-linux-musl/bin/codex";
+    const WINDOWS: &str = r"C:\Users\me\.codex\packages\app-server-daemon\releases\0.172.0-x86_64-pc-windows-msvc\bin\codex.exe";
+    const EXE: &str = r"C:\Users\me\AppData\Local\Programs\codex\codex.exe";
+    // The hook's parent, the process table and the pid recorded.
+    type Case = (u32, &'static [(u32, &'static str, u32)], Option<u32>);
+    const CASES: &[Case] = &[
+        (37109, &[(37109, MAC, 70019), (70019, MAC, 1)], None),
+        (601, &[(601, "/bin/zsh", 37109), (37109, MAC, 70019)], None),
+        (37110, &[(37110, ELSEWHERE, 70019)], None),
+        (9735, &[(9735, "/opt/homebrew/bin/codex", 100)], Some(9735)),
+        (37109, &[(37109, LINUX, 70019), (70019, LINUX, 1)], None),
+        (
+            601,
+            &[(601, "/usr/bin/bash", 37109), (37109, LINUX, 70019)],
+            None,
+        ),
+        (37109, &[(37109, WINDOWS, 1)], None),
+        (37110, &[(37110, EXE, 1)], Some(37110)),
+    ];
+    for &(parent, rows, expected) in CASES {
+        assert_eq!(agent_pid(None, parent, table(rows)), expected, "{rows:?}");
+    }
 }
 
 /// Linux packages, remote servers and AppImages, and Windows user and system installs of VS Code and Cursor.
@@ -206,29 +218,6 @@ fn a_terminal_agent_on_linux_keeps_its_own_pid() {
         assert_eq!(agent_pid(None, 900, table(rows)), Some(900), "{exe}");
         assert_eq!(agent_pid(None, 800, table(rows)), Some(900), "{exe}");
     }
-}
-
-#[test]
-fn no_pid_when_the_agent_is_codexs_shared_daemon_on_linux() {
-    const DAEMON: &str = "/home/me/.codex/packages/app-server-daemon/releases/0.172.0-x86_64-unknown-linux-musl/bin/codex";
-    let t = table(&[(37109, DAEMON, 70019), (70019, DAEMON, 1)]);
-    assert_eq!(agent_pid(None, 37109, t), None);
-    let t = table(&[(601, "/usr/bin/bash", 37109), (37109, DAEMON, 70019)]);
-    assert_eq!(agent_pid(None, 601, t), None);
-}
-
-#[test]
-fn windows_codex_daemon_path_is_dropped_but_codex_exe_is_kept() {
-    const DAEMON: &str = r"C:\Users\me\.codex\packages\app-server-daemon\releases\0.172.0-x86_64-pc-windows-msvc\bin\codex.exe";
-    let t = table(&[(37109, DAEMON, 1)]);
-    assert_eq!(agent_pid(None, 37109, t), None);
-
-    let t = table(&[(
-        37110,
-        r"C:\Users\me\AppData\Local\Programs\codex\codex.exe",
-        1,
-    )]);
-    assert_eq!(agent_pid(None, 37110, t), Some(37110));
 }
 
 /// The real lookup gives a full executable path and the pid of the process that launched it.
