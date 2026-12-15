@@ -82,7 +82,7 @@ The story rail's mode while the session doesn't need Daniel, in every session (s
 _Avoid_: Context view, status card
 
 **Turn card**:
-The block that leads the session panel (**Context mode**) at Your turn and Idle (spec #1062): the newest turn's **Headline**, "You next" and "Agent did" as short numbered lists, its `open` Body lines as "Not done: …", its **Reply** row and a "Full reply" fold. The Reply row holds up to two pills the reply proposes (solid) and one plotkeeper suggests (dashed, ✦), and a box: a pill fills the box, and Enter sends it by **Send** (spec #1062, ticket #1069). A summary stored before the lists shows only its Headline, the box and the fold, and a turn with no summary its reply's first line, the box and the fold. None while the session runs or needs Daniel.
+The block that leads the session panel (**Context mode**) at Your turn and Idle (specs #1062 and #1151). It shows the newest turn’s **Headline**, “You next” (numbered for several items), a line counting what the agent did and left open, then “Full reply”, reply pills and a box. The count opens to the work lists. Up to two solid pills come from the agent and one dashed ✦ pill from plotkeeper. A pill fills the box, and Enter sends it by **Send**. A summary stored before the lists shows the Headline, Full reply and the box. A turn with no summary uses its reply’s first line. None while the session runs or needs Daniel.
 _Avoid_: Turn banner
 
 **Decision mode**:

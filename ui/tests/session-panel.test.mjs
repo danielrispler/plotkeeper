@@ -545,7 +545,7 @@ test("Esc leaves Timeline mode before it closes the panel; leaving the session o
   document.querySelector = lookUp;
 });
 
-// Spec #1062, ticket #1068: the turn card leads the panel at Your turn and Idle, read-only, from the newest turn's summary.
+// Spec #1062, ticket #1068: the turn card leads the panel at Your turn and Idle, from the newest turn's summary.
 const card = () => panel()?.querySelector(".turn-card") ?? null;
 const items = (node, list) => node.querySelector(list)?.querySelectorAll("li").map((li) => li.text) ?? null;
 const labels = (node) => node.querySelectorAll(".turn-card-label").map((label) => label.text);
@@ -553,18 +553,20 @@ const written = (fields) => ({ summary: { summary: "x", quiz: null, lines: [], .
 const pills = (node = card()) => node.querySelectorAll(".turn-pill");
 const box = (node = card()) => node?.querySelector("textarea.turn-reply") ?? null;
 
-test("the turn card: the Headline, the numbered lists, Not done lines, the reply's pills and box, and the Full reply fold; an empty next, an old summary and a turn with no summary", async () => {
+test("the turn card: the Headline, You next, the work disclosure, Full reply, then the pills and box; an empty next, an old summary and a turn with no summary", async () => {
   for (const [name, summary, want] of rows([
     ["both lists", written({ headline: "Filed #7.", next: ["Choose A or B", "Implement #7"], did: ["Filed #7", "Fixed the name"], prompts: [{ text: "Go with A", from: "agent", quote: "q" }, { text: "Implement #7 in a worktree", from: "suggested", quote: "" }, { text: "Go with B", from: "agent", quote: "q2" }], lines: [{ kind: "open", text: "Docs not updated" }, { kind: "reported", text: "It works" }] }),
-      { line: "Filed #7.", labels: ["You next", "Agent did", "Reply"], next: ["Choose A or B", "Implement #7"], did: ["Filed #7", "Fixed the name"], notDone: "Not done: Docs not updated",
+      { line: "Filed #7.", labels: ["You next", "Agent did"], next: ["Choose A or B", "Implement #7"], did: ["Filed #7", "Fixed the name"], notDone: "Not done: Docs not updated",
         // The agent's pills solid, the suggested one dashed with ✦, each hover naming who wrote it and holding the whole text.
         pills: [["Go with A", false, "Proposed in the agent's reply: Go with A"], ["Go with B", false, "Proposed in the agent's reply: Go with B"],
           ["✦ Implement #7 in a worktree", true, "Suggested by plotkeeper, not in the agent's reply: Implement #7 in a worktree"]] }],
     ["an empty next", written({ headline: "PR opened.", next: [], did: ["Opened the PR"], prompts: [] }),
-      { line: "PR opened.", labels: ["You next", "Agent did", "Reply"], nothing: "Nothing waiting on you", next: null, did: ["Opened the PR"], notDone: null, pills: [] }],
+      { line: "PR opened.", labels: ["You next", "Agent did"], nothing: "Nothing waiting on you", next: null, did: ["Opened the PR"], notDone: null, pills: [] }],
+    ["one next", written({ headline: "Choose.", next: ["Choose A"], did: [] }),
+      { line: "Choose.", labels: ["You next"], single: "Choose A", next: null, did: null, notDone: null, pills: [] }],
     ["an old summary", { summary: { summary: "Old headline\nsome body", quiz: null } },
-      { line: "Old headline", labels: ["Reply"], next: null, did: null, notDone: null, pills: [] }],
-    ["no summary", null, { line: "Filed #7. Tell me more.", labels: ["Reply"], next: null, did: null, notDone: null, pills: [] }],
+      { line: "Old headline", labels: [], next: null, did: null, notDone: null, pills: [] }],
+    ["no summary", null, { line: "Filed #7. Tell me more.", labels: [], next: null, did: null, notDone: null, pills: [] }],
   ])) {
     replies.turn_summary = () => summary;
     const id = `tc${name.replace(/\W/g, "")}`;
@@ -573,15 +575,25 @@ test("the turn card: the Headline, the numbered lists, Not done lines, the reply
     assert.ok(node, name);
     assert.equal(node.querySelector(".turn-card-line").text, want.line, name);
     assert.deepEqual(labels(node), want.labels, name);
-    assert.deepEqual(items(node, ".turn-card-next"), want.next, name);
+    assert.deepEqual(items(node, "ol.turn-card-next"), want.next, name);
+    assert.equal(node.querySelector("p.turn-card-next")?.text, want.single, name);
     assert.equal(node.querySelector(".turn-card-nothing")?.text ?? undefined, want.nothing, name);
     assert.deepEqual(items(node, ".turn-card-did"), want.did, name);
     assert.equal(node.querySelector(".turn-card-open")?.text ?? null, want.notDone, name);
     assert.deepEqual(pills(node).map((pill) => [pill.text, pill.classList.contains("suggested"), hintOf(pill)?.textContent]), want.pills, name);
     assert.ok(box(node), `${name}: the reply box`);
-    const fold = node.querySelector("details.fold");
+    const work = node.querySelector("details.turn-card-work");
+    assert.equal(Boolean(work), Boolean(want.did || want.notDone), name);
+    if (work) {
+      assert.equal(work.open, false, name);
+      assert.deepEqual(items(work, ".turn-card-did"), want.did, name);
+      assert.equal(work.querySelector(".turn-card-open")?.text ?? null, want.notDone, name);
+    }
+    const fold = node.querySelectorAll("details.fold").find((el) => el.querySelector("summary").text === "Full reply");
     assert.equal(fold?.querySelector("summary").text, "Full reply", name);
     assert.ok(fold.querySelector("div.response"), `${name}: the fold holds the reply`);
+    const blocks = [node.querySelector(".turn-card-line"), node.querySelector(".turn-card-next"), work, fold, node.querySelector(".turn-pills"), box(node)].filter(Boolean);
+    assert.deepEqual(node.childNodes.filter((child) => blocks.includes(child)), blocks, name);
     // The card leads: it is the panel's first child, above the session card.
     assert.equal(panel().childNodes[0], node, name);
   }
@@ -610,15 +622,47 @@ test("the turn card comes at Your turn and Idle only: none while Running or in D
   delete replies.turn_summary;
 });
 
+test("redrawing a turn keeps its work line open, and a new turn starts closed", async () => {
+  replies.turn_summary = () => written({ headline: "Finished.", did: ["Filed #7"] });
+  const session = sessionOf({ id: "workfold", turns: [turn(1, null, { id: "workfold-first" })] });
+  await draw(session);
+  const disclosure = () => card().querySelector("details.turn-card-work");
+  const work = disclosure();
+  // A store update can redraw after the native press, before the queued toggle event.
+  work.open = true;
+  await draw({ ...session, last_event_at: NOW + 1 });
+  assert.equal(disclosure().open, true, "the open work stays open on redraw");
+  await draw({ ...session, id: "other-workfold", turns: [turn(1, null, { id: "other-workfold-first" })] });
+  assert.equal(disclosure().open, false, "another session's first turn starts closed");
+  await draw(session);
+  assert.equal(disclosure().open, true, "returning to the same turn keeps its work open");
+  await draw({ ...session, turns: [...session.turns, turn(3, null, { id: "workfold-next" })] });
+  assert.equal(disclosure().open, false, "the new turn starts closed");
+  delete replies.turn_summary;
+});
+
 test("the turn card's content passes the summary's prompts through whole, and null where a summary has none; Not done lines are the open ones, plain", () => {
   const prompts = [{ text: "Go on", from: "agent", quote: "q" }];
   for (const [summary, said, want] of rows([
-    [written({ next: ["a"], did: [], prompts }), { headline: "H.", body: [{ kind: "open", text: "`x` not done" }, { kind: "ask", text: "?" }] }, { headline: "H.", next: ["a"], did: [], notDone: ["x not done"], prompts }],
-    [{ summary: { summary: "old", quiz: null } }, { headline: "old", body: [] }, { headline: "old", next: null, did: null, notDone: [], prompts: null }],
+    [written({ next: ["a"], did: [], prompts }), { headline: "H.", body: [{ kind: "open", text: "`x` not done" }, { kind: "ask", text: "?" }] }, { headline: "H.", next: ["a"], did: [], notDone: ["x not done"], workLine: "1 not done", prompts }],
+    [{ summary: { summary: "old", quiz: null } }, { headline: "old", body: [] }, { headline: "old", next: null, did: null, notDone: [], workLine: null, prompts: null }],
     // A Headline the guards marked keeps its "Agent says:", as the card's `did` items do (outside review of spec #1062).
-    [written({ next: [], did: [] }), { headline: "Agent says: Fixed the `overlay`", body: [] }, { headline: "Agent says: Fixed the overlay", next: [], did: [], notDone: [], prompts: null }],
-    [null, { headline: null, body: [] }, { headline: null, next: null, did: null, notDone: [], prompts: null }],
+    [written({ next: [], did: [] }), { headline: "Agent says: Fixed the `overlay`", body: [] }, { headline: "Agent says: Fixed the overlay", next: [], did: [], notDone: [], workLine: null, prompts: null }],
+    [null, { headline: null, body: [] }, { headline: null, next: null, did: null, notDone: [], workLine: null, prompts: null }],
   ])) assert.deepEqual(turnCardOf(summary, said), want);
+});
+
+test("the work line counts only what the turn did or left open", () => {
+  for (const [done, open, line] of rows([
+    [0, 0, null], [0, 1, "1 not done"], [0, 2, "2 not done"],
+    [1, 0, "Agent did 1 thing"], [1, 1, "Agent did 1 thing · 1 not done"], [1, 2, "Agent did 1 thing · 2 not done"],
+    [3, 0, "Agent did 3 things"], [3, 1, "Agent did 3 things · 1 not done"], [3, 2, "Agent did 3 things · 2 not done"],
+    [null, 0, null], // A summary stored before the writer supplied lists.
+  ])) {
+    const summary = written(done === null ? {} : { did: Array(done).fill("Edited a file") });
+    const body = [{ kind: "reported", text: "Agent says: all green" }, ...Array(open).fill({ kind: "open", text: "Still waiting" })];
+    assert.equal(turnCardOf(summary, { headline: "Turn ended", body }).workLine, line);
+  }
 });
 
 // Ticket #1069: the turn card's reply. A pill fills the box; Enter sends it past the guard, after `see_session`; where Send can't type, the
@@ -723,6 +767,24 @@ test("where Send can't type, the box shows Copy & Jump or Copy reply with the re
   for (const command of ["see_session", "send", "jump", "send_guard", "turn_summary"]) delete replies[command];
 });
 
+test("pressing Copy with an empty focused box keeps the action available through pointer release", async () => {
+  const session = replySession("emptycopy", unknownTerminal);
+  await draw(session);
+  type(box(), "");
+  box().focus();
+  await draw({ ...session, last_event_at: NOW + 1 });
+  const button = card().querySelector(".turn-reply-buttons").querySelector("button");
+  // Safari would blur the box on mousedown without focusing the button.
+  let prevented = false;
+  button.listeners.mousedown?.({ button: 0, preventDefault() { prevented = true; } });
+  if (!prevented) byId("session-details").focus();
+  assert.equal(document.activeElement === box(), true, "the box stays focused until click");
+  button.click();
+  byId("session-details").focus();
+  assert.equal(replyStatus(), "Nothing to copy: write a reply, or press a pill");
+  assert.equal(card().querySelector(".turn-reply-status").getAttribute("role"), "status");
+});
+
 test("a turn's guard answer that lands after the next turn ended is dropped: the newer turn's answer stands", async () => {
   replies.turn_summary = () => written({ headline: "Filed #7.", next: [], did: [], prompts: [] });
   /** @type {((guard: unknown) => void)[]} */
@@ -753,6 +815,8 @@ test("the draft and its focus outlast the card drawn anew as its summary arrives
   assert.equal(pills().length, 0, "no pills before the summary");
   type(field, "Half written");
   field.focus();
+  field.selectionStart = 2;
+  field.selectionEnd = 6;
   arrive();
   await later();
   await later();
@@ -760,6 +824,7 @@ test("the draft and its focus outlast the card drawn anew as its summary arrives
   assert.equal(pills().length, 1, "the pills came with the summary");
   assert.equal(box(), field, "the same box");
   assert.equal(box().value, "Half written");
+  assert.deepEqual([box().selectionStart, box().selectionEnd], [2, 6], "the selection stays in the draft");
   assert.equal(document.activeElement, field, "the box keeps the focus");
   delete replies.turn_summary;
 });

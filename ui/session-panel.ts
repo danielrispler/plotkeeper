@@ -137,42 +137,57 @@ export function panelElement(input: PanelInput): HTMLElement {
 
 // ---- The turn card
 
-// The newest turn's card (spec #1062, ticket #1068), above the session card at Your turn and Idle: the Headline, "You next" and "Agent did"
-// numbered, the Body's open lines as "Not done: …", and the Full reply fold. Read-only. A summary stored before the lists has the Headline and
-// the fold only; a turn with no summary has its reply's first line (the story gives it as the Headline) and the fold. Keyed by what it
-// shows, so a summary arriving, or the turn changing, draws it anew and anything else keeps the node.
+// At Your turn and Idle the card reads down to the reply box. The work line and Full reply open independently.
 function turnCard(input: PanelInput): HTMLElement[] {
   const { session, turn } = input;
   if (!turn || (session.state !== "your_turn" && session.state !== "idle")) return [];
   const { card: said, fold } = turn;
-  const node = keyed(document.createElement("section"), `turn-card ${session.id} ${session.turns.length} ${stamp(JSON.stringify(said))}`);
+  const reply = replyOf(input);
+  const turnNumber = session.turns.length;
+  const key = `turn-card ${session.id} ${turnNumber} ${stamp(JSON.stringify(said))}`;
+  const node = keyed(document.createElement("section"), key);
   node.className = "turn-card";
   node.setAttribute("aria-label", "This turn");
   if (said.headline) node.append(text("p", said.headline, "turn-card-line"));
-  const list = (label: string, className: string, items: string[]) => {
-    node.append(text("h3", label, "turn-card-label"));
-    const ordered = text("ol", "", className);
-    ordered.append(...items.map((item) => text("li", item)));
-    node.append(ordered);
-  };
   if (said.next !== null) {
-    if (said.next.length) list("You next", "turn-card-next", said.next);
-    else node.append(text("h3", "You next", "turn-card-label"), text("p", "Nothing waiting on you", "turn-card-nothing"));
+    node.append(text("h3", "You next", "turn-card-label"));
+    if (said.next.length > 1) node.append(turnList(said.next, "turn-card-next"));
+    else if (said.next[0] !== undefined) node.append(text("p", said.next[0], "turn-card-next"));
+    else node.append(text("p", "Nothing waiting on you", "turn-card-nothing"));
   }
-  if (said.did?.length) list("Agent did", "turn-card-did", said.did);
-  if (said.notDone.length) node.append(...said.notDone.map((line) => text("p", `Not done: ${line}`, "turn-card-open")));
-  node.append(...replyNodes(input, said.prompts ?? []));
+  if (said.workLine) {
+    // The native fold owns its state even between a press and its queued toggle event.
+    // A revised summary for this turn takes the current open state into its replacement fold.
+    if (reply.work?.key !== key) {
+      const work = document.createElement("details");
+      work.className = "fold turn-card-work";
+      work.open = reply.work?.fold.open ?? false;
+      const summary = keyed(text("summary", said.workLine), `turn-work-summary ${session.id} ${turnNumber}`);
+      work.append(hint(summary, "Show or hide what the agent finished and what remains", "end"));
+      if (said.did?.length) work.append(text("h3", "Agent did", "turn-card-label"), turnList(said.did, "turn-card-did"));
+      for (const line of said.notDone) work.append(text("p", `Not done: ${line}`, "turn-card-open"));
+      reply.work = { key, fold: work };
+    }
+    node.append(heldNode(reply.work.fold));
+  }
   if (fold) node.append(fold);
+  node.append(...replyNodes(reply, said.prompts ?? []));
   return [node];
+}
+
+function turnList(items: string[], className: string): HTMLElement {
+  const list = text("ol", "", className);
+  list.append(...items.map((item) => text("li", item)));
+  return list;
 }
 
 // ---- The turn card's reply (ticket #1069)
 
-// What the reply holds for a session, for the page's life: its box, kept as it is by every draw (`held`), so a draft, its caret and the
+// What the turn card holds for a session, for the page's life: this turn's work disclosure; its reply box, kept as it is by every draw (`held`), so a draft, its caret and the
 // focus stay while the card is drawn anew (a summary arriving); Send's guard, asked once per ended turn (`turns`); whether a send is under
 // way; the line under the box, once an act said something (a failed send, a copy); and the latest draw's input, which the box's and the
 // buttons' handlers read at the press, as a kept node keeps the handler of the draw that made it.
-type Reply = { field: HTMLTextAreaElement; turns: number; guard: SendGuard | null; sending: boolean; said: string | null; input: PanelInput };
+type Reply = { work: { key: string; fold: HTMLDetailsElement } | null; field: HTMLTextAreaElement; turns: number; guard: SendGuard | null; sending: boolean; said: string | null; input: PanelInput };
 const replies = new Map<string, Reply>();
 
 /** Drops the reply boxes of sessions no longer listed. */
@@ -187,8 +202,8 @@ const copyLabel = (session: Session) => (jumpLabel(session.terminal) === null ? 
 
 function replyOf(input: PanelInput): Reply {
   const { session } = input;
-  const reply = replies.get(session.id) ?? { field: replyField(session.id), turns: session.turns.length, guard: null, sending: false, said: null, input };
-  if (reply.turns !== session.turns.length) Object.assign(reply, { turns: session.turns.length, guard: null, said: null });
+  const reply: Reply = replies.get(session.id) ?? { work: null, field: replyField(session.id), turns: session.turns.length, guard: null, sending: false, said: null, input };
+  if (reply.turns !== session.turns.length) Object.assign(reply, { turns: session.turns.length, work: null, guard: null, said: null });
   reply.input = input;
   replies.set(session.id, reply);
   return reply;
@@ -215,16 +230,15 @@ function replyField(id: string): HTMLTextAreaElement {
   return field;
 }
 
-// The "Reply" label, the pills (the agent's first, then the suggested one), the box and its foot.
-function replyNodes(input: PanelInput, prompts: ReplyPrompt[]): HTMLElement[] {
-  const reply = replyOf(input);
+// The pills (the agent's first, then the suggested one), the box and its foot.
+function replyNodes(reply: Reply, prompts: ReplyPrompt[]): HTMLElement[] {
   askGuard(reply);
   reply.field.readOnly = reply.sending;
-  const nodes: HTMLElement[] = [text("h3", "Reply", "turn-card-label")];
+  const nodes: HTMLElement[] = [];
   const ordered = [...prompts.filter((one) => one.from === "agent"), ...prompts.filter((one) => one.from === "suggested")];
   if (ordered.length) {
     const row = text("div", "", "turn-pills");
-    row.append(...ordered.map((prompt) => pill(input.session.id, prompt)));
+    row.append(...ordered.map((prompt) => pill(reply.input.session.id, prompt)));
     nodes.push(row);
   }
   nodes.push(heldNode(reply.field), replyFoot(reply));
@@ -273,6 +287,7 @@ function replyFoot(reply: Reply): HTMLElement {
   const id = session.id;
   const can = sendable(reply);
   const foot = text("div", "", "turn-reply-foot");
+  if (reply.sending || reply.said !== null) foot.classList.add("has-status");
   const words = reply.said ?? (reply.sending ? "Sending…" : can ? "Enter sends · Shift+Enter new line" : !inHerdr(session) && jumpLabel(session.terminal) === null ? `No jump: ${jumpReason()}` : `Send is off: ${offReason(reply)}`);
   const status = text("span", words, "turn-reply-status");
   status.setAttribute("role", "status");
@@ -280,6 +295,10 @@ function replyFoot(reply: Reply): HTMLElement {
   const button = (words: string, primary: boolean, hover: string, why: string | null, click: () => void) => {
     const node = keyed(pressable(text("button", words, primary ? "btn small primary" : "btn small"), null), `turn-reply-${words} ${id}`);
     availability(node, hover, reply.sending ? "Sending the reply…" : why);
+    // Safari blurs the field without focusing a pressed button. Keep the empty box's controls visible until click.
+    node.addEventListener("mousedown", (event) => {
+      if (event.button === 0 && !replies.get(id)?.field.value) event.preventDefault();
+    });
     node.addEventListener("click", () => {
       if (!isUnavailable(node)) click();
     });
