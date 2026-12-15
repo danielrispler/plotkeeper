@@ -57,6 +57,13 @@ export const mapSheetExplained = (on: boolean): Fixture =>
       const want = [...new Set(rows.map((row) => row.querySelector(".sheet-link-kind")?.textContent))].map((kind) => first((row) => row.querySelector(".sheet-link-kind")?.textContent === kind) + "=" + kind);
       want.push(first((row) => row.classList.contains("unratified")) + "=Not yet ratified");
       if (notes.sort().join("|") !== want.sort().join("|")) log("snap:fail the links' lines: " + notes.join("|") + " want " + want.join("|"));
+      const pending = rows.find((row) => row.classList.contains("unratified"));
+      const link = pending.querySelector("details");
+      const linesVisible = () => [...sheet.querySelectorAll(".sheet-link .explain-link")].every((note) => note.checkVisibility() && note.parentElement.matches(".sheet-link"));
+      if (link.open || !linesVisible()) log("snap:fail explanations are not shown under the closed lines");
+      link.querySelector("summary").click();
+      await wait(300);
+      if (!link.open || !linesVisible()) log("snap:fail explanations are not shown under the open line");
       log("explained ok");`, {
     map_state: mapState({ source: pairFile, ratify: [{ pr: 334, kind: "link", id: "understanding-shell" }, { pr: 334, kind: "link", id: "shell-daemon" }] }),
     ...(on ? {} : { settings_files: { settings: '{ "explanations": false }', keymap: null } }),

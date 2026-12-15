@@ -235,6 +235,56 @@ test("a past commit's sheet has no card", () => {
   assert.equal(cardOf(view({ fogged: false, scrub: { commit: "abc" } })).count, 0);
 });
 
+test("a part's link opens for its reason or decision, and keeps its own open state across draws", async () => {
+  explanations(false);
+  const v = view({ fogged: false });
+  const reason = "The Shell passes every queued write to the Store before it reports success.";
+  v.doc.links.push(
+    { id: "reads", from: "store", to: "shell", kind: "file" },
+    { id: "writes", from: "shell", to: "store", kind: "file", reason },
+    { id: "starts", from: "store", to: "shell", kind: "spawn" },
+  );
+  v.state.ratify.push({ pr: 1170, kind: "link", id: "starts" });
+  const draw = (on = v) => classed(cardOf(on).sheet, "sheet-link");
+  const rows = draw();
+  assert.deepEqual(rows.map((row) => kids(row)[0].tag), ["div", "details", "details"]);
+  const [plain, why, pending] = rows.map((row) => kids(row)[0]);
+  assert.equal(plain.textContent, "→shellfile");
+  assert.deepEqual([why.open, pending.open], [false, false]);
+  assert.equal(kids(why)[0].tag, "summary");
+  assert.equal(kids(why)[0].textContent, "←shellfile");
+  assert.equal(classed(why, "sheet-link-reason")[0].text, reason);
+  assert.equal(classed(kids(pending)[0], "ratify-mark")[0].textContent, "Not yet ratified");
+  assert.deepEqual(buttons(kids(pending)[0]), []);
+  assert.deepEqual(buttons(pending), ["Accept", "Overturn"]);
+  why.open = true;
+  why.listeners.toggle();
+  const [, redrawn, stillClosed] = draw().map((row) => kids(row)[0]);
+  assert.deepEqual([redrawn.open, stillClosed.open], [true, false]);
+  assert.equal(kids(draw({ ...v, project: "/w/another" })[1])[0].open, false);
+  redrawn.open = false;
+  redrawn.listeners.toggle();
+  assert.equal(kids(draw()[1])[0].open, false);
+
+  const calls = [];
+  tauri(calls);
+  try {
+    for (const choice of ["Accept", "Overturn"]) {
+      const decision = kids(draw()[2])[0];
+      decision.open = true;
+      decision.listeners.toggle();
+      all(decision).find((node) => node.tag === "button" && node.text === choice).listeners.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    assert.deepEqual(calls.filter(([command]) => command === "ratify_set").map(([, args]) => [args.pr, args.kind, args.id, args.state]), [
+      [1170, "link", "starts", "accepted"],
+      [1170, "link", "starts", "overturned"],
+    ]);
+  } finally {
+    tauri([]);
+  }
+});
+
 // The zone's sheet (spec #834, ticket #842; spec #1029, ticket #1032): the part sheet's twin. Under its name and caption the purpose whole and
 // muted, then four folds with a value each: Parts, Laws, Talks to and Inside; no card, status row, tier or History fold. Engine holds Core and
 // Store; Shell is a part outside, Cloud an actor.

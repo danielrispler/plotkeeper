@@ -209,6 +209,7 @@ export const fixtures = {
   mapCaughtUpStill: () => mapCaughtUp("reduce"),
   mapCatchUpOlder: (): Fixture => ({ ...mapCatchUpOlder(), contrast: true }),
   mapTalksTo,
+  mapTalksToStill: () => mapTalksTo("reduce"),
   mapRuledOut,
   mapZones,
   mapZoneMarks,

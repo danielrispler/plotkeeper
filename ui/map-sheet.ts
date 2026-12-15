@@ -14,7 +14,7 @@
 // The sheet's left edge resizes it (#445), and a click on the empty map closes it and its drawer (`map.ts`'s `pan`).
 
 import { logStop } from "./stop-rules.js";
-import { age, closeButton, cut, element, failure, hint, invoke, pageStore, pressable, prose, statusLine, text } from "./dom.js";
+import { age, closeButton, cut, element, failure, hint, invoke, keyed, pageStore, pressable, prose, statusLine, text, unseenWords } from "./dom.js";
 import { currentMap, lawMark, nameIn, onDraw, onPlateClick, onZoneClick, openZone, openZones, reloadMap, registerLayer, sheetLawRow, showsNow, syncSide, type MapView } from "./map.js";
 import { zoneSheetCard } from "./map-zone-sheet.js";
 import { editable, partEditActions } from "./map-edits.js";
@@ -29,7 +29,7 @@ import { studio } from "./state.js";
 import type { Session } from "./types.js";
 import { enterRefresher, refresherNode, staleWhy } from "./map-stale.js";
 import { changesLine, fogActions, fogChanges, olderLine } from "./map-catch-up.js";
-import { type Fold, fold, partDetails, partFolds } from "./map-sheet-folds.js";
+import { type Fold, fold, openAsKept, partDetails, partFolds } from "./map-sheet-folds.js";
 import { fillRuled } from "./map-ruled-out.js";
 import { pathLink } from "./editor-link.js";
 import { ciDrawer, ciWord, effectiveTier, type FoldKey, foldOrder, fogSource, type PanelContent, type Part, own, proofDrawer, type Sheet, sheetCi, sheetGlances, sheetOf, talksTo, type Tier, type Zone } from "./map-model.js";
@@ -44,6 +44,8 @@ let openedZone: { project: string; zone: string } | null = null;
 // The sentences opened on that zone's sheet (spec #1029, ticket #1033), by key, kept across its draws (the server's `map-landed` draws it
 // at every stage of a write); another zone's sheet, or none, starts them closed.
 let openSentences: { project: string; zone: string; keys: Set<string> } | null = null;
+// Part links remember their open state for the page's life, including across map reloads.
+const openLinks = new Set<string>();
 // The parts whose part catch-up the sheet offered, told once per window.
 const offered = new Set<string>();
 // The part as the live map last had it, so the sheet of a part a past commit no longer has still draws.
@@ -439,7 +441,7 @@ function lawsBody(view: MapView, part: string, sheet: Sheet, unratified: Unratif
   return rows.length ? [listOf("sheet-laws", rows)] : [statusLine("empty", "No laws on this part")];
 }
 
-// "Talks to" (spec #473): every link at either end, its arrow, other end, kind and reason; an unratified one carries its accept and overturn.
+// "Talks to" (specs #473 and #1151): every link at either end, with its reason and decision actions in a native disclosure.
 function talksRows(view: MapView, part: string, unratified: Unratified, explain: boolean): HTMLElement[] {
   const ratified = () => void reloadMap().catch(failure("map_state"));
   const nameOf = (id: string) => nameIn(view, id);
@@ -448,18 +450,33 @@ function talksRows(view: MapView, part: string, unratified: Unratified, explain:
   const rows = talks.map((talk) => {
     const row = text("li", "", "sheet-link");
     row.dataset.link = talk.link;
+    const item = pending.get(talk.link);
+    const line = text(talk.reason || item ? "summary" : "div", "", "sheet-link-line");
     const arrow = text("span", talk.out ? "→" : "←", "sheet-link-dir");
     arrow.setAttribute("role", "img");
     arrow.setAttribute("aria-label", talk.out ? "to" : "from");
-    row.append(arrow, text("span", talk.other, "sheet-link-text"));
+    line.append(arrow, cut(text("span", talk.other, "sheet-link-text")));
     // The kind is a code token: never machine-translated.
-    if (talk.kind) row.append(Object.assign(text("span", talk.kind, "sheet-link-kind"), { translate: false }));
-    if (talk.reason) row.append(text("span", talk.reason, "sheet-link-reason"));
-    const item = pending.get(talk.link);
+    if (talk.kind) line.append(Object.assign(text("span", talk.kind, "sheet-link-kind"), { translate: false }));
+    if (!talk.reason && !item) {
+      row.append(line);
+      return row;
+    }
+    const key = JSON.stringify([view.project, part, talk.link]);
+    const disclosure = text("details", "", "sheet-link-disclosure");
+    const body = text("div", "", "sheet-link-body");
+    if (talk.reason) body.append(text("p", talk.reason, "sheet-link-reason"));
     if (item) {
       row.classList.add("unratified");
-      row.append(text("span", statusWords["not-yet"], "ratify-mark"), ratifyActions(view.project, item, ratified));
+      const mark = text("span", "Not yet", "ratify-mark");
+      mark.append(unseenWords(" ratified"));
+      line.append(mark);
+      body.append(ratifyActions(view.project, item, ratified));
     }
+    hint(keyed(line, `sheet-link-${key}`), talk.reason ? "Read why this link exists" : "Review this map change");
+    disclosure.append(line, body);
+    openAsKept(disclosure, openLinks.has(key), (isOpen) => (isOpen ? openLinks.add(key) : openLinks.delete(key)));
+    row.append(disclosure);
     return row;
   });
   return explainedLinks(rows, talks.map((talk) => ({ kind: talk.kind, unratified: pending.has(talk.link) })), explain);

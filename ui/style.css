@@ -11,7 +11,7 @@ code:empty { display: none; }
 [hidden] { display: none !important; }
 /* Words for assistive tech alone (#456): kept in the page, drawn nowhere. */
 .visually-hidden { position: absolute; width: var(--hair); height: var(--hair); margin: calc(-1 * var(--hair)); padding: 0; border: 0;
-                   clip-path: inset(50%); white-space: nowrap; }
+                   clip-path: inset(50%); overflow: hidden; white-space: nowrap; }
 /* "Skip to the map" (#461): off screen until the keyboard reaches it, then over the top bar's start; it moves focus into the map. */
 .skip-link { position: fixed; top: var(--sp-2); left: var(--sp-4); z-index: var(--z-skip); padding: var(--sp-2) var(--sp-5); border-radius: var(--radius);
              background: var(--raised); color: var(--fg); box-shadow: var(--shadow); text-decoration: none; translate: 0 calc(-100% - var(--bar)); }
@@ -1451,7 +1451,7 @@ body.narrow .map-scan-card { max-block-size: none; padding-inline: var(--sp-6); 
    buttons at the sheet's own gap. */
 .explain { margin: calc(-1 * var(--sp-2)) 0 0; font-size: var(--size-xs); line-height: 1.45; color: var(--muted); text-wrap: pretty; }
 .explain.explain-choice { margin: 0; }
-.sheet-link > .explain-link { margin: 0; }
+.sheet-link > .explain-link { margin: 0; padding-inline-start: calc(var(--glyph) + var(--sp-3)); overflow-wrap: anywhere; }
 /* In the brief (#524): a step's line sits between its title and its body; "not yet ratified"'s spans its item's row. */
 .brief-txt > .explain { margin: calc(-1 * var(--sp-2)) 0 var(--sp-3); }
 .brief-also-title + .explain { margin: var(--sp-1) 0 0; }
@@ -1488,14 +1488,14 @@ body.narrow .map-scan-card { max-block-size: none; padding-inline: var(--sp-6); 
 /* Let the native disclosure own visibility on browsers that cannot interpolate its content size. */
 @supports selector(::details-content) and (interpolate-size: allow-keywords) and (transition-behavior: allow-discrete) {
   @media (prefers-reduced-motion: no-preference) {
-    .sheet-fold::details-content {
+    :is(.sheet-fold, .sheet-link-disclosure)::details-content {
       contain: layout;
       block-size: auto;
       interpolate-size: allow-keywords;
       overflow: clip;
       transition: block-size var(--glass-in) var(--glass-ease), content-visibility var(--glass-in) allow-discrete;
     }
-    .sheet-fold:not([open])::details-content { block-size: 0; }
+    :is(.sheet-fold, .sheet-link-disclosure):not([open])::details-content { block-size: 0; }
   }
 }
 .sheet-holds { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-4); }
@@ -1513,14 +1513,24 @@ body.narrow .map-scan-card { max-block-size: none; padding-inline: var(--sp-6); 
 .sheet-law-backing { grid-column: 2; font-size: var(--size-xs); color: var(--faint); }
 .sheet-law-actions { grid-column: 2; }
 .sheet-law.unratified { grid-template-columns: auto 1fr; }
-/* "Talks to" (spec #473): the arrow in the first column, the other end, its kind, its reason and any ratify controls under one another in the second. */
-.sheet-links { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--sp-4); }
-.sheet-link { display: grid; grid-template-columns: auto 1fr; column-gap: var(--sp-3); row-gap: var(--sp-1); align-items: baseline; font-size: var(--size-small); line-height: 1.45; }
-.sheet-link > :not(.sheet-link-dir) { grid-column: 2; }
+/* A part's Talks to link is one line. The name is the only piece that can truncate. */
+.sheet-links { margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-1); }
+.sheet-link { font-size: var(--size-small); line-height: 1.45; }
+.sheet-link-line { display: flex; align-items: center; gap: var(--sp-3); min-block-size: var(--control); white-space: nowrap; border-radius: var(--radius-small); }
+.sheet-link-line::before { content: ""; flex: none; inline-size: var(--glyph); }
+summary.sheet-link-line { list-style: none; cursor: pointer; }
+.sheet-link-line::-webkit-details-marker { display: none; }
+summary.sheet-link-line::before { content: "›" / ""; color: var(--faint); transition: rotate var(--motion); }
+summary.sheet-link-line:dir(rtl)::before { scale: -1 1; }
+.sheet-link-disclosure[open] > .sheet-link-line::before { rotate: 90deg; }
+summary.sheet-link-line:is(:hover, :focus-visible) { background: var(--hover); }
+@media (prefers-reduced-motion: reduce) { summary.sheet-link-line::before { transition: none; } }
 .sheet-link-dir { color: var(--muted); }
-.sheet-link-text { min-width: 0; overflow-wrap: anywhere; }
+.sheet-link-text { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; }
+.sheet-link-line > :not(.sheet-link-text) { flex: none; }
 .sheet-link-kind { font-size: var(--size-xs); color: var(--faint); }
-.sheet-link-reason { color: var(--muted); text-wrap: pretty; overflow-wrap: anywhere; }
+.sheet-link-body { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-2); padding: var(--sp-1) 0 var(--sp-3) calc(var(--glyph) + var(--sp-3)); }
+.sheet-link-reason { margin: 0; color: var(--muted); text-wrap: pretty; overflow-wrap: anywhere; }
 /* The zone's sheet (spec #834, ticket #842; spec #1029): Parts' rows, its laws grouped by where each is on, and its sentences. */
 .sheet-zone-parts { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--sp-1); }
 .sheet-zone-part > .btn { inline-size: 100%; display: grid; grid-template-columns: 1fr auto; column-gap: var(--sp-4); row-gap: var(--sp-1); align-items: baseline; padding: var(--sp-2); text-align: start; font-size: var(--size-small); line-height: 1.45; }

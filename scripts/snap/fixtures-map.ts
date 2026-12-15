@@ -193,12 +193,18 @@ export const mapBriefPairLight = (): Fixture => {
   return { ...base, map_state: { ...(base.map_state as MapState), source: pairFile }, snapDone: "pair light ok" };
 };
 /**
- * "Talks to" on Shell's sheet (spec #473): every link at either end, with its arrow, other end, kind and reason, and no other list of
- * links; the unratified run-time link carries Accept and Overturn on its row. On the map the Shell and Understanding pair is one line at rest,
- * and with the sheet open each of Shell's links is drawn exactly beside the dimmed rest (spec #834).
+ * Talks to on Shell's sheet: seven one-line links, including a long name, a plain import and a pending link. The pending link
+ * slides open by pointer and stays open on redraw. A spawn link opens by keyboard. The map's exact and paired lines still draw.
  */
-export const mapTalksTo = (): Fixture =>
-  mapOpened(`
+export const mapTalksTo = (motion: "full" | "reduce" = "full"): Fixture => {
+  const longName = "Understanding summaries, briefs, turn history and background writing";
+  const reason = "Understanding answers the Shell's summary requests. It reads the saved turn, prepares the summary, and returns the whole result to the session panel.";
+  const file = JSON.parse(pairFile);
+  file.parts.find((p: { id: string }) => p.id === "understanding").name = longName;
+  file.links.find((link: { id: string }) => link.id === "understanding-shell").reason = reason;
+  const state = mapState({ source: JSON.stringify(file), ratify: [{ pr: 334, kind: "link", id: "understanding-shell" }] });
+  return {
+    ...mapOpened(`
       document.querySelector("#map .plate[data-id=shell]").click();
       await wait(300);
       const sheet = document.getElementById("map-sheet");
@@ -213,18 +219,51 @@ export const mapTalksTo = (): Fixture =>
       if (talks.open) log("snap:fail Talks to is open before its summary is pressed");
       if (talks.querySelector(".sheet-fold-value")?.textContent !== "7 links") log("snap:fail Talks to's value: " + talks.querySelector(".sheet-fold-value")?.textContent);
       if (sheet.querySelector(".sheet-chips, .sheet-chip")) log("snap:fail the sheet still has chips");
+      const width = sheet.clientWidth;
       talks.querySelector("summary").click();
-      await wait(300);
+      await wait(400);
       if (!talks.open) log("snap:fail the summary did not open Talks to");
       const row = (id) => rows.find((r) => r.dataset.link === id);
       const back = row("understanding-shell"), out = row("shell-understanding"), spawn = row("shell-daemon");
+      const lineOf = (row) => row.querySelector(".sheet-link-line");
+      if (sheet.querySelector(".sheet-link details[open]")) log("snap:fail a link starts open");
+      const lineHeight = lineOf(out).getBoundingClientRect().height;
+      if (rows.some((r) => Math.abs(r.getBoundingClientRect().height - lineHeight) > 1 || getComputedStyle(lineOf(r)).whiteSpace !== "nowrap")) log("snap:fail the links are not seven single lines");
+      if (sheet.clientWidth !== width || sheet.scrollWidth > width + 1) log("snap:fail a link widens the sheet");
       if (back.querySelector(".sheet-link-dir").getAttribute("aria-label") !== "from" || out.querySelector(".sheet-link-dir").getAttribute("aria-label") !== "to") log("snap:fail the arrows' directions");
-      if (back.querySelector(".sheet-link-text").textContent !== "Understanding" || back.querySelector(".sheet-link-kind").textContent !== "http") log("snap:fail the run-time row: " + back.textContent);
-      if (!back.querySelector(".sheet-link-reason")?.textContent.includes("summary requests")) log("snap:fail the run-time row lacks its reason");
-      if (out.querySelector(".sheet-link-kind").textContent !== "import" || out.querySelector(".sheet-link-reason")) log("snap:fail the import row: " + out.textContent);
-      if (!spawn.textContent.includes("spawn") || !spawn.textContent.includes("starts the daemon")) log("snap:fail the spawn row: " + spawn.textContent);
-      if (!back.classList.contains("unratified") || !back.querySelector(".ratify-accept") || !back.querySelector(".ratify-overturn")) log("snap:fail the unratified row has no Accept and Overturn");
+      const name = back.querySelector(".sheet-link-text");
+      if (name.textContent !== ${JSON.stringify(longName)} || name.scrollWidth <= name.clientWidth || back.querySelector(".sheet-link-kind").textContent !== "http") log("snap:fail the run-time row: " + back.textContent);
+      if (out.querySelector(".sheet-link-kind").textContent !== "import" || out.querySelector("details, button")) log("snap:fail the import is not plain");
+      const mark = lineOf(back).querySelector(".ratify-mark");
+      if (mark?.textContent !== "Not yet ratified" || !mark.checkVisibility()) log("snap:fail the pending mark is not shown while closed");
+      const controls = (row) => [...row.querySelectorAll("button")].filter((b) => b.checkVisibility()).map((b) => b.textContent).join("|");
+      if (controls(back)) log("snap:fail decision controls shown while closed");
       if (sheet.querySelectorAll(".sheet-link.unratified").length !== 1) log("snap:fail a ratified link shows as unratified");
+      const pending = back.querySelector("details");
+      const height = () => pending.getBoundingClientRect().height;
+      const from = height(), heights = [];
+      lineOf(back).scrollIntoView({ block: "nearest" });
+      const pressed = __snapClick(lineOf(back));
+      // Chrome does not report ::details-content transitions through getAnimations.
+      for (const end = performance.now() + 500; performance.now() < end; await new Promise(requestAnimationFrame)) heights.push(height());
+      await pressed;
+      const to = height();
+      const animated = ${motion === "full"} && CSS.supports("selector(::details-content)") && CSS.supports("interpolate-size: allow-keywords") && CSS.supports("transition-behavior: allow-discrete");
+      if (!pending.open || to <= from || heights.some((at) => at > from + 1 && at < to - 1) !== animated) log("snap:fail the pending link's opening: " + JSON.stringify({ from, to, heights }));
+      const why = back.querySelector(".sheet-link-reason");
+      if (!why.checkVisibility() || why.textContent !== ${JSON.stringify(reason)} || why.scrollHeight > why.clientHeight + 1) log("snap:fail the whole reason is not visible");
+      if (controls(back) !== "Accept|Overturn") log("snap:fail the open line lacks its decision controls");
+      const spawnDetails = spawn.querySelector("details");
+      lineOf(spawn).focus();
+      await __snapKey("Enter");
+      await wait(400);
+      if (!spawnDetails.open || !pending.open || !spawn.querySelector(".sheet-link-reason")?.textContent.includes("starts the daemon")) log("snap:fail Enter did not open just the spawn link");
+      await __snapKey("Space");
+      await wait(400);
+      if (spawnDetails.open) log("snap:fail Space did not close the spawn link");
+      __snapEmit("map-landed", "/w/plotkeeper");
+      await wait(300);
+      if (pending.isConnected || !sheet.querySelector('.sheet-link[data-link="understanding-shell"] details')?.open || sheet.querySelectorAll(".sheet-link details[open]").length !== 1) log("snap:fail the open link was not kept across a map reload");
       const lines = [...document.querySelectorAll("#map .map-links line.link:not(.focus)")];
       if (lines.length !== 10) log("snap:fail one line per pair: " + lines.length);
       // Shell's sheet is open, so it is selected (spec #834): its 7 links drawn exactly, each alone, and the lines at rest dim.
@@ -233,9 +272,17 @@ export const mapTalksTo = (): Fixture =>
       if (!pair || pair !== document.querySelector('#map .map-links [data-link~="shell-understanding"]')) log("snap:fail the pair is not one line");
       if (!document.querySelector("#map .map-links .link-mark.trust")) log("snap:fail the law on the pair's run-time link has no mark");
       log("talks to ok");`, {
-    map_state: mapState({ source: pairFile, ratify: [{ pr: 334, kind: "link", id: "understanding-shell" }] }),
-    snapDone: "talks to ok",
-  });
+      // An identical map reply skips the redraw, so the landed push brings a change away from Shell.
+      map_state: { __by: "fetch", values: { true: state, false: { ...state, stale: { core: 1 } } } },
+      settings_files: { settings: '{ "explanations": false }', keymap: null },
+      snapDone: "talks to ok",
+    }),
+    realKeys: true,
+    realPointer: true,
+    realTime: true,
+    motion,
+  };
+};
 /**
  * The part sheet's Ruled out fold (spec #1134, ticket #1139) on Shell's sheet: closed at first with its count (the dismissed note is not
  * counted); open, a You picked row and an Agent said row; the picked row opens to Daniel's pick, the agent's reason, Open turn (its session
