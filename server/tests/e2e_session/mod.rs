@@ -1,0 +1,193 @@
+//! What the end-to-end tests of a real agent share (`e2e_claude.rs`, `e2e_codex.rs`): the stand-in model API served
+//! from the test, the agent's run, and the core's reading of what its hooks recorded.
+
+use std::{
+    path::{Path, PathBuf},
+    process::{Command, ExitStatus, Stdio},
+    sync::{Arc, Mutex},
+    thread,
+    time::{Duration, Instant},
+};
+use studio_core::{Session, paths};
+use studio_server::{App, Follower, Sink};
+use studio_understanding::{CardStore, Effects, FakeWriter, RiskNotes};
+
+/// The first file called `name` in a folder of `PATH`.
+pub(crate) fn on_path(name: &str) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path)
+        .map(|dir| dir.join(name))
+        .find(|candidate| candidate.is_file())
+}
+
+/// `events`, each with its name, as the body of a streamed answer.
+pub(crate) fn sse(events: &[(&str, serde_json::Value)]) -> String {
+    events
+        .iter()
+        .map(|(name, data)| format!("event: {name}\ndata: {data}\n\n"))
+        .collect()
+}
+
+/// A stand-in model API on a free port of 127.0.0.1: its address, and the lines of the requests it has seen. `answer`
+/// gets a request's path and body and gives the content type and body to send, or nothing for a 404.
+pub(crate) fn stand_in(
+    answer: impl Fn(&str, &str) -> Option<(&'static str, String)> + Send + 'static,
+) -> (String, Arc<Mutex<Vec<String>>>) {
+    let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+    let address = format!("http://{}", server.server_addr().to_ip().unwrap());
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let log = seen.clone();
+    thread::spawn(move || {
+        for mut request in server.incoming_requests() {
+            let mut body = String::new();
+            std::io::Read::read_to_string(request.as_reader(), &mut body).ok();
+            let url = request.url().to_owned();
+            // The tail of a request holds the tool result, which says why a write failed.
+            let tail: String = body
+                .chars()
+                .rev()
+                .take(500)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect();
+            log.lock()
+                .unwrap()
+                .push(format!("{} {url} ...{tail}", request.method()));
+            let response = match answer(&url, &body) {
+                Some((kind, text)) => tiny_http::Response::from_string(text).with_header(
+                    format!("Content-Type: {kind}")
+                        .parse::<tiny_http::Header>()
+                        .unwrap(),
+                ),
+                None => tiny_http::Response::from_string("").with_status_code(404),
+            };
+            request.respond(response).ok();
+        }
+    });
+    (address, seen)
+}
+
+/// Runs `agent` to its end: its process id, its exit and what it said, for a failure message. One that runs past two
+/// minutes is killed, with what it started: on Windows npm's `codex.cmd` is a `cmd.exe` around the agent, which would
+/// keep the output open.
+pub(crate) fn run_agent(agent: &mut Command) -> (u32, ExitStatus, String) {
+    let mut child = agent
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let pid = child.id();
+    let until = Instant::now() + Duration::from_secs(120);
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if Instant::now() > until {
+            if cfg!(windows) {
+                Command::new("taskkill")
+                    .args(["/PID", &pid.to_string(), "/T", "/F"])
+                    .status()
+                    .ok();
+            } else {
+                child.kill().ok();
+            }
+        }
+        thread::sleep(Duration::from_millis(100));
+    };
+    let output = child.wait_with_output().unwrap();
+    let said = format!(
+        "{status}: {}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    (pid, status, said)
+}
+
+/// `path` without the `\\?\` prefix a canonical path has on Windows, as an agent and a shell take it.
+pub(crate) fn without_verbatim_prefix(path: &Path) -> PathBuf {
+    path.display()
+        .to_string()
+        .trim_start_matches(r"\\?\")
+        .into()
+}
+
+/// The lines of the event log at `log`, once it holds one of each of `events`, or after 30 seconds as it is then.
+pub(crate) fn recorded(log: &Path, events: &[&str]) -> Vec<serde_json::Value> {
+    let until = Instant::now() + Duration::from_secs(30);
+    loop {
+        let lines: Vec<serde_json::Value> = studio_hook::day_lines(log)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|line| serde_json::from_str(line).ok())
+            .collect();
+        let named = |name: &str| lines.iter().any(|l| l["hook_event_name"] == name);
+        if events.iter().all(|name| named(name)) || Instant::now() > until {
+            return lines;
+        }
+        thread::sleep(Duration::from_millis(200));
+    }
+}
+
+struct NoEffects;
+
+impl Effects for NoEffects {
+    fn list(&self) {}
+    fn name(&self, _: &str, _: &str) {}
+    fn log(&self, _: String) {}
+}
+
+struct NoSink;
+
+impl Sink for NoSink {
+    fn emit(&self, _: &str, _: serde_json::Value) {}
+    fn focused(&self) -> bool {
+        false
+    }
+    fn replayed(&self) {}
+}
+
+/// The core's reading of `log`, once the shell has diffed the turn's trees: its sessions.
+fn read_core(log: &Path) -> Arc<App> {
+    let cards = Arc::new(Mutex::new(CardStore::open_beside(log).unwrap()));
+    let notes = Arc::new(Mutex::new(RiskNotes::open_beside(log).unwrap()));
+    let app = App::open_with(log, cards, notes, Arc::new(FakeWriter), Arc::new(NoEffects)).unwrap();
+    app.events.set(Arc::new(NoSink));
+    let app = Arc::new(app);
+    let mut follower = Follower::start_at(&app, log, studio_workbench::clock::now_ms());
+    let until = Instant::now() + Duration::from_secs(30);
+    loop {
+        follower.pass();
+        let diffed = app
+            .core()
+            .sessions()
+            .first()
+            .is_some_and(|s| s.turns.first().is_some_and(|t| t.files.is_some()));
+        if diffed || Instant::now() > until {
+            return app;
+        }
+        thread::sleep(Duration::from_millis(250));
+    }
+}
+
+/// The one session the core reads in `log`, once it is checked to be in the project `repo` with one turn that changed
+/// `file` alone.
+pub(crate) fn one_turn(log: &Path, repo: &Path, file: &str) -> Session {
+    let app = read_core(log);
+    let sessions: Vec<_> = app.core().sessions().into_iter().cloned().collect();
+    assert_eq!(sessions.len(), 1, "{sessions:?}");
+    let session = sessions.into_iter().next().unwrap();
+    let repo = paths::read(&repo.display().to_string(), false).into_owned();
+    assert!(paths::same(&session.project, &repo), "{session:?}");
+    assert_eq!(session.turns.len(), 1, "{session:?}");
+    let recorded = recorded(log, &[]);
+    let files = session.turns[0].files.as_ref();
+    let files = files.unwrap_or_else(|| panic!("no files: {session:?}\n{recorded:?}"));
+    let changed: Vec<_> = files
+        .files
+        .iter()
+        .map(|f| (paths::same(&f.root, &repo), f.path.as_str()))
+        .collect();
+    assert_eq!(changed, [(true, file)], "{repo}: {recorded:?}");
+    session
+}

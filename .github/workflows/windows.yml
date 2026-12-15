@@ -38,10 +38,12 @@ jobs:
             arch: arm64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
-    # The end-to-end test runs a real Claude Code session when this is set (`server/tests/e2e_claude.rs`), and fails if
-    # `claude.exe` is not on the PATH.
+    # The end-to-end tests run a real Claude Code and a real Codex session when these are set (`server/tests/e2e_claude.rs`,
+    # `server/tests/e2e_codex.rs`), and fail if `claude.exe` or `codex.cmd` is not on the PATH.
     env:
       PLOTKEEPER_E2E_CLAUDE: "1"
+      PLOTKEEPER_E2E_CODEX: "1"
+      NEXTEST_NO_FAIL_FAST: "true"
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -70,6 +72,12 @@ jobs:
           & ([scriptblock]::Create((irm https://claude.ai/install.ps1))) 2.1.337
           Add-Content -Path $env:GITHUB_PATH -Value "$env:USERPROFILE\.local\bin"
           & "$env:USERPROFILE\.local\bin\claude.exe" --version
+      # Codex from npm, at the version its end-to-end test last passed with (`docs/studio/development.md` says how to bump it).
+      - name: Install Codex
+        shell: pwsh
+        run: |
+          npm install --global @openai/codex@0.177.4
+          codex --version
       # The page first, which the server embeds; then the Rust tests and the wire samples' type-check. No check slot: the
       # runner runs one check.
       - run: npm run build && npm run check:rust
