@@ -170,6 +170,10 @@ export const mapSheetHere = (older: boolean): Fixture => {
       await plate("hook");
       if (here().querySelector("p.empty")?.textContent !== "No turn of this session changed this part in the last 7 days" || rows().length) log("snap:fail Hook's empty section: " + here().textContent);
       await plate("core");
+      const details = document.getElementById("session-details");
+      const targetRow = () => document.querySelector('#session-panel .since-turn[data-turn="${second - 1}"]');
+      if (targetRow()?.checkVisibility() || details.getAttribute("aria-expanded") !== "false") log("snap:fail the target turn already shows");
+      here().open = true;
       here().querySelectorAll(".sheet-here-turn")[1].click();
       await wait(100);
       const panelSlot = document.getElementById("session-panel");
@@ -177,8 +181,8 @@ export const mapSheetHere = (older: boolean): Fixture => {
       if (!target?.classList.contains("flash") || panelSlot.querySelectorAll(".since-turn.flash").length !== 1) log("snap:fail turn ${second} did not flash, alone");
       if (target?.querySelector(".since-line")?.getAttribute("aria-expanded") !== "true") log("snap:fail turn ${second} did not open");
       if (document.activeElement !== target?.querySelector(".since-line")) log("snap:fail the focus did not move to turn ${second}");
-      // The section open and in view for the screenshot.
-      here().open = true;
+      if (!target?.checkVisibility() || details.getAttribute("aria-expanded") !== "false") log("snap:fail the map press did not reveal just the requested turn");
+      // The section in view for the screenshot.
       await wait(50);
       here().scrollIntoView({ block: "start" });
       log("panel ok");`, {
@@ -243,6 +247,7 @@ export const mapTurnLight = (): Fixture => {
       const hover = async (node, on = true) => { node.dispatchEvent(new PointerEvent(on ? "pointerenter" : "pointerleave")); await wait(30); };
       await press(row("s1"));
       if (!panelOpen()) return log("snap:fail #311's story did not open");
+      document.getElementById("session-details").click();
       // Its four turns, newest first: the last five of a session never looked at show as Recent.
       if (turns().length !== 4) return log("snap:fail #311's panel has " + turns().length + " rows, not 4");
       const camera = world();
@@ -1414,7 +1419,7 @@ export const mapPanelLine2 = (): Fixture => {
   ];
   return mapPanel(`
       const line = () => {
-        const items = [...document.querySelectorAll("#headline .line-2 > *")];
+        const items = [...document.querySelectorAll("#session-meta > *")];
         const stray = items.filter((node) => node.getClientRects().length && !node.textContent.trim()).map((node) => node.id);
         if (stray.length) log("snap:fail line 2 shows empty " + stray.join());
         return items.filter((node) => node.getClientRects().length).map((node) => node.textContent).join(" · ");
@@ -1423,6 +1428,10 @@ export const mapPanelLine2 = (): Fixture => {
       for (const [key, words] of Object.entries(want)) {
         await press(row(key));
         if (!panelOpen()) return log("snap:fail " + key + "'s press did not open its story");
+        if (key === "s1") {
+          if (line() !== "auto mode") log("snap:fail a closed header reads " + line());
+          document.getElementById("session-details").click();
+        }
         if (line() !== words) log("snap:fail " + key + "'s line 2 reads " + JSON.stringify(line()) + ", not " + JSON.stringify(words));
         const hover = document.getElementById(document.getElementById("headline").getAttribute("data-hint"))?.textContent ?? "";
         if (key === "s4" && !hover.startsWith("Implementing · est. up to 12m left · Session ")) log("snap:fail the header's hover reads " + JSON.stringify(hover));
@@ -1707,7 +1716,9 @@ export const panelYourTurn = (): Fixture =>
       if (!showOnMap) log("snap:fail no Show on map");
       else if (getComputedStyle(showOnMap).color !== getComputedStyle(document.getElementById("panel-close")).color) log("snap:fail Show on map is brighter than other resting controls");
       if (texts(".since-lead").join() !== "Since you looked · 4") log("snap:fail the timeline's label: " + texts(".since-lead"));
-      if (texts(".since-turns:not(.earlier) .since-n").join() !== "9,8,5,4") log("snap:fail the rows: " + texts(".since-n"));
+      const surface = getComputedStyle(panelNode.querySelector(".turn-card")).backgroundColor;
+      if (surface === "rgba(0, 0, 0, 0)" || [...panelNode.querySelectorAll(".session-card, .since-turn")].some((block) => getComputedStyle(block).backgroundColor !== surface)) log("snap:fail the turn, session and timeline rows do not have their own lighter surfaces");
+      if (texts(".since-turns:not(.earlier) .since-n").join() !== "9,5") log("snap:fail the rows with Details closed: " + texts(".since-n"));
       const failed = panelNode.querySelector('.since-turn[data-turn="4"] .since-fail');
       if (failed?.textContent !== "✗ 1 failed" || getComputedStyle(failed).fontWeight < 600) log("snap:fail turn 5's failed check: " + failed?.textContent);
       if (texts(".since-earlier").join().trim() !== "▸ 3 earlier turns") log("snap:fail the earlier turns: " + texts(".since-earlier"));
@@ -1738,6 +1749,71 @@ export const panelYourTurn = (): Fixture =>
     ] } },
   });
 
+/** Session Details across a live patch, selection and reload, including real Tab from the header into the turn card. */
+export const panelDetails = (): Fixture => {
+  const session = panelSession({ name: "Session panel", permission_mode: "acceptEdits" });
+  return sessionPanel(session, `
+      const details = document.getElementById("session-details");
+      const issue = () => document.querySelector("#issue a");
+      const rows = () => texts(".since-n").join();
+      const expanded = () => details.getAttribute("aria-expanded");
+      if (location.search === "?session-details-reloaded") {
+        if (expanded() !== "true" || !issue()?.checkVisibility() || rows() !== "9,8,5,4") log("snap:fail session Details was not restored on reload");
+      } else {
+        if (expanded() !== "false" || issue()?.checkVisibility() || rows() !== "9,5") log("snap:fail a fresh session follows the part panel's Details");
+        if (!document.getElementById("mode").checkVisibility() || document.getElementById("mode").textContent !== "accept edits") log("snap:fail the closed header lost its permission mode");
+        const tabsTo = async (node) => {
+          await __snapKey("Tab");
+          if (document.activeElement !== node) log("snap:fail Tab reached " + document.activeElement.outerHTML + " instead of " + node.outerHTML);
+        };
+        document.getElementById("rail-more").focus();
+        await tabsTo(details);
+        await tabsTo(panelNode.querySelector(".turn-reply"));
+        // Read down the blocks, then Tab through the same blocks, allowing each card its own controls.
+        const blocks = [".turn-card", ".session-card", ".since-head", ".since-turns"];
+        const inOrder = blocks.map((selector) => panelNode.querySelector(selector));
+        if (inOrder.some((node, i) => i && (node.getBoundingClientRect().top < inOrder[i - 1].getBoundingClientRect().bottom ||
+            !(inOrder[i - 1].compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)))) log("snap:fail the blocks disagree in visual and document order");
+        const visited = [];
+        for (let i = 0; i < 30; i++) {
+          const block = blocks.find((selector) => document.activeElement.closest(selector));
+          if (!block) break;
+          if (block !== visited.at(-1)) visited.push(block);
+          if (block === ".since-turns") break;
+          await __snapKey("Tab");
+        }
+        if (visited.join() !== blocks.join()) log("snap:fail Tab traversed the blocks in this order: " + visited.join());
+        const story = document.getElementById("story");
+        story.style.maxHeight = "240px";
+        story.scrollTop = 30;
+        details.focus({ preventScroll: true });
+        details.click();
+        if (expanded() !== "true" || rows() !== "9,8,5,4") log("snap:fail opening Details left out turns");
+        if (document.activeElement !== details || story.scrollTop !== 30) log("snap:fail opening Details moved focus or scroll");
+        await tabsTo(issue());
+        await tabsTo(panelNode.querySelector(".turn-reply"));
+        const turn = panelNode.querySelector('.since-turn[data-turn="3"] .since-line');
+        turn.click();
+        details.focus({ preventScroll: true });
+        __snapEmit("selected", { session: ${JSON.stringify({ ...session, last_event_at: session.last_event_at + 1 })}, agent: null });
+        await wait(100);
+        story.scrollTop = 30;
+        details.click();
+        if (expanded() !== "false" || rows() !== "9,5,4" || turn.getAttribute("aria-expanded") !== "true") log("snap:fail closing Details lost an opened turn");
+        if (document.activeElement !== details || story.scrollTop !== 30) log("snap:fail closing Details after the patch moved focus or scroll");
+        const updated = ${JSON.stringify({ ...session, turns: session.turns.map((t, i) => i === 7 ? { ...t, checks: [parserCheck] } : t) })};
+        __snapEmit("selected", { session: updated, agent: null });
+        await wait(100);
+        if (rows() !== "9,8,5,4" || !panelNode.querySelector('.since-turn[data-turn="7"] .since-fail')?.checkVisibility()) log("snap:fail a new failed check stayed under Details");
+        if (document.activeElement !== details || story.scrollTop !== 30) log("snap:fail the failure redraw moved focus or scroll");
+        details.click();
+        await press(row("s3"));
+        if (expanded() !== "true" || !document.getElementById("state").checkVisibility()) log("snap:fail the next session lost Details");
+        location.search = "?session-details-reloaded";
+        return;
+      }`, { realTime: true, realKeys: true, storage: { "map-sheet-details": "true" } });
+};
+
 /** An expanded row (#1023): turn 5's detail, once each: what was asked, its files, the failed check, what came back, its subagent and one Ask. */
 export const panelExpanded = (): Fixture =>
   sessionPanel(panelSession({ turns: panelTurns().map((t) => (t.checks.length ? { ...t, checks: [{ ...parserCheck, worktree: "/w/plotkeeper/.claude/worktrees/issue-1147-a-long-step", foreign: true }] } : t)) }), `
@@ -1750,6 +1826,7 @@ export const panelExpanded = (): Fixture =>
       for (const words of ["You asked Fix the failing parser test", "2 files", "core/lib.rs", "shell/run.rs", "✗ cargo test in /w/plotkeeper/.claude/worktrees/issue-1147-a-long-step failed", "Came back 1 background command", "Fix the parser"]) if (!said.includes(words)) log("snap:fail the detail lacks " + JSON.stringify(words));
       if (detail.querySelectorAll(".ask-about").length !== 1) log("snap:fail the detail has " + detail.querySelectorAll(".ask-about").length + " Asks, not one");
       if ((said.match(/Fix the parser/g) ?? []).length !== 1) log("snap:fail the subagent is named twice");
+      document.getElementById("session-details").click();
       // The row that has a writer's Headline shows it, and its lines without "Agent says".
       const card = panelNode.querySelector('.since-turn[data-turn="3"]');
       if (card.querySelector(".since-h").textContent !== "Drew the card: its purpose, its state and the parts it touched." || card.querySelector(".since-h.made")) log("snap:fail turn 4's line is not its Headline");
@@ -1764,6 +1841,7 @@ export const panelCaughtUp = (): Fixture =>
   sessionPanel(panelSession({ seen_at_selection: 9 }), `
       if (texts(".since-lead").join() !== "Since you looked · 0" || texts(".since-nothing").join() !== "Nothing new since you looked") log("snap:fail the timeline says " + texts(".since-lead") + " " + texts(".since-nothing"));
       if (panelNode.querySelectorAll(".card-part").length !== 3 || panelNode.querySelector(".part-dot.new")) log("snap:fail the part rows with nothing new: " + panelNode.querySelectorAll(".card-part").length);
+      if (texts(".since-n").join() !== "9,5") log("snap:fail the latest and failed turns should show when caught up");
       const toggle = panelNode.querySelector(".since-earlier");
       if (toggle?.textContent.trim() !== "▸ 7 earlier turns") return log("snap:fail the earlier turns: " + toggle?.textContent);
       toggle.click();
@@ -1936,6 +2014,7 @@ export const panelTimeline = (s: Session, check: string, extra: Fixture = {}, be
  */
 export const panelTimelineEnter = (): Fixture =>
   panelTimeline(panelSession({ seen: 3, seen_at_selection: 3 }), `
+      if (document.getElementById("session-details").checkVisibility() || !document.getElementById("state").checkVisibility()) log("snap:fail Timeline mode lost its regular header");
       if (!where().startsWith("Turn 4 of 9 · ") || !where().endsWith(" · ✗ 1 failed")) log("snap:fail the card says " + where());
       if (panelNow().querySelector(".tl-title")?.textContent !== "Drew the card: its purpose, its state and the parts it touched.") log("snap:fail the title: " + panelNow().querySelector(".tl-title")?.textContent);
       if ([...panelNow().querySelectorAll(".tl-body li")].map((li) => li.textContent).join("|") !== "The rows sort by what changed since you looked.|the card stays still on hover.") log("snap:fail the writer's lines: " + [...panelNow().querySelectorAll(".tl-body li")].map((li) => li.textContent).join("|"));

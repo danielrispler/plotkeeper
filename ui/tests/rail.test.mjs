@@ -255,7 +255,11 @@ test("a draw after a turn's summary arrives swaps only that turn's row", async (
   const session = sessionOf({ id: "s2", turns: [ended(1, { id: "u1" }), ended(2, { id: "u2" })] });
   draw(session);
   const rows = () => panel().querySelectorAll(".since-turn");
+  assert.equal(rows().length, 1, "the earlier turn starts folded under Details");
+  showTurn(0); // The part sheet's "This session here" action.
   const [newest, past] = rows();
+  assert.ok(past.querySelector(".since-detail"));
+  assert.equal(document.getElementById("session-details").getAttribute("aria-expanded"), "false");
   const pastButton = past.querySelector("button");
   await settle();
   arrive({ summary: { summary: "x", headline: "Fixed the parser.", lines: [], quiz: null } });
@@ -355,10 +359,21 @@ test("the mode is held while the state changes, and switches once Daniel selects
   const idle = sessionOf({ id: "h1", state: "idle" });
   draw(idle);
   assert.ok(context(), "an idle session opens in Context mode");
-  draw({ ...idle, state: "needs_you" });
+  const header = (id) => document.getElementById(id);
+  assert.equal(header("state").hidden, true, "the ordinary state is under Details");
+  for (const [mode, label] of [["plan", "plan mode"], ["auto", "auto mode"], ["acceptEdits", "accept edits"], ["bypassPermissions", "bypass permissions"], ["default", ""]]) {
+    draw({ ...idle, state: "running", permission_mode: mode });
+    assert.equal(header("mode").textContent, label);
+    assert.ok(!header("mode").hidden, "a reported mode stays in the header");
+  }
+  draw({ ...idle, state: "needs_you", questions: [{ tool_use_id: "q1", agent: null, questions: [], answer: "open", turn: 0 }] });
+  assert.deepEqual(["state", "block"].map((id) => [header(id).hidden, header(id).textContent]), [[false, "Needs you"], [false, "question"]]);
+  draw({ ...idle, state: "running" });
+  assert.ok(header("state").hidden && header("block").hidden, "the block clears on the next draw");
   assert.ok(context(), "a change to Needs you keeps Context mode");
   draw(sessionOf({ id: "h2", state: "your_turn" }));
   draw({ ...idle, state: "needs_you" });
+  assert.ok(header("session-disclosure").hidden && !header("state").hidden, "Decision mode has its full header");
   assert.equal(context(), null, "selected again, the session needs Daniel: Decision mode, with no Context left over");
   draw({ ...idle, state: "running" });
   assert.equal(context(), null, "a change away from Needs you keeps Decision mode");

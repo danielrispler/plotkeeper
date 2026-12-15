@@ -208,7 +208,14 @@ test("the snapshot's base is kept for the panel's life: a redraw with a new turn
   const session = sessionOf();
   await draw(session);
   assert.equal(lead(), "Since you looked · 2");
+  assert.deepEqual(since(), ["4"], "only the latest row shows while Details is closed");
+  const details = byId("session-details");
+  assert.equal(details.getAttribute("aria-expanded"), "false");
+  details.focus();
+  details.click();
+  assert.equal(details.getAttribute("aria-expanded"), "true");
   assert.deepEqual(since(), ["4", "3"]);
+  assert.equal(document.activeElement, details);
   // The read point moves (`see_session`, which leaves `seen_at_selection`) and a new turn comes: the base stays, the new turn is added at the top.
   await draw({ ...session, seen: 5, turns: [...session.turns, turn(5, null)] });
   assert.equal(lead(), "Since you looked · 3");
@@ -216,7 +223,10 @@ test("the snapshot's base is kept for the panel's life: a redraw with a new turn
   // Daniel leaves and comes back: the base is the selection's again.
   await draw(sessionOf({ id: "p2", resume_id: "p2" }));
   const back = { ...session, seen: 5, seen_at_selection: 5, turns: [...session.turns, turn(5, null)] };
+  assert.equal(details.getAttribute("aria-expanded"), "true", "a second session shares Details");
   await draw(back);
+  details.click();
+  assert.equal(details.getAttribute("aria-expanded"), "false");
   assert.equal(lead(), "Since you looked · 0");
   // Daniel marks it unseen, which moves `seen_at_selection` to its last turn: the base moves with it at once, and the read point moving
   // again after leaves it there.
@@ -225,6 +235,36 @@ test("the snapshot's base is kept for the panel's life: a redraw with a new turn
   assert.deepEqual(since(), ["5"]);
   await draw({ ...back, seen: 5, seen_at_selection: 4 });
   assert.equal(lead(), "Since you looked · 1");
+});
+
+test("Details keeps failed and opened groups in view on either side of the read point", async () => {
+  const session = sessionOf({ turns: [turn(1, null), turn(2, null), turn(3, null), turn(4, null), turn(5, null, { wake_up: true }), turn(6, null)] });
+  const visible = () => panel().querySelectorAll(".since-n").map((n) => n.text);
+  const details = byId("session-details");
+  const earlier = () => panel().querySelector(".since-earlier");
+  await draw(session);
+  assert.deepEqual(visible(), ["6"]);
+  const failed = { suite: "cargo test", worktree: "/w/p", foreign: false, status: "failed", retries: 0, runs: [] };
+  const updated = { ...session, turns: session.turns.map((t, i) => [0, 4].includes(i) ? { ...t, checks: [failed] } : t) };
+  await draw(updated);
+  assert.deepEqual(visible(), ["6", "4", "1"], "a wake-up's failure shows its group, a read failure shows too");
+  assert.equal(lead(), "Since you looked · 3");
+  details.click();
+  panel().querySelector('.since-turn[data-turn="2"]').querySelector(".since-line").click();
+  details.click();
+  assert.deepEqual(visible(), ["6", "4", "3", "1"]);
+  const opened = panel().querySelector('.since-turn[data-turn="2"]');
+  assert.ok(opened.querySelector(".since-detail"));
+  earlier().click();
+  assert.deepEqual(visible(), ["6", "4", "3", "2", "1"], "the earlier toggle reveals its own rows");
+  earlier().click();
+  await draw({ ...session, seen_at_selection: 6 });
+  assert.equal(lead(), "Since you looked · 0");
+  assert.deepEqual(visible(), ["6", "3"], "caught up: the latest and the opened turn still show");
+  const collapse = panel().querySelector('.since-turn[data-turn="2"]').querySelector(".since-line");
+  collapse.focus();
+  collapse.click();
+  assert.equal(document.activeElement, earlier(), "closing the last visible detail returns focus to the earlier turns toggle");
 });
 
 test("Needs you's ↑ opens the round, as the dock's row does", async () => {

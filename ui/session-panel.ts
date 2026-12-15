@@ -10,7 +10,7 @@
 
 import { askAnchor, whyAnswer } from "./ask.js";
 import { copyText } from "./copy-button.js";
-import { age, availability, code, cut, failure as failed, glyphOnly, held as heldNode, hint, invoke, isUnavailable, keepOnly, keyed, messageOf, onEnter, pressable, stamp, text } from "./dom.js";
+import { age, availability, code, cut, failure as failed, glyphOnly, held as heldNode, hint, invoke, isUnavailable, keepOnly, keyed, messageOf, onEnter, pressable, stamp, storedDisclosure, text } from "./dom.js";
 import { inHerdr, jump, jumpLabel, jumpReason } from "./jump.js";
 import { shortPaths } from "./paths.js";
 import { cameBack, groupLit, groupsOf, litOf, partAnchor, partRows, rowLine, snapshotOf, type Group, type Lit, type PartAnchor, type PartRows, type PartsOf, type TurnCard } from "./session-panel-model.js";
@@ -53,6 +53,7 @@ export type PanelInput = {
 // `forgetPanel` at a selection, starts afresh.
 type Held = { session: string; base: number; from: number | undefined; purpose: boolean; why: PartAnchor | null; earlier: boolean; rows: Set<number> };
 let held: Held | null = null;
+export const sessionDetails = storedDisclosure("session-panel-details");
 
 /** Daniel selected a session, or none: the next draw takes the snapshot's base from the selection again, with nothing open, and Timeline mode leaves. */
 export function forgetPanel() {
@@ -473,10 +474,12 @@ function filesOf(paths: string[], className: string): HTMLElement {
 function timeline(input: PanelInput, kept: Held, snapshot: ReturnType<typeof snapshotOf>): HTMLElement[] {
   const { session } = input;
   const groups = groupsOf(session.turns, snapshot.shown);
+  const alwaysShown = (group: Group) => kept.rows.has(group.lead) || membersOf(group).some((i) =>
+    i === session.turns.length - 1 || session.turns[i]?.checks.some((check) => check.status === "failed"));
   const head = text("div", "", "since-head");
   head.append(text("h3", snapshot.recent ? "Recent" : `Since you looked · ${groups.length}`, "since-lead"), ...timelineControl(input));
   const nodes: HTMLElement[] = [head];
-  if (groups.length) nodes.push(rowsOf(input, kept, groups, "since-turns"));
+  if (groups.length) nodes.push(rowsOf(input, kept, sessionDetails.get() ? groups : groups.filter(alwaysShown), "since-turns"));
   else if (!snapshot.recent) nodes.push(text("p", "Nothing new since you looked", "since-nothing"));
   if (snapshot.earlier.length) {
     const earlier = groupsOf(session.turns, snapshot.earlier);
@@ -488,7 +491,8 @@ function timeline(input: PanelInput, kept: Held, snapshot: ReturnType<typeof sna
     caret.setAttribute("aria-hidden", "true");
     toggle.append(caret, ` ${plural(earlier.length, "earlier turn")}`);
     nodes.push(hint(toggle, kept.earlier ? "Hide the turns before these" : "Show the turns before these, grouped the same way", "end"));
-    if (kept.earlier) nodes.push(rowsOf(input, kept, earlier, "since-turns earlier"));
+    const visible = kept.earlier ? earlier : earlier.filter(alwaysShown);
+    if (visible.length) nodes.push(rowsOf(input, kept, visible, "since-turns earlier"));
   }
   return nodes;
 }
@@ -504,7 +508,7 @@ function timelineControl(input: PanelInput): HTMLElement[] {
 }
 
 function rowsOf(input: PanelInput, kept: Held, groups: Group[], className: string): HTMLElement {
-  const list = text("ol", "", className);
+  const list = keyed(text("ol", "", className), className);
   list.append(...[...groups].reverse().map((group) => row(input, kept, group)));
   return list;
 }
@@ -539,11 +543,18 @@ function row(input: PanelInput, kept: Held, group: Group): HTMLElement {
   const item = keyed(document.createElement("li"), `since-turn ${session.id} ${group.lead} ${stamped}`);
   item.className = `since-turn${live ? " live" : ""}${open ? " open" : ""}${input.flash !== null && members.includes(input.flash) ? " flash" : ""}`;
   item.dataset.turn = String(group.lead);
-  const button = keyed(pressable(text("button", "", "since-line"), null, () =>
+  const button = keyed(pressable(text("button", "", "since-line"), null, () => {
+    const focused = document.activeElement === button;
+    const slot = document.getElementById("context-slot");
+    const earlier = slot?.querySelector(".earlier")?.contains(button);
     change(session.id, input.redraw, (now) => {
       if (!now.rows.delete(group.lead)) now.rows.add(group.lead);
-    }),
-  ), `since-line ${session.id} ${group.lead}`);
+    });
+    if (focused && !button.isConnected) {
+      const toggle = earlier ? slot?.querySelector<HTMLElement>(".since-earlier") : document.getElementById("session-details");
+      toggle?.focus({ preventScroll: true });
+    }
+  }), `since-line ${session.id} ${group.lead}`);
   button.setAttribute("aria-expanded", String(open));
   button.append(text("span", String(group.lead + 1), "since-n"), text("span", line.words, `since-h${line.made ? " made" : ""}`));
   if (failed) button.append(failure("span", `${failed} failed`));

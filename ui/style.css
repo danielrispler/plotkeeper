@@ -306,6 +306,9 @@ h1 { margin: 0 0 var(--sp-4); }
    mode and, while it runs, the estimate, joined by "·". The verdict and the mode never shrink, a safety fact (danielrispler/Falinks#541);
    the block's kind and the estimate end in "…" when the rail is too narrow. The times and the model are the headline's hover text. */
 .headline { flex: 1; min-width: 0; margin: 0; }
+.rail-h:has(#session-disclosure:not([hidden])) { flex-wrap: wrap; row-gap: var(--sp-1); }
+#session-disclosure { flex: 0 0 100%; display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-3); min-width: 0; }
+#session-disclosure .line-2 { margin: 0; max-width: 100%; }
 /* Jump (spec #873, S1): "Open in <app>" as a text button beside the "⋯", its key in a quiet keycap; it never shrinks, the name does. */
 .rail-h .jump { flex: none; display: inline-flex; align-items: center; gap: var(--sp-2); white-space: nowrap; }
 /* Plan (#901): the session's latest answered plan, a text button beside the Jump that never shrinks. */
@@ -320,7 +323,7 @@ h1 { margin: 0 0 var(--sp-4); }
 .line-2 > * { flex: none; }
 .line-2 > .block, .line-2 > .phase { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .line-2 > :empty { display: none; }
-.line-2 > :not(:empty) ~ :not(:empty)::before { content: "·" / ""; margin-inline-end: var(--sp-3); color: var(--muted); font-weight: 400; }
+.line-2 > :not(:empty, [hidden]) ~ :not(:empty, [hidden])::before { content: "·" / ""; margin-inline-end: var(--sp-3); color: var(--muted); font-weight: 400; }
 /* The state word reserves its widest words ("Needs you", "Your turn"), so the separators after it keep still when it changes. */
 .line-2 > .state { min-inline-size: var(--state-word); }
 .block, .mark { color: var(--muted); font-size: var(--size-small); }
@@ -346,7 +349,7 @@ h1 { margin: 0 0 var(--sp-4); }
 .notice-row .btn { flex: none; }
 /* Colour only on "needs you" (danielrispler/Falinks#328, module 3; danielrispler/Falinks#565, decision 1): "your turn" stays as neutral as "running". */
 .state { font-size: var(--size); font-weight: 600; margin: 0 0 var(--sp-3); }
-.headline .state { margin: 0; font-size: var(--size-small); }
+.line-2 > .state { margin: 0; font-size: var(--size-small); }
 .label { margin: 0 0 var(--sp-2); color: var(--muted); font-size: var(--size-small); }
 .dock .question > .state:not(.kept) { display: none; }
 #intention-label:not([hidden]) + p { font-size: var(--size); font-weight: 400; }
@@ -755,11 +758,11 @@ h1 { margin: 0 0 var(--sp-4); }
 #view[data-session-panel] > :is(.feed, .decisions) { display: none; }
 /* The panel's grids (this one, the cards', the rows' and an open row's) have a column that may shrink, so a long line in them is cut, wraps
    or scrolls in itself and never widens the panel (#1147). */
+.story:has(.session-card) { overflow-anchor: none; }
 .session-panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-4); margin: 0 0 var(--sp-5); }
-.session-card { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-3); padding: var(--sp-4) var(--sp-5); border: var(--hair) solid var(--line); border-radius: var(--radius); }
+.session-card, .turn-card { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: var(--sp-3); padding: var(--sp-5); border-radius: var(--radius-pane); background: var(--raised); }
 /* The turn card (spec #1062, ticket #1068): read-only, above the session card at Your turn and Idle. Variant A of the prototype: the line in
    the larger weight, uppercase small labels, numbered lists, "Not done" muted, the Full reply fold at the foot. No colour: nothing here needs Daniel. */
-.turn-card { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: var(--sp-3); padding: var(--sp-4) var(--sp-5); border-radius: var(--radius); background: var(--raised); box-shadow: inset 0 0 0 var(--hair) var(--edge); }
 .turn-card-line { margin: 0; font-size: var(--size-read); font-weight: 600; line-height: 1.4; text-wrap: pretty; overflow-wrap: anywhere; }
 .turn-card-label { margin: var(--sp-2) 0 calc(-1 * var(--sp-2)); color: var(--faint); font-size: var(--size-xs); font-weight: 400; letter-spacing: .02em; text-transform: uppercase; }
 .turn-card :is(ol, .turn-card-nothing, .turn-card-open) { margin: 0; font-size: var(--size-small); line-height: 1.45; overflow-wrap: anywhere; }
@@ -843,7 +846,7 @@ h1 { margin: 0 0 var(--sp-4); }
 .since-lead { flex: 1; margin: 0; color: var(--faint); font-size: var(--size-xs); font-weight: 400; letter-spacing: .02em; text-transform: uppercase; }
 .since-nothing { margin: 0; color: var(--faint); font-size: var(--size-small); }
 .since-turns { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--hair); margin: 0; padding: 0; list-style: none; }
-.since-turn { border-radius: var(--radius); }
+.since-turn { min-width: 0; border-radius: var(--radius); background: var(--raised); }
 .since-turn:is(:hover, :focus-within) { background: var(--hover); }
 .btn.since-line { display: grid; grid-template-columns: var(--sp-7) minmax(0, 1fr) auto; align-items: baseline; gap: var(--sp-3); width: 100%;
                   padding: var(--sp-2) var(--sp-3); background: none; }

@@ -130,6 +130,19 @@ export const pageStore = (key: string) => ({
   },
 });
 
+/** A disclosure shared across selections, kept for the page's life even when the browser refuses storage. */
+export function storedDisclosure(key: string) {
+  const store = pageStore(key);
+  let remembered: boolean | undefined;
+  return {
+    get: () => remembered ?? (store.get() === "true"),
+    set(open: boolean) {
+      remembered = open;
+      store.set(String(open));
+    },
+  };
+}
+
 /** Drops every entry of `cache` whose key `keep` refuses: a page cache pruned to what is still listed (spec #548, Group 4). */
 export function keepOnly<K>(cache: { keys(): Iterable<K>; delete(key: K): unknown }, keep: (key: K) => boolean) {
   for (const key of [...cache.keys()]) if (!keep(key)) cache.delete(key);

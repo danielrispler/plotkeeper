@@ -4,7 +4,7 @@
 // nothing starts with the family's first-open keys and keeps them for as long as the page lives. `map-sheet.ts` and `map-zone-sheet.ts`
 // fill each fold.
 
-import { hint, pageStore, text } from "./dom.js";
+import { hint, pageStore, storedDisclosure, text } from "./dom.js";
 import { explainLine, SHEET_FOLDS } from "./explanations.js";
 import { type FoldKey, foldTitles } from "./map-model.js";
 
@@ -17,15 +17,7 @@ export type FoldFamily<K extends string> = { store: string; titles: Record<K, st
 export const partFolds: FoldFamily<FoldKey> = { store: "map-sheet-folds", titles: foldTitles, hints: SHEET_FOLDS, open: [] };
 
 // Details is remembered across parts, independently of which rows are open.
-const detailsStore = pageStore("map-sheet-details");
-let detailsOpen: boolean | undefined;
-export const partDetails = {
-  get: () => detailsOpen ?? (detailsStore.get() === "true"),
-  set(open: boolean) {
-    detailsOpen = open;
-    detailsStore.set(String(open));
-  },
-};
+export const partDetails = storedDisclosure("map-sheet-details");
 
 // What this page keeps, by family, when the browser keeps nothing.
 const remembered = new Map<string, Set<string>>();
