@@ -311,23 +311,22 @@ function drawCanvas(doc: Doc, scan: MapScan, acts: ScanActs): HTMLElement {
   );
 }
 
-// Draft the map, its time hint, and why it is muted when `claude` was not found; it starts the drafting run (#762) with the skeleton
+// Draft the map, its time hint, and why it is muted when the run cannot start; it starts the drafting run (#762) with the skeleton
 // (#763), and says why when the server refused it.
-export function draftBlock(parts: number, claude: boolean, acts: ScanActs, estimate?: Figure | null): HTMLElement {
+export function draftBlock(parts: number, why: string | null, acts: ScanActs, estimate?: Figure | null): HTMLElement {
   const block = text("div", "", "map-scan-draft");
   block.dataset.key = "scan draft";
   const button = pressable(text("button", "Draft the map", "btn primary"), null, () => {
     if (!isUnavailable(button)) acts.draft();
   });
   button.dataset.key = "scan draft button";
-  const why = claude ? null : "Needs the claude CLI, which is not on your PATH.";
   availability(button, "Name and describe these parts with Claude Code, in the background, on your Claude Code plan; nothing is written until you accept", why);
   block.append(button);
-  if (claude) block.append(text("p", `Recommended · ${draftTime(parts).toLowerCase()}`, "map-scan-time"));
+  if (why === null) block.append(text("p", `Recommended · ${draftTime(parts).toLowerCase()}`, "map-scan-time"));
   // What the run is estimated to cost, redrafts and reviewers included (#1056), under the time hint.
   const costs = estimateLine(estimate, "map-scan-time");
-  if (claude && costs) block.append(costs);
-  if (why) block.append(text("p", why, "map-scan-why"));
+  if (why === null && costs) block.append(costs);
+  if (why !== null) block.append(text("p", why, "map-scan-why"));
   if (acts.refused) {
     const refused = text("p", `Draft the map did not start: ${acts.refused}`, "map-scan-why");
     refused.dataset.key = "scan draft refused";
@@ -474,14 +473,14 @@ function adjustBody(doc: Doc, scan: MapScan, acts: ScanActs): Node[] {
   return nodes;
 }
 
-// The card above the plates (#753): the title, one line, Draft the map with its recommendation, and the two drawers' openers; without
-// `claude` the copy-prompt's opener leads (story 12) and Draft the map is muted.
+// The card above the plates (#753): the title, one line, Draft the map with its recommendation, and the two drawers' openers; when the run
+// cannot start the copy-prompt's opener leads (story 12) and Draft the map is muted.
 function panelOf(state: MapState, doc: Doc, scan: MapScan, acts: ScanActs): HTMLElement {
   const panel = text("aside", "", "map-scan-panel map-scan-card");
   panel.setAttribute("aria-label", "Free scan");
   const count = doc.parts.length;
   const id = (what: string) => `map-scan-${what}-${state.project.replace(/[^a-z0-9]/gi, "-")}`;
-  const lead = text("p", !count ? "The scan found no code to propose parts from" : scan.claude ? `Claude can draft it from these ${count === 1 ? "part" : `${count} parts`}.` : "Give the prompt to your own agent.", "empty");
+  const lead = text("p", !count ? "The scan found no code to propose parts from" : scan.run_unavailable === null ? `Claude can draft it from these ${count === 1 ? "part" : `${count} parts`}.` : "Give the prompt to your own agent.", "empty");
   lead.dataset.key = "scan lead";
   const title = text("p", "No map yet", "map-empty-title");
   title.dataset.key = "scan title";
@@ -497,7 +496,7 @@ function panelOf(state: MapState, doc: Doc, scan: MapScan, acts: ScanActs): HTML
     note.dataset.key = "scan failed card";
     panel.append(note);
   }
-  const own = opener(id("own"), "Use your own agent", "Show a prompt to paste into your own agent in the project, instead of Draft the map", scan.claude ? "btn link map-scan-link" : "btn primary map-scan-own");
+  const own = opener(id("own"), "Use your own agent", "Show a prompt to paste into your own agent in the project, instead of Draft the map", scan.run_unavailable === null ? "btn link map-scan-link" : "btn primary map-scan-own");
   // How many loose files the scan placed, with a press to review them (#1092, story 9).
   const line = placedLine(acts.placed);
   if (line) {
@@ -509,12 +508,13 @@ function panelOf(state: MapState, doc: Doc, scan: MapScan, acts: ScanActs): HTML
   const adjust = opener(id("adjust"), "Adjust parts (optional)", "See where the loose files went, and what is left out; Draft the map needs none of it", "btn link map-scan-link");
   const links = text("div", "", "map-scan-links");
   links.dataset.key = "scan links";
-  if (scan.claude) {
+  const draft = draftBlock(count, scan.run_unavailable, acts, scan.estimate);
+  if (scan.run_unavailable === null) {
     links.append(adjust, own);
-    panel.append(draftBlock(count, true, acts, scan.estimate), links);
+    panel.append(draft, links);
   } else {
     links.append(adjust);
-    panel.append(own, draftBlock(count, false, acts, scan.estimate), links);
+    panel.append(own, draft, links);
   }
   panel.append(drawer(id("adjust"), "Adjust parts", adjustBody(doc, scan, acts)), drawer(id("own"), "Use your own agent", [promptBlock(scan.map, true)]));
   return panel;

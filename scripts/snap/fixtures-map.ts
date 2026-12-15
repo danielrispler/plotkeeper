@@ -1505,18 +1505,21 @@ export const mapScanPlaced = (): Fixture =>
     if (document.activeElement !== after?.querySelector("select")) log("snap:fail focus left the changed picker for " + document.activeElement?.outerHTML.slice(0, 80));
     frame("after a row is changed");
     log("base ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_scan: mapScanOf() });
-/** Draft the map muted when `claude` is not found (#753, story 12): aria-disabled with its one-line reason, a press starts nothing, and the copy-prompt's opener leads, as the card's strong button. */
-export const mapScanNoClaude = (): Fixture =>
+const runsRefused = "Background runs need Claude Code's OS sandbox, which native Windows does not have. Inside WSL2 they can run as on Linux.";
+/** Either reason mutes Draft the map and puts the copy-prompt first. */
+export const mapScanNoClaude = () => scanUnavailable("Needs the claude CLI, which is not on your PATH.");
+export const mapScanRunsRefused = () => scanUnavailable(runsRefused);
+const scanUnavailable = (reason: string): Fixture =>
   mapOpened(`
     const screen = document.querySelector("#map .map-scan");
     if (!screen) return log("snap:fail no scan screen");
     const draft = [...screen.querySelectorAll("button")].find((b) => b.textContent === "Draft the map");
-    if (draft?.getAttribute("aria-disabled") !== "true") return log("snap:fail Draft the map is not muted without claude");
+    if (draft?.getAttribute("aria-disabled") !== "true") return log("snap:fail Draft the map is not muted");
     const why = screen.querySelector(".map-scan-why")?.textContent ?? "";
-    if (!why.includes("claude")) log("snap:fail the muted button gives no reason: " + JSON.stringify(why));
+    if (why !== ${JSON.stringify(reason)}) log("snap:fail the muted button gives no reason: " + JSON.stringify(why));
     const own = screen.querySelector(".map-scan-own");
-    if (own?.textContent !== "Use your own agent" || !(draft.compareDocumentPosition(own) & Node.DOCUMENT_POSITION_PRECEDING)) log("snap:fail the copy-prompt's opener does not lead without claude");
-    log("no claude ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_scan: mapScanOf({ claude: false, placements: [] }) });
+    if (own?.textContent !== "Use your own agent" || !(draft.compareDocumentPosition(own) & Node.DOCUMENT_POSITION_PRECEDING)) log("snap:fail the copy-prompt's opener does not lead");
+    log("copy-prompt leads");`, { map_state: mapState({ status: "none", source: null, from: null }), map_scan: mapScanOf({ run_unavailable: reason, placements: [] }) });
 /**
  * The layout follows the payload while the Map view stays open (#760): a repository with no map shows a quiet line while its scan runs, then the
  * scan screen; once a map appears (the user's agent wrote it into the checkout), the window's focus draws the map, and the scan is gone.
@@ -3519,7 +3522,7 @@ export const mapPlanLight = (): Fixture => {
 const updateScope = {
   parts: [{ id: "relay", new: true, files: 12 }, { id: "hook", new: false, files: 4 }, { id: "core", new: false, files: 9 }],
   estimate: { text: "about 1–2% of the 5-hour window", measured: "2026-12-01" },
-  claude: true,
+  run_unavailable: null,
   prompt: "Update system-map.json: write the text of relay and re-check hook and core.",
   leftover: false,
 };
@@ -3589,20 +3592,24 @@ export const mapUpdateEstimate = (): Fixture =>
     await wait(500);
     if (!upd.hidden || upd.children.length) log("snap:fail the old estimate returned after the last Undo");
     log("base ok");`, { budget: 9000, map_state: mapState({ fog: { understanding: "thin" }, drifted: ["hook", "core"] }) });
-/** Update map without \`claude\` (#1106, story 53): the press opens the copy-prompt, and there is no Start. */
-export const mapUpdateNoClaude = (): Fixture =>
+/** Either reason leaves Update map's scoped copy-prompt available and hides Start. */
+export const mapUpdateNoClaude = () => updateUnavailable("Claude Code was not found.");
+export const mapUpdateRunsRefused = () => updateUnavailable(runsRefused);
+const updateUnavailable = (reason: string): Fixture =>
   mapBaseOf(`
     ${commitHarness}
     const upd = document.getElementById("map-update");
     document.querySelector("#map-drifted button").click();
     await wait(300);
+    const why = upd.querySelector("[data-key='update unavailable']")?.textContent;
+    if (why !== ${JSON.stringify(reason + " Give this to your own agent, in the project:")}) log("snap:fail Update map gives the wrong reason: " + JSON.stringify(why));
     if (!upd.querySelector(".map-draft")?.textContent.includes("relay")) log("snap:fail the copy-prompt is missing or does not name the parts");
     if (!upd.querySelector(".copy-icon")) log("snap:fail the prompt has no copy button");
-    if ([...upd.querySelectorAll("button")].some((b) => b.textContent === "Start Update map")) log("snap:fail Start shows without claude");
-    if (sentOf("map_update_start").length) log("snap:fail a run started without claude");
+    if ([...upd.querySelectorAll("button")].some((b) => b.textContent === "Start Update map")) log("snap:fail Start shows for an unavailable run");
+    if (sentOf("map_update_start").length) log("snap:fail an unavailable run started");
     frame("with the copy-prompt");
     checkColours("with the copy-prompt");
-    log("base ok");`, { map_state: mapState({ fog: { understanding: "thin" }, drifted: ["hook", "core"] }), map_update_scope: { ...updateScope, claude: false } });
+    log("base ok");`, { map_state: mapState({ fog: { understanding: "thin" }, drifted: ["hook", "core"] }), map_update_scope: { ...updateScope, run_unavailable: reason } });
 /**
  * A rewrite with Keep or Undo (#1092, story 51; ticket #1106): the run's finished text shows the part, why it was flagged, its text before and
  * after, and Keep or Undo; each calls the server with the part and the map is read again.
