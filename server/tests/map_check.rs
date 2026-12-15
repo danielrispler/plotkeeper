@@ -374,10 +374,10 @@ fn a_map_change_that_clears_a_problem_against_the_base_is_noted_and_never_fails(
             0,
         ),
         (
-            "GitHub Actions with a job summary",
+            "GitHub Actions on a pull request, with a job summary",
             law_to_trust,
             true,
-            &["--base", "HEAD~1", "--commit", "HEAD"],
+            &["--commit", "HEAD"],
             true,
             1,
         ),
@@ -388,6 +388,11 @@ fn a_map_change_that_clears_a_problem_against_the_base_is_noted_and_never_fails(
         if committed {
             git(dir.path(), &["add", "-A"]);
             git(dir.path(), &["commit", "-q", "-m", "Head"]);
+            // What `actions/checkout` with `fetch-depth: 0` leaves: the PR's target branch as a remote ref.
+            git(
+                dir.path(),
+                &["update-ref", "refs/remotes/origin/main", "HEAD~1"],
+            );
         }
         let args: Vec<&str> = ["check", "--root", &root]
             .into_iter()
@@ -398,6 +403,8 @@ fn a_map_change_that_clears_a_problem_against_the_base_is_noted_and_never_fails(
         let env: Vec<(&str, &str)> = if actions {
             vec![
                 ("GITHUB_ACTIONS", "true"),
+                ("GITHUB_EVENT_NAME", "pull_request"),
+                ("GITHUB_BASE_REF", "main"),
                 ("GITHUB_STEP_SUMMARY", summary_path),
             ]
         } else {
