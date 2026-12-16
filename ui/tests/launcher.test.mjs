@@ -135,6 +135,18 @@ for (const signal of ["SIGINT", "SIGHUP"]) {
   });
 }
 
+test("a plotkeeper Windows refuses to start fails with a message naming the file and Smart App Control", (t) => {
+  const launcher = installed(t, { holding: "plotkeeper-win32-arm64", binary: "plotkeeper.exe" });
+  const args = onWindows(launcher, "arm64");
+  // What Node does there when Windows blocks a program (error 4551): `spawn` throws, with no "error" event.
+  const refuse = join(dirname(launcher), "refuse.cjs");
+  writeFileSync(refuse, 'require("node:child_process").spawn = () => { throw new Error("spawn UNKNOWN"); };\n');
+  const run = spawnSync(process.execPath, ["--require", refuse, ...args, "--version"], { encoding: "utf8" });
+  assert.equal(run.status, 1);
+  assert.match(run.stderr, /^plotkeeper: could not start .*plotkeeper\.exe: spawn UNKNOWN\. .*Smart App Control/);
+  assert.equal(run.stderr.trim().split("\n").length, 1, run.stderr);
+});
+
 test("a plotkeeper killed by a signal leaves the launcher killed by the same signal", (t) => {
   const run = spawnSync(process.execPath, [installed(t), "die"], { encoding: "utf8" });
   assert.equal(run.signal, "SIGHUP");

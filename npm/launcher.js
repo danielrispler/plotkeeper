@@ -24,6 +24,11 @@ function fail(message) {
   process.exit(1);
 }
 
+function notStarted(error) {
+  const blocked = ". Windows may have blocked it: plotkeeper's programs are unsigned, and Smart App Control blocks some unsigned programs";
+  fail(`could not start ${binary}: ${error.message}${windows ? blocked : ""}`);
+}
+
 const platform = `${process.platform}-${process.arch}`;
 const name = PACKAGES[platform];
 if (name === undefined) fail(`no plotkeeper for ${platform}: it runs on macOS, and on Linux and Windows on x64 and arm64`);
@@ -38,7 +43,13 @@ try {
 }
 
 // `inherit` hands plotkeeper the launcher's own stdin, stdout and stderr, so it sees the same terminal.
-const child = spawn(binary, process.argv.slice(2), { stdio: "inherit" });
+let child;
+try {
+  child = spawn(binary, process.argv.slice(2), { stdio: "inherit" });
+} catch (error) {
+  // Node throws here, rather than emit "error", when Windows blocks the program.
+  notStarted(error);
+}
 // A Ctrl+C in a terminal reaches both processes; a signal sent to the launcher alone reaches plotkeeper only through
 // this. plotkeeper stops once however many it gets. On Windows the console tells both, and `child.kill` would end
 // plotkeeper at once, cutting its clean stop short: the launcher only stays alive until plotkeeper exits.
@@ -47,7 +58,7 @@ const forward = (signal) => () => {
 };
 const forwarders = SIGNALS.map((signal) => [signal, forward(signal)]);
 for (const [signal, listener] of forwarders) process.on(signal, listener);
-child.on("error", (error) => fail(`could not start ${binary}: ${error.message}`));
+child.on("error", notStarted);
 child.on("exit", (code, signal) => {
   if (signal === null) process.exit(code ?? 1);
   // Killed by a signal: the launcher ends by the same one, so its parent sees what happened.
