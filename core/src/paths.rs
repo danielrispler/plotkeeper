@@ -11,7 +11,8 @@ pub fn absolute(path: &str) -> bool {
     path.starts_with('/') || path.starts_with(r"\\") || drive(path)
 }
 
-/// Read Git Bash drive mounts only when the event's own cwd identifies a Windows drive.
+/// Read Git Bash's `/c/…` and Cursor's `/C:/…` as drives only on a line from Windows: its own cwd is a drive path, or the
+/// hook marked it (`studio_windows`).
 pub fn read(path: &str, windows_line: bool) -> Cow<'_, str> {
     if drive(path) {
         let path = path.strip_prefix(r"\\?\").unwrap_or(path);
@@ -21,6 +22,13 @@ pub fn read(path: &str, windows_line: bool) -> Cow<'_, str> {
         let mut result = path.replace('\\', "/");
         result[..1].make_ascii_uppercase();
         return result.into();
+    }
+    // Cursor's desktop app writes `/C:/…`.
+    if windows_line
+        && let Some(path) = path.strip_prefix('/')
+        && drive(path)
+    {
+        return read(path, true);
     }
     if windows_line
         && let [b'/', letter, rest @ ..] = path.as_bytes()

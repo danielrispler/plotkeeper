@@ -1178,15 +1178,19 @@ fn cursor_shaped(event: &Line) -> Line {
     if let Some(generation) = text("generation_id").filter(|g| !g.is_empty()) {
         shaped.insert("prompt_id".into(), generation.into());
     }
+    let windows_line = event.get("studio_windows") == Some(&Value::Bool(true));
     let roots = event.get("workspace_roots").and_then(Value::as_array);
-    let root = roots.and_then(|r| r.first()?.as_str());
+    let roots: Vec<_> = (roots.into_iter().flatten())
+        .filter_map(|root| Some(paths::read(root.as_str()?, windows_line)))
+        .collect();
+    let root = roots.first().map(AsRef::as_ref);
     // A `Shell` call names the folder it ran in, which may lie outside every root.
     let ran_in = (text("tool_name") == Some("Shell"))
         .then(|| event.get("tool_input")?.get("cwd")?.as_str())
         .flatten();
     let cwd = ran_in.filter(|c| !c.is_empty());
     if let Some(cwd) = cwd.or(text("cwd").filter(|c| !c.is_empty())).or(root) {
-        shaped.insert("cwd".into(), cwd.into());
+        shaped.insert("cwd".into(), paths::read(cwd, windows_line).into());
     }
     // Cursor sends no event before a call, only `postToolUse` after it, so a worktree's first touch
     // would record its start tree after the call changed it: the turn's start takes the trees of
@@ -1195,10 +1199,9 @@ fn cursor_shaped(event: &Line) -> Line {
     // its first call changes is lost. Cursor's events before a call (`preToolUse`,
     // `beforeShellExecution`) are permission hooks, not wired: Cursor blocks the call when one replies
     // with nothing (docs/studio/plugin.md).
-    if name == "UserPromptSubmit"
-        && let Some(roots) = roots
-    {
-        shaped.insert("studio_turn_roots".into(), roots.clone().into());
+    if name == "UserPromptSubmit" {
+        let roots: Vec<&str> = roots.iter().map(AsRef::as_ref).collect();
+        shaped.insert("studio_turn_roots".into(), roots.into());
     }
     let tool = match text("tool_name") {
         Some("Write" | "Delete") => Some("Edit"),

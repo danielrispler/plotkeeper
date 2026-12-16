@@ -87,6 +87,11 @@ fn append() -> Result<(), Box<dyn Error>> {
     if let Some(terminal) = studio_hook::terminal(pid, |name| env::var(name).ok()) {
         event.insert("studio_terminal".into(), terminal);
     }
+    // Cursor's desktop app writes a Windows folder as `/C:/…`, which is a path of its own elsewhere (#1155).
+    event.remove("studio_windows");
+    if cfg!(windows) && agent.as_deref() == Some("cursor") {
+        event.insert("studio_windows".into(), true.into());
+    }
     if let Some(agent) = agent {
         event.insert("studio_agent".into(), agent.into());
     }
