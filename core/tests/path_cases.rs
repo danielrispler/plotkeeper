@@ -7,6 +7,10 @@ pub(crate) const READ: &[(&str, bool, &str)] = &[
     ("/c/Users/Daniel", true, "C:/Users/Daniel"),
     ("/c/Users/Daniel", false, "/c/Users/Daniel"),
     ("/c", true, "C:/"),
+    // Cursor's desktop app.
+    ("/C:/Users/Daniel", true, "C:/Users/Daniel"),
+    ("/c:/Users/Daniel", true, "C:/Users/Daniel"),
+    ("/C:/Users/Daniel", false, "/C:/Users/Daniel"),
     ("/c", false, "/c"),
     (r"\\server\share", false, "//server/share"),
     (r"\\?\UNC\server\share\Repo", false, "//server/share/Repo"),

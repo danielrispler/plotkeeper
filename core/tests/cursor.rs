@@ -14,6 +14,8 @@ use studio_core::{CURSOR_CAPABILITIES, Change, Output, State, Studio};
 
 const RUN: &str = include_str!("fixtures/cursor/run.jsonl");
 const TRIAL: &str = include_str!("fixtures/cursor/trial.jsonl");
+const WINDOWS: &str = include_str!("fixtures/cursor/trial-windows.jsonl");
+const WINDOWS_CLI: &str = include_str!("fixtures/cursor/trial-windows-cli.jsonl");
 const FIRST: &str = "c7a1e2f0-3b4d-4c5e-9f60-1a2b3c4d5e6f";
 const SECOND: &str = "d81f9c3a-6e2b-47d0-8a15-0f9e8d7c6b5a";
 
@@ -87,6 +89,43 @@ fn a_cursor_turn_that_writes_a_file_lists_it_and_its_summarys_facts_carry_it() {
     );
     assert_eq!(listed, ["calc.py"]);
     assert_eq!(carried, Some(vec!["calc.py".to_owned()]));
+}
+
+/// #1154's trial on Windows: the desktop app spells its folder `/C:/…` and the CLI `C:\…`, and the desktop app gives a
+/// file's `Read` and its `Write` one call id. Both read into a turn with its prompt, file and project. Without the hook's
+/// `studio_windows`, the folder `/C:/…` is a path of macOS or Linux and stays as written.
+// @law: paths-read-in-one-form
+#[test]
+fn a_cursor_turn_on_windows_reads_with_its_prompt_file_and_project() {
+    const ROOT: &str = "C:/Users/me/cursor trial/hello";
+    for (name, lines) in [("desktop", WINDOWS), ("CLI", WINDOWS_CLI)] {
+        let studio = Studio::replayed(lines.lines());
+        let session = studio.sessions()[0];
+        assert_eq!(session.cwd, ROOT, "{name}");
+        assert_eq!(session.turns.len(), 1, "{name}");
+        let turn = &session.turns[0];
+        assert_eq!(
+            turn.prompt, "שלום, הוסף שורה עם המילה תודה לקובץ hello.txt",
+            "{name}"
+        );
+        assert!(turn.message.is_some(), "{name}");
+        let written: Vec<_> = (session.ledger.rows().iter())
+            .filter(|row| row.tool == "Write")
+            .map(|row| (row.file.as_deref(), row.turn))
+            .collect();
+        let file = format!("{ROOT}/hello.txt");
+        assert_eq!(written, [(Some(file.as_str()), Some(0))], "{name}");
+        let (listed, _) = common::trial_files(
+            lines,
+            ("beforeSubmitPrompt", "stop"),
+            (ROOT, &["hello.txt"]),
+        );
+        assert_eq!(listed, ["hello.txt"], "{name}");
+    }
+
+    let elsewhere = WINDOWS.replace(r#""studio_windows":true,"#, "");
+    let studio = Studio::replayed(elsewhere.lines());
+    assert_eq!(studio.sessions()[0].cwd, format!("/{ROOT}"));
 }
 
 /// Cursor runs `afterAgentResponse` and `stop` as hooks of their own a few milliseconds apart, so
