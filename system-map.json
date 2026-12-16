@@ -207,7 +207,7 @@
     { "id": "understanding-workbench", "from": "understanding", "to": "workbench", "kind": "import" },
     { "id": "hook-workbench", "from": "hook", "to": "workbench", "kind": "import" },
     { "id": "understanding-writer", "from": "understanding", "to": "writer", "kind": "spawn",
-      "reason": "Understanding runs the writer's program for summaries and all but short briefs; for summaries, an API-key writer is asked over HTTP instead." },
+      "reason": "Understanding runs the chosen writer's program, or asks an API-key writer over HTTP; PR briefs a model writes always run `claude`." },
     { "id": "server-window", "from": "server", "to": "window", "kind": "http",
       "reason": "The server serves the page, a route per command and one event stream over HTTP on 127.0.0.1." },
     { "id": "workbench-github", "from": "workbench", "to": "github", "kind": "spawn",
