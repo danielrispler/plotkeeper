@@ -85,7 +85,8 @@ test("publish-first publishes the run's two Windows tarballs", (t) => {
   assert.deepEqual(tarballs, [`${X64}-0.9.0.tgz`, `${ARM64}-0.9.0.tgz`]);
 });
 
-for (const [why, state, message, input] of [
+/** @type {[why: string, state: object, message: RegExp, input?: string][]} */
+const refusals = [
   ["nobody is logged in to npm", { whoami: "" }, /npm login/],
   ["the login does not own plotkeeper", { whoami: "eve" }, /eve is not an owner of plotkeeper/],
   ["the run failed", { run: { ...good.run, conclusion: "failure" } }, /not a successful run/],
@@ -95,7 +96,8 @@ for (const [why, state, message, input] of [
   ["a name is taken", { registry: { [ARM64]: "0.0.1" } }, /plotkeeper-win32-arm64 is already on npm/],
   ["npm cannot say whether a name is free", { registry: { [X64]: "npm error code ETIMEDOUT" } }, /ETIMEDOUT/],
   ["Daniel does not confirm", {}, /nothing published/, "n\n"],
-]) {
+];
+for (const [why, state, message, input] of refusals) {
   test(`publish-first publishes nothing when ${why}`, (t) => {
     const { status, said, tarballs } = publish(t, state, input);
     assert.notEqual(status, 0, said);
