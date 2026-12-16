@@ -4,3 +4,6 @@
 platform = 'cfg(windows)'
 filter = 'test(=the_codex_writer_refuses_every_write_a_model_asks_for)'
 success-output = "final"
+
+[profile.default]
+fail-fast = false
