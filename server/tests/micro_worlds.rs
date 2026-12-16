@@ -331,6 +331,8 @@ fn a_failing_page_is_rewritten_once_with_what_failed() {
         2,
         "one run and one rewrite"
     );
+    let records = fs::read_to_string(bench.dir.path().join("data/background-runs.jsonl")).unwrap();
+    assert!(!records.contains(r#""update""#), "{records}");
     // The world's row carries what the run and its rewrite cost together, and Explore this its estimate (#1060).
     assert_eq!(
         view.cost.map(|cost| cost.text).as_deref(),

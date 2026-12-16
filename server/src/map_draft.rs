@@ -651,6 +651,7 @@ impl MapDrafts {
                 prompt: writer_prompt(parts, &ignored, None),
                 limits: Limits::of(Kind::FirstMap),
                 units: units_of(parts),
+                update: false,
                 subject: id,
             });
         }
@@ -836,6 +837,7 @@ impl MapDrafts {
                 prompt,
                 limits: Limits::of(Kind::FirstMap),
                 units: None,
+                update: true,
                 subject: id,
             });
             Ok(())
@@ -1203,6 +1205,7 @@ impl MapDrafts {
                     prompt: map_review::prompt(&items, wording),
                     limits: Limits::of(Kind::FirstMap),
                     units: None,
+                    update: draft.update.is_some(),
                     subject: draft.batch.clone(),
                 },
             )
@@ -1290,6 +1293,7 @@ impl MapDrafts {
                 prompt,
                 limits: Limits::of(Kind::FirstMap),
                 units: None,
+                update: draft.update.is_some(),
                 subject: draft.batch.clone(),
             },
         )

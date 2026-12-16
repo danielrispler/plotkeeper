@@ -1000,6 +1000,8 @@ fn a_finished_reviews_run_is_dismissed_once_its_answer_is_kept() {
     until(&bench, "the run was never dismissed", || {
         bench.runner.runs(&bench.project()).runs.is_empty()
     });
+    let records = fs::read_to_string(bench.root().join("data/background-runs.jsonl")).unwrap();
+    assert!(!records.contains(r#""update""#), "{records}");
     // The view still finds the run's cost, by the PR and head on its record, with the day the factor was measured; and Run
     // again's estimate, from the trial's figures with no review recorded before.
     let view = bench.reviews.view(&bench.project(), 7, &head).unwrap();

@@ -217,6 +217,7 @@ fn submitting_directly_still_refuses_and_removes_the_new_folder() {
             prompt: "Back the law".into(),
             limits: runner::Limits::of(runner::Kind::BackLaw),
             units: None,
+            update: false,
             subject: None,
         })
         .unwrap_err();

@@ -129,6 +129,7 @@ impl Bench {
             prompt: script.into(),
             limits: Limits::of(Kind::BackLaw),
             units: None,
+            update: false,
             subject: None,
         }
     }
@@ -772,6 +773,7 @@ fn a_run_ends_with_its_result_cost_and_exit_and_appends_a_record() {
         let record = &records[0];
         assert_eq!(record["id"], id.as_str());
         assert_eq!(record["kind"], "back-law");
+        assert!(record.get("update").is_none());
         assert_eq!(record["project"], PROJECT);
         assert_eq!(record["outcome"], "done");
         assert_eq!(record["denials"], serde_json::json!([]));
@@ -903,6 +905,7 @@ fn a_run_that_cannot_start_is_refused_with_the_prompt_to_copy() {
             prompt: "Back the law".into(),
             limits: Limits::of(Kind::BackLaw),
             units: None,
+            update: false,
             subject: None,
         })
         .unwrap_err();
@@ -929,6 +932,7 @@ fn a_run_that_cannot_start_is_refused_with_the_prompt_to_copy() {
             prompt: "Back the law".into(),
             limits: Limits::of(Kind::BackLaw),
             units: None,
+            update: false,
             subject: None,
         })
         .unwrap_err();
@@ -1347,6 +1351,7 @@ fn a_restart_mid_batch_finds_every_run_of_it_and_leaves_no_slot_held() {
         prompt: script.into(),
         limits: Limits::of(Kind::BackLaw),
         units: None,
+        update: false,
         subject: None,
     };
     let batch = runner
@@ -1407,6 +1412,7 @@ fn request_in(runner: &Runner, script: &str) -> Request {
         prompt: script.into(),
         limits: Limits::of(Kind::BackLaw),
         units: None,
+        update: false,
         subject: None,
     }
 }
@@ -1485,23 +1491,25 @@ fn a_run_survives_a_restart_and_is_picked_up() {
     let folder = runner.new_folder().unwrap();
     let id = runner
         .submit(Request {
-            kind: Kind::BackLaw,
+            kind: Kind::FirstMap,
             project: PROJECT.into(),
             folder: folder.clone(),
             prompt: waits("picked up"),
-            limits: Limits::of(Kind::BackLaw),
+            limits: Limits::of(Kind::FirstMap),
             units: None,
+            update: true,
             subject: None,
         })
         .unwrap();
     let queued = runner
         .submit(Request {
-            kind: Kind::BackLaw,
+            kind: Kind::FirstMap,
             project: PROJECT.into(),
             folder: runner.new_folder().unwrap(),
             prompt: "echo queued ran".into(),
-            limits: Limits::of(Kind::BackLaw),
+            limits: Limits::of(Kind::FirstMap),
             units: None,
+            update: true,
             subject: None,
         })
         .unwrap();
@@ -1518,6 +1526,17 @@ fn a_run_survives_a_restart_and_is_picked_up() {
     until(&runner, &changes, ended(&queued));
     assert_eq!(runner.outcome(&id).unwrap().result, "picked up");
     assert_eq!(runner.outcome(&queued).unwrap().result, "queued ran");
+
+    let records = fs::read_to_string(dir.path().join("data/background-runs.jsonl")).unwrap();
+    let records: Vec<serde_json::Value> = records
+        .lines()
+        .map(|s| serde_json::from_str(s).unwrap())
+        .collect();
+    assert_eq!(records.len(), 2);
+    assert!(
+        records.iter().all(|line| line["update"] == true),
+        "{records:?}"
+    );
 
     // The next start removes the ended runs' folders: nothing waits on them.
     drop((runner, changes));
@@ -1560,6 +1579,7 @@ fn a_run_on_an_ungated_claude_code_starts_and_warns_while_queued_running_ended_a
         prompt: prompt.into(),
         limits: Limits::of(Kind::BackLaw),
         units: None,
+        update: false,
         subject: None,
     };
     let running = runner
@@ -1997,6 +2017,7 @@ fn a_check_or_setup_past_the_runs_limit_leaves_no_process_behind() {
         prompt: "touch ran".into(),
         limits: Limits::of(Kind::BackLaw),
         units: None,
+        update: false,
         subject: None,
     };
     request.limits.timeout = Duration::from_secs(1);
@@ -2152,6 +2173,7 @@ fn submitting_a_runs_folder_twice_is_refused_and_leaves_the_run_alone() {
         prompt: "echo twice".into(),
         limits: Limits::of(Kind::BackLaw),
         units: None,
+        update: false,
         subject: None,
     };
     assert!(bench.runner.submit(again).is_err());
@@ -2173,6 +2195,7 @@ fn submitting_a_runs_folder_twice_is_refused_and_leaves_the_run_alone() {
         prompt: "echo stray".into(),
         limits: Limits::of(Kind::BackLaw),
         units: None,
+        update: false,
         subject: None,
     };
     assert!(bench.runner.submit(stray).is_err());
@@ -2205,6 +2228,7 @@ fn a_launcher_that_does_not_start_fails_the_run_once_and_frees_the_queue() {
                 prompt: script.into(),
                 limits: Limits::of(Kind::BackLaw),
                 units: None,
+                update: false,
                 subject: None,
             })
             .unwrap()
@@ -2248,6 +2272,7 @@ fn submit(runner: &Runner, project: &str, script: &str) -> String {
             prompt: script.into(),
             limits: Limits::of(Kind::BackLaw),
             units: None,
+            update: false,
             subject: None,
         })
         .unwrap()
@@ -2344,6 +2369,7 @@ fn a_refusal_never_removes_a_folder_that_is_not_a_new_runs() {
         prompt: "echo no".into(),
         limits: Limits::of(Kind::BackLaw),
         units: None,
+        update: false,
         subject: None,
     });
     assert!(refused.is_err());
@@ -2501,6 +2527,7 @@ fn every_module_that_listens_is_told_a_runs_end_once_also_at_a_pick_up_and_past_
             prompt: "echo done".into(),
             limits: Limits::of(Kind::BackLaw),
             units: None,
+            update: false,
             subject: None,
         })
         .unwrap();
@@ -2527,6 +2554,7 @@ fn every_module_that_listens_is_told_a_runs_end_once_also_at_a_pick_up_and_past_
             prompt: "echo batch".into(),
             limits: Limits::of(Kind::BackLaw),
             units: None,
+            update: false,
             subject: None,
         }])
         .unwrap();
@@ -2548,6 +2576,7 @@ fn every_module_that_listens_is_told_a_runs_end_once_also_at_a_pick_up_and_past_
             prompt: waits("later"),
             limits: Limits::of(Kind::BackLaw),
             units: None,
+            update: false,
             subject: None,
         })
         .unwrap();

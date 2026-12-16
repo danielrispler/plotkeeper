@@ -842,6 +842,7 @@ fn the_groups_land_in_order_and_each_reviewer_checks_its_groups_purposes_alone()
     );
     let records = bench.records();
     assert_eq!(records.len(), 7, "{records:?}");
+    assert!(records.iter().all(|r| r.get("update").is_none()));
     assert!(
         records
             .iter()
@@ -1222,6 +1223,7 @@ fn discard_mid_batch_stops_every_run_frees_the_slot_and_deletes_the_draft() {
             prompt: "later".into(),
             limits: Limits::of(Kind::FirstMap),
             units: None,
+            update: false,
             subject: None,
         })
         .unwrap();
@@ -2836,7 +2838,9 @@ fn update_map_sends_only_new_and_drifted_parts_and_a_still_true_pass_keeps_the_t
     let bench = update_bench();
     assert_eq!(drifted_now(&bench), ["b"]);
     bench.answer("writer-d", &wrote(&["d"]));
-    bench.answer("reviewer-d", &judged(&[("d", "supported")]));
+    bench.answer("reviewer-d", &"No verdict".into());
+    let estimate = || bench.runner.costs().estimate(Kind::FirstMap, 1);
+    let before = estimate();
     bench.answer(
         "check-b",
         &still_true(&[
@@ -2858,13 +2862,20 @@ fn update_map_sends_only_new_and_drifted_parts_and_a_still_true_pass_keeps_the_t
     // settle its still-true verdicts as a reviewer's flags.
     assert!(!bench.file().exists());
     assert!(bench.file().with_extension("update.json").exists());
+    bench.until(|view| view.groups[0].state == GroupState::ReviewerFailed);
+    bench.answer("reviewer-d", &judged(&[("d", "supported")]));
+    bench.drafts.retry(&bench.project(), 0).unwrap();
     let view = bench.until(|view| view.ready);
+    let records = bench.records();
+    assert_eq!(records.len(), 4);
+    assert!(records.iter().all(|line| line["update"] == true));
+    assert_eq!(estimate(), before);
     // A writer for the new part, then its reviewer, and the still-true check for the drifted one: nothing of `a` or `c`.
     let mut keys: Vec<String> = (bench.asked().iter())
         .map(|asked| asked["key"].as_str().unwrap().to_string())
         .collect();
     keys.sort();
-    assert_eq!(keys, ["check-b", "reviewer-d", "writer-d"]);
+    assert_eq!(keys, ["check-b", "reviewer-d", "reviewer-d", "writer-d"]);
     let writer = bench.asked_of("writer-d")[0]["prompt"]
         .as_str()
         .unwrap()
@@ -2952,6 +2963,12 @@ fn keep_and_undo_rewrite(flagged: &str, reviewer: &str, keep: bool) {
     assert!(!checked[0].changed);
     bench.release("redraft-b");
     let view = bench.until(|view| view.ready);
+    let records = bench.records();
+    assert_eq!(records.len(), 5);
+    assert!(
+        records.iter().all(|line| line["update"] == true),
+        "{records:?}"
+    );
     // Its rewrite is proposed beside d's first text, the map file untouched; b is not passed, so still drifted.
     let b = view
         .proposals

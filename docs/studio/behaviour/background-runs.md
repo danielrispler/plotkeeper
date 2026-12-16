@@ -103,8 +103,9 @@ A **batch** is several runs asked for as one request (`Runner::submit_batch`), s
 
 A run ends as one of: finished; finished with tool calls denied; failed; stopped at its limit; died; setup failed; not logged in; rate limited. A run that exits 0 with denials in its result is reported with them, never as a clean success. A result that says it is an error, by `is_error` or by a `subtype` such as `error_max_turns`, is a failure whatever the exit code, and so is a run whose result or error output shows the sandbox failing (`sandbox_apply: Operation not permitted` or `Sandbox is required but`). A result that only names the settings does not match. Only a failed run's words are read for a login or a limit, with the writer's own word list, so a good result that mentions a rate limit pauses nothing; a failed run that only mentions one does pause, which costs one Resume.
 
-Each run appends one line to `background-runs.jsonl` in the data folder: the time, its id, kind, project, outcome, denials, cost and duration, and three optional fields (spec #1056, #1060), left out when a run has none, so a line from before them still reads:
+Each run appends one line to `background-runs.jsonl` in the data folder: the time, its id, kind, project, outcome, denials, cost and duration, and four optional fields (#1060, #1188), left out when a run has none, so a line from before them still reads:
 
+- `update` is true for every run Update map submits, including reviewers, rewrites and retries. An absent field reads as false. Cost estimates ignore the field.
 - `units`: the parts a First map draft's first writer group covered; its reviewers, redrafts, retries and zone run have none, so a draft's lines sum to its parts, each counted once. No other kind has it. A First map line with no `subject` gives no per-part figure.
 - `model`: the model that cost the most in the result's `modelUsage`.
 - `subject`: the key of the view that keeps the run's answer, so the view finds its runs' cost after the run is dismissed: a First map draft's id (its redrafts and retries use it too), a review's `<pr>@<head>`, a law's id, a micro-world's `<key>@<commit>`.

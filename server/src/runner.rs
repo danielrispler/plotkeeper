@@ -131,6 +131,8 @@ pub struct Request {
     /// The parts a First map writer or reviewer group covers, kept on the run's record for the per-part estimate; none for
     /// every other run.
     pub units: Option<u32>,
+    /// Whether Update map submitted this run.
+    pub update: bool,
     /// The key of the view that keeps the run's answer (a Map draft's id, a review's PR and head, a law's id, a micro-world's
     /// key and commit), kept on the run's record so the view finds the run's cost once the run is dismissed.
     pub subject: Option<String>,
@@ -588,6 +590,8 @@ struct Line {
     duration_ms: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     units: Option<u32>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    update: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -750,6 +754,8 @@ struct Stored {
     /// The request's units and subject, for its record; a run from before #1060 has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     units: Option<u32>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    update: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     subject: Option<String>,
 }
@@ -1691,6 +1697,7 @@ impl Runner {
             batch,
             warning,
             units: request.units,
+            update: request.update,
             subject: request.subject.clone(),
         };
         write_json(&dir.join(RUN), &stored)
@@ -2010,6 +2017,7 @@ impl Runner {
             cost: of.and_then(|of| of.cost),
             duration_ms,
             units: stored.units,
+            update: stored.update,
             model: of.and_then(|of| of.model.clone()),
             subject: stored.subject.clone(),
         })
