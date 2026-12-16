@@ -193,7 +193,7 @@ Tracked files that no part owns and no ignored folder holds. The map check refus
 _Avoid_: Unowned files, files in no part
 
 **Drifted part**:
-A part whose files changed since its text was last written or checked, which a light edit made or reshaped, or whose text has an open flag. Update map flags an item when a check finds its claim unsupported. The flag stays open until a check supports the text now shown or the item is removed. Undoing or editing supported text reopens it. Not the same as a **Staleness band**, which measures Daniel's engagement, not the code.
+A part whose files changed or which gained or lost files since its text was last written or checked, which a light edit made or reshaped, or whose text has an open flag. Update map flags an item when a check finds its claim unsupported. The flag stays open until a check supports the text now shown or the item is removed. Undoing or editing supported text reopens it. Not the same as a **Staleness band**, which measures Daniel's engagement, not the code.
 _Avoid_: Stale part, outdated part
 
 **Presence file**:

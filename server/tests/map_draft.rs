@@ -3055,6 +3055,7 @@ fn keep_and_undo_rewrite(flagged: &str, reviewer: &str, keep: bool) {
         studio_server::map_drift::record_passes(
             &bench.main(),
             &git(&bench.work, &["rev-parse", "HEAD"]),
+            &shown(),
             &["b".into()],
         )
         .unwrap();
@@ -3284,7 +3285,13 @@ fn update_map_rechecks_flagged_text_it_cannot_rewrite_without_starting_a_writer(
         bench.drafts.discard(&bench.project()).unwrap();
         // Only the flag drifts the part now. In particular, no held item's files changed.
         let tip = git(&bench.work, &["rev-parse", "HEAD"]);
-        studio_server::map_drift::record_passes(&bench.main(), &tip, &["b".into()]).unwrap();
+        studio_server::map_drift::record_passes(
+            &bench.main(),
+            &tip,
+            bench.read_map().source.as_deref().unwrap(),
+            &["b".into()],
+        )
+        .unwrap();
         let first = if flagged == "link:a-b/reason" {
             "check-a"
         } else {

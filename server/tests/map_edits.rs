@@ -509,7 +509,13 @@ fn a_kept_text_recorded_as_a_pass_takes_the_pass_back_when_it_is_undone_or_disca
     /// A case: its name, its bench, whether an earlier pass is recorded before the code moves (a checkout map's only baseline), and
     /// the command that takes the kept text back.
     type Case = (&'static str, fn() -> Bench, bool, &'static str);
-    let cases: [Case; 3] = [
+    let cases: [Case; 4] = [
+        (
+            "pending paths checked before Keep",
+            default_bench,
+            false,
+            "map_edits_undo",
+        ),
         (
             "a pending text undone",
             default_bench,
@@ -534,13 +540,22 @@ fn a_kept_text_recorded_as_a_pass_takes_the_pass_back_when_it_is_undone_or_disca
         let main = studio_workbench::main_checkout(&bench.main).unwrap();
         if earlier {
             let at = git(&bench.main, &["rev-parse", "HEAD"]);
-            studio_server::map_drift::record_passes(&main, &at, &["b".into()]).unwrap();
+            studio_server::map_drift::record_passes(&main, &at, MAP, &["b".into()]).unwrap();
         }
         write(&bench.main, "b/y.ts", "export const y = 2;\n");
         git(&bench.main, &["commit", "-qam", "b changes"]);
+        if name == "pending paths checked before Keep" {
+            git(&bench.main, &["add", "d/w.ts"]);
+            git(&bench.main, &["commit", "-qm", "new file"]);
+            bench
+                .edit(json!({"kind":"home","part":"b","files":["d/w.ts"]}))
+                .unwrap();
+        }
         let drifted = || {
-            let mut cache = studio_server::map_drift::Cache::default();
-            (studio_server::map_drift::drifted(&bench.main, &main, MAP, &mut cache).into_iter())
+            let state = bench.state();
+            let shown = state["source"].as_str().unwrap();
+            studio_server::map_drift::drifted(&bench.main, &main, shown, &mut Default::default())
+                .into_iter()
                 .map(|part| part.id)
                 .collect::<Vec<_>>()
         };
@@ -553,7 +568,13 @@ fn a_kept_text_recorded_as_a_pass_takes_the_pass_back_when_it_is_undone_or_disca
             caption: None,
             purpose: Some("B does its job, again.".into()),
         };
-        studio_server::map_edits::map_edit_passed(bench.project(), kept, &tip).unwrap();
+        studio_server::map_edits::map_edit_passed(
+            bench.project(),
+            kept,
+            &tip,
+            bench.state()["source"].as_str().unwrap(),
+        )
+        .unwrap();
         assert_eq!(drifted(), Vec::<String>::new(), "{name}");
         bench.call(back, json!({})).unwrap();
         assert_eq!(drifted(), ["b"], "{name}");
@@ -575,7 +596,13 @@ fn undo_of_a_plain_edit_equal_to_a_kept_text_leaves_the_kept_texts_pass() {
     let tip = git(&bench.main, &["rev-parse", "HEAD"]);
     let text = json!({ "kind": "set-text", "part": "b", "purpose": "B does its job, again." });
     let kept: studio_server::map_scan::Edit = serde_json::from_value(text.clone()).unwrap();
-    studio_server::map_edits::map_edit_passed(bench.project(), kept, &tip).unwrap();
+    studio_server::map_edits::map_edit_passed(
+        bench.project(),
+        kept,
+        &tip,
+        bench.state()["source"].as_str().unwrap(),
+    )
+    .unwrap();
     // The same text again, by hand, then its Undo: the Keep's edit stands, and so does its pass.
     bench.edit(text).unwrap();
     bench.undo().unwrap();
@@ -611,7 +638,13 @@ fn a_kept_text_the_default_branch_comes_to_hold_keeps_its_pass_through_a_later_d
         caption: None,
         purpose: Some("B does its job, again.".into()),
     };
-    studio_server::map_edits::map_edit_passed(bench.project(), kept, &tip).unwrap();
+    studio_server::map_edits::map_edit_passed(
+        bench.project(),
+        kept,
+        &tip,
+        bench.state()["source"].as_str().unwrap(),
+    )
+    .unwrap();
     assert_eq!(drifted(), Vec::<String>::new());
     // The default branch comes to hold the kept text; an edit made before the next read finds it there, and its Discard leaves the pass.
     let shown = bench.state()["source"].as_str().unwrap().to_string();

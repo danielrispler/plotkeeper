@@ -932,7 +932,12 @@ impl MapDrafts {
                 .and_then(|group| group.verdicts.iter().find(|v| v.id == purpose));
             let edited = match (draft.update.as_ref(), verdict) {
                 (Some(update), Some(v)) if v.verdict == VERDICTS[0] => {
-                    crate::map_edits::map_edit_passed(main.clone(), edit, &update.tip)?
+                    crate::map_edits::map_edit_passed(
+                        main.clone(),
+                        edit,
+                        &update.tip,
+                        &draft.skeleton,
+                    )?
                 }
                 (_, verdict) => {
                     let edited = crate::map_edits::map_edit(main.clone(), edit)?;
@@ -1400,7 +1405,9 @@ impl MapDrafts {
             return;
         }
         let passes = map_review::still_true_passes(&group.asked, result);
-        if let Err(why) = crate::map_drift::record_passes(&draft.project, &update.tip, &passes) {
+        if let Err(why) =
+            crate::map_drift::record_passes(&draft.project, &update.tip, &draft.skeleton, &passes)
+        {
             log::warn!(
                 "update map: the passes of {} were not recorded: {why}",
                 draft.project
@@ -2140,7 +2147,7 @@ two sentences, saying only what the code shows. "
     if !drifted.is_empty() {
         write!(
             prompt,
-            "The code of these parts changed since their text was last written or checked: {drifted}. For each, read its files and \
+            "Check whether the text of these drifted parts still holds: {drifted}. For each, read its files and \
 check that its name, caption, purpose and held items are still true; rewrite only what the code no longer bears out. "
         )
         .ok();

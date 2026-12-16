@@ -2,7 +2,7 @@
 
 use std::{collections::BTreeSet, path::Path};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{Map, Owners, PartFiles, Placement, pattern::Pattern};
 
@@ -47,6 +47,48 @@ pub fn touched_for_map(map: &Map, paths: &[String]) -> Touched {
         })
         .collect();
     found
+}
+
+/// The paths deciding ownership for one part, including patterns that take precedence over it.
+#[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+pub struct PartPaths {
+    paths: Vec<String>,
+    excluded: Vec<String>,
+}
+
+impl Map {
+    /// The rules a check of this part saw. A later part wins an overlap in map order.
+    pub fn part_paths(&self, id: &str) -> Option<PartPaths> {
+        let index = self.parts.iter().position(|part| part.id == id)?;
+        Some(PartPaths {
+            paths: self.parts[index].paths.clone(),
+            excluded: self
+                .ignored
+                .iter()
+                .chain(self.parts[index + 1..].iter().flat_map(|p| &p.paths))
+                .cloned()
+                .collect(),
+        })
+    }
+}
+
+impl PartPaths {
+    /// Applies the saved paths to the same tree as the shown map.
+    pub fn owned(&self, files: &[String]) -> BTreeSet<String> {
+        let paths: Vec<_> = self.paths.iter().map(|p| Pattern::new(p)).collect();
+        let exclusions = Owners {
+            ignored: self.excluded.iter().map(|p| Pattern::new(p)).collect(),
+            parts: Vec::new(),
+        };
+        files
+            .iter()
+            .filter(|file| {
+                paths.iter().any(|p| p.matches(file))
+                    && matches!(exclusions.place(file), Placement::Unowned)
+            })
+            .cloned()
+            .collect()
+    }
 }
 
 /// The places, counting from 0, of part `part`'s held items in `map` whose `paths` match one of `files`, by the map's own path
