@@ -17,8 +17,9 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 assert.ok(process.argv[2], "usage: node scripts/npm/smoke-windows.mjs <dir>");
 const dir = resolve(process.argv[2]);
 const { version } = JSON.parse(readFileSync(join(root, "npm/package.json"), "utf8"));
-const platform = `plotkeeper-win32-${process.arch}`;
-const tarballs = [platform, "plotkeeper"].map((name) => join(dir, `${name}-${version}.tgz`));
+const platform = `@danielrispler/plotkeeper-win32-${process.arch}`;
+// `npm pack` names a scoped package's tarball `<scope>-<name>`.
+const tarballs = [platform.slice(1).replace("/", "-"), "plotkeeper"].map((name) => join(dir, `${name}-${version}.tgz`));
 for (const tarball of tarballs) assert.ok(existsSync(tarball), `${tarball} is missing`);
 
 // A space in the path, as in many a user's home folder.
@@ -93,7 +94,8 @@ try {
 
   run(process.execPath, [npm("npm"), "i", "-g", "--prefix", prefix, ...tarballs]);
   const modules = join(prefix, "node_modules");
-  assert.deepEqual(readdirSync(modules).filter((name) => name.startsWith("plotkeeper")).sort(), ["plotkeeper", platform]);
+  assert.deepEqual(readdirSync(modules).filter((name) => name.startsWith("plotkeeper")), ["plotkeeper"]);
+  assert.deepEqual(readdirSync(join(modules, "@danielrispler")), [platform.split("/")[1]]);
   const bin = join(modules, platform, "bin");
   const hooks = ["plotkeeper-answer.exe", "plotkeeper-hook.exe"];
   assert.deepEqual(readdirSync(bin).sort(), [...hooks, "plotkeeper.exe"]);

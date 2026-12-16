@@ -2,7 +2,7 @@
 
 All notable changes to plotkeeper's npm package. Newest first; each version's section is the notes of its GitHub Release.
 
-## 0.9.0
+## 0.9.1
 
 ### Breaking
 

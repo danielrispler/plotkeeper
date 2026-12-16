@@ -114,7 +114,7 @@ test("the launcher passes SIGTERM to plotkeeper and exits as plotkeeper does", a
 for (const arch of ["x64", "arm64"]) {
   test(`on Windows ${arch} the launcher runs its package's plotkeeper.exe`, (t) => {
     // @law: launcher-passes-everything-through
-    const launcher = installed(t, { holding: `plotkeeper-win32-${arch}`, binary: "plotkeeper.exe" });
+    const launcher = installed(t, { holding: `@danielrispler/plotkeeper-win32-${arch}`, binary: "plotkeeper.exe" });
     const run = spawnSync(process.execPath, [...onWindows(launcher, arch), "echo", "a b"], {
       input: "from stdin\n",
       encoding: "utf8",
@@ -129,14 +129,14 @@ for (const arch of ["x64", "arm64"]) {
 for (const signal of ["SIGINT", "SIGHUP"]) {
   test(`on Windows the launcher forwards no ${signal} and waits for plotkeeper to exit`, async (t) => {
     // @law: launcher-passes-everything-through
-    const launcher = installed(t, { holding: "plotkeeper-win32-x64", binary: "plotkeeper.exe" });
+    const launcher = installed(t, { holding: "@danielrispler/plotkeeper-win32-x64", binary: "plotkeeper.exe" });
     const result = await signalled(onWindows(launcher, "x64"), "outlive", signal);
     assert.deepEqual(result, { stdout: "ready\n", code: 5, signal: null });
   });
 }
 
 test("a plotkeeper Windows refuses to start fails with a message naming the file and Smart App Control", (t) => {
-  const launcher = installed(t, { holding: "plotkeeper-win32-arm64", binary: "plotkeeper.exe" });
+  const launcher = installed(t, { holding: "@danielrispler/plotkeeper-win32-arm64", binary: "plotkeeper.exe" });
   const args = onWindows(launcher, "arm64");
   // What Node does there when Windows blocks a program (error 4551): `spawn` throws, with no "error" event.
   const refuse = join(dirname(launcher), "refuse.cjs");

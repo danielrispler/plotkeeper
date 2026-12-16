@@ -171,8 +171,8 @@ jobs:
       # and fails in `git ls-remote` (#441's first workflow publish, run 45486175800).
       - run: |
           version=$(tar -xOzf out/npm-darwin/plotkeeper-[0-9]*.tgz package/package.json | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).version')
-          for package in npm-darwin/plotkeeper-darwin npm-linux-x64/plotkeeper-linux-x64 npm-linux-arm64/plotkeeper-linux-arm64 npm-win32-x64/plotkeeper-win32-x64 npm-win32-arm64/plotkeeper-win32-arm64 npm-darwin/plotkeeper; do
-            name=${package#*/}
+          for package in npm-darwin/plotkeeper-darwin npm-linux-x64/plotkeeper-linux-x64 npm-linux-arm64/plotkeeper-linux-arm64 npm-win32-x64/danielrispler-plotkeeper-win32-x64 npm-win32-arm64/danielrispler-plotkeeper-win32-arm64 npm-darwin/plotkeeper; do
+            name=$(tar -xOzf "out/$package-$version.tgz" package/package.json | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).name')
             if [ -n "$(npm view "$name@$version" version 2>/dev/null)" ]; then
               echo "$name@$version is already on npm"
               continue
