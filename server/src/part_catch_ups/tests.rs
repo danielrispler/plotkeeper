@@ -451,26 +451,19 @@ impl BriefWriter for Fake {
     }
 }
 
-struct Shows {
-    map: &'static str,
+struct CatchUpRig {
     rig: Rig,
     data: tempfile::TempDir,
     catch_ups: CatchUps,
     ended: std::sync::mpsc::Sender<()>,
     ends: std::sync::mpsc::Receiver<()>,
-    /// How many times a turn's end read CI again, opened the catch-up store, and opened the PR brief store.
+    /// How many times a turn's end read CI again.
     ci_reads: std::cell::Cell<usize>,
-    stores_opened: std::cell::Cell<usize>,
-    briefs_opened: std::cell::Cell<usize>,
 }
 
-impl Shows {
-    fn new() -> Shows {
-        Shows::over(FIVE)
-    }
-    /// Over `map`, each of whose parts owns the folder named by its id.
-    fn over(map: &'static str) -> Shows {
-        let parsed: serde_json::Value = serde_json::from_str(map).unwrap();
+impl CatchUpRig {
+    fn new() -> CatchUpRig {
+        let parsed: serde_json::Value = serde_json::from_str(FIVE).unwrap();
         let files: Vec<(String, &str)> = parsed["parts"]
             .as_array()
             .unwrap()
@@ -479,16 +472,13 @@ impl Shows {
             .collect();
         let files: Vec<(&str, &str)> = files.iter().map(|(n, t)| (n.as_str(), *t)).collect();
         let (ended, ends) = std::sync::mpsc::channel();
-        Shows {
-            map,
-            rig: Rig::with(map, &files),
+        CatchUpRig {
+            rig: Rig::with(FIVE, &files),
             data: tempfile::tempdir().unwrap(),
             catch_ups: CatchUps::default(),
             ended,
             ends,
             ci_reads: std::cell::Cell::new(0),
-            stores_opened: std::cell::Cell::new(0),
-            briefs_opened: std::cell::Cell::new(0),
         }
     }
     fn push(&self, part: &str, text: &str) {
@@ -498,29 +488,20 @@ impl Shows {
     fn store(&self) -> CatchUpStore {
         CatchUpStore::open(self.data.path()).unwrap()
     }
-    /// The map is shown: fog is refreshed, then the writes start.
-    fn show(&self, writer: &Arc<Fake>) -> Vec<String> {
-        refresh(
-            Path::new(&self.rig.main),
-            &self.rig.file(),
-            &self.rig.main,
-            true,
-        )
-        .unwrap();
-        let user = read_user(&self.rig.file(), &self.rig.main);
+    fn press(&self, part: &str, writer: &Arc<Fake>, older: bool) -> Opened {
         let ended = self.ended.clone();
-        let writer: SharedWriter = writer.clone();
-        show(
+        ask(
             &self.catch_ups,
-            &writer,
-            "opus",
+            Some(writer.clone()),
+            "opus".into(),
             &self.rig.main,
-            &user,
-            self.map,
-            &|_| None,
-            &self.store(),
+            part,
+            self.fog(part),
+            older,
+            self.store(),
             move || ended.send(()).unwrap(),
         )
+        .unwrap()
     }
     fn wait(&self, n: usize) {
         for _ in 0..n {
@@ -535,198 +516,105 @@ impl Shows {
 }
 
 #[test]
-fn a_part_that_is_not_core_is_written_only_when_clicked() {
-    let shows = Shows::new();
-    shows.push("f", "2");
-    shows.push("a", "2");
-    let writer = Arc::new(Fake::default());
-    assert_eq!(shows.show(&writer), ["a"]);
-    shows.wait(1);
-    assert!(shows.store().get("f").is_none());
-
-    // The interface part is written when clicked.
-    let ended = shows.ended.clone();
-    let writer_: SharedWriter = writer.clone();
-    let opened = ask(
-        &shows.catch_ups,
-        Some(writer_),
-        "opus".into(),
-        &shows.rig.main,
-        "f",
-        shows.fog("f"),
-        false,
-        shows.store(),
-        move || ended.send(()).unwrap(),
-    )
-    .unwrap();
-    assert!(matches!(opened, Opened::Writing { writing: true }));
-    shows.wait(1);
-    assert!(fresh(&shows.store(), "f", &shows.fog("f")).is_some());
-    assert_eq!(writer.wrote(), ["a", "f"]);
+fn pressing_catch_up_writes_once_and_opens_the_current_story_at_once() {
+    let rig = CatchUpRig::new();
+    rig.push("a", "2");
+    rig.thicken("f");
+    for part in ["a", "f"] {
+        let writer = Fake::shut();
+        assert!(matches!(
+            rig.press(part, &writer, false),
+            Opened::Writing { writing: true }
+        ));
+        assert!(matches!(
+            rig.press(part, &writer, false),
+            Opened::Writing { writing: true }
+        ));
+        writer.open();
+        rig.wait(1);
+        let Opened::CatchUp(opened) = rig.press(part, &writer, false) else {
+            panic!("pressing again opens the stored catch-up");
+        };
+        assert_eq!(opened.fog, rig.fog(part));
+        assert_eq!(writer.wrote(), [part]);
+    }
 }
 
 #[test]
 fn reading_the_older_catch_up_while_the_new_one_is_written_clears_only_what_it_covers() {
-    let shows = Shows::new();
-    shows.push("a", "2");
+    let rig = CatchUpRig::new();
+    rig.push("a", "2");
     let writer = Arc::new(Fake::default());
-    assert_eq!(shows.show(&writer), ["a"]);
-    shows.wait(1);
-    let first = shows.fog("a");
+    assert!(matches!(
+        rig.press("a", &writer, false),
+        Opened::Writing { writing: true }
+    ));
+    rig.wait(1);
+    let first = rig.fog("a");
     // A new change lands in `a`: its stored catch-up covers the earlier list only.
-    shows.push("a", "3");
-    let grown = shows.fog("a");
+    rig.push("a", "3");
+    let grown = rig.fog("a");
     assert_eq!(grown.len(), 2);
-    let ask_for = |older: bool| {
-        let ended = shows.ended.clone();
-        let writer_: SharedWriter = Fake::shut();
-        ask(
-            &shows.catch_ups,
-            Some(writer_),
-            "opus".into(),
-            &shows.rig.main,
-            "a",
-            shows.fog("a"),
-            older,
-            shows.store(),
-            move || ended.send(()).unwrap(),
-        )
-        .unwrap()
-    };
-    let Opened::CatchUp(opened) = ask_for(true) else {
+    let writer = Fake::shut();
+    assert!(matches!(
+        rig.press("a", &writer, false),
+        Opened::Writing { writing: true }
+    ));
+    let Opened::CatchUp(opened) = rig.press("a", &writer, true) else {
         panic!("the older catch-up opens");
     };
     assert_eq!(opened.fog, first);
 
     // Read to its end, it clears what it covers; the newer entry stays fogged.
-    complete(&shows.rig.file(), &shows.rig.main, "a", &opened.fog).unwrap();
-    assert_eq!(shows.fog("a"), grown[1..]);
+    complete(&rig.rig.file(), &rig.rig.main, "a", &opened.fog).unwrap();
+    assert_eq!(rig.fog("a"), grown[1..]);
     // Its first entry is cleared now: asked for again, it is not handed over, and the new one is written as any click.
-    assert!(matches!(ask_for(true), Opened::Writing { writing: true }));
-}
-
-/// Ten Core parts, `c0` to `c9`, and two interface parts, `i0` and `i1`.
-const TWELVE: &str = r#"{"version":1,
-  "parts":[
-    {"id":"c0","name":"C0","caption":"c","description":"d","tier":"core","paths":["c0/"]},
-    {"id":"c1","name":"C1","caption":"c","description":"d","tier":"core","paths":["c1/"]},
-    {"id":"c2","name":"C2","caption":"c","description":"d","tier":"core","paths":["c2/"]},
-    {"id":"c3","name":"C3","caption":"c","description":"d","tier":"core","paths":["c3/"]},
-    {"id":"c4","name":"C4","caption":"c","description":"d","tier":"core","paths":["c4/"]},
-    {"id":"c5","name":"C5","caption":"c","description":"d","tier":"core","paths":["c5/"]},
-    {"id":"c6","name":"C6","caption":"c","description":"d","tier":"core","paths":["c6/"]},
-    {"id":"c7","name":"C7","caption":"c","description":"d","tier":"core","paths":["c7/"]},
-    {"id":"c8","name":"C8","caption":"c","description":"d","tier":"core","paths":["c8/"]},
-    {"id":"c9","name":"C9","caption":"c","description":"d","tier":"core","paths":["c9/"]},
-    {"id":"i0","name":"I0","caption":"c","description":"d","tier":"interface","paths":["i0/"]},
-    {"id":"i1","name":"I1","caption":"c","description":"d","tier":"interface","paths":["i1/"]}],
-  "actors":[],"links":[],"ignored":[],"laws":[]}"#;
-
-#[test]
-fn showing_the_map_writes_eight_fogged_core_parts_oldest_fog_first_none_of_the_others_and_none_again()
- {
-    let shows = Shows::over(TWELVE);
-    // The interface parts' fog is the oldest; then the Core parts, c7's fog the oldest of them.
-    for part in [
-        "i0", "i1", "c7", "c2", "c9", "c0", "c5", "c1", "c8", "c3", "c6", "c4",
-    ] {
-        shows.push(part, "2");
-    }
-    let writer = Fake::shut();
-    let started = shows.show(&writer);
-    assert_eq!(started, ["c7", "c2", "c9", "c0", "c5", "c1", "c8", "c3"]);
-    // Showing the map again while they are written starts none.
-    assert_eq!(shows.show(&writer), Vec::<String>::new());
+    assert!(matches!(
+        rig.press("a", &writer, true),
+        Opened::Writing { writing: true }
+    ));
     writer.open();
-    shows.wait(8);
-    let mut wrote = writer.wrote();
-    wrote.sort();
-    assert_eq!(wrote, ["c0", "c1", "c2", "c3", "c5", "c7", "c8", "c9"]);
-    // Nor once they are stored.
-    assert_eq!(shows.show(&writer), Vec::<String>::new());
-    assert_eq!(writer.wrote().len(), 8);
-}
-
-#[test]
-fn a_new_fog_entry_makes_the_stored_catch_up_stale_and_the_next_show_rewrites_it() {
-    let shows = Shows::new();
-    shows.push("a", "2");
-    let writer = Arc::new(Fake::default());
-    assert_eq!(shows.show(&writer), ["a"]);
-    shows.wait(1);
-    // An unchanged fog list is never written again.
-    assert_eq!(shows.show(&writer), Vec::<String>::new());
-    assert_eq!(writer.wrote(), ["a"]);
-
-    shows.push("a", "3");
-    let list = shows.fog("a");
-    assert_eq!(list.len(), 2);
-    assert!(fresh(&shows.store(), "a", &list).is_none(), "stale");
-    assert_eq!(shows.show(&writer), ["a"]);
-    shows.wait(1);
-    assert_eq!(writer.wrote(), ["a", "a"]);
-    assert_eq!(shows.store().get("a").unwrap().fog, list);
+    rig.wait(1);
 }
 
 #[test]
 fn a_click_for_a_longer_fog_list_while_the_shorter_one_is_written_gets_its_write_once_that_one_ends()
  {
-    let shows = Shows::new();
-    shows.push("a", "2");
+    let rig = CatchUpRig::new();
+    rig.push("a", "2");
     let writer = Fake::shut();
-    assert_eq!(shows.show(&writer), ["a"]);
-    shows.push("a", "3");
-    let list = shows.fog("a");
+    assert!(matches!(
+        rig.press("a", &writer, false),
+        Opened::Writing { writing: true }
+    ));
+    rig.push("a", "3");
+    let list = rig.fog("a");
     assert_eq!(list.len(), 2);
-    let writer_: SharedWriter = writer.clone();
-    let ended = shows.ended.clone();
-    let opened = ask(
-        &shows.catch_ups,
-        Some(writer_),
-        "opus".into(),
-        &shows.rig.main,
-        "a",
-        list.clone(),
-        false,
-        shows.store(),
-        move || ended.send(()).unwrap(),
-    )
-    .unwrap();
-    assert!(matches!(opened, Opened::Writing { writing: true }));
+    assert!(matches!(
+        rig.press("a", &writer, false),
+        Opened::Writing { writing: true }
+    ));
     writer.open();
-    shows.wait(1);
+    rig.wait(1);
     assert_eq!(writer.wrote(), ["a", "a"]);
-    assert_eq!(shows.store().get("a").unwrap().fog, list);
-    assert!(!shows.catch_ups.writing(&shows.rig.main, "a"));
-}
-
-#[test]
-fn showing_the_map_twice_in_a_row_starts_one_write_of_each_catch_up() {
-    let shows = Shows::new();
-    shows.push("a", "2");
-    shows.push("b", "2");
-    let writer = Fake::shut();
-    assert_eq!(shows.show(&writer), ["a", "b"]);
-    assert_eq!(shows.show(&writer), Vec::<String>::new());
-    writer.open();
-    shows.wait(2);
-    let mut wrote = writer.wrote();
-    wrote.sort();
-    assert_eq!(wrote, ["a", "b"]);
-    assert_eq!(shows.show(&writer), Vec::<String>::new());
+    assert_eq!(rig.store().get("a").unwrap().fog, list);
+    assert!(!rig.catch_ups.writing(&rig.rig.main, "a"));
 }
 
 #[test]
 fn the_catch_ups_state_carries_the_stage_as_each_call_starts() {
-    let shows = Shows::new();
-    shows.push("a", "2");
+    let rig = CatchUpRig::new();
+    rig.push("a", "2");
     let writer = Arc::new(Fake {
         flags: true,
-        probe: Some(shows.catch_ups.stages.clone()),
+        probe: Some(rig.catch_ups.stages.clone()),
         ..Default::default()
     });
-    assert_eq!(shows.show(&writer), ["a"]);
-    shows.wait(1);
+    assert!(matches!(
+        rig.press("a", &writer, false),
+        Opened::Writing { writing: true }
+    ));
+    rig.wait(1);
     let seen = writer.seen.lock().unwrap().clone();
     assert_eq!(seen.len(), 3, "writer, claim check, retry: {seen:?}");
     assert_eq!(seen[0], Some(Stage::Writing));
@@ -735,7 +623,7 @@ fn the_catch_ups_state_carries_the_stage_as_each_call_starts() {
         matches!(seen[2], Some(Stage::Fixing { claims }) if claims >= 1),
         "{seen:?}"
     );
-    assert_eq!(shows.catch_ups.stage(&shows.rig.main, "a"), None);
+    assert_eq!(rig.catch_ups.stage(&rig.rig.main, "a"), None);
 }
 
 // A claim that ended keeps its hands off the part: a new write claimed before the old guard drops keeps its stage
@@ -756,41 +644,34 @@ fn an_ended_claim_dropping_late_keeps_the_new_writes_stage() {
 
 #[test]
 fn a_write_that_panics_tells_the_page_and_marks_the_newest_fog_list_failed() {
-    let shows = Shows::new();
-    shows.push("a", "2");
+    let rig = CatchUpRig::new();
+    rig.push("a", "2");
     let writer = Arc::new(Fake {
         panics: true,
         ..Default::default()
     });
     *writer.gate.0.lock().unwrap() = true;
-    assert_eq!(shows.show(&writer), ["a"]);
+    assert!(matches!(
+        rig.press("a", &writer, false),
+        Opened::Writing { writing: true }
+    ));
     // A longer list is asked for while the first is written: it waits its turn.
-    shows.push("a", "3");
-    let list = shows.fog("a");
-    let writer_: SharedWriter = writer.clone();
-    let ended = shows.ended.clone();
-    ask(
-        &shows.catch_ups,
-        Some(writer_),
-        "opus".into(),
-        &shows.rig.main,
-        "a",
-        list.clone(),
-        false,
-        shows.store(),
-        move || ended.send(()).unwrap(),
-    )
-    .unwrap();
+    rig.push("a", "3");
+    let list = rig.fog("a");
+    assert!(matches!(
+        rig.press("a", &writer, false),
+        Opened::Writing { writing: true }
+    ));
     writer.open();
     // The page hears the write ended, and the sheet offers a retry of the newest list.
-    shows.wait(1);
-    assert!(!shows.catch_ups.writing(&shows.rig.main, "a"));
-    assert!(shows.catch_ups.failed(&shows.rig.main, "a", &list));
+    rig.wait(1);
+    assert!(!rig.catch_ups.writing(&rig.rig.main, "a"));
+    assert!(rig.catch_ups.failed(&rig.rig.main, "a", &list));
 }
 
 // ---- written at a turn's end ----
 
-impl Shows {
+impl CatchUpRig {
     /// Gives `part` a thick change: its paths in the map gain a folder.
     fn thicken(&self, part: &str) {
         let path = self.rig.dir.path().join("system-map.json");
@@ -804,28 +685,8 @@ impl Shows {
         );
     }
     /// A session's turn ended: the fetch runs through `fetches`, counted in `fetched`.
-    fn turn(
-        &self,
-        writer: &Arc<Fake>,
-        fetches: &crate::map::Fetches,
-        fetched: &std::cell::Cell<usize>,
-    ) -> Option<Vec<String>> {
-        self.turn_lit(writer, fetches, fetched, &|_| None)
-    }
-    /// As `turn`, with what each PR's stored brief lights.
-    fn turn_lit(
-        &self,
-        writer: &Arc<Fake>,
-        fetches: &crate::map::Fetches,
-        fetched: &std::cell::Cell<usize>,
-        lit_of: &dyn Fn(u64) -> Option<Vec<Vec<String>>>,
-    ) -> Option<Vec<String>> {
-        let ended = self.ended.clone();
-        let writer: SharedWriter = writer.clone();
+    fn turn(&self, fetches: &crate::map::Fetches, fetched: &std::cell::Cell<usize>) -> bool {
         turn_end(
-            &self.catch_ups,
-            Some(&writer),
-            "opus",
             fetches,
             || {
                 fetched.set(fetched.get() + 1);
@@ -834,118 +695,118 @@ impl Shows {
             || self.ci_reads.set(self.ci_reads.get() + 1),
             &self.rig.main,
             &self.rig.file(),
-            || {
-                self.briefs_opened.set(self.briefs_opened.get() + 1);
-                lit_of
-            },
-            || {
-                self.stores_opened.set(self.stores_opened.get() + 1);
-                Some(self.store())
-            },
-            move || ended.send(()).unwrap(),
         )
     }
 }
 
 #[test]
-fn a_turns_end_writes_the_fogged_core_and_interface_parts_with_no_map_shown() {
-    let shows = Shows::new();
-    shows.push("a", "2");
-    shows.thicken("f");
-    let writer = Arc::new(Fake::default());
+fn a_turns_end_fetches_reads_ci_and_refreshes_fog_without_writing() {
+    let rig = CatchUpRig::new();
+    rig.push("a", "2");
+    rig.thicken("f");
     let fetched = std::cell::Cell::new(0);
-    let started = shows.turn(&writer, &crate::map::Fetches::default(), &fetched);
-    assert_eq!(started, Some(vec!["a".to_string(), "f".to_string()]));
-    shows.wait(2);
-    assert!(fresh(&shows.store(), "a", &shows.fog("a")).is_some());
-    assert!(fresh(&shows.store(), "f", &shows.fog("f")).is_some());
+    assert!(rig.turn(&crate::map::Fetches::default(), &fetched));
+    for part in ["a", "f"] {
+        assert!(!rig.catch_ups.writing(&rig.rig.main, part));
+        assert!(rig.store().get(part).is_none());
+    }
+    let user = read_user(&rig.rig.file(), &rig.rig.main);
+    let fog = effective(&user, FIVE);
+    assert_eq!(fog.get("a"), Some(&Strength::Thin));
+    assert_eq!(fog.get("f"), Some(&Strength::Thick));
     assert_eq!(fetched.get(), 1);
+    assert_eq!(rig.ci_reads.get(), 1);
 }
 
 #[test]
 fn a_turns_end_in_a_project_whose_map_was_never_opened_fetches_and_writes_nothing() {
-    let shows = Shows::new();
+    let rig = CatchUpRig::new();
     // The map was never opened: no fog started.
-    std::fs::remove_file(shows.rig.file()).unwrap();
-    shows.push("a", "2");
-    shows.thicken("f");
-    let writer = Arc::new(Fake::default());
+    std::fs::remove_file(rig.rig.file()).unwrap();
+    rig.push("a", "2");
+    rig.thicken("f");
     let fetched = std::cell::Cell::new(0);
-    let started = shows.turn(&writer, &crate::map::Fetches::default(), &fetched);
-    assert_eq!(started, None);
+    assert!(!rig.turn(&crate::map::Fetches::default(), &fetched));
     assert_eq!(fetched.get(), 0);
-    let user = read_user(&shows.rig.file(), &shows.rig.main);
+    let user = read_user(&rig.rig.file(), &rig.rig.main);
     assert_eq!(user.fog.processed, None, "the fog stays unstarted");
-    assert!(writer.wrote().is_empty());
-    // No data folder is made for it, neither the catch-ups' nor the PR briefs', and CI is not read.
-    assert_eq!(shows.stores_opened.get(), 0);
-    assert_eq!(shows.briefs_opened.get(), 0);
-    assert_eq!(shows.ci_reads.get(), 0);
-}
-
-#[test]
-fn a_turns_end_writes_eight_fogged_core_and_interface_parts_oldest_fog_first_and_none_again() {
-    let shows = Shows::over(TWELVE);
-    let fogged = [
-        "c7", "i0", "c2", "i1", "c9", "c0", "c5", "c1", "c8", "c3", "c6", "c4",
-    ];
-    for part in fogged {
-        match part {
-            "i0" | "i1" => shows.thicken(part),
-            _ => shows.push(part, "2"),
-        }
-    }
-    let writer = Fake::shut();
-    let (fetches, fetched) = (crate::map::Fetches::default(), std::cell::Cell::new(0));
-    let started = shows.turn(&writer, &fetches, &fetched).unwrap();
-    assert_eq!(started, ["c7", "i0", "c2", "i1", "c9", "c0", "c5", "c1"]);
-    // The project header's dot still counts Core parts only.
-    let user = read_user(&shows.rig.file(), &shows.rig.main);
-    let core = crate::fog::core_fogged_parts(&user, TWELVE);
-    assert!(core.iter().all(|p| p.starts_with('c')), "{core:?}");
-    // Another turn's end while they are written starts none.
-    assert_eq!(shows.turn(&writer, &fetches, &fetched), Some(vec![]));
-    writer.open();
-    shows.wait(8);
-    assert_eq!(writer.wrote().len(), 8);
-    // Nor once they are stored.
-    assert_eq!(shows.turn(&writer, &fetches, &fetched), Some(vec![]));
-    assert_eq!(writer.wrote().len(), 8);
-}
-
-#[test]
-fn a_turns_end_skips_a_part_that_opens_its_one_prs_chapter_and_one_whose_write_failed() {
-    let shows = Shows::new();
-    shows.rig.commit("Thing (#7)", &[("a/x", "2")]);
-    shows.thicken("f");
-    let writer = Arc::new(Fake {
-        panics: true,
-        ..Default::default()
-    });
-    let (fetches, fetched) = (crate::map::Fetches::default(), std::cell::Cell::new(0));
-    let lights_a = |pr: u64| (pr == 7).then(|| vec![vec!["a".to_string()]]);
-    let started = shows.turn_lit(&writer, &fetches, &fetched, &lights_a);
-    assert_eq!(started, Some(vec!["f".to_string()]));
-    shows.wait(1);
-    assert!(
-        shows
-            .catch_ups
-            .failed(&shows.rig.main, "f", &shows.fog("f"))
-    );
-    // The failed write waits for a click.
-    let started = shows.turn_lit(&writer, &fetches, &fetched, &lights_a);
-    assert_eq!(started, Some(vec![]));
+    assert_eq!(rig.ci_reads.get(), 0);
 }
 
 #[test]
 fn many_turn_ends_within_the_cooldown_fetch_once() {
-    let shows = Shows::new();
-    let writer = Arc::new(Fake::default());
+    let rig = CatchUpRig::new();
     let (fetches, fetched) = (crate::map::Fetches::default(), std::cell::Cell::new(0));
     for _ in 0..5 {
-        assert!(shows.turn(&writer, &fetches, &fetched).is_some());
+        assert!(rig.turn(&fetches, &fetched));
     }
     assert_eq!(fetched.get(), 1);
     // The fetch that ran reads CI again, as the map's open does, since its cooldown now skips the map's own fetch.
-    assert_eq!(shows.ci_reads.get(), 1);
+    assert_eq!(rig.ci_reads.get(), 1);
+}
+
+#[path = "../../tests/isolated_home/mod.rs"]
+mod isolated_home;
+
+#[test]
+fn showing_the_map_offers_a_catch_up_without_starting_a_write() {
+    use studio_test_support::fake::{Behaviour, fake};
+    use studio_understanding::{CardStore, FakeWriter, RiskNotes};
+
+    isolated_home::set();
+    let rig = Rig::new();
+    let gh = fake(
+        rig.state.path(),
+        "gh",
+        &Behaviour {
+            stdout: "[]".into(),
+            ..Default::default()
+        },
+    );
+    let shell = fake(
+        rig.state.path(),
+        "gh-lookup",
+        &Behaviour {
+            stdout: gh.display().to_string(),
+            ..Default::default()
+        },
+    );
+    let paths = std::env::join_paths(std::iter::once(rig.state.path().to_path_buf()).chain(
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
+    ))
+    .unwrap();
+    // SAFETY: nextest runs this test in its own process, before App starts any threads.
+    unsafe {
+        std::env::set_var("SHELL", shell);
+        std::env::set_var("PATH", paths);
+    }
+    let file = crate::map::state_file().unwrap();
+    let repo = Path::new(&rig.main);
+    refresh(repo, &file, &rig.main, true).unwrap();
+    rig.commit("Push to A", &[("a/x", "2")]);
+    let log = rig.state.path().join("events.jsonl");
+    let mut app = App::open_with(
+        &log,
+        Arc::new(Mutex::new(CardStore::open_beside(&log).unwrap())),
+        Arc::new(Mutex::new(RiskNotes::open_beside(&log).unwrap())),
+        Arc::new(FakeWriter),
+        Arc::new(crate::ServerEffects::default()),
+    )
+    .unwrap();
+    let writer = Fake::shut();
+    app.briefs = crate::pr_briefs::PrBriefs::new(Some(writer.clone()));
+    let state = crate::map::map_state(rig.main.clone(), true, &Arc::new(app)).unwrap();
+    writer.open();
+    assert!(
+        matches!(
+            state.catch_ups.get("a"),
+            Some(Offer::CatchUp {
+                ready: false,
+                writing: false,
+                ..
+            })
+        ),
+        "{:?}",
+        state.catch_ups
+    );
 }

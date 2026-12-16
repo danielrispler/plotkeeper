@@ -1,7 +1,7 @@
 // The part sheet of the Map view (spec danielrispler/plotkeeper#306, ticket #310): a click on a plate opens it over the map's right, in the
 // side area's `sheet` slot, in the glass the left panel shares (#385). `map-model.ts`'s `sheetOf` is what it shows; Esc closes it (the
 // `sheet` layer). The name and purpose lead into the catch-up card and then the folds. Details reveals the tier, passing CI, edits,
-// drift and fog source, and closed folds with nothing in them. CI that needs attention is always visible.
+// the fog source, and closed folds with nothing in them. CI that needs attention and the drifted note are always visible on the live map.
 //
 // A fogged part's Decide card gives the count, the waiting catch-up's title and its Must stay true step. Its main button opens the
 // catch-up or the one PR brief chapter that lights it; Clear fog lifts the mist. While a newer catch-up is written, "Read the one you
@@ -253,14 +253,13 @@ export function sheetCard(view: MapView, part: Part): { card: HTMLElement; extra
     ...statusRow(view, part, sheet, passing ? chip : null, explain),
     // Light edits (#1103) are of now, on a map that can be edited.
     ...(showsNow(view) && editable(view.state) ? [partEditActions(view.project, part, view.doc.parts, reloadMap)] : []),
-    ...(!view.scrub && view.state.drifted?.includes(part.id) ? [driftedNote()] : []),
     ...(source ? [source] : []),
   );
   const description = sheet.purpose ? Object.assign(prose("p", sheet.purpose), { className: "sheet-purpose whole" })
     : text("p", sheet.caption, "sheet-caption");
   const card = text("div", "", "sheet");
   card.dataset.part = part.id;
-  card.append(header, description, ...(catchUp ? [catchUp] : []), ...(warning ? [warning] : []), folds, content);
+  card.append(header, description, ...driftedNotes(view, part.id), ...(catchUp ? [catchUp] : []), ...(warning ? [warning] : []), folds, content);
 
   bindDetails(details, content, empty);
   const overturned = overturnNote(view.project, (item) =>
@@ -297,8 +296,14 @@ function bindDetails(details: HTMLButtonElement, content: HTMLElement, empty: Fo
   });
 }
 
-// A drifted part's note (#1106): its text may be stale, and Update map re-checks it.
-const driftedNote = () => Object.assign(text("p", "Drifted: files of this part changed since its text was written or checked. Update map re-checks it.", "sheet-drifted"), { role: "note" });
+function driftedNotes(view: MapView, part: string): HTMLElement[] {
+  if (view.scrub || !view.state.drifted?.includes(part)) return [];
+  const note = Object.assign(text("p", "Drifted: its text may be out of date. Update map re-checks it.", "sheet-drifted"), { role: "note" });
+  const flags = view.state.drift_flags?.filter((flag) => flag.part === part) ?? [];
+  if (!flags.length) return [note];
+  return [note, listOf("map-drift-flags", flags.map((flag) =>
+    text("li", `${flag.name} · ${flag.summary}${flag.changed ? " · changed, not checked yet" : ""}`)))];
+}
 
 type Unratified = ReturnType<typeof sheetPending>;
 

@@ -74,6 +74,32 @@ const cardOf = (v) => {
 };
 const stored = (steps) => ({ ...ready, outline: { title: outline.title, steps } });
 
+test("a drifted part shows its note and open flags below its purpose with Details closed, only in the live map", () => {
+  const flags = [
+    { part: "store", item: "law:atomic/text", name: "atomic", summary: "Writes can overlap.", changed: false },
+    { part: "store", item: "part:store/purpose", name: "Store purpose", summary: "It also keeps backups.", changed: true },
+    { part: "server", item: "law:elsewhere/text", name: "elsewhere", summary: "Belongs to Server.", changed: false },
+  ];
+  const note = "Drifted: its text may be out of date. Update map re-checks it.";
+  const rows = [
+    { name: "open and changed flags", flags, scrub: null, words: note, lines: ["atomic · Writes can overlap.", "Store purpose · It also keeps backups. · changed, not checked yet"] },
+    { name: "no flags on this part", flags: flags.slice(2), scrub: null, words: note, lines: [] },
+    { name: "older state without flags", flags: undefined, scrub: null, words: note, lines: [] },
+    { name: "past commit", flags, scrub: { commit: "abc" }, words: undefined, lines: [] },
+  ];
+  for (const row of rows) {
+    const live = view({ scrub: row.scrub });
+    Object.assign(live.state, { drifted: ["store"], drift_flags: row.flags });
+    const { sheet } = cardOf(live);
+    const purpose = classed(sheet, "sheet-purpose")[0];
+    const below = kids(sheet)[kids(sheet).indexOf(purpose) + 1];
+    assert.equal(classed(sheet, "sheet-details")[0].getAttribute("aria-expanded"), "false", row.name);
+    assert.equal(classed(sheet, "sheet-drifted")[0]?.text, row.words, row.name);
+    if (row.words) assert.equal(below, classed(sheet, "sheet-drifted")[0], row.name);
+    assert.deepEqual(classed(sheet, "map-drift-flags").flatMap(kids).map((line) => line.text), row.lines, row.name);
+  }
+});
+
 test("a fogged part leads with its purpose and changes, keeping the source under Details", () => {
   explanations(false);
   const { sheet, card, count } = cardOf(view());
@@ -174,24 +200,27 @@ test("a part fogged by one PR whose brief lights it opens that chapter from the 
   assert.equal(classed(card, "catch-up-title").length + classed(card, "catch-up-law").length, 0);
 });
 
-test("Clear fog says what it does on hover, and the card has no explanation line, with explanations on or off, whatever its buttons", () => {
-  /** @type {[string, any][]} */
+test("the unwritten catch-up card gives the time estimate and the Clear fog hint works with explanations on or off", () => {
+  /** @type {[string, any, string?][]} */
   const offers = [
     ["ready", ready],
-    ["not written yet", { kind: "catch-up", ready: false, writing: false, failed: false }],
+    ["not written yet", { kind: "catch-up", ready: false, writing: false, failed: false }, "takes about 30 s"],
+    ["writing", { kind: "catch-up", ready: false, writing: true, failed: false }, "Writing…"],
+    ["failed", { kind: "catch-up", ready: false, writing: false, failed: true }, "The last write failed; press to try again"],
+    ["older stored", { kind: "catch-up", ready: false, writing: false, failed: false, older: { outline, fog: ["c1"] } }],
     ["a chapter", { kind: "chapter", pr: 612, chapter: 1 }],
     ["none", null],
   ];
   for (const on of [true, false]) {
     explanations(on);
-    for (const [name, offer] of offers) {
+    for (const [name, offer, note] of offers) {
       const { card } = cardOf(view({ offer }));
+      assert.deepEqual(classed(card, "sheet-catch-up-note").map((line) => line.text), note ? [note] : [], name);
       const clear = classed(card, "sheet-know")[0];
       assert.equal(clear.text, "Clear fog", name);
       assert.equal(hintOf(clear)?.textContent, "Clears this part's fog without reading what changed", name);
       assert.equal(classed(card, "explain").length, 0, `${name}: no explanation line in the card`);
-      // Nothing in the card points at a line besides its own hint: its labels speak for themselves.
-      assert.deepEqual(all(card).filter(explainedBy).map((each) => each.text), [], name);
+      assert.deepEqual(all(card).filter(explainedBy).map((each) => each.text), offer?.older ? ["Read the one you have"] : [], name);
       assert.ok(!card.textContent.includes("just clears it"), name);
     }
   }
