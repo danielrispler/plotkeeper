@@ -41,6 +41,10 @@ windows-sys = { version = "0.61", features = [
 [target.'cfg(windows)'.dev-dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Security", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Pipes"] }
 
+# The name and version in the Windows programs' properties (#1164).
+[build-dependencies]
+winresource = { version = "0.1", default-features = false }
+
 [dev-dependencies]
 studio-test-support = { path = "../test-support" }
 
