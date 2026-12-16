@@ -28,7 +28,10 @@ All notable changes to plotkeeper's npm package. Newest first; each version's se
 - The map shows where a session's background subagents are working now. (#1008)
 - Esc closes one layer at a time, focus returns to where it was, and a press outside the left panel closes it. (#995, #1043)
 - The Background runs area can be closed, and leaves with its last run. (#1090)
-- The README links a privacy policy and says a map text review can start by itself. (#1190)
+- A part catch-up is written only when you press **Catch up**, and takes about 30 seconds. (#1191)
+- A map text review starts by itself only for a PR that changes map text. (#1191)
+- A part whose text a check flagged stays marked as drifted until a check supports the text, and its sheet says why. Moving files in or out of a part marks it too. (#1191)
+- The README links a privacy policy. (#1190)
 
 ### Fixed
 
