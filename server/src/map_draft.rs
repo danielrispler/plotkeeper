@@ -850,11 +850,8 @@ impl MapDrafts {
         };
         // The writers read the checkout as the free check that found the parts does, untracked files and all.
         for parts in &writers {
-            request(
-                Files::Checkout,
-                writer_prompt(parts, &ignored, None),
-                units_of(parts),
-            )?;
+            let prompt = writer_prompt(parts, &ignored, None);
+            request(Files::Checkout, prompt, units_of(parts))?;
         }
         let items = map_review::still_true_asked(&checked);
         if !items.is_empty() {

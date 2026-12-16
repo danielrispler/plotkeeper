@@ -406,6 +406,10 @@ fn a_map_draft_retry_costs_its_groups_share_of_a_draft() {
     }
 }
 
+#[allow(
+    clippy::type_complexity,
+    reason = "one table with a row for each rule of Update map's estimate"
+)]
 #[test]
 fn update_maps_estimate_comes_from_its_own_presses_from_the_first_one_on() {
     let check_only = || updates(draft("u", 1, &[(3, 1.80)], &[]));
