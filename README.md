@@ -16,7 +16,7 @@ npx plotkeeper
 
 ▶ [Watch the 33-second demo](docs/studio/assets/launch/demo.mp4)
 
-plotkeeper sits beside the sessions you run in your own terminals and editors. It hooks into your coding agents, tracks unseen changes as [Fog](docs/studio/behaviour/map.md) on your system map, and keeps your understanding in step turn by turn and PR by PR.
+plotkeeper sits beside the sessions you run in your terminals and editors. It hooks into your coding agents, tracks unseen changes as [Fog](docs/studio/behaviour/map.md) on your system map, and keeps your understanding in step turn by turn and PR by PR.
 
 ## What you get
 
@@ -24,7 +24,7 @@ plotkeeper sits beside the sessions you run in your own terminals and editors. I
 
   ![A turn and the parts it touched](docs/studio/assets/readme/spotlit.png)
 
-- **Read a PR on your map.** Ready PRs get a stepped [brief](docs/studio/behaviour/pr-briefs.md) told on the map.
+- **Read a PR on your map.** Ready PRs get a stepped [brief](docs/studio/behaviour/pr-briefs.md).
 
   ![A PR brief playing on the map](docs/studio/assets/readme/brief.gif)
 
@@ -84,7 +84,7 @@ A git repository with no map opens on **First map**: a free scan, then **Draft t
 
 - **Local only:** serves on `127.0.0.1` with a private token; events stay local, and the writer uses your subscription with no tools.
 - **Consent & credentials:** asks before wiring, never opens `~/.claude/settings.json`, `~/.codex/config.toml` or credential files; `plotkeeper uninstall` reverses everything.
-- **Sandboxed background runs:** never starts sessions unasked. Only on your click does a [background run](docs/studio/behaviour/background-runs.md) run `claude -p` on a project copy inside Claude Code's OS sandbox (loopback only, no push/`gh`, no credentials); draft PRs open only on **Open draft PR**.
+- **Sandboxed background runs:** never starts sessions unasked. A [background run](docs/studio/behaviour/background-runs.md) runs `claude -p` on a project copy inside Claude Code's OS sandbox (loopback only, no push/`gh`, no credentials), on your click or to check your PR's map text; draft PRs open only on **Open draft PR**.
 
 ## Why
 
@@ -92,12 +92,13 @@ Coding agents write code faster than I can read their diffs. I was losing track 
 
 ## Status
 
-Early preview. [Issues](https://github.com/danielrispler/plotkeeper/issues), feedback and pull requests are welcome. For a bigger change, open an issue first so we can plan it together.
+Early preview. [Issues](https://github.com/danielrispler/plotkeeper/issues), feedback and pull requests are welcome. For a bigger change, open an issue first.
 
 ## Documentation
 
 - [Sessions](docs/studio/behaviour/sessions.md), [the story rail](docs/studio/behaviour/rail.md), [blocked commands and wake-ups](docs/studio/behaviour/cards.md), [the Brief](docs/studio/behaviour/brief.md), [checks](docs/studio/behaviour/checks.md), [storage](docs/studio/behaviour/storage.md)
 - [The system map](docs/studio/behaviour/map.md), [PR briefs](docs/studio/behaviour/pr-briefs.md), [background runs](docs/studio/behaviour/background-runs.md)
+- [Privacy policy](docs/privacy.md), [Code signing policy](docs/code-signing.md)
 - [Install and uninstall](docs/studio/plugin.md), [settings files](docs/studio/settings.md), [development](docs/studio/development.md)
 
 ## Licence

@@ -97,6 +97,15 @@ jobs:
         name: Check the packed binaries import no VC++ runtime
         shell: pwsh
         run: scripts/npm/check-vc-runtime.ps1 target/npm/plotkeeper-${{ matrix.platform }}/bin plotkeeper, plotkeeper-hook, plotkeeper-answer
+      # A signing service enforces both on each program it signs.
+      - if: runner.os == 'Windows'
+        name: Check the packed binaries carry plotkeeper's name and version
+        shell: pwsh
+        run: |
+          $want = "plotkeeper $((Get-Content -Raw npm/package.json | ConvertFrom-Json).version)"
+          $files = @(Get-ChildItem target/npm/plotkeeper-${{ matrix.platform }}/bin/*.exe)
+          $wrong = @($files | Where-Object { "$($_.VersionInfo.ProductName) $($_.VersionInfo.ProductVersion)" -ne $want })
+          if ($files.Count -ne 3 -or $wrong) { throw "want three programs of $want, wrong: $($wrong.Name -join ', ')" }
       - uses: actions/upload-artifact@v7
         with:
           name: npm-${{ matrix.platform }}

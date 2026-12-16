@@ -1,5 +1,9 @@
 //! Lists the built page (`../dist`) for the binary to embed, as Tauri's build did for the app. With no `dist` (a plain
 //! `cargo test` before `npm run build`) the list is empty and the binary serves nothing.
+//! Also gives the Windows programs their name and version.
+
+#[path = "../scripts/npm/version_info.rs"]
+mod version_info;
 
 use std::fmt::Write as _;
 use std::{env, fs, path::Path};
@@ -29,6 +33,7 @@ fn walk(dir: &Path, base: &Path, out: &mut Vec<(String, String)>) {
 }
 
 fn main() {
+    version_info::embed();
     let dist = Path::new(&env::var("CARGO_MANIFEST_DIR").unwrap()).join("../dist");
     println!("cargo:rerun-if-changed=../dist");
     let mut files = vec![];

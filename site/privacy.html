@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Privacy policy · plotkeeper</title>
+  <meta name="description" content="What plotkeeper keeps on your computer, what it sends to AI providers and GitHub, when, and how to turn it off and delete your data.">
+  <link rel="canonical" href="https://plotkeeper.dev/privacy.html">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <meta name="theme-color" content="#f6f4ef" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0e0e10" media="(prefers-color-scheme: dark)">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+
+  <header class="nav">
+    <div class="wrap nav-inner">
+      <a class="brand" href="/" aria-label="plotkeeper, home">
+        <svg class="mark" viewBox="0 0 32 32" aria-hidden="true">
+          <path d="M9 10 L22 9 M9 10 L12 22 M22 9 L23 21 M12 22 L23 21" />
+          <circle cx="9" cy="10" r="3.2" />
+          <circle cx="22" cy="9" r="3.2" />
+          <circle cx="12" cy="22" r="3.2" />
+          <circle class="mark-lit" cx="23" cy="21" r="3.6" />
+        </svg>
+        <span translate="no">plotkeeper</span>
+      </a>
+      <nav aria-label="Site">
+        <ul class="nav-links">
+          <li><a href="/">Home</a></li>
+          <li><a class="nav-gh" href="https://github.com/danielrispler/plotkeeper">GitHub</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+
+  <!-- The same policy as docs/privacy.md: change both together. -->
+  <main id="main">
+    <article class="wrap doc">
+      <h1>Privacy policy</h1>
+      <p class="note">Last updated: <time datetime="2026-12-16">16 December 2026</time></p>
+      <p>plotkeeper runs on your computer. It has no account, no telemetry, no analytics, no crash reports and no update check, and the project runs no server that receives your data.</p>
+      <p>It does send some of your work to other companies: the AI provider that writes its texts, and GitHub. <strong>PR briefs, part catch-ups and map text reviews are on by default and send code to the provider behind Claude Code.</strong> This page lists everything that is sent, and when.</p>
+      <h2>What stays on your computer</h2>
+      <ul>
+      <li><strong>The record of your sessions.</strong> Hooks in your coding agents write each event to files in plotkeeper’s data folder: your prompts, the agents’ replies, the tools they used, commands with the end of their output, and file paths and changes. plotkeeper also reads the transcripts your agents keep on your disk.</li>
+      <li><strong>What plotkeeper makes from it:</strong> summaries, notes, PR briefs, map state and settings. They are plain files in the same folder.</li>
+      <li><strong>The page.</strong> It is served on <code>127.0.0.1</code> only, behind a private token, and loads nothing from other sites. A link to GitHub opens only when you click it.</li>
+      <li><strong>API keys</strong> you paste are kept in the macOS Keychain or the Linux Secret Service, and sent only to the API they belong to.</li>
+      </ul>
+      <h2>What is sent to an AI provider</h2>
+      <p>For all of these but an API key, plotkeeper runs the provider’s own command on your computer (<code>claude</code>, <code>codex</code> and so on), with your own login. The text goes wherever that command is set up to send it.</p>
+      <h3>On by default</h3>
+      <p>These start on their own while plotkeeper runs, when the <code>claude</code> command is installed. They use Claude Code whatever writer you pick, and they need a project with a system map.</p>
+      <ul>
+      <li><strong>PR briefs.</strong> When a pull request of the project is open and not a draft, whoever wrote it. Sent: its title and description, the issue it closes, its check results, the system map, and up to 64 KB of the diff. Of the PRs already open when plotkeeper starts, it sends only those whose last commit is under 2 hours old, at most 3; the others wait until you open them.</li>
+      <li><strong>Part catch-ups.</strong> When merged changes touched parts of a map you have opened. Sent: the commits’ messages, the map, and up to 64 KB of the diff.</li>
+      <li><strong>Map text reviews.</strong> After a brief of your own PR, when there is map text to check. Claude Code gets a copy of the project’s files at that PR, with tools that can only read and search files. Not on Windows.</li>
+      </ul>
+      <h3>Off until you turn it on</h3>
+      <ul>
+      <li><strong>Turn summaries and the other session texts.</strong> On a new install these stay off until you pick a writer in Settings and its Test passes. They are already on if you used a version from before that Test, or if <code>settings.json</code> names a writer. Once on, they are written at the end of each turn, and also when a session starts or a command is blocked. Sent: your prompts, the agent’s replies and questions, your answers, file names and line counts, check commands and their results, parts of the diff, the session’s folder, names from your map, and blocked commands.</li>
+      </ul>
+      <p>The writer you pick decides who gets them:</p>
+      <dl>
+      <dt><code>claude</code> (preselected unless you set an API key)</dt>
+      <dd>The provider your Claude Code uses, normally <a href="https://www.anthropic.com/legal/privacy">Anthropic</a></dd>
+      <dt><code>codex</code></dt>
+      <dd>The provider of your Codex login, <a href="https://openai.com/policies/privacy-policy/">OpenAI</a></dd>
+      <dt>Antigravity CLI (<code>agy</code>)</dt>
+      <dd><a href="https://policies.google.com/privacy">Google</a></dd>
+      <dt>Copilot CLI</dt>
+      <dd><a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">GitHub</a></dd>
+      <dt>Cursor CLI</dt>
+      <dd><a href="https://cursor.com/privacy">Cursor</a></dd>
+      <dt>Anthropic API key</dt>
+      <dd>Anthropic, at <code>api.anthropic.com</code></dd>
+      <dt>OpenAI-compatible API</dt>
+      <dd>The base URL you set, or <code>api.openai.com</code> if you set none. A local Ollama keeps it on your computer</dd>
+      </dl>
+      <h3>Only when you ask</h3>
+      <ul>
+      <li><strong>A question you ask on the page:</strong> the question and the record it is about.</li>
+      <li><strong>Pre-flight:</strong> the issue or the text you give it, and the map.</li>
+      <li><strong>First map, Update map, Back a law and Explore this:</strong> Claude Code gets a copy of the project’s files, or the map’s text, for the job you started. Back a law and Explore this can also write files in that copy.</li>
+      <li><strong>Guard with a law:</strong> the stored PR brief and the map.</li>
+      <li><strong>Test</strong> in Settings: one tiny call to the writer you picked.</li>
+      </ul>
+      <p>Around a background run, or when you press Detect again, plotkeeper may also run <code>claude -p /usage</code> to read how much of your plan is used.</p>
+      <p>A background run (a map text review, First map, Update map, Back a law or Explore this) works in a sandbox on a copy. The sandbox blocks credential folders such as <code>~/.ssh</code> and plotkeeper’s own data folder. It does not block reading the rest of your home folder.</p>
+      <h2>What is sent to GitHub and your git host</h2>
+      <p>These use your own <code>gh</code> and <code>git</code>, with your own login.</p>
+      <ul>
+      <li><strong>On by default, <code>gh</code>:</strong> plotkeeper asks GitHub about your branches’ pull requests and issues, the project’s open PRs, and its latest CI run. It asks at a start, when an agent’s turn ends, and when you open or return to the page. GitHub sees the repository, branch names and PR and issue numbers, not your code.</li>
+      <li><strong>On by default, <code>git fetch</code>:</strong> for a project whose map you have opened, when you open or return to the map and when a turn ends. A map text review fetches its PR too. A fetch only downloads.</li>
+      <li><strong>Only when you click Open draft PR:</strong> the change is pushed to a new branch and a draft PR is opened.</li>
+      </ul>
+      <h2>Other connections</h2>
+      <ul>
+      <li><strong>npm:</strong> <code>npx plotkeeper</code> and <code>npm install</code> download the package from the npm registry. plotkeeper itself never looks for a new version.</li>
+      <li><strong>The commands it runs:</strong> <code>claude</code>, <code>codex</code>, <code>gh</code> and the others may contact their makers on their own, for a login or an update for example. Their own policies and settings cover that.</li>
+      <li><strong>Your own commands:</strong> a <code>setup</code> command you put in <code>settings.json</code> runs before a background run, with the network.</li>
+      <li><strong>The website,</strong> plotkeeper.dev, sets no cookies and has no analytics. GitHub Pages hosts it and <a href="https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages">logs visitors’ IP addresses</a> for security.</li>
+      </ul>
+      <h2>How to turn each one off</h2>
+      <dl>
+      <dt>Everything plotkeeper starts</dt>
+      <dd>Stop plotkeeper with <code>Ctrl+C</code>. A background run already going finishes by itself, within 30 minutes; cancel it on the map first.</dd>
+      <dt>PR briefs, part catch-ups and map text reviews</dt>
+      <dd>There is no setting for these yet. They do not run when plotkeeper finds no <code>claude</code> command at its start. A PR left as a draft gets no brief and no review.</dd>
+      <dt>Session texts</dt>
+      <dd>Stop plotkeeper, remove <code>summaries.writer</code> from <code>settings.json</code>, and put <code>{&quot;open&quot;: false}</code> in <code>writer-gate.json</code>. Both files are in the data folder. Or pick a local Ollama to keep the texts on your computer.</dd>
+      <dt>GitHub lookups</dt>
+      <dd>Log out of <code>gh</code>, or do not install it. Then no PR briefs or map text reviews start either.</dd>
+      <dt><code>git fetch</code></dt>
+      <dd>There is no setting for this. It does not run for a project whose map you never open.</dd>
+      <dt>The record of your sessions</dt>
+      <dd><code>plotkeeper uninstall</code> removes the hooks. You can also answer No when plotkeeper asks to wire your agents.</dd>
+      </dl>
+      <h2>How to delete your data</h2>
+      <p>Event files are deleted once they are more than 30 days old, when plotkeeper starts or while it runs. Summaries, notes and briefs stay until you delete them. To delete everything:</p>
+      <ol>
+      <li><p>In Settings, remove any API key you saved.</p></li>
+      <li><p>Stop plotkeeper and run <code>plotkeeper uninstall</code>. It removes the hooks and keeps your history.</p></li>
+      <li><p>Delete the data folder:</p>
+      <ul>
+      <li>macOS: <code>~/Library/Application Support/plotkeeper/</code></li>
+      <li>Linux: <code>~/.local/share/plotkeeper/</code>, or <code>plotkeeper/</code> in your <code>$XDG_DATA_HOME</code></li>
+      <li>Windows: <code>%USERPROFILE%\AppData\Local\plotkeeper\</code></li>
+      </ul>
+      </li>
+      <li><p>Delete the background runs’ folder: <code>~/Library/Caches/plotkeeper/</code> on macOS, <code>~/.cache/plotkeeper/</code> or <code>plotkeeper/</code> in your <code>$XDG_CACHE_HOME</code> on Linux. Windows has none.</p></li>
+      <li><p>In each git repository you worked in, remove the snapshots plotkeeper kept of each turn’s files. They are local refs that a normal <code>git push</code> does not send, but <code>git push --mirror</code> would:</p>
+      <pre><code translate="no">git for-each-ref --format=&#39;delete %(refname)&#39; refs/plotkeeper/ | git update-ref --stdin</code></pre></li>
+      <li><p>Clear your browser’s data for <code>127.0.0.1</code>.</p></li>
+      </ol>
+      <p>What an AI provider or GitHub already received is under their policies; ask them to delete it.</p>
+      <h2>Questions and changes</h2>
+      <p>Ask in a <a href="https://github.com/danielrispler/plotkeeper/issues">GitHub issue</a>. Issues are public, so leave out anything private. Changes to this policy are in <a href="https://github.com/danielrispler/plotkeeper/commits/main/docs/privacy.md">this file’s history</a>.</p>
+    </article>
+  </main>
+
+  <footer class="footer">
+    <div class="wrap footer-inner">
+      <p>plotkeeper · <a href="https://github.com/danielrispler/plotkeeper/blob/main/LICENSE">MIT licence</a></p>
+      <p><a href="/privacy.html">Privacy policy</a> · <a href="/#code-signing">Code signing policy</a> · <a href="https://github.com/danielrispler/plotkeeper">GitHub</a> · <a href="https://www.npmjs.com/package/plotkeeper">npm</a></p>
+    </div>
+  </footer>
+</body>
+</html>

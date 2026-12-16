@@ -1014,6 +1014,64 @@ details:not([open])::details-content {
   margin: 0;
 }
 
+/* Running text: the privacy page and the code signing policy */
+
+.doc {
+  max-width: 44rem;
+  overflow-wrap: break-word;
+}
+
+main > .doc {
+  padding-block: clamp(2.5rem, 6vw, 4.5rem);
+}
+
+.doc h1 {
+  font-size: clamp(2rem, 1.5rem + 2vw, 3rem);
+}
+
+main > .doc h2 {
+  margin-top: 3rem;
+  font-size: 1.6rem;
+}
+
+.doc h3 {
+  margin-top: 2rem;
+}
+
+.doc li {
+  margin-block: 0.6rem;
+}
+
+.doc dt {
+  margin-top: 1.1rem;
+  font-weight: 600;
+}
+
+.doc dd {
+  margin: 0.2rem 0 0;
+  color: var(--muted);
+}
+
+.doc blockquote {
+  margin: 1.25rem 0;
+  padding-left: 1.1rem;
+  border-left: 2px solid var(--accent);
+}
+
+.doc pre {
+  padding: 0.9rem 1.1rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg-tint);
+  white-space: pre-wrap;
+}
+
+.doc pre code {
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
 /* Reveal on scroll: decorative, so no fallback where it is unsupported */
 
 @media (prefers-reduced-motion: no-preference) {
