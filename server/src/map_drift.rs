@@ -38,6 +38,11 @@ struct Stored {
     parts: BTreeMap<String, Marks>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     flags: Vec<Flag>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    merged_reviews: BTreeSet<u64>,
+    /// A check can support text before the fog discovers its first flag.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    supported_before_flag: BTreeMap<String, (String, CheckTime)>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -47,8 +52,26 @@ struct Flag {
     why: String,
     summary: Option<String>,
     first_flagged_at: u64,
+    #[serde(default)]
+    flagged_at: Option<CheckTime>,
+    #[serde(default)]
+    support_from_merge: bool,
     supported_hash: Option<String>,
     supported_at: Option<u64>,
+}
+
+/// Dates order verdicts on the same text. Within one second, local
+/// checks take precedence and merges are applied in first-parent order.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
+struct CheckTime {
+    at: u64,
+    local: bool,
+}
+
+impl CheckTime {
+    fn local(at: u64) -> Self {
+        Self { at, local: true }
+    }
 }
 
 /// An open flag as the shown map places and names it.
@@ -117,18 +140,28 @@ pub fn keep_flag(
     at: u64,
 ) -> Result<(), String> {
     update(project, |stored| {
-        stored.keep_flag(item, hash, why, summary, at);
+        stored.keep_flag(item, hash, why, summary, CheckTime::local(at));
     })
 }
 
 impl Stored {
-    fn keep_flag(&mut self, item: &str, hash: &str, why: &str, summary: Option<&str>, at: u64) {
+    fn keep_flag(
+        &mut self,
+        item: &str,
+        hash: &str,
+        why: &str,
+        summary: Option<&str>,
+        time: CheckTime,
+    ) {
+        self.supported_before_flag.remove(item);
         let mut flag = Flag {
             item: item.into(),
             hash: hash.into(),
             why: why.into(),
             summary: summary.map(String::from),
-            first_flagged_at: at,
+            first_flagged_at: time.at,
+            flagged_at: Some(time),
+            support_from_merge: false,
             supported_hash: None,
             supported_at: None,
         };
@@ -142,17 +175,23 @@ impl Stored {
         }
     }
 
-    fn support_text(&mut self, item: &str, hash: &str, at: u64) {
+    fn support_text(&mut self, item: &str, hash: &str, time: CheckTime) {
         if let Some(flag) = self.flags.iter_mut().find(|flag| flag.item == item) {
             flag.supported_hash = Some(hash.into());
-            flag.supported_at = Some(at);
+            flag.supported_at = Some(time.at);
+            flag.support_from_merge = !time.local;
+        } else {
+            self.supported_before_flag
+                .insert(item.into(), (hash.into(), time));
         }
     }
 }
 
 /// Records which text a check supported. The flag stays stored so Undo can reopen it.
 pub fn support_text(project: &str, item: &str, hash: &str, at: u64) -> Result<(), String> {
-    update(project, |stored| stored.support_text(item, hash, at))
+    update(project, |stored| {
+        stored.support_text(item, hash, CheckTime::local(at));
+    })
 }
 
 /// Records the still-true check's verdicts on the text it checked.
@@ -163,18 +202,92 @@ pub(crate) fn record_verdicts(
     let at = crate::ratify::now();
     update(project, |stored| {
         for verdict in verdicts {
-            // Still-true verdict keys append a hyphen and a file hash to the text hash.
-            let hash = verdict.hash.split('-').next().unwrap_or(&verdict.hash);
-            if verdict.verdict != crate::map_review::VERDICTS[0] {
-                stored.keep_flag(
-                    &verdict.id,
-                    hash,
-                    &verdict.why,
-                    verdict.summary.as_deref(),
-                    at,
-                );
-            } else {
-                stored.support_text(&verdict.id, hash, at);
+            stored.apply_verdict(verdict, CheckTime::local(at));
+        }
+    })
+}
+
+impl Stored {
+    fn apply_verdict(&mut self, verdict: &crate::map_review::Verdict, time: CheckTime) {
+        let item = &verdict.id;
+        // Still-true keys append the changed files' hash.
+        let hash = verdict.hash.split('-').next().unwrap_or(&verdict.hash);
+        if verdict.verdict == crate::map_review::VERDICTS[0] {
+            self.support_text(item, hash, time);
+        } else {
+            self.keep_flag(item, hash, &verdict.why, verdict.summary.as_deref(), time);
+        }
+    }
+
+    fn apply_merge(&mut self, verdict: &crate::map_review::Verdict, landed: Option<&str>) {
+        let time = CheckTime {
+            at: verdict.reviewed_at.unwrap_or_default(),
+            local: false,
+        };
+        let hash = verdict.hash.split('-').next().unwrap_or(&verdict.hash);
+        let item = &verdict.id;
+        let flag = self.flags.iter().find(|flag| flag.item == *item);
+        if flag.is_some_and(|flag| {
+            flag.hash == hash
+                && flag
+                    .flagged_at
+                    .unwrap_or_else(|| CheckTime::local(flag.first_flagged_at))
+                    > time
+        }) {
+            return;
+        }
+        let support = match flag {
+            Some(flag) => flag
+                .supported_hash
+                .as_ref()
+                .zip(flag.supported_at)
+                .map(|(text, at)| {
+                    (
+                        text,
+                        CheckTime {
+                            at,
+                            local: !flag.support_from_merge,
+                        },
+                    )
+                }),
+            None => self
+                .supported_before_flag
+                .get(item)
+                .map(|(text, checked)| (text, *checked)),
+        };
+        let newer_support = support.is_some_and(|(text, checked)| text == hash && checked > time);
+        let is_flag = verdict.verdict != crate::map_review::VERDICTS[0];
+        if newer_support && (flag.is_some() || !is_flag) {
+            return;
+        }
+        // Keep a late first flag for Undo. A flag on discarded PR text also stays
+        // closed while the default branch holds text a check already supported.
+        let preserve = support
+            .filter(|(text, _)| {
+                is_flag
+                    && (newer_support || (text.as_str() != hash && Some(text.as_str()) == landed))
+            })
+            .map(|(text, checked)| (text.clone(), checked));
+        self.apply_verdict(verdict, time);
+        if let Some((text, checked)) = preserve {
+            self.support_text(item, &text, checked);
+        }
+    }
+}
+
+/// Saves the receipt with its verdicts, before fog advances past the merge.
+pub(crate) fn record_merge(
+    project: &str,
+    pr: u64,
+    verdicts: &[(crate::map_review::Verdict, Option<String>)],
+) -> Result<(), String> {
+    if verdicts.is_empty() {
+        return Ok(());
+    }
+    update(project, |stored| {
+        if stored.merged_reviews.insert(pr) {
+            for (verdict, landed) in verdicts {
+                stored.apply_merge(verdict, landed.as_deref());
             }
         }
     })
@@ -244,7 +357,7 @@ pub(crate) fn pass_kept(
                 &format!("part:{part}/purpose"),
                 // SetText trims a field before putting it on the map.
                 &crate::map_review::hash(text.trim()),
-                crate::ratify::now(),
+                CheckTime::local(crate::ratify::now()),
             );
         }
         before = stored.parts.insert(part.to_string(), marks);

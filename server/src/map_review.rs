@@ -11,8 +11,8 @@
 //!   `git archive` of the PR's head, fetched as `pull/<n>/head`, with no git data. Its prompt holds plotkeeper's instructions and
 //!   the items' kinds and ids under their kind's heading, of bounded characters and length ([`takes`]), never their text: the agent reads that from
 //!   `system-map.json` in its folder.
-//! - **When it runs.** One run per head, of its unjudged items of both kinds. On its own when a brief is stored at a head with any
-//!   item and the PR is by Daniel's own login
+//! - **When it runs.** One run per head, of its unjudged items of both kinds. On its own when a brief is stored at a head that
+//!   changed map text and the PR is by Daniel's own login
 //!   ([`MapReviews::brief_stored`]); for any other PR on "Review map text" ([`MapReviews::request`]). A new head cancels the
 //!   review of an older one, queued or running, and only the PR's head as the lookups last saw it starts or cancels one. A head
 //!   whose items were all judged before, by id, kind and hash, runs nothing. A run the login or a limit stopped is submitted again and
@@ -82,6 +82,12 @@ struct Found {
     items: Vec<ReviewItem>,
     left_out: usize,
     unchanged: Vec<Unchanged>,
+}
+
+impl Found {
+    fn changed(&self) -> bool {
+        self.left_out > 0 || self.items.iter().any(|item| item.kind == ItemKind::Changed)
+    }
 }
 
 /// A still-true item, with the map's name for it and its text at the head.
@@ -592,6 +598,8 @@ pub struct StillTrueFlag {
 /// A verdict as kept: for the item `id` of `kind` whose verdict key hashed to `hash` ([`ReviewItem`]).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Verdict {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) reviewed_at: Option<u64>,
     pub(crate) id: String,
     pub(crate) hash: String,
     /// Missing in a file from before still-true items: `changed`.
@@ -633,6 +641,8 @@ struct Record {
     /// Each head reviewed or being reviewed.
     #[serde(default)]
     heads: BTreeMap<String, Head>,
+    #[serde(default)]
+    last_reviewed: Option<String>,
 }
 
 impl Record {
@@ -657,6 +667,77 @@ impl Record {
             .iter()
             .find(|v| (&v.id, &v.hash, v.kind) == (&item.id, &item.hash, item.kind))
     }
+}
+
+/// Reads the last reviewed head from the same store Ratify shows. A still-true decision
+/// names the exact verdict key. Changed fields share the decision on their map row.
+pub(crate) fn merged_verdicts(
+    data: &Path,
+    project: &str,
+    pr: u64,
+    landed: Option<&str>,
+) -> Vec<(Verdict, Option<String>)> {
+    let file = crate::records::project_folder(&data.join("map-reviews"), project)
+        .join(format!("{pr}.json"));
+    let record: Record = match std::fs::read(&file)
+        .and_then(|bytes| serde_json::from_slice(&bytes).map_err(std::io::Error::other))
+    {
+        Ok(record) => record,
+        Err(e) => {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                log::warn!("map review: {} does not read: {e}", file.display());
+            }
+            return Vec::new();
+        }
+    };
+    let record = record.with_kinds();
+    let last = record
+        .last_reviewed
+        .clone()
+        .or_else(|| match record.heads.len() {
+            0 | 1 => record.heads.keys().next().cloned(),
+            _ => crate::runner::last_reviewed_head(data, project, pr),
+        });
+    let Some(head) = last.and_then(|id| record.heads.get(&id)) else {
+        return Vec::new();
+    };
+    let written_at = std::fs::metadata(&file)
+        .and_then(|meta| meta.modified())
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|age| age.as_secs());
+    let decisions = crate::ratify::read(&data.join(crate::ratify::FILE), project);
+    let (present, _) = items_of(&crate::ratify::map_items(
+        Some(r#"{"version":2,"parts":[]}"#),
+        landed,
+    ));
+    head.items
+        .iter()
+        .filter_map(|item| record.verdict(item))
+        .filter_map(|v| {
+            let landed = present
+                .iter()
+                .find(|item| item.id == v.id)
+                .map(|item| item.hash.clone());
+            let mut verdict = v.clone();
+            verdict.reviewed_at = verdict.reviewed_at.or(written_at);
+            if v.verdict == VERDICTS[0] {
+                return (v.kind == ItemKind::Changed && landed.as_ref() == Some(&v.hash))
+                    .then_some((verdict, landed));
+            }
+            let row = if v.kind == ItemKind::StillTrue {
+                crate::ratify::Item::new(pr, STILL_TRUE_KIND, &format!("{}@{}", v.id, v.hash))
+            } else if let Some((kind, rest)) = v.id.split_once(':')
+                && let Some((id, _)) = rest.split_once('/')
+            {
+                crate::ratify::Item::new(pr, if kind == "held" { "part" } else { kind }, id)
+            } else {
+                return None;
+            };
+            (decisions.status(&row, None) != crate::ratify::Status::Accepted)
+                .then_some((verdict, landed))
+        })
+        .collect()
 }
 
 /// How long the fetch of a PR's head may take.
@@ -776,6 +857,7 @@ pub(crate) fn read_answer(result: &str, asked: &[ReviewItem]) -> Vec<Verdict> {
             let item = asked.iter().find(|item| entry["id"] == item.id.as_str())?;
             let verdict = entry["verdict"].as_str().map(str::trim)?;
             VERDICTS.contains(&verdict).then(|| Verdict {
+                reviewed_at: None,
                 id: item.id.clone(),
                 hash: item.hash.clone(),
                 kind: item.kind,
@@ -867,7 +949,7 @@ impl MapReviews {
             .is_none_or(|(_, now)| now == head)
     }
 
-    /// A brief of PR `pr` was stored at `head`: a head with an item of either kind is reviewed when the PR is by Daniel's own login, unless
+    /// A brief of PR `pr` was stored at `head`: a head that changed map text is reviewed when the PR is by Daniel's own login, unless
     /// it is reviewed already or every item was judged at an earlier head. Any older head's review is cancelled. A head the PR
     /// has moved on from (a brief whose write ended after a newer head was seen) starts and cancels nothing.
     pub fn brief_stored(&self, project: &str, pr: u64, head: &str) {
@@ -879,11 +961,18 @@ impl MapReviews {
         {
             return;
         }
-        let items = review_items(Path::new(project), head);
+        let found = review_of(Path::new(project), head);
+        if !found.changed() {
+            return;
+        }
+        let items = found.items;
         let record = self.read(project, pr);
         if items.is_empty()
-            || record.heads.contains_key(head)
-            || items.iter().all(|item| record.verdict(item).is_some())
+            || record.last_reviewed.as_deref() == Some(head)
+            || record
+                .heads
+                .get(head)
+                .is_some_and(|h| h.state != ReviewState::Done)
         {
             return;
         }
@@ -954,10 +1043,15 @@ impl MapReviews {
         let replaced = replace_others(&mut record, head);
         let now = record.heads.get(head).map(|head| head.state);
         if matches!(now, Some(ReviewState::Reviewing | ReviewState::Done)) {
-            if let Some(runs) = replaced {
+            let revisited =
+                now == Some(ReviewState::Done) && record.last_reviewed.as_deref() != Some(head);
+            if revisited {
+                record.last_reviewed = Some(head.to_string());
+            }
+            if replaced.is_some() || revisited {
                 self.write(&record);
                 drop(guard);
-                self.cancel_runs(pr, runs);
+                self.cancel_runs(pr, replaced.unwrap_or_default());
                 self.tell(project);
             }
             return;
@@ -979,6 +1073,9 @@ impl MapReviews {
             run: None,
             why: None,
         };
+        if missing.is_empty() {
+            record.last_reviewed = Some(head.to_string());
+        }
         record.heads.insert(head.to_string(), kept);
         self.write(&record);
         drop(guard);
@@ -1110,7 +1207,7 @@ impl MapReviews {
             .collect();
         // A head whose only items are still-true ones is none while it is not started, runs, or ends with no flag; with a flag or a
         // failure the page shows of it only the failure, with "Run again", and the flags not decided (`changed`).
-        let changed = left_out > 0 || items.iter().any(|item| item.kind == ItemKind::Changed);
+        let changed = found.changed();
         if !changed && state != ReviewState::Failed && still_true.is_empty() {
             return None;
         }
@@ -1233,7 +1330,13 @@ impl MapReviews {
             return Some(missing);
         }
         let why = if matches!(outcome.end, End::Done | End::Denied) {
-            for verdict in read_answer(&outcome.result, &kept.items) {
+            let at = crate::ratify::now();
+            let answer = read_answer(&outcome.result, &kept.items);
+            if !answer.is_empty() {
+                record.last_reviewed = Some(head.to_string());
+            }
+            for mut verdict in answer {
+                verdict.reviewed_at = Some(at);
                 record
                     .verdicts
                     .retain(|v| (&v.id, &v.hash) != (&verdict.id, &verdict.hash));

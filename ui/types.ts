@@ -491,6 +491,7 @@ export type Work = {
 // the two to agree (#333).
 // What landed since Daniel caught up and what he has read of each PR's brief (`fog.rs`); `UserMap.fog`, which the window does not read.
 type FogState = {
+  reviews_started?: boolean;
   first: string | null;
   processed: string | null;
   parts: Record<string, FogEntry[]>;

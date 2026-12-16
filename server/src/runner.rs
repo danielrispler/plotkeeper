@@ -594,6 +594,25 @@ struct Line {
     subject: Option<String>,
 }
 
+fn recorded_runs(data: &Path) -> Vec<Line> {
+    fs::read_to_string(data.join(RECORDS))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .collect()
+}
+
+/// Older review files didn't keep their heads in review order. The run's subject
+/// identifies the head, even after the PR was rebased or its commits were pruned.
+pub(crate) fn last_reviewed_head(data: &Path, project: &str, pr: u64) -> Option<String> {
+    let prefix = format!("{pr}@");
+    recorded_runs(data)
+        .into_iter()
+        .rev()
+        .filter(|line| line.kind == Kind::MapReview && line.project == project)
+        .find_map(|line| Some(line.subject?.strip_prefix(&prefix)?.to_string()))
+}
+
 /// The record of runs and the plan, read once ([`Runner::costs`]), for the cost figures the views carry (spec #1056): an
 /// estimate before a run, what a view's runs cost, and the 7-day total.
 pub struct Costs {
@@ -2336,13 +2355,9 @@ impl Runner {
     /// The record of runs and the plan `settings.json` names, read now, for the views' cost figures.
     pub fn costs(&self) -> Costs {
         let text = fs::read_to_string(&self.config.settings).unwrap_or_default();
-        let lines = fs::read_to_string(self.config.data.join(RECORDS)).unwrap_or_default();
         Costs {
             // A line this build cannot read, such as a kind it does not know, is left out.
-            lines: lines
-                .lines()
-                .filter_map(|line| serde_json::from_str(line).ok())
-                .collect(),
+            lines: recorded_runs(&self.config.data),
             plan: crate::settings::plan_in(&text).kind,
             // `backgroundRuns.model` is global: the project only picks `checks` and `setup`.
             model: crate::settings::run_settings_in(&text, "").model,

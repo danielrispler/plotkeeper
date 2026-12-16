@@ -110,6 +110,7 @@ fn user() -> UserState {
         widths: BTreeMap::from([("server".into(), 420.0)]),
         tiers: BTreeMap::from([("core".into(), "core".into())]),
         fog: FogState {
+            reviews_started: true,
             first: Some(COMMIT.into()),
             processed: Some(COMMIT.into()),
             parts: BTreeMap::from([(

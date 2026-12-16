@@ -511,6 +511,64 @@ fn legacy_marks(bench: &Bench, tip: &str) -> PathBuf {
     file
 }
 
+/// A stored verdict for a PR that reviewed the part’s purpose. The actual squash can land different text.
+fn merged_review(bench: &Bench, pr: u64, hash: &str, verdict: &str, at: u64) -> PathBuf {
+    let project = bench.project();
+    let key = project.bytes().fold(0xcbf29ce484222325u64, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x100000001b3)
+    });
+    let name = project.replace(|c: char| !c.is_ascii_alphanumeric(), "_");
+    let data = studio_hook::data_dir(&std::env::home_dir().unwrap());
+    let dir = data.join("map-reviews").join(format!("{name}-{key:016x}"));
+    fs::create_dir_all(&dir).unwrap();
+    let item = json!({"id":"part:a/purpose","hash":hash});
+    let record = json!({"heads":{"reviewed":{"items":[item],"state":"done"}},
+        "verdicts":[{"id":"part:a/purpose","hash":hash,"verdict":verdict,"why":"PR check","reviewed_at":at}]});
+    let file = dir.join(format!("{pr}.json"));
+    fs::write(&file, record.to_string()).unwrap();
+    git(
+        &bench.main,
+        &["commit", "--allow-empty", "-qm", &format!("merge (#{pr})")],
+    );
+    file
+}
+
+fn walk_review_step(bench: &Bench, fog: &Path, step: &str, original: &str, edited: &str) {
+    let merges: &[_] = match step {
+        "legacy marks" => &[(1, original, "overreach", 1)],
+        "corrupt review" => &[(11, original, "overreach", 2)],
+        "local support before delayed PR flag" => {
+            map_drift::support_text(&bench.project(), "part:a/purpose", original, 5).unwrap();
+            &[(2, original, "overreach", 4)]
+        }
+        "older PR support" => &[(3, original, "supported", 8)],
+        "merged support" => &[(7, original, "supported", 50)],
+        "older flag after merged support" => &[(12, original, "overreach", 49)],
+        "support for text that never landed" => &[(8, edited, "supported", 60)],
+        "later flags in the same fetch" => &[
+            (9, original, "supported", 70),
+            (10, original, "overreach", 71),
+        ],
+        _ => panic!("unknown step {step}"),
+    };
+    for &(pr, hash, verdict, at) in merges {
+        let file = merged_review(bench, pr, hash, verdict, at);
+        if step == "corrupt review" {
+            fs::write(file, "{").unwrap();
+        }
+    }
+    let result = studio_server::fog::refresh(&bench.main, fog, &bench.project(), true);
+    let cursor = studio_server::map::read_user(fog, &bench.project())
+        .fog
+        .processed;
+    assert_eq!(
+        cursor,
+        Some(git(&bench.main, &["rev-parse", "main"])),
+        "{step}: {result:?}"
+    );
+    result.unwrap();
+}
+
 #[test]
 fn an_item_flag_follows_the_text_shown_even_after_a_part_pass() {
     let bench = bench();
@@ -523,9 +581,22 @@ fn an_item_flag_follows_the_text_shown_even_after_a_part_pass() {
     bench.commit("a/x.ts", "export const x = 2;");
     let tip = git(&bench.main, &["rev-parse", "main"]);
     let file = legacy_marks(&bench, &tip);
+    let fog = file
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .join("map-state.json");
+    studio_server::map::update_user(&fog, &project, |user| {
+        user.fog.processed = Some(tip.clone());
+    })
+    .unwrap();
     for (step, open, changed) in [
         ("legacy marks", false, false),
+        ("corrupt review", false, false),
+        ("local support before delayed PR flag", false, false),
         ("flag", true, false),
+        ("older PR support", true, false),
         ("again", true, false),
         ("part pass", true, false),
         ("caption edit", true, false),
@@ -533,12 +604,15 @@ fn an_item_flag_follows_the_text_shown_even_after_a_part_pass() {
         ("other text supported", true, true),
         ("present text supported", false, false),
         ("undo edit", true, false),
+        ("merged support", false, false),
+        ("older flag after merged support", false, false),
+        ("support for text that never landed", false, false),
+        ("later flags in the same fetch", true, false),
         ("keep supported rewrite", false, false),
         ("undo kept text", true, false),
         ("remove item", false, false),
     ] {
         match step {
-            "legacy marks" => {}
             "part pass" => map_drift::record_passes(&project, &tip, &["a".into()]).unwrap(),
             "flag" | "again" => map_drift::keep_flag(
                 &project,
@@ -584,27 +658,82 @@ fn an_item_flag_follows_the_text_shown_even_after_a_part_pass() {
                 map["parts"].as_array_mut().unwrap().remove(0);
                 bench.commit("system-map.json", &map.to_string());
             }
-            _ => unreachable!(),
+            _ => walk_review_step(&bench, &fog, step, original, edited),
         }
         if step == "again" {
             let stored: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
             assert_eq!(stored["flags"].as_array().unwrap().len(), 1);
             assert_eq!(stored["flags"][0]["first_flagged_at"], 10);
         }
-        let state = bench.state();
+        assert_flag_state(&bench.state(), step, open, changed);
+    }
+}
+
+fn assert_flag_state(state: &Value, step: &str, open: bool, changed: bool) {
+    assert_eq!(
+        state["drifted"],
+        if open { json!(["a"]) } else { json!([]) },
+        "{step}"
+    );
+    if open {
         assert_eq!(
-            state["drifted"],
-            if open { json!(["a"]) } else { json!([]) },
+            state["drift_flags"],
+            json!([{"part":"a","item":"part:a/purpose","name":"A purpose","summary":if matches!(step, "later flags in the same fetch" | "undo kept text") {"PR check"} else {"Code changed"},"changed":changed}]),
             "{step}"
         );
-        if open {
-            assert_eq!(
-                state["drift_flags"],
-                json!([{"part":"a","item":item,"name":"A purpose","summary":"Code changed","changed":changed}]),
-                "{step}"
-            );
-        } else {
-            assert!(state["drift_flags"].is_null(), "{step}");
-        }
+    } else {
+        assert!(state["drift_flags"].is_null(), "{step}");
     }
+}
+
+#[test]
+fn a_merged_review_compares_the_text_checked_with_the_text_that_landed() {
+    let original = "16f0a6d5785848d6";
+    let edited = "fd45645c5aad9738";
+    let mut results = Vec::new();
+    for (review, local_verdict, local_at, lands_edit) in [
+        ("supported", "overreach", 5, true),
+        ("overreach", "supported", 5, true),
+        ("overreach", "supported", 2, false),
+    ] {
+        let bench = bench();
+        let project = bench.project();
+        let fog = studio_hook::data_dir(&std::env::home_dir().unwrap()).join("map-state.json");
+        let refresh = || studio_server::fog::refresh(&bench.main, &fog, &project, true).unwrap();
+        refresh();
+        let item = "part:a/purpose";
+        map_drift::keep_flag(&project, item, original, "Original warning", None, 1).unwrap();
+        if local_verdict == "supported" {
+            map_drift::support_text(&project, item, original, local_at).unwrap();
+        } else {
+            map_drift::keep_flag(
+                &project,
+                item,
+                original,
+                "New local warning",
+                None,
+                local_at,
+            )
+            .unwrap();
+        }
+        if lands_edit {
+            write(
+                &bench.main,
+                "system-map.json",
+                &MAP.replace("A does its job.", "A does more."),
+            );
+            git(&bench.main, &["add", "system-map.json"]);
+        }
+        merged_review(&bench, 7, edited, review, 3);
+        refresh();
+        results.push(bench.state()["drift_flags"].clone());
+    }
+    assert_eq!(
+        results,
+        [
+            Value::Null,
+            json!([{"part":"a","item":"part:a/purpose","name":"A purpose","summary":"PR check","changed":false}]),
+            Value::Null,
+        ]
+    );
 }
