@@ -10,6 +10,7 @@
 
 use crate::event::{Capabilities, Event, Happened, Start, Tool, ToolKind, TranscriptFormat};
 use crate::ledger::Bytes;
+use crate::paths;
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -64,6 +65,9 @@ struct Raw {
     #[serde(default)]
     studio_received_ms: u64,
     studio_pid: Option<u32>,
+    /// Whether the hook ran on Windows, where the desktop app writes a root as `/C:/…` (#1155).
+    #[serde(default)]
+    studio_windows: bool,
     /// The terminal the agent runs in, from the hook (spec #873).
     studio_terminal: Option<crate::Terminal>,
     /// The trees the hook recorded for the turn, as for Claude Code's (#426).
@@ -110,7 +114,11 @@ fn tool(raw: &Raw) -> Tool {
 }
 
 fn adapt(raw: Raw) -> Event {
-    let id = raw.tool_use_id.clone();
+    let mut id = raw.tool_use_id.clone();
+    // The desktop app gives a file's `Read` the id of the `Write` after it (#1154's trial), and one id is one row.
+    if raw.tool_name.as_deref() == Some("Read") && !id.is_empty() {
+        id.push_str(":read");
+    }
     let mut happened = Vec::new();
     match raw.hook_event_name.as_str() {
         "sessionStart" => {
@@ -146,6 +154,7 @@ fn adapt(raw: Raw) -> Event {
         .cwd
         .or_else(|| raw.workspace_roots.first().cloned())
         .unwrap_or_default();
+    let cwd = paths::read(&cwd, raw.studio_windows).into_owned();
     Event {
         session_id: raw.conversation_id,
         agent_id: None,

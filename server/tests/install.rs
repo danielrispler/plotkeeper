@@ -716,7 +716,7 @@ fn after_install_every_hook_command_names_the_data_folders_bin() {
                     "{command}"
                 );
             } else if cfg!(windows) {
-                assert_eq!(command, codex_hook_command(&machine));
+                assert_eq!(command, hook_command(&machine, "codex"));
             } else {
                 assert!(
                     command.contains(&format!("\"{bin}/plotkeeper-")),
@@ -830,13 +830,13 @@ fn codex_commands(machine: &Machine) -> (Commands, Commands) {
         .partition(|(_, c)| c.contains("plotkeeper-hook"))
 }
 
-fn codex_hook_command(machine: &Machine) -> String {
+fn hook_command(machine: &Machine, agent: &str) -> String {
     let bin = machine.bin();
     if cfg!(windows) {
         let quoted_bin = bin.replace('`', "``").replace('$', "`$");
-        format!("& \"{quoted_bin}\\plotkeeper-hook.exe\" --agent codex")
+        format!("& \"{quoted_bin}\\plotkeeper-hook.exe\" --agent {agent}")
     } else {
-        format!("\"{bin}/plotkeeper-hook\" --agent codex")
+        format!("\"{bin}/plotkeeper-hook\" --agent {agent}")
     }
 }
 
@@ -871,7 +871,7 @@ fn codex_gets_one_recording_hook_per_event_beside_the_users_own_and_the_trust_st
             "UserPromptSubmit"
         ]
     );
-    let command = codex_hook_command(&machine);
+    let command = hook_command(&machine, "codex");
     assert!(ours.iter().all(|(_, c)| *c == command), "{ours:?}");
     // Install edits the file itself: Codex has no command for its hooks.
     assert!(machine.calls("codex").is_empty());
@@ -900,8 +900,6 @@ fn a_codex_hook_file_changed_after_install_loses_only_plotkeepers_hooks_at_unins
 
 impl Machine {
     /// Puts a fake Cursor CLI, `agent`, on the PATH, which logs any call: install edits Cursor's hook file itself.
-    // Unix only: Windows does not wire cursor.
-    #[cfg(unix)]
     fn with_cursor(self) -> Machine {
         fake(&self.tools, "agent", &recording());
         self
@@ -909,15 +907,13 @@ impl Machine {
 }
 
 /// A `~/.cursor/hooks.json` the user wrote: a hook of their own, in their own layout.
-// Unix only: Windows does not wire Cursor.
-#[cfg(unix)]
 const CURSOR_OWN: &str = "{\n  \"version\": 1,\n  \"hooks\": {\n    \"stop\": [ { \"command\": \"./hooks/audit.sh\" } ]\n  }\n}\n";
 
 /// The commands of `~/.cursor/hooks.json`, each with its event, plotkeeper's and the others apart.
-// Unix only: Windows does not wire Cursor.
-#[cfg(unix)]
 fn cursor_commands(machine: &Machine) -> (Commands, Commands) {
-    let text = fs::read_to_string(machine.home.join(".cursor/hooks.json")).unwrap();
+    let path = machine.home.join(".cursor/hooks.json");
+    assert!(path.is_file(), "{} was never written", path.display());
+    let text = fs::read_to_string(path).unwrap();
     let file: serde_json::Value = serde_json::from_str(&text).unwrap();
     assert_eq!(file["version"], 1, "{text}");
     let mut all = Vec::new();
@@ -931,8 +927,6 @@ fn cursor_commands(machine: &Machine) -> (Commands, Commands) {
 }
 
 /// Cursor's user-level hook file absent (with and without `~/.cursor`), present and customised (#362).
-// Unix only: Windows does not wire Cursor.
-#[cfg(unix)]
 #[test]
 fn cursor_install_then_uninstall_leaves_its_hook_file_byte_identical() {
     let setups: [(&str, Setup); 4] = [
@@ -957,8 +951,6 @@ fn cursor_install_then_uninstall_leaves_its_hook_file_byte_identical() {
     }
 }
 
-// Unix only: Windows does not wire Cursor.
-#[cfg(unix)]
 #[test]
 fn cursor_gets_one_recording_hook_per_event_beside_the_users_own() {
     let machine = Machine::new(false, false).with_cursor();
@@ -983,15 +975,13 @@ fn cursor_gets_one_recording_hook_per_event_beside_the_users_own() {
             "stop"
         ]
     );
-    let command = format!("\"{}/plotkeeper-hook\" --agent cursor", machine.bin());
+    let command = hook_command(&machine, "cursor");
     assert!(ours.iter().all(|(_, c)| *c == command), "{ours:?}");
     assert!(machine.calls("agent").is_empty());
     // Never a project's hook file.
     assert!(!machine.home.join(".cursor/.cursor").exists());
 }
 
-// Unix only: Windows does not wire Cursor.
-#[cfg(unix)]
 #[test]
 fn a_cursor_hook_file_changed_after_install_loses_only_plotkeepers_hooks_at_uninstall() {
     let machine = Machine::new(false, false).with_cursor();
@@ -1437,12 +1427,8 @@ fn add_own_hook(machine: &Machine, rel: &str, event: &str, entry: serde_json::Va
 
 #[test]
 fn a_hook_the_user_added_between_two_installs_stays_at_uninstall() {
-    let machine = Machine::new(false, false).with_codex();
-    // Unix only: Windows does not wire Cursor.
-    #[cfg(unix)]
-    let machine = machine.with_cursor();
+    let machine = Machine::new(false, false).with_codex().with_cursor();
     machine.write(".codex/hooks.json", CODEX_OWN);
-    #[cfg(unix)]
     machine.write(".cursor/hooks.json", CURSOR_OWN);
     machine.run("install");
     add_own_hook(
@@ -1451,7 +1437,6 @@ fn a_hook_the_user_added_between_two_installs_stays_at_uninstall() {
         "Stop",
         serde_json::json!({ "hooks": [{ "type": "command", "command": "say done" }] }),
     );
-    #[cfg(unix)]
     add_own_hook(
         &machine,
         ".cursor/hooks.json",
@@ -1473,18 +1458,15 @@ fn a_hook_the_user_added_between_two_installs_stays_at_uninstall() {
             ("Stop".to_owned(), "say done".to_owned())
         ]
     );
-    #[cfg(unix)]
-    {
-        let (ours, theirs) = cursor_commands(&machine);
-        assert!(ours.is_empty(), "{ours:?}");
-        assert_eq!(
-            theirs,
-            [
-                ("stop".to_owned(), "./hooks/audit.sh".to_owned()),
-                ("stop".to_owned(), "say done".to_owned())
-            ]
-        );
-    }
+    let (ours, theirs) = cursor_commands(&machine);
+    assert!(ours.is_empty(), "{ours:?}");
+    assert_eq!(
+        theirs,
+        [
+            ("stop".to_owned(), "./hooks/audit.sh".to_owned()),
+            ("stop".to_owned(), "say done".to_owned())
+        ]
+    );
 }
 
 // Unix only: it checks a failed agy uninstall, and Windows does not wire agy.
@@ -1982,42 +1964,30 @@ fn as_an_older_template_left_it(machine: &Machine, rel: &str, key: &str, extra: 
 
 #[test]
 fn a_reinstall_after_a_template_change_leaves_only_the_new_entries_beside_the_users_own() {
-    let machine = Machine::new(false, false).with_codex();
-    // Unix only: Windows does not wire Cursor.
-    #[cfg(unix)]
-    let machine = machine.with_cursor();
+    let machine = Machine::new(false, false).with_codex().with_cursor();
     machine.write(".codex/hooks.json", CODEX_OWN);
-    #[cfg(unix)]
     machine.write(".cursor/hooks.json", CURSOR_OWN);
     machine.run("install");
     let codex_new = codex_commands(&machine);
-    #[cfg(unix)]
     let cursor_new = cursor_commands(&machine);
     as_an_older_template_left_it(&machine, ".codex/hooks.json", "codex", "Notification");
-    #[cfg(unix)]
     as_an_older_template_left_it(&machine, ".cursor/hooks.json", "cursor", "afterFileEdit");
 
     machine.run("install");
 
     assert_eq!(codex_commands(&machine), codex_new);
-    #[cfg(unix)]
     assert_eq!(cursor_commands(&machine), cursor_new);
 }
 
 #[test]
 fn install_then_a_reinstall_after_a_template_change_then_uninstall_leaves_the_hook_files_byte_identical()
  {
-    let machine = Machine::new(false, false).with_codex();
-    // Unix only: Windows does not wire Cursor.
-    #[cfg(unix)]
-    let machine = machine.with_cursor();
+    let machine = Machine::new(false, false).with_codex().with_cursor();
     machine.write(".codex/hooks.json", CODEX_OWN);
-    #[cfg(unix)]
     machine.write(".cursor/hooks.json", CURSOR_OWN);
     let before = files(&machine.home);
     machine.run("install");
     as_an_older_template_left_it(&machine, ".codex/hooks.json", "codex", "Notification");
-    #[cfg(unix)]
     as_an_older_template_left_it(&machine, ".cursor/hooks.json", "cursor", "afterFileEdit");
     machine.run("install");
     machine.run("uninstall");
@@ -2026,16 +1996,11 @@ fn install_then_a_reinstall_after_a_template_change_then_uninstall_leaves_the_ho
 
 #[test]
 fn a_hook_the_user_added_after_an_older_template_stays_alone_at_uninstall() {
-    let machine = Machine::new(false, false).with_codex();
-    // Unix only: Windows does not wire Cursor.
-    #[cfg(unix)]
-    let machine = machine.with_cursor();
+    let machine = Machine::new(false, false).with_codex().with_cursor();
     machine.write(".codex/hooks.json", CODEX_OWN);
-    #[cfg(unix)]
     machine.write(".cursor/hooks.json", CURSOR_OWN);
     machine.run("install");
     as_an_older_template_left_it(&machine, ".codex/hooks.json", "codex", "Notification");
-    #[cfg(unix)]
     as_an_older_template_left_it(&machine, ".cursor/hooks.json", "cursor", "afterFileEdit");
     add_own_hook(
         &machine,
@@ -2043,7 +2008,6 @@ fn a_hook_the_user_added_after_an_older_template_stays_alone_at_uninstall() {
         "Stop",
         serde_json::json!({ "hooks": [{ "type": "command", "command": "say done" }] }),
     );
-    #[cfg(unix)]
     add_own_hook(
         &machine,
         ".cursor/hooks.json",
@@ -2065,18 +2029,15 @@ fn a_hook_the_user_added_after_an_older_template_stays_alone_at_uninstall() {
             ("Stop".to_owned(), "say done".to_owned())
         ]
     );
-    #[cfg(unix)]
-    {
-        let (ours, theirs) = cursor_commands(&machine);
-        assert!(ours.is_empty(), "{ours:?}");
-        assert_eq!(
-            theirs,
-            [
-                ("stop".to_owned(), "./hooks/audit.sh".to_owned()),
-                ("stop".to_owned(), "say done".to_owned())
-            ]
-        );
-    }
+    let (ours, theirs) = cursor_commands(&machine);
+    assert!(ours.is_empty(), "{ours:?}");
+    assert_eq!(
+        theirs,
+        [
+            ("stop".to_owned(), "./hooks/audit.sh".to_owned()),
+            ("stop".to_owned(), "say done".to_owned())
+        ]
+    );
 }
 
 /// Sets the fingerprint install's record holds for `harness` to `value`, or takes it out with `None`, as a record
@@ -2097,24 +2058,20 @@ const RETRUST: &str = "run `/hooks` in Codex";
 
 #[test]
 fn a_start_rewires_only_the_wired_harnesses_whose_rendered_entries_changed() {
-    let machine = Machine::new(true, false).with_codex();
-    // Unix only: Windows does not wire Cursor or Copilot.
+    let machine = Machine::new(true, false).with_codex().with_cursor();
+    // Unix only: Windows does not wire Copilot.
     #[cfg(unix)]
-    let machine = machine.with_cursor().with_copilot();
+    let machine = machine.with_copilot();
     machine.write(".codex/hooks.json", CODEX_OWN);
-    #[cfg(unix)]
     machine.write(".cursor/hooks.json", CURSOR_OWN);
     machine.start(&["y"]);
     let codex_new = codex_commands(&machine);
-    #[cfg(unix)]
     let cursor_new = cursor_commands(&machine);
     let claude_calls = machine.calls("claude").len();
     // An older build rendered other entries for Codex and Cursor, and wired them.
     as_an_older_template_left_it(&machine, ".codex/hooks.json", "codex", "Notification");
-    #[cfg(unix)]
     as_an_older_template_left_it(&machine, ".cursor/hooks.json", "cursor", "afterFileEdit");
     set_fingerprint(&machine, "codex", Some("older"));
-    #[cfg(unix)]
     set_fingerprint(&machine, "cursor", Some("older"));
     // Copilot's plugin, as a build before its `notification` entry (#862) rendered it.
     #[cfg(unix)]
@@ -2130,13 +2087,11 @@ fn a_start_rewires_only_the_wired_harnesses_whose_rendered_entries_changed() {
     #[cfg(unix)]
     assert!(machine.calls("copilot").len() > copilot_calls);
     assert!(text.contains("plotkeeper: rewired Codex"), "{text}");
-    #[cfg(unix)]
     assert!(text.contains("plotkeeper: rewired Cursor"), "{text}");
     assert!(text.contains(RETRUST), "{text}");
     assert!(!text.contains("rewired Claude Code"), "{text}");
     assert_eq!(machine.calls("claude").len(), claude_calls);
     assert_eq!(codex_commands(&machine), codex_new);
-    #[cfg(unix)]
     assert_eq!(cursor_commands(&machine), cursor_new);
 
     // Rewired, they hold this build's fingerprints: the next start rewires nothing.
@@ -2152,10 +2107,10 @@ const TOOLS: [&str; 2] = ["claude", "codex"];
 
 #[test]
 fn a_start_with_nothing_changed_runs_no_harness_cli() {
-    let machine = Machine::new(true, cfg!(unix)).with_codex();
-    // Unix only: Windows does not wire Cursor, Copilot or Qwen Code.
+    let machine = Machine::new(true, cfg!(unix)).with_codex().with_cursor();
+    // Unix only: Windows does not wire Copilot or Qwen Code.
     #[cfg(unix)]
-    let machine = machine.with_cursor().with_copilot().with_qwen();
+    let machine = machine.with_copilot().with_qwen();
     machine.start(&["y"]);
     let calls: Vec<_> = TOOLS.iter().map(|t| machine.calls(t)).collect();
     assert!(!calls[0].is_empty(), "the first start wired Claude Code");
@@ -2208,20 +2163,14 @@ fn a_declined_harness_whose_entries_changed_is_not_rewired() {
 #[test]
 fn install_then_a_rewire_on_start_then_uninstall_leaves_every_file_outside_the_data_folder_byte_identical()
  {
-    let machine = Machine::new(true, false).with_codex();
-    // Unix only: Windows does not wire Cursor.
-    #[cfg(unix)]
-    let machine = machine.with_cursor();
+    let machine = Machine::new(true, false).with_codex().with_cursor();
     machine.write(".codex/hooks.json", CODEX_OWN);
-    #[cfg(unix)]
     machine.write(".cursor/hooks.json", CURSOR_OWN);
     let before = files(&machine.home);
     machine.run("install");
     as_an_older_template_left_it(&machine, ".codex/hooks.json", "codex", "Notification");
-    #[cfg(unix)]
     as_an_older_template_left_it(&machine, ".cursor/hooks.json", "cursor", "afterFileEdit");
     set_fingerprint(&machine, "codex", Some("older"));
-    #[cfg(unix)]
     set_fingerprint(&machine, "cursor", Some("older"));
     assert!(machine.start(&[]).contains("rewired Codex"));
     machine.run("uninstall");

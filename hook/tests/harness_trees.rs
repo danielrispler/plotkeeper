@@ -282,6 +282,48 @@ fn a_cursor_turn_that_writes_in_its_second_workspace_root_lists_the_file() {
     assert_eq!(files, "f.py");
 }
 
+/// Cursor's desktop app spells a Windows folder `/C:/…` (#1154's trial). The line says it is from Windows, its turn has the
+/// folder's trees, and the folder stays in the log as Cursor spelled it.
+// Windows only: elsewhere `/C:/…` is an ordinary path.
+#[cfg(windows)]
+#[test]
+fn a_cursor_desktop_turn_on_windows_records_its_folders_trees() {
+    let base = std::env::temp_dir().join(format!("studio-cursor-drive-{}", std::process::id()));
+    // Cleanup: a leftover temp file fails no test.
+    fs::remove_dir_all(&base).ok();
+    let home = base.join("home");
+    fs::create_dir_all(&home).unwrap();
+    let a = repository(&base, "a");
+    let event = |name: &str| {
+        serde_json::json!({
+            "conversation_id": "c-1", "generation_id": "g-1", "hook_event_name": name,
+            "cursor_version": "3.35.4", "workspace_roots": [format!("/{a}")],
+        })
+    };
+    let prompt = cursor(&home, event("beforeSubmitPrompt"));
+    fs::write(Path::new(&a).join("f.txt"), "hi\n").unwrap();
+    let mut write = event("postToolUse");
+    write["tool_name"] = "Write".into();
+    write["tool_input"] =
+        serde_json::json!({ "file_path": format!("{a}/f.txt").replace('/', "\\") });
+    cursor(&home, write);
+    let stop = cursor(&home, event("stop"));
+
+    assert_eq!(prompt["studio_windows"], true, "{prompt}");
+    assert_eq!(
+        prompt["workspace_roots"],
+        serde_json::json!([format!("/{a}")])
+    );
+    let start = &prompt["studio_turn_start"][&a];
+    let end = &stop["studio_turn_end"][&a];
+    assert!(start.is_string() && end.is_string(), "{prompt} {stop}");
+    let trees = [start.as_str().unwrap(), end.as_str().unwrap()];
+    let files = git(Path::new(&a), &["diff", "--name-only", trees[0], trees[1]]);
+    // Cleanup: a leftover temp file fails no test.
+    fs::remove_dir_all(&base).ok();
+    assert_eq!(files, "f.txt");
+}
+
 /// The prompt's start trees of every workspace root are no touch of the roots it did not work in:
 /// it touches only its folder's, so another session's change in a root this turn never touched is
 /// not fingerprinted as this turn's (#426 review).

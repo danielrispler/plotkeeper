@@ -896,9 +896,9 @@ impl Harness {
         }
     }
 
-    /// Whether this platform's wiring takes it: with `windows`, as on native Windows, Claude Code and Codex.
+    /// Whether this platform's wiring takes it: with `windows`, as on native Windows, Claude Code, Codex and Cursor.
     fn offered(self, windows: bool) -> bool {
-        !windows || matches!(self, Harness::Claude | Harness::Codex)
+        !windows || matches!(self, Harness::Claude | Harness::Codex | Harness::Cursor)
     }
 
     /// The line install prints when it is found but not [`offered`](Self::offered).
@@ -2202,8 +2202,8 @@ mod tests {
         }
     }
 
-    fn windows_skips(text: &str) -> [usize; 6] {
-        ["agy", "Cursor", "Copilot", "Qwen Code", "OpenCode", "Cline"].map(|label| {
+    fn windows_skips(text: &str) -> [usize; 5] {
+        ["agy", "Copilot", "Qwen Code", "OpenCode", "Cline"].map(|label| {
             let expected = format!("{label}: not on native Windows yet, skipped");
             text.lines().filter(|line| line.trim() == expected).count()
         })
@@ -2282,18 +2282,29 @@ mod tests {
     }
 
     #[test]
-    fn codex_entries_of_either_platform_are_replaced_and_removed_beside_the_users_own() {
-        for windows in [false, true] {
-            let (_root, home, tools) = machine("codex", &Default::default());
+    fn codex_and_cursor_entries_of_either_platform_are_replaced_and_removed_beside_the_users_own() {
+        let agents = [(Harness::Codex, "Stop"), (Harness::Cursor, "stop")];
+        for (harness, stop, windows) in agents
+            .into_iter()
+            .flat_map(|(h, s)| [(h, s, false), (h, s, true)])
+        {
+            let (_root, home, tools) = machine(harness.id(), &Default::default());
             let path = Some(tools.as_os_str());
-            let file = codex_file(&home, windows);
+            let row = format!("{}, windows {windows}", harness.label());
+            let file = match harness {
+                Harness::Cursor => cursor_file(&home, windows),
+                _ => codex_file(&home, windows),
+            };
             let own = |event: &str, command: &str| {
                 let mut hooks = fs::read_to_string(&file.file)
                     .map_or(serde_json::json!({}), |text| {
                         serde_json::from_str(&text).unwrap()
                     });
-                let entry =
-                    serde_json::json!({ "hooks": [{ "type": "command", "command": command }] });
+                let handler = serde_json::json!({ "type": "command", "command": command });
+                let entry = match harness {
+                    Harness::Cursor => handler,
+                    _ => serde_json::json!({ "hooks": [handler] }),
+                };
                 match hooks["hooks"][event].as_array_mut() {
                     Some(entries) => entries.push(entry),
                     None => hooks["hooks"][event] = serde_json::json!([entry]),
@@ -2310,8 +2321,8 @@ mod tests {
                 found.sort();
                 found
             };
-            fs::create_dir(home.join(".codex")).unwrap();
-            own("Stop", "echo mine");
+            fs::create_dir(file.file.parent().unwrap()).unwrap();
+            own(stop, "echo mine");
             let mut wired = file.ours(&studio_hook::bin_dir(&home)).unwrap();
             let mut wired: Vec<_> = commands(&mut wired)
                 .into_iter()
@@ -2322,32 +2333,35 @@ mod tests {
 
             for install in ["first", "second"] {
                 let wired_now = wire(&home, &tools, path, None, windows, &mut std::io::sink());
-                assert_eq!(wired_now.unwrap().failed, [], "windows {windows}");
-                assert_eq!(found(), wired, "windows {windows}, {install} install");
+                assert_eq!(wired_now.unwrap().failed, [], "{row}");
+                assert_eq!(found(), wired, "{row}, {install} install");
             }
 
             // As an older template left it.
             let old = fs::read_to_string(&file.file)
                 .unwrap()
-                .replace("--agent codex", "--agent codex --old");
+                .replace(" --agent ", " --old --agent ");
             fs::write(&file.file, &old).unwrap();
             let mut state = load(&home).unwrap().unwrap();
-            state.codex.as_mut().unwrap().written = old;
-            state.harnesses.get_mut("codex").unwrap().fingerprint = None;
+            let record = match harness {
+                Harness::Cursor => &mut state.cursor,
+                _ => &mut state.codex,
+            };
+            record.as_mut().unwrap().written = old;
+            state.harnesses.get_mut(harness.id()).unwrap().fingerprint = None;
             save(&home, &state).unwrap();
             let mut out = Vec::new();
             wire_on_start(&home, &tools, path, windows, None, &mut out).unwrap();
             let said = String::from_utf8(out).unwrap();
-            assert!(said.contains("rewired Codex"), "windows {windows}: {said}");
-            assert_eq!(found(), wired, "windows {windows}, rewired");
-
-            own("SessionStart", "echo later");
-            unwire(&home, path, windows, &mut std::io::sink()).unwrap();
-            assert_eq!(
-                found(),
-                ["echo later", "echo mine"],
-                "windows {windows}, uninstalled"
+            assert!(
+                said.contains(&format!("rewired {}", harness.label())),
+                "{row}: {said}"
             );
+            assert_eq!(found(), wired, "{row}, rewired");
+
+            own("sessionStart", "echo later");
+            unwire(&home, path, windows, &mut std::io::sink()).unwrap();
+            assert_eq!(found(), ["echo later", "echo mine"], "{row}, uninstalled");
         }
     }
 
@@ -2422,7 +2436,7 @@ mod tests {
     }
 
     #[test]
-    fn on_windows_claude_code_and_codex_are_wired_and_each_other_agent_found_is_skipped() {
+    fn on_windows_claude_code_codex_and_cursor_are_wired_and_each_other_agent_found_is_skipped() {
         use studio_test_support::fake::{Behaviour, fake};
         let home = tempfile::tempdir().unwrap();
         let tools = tempfile::tempdir().unwrap();
@@ -2451,7 +2465,7 @@ mod tests {
         )
         .unwrap();
         let text = String::from_utf8(out).unwrap();
-        assert_eq!(windows_skips(&text), [1; 6], "{text}");
+        assert_eq!(windows_skips(&text), [1; 5], "{text}");
         let after_wiring = text
             .split_once("Claude Code: claude plugin install plotkeeper@plotkeeper")
             .unwrap()
@@ -2467,14 +2481,14 @@ mod tests {
         let state = load(home.path()).unwrap().unwrap();
         assert_eq!(
             state.harnesses.keys().collect::<Vec<_>>(),
-            ["claude", "codex"]
+            ["claude", "codex", "cursor"]
         );
 
         // A prior record can still name another agent. A startup may neither rewire it nor offer it.
         let mut stale = state;
         stale.harnesses.clear();
         stale.harnesses.insert(
-            "cursor".into(),
+            "opencode".into(),
             HarnessRecord {
                 answer: Answer::Wired,
                 fingerprint: None,
@@ -2498,14 +2512,14 @@ mod tests {
         let text = start();
         assert!(
             text.lines()
-                .any(|line| line.ends_with("plotkeeper: wired Claude Code, Codex")),
+                .any(|line| line.ends_with("plotkeeper: wired Claude Code, Codex, Cursor")),
             "{text}"
         );
-        assert!(!home.path().join(".cursor/hooks.json").exists(), "{text}");
+        assert!(!opencode_plugin(home.path()).exists(), "{text}");
         // The start that asks says each skip once, beside the agents not found; a start with nothing to ask says none.
-        assert_eq!(windows_skips(&text), [1; 6], "{text}");
+        assert_eq!(windows_skips(&text), [1; 5], "{text}");
         let text = start();
-        assert_eq!(windows_skips(&text), [0; 6], "{text}");
+        assert_eq!(windows_skips(&text), [0; 5], "{text}");
 
         let shims = tempfile::tempdir().unwrap();
         fs::write(shims.path().join("claude.cmd"), "").unwrap();
