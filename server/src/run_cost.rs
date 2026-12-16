@@ -1,6 +1,7 @@
 //! Run cost's engine (spec danielrispler/plotkeeper#1056, ticket #1059): what a background run costs, in the plan's unit.
 //! A pure module with no I/O. The estimate comes from recorded costs (the last 20 of a kind, their quartiles), or from the
-//! calibration trial's figures when fewer than 3 are recorded; an actual figure and the 7-day total are recorded costs
+//! calibration trial's figures when fewer than 3 are recorded; Update map's comes from its own presses alone, the first one on
+//! (#1195); an actual figure and the 7-day total are recorded costs
 //! turned into the plan's share of its windows with the trial's factor. The page only formats what this returns.
 
 use crate::runner::Kind;
@@ -70,8 +71,10 @@ pub enum PlanKind {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Record {
     pub kind: Kind,
-    /// The parts a First map draft's first writer group covered; none on its other runs.
+    /// The parts a first run of a First map draft or an Update map press covered; none on its other runs.
     pub units: Option<u32>,
+    /// Whether Update map submitted the run (a First map kind's).
+    pub update: bool,
     /// The key of the view that keeps the run's answer: for First map, the draft's id, which every run of the draft keeps.
     pub subject: Option<String>,
     /// In dollars; none when the run reported no cost.
@@ -217,12 +220,21 @@ pub fn estimate(
     plan: PlanKind,
     model: Option<&str>,
 ) -> Estimate {
-    let (low, high) = per_unit(records, kind, Family::assumed(records, model));
-    let units = f64::from(units);
+    let range = per_unit(records, kind, Family::assumed(records, model));
+    times(range, f64::from(units), plan)
+}
+
+/// `low` to `high` dollars a unit, for `units` of them, in the plan's unit.
+fn times((low, high): (f64, f64), units: f64, plan: PlanKind) -> Estimate {
     Estimate {
         low: convert(plan, low * units),
         high: convert(plan, high * units),
     }
+}
+
+/// The units `parts` parts of a Map draft count as: all of them, or [`REVIEWER_SHARE`] when a `reviewer` alone runs again.
+fn share(parts: u32, reviewer: bool) -> f64 {
+    f64::from(parts) * if reviewer { REVIEWER_SHARE } else { 1.0 }
 }
 
 /// What Retry of a failed Map draft group of `parts` parts costs, from the same per-part figure as Draft the map's, recorded or
@@ -235,48 +247,73 @@ pub fn retry(
     plan: PlanKind,
     model: Option<&str>,
 ) -> Estimate {
-    let (low, high) = per_unit(records, Kind::FirstMap, Family::assumed(records, model));
-    let share = f64::from(parts) * if reviewer { REVIEWER_SHARE } else { 1.0 };
-    Estimate {
-        low: convert(plan, low * share),
-        high: convert(plan, high * share),
+    let range = per_unit(records, Kind::FirstMap, Family::assumed(records, model));
+    times(range, share(parts, reviewer), plan)
+}
+
+/// What Update map costs for `parts` parts (#1195), from its own earlier presses alone, the first one on; none with no press of
+/// the model that recorded both its parts and a cost. `reviewer`: a writer group's reviewer alone runs again, [`REVIEWER_SHARE`]
+/// of that. `model` as for [`estimate`].
+pub fn update_estimate(
+    records: &[Record],
+    parts: u32,
+    reviewer: bool,
+    plan: PlanKind,
+    model: Option<&str>,
+) -> Option<Estimate> {
+    let records = of_family(records, Family::assumed(records, model));
+    let per_part = recent(drafts(&records, true));
+    if per_part.is_empty() {
+        return None;
     }
+    let range = (quantile(&per_part, 1), quantile(&per_part, 3));
+    Some(times(range, share(parts, reviewer), plan))
 }
 
 /// The 25th and 75th percentiles of a unit's cost: of the last 20 drafts' per part for First map, of the last 20 runs with a
 /// cost for every other kind; the trial's figures with fewer than 3. Only runs of `family` count: a run that names no model counts
 /// for none.
 fn per_unit(records: &[Record], kind: Kind, family: Family) -> (f64, f64) {
-    let records: Vec<&Record> = records
-        .iter()
-        .filter(|r| r.model.as_deref().and_then(Family::of) == Some(family))
-        .collect();
+    let records = of_family(records, family);
     // (when, dollars per unit) of each run, or for First map of each draft.
-    let mut costs: Vec<(u64, f64)> = if kind == Kind::FirstMap {
-        drafts(&records)
+    let per_unit = recent(if kind == Kind::FirstMap {
+        drafts(&records, false)
     } else {
         records
             .iter()
             .filter(|r| r.kind == kind)
             .filter_map(|r| Some((r.at_ms, r.cost?)))
             .collect()
-    };
-    costs.sort_by_key(|(at, _)| *at);
-    let start = costs.len().saturating_sub(LAST_RECORDS);
-    let mut per_unit: Vec<f64> = costs[start..].iter().map(|(_, cost)| *cost).collect();
+    });
     if per_unit.len() < MIN_RECORDS {
         return trial_range(kind, family);
     }
-    per_unit.sort_by(f64::total_cmp);
     (quantile(&per_unit, 1), quantile(&per_unit, 3))
 }
 
-/// Each First map draft's (last run's time, dollars per part): every run's cost that keeps the draft's id, writers, reviewers,
-/// redrafts, retries and the zone run, over the parts its first writer groups recorded, which are each of the draft's parts
-/// once. A run with no draft id, a draft with no parts recorded or no cost, gives none.
-fn drafts(records: &[&Record]) -> Vec<(u64, f64)> {
+/// The records of `family`'s runs.
+fn of_family(records: &[Record], family: Family) -> Vec<&Record> {
+    records
+        .iter()
+        .filter(|r| r.model.as_deref().and_then(Family::of) == Some(family))
+        .collect()
+}
+
+/// The newest [`LAST_RECORDS`] of `costs`, each (when, dollars per unit), as sorted dollars.
+fn recent(mut costs: Vec<(u64, f64)>) -> Vec<f64> {
+    costs.sort_by_key(|(at, _)| *at);
+    let start = costs.len().saturating_sub(LAST_RECORDS);
+    let mut dollars: Vec<f64> = costs[start..].iter().map(|(_, cost)| *cost).collect();
+    dollars.sort_by(f64::total_cmp);
+    dollars
+}
+
+/// Each First map draft's, or with `update` each Update map press's, (last run's time, dollars per part): every run's cost that
+/// keeps the draft's id, writers, reviewers, redrafts, retries and the zone run, over the parts its first runs recorded, which are
+/// each of the draft's parts once. A run with no draft id, a draft with no parts recorded or no cost, gives none.
+fn drafts(records: &[&Record], update: bool) -> Vec<(u64, f64)> {
     let mut drafts: std::collections::BTreeMap<&str, (u64, u32, f64)> = Default::default();
-    for record in records.iter().filter(|r| r.kind == Kind::FirstMap) {
+    for record in (records.iter()).filter(|r| r.kind == Kind::FirstMap && r.update == update) {
         let Some(subject) = record.subject.as_deref() else {
             continue;
         };

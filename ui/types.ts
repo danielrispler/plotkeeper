@@ -948,7 +948,8 @@ export type MapPartText = { name?: string; caption?: string; purpose?: string; c
 export type MapRewrite = { part: string; new: boolean; text: MapPartText; before: MapPartText; why: string | null; summary: string | null };
 /**
  * What Update map would cover before it spends anything (`UpdateScope` in `server/src/map_draft.rs`, #1105): the new and drifted parts in the
- * map's order, each with its file count for the time estimate (`map-progress.ts`); what the run is estimated to cost (null with no part);
+ * map's order, each with its file count for the time estimate (`map-progress.ts`); what the run is estimated to cost (null with no part, or no
+ * recorded Update map run);
  * why its run is unavailable, or null; the copy-prompt for the person's own agent, scoped to the same parts; and `leftover`, a First map draft from
  * before the map still kept, which Update map waits on until it is discarded (`map_draft_discard`).
  */

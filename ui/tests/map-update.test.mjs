@@ -51,6 +51,29 @@ test("the chip and the run's Stop or Done act on the project and the run they sh
   assert.deepEqual(calls.at(-1), ["map_draft_discard", { project: "/w/three" }]);
 });
 
+test("with parts to update and no recorded run, the panel says there is no cost estimate yet, and Start stays", async () => {
+  const none = "No cost estimate yet: no Update map run recorded";
+  const rows = [
+    { name: "no history", over: {}, line: none },
+    { name: "a recorded run", over: { estimate: { text: "$1.20", measured: null } }, line: "Costs $1.20" },
+    { name: "nothing to update", over: { parts: [] }, line: undefined },
+  ];
+  held = null;
+  const before = { ...scope };
+  for (const [at, { name, over, line }] of rows.entries()) {
+    Object.assign(scope, before, { run_unavailable: null }, over);
+    const chip = /** @type {any} */ (document.createElement("div"));
+    const panel = /** @type {any} */ (document.createElement("div"));
+    drawUpdate(chip, panel, stateOf(`/w/cost-${at}`, ["a"]), true, () => {});
+    await settled();
+    button(chip, "Update map").click();
+    await settled();
+    assert.equal(panel.querySelector(".map-update-cost")?.text, line, name);
+    assert.equal(Boolean(button(panel, "Start Update map")), scope.parts.length > 0, name);
+  }
+  Object.assign(scope, before);
+});
+
 test("Update map lists each flag it cannot rewrite and reports all clear only with no flags", async () => {
   const chip = /** @type {any} */ (document.createElement("div"));
   const panel = /** @type {any} */ (document.createElement("div"));

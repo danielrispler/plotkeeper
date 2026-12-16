@@ -211,11 +211,9 @@ function estimateNodes(state: MapState, now: Update): HTMLElement[] {
   const line = text("p", `${counted(scope.parts.length, "part", "parts")} · ${updateTime(scope)} · Uses your Claude Code plan`, "map-scan-sub map-update-line");
   line.dataset.key = "update line";
   shown.push(list, line);
-  const cost = estimateLine(scope.estimate, "map-update-cost");
-  if (cost) {
-    cost.dataset.key = "update cost";
-    shown.push(cost);
-  }
+  const cost = estimateLine(scope.estimate, "map-update-cost") ?? text("p", "No cost estimate yet: no Update map run recorded", "run-cost map-update-cost");
+  cost.dataset.key = "update cost";
+  shown.push(cost);
   if (scope.run_unavailable !== null) {
     const why = text("p", `${scope.run_unavailable} Give this to your own agent, in the project:`, "map-scan-sub");
     why.dataset.key = "update unavailable";
