@@ -8,7 +8,7 @@
 // the start and end trees of the worktree it worked in, as Claude Code's does.
 use crate::common::{feed, hold, hook};
 use serde_json::Value;
-use std::{fs, path::Path, process::Stdio, time::Duration};
+use std::{fs, path::Path, time::Duration};
 use studio_test_support::{
     fake::{Behaviour, calls, fake, fake_by_args},
     git,
@@ -427,17 +427,17 @@ fn a_hook_agents_line_is_logged_in_time_when_git_hangs() {
             cmd.args(["--event", "userPromptSubmitted"]);
         }
         let began = std::time::Instant::now();
-        cmd.stderr(Stdio::piped());
-        let ran = feed(cmd, &payload).wait_with_output().unwrap();
+        // To a file, not a pipe: a `git` the hook left behind would hold a pipe open.
+        cmd.stderr(fs::File::create(base.join("stderr")).unwrap());
+        assert!(feed(cmd, &payload).wait().unwrap().success());
         let took = began.elapsed();
-        assert!(ran.status.success());
-        let said = String::from_utf8_lossy(&ran.stderr);
+        let said = fs::read_to_string(base.join("stderr")).unwrap();
         let log = crate::common::logged_text(&studio_hook::event_log(&home));
         // Cleanup: a leftover temp file fails no test.
         fs::remove_dir_all(&base).ok();
 
-        // The hook says it gave the trees up, which it does only when Git does not answer. A slow machine can kill
-        // Git before the fake records its call, so its record is no proof (#1196).
+        // The hook says it gave the trees up. A slow machine can reach the budget before the fake records its call,
+        // so the record is no proof that Git hung (#1196).
         assert!(
             said.contains("record the trees: they took over"),
             "{agent}: the trees were not given up: {said}"
