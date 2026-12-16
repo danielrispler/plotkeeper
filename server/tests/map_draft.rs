@@ -2894,25 +2894,41 @@ fn update_map_sends_only_new_and_drifted_parts_and_a_still_true_pass_keeps_the_t
 }
 
 #[test]
+fn a_still_true_flag_gives_a_rewrite_that_keep_applies_as_a_set_text_edit_and_undo_leaves_out() {
+    for (flagged, reviewer, keep) in [
+        ("part:b/purpose", "supported", true),
+        ("part:b/purpose", "contradicted", true),
+        ("part:b/caption", "supported", true),
+        ("part:b/purpose", "contradicted", false),
+        ("part:b/caption", "contradicted", false),
+    ] {
+        keep_and_undo_rewrite(flagged, reviewer, keep);
+    }
+}
+
 #[allow(
     clippy::too_many_lines,
     reason = "one Update map followed from a flag to Keep and Undo"
 )]
-fn a_still_true_flag_gives_a_rewrite_that_keep_applies_as_a_set_text_edit_and_undo_leaves_out() {
+fn keep_and_undo_rewrite(flagged: &str, reviewer: &str, keep: bool) {
     let bench = update_bench();
     bench.answer("writer-d", &wrote(&["d"]));
     bench.answer("reviewer-d", &judged(&[("d", "supported")]));
-    bench.answer(
-        "check-b",
-        &still_true(&[
-            ("part:b/purpose", "supported"),
-            ("part:b/caption", "contradicted"),
-        ]),
-    );
+    let answers = ["part:b/purpose", "part:b/caption"].map(|id| {
+        (
+            id,
+            if id == flagged {
+                "contradicted"
+            } else {
+                "supported"
+            },
+        )
+    });
+    bench.answer("check-b", &still_true(&answers));
     let mut rewritten = wrote(&["b"]);
     rewritten["parts"]["b"]["purpose"] = "b does its job, again.".into();
     bench.answer("redraft-b", &rewritten);
-    bench.answer("reviewer-b", &judged(&[("b", "supported")]));
+    bench.answer("reviewer-b", &judged(&[("b", reviewer)]));
     bench.hold("redraft-b");
     bench.drafts.update_start(&bench.project()).unwrap();
     // The flag starts a writer for b at once, given the flag.
@@ -2925,9 +2941,15 @@ fn a_still_true_flag_gives_a_rewrite_that_keep_applies_as_a_set_text_edit_and_un
         .to_string();
     assert!(prompt.contains("Your parts: `b`\n"), "{prompt}");
     assert!(
-        prompt.contains("`contradicted`: part:b/caption is contradicted. It cited `b/y.ts:1`."),
+        prompt.contains(&format!(
+            "`contradicted`: {flagged} is contradicted. It cited `b/y.ts:1`."
+        )),
         "{prompt}"
     );
+    let checked = view.drift_flags;
+    assert_eq!(checked.len(), 1);
+    assert_eq!(checked[0].item, flagged);
+    assert!(!checked[0].changed);
     bench.release("redraft-b");
     let view = bench.until(|view| view.ready);
     // Its rewrite is proposed beside d's first text, the map file untouched; b is not passed, so still drifted.
@@ -2947,9 +2969,10 @@ fn a_still_true_flag_gives_a_rewrite_that_keep_applies_as_a_set_text_edit_and_un
             false,
             Some("b does its job, again."),
             Some("b does its job."),
-            Some("part:b/caption is contradicted.")
+            Some(format!("{flagged} is contradicted.").as_str())
         )
     );
+    let before_keep = view.drift_flags;
     assert_eq!(view.proposals.len(), 2);
     assert_eq!(drifted_now(&bench), ["b"]);
     let shown = || studio_server::map::read_shown(&bench.work).source.unwrap();
@@ -2977,21 +3000,38 @@ fn a_still_true_flag_gives_a_rewrite_that_keep_applies_as_a_set_text_edit_and_un
         ]
     );
 
-    // Undo discards d's text and leaves the map as it was.
-    bench.drafts.update_undo(&bench.project(), "d").unwrap();
-    assert_eq!(shown(), before);
+    if !keep {
+        bench.drafts.update_undo(&bench.project(), "b").unwrap();
+        assert_eq!(shown(), before);
+        let after_undo = bench.view().unwrap().drift_flags;
+        assert_eq!((&before_keep, &after_undo), (&checked, &checked));
+        return;
+    }
+
+    let edited = bench.drafts.update_keep(&bench.project(), "b").unwrap();
+    assert_eq!(edited.pending, 1);
     let view = bench.view().unwrap();
     let left: Vec<&str> = view
         .proposals
         .iter()
         .map(|rewrite| rewrite.part.as_str())
         .collect();
-    assert_eq!(left, ["b"]);
-    assert!(bench.drafts.update_keep(&bench.project(), "d").is_err());
+    assert_eq!(left, ["d"]);
+    assert!(bench.drafts.update_keep(&bench.project(), "b").is_err());
+    let mut after_keep = checked.clone();
+    if flagged == "part:b/purpose" {
+        if reviewer == "supported" {
+            after_keep.clear();
+        } else {
+            after_keep[0].summary = format!("b: {reviewer}");
+        }
+    }
+    assert_eq!((&before_keep, &view.drift_flags), (&checked, &after_keep));
 
-    // Keep applies b's rewrite as a set text edit, over the default branch's map a pending edit, and records it as a pass.
-    let edited = bench.drafts.update_keep(&bench.project(), "b").unwrap();
-    assert_eq!(edited.pending, 1);
+    // Undo of the remaining new part leaves the kept rewrite in place.
+    let kept = shown();
+    bench.drafts.update_undo(&bench.project(), "d").unwrap();
+    assert_eq!(shown(), kept);
     let map: serde_json::Value = serde_json::from_str(&shown()).unwrap();
     let purpose = |id: &str| {
         let part = map["parts"]
@@ -3006,7 +3046,20 @@ fn a_still_true_flag_gives_a_rewrite_that_keep_applies_as_a_set_text_edit_and_un
         (purpose("b"), purpose("d")),
         ("b does its job, again.".into(), "Not yet described.".into())
     );
-    assert_eq!(drifted_now(&bench), Vec::<String>::new());
+    let still_open = flagged == "part:b/caption" || reviewer != "supported";
+    assert_eq!(
+        drifted_now(&bench),
+        if still_open { vec!["b"] } else { vec![] }
+    );
+    if reviewer != "supported" {
+        studio_server::map_drift::record_passes(
+            &bench.main(),
+            &git(&bench.work, &["rev-parse", "HEAD"]),
+            &["b".into()],
+        )
+        .unwrap();
+        assert_eq!(drifted_now(&bench), ["b"]);
+    }
     // With every rewrite kept or undone, the run is done with.
     assert!(bench.view().is_none());
     // Undoing the kept text takes its pass back: b is drifted again.
@@ -3186,5 +3239,73 @@ fn commit_map_commits_a_setup_file_only_when_its_one_change_is_plotkeepers_and_r
                 assert_eq!(git(&main, &["rev-parse", "HEAD"]), head, "{name}");
             }
         }
+    }
+}
+
+#[test]
+fn update_map_rechecks_flagged_text_it_cannot_rewrite_without_starting_a_writer() {
+    for flagged in ["law:one/text", "link:a-b/reason", "held:b/1"] {
+        let bench = bench();
+        let mut map: serde_json::Value = serde_json::from_str(MAPPED).unwrap();
+        map["parts"][3]["purpose"] = "D reads its files.".into();
+        map["parts"][1]["holds"] =
+            serde_json::json!([{"name":"Reader", "text":"Reads the file.", "paths":["b/y.ts"]}]);
+        map["laws"] =
+            serde_json::json!([{"id":"one","on":"b","backing":"trust","text":"B reads once."}]);
+        map["links"][0]["reason"] = "A uses B.".into();
+        write(&bench.work, "system-map.json", &map.to_string());
+        git(&bench.work, &["add", "-A"]);
+        git(&bench.work, &["commit", "-qm", "map"]);
+        write(&bench.work, "b/y.ts", "export const y = 7;");
+        git(&bench.work, &["commit", "-qam", "b changed"]);
+        let ids = [
+            "part:b/purpose",
+            "part:b/caption",
+            "law:one/text",
+            "link:a-b/reason",
+            "held:b/1",
+        ];
+        let answers = ids.map(|id| {
+            (
+                id,
+                if flagged == id {
+                    "contradicted"
+                } else {
+                    "supported"
+                },
+            )
+        });
+        bench.answer("check-b", &still_true(&answers));
+        bench.drafts.update_start(&bench.project()).unwrap();
+        let view = bench.until(|v| v.groups[0].state == GroupState::Done);
+        assert_eq!(view.groups.len(), 1, "{flagged} started a writer");
+        assert!(view.ready);
+        assert_eq!(view.drift_flags[0].item, flagged);
+        bench.drafts.discard(&bench.project()).unwrap();
+        // Only the flag drifts the part now. In particular, no held item's files changed.
+        let tip = git(&bench.work, &["rev-parse", "HEAD"]);
+        studio_server::map_drift::record_passes(&bench.main(), &tip, &["b".into()]).unwrap();
+        let first = if flagged == "link:a-b/reason" {
+            "check-a"
+        } else {
+            "check-b"
+        };
+        let answers = ids
+            .into_iter()
+            .chain(["part:a/purpose", "part:a/caption"])
+            .map(|id| (id, "supported"))
+            .collect::<Vec<_>>();
+        bench.answer(first, &still_true(&answers));
+        bench.drafts.update_start(&bench.project()).unwrap();
+        bench.until(|v| v.ready);
+        let asked = bench.asked_of(first);
+        assert!(
+            asked.last().unwrap()["prompt"]
+                .as_str()
+                .unwrap()
+                .contains(flagged),
+            "{flagged}"
+        );
+        assert!(drifted_now(&bench).is_empty(), "{flagged}");
     }
 }
