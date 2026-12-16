@@ -1,8 +1,5 @@
-//! Part catch-ups (spec danielrispler/plotkeeper#378, tickets #391 and #396): a fogged part offers one story of everything that
-//! landed in it since Daniel last caught up. When a project's map is shown, the catch-ups of up to eight fogged Core parts are
-//! written, oldest fog first (#450); at a session's turn end, those of up to eight fogged Core and Interface-only parts, once
-//! `origin` is fetched (#635); any other is written when he clicks it. A part fogged by exactly one PR whose brief lights it opens
-//! that chapter instead.
+//! Part catch-ups (spec #378, #1180): a fogged part offers one story of everything that landed in it since Daniel last caught up.
+//! Pressing Catch up writes it. A part fogged by exactly one PR whose brief lights it opens that chapter instead.
 
 use crate::App;
 use crate::fog::Entry;
@@ -355,13 +352,9 @@ pub enum Opened {
 
 type SharedWriter = Arc<dyn BriefWriter + Send + Sync>;
 
-/// At most this many fogged Core parts get their catch-up written when a project's map is shown (spec #443, "Part catch-up
-/// writing", which raised #396's 3).
-pub const ON_SHOW: usize = 8;
-
 /// Starts writing `part`'s catch-up over `fog` in the background. While one over another list is being written, `fog` is written
 /// once that one ends, so the part is never left with neither a write nor a catch-up for its list. `done` runs when the writes end,
-/// written or failed. Whether a write started.
+/// written or failed.
 #[allow(
     clippy::too_many_arguments,
     reason = "no type groups these inputs, and one made only for this call would be a new abstraction (#555)"
@@ -375,9 +368,9 @@ fn start(
     fog: Vec<String>,
     store: CatchUpStore,
     done: impl FnOnce() + Send + 'static,
-) -> bool {
+) {
     let Some(mut claim) = catch_ups.claim(project, part, &fog) else {
-        return false;
+        return;
     };
     claim.done = Some(Box::new(done));
     let failed = catch_ups.failed.clone();
@@ -418,7 +411,6 @@ fn start(
         // Dropping the claim runs `done`.
         drop(claim);
     });
-    true
 }
 
 /// What a click on `part`'s catch-up over `fog` answers: the stored one when it covers `fog`, else a write starts (a failed one is
@@ -456,115 +448,19 @@ pub fn ask(
     Ok(Opened::Writing { writing: true })
 }
 
-/// A project's map was shown (page load, focus, project switch): the catch-ups of at most `ON_SHOW` fogged Core parts that get one
-/// (not a part that opens its one PR's chapter) are written, oldest fog first. One already stored for its part's fog list, being
-/// written, or failed for that list is not written again, and still takes its place among the `ON_SHOW`. Returns the parts whose
-/// write started; `done` runs as each ends.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "no type groups these inputs, and one made only for this call would be a new abstraction (#555)"
-)]
-pub fn show(
-    catch_ups: &CatchUps,
-    writer: &SharedWriter,
-    model: &str,
-    project: &str,
-    user: &UserState,
-    source: &str,
-    lit_of: &dyn Fn(u64) -> Option<Vec<Vec<String>>>,
-    store: &CatchUpStore,
-    done: impl Fn() + Clone + Send + 'static,
-) -> Vec<String> {
-    let parts = crate::fog::core_fogged_parts(user, source);
-    write_ahead(
-        catch_ups, writer, model, project, user, parts, lit_of, store, done,
-    )
-}
-
-/// Starts the catch-ups of at most `ON_SHOW` of `parts` (fogged ones), oldest fog first, as `show` says.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "no type groups these inputs, and one made only for this call would be a new abstraction (#555)"
-)]
-fn write_ahead(
-    catch_ups: &CatchUps,
-    writer: &SharedWriter,
-    model: &str,
-    project: &str,
-    user: &UserState,
-    parts: Vec<String>,
-    lit_of: &dyn Fn(u64) -> Option<Vec<Vec<String>>>,
-    store: &CatchUpStore,
-    done: impl Fn() + Clone + Send + 'static,
-) -> Vec<String> {
-    let repo = Path::new(project);
-    // How far down the history a commit sits: an older one has fewer commits behind it.
-    let depth = |commit: &str| {
-        crate::map::git(repo, &["rev-list", "--count", commit])
-            .ok()
-            .and_then(|out| out.trim().parse::<u64>().ok())
-            .unwrap_or(u64::MAX)
-    };
-    let mut fogged: Vec<(u64, String, Vec<String>)> = parts
-        .into_iter()
-        .filter_map(|part| {
-            let fog = fog_of(user, &part);
-            let first = fog.first()?.commit.clone();
-            matches!(offer(repo, &fog, &part, lit_of), Offer::CatchUp { .. })
-                .then(|| (depth(&first), part, commits(&fog)))
-        })
-        .collect();
-    fogged.sort_by_key(|(depth, _, _)| *depth);
-    fogged
-        .into_iter()
-        .take(ON_SHOW)
-        .filter(|(_, part, fog)| {
-            fresh(store, part, fog).is_none() && !catch_ups.failed(project, part, fog)
-        })
-        .filter_map(|(_, part, fog)| {
-            start(
-                catch_ups,
-                writer.clone(),
-                model.to_string(),
-                project,
-                &part,
-                fog,
-                store.clone(),
-                done.clone(),
-            )
-            .then_some(part)
-        })
-        .collect()
-}
-
-/// `project`'s session ended its turn: `origin` is fetched through the cooldown of `fetches` (`fetch`), and `read_ci` runs when
-/// that fetch was not skipped; the fog is refreshed without starting it, and the catch-ups of at most `ON_SHOW` fogged Core and
-/// Interface-only parts start writing as `show` does, into the store that `store` opens, with the PR briefs that `lit_of` opens.
-/// `None` when the project's fog never started (its map was never opened): nothing is fetched, read, opened or written. Else the
-/// parts whose write started; `done` runs as each ends.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "no type groups these inputs, and one made only for this call would be a new abstraction (#555)"
-)]
-pub fn turn_end<L: Fn(u64) -> Option<Vec<Vec<String>>>>(
-    catch_ups: &CatchUps,
-    writer: Option<&SharedWriter>,
-    model: &str,
+/// Refresh a turn's project through the shared fetch cooldown, reading CI when the fetch ran.
+pub fn turn_end(
     fetches: &crate::map::Fetches,
     fetch: impl FnOnce() -> Result<(), String>,
     read_ci: impl FnOnce(),
     project: &str,
     file: &Path,
-    lit_of: impl FnOnce() -> L,
-    store: impl FnOnce() -> Option<CatchUpStore>,
-    done: impl Fn() + Clone + Send + 'static,
-) -> Option<Vec<String>> {
+) -> bool {
     let repo = Path::new(project);
     // A map never opened has no fog to refresh, so nothing is fetched for it either.
-    crate::map::read_user(file, project)
-        .fog
-        .processed
-        .as_ref()?;
+    if crate::map::read_user(file, project).fog.processed.is_none() {
+        return false;
+    }
     match fetches.run(project, std::time::Instant::now(), fetch) {
         crate::map::Fetched::Skipped => {}
         fetched => {
@@ -578,23 +474,10 @@ pub fn turn_end<L: Fn(u64) -> Option<Vec<Vec<String>>>>(
     if let Err(why) = crate::fog::refresh(repo, file, project, false) {
         log::warn!("turn end: fog of {project} failed: {why}");
     }
-    let (Some(writer), Some(source), Some(store)) =
-        (writer, crate::map::read_map(repo).source, store())
-    else {
-        return Some(Vec::new());
-    };
-    let user = crate::map::read_user(file, project);
-    // The fogged parts the map shows: Core and Interface-only, since a black box never shows fog (`fog::effective`).
-    let parts = crate::fog::effective(&user, &source).into_keys().collect();
-    let lit_of = lit_of();
-    Some(write_ahead(
-        catch_ups, writer, model, project, &user, parts, &lit_of, &store, done,
-    ))
+    true
 }
 
-/// A session in `folder` ended its turn: in the background, the free check of its main checkout (`map::checked_on_turn_end`), then `turn_end` on it with `origin`'s fetch, CI's read
-/// (`ci_laws::refresh_later`), the PR brief's writer and model, and the page hears `map-landed` once the fog is refreshed and as
-/// each write ends. Nothing for a project whose map was never opened, which gets no data folder either.
+/// A session in `folder` ended its turn: run the free check, refresh the project's fog, and tell the page to redraw it.
 pub fn turn_ended(app: &Arc<App>, folder: String) {
     let app = app.clone();
     std::thread::spawn(move || {
@@ -606,47 +489,16 @@ pub fn turn_ended(app: &Arc<App>, folder: String) {
         let Ok(file) = crate::map::state_file() else {
             return;
         };
-        let events = app.events.clone();
-        let landed = project.clone();
-        let started = turn_end(
-            &app.catch_ups,
-            app.briefs.writer().as_ref(),
-            &app.briefs.model(),
+        if turn_end(
             &app.fetches,
             || studio_workbench::fetch(Path::new(&project)),
             || crate::ci_laws::refresh_later(&app.ci, &app.events, &project),
             &project,
             &file,
-            || lit_of(&project),
-            || store_of(&project),
-            move || events.emit("map-landed", serde_json::json!(landed)),
-        );
-        // The map redraws its fog, and the sheets their writes.
-        if started.is_some() {
+        ) {
             app.events.emit("map-landed", serde_json::json!(project));
         }
     });
-}
-
-/// `project`'s map was shown (`map_state` with `fetch`), or its fetch moved the default branch (after the fog's walk): `show` with the PR brief's writer and model; the
-/// page hears `map-landed` as each write ends. Nothing without a writer.
-pub fn shown(app: &App, project: &str, user: &UserState, source: &str) {
-    let (Some(writer), Some(store)) = (app.briefs.writer(), store_of(project)) else {
-        return;
-    };
-    let events = app.events.clone();
-    let landed = project.to_string();
-    show(
-        &app.catch_ups,
-        &writer,
-        &app.briefs.model(),
-        project,
-        user,
-        source,
-        &lit_of(project),
-        &store,
-        move || events.emit("map-landed", serde_json::json!(landed)),
-    );
 }
 
 /// A click on `part`'s catch-up: the stored one when it covers the part's current fog list (or, with `older`, an earlier list as
