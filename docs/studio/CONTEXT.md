@@ -403,11 +403,11 @@ What the default branch changed, since an open PR's merge base, that bears on th
 _Avoid_: Out of date, behind main (a PR's branch count), stale brief (a brief of an older head)
 
 **Background run**:
-A headless agent run with scoped tools that plotkeeper starts on Daniel's click, inside Claude Code's OS sandbox, queued one at a time per project and cancellable from the map. It is not a session and has no terminal. One kind bends two rules: the **Map text review** starts without a click for a PR by Daniel's own login, and its folder holds a PR's head, though its prompt holds none of the PR's text. [Background runs](behaviour/background-runs.md) has the rules.
+A headless agent run with scoped tools that plotkeeper starts on Daniel's click, inside Claude Code's OS sandbox, queued one at a time per project and cancellable from the map. It is not a session and has no terminal. One kind bends two rules: the **Map text review** starts without a click for a PR by Daniel's own login that changes map text, and its folder holds a PR's head, though its prompt holds none of the PR's text. [Background runs](behaviour/background-runs.md) has the rules.
 _Avoid_: Session, job, a check sent to the background (a check an agent backgrounds inside its own session)
 
 **Map text review**:
-The read-only **Background run** that checks the map text a PR added or changed (parts' names, purposes and captions, held items, link reasons and law texts) against the PR's code, and keeps a verdict per item. Its flags show on Ratify's rows and never block. Distinct from the **Claim check**, which checks a **PR brief** against its facts.
+The read-only **Background run** that checks the map text a PR added or changed (parts' names, purposes and captions, held items, link reasons and law texts) against the PR's code, and keeps a verdict per item. It starts automatically when a brief is stored for Daniel’s own PR that changed map text, and checks the still-true text of touched parts in the same run. Ratify shows its flags. On merge, overturned and undecided flags from the last reviewed head join the project’s flags. A supporting verdict on changed text closes its flag when that text lands. Distinct from the **Claim check**, which checks a **PR brief** against its facts.
 _Avoid_: Map lint, map check (the check of ownership, imports and laws), fact check
 
 **Run cost**:

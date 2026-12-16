@@ -43,6 +43,9 @@ pub struct FogState {
     pub first: Option<String>,
     #[serde(default)]
     pub processed: Option<String>,
+    /// The first walk with merged review support has established its baseline.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reviews_started: bool,
     #[serde(default)]
     pub parts: BTreeMap<String, Vec<Entry>>,
     /// What Daniel has read of each PR's brief, by PR number (spec #334, ticket #342).
@@ -355,13 +358,17 @@ pub fn refresh(repo: &Path, file: &Path, project: &str, open: bool) -> Result<()
     let Some(done) = fog.processed else {
         if open {
             update_user(file, project, |u| {
+                if u.fog.processed.is_some() {
+                    return;
+                }
+                u.fog.reviews_started = true;
                 u.fog.first = Some(head.clone());
                 u.fog.processed = Some(head.clone());
             })?;
         }
         return Ok(());
     };
-    if done == head {
+    if done == head && fog.reviews_started {
         return Ok(());
     }
     // A tip that no longer descends from the last one (a rewritten branch) starts the walk over from the tip, clear.
@@ -385,12 +392,24 @@ pub fn refresh(repo: &Path, file: &Path, project: &str, open: bool) -> Result<()
                 continue;
             };
             let changed: Vec<String> = changed.lines().map(String::from).collect();
+            let landed = text_at(repo, commit);
             let mut changes = explain(
                 text_at(repo, &parent).as_deref(),
-                text_at(repo, commit).as_deref(),
+                landed.as_deref(),
                 &changed,
             );
             let pr = subject_pr(repo, commit);
+            if fog.reviews_started
+                && let Some(pr) = pr
+            {
+                let verdicts = crate::map_review::merged_verdicts(
+                    file.parent().unwrap_or(Path::new("")),
+                    project,
+                    pr,
+                    landed.as_deref(),
+                );
+                crate::map_drift::record_merge(project, pr, &verdicts)?;
+            }
             // A PR whose brief was read before it merged files only what changed since.
             if let Some(read) = pr.and_then(|pr| fog.reads.get(&pr)) {
                 after_reading(repo, commit, &changed, read, &mut changes);
@@ -398,7 +417,11 @@ pub fn refresh(repo: &Path, file: &Path, project: &str, open: bool) -> Result<()
             found.push((commit.to_string(), pr, changes));
         }
     }
-    update_user(file, project, |u| apply(&mut u.fog, &done, head, found))?;
+    update_user(file, project, |u| {
+        if u.fog.reviews_started == fog.reviews_started {
+            apply(&mut u.fog, &done, head, found);
+        }
+    })?;
     Ok(())
 }
 
@@ -484,6 +507,7 @@ fn apply(
             }
         }
     }
+    fog.reviews_started = true;
     fog.processed = Some(head);
 }
 

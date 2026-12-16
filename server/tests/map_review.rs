@@ -6,6 +6,8 @@
 // signals process groups. #941's refusal rows run on every CI.
 #![cfg(unix)]
 
+mod isolated_home;
+
 use std::io::Write as _;
 use std::{
     fs,
@@ -185,6 +187,12 @@ impl Bench {
                 ("core/replay.rs", "pub fn replay() {}\n"),
             ],
         )
+    }
+
+    fn merge(&self, head: &str) {
+        git(&self.origin, &["merge", "--squash", head]);
+        git(&self.origin, &["commit", "-qm", "map and code (#7)"]);
+        git(&self.project, &["pull", "-q"]);
     }
 
     /// Commits `map` on origin's default branch, and the project pulls it.
@@ -654,16 +662,28 @@ fn a_brief_stored_for_daniels_own_pr_reviews_the_heads_files_reading_only_and_ke
 }
 
 #[test]
-fn a_strangers_pr_is_reviewed_only_on_request() {
+fn a_stored_brief_only_auto_reviews_own_changed_map_text_and_a_stranger_can_be_reviewed_on_request()
+{
     let bench = bench();
     bench.author("someone");
     bench.all_supported();
     // A head that changed code alone has still-true items only: no run starts, and its view offers no "Review map text".
-    let code = bench.push(None, &[("core/replay.rs", "pub fn replay() {}\n")]);
-    assert!(!review_items(&bench.project, &code).is_empty());
-    bench.reviews.brief_stored(&bench.project(), 7, &code);
-    assert!(bench.runner.runs(&bench.project()).runs.is_empty());
-    assert_eq!(bench.reviews.view(&bench.project(), 7, &code), None);
+    let paths = BASE.replace("core/", "new-core/");
+    for (login, files) in [
+        ("someone", vec![("core/replay.rs", "pub fn replay() {}")]),
+        ("daniel", vec![("core/lib.rs", "changed code")]),
+        ("daniel", vec![("system-map.json", paths.as_str())]),
+    ] {
+        bench.author(login);
+        let head = bench.push(None, &files);
+        bench.reviews.brief_stored(&bench.project(), 7, &head);
+        assert!(
+            bench.commands().is_empty(),
+            "unexpected review for {files:?}"
+        );
+        assert_eq!(bench.reviews.view(&bench.project(), 7, &head), None);
+    }
+    bench.author("someone");
     let head = bench.first_head();
     bench.reviews.brief_stored(&bench.project(), 7, &head);
     assert!(
@@ -703,6 +723,7 @@ fn a_strangers_pr_is_reviewed_only_on_request() {
 
 #[test]
 fn a_head_whose_items_were_all_reviewed_reuses_the_verdicts_and_runs_nothing() {
+    isolated_home::set();
     let bench = bench();
     bench.author("daniel");
     bench.answer(&[
@@ -769,6 +790,38 @@ fn a_head_whose_items_were_all_reviewed_reuses_the_verdicts_and_runs_nothing() {
         .filter(|id| !id.starts_with('`'))
         .collect();
     assert_eq!(asked, ["part:core/caption"], "{prompt}");
+    // This head drops the Core changes. All of Cache’s changed fields have cached verdicts.
+    let mut map: serde_json::Value = serde_json::from_str(BASE).unwrap();
+    map["parts"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::from_str::<serde_json::Value>(PR_MAP).unwrap()["parts"][2].clone());
+    let map = map.to_string();
+    let last = bench.push(None, &[("system-map.json", &map)]);
+    bench.reviews.brief_stored(&bench.project(), 7, &last);
+    assert_eq!(bench.commands().len(), 3);
+    let fog = bench.root().join("data/map-state.json");
+    let refresh =
+        || studio_server::fog::refresh(&bench.project, &fog, &bench.project(), true).unwrap();
+    refresh();
+    // A failed run at the next head contributes no verdict. Inspect the last reviewed head.
+    let map = PR_MAP.replace("Keeps answers", "One more caption");
+    let failed = bench.push(Some(&last), &[("system-map.json", &map)]);
+    bench.answer_raw("no verdicts");
+    bench.reviews.brief_stored(&bench.project(), 7, &failed);
+    assert_eq!(bench.settled(&failed).state, ReviewState::Failed);
+    bench.merge(&failed);
+    refresh();
+    assert!(
+        studio_server::map_drift::drifted(
+            &bench.project,
+            &bench.project(),
+            &map,
+            &mut Default::default()
+        )
+        .is_empty(),
+        "an earlier head's purpose flag leaked into the merge"
+    );
 }
 
 #[test]
@@ -1068,7 +1121,7 @@ fn a_flagged_still_true_item_is_in_the_view_with_its_name_its_text_at_the_head_a
     let head = bench.push(None, &[("core/lib.rs", "pub fn fold() -> u8 { 1 }\n")]);
     // While it runs it shows nothing.
     fs::write(bench.root().join("slow"), "").unwrap();
-    bench.reviews.brief_stored(&bench.project(), 7, &head);
+    bench.reviews.request(&bench.project(), 7, &head);
     bench.running();
     assert_eq!(bench.reviews.view(&bench.project(), 7, &head), None);
     fs::remove_file(bench.root().join("slow")).unwrap();
@@ -1159,7 +1212,7 @@ fn a_flagged_still_true_item_is_in_the_view_with_its_name_its_text_at_the_head_a
         Some(&head),
         &[("core/lib.rs", "pub fn fold() -> u8 { 2 }\n")],
     );
-    bench.reviews.brief_stored(&bench.project(), 7, &again);
+    bench.reviews.request(&bench.project(), 7, &again);
     until(&bench, "the second review never ended", || {
         bench.commands().len() == 3 && bench.runner.runs(&bench.project()).runs.is_empty()
     });
@@ -1173,7 +1226,7 @@ fn a_head_with_still_true_items_alone_says_it_changed_no_map_text_while_its_kept
     bench.base(RICH);
     bench.answer(&RICH_FLAGS);
     let head = bench.push(None, &[("core/lib.rs", "pub fn fold() -> u8 { 1 }\n")]);
-    bench.reviews.brief_stored(&bench.project(), 7, &head);
+    bench.reviews.request(&bench.project(), 7, &head);
     assert_eq!(bench.settled(&head).still_true.len(), 3);
     // A push that adds a file of Cache's reuses Core's flags while Cache's still-true items run: the view holds the flags and says
     // the head changed no map text, so the page shows no "Reviewing map text…", as it offers no "Review map text" on such a head.
@@ -1185,7 +1238,7 @@ fn a_head_with_still_true_items_alone_says_it_changed_no_map_text_while_its_kept
     ]);
     fs::write(bench.root().join("slow"), "").unwrap();
     let cache = bench.push(Some(&head), &[("cache/lib.rs", "pub fn get() {}\n")]);
-    bench.reviews.brief_stored(&bench.project(), 7, &cache);
+    bench.reviews.request(&bench.project(), 7, &cache);
     bench.until_running();
     let view = bench.reviews.view(&bench.project(), 7, &cache).unwrap();
     assert_eq!(
@@ -1200,6 +1253,112 @@ fn a_head_with_still_true_items_alone_says_it_changed_no_map_text_while_its_kept
         (ReviewState::Done, false, 3),
         "{view:?}"
     );
+}
+
+#[test]
+fn a_merge_keeps_the_last_reviewed_heads_flags_unless_accepted() {
+    isolated_home::set();
+    let bench = bench();
+    let project = bench.project();
+    let fog = bench.root().join("data/map-state.json");
+    let refresh = || studio_server::fog::refresh(&bench.project, &fog, &project, true).unwrap();
+    let map = RICH.replace("Turns events into state", "Folds input");
+    bench.base(RICH);
+    refresh();
+    let head = bench.push(
+        None,
+        &[("system-map.json", &map), ("core/lib.rs", "changed")],
+    );
+    let mut answer = RICH_FLAGS;
+    answer[1] = ("part:core/caption", "overreach", "Some inputs only.");
+    bench.answer(&answer);
+    bench.reviews.request(&project, 7, &head);
+    let review = bench.settled(&head);
+    for (kind, id, state) in [
+        ("part", "core", Decided::Overturned),
+        (
+            STILL_TRUE_KIND,
+            review.still_true[1].ratify_id.as_str(),
+            Decided::Accepted,
+        ),
+        (
+            STILL_TRUE_KIND,
+            review.still_true[2].ratify_id.as_str(),
+            Decided::Overturned,
+        ),
+    ] {
+        decide(
+            &bench.root().join("data/ratify.json"),
+            &project,
+            &Item::new(7, kind, id),
+            state,
+            "",
+            1,
+        )
+        .unwrap();
+    }
+    bench.merge(&head);
+    // An upgraded review file has no last-head pointer. Its run history identifies the
+    // reviewed head even if another hash sorts after it.
+    let folder = fs::read_dir(bench.root().join("data/map-reviews"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let file = folder.join("7.json");
+    let mut record: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    record.as_object_mut().unwrap().remove("last_reviewed");
+    record["heads"]["ffffffffffffffffffffffffffffffffffffffff"] =
+        serde_json::json!({"state":"done","items":[]});
+    fs::write(file, record.to_string()).unwrap();
+    let before = fs::read(&fog).unwrap();
+    refresh();
+    let drift = |shown: &str| {
+        studio_server::map_drift::drifted(&bench.project, &project, shown, &mut Default::default())
+            .into_iter()
+            .map(|part| part.id)
+            .collect::<Vec<_>>()
+    };
+    let only = |id: &str| {
+        let mut shown: serde_json::Value = serde_json::from_str(&map).unwrap();
+        let core = &mut shown["parts"][0];
+        for field in ["caption", "purpose"] {
+            if field != id {
+                core[field] = "".into();
+            }
+        }
+        if id != "holds" {
+            core["holds"] = serde_json::json!([]);
+        }
+        if id != "links" {
+            shown["links"] = serde_json::json!([]);
+        }
+        shown.to_string()
+    };
+    for (item, expected) in [
+        ("purpose", vec!["core"]),
+        ("caption", vec!["core"]),
+        ("holds", vec![]),
+        ("links", vec!["core"]),
+    ] {
+        assert_eq!(drift(&only(item)), expected, "{item}");
+    }
+    // A replay after the drift write but before the fog cursor was saved must preserve a later check.
+    let purpose_hash = review.still_true[0]
+        .ratify_id
+        .split_once('@')
+        .unwrap()
+        .1
+        .split_once('-')
+        .unwrap()
+        .0;
+    studio_server::map_drift::support_text(&project, "part:core/purpose", purpose_hash, u64::MAX)
+        .unwrap();
+    fs::write(&fog, before).unwrap();
+    refresh();
+    assert!(drift(&only("purpose")).is_empty());
+    assert_eq!(bench.commands().len(), 1);
 }
 
 #[test]
