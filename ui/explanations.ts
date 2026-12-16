@@ -190,7 +190,7 @@ export function explainedChoice(choice: HTMLElement, selected: HTMLElement | und
 }
 
 // "Talks to"'s rows, each `links` entry its link's kind and whether it is not yet ratified: while `on`, a kind's line follows only the
-// first link of that kind, and "not yet ratified"'s only the first unratified link, inside the row.
+// first link of that kind, and "not yet ratified"'s only the first unratified link. The lines sit outside the link's disclosure.
 export function explainedLinks(rows: HTMLElement[], links: { kind?: LinkKind | undefined; unratified: boolean }[], on: boolean): HTMLElement[] {
   if (!on) return rows;
   const told = new Set<string>();

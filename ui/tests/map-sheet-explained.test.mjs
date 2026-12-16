@@ -97,6 +97,18 @@ test("on: each fold, the selected tier and the links carry their lines, kinds an
   assert.equal(rows.length, 4);
   assert.equal(classed(card, "ratify-mark").length, 2, "two links are not yet ratified");
   assert.deepEqual(rows.map((row) => lines(row).map((line) => line.text)), [[SHEET.kinds.file, SHEET.notYet], [SHEET.kinds.spawn], [], []]);
+  const pending = rows[0].firstElementChild;
+  assert.equal(pending?.tag, "details");
+  assert.equal(pending?.open, false);
+  const noteWords = [SHEET.kinds.file, SHEET.notYet];
+  assert.deepEqual(pending && lines(pending), [], "the explanations sit outside the closed link");
+  pending.open = true;
+  pending.listeners.toggle();
+  const [redrawn] = classed(sheetCard(view(), plugins).card, "sheet-link");
+  assert.equal(redrawn.firstElementChild?.open, true);
+  assert.deepEqual(redrawn.childNodes.filter((node) => node instanceof El).slice(1).map((node) => node.text), noteWords);
+  pending.open = false;
+  pending.listeners.toggle();
   // The held item with no paths is a note.
   assert.deepEqual(classed(card, "sheet-held-note").map((row) => classed(row, "sheet-held-name")[0].text), ["Rendering"]);
 });

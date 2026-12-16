@@ -59,13 +59,13 @@
 
     <aside class="rail" aria-label="Session story">
       <!-- Two lines (#444). Line 1: the agent's logo, the session's name on one line, cut by CSS with "…" (the full name stays in the page
-           and is its hover text), then "⋯". Line 2, muted: the verdict, the block's kind, the permission mode unless default
-           (danielrispler/Falinks#541), always shown, and the phase (danielrispler/Falinks#475); the times (danielrispler/Falinks#473) and the
+           and is its hover text), then "⋯". In Context mode Details folds the ordinary facts on line 2. The permission mode unless default
+           (danielrispler/Falinks#541) and a Needs you verdict with its block stay visible. The times (danielrispler/Falinks#473) and the
            model show on hover. Rename, Mark unseen and Delete wait in the "⋯" menu. -->
       <div class="rail-h">
         <div id="headline" class="headline">
           <p class="line-1"><span id="mark" class="mark"></span><span id="session-name" class="session-name"></span></p>
-          <p class="line-2"><span id="chip" class="chip"></span><span id="issue" class="issue"></span><span id="state" class="state"></span><span id="block" class="block"></span><span id="mode" class="mode"></span><span id="phase" class="phase"></span></p>
+          <p id="session-meta" class="line-2"><span id="chip" class="chip"></span><span id="issue" class="issue"></span><span id="state" class="state"></span><span id="block" class="block"></span><span id="mode" class="mode"></span><span id="phase" class="phase"></span></p>
         </div>
         <!-- Plan (#901): the session's latest answered plan, read-only in the plan view; none while the plan view shows. -->
         <button id="plan-link" class="btn small plan-link" type="button" hidden>Plan</button>
@@ -78,6 +78,9 @@
           <!-- Unseen (danielrispler/Falinks#556): the row's mark comes back until Daniel selects it again. -->
           <button id="mark-unseen" class="btn small" type="button" hidden>Mark unseen</button>
           <button id="delete" class="btn small" type="button" hidden>Delete</button>
+        </div>
+        <div id="session-disclosure" hidden>
+          <button id="session-details" class="btn quiet small" type="button" aria-expanded="false" aria-controls="session-meta session-panel">Details</button>
         </div>
       </div>
       <!-- The notice line, above the dock and the plan view, so an error or a refusal from either shows while the story is hidden (#892). -->
@@ -144,7 +147,6 @@
         <button id="undo-arrangement-button" class="btn quiet small" type="button" hidden>Undo arrangement</button>
         <!-- Keep it current (#766): a card of two snippets for the agent instructions and CI; `map-keep.ts` fills it, after Accept or on this button. -->
         <button id="keep-current-button" class="btn quiet small" type="button" aria-controls="map-keep" aria-expanded="false" hidden>Keep it current</button>
-        <div id="map-review" class="map-review" hidden></div>
         <!-- Not recording (#437): while no agent is wired, in the head the base view always shows, never in the story's notice line. -->
         <p id="map-wiring" class="map-wiring" role="status" hidden></p>
         <!-- An address's session that no live row matches (#879): "That session has ended", with History's link; `map.ts` fills it. -->

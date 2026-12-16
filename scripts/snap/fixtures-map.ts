@@ -90,7 +90,7 @@ export const mapPurposeWhole = (): Fixture => {
       log("purpose whole ok");`, { sessions: [], selected: null, projects: [{ path: "/w/plotkeeper", gone: false, temporary: false }], map_state: mapState({ source: JSON.stringify(file) }) });
 };
 /**
- * A part named in three long words (spec #1011, ticket #1014): its name wraps in balanced lines beside the `?` and ×, and never runs under them.
+ * A part named in three long words (spec #1011, ticket #1014): its name wraps in balanced lines beside the `?` and ×, and never runs under the header controls.
  */
 export const mapSheetLongName = (): Fixture => {
   const file = JSON.parse(mapFile);
@@ -99,35 +99,52 @@ export const mapSheetLongName = (): Fixture => {
       document.querySelector("#map .plate[data-id=shell]").click();
       await wait(300);
       const name = document.querySelector("#map-sheet .sheet-name");
-      const buttons = document.querySelector("#map-sheet .sheet-header").getBoundingClientRect();
+      const buttons = document.querySelector("#map-sheet .sheet-header-actions").getBoundingClientRect();
       if (name.textContent !== "Understanding summarisation writer") return log("snap:fail the name: " + name.textContent);
       if (getComputedStyle(name).textWrap !== "balance") log("snap:fail the name does not wrap balanced: " + getComputedStyle(name).textWrap);
       const range = document.createRange();
       range.selectNodeContents(name);
       const lines = new Set([...range.getClientRects()].map((r) => Math.round(r.top)));
       if (lines.size < 2) log("snap:fail the long name stays on one line");
-      for (const r of range.getClientRects()) if (r.right > buttons.left + 1 && r.top < buttons.bottom) log("snap:fail the name runs under the ? and ×");
+      for (const r of range.getClientRects()) if (r.right > buttons.left + 1 && r.top < buttons.bottom) log("snap:fail the name runs under the header controls");
       // The glass's rise ends before the picture is taken.
       await wait(900);
       log("sheet long name ok");`, { sessions: [], selected: null, projects: [{ path: "/w/plotkeeper", gone: false, temporary: false }], map_state: mapState({ source: JSON.stringify(file) }) });
 };
-/**
- * A part with no fog (#636, #1015): Shell's card is one row under the status row, "Caught up" with the Refresher on its right.
- */
-export const mapCaughtUp = (): Fixture =>
-  mapOpened(`
+/** A part with no fog has its caught-up row and Refresher directly after the purpose. */
+export const mapCaughtUp = (motion: "full" | "reduce" = "full"): Fixture => ({
+  ...mapOpened(`
       document.querySelector("#map .plate[data-id=shell]").click();
       await wait(300);
       const sheet = document.querySelector("#map-sheet .sheet");
       const card = sheet.querySelector(".catch-up-card");
       if (!card) return log("snap:fail no catch-up card");
-      if (card.previousElementSibling?.className !== "sheet-tier-panel" || card.previousElementSibling.previousElementSibling?.className !== "sheet-status") log("snap:fail the card does not follow the status row: " + card.previousElementSibling?.className);
+      if (card.previousElementSibling !== sheet.querySelector(".sheet-purpose, .sheet-caption")) log("snap:fail the caught-up row does not follow the description");
       if (!card.classList.contains("clear")) log("snap:fail the card is not the clear one");
       if (card.querySelector(".catch-up-caught")?.textContent !== "Caught up") log("snap:fail the row: " + card.querySelector(".catch-up-caught")?.textContent);
       if ([...card.querySelectorAll("button")].map((b) => b.textContent).join("|") !== "Refresher") log("snap:fail the card's buttons");
       if (card.querySelector(".catch-up-title, .sheet-know")) log("snap:fail a clear part offers a catch-up");
       if ([...sheet.querySelectorAll(".sheet-heading")].some((h) => h.textContent === "Fog")) log("snap:fail the Fog section is still drawn");
-      log("caught up ok");`, { map_state: mapState(), snapDone: "caught up ok" });
+      const laws = sheet.querySelector(".sheet-fold-laws");
+      const summary = laws.querySelector("summary");
+      const height = () => laws.getBoundingClientRect().height;
+      // Chrome does not list the disclosure's own transition in getAnimations, so the row's drawn heights say whether it slid.
+      const press = async () => {
+        const from = height(), seen = [];
+        summary.click();
+        for (const end = performance.now() + 500; performance.now() < end; await new Promise(requestAnimationFrame)) seen.push(height());
+        const to = height();
+        return { from, to, slid: seen.some((at) => at > Math.min(from, to) + 1 && at < Math.max(from, to) - 1) };
+      };
+      const animated = ${motion === "full"} && CSS.supports("selector(::details-content)") && CSS.supports("interpolate-size: allow-keywords") && CSS.supports("transition-behavior: allow-discrete");
+      const opened = await press();
+      if (opened.to <= opened.from || opened.slid !== animated) log("snap:fail the row's opening: " + JSON.stringify(opened));
+      const closed = await press();
+      if (closed.to !== opened.from || closed.slid !== animated) log("snap:fail the row's closing: " + JSON.stringify(closed));
+      log("caught up ok");`, { map_state: mapState(), snapDone: "caught up ok" }),
+  motion,
+  realTime: true,
+});
 /**
  * A part whose fog grew since its catch-up was written (#638): while the new one is written, Understanding's catch-up card says so and offers
  * "Read the one you have", described by the line naming the two of its three changes the stored one covers.
@@ -176,12 +193,18 @@ export const mapBriefPairLight = (): Fixture => {
   return { ...base, map_state: { ...(base.map_state as MapState), source: pairFile }, snapDone: "pair light ok" };
 };
 /**
- * "Talks to" on Shell's sheet (spec #473): every link at either end, with its arrow, other end, kind and reason, and no other list of
- * links; the unratified run-time link carries Accept and Overturn on its row. On the map the Shell and Understanding pair is one line at rest,
- * and with the sheet open each of Shell's links is drawn exactly beside the dimmed rest (spec #834).
+ * Talks to on Shell's sheet: seven one-line links, including a long name, a plain import and a pending link. The pending link
+ * slides open by pointer and stays open on redraw. A spawn link opens by keyboard. The map's exact and paired lines still draw.
  */
-export const mapTalksTo = (): Fixture =>
-  mapOpened(`
+export const mapTalksTo = (motion: "full" | "reduce" = "full"): Fixture => {
+  const longName = "Understanding summaries, briefs, turn history and background writing";
+  const reason = "Understanding answers the Shell's summary requests. It reads the saved turn, prepares the summary, and returns the whole result to the session panel.";
+  const file = JSON.parse(pairFile);
+  file.parts.find((p: { id: string }) => p.id === "understanding").name = longName;
+  file.links.find((link: { id: string }) => link.id === "understanding-shell").reason = reason;
+  const state = mapState({ source: JSON.stringify(file), ratify: [{ pr: 334, kind: "link", id: "understanding-shell" }] });
+  return {
+    ...mapOpened(`
       document.querySelector("#map .plate[data-id=shell]").click();
       await wait(300);
       const sheet = document.getElementById("map-sheet");
@@ -196,18 +219,51 @@ export const mapTalksTo = (): Fixture =>
       if (talks.open) log("snap:fail Talks to is open before its summary is pressed");
       if (talks.querySelector(".sheet-fold-value")?.textContent !== "7 links") log("snap:fail Talks to's value: " + talks.querySelector(".sheet-fold-value")?.textContent);
       if (sheet.querySelector(".sheet-chips, .sheet-chip")) log("snap:fail the sheet still has chips");
+      const width = sheet.clientWidth;
       talks.querySelector("summary").click();
-      await wait(300);
+      await wait(400);
       if (!talks.open) log("snap:fail the summary did not open Talks to");
       const row = (id) => rows.find((r) => r.dataset.link === id);
       const back = row("understanding-shell"), out = row("shell-understanding"), spawn = row("shell-daemon");
+      const lineOf = (row) => row.querySelector(".sheet-link-line");
+      if (sheet.querySelector(".sheet-link details[open]")) log("snap:fail a link starts open");
+      const lineHeight = lineOf(out).getBoundingClientRect().height;
+      if (rows.some((r) => Math.abs(r.getBoundingClientRect().height - lineHeight) > 1 || getComputedStyle(lineOf(r)).whiteSpace !== "nowrap")) log("snap:fail the links are not seven single lines");
+      if (sheet.clientWidth !== width || sheet.scrollWidth > width + 1) log("snap:fail a link widens the sheet");
       if (back.querySelector(".sheet-link-dir").getAttribute("aria-label") !== "from" || out.querySelector(".sheet-link-dir").getAttribute("aria-label") !== "to") log("snap:fail the arrows' directions");
-      if (back.querySelector(".sheet-link-text").textContent !== "Understanding" || back.querySelector(".sheet-link-kind").textContent !== "http") log("snap:fail the run-time row: " + back.textContent);
-      if (!back.querySelector(".sheet-link-reason")?.textContent.includes("summary requests")) log("snap:fail the run-time row lacks its reason");
-      if (out.querySelector(".sheet-link-kind").textContent !== "import" || out.querySelector(".sheet-link-reason")) log("snap:fail the import row: " + out.textContent);
-      if (!spawn.textContent.includes("spawn") || !spawn.textContent.includes("starts the daemon")) log("snap:fail the spawn row: " + spawn.textContent);
-      if (!back.classList.contains("unratified") || !back.querySelector(".ratify-accept") || !back.querySelector(".ratify-overturn")) log("snap:fail the unratified row has no Accept and Overturn");
+      const name = back.querySelector(".sheet-link-text");
+      if (name.textContent !== ${JSON.stringify(longName)} || name.scrollWidth <= name.clientWidth || back.querySelector(".sheet-link-kind").textContent !== "http") log("snap:fail the run-time row: " + back.textContent);
+      if (out.querySelector(".sheet-link-kind").textContent !== "import" || out.querySelector("details, button")) log("snap:fail the import is not plain");
+      const mark = lineOf(back).querySelector(".ratify-mark");
+      if (mark?.textContent !== "Not yet ratified" || !mark.checkVisibility()) log("snap:fail the pending mark is not shown while closed");
+      const controls = (row) => [...row.querySelectorAll("button")].filter((b) => b.checkVisibility()).map((b) => b.textContent).join("|");
+      if (controls(back)) log("snap:fail decision controls shown while closed");
       if (sheet.querySelectorAll(".sheet-link.unratified").length !== 1) log("snap:fail a ratified link shows as unratified");
+      const pending = back.querySelector("details");
+      const height = () => pending.getBoundingClientRect().height;
+      const from = height(), heights = [];
+      lineOf(back).scrollIntoView({ block: "nearest" });
+      const pressed = __snapClick(lineOf(back));
+      // Chrome does not report ::details-content transitions through getAnimations.
+      for (const end = performance.now() + 500; performance.now() < end; await new Promise(requestAnimationFrame)) heights.push(height());
+      await pressed;
+      const to = height();
+      const animated = ${motion === "full"} && CSS.supports("selector(::details-content)") && CSS.supports("interpolate-size: allow-keywords") && CSS.supports("transition-behavior: allow-discrete");
+      if (!pending.open || to <= from || heights.some((at) => at > from + 1 && at < to - 1) !== animated) log("snap:fail the pending link's opening: " + JSON.stringify({ from, to, heights }));
+      const why = back.querySelector(".sheet-link-reason");
+      if (!why.checkVisibility() || why.textContent !== ${JSON.stringify(reason)} || why.scrollHeight > why.clientHeight + 1) log("snap:fail the whole reason is not visible");
+      if (controls(back) !== "Accept|Overturn") log("snap:fail the open line lacks its decision controls");
+      const spawnDetails = spawn.querySelector("details");
+      lineOf(spawn).focus();
+      await __snapKey("Enter");
+      await wait(400);
+      if (!spawnDetails.open || !pending.open || !spawn.querySelector(".sheet-link-reason")?.textContent.includes("starts the daemon")) log("snap:fail Enter did not open just the spawn link");
+      await __snapKey("Space");
+      await wait(400);
+      if (spawnDetails.open) log("snap:fail Space did not close the spawn link");
+      __snapEmit("map-landed", "/w/plotkeeper");
+      await wait(300);
+      if (pending.isConnected || !sheet.querySelector('.sheet-link[data-link="understanding-shell"] details')?.open || sheet.querySelectorAll(".sheet-link details[open]").length !== 1) log("snap:fail the open link was not kept across a map reload");
       const lines = [...document.querySelectorAll("#map .map-links line.link:not(.focus)")];
       if (lines.length !== 10) log("snap:fail one line per pair: " + lines.length);
       // Shell's sheet is open, so it is selected (spec #834): its 7 links drawn exactly, each alone, and the lines at rest dim.
@@ -216,9 +272,17 @@ export const mapTalksTo = (): Fixture =>
       if (!pair || pair !== document.querySelector('#map .map-links [data-link~="shell-understanding"]')) log("snap:fail the pair is not one line");
       if (!document.querySelector("#map .map-links .link-mark.trust")) log("snap:fail the law on the pair's run-time link has no mark");
       log("talks to ok");`, {
-    map_state: mapState({ source: pairFile, ratify: [{ pr: 334, kind: "link", id: "understanding-shell" }] }),
-    snapDone: "talks to ok",
-  });
+      // An identical map reply skips the redraw, so the landed push brings a change away from Shell.
+      map_state: { __by: "fetch", values: { true: state, false: { ...state, stale: { core: 1 } } } },
+      settings_files: { settings: '{ "explanations": false }', keymap: null },
+      snapDone: "talks to ok",
+    }),
+    realKeys: true,
+    realPointer: true,
+    realTime: true,
+    motion,
+  };
+};
 /**
  * The part sheet's Ruled out fold (spec #1134, ticket #1139) on Shell's sheet: closed at first with its count (the dismissed note is not
  * counted); open, a You picked row and an Agent said row; the picked row opens to Daniel's pick, the agent's reason, Open turn (its session
@@ -372,7 +436,7 @@ export const mapZoneSheet = (): Fixture => {
       const reasons = [...opening.querySelectorAll(".sheet-sentence-reason")].map((n) => n.textContent).join("|");
       if (reasons !== "Shell → Core · The Shell starts the core when a session opens.|Shell → Understanding · The Shell runs understanding write once a turn ends.") log("snap:fail the reasons: " + reasons);
       if (opening.querySelector(".sheet-sentence-reason code")?.textContent !== "understanding write") log("snap:fail a reason's code is not code");
-      if (card.querySelector(".sheet-tiers, .sheet-status, .catch-up-card, .sheet-more")) log("snap:fail a part's cards are on the zone's sheet");
+      if (card.querySelector(".sheet-tiers, .sheet-status, .catch-up-card, .sheet-details")) log("snap:fail a part's cards are on the zone's sheet");
       if (card.scrollWidth > card.clientWidth + 1) log("snap:fail the sheet runs off its edge");
       // A part's button opens that part's sheet, opening its zone first.
       card.querySelector('.sheet-zone-part button[data-part="core"]').click();
@@ -380,6 +444,7 @@ export const mapZoneSheet = (): Fixture => {
       if (!document.querySelector("#map-sheet .sheet[data-part=core]")) log("snap:fail the part's sheet did not open");
       if (!document.querySelector("#map .zone-frame[data-id=engine]")) log("snap:fail the part's zone did not open");
       // Core's tier buttons, opened and then left for the zone's sheet, start closed when Core's sheet opens again.
+      document.querySelector("#map-sheet .sheet-details").click();
       document.querySelector("#map-sheet .sheet-tier").click();
       if (document.querySelector("#map-sheet .sheet-tier").getAttribute("aria-expanded") !== "true") log("snap:fail Core ▾ did not open");
       document.querySelector("#map .zone-head .plate-open").click();
@@ -603,10 +668,6 @@ export const mapDiffZones = (): Fixture => {
     pr_map_diff: { pr: 334, base: "a".repeat(40), head: "b".repeat(40), source: JSON.stringify(source), parts: { plugins: "edited", hook: "edited" }, zones: { engine: "edited", surface: "added", io: "removed" }, actors: {}, lines: [{ ends: ["agents", "plugins"], change: "added" }], laws: {} },
   };
 };
-// The stop-rule review (#314, #384): Studio has run 20 active days and merged 25 PRs, and the Map view was engaged with on one of them, so
-// the Map view fell below its threshold, and so did the history strip and "See the proof".
-// Pre-flight (#394) was run twice and three explain-back lines (#397) were written, so the review lists only the modules of project 2.
-const dueFacts = { active_days: 20, merged_prs: 25, engaged_days: 1, scrubs: 0, proofs: 0, knows: 0, dismissed: [], briefs_offered: 0, briefs_opened: 0, chapters_done: 0, counts: { "pre-flight-run": 2, "catch-up-done": 3, "explain-back-given": 3, "micro-world-opened": 2, "back-law-started": 1 }, began: "2026-10-01", stale_since: null };
 export const mapBusy = (): Fixture => {
     const sessions = busySessions();
     const f = mapOpened(`
@@ -1052,27 +1113,65 @@ export const mapBroken = (open: "none" | "sheet" | "proof" | "log"): Fixture => 
   const sessions = busySessions();
   const opened = {
     none: "",
-    // The shell's sheet (spec #1011, ticket #1014): the status row holds the tier and the red row on one line, the folds stay folded and
-    // none is CI on main; no chips row and no broken-law line above the card.
-    sheet: `document.querySelector("#map .plate[data-id=shell]").click();
+    // A broken law stays visible with Details closed. The tier keeps its quiet, hover, focus and selected states when revealed.
+    sheet: `${commitHarness}
+      document.querySelector("#map .plate[data-id=shell]").click();
       await wait(400);
       const sheet = document.querySelector("#map-sheet .sheet");
       const folds = [...sheet.querySelectorAll(".sheet-fold:not([hidden])")];
       const order = folds.map((f) => f.querySelector(".sheet-fold-title").textContent + (f.open ? "+" : "")).join("|");
       if (order !== "Laws|Talks to|History") log("snap:fail the folds: " + order);
       if (sheet.querySelector(".sheet-chips, .sheet-mark-broken, .sheet-ci")) log("snap:fail an old CI or chips element is on the sheet");
-      const tier = sheet.querySelector(".sheet-tier"), row = sheet.querySelector(".sheet-ci-fail");
-      if (tier?.textContent !== "Core" || tier.getAttribute("aria-expanded") !== "false") log("snap:fail the tier: " + tier?.textContent);
+      const tierButton = () => document.querySelector("#map-sheet .sheet-tier");
+      const tier = tierButton(), row = sheet.querySelector(".sheet-ci-fail");
+      if (tier?.textContent !== "Core" || tier.getAttribute("aria-expanded") !== "false" || tier.checkVisibility()) log("snap:fail the tier is not under Details");
       if (row?.querySelector(".sheet-ci-words")?.textContent !== "✕ A law's test failed on main" || row.querySelector("button")?.textContent !== "Log") log("snap:fail the red row: " + row?.textContent);
       if (row.textContent.includes("wire-types-agree")) log("snap:fail the red row names the law");
-      // One line at the sheet's first width: the tier and the red row share a top and the row is one line high.
-      const at = tier.getBoundingClientRect(), bar = row.getBoundingClientRect(), words = row.querySelector(".sheet-ci-words").getBoundingClientRect();
-      if (Math.abs(at.top - bar.top) > 2 || bar.height > at.height + 2 || words.height > 20) log("snap:fail the tier and the red row are not on one line: " + at.top + "/" + bar.top + " " + bar.height + " " + words.height);
-      if (getComputedStyle(row).color === getComputedStyle(sheet.querySelector(".sheet-caption")).color) log("snap:fail the red row reads as the caption");
+      if (!row.checkVisibility() || row.querySelector(".sheet-ci-words").getBoundingClientRect().height > 20) log("snap:fail the red warning is hidden or wraps at the first width");
+      if (getComputedStyle(row).color === getComputedStyle(sheet.querySelector(".sheet-purpose, .sheet-caption")).color) log("snap:fail the red row reads as the description");
+      sheet.querySelector(".sheet-details").click();
       const column = document.getElementById("map-side").getBoundingClientRect().width;
       if (Math.abs(column - 360) > 2) log("snap:fail the sheet is not at its first width, 360 px: " + column);
-      // The glass's rise ends before the picture is taken.
-      await wait(900);`,
+      await wait(900);
+      const paint = () => {
+        const look = getComputedStyle(tierButton());
+        return [look.color, look.backgroundColor, look.borderColor, look.boxShadow];
+      };
+      if (paint()[1] !== "rgba(0, 0, 0, 0)" || paint()[3] !== "none") log("snap:fail the collapsed tier still has button chrome");
+      await __snapMove(tier);
+      await wait(250);
+      const hover = paint().join();
+      if (paint()[1] === "rgba(0, 0, 0, 0)") log("snap:fail the hovered tier has no fill");
+      await __snapMove(document.querySelector(".map-legend"));
+      await __snapKey("Tab");
+      tier.focus();
+      await wait(250);
+      if (!tier.matches(":focus-visible") || paint().join() !== hover) log("snap:fail the focused tier looks weaker than hover");
+      tierButton().click();
+      tierButton().blur();
+      await wait(250);
+      if (tierButton().getAttribute("aria-expanded") !== "true" || paint()[1] === "rgba(0, 0, 0, 0)") log("snap:fail the expanded tier is still quiet: aria-expanded=" + tierButton().getAttribute("aria-expanded") + ", paint=" + paint().join());
+      const picked = document.querySelector('#map-sheet .sheet-tiers [aria-pressed="true"]');
+      if (getComputedStyle(picked).backgroundColor === "rgba(0, 0, 0, 0)") log("snap:fail the pressed tier choice is still quiet");
+      tierButton().click();
+      sheet.querySelector(".sheet-details").click();
+      const live = () => document.querySelector("#map-sheet .sheet");
+      const ci = () => live().querySelector(".sheet-ci-chip, .sheet-ci-fail");
+      const refresh = async (status) => {
+        answer("map_state", { ...${JSON.stringify(mapState({ ci: brokenCi }))}, ci: { ...${JSON.stringify(brokenCi)}, status } });
+        window.dispatchEvent(new Event("focus"));
+        await wait(350);
+        if (live().dataset.part !== "shell" || live().querySelector(".sheet-details").getAttribute("aria-expanded") !== "false") log("snap:fail a CI refresh changed the open sheet or Details");
+      };
+      await refresh("passed");
+      if (ci()?.textContent !== "✓ CI passing" || ci().checkVisibility()) log("snap:fail a passing refresh did not move CI into Details");
+      if (getComputedStyle(ci()).backgroundColor !== "rgba(0, 0, 0, 0)") log("snap:fail a passing CI chip is not quiet");
+      await refresh("not-run");
+      if (ci()?.textContent !== "CI failed" || !ci().checkVisibility()) log("snap:fail a failed refresh was hidden");
+      const chip = getComputedStyle(ci());
+      if (chip.color !== red || chip.backgroundColor === "rgba(0, 0, 0, 0)") log("snap:fail a failed CI chip is as quiet as a passing one: " + chip.color + " on " + chip.backgroundColor);
+      await refresh("broken");
+      if (!ci()?.checkVisibility() || !ci().textContent.includes("A law's test failed on main")) log("snap:fail a broken-law refresh was hidden");`,
     proof: `document.querySelector("#map .plate[data-id=shell]").click();
       await wait(300);
       const see = [...document.querySelectorAll("#map-sheet .sheet-law button")].find((b) => b.textContent === "See the proof");
@@ -1116,7 +1215,7 @@ export const mapBroken = (open: "none" | "sheet" | "proof" | "log"): Fixture => 
     map_place: busyPlace(),
     map_proof: [{ file: "workbench/tests/wire.rs", line: 11, test: "studio_workbench::wire::the_wire_types_the_server_sends_match_the_types_the_page_reads_for_every_command", first: 11, snippet: "// @law: wire-types-agree\n#[test]\nfn wire_types_match() {\n    studio_test_support::assert_wire_types_agree();\n}" }],
   });
-  return { ...f, sessions, selected: { session: sessions[6], agent: null } };
+  return { ...f, sessions, selected: { session: sessions[6], agent: null }, ...(open === "sheet" ? { contrast: true, realPointer: true, realKeys: true, motion: "reduce" as const } : {}) };
 };
 
 // A part's history strip and a past commit (#313): the shell's sheet open on a part with four commits, the newest two not caught up on;
@@ -1135,7 +1234,8 @@ export const mapScrubbed = (): Fixture => {
       document.querySelector("#map .plate[data-id=shell]").click();
       await wait(200);
       if (!document.querySelector("#map-sheet .catch-up-card")) return log("snap:fail the live sheet has no catch-up card");
-      if (!document.querySelector("#map-sheet .sheet-edits")) log("snap:fail the live sheet has no light edits");
+      const liveEdits = document.querySelector("#map-sheet .sheet-edits");
+      if (!liveEdits || liveEdits.checkVisibility()) log("snap:fail the live sheet's light edits are not under Details");
       const rows = [...document.querySelectorAll("#map-sheet .hist-row")];
       if (rows.length !== 4) return log("snap:fail expected 4 strip rows, saw " + rows.length);
       if (rows.filter((r) => r.classList.contains("fogged")).length !== 2 || !rows[3].classList.contains("fogged") || rows[0].classList.contains("fogged")) log("snap:fail fogged rows");
@@ -1147,10 +1247,19 @@ export const mapScrubbed = (): Fixture => {
       if (!banner.textContent.includes("Viewing 2222222") || !banner.textContent.includes("Back to now")) return log("snap:fail banner: " + banner.textContent);
       if (document.querySelector("#map .session-badge, #map .spot-chip, #map-not-placed .not-placed-line")) log("snap:fail a live session shows in the past");
       if (document.querySelector("#map .plate .law-broken")) log("snap:fail a broken-law mark shows in the past");
-      if (document.querySelector("#map .plate.fog-thin, #map .plate.fog-thick")) log("snap:fail fog shows in the past");
+      if (document.querySelector("#map .plate:is(.fog-thin, .fog-thick, .fog-next)")) log("snap:fail fog shows in the past");
       if (document.querySelector("#map .plate[data-id=workbench]")) log("snap:fail the workbench was not yet there");
       if (!document.querySelector("#map-sheet .sheet")) log("snap:fail the sheet closed on a scrub");
       if (document.querySelector("#map-sheet .catch-up-card")) log("snap:fail a past commit's sheet has a catch-up card");
+      const pastSheet = document.querySelector("#map-sheet .sheet");
+      const rowsSurface = pastSheet.querySelector(".sheet-folds");
+      if (!rowsSurface.previousElementSibling?.matches(".sheet-purpose, .sheet-caption")) log("snap:fail the past sheet's rows do not follow its description");
+      pastSheet.querySelector(".sheet-details").click();
+      const pastTier = pastSheet.querySelector(".sheet-tier");
+      if (pastTier?.tagName !== "SPAN" || !pastTier.checkVisibility() || pastSheet.querySelector(".sheet-ci-chip, .sheet-ci-fail")) log("snap:fail the past sheet has no plain tier or shows live CI");
+      pastSheet.querySelector(".sheet-details").click();
+      // Else closing the drawer gives Details the focus back, and the next Esc closes its hint first.
+      document.activeElement.blur();
       if (document.querySelector("#map-sheet .sheet-edits")) log("snap:fail a past commit's sheet offers light edits");
       if (!document.querySelector("#map-sheet .hist-row.current")) log("snap:fail no current row");
       rows[1].querySelector(".hist-files").click();
@@ -3044,24 +3153,53 @@ export const mapFog = () =>
       if (at.left < box.right && box.left < at.right && at.top < box.bottom && box.top < at.bottom) log("snap:fail the not placed line is over the " + plate.dataset.id + " plate");
     }
     log("thin " + thin + ", thick " + thick);`, { map_state: mapState({ fog: { shell: "thick", window: "thick", core: "thin", hook: "thin" } }), map_know: { positions: {}, tiers: {} }, contrast: true });
-/**
- * Thin and thick fog (#455) under the contrast pass, with nothing over the plates: the text on each reads at full contrast, and
- * the two still differ by density, rim and drift.
- */
-export const mapFogPlates = (): Fixture => ({
-  ...mapOpened(`
-    await wait(200);
-    const [thin, thick] = ["thin", "thick"].map((kind) => document.querySelector("#map .plate.fog-" + kind));
-    if (!thin || !thick) return log("snap:fail expected a thin and a thick plate");
-    const mist = (plate) => getComputedStyle(plate.querySelector(".plate-fog"));
-    const alpha = (plate) => Number(/,\\s*([\\d.]+)\\)$/.exec(mist(plate).backgroundColor)?.[1] ?? 1);
-    if (!(alpha(thick) > alpha(thin))) log("snap:fail thick fog is not denser than thin: " + mist(thick).backgroundColor + " against " + mist(thin).backgroundColor);
-    if (getComputedStyle(thick).boxShadow === getComputedStyle(thin).boxShadow) log("snap:fail thick fog has no rim of its own");
-    if (mist(thick).animationName !== "mist-drift" || mist(thin).animationName !== "none") log("snap:fail only thick fog drifts: " + mist(thick).animationName + ", " + mist(thin).animationName);
-    log("fog plates ok");`, { map_state: mapState({ fog: { shell: "thick", window: "thick", core: "thin", hook: "thin", understanding: "thin" } }) }),
-  snapDone: "fog plates ok",
-  contrast: true,
-});
+/** Full and soft mist under the contrast pass, including the handoff to Window after clearing Shell with reduced motion. */
+export const mapFogPlates = (motion: "full" | "reduce" = "full"): Fixture => {
+  const state = mapState({ fog: { shell: "thick", window: "thick", core: "thin", hook: "thin", understanding: "thin" } });
+  const cleared = { ...state, fog: { window: "thick", core: "thin", hook: "thin", understanding: "thin" } };
+  return {
+    ...mapOpened(`
+      const plate = (id) => document.querySelector("#map .plate[data-id=" + id + "]");
+      const mist = (id) => getComputedStyle(plate(id).querySelector(".plate-fog"));
+      const fogged = () => [...document.querySelectorAll("#map .plate.fog-thick, #map .plate.fog-thin")];
+      const full = () => fogged().filter((p) => mist(p.dataset.id).opacity === "1").map((p) => p.dataset.id).join();
+      const drift = () => fogged().filter((p) => mist(p.dataset.id).animationName === "mist-drift").map((p) => p.dataset.id).join();
+      const shadow = (id) => getComputedStyle(plate(id)).boxShadow;
+      const alpha = (id) => Number(/,\\s*([\\d.]+)\\)$/.exec(mist(id).backgroundColor)?.[1] ?? 1) * Number(mist(id).opacity);
+      if (full() !== "shell") log("snap:fail full mist on " + full() + ", expected Shell only");
+      for (const id of ["window", "core", "hook", "understanding"]) {
+        if (mist(id).opacity !== "0.4") log("snap:fail " + id + " does not have soft mist");
+        if (shadow(id) !== shadow("daemon")) log("snap:fail " + id + " has a fog rim");
+      }
+      if (!(alpha("window") > alpha("core") && alpha("shell") > alpha("window"))) log("snap:fail the fog densities are not distinct");
+      if (shadow("shell") === shadow("daemon")) log("snap:fail Shell has no fog rim");
+      if (drift() !== ${JSON.stringify(motion === "full" ? "shell" : "")}) log("snap:fail unexpected drift on " + drift());
+      ${motion === "reduce" ? `
+        plate("shell").click();
+        await wait(300);
+        const clear = [...document.querySelectorAll("#map-sheet button")].find((b) => b.textContent === "Clear fog");
+        if (!clear) return log("snap:fail Shell has no Clear fog button");
+        let clearedShell = false;
+        const fetch = window.fetch;
+        window.fetch = (url, init) => {
+          if (String(url).endsWith("/api/map_know") && JSON.parse(init.body).part === "shell") clearedShell = true;
+          if (clearedShell && String(url).endsWith("/api/map_state")) {
+            return Promise.resolve({ ok: true, json: async () => (${JSON.stringify(cleared)}) });
+          }
+          return fetch(url, init);
+        };
+        clear.click();
+        await wait(400);
+        if (full() !== "window" || shadow("window") === shadow("daemon")) log("snap:fail Window did not take over the full mist and rim");
+        if (fogged().some((p) => p.dataset.id === "shell")) log("snap:fail Shell still has fog");
+        if (drift()) log("snap:fail the new next part drifts under reduced motion");
+      ` : ""}
+      log("fog plates ok");`, { map_state: state }),
+    motion,
+    snapDone: "fog plates ok",
+    contrast: true,
+  };
+};
 /** Story 34: every card over the map, the left panel and the sheet and drawer alike, arrives by a 12 px slide with a fade. */
 export const mapGlassMotion = () =>
   mapOpened(`
@@ -3080,14 +3218,77 @@ export const mapGlassMotion = () =>
       if (opacity !== "0" || moved !== transform) log("snap:fail " + name + " starts at opacity " + opacity + ", " + moved + ", not a 12 px slide with a fade");
     }
     log("motion ok");`, { map_state: mapState(), snapDone: "motion ok" });
-/** The one-time review under the Map view's head, listing the modules below their thresholds (#314). */
-export const mapReview = () =>
-  mapOpened(`
-    const review = document.querySelector("#map-review .review");
-    if (!review || document.getElementById("map-review").hidden) return log("snap:fail the review is not shown");
-    if (!review.textContent.includes("Little used so far: the Map view, the history strip and See the proof")) log("snap:fail the review's words: " + review.textContent);
-    if (/\\d/.test(review.querySelector(".review-text").textContent)) log("snap:fail the review shows a count");
-    log("review ok");`, { map_state: mapState(), stop_facts: dueFacts });
+/** Opening a map records its use even when the server would have had review facts. */
+export const mapUsage = (): Fixture => ({ ...mapBaseOf(`
+    const calls = [];
+    const fetchFromFixture = window.fetch;
+    window.fetch = (url, init) => {
+      calls.push([String(url).split("/").at(-1), init?.body ? JSON.parse(init.body) : null]);
+      return fetchFromFixture(url, init);
+    };
+    document.querySelector('[data-project="/w/falinks"] .project-toggle').click();
+    await wait(400);
+    if (/Little used so far|Worth pruning|cleared more fog than finishing/.test(document.getElementById("map").textContent)) log("snap:fail the little-used review is still on the page");
+    if (calls.some(([command]) => command === "stop_facts")) log("snap:fail the map asked for stop_facts");
+    document.querySelector('#map .plate[data-id="core"] .plate-open').click();
+    await wait(200);
+    for (const kind of ["map-open", "map-action"]) {
+      if (!calls.some(([command, args]) => command === "stop_log" && args.kind === kind && args.project === "/w/falinks")) log("snap:fail missing stop_log " + kind);
+    }
+    log("map usage ok");`, { map_state: { __by: "project", values: { "/w/plotkeeper": mapState(), "/w/falinks": mapState({ project: "/w/falinks" }) } }, stop_facts: { ...base.stop_facts, active_days: 20, merged_prs: 25, briefs_offered: 4, briefs_opened: 4, knows: 3 } }), snapDone: "map usage ok" });
+/** Map controls and marks recede at rest and return when pointed at or focused. */
+export const mapQuiet = (): Fixture => mapOpened(`
+    const fit = document.getElementById("fit-map-button");
+    const part = document.querySelector('#map .plate[data-id="core"]');
+    const law = part.querySelector(".law-mark.check");
+    const resize = part.querySelector(".plate-resize");
+    const stroke = () => getComputedStyle(document.querySelector('.map-links .link[data-link="shell-core"]')).stroke;
+    const looks = (node, pseudo) => getComputedStyle(node, pseudo);
+    const paint = (button) => [looks(button).color, looks(button).backgroundColor];
+    const clear = "rgba(0, 0, 0, 0)";
+    const ink = (property, token) => {
+      const probe = document.createElement("span");
+      probe.style[property] = "var(--" + token + ")";
+      document.body.append(probe);
+      const value = looks(probe)[property];
+      probe.remove();
+      return value;
+    };
+    const fitRest = paint(fit), linkRest = stroke(), lawRest = looks(law).backgroundColor;
+    const handleRest = looks(resize, "::after").color;
+    if (fitRest.join() !== [ink("color", "faint"), clear].join()) log("snap:fail the toolbar button is not plain faint text at rest");
+    if (linkRest === ink("color", "link")) log("snap:fail the resting link still has its old stroke");
+    if (lawRest === ink("color", "law-check")) log("snap:fail the resting law is still at full strength");
+    if (handleRest === ink("color", "muted")) log("snap:fail the resting handle is still at full strength");
+    const linkLaw = document.querySelector('.map-links [data-mark="law:understanding-answers"]');
+    if (looks(linkLaw).opacity === "1") log("snap:fail the resting link law is at full strength");
+    const broken = document.querySelector('#map .plate[data-id="shell"] .law-broken');
+    if (looks(broken).backgroundColor !== ink("color", "failed") || looks(broken).opacity !== "1") log("snap:fail the broken law lost its full strength");
+    await __snapMove(fit);
+    await wait(250);
+    const hovered = paint(fit).join();
+    if (hovered === fitRest.join() || looks(fit).backgroundColor === clear) log("snap:fail the toolbar button does not strengthen on hover");
+    await __snapMove(part.querySelector(".plate-open"));
+    await wait(250);
+    const focusedLink = () => document.querySelector('.map-links .link.focus[data-link="shell-core"]');
+    if (!focusedLink() || looks(focusedLink()).stroke !== ink("color", "link-focus")) log("snap:fail the hovered part's link is not at full strength");
+    if (looks(law).backgroundColor !== ink("color", "law-check")) log("snap:fail the hovered part's law is not at full strength");
+    await __snapMove(document.getElementById("map-ref"));
+    await __snapKey("Tab");
+    fit.focus();
+    await wait(250);
+    if (!fit.matches(":focus-visible") || paint(fit).join() !== hovered) log("snap:fail the focused toolbar button looks weaker than hover");
+    resize.focus();
+    await wait(250);
+    if (!focusedLink() || looks(focusedLink()).stroke !== ink("color", "link-focus")) log("snap:fail the focused part's link is not at full strength");
+    if (looks(law).backgroundColor !== ink("color", "law-check") || looks(resize, "::after").color !== ink("color", "muted")) log("snap:fail keyboard focus did not restore the law and handle");
+    resize.blur();
+    document.querySelector('#map .plate[data-id="understanding"] .plate-open').focus();
+    await wait(250);
+    if (looks(linkLaw).opacity !== "1") log("snap:fail focusing a link's part did not strengthen the link law");
+    document.activeElement.blur();
+    log("quiet map ok");`, { map_state: mapState({ ci: brokenCi, source: pairFile }), contrast: true, realPointer: true, realKeys: true, motion: "reduce" });
+
 /** A repository whose scan failed keeps the first map's plain prompt (#669) in the map's place. */
 export const mapEmpty = () =>
   mapOpened(`
@@ -3271,7 +3472,8 @@ export const mapPartEdits = (): Fixture =>
     document.querySelector("#map .plate[data-id=core] > .plate-open").click();
     await wait(300);
     const editRow = () => document.querySelector("#map-sheet .sheet-edits");
-    if (!editRow()) return log("snap:fail the open card has no edits");
+    if (!editRow() || editRow().checkVisibility()) return log("snap:fail the edits are not under Details");
+    document.querySelector("#map-sheet .sheet-details").click();
     const names = [...editRow().querySelectorAll("button")].map((b) => b.textContent);
     if (JSON.stringify(names) !== JSON.stringify(["Rename", "Split by subfolders", "Leave off the map"]) || !editRow().querySelector("select")) log("snap:fail the card's edits are " + JSON.stringify(names));
     frame("a part's edits");
@@ -3549,7 +3751,10 @@ export const mapUpdateEstimate = (): Fixture =>
     if (!upd.hidden) log("snap:fail the estimate shows before the chip is pressed");
     document.querySelector("#map .plate[data-id=core] > .plate-open").click();
     await wait(300);
-    if (!document.querySelector("#map-sheet .sheet-drifted")) log("snap:fail a drifted part's card has no note");
+    const drifted = document.querySelector("#map-sheet .sheet-drifted");
+    if (!drifted || drifted.checkVisibility()) log("snap:fail the drifted note is not under Details");
+    document.querySelector("#map-sheet .sheet-details").click();
+    if (!drifted?.checkVisibility()) log("snap:fail Details did not reveal the drifted note");
     answer("map_update_scope", ${JSON.stringify(updateScope)});
     chip().click();
     await wait(300);

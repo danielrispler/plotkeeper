@@ -93,6 +93,7 @@ const readmeSpotlit = (): Fixture => {
       if (!map) return log("snap:fail the page did not open on a map");
       // The session panel (#1023): the newest turn's row is its Headline, opened in place to the writer's lines.
       const newest = document.querySelector('#session-panel .since-turn[data-turn="1"]');
+      if (!newest?.checkVisibility() || document.getElementById("session-details").getAttribute("aria-expanded") !== "false") log("snap:fail the latest turn is not visible with Details closed");
       const headline = newest?.querySelector(".since-h")?.textContent;
       if (headline?.trim() !== ${JSON.stringify(spotHeadline)}) log("snap:fail the panel's newest row is " + JSON.stringify(headline));
       newest?.querySelector(".since-line").click();

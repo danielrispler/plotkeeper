@@ -4,7 +4,7 @@ import type { Fixture } from "./base.ts";
 import { briefOf, busyPlace, busySessions, mapFile, mapOpened, mapState, openBrief, pairFile, panelChecks, session, step, storySteps, subagent } from "./fixtures-shared.ts";
 import { zonesFile } from "./fixtures-map.ts";
 import { planWaiting } from "./rail-fixtures.ts";
-import type { BriefChapter, BriefView, Check, PrPanel, RatifyRow, ReadyPr, Round, Session, SessionCall, Turn } from "../../ui/types.ts";
+import type { BriefChapter, BriefView, Check, PrPanel, RatifyRow, ReadyPr, Round, Session, SessionCall, Turn, TurnSummary } from "../../ui/types.ts";
 
 /** The part sheet with one law not yet ratified (#343): it says so, with Accept and Overturn. */
 export const mapSheetUnratified = (): Fixture =>
@@ -57,10 +57,17 @@ export const mapSheetExplained = (on: boolean): Fixture =>
       const want = [...new Set(rows.map((row) => row.querySelector(".sheet-link-kind")?.textContent))].map((kind) => first((row) => row.querySelector(".sheet-link-kind")?.textContent === kind) + "=" + kind);
       want.push(first((row) => row.classList.contains("unratified")) + "=Not yet ratified");
       if (notes.sort().join("|") !== want.sort().join("|")) log("snap:fail the links' lines: " + notes.join("|") + " want " + want.join("|"));
+      const pending = rows.find((row) => row.classList.contains("unratified"));
+      const link = pending.querySelector("details");
+      const linesVisible = () => [...sheet.querySelectorAll(".sheet-link .explain-link")].every((note) => note.checkVisibility() && note.parentElement.matches(".sheet-link"));
+      if (link.open || !linesVisible()) log("snap:fail explanations are not shown under the closed lines");
+      link.querySelector("summary").click();
+      await wait(300);
+      if (!link.open || !linesVisible()) log("snap:fail explanations are not shown under the open line");
       log("explained ok");`, {
     map_state: mapState({ source: pairFile, ratify: [{ pr: 334, kind: "link", id: "understanding-shell" }, { pr: 334, kind: "link", id: "shell-daemon" }] }),
     ...(on ? {} : { settings_files: { settings: '{ "explanations": false }', keymap: null } }),
-    storage: { "map-sheet-folds": JSON.stringify(["laws", "talks", "here", "holds", "history"]) },
+    storage: { "map-sheet-folds": JSON.stringify(["laws", "talks", "here", "holds", "history"]), "map-sheet-details": "true" },
     snapDone: "explained ok",
   });
 // PR #334's brief, waiting in the tray.
@@ -163,6 +170,10 @@ export const mapSheetHere = (older: boolean): Fixture => {
       await plate("hook");
       if (here().querySelector("p.empty")?.textContent !== "No turn of this session changed this part in the last 7 days" || rows().length) log("snap:fail Hook's empty section: " + here().textContent);
       await plate("core");
+      const details = document.getElementById("session-details");
+      const targetRow = () => document.querySelector('#session-panel .since-turn[data-turn="${second - 1}"]');
+      if (targetRow()?.checkVisibility() || details.getAttribute("aria-expanded") !== "false") log("snap:fail the target turn already shows");
+      here().open = true;
       here().querySelectorAll(".sheet-here-turn")[1].click();
       await wait(100);
       const panelSlot = document.getElementById("session-panel");
@@ -170,8 +181,8 @@ export const mapSheetHere = (older: boolean): Fixture => {
       if (!target?.classList.contains("flash") || panelSlot.querySelectorAll(".since-turn.flash").length !== 1) log("snap:fail turn ${second} did not flash, alone");
       if (target?.querySelector(".since-line")?.getAttribute("aria-expanded") !== "true") log("snap:fail turn ${second} did not open");
       if (document.activeElement !== target?.querySelector(".since-line")) log("snap:fail the focus did not move to turn ${second}");
-      // The section open and in view for the screenshot.
-      here().open = true;
+      if (!target?.checkVisibility() || details.getAttribute("aria-expanded") !== "false") log("snap:fail the map press did not reveal just the requested turn");
+      // The section in view for the screenshot.
       await wait(50);
       here().scrollIntoView({ block: "start" });
       log("panel ok");`, {
@@ -236,6 +247,7 @@ export const mapTurnLight = (): Fixture => {
       const hover = async (node, on = true) => { node.dispatchEvent(new PointerEvent(on ? "pointerenter" : "pointerleave")); await wait(30); };
       await press(row("s1"));
       if (!panelOpen()) return log("snap:fail #311's story did not open");
+      document.getElementById("session-details").click();
       // Its four turns, newest first: the last five of a session never looked at show as Recent.
       if (turns().length !== 4) return log("snap:fail #311's panel has " + turns().length + " rows, not 4");
       const camera = world();
@@ -1084,6 +1096,63 @@ export const mapSheetHolds = (): Fixture =>
       // The glass's rise ends before the picture is taken.
       await wait(400);
       log("sheet holds ok");`, { map_state: mapState({ source: heldSheet }), storage: { "map-sheet-folds": JSON.stringify(["holds"]) } });
+/** Details keeps its state across parts and a reload, and keeps focus and scroll while empty rows come and go. */
+export const mapSheetDetails = (): Fixture => {
+  const doc = JSON.parse(longSheet);
+  doc.links = doc.links.filter((link: { from: string; to: string }) => link.from !== "shell" && link.to !== "shell");
+  doc.laws = doc.laws.filter((law: { on: string }) => law.on !== "shell");
+  return {
+    ...mapOpened(`
+      const plate = (id) => document.querySelector("#map .plate[data-id=" + id + "]");
+      const sheet = () => document.querySelector("#map-sheet .sheet");
+      const details = () => sheet().querySelector(".sheet-details");
+      const empty = (key) => sheet().querySelector(".sheet-fold-" + key);
+      const expanded = () => details()?.getAttribute("aria-expanded");
+      const shown = (node) => node.checkVisibility();
+      plate("shell").click();
+      await wait(350);
+      if (location.search === "?details-reloaded") {
+        if (expanded() !== "true" || !shown(empty("laws")) || !shown(empty("talks"))) log("snap:fail Details was not restored on reload");
+        return log("details ok");
+      }
+      if (expanded() !== "false") return log("snap:fail Details did not start closed");
+      if (shown(empty("laws")) || shown(empty("talks"))) log("snap:fail a closed None row is visible");
+      const side = document.getElementById("map-side");
+      side.scrollTop = 20;
+      const scroll = side.scrollTop;
+      if (scroll === 0) log("snap:fail the fixture has no scroll to preserve");
+      const button = details();
+      button.focus({ preventScroll: true });
+      button.click();
+      await wait(100);
+      if (document.activeElement !== button || side.scrollTop !== scroll || expanded() !== "true") log("snap:fail opening Details moved focus or scroll");
+      const laws = empty("laws");
+      if (!shown(laws) || !shown(empty("talks"))) log("snap:fail Details did not reveal both None rows");
+      laws.querySelector("summary").click();
+      await wait(100);
+      side.scrollTop = scroll;
+      button.click();
+      await wait(100);
+      if (document.activeElement !== button || side.scrollTop !== scroll || expanded() !== "false") log("snap:fail closing Details moved focus or scroll");
+      if (!shown(laws) || !laws.open || shown(empty("talks"))) log("snap:fail an open empty row was hidden or a closed one stayed visible");
+      const summary = laws.querySelector("summary");
+      summary.focus({ preventScroll: true });
+      summary.click();
+      await wait(100);
+      if (shown(laws) || document.activeElement !== button) log("snap:fail closing an empty row lost focus or left the row visible");
+      button.click();
+      plate("core").click();
+      await wait(350);
+      if (sheet()?.dataset.part !== "core" || expanded() !== "true") log("snap:fail Details was not kept on another part");
+      location.search = "?details-reloaded";`, {
+      map_state: mapState({ source: JSON.stringify(doc) }),
+      storage: { "map-sheet-folds": JSON.stringify(["holds"]) },
+    }),
+    realTime: true,
+    motion: "reduce",
+    snapDone: "details ok",
+  };
+};
 const longProof = [{ file: "workbench/tests/wire.rs", line: 11, test: "wire_types_match", first: 11, snippet: ["// @law: wire-types-agree", "#[test]", "fn wire_types_match() {", ...Array.from({ length: 40 }, (_, i) => `    let sample_${i} = studio_test_support::sample(${i});`), "}"].join("\n") }];
 const sheetHelpers = `
       const esc = async () => { document.dispatchEvent(new KeyboardEvent("keydown", { code: "Escape", key: "Escape", bubbles: true })); await wait(100); };
@@ -1106,7 +1175,7 @@ export const mapSheetScrollShort = (): Fixture =>
       const inWindow = (node) => { const r = node.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; };
       side.scrollTop = 1e6;
       await wait(50);
-      const last = [...sheet.querySelectorAll("button")].at(-1);
+      const last = [...sheet.querySelectorAll("button")].filter((button) => button.checkVisibility()).at(-1);
       if (!inWindow(last)) log("snap:fail the sheet's last button (" + last.textContent + ") is outside the window with the side column scrolled to its end: bottom " + Math.round(last.getBoundingClientRect().bottom) + " of " + innerHeight);
       await proof();
       const drawer = document.getElementById("map-drawer"), code = drawer.querySelector(".drawer-code");
@@ -1350,7 +1419,7 @@ export const mapPanelLine2 = (): Fixture => {
   ];
   return mapPanel(`
       const line = () => {
-        const items = [...document.querySelectorAll("#headline .line-2 > *")];
+        const items = [...document.querySelectorAll("#session-meta > *")];
         const stray = items.filter((node) => node.getClientRects().length && !node.textContent.trim()).map((node) => node.id);
         if (stray.length) log("snap:fail line 2 shows empty " + stray.join());
         return items.filter((node) => node.getClientRects().length).map((node) => node.textContent).join(" · ");
@@ -1359,6 +1428,10 @@ export const mapPanelLine2 = (): Fixture => {
       for (const [key, words] of Object.entries(want)) {
         await press(row(key));
         if (!panelOpen()) return log("snap:fail " + key + "'s press did not open its story");
+        if (key === "s1") {
+          if (line() !== "auto mode") log("snap:fail a closed header reads " + line());
+          document.getElementById("session-details").click();
+        }
         if (line() !== words) log("snap:fail " + key + "'s line 2 reads " + JSON.stringify(line()) + ", not " + JSON.stringify(words));
         const hover = document.getElementById(document.getElementById("headline").getAttribute("data-hint"))?.textContent ?? "";
         if (key === "s4" && !hover.startsWith("Implementing · est. up to 12m left · Session ")) log("snap:fail the header's hover reads " + JSON.stringify(hover));
@@ -1439,7 +1512,10 @@ const mapPrPanelOf = (check: string, budget?: number, extra: Fixture = {}): Fixt
     ...extra,
   });
 /** The PR panel of a chaptered PR, partly read. */
-export const mapPrPanel = (): Fixture => mapPrPanelOf("");
+export const mapPrPanel = (): Fixture => mapPrPanelOf(`
+      if (getComputedStyle(document.querySelector(".pr-section-title")).fontWeight !== "400") log("snap:fail the PR section title is not plain weight");
+      const look = getComputedStyle(go);
+      if (look.backgroundColor === "rgba(0, 0, 0, 0)" || Number(look.fontWeight) < 600 || look.opacity !== "1") log("snap:fail Continue reading lost its primary emphasis");`, undefined, { contrast: true });
 /**
  * A chapter playing beside the PR panel: Continue reading plays the third chapter on the map, its step card centred in the band right of the
  * panel; the panel stays open, dimmed with the map, the chapter marked. Esc closes the brief and leaves the panel; the next Esc closes it.
@@ -1636,9 +1712,13 @@ export const panelYourTurn = (): Fixture =>
       if (!does("Core")?.matches(".stale:not(.made)") || does("Core").textContent !== "(earlier) Keeps the read point until Daniel acts") log("snap:fail Core's line is not stale with (earlier): " + does("Core")?.textContent);
       if (getComputedStyle(does("Core")).color === getComputedStyle(does("Window")).color) log("snap:fail Core's stale line is not muted");
       if (getComputedStyle(panelNode.querySelector(".part-dot.new")).fontWeight < 600) log("snap:fail the ◆ does not stand out by weight");
-      if (!panelNode.querySelector(".card-show")) log("snap:fail no Show on map");
+      const showOnMap = panelNode.querySelector(".card-show");
+      if (!showOnMap) log("snap:fail no Show on map");
+      else if (getComputedStyle(showOnMap).color !== getComputedStyle(document.getElementById("panel-close")).color) log("snap:fail Show on map is brighter than other resting controls");
       if (texts(".since-lead").join() !== "Since you looked · 4") log("snap:fail the timeline's label: " + texts(".since-lead"));
-      if (texts(".since-turns:not(.earlier) .since-n").join() !== "9,8,5,4") log("snap:fail the rows: " + texts(".since-n"));
+      const surface = getComputedStyle(panelNode.querySelector(".turn-card")).backgroundColor;
+      if (surface === "rgba(0, 0, 0, 0)" || [...panelNode.querySelectorAll(".session-card, .since-turn")].some((block) => getComputedStyle(block).backgroundColor !== surface)) log("snap:fail the turn, session and timeline rows do not have their own lighter surfaces");
+      if (texts(".since-turns:not(.earlier) .since-n").join() !== "9,5") log("snap:fail the rows with Details closed: " + texts(".since-n"));
       const failed = panelNode.querySelector('.since-turn[data-turn="4"] .since-fail');
       if (failed?.textContent !== "✗ 1 failed" || getComputedStyle(failed).fontWeight < 600) log("snap:fail turn 5's failed check: " + failed?.textContent);
       if (texts(".since-earlier").join().trim() !== "▸ 3 earlier turns") log("snap:fail the earlier turns: " + texts(".since-earlier"));
@@ -1669,6 +1749,71 @@ export const panelYourTurn = (): Fixture =>
     ] } },
   });
 
+/** Session Details across a live patch, selection and reload, including real Tab from the header into the turn card. */
+export const panelDetails = (): Fixture => {
+  const session = panelSession({ name: "Session panel", permission_mode: "acceptEdits" });
+  return sessionPanel(session, `
+      const details = document.getElementById("session-details");
+      const issue = () => document.querySelector("#issue a");
+      const rows = () => texts(".since-n").join();
+      const expanded = () => details.getAttribute("aria-expanded");
+      if (location.search === "?session-details-reloaded") {
+        if (expanded() !== "true" || !issue()?.checkVisibility() || rows() !== "9,8,5,4") log("snap:fail session Details was not restored on reload");
+      } else {
+        if (expanded() !== "false" || issue()?.checkVisibility() || rows() !== "9,5") log("snap:fail a fresh session follows the part panel's Details");
+        if (!document.getElementById("mode").checkVisibility() || document.getElementById("mode").textContent !== "accept edits") log("snap:fail the closed header lost its permission mode");
+        const tabsTo = async (node) => {
+          await __snapKey("Tab");
+          if (document.activeElement !== node) log("snap:fail Tab reached " + document.activeElement.outerHTML + " instead of " + node.outerHTML);
+        };
+        document.getElementById("rail-more").focus();
+        await tabsTo(details);
+        await tabsTo(panelNode.querySelector(".turn-reply"));
+        // Read down the blocks, then Tab through the same blocks, allowing each card its own controls.
+        const blocks = [".turn-card", ".session-card", ".since-head", ".since-turns"];
+        const inOrder = blocks.map((selector) => panelNode.querySelector(selector));
+        if (inOrder.some((node, i) => i && (node.getBoundingClientRect().top < inOrder[i - 1].getBoundingClientRect().bottom ||
+            !(inOrder[i - 1].compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)))) log("snap:fail the blocks disagree in visual and document order");
+        const visited = [];
+        for (let i = 0; i < 30; i++) {
+          const block = blocks.find((selector) => document.activeElement.closest(selector));
+          if (!block) break;
+          if (block !== visited.at(-1)) visited.push(block);
+          if (block === ".since-turns") break;
+          await __snapKey("Tab");
+        }
+        if (visited.join() !== blocks.join()) log("snap:fail Tab traversed the blocks in this order: " + visited.join());
+        const story = document.getElementById("story");
+        story.style.maxHeight = "240px";
+        story.scrollTop = 30;
+        details.focus({ preventScroll: true });
+        details.click();
+        if (expanded() !== "true" || rows() !== "9,8,5,4") log("snap:fail opening Details left out turns");
+        if (document.activeElement !== details || story.scrollTop !== 30) log("snap:fail opening Details moved focus or scroll");
+        await tabsTo(issue());
+        await tabsTo(panelNode.querySelector(".turn-reply"));
+        const turn = panelNode.querySelector('.since-turn[data-turn="3"] .since-line');
+        turn.click();
+        details.focus({ preventScroll: true });
+        __snapEmit("selected", { session: ${JSON.stringify({ ...session, last_event_at: session.last_event_at + 1 })}, agent: null });
+        await wait(100);
+        story.scrollTop = 30;
+        details.click();
+        if (expanded() !== "false" || rows() !== "9,5,4" || turn.getAttribute("aria-expanded") !== "true") log("snap:fail closing Details lost an opened turn");
+        if (document.activeElement !== details || story.scrollTop !== 30) log("snap:fail closing Details after the patch moved focus or scroll");
+        const updated = ${JSON.stringify({ ...session, turns: session.turns.map((t, i) => i === 7 ? { ...t, checks: [parserCheck] } : t) })};
+        __snapEmit("selected", { session: updated, agent: null });
+        await wait(100);
+        if (rows() !== "9,8,5,4" || !panelNode.querySelector('.since-turn[data-turn="7"] .since-fail')?.checkVisibility()) log("snap:fail a new failed check stayed under Details");
+        if (document.activeElement !== details || story.scrollTop !== 30) log("snap:fail the failure redraw moved focus or scroll");
+        details.click();
+        await press(row("s3"));
+        if (expanded() !== "true" || !document.getElementById("state").checkVisibility()) log("snap:fail the next session lost Details");
+        location.search = "?session-details-reloaded";
+        return;
+      }`, { realTime: true, realKeys: true, storage: { "map-sheet-details": "true" } });
+};
+
 /** An expanded row (#1023): turn 5's detail, once each: what was asked, its files, the failed check, what came back, its subagent and one Ask. */
 export const panelExpanded = (): Fixture =>
   sessionPanel(panelSession({ turns: panelTurns().map((t) => (t.checks.length ? { ...t, checks: [{ ...parserCheck, worktree: "/w/plotkeeper/.claude/worktrees/issue-1147-a-long-step", foreign: true }] } : t)) }), `
@@ -1681,6 +1826,7 @@ export const panelExpanded = (): Fixture =>
       for (const words of ["You asked Fix the failing parser test", "2 files", "core/lib.rs", "shell/run.rs", "✗ cargo test in /w/plotkeeper/.claude/worktrees/issue-1147-a-long-step failed", "Came back 1 background command", "Fix the parser"]) if (!said.includes(words)) log("snap:fail the detail lacks " + JSON.stringify(words));
       if (detail.querySelectorAll(".ask-about").length !== 1) log("snap:fail the detail has " + detail.querySelectorAll(".ask-about").length + " Asks, not one");
       if ((said.match(/Fix the parser/g) ?? []).length !== 1) log("snap:fail the subagent is named twice");
+      document.getElementById("session-details").click();
       // The row that has a writer's Headline shows it, and its lines without "Agent says".
       const card = panelNode.querySelector('.since-turn[data-turn="3"]');
       if (card.querySelector(".since-h").textContent !== "Drew the card: its purpose, its state and the parts it touched." || card.querySelector(".since-h.made")) log("snap:fail turn 4's line is not its Headline");
@@ -1695,6 +1841,7 @@ export const panelCaughtUp = (): Fixture =>
   sessionPanel(panelSession({ seen_at_selection: 9 }), `
       if (texts(".since-lead").join() !== "Since you looked · 0" || texts(".since-nothing").join() !== "Nothing new since you looked") log("snap:fail the timeline says " + texts(".since-lead") + " " + texts(".since-nothing"));
       if (panelNode.querySelectorAll(".card-part").length !== 3 || panelNode.querySelector(".part-dot.new")) log("snap:fail the part rows with nothing new: " + panelNode.querySelectorAll(".card-part").length);
+      if (texts(".since-n").join() !== "9,5") log("snap:fail the latest and failed turns should show when caught up");
       const toggle = panelNode.querySelector(".since-earlier");
       if (toggle?.textContent.trim() !== "▸ 7 earlier turns") return log("snap:fail the earlier turns: " + toggle?.textContent);
       toggle.click();
@@ -1702,30 +1849,149 @@ export const panelCaughtUp = (): Fixture =>
       if (toggle.getAttribute("aria-expanded") !== "true") log("snap:fail the earlier turns did not open");
       if (texts(".since-turns.earlier .since-n").join() !== "9,8,5,4,3,2,1") log("snap:fail the earlier rows: " + texts(".since-turns.earlier .since-n"));`);
 
-/**
- * The turn card at Your turn (spec #1062, tickets #1068 and #1069): above the session card, the turn's line, "You next" and "Agent did"
- * numbered, a "Not done" line, the Reply row (two agent pills, solid, then the suggested one, dashed with ✦, the third cut to the row with an
- * ellipsis) over the one-line box, Send in Herdr past the guard, and the Full reply fold, closed. The session card and the timeline follow, unchanged.
- */
-export const panelTurnCard = (): Fixture =>
-  sessionPanel(panelSession({ terminal: { bundle: "dev.herdr.app", program: null, herdr: "t1", app: "Herdr" }, transcript: { ...panelSession().transcript, responses: ["Drew the card.\n\nThe notes box is its own step, or sits on the bar: which do you want?"] } }), `
+// The three pictures share the same ended turn. The last one's summary arrives while Daniel is writing.
+const turnCardSession = () => panelSession({
+  terminal: { bundle: "dev.herdr.app", program: null, herdr: "t1", app: "Herdr" },
+  transcript: { ...panelSession().transcript, responses: ["Drew the card.\n\nThe notes box is its own step, or sits on the bar: which do you want?"] },
+});
+const cardSummary: TurnSummary = {
+  summary: {
+    summary: "", headline: "Drew the card; asks whether the notes box is its own step.", quiz: null,
+    lines: [{ kind: "open", text: "The docs are not updated" }, { kind: "reported", text: "Agent says: the card stays still on hover." }],
+    next: ["Choose where the notes box goes: on the bar, or its own step", "Implement #1052 when you're ready"],
+    did: ["Drew the card: its purpose, its state and the parts it touched", "Sorted the rows by what changed since you looked", "Agent says: the hover audit passes"],
+    prompts: [{ text: "The bar is fine, go ahead", from: "agent", quote: "q" }, { text: "Make notes its own step", from: "agent", quote: "q" }, { text: "Implement #1052 in a worktree, then open its pull request against main", from: "suggested", quote: "" }],
+  },
+};
+const turnCardRead = `
       const card = panelNode.querySelector(".turn-card");
       if (!card || panelNode.firstElementChild !== card) return log("snap:fail the turn card is not the panel's first block");
-      const read = (selector) => [...card.querySelectorAll(selector)].map((node) => node.textContent);
-      if (read(".turn-card-line").join() !== "Drew the card; asks whether the notes box is its own step.") log("snap:fail the line: " + read(".turn-card-line"));
-      if (read(".turn-card-label").join() !== "You next,Agent did,Reply") log("snap:fail the labels: " + read(".turn-card-label"));
-      if (read(".turn-card-next li").length !== 2 || read(".turn-card-did li").length !== 3) log("snap:fail the lists");
-      if (read(".turn-card-open").join() !== "Not done: The docs are not updated") log("snap:fail Not done: " + read(".turn-card-open"));
-      const fold = card.querySelector("details.fold");
-      if (fold?.querySelector("summary")?.textContent !== "Full reply" || fold.open) log("snap:fail the Full reply fold");
+      const work = card.querySelector(".turn-card-work");
+      const line = work.querySelector("summary");
+      const full = card.querySelector("details.fold:not(.turn-card-work)");
       const pills = [...card.querySelectorAll(".turn-pill")];
-      if (pills.map((pill) => pill.classList.contains("suggested")).join() !== "false,false,true") log("snap:fail the pills: agents first, then the suggested one");
-      if (!pills.every((pill) => pill.getBoundingClientRect().height < 32)) log("snap:fail a pill is more than one line");
       const box = card.querySelector("textarea.turn-reply");
-      if (!box || box.getBoundingClientRect().height > 44) log("snap:fail the box is not one line tall");
-      if (read(".turn-reply-foot button").join() !== "Copy & Jump,Send in Herdr") log("snap:fail the reply's buttons: " + read(".turn-reply-foot button"));
-      if (!panelNode.querySelector(".session-card") || !panelNode.querySelector(".since-lead")) log("snap:fail the session card and the timeline stay");`, {
-    turn_summary: { __by: "id", values: { pt5: { summary: { summary: "", headline: "Drew the card; asks whether the notes box is its own step.", lines: [{ kind: "open", text: "The docs are not updated" }, { kind: "reported", text: "Agent says: the card stays still on hover." }], next: ["Choose where the notes box goes: on the bar, or its own step", "Implement #1052 when you're ready"], did: ["Drew the card: its purpose, its state and the parts it touched", "Sorted the rows by what changed since you looked", "Agent says: the hover audit passes"], prompts: [{ text: "The bar is fine, go ahead", from: "agent", quote: "q" }, { text: "Make notes its own step", from: "agent", quote: "q" }, { text: "Implement #1052 in a worktree, then open its pull request against main", from: "suggested", quote: "" }], quiz: null } } } },
+      const buttons = [...card.querySelectorAll(".turn-reply-buttons button")];
+      const foot = card.querySelector(".turn-reply-foot");`;
+
+export const panelTurnCard = (): Fixture =>
+  sessionPanel(turnCardSession(), turnCardRead + `
+      if (texts(".turn-card-line").join() !== "Drew the card; asks whether the notes box is its own step.") log("snap:fail the headline");
+      if (texts(".turn-card-label").join() !== "You next,Agent did" || texts(".turn-card-next li").length !== 2) log("snap:fail the labels or next items");
+      if (line.textContent !== "Agent did 3 things · 1 not done" || work.open || card.querySelector(".turn-card-open").checkVisibility()) log("snap:fail the folded work");
+      if (full.querySelector("summary").textContent !== "Full reply" || full.open) log("snap:fail the Full reply fold");
+      if (pills.map((p) => getComputedStyle(p).borderTopStyle).join() !== "solid,solid,dashed" || !pills[2].textContent.startsWith("✦")) log("snap:fail the suggested pill looks like an agent pill");
+      if (pills.some((p) => p.getBoundingClientRect().height >= 32)) log("snap:fail a pill is more than one line");
+      if (box.getBoundingClientRect().height > 44 || foot.checkVisibility()) log("snap:fail the empty, unfocused reply is more than one line");
+      const blocks = [card.querySelector(".turn-card-line"), card.querySelector(".turn-card-label"), card.querySelector(".turn-card-next"), work, full, pills[0].parentElement, box];
+      if (blocks.some((node, i) => getComputedStyle(node).order !== "0" || (i > 0 && (
+          !(blocks[i - 1].compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING) ||
+          node.getBoundingClientRect().top < blocks[i - 1].getBoundingClientRect().bottom)))) log("snap:fail the turn card's visual or reading order");
+      if (!panelNode.querySelector(".session-card") || !panelNode.querySelector(".since-lead")) log("snap:fail the session card or timeline is missing");`, {
+    turn_summary: { __by: "id", values: { pt5: cardSummary } }, contrast: true,
+  });
+
+export const panelTurnCardOpen = (): Fixture =>
+  sessionPanel(turnCardSession(), turnCardRead + `
+      const checkOpen = () => {
+        const did = [...work.querySelectorAll("li")];
+        const undone = work.querySelector(".turn-card-open");
+        if (!work.open || did.length !== 3 || did.some((li) => !li.checkVisibility()) ||
+            !undone.checkVisibility() || undone.textContent !== "Not done: The docs are not updated") log("snap:fail the work line did not reveal both lists");
+      };
+      line.scrollIntoView({ block: "nearest" });
+      await __snapClick(line);
+      checkOpen();
+      line.focus();
+      await __snapKey("Space");
+      if (work.open) log("snap:fail Space did not close the work");
+      await __snapKey("Enter");
+      checkOpen();
+      document.getElementById("session-details").click();
+      checkOpen();
+      document.getElementById("session-details").click();
+      document.getElementById("session-details").focus();
+      for (const control of [line, full.querySelector("summary"), ...pills, box, ...buttons]) {
+        await __snapKey("Tab");
+        if (document.activeElement !== control || !foot.checkVisibility()) log("snap:fail Tab did not reach " + (control.textContent || control.name) + " with the reply controls visible");
+      }
+      if (buttons.map((b) => b.textContent).join() !== "Copy & Jump,Send in Herdr" ||
+          getComputedStyle(buttons[1]).backgroundColor === "rgba(0, 0, 0, 0)") log("snap:fail Send lost its primary emphasis");
+      // On a browser that doesn't focus a pressed button, an uncancelled mousedown blurs the box before mouseup.
+      box.focus();
+      document.addEventListener("mousedown", (e) => {
+        if (e.target === buttons[0] && !e.defaultPrevented) { e.preventDefault(); box.blur(); }
+      }, { once: true });
+      buttons[0].scrollIntoView({ block: "nearest" });
+      await __snapClick(buttons[0]);
+      if (foot.querySelector('[role="status"]').textContent !== "Nothing to copy: write a reply, or press a pill") log("snap:fail Copy disappeared during its press");
+      document.getElementById("session-details").focus();
+      if (!foot.checkVisibility()) log("snap:fail the empty reply lost its status after blur");
+      box.value = "More";
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+      box.value = "";
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+      if (foot.checkVisibility()) log("snap:fail clearing the reply left its controls visible");
+      // A press below the card takes the focus from it: the controls fold only after the click, so it lands on what was pressed.
+      const pressBelow = async (from, selector) => {
+        const below = panelNode.querySelector(selector);
+        document.getElementById("story").scrollTop = 0;
+        below.scrollIntoView({ block: "nearest" });
+        if (!foot.checkVisibility()) log("snap:fail the reply controls are folded with the focus in the card");
+        await __snapClick(below);
+        if (below.getAttribute("aria-expanded") !== "true") log("snap:fail with " + from + ", the click on " + selector + " was lost");
+        if (foot.checkVisibility()) log("snap:fail the reply controls stayed open after a press on " + selector);
+      };
+      box.focus();
+      await pressBelow("the empty reply focused", ".card-purpose");
+      const fullLine = full.querySelector("summary");
+      fullLine.scrollIntoView({ block: "center" });
+      await __snapClick(fullLine);
+      fullLine.scrollIntoView({ block: "center" });
+      await __snapClick(fullLine);
+      await wait(400);
+      await pressBelow("Full reply opened and closed", ".card-part");
+      await __snapMove(document.querySelector("#map .map-canvas"));`, {
+    turn_summary: { __by: "id", values: { pt5: cardSummary } }, realKeys: true, realPointer: true, budget: 12000,
+  });
+
+export const panelTurnCardFailed = (): Fixture =>
+  sessionPanel(turnCardSession(), `
+      const field = () => panelNode.querySelector(".turn-reply");
+      const box = field();
+      if (panelNode.querySelector(".turn-pill")) log("snap:fail the summary arrived before the draft");
+      box.focus();
+      box.value = "Make notes its own step";
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+      box.setSelectionRange(5, 10);
+      // Daniel reads further down as the summary arrives above: what he reads stays where it is.
+      const story = document.getElementById("story");
+      story.style.maxHeight = "240px";
+      const reading = panelNode.querySelector(".since-head");
+      reading.scrollIntoView({ block: "start" });
+      await wait(100);
+      const readAt = reading.getBoundingClientRect().top;
+      for (let i = 0; i < 80 && !panelNode.querySelector(".turn-pill"); i++) await wait(50);
+      await wait(100);
+      const readNow = reading.getBoundingClientRect().top;
+      if (Math.abs(readNow - readAt) > 1) log("snap:fail the arriving summary moved what Daniel reads from " + readAt + " to " + readNow);
+      story.style.maxHeight = "";
+      if (!panelNode.querySelector(".turn-pill") || field() !== box || document.activeElement !== box ||
+          box.value !== "Make notes its own step" || box.selectionStart !== 5 || box.selectionEnd !== 10) log("snap:fail the arriving summary lost the draft, selection or focus");
+      const foot = panelNode.querySelector(".turn-reply-foot");
+      const status = foot.querySelector('[role="status"]');
+      box.blur();
+      if (!foot.checkVisibility()) log("snap:fail the draft's controls vanished on blur");
+      const send = foot.querySelector(".primary");
+      send.scrollIntoView({ block: "nearest" });
+      await __snapClick(send);
+      document.getElementById("session-details").focus({ preventScroll: true });
+      await wait(250);
+      if (box.value !== "Make notes its own step" || !status.checkVisibility() ||
+          status.textContent !== "Not sent: The agent is busy") log("snap:fail the failed send lost its text or reason after blur");
+      await __snapMove(document.querySelector("#map .map-canvas"));`, {
+    turn_summary: { __by: "id", values: { pt5: { __delay: 2400, value: cardSummary } } } as never,
+    send: { __throw: "The agent is busy" } as never, realPointer: true, budget: 10000,
   });
 
 /** Running (#1023): the live turn on top, its line the Intention, its step and its running subagents under it; the state counts them. */
@@ -1761,7 +2027,7 @@ export const panelRunning = (): Fixture => {
  */
 export const panelNeedsYou = (): Fixture => {
   const running = panelSession({ state: "running", turns: panelTurns().map((t, i, all) => (i === all.length - 1 ? { ...t, ended_at: null } : t)) });
-  const needs = { ...panelSession(), state: "needs_you" as const, asker: { agent: null, since: Date.now() } };
+  const needs: Session = { ...panelSession(), state: "needs_you", asker: { agent: null, since: Date.now() }, questions: [{ tool_use_id: "q", agent: null, answer: "open", turn: 9, questions: [{ question: "Keep the base per session or per window?", options: [] }] }] };
   const question = { label: "Q1", question: "Keep the base per session or per window?", context: "", title: "Where the base lives", kind: "", dilemma: "", example: "", why: "", added: false, recommendation: null, recommended: null, options: [], terminal: false, dropped: 0 };
   const round: Round = { session_id: "p1", turn: "pt5", status: "open", questions: [question, { ...question, label: "Q2", question: "Show ◆ on the list too?", title: "◆ in the list" }], accept_all: true, answer: null, copied: null, copied_form: null, added_at: Date.now(), joined: false };
   return sessionPanel(running, `
@@ -1776,7 +2042,11 @@ export const panelNeedsYou = (): Fixture => {
       const line = document.querySelector("#session-panel .card-state");
       if (line?.textContent !== "Needs you · 2 questions ↑") return log("snap:fail the state reads " + line?.textContent);
       const up = line.querySelector(".card-up");
-      if (up.getAttribute("aria-label") !== "Go to the questions") log("snap:fail ↑ is named " + up.getAttribute("aria-label"));`);
+      if (up.getAttribute("aria-label") !== "Go to the questions") log("snap:fail ↑ is named " + up.getAttribute("aria-label"));
+      // Details is closed, and the header still says who waits and for what.
+      if (document.getElementById("session-details").getAttribute("aria-expanded") !== "false") log("snap:fail Details is open");
+      const headed = ["state", "block"].map((id) => document.getElementById(id)).map((node) => (node.checkVisibility() ? node.textContent : "hidden")).join(" | ");
+      if (headed !== "Needs you | question") log("snap:fail the closed header says " + headed);`);
 };
 
 /**
@@ -1804,10 +2074,10 @@ export const panelWhy = (): Fixture =>
     ask_anchor: "Turn 5's `cargo test` failed in a worktree that had no build of its own, so the worker moved how a check finds its target into the shell's runner.\n\n```\ncargo test --manifest-path /w/plotkeeper/.claude/worktrees/issue-1147-a-long-step/Cargo.toml --package studio-server\n```",
   });
 
-/** A session's first open (#1019, D2): no read point, so its last 5 turns show as Recent, with no ◆: nothing is unseen. */
+/** A session's first open (#1019, D2): no read point, so its last 5 turns are Recent, counted in rows as Details folds them, with no ◆: nothing is unseen. */
 export const panelFirstOpen = (): Fixture =>
   sessionPanel(panelSession({ seen: 0, seen_at_selection: 0 }), `
-      if (panelNode.querySelector(".since-lead")?.textContent !== "Recent") log("snap:fail the first open's lead is " + panelNode.querySelector(".since-lead")?.textContent);
+      if (panelNode.querySelector(".since-lead")?.textContent !== "Recent · 3") log("snap:fail the first open's lead is " + panelNode.querySelector(".since-lead")?.textContent);
       if (panelNode.querySelector(".part-dot.new")) log("snap:fail ◆ shows on a first open");`);
 
 /** An agent with no turn trees (#1023): the timeline only, with no part rows, ◆, why? or Show on map. */
@@ -1867,6 +2137,7 @@ export const panelTimeline = (s: Session, check: string, extra: Fixture = {}, be
  */
 export const panelTimelineEnter = (): Fixture =>
   panelTimeline(panelSession({ seen: 3, seen_at_selection: 3 }), `
+      if (document.getElementById("session-details").checkVisibility() || !document.getElementById("state").checkVisibility()) log("snap:fail Timeline mode lost its regular header");
       if (!where().startsWith("Turn 4 of 9 · ") || !where().endsWith(" · ✗ 1 failed")) log("snap:fail the card says " + where());
       if (panelNow().querySelector(".tl-title")?.textContent !== "Drew the card: its purpose, its state and the parts it touched.") log("snap:fail the title: " + panelNow().querySelector(".tl-title")?.textContent);
       if ([...panelNow().querySelectorAll(".tl-body li")].map((li) => li.textContent).join("|") !== "The rows sort by what changed since you looked.|the card stays still on hover.") log("snap:fail the writer's lines: " + [...panelNow().querySelectorAll(".tl-body li")].map((li) => li.textContent).join("|"));

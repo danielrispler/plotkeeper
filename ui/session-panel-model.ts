@@ -143,17 +143,23 @@ export const groupLit = (turns: Lit[], group: Group): Lit => litOf([group.lead, 
 // The turn card's content (spec #1062, ticket #1068), from the newest turn's summary and the Headline and Body lines read from it. `next`
 // and `did` are null for a summary stored before them (or none): the card then leaves the label out. An empty `next` is "asks nothing".
 // `notDone` is the Body's `open` lines. `prompts` is passed on whole for the reply row (ticket #1069), null when the summary has none.
-export type TurnCard = { headline: string | null; next: string[] | null; did: string[] | null; notDone: string[]; prompts: ReplyPrompt[] | null };
+export type TurnCard = { headline: string | null; next: string[] | null; did: string[] | null; notDone: string[]; workLine: string | null; prompts: ReplyPrompt[] | null };
 // The line keeps the guards' "Agent says:" (outside review of spec #1062), as `did` items do, where the timeline's row drops it.
 export function turnCardOf(summary: TurnSummary | null, said: { headline: string | null; body: SummaryLine[] }): TurnCard {
   const stored = summary?.summary;
   const line = said.headline ? plain(said.headline) : "";
   const marked = said.headline !== null && withoutAgentSays(said.headline) !== said.headline;
+  const did = stored?.did ?? null;
+  const notDone = said.body.filter((line) => line.kind === "open").map((line) => plain(line.text)).filter(Boolean);
+  const counts = [];
+  if (did?.length) counts.push(`Agent did ${plural(did.length, "thing")}`);
+  if (notDone.length) counts.push(`${notDone.length} not done`);
   return {
     headline: line ? `${marked ? "Agent says: " : ""}${line}` : null,
     next: stored?.next ?? null,
-    did: stored?.did ?? null,
-    notDone: said.body.filter((line) => line.kind === "open").map((line) => plain(line.text)).filter(Boolean),
+    did,
+    notDone,
+    workLine: counts.join(" · ") || null,
     prompts: stored?.prompts ?? null,
   };
 }

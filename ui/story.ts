@@ -32,7 +32,7 @@ import { OLD_TURN, oldTurn } from "./map-live.js";
 import { refreshHere } from "./map-sheet.js";
 import { watchSeen } from "./seen.js";
 import { turnCardOf } from "./session-panel-model.js";
-import { askPartLines, forgetPanel, panelElement, unfoldTurn } from "./session-panel.js";
+import { askPartLines, forgetPanel, panelElement, sessionDetails, unfoldTurn } from "./session-panel.js";
 import { leaveTimeline, timelineOn } from "./timeline.js";
 import { stretches, tipStore, tipText } from "./tips.js";
 import {
@@ -59,6 +59,16 @@ let select: (id: string, agent: string | null) => unknown = () => {};
 /** Wires the story to the selection, which it may not import. */
 export function startStory(selectSession: (id: string, agent: string | null) => unknown) {
   select = selectSession;
+  const details = element("session-details");
+  hint(details, "Show or hide the session facts and other turns since you looked", "end");
+  details.addEventListener("click", () => {
+    const story = element("story");
+    const scroll = story.scrollTop;
+    sessionDetails.set(!sessionDetails.get());
+    drawFeed();
+    details.focus({ preventScroll: true });
+    story.scrollTop = scroll;
+  });
   // The planning view draws the selected session again when its form or the server's answers change (ticket #978).
   startRounds(() => redrawSelected());
   // Decisions sits at the panel's foot, so it opens into view (spec #661, Q33).
@@ -80,6 +90,7 @@ export function startStory(selectSession: (id: string, agent: string | null) => 
 
 // The rail with no session selected: its header empty, its dock and its cleared decisions too.
 function clearView() {
+  showSessionDetails(false);
   for (const id of ["chip", "issue", "state", "block", "mode", "mark", "session-name", "phase"]) element(id).textContent = "";
   element("jump").hidden = true;
   showQuestions([]);
@@ -136,6 +147,22 @@ function showHeader(session: Session, agent: Subagent | null) {
   const now = Date.now();
   hint(element("headline"), [estimate, ...times(session, stepSpan).map(([, draw]) => draw(now)), runsAt].filter(Boolean).join(" · "));
   showJump(session);
+}
+
+// In Context mode the disclosure and its facts follow the first line's actions, in tab and reading order.
+function showSessionDetails(context: boolean) {
+  const disclosure = element("session-disclosure");
+  disclosure.hidden = !context;
+  const meta = element("session-meta");
+  const parent = context ? disclosure : element("headline");
+  if (meta.parentNode !== parent) parent.append(meta);
+  const expanded = sessionDetails.get();
+  element("session-details").setAttribute("aria-expanded", String(expanded));
+  const folded = context && !expanded;
+  for (const id of ["chip", "issue", "phase"]) element(id).hidden = folded;
+  const state = element("state");
+  state.hidden = folded && state.dataset.state !== "needs_you";
+  element("block").hidden = state.hidden;
 }
 
 // The session's linked issue in the header: "#935", a link to its page once `gh` gave it, with its title in its hint.
@@ -916,6 +943,7 @@ export function drawFeed() {
   // Timeline mode lives in the panel: the panel gone (Decision mode, a subagent's view) leaves it.
   if (!context) leaveTimeline(false);
   patch(element("context-slot"), context ? [panelOf(selected.session)] : []);
+  showSessionDetails(context && !timelineOn(selected.session.id));
   patch(element("feed"), context ? [] : blocks.map((block, i) => turnElement(session, block, own && i === 0 && block.index !== null ? now : null)));
   unlightGone();
   // The open part sheet's "This session here" follows the story (#561).

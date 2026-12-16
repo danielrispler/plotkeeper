@@ -1286,7 +1286,7 @@ export type Args<C extends Command> = Commands[C]["args"];
 /** What the server replies to command `C`. */
 export type Reply<C extends Command> = Commands[C]["reply"];
 
-/** What the server counted of Daniel's use (`stop_rules.rs`), for the one-time review: days, merged PRs and the uses of each module. */
+/** What the server counts of Daniel's use (`stop_rules.rs`), one line per event; the page shows none of it. */
 export type StopKind = "session" | "map-open" | "map-action" | "scrub" | "proof" | "know" | "brief-offered" | "brief-opened" | "chapter-done" | "check-answered" | "ratify" | "unconfirmed-seen" | "explain-back-given" | "explain-back-marked" | "refresher-entered" | "stale-entered" | "catch-up-offered" | "catch-up-opened" | "catch-up-done" | "pre-flight-run" | "micro-world-opened" | "back-law-started" | "guard-offered" | "guard-started";
 export type StopFacts = {
   active_days: number;
@@ -1301,7 +1301,7 @@ export type StopFacts = {
   briefs_offered: number;
   briefs_opened: number;
   chapters_done: number;
-  // Every kind's count for the project, for the table's bars and offer-count exceptions.
+  // Every kind's count for the project.
   // `dismissed` counts too: a review dismissed through `stop_dismiss`, never through `logStop`.
   counts: Partial<Record<StopKind | "dismissed", number>>;
   // The local day of the project's first event, where a calendar wait starts at the latest; null when it has none.

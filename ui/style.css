@@ -11,7 +11,7 @@ code:empty { display: none; }
 [hidden] { display: none !important; }
 /* Words for assistive tech alone (#456): kept in the page, drawn nowhere. */
 .visually-hidden { position: absolute; width: var(--hair); height: var(--hair); margin: calc(-1 * var(--hair)); padding: 0; border: 0;
-                   clip-path: inset(50%); white-space: nowrap; }
+                   clip-path: inset(50%); overflow: hidden; white-space: nowrap; }
 /* "Skip to the map" (#461): off screen until the keyboard reaches it, then over the top bar's start; it moves focus into the map. */
 .skip-link { position: fixed; top: var(--sp-2); left: var(--sp-4); z-index: var(--z-skip); padding: var(--sp-2) var(--sp-5); border-radius: var(--radius);
              background: var(--raised); color: var(--fg); box-shadow: var(--shadow); text-decoration: none; translate: 0 calc(-100% - var(--bar)); }
@@ -48,12 +48,13 @@ code:empty { display: none; }
 /* A disabled button keeps its hover, which says why it is off (#220). */
 .btn:disabled, .btn[aria-disabled="true"] { opacity: .45; cursor: default; }
 /* Quiet: no fill until hovered, for actions that should recede; pressed, a step brighter than its hover. */
-.btn.quiet, .btn.row, .strip .btn { background: none; }
+.btn:where(.quiet, .row), .btn.quiet[aria-pressed="true"], .strip .btn { background: none; }
 .btn.quiet:hover:not(:disabled, [aria-disabled="true"]), .btn.row:hover:not(:disabled, [aria-disabled="true"]), .strip .btn:hover { background: var(--hover); }
 .btn.quiet:active:not(:disabled, [aria-disabled="true"]), .btn.row:active:not(:disabled, [aria-disabled="true"]), .strip .btn:active { background: var(--selected); }
 /* The selected row: a fill and an edge bar at its start (danielrispler/Falinks#570). */
 .btn.row[aria-pressed="true"], .strip .btn[aria-pressed="true"] { background: var(--selected); box-shadow: inset var(--mark) 0 0 var(--fg); }
-.btn.small { font-size: var(--size-small); padding: var(--sp-1) var(--sp-4); color: var(--muted); }
+.btn.small { font-size: var(--size-small); padding: var(--sp-1) var(--sp-4); }
+.btn:where(.small) { color: var(--muted); }
 .btn.small:hover:not(:disabled, [aria-disabled="true"]) { color: var(--fg); }
 /* Link: text that acts, never a filled box; its hover is the brighter text alone, its press a step brighter still. A quiet button's hover
    is its faint fill. */
@@ -175,7 +176,7 @@ h1 { margin: 0 0 var(--sp-4); }
 /* Its chevron (#674) folds the group: a control-sized button over the name's start, before it in the DOM, turned down while the group is
    open as a row's is; it sits above the name, so a press on it folds rather than shows the map. */
 .project-head .fold { position: absolute; inset-inline-start: 0; inset-block: 0; z-index: var(--z-raise); margin-block: auto; display: grid; place-items: center; width: var(--control); height: var(--control); padding: 0; border: 0; border-radius: var(--radius-small); background: none; color: var(--muted); cursor: pointer; }
-.project-head .fold:hover { color: var(--fg); background: var(--hover); }
+.project-head .fold:is(:hover, :focus-visible, [aria-expanded="true"]) { color: var(--fg); background: var(--hover); }
 .project-head .fold svg { width: var(--icon); height: var(--icon); transition: transform var(--motion); }
 .project-head .fold[aria-expanded="true"] svg { transform: rotate(90deg); }
 .project-head .fold:dir(rtl) svg { transform: scaleX(-1); }
@@ -193,7 +194,6 @@ h1 { margin: 0 0 var(--sp-4); }
 .project-head:hover .project-more, .project-more:focus-visible, .project-head:focus-within .project-more { opacity: 1; }
 .project-head.gone .name { text-decoration: line-through; text-decoration-color: var(--faint); }
 .menu.project-actions[popover] { width: max-content; }
-.project.outside { opacity: 0.6; }
 .row .token { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 /* A list row with its fold toggle in a column before the name and its delete after the glyph, shown
    on hover or focus. Every row keeps both columns, so names and glyphs stay aligned. */
@@ -216,7 +216,8 @@ h1 { margin: 0 0 var(--sp-4); }
 .item:hover .delete, .item:focus-within .delete, .item:has(> .row[aria-pressed="true"]) .delete { opacity: 1; }
 /* History's ▶ (#1089), where the brief mark sits: shown always, as the way into Timeline mode. */
 .item .play { inset-inline-end: calc(var(--sp-2) + var(--control)); font-size: var(--size-xs); }
-.item .fold:hover, .item .delete:hover, .item .brief-mark:hover, .item .play:hover { color: var(--fg); background: var(--hover); }
+.list .item :is(.fold, .delete, .brief-mark, .play):is(:focus-visible, [aria-expanded="true"]),
+.item :is(.fold, .delete, .brief-mark, .play):hover { color: var(--fg); background: var(--hover); }
 /* A landed task's session: a monochrome check mark, no colour (#53). */
 .glyph[data-glyph="check"]::after { content: "✓"; color: var(--muted); font-size: var(--size-xs); line-height: 1; }
 /* Status by shape (danielrispler/Falinks#572): a spinner while running, a dot at your turn, a filled dot once unseen, a ring
@@ -306,6 +307,9 @@ h1 { margin: 0 0 var(--sp-4); }
    mode and, while it runs, the estimate, joined by "·". The verdict and the mode never shrink, a safety fact (danielrispler/Falinks#541);
    the block's kind and the estimate end in "…" when the rail is too narrow. The times and the model are the headline's hover text. */
 .headline { flex: 1; min-width: 0; margin: 0; }
+.rail-h:has(#session-disclosure:not([hidden])) { flex-wrap: wrap; row-gap: var(--sp-1); }
+#session-disclosure { flex: 0 0 100%; display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-3); min-width: 0; }
+#session-disclosure .line-2 { margin: 0; max-width: 100%; }
 /* Jump (spec #873, S1): "Open in <app>" as a text button beside the "⋯", its key in a quiet keycap; it never shrinks, the name does. */
 .rail-h .jump { flex: none; display: inline-flex; align-items: center; gap: var(--sp-2); white-space: nowrap; }
 /* Plan (#901): the session's latest answered plan, a text button beside the Jump that never shrinks. */
@@ -320,7 +324,7 @@ h1 { margin: 0 0 var(--sp-4); }
 .line-2 > * { flex: none; }
 .line-2 > .block, .line-2 > .phase { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .line-2 > :empty { display: none; }
-.line-2 > :not(:empty) ~ :not(:empty)::before { content: "·" / ""; margin-inline-end: var(--sp-3); color: var(--muted); font-weight: 400; }
+.line-2 > :not(:empty, [hidden]) ~ :not(:empty, [hidden])::before { content: "·" / ""; margin-inline-end: var(--sp-3); color: var(--muted); font-weight: 400; }
 /* The state word reserves its widest words ("Needs you", "Your turn"), so the separators after it keep still when it changes. */
 .line-2 > .state { min-inline-size: var(--state-word); }
 .block, .mark { color: var(--muted); font-size: var(--size-small); }
@@ -346,7 +350,7 @@ h1 { margin: 0 0 var(--sp-4); }
 .notice-row .btn { flex: none; }
 /* Colour only on "needs you" (danielrispler/Falinks#328, module 3; danielrispler/Falinks#565, decision 1): "your turn" stays as neutral as "running". */
 .state { font-size: var(--size); font-weight: 600; margin: 0 0 var(--sp-3); }
-.headline .state { margin: 0; font-size: var(--size-small); }
+.line-2 > .state { margin: 0; font-size: var(--size-small); }
 .label { margin: 0 0 var(--sp-2); color: var(--muted); font-size: var(--size-small); }
 .dock .question > .state:not(.kept) { display: none; }
 #intention-label:not([hidden]) + p { font-size: var(--size); font-weight: 400; }
@@ -472,6 +476,7 @@ h1 { margin: 0 0 var(--sp-4); }
                    box-shadow: inset 0 0 0 var(--plan-ring) var(--edge); font-variant-numeric: tabular-nums; }
 .plan-steps .btn:not(:last-child)::after { content: ""; position: absolute; top: 100%; left: calc(50% - var(--hair) / 2); width: var(--hair);
                                            height: var(--plan-num-gap); background: var(--line); }
+:where(.map-panel) .plan-steps .btn:focus-visible { background: var(--selected); }
 .plan-steps .btn:hover:not([aria-current="step"]) { background: var(--bg); color: var(--fg); box-shadow: inset 0 0 0 var(--plan-ring) var(--muted); }
 .plan-steps .btn.seen { color: var(--muted); box-shadow: inset 0 0 0 var(--plan-ring) var(--faint); }
 .plan-steps .btn[aria-current="step"] { background: var(--brief-light); color: var(--chrome); box-shadow: 0 0 0 var(--halo) var(--selected); }
@@ -594,7 +599,7 @@ h1 { margin: 0 0 var(--sp-4); }
 .btn.round-line { display: grid; grid-template-columns: var(--sp-7) minmax(0, 1fr) minmax(0, max-content); align-items: baseline; gap: var(--sp-4);
                   width: 100%; padding: var(--sp-3) var(--sp-4); text-align: start; background: none; }
 .btn.round-line:hover:not([aria-disabled="true"]) { background: var(--hover); }
-.btn.round-line:active:not([aria-disabled="true"]) { background: var(--selected); }
+.btn.round-line:is(:active, :focus-visible):not([aria-disabled="true"]) { background: var(--selected); }
 .round-line-n { color: var(--faint); font: 600 var(--size-xs) var(--mono); font-variant-numeric: tabular-nums; }
 .round-line-title { min-width: 0; font-weight: 600; }
 .round-line-answer { display: flex; gap: var(--sp-2); min-width: 0; max-width: 14rem; color: var(--muted); font-size: var(--size-small); }
@@ -667,7 +672,7 @@ h1 { margin: 0 0 var(--sp-4); }
 /* Earlier plans (#901), above the decisions: each plan's title opens it read-only in the plan view, its answer muted under it. */
 .earlier-plans { margin: var(--sp-3) 0 0; }
 .earlier-plans .label { margin: 0; color: var(--muted); font-size: var(--size-xs); font-weight: 500; }
-.earlier-plans .btn { margin-inline-start: calc(-1 * var(--sp-4)); max-width: 100%; color: var(--fg); text-align: start; overflow-wrap: anywhere; }
+.earlier-plans .btn { margin-inline-start: calc(-1 * var(--sp-4)); max-width: 100%; text-align: start; overflow-wrap: anywhere; }
 /* A turn's subagents (danielrispler/Falinks#535, danielrispler/Falinks#574): each entry a button that opens its subagent, its lines stacked. */
 .subagents button { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-1); width: 100%; text-align: start; overflow-wrap: anywhere; }
 /* A subagent's log in the pane's place (danielrispler/plotkeeper#54): read-only; tool calls are rows, folded once they have a result. */
@@ -739,11 +744,13 @@ h1 { margin: 0 0 var(--sp-4); }
 .evidence-more[hidden] { display: none; }
 /* Open in editor (spec #873, S1): a link button marked as a link, always, by its underline and its ↗, which is not underlined;
    quiet until hovered, with the link's states. A turn's file rows hold one each, under the row's own press. */
-.btn.editor-link { display: inline-block; margin-top: var(--sp-2); padding: 0; color: var(--muted); font-size: var(--size-small);
+.btn:where(.editor-link) { color: var(--muted); }
+.btn.editor-link { display: inline-block; margin-top: var(--sp-2); padding: 0; font-size: var(--size-small);
                    text-decoration: underline; text-underline-offset: .2em; }
 .editor-link span { display: inline-block; margin-inline-start: var(--sp-1); text-decoration: none; }
 /* A file path as the link (a part's held files, a brief's Also touched): the row's own type, not the button's. */
 .btn.editor-link.path-link { margin-top: 0; font: inherit; color: inherit; text-align: start; overflow-wrap: anywhere; }
+.btn.editor-link.path-link:focus-visible { color: var(--fg); }
 .path-link code { font: inherit; }
 .brief-also-copy { margin: var(--sp-2) 0 0; }
 .brief-also-copy:empty { display: none; }
@@ -756,32 +763,40 @@ h1 { margin: 0 0 var(--sp-4); }
 /* The panel's grids (this one, the cards', the rows' and an open row's) have a column that may shrink, so a long line in them is cut, wraps
    or scrolls in itself and never widens the panel (#1147). */
 .session-panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-4); margin: 0 0 var(--sp-5); }
-.session-card { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-3); padding: var(--sp-4) var(--sp-5); border: var(--hair) solid var(--line); border-radius: var(--radius); }
-/* The turn card (spec #1062, ticket #1068): read-only, above the session card at Your turn and Idle. Variant A of the prototype: the line in
-   the larger weight, uppercase small labels, numbered lists, "Not done" muted, the Full reply fold at the foot. No colour: nothing here needs Daniel. */
-.turn-card { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: var(--sp-3); padding: var(--sp-4) var(--sp-5); border-radius: var(--radius); background: var(--raised); box-shadow: inset 0 0 0 var(--hair) var(--edge); }
-.turn-card-line { margin: 0; font-size: var(--size-read); font-weight: 600; line-height: 1.4; text-wrap: pretty; overflow-wrap: anywhere; }
+.session-card, .turn-card { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: var(--sp-3); padding: var(--sp-5); border-radius: var(--radius-pane); background: var(--raised); }
+/* The turn card reads down to the reply. Only a multi-item You next is numbered. */
+.turn-card-line { margin: 0; font-size: var(--size-large); font-weight: 600; line-height: 1.4; text-wrap: pretty; overflow-wrap: anywhere; }
 .turn-card-label { margin: var(--sp-2) 0 calc(-1 * var(--sp-2)); color: var(--faint); font-size: var(--size-xs); font-weight: 400; letter-spacing: .02em; text-transform: uppercase; }
-.turn-card :is(ol, .turn-card-nothing, .turn-card-open) { margin: 0; font-size: var(--size-small); line-height: 1.45; overflow-wrap: anywhere; }
+.turn-card :is(ol, .turn-card-next, .turn-card-nothing, .turn-card-open) { margin: 0; font-size: var(--size-small); line-height: 1.45; overflow-wrap: anywhere; }
 .turn-card ol { display: grid; gap: var(--sp-2); padding-inline-start: 1.4em; }
 .turn-card-nothing, .turn-card-open { color: var(--muted); }
-.turn-card .fold { margin-block-start: var(--sp-2); }
+.turn-card > .turn-card-next { font-size: var(--size); }
+.turn-card > .turn-card-label { text-transform: none; }
+.turn-card .fold { margin: 0; }
+.turn-card-work > summary { touch-action: manipulation; }
+.turn-card-work > summary:is(:hover, :focus-visible) { color: var(--fg); }
+.turn-card-work > .turn-card-label { margin: var(--sp-3) 0 var(--sp-1); }
+.turn-card-work > .turn-card-open { margin-block-start: var(--sp-2); }
+.turn-card-work ol { color: var(--muted); }
 .turn-card .fold > summary { font-size: var(--size-small); }
 /* The reply row (ticket #1069), the prototype's compact pills: one-line rounded pills in a wrapping row, the agent's solid, the suggested one
    dashed and muted after its ✦; a pill too long for the row ends in an ellipsis, its hint holding the whole text. The box is one line that
    grows with what is typed (`field-sizing`; where it is missing, a one-line box that scrolls), up to about 8 lines. */
 .turn-pills { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
-.btn.turn-pill { max-width: 100%; padding: var(--sp-1) var(--sp-4); border: var(--hair) solid var(--edge); border-radius: 1lh; background: var(--hover);
+.btn.turn-pill { max-width: 100%; padding: var(--sp-1) var(--sp-4); border: var(--hair) solid var(--edge); border-radius: 1lh; background: var(--hover); color: var(--muted);
                  font-size: var(--size-small); line-height: 1.4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.btn.turn-pill.suggested { border-style: dashed; background: none; color: var(--muted); }
-.btn.turn-pill.suggested:hover:not([aria-disabled="true"]) { background: var(--hover); color: var(--fg); }
+.btn.turn-pill:is(:hover, :focus-visible) { color: var(--fg); }
+.btn.turn-pill:where(:focus-visible) { background: var(--selected); }
+.btn.turn-pill.suggested { border-style: dashed; background: none; }
+.btn.turn-pill.suggested:is(:hover, :focus-visible) { background: var(--hover); }
 .turn-reply { display: block; width: 100%; min-block-size: calc(1lh + 2 * var(--sp-2)); max-block-size: calc(8lh + 2 * var(--sp-2)); resize: none;
               field-sizing: content; background: var(--bg); line-height: 1.45; }
 .turn-reply-foot { display: flex; flex-wrap: wrap; gap: var(--sp-2) var(--sp-4); align-items: center; justify-content: space-between;
                    margin-block-start: calc(-1 * var(--sp-1)); }
+.turn-card:not(:focus-within, .pressed) > .turn-reply:placeholder-shown + .turn-reply-foot:not(.has-status) { display: none; }
 .turn-reply-status { min-width: 0; color: var(--faint); font-size: var(--size-xs); overflow-wrap: anywhere; }
 .turn-reply-buttons { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-inline-start: auto; }
-.turn-reply-buttons > .btn { box-shadow: inset 0 0 0 var(--hair) var(--edge); }
+.btn:where(.turn-reply-buttons > *), .turn-reply-buttons > .btn:is(:hover, :focus-visible) { box-shadow: inset 0 0 0 var(--hair) var(--edge); }
 .btn.card-purpose { display: flex; gap: var(--sp-3); align-items: baseline; width: 100%; padding: 0; background: none; color: var(--fg);
                     font-size: var(--size-read); font-weight: 600; }
 .btn.card-purpose:hover:not([aria-disabled="true"]) { background: none; }
@@ -803,8 +818,9 @@ h1 { margin: 0 0 var(--sp-4); }
 /* A part row: its dot, its name, a quiet why? in a column of its own, then its line under the name. Hover tints the row and shows why? by
    its opacity alone, so nothing moves or is covered. */
 .card-parts { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--hair); margin: 0 calc(-1 * var(--sp-3)); padding: 0; list-style: none; }
+.btn:where(.card-part) { background: none; color: var(--muted); }
 .btn.card-part { display: grid; grid-template-columns: var(--sp-5) minmax(0, 1fr) auto; column-gap: var(--sp-3); align-items: baseline; width: 100%;
-                 padding: var(--sp-2) var(--sp-3); background: none; color: var(--muted); }
+                 padding: var(--sp-2) var(--sp-3); }
 .btn.card-part:is(:hover, :focus-visible):not([aria-disabled="true"]), .btn.card-part[aria-expanded="true"] { background: var(--hover); }
 .part-dot { grid-row: span 2; color: var(--faint); font-size: var(--size-xs); }
 .part-dot.new { color: var(--fg); font-weight: 700; }
@@ -843,7 +859,7 @@ h1 { margin: 0 0 var(--sp-4); }
 .since-lead { flex: 1; margin: 0; color: var(--faint); font-size: var(--size-xs); font-weight: 400; letter-spacing: .02em; text-transform: uppercase; }
 .since-nothing { margin: 0; color: var(--faint); font-size: var(--size-small); }
 .since-turns { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--hair); margin: 0; padding: 0; list-style: none; }
-.since-turn { border-radius: var(--radius); }
+.since-turn { min-width: 0; border-radius: var(--radius); background: var(--raised); }
 .since-turn:is(:hover, :focus-within) { background: var(--hover); }
 .btn.since-line { display: grid; grid-template-columns: var(--sp-7) minmax(0, 1fr) auto; align-items: baseline; gap: var(--sp-3); width: 100%;
                   padding: var(--sp-2) var(--sp-3); background: none; }
@@ -861,7 +877,8 @@ h1 { margin: 0 0 var(--sp-4); }
 .since-subs { margin: 0 var(--sp-3) var(--sp-3) calc(var(--sp-7) + 2 * var(--sp-3)); padding: 0 0 0 var(--sp-3); border-inline-start: var(--hair) solid var(--line);
               list-style: none; }
 .since-detail .since-subs { margin: 0; }
-.btn.since-sub { display: flex; justify-content: space-between; gap: var(--sp-3); width: 100%; padding: var(--sp-1) var(--sp-2); background: none;
+.btn:where(.since-sub) { background: none; }
+.btn.since-sub { display: flex; justify-content: space-between; gap: var(--sp-3); width: 100%; padding: var(--sp-1) var(--sp-2);
                  font-size: var(--size-small); }
 .since-sub-name { min-width: 0; overflow-wrap: anywhere; }
 .since-detail { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-3); margin: 0 var(--sp-3) var(--sp-3) calc(var(--sp-7) + 2 * var(--sp-3)); color: var(--muted);
@@ -871,7 +888,7 @@ h1 { margin: 0 0 var(--sp-4); }
 .since-said li { overflow-wrap: anywhere; }
 .btn.since-earlier { justify-self: start; }
 .context-fold > summary { cursor: pointer; color: var(--muted); font-variant-numeric: tabular-nums; }
-.context-fold > summary:hover { color: var(--fg); }
+.context-fold > summary:is(:hover, :focus-visible) { color: var(--fg); }
 .context-fold > div { margin-top: var(--sp-3); }
 .context-fold p { margin: 0 0 var(--sp-2); overflow-wrap: anywhere; }
 .context-fold p.slot-title { display: flex; align-items: center; gap: var(--sp-3); margin: var(--sp-4) 0 var(--sp-1); font-weight: 600; }
@@ -883,7 +900,8 @@ h1 { margin: 0 0 var(--sp-4); }
 /* The header's chip and issue (Q23): a small pill and a link on the muted second line; neither shrinks, the block's kind and the phase do. */
 .line-2 > .chip { padding: 0 var(--sp-3); border: var(--hair) solid var(--line); border-radius: var(--radius-pane); color: var(--fg); font-size: var(--size-xs); }
 .line-2 > .issue a, .session-name a { color: inherit; text-underline-offset: .2em; }
-.line-2 > .issue a:hover, .session-name a:hover { color: var(--fg); }
+.line-2 > .issue a:is(:hover, :focus-visible), .session-name a:hover { color: var(--fg); }
+.map-panel .line-2 > .chip { border-color: transparent; color: var(--faint); }
 /* The name clips its overflow, so the title's issue link keeps its focus ring inside it. */
 .session-name a:focus-visible { outline-offset: calc(-1 * var(--mark)); }
 .ask-why { margin-top: var(--sp-4); }
@@ -915,11 +933,7 @@ h1 { margin: 0 0 var(--sp-4); }
 .map-place > * { max-width: 40rem; }
 .map-place-line { text-wrap: pretty; }
 .map-place-rows { display: grid; gap: var(--sp-3); }
-/* The one-time review (#314): a quiet line, in the muted colour, with one small button; never a colour of its own. */
-.review { display: flex; align-items: baseline; gap: var(--sp-4); font-size: var(--size-small); color: var(--muted); }
-.review[hidden], .map-review[hidden] { display: none; }
-.map-review:not([hidden]) { margin-inline-start: var(--sp-5); }
-/* Not recording (#437): the same quiet line, muted, never a colour of its own. */
+/* Not recording (#437): a quiet line in the map head. */
 .map-wiring { overflow-wrap: anywhere; margin: 0 0 0 var(--sp-5); min-width: 0; font-size: var(--size-small); color: var(--muted); }
 .map-banner:not(:empty) { margin-inline-start: auto; font-size: var(--size-small); color: var(--muted); }
 /* The check's problems of a checkout map (#753): a full-width line under the head's row, in the muted text, never a colour of its own. */
@@ -973,7 +987,7 @@ body[data-panel="diff"] .map-stage { --panel-w: min(var(--panel-wide), calc(100%
 .btn.sheet-resize { position: absolute; top: 0; bottom: 0; left: 0; width: var(--sheet-handle); padding: 0; border: 0; border-radius: var(--glass-radius) 0 0 var(--glass-radius);
                 background: transparent; cursor: col-resize; touch-action: none; -webkit-user-select: none; user-select: none; transition: background var(--motion); }
 .btn.sheet-resize:hover:not(:disabled, [aria-disabled="true"]), .btn.sheet-resize.dragging { background: var(--selected); }
-.btn.sheet-resize:focus-visible { outline-offset: calc(-1 * var(--mark)); background: var(--selected); }
+.btn.sheet-resize:focus-visible { outline-offset: calc(-1 * var(--mark)); background: var(--hover); }
 body.resizing { -webkit-user-select: none; user-select: none; cursor: col-resize; }
 /* The left panel (#385): the story, History, the diff (widened to at most 780 px) or Settings, inset like the sheet and in its glass. */
 .map-panel { position: absolute; left: var(--inset); top: var(--inset); bottom: var(--inset); width: var(--panel-w); z-index: var(--z-panel); display: flex; flex-direction: column;
@@ -1008,11 +1022,10 @@ body.resizing { -webkit-user-select: none; user-select: none; cursor: col-resize
 .pr-meta { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-4); font-size: var(--size-small); color: var(--faint); overflow-wrap: anywhere; }
 .pr-section { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-5) 0 var(--sp-3); border-top: var(--hair) solid var(--line); }
 .pr-section-head, .pr-group-head { display: flex; align-items: baseline; gap: var(--sp-4); }
-.pr-section-title { margin: 0; font-size: var(--size-small); font-weight: 500; color: var(--muted); }
-.pr-group-name { margin: 0; font-size: var(--size-small); font-weight: 500; }
+.pr-section-title, .pr-group-name { margin: 0; font-size: var(--size-small); font-weight: 400; color: var(--faint); }
 .pr-count { margin-inline-start: auto; font-size: var(--size-small); color: var(--faint); font-variant-numeric: tabular-nums; }
 .pr-section-head .pr-count + .pr-code { margin-inline-start: 0; }
-.btn.pr-code, .btn.pr-ratify { margin-inline-start: auto; font-size: var(--size-small); color: var(--muted); }
+.btn.pr-code, .btn.pr-ratify { margin-inline-start: auto; font-size: var(--size-small); }
 .btn.pr-ratify[aria-current="true"] { background: var(--selected); color: var(--fg); }
 .pr-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-1); }
 .btn.pr-row { display: flex; gap: var(--sp-4); align-items: flex-start; width: 100%; padding: var(--sp-3) var(--sp-4); min-block-size: var(--control); }
@@ -1167,7 +1180,7 @@ button.tray-row { display: block; width: 100%; font: inherit; color: inherit; te
 /* A zone's closed plate (spec #834): a part's size on a stack of two plates, its part count under the caption, and no tier. */
 .plate.zone { padding-block: var(--sp-4); box-shadow: inset 0 0 0 var(--hair) var(--plate-edge), var(--zone-stack), var(--shadow); }
 /* A closed zone's rolled-up marks keep its stacked edge (#843). */
-.plate.zone.fog-thick { box-shadow: inset 0 0 0 var(--hair) var(--mist), var(--zone-stack), var(--shadow); }
+.plate.zone.fog-next { box-shadow: inset 0 0 0 var(--hair) var(--mist), var(--zone-stack), var(--shadow); }
 .plate.zone.broken { box-shadow: inset 0 0 0 var(--hair) var(--failed), var(--zone-stack), var(--shadow); }
 .plate.zone:is(.turn-lit, .plan-lit, .moment-lit, .moment-now) { box-shadow: inset 0 0 0 var(--hair) var(--ring-warm), 0 0 0 var(--sp-2) color-mix(in srgb, var(--ring-warm) 35%, transparent), var(--zone-stack), var(--shadow); }
 .plate.zone.broken:is(.turn-lit, .plan-lit, .moment-lit, .moment-now) { box-shadow: inset 0 0 0 var(--hair) var(--failed), 0 0 0 var(--sp-2) color-mix(in srgb, var(--ring-warm) 35%, transparent), var(--zone-stack), var(--shadow); }
@@ -1349,7 +1362,7 @@ code.map-drafting-name { font-family: var(--mono); font-weight: 400; }
 .map-drafting-edit { font: inherit; font-size: var(--size-xs); color: var(--muted); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; text-underline-offset: .2em; }
 /* A flag that needs the person is amber; a rewrite already checked is quiet. */
 .map-drafting-box { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-3); padding: var(--sp-4); border: var(--hair) solid var(--line); border-radius: var(--radius-small); }
-.map-drafting-box.review { border-inline-start: var(--mark) solid var(--needs-you); background: var(--chrome); }
+.map-drafting-box.review { border-inline-start: var(--mark) solid var(--needs-you); background: var(--chrome); font-size: var(--size-small); color: var(--muted); }
 .map-drafting-box.rewritten :is(.map-drafting-why, .map-drafting-before) { color: var(--muted); }
 .map-drafting-why.clamp { display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
 .map-drafting-before { margin: 0; font-size: var(--size-small); text-wrap: pretty; overflow-wrap: anywhere; }
@@ -1405,16 +1418,19 @@ body.narrow .map-scan-card { max-block-size: none; padding-inline: var(--sp-6); 
 .map-install:hover { color: var(--fg); }
 .map-legend { display: flex; justify-content: flex-end; align-items: center; gap: var(--sp-3); padding: var(--sp-4) var(--map-gutter); font-size: var(--size-xs); color: var(--faint); }
 .map-legend .law-mark { margin-inline: var(--sp-2); }
-/* Fog (#310): a cool-grey mist around the plate, under its text. Thin is the plain halo; thick is the denser
-   halo with a rim and a slow drift, so the two read apart at a glance without a number. Clear fog lifts it. */
-.plate.fog-thin .plate-fog, .plate.fog-thick .plate-fog { inset: calc(-1 * var(--sp-7)); border-radius: var(--radius-fog); filter: blur(var(--sp-5)); }
+/* Thin and thick mist keep their densities. Only the next plate to read gets the full mist and rim (#1168).
+   The mask keeps mist away from the name, caption and marks, even as it drifts (#455). */
+.plate:is(.fog-thin, .fog-thick) .plate-fog {
+  inset: calc(-1 * var(--sp-7)); border-radius: var(--radius-fog); filter: blur(var(--sp-5)); mask-image: var(--mist-mask);
+}
 .plate.fog-thin .plate-fog { background: var(--mist-thin); }
-.plate.fog-thick .plate-fog { background: var(--mist-thick); animation: mist-drift var(--mist-drift) ease-in-out infinite alternate; }
-.plate.fog-thick { box-shadow: inset 0 0 0 var(--hair) var(--mist), var(--shadow); }
-/* The mist keeps to the plate's edges and beyond (#455): it thins to nothing over the text, so the name, caption and chips read at
-   full contrast, and the drift never carries it under them. Thin and thick still differ by density, rim and drift. */
-.plate.fog-thin .plate-fog, .plate.fog-thick .plate-fog { mask-image: var(--mist-mask); }
-.plate-fog.lifting { animation: mist-lift var(--mist-lift) forwards; }
+.plate.fog-thick .plate-fog { background: var(--mist-thick); }
+.plate:is(.fog-thin, .fog-thick):not(.fog-next) .plate-fog { opacity: .4; }
+.plate.fog-next { box-shadow: inset 0 0 0 var(--hair) var(--mist), var(--shadow); }
+@media (prefers-reduced-motion: no-preference) {
+  .plate.fog-next .plate-fog:not(.lifting) { animation: mist-drift var(--mist-drift) ease-in-out infinite alternate; }
+  .plate-fog.lifting { animation: mist-lift var(--mist-lift) forwards; }
+}
 @keyframes mist-drift { from { transform: translateX(calc(-1 * var(--sp-2))); } to { transform: translateX(var(--sp-2)); } }
 @keyframes mist-lift { to { opacity: 0; transform: translateY(calc(-1 * var(--sp-6))); } }
 .plate.open { box-shadow: inset 0 0 0 var(--hair) var(--ring-warm), var(--shadow); }
@@ -1438,17 +1454,22 @@ body.narrow .map-scan-card { max-block-size: none; padding-inline: var(--sp-6); 
 /* The sheet's header (#522): the explanations' `?` beside the ×, at the sheet's top right. */
 .sheet-header { position: absolute; top: 0; right: 0; display: flex; align-items: center; gap: var(--sp-2); }
 .sheet-header .sheet-close { position: static; }
+.sheet[data-part] > .sheet-header { position: static; align-items: start; justify-content: space-between; gap: var(--sp-3); }
+.sheet[data-part] .sheet-name { min-inline-size: 0; padding: 0; overflow-wrap: anywhere; }
+.sheet-header-actions { display: flex; flex: none; align-items: center; gap: var(--sp-2); }
+.sheet-details-content { display: flex; flex-direction: column; gap: var(--sp-3); }
 .sheet-name { margin: 0; font-size: var(--size-large); font-weight: 600; padding-right: calc(2 * var(--sp-7) + var(--sp-4)); text-wrap: balance; }
-/* The `?` toggle: filled while the explanations show, a muted ring while they don't, so it reads as a switch. */
+/* The `?` toggle: filled while the explanations show. */
 .btn.explain-toggle { display: grid; place-items: center; width: calc(var(--sp-6) + var(--sp-2)); height: calc(var(--sp-6) + var(--sp-2)); padding: 0;
-                      border-radius: 50%; font-size: var(--size-xs); font-weight: 600; line-height: 1; color: var(--muted); box-shadow: inset 0 0 0 var(--hair) var(--muted); }
+                      border-radius: 50%; font-size: var(--size-xs); font-weight: 600; line-height: 1; }
+.btn.explain-toggle:is(:hover, :focus-visible, :active) { box-shadow: inset 0 0 0 var(--hair) var(--muted); }
 .btn.explain-toggle[aria-pressed="true"] { background: var(--fg); color: var(--bg); box-shadow: none; }
 .btn.explain-toggle[aria-pressed="true"]:hover:not(:disabled, [aria-disabled="true"]) { background: var(--muted); }
 /* An explanation: one short muted line under its heading, pulled up to it; the selected option's and the fog actions' sit under their
    buttons at the sheet's own gap. */
 .explain { margin: calc(-1 * var(--sp-2)) 0 0; font-size: var(--size-xs); line-height: 1.45; color: var(--muted); text-wrap: pretty; }
 .explain.explain-choice { margin: 0; }
-.sheet-link > .explain-link { margin: 0; }
+.sheet-link > .explain-link { margin: 0; padding-inline-start: calc(var(--glyph) + var(--sp-3)); overflow-wrap: anywhere; }
 /* In the brief (#524): a step's line sits between its title and its body; "not yet ratified"'s spans its item's row. */
 .brief-txt > .explain { margin: calc(-1 * var(--sp-2)) 0 var(--sp-3); }
 .brief-also-title + .explain { margin: var(--sp-1) 0 0; }
@@ -1457,31 +1478,47 @@ body.narrow .map-scan-card { max-block-size: none; padding-inline: var(--sp-6); 
 .sheet-purpose code { white-space: normal; overflow-wrap: anywhere; }
 .sheet-purpose { margin: var(--sp-3) 0 0; font-size: var(--size-read); line-height: 1.5; text-wrap: pretty; }
 /* A part's or a zone's purpose (#1015, #1032): whole, muted and small. */
+.sheet[data-part] > .sheet-purpose { margin: 0; }
 .sheet-purpose.whole { font-size: var(--size-small); color: var(--muted); }
-/* The status row (spec #1011): the tier and the CI chip on one line, nowrap so a failing run's red row, which fills the rest of the line,
-   stays beside the tier at the sheet's first width. The tier's buttons open in place under it. */
+/* Under Details, the tier and passing CI share a row. Other CI states use a row of their own. */
 .sheet-status { display: flex; align-items: stretch; gap: var(--sp-3); font-size: var(--size-small); color: var(--muted); }
-.sheet-status > .btn, .sheet-status > .sheet-tier, .sheet-ci-chip { display: inline-flex; align-items: center; min-block-size: var(--control); padding: 0 var(--sp-4); border-radius: var(--radius-pane); background: var(--hover); font-size: var(--size-small); color: var(--muted); white-space: nowrap; }
-.sheet-status > .btn:hover:not(:disabled, [aria-disabled="true"]) { background: var(--pressed); color: var(--fg); }
+.sheet-ci-chip, .sheet-status > :where(.btn, .sheet-tier) { display: inline-flex; align-items: center; min-block-size: var(--control); padding: 0 var(--sp-4); border-radius: var(--radius-pane); background: var(--hover); font-size: var(--size-small); color: var(--muted); white-space: nowrap; }
+.sheet-status > .btn:is(:hover, :focus-visible, [aria-expanded="true"]):not(:disabled, [aria-disabled="true"]) { background: var(--pressed); color: var(--fg); }
+/* A failing run keeps its fill, its words in the failure's colour; a passing one is quiet. */
+.sheet-status > .sheet-ci-chip.failed { background: var(--hover); color: var(--failed); }
 .btn.sheet-tier::after { content: "▾" / ""; margin-inline-start: var(--sp-2); }
 .sheet-ci-fail { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: var(--sp-3); padding: 0 var(--sp-2) 0 var(--sp-4); border-radius: var(--radius-pane); background: color-mix(in srgb, var(--failed) 12%, transparent); color: var(--failed); }
 .sheet-ci-words { min-width: 0; overflow-wrap: anywhere; }
 .btn.sheet-ci-log { flex: none; margin-inline-start: auto; padding: 0 var(--sp-3); min-block-size: var(--control); color: var(--failed); text-decoration: underline; }
 .sheet-tier-panel { display: flex; flex-direction: column; gap: var(--sp-3); }
 /* Each fold opens on its own: its marker before its title, which turns open, and a short value at the line's end. */
-.sheet-folds { display: flex; flex-direction: column; margin-top: var(--sp-4); border-top: var(--hair) solid var(--edge); }
-.sheet-fold { border-bottom: var(--hair) solid var(--edge); scroll-margin-block: var(--sp-6); }
-.sheet-fold-summary { list-style: none; display: flex; align-items: baseline; gap: var(--sp-3); padding: var(--sp-4) var(--sp-2); border-radius: var(--radius-small); cursor: pointer; }
+.sheet-folds { display: flex; flex-direction: column; margin-top: var(--sp-4); padding: var(--sp-2); border-radius: var(--radius-pane); background: var(--raised); }
+.sheet-fold { scroll-margin-block: var(--sp-6); }
+.sheet-fold-summary { list-style: none; display: flex; align-items: baseline; gap: var(--sp-3); padding: var(--sp-4) var(--sp-2); min-block-size: var(--control); border-radius: var(--radius-small); cursor: pointer; }
 .sheet-fold-summary::-webkit-details-marker { display: none; }
-.sheet-fold-summary:hover { background: var(--hover); }
+.sheet-fold-summary:is(:hover, :focus-visible), .sheet-fold[open] > .sheet-fold-summary { background: var(--hover); }
 .sheet-fold-summary::before { content: "›" / ""; flex: none; inline-size: var(--glyph); color: var(--faint); transition: rotate var(--motion); }
 .sheet-fold[open] > .sheet-fold-summary::before { rotate: 90deg; }
 .sheet-fold-summary:dir(rtl)::before { scale: -1 1; }
-.sheet-fold-title { font-size: var(--size-xs); letter-spacing: .12em; text-transform: uppercase; color: var(--faint); font-weight: 500; }
+.sheet-fold-title { font-size: var(--size-xs); letter-spacing: .12em; text-transform: uppercase; color: var(--faint); font-weight: 400; }
+:is(.sheet-fold-summary:is(:hover, :focus-visible), .sheet-fold[open] > .sheet-fold-summary) > .sheet-fold-title { color: var(--fg); }
 .sheet-fold-value { margin-inline-start: auto; min-width: 0; font-size: var(--size-small); color: var(--muted); text-align: end; font-variant-numeric: tabular-nums; }
 .sheet-fold-body { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-2) var(--sp-2) var(--sp-5) calc(var(--glyph) + var(--sp-2) + var(--sp-3)); }
 .sheet-fold-body > .explain { margin: 0; }
 @media (prefers-reduced-motion: reduce) { .sheet-fold-summary::before { transition: none; } }
+/* Let the native disclosure own visibility on browsers that cannot interpolate its content size. */
+@supports selector(::details-content) and (interpolate-size: allow-keywords) and (transition-behavior: allow-discrete) {
+  @media (prefers-reduced-motion: no-preference) {
+    :is(.sheet-fold, .sheet-link-disclosure)::details-content {
+      contain: layout;
+      block-size: auto;
+      interpolate-size: allow-keywords;
+      overflow: clip;
+      transition: block-size var(--glass-in) var(--glass-ease), content-visibility var(--glass-in) allow-discrete;
+    }
+    :is(.sheet-fold, .sheet-link-disclosure):not([open])::details-content { block-size: 0; }
+  }
+}
 .sheet-holds { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-4); }
 .sheet-held { display: flex; flex-direction: column; gap: var(--sp-1); font-size: var(--size-small); line-height: 1.45; }
 .sheet-held-name { font-weight: 600; }
@@ -1490,21 +1527,31 @@ body.narrow .map-scan-card { max-block-size: none; padding-inline: var(--sp-6); 
 .sheet-held-text { overflow-wrap: anywhere; }
 .sheet-held-files { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-3); font-size: var(--size-xs); color: var(--muted); }
 .sheet-held-files code { min-width: 0; overflow-wrap: anywhere; }
-.sheet-heading { margin: var(--sp-5) 0 0; font-size: var(--size-xs); letter-spacing: .12em; text-transform: uppercase; color: var(--faint); font-weight: 500; }
+.sheet-heading { margin: var(--sp-5) 0 0; font-size: var(--size-xs); letter-spacing: .12em; text-transform: uppercase; color: var(--faint); font-weight: 400; }
 .sheet-tiers { display: flex; gap: var(--sp-2); flex-wrap: wrap; }
 .sheet-laws { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-4); }
 .sheet-law { display: grid; grid-template-columns: auto 1fr; column-gap: var(--sp-4); align-items: baseline; font-size: var(--size-small); }
 .sheet-law-backing { grid-column: 2; font-size: var(--size-xs); color: var(--faint); }
 .sheet-law-actions { grid-column: 2; }
 .sheet-law.unratified { grid-template-columns: auto 1fr; }
-/* "Talks to" (spec #473): the arrow in the first column, the other end, its kind, its reason and any ratify controls under one another in the second. */
-.sheet-links { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--sp-4); }
-.sheet-link { display: grid; grid-template-columns: auto 1fr; column-gap: var(--sp-3); row-gap: var(--sp-1); align-items: baseline; font-size: var(--size-small); line-height: 1.45; }
-.sheet-link > :not(.sheet-link-dir) { grid-column: 2; }
+/* A part's Talks to link is one line. The name is the only piece that can truncate. */
+.sheet-links { margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-1); }
+.sheet-link { font-size: var(--size-small); line-height: 1.45; }
+.sheet-link-line { display: flex; align-items: center; gap: var(--sp-3); min-block-size: var(--control); white-space: nowrap; border-radius: var(--radius-small); }
+.sheet-link-line::before { content: ""; flex: none; inline-size: var(--glyph); }
+summary.sheet-link-line { list-style: none; cursor: pointer; }
+.sheet-link-line::-webkit-details-marker { display: none; }
+summary.sheet-link-line::before { content: "›" / ""; color: var(--faint); transition: rotate var(--motion); }
+summary.sheet-link-line:dir(rtl)::before { scale: -1 1; }
+.sheet-link-disclosure[open] > .sheet-link-line::before { rotate: 90deg; }
+summary.sheet-link-line:is(:hover, :focus-visible) { background: var(--hover); }
+@media (prefers-reduced-motion: reduce) { summary.sheet-link-line::before { transition: none; } }
 .sheet-link-dir { color: var(--muted); }
-.sheet-link-text { min-width: 0; overflow-wrap: anywhere; }
+.sheet-link-text { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; }
+.sheet-link-line > :not(.sheet-link-text) { flex: none; }
 .sheet-link-kind { font-size: var(--size-xs); color: var(--faint); }
-.sheet-link-reason { color: var(--muted); text-wrap: pretty; overflow-wrap: anywhere; }
+.sheet-link-body { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-2); padding: var(--sp-1) 0 var(--sp-3) calc(var(--glyph) + var(--sp-3)); }
+.sheet-link-reason { margin: 0; color: var(--muted); text-wrap: pretty; overflow-wrap: anywhere; }
 /* The zone's sheet (spec #834, ticket #842; spec #1029): Parts' rows, its laws grouped by where each is on, and its sentences. */
 .sheet-zone-parts { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--sp-1); }
 .sheet-zone-part > .btn { inline-size: 100%; display: grid; grid-template-columns: 1fr auto; column-gap: var(--sp-4); row-gap: var(--sp-1); align-items: baseline; padding: var(--sp-2); text-align: start; font-size: var(--size-small); line-height: 1.45; }
@@ -1612,19 +1659,18 @@ body.narrow .map-scan-card { max-block-size: none; padding-inline: var(--sp-6); 
 .guard-part, .guard-id, .guard-sentence { font-size: var(--size); }
 .guard-sentence { resize: vertical; }
 .guard-foot { display: flex; gap: var(--sp-2); }
-/* The catch-up card (#636), first under the plate's marks: a fogged part's in the mist's tone, with the waiting catch-up's outline (its
-   title and each step's kind and headline) and its buttons; a part with no fog's says "Caught up" and holds the Refresher. */
+/* A fogged part leads with its catch-up title, law and actions. A clear part has its caught-up row and Refresher here. */
 .catch-up-card { margin-top: var(--sp-4); padding: var(--sp-5); border-radius: var(--radius-pane); display: flex; flex-direction: column; gap: var(--sp-4); background: var(--raised); box-shadow: inset 0 0 0 var(--hair) var(--mist-thin); }
 .catch-up-card.clear { box-shadow: inset 0 0 0 var(--hair) var(--edge); }
-.catch-up-eyebrow { display: flex; align-items: center; gap: var(--sp-3); margin: 0; font-size: var(--size-xs); letter-spacing: .1em; text-transform: uppercase; color: var(--mist); }
+.catch-up-eyebrow { display: flex; align-items: center; gap: var(--sp-3); margin: 0; font-size: var(--size-xs); letter-spacing: .1em; text-transform: uppercase; color: var(--faint); }
 .catch-up-eyebrow::before { content: ""; flex: none; inline-size: var(--catch-up-dot); block-size: var(--catch-up-dot); border-radius: 50%; background: currentColor; }
 .catch-up-title { margin: 0; font-size: var(--size-read); font-weight: 600; line-height: 1.35; text-wrap: balance; overflow-wrap: anywhere; }
 /* The Must stay true row (#1015): its label, the law's own mark when the card knows the law, and the step's headline. */
-.catch-up-law { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-2) var(--sp-3); margin: 0; font-size: var(--size-small); line-height: 1.4; }
-.catch-up-law-label { font-size: var(--size-xs); color: var(--faint); }
-.catch-up-law-text { min-width: 0; overflow-wrap: anywhere; text-wrap: pretty; }
-/* One muted line under the count: the newest thick change's PR and why. */
-.catch-up-source { margin: calc(-1 * var(--sp-2)) 0 0; font-size: var(--size-small); color: var(--muted); overflow-wrap: anywhere; }
+.catch-up-law { margin: 0; color: var(--muted); font-size: var(--size-small); line-height: 1.4; overflow-wrap: anywhere; text-wrap: pretty; }
+.catch-up-law-label { color: var(--faint); font-size: var(--size-xs); }
+.catch-up-law .law-mark { margin-inline: var(--sp-1); }
+/* The newest thick change's PR and why, under Details. */
+.catch-up-source { margin: 0; font-size: var(--size-small); color: var(--muted); overflow-wrap: anywhere; }
 .catch-up-line { margin: 0; font-size: var(--size-small); color: var(--muted); }
 .catch-up-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); }
 .catch-up-actions .sheet-catch-up { flex: 1 1 auto; text-align: center; }
@@ -1644,7 +1690,7 @@ body.narrow .map-scan-card { max-block-size: none; padding-inline: var(--sp-6); 
 .hist-dot { width: var(--sp-4); height: var(--sp-4); border-radius: 50%; box-shadow: inset 0 0 0 var(--hair) var(--faint); align-self: center; }
 .hist-row.fogged .hist-dot { background: var(--mist); box-shadow: none; }
 .hist-commit { text-align: start; padding: 0; color: var(--fg); overflow-wrap: anywhere; }
-.hist-row.fogged .hist-commit { color: var(--mist); }
+.hist-row.fogged .hist-commit:not(:hover, :focus-visible, :active) { color: var(--mist); }
 .hist-sha { grid-column: 3; font: var(--size-xs) var(--mono); color: var(--faint); }
 .hist-actions { grid-column: 2 / 4; justify-self: start; display: flex; gap: var(--sp-3); }
 .banner-text { color: var(--fg); }
@@ -1782,7 +1828,7 @@ body[data-panel="pr"] .map-brief { margin-inline-start: max(0%, min(var(--inset)
 /* The not-confirmed mark (#491): quiet words that open, under them, a popover of the item's reasons, through the popover's implicit anchor;
    it flips over the mark, or to its other side, when it would leave the window. Needs Chrome 157+, as the rail's menu does. */
 .btn.brief-why-mark { padding: 0 var(--sp-1); margin-inline-start: calc(-1 * var(--sp-1)); font-style: italic; text-decoration: underline dotted; text-underline-offset: var(--sp-1); }
-.btn.brief-why-mark:hover { color: var(--muted); text-decoration-style: solid; }
+.btn.brief-why-mark:is(:hover, :focus-visible) { text-decoration-style: solid; }
 .ratify-row > .brief-unconfirmed { grid-column: 1 / -1; margin: var(--sp-1) 0 0; }
 .brief-why { position: fixed; inset: auto; margin: 0; margin-block: var(--sp-2); position-area: block-end span-inline-end; position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
              width: max-content; max-width: min(var(--popover), calc(100vw - 2 * var(--sp-5))); border: 0; padding: var(--sp-4) var(--sp-5); border-radius: var(--radius);
@@ -1806,7 +1852,8 @@ body[data-panel="pr"] .map-brief { margin-inline-start: max(0%, min(var(--inset)
 .brief-step-code { margin-top: var(--sp-5); display: flex; align-items: center; gap: var(--sp-2); }
 /* Copy for the agent (#493): a quiet icon, a 24px target with a 14px glyph, beside a See the code, in the not-confirmed popover and on
    "No map yet" (#669). */
-.btn.copy-icon { display: inline-grid; place-items: center; min-width: var(--control); min-height: var(--control); padding: 0; color: var(--muted); }
+.btn.copy-icon { display: inline-grid; place-items: center; min-width: var(--control); min-height: var(--control); padding: 0; }
+.btn:where(.copy-icon) { color: var(--muted); }
 .btn.copy-icon:hover, .btn.copy-icon:focus-visible { color: var(--fg); }
 .btn.copy-icon svg { width: var(--icon); height: var(--icon); }
 .brief-why-copy { display: flex; justify-content: flex-end; margin-top: var(--sp-3); }
@@ -1830,7 +1877,8 @@ body[data-panel="pr"] .map-brief { margin-inline-start: max(0%, min(var(--inset)
 .brief-opt { flex: 1; padding: var(--sp-4) var(--sp-5); }
 .brief-opt[aria-pressed="true"] { background: var(--brief-light); color: var(--bg); }
 .brief-opt.right { background: var(--brief-light); color: var(--bg); }
-.brief-opt.miss { opacity: .45; }
+/* The missed pick, dimmed only so far that its words still read. */
+.brief-opt.miss[aria-pressed="true"] { background: color-mix(in srgb, var(--brief-light) 50%, var(--bg)); }
 .brief-slots { display: flex; gap: var(--sp-4); margin-top: var(--sp-5); }
 .brief-slot { flex: 1; display: flex; gap: var(--sp-4); align-items: center; padding: var(--sp-4) var(--sp-5); border-radius: var(--radius-pane); color: var(--faint);
               font-size: var(--size-read); box-shadow: inset 0 0 0 var(--hair) var(--plate-edge); transition: background var(--motion), color var(--motion); }
@@ -1880,7 +1928,7 @@ body[data-panel="pr"] .map-brief { margin-inline-start: max(0%, min(var(--inset)
 /* The brief's header (#524): the explanations' `?` beside Leave, over the panel's top right corner. */
 .brief-header { position: absolute; top: var(--sp-5); right: var(--sp-5); z-index: var(--z-raise); display: flex; align-items: center; gap: var(--sp-2); }
 .brief-leave { color: var(--faint); }
-.btn.quiet.brief-leave { background: var(--surface); }
+.btn.quiet.brief-leave:where(:not(:focus-visible)) { background: var(--surface); }
 .brief-next { min-inline-size: var(--brief-next); }
 .map-world.glide { transition: transform var(--brief-camera); }
 .map-world.briefing .plate:not(.lit), .map-world.briefing .actor:not(.lit) { opacity: var(--brief-dim); transition: opacity var(--motion); }
@@ -1893,7 +1941,7 @@ body[data-panel="pr"] .map-brief { margin-inline-start: max(0%, min(var(--inset)
 /* The plan's light (#900), in the brief's own light and no colour of its own: the current step's parts take the brief's ring (above) and
    the links between them its light; the plan's other parts a dashed cream outline, solid while their step's number is hovered. Every
    other plate's body dims to the brief's dim, its background under a veil of the map and its text and marks faded, while its chips (the
-   session's badge or chip), its footprint brackets (::after) and its fog stay full. Each planned part's steps and new files sit under it. */
+   session's badge or chip), its footprint brackets (::after) and its mist keep their usual strength. Each planned part's steps and new files sit under it. */
 .plate:is(.plan-planned, .plan-preview) { outline: var(--hair) dashed var(--plan-dash); outline-offset: var(--halo); }
 .plate.plan-preview { outline-style: solid; }
 .map-links .link.plan-lit { stroke: var(--plan-link); stroke-width: var(--link-focus-width); }
@@ -2044,7 +2092,7 @@ body.timeline-on .map-legend { display: none; }
 .tl-banner-where { font-variant-numeric: tabular-nums; }
 .tl-keys { display: inline-flex; gap: var(--sp-1); }
 :is(.tl-keys, .tl-exit) kbd { font: var(--size-xs) var(--mono); color: var(--faint); border: var(--hair) solid var(--line); border-radius: var(--radius-small); padding: 0 var(--sp-1); }
-.btn.tl-exit { display: inline-flex; align-items: center; gap: var(--sp-3); color: var(--fg); }
+.btn.tl-exit { display: inline-flex; align-items: center; gap: var(--sp-3); }
 .timeline-strip { bottom: var(--inset); padding: var(--sp-4) var(--sp-5); animation: glass-in var(--glass-in) var(--glass-ease); }
 .tl-lanes { display: grid; grid-template-columns: minmax(0, 8em) minmax(0, 1fr); column-gap: var(--sp-5); row-gap: var(--sp-2); }
 .tl-names, .tl-tracks { display: grid; grid-auto-rows: var(--sp-6); row-gap: var(--sp-2); align-content: start; min-width: 0; }
@@ -2064,8 +2112,8 @@ body.timeline-on .map-legend { display: none; }
 .tl-play { position: absolute; inset-block: calc(-1 * var(--sp-2)); inline-size: var(--mark); margin-inline-start: calc(-1 * var(--hair)); background: var(--fg); box-shadow: 0 0 0 var(--hair) var(--bg); pointer-events: none; z-index: var(--z-raise-2); }
 @media (forced-colors: active) { .btn.tl-seg.on, .tl-play { background: Highlight; } }
 /* The panel in the mode: the turn before, the card, the turn after. */
-.btn.tl-near { display: flex; align-items: baseline; gap: var(--sp-3); inline-size: 100%; min-width: 0; padding: var(--sp-3) var(--sp-5); color: var(--muted); text-align: start; }
-.btn.tl-near:hover:not(:disabled, [aria-disabled="true"]) { color: var(--fg); }
+.btn:where(.tl-near, .tl-step) { color: var(--muted); }
+.btn.tl-near { display: flex; align-items: baseline; gap: var(--sp-3); inline-size: 100%; min-width: 0; padding: var(--sp-3) var(--sp-5); text-align: start; }
 .btn.tl-near[aria-disabled="true"] { justify-content: center; cursor: default; }
 .tl-near-end { font-size: var(--size-xs); color: var(--faint); }
 .tl-arrow, .tl-n { flex: none; color: var(--faint); font-variant-numeric: tabular-nums; }
@@ -2102,8 +2150,8 @@ body.timeline-on .map-legend { display: none; }
 .tl-did-count { color: var(--faint); font-variant-numeric: tabular-nums; }
 .tl-steps, .tl-calls { margin: 0; padding: 0; list-style: none; display: grid; }
 .tl-steps { gap: var(--sp-1); }
-.btn.tl-step { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; column-gap: var(--sp-3); inline-size: 100%; padding: var(--sp-2) var(--sp-3); border-radius: var(--radius-small); text-align: start; color: var(--muted); }
-.btn.tl-step:hover { color: var(--fg); background: var(--hover); }
+.btn.tl-step { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; column-gap: var(--sp-3); inline-size: 100%; padding: var(--sp-2) var(--sp-3); border-radius: var(--radius-small); text-align: start; }
+.btn.tl-step:is(:hover, :focus-visible) { color: var(--fg); background: var(--hover); }
 .btn.tl-step[aria-current="step"] { color: var(--fg); background: var(--selected); box-shadow: inset var(--mark) 0 0 var(--fg); }
 .tl-caret { grid-row: 1 / span 2; color: var(--faint); }
 .tl-step-title { min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
@@ -2136,3 +2184,45 @@ body.timeline-on .map-legend { display: none; }
 .map-update-after { color: var(--fg); }
 .map-update-why { margin: 0; }
 .sheet-drifted { margin: 0; font-size: var(--size-small); color: var(--muted); text-wrap: pretty; }
+
+/* Quiet surroundings (#1167): a control's paint recedes until it is pointed at, focused or on; its layout and focus ring stay. Each rule
+   weighs one class, as the base button and its variants at rest do, so a component's own state (picked, right, failed, needs you), which
+   weighs two or more, always wins and is never listed here (#1151). What asks Daniel, in the dock and the plan view, stays as strong as it was. */
+:where(.map-head, #map-sheet, .map-panel:is([data-kind="story"], [data-kind="pr"], [data-kind="history"]), .map-brief, .map-pre-flight, .timeline-banner) .btn {
+  &:where(:not(.dock *, .plan-view *)) {
+    background: none;
+    border-color: transparent;
+    box-shadow: none;
+    color: var(--faint);
+    &:where(:hover, :focus-visible, :active, .lit, [aria-pressed="true"], [aria-expanded="true"], [aria-current]:not([aria-current="false"])):where(:not(:disabled, [aria-disabled="true"])) { color: var(--fg); }
+  }
+  &:where([aria-expanded="true"]) { background: var(--hover); }
+  &:where(:focus-visible:not(.link, :disabled, [aria-disabled="true"])) { background: var(--selected); }
+  &:where(.quiet, .row):where(:focus-visible:not(.link, :disabled, [aria-disabled="true"])) { background: var(--hover); }
+}
+
+.map-links .link:not(:where(.focus, .exact, .dim, .plan-lit, .ratify-lit, .d-added, .d-removed)) {
+  stroke: color-mix(in srgb, var(--link), var(--link-dim));
+}
+.map-links .link-mark:not(:where(:hover, :focus-visible, .focus, .exact, .link-law-focus, .ratify-lit, .d-added, .d-removed)) {
+  opacity: .55;
+}
+:is(.plate, .zone-head, .sheet-law):not(:where(:hover, :focus-within, .open, .lit, .turn-lit, .plan-lit, .moment-lit, .moment-now, .ratify-lit)) {
+  & .law-mark:not(:where(.ratify-lit, .d-added, .d-removed)) {
+    --law-check: color-mix(in srgb, var(--fg) 55%, transparent);
+    --law-trust: color-mix(in srgb, var(--muted) 55%, transparent);
+  }
+  & > .plate-resize::after { color: color-mix(in srgb, var(--muted) 50%, transparent); }
+}
+
+/* A folded live project still has a chevron. Only an inactive header with no live sessions loses weight. */
+.list .project-head:not(:has(.fold), .current, :hover, :focus-within) .project-toggle { font-weight: 400; }
+.list .project-toggle:is(:hover, :focus-visible) { color: var(--fg); background: var(--hover); }
+.list .session-row:not(:where(.unseen, [aria-pressed="true"], :hover, :focus-visible, :active)) .name {
+  color: var(--muted);
+  font-weight: 400;
+}
+/* A subagent's name is no brighter than its session's, unless it failed unopened. */
+.list .row:is(.worker, .helper):not(:where([aria-pressed="true"], :hover, :focus-visible, :active, :has(.failed))) .name { color: var(--muted); }
+.list .session-row:not(:where([aria-pressed="true"], :hover, :focus-visible, :active)) :is(.l2, .id) { color: var(--faint); }
+.list .session-row:focus-visible:not([aria-pressed="true"]) { background: var(--hover); }

@@ -81,6 +81,8 @@ const explanations = (on) => {
 };
 // The sheet's folds that show, each its title.
 const folds = (card) => classed(card, "sheet-fold").filter((fold) => !fold.hidden);
+const visible = (node) => node.hidden ? [] : [node, ...node.childNodes.filter((child) => child instanceof El).flatMap(visible)];
+const detailsOf = (card) => all(card).find((each) => each.tag === "button" && each.text === "Details");
 const titles = (card) => folds(card).map((fold) => classed(fold, "sheet-fold-title")[0].text);
 // No fold kept open. An empty store is not used: a browser that keeps nothing reads as empty, and the page then keeps what was opened.
 const fresh = () => void stored.set("map-sheet-folds", "[]");
@@ -102,6 +104,23 @@ test("the folds run Laws, Talks to, Holds, History, with This session here third
   assert.deepEqual(titles(sheetCard(view({ ci: ciOf("passed") }), store).card), ["Laws", "Talks to", "This session here", "Holds", "History"]);
   story = false;
   studio.selection = null;
+});
+
+test("Details remembers its state across parts when the browser refuses writes", () => {
+  const storage = globalThis.localStorage;
+  stored.set("map-sheet-details", "false");
+  globalThis.localStorage = { ...storage, setItem() { throw new Error("Storage quota exceeded"); } };
+  try {
+    const first = detailsOf(sheetCard(view(), store).card);
+    assert.equal(first.getAttribute("aria-expanded"), "false");
+    first.listeners.click();
+    const other = { ...store, id: "server" };
+    assert.equal(detailsOf(sheetCard(view(), other).card).getAttribute("aria-expanded"), "true");
+    first.listeners.click();
+    assert.equal(detailsOf(sheetCard(view(), other).card).getAttribute("aria-expanded"), "false");
+  } finally {
+    globalThis.localStorage = storage;
+  }
 });
 
 // The status row's CI chip, one row per `sheetCi` state: its words, its hint (the run's `ciLine`) and whether pressing it can open the drawer.
@@ -130,8 +149,10 @@ test("the CI chip, by what main's last run said: its words, its hint the run's l
     assert.equal(hintOf(found[0])?.textContent, hint, `${name}: hint`);
     assert.equal(found[0].tag === "button", press, `${name}: pressable`);
     assert.equal(classed(card, "sheet-ci-fail").length, 0, `${name}: not the red row`);
-    // The chip sits in the status row, after the tier.
-    assert.deepEqual(classed(card, "sheet-status")[0].childNodes.filter((child) => child instanceof El).map((each) => each.className.split(" ").at(-1)), ["sheet-tier", "sheet-ci-chip"], name);
+    assert.equal(visible(card).includes(found[0]), ci?.status !== "passed", `${name}: with Details closed`);
+    detailsOf(card).listeners.click();
+    assert.ok(visible(card).includes(found[0]), `${name}: with Details open`);
+    detailsOf(card).listeners.click();
   }
   // The CI fold and the broken-law line above the card are gone.
   const { card } = sheetCard(view({ ci: ciOf("broken") }), store);
@@ -140,7 +161,7 @@ test("the CI chip, by what main's last run said: its words, its hint the run's l
   assert.equal(classed(card, "sheet-ci").length, 0);
 });
 
-test("a run that breaks one of this part's laws makes the chip one red row, \"✕ A law's test failed on main\" with a quiet Log, beside the tier", () => {
+test("a run that breaks one of this part's laws makes the chip one red row, \"✕ A law's test failed on main\" with a quiet Log, outside Details", () => {
   explanations(false);
   fresh();
   const { card } = sheetCard(view({ ci: ciOf("broken") }), store);
@@ -151,7 +172,8 @@ test("a run that breaks one of this part's laws makes the chip one red row, \"�
   assert.deepEqual(all(row).filter((each) => each.tag === "button").map((each) => each.text), ["Log"]);
   assert.equal(hintOf(all(row).find((each) => each.tag === "button"))?.textContent, "A test that backs laws here failed on main");
   assert.equal(classed(card, "sheet-ci-chip").length, 0, "no second chip");
-  assert.deepEqual(classed(card, "sheet-status")[0].childNodes.filter((child) => child instanceof El).map((each) => each.className.split(" ").at(-1)), ["sheet-tier", "sheet-ci-fail"]);
+  assert.ok(visible(card).includes(row));
+  assert.ok(!visible(card).includes(classed(card, "sheet-tier")[0]));
   // The folds stay folded: nothing leads, nothing is forced open.
   assert.deepEqual(titles(card), ["Laws", "Talks to", "Holds", "History"]);
   assert.ok(folds(card).every((each) => !each.open));
@@ -325,17 +347,20 @@ test("with explanations on, each fold's line is the first thing in its body, the
   }));
 });
 
-test("the part's purpose sits under the card whole and muted, with no More, and a backtick span is code", () => {
+test("the part's purpose or caption comes before the caught-up row, and a backtick span is code", () => {
   explanations(false);
   const rows = [
     { part: store, words: "Reads and writes each project's state.", code: "" },
+    { part: { ...store, purpose: "" }, words: "Keeps the map state", code: "" },
     { part: { ...store, purpose: "Serves the page that `plotkeeper` starts." }, words: "Serves the page that plotkeeper starts.", code: "plotkeeper" },
   ];
   for (const { part, words, code } of rows) {
     const { card } = sheetCard(view(), part);
     const order = /** @type {any[]} */ (/** @type {unknown} */ (card.childNodes)).filter((child) => child instanceof El).map((each) => each.className.split(" ")[0]);
-    assert.deepEqual(order.slice(3), ["sheet-status", "sheet-tier-panel", "catch-up-card", "sheet-purpose", "sheet-folds"]);
-    const purpose = classed(card, "sheet-purpose")[0];
+    const description = part.purpose ? "sheet-purpose" : "sheet-caption";
+    assert.deepEqual(order.slice(0, 3), ["sheet-header", description, "catch-up-card"]);
+    assert.equal(classed(card, part.purpose ? "sheet-caption" : "sheet-purpose").length, 0);
+    const purpose = classed(card, description)[0];
     assert.equal(purpose.text, words);
     assert.equal(all(purpose).filter((each) => each.nodeName === "CODE").map((each) => each.text).join(), code);
     assert.equal(classed(card, "sheet-more").length, 0);

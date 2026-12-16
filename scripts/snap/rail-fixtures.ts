@@ -393,6 +393,7 @@ export const railStates = {
 // in the page and scrolling in place on hover; line 2 the verdict, the mode and the phase, the needs-you verdict in its colour.
 const longName = "Check that every snap fixture of the rail renders in…";
 const headerScript = (phase: boolean) => `
+  ${phase ? 'document.getElementById("session-details").click();' : 'if (document.getElementById("session-details").checkVisibility()) log("snap:fail Decision mode shows Details");'}
   document.querySelector(".map-stage").style.setProperty("--panel-w", "320px");
   await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   const name = document.getElementById("session-name");
@@ -421,7 +422,7 @@ const headerScript = (phase: boolean) => `
   probe.remove();
   const got = getComputedStyle(document.getElementById("state")).color;
   if (got !== want) log("snap:fail the needs-you verdict is " + got + ", not " + want);`}
-  log("header: " + [...document.querySelectorAll("#headline p")].map((p) => p.textContent.trim()).join(" | "));`;
+  log("header: " + [...document.querySelectorAll(".rail-h p")].map((p) => p.textContent.trim()).join(" | "));`;
 const withHeader = (fixture: ReturnType<typeof build>, phase: boolean) => {
   fixture.selected.session.prompt_name = longName;
   return { ...fixture, snapScript: headerScript(phase) };
@@ -500,7 +501,8 @@ const contextIdleScript = `${contextChecks}
   if (!/^Idle · \\d+m ago$/.test(state)) log("snap:fail the state reads " + state);
   if (context.querySelector(".since-lead")?.textContent !== "Since you looked · 2") log("snap:fail the timeline's label reads " + context.querySelector(".since-lead")?.textContent);
   // Started as /implement, now in triage: the chip says triage (Q41).
-  if (document.getElementById("chip").textContent !== "triage") log("snap:fail the chip reads " + document.getElementById("chip").textContent);
+  document.getElementById("session-details").click();
+  if (!document.getElementById("chip").checkVisibility() || document.getElementById("chip").textContent !== "triage") log("snap:fail the chip reads " + document.getElementById("chip").textContent);
   if (link?.textContent !== "#56" || link.href !== "https://github.com/danielrispler/plotkeeper/issues/56") log("snap:fail the issue link is " + link?.outerHTML);
   if (!link.closest("#session-name") || document.getElementById("issue").textContent !== "") log("snap:fail the issue does not show once, in the title: " + document.getElementById("issue").outerHTML);
   const summary = fold.querySelector("summary");
@@ -519,7 +521,9 @@ const contextRunningScript = `${contextChecks}
   if (live?.querySelector(".since-h")?.textContent !== "Reading the delete handler to see why the fold toggle shares its column with the glyph.") log("snap:fail the live row is not the Intention: " + live?.querySelector(".since-h")?.textContent);
   if (!live?.querySelector(".since-step")?.textContent.startsWith("Edit · ")) log("snap:fail the live row has no step: " + live?.querySelector(".since-step")?.textContent);
   if (document.getElementById("intention-line").checkVisibility() || document.getElementById("step").checkVisibility()) log("snap:fail the Intention or the step shows twice");
-  if (document.getElementById("chip").textContent !== "implement") log("snap:fail the chip reads " + document.getElementById("chip").textContent);`;
+  if (document.getElementById("chip").checkVisibility()) log("snap:fail the chip shows with Details closed");
+  document.getElementById("session-details").click();
+  if (!document.getElementById("chip").checkVisibility() || document.getElementById("chip").textContent !== "implement") log("snap:fail the chip reads " + document.getElementById("chip").textContent);`;
 const contextNoIssueScript = `${contextChecks}
   if (link || document.getElementById("issue").textContent) log("snap:fail a session with no issue shows " + document.getElementById("issue").outerHTML);
   if (!purpose.textContent.startsWith("Give each session row")) log("snap:fail with no issue the purpose is not the Goal: " + purpose.textContent);
@@ -541,10 +545,12 @@ const holdToNeeds = () => {
     ...fixture,
     snapScript: `${holdRead}
   if (!context()) throw new Error("no Context mode at the start");
+  if (shows("state") || shows("block")) log("snap:fail the ordinary header facts show while Details is closed");
   await update(${JSON.stringify(needs)});
   __snapEmit("ask", ${JSON.stringify([permissionAsk])});
   await wait(200);
   if (!context()?.checkVisibility()) log("snap:fail a change to Needs you while Context mode shows left it");
+  if (!shows("state") || !shows("block") || document.getElementById("block").textContent !== "permission") log("snap:fail the closed header lost Needs you or its block");
   if (shows("intention-label")) log("snap:fail the layout went to Decision mode's Why it asks");
   // The card says the session needs Daniel, with ↑ to what it asks (#1023).
   const needsLine = context().querySelector(".card-state");
@@ -552,6 +558,10 @@ const holdToNeeds = () => {
   const card = document.querySelector("#dock .decision");
   const answers = [...(card?.querySelectorAll(".answer-buttons button") ?? [])].map((b) => b.textContent);
   if (!shows("dock") || answers.join("|") !== "Allow|Deny") log("snap:fail the permission is not in the dock at once: " + answers.join(", "));
+  for (const answer of card.querySelectorAll(".answer-buttons button")) {
+    const look = getComputedStyle(answer);
+    if (look.backgroundColor === "rgba(0, 0, 0, 0)" || look.color !== getComputedStyle(card.querySelector(".asked") ?? card).color) log("snap:fail " + answer.textContent + " is quiet while it needs Daniel: " + look.color + " on " + look.backgroundColor);
+  }
   log("held: Context mode, the dock asks " + answers.join(", "));`,
   } satisfies Fixture;
 };

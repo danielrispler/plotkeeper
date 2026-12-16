@@ -369,13 +369,14 @@ export const mapBriefWhyDecision = (): Fixture => ({
   pr_ratify: ratifyRows,
 });
 // The prediction check (#340). A pick on a case inside one part: pick, take back, Check, then the right option and the way on.
+// `no` is long, so the contrast pass, which reads a scroller's background at its left edge halfway down, doesn't read it on an option.
 const pickCheck: NonNullable<BriefStep["check"]> = {
   kind: "pick", q: "A worker's card comes from a turn that ended in Needs you. Is its Quiz stored?", opts: ["Yes: workers skip the rule", "No: the card is stored without its Quiz"], key: 1,
-  yes: "Right: worker and check cards follow the same rule as turns.", no: "Not any more: review made worker and check cards lose it too.", flow: null, test: "a_workers_card_is_stored_without_a_quiz",
+  yes: "Right: worker and check cards follow the same rule as turns.", no: "Not any more: review made worker and check cards lose it too, as every other card that comes from a turn in Needs you does, so nothing is asked about a half-done step.", flow: null, test: "a_workers_card_is_stored_without_a_quiz",
 };
 const pickStep = () => step("Your turn", "A worker's card comes from a turn that asked you something", "", ["understanding"], { check: pickCheck, cites: [{ from: "the PR body", quote: "worker cards lose their Quiz" }] });
-export const mapBriefPick = (option: number): Fixture =>
-  mapBrief(briefOf([pickStep()]), 0, `
+export const mapBriefPick = (option: number): Fixture => ({
+  ...mapBrief(briefOf([pickStep()]), 0, `
       const next = document.getElementById("brief-next");
       const opts = [...document.querySelectorAll("#map-brief .brief-opt")];
       if (opts.length !== 2 || !next.disabled || next.textContent !== "Check") return log("snap:fail a pick check starts with Check off");
@@ -384,15 +385,28 @@ export const mapBriefPick = (option: number): Fixture =>
       opts[${option}].click();
       if (!next.disabled || opts[${option}].getAttribute("aria-pressed") !== "false") log("snap:fail a pick was not taken back");
       opts[${option}].click();
+      // Drawn (#1151): the picked answer, then the right one, in the brief's light as Check is, also with the focus on it.
+      const paint = (node) => getComputedStyle(node).color + " on " + getComputedStyle(node).backgroundColor;
+      const light = paint(next);
+      const lit = (node, what) => {
+        if (paint(node) !== light) log("snap:fail " + what + " is drawn " + paint(node) + ", not " + light);
+        node.focus();
+        if (!node.matches(":focus-visible") || paint(node) !== light) log("snap:fail " + what + " with the focus is drawn " + paint(node) + ", not " + light);
+        node.blur();
+      };
+      lit(document.querySelectorAll("#map-brief .brief-opt")[${option}], "the picked answer");
       next.click();
       await wait(100);
       const body = document.querySelector("#map-brief .brief-check .brief-body").textContent;
       const done = [...document.querySelectorAll("#map-brief .brief-opt")];
       if (!done[1].classList.contains("right")) log("snap:fail the right option is not shown");
+      lit(done[1], "the right answer");
       if (${option} === 0 && !done[0].classList.contains("miss")) log("snap:fail the wrong pick is not marked");
       if (done[0].classList.contains("right")) log("snap:fail the wrong option is shown as right");
       if (body !== ${JSON.stringify(option === 1 ? pickCheck.yes : pickCheck.no)}) log("snap:fail the answer's words: " + body);
-      if (next.textContent !== "Done" || next.disabled) log("snap:fail the way on after Check: " + next.textContent);`, true);
+      if (next.textContent !== "Done" || next.disabled) log("snap:fail the way on after Check: " + next.textContent);`, true),
+  contrast: true,
+});
 
 // An order check on a flow change, answered by tapping parts on the map: the writer-ticket's synthetic flow change as the UI plays it, an
 // overview of two steps that runs the flow's hops, closed by the order check, then the chapter. The key is Core, Shell, Understanding.
@@ -937,9 +951,8 @@ export const mapCatchUp = (): Fixture => ({
   snapDone: "catch-up ok",
 });
 /**
- * The Decide card (#636, spec #1011, ticket #1015) leads Understanding's sheet, fogged by three changes, under its name, caption and status
- * row: how many changes landed, the source line (the newest thick change, its law "the law below"), the stored catch-up's title, its Must
- * stay true row with the law's mark, and "Catch up · 4 steps" beside "Clear fog". Before and Now are the reader's; the purpose is whole.
+ * Understanding's Decide card follows its whole purpose. Count, title, law and actions lead into the folds.
+ * Details reveals the source. The actual Tab sequence follows the visible controls.
  */
 export const mapCatchUpCard = (): Fixture => {
   const stored = storedCatchUp();
@@ -955,14 +968,29 @@ export const mapCatchUpCard = (): Fixture => {
       const sheet = document.querySelector("#map-sheet .sheet");
       const card = sheet.querySelector(".catch-up-card");
       if (!card) return log("snap:fail no catch-up card");
-      if (card.previousElementSibling?.className !== "sheet-tier-panel" || card.previousElementSibling.previousElementSibling?.className !== "sheet-status") log("snap:fail the card does not follow the status row");
+      if (!card.previousElementSibling?.matches(".sheet-purpose") || sheet.querySelector(".sheet-caption")) log("snap:fail the card does not follow the purpose alone");
       if (sheet.querySelector(".sheet-marks")) log("snap:fail the marks list is drawn");
       if (card.tagName !== "ARTICLE") log("snap:fail the card is not an article");
       const order = [...card.children].map((child) => child.className.split(" ")[0]).join("|");
-      if (order !== "catch-up-eyebrow|catch-up-source|catch-up-title|catch-up-law|catch-up-actions") log("snap:fail the card's order: " + order);
+      if (order !== "catch-up-eyebrow|catch-up-title|catch-up-law|catch-up-actions") log("snap:fail the card's order: " + order);
       const said = (selector) => card.querySelector(selector)?.textContent;
       if (said(".catch-up-eyebrow") !== "3 changes since you caught up") log("snap:fail the count: " + said(".catch-up-eyebrow"));
-      if (said(".catch-up-source") !== "Latest thick change: #612 · the law below, paths") log("snap:fail the source line: " + said(".catch-up-source"));
+      const details = sheet.querySelector(".sheet-details");
+      const source = sheet.querySelector(".catch-up-source");
+      if (details?.getAttribute("aria-expanded") !== "false" || !source || source.checkVisibility()) return log("snap:fail the source is visible with Details closed");
+      const controls = [...sheet.querySelectorAll("button, summary")].filter((node) => node.checkVisibility());
+      const wanted = controls.filter((node) => node.matches(".sheet-details, .explain-toggle, .sheet-close, .sheet-catch-up, .sheet-know, .sheet-fold-summary"));
+      details.focus();
+      for (const next of wanted.slice(1)) {
+        await __snapKey("Tab");
+        if (document.activeElement !== next) log("snap:fail Tab reached " + document.activeElement.textContent + " before " + next.textContent);
+      }
+      const positions = wanted.slice(3).map((node) => node.getBoundingClientRect().top);
+      if (positions.some((top, i) => i && top + 1 < positions[i - 1])) log("snap:fail the focus order differs from the visual order");
+      details.click();
+      if (!source.checkVisibility() || source.textContent !== "Latest thick change: #612 · the Must stay true law, paths") log("snap:fail the source line: " + source.textContent);
+      details.click();
+      details.blur();
       if (said(".catch-up-title") !== ${JSON.stringify(outline.title)}) log("snap:fail the outline's title");
       if (!said(".catch-up-law").startsWith("Must stay true")) log("snap:fail the law row: " + said(".catch-up-law"));
       if (card.querySelector(".catch-up-steps")) log("snap:fail the card still lists the steps");
@@ -979,6 +1007,7 @@ export const mapCatchUpCard = (): Fixture => {
         catch_ups: { understanding: { kind: "catch-up", ready: true, writing: false, failed: false, outline } },
       }),
     }),
+    realKeys: true,
     snapDone: "catch-up card ok",
   };
 };

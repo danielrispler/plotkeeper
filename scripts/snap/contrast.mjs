@@ -35,7 +35,9 @@ export const contrastAudit = `
       const style = getComputedStyle(at);
       if (style.overflowX === "visible" && style.overflowY === "visible") continue;
       const edge = at.getBoundingClientRect();
-      [left, top, right, bottom] = [Math.max(left, edge.left), Math.max(top, edge.top), Math.min(right, edge.right), Math.min(bottom, edge.bottom)];
+      // Overflow is clipped inside the border, so a cut text is never drawn over it.
+      const border = (side) => parseFloat(style["border" + side + "Width"]);
+      [left, top, right, bottom] = [Math.max(left, edge.left + border("Left")), Math.max(top, edge.top + border("Top")), Math.min(right, edge.right - border("Right")), Math.min(bottom, edge.bottom - border("Bottom"))];
     }
     [left, top, right, bottom] = [Math.max(left, 0), Math.max(top, 0), Math.min(right, innerWidth), Math.min(bottom, innerHeight)];
     return right - left >= 2 && bottom - top >= 2 ? { left, top, right, bottom } : null;
@@ -96,7 +98,9 @@ export const contrastAudit = `
   const borders = [];
   for (const field of fields) {
     const rect = field.getBoundingClientRect();
-    const box = drawn(field, rect);
+    // Cut by what holds the field only: \`inner\` takes its own border off.
+    const cut = clipped(field.parentElement, rect);
+    const box = cut && shown(field, cut);
     if (!box) continue;
     const style = getComputedStyle(field);
     const inner = { columns: null, left: box.left + parseFloat(style.borderLeftWidth) + 2, top: box.top + parseFloat(style.borderTopWidth) + 2, right: box.right - parseFloat(style.borderRightWidth) - 2, bottom: box.bottom - parseFloat(style.borderBottomWidth) - 2 };

@@ -1,16 +1,17 @@
-// The session panel (spec #1019, ticket #1023): the rail's Context mode as D3, a session card, then a "since you looked" timeline, drawn
-// from the panel's model (`session-panel-model.ts`). The card says what the session is for, its state, the parts it changed and Show on
-// map; the timeline is one row per group of turns since the read point, newest first, each opening in place to a compact detail, then
-// the earlier turns, grouped the same way. Hover tints a row and lights its parts on the map, and never inserts content. The snapshot's
+// The session panel (specs #1019 and #1151): the rail's Context mode. At Your turn and Idle the turn card leads: what the agent did, what is
+// Daniel's next, and the reply box. Then the session card (what the session is for, its state, the parts it changed and Show on map) and the
+// "since you looked" timeline, drawn from the panel's model (`session-panel-model.ts`): a row per group of turns since the read point,
+// newest first, each opening in place to a compact detail, then the earlier turns. Until Details is open only the latest, failed and opened
+// groups have a row. Hover tints a row and lights its parts on the map, and never inserts content. The snapshot's
 // base is kept for the panel's life, so a redraw never recomputes it: a new turn is added at the top, and nothing shown loses its ◆ until
 // Daniel leaves or marks the session unseen. An agent that reports no turn trees has no part rows, ◆, `why?` or Show on map.
 //
 // ▶ in the "since you looked" header enters Timeline mode (spec #1085, `timeline.ts`), for any session with a turn: while it is on, the
-// panel shows only the mode's turn card in place of the card and the rows. Leaving the session leaves the mode (`forgetPanel`).
+// panel shows only the mode's turn card in place of the cards and the rows. Leaving the session leaves the mode (`forgetPanel`).
 
 import { askAnchor, whyAnswer } from "./ask.js";
 import { copyText } from "./copy-button.js";
-import { age, availability, code, cut, failure as failed, glyphOnly, held as heldNode, hint, invoke, isUnavailable, keepOnly, keyed, messageOf, onEnter, pressable, stamp, text } from "./dom.js";
+import { age, availability, code, cut, failure as failed, glyphOnly, held as heldNode, hint, invoke, isUnavailable, keepOnly, keyed, messageOf, onEnter, pressable, stamp, storedDisclosure, text } from "./dom.js";
 import { inHerdr, jump, jumpLabel, jumpReason } from "./jump.js";
 import { shortPaths } from "./paths.js";
 import { cameBack, groupLit, groupsOf, litOf, partAnchor, partRows, rowLine, snapshotOf, type Group, type Lit, type PartAnchor, type PartRows, type PartsOf, type TurnCard } from "./session-panel-model.js";
@@ -53,6 +54,7 @@ export type PanelInput = {
 // `forgetPanel` at a selection, starts afresh.
 type Held = { session: string; base: number; from: number | undefined; purpose: boolean; why: PartAnchor | null; earlier: boolean; rows: Set<number> };
 let held: Held | null = null;
+export const sessionDetails = storedDisclosure("session-panel-details");
 
 /** Daniel selected a session, or none: the next draw takes the snapshot's base from the selection again, with nothing open, and Timeline mode leaves. */
 export function forgetPanel() {
@@ -136,58 +138,86 @@ export function panelElement(input: PanelInput): HTMLElement {
 
 // ---- The turn card
 
-// The newest turn's card (spec #1062, ticket #1068), above the session card at Your turn and Idle: the Headline, "You next" and "Agent did"
-// numbered, the Body's open lines as "Not done: …", and the Full reply fold. Read-only. A summary stored before the lists has the Headline and
-// the fold only; a turn with no summary has its reply's first line (the story gives it as the Headline) and the fold. Keyed by what it
-// shows, so a summary arriving, or the turn changing, draws it anew and anything else keeps the node.
+// At Your turn and Idle the card reads down to the reply box. The work line and Full reply open independently.
 function turnCard(input: PanelInput): HTMLElement[] {
   const { session, turn } = input;
   if (!turn || (session.state !== "your_turn" && session.state !== "idle")) return [];
   const { card: said, fold } = turn;
-  const node = keyed(document.createElement("section"), `turn-card ${session.id} ${session.turns.length} ${stamp(JSON.stringify(said))}`);
+  const reply = replyOf(input);
+  const turnNumber = session.turns.length;
+  const key = `turn-card ${session.id} ${turnNumber} ${stamp(JSON.stringify(said))}`;
+  const node = keyed(document.createElement("section"), key);
   node.className = "turn-card";
   node.setAttribute("aria-label", "This turn");
+  // Once the focus leaves the card, the empty box's controls fold (style.css). When a press elsewhere takes it, they wait for the click: a
+  // fold before it would move what was pressed from under the pointer.
+  node.addEventListener("focusout", () => {
+    if (!document.documentElement.matches(":active")) return;
+    node.classList.add("pressed");
+    window.addEventListener("pointerup", () => setTimeout(() => node.classList.remove("pressed")), { once: true });
+  });
   if (said.headline) node.append(text("p", said.headline, "turn-card-line"));
-  const list = (label: string, className: string, items: string[]) => {
-    node.append(text("h3", label, "turn-card-label"));
-    const ordered = text("ol", "", className);
-    ordered.append(...items.map((item) => text("li", item)));
-    node.append(ordered);
-  };
   if (said.next !== null) {
-    if (said.next.length) list("You next", "turn-card-next", said.next);
-    else node.append(text("h3", "You next", "turn-card-label"), text("p", "Nothing waiting on you", "turn-card-nothing"));
+    node.append(text("h3", "You next", "turn-card-label"));
+    if (said.next.length > 1) node.append(turnList(said.next, "turn-card-next"));
+    else if (said.next[0] !== undefined) node.append(text("p", said.next[0], "turn-card-next"));
+    else node.append(text("p", "Nothing waiting on you", "turn-card-nothing"));
   }
-  if (said.did?.length) list("Agent did", "turn-card-did", said.did);
-  if (said.notDone.length) node.append(...said.notDone.map((line) => text("p", `Not done: ${line}`, "turn-card-open")));
-  node.append(...replyNodes(input, said.prompts ?? []));
+  if (said.workLine) {
+    // One native fold for the turn: it owns its open state even between a press and its queued toggle event, and a revised summary
+    // only fills it again, so its line stays open and focused.
+    if (reply.work?.key !== key) {
+      const work = reply.work?.fold ?? workFold(`${session.id} ${turnNumber}`);
+      const [line, ...lists] = work.children;
+      if (line) line.textContent = said.workLine;
+      for (const list of lists) list.remove();
+      if (said.did?.length) work.append(text("h3", "Agent did", "turn-card-label"), turnList(said.did, "turn-card-did"));
+      for (const open of said.notDone) work.append(text("p", `Not done: ${open}`, "turn-card-open"));
+      reply.work = { key, fold: work };
+    }
+    node.append(heldNode(reply.work.fold));
+  }
   if (fold) node.append(fold);
+  node.append(...replyNodes(reply, said.prompts ?? []));
   return [node];
+}
+
+function workFold(turn: string): HTMLDetailsElement {
+  const work = document.createElement("details");
+  work.className = "fold turn-card-work";
+  work.append(hint(keyed(document.createElement("summary"), `turn-work-summary ${turn}`), "Show or hide what the agent finished and what remains", "end"));
+  return work;
+}
+
+function turnList(items: string[], className: string): HTMLElement {
+  const list = text("ol", "", className);
+  list.append(...items.map((item) => text("li", item)));
+  return list;
 }
 
 // ---- The turn card's reply (ticket #1069)
 
-// What the reply holds for a session, for the page's life: its box, kept as it is by every draw (`held`), so a draft, its caret and the
-// focus stay while the card is drawn anew (a summary arriving); Send's guard, asked once per ended turn (`turns`); whether a send is under
+// What the turn card holds for a session, for the page's life: this turn's work fold and the reply box, both kept as they are by every draw
+// (`held`), so the fold's open state, a draft, its caret and the focus stay while the card is drawn anew (a summary arriving); Send's guard, asked once per ended turn (`turns`); whether a send is under
 // way; the line under the box, once an act said something (a failed send, a copy); and the latest draw's input, which the box's and the
 // buttons' handlers read at the press, as a kept node keeps the handler of the draw that made it.
-type Reply = { field: HTMLTextAreaElement; turns: number; guard: SendGuard | null; sending: boolean; said: string | null; input: PanelInput };
-const replies = new Map<string, Reply>();
+type HeldCard = { work: { key: string; fold: HTMLDetailsElement } | null; field: HTMLTextAreaElement; turns: number; guard: SendGuard | null; sending: boolean; said: string | null; input: PanelInput };
+const replies = new Map<string, HeldCard>();
 
 /** Drops the reply boxes of sessions no longer listed. */
 export function forgetReplies(listed: ReadonlySet<string>) {
   keepOnly(replies, (id) => listed.has(id));
 }
 
-const sendable = (reply: Reply) => inHerdr(reply.input.session) && reply.guard?.passes === true;
+const sendable = (reply: HeldCard) => inHerdr(reply.input.session) && reply.guard?.passes === true;
 // Why Send can't type, in one line: the guard's reason in Herdr.app, else that the session runs elsewhere.
-const offReason = (reply: Reply) => (inHerdr(reply.input.session) ? (reply.guard?.reason ?? "Checking the terminal…") : "This session doesn't run in Herdr.app");
+const offReason = (reply: HeldCard) => (inHerdr(reply.input.session) ? (reply.guard?.reason ?? "Checking the terminal…") : "This session doesn't run in Herdr.app");
 const copyLabel = (session: Session) => (jumpLabel(session.terminal) === null ? "Copy reply" : "Copy & Jump");
 
-function replyOf(input: PanelInput): Reply {
+function replyOf(input: PanelInput): HeldCard {
   const { session } = input;
-  const reply = replies.get(session.id) ?? { field: replyField(session.id), turns: session.turns.length, guard: null, sending: false, said: null, input };
-  if (reply.turns !== session.turns.length) Object.assign(reply, { turns: session.turns.length, guard: null, said: null });
+  const reply: HeldCard = replies.get(session.id) ?? { work: null, field: replyField(session.id), turns: session.turns.length, guard: null, sending: false, said: null, input };
+  if (reply.turns !== session.turns.length) Object.assign(reply, { turns: session.turns.length, work: null, guard: null, said: null });
   reply.input = input;
   replies.set(session.id, reply);
   return reply;
@@ -214,16 +244,15 @@ function replyField(id: string): HTMLTextAreaElement {
   return field;
 }
 
-// The "Reply" label, the pills (the agent's first, then the suggested one), the box and its foot.
-function replyNodes(input: PanelInput, prompts: ReplyPrompt[]): HTMLElement[] {
-  const reply = replyOf(input);
+// The pills (the agent's first, then the suggested one), the box and its foot.
+function replyNodes(reply: HeldCard, prompts: ReplyPrompt[]): HTMLElement[] {
   askGuard(reply);
   reply.field.readOnly = reply.sending;
-  const nodes: HTMLElement[] = [text("h3", "Reply", "turn-card-label")];
+  const nodes: HTMLElement[] = [];
   const ordered = [...prompts.filter((one) => one.from === "agent"), ...prompts.filter((one) => one.from === "suggested")];
   if (ordered.length) {
     const row = text("div", "", "turn-pills");
-    row.append(...ordered.map((prompt) => pill(input.session.id, prompt)));
+    row.append(...ordered.map((prompt) => pill(reply.input.session.id, prompt)));
     nodes.push(row);
   }
   nodes.push(heldNode(reply.field), replyFoot(reply));
@@ -251,7 +280,7 @@ function fill(id: string, words: string) {
 
 // Asks the switchboard's guard once per ended turn for a Herdr.app session, to offer Send or say why not (spec #967, "When the guard runs").
 // An answer that lands once the guard was asked again (a later turn ended, or a send failed) is dropped, so it never stands for the newer ask.
-function askGuard(reply: Reply) {
+function askGuard(reply: HeldCard) {
   const { session } = reply.input;
   if (!inHerdr(session) || reply.guard !== null) return;
   const asking: SendGuard = { passes: false, reason: "Checking the terminal…" };
@@ -267,11 +296,12 @@ function askGuard(reply: Reply) {
 
 // The line under the box, then Copy & Jump (Copy reply where the Jump knows no terminal) and, in Herdr.app, Send in Herdr, the main one
 // past the guard, else unavailable with its reason.
-function replyFoot(reply: Reply): HTMLElement {
+function replyFoot(reply: HeldCard): HTMLElement {
   const { session } = reply.input;
   const id = session.id;
   const can = sendable(reply);
   const foot = text("div", "", "turn-reply-foot");
+  if (reply.sending || reply.said !== null) foot.classList.add("has-status");
   const words = reply.said ?? (reply.sending ? "Sending…" : can ? "Enter sends · Shift+Enter new line" : !inHerdr(session) && jumpLabel(session.terminal) === null ? `No jump: ${jumpReason()}` : `Send is off: ${offReason(reply)}`);
   const status = text("span", words, "turn-reply-status");
   status.setAttribute("role", "status");
@@ -279,6 +309,10 @@ function replyFoot(reply: Reply): HTMLElement {
   const button = (words: string, primary: boolean, hover: string, why: string | null, click: () => void) => {
     const node = keyed(pressable(text("button", words, primary ? "btn small primary" : "btn small"), null), `turn-reply-${words} ${id}`);
     availability(node, hover, reply.sending ? "Sending the reply…" : why);
+    // Safari blurs the field without focusing a pressed button. Keep the empty box's controls visible until click.
+    node.addEventListener("mousedown", (event) => {
+      if (event.button === 0 && !replies.get(id)?.field.value) event.preventDefault();
+    });
     node.addEventListener("click", () => {
       if (!isUnavailable(node)) click();
     });
@@ -473,10 +507,12 @@ function filesOf(paths: string[], className: string): HTMLElement {
 function timeline(input: PanelInput, kept: Held, snapshot: ReturnType<typeof snapshotOf>): HTMLElement[] {
   const { session } = input;
   const groups = groupsOf(session.turns, snapshot.shown);
+  const alwaysShown = (group: Group) => kept.rows.has(group.lead) || membersOf(group).some((i) =>
+    i === session.turns.length - 1 || session.turns[i]?.checks.some((check) => check.status === "failed"));
   const head = text("div", "", "since-head");
-  head.append(text("h3", snapshot.recent ? "Recent" : `Since you looked · ${groups.length}`, "since-lead"), ...timelineControl(input));
+  head.append(text("h3", `${snapshot.recent ? "Recent" : "Since you looked"} · ${groups.length}`, "since-lead"), ...timelineControl(input));
   const nodes: HTMLElement[] = [head];
-  if (groups.length) nodes.push(rowsOf(input, kept, groups, "since-turns"));
+  if (groups.length) nodes.push(rowsOf(input, kept, sessionDetails.get() ? groups : groups.filter(alwaysShown), "since-turns"));
   else if (!snapshot.recent) nodes.push(text("p", "Nothing new since you looked", "since-nothing"));
   if (snapshot.earlier.length) {
     const earlier = groupsOf(session.turns, snapshot.earlier);
@@ -488,7 +524,8 @@ function timeline(input: PanelInput, kept: Held, snapshot: ReturnType<typeof sna
     caret.setAttribute("aria-hidden", "true");
     toggle.append(caret, ` ${plural(earlier.length, "earlier turn")}`);
     nodes.push(hint(toggle, kept.earlier ? "Hide the turns before these" : "Show the turns before these, grouped the same way", "end"));
-    if (kept.earlier) nodes.push(rowsOf(input, kept, earlier, "since-turns earlier"));
+    const visible = kept.earlier ? earlier : earlier.filter(alwaysShown);
+    if (visible.length) nodes.push(rowsOf(input, kept, visible, "since-turns earlier"));
   }
   return nodes;
 }
@@ -504,7 +541,7 @@ function timelineControl(input: PanelInput): HTMLElement[] {
 }
 
 function rowsOf(input: PanelInput, kept: Held, groups: Group[], className: string): HTMLElement {
-  const list = text("ol", "", className);
+  const list = keyed(text("ol", "", className), className);
   list.append(...[...groups].reverse().map((group) => row(input, kept, group)));
   return list;
 }
@@ -539,11 +576,18 @@ function row(input: PanelInput, kept: Held, group: Group): HTMLElement {
   const item = keyed(document.createElement("li"), `since-turn ${session.id} ${group.lead} ${stamped}`);
   item.className = `since-turn${live ? " live" : ""}${open ? " open" : ""}${input.flash !== null && members.includes(input.flash) ? " flash" : ""}`;
   item.dataset.turn = String(group.lead);
-  const button = keyed(pressable(text("button", "", "since-line"), null, () =>
+  const button = keyed(pressable(text("button", "", "since-line"), null, () => {
+    const focused = document.activeElement === button;
+    const slot = document.getElementById("context-slot");
+    const earlier = slot?.querySelector(".earlier")?.contains(button);
     change(session.id, input.redraw, (now) => {
       if (!now.rows.delete(group.lead)) now.rows.add(group.lead);
-    }),
-  ), `since-line ${session.id} ${group.lead}`);
+    });
+    if (focused && !button.isConnected) {
+      const toggle = earlier ? slot?.querySelector<HTMLElement>(".since-earlier") : document.getElementById("session-details");
+      toggle?.focus({ preventScroll: true });
+    }
+  }), `since-line ${session.id} ${group.lead}`);
   button.setAttribute("aria-expanded", String(open));
   button.append(text("span", String(group.lead + 1), "since-n"), text("span", line.words, `since-h${line.made ? " made" : ""}`));
   if (failed) button.append(failure("span", `${failed} failed`));
