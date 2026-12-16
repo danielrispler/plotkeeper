@@ -2787,7 +2787,8 @@ fn update_maps_scope_is_the_new_and_drifted_parts_starts_nothing_and_its_copy_pr
             "claude {claude}"
         );
         assert_eq!(scope.run_unavailable.is_none(), claude);
-        assert!(scope.estimate.is_some());
+        // No Update map run is recorded, so there is no figure, never First map's.
+        assert_eq!(scope.estimate, None);
         // The copy-prompt names those parts and carries the map check guidance.
         let prompt = &scope.prompt;
         for said in [
@@ -2868,6 +2869,10 @@ fn update_map_sends_only_new_and_drifted_parts_and_a_still_true_pass_keeps_the_t
     let view = bench.until(|view| view.ready);
     let records = bench.records();
     assert_eq!(records.len(), 4);
+    // Each part is recorded once, the checked one too; the reviewer and its retry record none.
+    let mut units: Vec<Option<u64>> = records.iter().map(|r| r["units"].as_u64()).collect();
+    units.sort_unstable();
+    assert_eq!(units, [None, None, Some(1), Some(1)]);
     assert!(records.iter().all(|line| line["update"] == true));
     assert_eq!(estimate(), before);
     // A writer for the new part, then its reviewer, and the still-true check for the drifted one: nothing of `a` or `c`.
@@ -2902,6 +2907,46 @@ fn update_map_sends_only_new_and_drifted_parts_and_a_still_true_pass_keeps_the_t
     assert_eq!(view.proposals[0].text.name.as_deref(), Some("D part"));
     assert_eq!(drifted_now(&bench), Vec::<String>::new());
     assert_eq!(bench.asked_of("redraft-b"), Vec::<serde_json::Value>::new());
+}
+
+#[test]
+fn update_maps_scope_and_retries_cost_what_its_recorded_press_did() {
+    let bench = update_bench();
+    // One check-only press of 2 parts at $1.20, then a line of a press from before its parts were recorded.
+    let line = |id: &str, cost: f64| {
+        serde_json::json!({
+            "at": 1, "id": id, "kind": "first-map", "project": "/elsewhere", "outcome": "done", "cost": cost, "update": true,
+            "model": "claude-opus-5-5", "subject": id,
+        })
+    };
+    let mut press = line("press", 1.2);
+    press["units"] = 2.into();
+    fs::create_dir_all(bench.root().join("data")).unwrap();
+    fs::write(
+        bench.root().join("data/background-runs.jsonl"),
+        format!("{press}\n{}\n", line("older", 9.0)),
+    )
+    .unwrap();
+    let scope = bench
+        .drafts
+        .update_scope(&bench.project(), || true)
+        .unwrap();
+    assert_eq!(scope.estimate.unwrap().text, "$1.20 API price");
+
+    // d's reviewer fails and so does the check of b: half of a part for the reviewer alone, all of one for the check.
+    bench.answer("writer-d", &wrote(&["d"]));
+    bench.answer("reviewer-d", &"No verdict".into());
+    bench.answer("check-b", &"No verdict".into());
+    bench.drafts.update_start(&bench.project()).unwrap();
+    let view = bench
+        .until(|view| (view.groups.iter()).all(|group| group.state == GroupState::ReviewerFailed));
+    let estimates: Vec<Option<&str>> = (view.groups.iter())
+        .map(|group| group.estimate.as_ref().map(|e| e.text.as_str()))
+        .collect();
+    assert_eq!(
+        estimates,
+        [Some("$0.30 API price"), Some("$0.60 API price")]
+    );
 }
 
 #[test]

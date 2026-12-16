@@ -639,6 +639,7 @@ impl Costs {
         let record = |line: &Line| run_cost::Record {
             kind: line.kind,
             units: line.units,
+            update: line.update,
             subject: line.subject.clone(),
             cost: line.cost,
             at_ms: line.at.saturating_mul(1000),
@@ -659,7 +660,20 @@ impl Costs {
         .into()
     }
 
-    /// What Retry of a failed Map draft group of `parts` parts is estimated to cost; `reviewer` when only its reviewer runs again.
+    /// What Update map is estimated to cost for `parts` parts, from its own recorded presses; none when there is none. `reviewer`
+    /// when only a writer group's reviewer runs again.
+    pub fn update(&self, parts: u32, reviewer: bool) -> Option<Figure> {
+        run_cost::update(
+            &self.records(),
+            parts,
+            reviewer,
+            self.plan,
+            self.model.as_deref(),
+        )
+        .map(Figure::from)
+    }
+
+    /// What Retry of a failed First map group of `parts` parts is estimated to cost; `reviewer` when only its reviewer runs again.
     pub fn retry(&self, parts: u32, reviewer: bool) -> Figure {
         run_cost::retry(
             &self.records(),

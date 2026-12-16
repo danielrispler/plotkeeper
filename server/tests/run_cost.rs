@@ -1,7 +1,7 @@
 //! Run cost's engine (spec #1056, ticket #1059): the unit conversion, the estimate from records and the 7-day total, as
 //! tables over the module's public functions. Whether the factors are right is the trial's to say, not a test's.
 
-use studio_server::run_cost::{PlanKind, Record, actual, convert, estimate, retry, total};
+use studio_server::run_cost::{PlanKind, Record, actual, convert, estimate, retry, total, update};
 use studio_server::runner::Kind;
 
 const SONNET: Option<&str> = Some("claude-sonnet-5-5");
@@ -12,6 +12,7 @@ fn rec(kind: Kind, units: Option<u32>, cost: Option<f64>, at_ms: u64) -> Record 
     Record {
         kind,
         units,
+        update: false,
         subject: None,
         cost,
         at_ms,
@@ -42,6 +43,12 @@ fn three_drafts() -> Vec<Record> {
         draft("c", 3, &[(10, 0.50), (10, 0.50)], &[0.50, 0.50, 0.40]),
     ]
     .concat()
+}
+
+/// `records` as runs Update map submitted.
+fn updates(records: Vec<Record>) -> Vec<Record> {
+    let records = records.into_iter();
+    records.map(|r| Record { update: true, ..r }).collect()
 }
 
 #[test]
@@ -130,6 +137,18 @@ fn the_estimate_comes_from_recent_records_or_the_trials_figures() {
         (
             "first map's part is of a whole draft: every run of it over its writers' parts",
             drafts.clone(),
+            Kind::FirstMap,
+            10,
+            PlanKind::Api,
+            "$1.00–$1.40",
+        ),
+        (
+            "first map leaves Update map's presses out, parts recorded or not",
+            [
+                drafts.clone(),
+                updates(draft("u", 9, &[(1, 90.0)], &[90.0])),
+            ]
+            .concat(),
             Kind::FirstMap,
             10,
             PlanKind::Api,
@@ -384,6 +403,98 @@ fn a_map_draft_retry_costs_its_groups_share_of_a_draft() {
     for (records, model, parts, reviewer, text) in rows {
         let shown = retry(&records, parts, reviewer, PlanKind::Api, model).text();
         assert_eq!(shown, text, "{model:?}, {parts} parts, reviewer {reviewer}");
+    }
+}
+
+#[test]
+fn update_maps_estimate_comes_from_its_own_presses_from_the_first_one_on() {
+    let check_only = || updates(draft("u", 1, &[(3, 1.80)], &[]));
+    let whole = || updates(draft("v", 2, &[(2, 0.50), (3, 0.50)], &[0.70, 0.30]));
+    let old_lines = || updates(draft("w", 3, &[], &[1.82]));
+    // Twenty presses at $0.50 a part after one far off.
+    let mut twenty_one = updates(draft("far", 1, &[(1, 100.0)], &[]));
+    for at in 2..22 {
+        twenty_one.extend(updates(draft(&at.to_string(), at, &[(2, 1.0)], &[])));
+    }
+    // (name, records, backgroundRuns.model, parts, whether only a writer group's reviewer runs again, the text).
+    let rows: Vec<(&str, Vec<Record>, Option<&str>, u32, bool, Option<&str>)> = vec![
+        ("no records: no figure", vec![], SONNET, 3, false, None),
+        (
+            "First map drafts are no history",
+            three_drafts(),
+            SONNET,
+            3,
+            false,
+            None,
+        ),
+        (
+            "one check-only press",
+            check_only(),
+            SONNET,
+            2,
+            false,
+            Some("$1.20"),
+        ),
+        (
+            "every run of a press over its parts",
+            whole(),
+            SONNET,
+            10,
+            false,
+            Some("$4.00"),
+        ),
+        (
+            "two presses make a range",
+            [check_only(), whole()].concat(),
+            SONNET,
+            10,
+            false,
+            Some("$4.00–$6.00"),
+        ),
+        (
+            "a press with no parts recorded",
+            old_lines(),
+            SONNET,
+            3,
+            false,
+            None,
+        ),
+        (
+            "such a press beside a usable one",
+            [check_only(), old_lines()].concat(),
+            SONNET,
+            2,
+            false,
+            Some("$1.20"),
+        ),
+        (
+            "another model's press",
+            check_only(),
+            Some("opus"),
+            3,
+            false,
+            None,
+        ),
+        (
+            "only the last 20 presses",
+            twenty_one,
+            SONNET,
+            2,
+            false,
+            Some("$1.00"),
+        ),
+        (
+            "a reviewer alone: half",
+            check_only(),
+            SONNET,
+            2,
+            true,
+            Some("$0.60"),
+        ),
+    ];
+    for (name, records, model, parts, reviewer, text) in rows {
+        let shown = update(&records, parts, reviewer, PlanKind::Api, model);
+        assert_eq!(shown.map(|s| s.text()).as_deref(), text, "{name}");
     }
 }
 

@@ -386,7 +386,7 @@ pub struct ScopedPart {
 pub struct UpdateScope {
     /// The new and drifted parts of the shown map, in its order; none when there is nothing to update.
     pub parts: Vec<ScopedPart>,
-    /// What the run is estimated to cost for those parts (`run_cost.rs`); none when there are none.
+    /// What the run is estimated to cost for those parts (`run_cost.rs`); none with no part, or no recorded Update map press.
     pub estimate: Option<crate::run_cost::Figure>,
     /// Why the background run cannot start, or none when it can.
     pub run_unavailable: Option<&'static str>,
@@ -755,9 +755,15 @@ impl MapDrafts {
                                 GroupState::WriterFailed | GroupState::ReviewerFailed
                             )
                         })
-                        .map(|costs| {
+                        .and_then(|costs| {
                             let parts = units_of(&group.parts).unwrap_or(1);
-                            costs.retry(parts, group.state == GroupState::ReviewerFailed)
+                            let reviewer = group.state == GroupState::ReviewerFailed;
+                            if draft.update.is_some() {
+                                // The still-true check has no writer: its Retry is the group's whole cost.
+                                costs.update(parts, reviewer && group.asked.is_empty())
+                            } else {
+                                Some(costs.retry(parts, reviewer))
+                            }
                         }),
                     check: !group.asked.is_empty(),
                 })
@@ -826,7 +832,7 @@ impl MapDrafts {
         let ignored = ignored_of(&map);
         let mut requests = Vec::new();
         let mut id = None;
-        let mut request = |files: Files<'_>, prompt: String| -> Result<(), String> {
+        let mut request = |files: Files<'_>, prompt: String, units| -> Result<(), String> {
             let folder = runner.new_folder()?;
             fill(root, files, &folder, &scope.map)?;
             let id = id.get_or_insert_with(|| run_id(&folder)).clone();
@@ -836,7 +842,7 @@ impl MapDrafts {
                 folder,
                 prompt,
                 limits: Limits::of(Kind::FirstMap),
-                units: None,
+                units,
                 update: true,
                 subject: id,
             });
@@ -844,13 +850,18 @@ impl MapDrafts {
         };
         // The writers read the checkout as the free check that found the parts does, untracked files and all.
         for parts in &writers {
-            request(Files::Checkout, writer_prompt(parts, &ignored, None))?;
+            request(
+                Files::Checkout,
+                writer_prompt(parts, &ignored, None),
+                units_of(parts),
+            )?;
         }
         let items = map_review::still_true_asked(&checked);
         if !items.is_empty() {
             request(
                 Files::At(&scope.tip),
                 map_review::prompt(&items, Wording::UPDATE),
+                u32::try_from(checked.len()).ok(),
             )?;
         }
         let ids = runner
@@ -1042,7 +1053,7 @@ impl MapDrafts {
         let scope = scope_of(Path::new(&main), &main)?;
         let n = u32::try_from(scope.parts.len()).unwrap_or(u32::MAX);
         let runner = self.runner()?;
-        let estimate = (n > 0).then(|| runner.costs().estimate(Kind::FirstMap, n));
+        let estimate = (n > 0).then(|| runner.costs().update(n, false)).flatten();
         Ok(UpdateScope {
             prompt: update_prompt(&scope),
             parts: scope.parts,
@@ -2214,8 +2225,8 @@ fn run_id(folder: &Path) -> Option<String> {
     Some(dir.file_name()?.to_string_lossy().into_owned())
 }
 
-/// A group's parts as a count, none for the zone group's. Only a draft's first writer groups record it on their runs, so its
-/// records sum to its parts once, for the estimate's figure per part of a whole draft (`run_cost.rs`).
+/// A group's parts as a count, none for the zone group's. Only a draft's first runs record it, its writer groups' and Update
+/// map's still-true check, so its records sum to its parts once, for the estimate's figure per part of a whole draft (`run_cost.rs`).
 fn units_of(parts: &[String]) -> Option<u32> {
     u32::try_from(parts.len()).ok().filter(|n| *n > 0)
 }
