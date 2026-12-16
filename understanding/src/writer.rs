@@ -436,7 +436,8 @@ pub fn build_command(
                 .arg("-p")
                 .env_remove("ANTHROPIC_API_KEY")
                 .env_remove("ANTHROPIC_AUTH_TOKEN")
-                .env_remove("CLAUDE_CODE_PLUGIN_DIRS");
+                .env_remove("CLAUDE_CODE_PLUGIN_DIRS")
+                .env("FORCE_PROMPT_CACHING_5M", "1");
             request.user.clone()
         }
         WriterKind::Agy => {
