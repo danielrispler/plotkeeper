@@ -101,7 +101,7 @@ fn a_cursor_turn_on_windows_reads_with_its_prompt_file_and_project() {
     for (name, lines) in [("desktop", WINDOWS), ("CLI", WINDOWS_CLI)] {
         let studio = Studio::replayed(lines.lines());
         let session = studio.sessions()[0];
-        assert_eq!(session.cwd, ROOT, "{name}");
+        assert_eq!((&*session.cwd, &*session.project), (ROOT, ROOT), "{name}");
         assert_eq!(session.turns.len(), 1, "{name}");
         let turn = &session.turns[0];
         assert_eq!(
