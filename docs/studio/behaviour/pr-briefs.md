@@ -205,3 +205,7 @@ The brief's use is counted quietly in `stop-rules.jsonl`, with no setting and no
 - `catch-up-offered`, `catch-up-opened`, `catch-up-done`: a part catch-up was offered on a part's sheet (once per part in a window), opened, or read to its end. Opened and done are entered actions; the sheet's `Clear fog` (once "I know this") stays `know`, counted apart.
 
 The page logs these events as it did before the little-used review was retired. The server still counts offers and opens among PRs merged since tracking began.
+
+## Writer cache
+
+Turn summaries, PR briefs, part catch-ups, and their checks and retries use Claude’s 5-minute prompt cache. Their calls follow each other within about a minute, so the shorter cache window avoids the 1-hour cache write price. Background runs keep the default: one long conversation can go more than five minutes between requests, which would write the full conversation again; their cache savings and lapses are not yet measured.
