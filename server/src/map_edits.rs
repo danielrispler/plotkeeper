@@ -304,17 +304,22 @@ pub fn map_edit(project: String, edit: Edit) -> Result<Edited, String> {
 
 /// Update map's Keep of a text its reviewer supported: the set text `edit` made as [`map_edit`] makes it, and its part recorded as a
 /// still-true pass at the default-branch commit `commit` (`map_drift::pass_kept`), which an Undo or Discard of the edit takes back.
-pub fn map_edit_passed(project: String, edit: Edit, commit: &str) -> Result<Edited, String> {
-    edit_shown(&project, edit, Some(commit))
+pub fn map_edit_passed(
+    project: String,
+    edit: Edit,
+    commit: &str,
+    checked: &str,
+) -> Result<Edited, String> {
+    edit_shown(&project, edit, Some((commit, checked)))
 }
 
 /// The pass of `edit`'s part at `commit`, when there is one to record: what to keep with the edit. The edit is made, so a pass left
 /// unrecorded is logged.
-fn pass_of(main: &str, edit: &Edit, at: usize, commit: Option<&str>) -> Option<Passed> {
-    let (Edit::SetText { part, purpose, .. }, Some(commit)) = (edit, commit) else {
+fn pass_of(main: &str, edit: &Edit, at: usize, pass: Option<(&str, &str)>) -> Option<Passed> {
+    let (Edit::SetText { part, purpose, .. }, Some((commit, checked))) = (edit, pass) else {
         return None;
     };
-    match crate::map_drift::pass_kept(main, commit, part, purpose.as_deref()) {
+    match crate::map_drift::pass_kept(main, commit, checked, part, purpose.as_deref()) {
         Ok(before) => Some(Passed {
             at,
             part: part.clone(),
@@ -339,7 +344,7 @@ fn put_back(main: &str, passed: &[Passed]) {
     }
 }
 
-fn edit_shown(project: &str, edit: Edit, pass: Option<&str>) -> Result<Edited, String> {
+fn edit_shown(project: &str, edit: Edit, pass: Option<(&str, &str)>) -> Result<Edited, String> {
     let (main, read) = shown(project)?;
     let root = Path::new(&main);
     let file = edits_file(&main).ok_or("no home folder")?;

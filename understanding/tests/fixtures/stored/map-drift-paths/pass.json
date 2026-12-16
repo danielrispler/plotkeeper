@@ -1,0 +1,8 @@
+{
+  "parts": {
+    "b": {
+      "passed": "e69833de1e7710d08c67c114c22e20af8f3b5114",
+      "paths": { "paths": ["b/", "c/"], "excluded": ["README.md"] }
+    }
+  }
+}

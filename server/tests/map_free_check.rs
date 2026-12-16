@@ -198,7 +198,7 @@ impl Bench {
             .collect();
         assert!(!items.is_empty(), "the check asked about nothing");
         let passed = map_review::still_true_passes(&asked, &json!({ "items": items }).to_string());
-        map_drift::record_passes(&project, &tip, &passed).unwrap();
+        map_drift::record_passes(&project, &tip, &shown, &passed).unwrap();
     }
 
     /// The Map view's open or focus: the free check runs when the checkout's `HEAD` moved since the last one; whether it ran.
@@ -350,7 +350,92 @@ fn a_part_is_drifted_when_its_files_changed_after_its_text_was_written_or_checke
     };
     // A case: its name, what happens after the map's commit, and the drifted parts.
     type Case<'a> = (&'a str, &'a dyn Fn(&Bench), &'a [&'a str]);
-    let cases: [Case; 17] = [
+    let moved = MAP.replace(r#""b/""#, r#""b/", "a/x.ts""#);
+    let cases: [Case; 24] = [
+        (
+            "a more specific path moves a file to another part",
+            &|b| {
+                b.commit("system-map.json", &moved);
+            },
+            &["a", "b"],
+        ),
+        (
+            "a reworded path owns the same tip files",
+            &|b| {
+                b.commit("system-map.json", &MAP.replace(r#""a/""#, r#""a/x.ts""#));
+            },
+            &[],
+        ),
+        (
+            "an older pass uses the map at its commit",
+            &|b| {
+                b.commit("system-map.json", &moved);
+                legacy_marks(b, &git(&b.main, &["rev-parse", "HEAD"]));
+            },
+            &["b"],
+        ),
+        (
+            "a text rewrite supersedes a pass from before the move",
+            &|b| {
+                map_drift::record_passes(
+                    &b.project(),
+                    &git(&b.main, &["rev-parse", "HEAD"]),
+                    MAP,
+                    &["a".into()],
+                )
+                .unwrap();
+                b.commit("system-map.json", &moved);
+                b.commit(
+                    "system-map.json",
+                    &moved.replace("A does its job.", "New A."),
+                );
+            },
+            &["b"],
+        ),
+        (
+            "Update map checks both parts of a path-only move",
+            &|b| {
+                b.commit("system-map.json", &moved);
+                let scope = b.call("map_update_scope", json!({})).unwrap();
+                assert_eq!(
+                    scope["parts"],
+                    json!([{"id":"a","new":false,"files":0},{"id":"b","new":false,"files":2}])
+                );
+                b.still_true("supported");
+            },
+            &[],
+        ),
+        (
+            "a pass on pending paths stays clear when they land",
+            &|b| {
+                b.commit("c/z.ts", "export const z = 1;\n");
+                reshaped(b);
+                let shown = b.state()["source"].as_str().unwrap().to_string();
+                b.still_true("supported");
+                assert_eq!(b.drifted(), Vec::<String>::new(), "pending paths passed");
+                let tip = git(&b.main, &["rev-parse", "HEAD"]);
+                b.commit("system-map.json", &shown);
+                assert_eq!(b.drifted(), Vec::<String>::new(), "checked paths landed");
+                // Load a frozen pass, binding its commit to this temporary repository.
+                let mut saved: Value = serde_json::from_str(include_str!(
+                    "../../understanding/tests/fixtures/stored/map-drift-paths/pass.json"
+                ))
+                .unwrap();
+                saved["parts"]["b"]["passed"] = tip.into();
+                fs::write(marks_file(b), saved.to_string()).unwrap();
+            },
+            &[],
+        ),
+        (
+            "a new part starts at the commit that introduced its text",
+            &|b| {
+                b.commit(
+                    "system-map.json",
+                    &moved.replace(r#""id": "b""#, r#""id": "new""#),
+                );
+            },
+            &["a"],
+        ),
         ("an untouched map", &|_| {}, &[]),
         (
             "a file changed after the text's commit",
@@ -492,16 +577,20 @@ fn a_part_is_drifted_when_its_files_changed_after_its_text_was_written_or_checke
     }
 }
 
-/// Seeds a pre-flags drift file with the last passing commit.
-fn legacy_marks(bench: &Bench, tip: &str) -> PathBuf {
+fn marks_file(bench: &Bench) -> PathBuf {
     let name: String = studio_workbench::main_checkout(&bench.main)
         .unwrap()
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
         .collect();
-    let file = studio_hook::data_dir(&std::env::home_dir().unwrap())
+    studio_hook::data_dir(&std::env::home_dir().unwrap())
         .join("map-drift")
-        .join(format!("{name}.json"));
+        .join(format!("{name}.json"))
+}
+
+/// Seeds a pre-flags drift file with the last passing commit.
+fn legacy_marks(bench: &Bench, tip: &str) -> PathBuf {
+    let file = marks_file(bench);
     fs::create_dir_all(file.parent().unwrap()).unwrap();
     fs::write(
         &file,
@@ -613,7 +702,7 @@ fn an_item_flag_follows_the_text_shown_even_after_a_part_pass() {
         ("remove item", false, false),
     ] {
         match step {
-            "part pass" => map_drift::record_passes(&project, &tip, &["a".into()]).unwrap(),
+            "part pass" => map_drift::record_passes(&project, &tip, MAP, &["a".into()]).unwrap(),
             "flag" | "again" => map_drift::keep_flag(
                 &project,
                 item,
@@ -647,7 +736,8 @@ fn an_item_flag_follows_the_text_shown_even_after_a_part_pass() {
                     json!({"kind":"set-text","part":"a","purpose":"A does something else. "}),
                 )
                 .unwrap();
-                studio_server::map_edits::map_edit_passed(project.clone(), edit, &tip).unwrap();
+                studio_server::map_edits::map_edit_passed(project.clone(), edit, &tip, MAP)
+                    .unwrap();
             }
             "undo edit" | "undo kept text" => {
                 bench.call("map_edits_undo", json!({})).unwrap();

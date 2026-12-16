@@ -1,7 +1,7 @@
 //! Drifted parts (spec #1092, "The free check and the chip" and Q27; ticket #1104): the parts of the shown map whose text may no
 //! longer hold. Nothing here runs a model.
 //!
-//! - **A part is drifted** when a file it owns on the shown map changed after its baseline, or a light edit made or reshaped it
+//! - **A part is drifted** when a file it owns on the shown map changed after its baseline, its paths gained or lost files, or a light edit made or reshaped it
 //!   (`map_edits::map_edit` reports which), or while an item on it has an open flag.
 //! - **The baseline** is the later of the last first-parent commit of the default branch that changed the part's text (its name,
 //!   caption, purpose and held items) in `system-map.json`, and the default-branch commit of the last recorded still-true pass of
@@ -29,6 +29,10 @@ pub struct Cache {
     texts: BTreeMap<String, String>,
     /// The files changed from each baseline to the tip, without the map's own file; none when git did not answer.
     changed: HashMap<String, Option<Vec<String>>>,
+    maps: HashMap<String, Option<system_map::Map>>,
+    tree: Vec<String>,
+    owned: HashMap<system_map::PartPaths, BTreeSet<String>>,
+    pass_is_later: HashMap<(String, String), bool>,
 }
 
 /// A project's drift marks as plotkeeper keeps them. A reader ignores a field it does not know.
@@ -90,6 +94,9 @@ pub(crate) struct Marks {
     /// The default-branch commit its last still-true pass read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     passed: Option<String>,
+    /// The checked map's ownership rules, including pending edits. Older passes use their commit's map.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    paths: Option<system_map::PartPaths>,
     /// A light edit made or reshaped it since that pass.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     edited: bool,
@@ -321,16 +328,23 @@ pub(crate) fn open_flags(project: &str, shown: &str) -> Vec<DriftFlag> {
 
 /// Records a still-true pass of each of `parts` (`map_review::still_true_passes`) at the default-branch commit `commit` the check
 /// read, for the project that holds the folder `project`; it clears an edit's mark.
-pub fn record_passes(project: &str, commit: &str, parts: &[String]) -> Result<(), String> {
+pub fn record_passes(
+    project: &str,
+    commit: &str,
+    checked: &str,
+    parts: &[String],
+) -> Result<(), String> {
     if parts.is_empty() {
         return Ok(());
     }
+    let map = system_map::parse_lenient(checked)?;
     update(project, |stored| {
         for part in parts {
             stored.parts.insert(
                 part.clone(),
                 Marks {
                     passed: Some(commit.to_string()),
+                    paths: map.part_paths(part),
                     edited: false,
                 },
             );
@@ -343,13 +357,16 @@ pub fn record_passes(project: &str, commit: &str, parts: &[String]) -> Result<()
 pub(crate) fn pass_kept(
     project: &str,
     commit: &str,
+    checked: &str,
     part: &str,
     purpose: Option<&str>,
 ) -> Result<Option<Marks>, String> {
+    let map = system_map::parse_lenient(checked)?;
     let mut before = None;
     update(project, |stored| {
         let marks = Marks {
             passed: Some(commit.to_string()),
+            paths: map.part_paths(part),
             edited: false,
         };
         if let Some(text) = purpose {
@@ -418,7 +435,7 @@ pub(crate) fn unmark_edited(project: &str, parts: &[String]) -> Result<(), Strin
 }
 
 /// The drifted parts of the map `shown` of the project that holds the folder `main`, read in `repo`, in the map's order, each with the
-/// files it owns that changed after its baseline (none for a part an edit alone drifted); `cache` keeps what was read of the default
+/// files changed, gained or lost since its baseline (none for a part an edit alone drifted); `cache` keeps what was read of the default
 /// branch until its tip moves.
 pub fn drifted(
     repo: &Path,
@@ -453,51 +470,92 @@ pub(crate) fn drifted_with_flags(
     {
         *cache = Cache {
             tip: tip.clone(),
-            texts: text_commits(repo, tip),
-            changed: HashMap::new(),
+            tree: crate::map::git(
+                repo,
+                &["ls-tree", "-r", "--full-tree", "--name-only", "-z", tip],
+            )
+            .unwrap_or_default()
+            .split_terminator('\0')
+            .map(String::from)
+            .collect(),
+            ..Cache::default()
         };
+        cache.texts = text_commits(repo, tip, &marks, &mut cache.maps);
     }
-    // The files each baseline's change gives each part, read once per baseline.
     let mut owned: HashMap<String, Vec<system_map::PartFiles>> = HashMap::new();
     let mut found = Vec::new();
     for id in ids {
         let mark = marks.parts.get(id);
-        let baselines = tip.as_ref().map_or_else(Vec::new, |_| {
-            [cache.texts.get(id), mark.and_then(|m| m.passed.as_ref())]
-                .into_iter()
-                .flatten()
-                .cloned()
-                .collect()
-        });
-        // Changed after each baseline, so after the later of them.
-        let mut files: Option<BTreeSet<String>> = None;
-        for base in baselines {
-            let Some(changed) = changed_since(repo, cache, &base) else {
-                continue;
-            };
-            let by_part = owned
-                .entry(base)
-                .or_insert_with(|| system_map::touched_for_map(&map, &changed).parts);
-            let mine: BTreeSet<String> = (by_part.iter().find(|p| p.id == id))
-                .map(|p| p.files.iter().cloned().collect())
-                .unwrap_or_default();
-            files = Some(match files {
-                Some(before) => before.intersection(&mine).cloned().collect(),
-                None => mine,
+        let mut files = BTreeSet::new();
+        if let Some(base) = tip.as_ref().and_then(|_| cache.baseline(repo, id, mark)) {
+            let by_part = owned.entry(base.clone()).or_insert_with(|| {
+                let changed = changed_since(repo, cache, &base).unwrap_or_default();
+                system_map::touched_for_map(&map, &changed).parts
             });
+            if let Some(part) = by_part.iter().find(|p| p.id == id) {
+                files.extend(part.files.iter().cloned());
+            }
+            let checked = mark
+                .filter(|m| m.passed.as_ref() == Some(&base))
+                .and_then(|m| m.paths.clone());
+            let previous = checked.or_else(|| {
+                cache
+                    .maps
+                    .entry(base.clone())
+                    .or_insert_with(|| {
+                        crate::ratify::map_at(repo, &base)
+                            .text()
+                            .and_then(|s| system_map::parse_lenient(s).ok())
+                    })
+                    .as_ref()
+                    .and_then(|m| m.part_paths(id))
+            });
+            if let (Some(previous), Some(now)) = (previous, map.part_paths(id))
+                && now != previous
+            {
+                for rules in [&previous, &now] {
+                    cache
+                        .owned
+                        .entry(rules.clone())
+                        .or_insert_with(|| rules.owned(&cache.tree));
+                }
+                files.extend(
+                    cache.owned[&previous]
+                        .symmetric_difference(&cache.owned[&now])
+                        .cloned(),
+                );
+            }
         }
-        let files: Vec<String> = files.unwrap_or_default().into_iter().collect();
         if !files.is_empty()
             || mark.is_some_and(|m| m.edited)
             || flags.iter().any(|flag| flag.part == id)
         {
             found.push(system_map::PartFiles {
                 id: id.to_string(),
-                files,
+                files: files.into_iter().collect(),
             });
         }
     }
     found
+}
+
+impl Cache {
+    fn baseline(&mut self, repo: &Path, id: &str, mark: Option<&Marks>) -> Option<String> {
+        let text = self.texts.get(id);
+        let pass = mark.and_then(|m| m.passed.as_ref());
+        match (text, pass) {
+            (Some(text), Some(pass)) if text != pass => {
+                let later = self
+                    .pass_is_later
+                    .entry((text.clone(), pass.clone()))
+                    .or_insert_with(|| {
+                        crate::map::git(repo, &["merge-base", "--is-ancestor", text, pass]).is_ok()
+                    });
+                Some(if *later { pass } else { text }.clone())
+            }
+            _ => pass.or(text).cloned(),
+        }
+    }
 }
 
 /// The files changed from `base` to `cache`'s tip, but the map's own file, whose text is what drifts; none when git does not answer.
@@ -537,14 +595,22 @@ fn text_of(map: &Value, id: &str) -> Option<Value> {
 /// Each part of the map at `tip` with the last first-parent commit up to `tip` that changed its text ([`text_of`]): walking back the
 /// commits that changed the map file, the first whose parent's map holds other text for the part, or none of it. A parent whose map
 /// git cannot read is passed over; empty when `tip` has no map that reads.
-fn text_commits(repo: &Path, tip: &str) -> BTreeMap<String, String> {
+fn text_commits(
+    repo: &Path,
+    tip: &str,
+    marks: &Stored,
+    maps: &mut HashMap<String, Option<system_map::Map>>,
+) -> BTreeMap<String, String> {
+    use crate::ratify::MapRead;
     let mut found = BTreeMap::new();
-    let Some(now) = crate::ratify::map_at(repo, tip)
-        .text()
-        .and_then(|text| system_map::convert_value(text).ok())
-    else {
+    let mut current = crate::ratify::map_at(repo, tip);
+    let Some(source) = current.text() else {
         return found;
     };
+    let Ok(now) = system_map::convert_value(source) else {
+        return found;
+    };
+    maps.insert(tip.to_string(), system_map::parse_lenient(source).ok());
     let mut open: BTreeMap<String, Value> = (now["parts"].as_array().into_iter().flatten())
         .filter_map(|part| {
             let id = part["id"].as_str()?;
@@ -563,25 +629,41 @@ fn text_commits(repo: &Path, tip: &str) -> BTreeMap<String, String> {
     ) else {
         return found;
     };
-    for commit in log.lines() {
+    // Consecutive entries are the same maps we would read at a commit and its
+    // first parent. Keep the younger map when this commit is a text baseline.
+    let legacy: BTreeSet<_> = marks
+        .parts
+        .values()
+        .filter(|mark| mark.paths.is_none())
+        .filter_map(|mark| mark.passed.as_deref())
+        .collect();
+    let mut keep = |commit: &str, at: &MapRead| {
+        maps.entry(commit.to_string()).or_insert_with(|| {
+            at.text()
+                .and_then(|source| system_map::parse_lenient(source).ok())
+        });
+    };
+    let mut commits = log.lines().peekable();
+    while let Some(commit) = commits.next() {
+        if legacy.contains(commit) {
+            keep(commit, &current);
+        }
         if open.is_empty() {
             break;
         }
-        let parent = format!("{commit}^");
-        let before = match crate::ratify::map_at(repo, &parent) {
-            crate::ratify::MapRead::Read(text) => match system_map::convert_value(&text) {
+        let previous = commits.peek().map_or(MapRead::Absent, |parent| {
+            crate::ratify::map_at(repo, parent)
+        });
+        let at = std::mem::replace(&mut current, previous);
+        let before = match &current {
+            MapRead::Read(source) => match system_map::convert_value(source) {
                 Ok(map) => map,
                 Err(_) => continue,
             },
-            crate::ratify::MapRead::Absent => Value::Null,
-            // The first commit has no parent, so its map is where every part still open came in.
-            crate::ratify::MapRead::Unanswered
-                if crate::map::git(repo, &["rev-parse", "--verify", "-q", &parent]).is_err() =>
-            {
-                Value::Null
-            }
-            crate::ratify::MapRead::Unanswered => continue,
+            MapRead::Absent => Value::Null,
+            MapRead::Unanswered => continue,
         };
+        let count = open.len();
         open.retain(|id, text| {
             let same = text_of(&before, id).as_ref() == Some(text);
             if !same {
@@ -589,6 +671,9 @@ fn text_commits(repo: &Path, tip: &str) -> BTreeMap<String, String> {
             }
             same
         });
+        if open.len() < count {
+            keep(commit, &at);
+        }
     }
     found
 }
