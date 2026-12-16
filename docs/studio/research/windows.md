@@ -511,11 +511,23 @@ The spike ran once on 2026-11-28: [run 46141976334](https://github.com/danielris
 Eight runs in the Windows 11 arm64 VM (build 26300), [#1154's verdict](https://github.com/danielrispler/plotkeeper/issues/1154#issuecomment-7766550171): the desktop app (3.34.23, then 3.35.4) and the CLI (`agent` 2.0.21), each from PowerShell and Git Bash, with a working hook and a missing one. Cursor now calls itself Grok Build. **Verified** by the runs' output and payloads unless a line says otherwise.
 
 - **Nothing was blocked.** The prompt and the edit went through in all eight, so Cursor goes ahead on Windows. That Cursor tried the missing hook is an **inference**, high: the same `hooks.json` shape ran in the working runs.
-- **The shell is Windows PowerShell 5.1**, for the desktop app and the CLI, also from Git Bash. `& "<path>" --agent cursor` is the form tried. A Hebrew prompt arrived whole, with no byte-order mark. The working hook was a PowerShell script; an `.exe` reading a payload from Cursor is **unverified**.
+- **The shell is Windows PowerShell 5.1**, for the desktop app and the CLI, also from Git Bash. `& "<path>" --agent cursor` is the form tried. A Hebrew prompt arrived whole, with no byte-order mark. The working hook was a PowerShell script; Gate C, below, ran the real one.
 - **Paths.** The desktop app's `workspace_roots` is `/C:/Users/…`, a form `core/src/paths.rs` does not know; the CLI's is `C:\Users\…`. Tool paths are `C:\Users\…` in both. No payload has a `cwd`.
 - **The CLI ignores `~/.cursor/hooks.json` by default**, so its sessions are not recorded. It ran the hooks only with `[features] cursor_hook_entries = true` in `~\.grok\config.toml`.
 - **The CLI does not start with Smart App Control on:** Windows blocked its own unsigned `tree-sitter.node`. Its runs had Smart App Control off; the desktop runs had it on.
-- Whether a console window flashes, or Cursor shows an error for a missing hook, was not checked.
+- Whether Cursor shows an error for a missing hook was not checked.
+
+### Gate C in the VM (2026-12-16)
+
+The arm64 npm packages of PR #1176, installed with `npm i -g` in the same VM, with no VC++ runtime ([#1163](https://github.com/danielrispler/plotkeeper/issues/1163)). **Verified** by the runs' output unless a line says otherwise.
+
+- **With Smart App Control on, the gate fails:** Windows blocked `plotkeeper.exe` and `plotkeeper-answer.exe` ("Code signing" above). Everything below, except the page visibility, ran with it off.
+- **Install, uninstall and Ctrl+C pass.** All three programs start, the hook check reports no block, and Ctrl+C in a console stops plotkeeper through the launcher and removes its running file.
+- **Codex passes** (0.177.4, one session on 0.178.0), trusted through `/hooks`: turns, files and project show. As the writer it passes Test, wrote a Headline, and made no file when a diff told it to.
+- **One Codex turn lost its `Stop`:** the first after Codex set up its sandbox, as Codex restarted its background processes. `SessionEnd` ended the turn, and its file was listed. A terminal window appeared at that moment. Neither happened in the next two turns; the cause is **unverified**.
+- **Cursor passes on the real hook**, desktop and CLI, each from PowerShell and Git Bash: the session, its file and the whole Hebrew prompt are recorded, and no window appeared. The CLI had `cursor_hook_entries` on.
+- **Cursor with the hook program missing:** the CLI from PowerShell went through. The other three runs reached Cursor's usage limit and show nothing; the same command form with a missing program blocked none of the four in the trial above.
+- **`document.visibilityState`** in Chrome and Edge: `visible` uncovered and partly covered, `hidden` fully covered.
 
 ## Claude Code's exec form and older versions
 
@@ -574,10 +586,10 @@ Three ways for the spec:
 ## Still open
 
 - From the spike: when Codex's shell is `cmd.exe` rather than PowerShell (round 2 and Phase 2's proofs settled the rest).
-- Needs a real Windows machine: Qwen extensions, agy and Cline; console windows under GUI hosts; Ctrl+C in a Windows console; the ACL of a real user's profile.
+- Needs a real Windows machine: Qwen extensions, agy and Cline; the ACL of a real user's profile; plotkeeper's packages on x64 outside CI.
 - No Microsoft page states `%LOCALAPPDATA%`'s default ACL, or whether SmartScreen checks a file with no mark started from a terminal.
 - Whether Claude Code runs inside srt-win (`srt claude …`), and whether `codex exec` refuses or silently downgrades when an `elevated` setup was configured but never run.
 - Whether the Credential Manager keeps a generic credential from other processes of the same user (expected not).
-- The price and eligibility of Artifact Signing for an individual.
+- The price of Artifact Signing. For Public Trust, "Individual developers must be located in the United States or Canada" ([quickstart](https://learn.microsoft.com/en-us/azure/artifact-signing/quickstart), **verified**).
 - `aarch64-pc-windows-msvc` was not checked on main (the spike's arm64 legs build the probe only).
 - The 2026 Stack Overflow results' operating-system data.
