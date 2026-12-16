@@ -2183,7 +2183,8 @@ body.timeline-on .map-legend { display: none; }
 .map-update-before { text-decoration: line-through; color: var(--faint); }
 .map-update-after { color: var(--fg); }
 .map-update-why { margin: 0; }
-.sheet-drifted { margin: 0; font-size: var(--size-small); color: var(--muted); text-wrap: pretty; }
+.sheet-drifted, .map-drift-flags { margin: 0; font-size: var(--size-small); color: var(--muted); text-wrap: pretty; overflow-wrap: anywhere; }
+.map-drift-flags { padding: 0; list-style: none; display: grid; gap: var(--sp-1); }
 
 /* Quiet surroundings (#1167): a control's paint recedes until it is pointed at, focused or on; its layout and focus ring stay. Each rule
    weighs one class, as the base button and its variants at rest do, so a component's own state (picked, right, failed, needs you), which

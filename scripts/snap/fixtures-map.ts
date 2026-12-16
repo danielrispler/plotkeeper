@@ -3737,6 +3737,39 @@ const updateProposals: MapRewrite[] = [
   { part: "hook", new: false, text: updateText({ caption: "Records every agent event" }), before: updateText({ caption: "Records every agent event" }), why: null, summary: null },
 ];
 const updateDone: MapDraft["groups"] = [{ parts: ["hook", "core"], zones: [], state: "done", why: null, redraft: false, undone: false }];
+const lawFlag = { part: "core", item: "law:core-order/text", name: "core-order", summary: "Events can now arrive out of order.", changed: false };
+
+/** An open law flag and an edited purpose show under the purpose while Details is closed (#1187). */
+export const mapSheetDrifted = (): Fixture => {
+  const file = JSON.parse(mapFile);
+  file.parts.find((part: { id: string }) => part.id === "core").purpose = "Turns events into session state and keeps their order.";
+  return mapBaseOf(`
+    document.querySelector("#map .plate[data-id=core] > .plate-open").click();
+    await wait(300);
+    const driftedSheet = document.getElementById("map-sheet");
+    const note = driftedSheet.querySelector(".sheet-purpose + .sheet-drifted");
+    if (!note?.checkVisibility() || driftedSheet.querySelector(".sheet-details")?.getAttribute("aria-expanded") !== "false") log("snap:fail the note is missing with Details closed");
+    const flags = [...driftedSheet.querySelectorAll(".map-drift-flags li")].filter((li) => li.checkVisibility()).map((li) => li.textContent);
+    if (JSON.stringify(flags) !== JSON.stringify(["core-order · Events can now arrive out of order.", "Core purpose · It also tracks workers. · changed, not checked yet"])) log("snap:fail the sheet flags say " + JSON.stringify(flags));
+    checkColours("with the drifted sheet");
+    log("base ok");`, {
+    map_state: mapState({ source: JSON.stringify(file), drifted: ["core"], drift_flags: [lawFlag,
+      { part: "core", item: "part:core/purpose", name: "Core purpose", summary: "It also tracks workers.", changed: true }] }),
+  });
+};
+
+/** A completed check with only a law flag has no rewrite and lists why the law is still flagged (#1187). */
+export const mapUpdateLawFlag = (): Fixture =>
+  mapBaseOf(`
+    const upd = document.getElementById("map-update");
+    const flags = [...upd.querySelectorAll(".map-drift-flags li")].filter((li) => li.checkVisibility()).map((li) => li.textContent);
+    if (JSON.stringify(flags) !== JSON.stringify(["core-order · Events can now arrive out of order."])) log("snap:fail the panel flags say " + JSON.stringify(flags));
+    if (upd.textContent.includes("Everything checked is still true") || upd.querySelector(".map-update-rewrite")) log("snap:fail the law-only run shows an all-clear or a rewrite");
+    checkColours("with the law flag");
+    log("base ok");`, {
+    map_state: mapState({ drifted: ["core"], drift_flags: [lawFlag] }),
+    map_draft: { ...updateRun([{ ...updateDone[0], parts: ["core"], check: true }], []), ready: true, drift_flags: [lawFlag] },
+  });
 /**
  * The drifted chip and Update map's estimate (#1092, stories 49-50, 53; ticket #1106): "2 parts drifted · Update map" in the head, a note on a
  * drifted part's card, and a press that opens the estimate (the parts, a time, "Uses your Claude Code plan") and starts nothing; only Start
@@ -3752,9 +3785,8 @@ export const mapUpdateEstimate = (): Fixture =>
     document.querySelector("#map .plate[data-id=core] > .plate-open").click();
     await wait(300);
     const drifted = document.querySelector("#map-sheet .sheet-drifted");
-    if (!drifted || drifted.checkVisibility()) log("snap:fail the drifted note is not under Details");
-    document.querySelector("#map-sheet .sheet-details").click();
-    if (!drifted?.checkVisibility()) log("snap:fail Details did not reveal the drifted note");
+    if (!drifted?.checkVisibility() || document.querySelector("#map-sheet .sheet-details")?.getAttribute("aria-expanded") !== "false") log("snap:fail the drifted note is missing with Details closed");
+    if (document.querySelector("#map-sheet .map-drift-flags")) log("snap:fail the sheet has a flag list with no flags");
     answer("map_update_scope", ${JSON.stringify(updateScope)});
     chip().click();
     await wait(300);
