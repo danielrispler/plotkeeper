@@ -216,6 +216,7 @@ fn first_map(runner: &Runner) -> runner::Request {
         prompt: "draft".into(),
         limits: runner::Limits::of(runner::Kind::FirstMap),
         units: None,
+        update: false,
         subject: None,
     }
 }

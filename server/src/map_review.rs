@@ -1141,6 +1141,7 @@ impl MapReviews {
                 prompt: prompt(missing, Wording::REVIEW),
                 limits: Limits::of(Kind::MapReview),
                 units: None,
+                update: false,
                 subject: Some(subject(pr, head)),
             })
             .map_err(|refusal| refusal.line)

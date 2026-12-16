@@ -543,6 +543,7 @@ impl LawRuns {
             prompt,
             limits: Limits::of(Kind::BackLaw),
             units: None,
+            update: false,
             subject: Some(law),
         };
         Ok(match self.runner.submit(request) {
