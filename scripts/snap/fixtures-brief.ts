@@ -1011,6 +1011,27 @@ export const mapCatchUpCard = (): Fixture => {
     snapDone: "catch-up card ok",
   };
 };
+/** The Decide card before a catch-up is written (#1184). */
+export const mapCatchUpUnwritten = (): Fixture => ({
+  ...mapOpened(`
+      document.querySelector("#map .plate[data-id=understanding]").click();
+      await wait(300);
+      const card = document.querySelector(".sheet .catch-up-card");
+      if (!card) return log("snap:fail no catch-up card");
+      const said = (selector) => card.querySelector(selector)?.textContent;
+      if (said(".catch-up-eyebrow") !== "1 change since you caught up") log("snap:fail the count: " + said(".catch-up-eyebrow"));
+      if (said(".sheet-catch-up") !== "Catch up") log("snap:fail no Catch up button");
+      if (said(".sheet-catch-up-note") !== "takes about 30 s") log("snap:fail no time estimate");
+      if (card.querySelector(".catch-up-title, .catch-up-law, .catch-up-older")) log("snap:fail a stored story is shown");
+      log("unwritten catch-up ok");`, {
+    map_state: mapState({
+      fog: { understanding: "thick" },
+      user: { ...mapState().user, fog: { first: null, processed: null, reads: {}, parts: { understanding: [{ commit: "c".repeat(40), strength: "thick", pr: null, why: ["paths"] }] } } },
+      catch_ups: { understanding: { kind: "catch-up", ready: false, writing: false, failed: false } },
+    }),
+  }),
+  snapDone: "unwritten catch-up ok",
+});
 /** A part catch-up over a long fog list (#396): its first step says it summarises the main shifts, with the full fog list behind it. */
 export const mapCatchUpSummarising = (): Fixture => ({
   ...mapOpened(`

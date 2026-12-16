@@ -20,7 +20,9 @@ export function fogActions(fog: Fog | undefined, offer: CatchUpOffer | undefined
       : {
           label: offer.outline ? `Catch up · ${counted(offer.outline.steps.length, "step", "steps")}` : "Catch up",
           title: "One story of everything that landed here since you last caught up; reading it to the end clears this part's fog",
-          note: offer.writing ? stageLabel(offer.stage) : offer.failed ? "The last write failed; press to try again" : null,
+          note: offer.writing ? stageLabel(offer.stage)
+            : offer.failed ? "The last write failed; press to try again"
+            : !offer.ready && !offer.older ? "takes about 30 s" : null,
           disabled: false,
           open: { kind: "catch-up" },
         };

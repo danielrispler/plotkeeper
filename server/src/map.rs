@@ -677,20 +677,16 @@ fn fetch_later(
 }
 
 /// After the Map view's fetch of `project`, done or skipped: its fog is walked, and its first walk starts it clear at the fetched
-/// tip. A fetch that `moved` the default branch starts the part catch-ups the new commits fogged and draws the map again.
+/// tip. A fetch that `moved` the default branch draws the map again.
 fn landed(app: &crate::App, project: &str, moved: bool) {
     let repo = Path::new(project);
     let Ok(file) = state_file() else { return };
     if let Err(why) = crate::fog::refresh(repo, &file, project, true) {
         log::warn!("map: fog of {project} failed: {why}");
     }
-    if !moved {
-        return;
+    if moved {
+        app.events.emit("map-landed", project.into());
     }
-    if let Some(source) = read_checked(repo, pending_file).measured() {
-        crate::part_catch_ups::shown(app, project, &read_user(&file, project), source);
-    }
-    app.events.emit("map-landed", project.into());
 }
 
 /// The commit `repo`'s default branch is at, as last fetched.
@@ -790,10 +786,6 @@ pub fn map_state(project: String, fetch: bool, app: &Arc<crate::App>) -> Result<
     // The record of runs and the plan, read once for every cost figure the state carries.
     let costs = app.runner.costs();
     state.runs = app.runner.runs_with(&project, &costs);
-    // A shown map starts the part catch-ups of up to eight fogged Core parts (#396, #450).
-    if fetch && let Some(source) = &measured {
-        crate::part_catch_ups::shown(app, &project, &state.user, source);
-    }
     state.catch_ups = crate::part_catch_ups::offers(app, &project, &state.user, &state.fog);
     state.pre_flight = crate::pre_flight::current(&project);
     state.micro_worlds = app.worlds.state(&project, state.commit.as_deref(), &costs);

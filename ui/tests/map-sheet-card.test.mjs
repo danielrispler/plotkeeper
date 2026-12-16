@@ -174,24 +174,27 @@ test("a part fogged by one PR whose brief lights it opens that chapter from the 
   assert.equal(classed(card, "catch-up-title").length + classed(card, "catch-up-law").length, 0);
 });
 
-test("Clear fog says what it does on hover, and the card has no explanation line, with explanations on or off, whatever its buttons", () => {
-  /** @type {[string, any][]} */
+test("the unwritten catch-up card gives the time estimate and the Clear fog hint works with explanations on or off", () => {
+  /** @type {[string, any, string?][]} */
   const offers = [
     ["ready", ready],
-    ["not written yet", { kind: "catch-up", ready: false, writing: false, failed: false }],
+    ["not written yet", { kind: "catch-up", ready: false, writing: false, failed: false }, "takes about 30 s"],
+    ["writing", { kind: "catch-up", ready: false, writing: true, failed: false }, "Writing…"],
+    ["failed", { kind: "catch-up", ready: false, writing: false, failed: true }, "The last write failed; press to try again"],
+    ["older stored", { kind: "catch-up", ready: false, writing: false, failed: false, older: { outline, fog: ["c1"] } }],
     ["a chapter", { kind: "chapter", pr: 612, chapter: 1 }],
     ["none", null],
   ];
   for (const on of [true, false]) {
     explanations(on);
-    for (const [name, offer] of offers) {
+    for (const [name, offer, note] of offers) {
       const { card } = cardOf(view({ offer }));
+      assert.deepEqual(classed(card, "sheet-catch-up-note").map((line) => line.text), note ? [note] : [], name);
       const clear = classed(card, "sheet-know")[0];
       assert.equal(clear.text, "Clear fog", name);
       assert.equal(hintOf(clear)?.textContent, "Clears this part's fog without reading what changed", name);
       assert.equal(classed(card, "explain").length, 0, `${name}: no explanation line in the card`);
-      // Nothing in the card points at a line besides its own hint: its labels speak for themselves.
-      assert.deepEqual(all(card).filter(explainedBy).map((each) => each.text), [], name);
+      assert.deepEqual(all(card).filter(explainedBy).map((each) => each.text), offer?.older ? ["Read the one you have"] : [], name);
       assert.ok(!card.textContent.includes("just clears it"), name);
     }
   }
