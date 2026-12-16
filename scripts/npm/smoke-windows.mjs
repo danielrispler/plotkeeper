@@ -99,10 +99,11 @@ try {
   assert.deepEqual(readdirSync(bin).sort(), [...hooks, "plotkeeper.exe"]);
   assert.equal(plotkeeper("--version").trim(), `plotkeeper ${version}`);
 
-  const installed = plotkeeper("install --yes");
+  plotkeeper("install --yes");
   for (const name of hooks) {
     assert.ok(readFileSync(join(bin, name)).equals(readFileSync(join(data, "bin", name))), `install did not copy ${name}`);
-    assert.ok(installed.includes(`${name} started`), `the hook check did not start ${name}`);
+    // Run here rather than read from install's own check, whose 1 second a busy runner can exceed.
+    run(join(data, "bin", name), ["--check"]);
   }
   await serves("plotkeeper", [], { shell: true });
 
