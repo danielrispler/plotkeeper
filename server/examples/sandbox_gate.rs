@@ -875,6 +875,7 @@ fn main() -> Result<(), String> {
                     prompt: p.prompt.clone(),
                     limits: Limits::of(p.kind),
                     units: None,
+                    update: false,
                     subject: None,
                 })
                 .map_err(|r| format!("{}: refused: {}", p.name, r.line))?;

@@ -9,7 +9,7 @@
 import { confirmed, failure, hint, invoke, isUnavailable, availability, messageOf, patch, pressable, text } from "./dom.js";
 import { copyButton } from "./copy-button.js";
 import { barOf, forgetBar, meterOf, paintMeter } from "./map-draft.js";
-import { counted, parseMap } from "./map-model.js";
+import { counted, flagLine, parseMap } from "./map-model.js";
 import { progressRun, stepsRun } from "./map-progress.js";
 import { estimateLine } from "./run-cost.js";
 import type { MapDraft, MapPartText, MapRewrite, MapState, MapUpdateScope } from "./types.js";
@@ -422,8 +422,10 @@ function runNodes(state: MapState, now: Update, run: MapDraft): HTMLElement[] {
   const meter = meterOf(bar);
   meter.querySelector(".map-drafting-bar")?.setAttribute("aria-label", "Update map progress");
   const proposals = run.proposals ?? [];
+  const flags = run.drift_flags ?? [];
   const running = stepsRun(run.groups);
-  const status = text("p", running ? `${bar.phase}…` : proposals.length ? `${counted(proposals.length, "text", "texts")} to keep or undo` : "Everything checked is still true", "map-scan-sub");
+  const outcome = flags.length ? "Some map text is still flagged" : "Everything checked is still true";
+  const status = text("p", running ? `${bar.phase}…` : proposals.length ? `${counted(proposals.length, "text", "texts")} to keep or undo` : outcome, "map-scan-sub");
   status.dataset.key = "update status";
   status.setAttribute("role", "status");
   const shown: HTMLElement[] = [head, status, meter];
@@ -437,6 +439,16 @@ function runNodes(state: MapState, now: Update, run: MapDraft): HTMLElement[] {
     const list = text("ul", "", "map-update-list");
     list.dataset.key = "update rewrites";
     list.append(...proposals.map((rewrite) => rewriteNode(now, rewrite, name)));
+    shown.push(list);
+  }
+  // Shared text can be flagged on both of a link's parts. Purpose and caption flags belong to the rewrite cards.
+  const otherFlags = new Map(flags.filter(({ item, part }) => item !== `part:${part}/purpose` && item !== `part:${part}/caption`)
+    .map((flag) => [flag.item, flag]));
+  if (otherFlags.size) {
+    const list = text("ul", "", "map-drift-flags");
+    list.dataset.key = "update flags";
+    list.setAttribute("role", "list");
+    list.append(...[...otherFlags.values()].map((flag) => text("li", flagLine(flag))));
     shown.push(list);
   }
   if (now.note) shown.push(failedNote(now.note));

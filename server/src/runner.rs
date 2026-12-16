@@ -131,6 +131,8 @@ pub struct Request {
     /// The parts a First map writer or reviewer group covers, kept on the run's record for the per-part estimate; none for
     /// every other run.
     pub units: Option<u32>,
+    /// Whether Update map submitted this run.
+    pub update: bool,
     /// The key of the view that keeps the run's answer (a Map draft's id, a review's PR and head, a law's id, a micro-world's
     /// key and commit), kept on the run's record so the view finds the run's cost once the run is dismissed.
     pub subject: Option<String>,
@@ -588,10 +590,38 @@ struct Line {
     duration_ms: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     units: Option<u32>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    update: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     subject: Option<String>,
+}
+
+fn recorded_runs(data: &Path) -> Vec<Line> {
+    fs::read_to_string(data.join(RECORDS))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .collect()
+}
+
+/// Older review files didn't keep their heads in review order. The run's subject
+/// identifies the head, even after the PR was rebased or its commits were pruned. `reviewed` says whether a head has a
+/// verdict: a run that failed gave none.
+pub(crate) fn last_reviewed_head(
+    data: &Path,
+    project: &str,
+    pr: u64,
+    reviewed: impl Fn(&str) -> bool,
+) -> Option<String> {
+    let prefix = format!("{pr}@");
+    recorded_runs(data)
+        .into_iter()
+        .rev()
+        .filter(|line| line.kind == Kind::MapReview && line.project == project)
+        .filter_map(|line| Some(line.subject?.strip_prefix(&prefix)?.to_string()))
+        .find(|head| reviewed(head))
 }
 
 /// The record of runs and the plan, read once ([`Runner::costs`]), for the cost figures the views carry (spec #1056): an
@@ -731,6 +761,8 @@ struct Stored {
     /// The request's units and subject, for its record; a run from before #1060 has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     units: Option<u32>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    update: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     subject: Option<String>,
 }
@@ -1672,6 +1704,7 @@ impl Runner {
             batch,
             warning,
             units: request.units,
+            update: request.update,
             subject: request.subject.clone(),
         };
         write_json(&dir.join(RUN), &stored)
@@ -1991,6 +2024,7 @@ impl Runner {
             cost: of.and_then(|of| of.cost),
             duration_ms,
             units: stored.units,
+            update: stored.update,
             model: of.and_then(|of| of.model.clone()),
             subject: stored.subject.clone(),
         })
@@ -2336,13 +2370,9 @@ impl Runner {
     /// The record of runs and the plan `settings.json` names, read now, for the views' cost figures.
     pub fn costs(&self) -> Costs {
         let text = fs::read_to_string(&self.config.settings).unwrap_or_default();
-        let lines = fs::read_to_string(self.config.data.join(RECORDS)).unwrap_or_default();
         Costs {
             // A line this build cannot read, such as a kind it does not know, is left out.
-            lines: lines
-                .lines()
-                .filter_map(|line| serde_json::from_str(line).ok())
-                .collect(),
+            lines: recorded_runs(&self.config.data),
             plan: crate::settings::plan_in(&text).kind,
             // `backgroundRuns.model` is global: the project only picks `checks` and `setup`.
             model: crate::settings::run_settings_in(&text, "").model,

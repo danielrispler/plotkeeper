@@ -502,6 +502,7 @@ impl MicroWorlds {
                     prompt: run_prompt(&topic, failure),
                     limits: Limits::of(Kind::MicroWorld),
                     units: None,
+                    update: false,
                     subject: Some(subject(&record)),
                 })
                 .map_err(|refusal| refusal.line)?;

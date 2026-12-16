@@ -345,6 +345,8 @@ fn a_well_formed_run_is_proven_and_stored_and_the_repository_is_untouched() {
         .join(format!("{id}.json"));
     assert!(stored.exists());
     assert!(!bench.work(&id).exists(), "the clone is removed");
+    let records = fs::read_to_string(bench.dir.path().join("data/background-runs.jsonl")).unwrap();
+    assert!(!records.contains(r#""update""#), "{records}");
     // The patch carries its run's cost, read from the run's record and never kept in the patch's file (#1060).
     assert_eq!(
         patch.cost.map(|cost| cost.text).as_deref(),

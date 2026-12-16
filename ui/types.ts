@@ -491,6 +491,7 @@ export type Work = {
 // the two to agree (#333).
 // What landed since Daniel caught up and what he has read of each PR's brief (`fog.rs`); `UserMap.fog`, which the window does not read.
 type FogState = {
+  reviews_started?: boolean;
   first: string | null;
   processed: string | null;
   parts: Record<string, FogEntry[]>;
@@ -575,9 +576,10 @@ export type MapState = {
   // empty before a check and for a map that cannot be edited; a past payload has none.
   new_files?: Placement[];
   // The parts of the shown map that are drifted (#1104, `map_drift.rs`), by id in the map's order: a file each owns changed on the default
-  // branch after its text was last written or passed the still-true check, or a light edit made or reshaped it; empty before a check, and
-  // a past payload has none.
+  // branch after its text was last written or passed the still-true check, a light edit made or reshaped it, or an item has an open flag.
+  // Before the free check only open flags are known.
   drifted?: string[];
+  drift_flags?: DriftFlag[];
 };
 /**
  * The pending edits over a default-branch map (`server/src/map_edits.rs`, #1099): how many there are, a note for each edit dropped because
@@ -932,7 +934,10 @@ export type MapDraft = {
   update?: boolean;
   // The text an Update map run wrote, once its reviewer answered, each not kept or undone yet; empty for a First map draft.
   proposals?: MapRewrite[];
+  drift_flags?: DriftFlag[];
 };
+/** An open flag on the shown map. An edited text stays flagged until a check supports it. */
+export type DriftFlag = { part: string; item: string; name: string; summary: string; changed: boolean };
 /** A part's text as a writer gave it, or as the map has it: a field left out is not given. */
 export type MapPartText = { name?: string; caption?: string; purpose?: string; cites: string[] };
 /**

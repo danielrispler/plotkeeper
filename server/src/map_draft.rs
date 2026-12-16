@@ -26,7 +26,7 @@
 //!   and runs nothing. Its run is a batch kept as a Map draft over the shown map, in a file of its own (`<project>.update.json`) that a build
 //!   from before Update map passes over: writer groups for the new parts, then their reviewers and
 //!   redraft round as above, and one still-true check (`map_review::still_true_of`) of the drifted parts' text at the default branch's
-//!   commit. A part it passes keeps its text and the pass is recorded (`map_drift::record_passes`); a part it flags gets a writer, given
+//!   commit. A part it passes keeps its text and the pass is recorded (`map_drift::record_passes`); a part whose purpose or caption it flags gets a writer, given
 //!   the flag, then a reviewer. Each text written is a proposal: Keep applies it as a set text edit through the map-edit command, Undo
 //!   discards it, and the run's file goes once none is left. First map's Place, edits, Keep, Undo and Accept are not for it.
 //! - **The lock.** One lock serialises every read, change and write of a Map draft, and is held across a submission, so an end
@@ -303,6 +303,9 @@ pub struct Rewritten {
 /// A project's Map draft as the page shows it (`map_draft`).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct MapDraftView {
+    /// Open item flags on the project's shown map during Update map.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub drift_flags: Vec<crate::map_drift::DriftFlag>,
     /// The map as it stands: the skeleton with each part's and zone's latest written text and the person's edits, as text the
     /// page parses.
     pub map: String,
@@ -648,6 +651,7 @@ impl MapDrafts {
                 prompt: writer_prompt(parts, &ignored, None),
                 limits: Limits::of(Kind::FirstMap),
                 units: units_of(parts),
+                update: false,
                 subject: id,
             });
         }
@@ -723,7 +727,14 @@ impl MapDrafts {
             .groups
             .iter()
             .all(|group| group.undone || group.state == GroupState::Done);
+        let drift_flags = draft
+            .update
+            .as_ref()
+            .and_then(|_| crate::map::read_shown(Path::new(main)).source)
+            .map(|shown| crate::map_drift::open_flags(main, &shown))
+            .unwrap_or_default();
         Some(MapDraftView {
+            drift_flags,
             map: map.to_string(),
             groups: draft
                 .groups
@@ -826,6 +837,7 @@ impl MapDrafts {
                 prompt,
                 limits: Limits::of(Kind::FirstMap),
                 units: None,
+                update: true,
                 subject: id,
             });
             Ok(())
@@ -892,10 +904,11 @@ impl MapDrafts {
         Ok(())
     }
 
-    /// `map_update_keep`: the text Update map's run wrote for `part` applied to the shown map as a set text edit, through the map-edit
-    /// command (`map_edits::map_edit`). A text whose reviewer supported its purpose is also recorded as a still-true pass at the update's
-    /// tip, so the part is no longer drifted, until an Undo or Discard of the edit takes it back (`map_edits::map_edit_passed`). Refused,
-    /// changing nothing, when the run has no such text, or when the edit is refused.
+    /// `map_update_keep`: the text Update map's run wrote for `part`, applied to the shown map as a set text edit through the map-edit
+    /// command (`map_edits::map_edit`). When its reviewer supported the purpose, that closes a flag on it and the part gets a still-true
+    /// pass at the update's tip (`map_edits::map_edit_passed`), which an Undo or Discard of the edit takes back; another open flag still
+    /// drifts the part. When the reviewer flagged the purpose, the flag is kept on the new text. Refused, changing nothing, when the
+    /// run has no such text, or when the edit is refused.
     pub fn update_keep(
         &self,
         project: &str,
@@ -905,6 +918,12 @@ impl MapDrafts {
         let edited = {
             let _guard = self.lock();
             let (draft, rewrite) = self.proposed(&main, part)?;
+            // SetText trims a field before putting it on the map.
+            let kept_hash = rewrite
+                .text
+                .purpose
+                .as_deref()
+                .map(|text| map_review::hash(text.trim()));
             let edit = crate::map_scan::Edit::SetText {
                 part: part.to_string(),
                 name: rewrite.text.name,
@@ -912,12 +931,35 @@ impl MapDrafts {
                 purpose: rewrite.text.purpose,
             };
             let purpose = format!("part:{part}/purpose");
-            let supported = shown(&draft, part).is_some_and(|group| {
-                (group.verdicts.iter()).any(|v| v.id == purpose && v.verdict == VERDICTS[0])
-            });
-            let edited = match draft.update.as_ref().filter(|_| supported) {
-                Some(update) => crate::map_edits::map_edit_passed(main.clone(), edit, &update.tip)?,
-                None => crate::map_edits::map_edit(main.clone(), edit)?,
+            let verdict = shown(&draft, part)
+                .and_then(|group| group.verdicts.iter().find(|v| v.id == purpose));
+            let edited = match (draft.update.as_ref(), verdict) {
+                (Some(update), Some(v)) if v.verdict == VERDICTS[0] => {
+                    crate::map_edits::map_edit_passed(
+                        main.clone(),
+                        edit,
+                        &update.tip,
+                        &draft.skeleton,
+                    )?
+                }
+                (_, verdict) => {
+                    let edited = crate::map_edits::map_edit(main.clone(), edit)?;
+                    if let Some((v, hash)) = verdict.zip(kept_hash)
+                        && let Err(why) = crate::map_drift::keep_flag(
+                            &main,
+                            &v.id,
+                            &hash,
+                            &v.why,
+                            v.summary.as_deref(),
+                            crate::ratify::now(),
+                        )
+                    {
+                        log::warn!(
+                            "update map: the flag on the kept purpose of {part} was not recorded: {why}"
+                        );
+                    }
+                    edited
+                }
             };
             self.resolve(draft, part)?;
             edited
@@ -1055,6 +1097,17 @@ impl MapDrafts {
                 if draft.groups[at].asked.is_empty() {
                     self.redraft_round(&runner, &mut draft, at);
                 } else {
+                    let group = &mut draft.groups[at];
+                    if matches!(outcome.end, End::Done | End::Denied)
+                        && !group.verdicts.is_empty()
+                        && let Err(why) = crate::map_drift::record_verdicts(
+                            main,
+                            &draft.skeleton,
+                            &group.verdicts,
+                        )
+                    {
+                        fail(group, GroupState::ReviewerFailed, why);
+                    }
                     self.check_round(&runner, &mut draft, at, &outcome.result);
                 }
             }
@@ -1157,6 +1210,7 @@ impl MapDrafts {
                     prompt: map_review::prompt(&items, wording),
                     limits: Limits::of(Kind::FirstMap),
                     units: None,
+                    update: draft.update.is_some(),
                     subject: draft.batch.clone(),
                 },
             )
@@ -1244,6 +1298,7 @@ impl MapDrafts {
                 prompt,
                 limits: Limits::of(Kind::FirstMap),
                 units: None,
+                update: draft.update.is_some(),
                 subject: draft.batch.clone(),
             },
         )
@@ -1347,8 +1402,8 @@ impl MapDrafts {
     }
 
     /// Update map's still-true check, group `at`, answered `result` on every item: each part it supports in full passes, its text kept
-    /// and the pass recorded at the update's tip (`map_drift::record_passes`), so it is no longer drifted; each other part gets a writer
-    /// at once, joining the batch, given the flag on its purpose, else on its caption, else its first. A writer that cannot start is set
+    /// and the pass recorded at the update's tip (`map_drift::record_passes`), while any open flags still drift it; each part with a flag on its purpose or caption gets a writer
+    /// at once, joining the batch, given the flag on its purpose, else on its caption. A writer that cannot start is set
     /// aside.
     fn check_round(&self, runner: &Runner, draft: &mut Draft, at: usize, result: &str) {
         let group = &draft.groups[at];
@@ -1359,7 +1414,9 @@ impl MapDrafts {
             return;
         }
         let passes = map_review::still_true_passes(&group.asked, result);
-        if let Err(why) = crate::map_drift::record_passes(&draft.project, &update.tip, &passes) {
+        if let Err(why) =
+            crate::map_drift::record_passes(&draft.project, &update.tip, &draft.skeleton, &passes)
+        {
             log::warn!(
                 "update map: the passes of {} were not recorded: {why}",
                 draft.project
@@ -1376,9 +1433,7 @@ impl MapDrafts {
                     let id = format!("part:{part}/{field}");
                     flags.iter().find(|verdict| verdict.id == id).copied()
                 };
-                let verdict = on("purpose")
-                    .or_else(|| on("caption"))
-                    .or_else(|| flags.first().copied())?;
+                let verdict = on("purpose").or_else(|| on("caption"))?;
                 let flag = Flag {
                     verdict: verdict.verdict.clone(),
                     why: verdict.why.clone(),
@@ -2101,7 +2156,7 @@ two sentences, saying only what the code shows. "
     if !drifted.is_empty() {
         write!(
             prompt,
-            "The code of these parts changed since their text was last written or checked: {drifted}. For each, read its files and \
+            "Check whether the text of these drifted parts still holds: {drifted}. For each, read its files and \
 check that its name, caption, purpose and held items are still true; rewrite only what the code no longer bears out. "
         )
         .ok();

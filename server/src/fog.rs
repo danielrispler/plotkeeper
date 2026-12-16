@@ -43,6 +43,9 @@ pub struct FogState {
     pub first: Option<String>,
     #[serde(default)]
     pub processed: Option<String>,
+    /// The first walk with merged review support has established its baseline.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reviews_started: bool,
     #[serde(default)]
     pub parts: BTreeMap<String, Vec<Entry>>,
     /// What Daniel has read of each PR's brief, by PR number (spec #334, ticket #342).
@@ -140,30 +143,20 @@ pub fn effective(user: &UserState, source: &str) -> BTreeMap<String, Strength> {
 
 /// Whether a part whose effective tier is Core shows fog: the project header's quiet dot.
 pub fn core_fogged(user: &UserState, source: &str) -> bool {
-    !core_fogged_parts(user, source).is_empty()
-}
-
-/// The parts whose effective tier is Core and that show fog, in the map's order.
-pub fn core_fogged_parts(user: &UserState, source: &str) -> Vec<String> {
     let shown = effective(user, source);
     let Ok(map) = serde_json::from_str::<Value>(source) else {
-        return vec![];
+        return false;
     };
-    map["parts"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|part| {
-            let id = part["id"].as_str().unwrap_or_default();
-            let tier = user
-                .tiers
-                .get(id)
-                .map(String::as_str)
-                .or(part["tier"].as_str())
-                .unwrap_or("core");
-            (shown.contains_key(id) && tier == "core").then(|| id.to_string())
-        })
-        .collect()
+    items(&map, "parts").into_iter().any(|part| {
+        let id = part["id"].as_str().unwrap_or_default();
+        let tier = user
+            .tiers
+            .get(id)
+            .map(String::as_str)
+            .or(part["tier"].as_str())
+            .unwrap_or("core");
+        shown.contains_key(id) && tier == "core"
+    })
 }
 
 /// The items of `map[key]` as a list, empty when the key is missing.
@@ -355,13 +348,17 @@ pub fn refresh(repo: &Path, file: &Path, project: &str, open: bool) -> Result<()
     let Some(done) = fog.processed else {
         if open {
             update_user(file, project, |u| {
+                if u.fog.processed.is_some() {
+                    return;
+                }
+                u.fog.reviews_started = true;
                 u.fog.first = Some(head.clone());
                 u.fog.processed = Some(head.clone());
             })?;
         }
         return Ok(());
     };
-    if done == head {
+    if done == head && fog.reviews_started {
         return Ok(());
     }
     // A tip that no longer descends from the last one (a rewritten branch) starts the walk over from the tip, clear.
@@ -385,12 +382,19 @@ pub fn refresh(repo: &Path, file: &Path, project: &str, open: bool) -> Result<()
                 continue;
             };
             let changed: Vec<String> = changed.lines().map(String::from).collect();
+            let landed = text_at(repo, commit);
             let mut changes = explain(
                 text_at(repo, &parent).as_deref(),
-                text_at(repo, commit).as_deref(),
+                landed.as_deref(),
                 &changed,
             );
             let pr = subject_pr(repo, commit);
+            if fog.reviews_started
+                && let Some(pr) = pr
+            {
+                let data = file.parent().unwrap_or(Path::new(""));
+                crate::map_drift::record_merge(data, project, pr, landed.as_deref())?;
+            }
             // A PR whose brief was read before it merged files only what changed since.
             if let Some(read) = pr.and_then(|pr| fog.reads.get(&pr)) {
                 after_reading(repo, commit, &changed, read, &mut changes);
@@ -398,7 +402,11 @@ pub fn refresh(repo: &Path, file: &Path, project: &str, open: bool) -> Result<()
             found.push((commit.to_string(), pr, changes));
         }
     }
-    update_user(file, project, |u| apply(&mut u.fog, &done, head, found))?;
+    update_user(file, project, |u| {
+        if u.fog.reviews_started == fog.reviews_started {
+            apply(&mut u.fog, &done, head, found);
+        }
+    })?;
     Ok(())
 }
 
@@ -484,6 +492,7 @@ fn apply(
             }
         }
     }
+    fog.reviews_started = true;
     fog.processed = Some(head);
 }
 

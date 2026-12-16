@@ -4,7 +4,7 @@
 
 import { messageOf } from "./dom.js";
 import { isObject } from "./settings.js";
-import type { Ci, CommitFiles, Fog, FogEntry, HistoricalMap, HistoryEntry, MapDiff, MapTag, MapState, Proof, MapDraft, MapDraftState } from "./types.js";
+import type { Ci, CommitFiles, DriftFlag, Fog, FogEntry, HistoricalMap, HistoryEntry, MapDiff, MapTag, MapState, Proof, MapDraft, MapDraftState } from "./types.js";
 
 export type Tier = "core" | "interface" | "black-box";
 export type Point = { x: number; y: number };
@@ -587,6 +587,8 @@ export const foldOrder = (holds: boolean): FoldKey[] => ["laws", "talks", "here"
 
 /** `n` and the word for it, `one` or `many`. */
 export const counted = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+/** An open flag's line, on the part sheet and in Update map's panel. */
+export const flagLine = ({ name, summary, changed }: DriftFlag) => `${name} · ${summary}${changed ? " · changed, not checked yet" : ""}`;
 // CI on main in a word, on the status row's chip.
 export const ciWord = (ci: Ci | null): string => {
   switch (ci?.status) {

@@ -193,7 +193,7 @@ Tracked files that no part owns and no ignored folder holds. The map check refus
 _Avoid_: Unowned files, files in no part
 
 **Drifted part**:
-A part whose files changed since its text was last written or checked against them, so its caption or purpose may no longer hold. Not the same as a **Staleness band**, which measures Daniel's engagement, not the code.
+A part whose files changed or which gained or lost files since its text was last written or checked, which a light edit made or reshaped, or whose text has an open flag. Update map flags an item when a check finds its claim unsupported. The flag stays open until a check supports the text now shown or the item is removed. Undoing or editing supported text reopens it. Not the same as a **Staleness band**, which measures Daniel's engagement, not the code.
 _Avoid_: Stale part, outdated part
 
 **Presence file**:
@@ -355,7 +355,7 @@ The import sites (file and line) behind an `import` link a PR adds, shown on its
 _Avoid_: Evidence line (that is a turn's line in the rail, of files and checks)
 
 **Part catch-up**:
-One story, in the **PR brief**'s reader and shape (a single story of three or four steps), of everything that landed in one fogged part since Daniel last caught up: every PR and direct push in its **Fog**, ordered by behaviour. Below the part's name and purpose, the catch-up card shows how many changes landed, the ready catch-up's title and its quiet "Must stay true" line when available. The primary Catch up button comes before Clear fog. The fog's source is under Details, and the gist appears after **Explain-back**. The catch-up is written ahead at a session's turn end and when the map shows. Reading it to the end clears that part's fog and completes no PR brief. While a newer one is written after more fog landed, the sheet offers the one stored for the earlier fog list, "Read the one you have", when every entry it covers is still fogged; reading it to the end clears only those entries.
+One story, in the **PR brief**'s reader and shape (a single story of three or four steps), of everything that landed in one fogged part since Daniel last caught up: every PR and direct push in its **Fog**, ordered by behaviour. Below the part's name and purpose, the catch-up card shows how many changes landed, the ready catch-up's title and its quiet "Must stay true" line when available. The primary Catch up button comes before Clear fog. The fog's source is under Details, and the gist appears after **Explain-back**. Pressing Catch up writes it if the current story is missing. Before the write starts, a card with none stored says "takes about 30 s". Reading it to the end clears that part's fog and completes no PR brief. After more fog landed, until a newer one is stored, the sheet offers the one stored for the earlier fog list, "Read the one you have", when every entry it covers is still fogged; reading it to the end clears only those entries.
 _Avoid_: Catch-up (alone — the setting that writes briefs at start is the brief backfill), summary
 
 **Refresher**:
@@ -403,11 +403,11 @@ What the default branch changed, since an open PR's merge base, that bears on th
 _Avoid_: Out of date, behind main (a PR's branch count), stale brief (a brief of an older head)
 
 **Background run**:
-A headless agent run with scoped tools that plotkeeper starts on Daniel's click, inside Claude Code's OS sandbox, queued one at a time per project and cancellable from the map. It is not a session and has no terminal. One kind bends two rules: the **Map text review** starts without a click for a PR by Daniel's own login, and its folder holds a PR's head, though its prompt holds none of the PR's text. [Background runs](behaviour/background-runs.md) has the rules.
+A headless agent run with scoped tools that plotkeeper starts on Daniel's click, inside Claude Code's OS sandbox, queued one at a time per project and cancellable from the map. It is not a session and has no terminal. One kind bends two rules: the **Map text review** starts without a click for a PR by Daniel's own login that changes map text, and its folder holds a PR's head, though its prompt holds none of the PR's text. [Background runs](behaviour/background-runs.md) has the rules.
 _Avoid_: Session, job, a check sent to the background (a check an agent backgrounds inside its own session)
 
 **Map text review**:
-The read-only **Background run** that checks the map text a PR added or changed (parts' names, purposes and captions, held items, link reasons and law texts) against the PR's code, and keeps a verdict per item. Its flags show on Ratify's rows and never block. Distinct from the **Claim check**, which checks a **PR brief** against its facts.
+The read-only **Background run** that checks the map text a PR added or changed (parts' names, purposes and captions, held items, link reasons and law texts) against the PR's code, and keeps a verdict per item. It starts automatically when a brief is stored for Daniel’s own PR that changed map text, and checks the still-true text of touched parts in the same run. Ratify shows its flags. On merge, overturned and undecided flags from the last reviewed head join the project’s flags. A supporting verdict on changed text closes its flag when that text lands. Distinct from the **Claim check**, which checks a **PR brief** against its facts.
 _Avoid_: Map lint, map check (the check of ownership, imports and laws), fact check
 
 **Run cost**:

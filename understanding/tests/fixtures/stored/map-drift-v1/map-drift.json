@@ -1,0 +1,30 @@
+{
+  "parts": {
+    "a": {
+      "passed": "e69833de1e7710d08c67c114c22e20af8f3b5114",
+      "paths": { "paths": ["a/"], "excluded": ["README.md"] },
+      "edited": true
+    },
+    "b": {
+      "passed": "e69833de1e7710d08c67c114c22e20af8f3b5114",
+      "paths": { "paths": ["b/", "c/"], "excluded": ["README.md"] }
+    }
+  },
+  "flags": [
+    {
+      "item": "part:a/purpose",
+      "hash": "fd45645c5aad9738",
+      "why": "It does one job: the second one moved out of a/.",
+      "summary": "A does less",
+      "first_flagged_at": 1797300000,
+      "flagged_at": { "at": 1797350000, "local": true },
+      "support_from_merge": true,
+      "supported_hash": "2335cf6d761244cc",
+      "supported_at": 1797360000
+    }
+  ],
+  "merged_reviews": { "7": "9f2c4f1f0d3b5a6c7e8d9aa0b1c2d3e4f5061728", "8": null },
+  "supported_before_flag": {
+    "part:a/caption": ["ba1e08ddbdc9ad23", { "at": 1797370000, "local": true }]
+  }
+}

@@ -18,6 +18,10 @@ const all = (node) => [node, ...node.childNodes.filter((child) => child instance
 const button = (box, words) => all(box).find((node) => node.tag === "button" && node.text.includes(words));
 const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
 const stateOf = (project, drifted) => /** @type {any} */ ({ project, status: "loaded", from: "default-branch", source: null, drifted });
+const runOf = (state) => ({
+  update: true, map: "{}", groups: [{ parts: ["a"], zones: [], state, why: null, redraft: false, undone: false, check: true }],
+  proposals: [], verdicts: {}, rewritten: {}, settled: [], not_written: [], loose: [], ready: state === "done", path: "/w/three/system-map.json", pr_muted: null,
+});
 
 test("the chip and the run's Stop or Done act on the project and the run they show now", async () => {
   const chip = /** @type {any} */ (document.createElement("div"));
@@ -35,15 +39,42 @@ test("the chip and the run's Stop or Done act on the project and the run they sh
   assert.equal(button(panel, "Start Update map"), undefined);
 
   // A run still checking offers Stop the run; once it ends with nothing left, the same button is Done, which asks nothing.
-  const group = (state) => ({ parts: ["a"], zones: [], state, why: null, redraft: false, undone: false, check: true });
-  held = { update: true, map: "{}", groups: [group("checking")], proposals: [], verdicts: {}, rewritten: {}, settled: [], not_written: [], loose: [], ready: false, path: "/w/three/system-map.json", pr_muted: null };
+  held = runOf("checking");
   drawUpdate(chip, panel, stateOf("/w/three", ["a"]), true, () => {});
   await settled();
   assert.ok(button(panel, "Stop the run"));
-  held = { ...held, groups: [group("done")], ready: true };
+  held = runOf("done");
   updateLanded("/w/three");
   await settled();
   button(panel, "Done").click();
   await settled();
   assert.deepEqual(calls.at(-1), ["map_draft_discard", { project: "/w/three" }]);
+});
+
+test("Update map lists each flag it cannot rewrite and reports all clear only with no flags", async () => {
+  const chip = /** @type {any} */ (document.createElement("div"));
+  const panel = /** @type {any} */ (document.createElement("div"));
+  const project = "/w/flags";
+  const law = { part: "a", item: "law:atomic/text", name: "atomic", summary: "Writes can overlap.", changed: false };
+  const link = { part: "a", item: "link:reads/reason", name: "Store → Reader", summary: "The reader uses a snapshot.", changed: true };
+  const purpose = { part: "a", item: "part:a/purpose", name: "Store purpose", summary: "It also keeps backups.", changed: false };
+  const caption = { part: "a", item: "part:a/caption", name: "Store caption", summary: "It omits backups.", changed: false };
+  const rows = [
+    { name: "law only", flags: [law], lines: ["atomic · Writes can overlap."] },
+    { name: "shared link", flags: [law, link, { ...link, part: "b" }], lines: ["atomic · Writes can overlap.", "Store → Reader · The reader uses a snapshot. · changed, not checked yet"] },
+    { name: "rewritable text", flags: [purpose, caption], lines: [] },
+    { name: "no flags", flags: undefined, lines: [] },
+  ];
+  held = runOf("done");
+  drawUpdate(chip, panel, stateOf(project, ["a", "b"]), true, () => {});
+  await settled();
+  for (const { name, flags, lines } of rows) {
+    held = { ...runOf("done"), drift_flags: flags };
+    updateLanded(project);
+    await settled();
+    const status = all(panel).find((node) => node.getAttribute("role") === "status");
+    assert.equal(status?.text, flags ? "Some map text is still flagged" : "Everything checked is still true", name);
+    const flagList = panel.querySelector(".map-drift-flags");
+    assert.deepEqual(flagList ? all(flagList).filter((node) => node.tag === "li").map((node) => node.text) : [], lines, name);
+  }
 });
