@@ -132,11 +132,17 @@ export const mapCaughtUp = (motion: "full" | "reduce" = "full"): Fixture => ({
       const press = async () => {
         const from = height(), seen = [];
         summary.click();
-        for (const end = performance.now() + 500; performance.now() < end; await new Promise(requestAnimationFrame)) seen.push(height());
+        // A slow machine draws the slide's first frame late, so the wait counts from that frame.
+        for (let end = performance.now() + 10000, moved = false; performance.now() < end; await new Promise(requestAnimationFrame)) {
+          seen.push(height());
+          if (!moved && seen.at(-1) !== from) [moved, end] = [true, performance.now() + 2500];
+        }
         const to = height();
         return { from, to, slid: seen.some((at) => at > Math.min(from, to) + 1 && at < Math.max(from, to) - 1) };
       };
       const animated = ${motion === "full"} && CSS.supports("selector(::details-content)") && CSS.supports("interpolate-size: allow-keywords") && CSS.supports("transition-behavior: allow-discrete");
+      // Slowed, so that even a slow machine draws a frame partway.
+      laws.style.setProperty("--glass-in", "2s");
       const opened = await press();
       if (opened.to <= opened.from || opened.slid !== animated) log("snap:fail the row's opening: " + JSON.stringify(opened));
       const closed = await press();
@@ -221,6 +227,10 @@ export const mapTalksTo = (motion: "full" | "reduce" = "full"): Fixture => {
       if (sheet.querySelector(".sheet-chips, .sheet-chip")) log("snap:fail the sheet still has chips");
       const width = sheet.clientWidth;
       talks.querySelector("summary").click();
+      const frame = () => new Promise(requestAnimationFrame);
+      // A slow machine draws an opening's first frame late, so each wait counts from that frame.
+      const pendingMark = sheet.querySelector(".sheet-links .ratify-mark");
+      for (const end = performance.now() + 10000; !pendingMark?.checkVisibility() && performance.now() < end;) await frame();
       await wait(400);
       if (!talks.open) log("snap:fail the summary did not open Talks to");
       const row = (id) => rows.find((r) => r.dataset.link === id);
@@ -243,10 +253,16 @@ export const mapTalksTo = (motion: "full" | "reduce" = "full"): Fixture => {
       const height = () => pending.getBoundingClientRect().height;
       const from = height(), heights = [];
       lineOf(back).scrollIntoView({ block: "nearest" });
+      // Slowed, so that even a slow machine draws a frame partway.
+      pending.style.setProperty("--glass-in", "2s");
       const pressed = __snapClick(lineOf(back));
       // Chrome does not report ::details-content transitions through getAnimations.
-      for (const end = performance.now() + 500; performance.now() < end; await new Promise(requestAnimationFrame)) heights.push(height());
+      for (let end = performance.now() + 10000, grew = false; performance.now() < end; await frame()) {
+        heights.push(height());
+        if (!grew && heights.at(-1) > from) [grew, end] = [true, performance.now() + 2500];
+      }
       await pressed;
+      pending.style.removeProperty("--glass-in");
       const to = height();
       const animated = ${motion === "full"} && CSS.supports("selector(::details-content)") && CSS.supports("interpolate-size: allow-keywords") && CSS.supports("transition-behavior: allow-discrete");
       if (!pending.open || to <= from || heights.some((at) => at > from + 1 && at < to - 1) !== animated) log("snap:fail the pending link's opening: " + JSON.stringify({ from, to, heights }));
