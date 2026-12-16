@@ -393,12 +393,11 @@ fn a_hook_agents_line_is_logged_in_time_when_git_hangs() {
         fs::create_dir_all(&bin).unwrap();
         let a = repository(&base, "a");
         // A `git` that hangs, as on a huge or locked repository.
-        let git = fake(
+        fake(
             &bin,
             "git",
             &Behaviour {
                 wait: Duration::from_secs(30),
-                record: true,
                 ..Behaviour::default()
             },
         );
@@ -428,14 +427,21 @@ fn a_hook_agents_line_is_logged_in_time_when_git_hangs() {
             cmd.args(["--event", "userPromptSubmitted"]);
         }
         let began = std::time::Instant::now();
+        // To a file, not a pipe: a `git` the hook left behind would hold a pipe open.
+        cmd.stderr(fs::File::create(base.join("stderr")).unwrap());
         assert!(feed(cmd, &payload).wait().unwrap().success());
         let took = began.elapsed();
+        let said = fs::read_to_string(base.join("stderr")).unwrap();
         let log = crate::common::logged_text(&studio_hook::event_log(&home));
-        let attempted = calls(&git);
         // Cleanup: a leftover temp file fails no test.
         fs::remove_dir_all(&base).ok();
 
-        assert!(!attempted.is_empty(), "{agent}: Git was never called");
+        // The hook says it gave the trees up. A slow machine can reach the budget before the fake records its call,
+        // so the record is no proof that Git hung (#1196).
+        assert!(
+            said.contains("record the trees: they took over"),
+            "{agent}: the trees were not given up: {said}"
+        );
         assert!(
             took < std::time::Duration::from_secs(5),
             "{agent} took {took:?}"

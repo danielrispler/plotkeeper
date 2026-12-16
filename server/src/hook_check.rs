@@ -15,11 +15,14 @@ pub fn check(bin: &Path, windows: bool, started_too: bool, out: &mut dyn Write) 
     if !windows {
         return None;
     }
+    // A unit test's fake copy can take over a second to start on a slow runner (#1196); `server/tests/hook_check.rs` and
+    // `server/src/bin/plotkeeper.rs` test the real limit.
+    let limit = Duration::from_secs(if cfg!(test) { 30 } else { 1 });
     thread::scope(|scope| {
         let copies = studio_hook::HOOK_BINARIES.map(|name| {
             scope.spawn(move || {
                 let path = bin.join(name);
-                let result = probe(Command::new(&path).arg("--check"), Duration::from_secs(1));
+                let result = probe(Command::new(&path).arg("--check"), limit);
                 (path, result)
             })
         });

@@ -74,7 +74,10 @@ fn codex_exec(codex: &Path, home: &Path, repo: &Path) -> Command {
         .current_dir(without_verbatim_prefix(repo))
         .env("HOME", home)
         .env("USERPROFILE", home)
-        .env("CODEX_HOME", home.join(".codex"));
+        .env("CODEX_HOME", home.join(".codex"))
+        // This checks what the trees hold, not the hook's budget: on a slow runner the prompt's start tree ran past it,
+        // and the async hooks of the edit then took a start tree that already held the edit (#1196).
+        .env("PLOTKEEPER_HOOK_TREES_BUDGET_MS", "30000");
     command
 }
 
