@@ -607,14 +607,21 @@ fn recorded_runs(data: &Path) -> Vec<Line> {
 }
 
 /// Older review files didn't keep their heads in review order. The run's subject
-/// identifies the head, even after the PR was rebased or its commits were pruned.
-pub(crate) fn last_reviewed_head(data: &Path, project: &str, pr: u64) -> Option<String> {
+/// identifies the head, even after the PR was rebased or its commits were pruned. `reviewed` says whether a head has a
+/// verdict: a run that failed gave none.
+pub(crate) fn last_reviewed_head(
+    data: &Path,
+    project: &str,
+    pr: u64,
+    reviewed: impl Fn(&str) -> bool,
+) -> Option<String> {
     let prefix = format!("{pr}@");
     recorded_runs(data)
         .into_iter()
         .rev()
         .filter(|line| line.kind == Kind::MapReview && line.project == project)
-        .find_map(|line| Some(line.subject?.strip_prefix(&prefix)?.to_string()))
+        .filter_map(|line| Some(line.subject?.strip_prefix(&prefix)?.to_string()))
+        .find(|head| reviewed(head))
 }
 
 /// The record of runs and the plan, read once ([`Runner::costs`]), for the cost figures the views carry (spec #1056): an

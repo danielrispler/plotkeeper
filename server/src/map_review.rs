@@ -732,17 +732,20 @@ pub(crate) fn merged_verdicts(
         }
     };
     let record = record.with_kinds();
+    // A head whose run failed, or has not answered yet, is not a reviewed one.
+    let reviewed = |id: &str| {
+        (record.heads.get(id))
+            .is_some_and(|head| head.items.iter().any(|item| record.verdict(item).is_some()))
+    };
     let last = record
         .last_reviewed
         .clone()
         .or_else(|| match record.heads.len() {
             0 | 1 => record.heads.keys().next().cloned(),
-            _ => crate::runner::last_reviewed_head(data, project, pr),
+            _ => crate::runner::last_reviewed_head(data, project, pr, reviewed),
         });
-    let id = last?;
+    let id = last.filter(|id| reviewed(id))?;
     let head = record.heads.get(&id)?;
-    // A head whose first run has not answered is not a reviewed one.
-    head.items.iter().find_map(|item| record.verdict(item))?;
     let written_at = std::fs::metadata(&file)
         .and_then(|meta| meta.modified())
         .ok()

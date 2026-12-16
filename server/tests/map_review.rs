@@ -1257,6 +1257,17 @@ fn a_head_with_still_true_items_alone_says_it_changed_no_map_text_while_its_kept
     );
 }
 
+/// Records a later run of the PR's newest head that failed, so it gave no verdict.
+fn newest_run_failed(bench: &Bench) {
+    let runs = bench.root().join("data/background-runs.jsonl");
+    let lines = fs::read_to_string(&runs).unwrap();
+    let mut failed: serde_json::Value =
+        serde_json::from_str(lines.lines().last().unwrap()).unwrap();
+    failed["outcome"] = "failed".into();
+    failed["subject"] = "7@ffffffffffffffffffffffffffffffffffffffff".into();
+    fs::write(&runs, format!("{lines}{failed}\n")).unwrap();
+}
+
 #[test]
 fn a_merge_keeps_the_last_reviewed_heads_flags_unless_accepted() {
     isolated_home::set();
@@ -1314,6 +1325,7 @@ fn a_merge_keeps_the_last_reviewed_heads_flags_unless_accepted() {
     record["heads"]["ffffffffffffffffffffffffffffffffffffffff"] =
         serde_json::json!({"state":"done","items":[]});
     fs::write(file, record.to_string()).unwrap();
+    newest_run_failed(&bench);
     let before = fs::read(&fog).unwrap();
     refresh();
     let drift = |shown: &str| {
