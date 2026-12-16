@@ -9,7 +9,7 @@
 import { confirmed, failure, hint, invoke, isUnavailable, availability, messageOf, patch, pressable, text } from "./dom.js";
 import { copyButton } from "./copy-button.js";
 import { barOf, forgetBar, meterOf, paintMeter } from "./map-draft.js";
-import { counted, parseMap } from "./map-model.js";
+import { counted, flagLine, parseMap } from "./map-model.js";
 import { progressRun, stepsRun } from "./map-progress.js";
 import { estimateLine } from "./run-cost.js";
 import type { MapDraft, MapPartText, MapRewrite, MapState, MapUpdateScope } from "./types.js";
@@ -448,9 +448,7 @@ function runNodes(state: MapState, now: Update, run: MapDraft): HTMLElement[] {
     const list = text("ul", "", "map-drift-flags");
     list.dataset.key = "update flags";
     list.setAttribute("role", "list");
-    for (const flag of otherFlags.values()) {
-      list.append(text("li", `${flag.name} · ${flag.summary}${flag.changed ? " · changed, not checked yet" : ""}`));
-    }
+    list.append(...[...otherFlags.values()].map((flag) => text("li", flagLine(flag))));
     shown.push(list);
   }
   if (now.note) shown.push(failedNote(now.note));

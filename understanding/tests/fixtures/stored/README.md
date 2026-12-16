@@ -100,3 +100,9 @@ no model, and the head's `map_problems`.
 
 `pr-brief-v12/` holds a brief with `loosenings` (#1144). Each entry keeps the map check's problem line and the owning Ratify
 items by kind and id. A map-level loosening has an empty list of owners. Older samples load with no loosenings.
+
+`map-drift-v1/` holds `map-drift.json`, a project's drift file (`map-drift/<project>.json`) as written once it keeps flags and a pass
+keeps its paths (spec #1180), every field set: a pass with an edit's mark and one with a path not yet landed, a flag with the text a
+check supported after it, a support given before a first flag, and the receipts of two merged PRs, one whose reviewed head was applied
+and one saved before its verdicts were. `server/tests/map_free_check.rs` loads it; the older marks-only file, which that suite writes
+by hand, reads with no flags.

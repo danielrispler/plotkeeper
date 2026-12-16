@@ -143,30 +143,20 @@ pub fn effective(user: &UserState, source: &str) -> BTreeMap<String, Strength> {
 
 /// Whether a part whose effective tier is Core shows fog: the project header's quiet dot.
 pub fn core_fogged(user: &UserState, source: &str) -> bool {
-    !core_fogged_parts(user, source).is_empty()
-}
-
-/// The parts whose effective tier is Core and that show fog, in the map's order.
-pub fn core_fogged_parts(user: &UserState, source: &str) -> Vec<String> {
     let shown = effective(user, source);
     let Ok(map) = serde_json::from_str::<Value>(source) else {
-        return vec![];
+        return false;
     };
-    map["parts"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|part| {
-            let id = part["id"].as_str().unwrap_or_default();
-            let tier = user
-                .tiers
-                .get(id)
-                .map(String::as_str)
-                .or(part["tier"].as_str())
-                .unwrap_or("core");
-            (shown.contains_key(id) && tier == "core").then(|| id.to_string())
-        })
-        .collect()
+    items(&map, "parts").into_iter().any(|part| {
+        let id = part["id"].as_str().unwrap_or_default();
+        let tier = user
+            .tiers
+            .get(id)
+            .map(String::as_str)
+            .or(part["tier"].as_str())
+            .unwrap_or("core");
+        shown.contains_key(id) && tier == "core"
+    })
 }
 
 /// The items of `map[key]` as a list, empty when the key is missing.
@@ -402,13 +392,8 @@ pub fn refresh(repo: &Path, file: &Path, project: &str, open: bool) -> Result<()
             if fog.reviews_started
                 && let Some(pr) = pr
             {
-                let verdicts = crate::map_review::merged_verdicts(
-                    file.parent().unwrap_or(Path::new("")),
-                    project,
-                    pr,
-                    landed.as_deref(),
-                );
-                crate::map_drift::record_merge(project, pr, &verdicts)?;
+                let data = file.parent().unwrap_or(Path::new(""));
+                crate::map_drift::record_merge(data, project, pr, landed.as_deref())?;
             }
             // A PR whose brief was read before it merged files only what changed since.
             if let Some(read) = pr.and_then(|pr| fog.reads.get(&pr)) {

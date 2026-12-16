@@ -369,10 +369,12 @@ fn a_part_is_drifted_when_its_files_changed_after_its_text_was_written_or_checke
         (
             "an older pass uses the map at its commit",
             &|b| {
+                // The move is taken back after the pass: only against the map at the pass did a gain a file.
                 b.commit("system-map.json", &moved);
                 legacy_marks(b, &git(&b.main, &["rev-parse", "HEAD"]));
+                b.commit("system-map.json", MAP);
             },
-            &["b"],
+            &["a"],
         ),
         (
             "a text rewrite supersedes a pass from before the move",
@@ -413,16 +415,7 @@ fn a_part_is_drifted_when_its_files_changed_after_its_text_was_written_or_checke
                 let shown = b.state()["source"].as_str().unwrap().to_string();
                 b.still_true("supported");
                 assert_eq!(b.drifted(), Vec::<String>::new(), "pending paths passed");
-                let tip = git(&b.main, &["rev-parse", "HEAD"]);
                 b.commit("system-map.json", &shown);
-                assert_eq!(b.drifted(), Vec::<String>::new(), "checked paths landed");
-                // Load a frozen pass, binding its commit to this temporary repository.
-                let mut saved: Value = serde_json::from_str(include_str!(
-                    "../../understanding/tests/fixtures/stored/map-drift-paths/pass.json"
-                ))
-                .unwrap();
-                saved["parts"]["b"]["passed"] = tip.into();
-                fs::write(marks_file(b), saved.to_string()).unwrap();
             },
             &[],
         ),
@@ -600,8 +593,72 @@ fn legacy_marks(bench: &Bench, tip: &str) -> PathBuf {
     file
 }
 
-/// A stored verdict for a PR that reviewed the part’s purpose. The actual squash can land different text.
-fn merged_review(bench: &Bench, pr: u64, hash: &str, verdict: &str, at: u64) -> PathBuf {
+#[test]
+fn the_frozen_drift_file_reads_with_its_passes_its_flags_and_its_receipts() {
+    let bench = bench();
+    let project = bench.project();
+    let fog = studio_hook::data_dir(&std::env::home_dir().unwrap()).join("map-state.json");
+    let refresh = || studio_server::fog::refresh(&bench.main, &fog, &project, true).unwrap();
+    refresh();
+    bench.commit("c/z.ts", "export const z = 1;\n");
+    let tip = git(&bench.main, &["rev-parse", "HEAD"]);
+    // b's paths landed after its pass, which checked them: only the pass's own paths keep b clear.
+    bench.commit("system-map.json", &MAP.replace(r#""b/""#, r#""b/", "c/""#));
+    // The frozen file, its commits bound to this temporary repository's and to the reviewed head below.
+    let frozen =
+        include_str!("../../understanding/tests/fixtures/stored/map-drift-v1/map-drift.json");
+    let mut saved: Value = serde_json::from_str(frozen).unwrap();
+    for part in ["a", "b"] {
+        saved["parts"][part]["passed"] = tip.clone().into();
+    }
+    saved["merged_reviews"]["7"] = "reviewed".into();
+    let file = marks_file(&bench);
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, saved.to_string()).unwrap();
+    let state = bench.state();
+    assert_eq!(state["drifted"], json!(["a"]));
+    assert_eq!(
+        state["drift_flags"],
+        json!([{"part":"a","item":"part:a/purpose","name":"A purpose","summary":"A does less","changed":true}])
+    );
+    // PR 7's reviewed head was applied already, and the caption's support is newer than PR 8's flag on it.
+    merged_review(
+        &bench,
+        7,
+        "part:a/purpose",
+        "16f0a6d5785848d6",
+        "supported",
+        1_797_500_000,
+    );
+    merged_review(
+        &bench,
+        8,
+        "part:a/caption",
+        &text_hash("Does a"),
+        "overreach",
+        1_797_300_000,
+    );
+    refresh();
+    assert_eq!(bench.state()["drift_flags"], state["drift_flags"]);
+    // Written back, the marks and the flag are as they were read.
+    let kept: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    assert_eq!(kept["parts"], saved["parts"]);
+    assert_eq!(kept["flags"][0], saved["flags"][0]);
+    assert_eq!(
+        kept["merged_reviews"],
+        json!({ "7": "reviewed", "8": "reviewed" })
+    );
+}
+
+/// A stored verdict for a PR that reviewed `item`. The actual squash can land different text.
+fn merged_review(
+    bench: &Bench,
+    pr: u64,
+    item: &str,
+    hash: &str,
+    verdict: &str,
+    at: u64,
+) -> PathBuf {
     let project = bench.project();
     let key = project.bytes().fold(0xcbf29ce484222325u64, |h, b| {
         (h ^ u64::from(b)).wrapping_mul(0x100000001b3)
@@ -610,9 +667,8 @@ fn merged_review(bench: &Bench, pr: u64, hash: &str, verdict: &str, at: u64) -> 
     let data = studio_hook::data_dir(&std::env::home_dir().unwrap());
     let dir = data.join("map-reviews").join(format!("{name}-{key:016x}"));
     fs::create_dir_all(&dir).unwrap();
-    let item = json!({"id":"part:a/purpose","hash":hash});
-    let record = json!({"heads":{"reviewed":{"items":[item],"state":"done"}},
-        "verdicts":[{"id":"part:a/purpose","hash":hash,"verdict":verdict,"why":"PR check","reviewed_at":at}]});
+    let record = json!({"heads":{"reviewed":{"items":[{"id":item,"hash":hash}],"state":"done"}},
+        "verdicts":[{"id":item,"hash":hash,"verdict":verdict,"why":"PR check","reviewed_at":at}]});
     let file = dir.join(format!("{pr}.json"));
     fs::write(&file, record.to_string()).unwrap();
     git(
@@ -641,7 +697,7 @@ fn walk_review_step(bench: &Bench, fog: &Path, step: &str, original: &str, edite
         _ => panic!("unknown step {step}"),
     };
     for &(pr, hash, verdict, at) in merges {
-        let file = merged_review(bench, pr, hash, verdict, at);
+        let file = merged_review(bench, pr, "part:a/purpose", hash, verdict, at);
         if step == "corrupt review" {
             fs::write(file, "{").unwrap();
         }
@@ -781,10 +837,14 @@ fn a_merged_review_compares_the_text_checked_with_the_text_that_landed() {
     let original = "16f0a6d5785848d6";
     let edited = "fd45645c5aad9738";
     let mut results = Vec::new();
-    for (review, local_verdict, local_at, lands_edit) in [
-        ("supported", "overreach", 5, true),
-        ("overreach", "supported", 5, true),
-        ("overreach", "supported", 2, false),
+    // The review answered at 3; `accepted` is when Daniel accepted the part's row, at this head or an earlier one.
+    for (review, local_verdict, local_at, lands_edit, accepted) in [
+        ("supported", "overreach", 5, true, None),
+        ("overreach", "supported", 5, true, None),
+        ("overreach", "supported", 2, false, None),
+        ("overreach", "overreach", 2, false, None),
+        ("overreach", "supported", 2, true, Some(2)),
+        ("overreach", "supported", 2, true, Some(3)),
     ] {
         let bench = bench();
         let project = bench.project();
@@ -814,16 +874,190 @@ fn a_merged_review_compares_the_text_checked_with_the_text_that_landed() {
             );
             git(&bench.main, &["add", "system-map.json"]);
         }
-        merged_review(&bench, 7, edited, review, 3);
+        if let Some(at) = accepted {
+            use studio_server::ratify::{Decided, Item, decide};
+            let row = Item::new(7, "part", "a");
+            let file = fog.with_file_name("ratify.json");
+            decide(&file, &project, &row, Decided::Accepted, "", at).unwrap();
+        }
+        merged_review(&bench, 7, item, edited, review, 3);
         refresh();
         results.push(bench.state()["drift_flags"].clone());
     }
+    let flag = |summary: &str, changed: bool| json!([{"part":"a","item":"part:a/purpose","name":"A purpose","summary":summary,"changed":changed}]);
     assert_eq!(
         results,
         [
             Value::Null,
-            json!([{"part":"a","item":"part:a/purpose","name":"A purpose","summary":"PR check","changed":false}]),
+            flag("PR check", false),
             Value::Null,
+            // A flag on wording the PR gave up leaves the one on the text that landed.
+            flag("New local warning", false),
+            // The wording the review flagged was written after the Accept.
+            flag("PR check", false),
+            flag("Original warning", true),
         ]
     );
+}
+
+/// The hash a flag keeps of `text`.
+fn text_hash(text: &str) -> String {
+    let hash = text.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    });
+    format!("{hash:016x}")
+}
+
+#[test]
+#[allow(clippy::too_many_lines, reason = "one table of steps")]
+fn a_held_items_flag_follows_its_text_when_items_move() {
+    let bench = bench();
+    let project = bench.project();
+    let fog = studio_hook::data_dir(&std::env::home_dir().unwrap()).join("map-state.json");
+    let refresh = || studio_server::fog::refresh(&bench.main, &fog, &project, true).unwrap();
+    refresh();
+    let holds = |texts: &[&str]| {
+        let mut map: Value = serde_json::from_str(MAP).unwrap();
+        map["parts"][0]["holds"] = (texts.iter())
+            .map(|text| json!({ "name": text, "text": text, "paths": ["a/x.ts"] }))
+            .collect();
+        map.to_string()
+    };
+    // A check's or a merged PR's verdict: who gives it, the item, its text and the verdict.
+    type Verdict<'a> = Option<(&'a str, &'a str, &'a str, &'a str)>;
+    // A step: its name, the part's held items, the verdict given then, and the open flags, each with whether its text changed.
+    type Step<'a> = (&'a str, &'a [&'a str], Verdict<'a>, &'a [(&'a str, bool)]);
+    let steps: [Step; 12] = [
+        (
+            "flagged",
+            &["X"],
+            Some(("check", "held:a/1", "X", "overreach")),
+            &[("held:a/1", false)],
+        ),
+        (
+            "an item inserted above",
+            &["Z", "X"],
+            None,
+            &[("held:a/2", false)],
+        ),
+        (
+            "its neighbour supported",
+            &["Z", "X"],
+            Some(("check", "held:a/1", "Z", "supported")),
+            &[("held:a/2", false)],
+        ),
+        (
+            "its neighbour flagged",
+            &["Z", "X"],
+            Some(("check", "held:a/1", "Z", "overreach")),
+            &[("held:a/1", false), ("held:a/2", false)],
+        ),
+        (
+            "its neighbour removed",
+            &["X"],
+            None,
+            &[("held:a/1", false)],
+        ),
+        (
+            "supported at its new id",
+            &["Z", "X"],
+            Some(("check", "held:a/2", "X", "supported")),
+            &[("held:a/1", false)],
+        ),
+        (
+            "its neighbour supported too",
+            &["Z", "X"],
+            Some(("check", "held:a/1", "Z", "supported")),
+            &[],
+        ),
+        ("both moved", &["W", "X", "Z"], None, &[]),
+        (
+            "a merged PR flags it at its head's id",
+            &["W", "X", "Z"],
+            Some(("PR", "held:a/3", "X", "overreach")),
+            &[("held:a/2", false)],
+        ),
+        (
+            "edited",
+            &["W", "X, again", "Z"],
+            None,
+            &[("held:a/2", true)],
+        ),
+        (
+            "the edit supported",
+            &["W", "X, again", "Z"],
+            Some(("check", "held:a/2", "X, again", "supported")),
+            &[],
+        ),
+        (
+            "an item inserted above the edit",
+            &["V", "W", "X, again", "Z"],
+            None,
+            &[],
+        ),
+    ];
+    for (n, (step, texts, verdict, open)) in (1..).zip(steps) {
+        write(&bench.main, "system-map.json", &holds(texts));
+        git(&bench.main, &["commit", "--allow-empty", "-qam", step]);
+        if let Some((by, item, text, verdict)) = verdict {
+            let hash = text_hash(text);
+            match (by, verdict) {
+                ("PR", _) => {
+                    merged_review(&bench, n, item, &hash, verdict, n);
+                    refresh();
+                }
+                (_, "supported") => map_drift::support_text(&project, item, &hash, n).unwrap(),
+                _ => map_drift::keep_flag(&project, item, &hash, "Why", None, n).unwrap(),
+            }
+        }
+        let flags = map_drift::open_flags(&project, &holds(texts));
+        let flags: Vec<(&str, bool)> = (flags.iter())
+            .map(|flag| (flag.item.as_str(), flag.changed))
+            .collect();
+        assert_eq!(flags, open, "{step}");
+    }
+}
+
+#[test]
+fn a_merged_prs_flag_is_kept_when_it_is_on_a_parts_text() {
+    let mut map: Value = serde_json::from_str(MAP).unwrap();
+    map["zones"] = json!([{ "id": "z", "name": "Z", "caption": "Zone", "purpose": "Holds a." }]);
+    map["flows"] = json!([{ "id": "start", "name": "Start", "hops": [] }]);
+    map["laws"] = json!([
+        { "id": "on-a", "on": "a", "backing": "trust", "text": "A is first." },
+        { "id": "on-start", "on": "start", "backing": "trust", "text": "It boots." },
+    ]);
+    // A flagged item, its text, and the name of the flag that drifts part a.
+    for (item, text, name) in [
+        ("part:a/name", "A", Some("A name")),
+        ("law:on-a/text", "A is first.", Some("on-a")),
+        ("zone:z/purpose", "Holds a.", None),
+        ("law:on-start/text", "It boots.", None),
+    ] {
+        let bench = bench();
+        bench.commit("system-map.json", &map.to_string());
+        let fog = studio_hook::data_dir(&std::env::home_dir().unwrap()).join("map-state.json");
+        let refresh =
+            || studio_server::fog::refresh(&bench.main, &fog, &bench.project(), true).unwrap();
+        refresh();
+        merged_review(&bench, 7, item, &text_hash(text), "overreach", 3);
+        refresh();
+        let state = bench.state();
+        assert_eq!(state["drift_flags"][0]["name"].as_str(), name, "{item}");
+        assert_eq!(
+            state["drifted"],
+            if name.is_some() {
+                json!(["a"])
+            } else {
+                json!([])
+            },
+            "{item}"
+        );
+        let stored: Value = serde_json::from_slice(&fs::read(marks_file(&bench)).unwrap()).unwrap();
+        assert_eq!(
+            stored["flags"].is_array(),
+            name.is_some(),
+            "{item}: {stored}"
+        );
+    }
 }

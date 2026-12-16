@@ -194,7 +194,7 @@ pub fn still_true_passes(asked: &[(String, Vec<ReviewItem>)], result: &str) -> V
 }
 
 /// The still-true items of the touched part `touched` of `at`, as [`still_true_items`] names them, but those `known` already
-/// holds.
+/// holds; with an item `flagged`, also one it leaves out: the part's name, a held item no changed file reaches, a law a check backs.
 fn unchanged_of(
     at: &Touched,
     touched: &system_map::PartFiles,
@@ -236,9 +236,13 @@ fn unchanged_of(
         return found;
     };
     let (name, files) = (field(part, "name"), files_of(&[id]));
-    for words in ["purpose", "caption"] {
+    for words in ["name", "purpose", "caption"] {
+        let item = format!("part:{id}/{words}");
+        if words == "name" && !flagged(&item) {
+            continue;
+        }
         add(
-            format!("part:{id}/{words}"),
+            item,
             id,
             format!("{name} {words}"),
             field(part, words),
@@ -443,6 +447,28 @@ fn items_of(changes: &[MapItem]) -> (Vec<ReviewItem>, usize) {
     (items, left_out)
 }
 
+/// Every text of the map `map`, named and hashed as a changed item's; none when it does not read.
+pub(crate) fn texts_of(map: Option<&str>) -> Vec<ReviewItem> {
+    let none = Some(r#"{"version":2,"parts":[]}"#);
+    items_of(&crate::ratify::map_items(none, map)).0
+}
+
+/// The id `texts` ([`texts_of`]) has the held item `id` (`held:<part>/<n>`) under now: the item of its part whose text hashes to
+/// `hash`, the one at its own place first; none when no item of the part has that text, or `id` is no held item.
+pub(crate) fn present_id(texts: &[ReviewItem], id: &str, hash: &str) -> Option<String> {
+    let (part, _) = id.strip_prefix("held:")?.rsplit_once('/')?;
+    let of_part = |other: &str| {
+        (other
+            .strip_prefix("held:")
+            .and_then(|rest| rest.rsplit_once('/')))
+        .is_some_and(|(p, _)| p == part)
+    };
+    (texts.iter())
+        .filter(|text| text.hash == hash && of_part(&text.id))
+        .min_by_key(|text| text.id != id)
+        .map(|text| text.id.clone())
+}
+
 /// The text `change` added or changed, as [`items_of`] names it.
 fn text_of(change: &MapItem) -> Vec<ReviewItem> {
     let mut items = Vec::new();
@@ -615,6 +641,13 @@ pub(crate) struct Verdict {
     pub(crate) cites: Vec<String>,
 }
 
+impl Verdict {
+    /// The hash of the item's text alone: a still-true key adds that of the files' blobs.
+    pub(crate) fn text_hash(&self) -> &str {
+        self.hash.split('-').next().unwrap_or(&self.hash)
+    }
+}
+
 /// A head's review as kept.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct Head {
@@ -669,16 +702,24 @@ impl Record {
     }
 }
 
-/// Reads the last reviewed head from the same store Ratify shows. A still-true decision
-/// names the exact verdict key. Changed fields share the decision on their map row.
+/// The file that keeps PR `pr`'s reviews in the data folder `data`.
+pub(crate) fn review_file(data: &Path, project: &str, pr: u64) -> PathBuf {
+    crate::records::project_folder(&data.join("map-reviews"), project).join(format!("{pr}.json"))
+}
+
+/// A verdict with the hash of the text the default branch's map has for its item, none when it has none.
+type OverLanded = (Verdict, Option<String>);
+
+/// PR `pr`'s last reviewed head, read from the same store Ratify shows, and its verdicts that count over the map `landed`, each with
+/// the hash of the text that map has for the item; none when no head was reviewed. A still-true decision names the exact verdict
+/// key. Changed fields share the decision on their map row.
 pub(crate) fn merged_verdicts(
     data: &Path,
     project: &str,
     pr: u64,
     landed: Option<&str>,
-) -> Vec<(Verdict, Option<String>)> {
-    let file = crate::records::project_folder(&data.join("map-reviews"), project)
-        .join(format!("{pr}.json"));
+) -> Option<(String, Vec<OverLanded>)> {
+    let file = review_file(data, project, pr);
     let record: Record = match std::fs::read(&file)
         .and_then(|bytes| serde_json::from_slice(&bytes).map_err(std::io::Error::other))
     {
@@ -687,7 +728,7 @@ pub(crate) fn merged_verdicts(
             if e.kind() != std::io::ErrorKind::NotFound {
                 log::warn!("map review: {} does not read: {e}", file.display());
             }
-            return Vec::new();
+            return None;
         }
     };
     let record = record.with_kinds();
@@ -698,28 +739,43 @@ pub(crate) fn merged_verdicts(
             0 | 1 => record.heads.keys().next().cloned(),
             _ => crate::runner::last_reviewed_head(data, project, pr),
         });
-    let Some(head) = last.and_then(|id| record.heads.get(&id)) else {
-        return Vec::new();
-    };
+    let id = last?;
+    let head = record.heads.get(&id)?;
+    // A head whose first run has not answered is not a reviewed one.
+    head.items.iter().find_map(|item| record.verdict(item))?;
     let written_at = std::fs::metadata(&file)
         .and_then(|meta| meta.modified())
         .ok()
         .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|age| age.as_secs());
     let decisions = crate::ratify::read(&data.join(crate::ratify::FILE), project);
-    let (present, _) = items_of(&crate::ratify::map_items(
-        Some(r#"{"version":2,"parts":[]}"#),
-        landed,
-    ));
-    head.items
-        .iter()
+    let present = texts_of(landed);
+    // Only a part drifts: a zone's text and a law on a flow are on none.
+    let map = landed
+        .and_then(|map| system_map::convert_value(map).ok())
+        .unwrap_or_default();
+    let list = |key: &str| map[key].as_array().map_or(&[][..], Vec::as_slice);
+    let of_no_part = |id: &str| {
+        id.starts_with("zone:")
+            || list("laws").iter().any(|law| {
+                law["id"]
+                    .as_str()
+                    .is_some_and(|law| id == format!("law:{law}/text"))
+                    && list("flows").iter().any(|flow| flow["id"] == law["on"])
+            })
+    };
+    let verdicts = (head.items.iter())
+        .filter(|item| !of_no_part(&item.id))
         .filter_map(|item| record.verdict(item))
         .filter_map(|v| {
+            let mut verdict = v.clone();
+            if let Some(id) = present_id(&present, &v.id, v.text_hash()) {
+                verdict.id = id;
+            }
             let landed = present
                 .iter()
-                .find(|item| item.id == v.id)
+                .find(|item| item.id == verdict.id)
                 .map(|item| item.hash.clone());
-            let mut verdict = v.clone();
             verdict.reviewed_at = verdict.reviewed_at.or(written_at);
             if v.verdict == VERDICTS[0] {
                 return (v.kind == ItemKind::Changed && landed.as_ref() == Some(&v.hash))
@@ -734,10 +790,14 @@ pub(crate) fn merged_verdicts(
             } else {
                 return None;
             };
-            (decisions.status(&row, None) != crate::ratify::Status::Accepted)
-                .then_some((verdict, landed))
+            // A map row's Accept covers the wording judged by then; a still-true row names the verdict's own text.
+            let accepted = decisions
+                .accepted_at(&row)
+                .is_some_and(|at| v.kind == ItemKind::StillTrue || Some(at) >= verdict.reviewed_at);
+            (!accepted).then_some((verdict, landed))
         })
-        .collect()
+        .collect();
+    Some((id, verdicts))
 }
 
 /// How long the fetch of a PR's head may take.
@@ -950,7 +1010,7 @@ impl MapReviews {
     }
 
     /// A brief of PR `pr` was stored at `head`: a head that changed map text is reviewed when the PR is by Daniel's own login, unless
-    /// it is reviewed already or every item was judged at an earlier head. Any older head's review is cancelled. A head the PR
+    /// it is reviewed already; one whose every item was judged at an earlier head is recorded as the last reviewed, with no run. Any older head's review is cancelled. A head the PR
     /// has moved on from (a brief whose write ended after a newer head was seen) starts and cancels nothing.
     pub fn brief_stored(&self, project: &str, pr: u64, head: &str) {
         if self
@@ -1289,6 +1349,7 @@ impl MapReviews {
     /// the paused queue until Resume.
     fn ended(&self, project: &str, pr: u64, head: &str, id: &str, outcome: &Outcome) {
         let again = self.finish(project, pr, head, id, outcome);
+        self.late_verdicts(project, pr);
         self.cancel_runs(pr, vec![id.to_string()]);
         self.store.release(id);
         if let Some(missing) = again {
@@ -1298,6 +1359,14 @@ impl MapReviews {
         // A run that ended while this one was read is read now.
         self.runs_changed(project);
         self.tell(project);
+    }
+
+    /// Hands PR `pr`'s verdicts to the drift flags when its merge was walked already. Never called with the lock held.
+    fn late_verdicts(&self, project: &str, pr: u64) {
+        let data = self.config.ratify.parent().unwrap_or(Path::new(""));
+        if let Err(why) = crate::map_drift::late_verdicts(data, project, pr) {
+            log::warn!("map text review of merged PR #{pr}: its flags were not kept: {why}");
+        }
     }
 
     /// Run `id` of PR `pr`'s review at `head` ended with `outcome`: a finished run's verdicts are kept, and the head is done when
@@ -1379,10 +1448,20 @@ impl MapReviews {
     }
 
     /// At a start: each review whose run ended meanwhile has its answer read, one whose run is gone failed, and one whose run
-    /// plotkeeper stopped before submitting failed too.
+    /// plotkeeper stopped before submitting failed too. A merged PR's verdicts it stopped before applying are applied.
     pub fn pick_up(&self) {
         let mut projects = std::collections::BTreeSet::new();
+        let mut merged = BTreeMap::new();
         for mut record in self.store.every() {
+            let receipts = merged
+                .entry(record.project.clone())
+                .or_insert_with(|| crate::map_drift::merged_reviews(&record.project));
+            if record.last_reviewed.is_some()
+                && (receipts.get(&record.pr))
+                    .is_some_and(|applied| *applied != record.last_reviewed)
+            {
+                self.late_verdicts(&record.project, record.pr);
+            }
             let reviewing = |head: &Head| head.state == ReviewState::Reviewing;
             let mut unsubmitted = false;
             for head in record.heads.values_mut() {

@@ -7,9 +7,11 @@
 //!   caption, purpose and held items) in `system-map.json`, and the default-branch commit of the last recorded still-true pass of
 //!   the part. A file counts as changed when it differs between the baseline and the default branch's tip: the commit the still-true
 //!   check reads (`map_review::still_true_of`), so a change in the checkout drifts nothing until it lands. A part with neither point,
-//!   such as one only in a checkout map, drifts only by an edit.
-//! - **Kept** in the data folder, `map-drift/<project>.json`: each part's last pass and whether an edit marked it since. A pass clears
-//!   the mark; the next edit sets it again, and an Undo or Discard of the edit that set it takes it back.
+//!   such as one only in a checkout map, drifts only by an edit or a flag.
+//! - **Kept** in the data folder, `map-drift/<project>.json`: each part's last pass, with the paths it checked, and whether an edit
+//!   marked it since; the flags, each with the text a check supported after it; the supports given before a first flag; and the merged
+//!   PRs whose review was applied. A pass clears the edit mark; the next edit sets it again, and an Undo or Discard of the edit that set
+//!   it takes it back. None of these touches a flag.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -42,8 +44,9 @@ struct Stored {
     parts: BTreeMap<String, Marks>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     flags: Vec<Flag>,
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    merged_reviews: BTreeSet<u64>,
+    /// The merged PRs with a review, each with the head whose verdicts were applied; null while none was.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    merged_reviews: BTreeMap<u64, Option<String>>,
     /// A check can support text before the fog discovers its first flag.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     supported_before_flag: BTreeMap<String, (String, CheckTime)>,
@@ -146,12 +149,54 @@ pub fn keep_flag(
     summary: Option<&str>,
     at: u64,
 ) -> Result<(), String> {
+    let map = held_map(project, item);
     update(project, |stored| {
+        stored.place_held(map.as_deref());
         stored.keep_flag(item, hash, why, summary, CheckTime::local(at));
     })
 }
 
+/// The shown map, when `item` is a held item, whose id is its place there; none for another item, whose id never moves.
+fn held_map(project: &str, item: &str) -> Option<String> {
+    let held = item.starts_with("held:");
+    held.then(|| crate::map::read_shown(Path::new(project)).source)?
+}
+
 impl Stored {
+    /// Gives each stored held item the id `map` has it under now: that of the item of its part with the flagged text, else with the
+    /// supported text. With neither on the map it keeps its place, as an edited item does.
+    // shortcut: an edited item whose place another flagged item took (one was inserted or removed above it in the same step) is hidden
+    // behind that item's flag, and one whose place an unflagged item took shows there; two items of a part with the same text can
+    // share a flag. Give held items ids of their own in the map if that loses a warning.
+    fn place_held(&mut self, map: Option<&str>) {
+        let texts = crate::map_review::texts_of(map);
+        let place = |item: &str, hash: &str| crate::map_review::present_id(&texts, item, hash);
+        // A flag found by its text goes before one left at its place: the first on an item is the item's.
+        let (mut found, mut left) = (Vec::new(), Vec::new());
+        for mut flag in std::mem::take(&mut self.flags) {
+            let supported = flag.supported_hash.as_deref();
+            match place(&flag.item, &flag.hash).or_else(|| place(&flag.item, supported?)) {
+                Some(id) => {
+                    flag.item = id;
+                    found.push(flag);
+                }
+                None => left.push(flag),
+            }
+        }
+        found.append(&mut left);
+        self.flags = found;
+        for (item, support) in std::mem::take(&mut self.supported_before_flag) {
+            match place(&item, &support.0) {
+                Some(id) => {
+                    self.supported_before_flag.insert(id, support);
+                }
+                None => {
+                    self.supported_before_flag.entry(item).or_insert(support);
+                }
+            }
+        }
+    }
+
     fn keep_flag(
         &mut self,
         item: &str,
@@ -196,18 +241,22 @@ impl Stored {
 
 /// Records which text a check supported. The flag stays stored so Undo can reopen it.
 pub fn support_text(project: &str, item: &str, hash: &str, at: u64) -> Result<(), String> {
+    let map = held_map(project, item);
     update(project, |stored| {
+        stored.place_held(map.as_deref());
         stored.support_text(item, hash, CheckTime::local(at));
     })
 }
 
-/// Records the still-true check's verdicts on the text it checked.
+/// Records the still-true check's verdicts on the text it checked, of the map `checked`.
 pub(crate) fn record_verdicts(
     project: &str,
+    checked: &str,
     verdicts: &[crate::map_review::Verdict],
 ) -> Result<(), String> {
     let at = crate::ratify::now();
     update(project, |stored| {
+        stored.place_held(Some(checked));
         for verdict in verdicts {
             stored.apply_verdict(verdict, CheckTime::local(at));
         }
@@ -217,8 +266,7 @@ pub(crate) fn record_verdicts(
 impl Stored {
     fn apply_verdict(&mut self, verdict: &crate::map_review::Verdict, time: CheckTime) {
         let item = &verdict.id;
-        // Still-true keys append the changed files' hash.
-        let hash = verdict.hash.split('-').next().unwrap_or(&verdict.hash);
+        let hash = verdict.text_hash();
         if verdict.verdict == crate::map_review::VERDICTS[0] {
             self.support_text(item, hash, time);
         } else {
@@ -231,7 +279,7 @@ impl Stored {
             at: verdict.reviewed_at.unwrap_or_default(),
             local: false,
         };
-        let hash = verdict.hash.split('-').next().unwrap_or(&verdict.hash);
+        let hash = verdict.text_hash();
         let item = &verdict.id;
         let flag = self.flags.iter().find(|flag| flag.item == *item);
         if flag.is_some_and(|flag| {
@@ -264,6 +312,12 @@ impl Stored {
         };
         let newer_support = support.is_some_and(|(text, checked)| text == hash && checked > time);
         let is_flag = verdict.verdict != crate::map_review::VERDICTS[0];
+        // A flag on wording the PR gave up says nothing of the text that landed, which a flag is on already.
+        if is_flag
+            && landed.is_some_and(|text| text != hash && flag.is_some_and(|flag| flag.hash == text))
+        {
+            return;
+        }
         if newer_support && (flag.is_some() || !is_flag) {
             return;
         }
@@ -282,33 +336,77 @@ impl Stored {
     }
 }
 
-/// Saves the receipt with its verdicts, before fog advances past the merge.
+/// The fog walk passes the merge of PR `pr`, which left the map `landed` on the default branch: its receipt is saved, when the PR has a
+/// review in the data folder `data`, then the verdicts of its last reviewed head. The receipt comes first, so a review that answers
+/// meanwhile either is read here or finds it ([`late_verdicts`]).
 pub(crate) fn record_merge(
+    data: &Path,
     project: &str,
     pr: u64,
-    verdicts: &[(crate::map_review::Verdict, Option<String>)],
+    landed: Option<&str>,
 ) -> Result<(), String> {
-    if verdicts.is_empty() {
+    if !crate::map_review::review_file(data, project, pr).exists() {
         return Ok(());
     }
     update(project, |stored| {
-        if stored.merged_reviews.insert(pr) {
-            for (verdict, landed) in verdicts {
-                stored.apply_merge(verdict, landed.as_deref());
-            }
+        stored.merged_reviews.entry(pr).or_default();
+    })?;
+    apply_review(data, project, pr, landed)
+}
+
+/// The project's merged PRs with a review, each with the head whose verdicts were applied.
+pub(crate) fn merged_reviews(project: &str) -> BTreeMap<u64, Option<String>> {
+    file_of(project)
+        .map(|file| read(&file).merged_reviews)
+        .unwrap_or_default()
+}
+
+/// PR `pr`'s review answered: when the walk passed its merge already, its verdicts are applied over the map at the default branch's
+/// tip, since the text may have moved on from what the merge landed.
+pub(crate) fn late_verdicts(data: &Path, project: &str, pr: u64) -> Result<(), String> {
+    if !merged_reviews(project).contains_key(&pr) {
+        return Ok(());
+    }
+    let repo = Path::new(project);
+    let (tip, _) = crate::map::default_ref(repo).ok_or("the project has no default branch")?;
+    match crate::ratify::map_at(repo, &tip) {
+        crate::ratify::MapRead::Unanswered => Err(format!("git did not give the map at {tip}")),
+        map => apply_review(data, project, pr, map.text()),
+    }
+}
+
+/// Applies the verdicts of merged PR `pr`'s last reviewed head over the map `landed`, once per head. They are read under the writing
+/// lock, so an older head's never follow a newer one's; nothing read there takes a lock.
+// shortcut: a head applied after a partial answer is not applied again when "Run again" fills in the rest after the merge; keep the
+// applied verdicts' time beside the head if that loses a flag.
+fn apply_review(data: &Path, project: &str, pr: u64, landed: Option<&str>) -> Result<(), String> {
+    update(project, |stored| {
+        let Some((head, verdicts)) = crate::map_review::merged_verdicts(data, project, pr, landed)
+        else {
+            return;
+        };
+        let applied = stored.merged_reviews.entry(pr).or_default();
+        if applied.as_ref() == Some(&head) {
+            return;
+        }
+        *applied = Some(head);
+        stored.place_held(landed);
+        for (verdict, landed) in &verdicts {
+            stored.apply_merge(verdict, landed.as_deref());
         }
     })
 }
 
-pub(crate) fn open_flags(project: &str, shown: &str) -> Vec<DriftFlag> {
-    let stored = file_of(project).map(|file| read(&file)).unwrap_or_default();
-    let by_id: BTreeMap<_, _> = stored
-        .flags
-        .iter()
-        .map(|flag| (flag.item.as_str(), flag))
-        .collect();
-    if by_id.is_empty() {
+/// The open flags of the map `shown` of the project that holds the folder `project`, in the map's order.
+pub fn open_flags(project: &str, shown: &str) -> Vec<DriftFlag> {
+    let mut stored = file_of(project).map(|file| read(&file)).unwrap_or_default();
+    if stored.flags.is_empty() {
         return Vec::new();
+    }
+    stored.place_held(Some(shown));
+    let mut by_id = BTreeMap::new();
+    for flag in &stored.flags {
+        by_id.entry(flag.item.as_str()).or_insert(flag);
     }
     crate::map_review::flag_items(shown, &|id| by_id.contains_key(id))
         .into_iter()
