@@ -8,7 +8,7 @@
 // the start and end trees of the worktree it worked in, as Claude Code's does.
 use crate::common::{feed, hold, hook};
 use serde_json::Value;
-use std::{fs, path::Path, time::Duration};
+use std::{fs, path::Path, process::Stdio, time::Duration};
 use studio_test_support::{
     fake::{Behaviour, calls, fake, fake_by_args},
     git,
@@ -393,12 +393,11 @@ fn a_hook_agents_line_is_logged_in_time_when_git_hangs() {
         fs::create_dir_all(&bin).unwrap();
         let a = repository(&base, "a");
         // A `git` that hangs, as on a huge or locked repository.
-        let git = fake(
+        fake(
             &bin,
             "git",
             &Behaviour {
                 wait: Duration::from_secs(30),
-                record: true,
                 ..Behaviour::default()
             },
         );
@@ -428,14 +427,21 @@ fn a_hook_agents_line_is_logged_in_time_when_git_hangs() {
             cmd.args(["--event", "userPromptSubmitted"]);
         }
         let began = std::time::Instant::now();
-        assert!(feed(cmd, &payload).wait().unwrap().success());
+        cmd.stderr(Stdio::piped());
+        let ran = feed(cmd, &payload).wait_with_output().unwrap();
         let took = began.elapsed();
+        assert!(ran.status.success());
+        let said = String::from_utf8_lossy(&ran.stderr);
         let log = crate::common::logged_text(&studio_hook::event_log(&home));
-        let attempted = calls(&git);
         // Cleanup: a leftover temp file fails no test.
         fs::remove_dir_all(&base).ok();
 
-        assert!(!attempted.is_empty(), "{agent}: Git was never called");
+        // The hook says it gave the trees up, which it does only when Git does not answer. A slow machine can kill
+        // Git before the fake records its call, so its record is no proof (#1196).
+        assert!(
+            said.contains("record the trees: they took over"),
+            "{agent}: the trees were not given up: {said}"
+        );
         assert!(
             took < std::time::Duration::from_secs(5),
             "{agent} took {took:?}"
