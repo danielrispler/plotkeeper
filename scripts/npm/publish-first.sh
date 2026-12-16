@@ -30,11 +30,11 @@ version=$(gh api "repos/$repo/contents/npm/package.json?ref=$sha" -H "Accept: ap
 
 gh run download "$run" --repo "$repo" --pattern 'npm-win32-*' --dir "$work"
 for platform in win32-x64 win32-arm64; do
-  name=plotkeeper-$platform
-  tarball=$work/npm-$platform/$name-$version.tgz
-  [ -f "$tarball" ] || fail "run $run has no $name-$version.tgz"
+  name=@danielrispler/plotkeeper-$platform
+  tarball=$work/npm-$platform/danielrispler-plotkeeper-$platform-$version.tgz
+  [ -f "$tarball" ] || fail "run $run has no ${tarball##*/}"
   packed=$(tar -xOzf "$tarball" package/package.json | version_of)
-  [ "$packed" = "$version" ] || fail "$name-$version.tgz holds version $packed"
+  [ "$packed" = "$version" ] || fail "${tarball##*/} holds version $packed"
   if view=$(npm view "$name" version 2>&1); then fail "$name is already on npm: $view"; fi
   case "$view" in
     *E404*) ;;
@@ -42,10 +42,10 @@ for platform in win32-x64 win32-arm64; do
   esac
 done
 
-printf 'Publish plotkeeper-win32-x64 and plotkeeper-win32-arm64 %s, built from %s, to npm as %s? [y/N] ' "$version" "$sha" "$user"
+printf 'Publish @danielrispler/plotkeeper-win32-x64 and @danielrispler/plotkeeper-win32-arm64 %s, built from %s, to npm as %s? [y/N] ' "$version" "$sha" "$user"
 read -r answer || answer=
 [ "$answer" = y ] || fail "nothing published"
 for platform in win32-x64 win32-arm64; do
-  npm publish "$work/npm-$platform/plotkeeper-$platform-$version.tgz" --access public
+  npm publish "$work/npm-$platform/danielrispler-plotkeeper-$platform-$version.tgz" --access public
 done
 echo "Now add the trusted publisher to each on npmjs.com (GitHub Actions, $repo, release.yml), then start the publish."

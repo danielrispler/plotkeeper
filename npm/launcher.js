@@ -11,8 +11,8 @@ const PACKAGES = {
   "darwin-x64": "plotkeeper-darwin",
   "linux-x64": "plotkeeper-linux-x64",
   "linux-arm64": "plotkeeper-linux-arm64",
-  "win32-x64": "plotkeeper-win32-x64",
-  "win32-arm64": "plotkeeper-win32-arm64",
+  "win32-x64": "@danielrispler/plotkeeper-win32-x64",
+  "win32-arm64": "@danielrispler/plotkeeper-win32-arm64",
 };
 const windows = process.platform === "win32";
 // The signals a terminal or a process manager sends to stop plotkeeper, all of which it stops cleanly on. On Windows, Node's

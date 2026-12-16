@@ -6,7 +6,7 @@
 # aarch64-apple-darwin and x86_64-apple-darwin. On Linux it is `plotkeeper-linux-x64` or `plotkeeper-linux-arm64` for
 # this machine's architecture, static musl binaries that need no particular glibc, which needs the Rust target
 # x86_64-unknown-linux-musl or aarch64-unknown-linux-musl and musl-gcc (Debian's and Ubuntu's `musl-tools`).
-# On Windows, in Git Bash, it is `plotkeeper-win32-x64` or `plotkeeper-win32-arm64` for Node's architecture, as the
+# On Windows, in Git Bash, it is `@danielrispler/plotkeeper-win32-x64` or `-arm64` for Node's architecture, as the
 # launcher picks it, without `plotkeeper-run`, which only refuses there (#1150).
 set -eu
 out=${1:?usage: scripts/npm/pack.sh <out-dir>}

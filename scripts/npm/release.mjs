@@ -67,7 +67,7 @@ export function bump(texts, level) {
 }
 
 // The platform packages, one optional dependency of the npm package each, marked with the `os` and `cpu` npm installs
-// it on; `platform` is `process.platform` and, but for macOS, `process.arch`, as the launcher (`npm/launcher.js`) names them.
+// it on. npm's spam filter refuses the plain Windows names, so those two are under Daniel's scope (#1164). `platform` is `process.platform` and, but for macOS, `process.arch`, as the launcher (`npm/launcher.js`) names them.
 const PLATFORMS = {
   darwin: { label: "macOS (Apple silicon and Intel)", os: ["darwin"], cpu: ["arm64", "x64"] },
   "linux-x64": { label: "Linux on x64", os: ["linux"], cpu: ["x64"] },
@@ -83,7 +83,7 @@ export function platformManifest(launcherManifest, platform) {
   if (marks === undefined) throw new Error(`no platform package for ${platform}`);
   const { version, license, author, homepage, bugs, repository } = JSON.parse(launcherManifest);
   const manifest = {
-    name: `plotkeeper-${platform}`,
+    name: `${marks.os[0] === "win32" ? "@danielrispler/" : ""}plotkeeper-${platform}`,
     description: `plotkeeper's binaries for ${marks.label}. Install plotkeeper, which uses this.`,
     version,
     license,

@@ -10,8 +10,11 @@ import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
-const X64 = "plotkeeper-win32-x64";
-const ARM64 = "plotkeeper-win32-arm64";
+const X64 = "@danielrispler/plotkeeper-win32-x64";
+const ARM64 = "@danielrispler/plotkeeper-win32-arm64";
+
+// The file `npm pack` writes for a scoped package.
+const tarball = (name) => name.slice(1).replace("/", "-");
 
 const good = {
   run: { workflowName: "npm package", headBranch: "main", headSha: "abc", conclusion: "success" },
@@ -36,10 +39,10 @@ if (basename(process.argv[1]) === "gh") {
   else {
     const out = args[args.indexOf("--dir") + 1];
     for (const [name, version] of Object.entries(state.packed)) {
-      const folder = join(out, name.replace("plotkeeper", "npm"));
+      const folder = join(out, name.replace("@danielrispler/plotkeeper", "npm"));
       fs.mkdirSync(join(folder, "package"), { recursive: true });
       fs.writeFileSync(join(folder, "package", "package.json"), JSON.stringify({ name, version }));
-      spawnSync("tar", ["-czf", join(folder, name + "-" + version + ".tgz"), "-C", folder, "package"]);
+      spawnSync("tar", ["-czf", join(folder, name.slice(1).replace("/", "-") + "-" + version + ".tgz"), "-C", folder, "package"]);
     }
   }
 } else if (args[0] === "whoami") {
@@ -82,7 +85,7 @@ function publish(t, state, input = "y\n") {
 test("publish-first publishes the run's two Windows tarballs", (t) => {
   const { status, said, tarballs } = publish(t, {});
   assert.equal(status, 0, said);
-  assert.deepEqual(tarballs, [`${X64}-0.9.0.tgz`, `${ARM64}-0.9.0.tgz`]);
+  assert.deepEqual(tarballs, [`${tarball(X64)}-0.9.0.tgz`, `${tarball(ARM64)}-0.9.0.tgz`]);
 });
 
 /** @type {[why: string, state: object, message: RegExp, input?: string][]} */
@@ -93,7 +96,7 @@ const refusals = [
   ["the run is another branch's", { run: { ...good.run, headBranch: "issue-1" } }, /not a successful run/],
   ["the run is another workflow's", { run: { ...good.run, workflowName: "Windows" } }, /not a successful run/],
   ["a tarball has another version", { packed: { ...good.packed, [ARM64]: "0.8.0" } }, /plotkeeper-win32-arm64-0\.9\.0\.tgz/],
-  ["a name is taken", { registry: { [ARM64]: "0.0.1" } }, /plotkeeper-win32-arm64 is already on npm/],
+  ["a name is taken", { registry: { [ARM64]: "0.0.1" } }, /@danielrispler\/plotkeeper-win32-arm64 is already on npm/],
   ["npm cannot say whether a name is free", { registry: { [X64]: "npm error code ETIMEDOUT" } }, /ETIMEDOUT/],
   ["Daniel does not confirm", {}, /nothing published/, "n\n"],
 ];
@@ -107,7 +110,7 @@ for (const [why, state, message, input] of refusals) {
 }
 
 test("publish-first stops when npm refuses the first package", (t) => {
-  const { status, said, tarballs } = publish(t, { refused: X64 });
+  const { status, said, tarballs } = publish(t, { refused: tarball(X64) });
   assert.notEqual(status, 0, said);
   assert.match(said, /E403/);
   assert.deepEqual(tarballs, []);
