@@ -47,7 +47,7 @@
         "url": "https://plotkeeper.dev/",
         "description": "A local control room for coding agents that explains what your prompts changed.",
         "applicationCategory": "DeveloperApplication",
-        "operatingSystem": "macOS, Linux",
+        "operatingSystem": "macOS, Linux, Windows",
         "license": "https://opensource.org/licenses/MIT",
         "image": "https://plotkeeper.dev/og.png",
         "sameAs": ["https://github.com/danielrispler/plotkeeper", "https://www.npmjs.com/package/plotkeeper"],
@@ -116,7 +116,7 @@
       </svg>
 
       <div class="wrap hero-copy">
-        <p class="eyebrow"><span class="pulse" aria-hidden="true"></span> Early preview · macOS and Linux · MIT</p>
+        <p class="eyebrow"><span class="pulse" aria-hidden="true"></span> Early preview · macOS, Linux and Windows (preview) · MIT</p>
         <h1 id="pitch">A local control room for coding agents that <em>explains what your prompts changed.</em></h1>
         <p class="lede">plotkeeper sits beside the sessions you run in your own terminals and editors. It hooks into your coding agents, tracks unseen changes as Fog on your system map, and keeps your understanding in step turn by turn and PR by PR.</p>
 
@@ -168,10 +168,10 @@
           <div class="feature-text">
             <span class="num" aria-hidden="true">02</span>
             <h3>Pick up where you left off.</h3>
-            <p>“Where we were” and <a href="https://github.com/danielrispler/plotkeeper/blob/main/docs/studio/behaviour/brief.md">the Brief</a> sum up an idle session: the last Headline, what changed since you looked, and what is open.</p>
+            <p>The <a href="https://github.com/danielrispler/plotkeeper/blob/main/docs/studio/behaviour/rail.md">session panel</a> sums up an idle session: the last Headline, what changed and what is next.</p>
           </div>
           <figure class="shot shot-small">
-            <img src="img/where-we-were.png" width="744" height="480" loading="lazy" alt="Where we were: the last Headline, what changed since you looked, and what is open">
+            <img src="img/session-panel.png" width="690" height="674" loading="lazy" alt="The session panel: the last Headline, what you do next, and replies to send">
           </figure>
         </article>
 
@@ -271,13 +271,13 @@
           <details>
             <summary>How do I catch up on a coding agent session I left running?</summary>
             <div class="answer">
-              <p>Open the session in plotkeeper. When you come back to an idle session, it opens on “Where we were”: the last Headline with its age, what happened since you looked (turns, files and check results) and what is still open, such as a failed check or unpushed work. The Brief under it holds the goal, the questions the agent asked with your replies, and the design decisions so far.</p>
+              <p>Open the session in plotkeeper. When a session waits on you or sits idle, its panel leads with the last Headline, what you do next and what the agent did or left undone. Under it are the parts of the map the session changed and a timeline of the turns since you looked, with any failed check.</p>
             </div>
           </details>
           <details>
             <summary>Which coding agents does plotkeeper work with?</summary>
             <div class="answer">
-              <p>Claude Code, Codex, Cursor (IDE and CLI), Antigravity CLI, OpenCode, Qwen Code, GitHub Copilot (CLI and VS Code) and Cline (CLI). All of them record sessions and turns live; the <a href="#agents">table above</a> shows what else each one reports. It runs on macOS and Linux. Native Windows is in preview: built from source, it records Claude Code.</p>
+              <p>Claude Code, Codex, Cursor (IDE and CLI), Antigravity CLI, OpenCode, Qwen Code, GitHub Copilot (CLI and VS Code) and Cline (CLI). All of them record sessions and turns live; the <a href="#agents">table above</a> shows what else each one reports. It runs on macOS and Linux. Windows is in preview (x64 and arm64): it records Claude Code, Codex and Cursor. Background runs and Draft the map don’t work there yet.</p>
             </div>
           </details>
           <details>
