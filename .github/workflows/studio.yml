@@ -24,13 +24,14 @@ jobs:
     # `npm run check`'s steps in two halves per system, so the slow half, the Rust tests, starts without waiting on the rest:
     # `rust` builds the page the server embeds, runs nextest and type-checks the wire samples it wrote (`scripts/wire/`, #246);
     # `static` runs fmt, machete, lint, build, knip, clippy and the map check, then the Node tests (package.json, `check:*`).
-    # Both run on macOS and on Linux (#510, #699). A draft pull request skips them. The snap fixtures run in `snap.yml`.
+    # Both run on Linux (#510, #699), and on macOS only once on `main`: a pull request's macOS run is the `npm run check` its
+    # author ran on a Mac before opening it. A draft pull request skips them. The snap fixtures run in `snap.yml`.
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     name: ${{ matrix.os == 'macos-latest' && 'macos' || 'ubuntu' }} ${{ matrix.half }}
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, ubuntu-latest]
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["macos-latest", "ubuntu-latest"]') }}
         half: [rust, static]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
