@@ -5,7 +5,7 @@
 Website: [plotkeeper.dev](https://plotkeeper.dev)
 
 [![npm version](https://img.shields.io/npm/v/plotkeeper)](https://www.npmjs.com/package/plotkeeper)
-[![Platforms](https://img.shields.io/badge/platform-macOS%20%7C%20Linux-black)](#platforms)
+[![Platforms](https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-black)](#platforms)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 ```sh
@@ -77,7 +77,7 @@ A git repository with no map opens on **First map**: a free scan, then **Draft t
 - **macOS:** Apple silicon and Intel.
 - **Linux:** x86_64 and arm64, desktop target. Background runs need `bubblewrap` and `socat`; API keys need `libsecret-tools` and a keyring (GNOME Keyring or KWallet). A Docker trial confirmed Claude Code, Codex and the sandbox; other agents and a real keyring are untried.
 - **WSL2** (untried): agents inside WSL2 should work as on Linux; API keys and Windows-side agents do not.
-- **Windows** (preview, source build): Claude Code ([native port](https://github.com/danielrispler/plotkeeper/issues/847)).
+- **Windows** (preview): x64 and arm64. Records Claude Code and Codex, and either writes summaries. The binaries are unsigned, so Smart App Control may block them. Not there yet: the other agents and writers, background runs (**Draft the map** too), API keys, Jump and Open in editor ([native port](https://github.com/danielrispler/plotkeeper/issues/847)).
 - **Remote box:** `ssh -L <port>:127.0.0.1:<port> <host>` reaches its page.
 
 ## Local-first & privacy

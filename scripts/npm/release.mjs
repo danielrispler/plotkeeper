@@ -4,7 +4,8 @@
 //   node scripts/npm/release.mjs guard                fails unless HEAD's commit changed npm/package.json's version
 //   node scripts/npm/release.mjs platform <platform> <dir>
 //                                                     writes the platform package's package.json and README.md into
-//                                                     <dir>: darwin, linux-x64 or linux-arm64 (#706)
+//                                                     <dir>: darwin, linux-x64, linux-arm64, win32-x64 or
+//                                                     win32-arm64 (#706)
 //   node scripts/npm/release.mjs tag <X.Y.Z> <commit> [--dry-run]
 //                                                     tags vX.Y.Z at the commit on origin and creates its GitHub
 //                                                     Release from CHANGELOG.md; --dry-run prints the changes instead
@@ -66,11 +67,13 @@ export function bump(texts, level) {
 }
 
 // The platform packages, one optional dependency of the npm package each, marked with the `os` and `cpu` npm installs
-// it on; `platform` is `process.platform` and, for Linux, `process.arch`, as the launcher (`npm/launcher.js`) names them.
+// it on; `platform` is `process.platform` and, but for macOS, `process.arch`, as the launcher (`npm/launcher.js`) names them.
 const PLATFORMS = {
   darwin: { label: "macOS (Apple silicon and Intel)", os: ["darwin"], cpu: ["arm64", "x64"] },
   "linux-x64": { label: "Linux on x64", os: ["linux"], cpu: ["x64"] },
   "linux-arm64": { label: "Linux on arm64", os: ["linux"], cpu: ["arm64"] },
+  "win32-x64": { label: "Windows on x64", os: ["win32"], cpu: ["x64"] },
+  "win32-arm64": { label: "Windows on arm64", os: ["win32"], cpu: ["arm64"] },
 };
 
 // The package.json of `platform`'s package, from the npm package's: its version and links, the binaries in `bin/`, and

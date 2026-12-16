@@ -123,6 +123,8 @@ test("the npm package asks for each platform package at its own version", () => 
     "plotkeeper-darwin": version,
     "plotkeeper-linux-x64": version,
     "plotkeeper-linux-arm64": version,
+    "plotkeeper-win32-x64": version,
+    "plotkeeper-win32-arm64": version,
   });
 });
 
@@ -171,10 +173,19 @@ test("platformManifest marks each platform package with its os and cpu, at the l
     os: ["linux"],
     cpu: ["arm64"],
   });
+  for (const cpu of ["x64", "arm64"]) {
+    assert.deepEqual(JSON.parse(platformManifest(launcherManifest, `win32-${cpu}`)), {
+      name: `plotkeeper-win32-${cpu}`,
+      description: `plotkeeper's binaries for Windows on ${cpu}. Install plotkeeper, which uses this.`,
+      ...common,
+      os: ["win32"],
+      cpu: [cpu],
+    });
+  }
 });
 
 test("platformManifest refuses a platform with no package", () => {
-  assert.throws(() => platformManifest(launcherManifest, "win32-x64"), /^Error: no platform package for win32-x64$/);
+  assert.throws(() => platformManifest(launcherManifest, "win32-ia32"), /^Error: no platform package for win32-ia32$/);
 });
 
 const changelog = `# Changelog

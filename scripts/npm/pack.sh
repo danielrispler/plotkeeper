@@ -6,16 +6,30 @@
 # aarch64-apple-darwin and x86_64-apple-darwin. On Linux it is `plotkeeper-linux-x64` or `plotkeeper-linux-arm64` for
 # this machine's architecture, static musl binaries that need no particular glibc, which needs the Rust target
 # x86_64-unknown-linux-musl or aarch64-unknown-linux-musl and musl-gcc (Debian's and Ubuntu's `musl-tools`).
+# On Windows, in Git Bash, it is `plotkeeper-win32-x64` or `plotkeeper-win32-arm64` for Node's architecture, as the
+# launcher picks it, without `plotkeeper-run`, which only refuses there (#1150).
 set -eu
 out=${1:?usage: scripts/npm/pack.sh <out-dir>}
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
 cd "$(dirname "$0")/../.."
 
+exe='' names="plotkeeper plotkeeper-hook plotkeeper-answer plotkeeper-run"
 case "$(uname -s)-$(uname -m)" in
   Darwin-*) platform=darwin targets="aarch64-apple-darwin x86_64-apple-darwin" ;;
   Linux-x86_64) platform=linux-x64 targets=x86_64-unknown-linux-musl ;;
   Linux-aarch64) platform=linux-arm64 targets=aarch64-unknown-linux-musl ;;
+  MINGW*)
+    exe=.exe names="plotkeeper plotkeeper-hook plotkeeper-answer"
+    case "$(node -p process.arch)" in
+      x64) platform=win32-x64 targets=x86_64-pc-windows-msvc ;;
+      arm64) platform=win32-arm64 targets=aarch64-pc-windows-msvc ;;
+      *)
+        echo "pack: plotkeeper has no npm package for Windows on $(node -p process.arch)" >&2
+        exit 1
+        ;;
+    esac
+    ;;
   *)
     echo "pack: plotkeeper has no npm package for $(uname -s) on $(uname -m)" >&2
     exit 1
@@ -34,7 +48,7 @@ mkdir -p "$package/bin"
 # All side by side in one real folder: each start copies the hook binaries beside `plotkeeper` into the data
 # folder's `bin/` (#356), `plotkeeper install` needs them there too (#357), and a background run's launcher,
 # `plotkeeper-run`, is started from beside `plotkeeper` (#390).
-for name in plotkeeper plotkeeper-hook plotkeeper-answer plotkeeper-run; do
+for name in $names; do
   if [ "$platform" = darwin ]; then
     lipo -create -output "$package/bin/$name" \
       "target/aarch64-apple-darwin/release/$name" "target/x86_64-apple-darwin/release/$name"
@@ -46,7 +60,7 @@ for name in plotkeeper plotkeeper-hook plotkeeper-answer plotkeeper-run; do
       exit 1
     fi
   else
-    cp "target/$targets/release/$name" "$package/bin/$name"
+    cp "target/$targets/release/$name$exe" "$package/bin/$name$exe"
   fi
 done
 node scripts/npm/release.mjs platform "$platform" "$package"
