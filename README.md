@@ -29,7 +29,7 @@ plotkeeper sits beside the sessions you run in your terminals and editors. It ho
   ![A PR brief playing on the map](docs/studio/assets/readme/brief.gif)
 
 - **Facts apart from model words.** Files, line counts and check results come from hooks and git; brief code is quoted from the diff, never retyped. On [the rail](docs/studio/behaviour/rail.md), an unverified fix is marked "Agent says:".
-- **Pick up where you left off.** "Where we were" and [the Brief](docs/studio/behaviour/brief.md) sum up an idle session: the last Headline, what changed and what is open.
+- **Pick up where you left off.** The [session panel](docs/studio/behaviour/rail.md) sums up an idle session: the last Headline, what changed and what is next.
 - **See who needs you.** [Every session sits in one list](docs/studio/behaviour/sessions.md); only "needs you" is in colour, and you can answer Claude Code's questions, plans and permissions from the page.
 - **A map that stays true.** **First map** drafts it, and `plotkeeper map check` fails CI when code and map disagree. [Back a law](docs/studio/behaviour/background-runs.md#back-a-law) has a sandboxed run write a test for a rule, proven to fail when the rule breaks.
 
@@ -66,7 +66,7 @@ The map proves its links from imports in Rust, TypeScript and JavaScript, Go, Py
 
 Run `npx plotkeeper` with Node.js. First start lists detected agents and asks `Wire these? [Y/n]`. Yes wires them and opens the page (Codex: run `/hooks` once); No starts without recording. Answers are kept per agent; `Ctrl+C` stops plotkeeper.
 
-A git repository with no map opens on **First map**: a free scan, then **Draft the map** with Claude Code, then **Accept** writes `system-map.json` or opens a draft PR ([how it works](docs/studio/behaviour/map.md#the-map-draft-on-the-map)).
+A git repository with no map opens on **First map**: a free scan, then **Draft the map** with Claude Code, then **Finish** saves `system-map.json` or opens a draft PR ([how it works](docs/studio/behaviour/map.md#the-map-draft-on-the-map)).
 
 - **Daily use:** `npm i -g plotkeeper && plotkeeper`.
 - **CLI:** `plotkeeper install [--yes]`, `plotkeeper uninstall` (keeps history; [details](docs/studio/plugin.md)), `plotkeeper map check` (for CI), `plotkeeper ruled-out <session> [--redo]`, `plotkeeper --version`.

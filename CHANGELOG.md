@@ -2,6 +2,45 @@
 
 All notable changes to plotkeeper's npm package. Newest first; each version's section is the notes of its GitHub Release.
 
+## 0.9.0
+
+### Breaking
+
+- The event log moves from one `events.jsonl` into a file per day under `events/`. The first start converts the old log once. A script that reads `events.jsonl` needs to read the new files. (#1079)
+
+### Added
+
+- Windows preview, x64 and arm64: `npx plotkeeper` records Claude Code, Codex and Cursor, and Claude Code or Codex can write summaries. The programs are unsigned, so Smart App Control may block them, and the page says so when Windows blocks a hook. Not on Windows yet: the other agents, background runs, Draft the map, saved API keys, Jump and Open in editor. (#1127, #1165, #1176, #1178)
+- A planning or triage session's questions can be answered from the page, one by one in a full-size view with each option's outcome and the agent's recommendation. Send them to the terminal, or copy them. (#987, #1007, #1066, #1080)
+- Timeline mode replaces Replay: step through a session's turns and steps while the map follows. (#1091)
+- The session panel shows what each part does now and what changed since you looked. At Your turn it leads with the Headline, what's next, what was done, and a box that sends a reply. (#1028, #1070)
+- First map places loose files for you, with a reason for each, and ends in one Finish. Afterwards the map says when new files or drifted parts need a look, and Update map rewrites only what you keep. (#1109)
+- Arrange the map: select, move and resize parts, fit it to the window, and undo. (#1124)
+- Every background run shows about what it will take from your plan before you start it, and what it took after. (#1071, #1131)
+- A part's sheet lists what past turns ruled out. This adds one call to your summaries' writer for each turn it summarises. `plotkeeper ruled-out <session>` does the same for a past session. (#1140)
+- `plotkeeper map check`, PR briefs and Ratify point out a map change that made a failing check pass. The check's exit codes are unchanged. (#1146, #1148)
+
+### Changed
+
+- A calmer screen: full strength goes to what needs you, what failed and the next thing to do. Part, zone and session panels lead with one thing and fold the rest. (#1016, #1034, #1174)
+- plotkeeper restarts faster, and the map draws at once from local data. (#1079, #1084)
+- A Map draft rewrites a flagged part once by itself, then asks only about what is still flagged. (#997)
+- The map shows where a session's background subagents are working now. (#1008)
+- Esc closes one layer at a time, focus returns to where it was, and a press outside the left panel closes it. (#995, #1043)
+- The Background runs area can be closed, and leaves with its last run. (#1090)
+- A part catch-up is written only when you press **Catch up**, and takes about 30 seconds. (#1191)
+- A map text review starts by itself only for a PR that changes map text. (#1191)
+- A part whose text a check flagged stays marked as drifted until a check supports the text, and its sheet says why. Moving files in or out of a part marks it too. (#1191)
+- The README links a privacy policy. (#1190)
+
+### Fixed
+
+- A Map draft with files in no part can be finished: it lists them, and you place them or leave them off. (#1030)
+- A Cursor edit made right after reading the same file is no longer lost. (#1178)
+- Pre-flight says when it couldn't read the open issues, and a long permission command wraps and scrolls. (#1051)
+- A first scan's proposed parts look proposed, and switching project closes History and Settings. (#1010)
+- Discard no longer fails when a run has just ended. (#1175)
+
 ## 0.8.0
 
 ### Added

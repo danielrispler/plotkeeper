@@ -42,7 +42,7 @@
       <h1>Privacy policy</h1>
       <p class="note">Last updated: <time datetime="2026-12-16">16 December 2026</time></p>
       <p>plotkeeper runs on your computer. It has no account, no telemetry, no analytics, no crash reports and no update check, and the project runs no server that receives your data.</p>
-      <p>It does send some of your work to other companies: the AI provider that writes its texts, and GitHub. <strong>PR briefs, part catch-ups and map text reviews are on by default and send code to the provider behind Claude Code.</strong> This page lists everything that is sent, and when.</p>
+      <p>It does send some of your work to other companies: the AI provider that writes its texts, and GitHub. <strong>PR briefs and map text reviews are on by default and send code to the provider behind Claude Code.</strong> This page lists everything that is sent, and when.</p>
       <h2>What stays on your computer</h2>
       <ul>
       <li><strong>The record of your sessions.</strong> Hooks in your coding agents write each event to files in plotkeeper’s data folder: your prompts, the agents’ replies, the tools they used, commands with the end of their output, and file paths and changes. plotkeeper also reads the transcripts your agents keep on your disk.</li>
@@ -56,8 +56,7 @@
       <p>These start on their own while plotkeeper runs, when the <code>claude</code> command is installed. They use Claude Code whatever writer you pick, and they need a project with a system map.</p>
       <ul>
       <li><strong>PR briefs.</strong> When a pull request of the project is open and not a draft, whoever wrote it. Sent: its title and description, the issue it closes, its check results, the system map, and up to 64 KB of the diff. Of the PRs already open when plotkeeper starts, it sends only those whose last commit is under 2 hours old, at most 3; the others wait until you open them.</li>
-      <li><strong>Part catch-ups.</strong> When merged changes touched parts of a map you have opened. Sent: the commits’ messages, the map, and up to 64 KB of the diff.</li>
-      <li><strong>Map text reviews.</strong> After a brief of your own PR, when there is map text to check. Claude Code gets a copy of the project’s files at that PR, with tools that can only read and search files. Not on Windows.</li>
+      <li><strong>Map text reviews.</strong> After a brief of your own PR, when that PR changes map text. Claude Code gets a copy of the project’s files at that PR, with tools that can only read and search files. Not on Windows.</li>
       </ul>
       <h3>Off until you turn it on</h3>
       <ul>
@@ -82,6 +81,7 @@
       </dl>
       <h3>Only when you ask</h3>
       <ul>
+      <li><strong>Part catch-ups,</strong> when you press Catch up: the commits’ messages, the map, and up to 64 KB of the diff.</li>
       <li><strong>A question you ask on the page:</strong> the question and the record it is about.</li>
       <li><strong>Pre-flight:</strong> the issue or the text you give it, and the map.</li>
       <li><strong>First map, Update map, Back a law and Explore this:</strong> Claude Code gets a copy of the project’s files, or the map’s text, for the job you started. Back a law and Explore this can also write files in that copy.</li>
@@ -108,7 +108,7 @@
       <dl>
       <dt>Everything plotkeeper starts</dt>
       <dd>Stop plotkeeper with <code>Ctrl+C</code>. A background run already going finishes by itself, within 30 minutes; cancel it on the map first.</dd>
-      <dt>PR briefs, part catch-ups and map text reviews</dt>
+      <dt>PR briefs and map text reviews</dt>
       <dd>There is no setting for these yet. They do not run when plotkeeper finds no <code>claude</code> command at its start. A PR left as a draft gets no brief and no review.</dd>
       <dt>Session texts</dt>
       <dd>Stop plotkeeper, remove <code>summaries.writer</code> from <code>settings.json</code>, and put <code>{&quot;open&quot;: false}</code> in <code>writer-gate.json</code>. Both files are in the data folder. Or pick a local Ollama to keep the texts on your computer.</dd>
