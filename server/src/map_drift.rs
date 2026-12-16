@@ -2,7 +2,7 @@
 //! longer hold. Nothing here runs a model.
 //!
 //! - **A part is drifted** when a file it owns on the shown map changed after its baseline, or a light edit made or reshaped it
-//!   (`map_edits::map_edit` reports which).
+//!   (`map_edits::map_edit` reports which), or while an item on it has an open flag.
 //! - **The baseline** is the later of the last first-parent commit of the default branch that changed the part's text (its name,
 //!   caption, purpose and held items) in `system-map.json`, and the default-branch commit of the last recorded still-true pass of
 //!   the part. A file counts as changed when it differs between the baseline and the default branch's tip: the commit the still-true
@@ -36,6 +36,29 @@ pub struct Cache {
 struct Stored {
     #[serde(default)]
     parts: BTreeMap<String, Marks>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    flags: Vec<Flag>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct Flag {
+    item: String,
+    hash: String,
+    why: String,
+    summary: Option<String>,
+    first_flagged_at: u64,
+    supported_hash: Option<String>,
+    supported_at: Option<u64>,
+}
+
+/// An open flag as the shown map places and names it.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct DriftFlag {
+    pub part: String,
+    pub item: String,
+    pub name: String,
+    pub summary: String,
+    pub changed: bool,
 }
 
 /// One part's marks.
@@ -84,6 +107,105 @@ fn update(folder: &str, change: impl FnOnce(&mut Stored)) -> Result<(), String> 
     saved.map_err(|e| format!("the drift marks could not be saved: {e}"))
 }
 
+/// Keeps a verdict on the item's text-only hash. Dates are Unix seconds.
+pub fn keep_flag(
+    project: &str,
+    item: &str,
+    hash: &str,
+    why: &str,
+    summary: Option<&str>,
+    at: u64,
+) -> Result<(), String> {
+    update(project, |stored| {
+        stored.keep_flag(item, hash, why, summary, at);
+    })
+}
+
+impl Stored {
+    fn keep_flag(&mut self, item: &str, hash: &str, why: &str, summary: Option<&str>, at: u64) {
+        let mut flag = Flag {
+            item: item.into(),
+            hash: hash.into(),
+            why: why.into(),
+            summary: summary.map(String::from),
+            first_flagged_at: at,
+            supported_hash: None,
+            supported_at: None,
+        };
+        if let Some(old) = self.flags.iter_mut().find(|old| old.item == item) {
+            if old.supported_hash.as_deref() != Some(hash) {
+                flag.first_flagged_at = old.first_flagged_at;
+            }
+            *old = flag;
+        } else {
+            self.flags.push(flag);
+        }
+    }
+
+    fn support_text(&mut self, item: &str, hash: &str, at: u64) {
+        if let Some(flag) = self.flags.iter_mut().find(|flag| flag.item == item) {
+            flag.supported_hash = Some(hash.into());
+            flag.supported_at = Some(at);
+        }
+    }
+}
+
+/// Records which text a check supported. The flag stays stored so Undo can reopen it.
+pub fn support_text(project: &str, item: &str, hash: &str, at: u64) -> Result<(), String> {
+    update(project, |stored| stored.support_text(item, hash, at))
+}
+
+/// Records the still-true check's verdicts on the text it checked.
+pub(crate) fn record_verdicts(
+    project: &str,
+    verdicts: &[crate::map_review::Verdict],
+) -> Result<(), String> {
+    let at = crate::ratify::now();
+    update(project, |stored| {
+        for verdict in verdicts {
+            // Still-true verdict keys append a hyphen and a file hash to the text hash.
+            let hash = verdict.hash.split('-').next().unwrap_or(&verdict.hash);
+            if verdict.verdict != crate::map_review::VERDICTS[0] {
+                stored.keep_flag(
+                    &verdict.id,
+                    hash,
+                    &verdict.why,
+                    verdict.summary.as_deref(),
+                    at,
+                );
+            } else {
+                stored.support_text(&verdict.id, hash, at);
+            }
+        }
+    })
+}
+
+pub(crate) fn open_flags(project: &str, shown: &str) -> Vec<DriftFlag> {
+    let stored = file_of(project).map(|file| read(&file)).unwrap_or_default();
+    let by_id: BTreeMap<_, _> = stored
+        .flags
+        .iter()
+        .map(|flag| (flag.item.as_str(), flag))
+        .collect();
+    if by_id.is_empty() {
+        return Vec::new();
+    }
+    crate::map_review::flag_items(shown, &|id| by_id.contains_key(id))
+        .into_iter()
+        .filter_map(|(part, found)| {
+            let flag = by_id.get(found.item.id.as_str())?;
+            let hash = crate::map_review::hash(&found.text);
+            (flag.supported_hash.as_ref() != Some(&hash)).then(|| DriftFlag {
+                part,
+                item: found.item.id,
+                name: found.name,
+                summary: flag.summary.clone().unwrap_or_else(|| flag.why.clone()),
+                changed: hash != flag.hash,
+            })
+        })
+        .collect()
+}
+
 /// Records a still-true pass of each of `parts` (`map_review::still_true_passes`) at the default-branch commit `commit` the check
 /// read, for the project that holds the folder `project`; it clears an edit's mark.
 pub fn record_passes(project: &str, commit: &str, parts: &[String]) -> Result<(), String> {
@@ -105,13 +227,26 @@ pub fn record_passes(project: &str, commit: &str, parts: &[String]) -> Result<()
 
 /// Records a still-true pass of `part` at `commit`, as [`record_passes`] does, for Update map's Keep of a text its reviewer supported:
 /// the part's marks before it, which [`put_back`] restores when the kept text is undone or discarded.
-pub(crate) fn pass_kept(project: &str, commit: &str, part: &str) -> Result<Option<Marks>, String> {
+pub(crate) fn pass_kept(
+    project: &str,
+    commit: &str,
+    part: &str,
+    purpose: Option<&str>,
+) -> Result<Option<Marks>, String> {
     let mut before = None;
     update(project, |stored| {
         let marks = Marks {
             passed: Some(commit.to_string()),
             edited: false,
         };
+        if let Some(text) = purpose {
+            stored.support_text(
+                &format!("part:{part}/purpose"),
+                // SetText trims a field before putting it on the map.
+                &crate::map_review::hash(text.trim()),
+                crate::ratify::now(),
+            );
+        }
         before = stored.parts.insert(part.to_string(), marks);
     })?;
     Ok(before)
@@ -178,6 +313,17 @@ pub fn drifted(
     shown: &str,
     cache: &mut Cache,
 ) -> Vec<system_map::PartFiles> {
+    let flags = open_flags(main, shown);
+    drifted_with_flags(repo, main, shown, cache, &flags)
+}
+
+pub(crate) fn drifted_with_flags(
+    repo: &Path,
+    main: &str,
+    shown: &str,
+    cache: &mut Cache,
+    flags: &[DriftFlag],
+) -> Vec<system_map::PartFiles> {
     let (Ok(map), Ok(value)) = (
         system_map::parse_lenient(shown),
         system_map::convert_value(shown),
@@ -228,7 +374,10 @@ pub fn drifted(
             });
         }
         let files: Vec<String> = files.unwrap_or_default().into_iter().collect();
-        if !files.is_empty() || mark.is_some_and(|m| m.edited) {
+        if !files.is_empty()
+            || mark.is_some_and(|m| m.edited)
+            || flags.iter().any(|flag| flag.part == id)
+        {
             found.push(system_map::PartFiles {
                 id: id.to_string(),
                 files,

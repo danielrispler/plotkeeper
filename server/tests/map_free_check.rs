@@ -491,3 +491,120 @@ fn a_part_is_drifted_when_its_files_changed_after_its_text_was_written_or_checke
         assert_eq!(bench.drifted(), drifted, "{case}");
     }
 }
+
+/// Seeds a pre-flags drift file with the last passing commit.
+fn legacy_marks(bench: &Bench, tip: &str) -> PathBuf {
+    let name: String = studio_workbench::main_checkout(&bench.main)
+        .unwrap()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
+    let file = studio_hook::data_dir(&std::env::home_dir().unwrap())
+        .join("map-drift")
+        .join(format!("{name}.json"));
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(
+        &file,
+        serde_json::to_vec(&json!({"parts":{"a":{"passed":tip}}})).unwrap(),
+    )
+    .unwrap();
+    file
+}
+
+#[test]
+fn an_item_flag_follows_the_text_shown_even_after_a_part_pass() {
+    let bench = bench();
+    bench.focus();
+    let project = bench.project();
+    let item = "part:a/purpose";
+    // The review keys for “A does its job.” and “A does more.”.
+    let original = "16f0a6d5785848d6";
+    let edited = "fd45645c5aad9738";
+    bench.commit("a/x.ts", "export const x = 2;");
+    let tip = git(&bench.main, &["rev-parse", "main"]);
+    let file = legacy_marks(&bench, &tip);
+    for (step, open, changed) in [
+        ("legacy marks", false, false),
+        ("flag", true, false),
+        ("again", true, false),
+        ("part pass", true, false),
+        ("caption edit", true, false),
+        ("purpose edit", true, true),
+        ("other text supported", true, true),
+        ("present text supported", false, false),
+        ("undo edit", true, false),
+        ("keep supported rewrite", false, false),
+        ("undo kept text", true, false),
+        ("remove item", false, false),
+    ] {
+        match step {
+            "legacy marks" => {}
+            "part pass" => map_drift::record_passes(&project, &tip, &["a".into()]).unwrap(),
+            "flag" | "again" => map_drift::keep_flag(
+                &project,
+                item,
+                original,
+                "The code changed.",
+                Some("Code changed"),
+                if step == "flag" { 10 } else { 20 },
+            )
+            .unwrap(),
+            "caption edit" | "purpose edit" => {
+                let (field, text) = if step == "caption edit" {
+                    ("caption", "A changed")
+                } else {
+                    ("purpose", "A does more.")
+                };
+                bench
+                    .call(
+                        "map_edit",
+                        json!({"edit":{"kind":"set-text","part":"a",field:text}}),
+                    )
+                    .unwrap();
+            }
+            "other text supported" => {
+                map_drift::support_text(&project, item, "different", 30).unwrap();
+            }
+            "present text supported" => {
+                map_drift::support_text(&project, item, edited, 40).unwrap();
+            }
+            "keep supported rewrite" => {
+                let edit = serde_json::from_value(
+                    json!({"kind":"set-text","part":"a","purpose":"A does something else. "}),
+                )
+                .unwrap();
+                studio_server::map_edits::map_edit_passed(project.clone(), edit, &tip).unwrap();
+            }
+            "undo edit" | "undo kept text" => {
+                bench.call("map_edits_undo", json!({})).unwrap();
+            }
+            "remove item" => {
+                bench.call("map_edits_discard", json!({})).unwrap();
+                let mut map: Value = serde_json::from_str(MAP).unwrap();
+                map["parts"].as_array_mut().unwrap().remove(0);
+                bench.commit("system-map.json", &map.to_string());
+            }
+            _ => unreachable!(),
+        }
+        if step == "again" {
+            let stored: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+            assert_eq!(stored["flags"].as_array().unwrap().len(), 1);
+            assert_eq!(stored["flags"][0]["first_flagged_at"], 10);
+        }
+        let state = bench.state();
+        assert_eq!(
+            state["drifted"],
+            if open { json!(["a"]) } else { json!([]) },
+            "{step}"
+        );
+        if open {
+            assert_eq!(
+                state["drift_flags"],
+                json!([{"part":"a","item":item,"name":"A purpose","summary":"Code changed","changed":changed}]),
+                "{step}"
+            );
+        } else {
+            assert!(state["drift_flags"].is_null(), "{step}");
+        }
+    }
+}

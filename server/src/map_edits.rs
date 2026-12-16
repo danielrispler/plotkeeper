@@ -311,10 +311,10 @@ pub fn map_edit_passed(project: String, edit: Edit, commit: &str) -> Result<Edit
 /// The pass of `edit`'s part at `commit`, when there is one to record: what to keep with the edit. The edit is made, so a pass left
 /// unrecorded is logged.
 fn pass_of(main: &str, edit: &Edit, at: usize, commit: Option<&str>) -> Option<Passed> {
-    let (Edit::SetText { part, .. }, Some(commit)) = (edit, commit) else {
+    let (Edit::SetText { part, purpose, .. }, Some(commit)) = (edit, commit) else {
         return None;
     };
-    match crate::map_drift::pass_kept(main, commit, part) {
+    match crate::map_drift::pass_kept(main, commit, part, purpose.as_deref()) {
         Ok(before) => Some(Passed {
             at,
             part: part.clone(),

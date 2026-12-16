@@ -118,9 +118,12 @@ pub struct MapState {
     /// The files the free check found that no part of the shown map owns, by folder, each placed by the scan's rule (`free_check`,
     /// spec #1092, "The free check and the chip"); empty before a check, and for a map that cannot be edited.
     pub new_files: Vec<system_map::FolderPlacement>,
-    /// The parts of the shown map that are drifted (`map_drift.rs`, spec #1092, "Drifted part"), by id in the map's order; empty
-    /// before a free check.
+    /// The parts of the shown map that are drifted (`map_drift.rs`, spec #1092, "Drifted part"), by id in the map's order. Before the
+    /// free check, only open flags are known.
     pub drifted: Vec<String>,
+    /// The shown map’s open flags, one row per affected part and item.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub drift_flags: Vec<crate::map_drift::DriftFlag>,
 }
 
 impl MapState {
@@ -433,6 +436,7 @@ fn read_from(repo: &Path, pending: impl FnOnce(&str) -> Option<PathBuf>) -> MapS
         committed: None,
         new_files: Vec::new(),
         drifted: Vec::new(),
+        drift_flags: Vec::new(),
     };
     let Ok(main) = studio_workbench::main_checkout(repo) else {
         state.status = Status::NotGit;
@@ -743,9 +747,22 @@ pub fn map_state(project: String, fetch: bool, app: &Arc<crate::App>) -> Result<
         if fetch {
             check_on_focus(app, &project);
         }
+        if let Some(shown) = state
+            .source
+            .as_deref()
+            .filter(|_| state.status == Status::Loaded)
+        {
+            state.drift_flags = crate::map_drift::open_flags(&main, shown);
+        }
         if let Some(files) = app.free_checks.files(&main) {
             state.new_files = new_files(&state, &files);
             state.drifted = app.free_checks.drifted(repo, &main, &state);
+        } else {
+            for flag in &state.drift_flags {
+                if !state.drifted.contains(&flag.part) {
+                    state.drifted.push(flag.part.clone());
+                }
+            }
         }
     }
     if let Some(pending) = state.pending.as_mut().filter(|pending| pending.closed) {
@@ -1288,7 +1305,8 @@ impl FreeChecks {
             return Vec::new();
         };
         let mut cache = self.with_slot(main, |slot| std::mem::take(&mut slot.drift));
-        let found = crate::map_drift::drifted(repo, main, shown, &mut cache);
+        let found =
+            crate::map_drift::drifted_with_flags(repo, main, shown, &mut cache, &state.drift_flags);
         self.with_slot(main, |slot| slot.drift = cache);
         found.into_iter().map(|part| part.id).collect()
     }

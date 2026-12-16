@@ -256,6 +256,7 @@ fn empty(status: Status) -> MapState {
         committed: None,
         new_files: Vec::new(),
         drifted: Vec::new(),
+        drift_flags: Vec::new(),
     }
 }
 
@@ -384,6 +385,16 @@ fn runs() -> Runs {
     }
 }
 
+fn drift_flags() -> Vec<studio_server::map_drift::DriftFlag> {
+    vec![studio_server::map_drift::DriftFlag {
+        part: "a".into(),
+        item: "law:one/text".into(),
+        name: "one".into(),
+        summary: "Two writers can overlap".into(),
+        changed: true,
+    }]
+}
+
 /// A default-branch map drawn with its pending edits (#1099): one with a note and its PR open, then one whose edits were all dropped.
 fn edited() -> Vec<Sample> {
     [(2, Some(12)), (0, None)]
@@ -423,6 +434,7 @@ fn edited() -> Vec<Sample> {
                     ],
                     // The free check's drifted parts (#1104).
                     drifted: vec!["a".into()],
+                    drift_flags: drift_flags(),
                     ..empty(Status::Loaded)
                 }),
             )
@@ -1831,6 +1843,7 @@ fn map_draft() -> studio_server::map_draft::MapDraftView {
         check: part == "b",
     };
     MapDraftView {
+        drift_flags: Vec::new(),
         map: r#"{"version":2,"parts":[],"links":[]}"#.into(),
         groups: vec![
             group("a", GroupState::Writing, None, false),
@@ -1904,6 +1917,7 @@ fn map_update() -> studio_server::map_draft::MapDraftView {
     };
     studio_server::map_draft::MapDraftView {
         update: true,
+        drift_flags: drift_flags(),
         loose: Vec::new(),
         rewritten: BTreeMap::new(),
         settled: Vec::new(),

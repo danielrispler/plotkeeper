@@ -85,10 +85,10 @@ struct Found {
 }
 
 /// A still-true item, with the map's name for it and its text at the head.
-struct Unchanged {
-    item: ReviewItem,
-    name: String,
-    text: String,
+pub(crate) struct Unchanged {
+    pub(crate) item: ReviewItem,
+    pub(crate) name: String,
+    pub(crate) text: String,
 }
 
 fn review_of(repo: &Path, head: &str) -> Found {
@@ -122,7 +122,7 @@ fn still_true_items(repo: &Path, head: &str, changed: &[ReviewItem]) -> Vec<Unch
                 .chain(found.iter().map(|f| &f.item))
                 .any(|item| item.id == id)
         };
-        let more = unchanged_of(&at, touched, &known);
+        let more = unchanged_of(&at, touched, &known, &|_| false);
         found.extend(more);
     }
     found
@@ -149,9 +149,12 @@ pub fn still_true_of(
     }) else {
         return Vec::new();
     };
+    let flags = crate::map_drift::open_flags(&repo.to_string_lossy(), map);
     (at.touched.iter())
         .map(|part| {
-            let items = unchanged_of(&at, part, &|_| false);
+            let items = unchanged_of(&at, part, &|_| false, &|id| {
+                flags.iter().any(|flag| flag.item == id)
+            });
             (
                 part.id.clone(),
                 items.into_iter().map(|found| found.item).collect(),
@@ -190,13 +193,14 @@ fn unchanged_of(
     at: &Touched,
     touched: &system_map::PartFiles,
     known: &dyn Fn(&str) -> bool,
+    flagged: &dyn Fn(&str) -> bool,
 ) -> Vec<Unchanged> {
-    let list = |key: &str| at.value[key].as_array().cloned().unwrap_or_default();
+    let list = |key: &str| at.value[key].as_array().map_or(&[][..], Vec::as_slice);
     let field =
         |item: &serde_json::Value, name: &str| item[name].as_str().unwrap_or_default().to_string();
     let (parts, actors, links, laws) = (list("parts"), list("actors"), list("links"), list("laws"));
     let name_of = |id: &str| {
-        let named = parts.iter().chain(&actors).find(|item| item["id"] == id);
+        let named = parts.iter().chain(actors).find(|item| item["id"] == id);
         named.map_or_else(|| id.to_string(), |item| field(item, "name"))
     };
     let files_of = |ends: &[&str]| -> String {
@@ -236,11 +240,11 @@ fn unchanged_of(
         );
     }
     let reached = system_map::held_reached(&at.map, id, &touched.files);
-    let holds = part["holds"].as_array().cloned().unwrap_or_default();
+    let holds = part["holds"].as_array().map_or(&[][..], Vec::as_slice);
     for (n, held) in holds.iter().enumerate() {
         let pathless = held["paths"].as_array().is_none_or(Vec::is_empty);
-        if pathless || reached.contains(&n) {
-            let id_n = format!("held:{id}/{}", n + 1);
+        let id_n = format!("held:{id}/{}", n + 1);
+        if pathless || reached.contains(&n) || flagged(&id_n) {
             add(id_n, id, field(held, "name"), field(held, "text"), &files);
         }
     }
@@ -264,9 +268,10 @@ fn unchanged_of(
         on.push((link_id, files));
     }
     for (target, files) in &on {
-        let trust = laws
-            .iter()
-            .filter(|law| law["backing"] == "trust" && law["on"] == target.as_str());
+        let trust = laws.iter().filter(|law| {
+            law["on"] == target.as_str()
+                && (law["backing"] == "trust" || flagged(&format!("law:{}/text", field(law, "id"))))
+        });
         for law in trust {
             let law_id = field(law, "id");
             let text = field(law, "text");
@@ -277,6 +282,36 @@ fn unchanged_of(
                 text,
                 files,
             );
+        }
+    }
+    found
+}
+
+/// The shown map's texts with stored flags, including held items outside a file change.
+pub(crate) fn flag_items(shown: &str, flagged: &dyn Fn(&str) -> bool) -> Vec<(String, Unchanged)> {
+    let (Ok(map), Ok(value)) = (
+        system_map::parse_lenient(shown),
+        system_map::convert_value(shown),
+    ) else {
+        return Vec::new();
+    };
+    let at = Touched {
+        map,
+        value,
+        touched: Vec::new(),
+        reach: BTreeMap::new(),
+    };
+    let mut found = Vec::new();
+    for part in at.value["parts"].as_array().into_iter().flatten() {
+        let Some(id) = part["id"].as_str() else {
+            continue;
+        };
+        let touched = system_map::PartFiles {
+            id: id.into(),
+            files: Vec::new(),
+        };
+        for text in unchanged_of(&at, &touched, &|id| !flagged(id), flagged) {
+            found.push((id.into(), text));
         }
     }
     found

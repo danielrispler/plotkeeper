@@ -4,6 +4,10 @@
 
 plotkeeper keeps its data in one folder, the data folder: `~/Library/Application Support/plotkeeper/` on macOS, and on Linux `$XDG_DATA_HOME/plotkeeper/` when `XDG_DATA_HOME` holds an absolute path, else `~/.local/share/plotkeeper/` (#510), and on Windows `%USERPROFILE%\AppData\Local\plotkeeper\`, where Windows programs keep local data (#936). Each program reads its own `XDG_DATA_HOME`, so on Linux a hook binary run from its copy in a data folder's `bin/` (below) takes that data folder, the one the `plotkeeper` that copied it reads, and only otherwise its own `XDG_DATA_HOME`: an IDE started from the desktop without the variable then still writes where a `plotkeeper` started from a terminal with it reads. The paths below name the macOS folder.
 
+## Map drift
+
+`map-drift/<project>.json` keeps each part’s last pass and edit mark. Its optional `flags` list holds one entry per flagged item. Update map stores the item id, a hash of its text alone, the reviewer’s reason and short summary, and the first flag’s time in Unix seconds. The still-true check writes its verdicts when it answers. A proposal’s verdict stays in the draft until Keep applies the reviewed text. A discarded or replaced proposal leaves the drift file untouched. A later flag on an open item keeps that first date and clears any recorded support. A supporting check records the supported text’s hash and time. The flag is open whenever the shown map still has the item with different text from the supported version. Undo can therefore reopen it. Removing the item closes it. A part pass, Undo or Discard preserves these entries. Files written before flags have only the part marks.
+
 ## The event log
 
 `~/Library/Application Support/plotkeeper/events/` (on Linux, `events/` in the data folder above), one file per UTC day, `YYYY-MM-DD.jsonl`, one hook payload per line (spec #1072). A day may also have a migrated part, `YYYY-MM-DD.migrated.jsonl`, which is read before its live file. The log is read day after day, each day's migrated part, then its live file. Each line has added fields:
