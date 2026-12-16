@@ -896,9 +896,9 @@ impl Harness {
         }
     }
 
-    /// Whether this platform's wiring takes it: with `windows`, as on native Windows, Claude Code and Codex.
+    /// Whether this platform's wiring takes it: with `windows`, as on native Windows, Claude Code, Codex and Cursor.
     fn offered(self, windows: bool) -> bool {
-        !windows || matches!(self, Harness::Claude | Harness::Codex)
+        !windows || matches!(self, Harness::Claude | Harness::Codex | Harness::Cursor)
     }
 
     /// The line install prints when it is found but not [`offered`](Self::offered).
