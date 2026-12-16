@@ -95,6 +95,10 @@ npm i -g --prefix "$prefix" "$platform_tarball" "$launcher_tarball"
 package="$prefix/lib/node_modules/plotkeeper"
 bin=$(dirname "$(node -p "require.resolve('$platform/package.json', { paths: ['$package'] })")")/bin
 
+# npm gives this machine its own platform package only (#1150).
+windows=$(find "$HOME" "$prefix" -type d -name 'plotkeeper-win32-*')
+[ -z "$windows" ] || fail "a Windows package was installed: $windows"
+
 [ -s "$package/README.md" ] || fail "the packed package has no README.md"
 [ -s "$package/LICENSE" ] || fail "the packed package has no LICENSE"
 grep -q "https://raw.githubusercontent.com/danielrispler/plotkeeper/main/docs/studio/assets/readme/hero.png" "$package/README.md" \

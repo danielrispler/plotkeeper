@@ -16,7 +16,7 @@ const platform = `${process.platform}-${process.arch}`;
 const platformPackage = process.platform === "darwin" ? "plotkeeper-darwin" : `plotkeeper-${platform}`;
 
 // A stand-in for the real binary. `echo` prints its arguments, then its stdin, writes to stderr and exits with
-// $STAND_IN_CODE; `wait` says it is ready, then answers SIGINT with exit 0 and SIGTERM with exit 7, each said on
+// $STAND_IN_CODE; `outlive` says it is ready, says each signal it gets and exits with 5 after half a second; `wait` says it is ready, then answers SIGINT with exit 0 and SIGTERM with exit 7, each said on
 // stdout; `die` kills itself with SIGHUP.
 const standIn = `#!${process.execPath}
 const [mode, ...args] = process.argv.slice(2);
@@ -25,6 +25,10 @@ if (mode === "echo") {
   process.stdout.write(JSON.stringify(args) + "\\n" + input);
   process.stderr.write("to stderr\\n");
   process.exit(Number(process.env.STAND_IN_CODE));
+} else if (mode === "outlive") {
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => process.stdout.write("got " + signal + "\\n"));
+  setTimeout(() => process.exit(5), 500);
+  process.stdout.write("ready\\n");
 } else if (mode === "wait") {
   process.on("SIGINT", () => { process.stdout.write("got SIGINT\\n"); process.exit(0); });
   process.on("SIGTERM", () => { process.stdout.write("got SIGTERM\\n"); process.exit(7); });
@@ -37,8 +41,8 @@ if (mode === "echo") {
 `;
 
 // The launcher package in a throwaway folder, with this machine's platform package under its node_modules unless
-// `withPlatform` is false. Returns the launcher's path.
-function installed(t, { withPlatform = true } = {}) {
+// `withPlatform` is false; `holding` and `binary` name another platform's. Returns the launcher's path.
+function installed(t, { withPlatform = true, holding = platformPackage, binary = "plotkeeper" } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "plotkeeper-launcher-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const launcher = join(dir, "plotkeeper", "launcher.js");
@@ -46,20 +50,32 @@ function installed(t, { withPlatform = true } = {}) {
   copyFileSync(resolve(root, "npm/launcher.js"), launcher);
   copyFileSync(resolve(root, "npm/package.json"), join(dir, "plotkeeper", "package.json"));
   if (withPlatform) {
-    const pkg = join(dir, "plotkeeper", "node_modules", platformPackage);
+    const pkg = join(dir, "plotkeeper", "node_modules", holding);
     mkdirSync(join(pkg, "bin"), { recursive: true });
-    writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: platformPackage, version: "0.0.0" }));
-    writeFileSync(join(pkg, "bin", "plotkeeper"), standIn);
-    chmodSync(join(pkg, "bin", "plotkeeper"), 0o755);
+    writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: holding, version: "0.0.0" }));
+    writeFileSync(join(pkg, "bin", binary), standIn);
+    chmodSync(join(pkg, "bin", binary), 0o755);
   }
   return launcher;
 }
 
-// Starts the launcher with `mode`, waits for the stand-in's "ready", sends `signal` to the launcher alone, and
+// Node's arguments that make the launcher at `launcher` see Windows on `arch`; the stand-in still runs on this machine.
+function onWindows(launcher, arch) {
+  const preload = join(dirname(launcher), "windows.cjs");
+  writeFileSync(
+    preload,
+    `Object.defineProperty(process, "platform", { value: "win32" });
+Object.defineProperty(process, "arch", { value: ${JSON.stringify(arch)} });
+`,
+  );
+  return ["--require", preload, launcher];
+}
+
+// Starts the launcher, Node's arguments `launcher`, with `mode`, waits for the stand-in's "ready", sends `signal` to the launcher alone, and
 // resolves with the launcher's stdout, exit code and signal.
 function signalled(launcher, mode, signal) {
   return new Promise((done, failed) => {
-    const child = spawn(process.execPath, [launcher, mode], { stdio: ["ignore", "pipe", "inherit"] });
+    const child = spawn(process.execPath, [...[launcher].flat(), mode], { stdio: ["ignore", "pipe", "inherit"] });
     let stdout = "";
     child.stdout.on("data", (chunk) => {
       stdout += chunk;
@@ -93,6 +109,42 @@ test("the launcher passes SIGTERM to plotkeeper and exits as plotkeeper does", a
   // @law: launcher-passes-everything-through
   const result = await signalled(installed(t), "wait", "SIGTERM");
   assert.deepEqual(result, { stdout: "ready\ngot SIGTERM\n", code: 7, signal: null });
+});
+
+for (const arch of ["x64", "arm64"]) {
+  test(`on Windows ${arch} the launcher runs its package's plotkeeper.exe`, (t) => {
+    // @law: launcher-passes-everything-through
+    const launcher = installed(t, { holding: `plotkeeper-win32-${arch}`, binary: "plotkeeper.exe" });
+    const run = spawnSync(process.execPath, [...onWindows(launcher, arch), "echo", "a b"], {
+      input: "from stdin\n",
+      encoding: "utf8",
+      env: { ...process.env, STAND_IN_CODE: "3" },
+    });
+    assert.equal(run.stdout, `${JSON.stringify(["a b"])}\nfrom stdin\n`, run.stderr);
+    assert.equal(run.status, 3);
+  });
+}
+
+// SIGTERM is left out: Windows never delivers it to a Node listener.
+for (const signal of ["SIGINT", "SIGHUP"]) {
+  test(`on Windows the launcher forwards no ${signal} and waits for plotkeeper to exit`, async (t) => {
+    // @law: launcher-passes-everything-through
+    const launcher = installed(t, { holding: "plotkeeper-win32-x64", binary: "plotkeeper.exe" });
+    const result = await signalled(onWindows(launcher, "x64"), "outlive", signal);
+    assert.deepEqual(result, { stdout: "ready\n", code: 5, signal: null });
+  });
+}
+
+test("a plotkeeper Windows refuses to start fails with a message naming the file and Smart App Control", (t) => {
+  const launcher = installed(t, { holding: "plotkeeper-win32-arm64", binary: "plotkeeper.exe" });
+  const args = onWindows(launcher, "arm64");
+  // What Node does there when Windows blocks a program (error 4551): `spawn` throws, with no "error" event.
+  const refuse = join(dirname(launcher), "refuse.cjs");
+  writeFileSync(refuse, 'require("node:child_process").spawn = () => { throw new Error("spawn UNKNOWN"); };\n');
+  const run = spawnSync(process.execPath, ["--require", refuse, ...args, "--version"], { encoding: "utf8" });
+  assert.equal(run.status, 1);
+  assert.match(run.stderr, /^plotkeeper: could not start .*plotkeeper\.exe: spawn UNKNOWN\. .*Smart App Control/);
+  assert.equal(run.stderr.trim().split("\n").length, 1, run.stderr);
 });
 
 test("a plotkeeper killed by a signal leaves the launcher killed by the same signal", (t) => {

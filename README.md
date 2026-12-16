@@ -5,7 +5,7 @@
 Website: [plotkeeper.dev](https://plotkeeper.dev)
 
 [![npm version](https://img.shields.io/npm/v/plotkeeper)](https://www.npmjs.com/package/plotkeeper)
-[![Platforms](https://img.shields.io/badge/platform-macOS%20%7C%20Linux-black)](#platforms)
+[![Platforms](https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-black)](#platforms)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 ```sh
@@ -68,16 +68,16 @@ Run `npx plotkeeper` with Node.js. First start lists detected agents and asks `W
 
 A git repository with no map opens on **First map**: a free scan, then **Draft the map** with Claude Code, then **Accept** writes `system-map.json` or opens a draft PR ([how it works](docs/studio/behaviour/map.md#the-map-draft-on-the-map)).
 
-- **Daily use:** `npm i -g plotkeeper && plotkeeper` (faster than `npx`).
+- **Daily use:** `npm i -g plotkeeper && plotkeeper`.
 - **CLI:** `plotkeeper install [--yes]`, `plotkeeper uninstall` (keeps history; [details](docs/studio/plugin.md)), `plotkeeper map check` (for CI), `plotkeeper ruled-out <session> [--redo]`, `plotkeeper --version`.
 - **From source** (with Rust): `git clone https://github.com/danielrispler/plotkeeper && cd plotkeeper && npm ci && npm start`.
 
 ## Platforms
 
 - **macOS:** Apple silicon and Intel.
-- **Linux:** x86_64 and arm64, desktop target. Background runs need `bubblewrap` and `socat`; API keys need `libsecret-tools` and a keyring (GNOME Keyring or KWallet). A Docker trial confirmed Claude Code, Codex and the sandbox; other agents and a real keyring are untried.
-- **WSL2** (untried): agents inside WSL2 should work as on Linux; API keys and Windows-side agents do not.
-- **Windows** (preview, source build): Claude Code ([native port](https://github.com/danielrispler/plotkeeper/issues/847)).
+- **Linux:** x86_64 and arm64. Background runs need `bubblewrap` and `socat`; API keys need `libsecret-tools` and a keyring (GNOME Keyring or KWallet). Tried only with Claude Code and Codex, without a real keyring.
+- **WSL2** (untried): should work as Linux, without API keys or Windows-side agents.
+- **Windows** (preview): x64 and arm64, Claude Code, Codex and Cursor only. Unsigned, so Smart App Control may block it. No background runs, **Draft the map**, API keys, Jump or Open in editor.
 - **Remote box:** `ssh -L <port>:127.0.0.1:<port> <host>` reaches its page.
 
 ## Local-first & privacy
@@ -88,7 +88,7 @@ A git repository with no map opens on **First map**: a free scan, then **Draft t
 
 ## Why
 
-Coding agents write code faster than I can read their diffs. I was losing track of how my own codebase worked, and every session ended in a long, painful review. I built plotkeeper to follow along turn by turn, while the code is being written. If you want to run many agents side by side, herdr and T3 Code are good at that. plotkeeper is for understanding what they changed.
+Coding agents write code faster than I can read their diffs. I was losing track of how my own codebase worked, and every session ended in a long, painful review. I built plotkeeper to follow along turn by turn, while the code is being written. To run many agents side by side, use herdr or T3 Code; plotkeeper is for understanding what they changed.
 
 ## Status
 
