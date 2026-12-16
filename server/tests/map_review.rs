@@ -1363,6 +1363,159 @@ fn a_merge_keeps_the_last_reviewed_heads_flags_unless_accepted() {
     assert_eq!(bench.commands().len(), 1);
 }
 
+/// The verdict key's hash of a changed item's `text`.
+fn text_hash(text: &str) -> String {
+    let hash = text.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    });
+    format!("{hash:016x}")
+}
+
+/// The project's open flags over `shown`: each item, its short why and whether its text changed since.
+fn open_flags(bench: &Bench, shown: &str) -> Vec<(String, String, bool)> {
+    studio_server::map_drift::open_flags(&bench.project(), shown)
+        .into_iter()
+        .map(|flag| (flag.item, flag.summary, flag.changed))
+        .collect()
+}
+
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one merged PR followed from its walk to a restart"
+)]
+fn a_review_that_answers_after_the_walk_passed_its_merge_gives_its_verdicts_once() {
+    use studio_server::map_drift::{keep_flag, support_text};
+    isolated_home::set();
+    let purpose = "part:core/purpose";
+    let reworded = |text: &str| RICH.replace("Folds events into state.", text);
+    let (landed, later) = ("Folds every event.", "Folds some events.");
+    let later_hash = text_hash(later);
+    // A case: its name, whether an older head was reviewed first, the late verdict, what a check says of the text that replaced the
+    // merged one before the answer comes, and the open flag.
+    let cases = [
+        (
+            "running at the walk",
+            false,
+            "contradicted",
+            None,
+            Some(("Late", false)),
+        ),
+        (
+            "an older head reviewed before",
+            true,
+            "contradicted",
+            None,
+            Some(("Late", false)),
+        ),
+        (
+            "flags text a check replaced",
+            false,
+            "contradicted",
+            Some("supported"),
+            None,
+        ),
+        (
+            "supports text a flag replaced",
+            false,
+            "supported",
+            Some("overreach"),
+            Some(("Local", false)),
+        ),
+    ];
+    for (case, older, verdict, replaced, expected) in cases {
+        let bench = bench();
+        let project = bench.project();
+        let fog = bench.root().join("data/map-state.json");
+        let refresh = || studio_server::fog::refresh(&bench.project, &fog, &project, true).unwrap();
+        bench.base(RICH);
+        refresh();
+        let mut answer = RICH_FLAGS.map(|(id, _, _)| (id, "supported", "Fine."));
+        let mut parent = None;
+        if older {
+            let text = reworded("Folds nothing.");
+            let head = bench.push(
+                None,
+                &[("system-map.json", &text), ("core/lib.rs", "older")],
+            );
+            answer[0] = (purpose, "overreach", "Early");
+            bench.answer(&answer);
+            bench.reviews.request(&project, 7, &head);
+            bench.settled(&head);
+            dismissed(&bench);
+            assert_eq!(open_flags(&bench, &text), [], "the PR is still open");
+            parent = Some(head);
+        }
+        answer[0] = (purpose, verdict, "Late");
+        bench.answer(&answer);
+        fs::write(bench.root().join("slow"), "").unwrap();
+        let mut shown = reworded(landed);
+        let head = bench.push(
+            parent.as_deref(),
+            &[("system-map.json", &shown), ("core/lib.rs", "changed")],
+        );
+        bench.reviews.request(&project, 7, &head);
+        bench.merge(&head);
+        refresh();
+        if let Some(check) = replaced {
+            shown = reworded(later);
+            bench.base(&shown);
+            refresh();
+            if check == "supported" {
+                support_text(&project, purpose, &later_hash, 1).unwrap();
+            } else {
+                keep_flag(&project, purpose, &later_hash, "Local", None, 1).unwrap();
+            }
+        }
+        fs::remove_file(bench.root().join("slow")).unwrap();
+        bench.settled(&head);
+        dismissed(&bench);
+        let expected: Vec<_> = (expected.into_iter())
+            .map(|(why, changed)| (purpose.to_string(), why.to_string(), changed))
+            .collect();
+        assert_eq!(open_flags(&bench, &shown), expected, "{case}");
+        assert_eq!(bench.commands().len(), 1 + usize::from(older), "{case}");
+        // plotkeeper stopped after the answer was kept and before its verdicts reached the drift file.
+        let file = drift_file(&bench);
+        let applied = fs::read(&file).unwrap();
+        let mut stored: serde_json::Value = serde_json::from_slice(&applied).unwrap();
+        stored["merged_reviews"]["7"] = serde_json::Value::Null;
+        if replaced.is_none() {
+            stored.as_object_mut().unwrap().remove("flags");
+        }
+        fs::write(&file, stored.to_string()).unwrap();
+        bench.reviews.pick_up();
+        assert_eq!(open_flags(&bench, &shown), expected, "{case}, picked up");
+        // Applied once: the next start leaves a check made since alone.
+        support_text(
+            &project,
+            purpose,
+            &text_hash(if replaced.is_some() { later } else { landed }),
+            2,
+        )
+        .unwrap();
+        let settled = fs::read(&file).unwrap();
+        bench.reviews.pick_up();
+        assert_eq!(fs::read(&file).unwrap(), settled, "{case}, applied twice");
+    }
+}
+
+/// Waits until every run's answer was read and the run dismissed.
+fn dismissed(bench: &Bench) {
+    until(bench, "the run was never dismissed", || {
+        bench.runner.runs(&bench.project()).runs.is_empty()
+    });
+}
+
+/// The file that keeps the project's drift marks and flags.
+fn drift_file(bench: &Bench) -> PathBuf {
+    let main = studio_workbench::main_checkout(&bench.project).unwrap();
+    let name = main.replace(|c: char| !c.is_ascii_alphanumeric(), "_");
+    studio_hook::data_dir(&std::env::home_dir().unwrap())
+        .join("map-drift")
+        .join(format!("{name}.json"))
+}
+
 #[test]
 fn a_record_file_from_before_still_true_items_reads_with_its_verdicts() {
     // A case: its name, the file, and the still-true flags its view shows. Neither file has a kind on any item or verdict.

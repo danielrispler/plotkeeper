@@ -904,10 +904,11 @@ impl MapDrafts {
         Ok(())
     }
 
-    /// `map_update_keep`: the text Update map's run wrote for `part` applied to the shown map as a set text edit, through the map-edit
-    /// command (`map_edits::map_edit`). A text whose reviewer supported its purpose is also recorded as a still-true pass at the update's
-    /// tip, so other open flags alone can still drift the part, until an Undo or Discard of the edit takes it back (`map_edits::map_edit_passed`). Refused,
-    /// changing nothing, when the run has no such text, or when the edit is refused.
+    /// `map_update_keep`: the text Update map's run wrote for `part`, applied to the shown map as a set text edit through the map-edit
+    /// command (`map_edits::map_edit`). When its reviewer supported the purpose, that closes a flag on it and the part gets a still-true
+    /// pass at the update's tip (`map_edits::map_edit_passed`), which an Undo or Discard of the edit takes back; another open flag still
+    /// drifts the part. When the reviewer flagged the purpose, the flag is kept on the new text. Refused, changing nothing, when the
+    /// run has no such text, or when the edit is refused.
     pub fn update_keep(
         &self,
         project: &str,
@@ -1099,7 +1100,11 @@ impl MapDrafts {
                     let group = &mut draft.groups[at];
                     if matches!(outcome.end, End::Done | End::Denied)
                         && !group.verdicts.is_empty()
-                        && let Err(why) = crate::map_drift::record_verdicts(main, &group.verdicts)
+                        && let Err(why) = crate::map_drift::record_verdicts(
+                            main,
+                            &draft.skeleton,
+                            &group.verdicts,
+                        )
                     {
                         fail(group, GroupState::ReviewerFailed, why);
                     }

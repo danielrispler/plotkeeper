@@ -4,8 +4,8 @@
 // the fog source, and closed folds with nothing in them. CI that needs attention and the drifted note are always visible on the live map.
 //
 // A fogged part's Decide card gives the count, the waiting catch-up's title and its Must stay true step. Its main button opens the
-// catch-up or the one PR brief chapter that lights it; Clear fog lifts the mist. While a newer catch-up is written, "Read the one you
-// have" opens the older one (#638). The caught-up row gives staleness and the Refresher (#392).
+// catch-up or the one PR brief chapter that lights it; Clear fog lifts the mist. While none is stored for the current fog, "Read the one
+// you have" opens the older one (#638). The caught-up row gives staleness and the Refresher (#392).
 //
 // "See the proof" (`.sheet-law-actions` of a law a check backs) and the CI chip, or the red row's Log, open the drawer (`map-drawer.ts`).
 // A law on trust has Back a law there instead, or its run's patch (`patch-review.ts`, #398). While a past commit is shown the sheet is
@@ -32,7 +32,7 @@ import { changesLine, fogActions, fogChanges, olderLine } from "./map-catch-up.j
 import { type Fold, fold, openAsKept, partDetails, partFolds } from "./map-sheet-folds.js";
 import { fillRuled } from "./map-ruled-out.js";
 import { pathLink } from "./editor-link.js";
-import { ciDrawer, ciWord, effectiveTier, type FoldKey, foldOrder, fogSource, type PanelContent, type Part, own, proofDrawer, type Sheet, sheetCi, sheetGlances, sheetOf, talksTo, type Tier, type Zone } from "./map-model.js";
+import { ciDrawer, ciWord, effectiveTier, flagLine, type FoldKey, foldOrder, fogSource, type PanelContent, type Part, own, proofDrawer, type Sheet, sheetCi, sheetGlances, sheetOf, talksTo, type Tier, type Zone } from "./map-model.js";
 import { openCatchUpOf } from "./map-brief.js";
 import { lawAction, lawActionNodes, patchActs } from "./patch-review.js";
 import { explainedChoice, explainedLinks, explanationsOn, explainToggle, onExplanations, SHEET } from "./explanations.js";
@@ -301,8 +301,7 @@ function driftedNotes(view: MapView, part: string): HTMLElement[] {
   const note = Object.assign(text("p", "Drifted: its text may be out of date. Update map re-checks it.", "sheet-drifted"), { role: "note" });
   const flags = view.state.drift_flags?.filter((flag) => flag.part === part) ?? [];
   if (!flags.length) return [note];
-  return [note, listOf("map-drift-flags", flags.map((flag) =>
-    text("li", `${flag.name} · ${flag.summary}${flag.changed ? " · changed, not checked yet" : ""}`)))];
+  return [note, listOf("map-drift-flags", flags.map((flag) => text("li", flagLine(flag))))];
 }
 
 type Unratified = ReturnType<typeof sheetPending>;

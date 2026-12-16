@@ -151,6 +151,13 @@ impl Project {
             .find(|r| r.item() == *item && !r.state.is_unknown())
     }
 
+    /// When `item` was accepted; none when its record says otherwise, or it has none.
+    pub(crate) fn accepted_at(&self, item: &Item) -> Option<u64> {
+        self.record(item)
+            .filter(|record| record.state == Decided::Accepted)
+            .map(|record| record.at)
+    }
+
     /// `landed` is when the item's PR landed on the default branch, none while it is open.
     pub fn status(&self, item: &Item, landed: Option<u64>) -> Status {
         match self.record(item).map(|r| r.state.clone()) {
