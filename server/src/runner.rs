@@ -128,8 +128,8 @@ pub struct Request {
     pub folder: PathBuf,
     pub prompt: String,
     pub limits: Limits,
-    /// The parts a First map writer or reviewer group covers, kept on the run's record for the per-part estimate; none for
-    /// every other run.
+    /// The parts a first run of a First map draft or an Update map press covers, kept on the run's record for the per-part
+    /// estimate; none for every other run.
     pub units: Option<u32>,
     /// Whether Update map submitted this run.
     pub update: bool,
@@ -662,8 +662,8 @@ impl Costs {
 
     /// What Update map is estimated to cost for `parts` parts, from its own recorded presses; none when there is none. `reviewer`
     /// when only a writer group's reviewer runs again.
-    pub fn update(&self, parts: u32, reviewer: bool) -> Option<Figure> {
-        run_cost::update(
+    pub fn update_estimate(&self, parts: u32, reviewer: bool) -> Option<Figure> {
+        run_cost::update_estimate(
             &self.records(),
             parts,
             reviewer,

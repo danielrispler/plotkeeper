@@ -760,7 +760,7 @@ impl MapDrafts {
                             let reviewer = group.state == GroupState::ReviewerFailed;
                             if draft.update.is_some() {
                                 // The still-true check has no writer: its Retry is the group's whole cost.
-                                costs.update(parts, reviewer && group.asked.is_empty())
+                                costs.update_estimate(parts, reviewer && group.asked.is_empty())
                             } else {
                                 Some(costs.retry(parts, reviewer))
                             }
@@ -1050,7 +1050,9 @@ impl MapDrafts {
         let scope = scope_of(Path::new(&main), &main)?;
         let n = u32::try_from(scope.parts.len()).unwrap_or(u32::MAX);
         let runner = self.runner()?;
-        let estimate = (n > 0).then(|| runner.costs().update(n, false)).flatten();
+        let estimate = (n > 0)
+            .then(|| runner.costs().update_estimate(n, false))
+            .flatten();
         Ok(UpdateScope {
             prompt: update_prompt(&scope),
             parts: scope.parts,
