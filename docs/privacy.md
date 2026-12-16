@@ -4,7 +4,7 @@ Last updated: 16 December 2026
 
 plotkeeper runs on your computer. It has no account, no telemetry, no analytics, no crash reports and no update check, and the project runs no server that receives your data.
 
-It does send some of your work to other companies: the AI provider that writes its texts, and GitHub. **PR briefs, part catch-ups and map text reviews are on by default and send code to the provider behind Claude Code.** This page lists everything that is sent, and when.
+It does send some of your work to other companies: the AI provider that writes its texts, and GitHub. **PR briefs and map text reviews are on by default and send code to the provider behind Claude Code.** This page lists everything that is sent, and when.
 
 ## What stays on your computer
 
@@ -22,8 +22,7 @@ For all of these but an API key, plotkeeper runs the provider's own command on y
 These start on their own while plotkeeper runs, when the `claude` command is installed. They use Claude Code whatever writer you pick, and they need a project with a system map.
 
 - **PR briefs.** When a pull request of the project is open and not a draft, whoever wrote it. Sent: its title and description, the issue it closes, its check results, the system map, and up to 64 KB of the diff. Of the PRs already open when plotkeeper starts, it sends only those whose last commit is under 2 hours old, at most 3; the others wait until you open them.
-- **Part catch-ups.** When merged changes touched parts of a map you have opened. Sent: the commits' messages, the map, and up to 64 KB of the diff.
-- **Map text reviews.** After a brief of your own PR, when there is map text to check. Claude Code gets a copy of the project's files at that PR, with tools that can only read and search files. Not on Windows.
+- **Map text reviews.** After a brief of your own PR, when that PR changes map text. Claude Code gets a copy of the project's files at that PR, with tools that can only read and search files. Not on Windows.
 
 ### Off until you turn it on
 
@@ -43,6 +42,7 @@ The writer you pick decides who gets them:
 
 ### Only when you ask
 
+- **Part catch-ups,** when you press Catch up: the commits' messages, the map, and up to 64 KB of the diff.
 - **A question you ask on the page:** the question and the record it is about.
 - **Pre-flight:** the issue or the text you give it, and the map.
 - **First map, Update map, Back a law and Explore this:** Claude Code gets a copy of the project's files, or the map's text, for the job you started. Back a law and Explore this can also write files in that copy.
@@ -73,7 +73,7 @@ These use your own `gh` and `git`, with your own login.
 | To stop | Do this |
 | --- | --- |
 | Everything plotkeeper starts | Stop plotkeeper with `Ctrl+C`. A background run already going finishes by itself, within 30 minutes; cancel it on the map first. |
-| PR briefs, part catch-ups and map text reviews | There is no setting for these yet. They do not run when plotkeeper finds no `claude` command at its start. A PR left as a draft gets no brief and no review. |
+| PR briefs and map text reviews | There is no setting for these yet. They do not run when plotkeeper finds no `claude` command at its start. A PR left as a draft gets no brief and no review. |
 | Session texts | Stop plotkeeper, remove `summaries.writer` from `settings.json`, and put `{"open": false}` in `writer-gate.json`. Both files are in the data folder. Or pick a local Ollama to keep the texts on your computer. |
 | GitHub lookups | Log out of `gh`, or do not install it. Then no PR briefs or map text reviews start either. |
 | `git fetch` | There is no setting for this. It does not run for a project whose map you never open. |
