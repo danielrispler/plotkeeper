@@ -103,6 +103,15 @@ pub fn check_answer(
     for entry in entries {
         if let Ok(law) = DraftLaw::deserialize(entry)
             && valid_law(map, &owned, &kept, &law)
+            && kept
+                .iter()
+                .filter(|other| other.target == law.target)
+                .count()
+                < if law.target.starts_with("part:") {
+                    3
+                } else {
+                    1
+                }
         {
             kept.push(law);
         }
@@ -144,13 +153,13 @@ fn valid_law(
     let Some((kind, id)) = law.target.split_once(':') else {
         return false;
     };
-    let (owners, cap) = match kind {
-        "part" if entries(map, "parts").any(|part| part["id"] == id) => ([Some(id), None], 3),
+    let owners = match kind {
+        "part" if entries(map, "parts").any(|part| part["id"] == id) => [Some(id), None],
         "link" => {
             let Some(link) = entries(map, "links").find(|link| link["id"] == id) else {
                 return false;
             };
-            ([link["from"].as_str(), link["to"].as_str()], 1)
+            [link["from"].as_str(), link["to"].as_str()]
         }
         _ => return false,
     };
@@ -167,9 +176,9 @@ fn valid_law(
     }
 
     let sentence = normalized_sentence(&law.sentence);
-    let same_target = || others.iter().filter(|other| other.target == law.target);
-    same_target().count() < cap
-        && !same_target().any(|other| normalized_sentence(&other.sentence) == sentence)
+    !others
+        .iter()
+        .any(|other| other.target == law.target && normalized_sentence(&other.sentence) == sentence)
         && !entries(map, "laws").any(|existing| {
             existing["on"] == id
                 && existing["text"]

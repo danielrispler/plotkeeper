@@ -70,6 +70,7 @@ enum RunKind {
     Review,
     FirstMap,
     UpdateMap,
+    LawDraft,
 }
 
 // @law: runs-refuse-without-a-sandbox
@@ -85,9 +86,14 @@ fn each_kind_refuses_in_its_existing_state_without_creating_a_run() {
         RunKind::Review,
         RunKind::FirstMap,
         RunKind::UpdateMap,
+        RunKind::LawDraft,
     ] {
         let runner = runner::Runner::new(config(root));
         match kind {
+            RunKind::LawDraft => {
+                let drafts = studio_server::law_draft::LawDrafts::new(root.into(), &runner);
+                assert_eq!(drafts.start(&project, "app").unwrap_err(), LINE);
+            }
             RunKind::BackLaw => {
                 let laws = back_a_law::LawRuns::new(
                     runner.clone(),

@@ -140,7 +140,7 @@ pub(crate) struct Replayed {
 /// Serialises the read, change and write of every project's map edits.
 static WRITING: Mutex<()> = Mutex::new(());
 
-fn lock() -> std::sync::MutexGuard<'static, ()> {
+pub(crate) fn lock() -> std::sync::MutexGuard<'static, ()> {
     WRITING.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -457,7 +457,7 @@ fn unmark_drifted<'a>(main: &str, parts: impl IntoIterator<Item = &'a String>) {
 }
 
 /// The checkout's `system-map.json` at `path`, never through a symbolic link.
-fn checkout_text(path: &Path) -> Result<String, String> {
+pub(crate) fn checkout_text(path: &Path) -> Result<String, String> {
     let link = fs::symlink_metadata(path).is_ok_and(|found| found.file_type().is_symlink());
     if link {
         return Err("system-map.json in the checkout is a symbolic link: plotkeeper edits only a plain file".into());
