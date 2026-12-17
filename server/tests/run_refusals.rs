@@ -3,14 +3,12 @@
 use std::{
     fs,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::Arc,
 };
-use studio_server::{
-    App, back_a_law, map_draft, map_review, micro_worlds, runner,
-    switchboard::{self, Platform},
-};
+#[cfg(windows)]
+use studio_server::switchboard::{Platform, Switchboard};
+use studio_server::{back_a_law, map_draft, map_review, micro_worlds, runner};
 use studio_test_support::{Behaviour, calls, fake, git, repo};
-use studio_understanding::{CardStore, Effects, FakeWriter, RiskNotes};
 
 const LINE: &str = "Background runs need Claude Code's OS sandbox, which native Windows does not have. Inside WSL2 they can run as on Linux.";
 
@@ -227,40 +225,11 @@ fn submitting_directly_still_refuses_and_removes_the_new_folder() {
     assert!(!folder.parent().unwrap().exists());
 }
 
-struct NoEffects;
-
-impl Effects for NoEffects {
-    fn list(&self) {}
-    fn name(&self, _: &str, _: &str) {}
-    fn log(&self, _: String) {}
-}
-
-#[test]
-fn windows_refuses_open_in_editor_before_looking_up_the_project() {
-    let scratch = tempfile::tempdir().unwrap();
-    let log = scratch.path().join("events.jsonl");
-    let mut app = App::open_with(
-        &log,
-        Arc::new(Mutex::new(CardStore::open_beside(&log).unwrap())),
-        Arc::new(Mutex::new(RiskNotes::open_beside(&log).unwrap())),
-        Arc::new(FakeWriter),
-        Arc::new(NoEffects),
-    )
-    .unwrap();
-    app.switchboard.platform = Platform::Windows;
-
-    let result = switchboard::open_in_editor(&app, "not-a-project", None, None, "README.md", None);
-    assert_eq!(
-        result.unwrap_err(),
-        "Open in editor isn't available on native Windows yet."
-    );
-}
-
 // Windows only: verify the binary and platform selection of a native Windows build.
 #[cfg(windows)]
 #[test]
 fn native_windows_selects_its_platform_and_the_launcher_refuses_without_arguments() {
-    assert_eq!(switchboard::Switchboard::here().platform, Platform::Windows);
+    assert_eq!(Switchboard::here().platform, Platform::Windows);
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_plotkeeper-run"))
         .output()
         .unwrap();

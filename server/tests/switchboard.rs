@@ -3,8 +3,8 @@
 //! reply into a Herdr.app session behind the guard. `open`, `ps`, Herdr's `herdr-app` and `hc` are Rust fakes from
 //! `test-support`, on the switchboard's own `PATH`, so no test starts the real ones.
 
-// Unix only: its fakes are named without `.exe`, and on Windows the switchboard's two commands refuse before
-// running anything (#941), which that ticket's rows check.
+// Unix only: its fakes are named without `.exe`, and Jump and Send need macOS or Herdr. Open in editor on Windows has its
+// own table, `switchboard_windows.rs`.
 #![cfg(unix)]
 
 mod isolated_home;
@@ -242,6 +242,7 @@ fn world(row: &Row) -> World {
         path: vec![bin.clone()],
         applications: vec![dir.path().join("Applications"), applications],
         send_deadline: Duration::from_secs(65),
+        ..Switchboard::here()
     };
     let mut line = json!({
         "session_id": "s1", "prompt_id": "p", "cwd": "/nowhere", "hook_event_name": "UserPromptSubmit",
@@ -797,6 +798,7 @@ fn editor_world(row: &EditorRow) -> EditorWorld {
         path: vec![bin.clone()],
         applications: vec![applications],
         send_deadline: Duration::from_secs(65),
+        ..Switchboard::here()
     };
     let app = Arc::new(app);
     set_open_files_in(&app, row.setting).unwrap();
@@ -1115,6 +1117,7 @@ fn send_world(row: &SendRow) -> SendWorld {
         path: vec![bin.clone()],
         applications: vec![dir.path().join("Applications")],
         send_deadline: Duration::from_secs(65),
+        ..Switchboard::here()
     };
     let mut line = json!({
         "session_id": "s1", "prompt_id": "p", "cwd": "/nowhere", "hook_event_name": "UserPromptSubmit",

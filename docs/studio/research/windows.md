@@ -529,6 +529,29 @@ The arm64 npm packages of PR #1176, installed with `npm i -g` in the same VM, wi
 - **Cursor with the hook program missing:** the CLI from PowerShell went through. The other three runs reached Cursor's usage limit and show nothing; the same command form with a missing program blocked none of the four in the trial above.
 - **`document.visibilityState`** in Chrome and Edge: `visible` uncovered and partly covered, `hidden` fully covered.
 
+### Open in editor: where each editor's `.exe` is (2026-12-17)
+
+For [#1209](https://github.com/danielrispler/plotkeeper/issues/1209), read from the vendors' docs, sources and installers, then tried in a Windows 11 arm64 VM (the last point below). Every editor's own `.exe` takes a file and a line, so none is left out.
+
+| | Zed 1.33.0 | Cursor 3.35.4 | VS Code 1.151.0 | JetBrains IDEs |
+|---|---|---|---|---|
+| This user's folder, in `%LOCALAPPDATA%\Programs` | `Zed` (**verified**) | `cursor` (**verified**) | `Microsoft VS Code` (**verified**) | `<name> <version>`; Toolbox 2 and later, a folder with no version (**verified**; Toolbox's folder names **unverified**) |
+| The machine's, in `%ProgramFiles%` | none (**verified**) | `cursor` (**verified**, 3.34.23) | `Microsoft VS Code` (**verified**) | `JetBrains\<name> <version>` (**verified**) |
+| Its `.exe` | `bin\zed.exe`, its command-line tool; `Zed.exe` is the window (**verified**) | `Cursor.exe` (**verified**) | `Code.exe` (**verified**) | `bin\idea64.exe`, `pycharm64`, `webstorm64`, `goland64`, `rustrover64`, `clion64`, `phpstorm64`, `rider64`, `rubymine64`, `datagrip64`, `dataspell64` (**verified**) |
+| File and line | `<file>:<line>` (**verified**) | `-g <file>:<line>` (**verified**, run in the VM) | `-g <file>:<line>`, without `cli.js` (**verified**) | `--line <line> <file>` (**verified**) |
+| On `PATH` | `bin\zed.exe` (**verified**) | `resources\app\bin\cursor.cmd` (**verified**) | `bin\code.cmd` (**verified**) | `bin`, when chosen at install; Toolbox's `idea.cmd` in `%LOCALAPPDATA%\JetBrains\Toolbox\scripts` (**verified**) |
+| URL scheme | `zed` (**verified**) | `cursor` (**verified**, 3.34.23) | `vscode` (**verified**) | none that takes a plain path (**verified**) |
+
+Sources: [zed.iss and Zed's crates](https://github.com/zed-industries/zed/blob/v1.33.0/crates/zed/resources/windows/zed.iss), [code.iss](https://github.com/microsoft/vscode/blob/main/build/win32/code.iss), [VS Code's command line](https://code.visualstudio.com/docs/configure/command-line), [Cursor's winget manifest](https://github.com/microsoft/winget-pkgs/tree/master/manifests/a/Anysphere/Cursor/3.34.23) and its installers' scripts, [idea.nsi](https://github.com/JetBrains/intellij-community/blob/master/build/conf/nsis/idea.nsi), [IDEA's command line](https://www.jetbrains.com/help/idea/opening-files-from-command-line.html), [Toolbox's FAQ](https://www.jetbrains.com/help/toolbox-app/frequently-asked-questions.html). The folder and `.exe` names are the same on arm64 (**verified** for Zed, Cursor and VS Code; of JetBrains, for PyCharm only).
+
+- **Zed's `bin\zed.exe`, not `Zed.exe`.** On a cold start `Zed.exe` makes its argument a `file://` URL and percent-decodes it (**verified**, `main.rs`), so a `%41` in a file's name would read as `A` (**inference**). `bin\zed.exe` is a console program (**inference**), so it starts with no window (`CREATE_NO_WINDOW`).
+- **No `\\?\`.** VS Code's `-g` refuses such a path: its pattern, `/^(\w:)?[^:]+(:\d*){0,2}:?$/`, does not match it (**verified**, `argvHelper.ts`, and by running the pattern).
+- **`ELECTRON_RUN_AS_NODE` is taken out** of the editor's environment: with it, an Electron program [starts as plain Node](https://www.electronjs.org/docs/latest/api/environment-variables) (**verified**).
+- **Cursor's rename to Grok Build** changed neither its folder, its `.exe` nor `cursor.cmd` (**verified**, 3.35.4's installer). It also ships `resources\app\codeBin\code.cmd`, so a `code.cmd` counts as VS Code only with `Code.exe` above it. It may open a file in its Agents window (user reports).
+- **Toolbox's `idea.cmd`** names the `.exe` in quotes (one user's copy, so **unverified**). A script Toolbox numbered, such as `idea1.cmd`, and Toolbox 1's `%LOCALAPPDATA%\JetBrains\Toolbox\apps` are not looked in.
+- **Tried for real** (**verified**, 2026-12-17, the page's own links): Cursor, VS Code 1.151.0 and Zed 1.33.0 opened `plain.txt` when closed and `a&b 100%41 שלום.txt` when already open, each at line 40, and no console window appeared (VS Code's first-run welcome hid the line on its cold start; pressed again while open, it was at 40). PyCharm 2026.3.1 did the same for both files with the project open in it. Automatic took VS Code, the one running, over Zed and Cursor. Not tried: the other JetBrains IDEs, Toolbox's scripts, a `.cmd` on `PATH` and the URL fallback.
+- **A JetBrains IDE without the project open ignores `--line`:** PyCharm, started as `pycharm64.exe --line 40 <file>`, showed the right file in its LightEdit window at line 1, both from closed and when already open (**verified**, in the VM; macOS and the other IDEs **unverified**).
+
 ## Claude Code's exec form and older versions
 
 Claude Code before 2.1.139 does not know `args`. Its hook schema, read from the strings in the `@anthropic-ai/claude-code-linux-x64` 2.1.138 binary, is a zod object of `type`, `command`, `if`, `shell`, `timeout`, `statusMessage`, `once`, `async`, `asyncRewake` and two internal fields. 2.1.139's adds `args: array(string).optional()`, described as "When present, `command` is resolved as an executable and spawned directly with these arguments — no shell … When absent, `command` runs through a shell" (**verified**, both binaries' strings; nothing was run).
