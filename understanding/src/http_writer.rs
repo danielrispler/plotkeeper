@@ -161,7 +161,10 @@ fn post(
     };
     let started = std::time::Instant::now();
     let unreached = || fail(FailureKind::Other, UNREACHED);
-    let agent = ureq::AgentBuilder::new().timeout(request.timeout);
+    // A followed redirect would take the key in `x-api-key` to whatever host it names.
+    let agent = ureq::AgentBuilder::new()
+        .timeout(request.timeout)
+        .redirects(0);
     // `ureq` never takes Windows' own TLS by itself: without this an `https` call there fails.
     #[cfg(windows)]
     let agent = match native_tls::TlsConnector::new() {
@@ -176,6 +179,8 @@ fn post(
         call = call.set(name, value);
     }
     match call.send_string(&body.to_string()) {
+        // `ureq` hands back a redirect it does not follow as a success.
+        Ok(response) if response.status() >= 300 => Err(Failed::Status(response.status())),
         Ok(response) => response.into_string().map_err(|e| {
             if timed_out(&e) {
                 late()

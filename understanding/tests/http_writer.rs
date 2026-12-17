@@ -437,6 +437,67 @@ fn an_api_that_is_not_there_is_said_to_be_unreached_with_what_to_check() {
     }
 }
 
+/// A redirect is never followed (#1232): a followed one took Anthropic's `x-api-key` to whatever host it named.
+#[test]
+fn a_redirect_is_a_failure_with_its_status_and_its_address_gets_no_connection_and_no_key() {
+    use std::{io::Read, net::TcpListener};
+    let mut wrong = Vec::new();
+    for (kind, asked) in [
+        (WriterKind::Anthropic, request(None)),
+        (WriterKind::OpenAI, openai_request(None)),
+    ] {
+        for status in [301, 302, 303, 307, 308] {
+            let target = TcpListener::bind("127.0.0.1:0").unwrap();
+            let address = target.local_addr().unwrap().to_string();
+            let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+            let base = format!("http://{}", server.server_addr().to_ip().unwrap());
+            let location = format!("Location: http://{address}/moved").parse::<tiny_http::Header>();
+            let answered = thread::spawn(move || {
+                let response = tiny_http::Response::from_string("moved")
+                    .with_status_code(status)
+                    .with_header(location.unwrap());
+                server.recv().unwrap().respond(response).unwrap();
+            });
+            // A followed redirect is never answered, so it ends at the timeout.
+            let asked = WriterRequest {
+                timeout: Duration::from_secs(3),
+                ..asked.clone()
+            };
+            let error = http_writer::complete(kind, &base, Some(KEY), &asked).unwrap_err();
+            answered.join().unwrap();
+
+            // A connection made during the call waits in the listener's queue, with what it sent.
+            target.set_nonblocking(true).unwrap();
+            match target.accept() {
+                Ok((mut stream, _)) => {
+                    stream.set_nonblocking(false).unwrap();
+                    let mut sent = Vec::new();
+                    stream.read_to_end(&mut sent).ok();
+                    let key = String::from_utf8_lossy(&sent).contains(KEY);
+                    wrong.push(format!("{kind:?} {status}: connected, key sent: {key}"));
+                }
+                Err(e) => assert_eq!(e.kind(), std::io::ErrorKind::WouldBlock),
+            }
+            if error.kind != FailureKind::Other
+                || !error.to_string().contains(&format!("(HTTP {status})"))
+            {
+                wrong.push(format!("{kind:?} {status}: {error}"));
+            }
+            for line in [
+                error.to_string(),
+                error.reason(),
+                error.notice(),
+                format!("{error:?}"),
+            ] {
+                if line.contains(KEY) || line.contains(&address) {
+                    wrong.push(format!("{kind:?} {status}: quoted in {line}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 /// On Windows an `https` call takes Windows' own TLS and trusted certificates (#1210): a server whose certificate nobody
 /// trusts is sent no request and no key. The certificate (`fixtures/tls`, a throwaway, for `localhost` until 2126) is good
 /// in every other way, as a client told to trust it shows.
