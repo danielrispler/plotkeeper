@@ -38,6 +38,7 @@ pub mod hook_check;
 pub mod hook_copies;
 pub mod install;
 mod json_file;
+pub mod law_answer;
 pub mod learning;
 pub mod lock;
 pub mod map;
