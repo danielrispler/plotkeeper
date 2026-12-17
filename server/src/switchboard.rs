@@ -14,7 +14,7 @@ use crate::{App, open_url};
 use std::{
     ffi::OsStr,
     io,
-    path::{Component, Path, PathBuf},
+    path::{Component, Path, PathBuf, Prefix},
     process::{Command, Stdio},
     thread,
     time::Duration,
@@ -786,10 +786,17 @@ pub(crate) fn checkout_of(cwd: &Path) -> Option<PathBuf> {
 /// Where `path` lies in the checkout `root` (as `canonicalize` spells it), whether or not anything is there: the path as
 /// named, its folders' links resolved, beside its target, every link resolved. Relative paths start at `root`. None when
 /// it leaves the checkout: by any `..`, as an absolute path elsewhere, or through a link, even one that is gone. Only
-/// paths are looked at, never a file's contents.
+/// paths are looked at, never a file's contents, and an absolute network or device path not even that: Windows would
+/// contact the server it names, which a repository can choose.
 pub(crate) fn within(root: &Path, path: &str) -> Option<Inside> {
     let path = Path::new(path);
-    if path.components().any(|c| c == Component::ParentDir) {
+    if path.components().any(|c| match c {
+        Component::ParentDir => true,
+        Component::Prefix(prefix) => {
+            !matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_))
+        }
+        _ => false,
+    }) {
         return None;
     }
     let joined = root.join(
