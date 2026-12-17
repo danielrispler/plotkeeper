@@ -433,9 +433,10 @@ impl MapDrafts {
     /// runner's `pick_up`.
     pub fn new(config: Config, runner: &Arc<Runner>) -> Arc<MapDrafts> {
         let drafts = Arc::new(MapDrafts {
-            law_drafts: crate::law_draft::LawDrafts::new(
+            law_drafts: crate::law_draft::LawDrafts::with_gh(
                 config.store.with_file_name("law-drafts"),
                 runner,
+                config.gh.clone(),
             ),
             config,
             runner: Arc::downgrade(runner),
@@ -1670,7 +1671,7 @@ impl MapDrafts {
             &Path::new(main).join(system_map::MAP_FILE),
             map,
             replace,
-            || match self.law_drafts.prepare_accept(main, map) {
+            || match self.law_drafts.prepare_accept(main, map, None) {
                 Ok(path) => fill = path,
                 Err(why) => log::error!("law draft: {why}"),
             },
@@ -1792,7 +1793,6 @@ impl MapDrafts {
                 branch: &branch,
                 title,
                 message,
-                body: &body,
             },
             |work, _| {
                 let (text, mut added, carried) = proposal.make(work, &self.config.install)?;
@@ -1809,7 +1809,7 @@ impl MapDrafts {
                 };
                 note(&opening)?;
                 written = Some(opening);
-                Ok(true)
+                Ok(Some(body))
             },
         )?
         .unwrap_or_default();
@@ -1909,6 +1909,14 @@ impl MapDrafts {
         let Some(state) = self.pr_view(&main, found.number) else {
             return;
         };
+        let merged = if fetched && matches!(state, PrState::Merged) {
+            let read = crate::map::read_map(Path::new(&main));
+            read.source
+                .zip(read.commit)
+                .filter(|_| read.from == Some(crate::map::ReadFrom::DefaultBranch))
+        } else {
+            None
+        };
         let guard = self.lock();
         // A PR opened meanwhile, from a closed one, is followed by the next lookup.
         let Some(now) = crate::map::read_pending(&file).filter(|now| now.number == found.number)
@@ -1919,11 +1927,31 @@ impl MapDrafts {
             // The default branch's map shows only once fetched: till then the copy stays on show, and a later lookup deletes it.
             PrState::Merged if !fetched => return,
             PrState::Merged => {
+                let journal = match merged {
+                    Some((source, commit)) => match self.law_drafts.prepare_accept(
+                        &main,
+                        &source,
+                        Some((file.clone(), commit)),
+                    ) {
+                        Ok(path) => path,
+                        Err(why) => {
+                            log::error!("law draft: {why}");
+                            return;
+                        }
+                    },
+                    None => None,
+                };
                 if let Err(e) = fs::remove_file(&file) {
                     log::warn!(
                         "first map: the map of {main} whose PR #{number} merged was not deleted: {e}"
                     );
+                    if let Some(path) = journal {
+                        fs::remove_file(path).ok();
+                    }
                     return;
+                }
+                if let Some(path) = journal {
+                    self.law_drafts.launch_accepted(path);
                 }
             }
             PrState::Closed if !now.closed => {

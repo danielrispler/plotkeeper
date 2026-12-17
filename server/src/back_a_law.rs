@@ -671,16 +671,15 @@ impl LawRuns {
                 branch: &branch,
                 title: &title,
                 message: &law,
-                body: &body,
             },
             |work, tmp| {
                 let patch_file = tmp.join("test.patch");
                 fs::write(&patch_file, &diff).map_err(|e| e.to_string())?;
                 let patch_text = patch_file.to_str().ok_or("the path is not text")?;
                 match host_git(work, &["apply", "--3way", patch_text]) {
-                    Ok(_) => Ok(true),
+                    Ok(_) => Ok(Some(body)),
                     // git refused the patch: it is out of date. A git that did not run or ran out of time says so instead.
-                    Err(LawError::Git(RunError::Failed(_))) => Ok(false),
+                    Err(LawError::Git(RunError::Failed(_))) => Ok(None),
                     Err(e) => Err(e.into()),
                 }
             },
@@ -1059,8 +1058,6 @@ pub(crate) struct DraftPr<'a> {
     pub title: &'a str,
     /// The commit's body.
     pub message: &'a str,
-    /// The PR's body.
-    pub body: &'a str,
 }
 
 /// Opens `pr` as a draft: a detached temporary worktree of the default branch in the data folder, a branch there, `change` made in it
@@ -1069,7 +1066,7 @@ pub(crate) struct DraftPr<'a> {
 /// none when `change` says it does not apply, and nothing is pushed.
 pub(crate) fn open_draft(
     pr: &DraftPr,
-    change: impl FnOnce(&Path, &Path) -> Result<bool, String>,
+    change: impl FnOnce(&Path, &Path) -> Result<Option<String>, String>,
 ) -> Result<Option<String>, String> {
     let (repo, branch) = (pr.repo, pr.branch);
     let (remote, base) = remote_of(pr.reference);
@@ -1092,9 +1089,9 @@ pub(crate) fn open_draft(
             ],
         )?;
         host_git(&work, &["switch", "-q", "-C", branch])?;
-        if !change(&work, tmp.path())? {
+        let Some(body) = change(&work, tmp.path())? else {
             return Ok(None);
-        }
+        };
         host_git(
             &work,
             &[
@@ -1124,7 +1121,7 @@ pub(crate) fn open_draft(
                 "--body-file",
                 "-",
             ],
-            pr.body,
+            &body,
         )
         .map(Some)
         .map_err(String::from)

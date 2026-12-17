@@ -907,7 +907,7 @@ export type DraftedLaw = { id: string; target: string; sentence: string; files: 
 export type LawFill = { id: string; part: string } & (
   { state: "running" | "ready" } | { state: "failed"; why: string } | { state: "opened"; number: number; url: string }
 );
-export type LawDraft = { fills: LawFill[]; laws: DraftedLaw[]; dropped: number; gone: number; muted: string | null; estimate: Figure };
+export type LawDraft = { fills: LawFill[]; laws: DraftedLaw[]; dropped: number; gone: number; muted: string | null; muted_parts: Record<string, string>; estimate: Figure };
 
 /**
  * First map's Map draft (`server/src/map_draft.rs`, #762): `map`, the skeleton with each part's latest written text and the person's
@@ -1175,8 +1175,8 @@ export interface Commands {
   map_scan_edit: { args: Project & { map: string; edit: ScanEdit }; reply: MapScan };
   law_draft: { args: Project; reply: LawDraft };
   law_draft_start: { args: InPart; reply: void };
-  law_draft_keep: { args: Project & { law: string }; reply: void };
-  law_draft_keep_all: { args: Project; reply: void };
+  law_draft_keep: { args: Project & { law: string }; reply: MapPrOpened | null };
+  law_draft_keep_all: { args: Project; reply: MapPrOpened | null };
   law_draft_edit: { args: Project & { law: string; sentence: string }; reply: void };
   law_draft_drop: { args: Project & { law: string }; reply: void };
   map_draft: { args: Project; reply: MapDraft | null };
