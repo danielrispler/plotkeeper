@@ -321,37 +321,59 @@ fn a_local_commit_is_checked_on_the_next_focus_and_an_unmoved_head_is_not_checke
     );
 }
 
+/// A drift case: its name, what happens after the map's commit, and the drifted parts.
+type DriftCase<'a> = (&'a str, &'a dyn Fn(&Bench), &'a [&'a str]);
+
+/// Runs each case on a repository of its own. The cases are split over tests, which run at once: each is many git processes, slow on Windows.
+fn check_drift(cases: &[DriftCase]) {
+    for (case, then, drifted) in cases {
+        let bench = bench();
+        // The free check's answer: none before a check.
+        assert_eq!(bench.drifted(), Vec::<String>::new(), "{case}");
+        assert!(bench.focus(), "{case}");
+        then(&bench);
+        assert_eq!(bench.drifted(), *drifted, "{case}");
+    }
+}
+
+fn change_a(bench: &Bench, n: u8) {
+    bench.commit("a/x.ts", &format!("export const x = {n};\n"));
+}
+
+/// A light edit makes the part `plugins`.
+fn made(bench: &Bench) {
+    write(&bench.main, "plugins/p.ts", "export const p = 1;\n");
+    let edited = bench.call(
+        "map_edit",
+        json!({ "edit": { "kind": "home", "files": ["plugins/p.ts"], "part": null } }),
+    );
+    assert_eq!(edited.unwrap()["created"], json!(["plugins"]));
+}
+
+/// A light edit gives part `b` a new folder.
+fn reshaped(bench: &Bench) {
+    write(&bench.main, "c/z.ts", "export const z = 1;\n");
+    let edited = bench.call(
+        "map_edit",
+        json!({ "edit": { "kind": "home", "files": ["c/z.ts"], "part": "b" } }),
+    );
+    assert_eq!(edited.unwrap()["reshaped"], json!(["b"]));
+}
+
+fn undo(bench: &Bench) {
+    bench.call("map_edits_undo", json!({})).unwrap();
+}
+
+/// The map taken off the default branch and kept in the checkout only, where its parts drift only by an edit.
+fn checkout_only(bench: &Bench) {
+    git(&bench.main, &["rm", "-q", "--cached", "system-map.json"]);
+    git(&bench.main, &["commit", "-qm", "map off the branch"]);
+}
+
 #[test]
-#[allow(clippy::too_many_lines, reason = "one table of drift cases")]
-fn a_part_is_drifted_when_its_files_changed_after_its_text_was_written_or_checked_or_a_light_edit_made_it()
- {
-    let change = |bench: &Bench, n: u8| bench.commit("a/x.ts", &format!("export const x = {n};\n"));
-    let made = |bench: &Bench| {
-        write(&bench.main, "plugins/p.ts", "export const p = 1;\n");
-        let edited = bench.call(
-            "map_edit",
-            json!({ "edit": { "kind": "home", "files": ["plugins/p.ts"], "part": null } }),
-        );
-        assert_eq!(edited.unwrap()["created"], json!(["plugins"]));
-    };
-    let reshaped = |bench: &Bench| {
-        write(&bench.main, "c/z.ts", "export const z = 1;\n");
-        let edited = bench.call(
-            "map_edit",
-            json!({ "edit": { "kind": "home", "files": ["c/z.ts"], "part": "b" } }),
-        );
-        assert_eq!(edited.unwrap()["reshaped"], json!(["b"]));
-    };
-    let undo = |bench: &Bench| drop(bench.call("map_edits_undo", json!({})).unwrap());
-    // The map taken off the default branch and kept in the checkout only, where its parts drift only by an edit.
-    let checkout_only = |bench: &Bench| {
-        git(&bench.main, &["rm", "-q", "--cached", "system-map.json"]);
-        git(&bench.main, &["commit", "-qm", "map off the branch"]);
-    };
-    // A case: its name, what happens after the map's commit, and the drifted parts.
-    type Case<'a> = (&'a str, &'a dyn Fn(&Bench), &'a [&'a str]);
+fn a_part_is_drifted_when_a_map_commit_moves_its_files_after_its_text_was_written_or_checked() {
     let moved = MAP.replace(r#""b/""#, r#""b/", "a/x.ts""#);
-    let cases: [Case; 24] = [
+    check_drift(&[
         (
             "a more specific path moves a file to another part",
             &|b| {
@@ -429,17 +451,23 @@ fn a_part_is_drifted_when_its_files_changed_after_its_text_was_written_or_checke
             },
             &["a"],
         ),
+    ]);
+}
+
+#[test]
+fn a_part_is_drifted_when_its_files_changed_after_its_text_was_written_or_checked() {
+    check_drift(&[
         ("an untouched map", &|_| {}, &[]),
         (
             "a file changed after the text's commit",
-            &|b| change(b, 2),
+            &|b| change_a(b, 2),
             &["a"],
         ),
         // The later of the text's commit and a recorded pass is the baseline.
         (
             "a pass recorded after the change",
             &|b| {
-                change(b, 2);
+                change_a(b, 2);
                 b.still_true("supported");
             },
             &[],
@@ -447,7 +475,7 @@ fn a_part_is_drifted_when_its_files_changed_after_its_text_was_written_or_checke
         (
             "a flag after the change records no pass",
             &|b| {
-                change(b, 2);
+                change_a(b, 2);
                 b.still_true("contradicted");
             },
             &["a"],
@@ -455,16 +483,16 @@ fn a_part_is_drifted_when_its_files_changed_after_its_text_was_written_or_checke
         (
             "a change after a pass",
             &|b| {
-                change(b, 2);
+                change_a(b, 2);
                 b.still_true("supported");
-                change(b, 3);
+                change_a(b, 3);
             },
             &["a"],
         ),
         (
             "the text rewritten after the change",
             &|b| {
-                change(b, 2);
+                change_a(b, 2);
                 b.commit(
                     "system-map.json",
                     &MAP.replace("A does its job.", "A does its job, and more."),
@@ -476,7 +504,7 @@ fn a_part_is_drifted_when_its_files_changed_after_its_text_was_written_or_checke
         (
             "another field changed after the change",
             &|b| {
-                change(b, 2);
+                change_a(b, 2);
                 b.commit(
                     "system-map.json",
                     &MAP.replacen("\"core\"", "\"interface\"", 1),
@@ -490,6 +518,12 @@ fn a_part_is_drifted_when_its_files_changed_after_its_text_was_written_or_checke
             &|b| write(&b.main, "a/x.ts", "export const x = 2;\n"),
             &[],
         ),
+    ]);
+}
+
+#[test]
+fn a_part_is_drifted_when_a_light_edit_made_or_reshaped_it() {
+    check_drift(&[
         ("a light edit made a part", &|b| made(b), &["plugins"]),
         ("a light edit reshaped a part", &|b| reshaped(b), &["b"]),
         // Undoing or discarding the edit takes back the mark it added, unless another edit or a change still drifts the part.
@@ -559,15 +593,7 @@ fn a_part_is_drifted_when_its_files_changed_after_its_text_was_written_or_checke
             },
             &[],
         ),
-    ];
-    for (case, then, drifted) in cases {
-        let bench = bench();
-        // The free check's answer: none before a check.
-        assert_eq!(bench.drifted(), Vec::<String>::new(), "{case}");
-        assert!(bench.focus(), "{case}");
-        then(&bench);
-        assert_eq!(bench.drifted(), drifted, "{case}");
-    }
+    ]);
 }
 
 fn marks_file(bench: &Bench) -> PathBuf {

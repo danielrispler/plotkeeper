@@ -12,10 +12,10 @@ name: npm package
 # already has at this version is skipped, so a publish that failed partway is retried with "Re-run failed jobs"
 # (`gh run rerun <id> --failed`). After npm accepts the versions, the `release` job tags vX.Y.Z at the run's commit
 # and creates its GitHub Release from CHANGELOG.md's section; a failed `release` is retried the same way.
-# It runs on each push to main, by hand, and for a ready pull request that touches what the package is built from:
+# It runs by hand, and for a push to main or a ready pull request that touches what the package is built from:
 # the dependencies, the toolchain, the package, its scripts, the README/LICENSE bundled into it, and the plugins
-# `plotkeeper install` renders. A pull request's other changes, an Intel-only build break among them, show here only
-# after the merge to main.
+# `plotkeeper install` renders. Other changes, an Intel-only build break among them, show here only at the next such
+# run, at the latest the Release PR's.
 on:
   workflow_dispatch:
     inputs:
@@ -26,7 +26,7 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     # Paths apply in order, so `!archive/**` comes last: an archived Cargo.toml does not run it.
-    paths:
+    paths: &packaged
       - Cargo.lock
       - "**/Cargo.toml"
       - rust-toolchain.toml
@@ -40,7 +40,7 @@ on:
       - "!archive/**"
   push:
     branches: [main]
-    paths: ["**", "!**.md", "README.md", "!archive/**"]
+    paths: *packaged
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
