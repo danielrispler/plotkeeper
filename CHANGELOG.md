@@ -2,6 +2,20 @@
 
 All notable changes to plotkeeper's npm package. Newest first; each version's section is the notes of its GitHub Release.
 
+## 0.10.0
+
+### Breaking
+
+- `plotkeeper install`, and the first start's question before it wires your agents, now begin with three lines: what stays on your machine, what is sent by default, and the privacy policy's address. A script that reads this output needs to expect them. (#1211)
+
+### Added
+
+- One switch in Settings turns off automatic PR briefs and map text reviews. Opening a brief or pressing **Review map text** still runs one. They stay on by default, but a `settings.json` that plotkeeper can't parse now turns them off. (#1211)
+
+### Changed
+
+- Map text review and First map runs, Update map's included, use Claude's 5-minute prompt cache, which should make them cost less of your plan. (#1222)
+
 ## 0.9.1
 
 ### Breaking
