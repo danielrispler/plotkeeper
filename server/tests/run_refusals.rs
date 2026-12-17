@@ -216,6 +216,7 @@ fn submitting_directly_still_refuses_and_removes_the_new_folder() {
             folder: folder.clone(),
             prompt: "Back the law".into(),
             limits: runner::Limits::of(runner::Kind::BackLaw),
+            model: None,
             units: None,
             update: false,
             subject: None,

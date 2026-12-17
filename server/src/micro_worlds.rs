@@ -501,6 +501,7 @@ impl MicroWorlds {
                     folder: folder.clone(),
                     prompt: run_prompt(&topic, failure),
                     limits: Limits::of(Kind::MicroWorld),
+                    model: None,
                     units: None,
                     update: false,
                     subject: Some(subject(&record)),

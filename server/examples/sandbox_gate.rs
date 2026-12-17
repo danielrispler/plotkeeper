@@ -874,6 +874,7 @@ fn main() -> Result<(), String> {
                     folder: work.clone(),
                     prompt: p.prompt.clone(),
                     limits: Limits::of(p.kind),
+                    model: None,
                     units: None,
                     update: false,
                     subject: None,

@@ -542,6 +542,7 @@ impl LawRuns {
             folder: work,
             prompt,
             limits: Limits::of(Kind::BackLaw),
+            model: None,
             units: None,
             update: false,
             subject: Some(law),
