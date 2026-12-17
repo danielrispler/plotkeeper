@@ -1,6 +1,6 @@
 # Law draft: which model drafts true laws, and at what cost
 
-The trial of ticket #1213 (spec #1057, "The model (Q19)"). **Status: prepared, not run.** The runs are blocked commands for Daniel and the verdicts are his by hand; the sections marked *to fill* wait on them.
+The trial of ticket #1213 (spec #1057, "The model (Q19)"). **Result: Opus passes; Haiku and Sonnet do not.** Run on 17 December 2026 on Daniel's Max login, Claude Code on the CLI's default effort. Daniel judged the laws by having Codex review each against the code and accepting its verdicts; Gemini cross-checked Haiku's and Sonnet's. Raw runs, every law with its verdict and the scripts are in `local-evidence/2026-12-17-law-draft-trial/` on Daniel's machine (`README.md` index row).
 
 ## Method
 
@@ -47,18 +47,44 @@ Reply with this JSON only, nothing before or after it:
 
 ## The runs
 
-*To fill:* per model, the run ids, cost and wall time of each writer, and the counts below.
+All 15 runs ended `success` on the model asked for (each result's `subtype` and `modelUsage`). Verdicts are Codex's, accepted by Daniel. The limits scale with the set: at most 1 false in 10 and 1 filler in 5.
 
-| Model | Laws | True | False | Filler | Passes |
-|---|---|---|---|---|---|
-| Haiku | | | | | |
-| Sonnet | | | | | |
-| Opus | | | | | |
+| Model | Laws | True | False | Filler | Limits (false, filler) | Passes |
+|---|---|---|---|---|---|---|
+| Haiku 5.5 | 44 | 32 | 12 | 0 | 4, 8 | no |
+| Sonnet 5.5 | 29 | 19 | 10 | 0 | 2, 5 | no |
+| Opus 5.5 | 84 | 81 | 3 | 0 | 8, 16 | **yes** |
+
+Gemini's cross-check agreed on Haiku (32, 12, 0) and moved Sonnet to 21 true, 7 false, 1 filler: still a fail. Opus was not cross-checked; Codex marked 2 of its verdicts unsure (#44 false, #69 true).
+
+Writers (parts in the group, cost, wall time):
+
+| Group | Parts | Haiku | Sonnet | Opus |
+|---|---|---|---|---|
+| chery chat | 4 | $0.022, 78 s | $0.144, 20 s | $1.074, 59 s |
+| chery graph | 5 | $0.018, 64 s | $0.203, 20 s | $1.367, 69 s |
+| chery plan | 2 | $0.023, 91 s | $0.136, 14 s | $0.914, 41 s |
+| chery ui | 4 | $0.013, 54 s | $0.141, 15 s | $0.943, 43 s |
+| observability-sdk | 5 | $0.007, 34 s | $0.087, 13 s | $0.252, 34 s |
+| **Total** | 20 | $0.084 | $0.711 | $4.550 |
 
 ## Picked model
 
-*To fill:* the cheapest model that passes, or "none passes".
+**`claude-opus-5-5`**: the only model of the three under both limits, so the cheapest that passes. Haiku and Sonnet fail on false laws by a wide margin (12 against 4, 10 against 2), by Codex's count and by Gemini's. Typical misses were a cited file owned by another part, a sentence the code contradicts, and an "always" or "only" the cited files do not show.
 
 ## Cost and time per part
 
-*To fill, as `run-cost.md` gives First map's:* dollars per part and seconds per part, as ranges, for the picked model (chery 15 parts, observability-sdk 5).
+For the picked model, API-price dollars (`total_cost_usd`) and the writer's wall time divided by its parts (writers run in parallel, so a draft's wall time is its slowest writer, 41–69 s for chery):
+
+| | Cost per part | Time per part |
+|---|---|---|
+| chery (15 parts, 4 writers) | $0.24–0.46 (whole draft $4.30, $0.29 a part) | 11–21 s |
+| observability-sdk (5 parts, 1 writer) | $0.05 | 7 s |
+
+One run per model per repository, so the ranges span writer groups, not repeated runs. A group of 2 parts costs most per part ($0.46).
+
+## What the trial does not settle
+
+- Effort: no run set `--effort`, the same as the runner, so each model ran at the CLI's default. Sonnet used 6-13 turns against Opus's 19-42, so a higher effort might lift it; untested.
+- Filler: Codex found no filler in 157 laws. If the product's reviewer is as lenient, filler shows up only on Daniel's reading of the list.
+- Haiku and Sonnet were each run once; Opus's pass rests on one draft of 84 laws.
