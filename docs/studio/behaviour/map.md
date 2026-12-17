@@ -309,6 +309,8 @@ The live part sheet shows **Draft laws** with its estimate, that part’s fill s
 
 The estimate beside Draft laws counts the writer and reviewer together by fill. Until three measured fills are available, it uses the trial’s per-part figures, which measured writers alone.
 
+On the live checkout map, **Law draft** appears under the map head when a fill runs or proposals await a decision. It groups proposals by part, including each outgoing link’s laws under its source part. It shows how many fill groups have finished, names the parts in each failed group beside its reason, and counts the laws dropped because their targets are gone. Each proposal offers **Keep**, **Edit** and **Drop**, with **Keep all** for the remaining proposals. Decisions update both the panel and the part sheet. The panel goes when every proposal is decided and no fill is running. A failed group’s reason remains on its parts’ sheets.
+
 ### Accepting
 
 **Save in my checkout** starts the Law draft once the map is written. Writing a closed PR’s map to the checkout accepts it the same way. The PR closing or an unanswered Replace question starts nothing. The **Draft the map and its laws** estimate includes this fill. Up to four writer groups run together, split by zone and size as for First map, across all tiers. A part already drafting laws from its sheet keeps that fill. Each failed group shows its reason on its parts, where **Draft laws** can try again. Other groups keep their reviewed laws. A restart picks up the fill. Native Windows saves the map and skips the fill.
