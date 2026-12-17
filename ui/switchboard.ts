@@ -85,6 +85,7 @@ function autoBriefsField(hooks: SwitchboardHooks): HTMLElement {
   box.setAttribute("role", "switch");
   box.id = "pr-briefs-auto";
   box.name = "pr-briefs-auto";
+  box.autocomplete = "off";
   box.checked = hooks.prBriefsAuto();
   box.addEventListener("change", () => {
     invoke("set_pr_briefs_auto", { on: box.checked, expected: hooks.texts().settings })
