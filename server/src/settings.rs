@@ -380,6 +380,45 @@ fn brief_backfill_in(text: &str) -> studio_core::CatchUp {
     backfill
 }
 
+/// Whether PR briefs, "Since you read" stories and map text reviews that call Claude Code start by themselves, `prBriefs.auto`, read
+/// from the file on each call so a saved change takes effect at once (#1206). On when the file or the key is missing; off when the
+/// file exists but cannot be read or parsed, or the key is not a boolean, so a typo never sends code.
+pub fn pr_briefs_auto() -> bool {
+    let text = match paths().map(|[settings, _]| fs::read_to_string(settings)) {
+        Some(Ok(text)) => text,
+        Some(Err(e)) if e.kind() != std::io::ErrorKind::NotFound => return false,
+        _ => String::new(),
+    };
+    pr_briefs_auto_in(&text)
+}
+
+fn pr_briefs_auto_in(text: &str) -> bool {
+    if text.trim().is_empty() {
+        return true;
+    }
+    match serde_json::from_str::<serde_json::Value>(&plain_json(text)) {
+        // A `prBriefs` that is not an object is a typo too: off.
+        Ok(json) => match json.get("prBriefs") {
+            None => true,
+            Some(briefs) => briefs.as_object().is_some_and(|briefs| {
+                briefs
+                    .get("auto")
+                    .is_none_or(|auto| auto.as_bool().unwrap_or(false))
+            }),
+        },
+        Err(_) => false,
+    }
+}
+
+/// Saves `prBriefs.auto`, under the one lock of the page's writes. `expected` is the text the page last read. Returns the new text.
+pub fn save_pr_briefs_auto(expected: Option<String>, on: bool) -> Result<String, String> {
+    write_setting(
+        expected,
+        vec!["prBriefs".to_string(), "auto".to_string()],
+        Some(serde_json::json!(on)),
+    )
+}
+
 /// The model of the PR briefs' writer and claim check, `prBriefs.model` (default Opus), read from the file on each call so a saved
 /// change takes effect (danielrispler/plotkeeper#334).
 pub fn pr_briefs_model() -> String {

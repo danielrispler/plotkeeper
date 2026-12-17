@@ -571,10 +571,12 @@ fn a_harness_not_found_is_skipped_with_one_line() {
         "OpenCode",
         "Cline",
     ] {
-        let lines = text.lines().filter(|l| l.contains(label)).count();
+        let lines = text
+            .lines()
+            .filter(|l| l.contains(label) && l.contains("not found"))
+            .count();
         assert_eq!(lines, 1, "{label}: {text}");
     }
-    assert!(text.contains("not found"), "{text}");
 }
 
 /// The commands of a `hooks.json`, with the event each sits under.
@@ -1694,6 +1696,22 @@ fn every_codex_recording_hook_runs_in_the_background() {
     }
 }
 
+#[test]
+fn install_with_and_without_yes_says_what_leaves_the_machine_and_links_the_privacy_policy() {
+    for args in [&["install"][..], &["install", "--yes"][..]] {
+        let machine = Machine::new(true, false);
+        let out = machine.run_args(args);
+        let text = String::from_utf8_lossy(&out.stdout);
+        for line in [
+            "send code to the provider behind Claude Code by default",
+            "turn them off in Settings",
+            "https://plotkeeper.dev/privacy.html",
+        ] {
+            assert!(text.contains(line), "{args:?}: {line:?} not in:\n{text}");
+        }
+    }
+}
+
 /// What a start says when it wires nothing and asks nothing, so a test can tell a start that asked.
 const ASK: &str = "Wire these? [Y/n]";
 
@@ -1707,7 +1725,9 @@ fn a_first_start_answered_yes_wires_every_harness_found_and_serves() {
         "Codex: add plotkeeper's hooks to",
         "agy: `agy` not found, skipped",
         &machine.bin(),
-        "events stay on this machine",
+        "the record stays on this machine",
+        "send code to the provider behind Claude Code by default",
+        "https://plotkeeper.dev/privacy.html",
         "plotkeeper uninstall",
     ] {
         assert!(text.contains(line), "{line:?} not in:\n{text}");
@@ -1726,6 +1746,7 @@ fn a_first_start_answered_yes_wires_every_harness_found_and_serves() {
     let calls = machine.calls("claude").len();
     let text = machine.start(&[]);
     assert!(!text.contains(ASK), "{text}");
+    assert!(!text.contains("privacy policy"), "{text}");
     assert!(text.contains("plotkeeper: http"), "{text}");
     assert_eq!(machine.calls("claude").len(), calls);
 }

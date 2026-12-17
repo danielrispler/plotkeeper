@@ -219,7 +219,7 @@ const within = (node, tag) => descend(node).filter((n) => n.tag === tag);
 test("the Switchboard section's select shows the saved editor and saves a pick through set_open_files_in", async () => {
   calls.length = 0;
   const saved = [];
-  const section = switchboardSection({ openFilesIn: () => "cursor", texts: () => ({ settings: "TEXT", keymap: null }), saved: (text) => saved.push(text) });
+  const section = switchboardSection({ openFilesIn: () => "cursor", prBriefsAuto: () => true, texts: () => ({ settings: "TEXT", keymap: null }), saved: (text) => saved.push(text) });
   const [pick] = within(section, "select");
   assert.equal(pick.value, "cursor");
   assert.deepEqual(within(pick, "option").map((o) => o.textContent), ["Automatic", "Zed", "Cursor", "VS Code", "JetBrains IDE"]);
@@ -236,7 +236,7 @@ test("the status-line snippet is shown; its Copy copies it and says Copied or Co
   const written = [];
   const writeText = (words) => (refuse ? Promise.reject(new Error("denied")) : Promise.resolve(void written.push(words)));
   Object.defineProperty(globalThis, "navigator", { value: { clipboard: { writeText } }, configurable: true });
-  const section = switchboardSection({ openFilesIn: () => "auto", texts: () => ({ settings: null, keymap: null }), saved: () => {} });
+  const section = switchboardSection({ openFilesIn: () => "auto", prBriefsAuto: () => true, texts: () => ({ settings: null, keymap: null }), saved: () => {} });
   const snippet = '"statusLine": { "type": "command", "command": "plotkeeper statusline" }';
   assert.ok(descend(section).some((n) => n.textContent === snippet), "the snippet is on show");
   assert.match(section.textContent, /Claude Code only\. It replaces a status line you already have; to keep yours, call both from one script\./);
@@ -265,4 +265,37 @@ test("the status-line snippet is shown; its Copy copies it and says Copied or Co
   assert.equal(status.textContent, "Copy failed");
   assert.equal(copy.disabled ?? false, false, "the button stays enabled");
   mock.timers.reset();
+});
+
+test("prBriefs.auto is on when absent, and only a boolean true keeps it on: false and a wrong type are off (#1206)", () => {
+  /** @type {[string | null, boolean, number][]} */
+  const rows = [
+    [null, true, 0],
+    ["{}", true, 0],
+    [`{ "prBriefs": {} }`, true, 0],
+    [`{ "prBriefs": { "auto": true } }`, true, 0],
+    [`{ "prBriefs": { "auto": false } }`, false, 0],
+    [`{ "prBriefs": { "auto": "yes" } }`, false, 1],
+    [`{ "prBriefs": 5 }`, false, 1],
+  ];
+  for (const [text, on, errors] of rows) {
+    const loaded = reload(initial, { settings: text, keymap: null });
+    assert.equal(loaded.settings.prBriefsAuto, on, String(text));
+    assert.equal(loaded.errors.length, errors, String(text));
+  }
+});
+
+test("the Switchboard section's automatic-briefs switch shows the saved state, saves through set_pr_briefs_auto, and links the policy", async () => {
+  calls.length = 0;
+  const saved = [];
+  const section = switchboardSection({ openFilesIn: () => "auto", prBriefsAuto: () => false, texts: () => ({ settings: "TEXT", keymap: null }), saved: (text) => saved.push(text) });
+  const [box] = within(section, "input");
+  assert.equal(box.checked, false);
+  assert.equal(box.id, "pr-briefs-auto");
+  assert.ok(descend(section).some((n) => n.textContent === "Write PR briefs and review map text automatically"));
+  assert.ok(descend(section).some((n) => n.href === "https://plotkeeper.dev/privacy.html"));
+  box.checked = true;
+  box.listeners.change();
+  await new Promise((done) => setImmediate(done));
+  assert.deepEqual(calls, [["set_pr_briefs_auto", { on: true, expected: "TEXT" }]]);
 });

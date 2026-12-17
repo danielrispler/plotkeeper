@@ -543,6 +543,10 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
             &arg::<String>(a, "path")?,
             arg(a, "line")?,
         )),
+        "set_pr_briefs_auto" => res(crate::settings::save_pr_briefs_auto(
+            arg(a, "expected")?,
+            arg(a, "on")?,
+        )),
         "set_open_files_in" => res(crate::settings::save_open_files_in(
             arg(a, "expected")?,
             arg(a, "value")?,

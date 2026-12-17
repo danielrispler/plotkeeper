@@ -299,6 +299,8 @@ impl Bench {
 }
 
 fn bench() -> Bench {
+    // `prBriefs.auto` is read from the home's `settings.json`: never Daniel's own.
+    isolated_home::set();
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().to_path_buf();
     let data = root.join("data");
@@ -719,6 +721,27 @@ fn a_stored_brief_only_auto_reviews_own_changed_map_text_and_a_stranger_can_be_r
         (ReviewState::Done, 7, 0),
         "{view:?}"
     );
+}
+
+#[test]
+fn with_automatic_briefs_off_a_stored_brief_starts_no_review_but_review_map_text_runs() {
+    let bench = bench();
+    bench.author("daniel");
+    bench.all_supported();
+    let data = studio_hook::data_dir(&std::env::home_dir().unwrap());
+    fs::create_dir_all(&data).unwrap();
+    fs::write(
+        data.join("settings.json"),
+        r#"{ "prBriefs": { "auto": false } }"#,
+    )
+    .unwrap();
+    let head = bench.first_head();
+    bench.reviews.brief_stored(&bench.project(), 7, &head);
+    assert!(bench.commands().is_empty(), "{:?}", bench.commands());
+    bench.reviews.request(&bench.project(), 7, &head);
+    let view = bench.settled(&head);
+    assert_eq!(view.state, ReviewState::Done, "{view:?}");
+    assert_eq!(bench.commands().len(), 1);
 }
 
 #[test]

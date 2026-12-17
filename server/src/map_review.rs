@@ -1012,14 +1012,16 @@ impl MapReviews {
             .is_none_or(|(_, now)| now == head)
     }
 
-    /// A brief of PR `pr` was stored at `head`: a head that changed map text is reviewed when the PR is by Daniel's own login, unless
+    /// A brief of PR `pr` was stored at `head`, while `prBriefs.auto` is on: a head that changed map text is reviewed when the PR is by Daniel's own login, unless
     /// it is reviewed already; one whose every item was judged at an earlier head is recorded as the last reviewed, with no run. Any older head's review is cancelled. A head the PR
     /// has moved on from (a brief whose write ended after a newer head was seen) starts and cancels nothing.
     pub fn brief_stored(&self, project: &str, pr: u64, head: &str) {
-        if self
-            .runner
-            .upgrade()
-            .is_some_and(|runner| runner.require_sandbox().is_err())
+        // `prBriefs.auto` off: no review starts by itself, even after a brief opened by hand; "Review map text" still runs (#1206).
+        if !crate::settings::pr_briefs_auto()
+            || self
+                .runner
+                .upgrade()
+                .is_some_and(|runner| runner.require_sandbox().is_err())
             || !self.is_current(project, pr, head)
         {
             return;

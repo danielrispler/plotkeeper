@@ -109,7 +109,7 @@
       <dt>Everything plotkeeper starts</dt>
       <dd>Stop plotkeeper with <code>Ctrl+C</code>. A background run already going finishes by itself, within 30 minutes; cancel it on the map first.</dd>
       <dt>PR briefs and map text reviews</dt>
-      <dd>There is no setting for these yet. They do not run when plotkeeper finds no <code>claude</code> command at its start. A PR left as a draft gets no brief and no review.</dd>
+      <dd>Turn off &ldquo;Write PR briefs and review map text automatically&rdquo; in Settings (<code>prBriefs.auto</code> in <code>settings.json</code>, on by default): none then starts by itself, though opening a brief or pressing &ldquo;Review map text&rdquo; still runs one. They also do not run when plotkeeper finds no <code>claude</code> command at its start. A PR left as a draft gets no brief and no review.</dd>
       <dt>Session texts</dt>
       <dd>Stop plotkeeper, remove <code>summaries.writer</code> from <code>settings.json</code>, and put <code>{&quot;open&quot;: false}</code> in <code>writer-gate.json</code>. Both files are in the data folder. Or pick a local Ollama to keep the texts on your computer.</dd>
       <dt>GitHub lookups</dt>

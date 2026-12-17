@@ -579,6 +579,19 @@ fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// What install and a first start say of what leaves the machine (#1206), the privacy policy's address last.
+const PRIVACY_NOTICE: [&str; 3] = [
+    "the record stays on this machine, in plotkeeper's data folder",
+    "PR briefs and map text reviews send code to the provider behind Claude Code by default; turn them off in Settings",
+    "privacy policy: https://plotkeeper.dev/privacy.html",
+];
+
+fn privacy_notice(out: &mut dyn Write) {
+    for line in PRIVACY_NOTICE {
+        say(out, line);
+    }
+}
+
 /// `plotkeeper install` for `home`, with the hook binaries taken from `beside` and the harnesses found on `path`.
 /// Prints each step to `out`. A harness not found is skipped with one line; a harness that fails is said on its line
 /// and the others are still wired, each recorded for uninstall as it succeeds, and the error names the failed ones.
@@ -588,6 +601,7 @@ pub fn install(
     path: Option<&OsStr>,
     out: &mut dyn Write,
 ) -> Result<(), String> {
+    privacy_notice(out);
     install_on(home, beside, path, cfg!(windows), out)
 }
 
@@ -1081,10 +1095,7 @@ pub fn wire_on_start(
             studio_hook::bin_dir(home).display()
         ),
     );
-    say(
-        out,
-        "events stay on this machine, in plotkeeper's data folder",
-    );
+    privacy_notice(out);
     say(out, "to undo it: plotkeeper uninstall");
     // Output only: a closed terminal is no error.
     write!(out, "\nWire these? [Y/n] ").ok();

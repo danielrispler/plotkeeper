@@ -1264,6 +1264,7 @@ export interface Commands {
   sessions: { args: None; reply: Session[] };
   set_api_key: { args: { writer: WriterKind; key?: string | null; baseUrl?: string | null } & Expecting; reply: string | null };
   set_explanations: { args: { on: boolean } & Expecting; reply: string };
+  set_pr_briefs_auto: { args: { on: boolean } & Expecting; reply: string };
   set_open_files_in: { args: { value: OpenFilesIn } & Expecting; reply: string };
   // Change and Confirm (spec #1056, "The plan"): the plan picked, saved confirmed; the reply is the new text, as a save's.
   set_plan: { args: { kind: Plan["kind"] } & Expecting; reply: string };
