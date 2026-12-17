@@ -41,8 +41,9 @@ jobs:
     strategy:
       matrix:
         include:
-          # Both macOS architectures build on one runner, into universal binaries.
-          - { runner: macos-latest, platform: darwin, targets: aarch64-apple-darwin x86_64-apple-darwin }
+          # Both macOS architectures build on one runner, into universal binaries. An Intel one: GitHub is short of
+          # Apple silicon runners (actions/runner-images#15291), so only the smoke job that must run there waits for one.
+          - { runner: macos-26-intel, platform: darwin, targets: aarch64-apple-darwin x86_64-apple-darwin }
           - { runner: ubuntu-latest, platform: linux-x64, targets: x86_64-unknown-linux-musl }
           - { runner: ubuntu-24.04-arm, platform: linux-arm64, targets: aarch64-unknown-linux-musl }
           - { runner: windows-latest, platform: win32-x64, targets: x86_64-pc-windows-msvc }
@@ -129,7 +130,8 @@ jobs:
   publish:
     needs: smoke
     if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
-    runs-on: macos-latest
+    # Only node, npm and tar: no macOS runner needed.
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: read
