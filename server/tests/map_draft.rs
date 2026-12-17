@@ -3755,22 +3755,30 @@ fn a_merged_maps_writer_groups_open_one_checked_draft_pr() {
         } else {
             bench
         };
-        let after = bench.drafts.law_drafts.view(&project).unwrap();
-        let opened = after
-            .fills
-            .iter()
-            .filter(|f| {
-                matches!(
-                    f.state,
-                    studio_server::law_draft::State::Opened { number: 12, .. }
-                )
-            })
-            .count();
-        assert_eq!(
-            opened,
-            if case == "failed writer" { 2 } else { 3 },
-            "{case}: {after:?}"
-        );
+        let expected = if case == "failed writer" { 2 } else { 3 };
+        // A restart opens the PR after its start, on a thread of its own.
+        let until = Instant::now() + Duration::from_secs(40);
+        let after = loop {
+            let after = bench.drafts.law_drafts.view(&project).unwrap();
+            let opened = after
+                .fills
+                .iter()
+                .filter(|f| {
+                    matches!(
+                        f.state,
+                        studio_server::law_draft::State::Opened { number: 12, .. }
+                    )
+                })
+                .count();
+            if opened == expected {
+                break after;
+            }
+            assert!(
+                case == "restart before PR" && Instant::now() < until,
+                "{case}: {after:?}"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        };
         if case == "failed writer" {
             assert!(
                 matches!(&after.fills[0].state,studio_server::law_draft::State::Failed{why} if why.contains("prepare"))

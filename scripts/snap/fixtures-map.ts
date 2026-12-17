@@ -4035,8 +4035,10 @@ export const mapArrange = (): Fixture => {
 };
 
 /** Draft laws on a part sheet, with the estimate, availability and checkout review rows. */
-export const mapSheetDraftLaws = (mode: "estimate" | "muted" | "drafts"): Fixture => {
+export const mapSheetDraftLaws = (mode: "estimate" | "muted" | "part-muted" | "drafts"): Fixture => {
   const muted = mode === "muted" ? "Wait for the map’s draft PR to merge." : null;
+  const partReason = mode === "part-muted" ? "Open the pending edits’ PR first." : null;
+  const reason = muted ?? partReason;
   const laws = mode === "drafts" ? [
     { id: "shell-reads", target: "part:shell", sentence: "The Shell reads new log entries in order.", files: ["src-tauri/log.rs"], flag: null, why: null },
     { id: "shell-core-orders", target: "link:shell-core", sentence: "The Shell sends the Core every log entry.", files: ["src-tauri/run.rs"], flag: "overreach", why: "The Shell skips malformed entries." },
@@ -4048,8 +4050,8 @@ export const mapSheetDraftLaws = (mode: "estimate" | "muted" | "drafts"): Fixtur
     const start = [...(draft?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "Draft laws");
     if (!start?.checkVisibility()) return log("snap:fail the sheet has no visible Draft laws");
     if (start.parentElement.querySelector(".run-cost")?.textContent !== "Costs about 1–3% of the 5-hour window") log("snap:fail the estimate is missing beside Draft laws");
-    if ((start.getAttribute("aria-disabled") === "true") !== ${muted !== null}) log("snap:fail the Draft laws availability is wrong");
-    if (${JSON.stringify(muted)} && !draft.textContent.includes(${JSON.stringify(muted)})) log("snap:fail the muted reason is missing");
+    if ((start.getAttribute("aria-disabled") === "true") !== ${reason !== null}) log("snap:fail the Draft laws availability is wrong");
+    if (${JSON.stringify(reason)} && !draft.textContent.includes(${JSON.stringify(reason)})) log("snap:fail the muted reason is missing");
     const rows = [...draft.querySelectorAll(".drafted-law")];
     if (rows.length !== ${laws.length}) log("snap:fail the number of drafted laws is wrong");
     if (rows.length === 2) {
@@ -4065,13 +4067,13 @@ export const mapSheetDraftLaws = (mode: "estimate" | "muted" | "drafts"): Fixtur
     }
     log("sheet Draft laws ok");`, {
     map_state: mapState({ from: mode === "drafts" ? "checkout" : "default-branch" }),
-    law_draft: { ...base.law_draft, muted, laws, estimate: { text: "about 1–3% of the 5-hour window", measured: null } },
+    law_draft: { ...base.law_draft, muted, muted_parts: partReason ? { shell: partReason } : {}, laws, estimate: { text: "about 1–3% of the 5-hour window", measured: null } },
     storage: { "map-sheet-folds": JSON.stringify(["laws"]) },
   });
 };
 
 /** The checkout Law draft before decisions, with review flags, and with a kept row removed. */
-export const mapLawDraftPanel = (mode: "undecided" | "flagged" | "kept"): Fixture => {
+export const mapLawDraftPanel = (mode: "undecided" | "flagged" | "kept" | "pr"): Fixture => {
   const first = { id: "shell-reads", target: "part:shell", sentence: "The Shell reads new log entries in order.", files: ["src-tauri/log.rs"], flag: null, why: null };
   const link = { id: "shell-core-orders", target: "link:shell-core", sentence: "The Shell sends the Core every log entry.", files: ["src-tauri/run.rs"],
     flag: mode === "undecided" ? null : "overreach", why: mode === "undecided" ? null : "The Shell skips malformed entries." };
@@ -4088,7 +4090,7 @@ export const mapLawDraftPanel = (mode: "undecided" | "flagged" | "kept"): Fixtur
     const rows = () => [...panel.querySelectorAll(".drafted-law")];
     if (rows().length !== 2 || rows().some((row) => [...row.querySelectorAll("button")].map((button) => button.textContent).join() !== "Keep,Edit,Drop")) log("snap:fail the proposal rows or decisions are missing");
     if (!Array.from(panel.querySelectorAll("button")).some((button) => button.textContent === "Keep all" && button.checkVisibility())) log("snap:fail Keep all is missing");
-    if (!panel.textContent.includes("2 of 2 fill groups finished") || !panel.textContent.includes("Core, Hook") ||
+    if (panel.querySelector("progress").checkVisibility() || panel.querySelector(".law-draft-count").checkVisibility() || !panel.textContent.includes("Core, Hook") ||
         panel.textContent.split("The writer did not answer.").length !== 2 || !panel.textContent.includes("1 law dropped because its target is gone.")) log("snap:fail the fill status is wrong");
     const flag = panel.querySelector(".drafted-law-flag");
     if (${link.flag !== null} ? !flag?.textContent.includes("The Shell skips malformed entries.") : !!flag) log("snap:fail the reviewer flag is wrong");
@@ -4100,8 +4102,16 @@ export const mapLawDraftPanel = (mode: "undecided" | "flagged" | "kept"): Fixtur
     await wait(300);
     if (JSON.stringify(sentOf("law_draft_keep")) !== JSON.stringify([{ project: "/w/plotkeeper", law: "shell-reads" }])) log("snap:fail Keep did not send the selected law");
     if (!panel.checkVisibility() || rows().length !== 1 || !rows()[0].textContent.includes(${JSON.stringify(link.sentence)})) log("snap:fail the kept row stayed or the undecided row disappeared");` : ""}
+    ${mode === "pr" ? `
+    ${commitHarness}
+    answer("law_draft_keep_all", { number: 7, url: "https://github.com/example/project/pull/7" });
+    answer("law_draft", ${JSON.stringify({ ...draft, laws: [] })});
+    [...panel.querySelectorAll("button")].find((b) => b.textContent === "Keep all").click();
+    await wait(300);
+    const opened = document.querySelector("#pr-toast a");
+    if (!panel.hidden || !opened?.checkVisibility() || opened.textContent !== "Opened draft PR #7" || opened.href !== "https://github.com/example/project/pull/7") log("snap:fail the PR link did not outlive the panel");` : ""}
     log("Law draft ok");`, {
-    map_state: mapState({ from: "checkout" }),
+    map_state: mapState({ from: mode === "pr" ? "default-branch" : "checkout" }),
     law_draft: draft,
     motion: "reduce",
   });

@@ -1,5 +1,6 @@
 import { availability, failure, held, hint, invoke, isUnavailable, keyed, messageOf, newest, patch, pressable, text } from "./dom.js";
 import { counted, type MapDoc } from "./map-model.js";
+import { showOpenedPr } from "./toast.js";
 import { estimateLine } from "./run-cost.js";
 import type { DraftedLaw, LawDraft, LawFill } from "./types.js";
 
@@ -71,11 +72,11 @@ export function partLawDraft(project: string, part: string) {
 
   function draw() {
     const fill = draft?.fills.find((fill) => fill.part === part);
-    const unavailable = readError || draft?.muted || (busy || fill?.state === "running" ? "A fill is already running" : draft ? null : "Reading law draft availability");
-    availability(start, "Propose laws for this part and its outgoing import links", unavailable);
+    const reason = readError || draft?.muted || draft?.muted_parts?.[part];
+    availability(start, "Propose laws for this part and its outgoing import links", reason || (busy || fill?.state === "running" ? "A fill is already running" : draft ? null : "Reading law draft availability"));
     const cost = estimateLine(draft?.estimate, "", "span");
     estimate.replaceChildren(...(cost ? [cost] : []));
-    patch(status, fillStatus(fill, busy, readError || draft?.muted));
+    patch(status, fillStatus(fill, busy, reason));
     patch(laws, Array.from(updateRows(rows, (draft?.laws ?? []).filter((law) => targets.has(law.target)), project, refresh), (row) => held(row.node)));
   }
 
@@ -109,11 +110,9 @@ function paintFill(draft: LawDraft, names: Map<string, string>, progress: HTMLPr
     if (group) group.push(fill);
     else fills.set(fill.id, [fill]);
   }
-  const finished = [...fills.values()].filter(([fill]) => fill.state !== "running").length;
-  progress.hidden = count.hidden = fills.size === 0;
-  progress.max = fills.size || 1;
-  progress.value = finished;
-  const progressWords = `${finished} of ${counted(fills.size, "fill group", "fill groups")} finished`;
+  const running = [...fills.values()].filter(([fill]) => fill.state === "running").length;
+  progress.hidden = count.hidden = running === 0;
+  const progressWords = `${counted(running, "fill group", "fill groups")} running`;
   if (count.textContent !== progressWords) count.textContent = progressWords;
   const notes = [...fills.values()].flatMap((group) => {
     const [fill] = group;
@@ -126,7 +125,7 @@ function paintFill(draft: LawDraft, names: Map<string, string>, progress: HTMLPr
     notes.push(text("p", `${counted(draft.gone, "law", "laws")} dropped because ${target}.`, "map-update-line"));
   }
   patch(status, notes);
-  return finished < fills.size;
+  return running > 0;
 }
 
 function lawDraftGroups(doc: LoadedDoc, laws: DraftedLaw[], rows: Map<string, ReturnType<typeof draftedLawRow>>, names: Map<string, string>) {
@@ -162,17 +161,17 @@ export function mapLawDraft(panel: HTMLElement, project: string, doc: LoadedDoc)
   const title = text("h2", "Law draft", "map-update-title");
   title.id = "map-law-draft-title";
   const progress = text("progress", "", "law-draft-progress");
-  progress.setAttribute("aria-label", "Law draft fill groups finished");
+  progress.setAttribute("aria-label", "Drafting laws");
   const count = text("p", "", "map-update-line law-draft-count");
   const status = liveNote("div", "law-draft-status");
   const groups = text("ul", "", "map-update-list law-draft-parts");
   let keeping = false;
-  const keep = decision("Keep all", "Add all remaining proposals to the map on trust", (note) => {
+  const keep = decision("Keep all", "Keep all remaining proposals on trust", (note) => {
     if (isUnavailable(keep.button)) return;
     keeping = true;
     note.replaceChildren();
     draw();
-    void invoke("law_draft_keep_all", { project }).then(refresh, (error) => {
+    void invoke("law_draft_keep_all", { project }).then(showOpenedPr).then(refresh, (error) => {
       note.textContent = messageOf(error);
     }).finally(() => {
       keeping = false;
@@ -192,7 +191,7 @@ export function mapLawDraft(panel: HTMLElement, project: string, doc: LoadedDoc)
     panel.hidden = laws.length === 0 && !running;
     keep.node.hidden = laws.length === 0;
     keep.button.textContent = keeping ? "Keeping laws…" : "Keep all";
-    availability(keep.button, "Add all remaining proposals to the map on trust", keeping ? "Keeping the remaining laws" : null);
+    availability(keep.button, "Keep all remaining proposals on trust", keeping ? "Keeping the remaining laws" : null);
     updateRows(rows, laws, project, refresh);
     patch(groups, lawDraftGroups(doc, laws, rows, names));
     if (focusInside && (panel.hidden || !panel.contains(focused) || keep.node.hidden && keep.node.contains(focused))) {
@@ -310,7 +309,7 @@ export function draftedLawRow(project: string, law: DraftedLaw, refresh: () => P
   }
 
   actions.append(
-    action("Keep", "Add this law to the map on trust", () => invoke("law_draft_keep", args)).node,
+    action("Keep", "Keep this proposed law on trust", () => invoke("law_draft_keep", args).then(showOpenedPr)).node,
     hint(edit, "Revise the sentence before deciding whether to keep it"),
     action("Drop", "Remove this proposal from the Law draft", () => invoke("law_draft_drop", args)).node,
   );

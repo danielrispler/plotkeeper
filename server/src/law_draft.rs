@@ -112,6 +112,8 @@ pub struct LawDrafts {
     pub(crate) changed: Notice,
 }
 
+type DeliverLawPr<'a> = dyn FnMut(&str, &str) -> Result<(), String> + 'a;
+
 impl LawDrafts {
     pub fn new(store: PathBuf, runner: &Arc<Runner>) -> Arc<Self> {
         Self::with_gh(store, runner, None)
@@ -131,7 +133,7 @@ impl LawDrafts {
         runner.on_end(move |end| {
             if end.kind == Kind::LawDraft
                 && let Some(drafts) = me.upgrade()
-                && let Err(why) = drafts.settle(&end)
+                && let Err(why) = drafts.settle(&end, &mut drafts.deliver_now())
             {
                 log::error!("law draft: {why}");
             }
@@ -240,8 +242,15 @@ impl LawDrafts {
             commit.as_deref(),
         )?;
         drop(guard);
-        self.submit_runs(&main, &source, commit.as_deref(), requests, failure)?
-            .map_or(Ok(()), Err)
+        self.submit_runs(
+            &main,
+            &source,
+            commit.as_deref(),
+            requests,
+            failure,
+            &mut self.deliver_now(),
+        )?
+        .map_or(Ok(()), Err)
     }
 
     pub(crate) fn prepare_accept(
@@ -269,10 +278,10 @@ impl LawDrafts {
 
     pub(crate) fn launch_accepted(self: &Arc<Self>, path: PathBuf) {
         let drafts = self.clone();
-        std::thread::spawn(move || drafts.consume_accept(&path, false));
+        std::thread::spawn(move || drafts.consume_accept(&path, false, &mut drafts.deliver_now()));
     }
 
-    fn consume_accept(&self, path: &Path, recovering: bool) {
+    fn consume_accept(&self, path: &Path, recovering: bool, deliver: &mut DeliverLawPr) {
         let result = (|| -> Result<(), String> {
             let _accepting = self
                 .accepting
@@ -333,7 +342,9 @@ impl LawDrafts {
                     commit,
                 )?;
                 drop(guard);
-                if let Some(why) = self.submit_runs(&main, &source, commit, requests, failure)? {
+                if let Some(why) =
+                    self.submit_runs(&main, &source, commit, requests, failure, deliver)?
+                {
                     log::warn!("accepted map law draft: {why}");
                 }
             }
@@ -374,6 +385,16 @@ impl LawDrafts {
         mut batch: Option<String>,
         commit: Option<&str>,
     ) -> Result<(Vec<Request>, Option<String>), String> {
+        if !groups.is_empty()
+            && draft.laws.is_empty()
+            && !draft
+                .fills
+                .iter()
+                .any(|f| matches!(f.view.state, State::Running))
+        {
+            draft.dropped = 0;
+            draft.gone = 0;
+        }
         let pr_route = batch.as_ref().and_then(|b| {
             draft
                 .fills
@@ -450,6 +471,7 @@ impl LawDrafts {
         commit: Option<&str>,
         requests: Vec<Request>,
         mut failure: Option<String>,
+        deliver: &mut DeliverLawPr,
     ) -> Result<Option<String>, String> {
         for request in requests {
             let id = map_draft::run_id(&request.folder).ok_or("The writer has no run id")?;
@@ -463,14 +485,20 @@ impl LawDrafts {
             .and_then(|()| self.runner.join(&batch, request).map_err(|e| e.line));
             if let Err(why) = result {
                 failure = Some(why.clone());
-                self.fail_run(main, &id, why)?;
+                self.fail_run(main, &id, why, deliver)?;
             }
         }
         self.changed.tell(main);
         Ok(failure)
     }
 
-    fn fail_run(&self, main: &str, id: &str, why: String) -> Result<(), String> {
+    fn fail_run(
+        &self,
+        main: &str,
+        id: &str,
+        why: String,
+        deliver: &mut DeliverLawPr,
+    ) -> Result<(), String> {
         let guard = self.lock();
         let mut draft = self.read(main)?;
         let Some(fill) = draft
@@ -486,13 +514,13 @@ impl LawDrafts {
         self.save(&draft)?;
         drop(guard);
         if let Some(id) = delivery {
-            self.deliver(main, &id)?;
+            deliver(main, &id)?;
         }
         self.changed.tell(main);
         Ok(())
     }
 
-    fn settle(&self, end: &Ended) -> Result<(), String> {
+    fn settle(&self, end: &Ended, deliver: &mut DeliverLawPr) -> Result<(), String> {
         let route = source(&end.project);
         let snapshot = self.read(&end.project)?;
         let writer_files = snapshot
@@ -546,7 +574,8 @@ impl LawDrafts {
         self.save(&draft)?;
         drop(guard);
         if let Some((request, source)) = review
-            && let Err(why) = self.submit_runs(&end.project, &source, None, vec![request], None)
+            && let Err(why) =
+                self.submit_runs(&end.project, &source, None, vec![request], None, deliver)
         {
             log::warn!("law reviewer: {why}");
         }
@@ -557,7 +586,7 @@ impl LawDrafts {
             }
         }
         if let Some(id) = delivery {
-            self.deliver(&end.project, &id)?;
+            deliver(&end.project, &id)?;
         }
         self.changed.tell(&end.project);
         Ok(())
@@ -652,6 +681,10 @@ impl LawDrafts {
         fill.run = Some(map_draft::run_id(&folder).ok_or("The reviewer has no run id")?);
         let req = request(&draft.project, folder, prompt, &batch, None);
         Ok(Some((req, source)))
+    }
+
+    fn deliver_now(&self) -> impl FnMut(&str, &str) -> Result<(), String> {
+        |project, id| self.deliver(project, id).map(drop)
     }
 
     fn deliver(&self, main: &str, id: &str) -> Result<Option<map_draft::OpenedPr>, String> {
@@ -866,7 +899,16 @@ impl LawDrafts {
         self.deliver(&main, &delivery_id)
     }
 
-    pub fn pick_up(&self) {
+    pub fn pick_up(self: &Arc<Self>) {
+        fn defer(
+            pending: &mut BTreeSet<(String, String)>,
+        ) -> impl FnMut(&str, &str) -> Result<(), String> {
+            |project, id| {
+                pending.insert((project.to_owned(), id.to_owned()));
+                Ok(())
+            }
+        }
+        let mut pending = BTreeSet::new();
         let (journals, files): (Vec<_>, Vec<_>) = fs::read_dir(&self.store)
             .into_iter()
             .flatten()
@@ -875,7 +917,7 @@ impl LawDrafts {
             .partition(|path| path.extension().is_some_and(|ext| ext == "accept"));
         // Finish any handoff before marking a saved group whose run is missing as lost.
         for journal in journals {
-            self.consume_accept(&journal, true);
+            self.consume_accept(&journal, true, &mut defer(&mut pending));
         }
         for file in files {
             let Ok(bytes) = fs::read(file) else {
@@ -885,20 +927,28 @@ impl LawDrafts {
                 continue;
             };
             for delivery in &draft.deliveries {
-                if let Err(why) = self.deliver(&draft.project, &delivery.id) {
-                    log::error!("law draft pickup: {why}");
-                }
+                pending.insert((draft.project.clone(), delivery.id.clone()));
             }
             for id in draft.fills.iter().filter_map(|f| f.run.as_ref()) {
                 let result = match self.runner.saved_end(id) {
                     Ok(None) => continue,
-                    Ok(Some(end)) => self.settle(&end),
-                    Err(why) => self.fail_run(&draft.project, id, why),
+                    Ok(Some(end)) => self.settle(&end, &mut defer(&mut pending)),
+                    Err(why) => self.fail_run(&draft.project, id, why, &mut defer(&mut pending)),
                 };
                 if let Err(why) = result {
                     log::error!("law draft pickup: {why}");
                 }
             }
+        }
+        if !pending.is_empty() {
+            let drafts = self.clone();
+            std::thread::spawn(move || {
+                for (project, id) in pending {
+                    if let Err(why) = drafts.deliver(&project, &id) {
+                        log::error!("law draft pickup: {why}");
+                    }
+                }
+            });
         }
     }
 }
