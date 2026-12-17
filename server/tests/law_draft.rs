@@ -57,6 +57,7 @@ impl Harness for Answers {
             fs::read_to_string(self.0.join("review-answer")).unwrap_or_else(|_| answer.to_string())
         };
         let behaviour = Behaviour {
+            wait: if writer && self.0.join("slow-writer").exists() { Duration::from_secs(2) } else { Duration::ZERO },
             stdout: json!({"type":"result","subtype":"success","is_error":false,"permission_denials":denials,"result":answer}).to_string(),
             ..Default::default()
         };
@@ -409,4 +410,58 @@ fn pickup_settles_a_writer_whose_end_the_draft_missed() {
         ready.fills[0].state,
         studio_server::law_draft::State::Ready
     ));
+}
+
+#[test]
+fn pickup_finishes_the_accept_handoff_on_either_side_of_the_fill_save() {
+    for saved in [false, true] {
+        let b = Bench::new();
+        fs::write(b.dir.path().join("slow-writer"), "").unwrap();
+        b.drafts.start(&b.main, "app").unwrap();
+        let sheet = b.view()["fills"][0]["id"].clone();
+        drop(b.drafts);
+
+        // The checkout was written. Recreate the two disk states at the handoff to the runner.
+        let store = b.dir.path().join("drafts");
+        let file = fs::read_dir(&store)
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        let journal = store.join("interrupted.accept");
+        let map = fs::read_to_string(Path::new(&b.main).join("system-map.json")).unwrap();
+        fs::write(&journal, json!([b.main, map]).to_string()).unwrap();
+        if saved {
+            let mut draft: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+            draft["accepted"] = json!(journal);
+            draft["fills"].as_array_mut().unwrap().push(json!({
+                "view":{"id":"unqueued", "part":"db", "state":"running"},
+                "batch":"interrupted.accept", "map_hash":0, "run":"unqueued", "proposals":[]
+            }));
+            fs::write(file, draft.to_string()).unwrap();
+        }
+        let drafts = LawDrafts::new(store, &b.runner);
+        drafts.pick_up();
+        let fills = serde_json::to_value(drafts.view(&b.main).unwrap().fills).unwrap();
+        assert_eq!(
+            fills[0]["id"], sheet,
+            "the sheet's running fill was replaced"
+        );
+        assert_eq!(fills[1]["state"], "running", "saved={saved}: {fills}");
+        let runs = b.runner.runs(&b.main).runs.len();
+        assert_eq!(
+            runs, 2,
+            "the pending group should join the queue exactly once"
+        );
+        drafts.pick_up();
+        assert_eq!(b.runner.runs(&b.main).runs.len(), runs);
+        fs::remove_file(b.dir.path().join("slow-writer")).unwrap();
+        let until = Instant::now() + Duration::from_secs(20);
+        while !b.runner.runs(&b.main).runs.is_empty() {
+            assert!(Instant::now() < until, "the recovered fill never settled");
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        assert_eq!(drafts.view(&b.main).unwrap().laws.len(), 3);
+    }
 }

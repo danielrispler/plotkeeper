@@ -49,7 +49,12 @@ fn key_of(prompt: &str) -> String {
             .unwrap_or_default()
             .to_string()
     };
-    if prompt.contains("You review a project's system map") && prompt.contains("may no longer hold")
+    if prompt.starts_with("You write the laws") {
+        format!("law-writer-{}", first("Your parts: `", '`'))
+    } else if prompt.starts_with("You review drafted laws") {
+        "law-review".into()
+    } else if prompt.contains("You review a project's system map")
+        && prompt.contains("may no longer hold")
     {
         format!("check-{}", first("\n- part:", '/'))
     } else if prompt.contains("You review a project's system map") && prompt.contains("\n- zone:") {
@@ -87,6 +92,31 @@ impl Harness for Stub {
             .open(self.root.join("asked.jsonl"))
             .unwrap();
         writeln!(log, "{line}").unwrap();
+        if key == "law-writer-a" && self.root.join("refuse-law-a").exists() {
+            return Err("cannot prepare writer a".into());
+        }
+        if key.starts_with("law-") {
+            let answer = fs::read_to_string(self.root.join("answers").join(format!("{key}.json")))
+                .unwrap_or_default();
+            return Ok(HarnessCommand {
+                program: studio_test_support::fake(
+                    plan.folder,
+                    "law-answer",
+                    &studio_test_support::Behaviour {
+                        stdout: answer,
+                        wait: if self.root.join("slow-laws").exists()
+                            && key.starts_with("law-writer")
+                        {
+                            Duration::from_secs(3)
+                        } else {
+                            Duration::ZERO
+                        },
+                        ..Default::default()
+                    },
+                ),
+                ..Default::default()
+            });
+        }
         let root = self.root.display();
         Ok(HarnessCommand {
             program: "/bin/sh".into(),
@@ -235,6 +265,7 @@ fn open(root: &Path, work: &Path) -> (Arc<Runner>, Arc<MapDrafts>, mpsc::Receive
     runner.on_change(move |project| drop(runs.send(project.to_string())));
     runner.pick_up();
     drafts.pick_up();
+    drafts.law_drafts.pick_up();
     (runner, drafts, changes)
 }
 
@@ -2280,6 +2311,128 @@ fn closed_bench() -> (Bench, PathBuf) {
         Some((7, true))
     );
     (bench, origin)
+}
+
+impl Bench {
+    fn check_law_cost_records(&self, writers: usize, parts: u64) {
+        let records: Vec<_> = self
+            .records()
+            .into_iter()
+            .filter(|r| r["kind"] == "law-draft")
+            .collect();
+        assert_eq!(records.len(), writers + 1);
+        assert_eq!(
+            records
+                .iter()
+                .filter_map(|r| r["units"].as_u64())
+                .sum::<u64>(),
+            parts
+        );
+        assert!(
+            records
+                .iter()
+                .all(|r| r["subject"] == records[0]["subject"] && r["subject"].is_string())
+        );
+    }
+}
+
+#[test]
+fn accepting_a_checkout_map_starts_one_law_fill_and_restart_finishes_its_groups() {
+    for closed in [false, true] {
+        let bench = if closed {
+            closed_bench().0
+        } else {
+            let bench = bench();
+            bench.ready();
+            bench
+        };
+        let write = |replace: Option<&str>| {
+            if closed {
+                bench.drafts.pending_write(&bench.project(), replace)
+            } else {
+                bench
+                    .drafts
+                    .accept(&bench.project(), replace, Ticked::default())
+            }
+        };
+        assert!(
+            bench
+                .drafts
+                .law_drafts
+                .view(&bench.project())
+                .unwrap()
+                .fills
+                .is_empty()
+        );
+        fs::write(bench.map_file(), "unreadable").unwrap();
+        let Accepted::Replace { seen, .. } = write(None).unwrap() else {
+            panic!("expected Replace")
+        };
+        assert!(bench.asked_of("law-writer-a").is_empty());
+        if closed {
+            fs::write(bench.root().join("refuse-law-a"), "").unwrap();
+        }
+        let writers = if closed { 1 } else { 2 };
+        fs::write(bench.root().join("slow-laws"), "").unwrap();
+        bench.answer(
+            "law-writer-b",
+            &serde_json::json!({"laws":[
+                {"target":"part:c","sentence":"Exports one value.","files":["c/z.ts"]}
+            ]}),
+        );
+        bench.answer(
+            "law-review",
+            &serde_json::json!({"items":[
+                {"id":"law:c-exports-one-value/text","verdict":"supported","why":"One export."}
+            ]}),
+        );
+        assert!(matches!(
+            write(Some(&seen)).unwrap(),
+            Accepted::Written { .. }
+        ));
+        let until = Instant::now() + Duration::from_secs(6);
+        loop {
+            let running = bench
+                .runner
+                .runs(&bench.main())
+                .runs
+                .into_iter()
+                .filter(|r| r.kind == Kind::LawDraft && r.state == RunState::Running)
+                .count();
+            if running == writers {
+                break;
+            }
+            assert!(
+                Instant::now() < until,
+                "expected {writers} concurrent law writers, saw {running}"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let bench = bench.restarted(&[], || {});
+        let until = Instant::now() + Duration::from_secs(10);
+        loop {
+            let view = bench.drafts.law_drafts.view(&bench.project()).unwrap();
+            if view.laws.len() == 1 && bench.runner.runs(&bench.main()).runs.is_empty() {
+                assert_eq!(view.laws[0].law.target, "part:c");
+                assert_eq!(view.fills.len(), 3);
+                for fill in view.fills {
+                    if fill.part == "a" {
+                        assert!(
+                            matches!(fill.state, studio_server::law_draft::State::Failed { why } if !why.is_empty())
+                        );
+                    } else {
+                        assert!(matches!(fill.state, studio_server::law_draft::State::Ready));
+                    }
+                }
+                break;
+            }
+            assert!(Instant::now() < until, "missing reviewed law: {view:?}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        bench.check_law_cost_records(writers, if closed { 2 } else { 3 });
+        assert_eq!(bench.asked_of("law-writer-a").len(), 1);
+        assert_eq!(bench.asked_of("law-writer-b").len(), 1);
+    }
 }
 
 #[test]

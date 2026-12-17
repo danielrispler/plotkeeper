@@ -416,6 +416,7 @@ pub struct Rewrite {
 
 /// Every project's Map draft and the runs that fill it.
 pub struct MapDrafts {
+    pub law_drafts: Arc<crate::law_draft::LawDrafts>,
     config: Config,
     runner: Weak<Runner>,
     /// Serialises the read, change and write of a Map draft, and of the map waiting on a draft PR.
@@ -432,6 +433,10 @@ impl MapDrafts {
     /// runner's `pick_up`.
     pub fn new(config: Config, runner: &Arc<Runner>) -> Arc<MapDrafts> {
         let drafts = Arc::new(MapDrafts {
+            law_drafts: crate::law_draft::LawDrafts::new(
+                config.store.with_file_name("law-drafts"),
+                runner,
+            ),
             config,
             runner: Arc::downgrade(runner),
             writing: Mutex::default(),
@@ -622,20 +627,7 @@ impl MapDrafts {
         let head = crate::map::git(root, &["rev-parse", "HEAD"])
             .map(|head| head.trim().to_string())
             .map_err(|e| format!("The repository has no commit to draft from: {e}"))?;
-        let files: BTreeMap<String, usize> =
-            system_map::check_text(root, system_map::tracked_files(root)?, &skeleton)
-                .parts
-                .into_iter()
-                .map(|part| (part.id, part.files.len()))
-                .collect();
-        let sized: Vec<Sized> = parts_of(&map)
-            .map(|part| Sized {
-                id: str_of(part, "id").to_string(),
-                zone: part["zone"].as_str().map(str::to_string),
-                files: files.get(str_of(part, "id")).copied().unwrap_or(0),
-            })
-            .collect();
-        let groups = group_parts(&sized);
+        let groups = writer_groups(root, &skeleton, &map, |_| true)?;
         let ignored = ignored_of(&map);
         let mut requests = Vec::new();
         // The draft's id, which its runs' records keep: its batch's, the first run's id ([`Runner::submit_batch`]).
@@ -1648,7 +1640,7 @@ impl MapDrafts {
         }
         let planned = crate::map_setup::planned(root, &self.config.install, setup)?;
         let map = accepted_map(root, &view.map, &planned)?;
-        let accepted = write_checkout(&root.join(system_map::MAP_FILE), &map, replace)?;
+        let (accepted, fill) = self.write_accepted(&main, &map, replace)?;
         if matches!(accepted, Accepted::Replace { .. }) {
             return Ok(accepted);
         }
@@ -1659,9 +1651,36 @@ impl MapDrafts {
             log::warn!("first map: the accepted Map draft of {main} was not deleted: {e}");
         }
         drop(guard);
+        if let Some(fill) = fill {
+            self.law_drafts.launch_accepted(fill);
+        }
         self.changed.tell(&main);
         wrote.map_err(|e| format!("The map is written, but a setup file is not: {e}"))?;
         Ok(accepted)
+    }
+
+    fn write_accepted(
+        &self,
+        main: &str,
+        map: &str,
+        replace: Option<&str>,
+    ) -> Result<(Accepted, Option<PathBuf>), String> {
+        let mut fill = None;
+        let result = write_checkout(
+            &Path::new(main).join(system_map::MAP_FILE),
+            map,
+            replace,
+            || match self.law_drafts.prepare_accept(main, map) {
+                Ok(path) => fill = path,
+                Err(why) => log::error!("law draft: {why}"),
+            },
+        );
+        if result.is_err()
+            && let Some(path) = fill.take()
+        {
+            fs::remove_file(path).ok();
+        }
+        result.map(|accepted| (accepted, fill))
     }
 
     /// Accept's Open a draft PR (#753, "Open a draft PR"): the accepted map goes to the default branch's remote on a new branch
@@ -1945,11 +1964,7 @@ impl MapDrafts {
         let main = studio_workbench::main_checkout(Path::new(project))?;
         let guard = self.lock();
         let found = self.closed_pending(&main)?;
-        let accepted = write_checkout(
-            &Path::new(&main).join(system_map::MAP_FILE),
-            &found.map,
-            replace,
-        )?;
+        let (accepted, fill) = self.write_accepted(&main, &found.map, replace)?;
         if matches!(accepted, Accepted::Replace { .. }) {
             return Ok(accepted);
         }
@@ -1958,6 +1973,9 @@ impl MapDrafts {
             log::warn!("first map: the map of {main} waiting on a closed PR was not deleted: {e}");
         }
         drop(guard);
+        if let Some(fill) = fill {
+            self.law_drafts.launch_accepted(fill);
+        }
         self.changed.tell(&main);
         Ok(accepted)
     }
@@ -2825,7 +2843,12 @@ fn pr_state(asked: Result<Output, RunError>) -> Option<PrState> {
 /// Writes the map `text` to `path`, the checkout's `system-map.json`, never through a symbolic link: a new file when none is there,
 /// failing if one comes meanwhile, else in place of a file that does not read, only when `replace` is the `seen` of the file as it
 /// is now. A file that reads is a map, and is never replaced.
-fn write_checkout(path: &Path, text: &str, replace: Option<&str>) -> Result<Accepted, String> {
+fn write_checkout(
+    path: &Path,
+    text: &str,
+    replace: Option<&str>,
+    before_write: impl FnOnce(),
+) -> Result<Accepted, String> {
     let _guard = crate::map_edits::lock();
     let shown = path.display().to_string();
     let written = || Accepted::Written {
@@ -2845,8 +2868,9 @@ fn write_checkout(path: &Path, text: &str, replace: Option<&str>) -> Result<Acce
     let found = match fs::symlink_metadata(path) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
             // Never over a file that came since: the link fails when anything is there by then.
-            temp()?
-                .persist_noclobber(path)
+            let temp = temp()?;
+            before_write();
+            temp.persist_noclobber(path)
                 .map_err(|e| match e.error.kind() {
                     io::ErrorKind::AlreadyExists => {
                         "A system-map.json came into the checkout meanwhile: accept again"
@@ -2887,8 +2911,9 @@ fn write_checkout(path: &Path, text: &str, replace: Option<&str>) -> Result<Acce
         });
     }
     // A rename: what is at the path is replaced, never written through.
-    temp()?
-        .persist(path)
+    let temp = temp()?;
+    before_write();
+    temp.persist(path)
         .map_err(|e| format!("system-map.json could not be written: {}", e.error))?;
     Ok(written())
 }
@@ -3129,6 +3154,29 @@ fn zone_prompt(map: &Value, zones: &[String]) -> String {
     ZONE_BRIEF
         .replace("{zones}", &named)
         .replace("{text}", &text)
+}
+
+pub(crate) fn writer_groups(
+    root: &Path,
+    source: &str,
+    map: &Value,
+    include: impl Fn(&str) -> bool,
+) -> Result<Vec<Vec<String>>, String> {
+    let files: BTreeMap<String, usize> =
+        system_map::check_text(root, system_map::tracked_files(root)?, source)
+            .parts
+            .into_iter()
+            .map(|part| (part.id, part.files.len()))
+            .collect();
+    let sized: Vec<Sized> = parts_of(map)
+        .filter(|part| include(str_of(part, "id")))
+        .map(|part| Sized {
+            id: str_of(part, "id").to_string(),
+            zone: part["zone"].as_str().map(str::to_string),
+            files: files.get(str_of(part, "id")).copied().unwrap_or(0),
+        })
+        .collect();
+    Ok(group_parts(&sized))
 }
 
 /// A part as the grouping sees it: its zone and how many tracked files it owns.

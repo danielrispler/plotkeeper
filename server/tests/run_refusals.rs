@@ -71,6 +71,7 @@ enum RunKind {
     FirstMap,
     UpdateMap,
     LawDraft,
+    AcceptedMap,
 }
 
 // @law: runs-refuse-without-a-sandbox
@@ -87,9 +88,36 @@ fn each_kind_refuses_in_its_existing_state_without_creating_a_run() {
         RunKind::FirstMap,
         RunKind::UpdateMap,
         RunKind::LawDraft,
+        RunKind::AcceptedMap,
     ] {
         let runner = runner::Runner::new(config(root));
         match kind {
+            RunKind::AcceptedMap => {
+                let (_repo, project) = repo();
+                let main = studio_workbench::main_checkout(Path::new(&project)).unwrap();
+                let config = map_draft::Config::in_data(root);
+                fs::create_dir_all(&config.store).unwrap();
+                let pending = studio_server::map::pending_file(&main).unwrap();
+                let pending = config.store.join(pending.file_name().unwrap());
+                fs::write(
+                    pending,
+                    serde_json::json!({"number":7, "closed":true, "map":MAP}).to_string(),
+                )
+                .unwrap();
+                let drafts = map_draft::MapDrafts::new(config, &runner);
+                assert!(matches!(
+                    drafts.pending_write(&project, None).unwrap(),
+                    map_draft::Accepted::Written { .. }
+                ));
+                assert_eq!(
+                    fs::read_to_string(Path::new(&main).join("system-map.json")).unwrap(),
+                    MAP
+                );
+                assert!(
+                    !root.join("law-drafts").exists(),
+                    "native Windows scheduled a fill"
+                );
+            }
             RunKind::LawDraft => {
                 let drafts = studio_server::law_draft::LawDrafts::new(root.into(), &runner);
                 assert_eq!(drafts.start(&project, "app").unwrap_err(), LINE);

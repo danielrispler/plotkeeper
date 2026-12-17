@@ -309,6 +309,8 @@ The estimate beside Draft laws counts the writer and reviewer together by fill. 
 
 ### Accepting
 
+**Save in my checkout** starts the Law draft once the map is written. Writing a closed PR’s map to the checkout accepts it the same way. The PR closing or an unanswered Replace question starts nothing. The **Draft the map and its laws** estimate includes this fill. Up to four writer groups run together, split by zone and size as for First map, across all tiers. A part already drafting laws from its sheet keeps that fill. Each failed group shows its reason on its parts, where **Draft laws** can try again. Other groups keep their reviewed laws. A restart picks up the fill. Native Windows saves the map and skips the fill.
+
 The panel's foot holds **Finish** and **Discard**, the Map draft's only actions (#1092, "Finish"; tickets #1098, #1101; before it Accept had two buttons, Write and Open a draft PR). Finish is the main button, muted until the draft is done (above). It opens a modal dialog, "Your map is ready" (`ui/map-finish.ts`), which a click outside or Esc closes as **Not yet** does, and which holds:
 
 - **The setup box**, "Also add": two boxes, each ticked by default with a **Preview** of exactly what it writes.
