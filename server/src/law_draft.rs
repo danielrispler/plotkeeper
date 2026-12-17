@@ -1,4 +1,4 @@
-//! One part's Law draft. Changes take the draft lock before the checkout-map writer lock.
+//! Law drafts for a part or an accepted map. Changes take the draft lock before the checkout-map writer lock.
 use crate::{
     law_answer::{self, DraftLaw},
     map::{self, ReadFrom},
@@ -45,14 +45,26 @@ pub struct Fill {
 #[derive(Serialize, Deserialize)]
 struct StoredFill {
     view: Fill,
+    #[serde(default)]
+    others: Vec<String>,
+    #[serde(default)]
+    batch: Option<String>,
     map_hash: u64,
     run: Option<String>,
     proposals: Vec<Law>,
 }
 
+impl StoredFill {
+    fn covers(&self, part: &str) -> bool {
+        self.view.part == part || self.others.iter().any(|p| p == part)
+    }
+}
+
 #[derive(Default, Serialize, Deserialize)]
 struct Draft {
     project: String,
+    #[serde(default)]
+    accepted: Option<PathBuf>,
     fills: Vec<StoredFill>,
     laws: Vec<Law>,
     dropped: usize,
@@ -133,7 +145,18 @@ impl LawDrafts {
             .and_then(|()| checkout(&main).map(drop))
             .err();
         Ok(View {
-            fills: draft.fills.into_iter().map(|f| f.view).collect(),
+            fills: draft
+                .fills
+                .into_iter()
+                .flat_map(|f| {
+                    let mut views = vec![f.view.clone()];
+                    views.extend(f.others.into_iter().map(|part| Fill {
+                        part,
+                        ..f.view.clone()
+                    }));
+                    views
+                })
+                .collect(),
             laws: draft.laws,
             dropped: draft.dropped,
             gone: draft.gone,
@@ -152,43 +175,191 @@ impl LawDrafts {
             return Err(format!("The map has no part {part}"));
         }
         let mut draft = self.read(&main)?;
-        let at = draft.fills.iter().position(|fill| fill.view.part == part);
-        if at.is_some_and(|at| matches!(draft.fills[at].view.state, State::Running)) {
+        if draft
+            .fills
+            .iter()
+            .any(|f| f.covers(part) && matches!(f.view.state, State::Running))
+        {
             return Err(format!("Draft laws is already running for {part}"));
         }
-        let folder = self.folder(&main, &source)?;
-        let id = map_draft::run_id(&folder).ok_or("The writer has no run id")?;
-        let prompt = law_answer::writer_prompt(&map, &[part.into()]);
-        let request = request(&main, folder, prompt, &id, Some(1));
-        let fill = StoredFill {
-            view: Fill {
-                id: id.clone(),
-                part: part.into(),
-                state: State::Running,
-            },
-            map_hash: fnv1a(&source),
-            run: Some(id),
-            proposals: vec![],
-        };
-        let at = match at {
-            Some(at) => {
-                draft.fills[at] = fill;
-                at
-            }
-            None => {
-                draft.fills.push(fill);
-                draft.fills.len() - 1
-            }
-        };
-        self.save(&draft)?;
-        let result = self.runner.submit_batch(vec![request]).map_err(|e| e.line);
-        if let Err(why) = &result {
-            fail(&mut draft.fills[at], why.clone());
-            self.save(&draft)?;
-        }
+        let result = self.start_groups(&mut draft, &source, &map, vec![vec![part.into()]], None);
         drop(guard);
         self.changed.tell(&main);
-        result.map(drop)
+        result?.map_or(Ok(()), Err)
+    }
+
+    pub(crate) fn prepare_accept(
+        &self,
+        main: &str,
+        source: &str,
+    ) -> Result<Option<PathBuf>, String> {
+        if self.runner.require_sandbox().is_err() {
+            return Ok(None);
+        }
+        // Journal before the checkout rename. Pickup checks its bytes, and the same atomic
+        // draft save records both the journal id and its groups, so replay cannot fill twice.
+        fs::create_dir_all(&self.store).map_err(|e| e.to_string())?;
+        let mut journal = tempfile::Builder::new()
+            .rand_bytes(16)
+            .suffix(".accept")
+            .tempfile_in(&self.store)
+            .map_err(|e| e.to_string())?;
+        serde_json::to_writer(&mut journal, &(main, source)).map_err(|e| e.to_string())?;
+        journal.as_file().sync_all().map_err(|e| e.to_string())?;
+        Ok(Some(journal.keep().map_err(|e| e.to_string())?.1))
+    }
+
+    pub(crate) fn launch_accepted(self: &Arc<Self>, path: PathBuf) {
+        let drafts = self.clone();
+        std::thread::spawn(move || drafts.consume_accept(&path, false));
+    }
+
+    fn consume_accept(&self, path: &Path, recovering: bool) {
+        let result = (|| -> Result<(), String> {
+            let guard = self.lock();
+            let bytes = fs::read(path).map_err(|e| e.to_string())?;
+            let (main, source): (String, String) =
+                serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+            let mut draft = self.read(&main)?;
+            let saved = draft.accepted.as_deref() == Some(path);
+            let written = saved
+                || !recovering
+                || fs::read_to_string(Path::new(&main).join(system_map::MAP_FILE))
+                    .ok()
+                    .as_ref()
+                    == Some(&source);
+            if self.runner.require_sandbox().is_ok() && written {
+                let batch = path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .ok_or("Missing accepted map id")?;
+                let map = parse(&source)?;
+                let groups = if saved {
+                    self.unsubmitted(&draft, batch)
+                } else {
+                    map_draft::writer_groups(Path::new(&main), &source, &map, |part| {
+                        !draft
+                            .fills
+                            .iter()
+                            .any(|f| f.covers(part) && matches!(f.view.state, State::Running))
+                    })?
+                };
+                draft.accepted = Some(path.into());
+                self.start_groups(&mut draft, &source, &map, groups, Some(batch.to_string()))?;
+            }
+            fs::remove_file(path).map_err(|e| e.to_string())?;
+            drop(guard);
+            self.changed.tell(&main);
+            Ok(())
+        })();
+        if let Err(why) = result {
+            log::error!("accepted map law draft: {why}");
+        }
+    }
+
+    fn unsubmitted(&self, draft: &Draft, batch: &str) -> Vec<Vec<String>> {
+        let costs = self.runner.costs();
+        draft
+            .fills
+            .iter()
+            .filter(|f| {
+                f.batch.as_deref() == Some(batch)
+                    && f.run.as_ref() == Some(&f.view.id)
+                    && self.runner.saved_end(&f.view.id).is_err()
+                    && !costs.recorded(&f.view.id)
+            })
+            .map(|f| {
+                std::iter::once(f.view.part.clone())
+                    .chain(f.others.iter().cloned())
+                    .collect()
+            })
+            .collect()
+    }
+
+    fn start_groups(
+        &self,
+        draft: &mut Draft,
+        source: &str,
+        map: &Value,
+        groups: Vec<Vec<String>>,
+        mut batch: Option<String>,
+    ) -> Result<Option<String>, String> {
+        let mut requests = Vec::new();
+        let mut failure = None;
+        for parts in groups {
+            let replace_at = draft
+                .fills
+                .iter()
+                .position(|fill| parts.contains(&fill.view.part));
+            draft.fills.retain_mut(|fill| {
+                fill.others.retain(|p| !parts.contains(p));
+                if parts.contains(&fill.view.part) {
+                    let Some(next) = fill.others.pop() else {
+                        return false;
+                    };
+                    fill.view.part = next;
+                }
+                true
+            });
+            let folder = self.folder(&draft.project, source);
+            let (id, run, state) = match folder {
+                Ok(folder) => {
+                    let id = map_draft::run_id(&folder).ok_or("The writer has no run id")?;
+                    let subject = batch.get_or_insert_with(|| id.clone());
+                    requests.push((
+                        id.clone(),
+                        request(
+                            &draft.project,
+                            folder,
+                            law_answer::writer_prompt(map, &parts),
+                            subject,
+                            u32::try_from(parts.len()).ok(),
+                        ),
+                    ));
+                    (id.clone(), Some(id), State::Running)
+                }
+                Err(why) => {
+                    failure = Some(why.clone());
+                    (parts[0].clone(), None, State::Failed { why })
+                }
+            };
+            let mut parts = parts.into_iter();
+            let at = replace_at
+                .unwrap_or(draft.fills.len())
+                .min(draft.fills.len());
+            draft.fills.insert(
+                at,
+                StoredFill {
+                    view: Fill {
+                        id,
+                        part: parts.next().unwrap(),
+                        state,
+                    },
+                    others: parts.collect(),
+                    batch: batch.clone(),
+                    map_hash: fnv1a(source),
+                    run,
+                    proposals: vec![],
+                },
+            );
+        }
+        self.save(draft)?;
+        if let Some(batch) = batch {
+            // Joining separately lets a writer whose harness refuses preparation fail alone.
+            for (id, request) in requests {
+                if let Err(e) = self.runner.join(&batch, request) {
+                    let fill = draft
+                        .fills
+                        .iter_mut()
+                        .find(|f| f.run.as_ref() == Some(&id))
+                        .unwrap();
+                    fail(fill, e.line.clone());
+                    failure = Some(e.line);
+                    self.save(draft)?;
+                }
+            }
+        }
+        Ok(failure)
     }
 
     fn folder(&self, main: &str, source: &str) -> Result<PathBuf, String> {
@@ -276,11 +447,12 @@ impl LawDrafts {
         let fill = &mut draft.fills[at];
         for law in laws {
             let (kind, target) = law.target.split_once(':').unwrap();
-            let part = &fill.view.part;
             let scoped = match kind {
-                "part" => target == part,
+                "part" => fill.covers(target),
                 "link" => map["links"].as_array().into_iter().flatten().any(|l| {
-                    l["id"] == target && l["from"] == part.as_str() && l["kind"] == "import"
+                    l["id"] == target
+                        && l["from"].as_str().is_some_and(|p| fill.covers(p))
+                        && l["kind"] == "import"
                 }),
                 _ => false,
             };
@@ -309,7 +481,7 @@ impl LawDrafts {
             .collect::<Vec<_>>();
         let prompt = map_review::law_prompt(&asked);
         let folder = self.folder(&draft.project, &source)?;
-        let batch = fill.view.id.clone();
+        let batch = fill.batch.clone().unwrap_or_else(|| fill.view.id.clone());
         fill.run = Some(map_draft::run_id(&folder).ok_or("The reviewer has no run id")?);
         let req = request(&draft.project, folder, prompt, &batch, None);
         self.save(draft)?;
@@ -362,8 +534,18 @@ impl LawDrafts {
     }
 
     pub fn pick_up(&self) {
-        for file in fs::read_dir(&self.store).into_iter().flatten().flatten() {
-            let Ok(bytes) = fs::read(file.path()) else {
+        let (journals, files): (Vec<_>, Vec<_>) = fs::read_dir(&self.store)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .partition(|path| path.extension().is_some_and(|ext| ext == "accept"));
+        // Finish any handoff before marking a saved group whose run is missing as lost.
+        for journal in journals {
+            self.consume_accept(&journal, true);
+        }
+        for file in files {
+            let Ok(bytes) = fs::read(file) else {
                 continue;
             };
             let Ok(draft) = serde_json::from_slice::<Draft>(&bytes) else {

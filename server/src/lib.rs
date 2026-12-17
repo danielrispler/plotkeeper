@@ -361,7 +361,7 @@ impl App {
         });
         let drafts = map_draft::MapDrafts::new(map_draft::Config::in_data(data), &runner);
         drafts.on_change(map_landed());
-        let law_drafts = law_draft::LawDrafts::new(data.join("law-drafts"), &runner);
+        let law_drafts = drafts.law_drafts.clone();
         law_drafts.changed.set(map_landed());
         let laws = back_a_law::LawRuns::new(runner.clone(), back_a_law::Config::beside(log));
         laws.on_change(map_landed());

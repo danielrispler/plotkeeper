@@ -224,6 +224,22 @@ pub fn estimate(
     times(range, f64::from(units), plan)
 }
 
+/// Draft the map pays for both the map and its whole-map Law draft.
+pub(crate) fn map_and_laws(
+    records: &[Record],
+    parts: u32,
+    plan: PlanKind,
+    model: Option<&str>,
+) -> Estimate {
+    let map = per_unit(records, Kind::FirstMap, Family::assumed(records, model));
+    let laws = per_unit(
+        records,
+        Kind::LawDraft,
+        Family::assumed(records, model.or_else(|| Kind::LawDraft.default_model())),
+    );
+    times((map.0 + laws.0, map.1 + laws.1), f64::from(parts), plan)
+}
+
 /// `low` to `high` dollars a unit, for `units` of them, in the plan's unit.
 fn times((low, high): (f64, f64), units: f64, plan: PlanKind) -> Estimate {
     Estimate {
