@@ -159,8 +159,12 @@ pub fn lookup_later(app: &Arc<App>, project: &str, ready: Vec<Ready>, seq: u64) 
         let (app, project) = (app.clone(), project.to_string());
         std::thread::spawn(move || {
             let briefs = &app.briefs;
-            // Without `claude` a PR that changes the map but fogs nothing still gets its short brief and its head's map check.
-            let writer = briefs.writer.clone();
+            // Without `claude` a PR that changes the map but fogs nothing still gets its short brief and its head's map check. The
+            // setting `prBriefs.auto` off leaves it so, read now, so a change takes effect with no restart (#1206).
+            let writer = briefs
+                .writer
+                .clone()
+                .filter(|_| crate::settings::pr_briefs_auto());
             let Some(store) = store_of(&project) else {
                 return;
             };

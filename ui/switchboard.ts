@@ -22,6 +22,7 @@ const STATUS_LINE = '"statusLine": { "type": "command", "command": "plotkeeper s
 
 export type SwitchboardHooks = {
   openFilesIn: () => OpenFilesIn;
+  prBriefsAuto: () => boolean;
   texts: () => SettingsFiles;
   // A save's new `settings.json` text, applied as the writer section's saves are.
   saved: (settings: string) => void;
@@ -34,6 +35,7 @@ export function switchboardSection(hooks: SwitchboardHooks): HTMLElement {
   section.append(
     text("h3", "Switchboard", "side-title"),
     openFilesInField(hooks),
+    autoBriefsField(hooks),
     text("h4", "Claude Code status line", "writer-label switchboard-title"),
     text("p", "Shows a plotkeeper link in Claude Code's status line that opens the page on its session.", "writer-hint"),
     snippetRow(),
@@ -71,6 +73,43 @@ function openFilesInField(hooks: SwitchboardHooks): HTMLElement {
   });
   const field = text("label", "", "writer-field");
   field.append(text("span", "Open files in", "writer-label"), pick);
+  return field;
+}
+
+// The switch for automatic PR briefs and map text reviews (#1206): saves through `set_pr_briefs_auto` and follows the settings.
+function autoBriefsField(hooks: SwitchboardHooks): HTMLElement {
+  const box = document.createElement("input");
+  box.type = "checkbox";
+  // The native switch where the browser has one; elsewhere a checkbox, which a screen reader reads as the role below says.
+  box.setAttribute("switch", "");
+  box.setAttribute("role", "switch");
+  box.id = "pr-briefs-auto";
+  box.name = "pr-briefs-auto";
+  box.checked = hooks.prBriefsAuto();
+  box.addEventListener("change", () => {
+    invoke("set_pr_briefs_auto", { on: box.checked, expected: hooks.texts().settings })
+      .then(hooks.saved)
+      .catch((e: unknown) => {
+        failure("set_pr_briefs_auto")(e);
+        box.checked = hooks.prBriefsAuto();
+      });
+  });
+  window.addEventListener("settings", () => {
+    box.checked = hooks.prBriefsAuto();
+  });
+  const label = text("label", "", "writer-field");
+  label.append(text("span", "Write PR briefs and review map text automatically", "writer-label"), box);
+  const help = text("p", "Sends the PR's code to the provider behind Claude Code when it starts by itself. ", "writer-hint");
+  help.id = "pr-briefs-auto-help";
+  const link = document.createElement("a");
+  link.href = "https://plotkeeper.dev/privacy.html";
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  link.textContent = "Privacy policy";
+  help.append(link);
+  box.setAttribute("aria-describedby", help.id);
+  const field = text("div", "", "writer-auto");
+  field.append(label, help);
   return field;
 }
 

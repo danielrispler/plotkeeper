@@ -1,6 +1,7 @@
 use super::{
-    brief_backfill_in, edit_text, plain_json, pr_briefs_effort_in, pr_briefs_model_in,
-    run_settings_in, save_explanations_in, save_writer_in, summary_writer_in, write_in,
+    brief_backfill_in, edit_text, plain_json, pr_briefs_auto_in, pr_briefs_effort_in,
+    pr_briefs_model_in, run_settings_in, save_explanations_in, save_writer_in, summary_writer_in,
+    write_in,
 };
 use serde_json::json;
 use studio_understanding::WriterKind;
@@ -319,6 +320,27 @@ fn the_brief_backfill_reads_its_new_key_first_and_the_old_catch_up_key_when_it_i
     assert_eq!(both.window_ms, 3_600_000, "the new key wins");
     let old = brief_backfill_in(r#"{ "catchUp": { "hours": 6 } }"#);
     assert_eq!(old.window_ms, 21_600_000, "the old key still works");
+}
+
+#[test]
+fn automatic_pr_briefs_are_on_unless_the_settings_turn_them_off_or_cannot_be_read() {
+    for (text, on) in [
+        ("", true),
+        ("{}", true),
+        (r#"{ "prBriefs": { "model": "sonnet" } }"#, true),
+        (
+            r#"{ // on
+            "prBriefs": { "auto": true, }, }"#,
+            true,
+        ),
+        (r#"{ "prBriefs": { "auto": false } }"#, false),
+        (r#"{ "prBriefs": { "auto": "yes" } }"#, false),
+        (r#"{ "prBriefs": { "auto": null } }"#, false),
+        (r#"{ "prBriefs": { "auto": false"#, false),
+        ("not json", false),
+    ] {
+        assert_eq!(pr_briefs_auto_in(text), on, "{text}");
+    }
 }
 
 #[test]

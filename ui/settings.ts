@@ -31,6 +31,8 @@ export interface Settings {
   tips: boolean;
   // The editor Open in editor uses (spec #873): "auto" takes the one that is running.
   openFilesIn: OpenFilesIn;
+  // Whether PR briefs, "Since you read" stories and map text reviews start by themselves (#1206): `prBriefs.auto`, on when absent.
+  prBriefsAuto: boolean;
   // The plan run cost's figures are turned into (spec #1056), and whether Daniel confirmed or picked it; the server reads it too.
   plan: Plan;
 }
@@ -84,6 +86,7 @@ const defaultSettings: Settings = {
   explanations: true,
   tips: true,
   openFilesIn: "auto",
+  prBriefsAuto: true,
   plan: { kind: "unknown", confirmed: false },
 };
 
@@ -193,8 +196,17 @@ function readSettings(json: unknown, report: Report): Settings {
     explanations: pick("explanations", json.explanations, d.explanations),
     tips: pick("tips", json.tips, d.tips),
     openFilesIn: openFilesIn(json.openFilesIn, report) ?? d.openFilesIn,
+    // Like the server: absent is on, any value that is not a boolean is off, so a typo never sends code.
+    prBriefsAuto: prBriefsAuto(json.prBriefs, report),
     plan: plan(json.plan, report) ?? d.plan,
   };
+}
+
+function prBriefsAuto(prBriefs: unknown, report: Report): boolean {
+  const auto = isObject(prBriefs) ? prBriefs.auto : undefined;
+  if (auto === undefined) return true;
+  if (typeof auto !== "boolean") report("prBriefs.auto: expected a boolean; off until it is");
+  return auto === true;
 }
 
 function readChecks(value: unknown, report: Report): Record<string, string[]> {

@@ -73,7 +73,7 @@ These use your own `gh` and `git`, with your own login.
 | To stop | Do this |
 | --- | --- |
 | Everything plotkeeper starts | Stop plotkeeper with `Ctrl+C`. A background run already going finishes by itself, within 30 minutes; cancel it on the map first. |
-| PR briefs and map text reviews | There is no setting for these yet. They do not run when plotkeeper finds no `claude` command at its start. A PR left as a draft gets no brief and no review. |
+| PR briefs and map text reviews | Turn off "Write PR briefs and review map text automatically" in Settings (`prBriefs.auto` in `settings.json`, on by default): none then starts by itself, though opening a brief or pressing "Review map text" still runs one. They also do not run when plotkeeper finds no `claude` command at its start. A PR left as a draft gets no brief and no review. |
 | Session texts | Stop plotkeeper, remove `summaries.writer` from `settings.json`, and put `{"open": false}` in `writer-gate.json`. Both files are in the data folder. Or pick a local Ollama to keep the texts on your computer. |
 | GitHub lookups | Log out of `gh`, or do not install it. Then no PR briefs or map text reviews start either. |
 | `git fetch` | There is no setting for this. It does not run for a project whose map you never open. |

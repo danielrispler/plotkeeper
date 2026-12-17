@@ -134,6 +134,7 @@ export const base = {
   remove_api_key: null,
   set_api_key: null,
   set_explanations: "{}",
+  set_pr_briefs_auto: "{}",
   set_open_files_in: '{ "openFilesIn": "auto" }',
   set_plan: '{ "plan": { "kind": "max", "confirmed": true } }',
   detect_plan: { plan: { kind: "unknown", confirmed: false }, line: "/usage named no plan limits.", settings: null },
