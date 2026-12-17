@@ -65,18 +65,18 @@ Writers (parts in the group, cost, wall time):
 
 | Group | Parts | Haiku | Haiku high | Haiku xhigh | Sonnet | Sonnet high | Opus | Opus low |
 |---|---|---|---|---|---|---|---|---|
-| chery chat | 4 | $0.022, 78 s | $0.197, 262 s | $0.144, 20 s | $0.467, 69 s | $1.074, 59 s | $1.043, 53 s |
-| chery graph | 5 | $0.018, 64 s | $0.279, 315 s | $0.203, 20 s | $0.334, 53 s | $1.367, 69 s | $1.283, 62 s |
-| chery plan | 2 | $0.023, 91 s | $0.111, 152 s | $0.136, 14 s | $0.329, 36 s | $0.914, 41 s | $1.051, 46 s |
-| chery ui | 4 | $0.013, 54 s | $0.086, 212 s | $0.141, 15 s | $0.282, 39 s | $0.943, 43 s | $0.943, 37 s |
-| observability-sdk | 5 | $0.007, 34 s | $0.026, 185 s | $0.087, 13 s | $0.127, 32 s | $0.252, 34 s | $0.252, 33 s |
-| **Total** | 20 | $0.084 | $0.700 | $0.711 | $1.539 | $4.550 | $4.572 |
+| chery chat | 4 | $0.022, 78 s | $0.175, 245 s | $0.197, 262 s | $0.144, 20 s | $0.467, 69 s | $1.074, 59 s | $1.043, 53 s |
+| chery graph | 5 | $0.018, 64 s | $0.072, 172 s | $0.279, 315 s | $0.203, 20 s | $0.334, 53 s | $1.367, 69 s | $1.283, 62 s |
+| chery plan | 2 | $0.023, 91 s | $0.065, 87 s | $0.111, 152 s | $0.136, 14 s | $0.329, 36 s | $0.914, 41 s | $1.051, 46 s |
+| chery ui | 4 | $0.013, 54 s | $0.040, 172 s | $0.086, 212 s | $0.141, 15 s | $0.282, 39 s | $0.943, 43 s | $0.943, 37 s |
+| observability-sdk | 5 | $0.007, 34 s | $0.018, 117 s | $0.026, 185 s | $0.087, 13 s | $0.127, 32 s | $0.252, 34 s | $0.252, 33 s |
+| **Total** | 20 | $0.084 | $0.370 | $0.700 | $0.711 | $1.539 | $4.550 | $4.572 |
 
 ## Picked model
 
 **`claude-haiku-5-5` at `--effort xhigh`**, by the ticket's rule (the cheapest model with at most 1 false law in 10 and 1 filler in 5). Provisional on the two cautions below, which are for Daniel.
 
-- **It passes by one law.** 7 false of 78 is 9.0%, with 7 the most allowed. One draft, one reviewer's count; a second draft could land either side. Opus (3 of 84, 3.6%) and Opus low (3 of 86) pass with room.
+- **It passes by one law, and the step below it fails.** Haiku's false share fell with effort: 27% at default, 16% at high (13 of 79, fail), 9% at xhigh. 7 false of 78 is 9.0%, with 7 the most allowed. One draft, one reviewer's count; a second draft could land either side. Opus (3 of 84, 3.6%) and Opus low (3 of 86) pass with room.
 - **It is slow.** Writers took 152-315 s (a chery draft about 5 minutes), against 41-69 s for Opus. First map's runs have a 10-minute limit (`server/src/runner.rs`, `Limits::of`); the slowest writer used about half of it, so a larger repository's group could time out.
 - **Effort is a new input.** The runner passes no effort today (`background-runs.md`, "The command"), so a law-draft run needs an effort constant beside the model constant, which spec #1057 does not have.
 
