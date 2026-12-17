@@ -1115,3 +1115,51 @@ fn groups_of_one_fill_keep_the_route_of_its_first_checked_answer() {
         "a fill split between checkout and PR"
     );
 }
+
+#[test]
+fn a_group_that_cannot_start_after_a_restart_releases_its_siblings_laws() {
+    let mut b = Bench::new();
+    b.pr_flow();
+    b.drafts.keep(&b.main, None).unwrap();
+    b.commit_map();
+    let store = b.dir.path().join("law-drafts");
+    let file = fs::read_dir(&store)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let root = Path::new(&b.main);
+    let source = fs::read_to_string(root.join("system-map.json")).unwrap();
+    let journal = store.join("cut.accept");
+    let head = git(root, &["rev-parse", "HEAD"]);
+    let accept = json!({"main":b.main,"source":source,"merged":[store.join("gone"), head]});
+    fs::write(&journal, accept.to_string()).unwrap();
+    let mut draft: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    draft["accepted"] = json!(journal);
+    draft["fills"] = json!([
+        {"view":{"id":"writer-app","part":"app","state":"running"},"map_hash":0,"batch":"cut.accept","run":null,
+         "proposals":[{"id":"app-writes-once","target":"part:app","sentence":"Writes once.","files":["app.rs"],"flag":null,"why":null}]},
+        {"view":{"id":"unqueued","part":"db","state":"running"},"map_hash":0,"batch":"cut.accept","run":"unqueued","proposals":[]}
+    ]);
+    fs::write(&file, draft.to_string()).unwrap();
+    // A file where the runs' folder goes: no run folder can be made.
+    let runs = b.dir.path().join("runs");
+    fs::remove_dir_all(&runs).ok();
+    fs::write(&runs, "").unwrap();
+    b.drafts.pick_up();
+    let view = b.wait(|v| v["fills"][0]["state"] != "running");
+    assert_eq!(view["fills"][0]["number"], 7, "{view}");
+    assert_eq!(view["fills"][1]["state"], "failed");
+
+    // The reason of a whole map's failure goes once one of its parts was drafted again.
+    let mut draft: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    draft["fills"][0]["view"] =
+        json!({"id":"writer-app","part":"app","state":"failed","why":"Stopped"});
+    fs::write(&file, draft.to_string()).unwrap();
+    assert_eq!(b.view()["all_failed"], true);
+    draft["fills"][0]["batch"] = json!("again");
+    draft["fills"][0]["view"] = json!({"id":"again","part":"app","state":"ready"});
+    fs::write(&file, draft.to_string()).unwrap();
+    assert_eq!(b.view()["all_failed"], false);
+}

@@ -1060,9 +1060,10 @@ pub(crate) struct DraftPr<'a> {
     pub message: &'a str,
 }
 
-/// Opens `pr` as a draft: a detached temporary worktree of the default branch in the data folder, a branch there, `change` made in it
-/// and staged (it is given the worktree and a temporary folder beside it), a commit with the user's git identity, a push and
-/// `gh pr create --draft`; then the worktree and the local branch are removed. Its answer: what `gh` printed last, the PR's address;
+/// Opens `pr` as a draft: a detached temporary worktree of the default branch in the data folder, `change` made in it and staged (it is
+/// given the worktree and a temporary folder beside it), a commit with the user's git identity, a push to the branch on the remote and
+/// `gh pr create --draft`; then the worktree is removed. No local branch is made, so one of that name Daniel checked out stays
+/// where it is, and a worktree a stop left behind holds nothing up. Its answer: what `gh` printed last, the PR's address;
 /// none when `change` says it does not apply, and nothing is pushed.
 pub(crate) fn open_draft(
     pr: &DraftPr,
@@ -1088,9 +1089,6 @@ pub(crate) fn open_draft(
                 pr.reference,
             ],
         )?;
-        // A stop leaves its worktree registered with the branch checked out, which would refuse every later press.
-        let switch = ["switch", "-q", "--ignore-other-worktrees", "-C", branch];
-        host_git(&work, &switch)?;
         let Some(body) = change(&work, tmp.path())? else {
             return Ok(None);
         };
@@ -1106,7 +1104,8 @@ pub(crate) fn open_draft(
                 pr.message,
             ],
         )?;
-        host_git(&work, &["push", "-q", "--no-verify", remote, branch])?;
+        let pushed = format!("HEAD:refs/heads/{branch}");
+        host_git(&work, &["push", "-q", "--no-verify", remote, &pushed])?;
         gh(
             pr.gh.clone(),
             &work,
@@ -1138,10 +1137,6 @@ pub(crate) fn open_draft(
         if let Err(e) = host_git(repo, &["worktree", "remove", &work_text]) {
             log::warn!("draft PR: the temporary worktree {work_text} was not removed: {e}");
         }
-    }
-    drop(tmp);
-    if let Err(e) = host_git(repo, &["branch", "-q", "-D", branch]) {
-        log::warn!("draft PR: the temporary branch {branch} was not deleted: {e}");
     }
     made
 }

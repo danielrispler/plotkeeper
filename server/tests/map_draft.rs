@@ -2017,7 +2017,7 @@ fn open_a_draft_pr_pushes_the_map_and_the_ticked_setup_files_from_a_temporary_wo
         serde_json::json!(["vendor/", "CLAUDE.md", ".github/workflows/map-check.yml"])
     );
 
-    // A draft PR, made from the temporary worktree on that branch.
+    // A draft PR, made from the temporary worktree for that branch.
     let created = bench
         .gh_asked()
         .into_iter()
@@ -2030,7 +2030,8 @@ fn open_a_draft_pr_pushes_the_map_and_the_ticked_setup_files_from_a_temporary_wo
         fs::read_to_string(bench.root().join("gh.branch"))
             .unwrap()
             .trim(),
-        branch
+        "",
+        "no local branch is made"
     );
     let body = fs::read_to_string(bench.root().join("gh.body")).unwrap();
     assert!(body.contains("system-map.json"), "{body}");

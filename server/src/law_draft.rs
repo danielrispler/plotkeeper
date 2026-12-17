@@ -102,7 +102,7 @@ pub struct View {
     pub laws: Vec<Law>,
     pub dropped: usize,
     pub gone: usize,
-    /// Every group of the last accepted map's fill failed, so there is no law to decide.
+    /// The last accepted map's fill failed and no part was drafted since, so there is no law to decide.
     pub all_failed: bool,
     pub muted: Option<String>,
     pub muted_parts: BTreeMap<String, String>,
@@ -209,13 +209,15 @@ impl LawDrafts {
             })
             .err();
         let last = draft.accepted.as_deref().and_then(Path::file_name);
-        let mut accepted = draft
-            .fills
-            .iter()
-            .filter(|f| last.is_some() && f.batch.as_deref().map(OsStr::new) == last)
-            .peekable();
-        let all_failed = accepted.peek().is_some()
-            && accepted.all(|f| matches!(f.view.state, State::Failed { .. }));
+        let all_failed = last.is_some()
+            && draft
+                .fills
+                .iter()
+                .any(|f| f.batch.as_deref().map(OsStr::new) == last)
+            && draft
+                .fills
+                .iter()
+                .all(|f| matches!(f.view.state, State::Failed { .. }));
         Ok(View {
             all_failed,
             fills: draft
@@ -385,7 +387,15 @@ impl LawDrafts {
                     Some(batch.to_string()),
                     commit,
                 )?;
+                // A group whose run folder could not be made never ends: siblings done before a stop wait on it no more.
+                let delivery = queue_batch(&mut draft, batch);
+                if delivery.is_some() {
+                    self.save(&draft)?;
+                }
                 drop(guard);
+                if let Some(id) = delivery {
+                    self.deliver_soon(&main, &id);
+                }
                 if let Some(why) = self.submit_runs(&main, &source, commit, requests, failure)? {
                     log::warn!("accepted map law draft: {why}");
                 }

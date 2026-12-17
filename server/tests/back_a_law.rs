@@ -641,14 +641,15 @@ fn open_draft_pr_pushes_a_branch_from_the_default_one_and_opens_a_draft_in_a_tem
             .contains("\"backing\": \"check\"")
     );
 
-    // The draft PR, made from the temporary worktree on that branch, with the proof in its body.
+    // The draft PR, made from the temporary worktree for that branch, with the proof in its body.
     let args = fs::read_to_string(root.join("gh.args")).unwrap();
     assert!(args.starts_with("pr create --draft"), "{args}");
     assert!(args.contains(&format!("--head {branch}")), "{args}");
     assert!(args.contains("--base main"), "{args}");
     assert_eq!(
         fs::read_to_string(root.join("gh.branch")).unwrap().trim(),
-        branch
+        "",
+        "no local branch is made"
     );
     let body = fs::read_to_string(root.join("gh.body")).unwrap();
     assert!(body.contains("add sums its two numbers."), "{body}");
@@ -772,16 +773,22 @@ fn open_draft_pr_tried_again_after_gh_failed_past_the_push_opens_the_pr() {
     fs::write(root.join("gh.fail"), "").unwrap();
     assert!(bench.laws.open_pr(&bench.project, &id).is_err());
     assert_eq!(patch_of(&bench, &id).state, PatchState::Proven);
-    // A stop in an earlier click left its worktree registered, the branch checked out in it, and its folder is gone since.
-    let (branch, stopped) = (format!("back-a-law/{LAW}-{id}"), root.join("stopped"));
-    let path = stopped.to_str().unwrap();
+    // Daniel checked the pushed branch out in a worktree of his own and committed on it.
+    let (branch, his) = (format!("back-a-law/{LAW}-{id}"), root.join("his"));
+    let path = his.to_str().unwrap();
     git(&bench.repo, &["worktree", "add", "-q", "-B", &branch, path]);
-    fs::remove_dir_all(&stopped).unwrap();
+    git(&his, &["commit", "-q", "--allow-empty", "-m", "Mine"]);
+    let mine = git(&his, &["rev-parse", "HEAD"]);
 
     let again = bench.laws.open_pr(&bench.project, &id);
     assert!(
         matches!(again, Ok(Opened::Pr { number: 7, .. })),
         "a second click opens the PR: {again:?}"
+    );
+    assert_eq!(
+        git(&bench.repo, &["rev-parse", &format!("refs/heads/{branch}")]),
+        mine,
+        "his branch stays where he left it"
     );
     assert_eq!(patch_of(&bench, &id).state, PatchState::Opened);
     let origin = root.join("origin.git");
