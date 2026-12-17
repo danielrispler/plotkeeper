@@ -659,7 +659,7 @@ fn the_credential_manager_keeps_the_keys_under_its_prefix() {
     assert_eq!(set["writers"][0]["found"], true, "{set}");
 
     // A key that is not printable ASCII with no space is refused, and the one set stays.
-    for bad in ["sk ant", "sk-ant-\u{e9}", "sk-ant\n", &"k".repeat(513)] {
+    for bad in ["sk ant", "sk-ant-\u{e9}", "sk\nant", &"k".repeat(513)] {
         let refused = call("set_api_key", save("anthropic", bad)).unwrap_err();
         let studio_server::api::Failure::Failed(said) = refused else {
             panic!("{bad:?}: {refused:?}");
