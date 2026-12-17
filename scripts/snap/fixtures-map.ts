@@ -4033,3 +4033,39 @@ export const mapArrange = (): Fixture => {
     if (nodes("person") || undo.checkVisibility()) return log("snap:fail removing the actor kept its stale Undo");
     log("arrange ok");`, { map_state: state, realKeys: true, realPointer: true, platform: "mac", budget: 11000, snapDone: "arrange ok", realTime: true });
 };
+
+/** Draft laws on a part sheet, with the estimate, availability and checkout review rows. */
+export const mapSheetDraftLaws = (mode: "estimate" | "muted" | "drafts"): Fixture => {
+  const muted = mode === "muted" ? "Wait for the map’s draft PR to merge." : null;
+  const laws = mode === "drafts" ? [
+    { id: "shell-reads", target: "part:shell", sentence: "The Shell reads new log entries in order.", files: ["src-tauri/log.rs"], flag: null, why: null },
+    { id: "shell-core-orders", target: "link:shell-core", sentence: "The Shell sends the Core every log entry.", files: ["src-tauri/run.rs"], flag: "overreach", why: "The Shell skips malformed entries." },
+  ] : [];
+  return mapOpened(`
+    document.querySelector("#map .plate[data-id=shell]").click();
+    await wait(300);
+    const draft = document.querySelector("#map-sheet .sheet-law-draft");
+    const start = [...(draft?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "Draft laws");
+    if (!start?.checkVisibility()) return log("snap:fail the sheet has no visible Draft laws");
+    if (start.parentElement.querySelector(".run-cost")?.textContent !== "Costs about 1–3% of the 5-hour window") log("snap:fail the estimate is missing beside Draft laws");
+    if ((start.getAttribute("aria-disabled") === "true") !== ${muted !== null}) log("snap:fail the Draft laws availability is wrong");
+    if (${JSON.stringify(muted)} && !draft.textContent.includes(${JSON.stringify(muted)})) log("snap:fail the muted reason is missing");
+    const rows = [...draft.querySelectorAll(".drafted-law")];
+    if (rows.length !== ${laws.length}) log("snap:fail the number of drafted laws is wrong");
+    if (rows.length === 2) {
+      for (const [index, law] of ${JSON.stringify(laws)}.entries()) {
+        if (!rows[index].textContent.includes(law.sentence) || !rows[index].textContent.includes(law.files[0])) log("snap:fail a sentence or citation is missing");
+        if ([...rows[index].querySelectorAll("button")].map((button) => button.textContent).join() !== "Keep,Edit,Drop") log("snap:fail the law decisions are missing");
+      }
+      const flags = [...draft.querySelectorAll(".drafted-law-flag")];
+      if (flags.length !== 1 || !flags[0].textContent.includes("The Shell skips malformed entries.")) log("snap:fail the reviewer flag and reason are missing");
+      const fold = document.querySelector("#map-sheet .sheet-fold-laws");
+      if (fold && !fold.open) fold.querySelector("summary").click();
+      if (![...document.querySelectorAll("#map-sheet .sheet-law-actions button")].some((button) => button.textContent === "Back a law" && button.checkVisibility())) log("snap:fail the existing trust law lost Back a law");
+    }
+    log("sheet Draft laws ok");`, {
+    map_state: mapState({ from: mode === "drafts" ? "checkout" : "default-branch" }),
+    law_draft: { ...base.law_draft, muted, laws, estimate: { text: "about 1–3% of the 5-hour window", measured: null } },
+    storage: { "map-sheet-folds": JSON.stringify(["laws"]) },
+  });
+};

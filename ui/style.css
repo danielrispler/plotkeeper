@@ -1535,6 +1535,23 @@ body.narrow .map-scan-card { max-block-size: none; padding-inline: var(--sp-6); 
 .sheet-law { display: grid; grid-template-columns: auto 1fr; column-gap: var(--sp-4); align-items: baseline; font-size: var(--size-small); }
 .sheet-law-backing { grid-column: 2; font-size: var(--size-xs); color: var(--faint); }
 .sheet-law-actions { grid-column: 2; }
+.sheet-law-draft { overflow-wrap: anywhere; }
+.law-draft-actions { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-1) var(--sp-3); min-inline-size: 0; }
+.law-draft-actions .btn { min-block-size: var(--control); }
+.law-draft-action { display: grid; justify-items: start; min-inline-size: 0; }
+.law-draft-status, .law-draft-refusal { margin: 0; font-size: var(--size-small); }
+.law-draft-status { color: var(--muted); }
+.law-draft-state { display: block; }
+.law-draft-refusal { color: var(--failed); }
+.sheet-law-draft > :not(:first-child, :empty) { margin-block-start: var(--sp-2); }
+.drafted-laws, .drafted-law-files { list-style: none; margin: 0; padding: 0; }
+.drafted-laws { display: grid; gap: var(--sp-2); }
+.drafted-law { display: grid; gap: var(--sp-2); min-inline-size: 0; padding: var(--sp-3); border-radius: var(--radius-pane); background: var(--raised); font-size: var(--size-small); overflow-wrap: anywhere; }
+.drafted-law-detail, .drafted-law-editor { display: grid; gap: var(--sp-2); min-inline-size: 0; }
+.drafted-law-sentence, .drafted-law-flag { margin: 0; }
+.drafted-law-files { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-3); color: var(--muted); font-size: var(--size-xs); }
+.drafted-law-flag { color: var(--failed); }
+.drafted-law-editor textarea { inline-size: 100%; resize: vertical; }
 .sheet-law.unratified { grid-template-columns: auto 1fr; }
 /* A part's Talks to link is one line. The name is the only piece that can truncate. */
 .sheet-links { margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-1); }
