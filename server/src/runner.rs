@@ -403,17 +403,22 @@ pub fn claude_command(program: &Path, plan: &Plan) -> HarnessCommand {
     // NUL bytes, which no argument can hold, are dropped.
     args.extend(["-p".into(), plan.prompt.replace('\0', "")]);
     let tmp = private_tmp(plan.folder);
+    let mut env = BTreeMap::from([
+        ("PLOTKEEPER_INTERNAL".to_string(), "1".to_string()),
+        (
+            "CLAUDE_CODE_TMPDIR".to_string(),
+            tmp.to_string_lossy().into_owned(),
+        ),
+    ]);
+    // Cheaper to write than the default 1-hour cache, but it lapses when two requests are over 5 minutes apart: these kinds
+    // only read and their recorded runs end sooner than that (#1197).
+    if matches!(plan.kind, Kind::MapReview | Kind::FirstMap) {
+        env.insert("FORCE_PROMPT_CACHING_5M".into(), "1".into());
+    }
     HarnessCommand {
         program: program.into(),
         args,
-        env: [
-            ("PLOTKEEPER_INTERNAL".to_string(), "1".to_string()),
-            (
-                "CLAUDE_CODE_TMPDIR".to_string(),
-                tmp.to_string_lossy().into_owned(),
-            ),
-        ]
-        .into(),
+        env,
         env_remove: [
             "ANTHROPIC_API_KEY",
             "ANTHROPIC_AUTH_TOKEN",

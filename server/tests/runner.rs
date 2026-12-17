@@ -293,6 +293,20 @@ fn the_claude_command_holds_the_flags_the_tools_and_the_sandbox_block() {
     );
 }
 
+#[test]
+fn only_map_text_review_and_first_map_use_the_5_minute_cache() {
+    for (kind, forced) in [
+        (Kind::MapReview, Some("1")),
+        (Kind::FirstMap, Some("1")),
+        (Kind::BackLaw, None),
+        (Kind::MicroWorld, None),
+    ] {
+        let command = claude_command(Path::new("/bin/claude"), &plan(kind, &[]));
+        let set = command.env.get("FORCE_PROMPT_CACHING_5M");
+        assert_eq!(set.map(String::as_str), forced, "{kind:?}");
+    }
+}
+
 /// Claude Code's shared temp folder, `/tmp/claude-<uid>`, and on macOS its `/private/tmp` form too; the uid is the owner
 /// of a folder the test makes.
 fn shared_tmp() -> Vec<String> {
