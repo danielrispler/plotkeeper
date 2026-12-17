@@ -1568,7 +1568,7 @@ fn a_heard_write_tells_its_text_as_it_comes_and_ends_in_the_same_reply() {
     assert!(args.contains("--output-format stream-json --verbose --include-partial-messages --append-system-prompt FACTS"), "{args}");
     assert_eq!(call.stdin, "rules");
 
-    // A failed call says why in its last line, whatever came before it.
+    // A failed call says why in its last line, and what came before it is no part of the reason.
     for code in [0, 1] {
         let (reply, ..) = heard_from(
             &[delta("half"), result(true, "You hit your usage limit")],
@@ -1576,6 +1576,7 @@ fn a_heard_write_tells_its_text_as_it_comes_and_ends_in_the_same_reply() {
         );
         let why = reply.unwrap_err();
         assert!(why.contains("usage limit"), "{why}");
+        assert!(!why.contains("half"), "{why}");
     }
 }
 

@@ -167,7 +167,24 @@ fn the_facts_hold_only_what_the_map_and_the_diff_say_of_the_part() {
     assert!(code.starts_with("--- alpha/a.rs\n@@"), "{code}");
     assert!(!facts.text.contains("beta/b.rs"), "another part's file");
 
-    s.map_text = MAP.into();
+    // A law, a link or a flow that left the part is still on the map: it changed, and is not told as removed, nor as added on its way in.
+    let moved = MAP.replace(r#""on": "alpha""#, r#""on": "beta""#);
+    assert_ne!(moved, MAP);
+    for (before, now) in [(MAP, moved.as_str()), (moved.as_str(), MAP)] {
+        (s.map_before, s.map_text) = (before.into(), now.into());
+        let facts = build_catch_up_facts(&s).unwrap().text;
+        let diff = section(&facts, "MAP DIFF OVER THE FOG RANGE");
+        assert!(
+            diff.contains("law alpha-keeps-order changed:\n  on"),
+            "{diff}"
+        );
+        assert!(
+            !diff.contains("removed") && !diff.contains("added"),
+            "{diff}"
+        );
+    }
+
+    (s.map_before, s.map_text) = (MAP.into(), MAP.into());
     let same = build_catch_up_facts(&s).unwrap().text;
     assert!(section(&same, "MAP DIFF OVER THE FOG RANGE").ends_with("\nnone\n"));
     // A map born in the range: everything on the part is new.
@@ -262,11 +279,11 @@ fn a_prs_stored_brief_stands_in_for_its_text_with_its_before_dated() {
 #[test]
 fn a_prs_text_goes_without_its_sections_on_the_work_and_its_trailers() {
     let mut s = source();
-    s.entries[0].body = "Intro.\n\n## What changed\nOrder kept.\n## Tests\n- one\n### Outside review\nGemini.\n## Checks in the sheet\ngone\n## Why\nIt shuffled.\nCI: Ubuntu only\nCo-authored-by: A\nCloses #4".into();
+    s.entries[0].body = "Intro.\n\n## What changed\nOrder kept.\n## Tests\n- one\n### Outside review\nGemini.\n## Checks in the sheet\ngone\n## Why\nIt shuffled.\nFixes the panel closing.\nCI: Ubuntu only\nCo-authored-by: A\nCloses #4\nPart of: a/b#5".into();
     let facts = build_catch_up_facts(&s).unwrap().text;
     assert!(
         section(&facts, "FOG ENTRIES").contains(
-            "here]\n  Intro.\n  ## What changed\n  Order kept.\n  ## Why\n  It shuffled.\n- 2/2 "
+            "here]\n  Intro.\n  ## What changed\n  Order kept.\n  ## Why\n  It shuffled.\n  Fixes the panel closing.\n- 2/2 "
         ),
         "{}",
         section(&facts, "FOG ENTRIES")
@@ -322,6 +339,12 @@ fn the_prompt_is_the_catch_ups_and_keeps_the_briefs_step_rules() {
     // The owner reads each step as it is finished, after the one code wrote.
     assert!(p.find("\"steps\": [ step") < p.find("\"title\": \"a specific"));
     assert!(p.contains("\"h\":\"Alpha: c\"") && p.contains("Do not write a Where step"));
+    // A caption that starts with a name in capitals keeps them.
+    let mut s = source();
+    s.map_text = MAP.replacen("\"caption\": \"c\"", "\"caption\": \"HTTP server\"", 1);
+    let facts = build_catch_up_facts(&s).unwrap();
+    let p = studio_understanding::pr_brief::prompt(&facts);
+    assert!(p.contains("\"h\":\"Alpha: HTTP server\""));
 }
 
 #[test]
@@ -602,11 +625,16 @@ fn each_step_can_be_read_as_soon_as_it_is_written_and_never_changes_while_the_re
     chapter["steps"][0]["b"] = json!("It said \"}], {\" and \u{e9}.");
     let label = "a label far too long to draw";
     chapter["steps"][1]["fig"] = json!({ "kind": "compare", "before": [label], "after": ["b"] });
+    // The writer's own order is not the answer he is graded by: the flow's is, from the first moment the step shows.
+    chapter["steps"][2]["check"] =
+        json!({ "kind": "order", "flow": "the-flow", "key": ["beta", "alpha"], "q": "?" });
     let place = step("Where", "Alpha sits first", "Alpha keeps order");
     chapter["steps"].as_array_mut().unwrap().insert(0, place);
     let none = json!({ "items": [] }).to_string();
     let writer = Slow(Canned::new(vec![r.to_string(), none]));
-    let (stored, drafts, ..) = write(&writer, &source());
+    let mut s = source();
+    s.map_before = MAP.replace("Alpha asks Beta.", "Alpha tells Beta.");
+    let (stored, drafts, ..) = write(&writer, &s);
     let pages: Vec<usize> = drafts.iter().map(|d| steps(&d.catch_up).len()).collect();
     assert_eq!(pages, [2, 3, 4, 5, 5], "{drafts:#?}");
     let stored = stored.unwrap();
@@ -620,6 +648,38 @@ fn each_step_can_be_read_as_soon_as_it_is_written_and_never_changes_while_the_re
         "It said \"}], {\" and \u{e9}."
     );
     assert_eq!(stored.brief.steps().nth(3).unwrap().fig, None);
+    let check = stored.brief.steps().nth(4).unwrap().check.clone();
+    assert_eq!(check.unwrap().key, json!(["alpha", "beta"]));
+}
+
+/// A writer that starts over after its first reply was heard whole, as `claude` does when its connection drops.
+struct Over(Canned, String);
+
+impl BriefWriter for Over {
+    fn write(&self, model: &str, prompt: &str) -> Result<BriefReply, String> {
+        self.0.write(model, prompt)
+    }
+    fn write_heard(
+        &self,
+        model: &str,
+        facts: &str,
+        prompt: &str,
+        heard: &mut dyn FnMut(&str),
+    ) -> Result<BriefReply, String> {
+        heard(&self.1);
+        self.write_with_facts(model, CallKind::Write, facts, prompt)
+    }
+}
+
+#[test]
+fn a_writer_that_starts_over_with_fewer_steps_than_were_read_fails_the_write() {
+    let mut short = reply();
+    (short["chapters"][0]["steps"].as_array_mut().unwrap()).pop();
+    let writer = Over(Canned::new(vec![short.to_string()]), reply().to_string());
+    let (stored, drafts, store, _data) = write(&writer, &source());
+    assert!(stored.unwrap_err().contains("started over"));
+    assert_eq!(steps(&drafts.last().unwrap().catch_up).len(), 5);
+    assert_eq!(store.get("alpha"), None);
 }
 
 /// A writer that keeps each call's shared facts and its own prompt apart, as `claude -p` gets them.

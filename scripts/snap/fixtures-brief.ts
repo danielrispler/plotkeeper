@@ -1155,6 +1155,7 @@ const streamPage = (script: string, done: string): Fixture => {
         return command in replies ? { ok: true, status: 200, json: async () => structuredClone(replies[command]) } : served(url, init);
       };
       const draft = async (n) => { __snapEmit("catch-up-draft", { project: ${JSON.stringify(mapState().project)}, draft: drafts[n] }); await wait(50); };
+      const ended = async (stored, started = 1) => { __snapEmit("catch-up-ended", { project: ${JSON.stringify(mapState().project)}, part: "understanding", fog: drafts[0].catch_up.fog, started, stored }); await wait(250); };
       const landed = async () => { __snapEmit("map-landed", ${JSON.stringify(mapState().project)}); await wait(400); };
       const panel = document.getElementById("map-brief");
       const said = (selector) => panel.querySelector(selector)?.textContent ?? null;
@@ -1201,8 +1202,12 @@ export const mapCatchUpStream = (): Fixture => ({ ...streamPage(`
       await draft(4);
       want("a claim is corrected", said(".stream-mark") + said(".stream-said"), "Correcting a claim…Correcting a claim…");
       replies.map_state = states.ready;
-      replies.part_catch_up = ${JSON.stringify(streamStory())};
       await landed();
+      want("the map alone ends nothing", said(".stream-mark"), "Correcting a claim…");
+      await ended(null, 7);
+      want("nor does another write's end", said(".stream-said"), "Correcting a claim…");
+      await ended(${JSON.stringify(streamStory())});
+      want("what is announced", [...document.querySelectorAll("body > [role=status]")].map((each) => each.textContent).join(""), "This step was corrected; the button by its title shows it");
       want("words he read stay where they are", place() + said(".brief-title"), at + "Opening a brief waited for its writer");
       want("the rewrite waits", said(".stream-mark"), "Corrected: show it");
       want("the bar rests", getComputedStyle(panel.querySelector(".stream-bar")).visibility, "hidden");
@@ -1240,16 +1245,30 @@ export const mapCatchUpStopped = (): Fixture => ({ ...streamPage(`
       await landed();
       await next();
       await next();
-      replies.map_state = states.failed;
-      await landed();
+      await ended(null);
       want("the words stay", said(".brief-title"), "Opening a brief waited for its writer");
       want("the foot", said(".stream-said"), "The writing stopped · Try again");
-      want("no step comes", document.getElementById("brief-next").getAttribute("aria-disabled"), "true");
-      replies.part_catch_up = { writing: true, draft: { ...drafts[0], started: 2 } };
+      want("no step comes", document.getElementById("brief-next").getAttribute("aria-disabled"), "true");`, "catch-up stopped ok"),
+  contrast: true,
+});
+/** Another write of the list a stopped story was over, and the retry: no write is taken for another, and one that fails at once says so. */
+export const mapCatchUpOtherWrite = (): Fixture => ({ ...streamPage(`
+      await draft(1);
+      await next();
+      await next();
+      await ended(null);
+      // Another write of the list, a second window's: what he read is not mixed with it.
+      __snapEmit("catch-up-draft", { project: ${JSON.stringify(mapState().project)}, draft: { ...drafts[2], started: 2 } });
+      await ended(${JSON.stringify(streamStory())}, 2);
+      want("another write's end", said(".brief-title") + said(".stream-said"), "Opening a brief waited for its writerThe writing stopped · Try again");
+      replies.part_catch_up = { writing: true, draft: { ...drafts[0], started: 3 } };
       panel.querySelector(".stream-said button").click();
       await wait(500);
-      want("it is written again", said(".stream-said"), "Writing the next step…");`, "catch-up stopped ok"),
-  contrast: true,
+      want("it is written again, from its first page", said(".brief-title") + said(".stream-said"), "8 changes landed hereWriting the story…");
+      // It fails at once: no map was drawn in between.
+      await ended(null, 3);
+      want("a quick second failure", said(".stream-said"), "The writing stopped · Try again");`, "catch-up other write ok"),
+  realTime: true,
 });
 // A step's bold phrase (#446): the writer may wrap one phrase in <b>...</b>; the reader shows it as one bold element and never the tag.
 const boldBody = "No process is recorded, so the session <b>goes idle</b> until its next event.";

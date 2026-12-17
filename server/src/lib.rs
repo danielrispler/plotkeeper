@@ -363,14 +363,7 @@ impl App {
         laws.on_change(move |project| told.emit("map-landed", project.into()));
         // A part catch-up is read as it is written (#1229), and a write that moves on to its next call draws its stage on the
         // waiting card (#450).
-        let told = events.clone();
-        let catch_ups = part_catch_ups::CatchUps::telling(move |project, draft, moved| {
-            let draft = serde_json::json!({ "project": project, "draft": draft });
-            told.emit("catch-up-draft", draft);
-            if moved {
-                told.emit("map-landed", project.into());
-            }
-        });
+        let catch_ups = part_catch_ups::CatchUps::emitting(events.clone());
         let store_notice = moved_notice(cards.lock().unwrap().moved_aside());
         let projects = projects::Projects::beside(log);
         // A list an earlier build saved holds the folders its sessions started in (#659); a failed write leaves it as it was.

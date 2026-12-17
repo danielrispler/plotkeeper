@@ -5,6 +5,7 @@ use crate::App;
 use crate::fog::Entry;
 use crate::map::UserState;
 use serde::Serialize;
+use serde_json::json;
 use std::{
     collections::{BTreeMap, HashMap},
     path::Path,
@@ -146,14 +147,22 @@ pub struct CatchUps {
     failed: Arc<Mutex<Failed>>,
     /// What can be read so far of each write, per project and part being written (#1229).
     drafts: Arc<Mutex<Drafts>>,
-    /// Told each draft as it grows, so the page shows it.
+    /// Told each draft as it grows and how its write ended, so the page shows it.
     on_draft: Option<Tell>,
 }
 
 type Drafts = HashMap<(String, String), Draft>;
 
-/// Told a project's name, a write's draft in it, and whether the write moved on to its next call with it.
-type Tell = Arc<dyn Fn(&str, &Draft, bool) + Send + Sync>;
+/// What the page hears of a write's draft.
+pub enum Told<'a> {
+    /// It grew; `moved`: the write moved on to its next call with it.
+    Grew { moved: bool },
+    /// Its write ended: the catch-up it stored, or none.
+    Ended(Option<&'a StoredCatchUp>),
+}
+
+/// Told a project's name, and what came of a write's draft in it.
+type Tell = Arc<dyn Fn(&str, &Draft, Told) + Send + Sync>;
 
 /// The fog list whose write failed, by project and part.
 type Failed = HashMap<(String, String), Vec<String>>;
@@ -165,6 +174,7 @@ struct Claim {
     busy: Arc<Mutex<Busy>>,
     failed: Arc<Mutex<Failed>>,
     drafts: Arc<Mutex<Drafts>>,
+    on_draft: Option<Tell>,
     key: (String, String),
     released: bool,
     /// Runs when the claim drops, so the page hears the writes ended even when one panicked.
@@ -172,8 +182,9 @@ struct Claim {
 }
 
 impl Claim {
-    /// The fog list asked for while this one was written, now the one being written; else the claim ends.
-    fn next(&mut self) -> Option<Vec<String>> {
+    /// The write ended, having `stored` its catch-up or failed. The fog list asked for meanwhile is now the one being written; with
+    /// none, the claim ends.
+    fn next(&mut self, stored: Option<&StoredCatchUp>) -> Option<Vec<String>> {
         let mut busy = self.busy.lock().unwrap();
         let queued = busy.get_mut(&self.key).and_then(|(writing, queued)| {
             let next = queued.take()?;
@@ -181,13 +192,20 @@ impl Claim {
             Some(next)
         });
         // The draft goes while the part is still this claim's, so it never wipes a new write's.
-        self.drafts.lock().unwrap().remove(&self.key);
+        let draft = self.drafts.lock().unwrap().remove(&self.key);
         if queued.is_none() {
             busy.remove(&self.key);
-            drop(busy);
             self.released = true;
         }
+        drop(busy);
+        self.ended(draft, stored);
         queued
+    }
+
+    fn ended(&self, draft: Option<Draft>, stored: Option<&StoredCatchUp>) {
+        if let Some((tell, draft)) = self.on_draft.as_ref().zip(draft) {
+            tell(&self.key.0, &draft, Told::Ended(stored));
+        }
     }
 }
 
@@ -197,11 +215,13 @@ impl Drop for Claim {
         // A released claim no longer owns the part, so it touches neither its draft nor its claim.
         if !self.released {
             let mut busy = self.busy.lock().unwrap();
-            self.drafts.lock().unwrap().remove(&self.key);
+            let draft = self.drafts.lock().unwrap().remove(&self.key);
             if let Some((writing, queued)) = busy.remove(&self.key) {
                 let list = queued.unwrap_or(writing);
                 self.failed.lock().unwrap().insert(self.key.clone(), list);
             }
+            drop(busy);
+            self.ended(draft, None);
         }
         if let Some(done) = self.done.take() {
             done();
@@ -210,8 +230,27 @@ impl Drop for Claim {
 }
 
 impl CatchUps {
-    /// The catch-ups, telling `on_draft` each draft as it grows.
-    pub fn telling(on_draft: impl Fn(&str, &Draft, bool) + Send + Sync + 'static) -> Self {
+    /// The catch-ups, sending the page each draft as it grows and how its write ended.
+    pub fn emitting(events: Arc<crate::Events>) -> Self {
+        Self::telling(move |project, draft, what| match what {
+            Told::Grew { moved } => {
+                let grown = json!({ "project": project, "draft": draft });
+                events.emit("catch-up-draft", grown);
+                if moved {
+                    events.emit("map-landed", project.into());
+                }
+            }
+            // The end names its write, so no other write of the part is taken for the one read.
+            Told::Ended(stored) => {
+                let (part, fog) = (&draft.catch_up.part, &draft.catch_up.fog);
+                let ended = json!({ "project": project, "part": part, "fog": fog, "started": draft.started, "stored": stored });
+                events.emit("catch-up-ended", ended);
+            }
+        })
+    }
+
+    /// The catch-ups, telling `on_draft` each draft as it grows and how its write ended.
+    pub fn telling(on_draft: impl Fn(&str, &Draft, Told) + Send + Sync + 'static) -> Self {
         Self {
             on_draft: Some(Arc::new(on_draft)),
             ..Self::default()
@@ -234,6 +273,7 @@ impl CatchUps {
             busy: self.busy.clone(),
             failed: self.failed.clone(),
             drafts: self.drafts.clone(),
+            on_draft: self.on_draft.clone(),
             key,
             released: false,
             done: None,
@@ -408,11 +448,8 @@ fn start(
         let told = |draft: &Draft| {
             let before = drafts.lock().unwrap().insert(key.clone(), draft.clone());
             if let Some(tell) = &on_draft {
-                tell(
-                    &project,
-                    draft,
-                    before.is_none_or(|b| b.stage != draft.stage),
-                );
+                let moved = before.is_none_or(|b| b.stage != draft.stage);
+                tell(&project, draft, Told::Grew { moved });
             }
         };
         loop {
@@ -428,14 +465,14 @@ fn start(
                         told,
                     )
                 });
-            if let Err(why) = written {
+            if let Err(why) = &written {
                 log::warn!("write the part catch-up of {part}: {why}");
                 failed
                     .lock()
                     .unwrap()
                     .insert((project.clone(), part.clone()), fog.clone());
             }
-            match claim.next() {
+            match claim.next(written.as_ref().ok()) {
                 Some(next) => fog = next,
                 None => break,
             }

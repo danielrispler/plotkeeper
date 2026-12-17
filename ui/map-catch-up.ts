@@ -185,3 +185,13 @@ export function streamLine(stream: Stream, at: number): { words: string; go?: nu
   if (stream.stage.kind === "fixing") return { words: "Correcting a claim…" };
   return { words: at === stream.steps.length - 1 ? "Writing the next step…" : "Writing the story…" };
 }
+
+/** What is announced as the story ends while step `at` shows: what came of its own check or of another read step's, else of them all. */
+export function endWords(stream: Stream, at: number): string {
+  const step = stream.steps[at];
+  const mark = step && stream.marks.get(step);
+  if (mark?.news) return mark.better ? "This step was corrected; the button by its title shows it" : "This step was not confirmed";
+  const { words } = streamLine(stream, at);
+  if (words) return words;
+  return [...stream.marks.values()].some((each) => each.state === "unconfirmed") ? "The story is complete; a step was not confirmed" : "Every claim is checked";
+}

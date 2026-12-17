@@ -1,7 +1,7 @@
 // The part catch-up on a part's sheet (spec danielrispler/plotkeeper#378, ticket #391): pure logic, run on the `tsc` output.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { awaitedCatchUp, changesLine, finishStream, fogActions, fogListLines, growStream, markWords, olderLine, sawStep, stageLabel, streamLine, streamOf, streamSettled, takeBetter } from "../../dist/map-catch-up.js";
+import { awaitedCatchUp, changesLine, endWords, finishStream, fogActions, fogListLines, growStream, markWords, olderLine, sawStep, stageLabel, streamLine, streamOf, streamSettled, takeBetter } from "../../dist/map-catch-up.js";
 
 /** @returns {import("../../dist/types.js").CatchUpOffer} */
 const catchUp = (extra = {}) => ({ kind: "catch-up", ready: false, writing: false, failed: false, ...extra });
@@ -128,15 +128,17 @@ test("a story's steps are added as they come, each marked with where its check s
 });
 
 test("what its check changed of a step he read waits for him, and the story settles once he has looked", () => {
-  // [what happened to Now, whether he had seen it, its words when the write ends, its mark, the foot's line on the page before it]
+  const corrected = "This step was corrected; the button by its title shows it";
+  const doubted = "The story is complete; a step was not confirmed";
+  // [what happened to Now, whether he had seen it, its words when the write ends, its mark, the foot's line on the page before it, what is announced while it shows]
   const rows = [
-    ["held", true, "Now", "Checked", ""],
-    ["rewritten", false, "Better", "Corrected", ""],
-    ["rewritten", true, "Now", "Corrected: show it", "“Now” was corrected"],
-    ["flagged", false, "Now", null, ""],
-    ["flagged", true, "Now", null, "“Now” was not confirmed"],
+    ["held", true, "Now", "Checked", "", "Every claim is checked"],
+    ["rewritten", false, "Better", "Corrected", "", "Every claim is checked"],
+    ["rewritten", true, "Now", "Corrected: show it", "“Now” was corrected", corrected],
+    ["flagged", false, "Now", null, "", doubted],
+    ["flagged", true, "Now", null, "“Now” was not confirmed", "This step was not confirmed"],
   ];
-  for (const [what, seen, shown, mark, line] of rows) {
+  for (const [what, seen, shown, mark, line, said] of rows) {
     const stream = streamOf(draft([...code, page("Before"), page("Now")]));
     const read = stream.steps[3];
     if (seen) sawStep(stream, read);
@@ -146,6 +148,8 @@ test("what its check changed of a step he read waits for him, and the story sett
     assert.deepEqual(words(stream), ["What landed", "Where", "Before", shown, "Also changed"], row);
     assert.equal(marks(stream)[3], mark, row);
     assert.equal(streamLine(stream, 2).words, line, row);
+    assert.equal(endWords(stream, 3), said, row);
+    assert.equal(endWords(stream, 2), line || said, row);
     assert.equal(streamSettled(stream), line === "", row);
     if (!line) continue;
     assert.equal(streamLine(stream, 2).go, 3, row);

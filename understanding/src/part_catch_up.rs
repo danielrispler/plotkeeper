@@ -177,7 +177,7 @@ fn pack(source: &CatchUpSource) -> Result<Packed, String> {
     let now = slice(&mj, part);
     // A map before that does not read is as none: everything on the part is new to him.
     let before = system_map::convert_value(&source.map_before).unwrap_or_default();
-    let changed = changes(&slice(&before, part), &now);
+    let changed = changes((&before, &slice(&before, part)), (&mj, &now));
     let all_parts = ids(&mj, "parts");
     // An order check only when a flow through the part changed.
     let flows_changed: BTreeMap<String, Vec<String>> = flows
@@ -345,7 +345,12 @@ struct Change {
     text: String,
 }
 
-fn changes(before: &Value, now: &Value) -> Vec<Change> {
+/// What differs between the part's two slices, each given after its whole map. An item in one slice alone is looked up in the other's
+/// whole map: it may be there still and only not touch the part, which is a change of it and no removal.
+fn changes(
+    (all_before, before): (&Value, &Value),
+    (all_now, now): (&Value, &Value),
+) -> Vec<Change> {
     let mut out = Vec::new();
     for (list, kind) in [
         ("parts", "part"),
@@ -355,7 +360,7 @@ fn changes(before: &Value, now: &Value) -> Vec<Change> {
     ] {
         let find = |map, id: &str| items(map, list).find(|x| x["id"] == id);
         for id in &ids(before, list) | &ids(now, list) {
-            let text = match (find(before, &id), find(now, &id)) {
+            let text = match (find(all_before, &id), find(all_now, &id)) {
                 (Some(was), Some(is)) if was == is => continue,
                 (Some(was), Some(is)) => {
                     let keys = |x: &Value| -> BTreeSet<String> {
@@ -617,17 +622,13 @@ fn own_text(body: &str) -> String {
             keep = !of_the_work(line.trim_start_matches('#').trim());
         }
         let start = line.trim_start().to_lowercase();
-        let trailer = [
-            "co-authored-by",
-            "claude-session",
-            "🤖",
-            "ci:",
-            "closes",
-            "fixes",
-            "part of",
-        ]
-        .iter()
-        .any(|t| start.starts_with(t));
+        let after = |words: &[&str]| words.iter().find_map(|w| start.strip_prefix(w));
+        // "Fixes #12", but not "Fixes the panel closing".
+        let ends_issue = after(&["closes", "fixes", "part of"])
+            .and_then(|rest| rest.trim_start_matches(':').split_whitespace().next())
+            .is_some_and(|word| word.contains('#') || word.starts_with("http"));
+        let trailer =
+            ends_issue || after(&["co-authored-by", "claude-session", "🤖", "ci:"]).is_some();
         if keep && !trailer && !line.is_empty() {
             lines.push(line);
         }
@@ -666,9 +667,15 @@ fn where_step(map: &Value, part: &str, links: &[String]) -> Step {
     let name = it["name"].as_str().unwrap_or(part);
     let caption = it["caption"].as_str().unwrap_or_default();
     let mut letters = caption.chars();
-    let caption: String = (letters.next().into_iter().flat_map(char::to_lowercase))
-        .chain(letters)
-        .collect();
+    let first = letters.next();
+    // "HTTP server" keeps its capitals.
+    let caption: String = if letters.clone().next().is_some_and(char::is_uppercase) {
+        caption.into()
+    } else {
+        (first.into_iter().flat_map(char::to_lowercase))
+            .chain(letters)
+            .collect()
+    };
     Step {
         k: WHERE.into(),
         h: if caption.is_empty() {
@@ -1068,10 +1075,19 @@ pub fn write_part_catch_up(
     let asked = Instant::now();
     let mut reply =
         writer.write_heard(model, &facts_block(&facts), &prompt(&facts), &mut |text| {
-            let steps = story(&ours(closed_steps(text)));
-            let shown = &mut draft.catch_up.brief.chapters[0];
-            if steps.steps.len() > shown.steps.len() {
-                *shown = steps;
+            let steps = ours(closed_steps(text));
+            let shown = &mut draft.catch_up.brief;
+            if opening.len() + steps.len() > shown.chapters[0].steps.len() {
+                // The code checks put right what they can (an order check's answer), so a step read now is the one stored.
+                let mut read = Brief {
+                    chapters: vec![Chapter {
+                        steps,
+                        ..Chapter::default()
+                    }],
+                    ..Brief::default()
+                };
+                check_catch_up(&mut read, &facts.context);
+                shown.chapters = vec![unflagged(story(&read.chapters[0].steps))];
                 told(&draft);
             }
         })?;
@@ -1092,8 +1108,10 @@ pub fn write_part_catch_up(
     };
 
     // What the code checks flagged shows once the write has ended, with what came of it.
-    let mut first = story(&brief.chapters[0].steps);
-    first.steps.iter_mut().for_each(|s| s.flags.clear());
+    let first = unflagged(story(&brief.chapters[0].steps));
+    if first.steps.len() < draft.catch_up.brief.chapters[0].steps.len() {
+        return Err("the writer started over and wrote fewer steps than were read".into());
+    }
     draft.catch_up.brief.chapters = vec![first];
     draft.stage = Stage::Checking;
     told(&draft);
@@ -1135,6 +1153,12 @@ pub fn write_part_catch_up(
         log(format!("record the catch-up of {}: {e}", stored.part));
     }
     Ok(stored)
+}
+
+/// `chapter` without its steps' flags.
+fn unflagged(mut chapter: Chapter) -> Chapter {
+    chapter.steps.iter_mut().for_each(|s| s.flags.clear());
+    chapter
 }
 
 /// The draft as its write starts: `opening`, the pages code wrote.

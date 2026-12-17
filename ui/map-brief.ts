@@ -15,7 +15,7 @@
 // clears the part's fog (`part_catch_up_done`) and completes no brief. It is read while it is written (#1229): the steps come into an open
 // reader (`catch-up-draft`) that never moves on by itself, each with a mark of where its check stands, and `Stream` holds what he has read.
 
-import { failure, hint, invoke, keyed, listen, messageOf, pressable, sayAction, svg, text } from "./dom.js";
+import { failure, hint, invoke, keyed, listen, messageOf, pressable, sayAction, svg, text, watchConnection } from "./dom.js";
 import { currentMap, nameIn, onDraw, registerLayer, setBrief, type MapView } from "./map.js";
 import { closeDrawer, openDrawer } from "./map-drawer.js";
 import { holdsFocus, overlayFocus } from "./overlay-focus.js";
@@ -31,9 +31,9 @@ import { reviewFlags, reviewLine, statusWords, stillTrueFlags } from "./ratify.j
 import { copyButton, type Prompt } from "./copy-button.js";
 import { type Bar, explainsBack, storyBar } from "./story-bar.js";
 import { agentPrompt, alsoAt, diffArgs, type AlsoRow, awaitedWrite, citeDrawer, figureMax, figureShapes, figureSize, latestReplies, latestRequest, partialFactsLines, RATIFY_ALONE, storySteps, type Shape, stepCode, unconfirmed, unconfirmedReasons } from "./map-brief-model.js";
-import { awaitedCatchUp, finishStream, fogListLines, growStream, markWords, sawStep, stageLabel, streamLine, streamOf, type Stream, takeBetter } from "./map-catch-up.js";
+import { awaitedCatchUp, endWords, finishStream, fogListLines, growStream, markWords, sawStep, stageLabel, streamLine, streamOf, type Stream, takeBetter } from "./map-catch-up.js";
 import { effectiveTier, commitDrawer, own } from "./map-model.js";
-import type { BriefFigure, BriefStep, BriefView, CatchUpDraft, CatchUpOffer, CommitFiles, MapDiff, MapReview, PrBrief, RatifyRow, ReadyPr, StaleBase, StoredCatchUp } from "./types.js";
+import type { BriefFigure, BriefStep, BriefView, CatchUpDraft, CatchUpEnded, CatchUpOffer, CommitFiles, MapDiff, MapReview, PrBrief, RatifyRow, ReadyPr, StaleBase, StoredCatchUp } from "./types.js";
 import { BRIEF, explained, explainLine, explanationsOn, explainToggle, onExplanations, pressToggle, RATIFY, stepLine } from "./explanations.js";
 import { briefOpen, catchUpId, clearPlaying, decidedStillTrue, endCounts, mapReview, nextToCome, panel, player, playingBrief, playingCatchUp, prOf, ratifyRows, setPlaying, setReview, steps, stopWatching, streamNow, streams, watchLast } from "./map-brief-player.js";
 import { aim, light, reduced, stopLight, unlight } from "./map-brief-light.js";
@@ -279,8 +279,11 @@ export async function openCatchUpOf(project: string, part: string, older = false
   }
   if (!briefOpen()) hideWriting();
   if (!got) return;
-  const stream = streams.get(catchUpId(project, part, got.fog));
-  if (stream && stream.state !== "complete") finishStream(stream, got);
+  const id = catchUpId(project, part, got.fog);
+  const stream = streams.get(id);
+  if (stream?.state === "writing") finishStream(stream, got);
+  // The write he read stopped: this is another's story, read from its start.
+  else if (stream?.state === "stopped") forgetStream(project, id);
   playCatchUp(project, got);
 }
 
@@ -304,23 +307,25 @@ function playCatchUp(project: string, got: StoredCatchUp) {
 // The stream's own list, so a step that comes is in what plays.
 const withSteps = (brief: PrBrief, stream: Stream): PrBrief => ({ ...brief, chapters: brief.chapters.map((chapter) => ({ ...chapter, steps: stream.steps })) });
 
-// The map's state when a stream began: what it says of the part is from before the write, so it ends no stream.
-const before = new WeakMap<Stream, MapView["state"]>();
+const forgetStream = (project: string, id: number) => {
+  if (player.current()?.pr === id) closeBrief();
+  streams.delete(id);
+  player.forget(project, id);
+};
 function openDraft(project: string, draft: CatchUpDraft) {
   const { part, fog } = draft.catch_up;
   const id = catchUpId(project, part, fog);
   const kept = streams.get(id);
   if (kept?.started === draft.started) growStream(kept, draft);
   else {
-    const stream = streamOf(draft);
-    streams.set(id, stream);
-    const view = currentMap();
-    if (view) before.set(stream, view.state);
+    forgetStream(project, id);
+    streams.set(id, streamOf(draft));
   }
   if (!briefOpen()) hideWriting();
   playCatchUp(project, draft.catch_up);
 }
-// The drafts of the writes that run, heard once the first catch-up opens: one being read grows, and one waited for opens.
+// The writes that run, heard once the first catch-up opens: a story being read grows and ends with its own write, named by when it
+// started, and one waited for opens.
 let hearingDrafts = false;
 function hearDrafts() {
   if (hearingDrafts) return;
@@ -333,43 +338,35 @@ function hearDrafts() {
       const waited = nextToCome();
       growStream(stream, draft);
       if (player.current()?.pr === id) streamTick(waited && !nextToCome() ? "The next step is ready" : "");
-    } else if (awaitingCatchUp?.project === project && awaitingCatchUp.part === part && awaitingCatchUp.wanted()) {
+      return;
+    }
+    // Another write of the same list runs, so the one he read has ended.
+    if (stream?.state === "writing") stopStream(stream);
+    if (awaitingCatchUp?.project === project && awaitingCatchUp.part === part && awaitingCatchUp.wanted()) {
       awaitingCatchUp = null;
       openDraft(project, draft);
     }
   });
-}
-// The stream being read ends once the map says its catch-up is stored, for the part's fog or, when that grew meanwhile, as its older one;
-// it stops when the map says no write runs.
-onDraw((view) => {
-  const [now, caught, stream] = [player.current(), playingCatchUp(), streamNow()];
-  if (!now || !caught || !stream || stream.state === "complete" || view.scrub || now.project !== view.project || before.get(stream) === view.state) return;
-  const offer = own(view.state.catch_ups, caught.part);
-  const older = offer?.kind === "catch-up" && offer.older?.fog.join() === caught.fog.join();
-  if (older || (offer?.kind === "catch-up" && offer.ready)) void endStream(now.project, caught.part, now.pr, stream, older);
-  else if (offer?.kind !== "catch-up" || !offer.writing) stopStream(stream);
-  else if (stream.state === "stopped") {
-    stream.state = "writing";
-    streamTick();
-  }
-});
-async function endStream(project: string, part: string, id: number, stream: Stream, older: boolean) {
-  const got = await invoke("part_catch_up", older ? { project, part, older } : { project, part }).catch((e: unknown) => {
-    failure("part_catch_up")(e);
-    return null;
+  listen<CatchUpEnded>("catch-up-ended", ({ project, part, fog, started, stored }) => {
+    const id = catchUpId(project, part, fog);
+    const stream = streams.get(id);
+    if (stream?.started !== started || stream.state === "complete") return;
+    if (!stored) return stopStream(stream);
+    finishStream(stream, stored);
+    const [now, view, playing] = [player.current(), currentMap(), playingBrief()];
+    if (now?.pr !== id || !view || !playing) return;
+    const said = endWords(stream, now.step);
+    playing.brief.brief = withSteps(stored.brief, stream);
+    show(view, true);
+    streamTick(said);
   });
-  if (stream.state === "complete" || streams.get(id) !== stream) return;
-  // Another story took its place meanwhile: this one's checks never come.
-  if (!got || "writing" in got || catchUpId(project, part, got.fog) !== id) return stopStream(stream);
-  finishStream(stream, got);
-  const [view, playing] = [currentMap(), playingBrief()];
-  if (player.current()?.pr !== id || !view || !playing) return;
-  playing.brief.brief = withSteps(got.brief, stream);
-  show(view, true);
-  streamTick(streamLine(stream, player.current()?.step ?? 0).words || "Every claim is checked");
+  // An end sent while the connection was down is never heard. The write's next draft goes on with the story; "Try again" opens the stored one.
+  watchConnection((state) => {
+    if (state !== "reopened") return;
+    for (const stream of streams.values()) if (stream.state === "writing") stopStream(stream);
+  });
 }
 function stopStream(stream: Stream) {
-  if (stream.state === "stopped") return;
   stream.state = "stopped";
   if (streamNow() === stream) streamTick("The writing stopped");
 }
@@ -621,12 +618,15 @@ function streamFoot() {
   if (said.dataset.words === words) return;
   said.dataset.words = words;
   said.replaceChildren(words);
-  const act = (label: string, click: () => void) => said.append(" · ", keyed(pressable(text("button", label, "btn quiet brief-why-mark"), null, click), "stream-act"));
-  if (go !== undefined) act("Read it", () => move(go - (player.current()?.step ?? 0)));
-  else if (stream.state === "stopped") act("Try again", () => {
+  const act = (label: string, why: string, click: () => void) => {
+    const button = keyed(pressable(text("button", label, "btn quiet brief-why-mark"), null, click), "stream-act");
+    hint(button, why);
+    said.append(" · ", button);
+  };
+  if (go !== undefined) act("Read it", "Go to that step", () => move(go - (player.current()?.step ?? 0)));
+  else if (stream.state === "stopped") act("Try again", "Write this catch-up again, from its first page", () => {
     const caught = playingCatchUp();
-    closeBrief();
-    streams.delete(now.pr);
+    forgetStream(now.project, now.pr);
     if (caught) void openCatchUpOf(now.project, caught.part);
   });
 }
@@ -842,6 +842,8 @@ function show(view: MapView, same: boolean) {
   const also = alsoAt(playing.brief.brief, now.chapter, now.step, storySteps(list).length);
   // A new step closes the popover of the one before.
   if (!same) closePopover();
+  // A redraw while the words still cross over shows the new step, not the one whose lists and place are on the screen.
+  const kept = same && !cols.classList.contains("swap");
   const fill = () => {
     const node = stepNode(view, step, pr, also.lines);
     figureExplore(view, node, step, pr, now.chapter);
@@ -850,9 +852,9 @@ function show(view: MapView, same: boolean) {
     if (now.step === 0) summaryInto(node);
     const bar = endBar(node, now.step, list.length);
     unlightMarks(); // The rows replaced see no leave, so a mark one of them lit is cleared here (#643).
-    fillStep(cols, node, same);
+    fillStep(cols, node, kept);
     // A new step opens at its top, and the camera frames once the step's words set the card's height (#443 review).
-    if (!same) cols.scrollTop = 0;
+    if (!kept) cols.scrollTop = 0;
     bar?.offer();
     watchLast(node, now.step);
     reanchorPopover();

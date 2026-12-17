@@ -633,10 +633,20 @@ fn a_catch_up_is_read_while_it_is_written_and_its_draft_goes_when_it_ends() {
     let told = Arc::new(Mutex::new(Vec::new()));
     let mut rig = CatchUpRig::new();
     let heard = told.clone();
-    rig.catch_ups = CatchUps::telling(move |project, draft, moved| {
-        let pages = draft.catch_up.brief.steps().count();
-        let line = (project.to_string(), pages, draft.stage.clone(), moved);
-        heard.lock().unwrap().push(line);
+    // What the page hears: the pages it can read and the call that runs, or what the write stored; each with the fog it covers.
+    rig.catch_ups = CatchUps::telling(move |_, draft, what| {
+        let line = match what {
+            Told::Grew { moved } => {
+                let pages = draft.catch_up.brief.steps().count();
+                format!("{pages} {:?} {moved}", draft.stage)
+            }
+            Told::Ended(stored) => {
+                assert!(stored.is_none_or(|s| s.fog == draft.catch_up.fog));
+                format!("ended {}", stored.is_some())
+            }
+        };
+        let write = (draft.started, draft.catch_up.fog.clone());
+        heard.lock().unwrap().push((line, write));
     });
     rig.push("a", "2");
     let writer = Fake::shut();
@@ -654,19 +664,31 @@ fn a_catch_up_is_read_while_it_is_written_and_its_draft_goes_when_it_ends() {
     };
     let pages: Vec<&str> = draft.catch_up.brief.steps().map(|s| s.k.as_str()).collect();
     assert_eq!(pages, ["What landed", "Where"]);
-    assert_eq!(draft.catch_up.fog, rig.fog("a"));
+    let one = rig.fog("a");
+    assert_eq!(draft.catch_up.fog, one);
+    // A longer list is asked for meanwhile: the first write ends on its own list before the next one's pages come.
+    rig.push("a", "3");
+    rig.press("a", &writer, false);
     writer.open();
     rig.wait(1);
-    let main = &rig.rig.main;
-    assert_eq!(
-        told.lock().unwrap()[..3],
-        [
-            (main.clone(), 2, Stage::Writing, true),
-            (main.clone(), 4, Stage::Writing, false),
-            (main.clone(), 4, Stage::Checking, true),
-        ]
-    );
-    assert_eq!(rig.catch_ups.draft(main, "a"), None);
+    let told = told.lock().unwrap().clone();
+    let one_write = [
+        "2 Writing true",
+        "4 Writing false",
+        "4 Checking true",
+        "ended true",
+    ];
+    let lines: Vec<&str> = told
+        .iter()
+        .map(|(line, _)| line.as_str())
+        .filter(|line| !line.contains("Fixing"))
+        .collect();
+    assert_eq!(lines, [one_write, one_write].concat());
+    let ends: Vec<_> = (told.iter().filter(|(line, _)| line == "ended true"))
+        .map(|(_, write)| &write.1)
+        .collect();
+    assert_eq!(ends, [&one, &rig.fog("a")]);
+    assert_eq!(rig.catch_ups.draft(&rig.rig.main, "a"), None);
 }
 
 // A claim that ended keeps its hands off the part: a new write claimed before the old guard drops keeps its draft
@@ -676,7 +698,7 @@ fn an_ended_claim_dropping_late_keeps_the_new_writes_draft() {
     let catch_ups = CatchUps::default();
     let fog = vec!["c1".to_string()];
     let mut old = catch_ups.claim("p", "a", &fog).unwrap();
-    assert_eq!(old.next(), None);
+    assert_eq!(old.next(None), None);
     let _new = catch_ups.claim("p", "a", &fog).unwrap();
     let key = ("p".to_string(), "a".to_string());
     let draft = Draft {
@@ -693,7 +715,14 @@ fn an_ended_claim_dropping_late_keeps_the_new_writes_draft() {
 
 #[test]
 fn a_write_that_panics_tells_the_page_and_marks_the_newest_fog_list_failed() {
-    let rig = CatchUpRig::new();
+    let mut rig = CatchUpRig::new();
+    let ends = Arc::new(Mutex::new(Vec::new()));
+    let heard = ends.clone();
+    rig.catch_ups = CatchUps::telling(move |_, _, what| {
+        if let Told::Ended(stored) = what {
+            heard.lock().unwrap().push(stored.is_some());
+        }
+    });
     rig.push("a", "2");
     let writer = Arc::new(Fake {
         panics: true,
@@ -716,6 +745,7 @@ fn a_write_that_panics_tells_the_page_and_marks_the_newest_fog_list_failed() {
     rig.wait(1);
     assert!(!rig.catch_ups.writing(&rig.rig.main, "a"));
     assert!(rig.catch_ups.failed(&rig.rig.main, "a", &list));
+    assert_eq!(*ends.lock().unwrap(), [false], "the story being read stops");
 }
 
 // ---- written at a turn's end ----

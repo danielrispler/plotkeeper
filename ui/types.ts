@@ -680,6 +680,8 @@ export type StoredCatchUp = {
  * (`fixing`, by their place), and when the write started, which tells it from a later one. `catch-up-draft` carries it as it grows.
  */
 export type CatchUpDraft = { started: number; stage: CatchUpStage; fixing: number[]; catch_up: StoredCatchUp };
+/** How the write that started at `started` ended: the catch-up it stored, or none (`catch-up-ended`). */
+export type CatchUpEnded = { project: string; part: string; fog: string[]; started: number; stored: StoredCatchUp | null };
 /** What `part_catch_up` answers: the catch-up, or that its write runs, with what can be read of it so far. */
 export type CatchUpOpened = StoredCatchUp | { writing: true; draft?: CatchUpDraft };
 /**
