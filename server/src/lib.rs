@@ -50,6 +50,7 @@ pub mod map_scan;
 pub mod map_setup;
 pub mod micro_worlds;
 pub mod migrate;
+pub mod open_url;
 pub mod part_catch_ups;
 pub mod part_lines;
 pub mod plan;

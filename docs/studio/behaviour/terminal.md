@@ -2,7 +2,7 @@
 
 Gone from the page (danielrispler/plotkeeper#326, spec #319). plotkeeper serves only what helps you understand, so the page has no terminals, no terminal panel, no split, no drag-and-drop of a file's path, and no window drag region. The terminal pane, the daemon's terminals and their restarts belong to the Tauri app, which is no longer built the page's way and is kept only until it is archived (danielrispler/plotkeeper#332).
 
-**Jump** works on macOS only. **Open in editor** on native Windows shows “Open in editor isn't available on native Windows yet.” before looking up the file or starting an editor.
+**Jump** works on macOS only. **Open in editor** works on macOS, Linux and native Windows, with the same setting, order and checkout checks. On Windows it starts the editor's own `.exe`, with no console window and never through a shell or a `.cmd`, or asks Windows to open the editor's URL when only its scheme is registered (`openFilesIn` in [Settings files](../settings.md)).
 
 The page's shortcuts (`ui/keys.ts`, from `keymap.json`, see [Settings files](../settings.md)) are:
 

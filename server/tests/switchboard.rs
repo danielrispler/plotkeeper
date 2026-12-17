@@ -242,6 +242,7 @@ fn world(row: &Row) -> World {
         path: vec![bin.clone()],
         applications: vec![dir.path().join("Applications"), applications],
         send_deadline: Duration::from_secs(65),
+        ..Switchboard::here()
     };
     let mut line = json!({
         "session_id": "s1", "prompt_id": "p", "cwd": "/nowhere", "hook_event_name": "UserPromptSubmit",
@@ -797,6 +798,7 @@ fn editor_world(row: &EditorRow) -> EditorWorld {
         path: vec![bin.clone()],
         applications: vec![applications],
         send_deadline: Duration::from_secs(65),
+        ..Switchboard::here()
     };
     let app = Arc::new(app);
     set_open_files_in(&app, row.setting).unwrap();
@@ -1115,6 +1117,7 @@ fn send_world(row: &SendRow) -> SendWorld {
         path: vec![bin.clone()],
         applications: vec![dir.path().join("Applications")],
         send_deadline: Duration::from_secs(65),
+        ..Switchboard::here()
     };
     let mut line = json!({
         "session_id": "s1", "prompt_id": "p", "cwd": "/nowhere", "hook_event_name": "UserPromptSubmit",

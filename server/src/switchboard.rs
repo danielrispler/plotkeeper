@@ -8,11 +8,12 @@
 //! arguments it builds, never through a shell (law `switchboard-runs-fixed-programs`); its `git` is the runner's. A
 //! program that answers (`ps`, Herdr's `agent.focus`, `hc`, `git`) runs through the workbench's runner with a deadline;
 //! one that raises an app (`open`, `xdg-open`, an editor's tool) starts detached, so no deadline can kill the app it
-//! starts.
+//! starts. On Windows an editor is its own `.exe`, or a URL Windows opens (#1209).
 
-use crate::App;
+use crate::{App, open_url};
 use std::{
     ffi::OsStr,
+    io,
     path::{Component, Path, PathBuf},
     process::{Command, Stdio},
     thread,
@@ -30,8 +31,6 @@ const SEND_DEADLINE: Duration = Duration::from_secs(65);
 /// Herdr.app's bundle id, which `open -b` raises.
 const HERDR_BUNDLE: &str = "dev.herdr.app";
 
-const EDITOR_UNAVAILABLE: &str = "Open in editor isn't available on native Windows yet.";
-
 /// The platform the switchboard runs on, a parameter so every CI can test each platform.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Platform {
@@ -47,10 +46,31 @@ pub struct Switchboard {
     /// The folders a program named by name is looked for in, in order: `PATH`'s.
     pub path: Vec<PathBuf>,
     /// The folders apps are installed in: on macOS `/Applications`, then `~/Applications`, which hold app bundles; on
-    /// Linux `~/.local/share/applications`, then `/usr/share/applications`, which hold their desktop files.
+    /// Linux `~/.local/share/applications`, then `/usr/share/applications`, which hold their desktop files; on Windows
+    /// this user's `%LOCALAPPDATA%\Programs`, then `%ProgramFiles%` and JetBrains' folder in it, which hold each app's.
     pub applications: Vec<PathBuf>,
     /// How long `hc send` may take: [`SEND_DEADLINE`], shorter in a test.
     pub send_deadline: Duration,
+    /// Windows: the file name of each running program, such as `Code.exe`.
+    pub running: fn() -> Vec<String>,
+    /// Windows: whether a program is registered for a URL scheme.
+    pub registered: fn(&str) -> bool,
+    /// Windows: opens a URL in the program registered for its scheme.
+    pub open_url: fn(&str) -> io::Result<()>,
+}
+
+/// The file name of each running program, from the process snapshot.
+#[cfg(windows)]
+fn running_programs() -> Vec<String> {
+    (studio_hook::windows_processes().into_iter())
+        .map(|process| process.name)
+        .collect()
+}
+
+/// None off Windows, where [`Switchboard::processes`] asks `ps`.
+#[cfg(unix)]
+fn running_programs() -> Vec<String> {
+    Vec::new()
 }
 
 /// The programs the switchboard starts, and no other.
@@ -89,27 +109,36 @@ impl Switchboard {
             path.extend(["/usr/bin", "/bin"].map(PathBuf::from));
             path.extend(home.as_ref().map(|h| h.join(".local/bin")));
         }
+        let folder = |name| std::env::var_os(name).map(PathBuf::from);
         let applications = match platform {
-            Platform::Mac => [
+            Platform::Mac => vec![
                 Some(PathBuf::from("/Applications")),
                 home.map(|h| h.join("Applications")),
             ],
-            Platform::Linux => [
+            Platform::Linux => vec![
                 home.map(|h| h.join(".local/share/applications")),
                 Some(PathBuf::from("/usr/share/applications")),
             ],
-            Platform::Windows => [None, None],
+            Platform::Windows => vec![
+                folder("LOCALAPPDATA").map(|f| f.join("Programs")),
+                folder("ProgramFiles"),
+                folder("ProgramFiles").map(|f| f.join("JetBrains")),
+            ],
         };
         Switchboard {
             platform,
             path,
             applications: applications.into_iter().flatten().collect(),
             send_deadline: SEND_DEADLINE,
+            running: running_programs,
+            registered: open_url::registered,
+            open_url: open_url::open_url,
         }
     }
 
     /// Where `program` is: by name on `path`, and Herdr's, failing that, in its app bundle; an editor's tool in its app
-    /// bundle first, as `PATH` may lack it (a shell alias is not a file), and on Linux on `path` only.
+    /// bundle first, as `PATH` may lack it (a shell alias is not a file), on Linux on `path` only, and on Windows its own
+    /// `.exe` ([`Switchboard::find_exe`]).
     fn find(&self, program: Program) -> Option<PathBuf> {
         let named = |name: &str| {
             (self.path.iter())
@@ -135,9 +164,28 @@ impl Switchboard {
                 Platform::Mac => bundled(&format!("{}.app/{}", tool.app, tool.bundled))
                     .or_else(|| named(tool.named)),
                 Platform::Linux => named(tool.named),
-                Platform::Windows => None,
+                Platform::Windows => self.find_exe(tool),
             },
         }
+    }
+
+    /// Windows: `tool`'s own `.exe`: in its folder in an app folder, else on `path`, as itself or where its `.cmd` tool
+    /// leads. A `.cmd` is only read, never started, since Windows runs one through `cmd.exe`. A relative folder on `path`
+    /// is left out, as it could lie in a repository.
+    fn find_exe(&self, tool: &Tool) -> Option<PathBuf> {
+        let name = tool.exe();
+        let installed = (self.applications.iter()).find_map(|dir| match tool.windows {
+            Some(exe) => {
+                Some(dir.join(exe.split('/').collect::<PathBuf>())).filter(|f| runnable(f))
+            }
+            None => newest(dir, &name),
+        });
+        installed.or_else(|| {
+            (self.path.iter().filter(|dir| dir.is_absolute())).find_map(|dir| {
+                let exe = Some(dir.join(&name)).filter(|file| runnable(file));
+                exe.or_else(|| behind(dir, &format!("{}.cmd", tool.named), &name))
+            })
+        })
     }
 
     /// `program`, to add arguments to: the one place the switchboard builds a command.
@@ -159,6 +207,16 @@ impl Switchboard {
             .stderr(Stdio::null());
         #[cfg(unix)]
         std::os::unix::process::CommandExt::process_group(&mut command, 0);
+        // Zed's is a console program, which would flash a window.
+        #[cfg(windows)]
+        std::os::windows::process::CommandExt::creation_flags(
+            &mut command,
+            windows_sys::Win32::System::Threading::CREATE_NO_WINDOW,
+        );
+        if self.platform == Platform::Windows {
+            // With it, Cursor's and VS Code's `.exe` starts as plain Node.
+            command.env_remove("ELECTRON_RUN_AS_NODE");
+        }
         let mut child = command
             .spawn()
             .map_err(|e| format!("{} did not start: {e}", program.name()))?;
@@ -167,12 +225,13 @@ impl Switchboard {
         Ok(())
     }
 
-    /// The process list: each process's executable, its path on macOS (`ps -axo comm`), its name on Linux.
+    /// The process list: each process's executable, its path on macOS (`ps -axo comm`), its name on Linux and Windows,
+    /// where no program is started for it.
     fn processes(&self) -> Result<Vec<String>, String> {
         let args: &[&str] = match self.platform {
             Platform::Mac => &["-axo", "comm"],
             Platform::Linux => &["-e", "-o", "comm="],
-            Platform::Windows => return Err(EDITOR_UNAVAILABLE.into()),
+            Platform::Windows => return Ok((self.running)()),
         };
         let mut ps = self.command(Program::Ps)?;
         ps.args(args);
@@ -323,10 +382,37 @@ fn runnable(file: &Path) -> bool {
         .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
 }
 
-/// Any file on Windows, which has no mode. #941 makes both of the switchboard's commands refuse there.
+/// Any file on Windows, which has no mode.
 #[cfg(windows)]
 fn runnable(file: &Path) -> bool {
     file.is_file()
+}
+
+/// Windows: the JetBrains program `exe` in `dir`'s folders, each `<name> <version>\bin`: the highest version's, by the
+/// numbers in its folder's name. Toolbox's folders have none.
+fn newest(dir: &Path, exe: &str) -> Option<PathBuf> {
+    let version = |name: &OsStr| -> Vec<u64> {
+        (name.to_string_lossy().split(|c: char| !c.is_ascii_digit()))
+            .filter_map(|number| number.parse().ok())
+            .collect()
+    };
+    (dir.read_dir().ok()?.flatten())
+        .map(|folder| (version(&folder.file_name()), folder.path()))
+        .map(|(version, folder)| (version, folder.join("bin").join(exe)))
+        .filter(|(_, file)| runnable(file))
+        .max()
+        .map(|(_, file)| file)
+}
+
+/// Windows: the program `exe` that the tool `cmd` in `dir` is for: in one of the three folders above it, as VS Code's
+/// (`bin`) and Cursor's (`resources\app\bin`) are, else the one it names in quotes, as JetBrains Toolbox's does.
+fn behind(dir: &Path, cmd: &str, exe: &str) -> Option<PathBuf> {
+    let script = std::fs::read(dir.join(cmd)).ok()?;
+    let above = (dir.ancestors().skip(1).take(3)).map(|folder| folder.join(exe));
+    let script = String::from_utf8_lossy(&script);
+    let named = (script.split('"').map(PathBuf::from))
+        .filter(|file| file.is_absolute() && file.file_name() == Some(OsStr::new(exe)));
+    above.chain(named).find(|file| runnable(file))
 }
 
 /// Session `session` asked for its terminal: [`Switchboard::jump`] with the terminal its hook last recorded.
@@ -428,6 +514,8 @@ struct Tool {
     scheme: Option<&'static str>,
     /// Its desktop file on Linux, by which an installed app is known.
     desktop: Option<&'static str>,
+    /// Its `.exe` in an app folder on Windows; none for a JetBrains IDE, whose folder has its version ([`newest`]).
+    windows: Option<&'static str>,
     args: Args,
 }
 
@@ -441,6 +529,7 @@ const fn jetbrains(app: &'static str, bundled: &'static str, named: &'static str
         process: &[],
         scheme: None,
         desktop: None,
+        windows: None,
         args: Args::JetBrains,
     }
 }
@@ -456,6 +545,8 @@ static TOOLS: [Tool; 17] = [
         process: &["zed", "zed-editor"],
         scheme: Some("zed"),
         desktop: Some("dev.zed.Zed.desktop"),
+        // Its command-line tool: `Zed.exe`, beside `bin`, may read a `%41` in a path as a letter.
+        windows: Some("Zed/bin/zed.exe"),
         args: Args::Zed,
     },
     Tool {
@@ -466,6 +557,7 @@ static TOOLS: [Tool; 17] = [
         process: &["cursor"],
         scheme: Some("cursor"),
         desktop: Some("cursor.desktop"),
+        windows: Some("cursor/Cursor.exe"),
         args: Args::Code,
     },
     Tool {
@@ -476,6 +568,7 @@ static TOOLS: [Tool; 17] = [
         process: &["code"],
         scheme: Some("vscode"),
         desktop: Some("code.desktop"),
+        windows: Some("Microsoft VS Code/Code.exe"),
         args: Args::Code,
     },
     jetbrains("IntelliJ IDEA", "Contents/MacOS/idea", "idea"),
@@ -496,6 +589,14 @@ static TOOLS: [Tool; 17] = [
 ];
 
 impl Tool {
+    /// Windows: its `.exe`'s file name.
+    fn exe(&self) -> String {
+        match self.windows {
+            Some(exe) => exe.rsplit('/').next().unwrap_or(exe).into(),
+            None => format!("{}64.exe", self.named),
+        }
+    }
+
     /// Whether `processes` has it running: on macOS an executable in its app bundle's `Contents/MacOS`, on Linux a
     /// process by its name (a JetBrains IDE's, its launcher's).
     fn running(&self, platform: Platform, processes: &[String]) -> bool {
@@ -505,12 +606,14 @@ impl Tool {
             self.process
         };
         let folder = format!("/{}.app/Contents/MacOS/", self.app);
+        let exe = self.exe();
         processes.iter().any(|line| match platform {
             Platform::Mac => line
                 .split_once(&folder)
                 .is_some_and(|(_, name)| !name.contains('/')),
             Platform::Linux => names.contains(&line.as_str()),
-            Platform::Windows => false,
+            // shortcut: by name, so of two installs of one editor the first found opens, when two versions run at once matters.
+            Platform::Windows => line.eq_ignore_ascii_case(&exe),
         })
     }
 
@@ -532,6 +635,13 @@ impl Tool {
     }
 }
 
+/// Windows: `file` as an editor takes it, `C:\…` or `\\server\…`, without the `\\?\` that `canonicalize` adds and VS Code
+/// refuses.
+fn plain(file: &Path) -> Result<PathBuf, String> {
+    let file = file.to_str().ok_or("That file's name can't be read")?;
+    Ok(paths::read(file, true).replace('/', "\\").into())
+}
+
 /// `path` as a URL's path: every byte but the unreserved ones and `/` percent-encoded.
 fn url_path(path: &Path) -> String {
     use std::fmt::Write as _;
@@ -549,14 +659,28 @@ fn url_path(path: &Path) -> String {
 }
 
 impl Switchboard {
-    /// Whether `tool`'s app is installed: its bundle in an app folder, on Linux its desktop file.
+    /// Whether `tool`'s app is installed: its bundle in an app folder, on Linux its desktop file, on Windows its URL scheme.
     fn installed(&self, tool: &Tool) -> bool {
         let file = match self.platform {
             Platform::Mac => Some(format!("{}.app", tool.app)),
             Platform::Linux => tool.desktop.map(String::from),
-            Platform::Windows => None,
+            Platform::Windows => return tool.scheme.is_some_and(self.registered),
         };
         file.is_some_and(|file| self.applications.iter().any(|dir| dir.join(&file).exists()))
+    }
+
+    /// `file` as an editor's URL has it after `file`; on Windows `/C:/…`, the drive's colon kept, and none for a network
+    /// path, which only an editor's own program opens.
+    fn url_file(&self, file: &Path) -> Option<String> {
+        if self.platform != Platform::Windows {
+            return Some(url_path(file));
+        }
+        let file = file.to_str().filter(|file| paths::drive(file))?;
+        let (drive, rest) = file.split_at(2);
+        Some(format!(
+            "/{drive}{}",
+            url_path(Path::new(&rest.replace('\\', "/")))
+        ))
     }
 
     /// Opens `file` at `line` in the editor `setting` names, or `auto`'s: the first that runs and whose tool runs, else
@@ -568,11 +692,11 @@ impl Switchboard {
         file: &Path,
         line: Option<u32>,
     ) -> Result<(), String> {
-        let opener = match self.platform {
-            Platform::Mac => Program::Open,
-            Platform::Linux => Program::XdgOpen,
-            Platform::Windows => return Err(EDITOR_UNAVAILABLE.into()),
+        let windows = match self.platform {
+            Platform::Windows => Some(plain(file)?),
+            Platform::Mac | Platform::Linux => None,
         };
+        let file = windows.as_deref().unwrap_or(file);
         let tools: Vec<&'static Tool> = (TOOLS.iter())
             .filter(|tool| setting == OpenFilesIn::Auto || tool.editor == setting)
             .collect();
@@ -590,9 +714,17 @@ impl Switchboard {
             return self.launch(Program::Editor(tool), &tool.args(file, line));
         }
         let scheme = (tools.iter()).find_map(|&tool| tool.scheme.filter(|_| self.installed(tool)));
-        if let Some(scheme) = scheme {
+        if let Some((scheme, file)) = scheme.zip(self.url_file(file)) {
             let line = line.map(|line| format!(":{line}")).unwrap_or_default();
-            let url = format!("{scheme}://file{}{line}", url_path(file));
+            let url = format!("{scheme}://file{file}{line}");
+            let opener = match self.platform {
+                Platform::Mac => Program::Open,
+                Platform::Linux => Program::XdgOpen,
+                Platform::Windows => {
+                    return (self.open_url)(&url)
+                        .map_err(|e| format!("Windows couldn't open the {scheme} URL: {e}"));
+                }
+            };
             return self.launch(opener, &[url]);
         }
         Err(match setting {
@@ -724,9 +856,6 @@ pub fn open_in_editor(
     path: &str,
     line: Option<u32>,
 ) -> Result<Opened, String> {
-    if app.switchboard.platform == Platform::Windows {
-        return Err(EDITOR_UNAVAILABLE.into());
-    }
     let project = paths::read(project, false);
     let saved = app
         .projects

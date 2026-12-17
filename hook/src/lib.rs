@@ -1901,9 +1901,18 @@ pub fn inspect(pid: u32) -> Option<(String, u32)> {
     Some((command, parent))
 }
 
-/// The parent of `pid` at the time of the Windows process snapshot.
+/// A process in a Windows process snapshot.
 #[cfg(windows)]
-pub fn windows_parent_pid(pid: u32) -> Option<u32> {
+pub struct WindowsProcess {
+    pub pid: u32,
+    pub parent: u32,
+    /// Its program's file name, such as `Code.exe`.
+    pub name: String,
+}
+
+/// Every process at the time of the Windows process snapshot; none when it can't be taken.
+#[cfg(windows)]
+pub fn windows_processes() -> Vec<WindowsProcess> {
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
     use windows_sys::Win32::{
         Foundation::INVALID_HANDLE_VALUE,
@@ -1916,7 +1925,7 @@ pub fn windows_parent_pid(pid: u32) -> Option<u32> {
     // SAFETY: a process snapshot ignores its pid argument and returns a new handle or INVALID_HANDLE_VALUE.
     let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
     if snapshot == INVALID_HANDLE_VALUE {
-        return None;
+        return Vec::new();
     }
     // SAFETY: the valid snapshot handle is ours to close.
     let snapshot = unsafe { OwnedHandle::from_raw_handle(snapshot) };
@@ -1924,16 +1933,28 @@ pub fn windows_parent_pid(pid: u32) -> Option<u32> {
         dwSize: size_of::<PROCESSENTRY32W>() as u32,
         ..Default::default()
     };
+    let mut processes = Vec::new();
     // SAFETY: the snapshot stays open and entry is writable with the required size.
     let mut found = unsafe { Process32FirstW(snapshot.as_raw_handle(), &mut entry) };
     while found != 0 {
-        if entry.th32ProcessID == pid {
-            return Some(entry.th32ParentProcessID);
-        }
+        let name = entry.szExeFile.split(|&unit| unit == 0).next();
+        processes.push(WindowsProcess {
+            pid: entry.th32ProcessID,
+            parent: entry.th32ParentProcessID,
+            name: String::from_utf16_lossy(name.unwrap_or_default()),
+        });
         // SAFETY: the same snapshot and entry remain valid for the next row.
         found = unsafe { Process32NextW(snapshot.as_raw_handle(), &mut entry) };
     }
-    None
+    processes
+}
+
+/// The parent of `pid` at the time of the Windows process snapshot.
+#[cfg(windows)]
+pub fn windows_parent_pid(pid: u32) -> Option<u32> {
+    (windows_processes().into_iter())
+        .find(|process| process.pid == pid)
+        .map(|process| process.parent)
 }
 
 /// The full Win32 image path and parent pid of a running process.
