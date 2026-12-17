@@ -106,6 +106,7 @@ function autoBriefsField(hooks: SwitchboardHooks): HTMLElement {
   link.target = "_blank";
   link.rel = "noopener noreferrer";
   link.textContent = "Privacy policy";
+  hint(link, "What plotkeeper sends, and how to turn each off; opens in a new tab");
   help.append(link);
   box.setAttribute("aria-describedby", help.id);
   const field = text("div", "", "writer-auto");
