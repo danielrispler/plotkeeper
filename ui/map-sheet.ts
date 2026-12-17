@@ -216,7 +216,7 @@ function appendLawDraft(card: HTMLElement, view: MapView, part: Part, focused: E
     lawDraft ??= partLawDraft(view.project, part.id);
     void lawDraft.refresh();
   }
-  const targets = view.state.from === "checkout"
+  const targets = view.state.from === "checkout" || view.state.from === "default-branch"
     ? new Set([`part:${part.id}`, ...view.doc.links.filter((link) => link.from === part.id).map((link) => `link:${link.id}`)])
     : new Set<string>();
   lawDraft.show(targets);

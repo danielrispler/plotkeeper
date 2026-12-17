@@ -209,6 +209,7 @@ export const fixtures = {
   mapPurposeWhole,
   mapSheetDrifted,
   mapSheetDraftLaws: (): Fixture => ({ ...mapSheetDraftLaws("estimate"), motion: "reduce" }),
+  mapSheetDraftLawsPartMuted: (): Fixture => ({ ...mapSheetDraftLaws("part-muted"), motion: "reduce" }),
   mapSheetDraftLawsMuted: (): Fixture => ({ ...mapSheetDraftLaws("muted"), motion: "reduce" }),
   mapSheetDraftLawsFlagged: (): Fixture => ({ ...mapSheetDraftLaws("drafts"), motion: "reduce" }),
   mapSheetLongName: (): Fixture => ({ ...mapSheetLongName(), motion: "reduce" }),
@@ -464,6 +465,7 @@ export const fixtures = {
   mapUpdateLawFlag,
   mapLawDraftUndecided: () => mapLawDraftPanel("undecided"),
   mapLawDraftFlagged: () => mapLawDraftPanel("flagged"),
+  mapLawDraftPr: () => mapLawDraftPanel("pr"),
   mapLawDraftKept: () => mapLawDraftPanel("kept"),
   mapUpdateRewritesNarrow: mapUpdateRewrites,
   // Light edits on a part's card and the pending edits bar (#1103).

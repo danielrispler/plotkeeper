@@ -318,12 +318,33 @@ fn edit_checks_only_the_replacement_sentence_and_decisions_survive_restart() {
     assert_eq!(b.view()["laws"], json!([law]));
 }
 
+fn assert_back_a_law_reads_kept_sentence(b: &Bench) {
+    // Back a law reads the default branch for every trust law.
+    b.commit_map();
+    let log = b.dir.path().join("events.jsonl");
+    let refusal_runner = Runner::new(Config {
+        runs_supported: false,
+        ..Config::beside(&log)
+    });
+    let back = studio_server::back_a_law::LawRuns::new(
+        refusal_runner,
+        studio_server::back_a_law::Config::beside(&log),
+    );
+    let studio_server::back_a_law::Started::Refused { prompt, .. } =
+        back.start(&b.main, "app-writes-once").unwrap()
+    else {
+        panic!("a run started")
+    };
+    assert!(prompt.contains("Writes once."));
+}
+
 #[test]
 fn keep_writes_to_the_checkout_or_opens_a_pr_on_the_default_branch() {
     for case in [
         "moved to default branch",
         "unchanged",
         "target gone",
+        "next fill after target gone",
         "symbolic link",
         "unreadable",
         "check fails",
@@ -339,7 +360,7 @@ fn keep_writes_to_the_checkout_or_opens_a_pr_on_the_default_branch() {
         let saved = b.dir.path().join("original.json");
         match case {
             "moved to default branch" => b.commit_map(),
-            "target gone" => {
+            "target gone" | "next fill after target gone" => {
                 b.drafts.start(&b.main, "db").unwrap();
                 b.wait(|view| view["fills"][1]["state"] == "ready");
                 let mut map: Value = serde_json::from_str(&before).unwrap();
@@ -376,24 +397,8 @@ fn keep_writes_to_the_checkout_or_opens_a_pr_on_the_default_branch() {
             assert_eq!(map["laws"].as_array().unwrap().len(), 1);
             assert_eq!(b.view()["laws"].as_array().unwrap().len(), 1);
             assert_eq!(b.view()["laws"][0]["id"], "app-reads-twice");
-            // Back a law reads the default branch for every trust law.
-            b.commit_map();
-            let log = b.dir.path().join("events.jsonl");
-            let refusal_runner = Runner::new(Config {
-                runs_supported: false,
-                ..Config::beside(&log)
-            });
-            let back = studio_server::back_a_law::LawRuns::new(
-                refusal_runner,
-                studio_server::back_a_law::Config::beside(&log),
-            );
-            let studio_server::back_a_law::Started::Refused { prompt, .. } =
-                back.start(&b.main, "app-writes-once").unwrap()
-            else {
-                panic!("a run started")
-            };
-            assert!(prompt.contains("Writes once."));
-        } else if case == "target gone" {
+            assert_back_a_law_reads_kept_sentence(&b);
+        } else if matches!(case, "target gone" | "next fill after target gone") {
             result.unwrap();
             assert_eq!(b.view()["gone"], 2);
             assert_eq!(b.view()["laws"], json!([]));
@@ -401,6 +406,18 @@ fn keep_writes_to_the_checkout_or_opens_a_pr_on_the_default_branch() {
             assert_eq!(map["parts"][0]["id"], "renamed");
             assert_eq!(map["laws"][0]["on"], "db");
             assert_eq!(map["laws"].as_array().unwrap().len(), 1);
+            if case == "next fill after target gone" {
+                fs::write(b.dir.path().join("hold-writer"), "").unwrap();
+                b.drafts.start(&b.main, "db").unwrap();
+                let next = b.view();
+                fs::remove_file(b.dir.path().join("hold-writer")).unwrap();
+                b.wait(|v| v["fills"][1]["state"] != "running");
+                assert_eq!(
+                    (&next["dropped"], &next["gone"]),
+                    (&json!(0), &json!(0)),
+                    "fresh fill counters"
+                );
+            }
         } else {
             assert!(result.is_err(), "{case}");
             assert_eq!(seen, after);
@@ -475,8 +492,26 @@ fn pickup_settles_a_writer_whose_end_the_draft_missed() {
     ]);
     fs::write(file, draft.to_string()).unwrap();
     b.commit_map();
+    fake(
+        b.dir.path(),
+        "gh",
+        &Behaviour {
+            stdout: "https://github.com/someone/app/pull/7".into(),
+            wait: Duration::from_secs(2),
+            ..Default::default()
+        },
+    );
     b.drafts.pick_up();
-    let view = b.view();
+    let reconciled = b.view();
+    assert_eq!(
+        reconciled["fills"][1]["state"], "failed",
+        "missing run reconciled before serving"
+    );
+    assert!(
+        reconciled["fills"][0]["number"].is_null(),
+        "pickup waited for slow gh"
+    );
+    let view = b.wait(|v| v["fills"][0]["number"] == 7);
     assert_eq!(
         view["fills"][0]["number"], 7,
         "lost last writer should release its sibling’s laws"

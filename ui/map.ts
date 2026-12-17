@@ -1841,7 +1841,7 @@ function draw() {
   const shown = loaded?.status === "loaded" && !past && diff?.source ? diff : null;
   const doc = loaded?.status === "loaded" && loaded.source !== null ? parseMap(past?.source ?? shown?.source ?? loaded.source) : null;
   const laws = element("map-law-draft");
-  if (loaded?.from === "checkout" && doc?.ok && !past && !shown && !timeline) {
+  if ((loaded?.from === "checkout" || loaded?.from === "default-branch") && doc?.ok && !past && !shown && !timeline) {
     if (lawDraftPanel?.project !== loaded.project) lawDraftPanel = mapLawDraft(laws, loaded.project, doc);
     lawDraftPanel.show(doc);
   } else if (lawDraftPanel) {
