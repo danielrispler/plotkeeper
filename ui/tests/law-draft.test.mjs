@@ -65,7 +65,7 @@ openMap("/p");
 await settle();
 
 async function showCore(laws = /** @type {import("../../dist/types.js").DraftedLaw[]} */ ([])) {
-  Object.assign(draft, { muted: null, fills: [], laws });
+  Object.assign(draft, { muted: null, fills: [], laws, dropped: 0, gone: 0 });
   openPart("core");
   await landed();
 }
@@ -150,4 +150,66 @@ test("refused start and decisions report at the pressed control and each request
     assert.ok(button(label)?.parentNode?.parentNode?.textContent.includes(why), `${label} shows its refusal`);
   }
   assert.equal(sheet.querySelector("textarea")?.value, "My revised sentence.");
+});
+
+const panel = get("map-law-draft");
+
+test("the Law draft groups proposals by part and puts link laws under the source part", async () => {
+  await showCore([ownLaw, linkLaw]);
+  const groups = panel.querySelectorAll(".law-draft-part");
+  assert.deepEqual(groups.map((group) => [
+    group.querySelector("h3")?.textContent,
+    group.querySelectorAll(".drafted-law-sentence").map((law) => law.textContent),
+  ]), [["core", [ownLaw.sentence, linkLaw.sentence]]]);
+});
+
+test("the Law draft comes, fills and goes while a sheet edit keeps its words and focus", async () => {
+  await showCore();
+  draft.fills = [{ id: "batch", part: "core", state: "running" }];
+  await landed();
+  assert.equal(panel.hidden, false, "the panel appears while a group is running");
+  assert.match(panel.textContent, /0 of 1 fill group finished/);
+
+  draft.laws = [ownLaw];
+  await landed();
+  button("Edit").listeners.click();
+  const sheetField = sheet.querySelector("textarea");
+  sheetField.value = "Core keeps records in order.";
+
+  draft.fills = [
+    { id: "batch", part: "writer", state: "ready" },
+    { id: "failure", part: "core", state: "failed", why: "Writer stopped" },
+    { id: "failure", part: "hook", state: "failed", why: "Writer stopped" },
+  ];
+  draft.laws = [ownLaw, linkLaw];
+  draft.gone = 2;
+  draft.dropped = 5;
+  state = { ...state, note: "Draft has filled" };
+  await landed();
+  assert.match(panel.textContent, /2 of 2 fill groups finished/);
+  assert.equal(panel.textContent.split("Writer stopped").length, 2);
+  assert.match(panel.textContent, /core, hook.*Writer stopped/);
+  assert.match(panel.textContent, /2 laws dropped because their targets are gone/);
+  assert.equal(page.activeElement, sheetField);
+  assert.equal(sheetField.value, "Core keeps records in order.");
+
+  panel.querySelectorAll("button").find((b) => b.textContent === "Edit").listeners.click();
+  const panelField = panel.querySelector("textarea");
+  panelField.value = "Core stores the records in order.";
+  draft.laws = [ownLaw];
+  state = { ...state, note: "Link law kept" };
+  await landed();
+  assert.equal(page.activeElement, panelField);
+  assert.equal(panelField.value, "Core stores the records in order.");
+  assert.equal(sheet.querySelector("textarea"), sheetField);
+  assert.equal(sheetField.value, "Core keeps records in order.");
+  assert.equal(sheet.querySelectorAll(".drafted-law").length, 1);
+
+  panel.querySelectorAll("button").find((b) => b.textContent === "Keep all").listeners.click();
+  assert.deepEqual(calls.at(-1), ["law_draft_keep_all", { project: "/p" }]);
+  draft.laws = [];
+  await landed();
+  assert.equal(panel.hidden, true);
+  assert.equal(sheet.querySelectorAll(".drafted-law").length, 0);
+  assert.match(sheet.textContent, /Writer stopped/);
 });

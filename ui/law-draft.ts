@@ -1,8 +1,9 @@
-import { availability, held, hint, invoke, isUnavailable, keyed, messageOf, newest, patch, pressable, text } from "./dom.js";
+import { availability, failure, held, hint, invoke, isUnavailable, keyed, messageOf, newest, patch, pressable, text } from "./dom.js";
+import { counted, type MapDoc } from "./map-model.js";
 import { estimateLine } from "./run-cost.js";
 import type { DraftedLaw, LawDraft, LawFill } from "./types.js";
 
-function liveNote(tag: "p" | "span", className: string) {
+function liveNote(tag: "p" | "span" | "div", className: string) {
   const note = text(tag, "", className);
   note.setAttribute("role", "status");
   return note;
@@ -26,7 +27,7 @@ function fillStatus(fill: LawFill | undefined, busy: boolean, reason: string | n
 }
 
 function updateRows(
-  list: HTMLElement, rows: Map<string, ReturnType<typeof draftedLawRow>>, laws: DraftedLaw[],
+  rows: Map<string, ReturnType<typeof draftedLawRow>>, laws: DraftedLaw[],
   project: string, refresh: () => Promise<void>,
 ) {
   const next = laws.map((law) => {
@@ -36,7 +37,7 @@ function updateRows(
   });
   rows.clear();
   for (const [id, row] of next) rows.set(id, row);
-  patch(list, [...rows.values()].map((row) => held(row.node)));
+  return rows.values();
 }
 
 export function partLawDraft(project: string, part: string) {
@@ -75,7 +76,7 @@ export function partLawDraft(project: string, part: string) {
     const cost = estimateLine(draft?.estimate, "", "span");
     estimate.replaceChildren(...(cost ? [cost] : []));
     patch(status, fillStatus(fill, busy, readError || draft?.muted));
-    updateRows(laws, rows, (draft?.laws ?? []).filter((law) => targets.has(law.target)), project, refresh);
+    patch(laws, Array.from(updateRows(rows, (draft?.laws ?? []).filter((law) => targets.has(law.target)), project, refresh), (row) => held(row.node)));
   }
 
   async function refresh() {
@@ -99,6 +100,125 @@ export function partLawDraft(project: string, part: string) {
   };
 }
 
+type LoadedDoc = Extract<MapDoc, { ok: true }>;
+
+function paintFill(draft: LawDraft, names: Map<string, string>, progress: HTMLProgressElement, count: HTMLElement, status: HTMLElement) {
+  const fills = new Map<string, [LawFill, ...LawFill[]]>();
+  for (const fill of draft.fills) {
+    const group = fills.get(fill.id);
+    if (group) group.push(fill);
+    else fills.set(fill.id, [fill]);
+  }
+  const finished = [...fills.values()].filter(([fill]) => fill.state !== "running").length;
+  progress.hidden = count.hidden = fills.size === 0;
+  progress.max = fills.size || 1;
+  progress.value = finished;
+  const progressWords = `${finished} of ${counted(fills.size, "fill group", "fill groups")} finished`;
+  if (count.textContent !== progressWords) count.textContent = progressWords;
+  const notes = [...fills.values()].flatMap((group) => {
+    const [fill] = group;
+    if (fill.state !== "failed") return [];
+    const parts = group.map(({ part }) => names.get(part) ?? part).join(", ");
+    return [keyed(text("p", `${parts} — ${fill.why}`, "map-update-line"), fill.id)];
+  });
+  if (draft.gone) {
+    const target = draft.gone === 1 ? "its target is gone" : "their targets are gone";
+    notes.push(text("p", `${counted(draft.gone, "law", "laws")} dropped because ${target}.`, "map-update-line"));
+  }
+  patch(status, notes);
+  return finished < fills.size;
+}
+
+function lawDraftGroups(doc: LoadedDoc, laws: DraftedLaw[], rows: Map<string, ReturnType<typeof draftedLawRow>>, names: Map<string, string>) {
+  const owners = new Map(doc.parts.map((part) => [`part:${part.id}`, part.id]));
+  for (const link of doc.links) if (names.has(link.from)) owners.set(`link:${link.id}`, link.from);
+  const byPart = new Map<string | undefined, DraftedLaw[]>();
+  for (const law of laws) {
+    const owner = owners.get(law.target);
+    const group = byPart.get(owner) ?? [];
+    group.push(law);
+    byPart.set(owner, group);
+  }
+  const group = (id: string, name: string, laws: DraftedLaw[]) => {
+    const node = keyed(text("li", "", "law-draft-part map-update-rewrite"), id);
+    const list = text("ul", "", "drafted-laws");
+    for (const law of laws) {
+      const row = rows.get(law.id);
+      if (row) list.append(held(row.node));
+    }
+    node.append(text("h3", name, "map-update-name"), list);
+    return node;
+  };
+  const parts = doc.parts.flatMap((part) => {
+    const laws = byPart.get(part.id);
+    return laws ? [group(`part:${part.id}`, part.name, laws)] : [];
+  });
+  const gone = byPart.get(undefined);
+  if (gone) parts.push(group("gone", "Targets no longer on the map", gone));
+  return parts;
+}
+
+export function mapLawDraft(panel: HTMLElement, project: string, doc: LoadedDoc) {
+  const title = text("h2", "Law draft", "map-update-title");
+  title.id = "map-law-draft-title";
+  const progress = text("progress", "", "law-draft-progress");
+  progress.setAttribute("aria-label", "Law draft fill groups finished");
+  const count = text("p", "", "map-update-line law-draft-count");
+  const status = liveNote("div", "law-draft-status");
+  const groups = text("ul", "", "map-update-list law-draft-parts");
+  let keeping = false;
+  const keep = decision("Keep all", "Add all remaining proposals to the map on trust", (note) => {
+    if (isUnavailable(keep.button)) return;
+    keeping = true;
+    note.replaceChildren();
+    draw();
+    void invoke("law_draft_keep_all", { project }).then(refresh, (error) => {
+      note.textContent = messageOf(error);
+    }).finally(() => {
+      keeping = false;
+      if (panel.contains(groups)) draw();
+    });
+  });
+  const rows = new Map<string, ReturnType<typeof draftedLawRow>>();
+  const latest = newest();
+  let draft: LawDraft | null = null;
+
+  function draw() {
+    const laws = draft?.laws ?? [];
+    const focused = document.activeElement;
+    const focusInside = !!focused && panel.contains(focused);
+    const names = new Map(doc.parts.map((part) => [part.id, part.name]));
+    const running = draft && paintFill(draft, names, progress, count, status);
+    panel.hidden = laws.length === 0 && !running;
+    keep.node.hidden = laws.length === 0;
+    keep.button.textContent = keeping ? "Keeping laws…" : "Keep all";
+    availability(keep.button, "Add all remaining proposals to the map on trust", keeping ? "Keeping the remaining laws" : null);
+    updateRows(rows, laws, project, refresh);
+    patch(groups, lawDraftGroups(doc, laws, rows, names));
+    if (focusInside && (panel.hidden || !panel.contains(focused) || keep.node.hidden && keep.node.contains(focused))) {
+      const next = (!panel.hidden && groups.querySelector<HTMLElement>("button")) || document.getElementById("fit-map-button");
+      next?.focus();
+    }
+  }
+
+  async function refresh() {
+    const answer = await latest(invoke("law_draft", { project })).catch(failure("law_draft"));
+    if (!answer || !panel.contains(groups)) return;
+    draft = answer;
+    draw();
+  }
+
+  panel.replaceChildren(title, progress, count, status, groups, keep.node);
+  void refresh();
+  return {
+    project, refresh,
+    show(next: typeof doc) {
+      doc = next;
+      draw();
+    },
+  };
+}
+
 function lawEvidence(law: DraftedLaw): HTMLElement[] {
   const files = text("ul", "", "drafted-law-files");
   files.setAttribute("aria-label", "Cited files");
@@ -117,7 +237,7 @@ function decision(label: string, words: string, run: (note: HTMLElement) => void
   const note = liveNote("span", "law-draft-refusal");
   const button = pressable(text("button", label, "quiet"), null, () => run(note));
   node.append(hint(button, words), note);
-  return { node, note };
+  return { node, note, button };
 }
 
 let sentenceFields = 0;

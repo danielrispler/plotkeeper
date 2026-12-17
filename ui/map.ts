@@ -36,6 +36,7 @@ import { type DraftField, type DraftPlace, drawDraft, openingWords, replaceAsked
 import { askGit, checkoutWords, drawCommit } from "./map-finish.js";
 import { drawEdits } from "./map-edits.js";
 import { drawNewFiles } from "./map-place.js";
+import { mapLawDraft } from "./law-draft.js";
 import { drawUpdate, updateLanded } from "./map-update.js";
 import { drawScan, type PlacedRow, placedRows, replayScan } from "./map-scan.js";
 import { recheckSeen } from "./seen.js";
@@ -1827,6 +1828,8 @@ const flightFrames = (from: Box, to: Box): Keyframe[] => [
   { translate: "0px 0px", scale: "1 1", opacity: 1, transformOrigin: "0 0" },
 ];
 
+let lawDraftPanel: ReturnType<typeof mapLawDraft> | null = null;
+
 function draw() {
   waitingForCanvas?.disconnect();
   waitingForCanvas = null;
@@ -1837,6 +1840,15 @@ function draw() {
   // A Map diff draws its own copy of today's map, with the PR's added and removed items in it; a past commit draws without it.
   const shown = loaded?.status === "loaded" && !past && diff?.source ? diff : null;
   const doc = loaded?.status === "loaded" && loaded.source !== null ? parseMap(past?.source ?? shown?.source ?? loaded.source) : null;
+  const laws = element("map-law-draft");
+  if (loaded?.from === "checkout" && doc?.ok && !past && !shown && !timeline) {
+    if (lawDraftPanel?.project !== loaded.project) lawDraftPanel = mapLawDraft(laws, loaded.project, doc);
+    lawDraftPanel.show(doc);
+  } else if (lawDraftPanel) {
+    lawDraftPanel = null;
+    laws.hidden = true;
+    laws.replaceChildren();
+  }
   if (loaded && doc?.ok) return drawMap(body, loaded, doc, past, shown);
   view = null;
   arrangementControls();
@@ -1882,6 +1894,7 @@ export function startMap(given: MapDeps) {
     if (!mapShown() || landed !== project) return;
     load(landed, false).catch(failure("map"));
     updateLanded(landed);
+    if (lawDraftPanel?.project === landed) void lawDraftPanel.refresh();
     landedHooks.forEach((hook) => hook(landed));
     // A group of the Map draft landed, or a run of it ended (#763): it is read again.
     if (scanned?.project === landed && scanned.draft !== "asking") settleDraft(scanned, "map_draft", invoke("map_draft", { project: landed }));

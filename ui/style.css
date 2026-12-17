@@ -2202,6 +2202,11 @@ body.timeline-on .map-legend { display: none; }
 .map-update-before { text-decoration: line-through; color: var(--faint); }
 .map-update-after { color: var(--fg); }
 .map-update-why { margin: 0; }
+.map-law-draft > .law-draft-progress { inline-size: 100%; }
+.law-draft-parts { max-block-size: 40dvh; overflow-y: auto; }
+.law-draft-parts:empty, .map-law-draft > .law-draft-status:empty { display: none; }
+.law-draft-count { font-variant-numeric: tabular-nums; }
+.law-draft-part > h3 { margin: 0; overflow-wrap: anywhere; text-wrap: balance; }
 .sheet-drifted, .map-drift-flags { margin: 0; font-size: var(--size-small); color: var(--muted); text-wrap: pretty; overflow-wrap: anywhere; }
 .map-drift-flags { padding: 0; list-style: none; display: grid; gap: var(--sp-1); }
 

@@ -1,6 +1,6 @@
 // The Map view: its states, fog and marks, the camera, broken laws, the scrubbed history, the base and its projects.
 
-import type { Ci, MapDraft, MapDraftState, MapReviewItem, MapRewrite, MapScan, MapState, RuledOutNote, Session } from "../../ui/types.ts";
+import type { Ci, LawDraft, MapDraft, MapDraftState, MapReviewItem, MapRewrite, MapScan, MapState, RuledOutNote, Session } from "../../ui/types.ts";
 import { base, type Fixture } from "./base.ts";
 import { planWaiting } from "./rail-fixtures.ts";
 import { at, briefOf, busyPlace, busySessions, confirmFirst, mapBrief, mapFile, mapOpened, mapScanOf, mapState, openBrief, pairFile, panelChecks, session, step, storySteps, subagent, withSaved } from "./fixtures-shared.ts";
@@ -4067,5 +4067,42 @@ export const mapSheetDraftLaws = (mode: "estimate" | "muted" | "drafts"): Fixtur
     map_state: mapState({ from: mode === "drafts" ? "checkout" : "default-branch" }),
     law_draft: { ...base.law_draft, muted, laws, estimate: { text: "about 1–3% of the 5-hour window", measured: null } },
     storage: { "map-sheet-folds": JSON.stringify(["laws"]) },
+  });
+};
+
+/** The checkout Law draft before decisions, with review flags, and with a kept row removed. */
+export const mapLawDraftPanel = (mode: "undecided" | "flagged" | "kept"): Fixture => {
+  const first = { id: "shell-reads", target: "part:shell", sentence: "The Shell reads new log entries in order.", files: ["src-tauri/log.rs"], flag: null, why: null };
+  const link = { id: "shell-core-orders", target: "link:shell-core", sentence: "The Shell sends the Core every log entry.", files: ["src-tauri/run.rs"],
+    flag: mode === "undecided" ? null : "overreach", why: mode === "undecided" ? null : "The Shell skips malformed entries." };
+  const draft: LawDraft = { ...base.law_draft, laws: [first, link], fills: [
+    { id: "ready", part: "shell", state: "ready" },
+    { id: "failed", part: "core", state: "failed", why: "The writer did not answer." },
+    { id: "failed", part: "hook", state: "failed", why: "The writer did not answer." },
+  ], dropped: 3, gone: 1 };
+  return mapOpened(`
+    const panel = document.getElementById("map-law-draft");
+    if (!panel.checkVisibility() || panel.querySelector("h2")?.textContent !== "Law draft") return log("snap:fail the Law draft panel is missing");
+    const groups = [...panel.querySelectorAll(".law-draft-part h3")].map((heading) => heading.textContent);
+    if (groups.join() !== "Shell") log("snap:fail the proposals are not both under Shell");
+    const rows = () => [...panel.querySelectorAll(".drafted-law")];
+    if (rows().length !== 2 || rows().some((row) => [...row.querySelectorAll("button")].map((button) => button.textContent).join() !== "Keep,Edit,Drop")) log("snap:fail the proposal rows or decisions are missing");
+    if (!Array.from(panel.querySelectorAll("button")).some((button) => button.textContent === "Keep all" && button.checkVisibility())) log("snap:fail Keep all is missing");
+    if (!panel.textContent.includes("2 of 2 fill groups finished") || !panel.textContent.includes("Core, Hook") ||
+        panel.textContent.split("The writer did not answer.").length !== 2 || !panel.textContent.includes("1 law dropped because its target is gone.")) log("snap:fail the fill status is wrong");
+    const flag = panel.querySelector(".drafted-law-flag");
+    if (${link.flag !== null} ? !flag?.textContent.includes("The Shell skips malformed entries.") : !!flag) log("snap:fail the reviewer flag is wrong");
+    ${mode === "kept" ? `
+    ${commitHarness}
+    answer("law_draft_keep", null);
+    answer("law_draft", ${JSON.stringify({ ...draft, laws: [link] })});
+    rows()[0].querySelector("button").click();
+    await wait(300);
+    if (JSON.stringify(sentOf("law_draft_keep")) !== JSON.stringify([{ project: "/w/plotkeeper", law: "shell-reads" }])) log("snap:fail Keep did not send the selected law");
+    if (!panel.checkVisibility() || rows().length !== 1 || !rows()[0].textContent.includes(${JSON.stringify(link.sentence)})) log("snap:fail the kept row stayed or the undecided row disappeared");` : ""}
+    log("Law draft ok");`, {
+    map_state: mapState({ from: "checkout" }),
+    law_draft: draft,
+    motion: "reduce",
   });
 };
