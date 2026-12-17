@@ -47,13 +47,14 @@ Reply with this JSON only, nothing before or after it:
 
 ## The runs
 
-All 30 runs ended `success` on the model asked for (each result's `subtype` and `modelUsage`). Verdicts are Codex's, accepted by Daniel. The limits scale with the set: at most 1 false in 10 and 1 filler in 5.
+All 35 runs ended `success` on the model asked for (each result's `subtype` and `modelUsage`). Verdicts are Codex's, accepted by Daniel. The limits scale with the set: at most 1 false in 10 and 1 filler in 5.
 
 | Model | Laws | True | False | Filler | Limits (false, filler) | Passes |
 |---|---|---|---|---|---|---|
 | Haiku 5.5 | 44 | 32 | 12 | 0 | 4, 8 | no |
 | Sonnet 5.5 | 29 | 19 | 10 | 0 | 2, 5 | no |
 | Sonnet 5.5, `--effort high` | 66 | 53 | 13 | 0 | 6, 13 | no |
+| Haiku 5.5, `--effort high` | 79 | 66 | 13 | 0 | 7, 15 | no |
 | Haiku 5.5, `--effort xhigh` | 78 | 71 | 7 | 0 | 7, 15 | **yes**, at the limit |
 | Opus 5.5 | 84 | 81 | 3 | 0 | 8, 16 | **yes** |
 | Opus 5.5, `--effort low` | 86 | 83 | 3 | 0 | 8, 17 | yes |
@@ -62,8 +63,8 @@ Gemini's cross-check agreed on Haiku (32, 12, 0) and moved Sonnet to 21 true, 7 
 
 Writers (parts in the group, cost, wall time):
 
-| Group | Parts | Haiku | Haiku xhigh | Sonnet | Sonnet high | Opus | Opus low |
-|---|---|---|---|---|---|---|---|
+| Group | Parts | Haiku | Haiku high | Haiku xhigh | Sonnet | Sonnet high | Opus | Opus low |
+|---|---|---|---|---|---|---|---|---|
 | chery chat | 4 | $0.022, 78 s | $0.197, 262 s | $0.144, 20 s | $0.467, 69 s | $1.074, 59 s | $1.043, 53 s |
 | chery graph | 5 | $0.018, 64 s | $0.279, 315 s | $0.203, 20 s | $0.334, 53 s | $1.367, 69 s | $1.283, 62 s |
 | chery plan | 2 | $0.023, 91 s | $0.111, 152 s | $0.136, 14 s | $0.329, 36 s | $0.914, 41 s | $1.051, 46 s |
