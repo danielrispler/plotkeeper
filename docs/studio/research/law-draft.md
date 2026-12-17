@@ -71,7 +71,7 @@ Writers (parts in the group, cost, wall time):
 
 ## Picked model
 
-**`claude-opus-5-5`**: the only model of the three under both limits, so the cheapest that passes. Haiku, Sonnet and Sonnet at high effort fail on false laws by a wide margin (12 against 4, 10 against 2, 13 against 6), by Codex's count; Gemini's agrees for the first two. High effort lifted Sonnet from 29 to 66 laws but not its false share (20%). Typical misses were a cited file owned by another part, a sentence the code contradicts, and an "always" or "only" the cited files do not show.
+**`claude-opus-5-5`**: the only model of the three under both limits, so the cheapest that passes. Haiku, Sonnet and Sonnet at high effort fail on false laws by a wide margin (12 against 4, 10 against 2, 13 against 6), by Codex's count; Gemini's agrees for the first two. High effort lifted Sonnet from 29 to 66 laws and cut its false share from 34% to 20%, still far above Opus's 4%. Typical misses were a cited file owned by another part, a sentence the code contradicts, and an "always" or "only" the cited files do not show.
 
 ## Cost and time per part
 
