@@ -12,12 +12,23 @@ use studio_workbench::run::{Probe, probe};
 /// Checks both copies in `bin` on Windows and returns what to say of those Windows refuses to start. `out` gets a line for
 /// each refusal, slow copy and other exit, and with `started_too`, which install gives, for each copy that started.
 pub fn check(bin: &Path, windows: bool, started_too: bool, out: &mut dyn Write) -> Option<String> {
+    // A unit test's fake copy can take over a second to start on a slow runner (#1196); `server/src/bin/plotkeeper.rs`
+    // tests the real limit.
+    let limit = Duration::from_secs(if cfg!(test) { 30 } else { 1 });
+    check_within(limit, bin, windows, started_too, out)
+}
+
+/// [`check`], with `limit`, in whole seconds, as the time each copy has to answer.
+pub fn check_within(
+    limit: Duration,
+    bin: &Path,
+    windows: bool,
+    started_too: bool,
+    out: &mut dyn Write,
+) -> Option<String> {
     if !windows {
         return None;
     }
-    // A unit test's fake copy can take over a second to start on a slow runner (#1196); `server/tests/hook_check.rs` and
-    // `server/src/bin/plotkeeper.rs` test the real limit.
-    let limit = Duration::from_secs(if cfg!(test) { 30 } else { 1 });
     thread::scope(|scope| {
         let copies = studio_hook::HOOK_BINARIES.map(|name| {
             scope.spawn(move || {
@@ -38,7 +49,11 @@ pub fn check(bin: &Path, windows: bool, started_too: bool, out: &mut dyn Write) 
                     format!("{file} started")
                 }
                 Probe::Exited(status) => format!("{file} exited with {status}"),
-                Probe::TimedOut => format!("{file} did not answer within 1 second"),
+                Probe::TimedOut => {
+                    let seconds = limit.as_secs();
+                    let s = if seconds == 1 { "" } else { "s" };
+                    format!("{file} did not answer within {seconds} second{s}")
+                }
                 Probe::WaitFailed(e) => format!("could not read the exit status of {file}: {e}"),
                 Probe::Refused(e) => {
                     let line = refusal(&path, &e);

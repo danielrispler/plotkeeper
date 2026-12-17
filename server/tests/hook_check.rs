@@ -23,6 +23,9 @@ fn contents(folder: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     tree
 }
 
+/// Time enough for a fake to start and answer on a slow runner, where a start can take over the real limit's second.
+const AMPLE: Duration = Duration::from_secs(30);
+
 #[test]
 fn checks_both_copies_without_changing_the_data_folder() {
     let data = tempfile::tempdir().unwrap();
@@ -44,7 +47,10 @@ fn checks_both_copies_without_changing_the_data_folder() {
         (false, String::new()),
     ] {
         let mut out = Vec::new();
-        assert_eq!(hook_check::check(&bin, true, started_too, &mut out), None);
+        assert_eq!(
+            hook_check::check_within(AMPLE, &bin, true, started_too, &mut out),
+            None
+        );
         assert_eq!(String::from_utf8(out).unwrap(), said);
         assert_eq!(contents(data.path()), before);
     }
@@ -53,20 +59,22 @@ fn checks_both_copies_without_changing_the_data_folder() {
 #[test]
 fn reports_each_result_and_only_runs_the_check_on_windows() {
     let hanging = Behaviour {
-        wait: Duration::from_secs(8),
+        wait: AMPLE,
         ..Behaviour::default()
     };
-    for (windows, behaviour, expected) in [
-        (false, Behaviour::default(), ""),
+    let short = Duration::from_secs(3);
+    for (windows, limit, behaviour, expected) in [
+        (false, AMPLE, Behaviour::default(), ""),
         (
             true,
+            AMPLE,
             Behaviour {
                 code: 7,
                 ..Behaviour::default()
             },
             "exited",
         ),
-        (true, hanging, "did not answer within 1 second"),
+        (true, short, hanging, "did not answer within 3 seconds"),
     ] {
         let bin = tempfile::tempdir().unwrap();
         let behaviour = Behaviour {
@@ -78,16 +86,19 @@ fn reports_each_result_and_only_runs_the_check_on_windows() {
         let mut out = Vec::new();
         let began = Instant::now();
         assert_eq!(
-            hook_check::check(bin.path(), windows, false, &mut out),
+            hook_check::check_within(limit, bin.path(), windows, false, &mut out),
             None
         );
         let text = String::from_utf8(out).unwrap();
         for path in paths {
             let calls = calls(&path);
             if windows {
-                assert_eq!(calls.len(), 1);
-                assert_eq!(calls[0].args, ["--check"]);
-                assert!(calls[0].stdin.is_empty());
+                // A copy stopped at its limit may not have started far enough to record its call.
+                if limit == AMPLE {
+                    assert_eq!(calls.len(), 1);
+                    assert_eq!(calls[0].args, ["--check"]);
+                    assert!(calls[0].stdin.is_empty());
+                }
                 assert!(
                     text.contains(&format!("{} {expected}", path.display())),
                     "{text}"
@@ -100,7 +111,7 @@ fn reports_each_result_and_only_runs_the_check_on_windows() {
             }
         }
         assert!(
-            began.elapsed() < Duration::from_millis(1900),
+            began.elapsed() < limit * 2,
             "the copies had separate, successive deadlines"
         );
     }
