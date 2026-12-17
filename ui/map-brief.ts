@@ -316,13 +316,15 @@ function openDraft(project: string, draft: CatchUpDraft) {
   const { part, fog } = draft.catch_up;
   const id = catchUpId(project, part, fog);
   const kept = streams.get(id);
-  if (kept?.started === draft.started) growStream(kept, draft);
-  else {
+  if (kept?.started !== draft.started) {
     forgetStream(project, id);
     streams.set(id, streamOf(draft));
-  }
+  } else if (kept.state !== "complete") growStream(kept, draft);
   if (!briefOpen()) hideWriting();
   playCatchUp(project, draft.catch_up);
+  // The write may have ended while the answer to the press was on its way.
+  const end = ends.get(id);
+  if (end) endStream(end);
 }
 // The writes that run, heard once the first catch-up opens: a story being read grows and ends with its own write, named by when it
 // started, and one waited for opens.
@@ -347,24 +349,30 @@ function hearDrafts() {
       openDraft(project, draft);
     }
   });
-  listen<CatchUpEnded>("catch-up-ended", ({ project, part, fog, started, stored }) => {
-    const id = catchUpId(project, part, fog);
-    const stream = streams.get(id);
-    if (stream?.started !== started || stream.state === "complete") return;
-    if (!stored) return stopStream(stream);
-    finishStream(stream, stored);
-    const [now, view, playing] = [player.current(), currentMap(), playingBrief()];
-    if (now?.pr !== id || !view || !playing) return;
-    const said = endWords(stream, now.step);
-    playing.brief.brief = withSteps(stored.brief, stream);
-    show(view, true);
-    streamTick(said);
+  listen<CatchUpEnded>("catch-up-ended", (end) => {
+    ends.set(catchUpId(end.project, end.part, end.fog), end);
+    endStream(end);
   });
   // An end sent while the connection was down is never heard. The write's next draft goes on with the story; "Try again" opens the stored one.
   watchConnection((state) => {
     if (state !== "reopened") return;
     for (const stream of streams.values()) if (stream.state === "writing") stopStream(stream);
   });
+}
+/** How the last write of each fog list ended. */
+const ends = new Map<number, CatchUpEnded>();
+function endStream({ project, part, fog, started, stored }: CatchUpEnded) {
+  const id = catchUpId(project, part, fog);
+  const stream = streams.get(id);
+  if (stream?.started !== started || stream.state === "complete") return;
+  if (!stored) return stopStream(stream);
+  finishStream(stream, stored);
+  const [now, view, playing] = [player.current(), currentMap(), playingBrief()];
+  if (now?.pr !== id || !view || !playing) return;
+  const said = endWords(stream, now.step);
+  playing.brief.brief = withSteps(stored.brief, stream);
+  show(view, true);
+  streamTick(said);
 }
 function stopStream(stream: Stream) {
   stream.state = "stopped";

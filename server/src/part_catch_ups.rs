@@ -605,19 +605,12 @@ pub fn part_catch_up(
         store,
         move || events.emit("map-landed", serde_json::json!(landed)),
     )?;
-    match &opened {
-        // Opening it is an entered activity on the part: its staleness band clears (#392).
-        Opened::CatchUp(_) => {
-            crate::staleness::record(
-                &file,
-                &project,
-                &part,
-                crate::staleness::Activity::CatchUp,
-                crate::ratify::now(),
-            )?;
-        }
+    // Opening it is an entered activity on the part, stored or read while it is written: its staleness band clears (#392).
+    let activity = crate::staleness::Activity::CatchUp;
+    crate::staleness::record(&file, &project, &part, activity, crate::ratify::now())?;
+    if let Opened::Writing { .. } = &opened {
         // The sheet says it is being written.
-        Opened::Writing { .. } => app.events.emit("map-landed", serde_json::json!(project)),
+        app.events.emit("map-landed", serde_json::json!(project));
     }
     Ok(Some(opened))
 }

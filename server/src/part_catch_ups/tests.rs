@@ -634,7 +634,8 @@ fn a_catch_up_is_read_while_it_is_written_and_its_draft_goes_when_it_ends() {
     let mut rig = CatchUpRig::new();
     let heard = told.clone();
     // What the page hears: the pages it can read and the call that runs, or what the write stored; each with the fog it covers.
-    rig.catch_ups = CatchUps::telling(move |_, draft, what| {
+    let drafts = rig.catch_ups.drafts.clone();
+    rig.catch_ups.on_draft = Some(Arc::new(move |_, draft, what| {
         let line = match what {
             Told::Grew { moved } => {
                 let pages = draft.catch_up.brief.steps().count();
@@ -642,12 +643,14 @@ fn a_catch_up_is_read_while_it_is_written_and_its_draft_goes_when_it_ends() {
             }
             Told::Ended(stored) => {
                 assert!(stored.is_none_or(|s| s.fog == draft.catch_up.fog));
-                format!("ended {}", stored.is_some())
+                // A press that hears of the end finds no draft of it left.
+                let left = drafts.lock().unwrap().len();
+                format!("ended {} {left}", stored.is_some())
             }
         };
         let write = (draft.started, draft.catch_up.fog.clone());
         heard.lock().unwrap().push((line, write));
-    });
+    }));
     rig.push("a", "2");
     let writer = Fake::shut();
     rig.press("a", &writer, false);
@@ -676,7 +679,7 @@ fn a_catch_up_is_read_while_it_is_written_and_its_draft_goes_when_it_ends() {
         "2 Writing true",
         "4 Writing false",
         "4 Checking true",
-        "ended true",
+        "ended true 0",
     ];
     let lines: Vec<&str> = told
         .iter()
@@ -684,7 +687,7 @@ fn a_catch_up_is_read_while_it_is_written_and_its_draft_goes_when_it_ends() {
         .filter(|line| !line.contains("Fixing"))
         .collect();
     assert_eq!(lines, [one_write, one_write].concat());
-    let ends: Vec<_> = (told.iter().filter(|(line, _)| line == "ended true"))
+    let ends: Vec<_> = (told.iter().filter(|(line, _)| line == "ended true 0"))
         .map(|(_, write)| &write.1)
         .collect();
     assert_eq!(ends, [&one, &rig.fog("a")]);

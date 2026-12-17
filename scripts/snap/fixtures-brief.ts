@@ -1267,7 +1267,24 @@ export const mapCatchUpOtherWrite = (): Fixture => ({ ...streamPage(`
       want("it is written again, from its first page", said(".brief-title") + said(".stream-said"), "8 changes landed hereWriting the story…");
       // It fails at once: no map was drawn in between.
       await ended(null, 3);
-      want("a quick second failure", said(".stream-said"), "The writing stopped · Try again");`, "catch-up other write ok"),
+      want("a quick second failure", said(".stream-said"), "The writing stopped · Try again");
+      // The connection drops, and an end may be missed: the story waits for its next draft.
+      replies.part_catch_up = { writing: true, draft: { ...drafts[1], started: 4 } };
+      panel.querySelector(".stream-said button").click();
+      await wait(500);
+      for (const state of ["open", "error", "open"]) __snapStream(state);
+      await wait(100);
+      want("a connection that came back", said(".stream-said"), "The writing stopped · Try again");
+      __snapEmit("catch-up-draft", { project: ${JSON.stringify(mapState().project)}, draft: { ...drafts[2], started: 4 } });
+      await wait(100);
+      want("its next draft goes on", said(".stream-said"), "Writing the story…");
+      // A write's end is heard before the answer to the press that opens its draft.
+      await ended(null, 4);
+      await ended(${JSON.stringify(streamStory())}, 5);
+      replies.part_catch_up = { writing: true, draft: { ...drafts[2], started: 5 } };
+      panel.querySelector(".stream-said button").click();
+      await wait(500);
+      want("an end heard early", said(".stream-said") + panel.querySelectorAll(".brief-dots i").length, "6");`, "catch-up other write ok"),
   realTime: true,
 });
 // A step's bold phrase (#446): the writer may wrap one phrase in <b>...</b>; the reader shows it as one bold element and never the tag.

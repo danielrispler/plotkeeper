@@ -167,7 +167,7 @@ fn the_facts_hold_only_what_the_map_and_the_diff_say_of_the_part() {
     assert!(code.starts_with("--- alpha/a.rs\n@@"), "{code}");
     assert!(!facts.text.contains("beta/b.rs"), "another part's file");
 
-    // A law, a link or a flow that left the part is still on the map: it changed, and is not told as removed, nor as added on its way in.
+    // A law that left the part is still on the map: it changed, and is not told as removed, nor as added on its way in.
     let moved = MAP.replace(r#""on": "alpha""#, r#""on": "beta""#);
     assert_ne!(moved, MAP);
     for (before, now) in [(MAP, moved.as_str()), (moved.as_str(), MAP)] {
@@ -182,6 +182,21 @@ fn the_facts_hold_only_what_the_map_and_the_diff_say_of_the_part() {
             !diff.contains("removed") && !diff.contains("added"),
             "{diff}"
         );
+    }
+    // A flow over a link that comes to the part, or leaves it, says so.
+    let away = MAP.replace(r#""from": "alpha""#, r#""from": "beta""#);
+    for (before, now, says) in [
+        (
+            MAP,
+            away.as_str(),
+            "flow the-flow no longer concerns this part",
+        ),
+        (away.as_str(), MAP, "flow the-flow now concerns this part"),
+    ] {
+        (s.map_before, s.map_text) = (before.into(), now.into());
+        let facts = build_catch_up_facts(&s).unwrap().text;
+        let diff = section(&facts, "MAP DIFF OVER THE FOG RANGE");
+        assert!(diff.contains(says), "{diff}");
     }
 
     (s.map_before, s.map_text) = (MAP.into(), MAP.into());
@@ -279,11 +294,11 @@ fn a_prs_stored_brief_stands_in_for_its_text_with_its_before_dated() {
 #[test]
 fn a_prs_text_goes_without_its_sections_on_the_work_and_its_trailers() {
     let mut s = source();
-    s.entries[0].body = "Intro.\n\n## What changed\nOrder kept.\n## Tests\n- one\n### Outside review\nGemini.\n## Checks in the sheet\ngone\n## Why\nIt shuffled.\nFixes the panel closing.\nCI: Ubuntu only\nCo-authored-by: A\nCloses #4\nPart of: a/b#5".into();
+    s.entries[0].body = "Intro.\n\n## What changed\nOrder kept.\n## Tests\n- one\n### Outside review\nGemini.\n## Checks in the sheet\ngone\n## Why\nIt shuffled.\nFixes HTTP and C# text.\nCI: Ubuntu only\nCo-authored-by: A\nCloses #4\nPart of: a/b#5".into();
     let facts = build_catch_up_facts(&s).unwrap().text;
     assert!(
         section(&facts, "FOG ENTRIES").contains(
-            "here]\n  Intro.\n  ## What changed\n  Order kept.\n  ## Why\n  It shuffled.\n  Fixes the panel closing.\n- 2/2 "
+            "here]\n  Intro.\n  ## What changed\n  Order kept.\n  ## Why\n  It shuffled.\n  Fixes HTTP and C# text.\n- 2/2 "
         ),
         "{}",
         section(&facts, "FOG ENTRIES")
@@ -339,12 +354,20 @@ fn the_prompt_is_the_catch_ups_and_keeps_the_briefs_step_rules() {
     // The owner reads each step as it is finished, after the one code wrote.
     assert!(p.find("\"steps\": [ step") < p.find("\"title\": \"a specific"));
     assert!(p.contains("\"h\":\"Alpha: c\"") && p.contains("Do not write a Where step"));
-    // A caption that starts with a name in capitals keeps them.
-    let mut s = source();
-    s.map_text = MAP.replacen("\"caption\": \"c\"", "\"caption\": \"HTTP server\"", 1);
-    let facts = build_catch_up_facts(&s).unwrap();
-    let p = studio_understanding::pr_brief::prompt(&facts);
-    assert!(p.contains("\"h\":\"Alpha: HTTP server\""));
+    // A caption reads on after the part's name; one that starts with a name keeps its capitals.
+    for (caption, read) in [
+        ("Keeps GitHub in step", "keeps GitHub in step"),
+        ("HTTP server", "HTTP server"),
+        ("GitHub sync", "GitHub sync"),
+        ("I/O layer", "I/O layer"),
+    ] {
+        let mut s = source();
+        let wanted = format!("\"caption\": \"{caption}\"");
+        s.map_text = MAP.replacen("\"caption\": \"c\"", &wanted, 1);
+        let facts = build_catch_up_facts(&s).unwrap();
+        let p = studio_understanding::pr_brief::prompt(&facts);
+        assert!(p.contains(&format!("\"h\":\"Alpha: {read}\"")), "{caption}");
+    }
 }
 
 #[test]

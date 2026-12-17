@@ -361,7 +361,20 @@ fn changes(
         let find = |map, id: &str| items(map, list).find(|x| x["id"] == id);
         for id in &ids(before, list) | &ids(now, list) {
             let text = match (find(all_before, &id), find(all_now, &id)) {
-                (Some(was), Some(is)) if was == is => continue,
+                (Some(was), Some(is)) if was == is => {
+                    match (find(before, &id).is_some(), find(now, &id).is_some()) {
+                        (true, true) => continue,
+                        // A law on a link, or a flow over it, comes and goes with the link.
+                        (_, here) => format!(
+                            "{kind} {id} {} this part, itself unchanged: {is}",
+                            if here {
+                                "now concerns"
+                            } else {
+                                "no longer concerns"
+                            }
+                        ),
+                    }
+                }
                 (Some(was), Some(is)) => {
                     let keys = |x: &Value| -> BTreeSet<String> {
                         x.as_object()
@@ -626,7 +639,10 @@ fn own_text(body: &str) -> String {
         // "Fixes #12", but not "Fixes the panel closing".
         let ends_issue = after(&["closes", "fixes", "part of"])
             .and_then(|rest| rest.trim_start_matches(':').split_whitespace().next())
-            .is_some_and(|word| word.contains('#') || word.starts_with("http"));
+            .is_some_and(|word| {
+                let number = word.split('#').nth(1).unwrap_or_default();
+                number.starts_with(|c: char| c.is_ascii_digit()) || word.starts_with("https://")
+            });
         let trailer =
             ends_issue || after(&["co-authored-by", "claude-session", "🤖", "ci:"]).is_some();
         if keep && !trailer && !line.is_empty() {
@@ -668,8 +684,11 @@ fn where_step(map: &Value, part: &str, links: &[String]) -> Step {
     let caption = it["caption"].as_str().unwrap_or_default();
     let mut letters = caption.chars();
     let first = letters.next();
-    // "HTTP server" keeps its capitals.
-    let caption: String = if letters.clone().next().is_some_and(char::is_uppercase) {
+    // "HTTP server" and "GitHub sync" keep their capitals.
+    let name_like = (letters.clone())
+        .take_while(|c| !c.is_whitespace())
+        .any(char::is_uppercase);
+    let caption: String = if name_like {
         caption.into()
     } else {
         (first.into_iter().flat_map(char::to_lowercase))
