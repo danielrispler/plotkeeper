@@ -634,8 +634,8 @@ fn plain_json(text: &str) -> String {
 }
 
 /// Where the API-key writers' keys are kept (spec #320, "API-key writers"): the OS's own store under plotkeeper's own
-/// entries, one per writer (the macOS Keychain, or the Secret Service on Linux, #510), or memory in a test. Never another tool's config or the environment. A key goes in and is read
-/// back by the writer; the page only ever learns whether one is set.
+/// entries, one per writer (the macOS Keychain, the Secret Service on Linux, #510, or the Windows Credential Manager, #1210),
+/// or memory in a test. Never another tool's config or the environment. A key goes in and is read back by the writer; the page only ever learns whether one is set.
 pub trait ApiKeys: Send + Sync {
     /// Writer `kind`'s key, when one is set.
     fn get(&self, kind: WriterKind) -> Option<String>;
@@ -701,6 +701,9 @@ impl Keychain {
     }
 }
 
+/// What a save says of a key that is not one ([`plain_key`]).
+const NOT_A_KEY: &str = "That is not an API key: it is printable characters with no space.";
+
 /// Whether `key` looks like an API key: printable ASCII with no space, so it is one word on `security -i`'s line.
 fn plain_key(key: &str) -> bool {
     !key.is_empty() && key.len() <= 512 && key.chars().all(|c| c.is_ascii_graphic())
@@ -736,7 +739,7 @@ impl ApiKeys for Keychain {
 
     fn set(&self, kind: WriterKind, key: &str) -> Result<(), String> {
         if !plain_key(key) {
-            return Err("That is not an API key: it is printable characters with no space.".into());
+            return Err(NOT_A_KEY.into());
         }
         // In interactive mode the key goes on standard input, so it never shows in the process list.
         let account = account(kind);
@@ -872,7 +875,7 @@ impl ApiKeys for SecretTool {
 
     fn set(&self, kind: WriterKind, key: &str) -> Result<(), String> {
         if !plain_key(key) {
-            return Err("That is not an API key: it is printable characters with no space.".into());
+            return Err(NOT_A_KEY.into());
         }
         // The key goes on standard input, read whole as the secret, so it never shows in the process list.
         let out = self.run("store", kind, Some(key))?;
@@ -896,38 +899,133 @@ impl ApiKeys for SecretTool {
     }
 }
 
+/// The Windows Credential Manager's entries (#1210): one generic credential per writer, `plotkeeper/anthropic-api-key` and
+/// `plotkeeper/openai-api-key`, kept on this machine and not roamed, through Windows' own functions. It only ever touches
+/// the entries under its prefix.
+#[cfg(windows)]
+pub struct CredentialManager {
+    prefix: String,
+}
+
+#[cfg(windows)]
+impl Default for CredentialManager {
+    fn default() -> Self {
+        Self::with_prefix(&format!("{SERVICE}/"))
+    }
+}
+
+#[cfg(windows)]
+impl CredentialManager {
+    /// The Credential Manager with its entries under `prefix`, for a test, which must not touch plotkeeper's own.
+    pub fn with_prefix(prefix: &str) -> Self {
+        Self {
+            prefix: prefix.into(),
+        }
+    }
+
+    /// Writer `kind`'s entry's name, as Windows takes it: UTF-16, NUL-terminated.
+    fn target(&self, kind: WriterKind) -> Vec<u16> {
+        crate::open_url::wide(&format!("{}{}", self.prefix, account(kind)))
+    }
+}
+
+#[cfg(windows)]
+impl ApiKeys for CredentialManager {
+    fn get(&self, kind: WriterKind) -> Option<String> {
+        use windows_sys::Win32::Security::Credentials::{
+            CRED_TYPE_GENERIC, CREDENTIALW, CredFree, CredReadW,
+        };
+        let target = self.target(kind);
+        let mut found: *mut CREDENTIALW = std::ptr::null_mut();
+        // SAFETY: `target` is NUL-terminated UTF-16 that outlives the call, and `found` is written only on success.
+        if unsafe { CredReadW(target.as_ptr(), CRED_TYPE_GENERIC, 0, &mut found) } == 0 {
+            return None;
+        }
+        // SAFETY: the call succeeded, so `found` points at a credential that lives until `CredFree`, and its blob, when not
+        // null, at `CredentialBlobSize` bytes; they are copied before it is freed, once.
+        let blob = unsafe {
+            let credential = &*found;
+            let blob = if credential.CredentialBlob.is_null() {
+                Vec::new()
+            } else {
+                std::slice::from_raw_parts(
+                    credential.CredentialBlob,
+                    credential.CredentialBlobSize as usize,
+                )
+                .to_vec()
+            };
+            CredFree(found.cast());
+            blob
+        };
+        String::from_utf8(blob).ok().filter(|key| plain_key(key))
+    }
+
+    fn set(&self, kind: WriterKind, key: &str) -> Result<(), String> {
+        use windows_sys::Win32::Security::Credentials::{
+            CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC, CREDENTIALW, CredWriteW,
+        };
+        if !plain_key(key) {
+            return Err(NOT_A_KEY.into());
+        }
+        let mut target = self.target(kind);
+        let mut blob = key.as_bytes().to_vec();
+        let credential = CREDENTIALW {
+            Type: CRED_TYPE_GENERIC,
+            TargetName: target.as_mut_ptr(),
+            CredentialBlobSize: blob.len() as u32,
+            CredentialBlob: blob.as_mut_ptr(),
+            Persist: CRED_PERSIST_LOCAL_MACHINE,
+            ..Default::default()
+        };
+        // SAFETY: `target` is NUL-terminated UTF-16 and `blob` holds `CredentialBlobSize` bytes; both outlive the call,
+        // which only reads them. Every other pointer is null, which a generic credential allows.
+        if unsafe { CredWriteW(&credential, 0) } == 0 {
+            return Err(format!(
+                "The Windows Credential Manager did not save the key: {}",
+                std::io::Error::last_os_error()
+            ));
+        }
+        if self.get(kind).as_deref() == Some(key) {
+            Ok(())
+        } else {
+            Err("The Windows Credential Manager did not save the key.".into())
+        }
+    }
+
+    fn remove(&self, kind: WriterKind) -> Result<(), String> {
+        use windows_sys::Win32::{
+            Foundation::ERROR_NOT_FOUND,
+            Security::Credentials::{CRED_TYPE_GENERIC, CredDeleteW},
+        };
+        let target = self.target(kind);
+        // SAFETY: `target` is NUL-terminated UTF-16 that outlives the call.
+        if unsafe { CredDeleteW(target.as_ptr(), CRED_TYPE_GENERIC, 0) } != 0 {
+            return Ok(());
+        }
+        let error = std::io::Error::last_os_error();
+        if error.raw_os_error() == Some(ERROR_NOT_FOUND.cast_signed()) {
+            return Ok(());
+        }
+        Err(format!(
+            "The Windows Credential Manager did not remove the key: {error}"
+        ))
+    }
+
+    fn store(&self) -> &'static str {
+        "the Windows Credential Manager"
+    }
+}
+
 /// The OS's own key store, which the server is given at start: the Keychain on macOS, the Secret Service on Linux, and
-/// on Windows none ([`NoKeys`]).
+/// the Credential Manager on Windows.
 pub fn os_keys() -> std::sync::Arc<dyn ApiKeys> {
     #[cfg(target_os = "macos")]
     let keys = std::sync::Arc::new(Keychain::default());
     #[cfg(target_os = "linux")]
     let keys = std::sync::Arc::new(SecretTool::default());
     #[cfg(windows)]
-    let keys = std::sync::Arc::new(NoKeys);
+    let keys = std::sync::Arc::new(CredentialManager::default());
     keys
-}
-
-/// Native Windows' store until a later phase brings API keys there (#936, "Refusals"): it holds no key and refuses a
-/// save.
-pub struct NoKeys;
-
-impl ApiKeys for NoKeys {
-    fn get(&self, _kind: WriterKind) -> Option<String> {
-        None
-    }
-
-    fn set(&self, _kind: WriterKind, _key: &str) -> Result<(), String> {
-        Err(studio_understanding::NO_KEYS_ON_WINDOWS.into())
-    }
-
-    fn remove(&self, _kind: WriterKind) -> Result<(), String> {
-        Ok(())
-    }
-
-    fn store(&self) -> &'static str {
-        "no key store on native Windows"
-    }
 }
 
 /// Keys kept in memory: a test's, and the server's until it is given the OS's store at start (`os_keys`).
@@ -941,7 +1039,7 @@ impl ApiKeys for MemoryKeys {
 
     fn set(&self, kind: WriterKind, key: &str) -> Result<(), String> {
         if !plain_key(key) {
-            return Err("That is not an API key: it is printable characters with no space.".into());
+            return Err(NOT_A_KEY.into());
         }
         self.0.lock().unwrap().insert(kind, key.into());
         Ok(())

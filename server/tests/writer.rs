@@ -389,20 +389,9 @@ fn native_windows_lists_claude_exe_and_codex_and_explains_refusals() {
             (Codex, true, None),
             (Copilot, false, Some("not on native Windows yet")),
             (Cursor, false, Some("not on native Windows yet")),
-            (
-                Anthropic,
-                false,
-                Some(
-                    "API keys can't be saved on native Windows yet; use Claude Code's or Codex's writer.",
-                ),
-            ),
-            (
-                OpenAI,
-                false,
-                Some(
-                    "API keys can't be saved on native Windows yet; use Claude Code's or Codex's writer.",
-                ),
-            ),
+            // No key is set, and the other has its base URL.
+            (Anthropic, false, None),
+            (OpenAI, true, None),
         ] {
             let writer = writers.iter().find(|writer| writer.kind == kind).unwrap();
             assert_eq!(

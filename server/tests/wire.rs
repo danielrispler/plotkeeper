@@ -576,7 +576,7 @@ fn the_wire_samples_of_the_writer_section_are_written_for_tsc() {
                 briefs: true,
                 keys: vec![],
                 base_url: Some("http://localhost:11434/v1".into()),
-                key_store: "no key store on native Windows",
+                key_store: "the Windows Credential Manager",
             }),
         ),
         (

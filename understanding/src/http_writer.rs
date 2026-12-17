@@ -7,7 +7,8 @@
 //! A request's headers carry the key, and an error body may quote it: neither is ever kept in an error, which goes to the
 //! log. An error says only the HTTP status.
 use crate::writer::{
-    FailureKind, Usage, WriterError, WriterKind, WriterReply, WriterRequest, finish, usage_of,
+    FailureKind, UNREACHED, Usage, WriterError, WriterKind, WriterReply, WriterRequest, finish,
+    usage_of,
 };
 use serde_json::{Value, json};
 use std::io;
@@ -158,8 +159,18 @@ fn post(
             &format!("(ran past {:?})", request.timeout),
         )
     };
-    let agent = ureq::AgentBuilder::new().timeout(request.timeout).build();
-    let mut call = agent.post(url).set("content-type", "application/json");
+    let unreached = || fail(FailureKind::Other, UNREACHED);
+    let agent = ureq::AgentBuilder::new().timeout(request.timeout);
+    // `ureq` never takes Windows' own TLS by itself: without this an `https` call there fails.
+    #[cfg(windows)]
+    let agent = match native_tls::TlsConnector::new() {
+        Ok(tls) => agent.tls_connector(std::sync::Arc::new(tls)),
+        Err(_) => return Err(unreached()),
+    };
+    let mut call = agent
+        .build()
+        .post(url)
+        .set("content-type", "application/json");
     for (name, value) in headers {
         call = call.set(name, value);
     }
@@ -177,11 +188,7 @@ fn post(
             let io_timeout = std::error::Error::source(&transport)
                 .and_then(|e| e.downcast_ref::<io::Error>())
                 .is_some_and(timed_out);
-            Err(if io_timeout {
-                late()
-            } else {
-                fail(FailureKind::Other, "(the API could not be reached)")
-            })
+            Err(if io_timeout { late() } else { unreached() })
         }
     }
 }

@@ -19,12 +19,14 @@ studio-hook = { path = "../hook" }
 studio-system-map = { path = "../system-map" }
 
 # The API-key writers' HTTP path: a blocking client, so the server pulls in no async runtime.
-# Windows builds it without `tls`, which pulls in `ring` (spec #936): the writers' `https` calls are refused there.
+# Windows uses its own TLS and trusted certificates (#1210), not `tls`, which pulls in `ring`, whose C code does not
+# cross-compile from a Mac (spec #936).
 [target.'cfg(not(windows))'.dependencies]
 ureq = { version = "2.12", default-features = false, features = ["tls"] }
 
 [target.'cfg(windows)'.dependencies]
-ureq = { version = "2.12", default-features = false }
+ureq = { version = "2.12", default-features = false, features = ["native-tls"] }
+native-tls = "0.2"
 
 [dev-dependencies]
 studio-test-support = { path = "../test-support" }

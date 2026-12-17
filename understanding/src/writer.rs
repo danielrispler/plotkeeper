@@ -33,11 +33,10 @@ pub enum WriterKind {
 /// How long a logged-out `agy` waits for a pasted OAuth code before it gives up.
 pub const AGY_LOGIN_WAIT: Duration = Duration::from_secs(60);
 
-/// The API-key refusal shared by the writers and Settings on native Windows.
-pub const NO_KEYS_ON_WINDOWS: &str =
-    "API keys can't be saved on native Windows yet; use Claude Code's or Codex's writer.";
-
 const CLI_UNAVAILABLE_ON_WINDOWS: &str = "not on native Windows yet";
+
+/// The detail of an API-key writer's call that reached no API: no answer, or on `https` no server to trust.
+pub(crate) const UNREACHED: &str = "(the API could not be reached)";
 
 pub(crate) const NATIVE_CLAUDE_NEEDED: &str = "Install Claude Code's native build (claude.exe).";
 
@@ -59,12 +58,11 @@ impl WriterKind {
         matches!(self, WriterKind::Anthropic | WriterKind::OpenAI)
     }
 
-    /// Why this writer cannot run on native Windows. Claude Code can run when its native executable is found, and Codex
-    /// because its read-only mode stops every write there (`server/tests/e2e_codex.rs`).
+    /// Why this writer cannot run on native Windows. Claude Code can run when its native executable is found, Codex
+    /// because its read-only mode stops every write there (`server/tests/e2e_codex.rs`), and an API-key writer runs no program.
     pub fn windows_refusal(self) -> Option<&'static str> {
         match self {
-            Self::Claude | Self::Codex => None,
-            Self::Anthropic | Self::OpenAI => Some(NO_KEYS_ON_WINDOWS),
+            Self::Claude | Self::Codex | Self::Anthropic | Self::OpenAI => None,
             _ => Some(CLI_UNAVAILABLE_ON_WINDOWS),
         }
     }
@@ -320,7 +318,7 @@ impl WriterError {
         if self.kind == FailureKind::NotInstalled
             && matches!(
                 self.detail.as_str(),
-                NATIVE_CLAUDE_NEEDED | NO_KEYS_ON_WINDOWS | CLI_UNAVAILABLE_ON_WINDOWS
+                NATIVE_CLAUDE_NEEDED | CLI_UNAVAILABLE_ON_WINDOWS
             )
         {
             return self.detail.clone();
@@ -332,6 +330,9 @@ impl WriterError {
             }
             (FailureKind::NotLoggedIn, "anthropic") => {
                 "Add or replace the API key in Settings, under the gear at the top of the page."
+            }
+            (FailureKind::Other, "anthropic") if self.detail == UNREACHED => {
+                "The API could not be reached. Check the connection; it tries again at the next turn."
             }
             (FailureKind::Other, "anthropic") => {
                 "The API answered with an error; it tries again at the next turn."

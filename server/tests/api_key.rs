@@ -1,5 +1,6 @@
 //! The API keys through the server (spec #320, "API-key writers"): the Anthropic key, and the OpenAI-compatible API's key
-//! and base URL (#367), saved, replaced and removed through the key store (memory here: no test touches the real Keychain),
+//! and base URL (#367), saved, replaced and removed through the key store (memory here: no test touches the real Keychain,
+//! and the Windows Credential Manager is used under a prefix only its test uses),
 //! and a planted key never reaches what the page is sent or the log, even when the API's error body and headers quote it.
 
 mod isolated_home;
@@ -143,7 +144,7 @@ fn a_planted_key_is_saved_replaced_and_removed_and_never_reaches_the_page_or_the
         json!({ "writer": "anthropic", "key": PLANTED, "base_url": null, "expected": null }),
     );
     let set = call("writers", Value::Null);
-    assert_eq!(set["writers"][0]["found"], cfg!(unix), "{set}");
+    assert_eq!(set["writers"][0]["found"], true, "{set}");
 
     // A refused key: its kind and fix, and no word of the body or header that quoted it.
     let failed = call("test_writer", test.clone());
@@ -216,7 +217,7 @@ fn a_planted_key_is_saved_replaced_and_removed_and_never_reaches_the_page_or_the
         "settings.json keeps the base URL: {saved}"
     );
     let set = call("writers", Value::Null);
-    assert_eq!(set["writers"][1]["found"], cfg!(unix), "{set}");
+    assert_eq!(set["writers"][1]["found"], true, "{set}");
     assert_eq!(set["keys"], json!(["openai"]), "{set}");
     assert_eq!(set["base_url"], openai_base, "{set}");
     let expected = read(&mut call);
@@ -250,7 +251,7 @@ fn a_planted_key_is_saved_replaced_and_removed_and_never_reaches_the_page_or_the
         json!({ "writer": "openai", "key": null, "base_url": openai_base, "expected": expected }),
     );
     let keyless = call("writers", Value::Null);
-    assert_eq!(keyless["writers"][1]["found"], cfg!(unix), "{keyless}");
+    assert_eq!(keyless["writers"][1]["found"], true, "{keyless}");
     assert_eq!(keyless["keys"], json!([]), "{keyless}");
     let expected = read(&mut call);
     let passed = call("test_writer", openai_test(expected));
@@ -595,22 +596,108 @@ fn a_keyring_that_never_answers_holds_up_no_start() {
     );
 }
 
+/// On Windows the keys are kept in the real Credential Manager (#1210), here under a prefix only this test uses, removed
+/// even when it fails: a key saved, replaced, read back and removed through the page's commands, which name the store
+/// and never carry a key.
+// Windows only: the Credential Manager is Windows' own.
+#[cfg(windows)]
 #[test]
-fn the_native_windows_store_refuses_keys() {
-    use studio_server::settings::{ApiKeys, NoKeys};
+fn the_credential_manager_keeps_the_keys_under_its_prefix() {
+    use studio_server::settings::{ApiKeys, CredentialManager};
     use studio_understanding::WriterKind::{Anthropic, OpenAI};
-    let store: Arc<dyn ApiKeys> = if cfg!(windows) {
-        studio_server::settings::os_keys()
-    } else {
-        Arc::new(NoKeys)
+    struct Scratch(String);
+    impl Scratch {
+        fn store(&self) -> CredentialManager {
+            CredentialManager::with_prefix(&self.0)
+        }
+    }
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            for writer in [Anthropic, OpenAI] {
+                self.store().remove(writer).ok();
+            }
+        }
+    }
+    isolated_home::set();
+    log::set_logger(&LOGS).unwrap();
+    log::set_max_level(log::LevelFilter::Trace);
+    let dir = tempfile::tempdir().unwrap();
+    let scratch = Scratch(format!("plotkeeper-test-{}/", std::process::id()));
+    let other = Scratch(format!("plotkeeper-test-other-{}/", std::process::id()));
+    assert_eq!(
+        studio_server::settings::os_keys().store(),
+        "the Windows Credential Manager"
+    );
+
+    let app = app_with(dir.path(), Arc::new(scratch.store()));
+    let mut page = Vec::<String>::new();
+    let mut call = |name: &str, args: Value| {
+        let reply = studio_server::api::call(&app, &NoPage, name, args);
+        page.push(format!("{reply:?}"));
+        reply
     };
-    for writer in [Anthropic, OpenAI] {
-        assert_eq!(store.get(writer), None);
+    let save = |writer: &str, key: &str| json!({ "writer": writer, "key": key, "base_url": null, "expected": null });
+    let remove = |writer: &str| json!({ "writer": writer, "expected": null });
+
+    let start = call("writers", Value::Null).unwrap();
+    assert_eq!(
+        (&start["key_store"], &start["keys"]),
+        (&json!("the Windows Credential Manager"), &json!([])),
+        "{start}"
+    );
+
+    // Saved and replaced, each read back by a store made anew, as at the next start. A key of the most characters fits.
+    let longest = "k".repeat(512);
+    for key in [PLANTED, REPLACED, &longest, REPLACED] {
+        call("set_api_key", save("anthropic", key)).unwrap();
+        assert_eq!(scratch.store().get(Anthropic).as_deref(), Some(key));
+    }
+    call("set_api_key", save("openai", OPENAI_PLANTED)).unwrap();
+    assert_eq!(scratch.store().get(OpenAI).as_deref(), Some(OPENAI_PLANTED));
+    let set = call("writers", Value::Null).unwrap();
+    assert_eq!(set["keys"], json!(["anthropic", "openai"]), "{set}");
+    assert_eq!(set["writers"][0]["found"], true, "{set}");
+
+    // A key that is not printable ASCII with no space is refused, and the one set stays.
+    for bad in ["sk ant", "sk-ant-\u{e9}", "sk-ant\n", &"k".repeat(513)] {
+        let refused = call("set_api_key", save("anthropic", bad)).unwrap_err();
+        let studio_server::api::Failure::Failed(said) = refused else {
+            panic!("{bad:?}: {refused:?}");
+        };
         assert_eq!(
-            store.set(writer, PLANTED).unwrap_err(),
-            "API keys can't be saved on native Windows yet; use Claude Code's or Codex's writer.",
+            said, "That is not an API key: it is printable characters with no space.",
+            "{bad:?}"
         );
-        assert_eq!(store.get(writer), None);
-        store.remove(writer).unwrap();
+    }
+    assert_eq!(scratch.store().get(Anthropic).as_deref(), Some(REPLACED));
+
+    // Another prefix's entries are its own.
+    assert_eq!(other.store().get(Anthropic), None);
+    other.store().set(Anthropic, PLANTED).unwrap();
+
+    // Removed, and removed again, which is no error.
+    for _ in 0..2 {
+        call("remove_api_key", remove("anthropic")).unwrap();
+        assert_eq!(scratch.store().get(Anthropic), None);
+    }
+    assert_eq!(scratch.store().get(OpenAI).as_deref(), Some(OPENAI_PLANTED));
+    assert_eq!(other.store().get(Anthropic).as_deref(), Some(PLANTED));
+
+    // A save Windows refuses says so: no entry's name may be this long.
+    let too_long = CredentialManager::with_prefix(&"p".repeat(40_000));
+    let error = too_long.set(Anthropic, PLANTED).unwrap_err();
+    assert!(
+        error.starts_with("The Windows Credential Manager did not save the key"),
+        "{error}"
+    );
+    page.push(error);
+
+    for key in [PLANTED, REPLACED, OPENAI_PLANTED, &longest] {
+        for reply in &page {
+            assert!(!reply.contains(key), "the page was sent the key: {reply}");
+        }
+        for line in LOGS.0.lock().unwrap().iter() {
+            assert!(!line.contains(key), "the log holds the key: {line}");
+        }
     }
 }

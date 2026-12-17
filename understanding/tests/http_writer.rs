@@ -425,6 +425,86 @@ fn each_openai_error_status_is_read_as_its_failure_kind_and_no_body_reaches_the_
     .unwrap_err();
     assert_eq!(away.kind, FailureKind::Other);
     assert!(away.reason().contains("base URL"), "{}", away.reason());
+    let away = http_writer::complete(
+        WriterKind::Anthropic,
+        "http://127.0.0.1:9",
+        Some(KEY),
+        &request(None),
+    )
+    .unwrap_err();
+    assert_eq!(away.kind, FailureKind::Other);
+    assert!(
+        away.reason().contains("could not be reached"),
+        "{}",
+        away.reason()
+    );
+}
+
+/// On Windows an `https` call takes Windows' own TLS and trusted certificates (#1210): a server whose certificate nobody
+/// trusts is sent no request and no key. The certificate (`fixtures/tls`, a throwaway, for `localhost` until 2126) is good
+/// in every other way, as a client told to trust it shows.
+// Windows only: macOS and Linux have `ureq`'s own TLS, and the server here is Windows' too.
+#[cfg(windows)]
+#[test]
+fn a_server_whose_certificate_nobody_trusts_gets_no_request_and_no_key() {
+    use std::{
+        io::{Read, Write},
+        net::{TcpListener, TcpStream},
+        sync::mpsc,
+    };
+    let identity =
+        native_tls::Identity::from_pkcs12(include_bytes!("fixtures/tls/untrusted.p12"), "test")
+            .unwrap();
+    let acceptor = native_tls::TlsAcceptor::new(identity).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    // What each connection sent inside TLS: nothing when the client ended it at the handshake.
+    let (sent, received) = mpsc::channel();
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let stream = stream.unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            let mut text = Vec::new();
+            if let Ok(mut tls) = acceptor.accept(stream) {
+                // A client that hangs up, or waits for a reply, ends the read with an error; what came before it is kept.
+                tls.read_to_end(&mut text).ok();
+            }
+            if sent
+                .send(String::from_utf8_lossy(&text).into_owned())
+                .is_err()
+            {
+                break;
+            }
+        }
+    });
+    let received = || received.recv_timeout(Duration::from_secs(10));
+
+    for (kind, base) in [
+        (WriterKind::Anthropic, format!("https://localhost:{port}")),
+        (WriterKind::OpenAI, format!("https://localhost:{port}/v1")),
+    ] {
+        let error = http_writer::complete(kind, &base, Some(KEY), &request(None)).unwrap_err();
+        assert_eq!(received().as_deref(), Ok(""), "{kind:?}: {error}");
+        assert_eq!(error.kind, FailureKind::Other, "{kind:?}");
+        assert!(
+            error.to_string().contains("the API could not be reached"),
+            "{kind:?}: {error}"
+        );
+    }
+
+    let root =
+        native_tls::Certificate::from_pem(include_bytes!("fixtures/tls/untrusted.pem")).unwrap();
+    let trusting = native_tls::TlsConnector::builder()
+        .add_root_certificate(root)
+        .build()
+        .unwrap();
+    let stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    let mut tls = trusting.connect("localhost", stream).unwrap();
+    tls.write_all(b"trusted").unwrap();
+    tls.shutdown().unwrap();
+    assert_eq!(received().as_deref(), Ok("trusted"));
 }
 
 #[test]
