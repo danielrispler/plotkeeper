@@ -3,8 +3,8 @@
 //! reply into a Herdr.app session behind the guard. `open`, `ps`, Herdr's `herdr-app` and `hc` are Rust fakes from
 //! `test-support`, on the switchboard's own `PATH`, so no test starts the real ones.
 
-// Unix only: its fakes are named without `.exe`, and on Windows the switchboard's two commands refuse before
-// running anything (#941), which that ticket's rows check.
+// Unix only: its fakes are named without `.exe`, and Jump and Send need macOS or Herdr. Open in editor on Windows has its
+// own table, `switchboard_windows.rs`.
 #![cfg(unix)]
 
 mod isolated_home;

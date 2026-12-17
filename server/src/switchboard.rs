@@ -172,6 +172,7 @@ impl Switchboard {
     /// Windows: `tool`'s own `.exe`: in its folder in an app folder, else on `path`, as itself or where its `.cmd` tool
     /// leads. A `.cmd` is only read, never started, since Windows runs one through `cmd.exe`. A relative folder on `path`
     /// is left out, as it could lie in a repository.
+    // shortcut: no Toolbox 1 folder and no numbered Toolbox script (`idea1.cmd`), when a user of one asks.
     fn find_exe(&self, tool: &Tool) -> Option<PathBuf> {
         let name = tool.exe();
         let installed = (self.applications.iter()).find_map(|dir| match tool.windows {
@@ -183,7 +184,7 @@ impl Switchboard {
         installed.or_else(|| {
             (self.path.iter().filter(|dir| dir.is_absolute())).find_map(|dir| {
                 let exe = Some(dir.join(&name)).filter(|file| runnable(file));
-                exe.or_else(|| behind(dir, &format!("{}.cmd", tool.named), &name))
+                exe.or_else(|| exe_from_cmd(dir, &format!("{}.cmd", tool.named), &name))
             })
         })
     }
@@ -406,7 +407,7 @@ fn newest(dir: &Path, exe: &str) -> Option<PathBuf> {
 
 /// Windows: the program `exe` that the tool `cmd` in `dir` is for: in one of the three folders above it, as VS Code's
 /// (`bin`) and Cursor's (`resources\app\bin`) are, else the one it names in quotes, as JetBrains Toolbox's does.
-fn behind(dir: &Path, cmd: &str, exe: &str) -> Option<PathBuf> {
+fn exe_from_cmd(dir: &Path, cmd: &str, exe: &str) -> Option<PathBuf> {
     let script = std::fs::read(dir.join(cmd)).ok()?;
     let above = (dir.ancestors().skip(1).take(3)).map(|folder| folder.join(exe));
     let script = String::from_utf8_lossy(&script);
@@ -637,7 +638,7 @@ impl Tool {
 
 /// Windows: `file` as an editor takes it, `C:\…` or `\\server\…`, without the `\\?\` that `canonicalize` adds and VS Code
 /// refuses.
-fn plain(file: &Path) -> Result<PathBuf, String> {
+fn without_verbatim_prefix(file: &Path) -> Result<PathBuf, String> {
     let file = file.to_str().ok_or("That file's name can't be read")?;
     Ok(paths::read(file, true).replace('/', "\\").into())
 }
@@ -693,7 +694,7 @@ impl Switchboard {
         line: Option<u32>,
     ) -> Result<(), String> {
         let windows = match self.platform {
-            Platform::Windows => Some(plain(file)?),
+            Platform::Windows => Some(without_verbatim_prefix(file)?),
             Platform::Mac | Platform::Linux => None,
         };
         let file = windows.as_deref().unwrap_or(file);

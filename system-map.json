@@ -221,7 +221,7 @@
     { "id": "server-agents", "from": "server", "to": "agents", "kind": "spawn",
       "reason": "Plan detection sends `/usage` through `claude -p` beside a background run and on Detect again, never on page open." },
     { "id": "server-apps", "from": "server", "to": "apps", "kind": "spawn",
-      "reason": "The switchboard raises a terminal app with `open` and Herdr's command, opens a file in an editor by its program or, through Windows, its URL, and types a reply with `hc send`." },
+      "reason": "The switchboard raises a terminal with `open` and Herdr's command, opens a file in an editor or its URL, and types a reply with `hc send`." },
     { "id": "workbench-agents", "from": "workbench", "to": "agents", "kind": "spawn",
       "reason": "Workbench runs the `agy` command to install and remove agy's plugin." }
   ],

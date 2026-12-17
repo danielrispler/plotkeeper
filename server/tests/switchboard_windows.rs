@@ -14,9 +14,9 @@ use std::{
 use studio_server::{
     App,
     projects::Projects,
-    switchboard::{self, OpenFilesIn, Opened, Platform, Switchboard},
+    switchboard::{self, Head, OpenFilesIn, Opened, Platform, Switchboard},
 };
-use studio_test_support::{Behaviour, calls, fake};
+use studio_test_support::{Behaviour, calls, fake, git};
 use studio_understanding::{CardStore, Effects, FakeWriter, RiskNotes};
 
 /// What Windows says in a row, and the URLs it was asked to open. The switchboard asks on the test's own thread.
@@ -160,6 +160,24 @@ fn rows() -> Vec<Row> {
                 "VS Code's own program on PATH",
                 vec![Exe("apps/Code/Code.exe")],
                 "apps/Code/Code.exe",
+                vec!["-g", AT_3],
+            )
+        },
+        Row {
+            path: vec!["apps/cur"],
+            ..starts(
+                "Cursor's own program on PATH",
+                vec![Exe("apps/cur/Cursor.exe")],
+                "apps/cur/Cursor.exe",
+                vec!["-g", AT_3],
+            )
+        },
+        Row {
+            path: vec!["apps/Code"],
+            ..starts(
+                "VS Code in its folder and on PATH: its folder first",
+                vec![Exe("apps/Code/Code.exe"), Exe(CODE)],
+                CODE,
                 vec!["-g", AT_3],
             )
         },
@@ -502,16 +520,8 @@ fn link(to: &Path, at: &Path) {
     std::os::windows::fs::symlink_file(to, at).unwrap();
 }
 
-/// The page's command opens a file of the project's checkout alone, as on macOS and Linux (`server/tests/switchboard.rs`).
-#[test]
-fn windows_opens_only_a_file_inside_a_checkout_of_the_project() {
-    let world = world(&starts("", vec![Exe(CODE)], CODE, vec![]));
-    let main = studio_test_support::repo_in(&world.root, "main");
-    let other = studio_test_support::repo_in(&world.root, "other");
-    fs::write(main.join("a b.rs"), "one\n").unwrap();
-    let outside = world.root.join("outside.rs");
-    fs::write(&outside, "outside\n").unwrap();
-    link(&outside, &main.join("link.rs"));
+/// The app with `main` as its one saved project and `world`'s switchboard.
+fn app(world: &World, main: &Path) -> App {
     let log = world.root.join("events.jsonl");
     let mut app = App::open_with(
         &log,
@@ -524,11 +534,29 @@ fn windows_opens_only_a_file_inside_a_checkout_of_the_project() {
     app.projects = Projects::at(world.root.join("projects.json"));
     app.projects.register(main.to_str().unwrap()).unwrap();
     app.switchboard = world.switchboard.clone();
+    app
+}
+
+/// The page's command opens a file of the project's checkout alone, as on macOS and Linux (`server/tests/switchboard.rs`).
+#[test]
+fn windows_opens_only_a_file_inside_a_checkout_of_the_project() {
+    let world = world(&starts("", vec![Exe(CODE)], CODE, vec![]));
+    let main = studio_test_support::repo_in(&world.root, "main");
+    let other = studio_test_support::repo_in(&world.root, "other");
+    fs::write(main.join("a b.rs"), "one\n").unwrap();
+    git(&main, &["add", "-A"]);
+    git(&main, &["commit", "-q", "-m", "Files"]);
+    git(&main, &["worktree", "add", "-q", "-b", "feature", "../wt"]);
+    let outside = world.root.join("outside.rs");
+    fs::write(&outside, "outside\n").unwrap();
+    link(&outside, &main.join("link.rs"));
+    let app = app(&world, &main);
     let project = main.to_str().unwrap();
-    let open = |root: Option<&Path>, path: &str| {
+    let ask = |root: Option<&Path>, head: Option<Head>, path: &str| {
         let root = root.map(|root| root.display().to_string());
-        switchboard::open_in_editor(&app, project, root, None, path, Some(1))
+        switchboard::open_in_editor(&app, project, root, head, path, Some(1))
     };
+    let open = |root: Option<&Path>, path: &str| ask(root, None, path);
     const OUTSIDE: &str = "That file is outside its checkout";
     for (root, path, why) in [
         (None, "../outside.rs", OUTSIDE),
@@ -557,6 +585,13 @@ fn windows_opens_only_a_file_inside_a_checkout_of_the_project() {
     assert_eq!(open(Some(&main), "a b.rs"), Ok(Opened::Main));
     let started = world.started(1);
     assert_eq!(started.len(), 1);
+    let worktree = world.root.join("wt");
+    assert_eq!(open(Some(&worktree), "a b.rs"), Ok(Opened::Worktree));
+    let feature = Head {
+        branch: "feature".into(),
+        commit: String::new(),
+    };
+    assert_eq!(ask(None, Some(feature), "a b.rs"), Ok(Opened::Worktree));
     // Windows only: elsewhere the file has no drive.
     #[cfg(windows)]
     {
@@ -596,4 +631,61 @@ fn a_relative_folder_on_path_is_not_searched() {
     assert_eq!(reply, Err(NO_EDITOR.into()));
     // The temporary folder can't be removed on Windows while it is the current one.
     std::env::set_current_dir(std::env::temp_dir()).unwrap();
+}
+
+// Windows only: no other platform has a path that names another machine or a device.
+/// A file name from a repository can be a network or a device path. It is refused before Windows opens it, which would
+/// contact the server it names: the pipe's one connection is still there to take.
+#[cfg(windows)]
+#[test]
+fn a_path_to_a_server_or_a_device_is_refused_without_being_opened() {
+    use std::os::windows::io::{FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::{
+        Foundation::INVALID_HANDLE_VALUE,
+        Storage::FileSystem::PIPE_ACCESS_DUPLEX,
+        System::Pipes::{CreateNamedPipeW, PIPE_ACCEPT_REMOTE_CLIENTS},
+    };
+    let world = world(&starts("", vec![Exe(CODE)], CODE, vec![]));
+    let main = studio_test_support::repo_in(&world.root, "main");
+    let app = app(&world, &main);
+    let mut opened = Vec::new();
+    for at in [
+        r"\\.\pipe\",
+        r"\\?\pipe\",
+        r"\\localhost\pipe\",
+        "//localhost/pipe/",
+    ] {
+        let name = format!("plotkeeper-editor-{}", std::process::id());
+        let local = format!(r"\\.\pipe\{name}");
+        let wide: Vec<u16> = local.encode_utf16().chain([0]).collect();
+        // SAFETY: `wide` is NUL-terminated and lives through the call; null selects the default security.
+        let pipe = unsafe {
+            CreateNamedPipeW(
+                wide.as_ptr(),
+                PIPE_ACCESS_DUPLEX,
+                // `\\localhost` comes in as a remote client.
+                PIPE_ACCEPT_REMOTE_CLIENTS,
+                1,
+                4096,
+                4096,
+                0,
+                std::ptr::null(),
+            )
+        };
+        assert_ne!(pipe, INVALID_HANDLE_VALUE);
+        // SAFETY: the valid handle is ours to close.
+        let _pipe = unsafe { OwnedHandle::from_raw_handle(pipe) };
+        let path = format!("{at}{name}");
+        let reply =
+            switchboard::open_in_editor(&app, main.to_str().unwrap(), None, None, &path, None);
+        assert_eq!(
+            reply,
+            Err("That file is outside its checkout".into()),
+            "{path}"
+        );
+        if let Err(e) = fs::File::open(&local) {
+            opened.push(format!("{path}: {e}"));
+        }
+    }
+    assert!(opened.is_empty(), "opened: {opened:#?}");
 }
