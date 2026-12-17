@@ -683,7 +683,7 @@ export type CatchUpDraft = { started: number; stage: CatchUpStage; fixing: numbe
 /** How the write that started at `started` ended: the catch-up it stored, or none (`catch-up-ended`). */
 export type CatchUpEnded = { project: string; part: string; fog: string[]; started: number; stored: StoredCatchUp | null };
 /** What `part_catch_up` answers: the catch-up, or that its write runs, with what can be read of it so far. */
-export type CatchUpOpened = StoredCatchUp | { writing: true; draft?: CatchUpDraft };
+export type CatchUpOpened = StoredCatchUp | { writing: true; fog: string[]; draft?: CatchUpDraft };
 /**
  * A pre-flight (#394): the issue it started from (none for free text or parts picked by hand), the issue's title or the text, the part
  * ids, and whether the writer named them or Daniel picked them.

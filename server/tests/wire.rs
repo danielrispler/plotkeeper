@@ -1341,6 +1341,7 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
             "CatchUpOpened",
             json(CatchUpOpened::Writing {
                 writing: true,
+                fog: vec!["c1".into()],
                 draft: None,
             }),
         ),
@@ -1348,6 +1349,7 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
             "CatchUpOpened",
             json(CatchUpOpened::Writing {
                 writing: true,
+                fog: vec!["c1".into()],
                 draft: Some(Box::new(draft(Stage::Writing, vec![]))),
             }),
         ),

@@ -670,8 +670,12 @@ fn a_catch_up_is_read_while_it_is_written_and_its_draft_goes_when_it_ends() {
     let one = rig.fog("a");
     assert_eq!(draft.catch_up.fog, one);
     // A longer list is asked for meanwhile: the first write ends on its own list before the next one's pages come.
+    // What he pressed for is the longer one, so the first's draft is no answer.
     rig.push("a", "3");
-    rig.press("a", &writer, false);
+    match rig.press("a", &writer, false) {
+        Opened::Writing { draft, fog, .. } => assert_eq!((draft, fog), (None, rig.fog("a"))),
+        Opened::CatchUp(_) => panic!("nothing is stored yet"),
+    }
     writer.open();
     rig.wait(1);
     let told = told.lock().unwrap().clone();

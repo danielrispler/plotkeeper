@@ -144,7 +144,7 @@ function stepPrompt(view: MapView, step: BriefStep, pr: number): Prompt {
 // when it lands (`map-landed` draws the map again), unless another open or a close came since.
 const latest = latestRequest();
 let awaiting: { project: string; number: number; chapter: number; full: boolean; wanted: () => boolean } | null = null;
-let awaitingCatchUp: { project: string; part: string; wanted: () => boolean } | null = null;
+let awaitingCatchUp: { project: string; part: string; fog: string[]; wanted: () => boolean } | null = null;
 
 // The open sequence a brief and a part catch-up share: this open supersedes any waiting one, an answer that takes a moment shows the
 // waiting card (`slowly`), and a failure is reported only while this open is still wanted. Null: a later open, or a close, came since.
@@ -273,7 +273,7 @@ export async function openCatchUpOf(project: string, part: string, older = false
   const { got, wanted } = asked;
   if (got && "writing" in got) {
     if (got.draft) return openDraft(project, got.draft);
-    awaitingCatchUp = { project, part, wanted };
+    awaitingCatchUp = { project, part, fog: got.fog, wanted };
     showWriting(null, writing(), CATCH_UP_WAIT);
     return;
   }
@@ -344,7 +344,7 @@ function hearDrafts() {
     }
     // Another write of the same list runs, so the one he read has ended.
     if (stream?.state === "writing") stopStream(stream);
-    if (awaitingCatchUp?.project === project && awaitingCatchUp.part === part && awaitingCatchUp.wanted()) {
+    if (awaitingCatchUp?.project === project && awaitingCatchUp.part === part && awaitingCatchUp.fog.join() === fog.join() && awaitingCatchUp.wanted()) {
       awaitingCatchUp = null;
       openDraft(project, draft);
     }

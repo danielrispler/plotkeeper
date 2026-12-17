@@ -390,6 +390,8 @@ pub enum Opened {
     CatchUp(Box<StoredCatchUp>),
     Writing {
         writing: bool,
+        /// The fog list it will cover, which tells its drafts from those of a write over an older list that still runs.
+        fog: Vec<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         draft: Option<Box<Draft>>,
     },
@@ -515,11 +517,21 @@ pub fn ask(
         .unwrap()
         .remove(&(project.to_string(), part.to_string()));
     start(
-        catch_ups, writer, model, project, part, fog, know, store, done,
+        catch_ups,
+        writer,
+        model,
+        project,
+        part,
+        fog.clone(),
+        know,
+        store,
+        done,
     );
+    let draft = catch_ups.draft(project, part);
     Ok(Opened::Writing {
         writing: true,
-        draft: catch_ups.draft(project, part).map(Box::new),
+        draft: draft.filter(|d| d.catch_up.fog == fog).map(Box::new),
+        fog,
     })
 }
 

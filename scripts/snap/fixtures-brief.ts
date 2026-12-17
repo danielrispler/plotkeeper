@@ -1079,7 +1079,7 @@ export const mapCatchUpWriting = (): Fixture => ({
       if (document.body.classList.contains("brief-open")) log("snap:fail the map is dimmed while it is written");
       log("catch-up writing ok");`, {
     map_state: mapState({ fog: { understanding: "thick" }, catch_ups: { understanding: { kind: "catch-up", ready: false, writing: true, failed: false } } }),
-    part_catch_up: { writing: true },
+    part_catch_up: { writing: true, fog: ["a"] },
   }),
   snapDone: "catch-up writing ok",
 });
@@ -1112,7 +1112,7 @@ export const mapCatchUpStage = (stage: CatchUpStage, label: string): Fixture => 
       if (Math.abs(width - narrow) > 1) log("snap:fail the waiting card is not the story card's width: " + width + " against " + narrow);
       log("catch-up stage ok");`, {
     map_state: mapState({ fog: { understanding: "thick" }, catch_ups: { understanding: { kind: "catch-up", ready: false, writing: true, failed: false, stage } } }),
-    part_catch_up: { writing: true },
+    part_catch_up: { writing: true, fog: ["a"] },
   }),
   snapDone: "catch-up stage ok",
 });
@@ -1140,7 +1140,7 @@ const streamPage = (script: string, done: string): Fixture => {
   const state = (offer: Partial<CatchUpOffer>) => mapState({ fog: { understanding: "thick" }, catch_ups: { understanding: { kind: "catch-up", ready: false, writing: false, failed: false, ...offer } as CatchUpOffer } });
   return {
     ...mapOpened(`
-      const replies = { part_catch_up: { writing: true }, map_state: ${JSON.stringify(state({ writing: true }))}, part_catch_up_done: null };
+      const replies = { part_catch_up: { writing: true, fog: ${JSON.stringify(draftOf(2).catch_up.fog)} }, map_state: ${JSON.stringify(state({ writing: true }))}, part_catch_up_done: null };
       const states = { ready: ${JSON.stringify(state({ ready: true }))}, failed: ${JSON.stringify(state({ failed: true }))} };
       const drafts = ${JSON.stringify([draftOf(2), draftOf(3), draftOf(5), draftOf(5, { kind: "checking" }), draftOf(5, { kind: "fixing", claims: 2 }, [2, 3])])};
       const asked = [];
@@ -1167,6 +1167,9 @@ const streamPage = (script: string, done: string): Fixture => {
       document.querySelector(".sheet .sheet-catch-up").click();
       await wait(100);
       want("the card before the first pages", said(".brief-writing-stage"), "Writing…");
+      __snapEmit("catch-up-draft", { project: ${JSON.stringify(mapState().project)}, draft: { ...drafts[0], catch_up: { ...drafts[0].catch_up, fog: ["older"] } } });
+      await wait(50);
+      want("an older list's draft is not what he waits for", said(".brief-writing-stage"), "Writing…");
       await draft(0);
       await wait(400);
       want("the story opens at", said(".brief-title"), "8 changes landed here");
@@ -1261,7 +1264,7 @@ export const mapCatchUpOtherWrite = (): Fixture => ({ ...streamPage(`
       __snapEmit("catch-up-draft", { project: ${JSON.stringify(mapState().project)}, draft: { ...drafts[2], started: 2 } });
       await ended(${JSON.stringify(streamStory())}, 2);
       want("another write's end", said(".brief-title") + said(".stream-said"), "Opening a brief waited for its writerThe writing stopped · Try again");
-      replies.part_catch_up = { writing: true, draft: { ...drafts[0], started: 3 } };
+      replies.part_catch_up = { writing: true, fog: drafts[0].catch_up.fog, draft: { ...drafts[0], started: 3 } };
       panel.querySelector(".stream-said button").click();
       await wait(500);
       want("it is written again, from its first page", said(".brief-title") + said(".stream-said"), "8 changes landed hereWriting the story…");
@@ -1269,7 +1272,7 @@ export const mapCatchUpOtherWrite = (): Fixture => ({ ...streamPage(`
       await ended(null, 3);
       want("a quick second failure", said(".stream-said"), "The writing stopped · Try again");
       // The connection drops, and an end may be missed: the story waits for its next draft.
-      replies.part_catch_up = { writing: true, draft: { ...drafts[1], started: 4 } };
+      replies.part_catch_up = { writing: true, fog: drafts[0].catch_up.fog, draft: { ...drafts[1], started: 4 } };
       panel.querySelector(".stream-said button").click();
       await wait(500);
       for (const state of ["open", "error", "open"]) __snapStream(state);
@@ -1281,7 +1284,7 @@ export const mapCatchUpOtherWrite = (): Fixture => ({ ...streamPage(`
       // A write's end is heard before the answer to the press that opens its draft.
       await ended(null, 4);
       await ended(${JSON.stringify(streamStory())}, 5);
-      replies.part_catch_up = { writing: true, draft: { ...drafts[2], started: 5 } };
+      replies.part_catch_up = { writing: true, fog: drafts[0].catch_up.fog, draft: { ...drafts[2], started: 5 } };
       panel.querySelector(".stream-said button").click();
       await wait(500);
       want("an end heard early", said(".stream-said") + panel.querySelectorAll(".brief-dots i").length, "6");`, "catch-up other write ok"),
