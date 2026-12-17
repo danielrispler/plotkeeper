@@ -1222,6 +1222,7 @@ fn discard_mid_batch_stops_every_run_frees_the_slot_and_deletes_the_draft() {
             folder: bench.runner.new_folder().unwrap(),
             prompt: "later".into(),
             limits: Limits::of(Kind::FirstMap),
+            model: None,
             units: None,
             update: false,
             subject: None,

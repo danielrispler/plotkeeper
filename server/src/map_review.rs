@@ -1237,6 +1237,7 @@ impl MapReviews {
                 folder,
                 prompt: prompt(missing, Wording::REVIEW),
                 limits: Limits::of(Kind::MapReview),
+                model: None,
                 units: None,
                 update: false,
                 subject: Some(subject(pr, head)),

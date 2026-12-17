@@ -128,6 +128,7 @@ impl Bench {
             folder: self.runner.new_folder().unwrap(),
             prompt: script.into(),
             limits: Limits::of(Kind::BackLaw),
+            model: None,
             units: None,
             update: false,
             subject: None,
@@ -291,6 +292,45 @@ fn the_claude_command_holds_the_flags_the_tools_and_the_sandbox_block() {
         command.env.get("CLAUDE_CODE_TMPDIR").map(String::as_str),
         Some(tmp.to_str().unwrap())
     );
+}
+
+#[test]
+fn the_submitted_runs_command_uses_the_setting_or_its_requested_model() {
+    struct Inspect(Option<&'static str>);
+
+    impl Harness for Inspect {
+        fn command(&self, plan: &Plan) -> Result<HarnessCommand, String> {
+            let command = claude_command(Path::new("/bin/claude"), plan);
+            let model = command.args.windows(2).find(|pair| pair[0] == "--model");
+            assert_eq!(
+                model.map(|pair| pair[1].as_str()),
+                self.0,
+                "{:?}",
+                plan.kind
+            );
+            Err("command inspected".into())
+        }
+    }
+
+    for (kind, requested, setting, expected) in [
+        (Kind::LawDraft, None, None, Some("claude-opus-5-5")),
+        (Kind::LawDraft, Some("opus"), Some("sonnet"), Some("sonnet")),
+        (Kind::FirstMap, Some("sonnet"), None, Some("sonnet")),
+        (Kind::FirstMap, None, None, None),
+    ] {
+        let bench = bench_with(Arc::new(Inspect(expected)));
+        if let Some(model) = setting {
+            settings(
+                bench.dir.path(),
+                &serde_json::json!({"backgroundRuns": {"model": model}}).to_string(),
+            );
+        }
+        let mut request = bench.request(PROJECT, "draft");
+        request.kind = kind;
+        request.model = requested.map(str::to_owned);
+        let refused = bench.runner.submit(request).unwrap_err();
+        assert_eq!(refused.line, "command inspected");
+    }
 }
 
 #[test]
@@ -695,7 +735,7 @@ fn the_allow_list_is_read_only_git_and_the_checks_and_never_a_push_or_gh() {
 fn a_kind_with_no_shell_reads_and_writes_only_where_it_may() {
     let checks = vec!["cargo test".to_string()];
     // The kind, its tools, its allow list and its limit in minutes.
-    let rows: [(Kind, &str, &[&str], u64); 2] = [
+    let rows: [(Kind, &str, &[&str], u64); 3] = [
         // The working folder holds the project's files to read; the agent writes only into its output folder there (#399).
         (
             Kind::MicroWorld,
@@ -705,6 +745,7 @@ fn a_kind_with_no_shell_reads_and_writes_only_where_it_may() {
         ),
         // A first map's writer or reviewer only reads, and answers in its result (#753).
         (Kind::FirstMap, "Read,Glob,Grep", &[], 10),
+        (Kind::LawDraft, "Read,Glob,Grep", &[], 10),
     ];
     for (kind, tools, allows, minutes) in rows {
         let command = claude_command(Path::new("/bin/claude"), &plan(kind, &checks));
@@ -828,6 +869,9 @@ fn the_runs_total_is_the_last_7_days_of_every_project_old_lines_and_dismissed_ru
         line(now - 86_400, "/p/other", "done", "0.3"),
         line(now - 8 * 86_400, PROJECT, "done", "5.0"),
         line(now - 60, PROJECT, "cancelled", "null"),
+        format!(
+            r#"{{"at":{now},"cost":0.20,"denials":[],"duration_ms":5,"id":"draft","kind":"law-draft","outcome":"done","project":"{PROJECT}","units":2,"model":"claude-opus-5-5"}}"#
+        ),
     ];
     fs::write(
         bench.dir.path().join("data/background-runs.jsonl"),
@@ -837,7 +881,7 @@ fn the_runs_total_is_the_last_7_days_of_every_project_old_lines_and_dismissed_ru
     let total = || bench.runner.runs(PROJECT).total.map(|total| total.text);
     // With no run listed, the total still says what the week spent.
     assert!(bench.runner.runs(PROJECT).runs.is_empty());
-    assert_eq!(total().as_deref(), Some("$0.30 API price"));
+    assert_eq!(total().as_deref(), Some("$0.50 API price"));
     // A run that ends and is dismissed still counts.
     let id = bench.run(&says(
         r#"{"type":"result","subtype":"success","is_error":false,"result":"Done.","total_cost_usd":0.42}"#,
@@ -845,13 +889,13 @@ fn the_runs_total_is_the_last_7_days_of_every_project_old_lines_and_dismissed_ru
     bench.until(ended(&id));
     bench.runner.cancel(&id).unwrap();
     assert!(bench.runner.runs(PROJECT).runs.is_empty());
-    assert_eq!(total().as_deref(), Some("$0.72 API price"));
+    assert_eq!(total().as_deref(), Some("$0.92 API price"));
     // The plan `settings.json` names turns it into its unit: dollars for an API key.
     settings(
         bench.dir.path(),
         r#"{ "checks": { "/p/app": ["cargo test"] }, "plan": { "kind": "api", "confirmed": true } }"#,
     );
-    assert_eq!(total().as_deref(), Some("$0.72"));
+    assert_eq!(total().as_deref(), Some("$0.92"));
 }
 
 #[test]
@@ -918,6 +962,7 @@ fn a_run_that_cannot_start_is_refused_with_the_prompt_to_copy() {
             folder: folder.clone(),
             prompt: "Back the law".into(),
             limits: Limits::of(Kind::BackLaw),
+            model: None,
             units: None,
             update: false,
             subject: None,
@@ -945,6 +990,7 @@ fn a_run_that_cannot_start_is_refused_with_the_prompt_to_copy() {
             folder: runner.new_folder().unwrap(),
             prompt: "Back the law".into(),
             limits: Limits::of(Kind::BackLaw),
+            model: None,
             units: None,
             update: false,
             subject: None,
@@ -997,23 +1043,25 @@ fn checks_and_setup_are_read_fresh_for_each_run_and_a_project_with_none_is_refus
     assert_eq!(refused.prompt, "echo never");
     assert!(!folder.exists());
 
-    // A first map has no shell, so the checks gate never applies, and it gets no setup.
+    // Both read-only drafts skip setup and can run without checks.
     settings(
         bench.dir.path(),
         r#"{ "checks": { "/p/elsewhere": ["make"] }, "setup": { "/p/app": "touch setup-ran" } }"#,
     );
-    let mut request = bench.request(
-        PROJECT,
-        "test -e setup-ran && echo setup ran || echo no setup",
-    );
-    request.kind = Kind::FirstMap;
-    let first_map = bench.runner.submit(request).unwrap();
-    bench.until(ended(&first_map));
-    let outcome = bench.runner.outcome(&first_map).unwrap();
-    assert_eq!(
-        (outcome.end, outcome.result.as_str()),
-        (End::Done, "no setup")
-    );
+    for kind in [Kind::FirstMap, Kind::LawDraft] {
+        let mut request = bench.request(
+            PROJECT,
+            "test -e setup-ran && echo setup ran || echo no setup",
+        );
+        request.kind = kind;
+        let id = bench.runner.submit(request).unwrap();
+        bench.until(ended(&id));
+        let outcome = bench.runner.outcome(&id).unwrap();
+        assert_eq!(
+            (outcome.end, outcome.result.as_str()),
+            (End::Done, "no setup")
+        );
+    }
 }
 
 #[test]
@@ -1364,6 +1412,7 @@ fn a_restart_mid_batch_finds_every_run_of_it_and_leaves_no_slot_held() {
         folder: runner.new_folder().unwrap(),
         prompt: script.into(),
         limits: Limits::of(Kind::BackLaw),
+        model: None,
         units: None,
         update: false,
         subject: None,
@@ -1425,6 +1474,7 @@ fn request_in(runner: &Runner, script: &str) -> Request {
         folder: runner.new_folder().unwrap(),
         prompt: script.into(),
         limits: Limits::of(Kind::BackLaw),
+        model: None,
         units: None,
         update: false,
         subject: None,
@@ -1510,6 +1560,7 @@ fn a_run_survives_a_restart_and_is_picked_up() {
             folder: folder.clone(),
             prompt: waits("picked up"),
             limits: Limits::of(Kind::FirstMap),
+            model: None,
             units: None,
             update: true,
             subject: None,
@@ -1522,6 +1573,7 @@ fn a_run_survives_a_restart_and_is_picked_up() {
             folder: runner.new_folder().unwrap(),
             prompt: "echo queued ran".into(),
             limits: Limits::of(Kind::FirstMap),
+            model: None,
             units: None,
             update: true,
             subject: None,
@@ -1592,6 +1644,7 @@ fn a_run_on_an_ungated_claude_code_starts_and_warns_while_queued_running_ended_a
         folder,
         prompt: prompt.into(),
         limits: Limits::of(Kind::BackLaw),
+        model: None,
         units: None,
         update: false,
         subject: None,
@@ -2030,6 +2083,7 @@ fn a_check_or_setup_past_the_runs_limit_leaves_no_process_behind() {
         folder: runner.new_folder().unwrap(),
         prompt: "touch ran".into(),
         limits: Limits::of(Kind::BackLaw),
+        model: None,
         units: None,
         update: false,
         subject: None,
@@ -2186,6 +2240,7 @@ fn submitting_a_runs_folder_twice_is_refused_and_leaves_the_run_alone() {
         folder: folder.clone(),
         prompt: "echo twice".into(),
         limits: Limits::of(Kind::BackLaw),
+        model: None,
         units: None,
         update: false,
         subject: None,
@@ -2208,6 +2263,7 @@ fn submitting_a_runs_folder_twice_is_refused_and_leaves_the_run_alone() {
         folder: outside.clone(),
         prompt: "echo stray".into(),
         limits: Limits::of(Kind::BackLaw),
+        model: None,
         units: None,
         update: false,
         subject: None,
@@ -2241,6 +2297,7 @@ fn a_launcher_that_does_not_start_fails_the_run_once_and_frees_the_queue() {
                 folder: runner.new_folder().unwrap(),
                 prompt: script.into(),
                 limits: Limits::of(Kind::BackLaw),
+                model: None,
                 units: None,
                 update: false,
                 subject: None,
@@ -2285,6 +2342,7 @@ fn submit(runner: &Runner, project: &str, script: &str) -> String {
             folder: runner.new_folder().unwrap(),
             prompt: script.into(),
             limits: Limits::of(Kind::BackLaw),
+            model: None,
             units: None,
             update: false,
             subject: None,
@@ -2382,6 +2440,7 @@ fn a_refusal_never_removes_a_folder_that_is_not_a_new_runs() {
         folder: beside.clone(),
         prompt: "echo no".into(),
         limits: Limits::of(Kind::BackLaw),
+        model: None,
         units: None,
         update: false,
         subject: None,
@@ -2540,6 +2599,7 @@ fn every_module_that_listens_is_told_a_runs_end_once_also_at_a_pick_up_and_past_
             folder: folder.clone(),
             prompt: "echo done".into(),
             limits: Limits::of(Kind::BackLaw),
+            model: None,
             units: None,
             update: false,
             subject: None,
@@ -2567,6 +2627,7 @@ fn every_module_that_listens_is_told_a_runs_end_once_also_at_a_pick_up_and_past_
             folder: runner.new_folder().unwrap(),
             prompt: "echo batch".into(),
             limits: Limits::of(Kind::BackLaw),
+            model: None,
             units: None,
             update: false,
             subject: None,
@@ -2589,6 +2650,7 @@ fn every_module_that_listens_is_told_a_runs_end_once_also_at_a_pick_up_and_past_
             folder: waiting.clone(),
             prompt: waits("later"),
             limits: Limits::of(Kind::BackLaw),
+            model: None,
             units: None,
             update: false,
             subject: None,
