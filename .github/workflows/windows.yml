@@ -78,7 +78,9 @@ jobs:
           codex --version
       # The page first, which the server embeds; then this shard's half of the Rust tests. No check slot: the runner runs one check.
       - run: npm run build
-      - run: cargo nextest run --locked --workspace --partition hash:${{ matrix.shard }}/2
+      # In Git Bash, as npm's scripts run.
+      - shell: bash
+        run: cargo nextest run --locked --workspace --partition hash:${{ matrix.shard }}/2
       # The wire samples' type-check needs every sample, and the shards split the tests that write them, so shard 1 runs them all.
       - if: matrix.shard == 1
         shell: bash
@@ -86,6 +88,7 @@ jobs:
       - if: matrix.shard == 1
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - if: matrix.shard == 1 && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        # Shard 2 may still be red: the binaries are for Daniel's VM, not a release, so they don't wait for it.
         run: cargo build --locked --release -p studio-server -p studio-hook
       # The binaries must start on a Windows without the VC++ runtime, so none may import it: `.cargo/config.toml` links
       # the C runtime statically (#1132).

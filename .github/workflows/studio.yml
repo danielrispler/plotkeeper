@@ -58,10 +58,11 @@ jobs:
       # Through the check slot's wrapper, as `npm run check` runs, for its `git` on PATH (#803).
       # The macOS runner has 3 cores and most tests wait on git, processes and timers, so nextest runs 5 at once, not 3.
       # Not more: the hook gives up on its trees after 1.2s, and at twice the cores its tests fail on a loaded machine.
-      - if: matrix.name != 'ubuntu static'
+      - id: rust
+        if: matrix.name != 'ubuntu static'
         run: npm run build && node scripts/check/slot.mjs npm run check:rust
         env:
           NEXTEST_TEST_THREADS: 5
       # On macOS a red Rust test leaves this half running.
-      - if: ${{ !cancelled() && matrix.name != 'ubuntu rust' }}
+      - if: matrix.name != 'ubuntu rust' && (success() || steps.rust.outcome == 'failure')
         run: node scripts/check/slot.mjs npm run check:static && npm run test:node
