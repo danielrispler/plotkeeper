@@ -129,6 +129,7 @@ pub fn gather(
         .map(|m| ids(&m, "laws"))
         .unwrap_or_default();
     let mut tagged = Vec::new();
+    let mut read = (String::new(), String::new());
     // `git grep` exits 1 when nothing matches.
     let mut grep = runner::git(repo);
     let grep = match run_until(grep.args(["grep", "-n", "@law:", head]), GATHER_LIMIT) {
@@ -157,11 +158,17 @@ pub fn gather(
         {
             continue;
         }
-        let body = run("git", repo, &["show", &format!("{head}:{path}")])?;
+        // `git grep` names a file's tags one after another: each file is read once.
+        if read.0 != path {
+            read = (
+                path.into(),
+                run("git", repo, &["show", &format!("{head}:{path}")])?,
+            );
+        }
         tagged.push(TaggedTest {
             law: law.to_string(),
             path: path.to_string(),
-            test: tagged_test_name(&body, num.parse().unwrap_or(0)),
+            test: tagged_test_name(&read.1, num.parse().unwrap_or(0)),
             changed: false,
         });
     }

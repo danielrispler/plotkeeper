@@ -11,7 +11,8 @@ use studio_test_support::{Behaviour, Helper, helper_pid, running};
 #[cfg(unix)]
 use studio_workbench::run::run_logged_telling;
 use studio_workbench::run::{
-    RunError, gh_at, git, run_logged, run_until, run_until_unless, run_until_with_input,
+    RunError, gh_at, git, run_logged, run_until, run_until_heard, run_until_unless,
+    run_until_with_input,
 };
 
 /// Long enough for a loaded machine to start a fake; far short of [`LONG`].
@@ -138,6 +139,32 @@ fn input_reaches_the_commands_stdin() {
     run_until_with_input(gh_at(&gh, tools.path()).arg("api"), b"the body\n", AMPLE).unwrap();
 
     assert_eq!(only_call(&gh).stdin, "the body\n");
+}
+
+#[test]
+fn output_is_heard_while_the_command_still_runs() {
+    let dir = tempfile::tempdir().unwrap();
+    let wait = Duration::from_secs(1);
+    let behaviour = Behaviour {
+        stdout: "the first words".into(),
+        wait,
+        ..Default::default()
+    };
+    let program = studio_test_support::fake(dir.path(), "slow", &behaviour);
+    let (mut heard, mut heard_at) = (Vec::new(), None);
+
+    let output = run_until_heard(&mut Command::new(&program), b"", AMPLE, &mut |piece| {
+        heard.extend_from_slice(piece);
+        heard_at = Some(Instant::now());
+    })
+    .unwrap();
+
+    assert!(
+        heard_at.unwrap().elapsed() > wait / 2,
+        "heard only at the end"
+    );
+    assert_eq!(heard, b"the first words");
+    assert_eq!(output.stdout, heard, "and whole when it ends");
 }
 
 #[test]

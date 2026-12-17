@@ -1,30 +1,33 @@
-//! The part catch-up (spec #378, ticket #391): one story, in the one-part PR brief's shape, of everything that landed in one
-//! fogged part since Daniel last caught up. It reuses the PR brief's reply, budget, code checks, claim check and retry; only its
-//! facts and its instructions are its own.
+//! The part catch-up (spec #378, ticket #391; read while it is written, spec #1229): one story, in the one-part PR brief's shape,
+//! of everything that landed in one fogged part since Daniel last caught up. It reuses the PR brief's reply, budget, code checks,
+//! claim check and retry; its facts, its instructions and its code-made pages are its own.
 //!
 //! Public API, in the order a caller meets it:
-//! - `gather_catch_up` (`git` only) fills a `CatchUpSource`, plain data, so a test builds one by hand;
-//! - `build_catch_up_facts` turns it into the PR brief's `Facts`: structure first (the map at the newest entry, the map's diff
-//!   over the fog range, the part's laws with their tagged tests, the flows through it), then each fog entry's PR title and body
-//!   or commit subject, then one combined diff of the part's paths, cut first when over budget;
-//! - `check_catch_up` is the PR brief's `check_brief` plus the catch-up's own step count;
+//! - `gather_catch_up` (`git` only) fills a `CatchUpSource`, plain data, so a test builds one by hand; the caller adds what it
+//!   knows of each entry (its fog, its PR's stored brief);
+//! - `build_catch_up_facts` turns it into the PR brief's `Facts`: the part's slice of the map and what changed in it, then each fog
+//!   entry's title and, by rank, its text, then the part's most telling hunks;
 //! - `CatchUpStore` keeps one catch-up per part, with the fog list it covers, and the records;
-//! - `write_part_catch_up` does all of it with a `BriefWriter`.
+//! - `write_part_catch_up` does all of it with a `BriefWriter`, telling each `Draft` as it grows.
 
 use crate::millis;
 use crate::pr_brief::{
-    BUDGET, BriefRecord, BriefWriter, BudgetRecord, CUT_NOTE_ROOM, CheckContext, Facts, FileDiff,
-    PrMeta, Shape, TaggedTest, check_brief, cut_note, cut_to, facts_block, flow_key, gather, ids,
-    parse_reply, prompt, section, split_diff, timed_write_facts,
+    Also, BUDGET, Brief, BriefRecord, BriefWriter, BudgetRecord, Chapter, CheckContext, Facts,
+    FileDiff, Hop, INSTRUCTIONS, PartialFacts, PrMeta, Shape, Step, TaggedTest, check_brief,
+    cut_to, facts_block, flow_key, gather, ids, norm_quote, object_in, prompt, prose_flags,
+    section, split_diff,
 };
-use crate::pr_brief::{Brief, CallKind, INSTRUCTIONS, PartialFacts};
-use crate::pr_brief_check::Stage;
+use crate::pr_brief_check::{
+    ClaimFlag, Stage, add_claim_flags, check_claims, labelled, retry_flagged,
+};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use serde_json::{Value, json};
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// The stored catch-up's format version; a reader ignores fields it does not know.
 pub const STORED_VERSION: u32 = 1;
@@ -37,6 +40,19 @@ pub struct FogEntry {
     pub pr: Option<u64>,
     pub title: String,
     pub body: String,
+    /// Its fog is thick: it changed a law, a link, a flow or the part's paths. Read by the facts only, as the next three; never
+    /// stored.
+    #[serde(skip)]
+    pub thick: bool,
+    /// Why it fogs the part, in the fog's words.
+    #[serde(skip)]
+    pub why: Vec<String>,
+    /// Each file it changed, with its lines added and removed.
+    #[serde(skip)]
+    pub files: Vec<(String, usize)>,
+    /// Its PR's stored brief, whose steps about the part stand in for the PR's text.
+    #[serde(skip)]
+    pub brief: Option<Brief>,
 }
 
 /// Everything the facts builder reads, gathered.
@@ -49,8 +65,8 @@ pub struct CatchUpSource {
     pub entries: Vec<FogEntry>,
     /// `system-map.json` at the newest entry.
     pub map_text: String,
-    /// The map's diff from before the oldest entry to the newest, empty when it did not change.
-    pub map_diff: String,
+    /// `system-map.json` before the oldest entry, as Daniel last saw it; empty when there was none.
+    pub map_before: String,
     /// The whole diff over the same range; the facts keep the part's own files.
     pub diff: String,
     /// Every `@law:` tag at the newest entry with its test, `changed` not yet set.
@@ -61,7 +77,7 @@ pub struct CatchUpSource {
 /// catch-ups too.
 const HEAD: &str = r#"You write a part catch-up: a short, stepped, plain-language story of what changed in ONE part of a system since its owner last caught up on it, for the system's owner. He directs AI agents that write the code; he does not read code. The story exists to keep his mental model of that part accurate: what it does now, how behaviour flows through it, what must stay true, what could break. It is not a changelog and not a file tour. The story plays on a map of the system: each step lights parts and may send a light along links.
 
-You get FACTS, in the system prompt: the part's structure first (THE PART, with its laws, their tagged tests and the flows through it), then FOG ENTRIES, every PR or commit that landed in the part since he last caught up, oldest first, then one combined DIFF of the part's files over that whole range. SHAPE says which part; follow it exactly.
+You get FACTS, in the system prompt: the part's structure first (its slice of the SYSTEM MAP, what changed in it, and THE PART, with its laws, their tagged tests and the flows through it), then FOG ENTRIES, every PR or commit that landed in the part since he last caught up, oldest first, then a DIFF of the part's most telling code over that whole range. SHAPE says which part; follow it exactly.
 
 SELECTION. Tell ONE story over all the entries, ordered by behaviour, never one step per entry or per commit. Find the part's central changes, the ones the owner would name. Apply the deletion test: "if this change were removed, would the part do something different for the owner?" Keep those; leave out plumbing, renames, test scaffolding, docs and anything that only moves code around. Choose, do not list.
 
@@ -79,23 +95,39 @@ CITES. Every step has "cites": a list of {"from": "ENTRIES" | "MAP" | "DIFF" | "
 Reply with ONE JSON object and nothing else:
 
 {
+  "chapters": [ { "steps": [ step, ... ], "behaviour": "story", "parts": [ "the part's id" ], "title": "at most 6 words", "gist": "required: the story's whole point in ONE plain sentence, at most 30 words, that the owner could say back from memory; it says only what the steps say" } ],
   "title": "a specific behaviour this part now does, the one claim the owner must recognise on the card, at most 9 words; never a generic summary such as \"Changes to the hook\", and never the same claim as the Now step's headline",
-  "chapters": [ { "behaviour": "story", "parts": [ "the part's id" ], "title": "at most 6 words", "gist": "required: the story's whole point in ONE plain sentence, at most 30 words, that the owner could say back from memory; it says only what the steps say", "steps": [ step, ... ] } ],
-  "also": [],
+  "also": [ { "text": "what is different for the owner now, one plain sentence, at most 18 words", "prs": [ PR numbers ], "quote": "an exact phrase of 3 to 15 words from that entry" } ],
   "unseen": [ "a gap you noticed in the facts" ],
   "decisions": []
 }
 
-The one chapter is 3 or 4 steps: Where (the part, first), Before, Now, and at most one of Must stay true / Could break / Your turn. This overrides the brief's step counts below; "Not in the plan" does not apply, since a catch-up has no spec.
+ORDER. Write the keys in the order above: the steps come first, since the owner reads each one as you finish it.
+
+ALSO CHANGED. "also" lists up to 5 other changes in FOG ENTRIES that the story leaves out and the owner would want to know, most important first, never plumbing. The evidence rules above hold for each.
+
+The one chapter is 2 or 3 steps: Before, Now, and at most one of Must stay true / Could break / Your turn. This overrides the brief's step counts below; "Not in the plan" does not apply, since a catch-up has no spec.
 
 "#;
 
-/// The catch-up's instructions: its head, then the PR brief's rules from "A step:" on.
-fn instructions() -> String {
+/// What follows the rules: the step code already wrote, how the entries sit in time, and how long to think. Asked in words, since
+/// `claude -p`'s thinking settings did not shorten it (#1229's trials).
+const TAIL: &str = r#"
+TIME. FOG ENTRIES are numbered in the order they landed. The story's Before is the part as the owner last saw it: before entry 1, as the "before" values of MAP DIFF show it. An entry marked "retold by plotkeeper" is a summary, so never write "the PR says" for its wording. Its "Before this PR" line says which earlier entries changed the same files; use it for the story's Before only when none of those entries brought in what it describes, and otherwise tell the change from what came before them, or leave it out.
+
+THINK BRIEFLY. Choose the central changes in a few short lines of thought, then start the reply at once. Do not draft the steps in your thoughts.
+"#;
+
+/// The catch-up's instructions: its head, then the PR brief's rules from "A step:" on, then the `Where` step code wrote and the tail.
+fn instructions(where_step: &Step) -> String {
     let rules = INSTRUCTIONS
         .find("A step:")
         .map_or(INSTRUCTIONS, |at| &INSTRUCTIONS[at..]);
-    format!("{HEAD}{rules}")
+    let written = json!({ "k": where_step.k, "h": where_step.h, "b": where_step.b });
+    format!(
+        "{HEAD}{rules}\nWHERE IS WRITTEN. Code already wrote the story's first step, \"Where\", from the map, and the owner reads \
+         it before yours:\n{written}\nDo not write a Where step and do not repeat it.\n{TAIL}"
+    )
 }
 
 /// The files of `diff` the part owns, by the map's ownership (the union of the newest map and none else: the range's files
@@ -109,9 +141,28 @@ fn part_files(map: &system_map::Map, part: &str, paths: &[String]) -> Vec<String
         .collect()
 }
 
-/// Assembles the writer's facts: the part's structure, then the fog entries, then one combined diff of the part's paths inside
-/// the PR brief's `BUDGET`; the code is cut first, and "DIFF NOT SENT" says what was.
+/// The most of MAP DIFF, in bytes.
+const MAP_DIFF: usize = 12 << 10;
+/// The longest text of a fog entry, in bytes, in each round: every entry gets a short one by rank before any gets a long one.
+const TEXTS: [usize; 2] = [900, 2600];
+/// A hunk this long or longer is never sent: it would take the room of several.
+const HUNK: usize = 4000;
+
+/// The writer's facts and the pages code writes itself.
+struct Packed {
+    facts: Facts,
+    /// What landed and Where, read while the writer writes.
+    opening: Vec<Step>,
+    part_name: String,
+}
+
+/// Assembles the writer's facts inside the PR brief's `BUDGET`: the part's slice of the map and what changed in it, then the fog
+/// entries, then the part's most telling hunks in the room left.
 pub fn build_catch_up_facts(source: &CatchUpSource) -> Result<Facts, String> {
+    pack(source).map(|packed| packed.facts)
+}
+
+fn pack(source: &CatchUpSource) -> Result<Packed, String> {
     let map = system_map::parse_lenient(&source.map_text)?;
     // The map comes from git as it was committed, so a version 1 map is read converted.
     let mj = system_map::convert_value(&source.map_text)?;
@@ -123,51 +174,61 @@ pub fn build_catch_up_facts(source: &CatchUpSource) -> Result<Facts, String> {
     let tagged = tagged_changes(&source.tagged, &all);
     let links = part_links(&mj, part);
     let flows = flows_through(&mj, &links);
-    let map_diff = if source.map_diff.is_empty() {
-        "none".to_string()
-    } else {
-        source.map_diff.clone()
-    };
-    // An order check only when a flow's hops through the part changed: the flows the map's diff names among those through it.
+    let now = slice(&mj, part);
+    // A map before that does not read is as none: everything on the part is new to him.
+    let before = system_map::convert_value(&source.map_before).unwrap_or_default();
+    let changed = changes(&slice(&before, part), &now);
     let all_parts = ids(&mj, "parts");
+    // An order check only when a flow through the part changed.
     let flows_changed: BTreeMap<String, Vec<String>> = flows
         .iter()
         .filter_map(|f| {
             let id = f["id"].as_str()?;
-            map_diff
-                .contains(&format!("\"{id}\""))
+            (changed.iter().any(|c| c.kind == "flow" && c.id == id))
                 .then(|| (id.to_string(), flow_key(&mj, f, &all_parts)))
         })
         .collect();
     let laws = law_lines(&mj, part, &links, &tagged);
-    let the_part = part_section(&mj, part, &laws, &flows, &files);
-    let shape_text = format!(
-        "part catch-up: a single story (one chapter with part \"story\") of 3 or 4 steps about part {part}, over {} fog entries, ordered by behaviour",
-        source.entries.len()
-    );
+    let landed = Landed::new(source, &mine);
+    let mut map_diff: String = changed.iter().map(|c| format!("{}\n", c.text)).collect();
+    if map_diff.is_empty() {
+        map_diff = "none".into();
+    }
     let mut sections: Vec<(String, String)> = vec![
-        ("SHAPE (decided by code)".into(), shape_text),
-        ("SYSTEM MAP".into(), source.map_text.clone()),
-        ("MAP DIFF OVER THE FOG RANGE".into(), map_diff),
-        ("THE PART".into(), the_part),
         (
-            "FOG ENTRIES".into(),
-            entry_lines(&source.entries).join("\n\n"),
+            "SHAPE (decided by code)".into(),
+            format!(
+                "part catch-up: a single story (one chapter with part \"story\") of 2 or 3 steps about part {part}, over {} fog entries, ordered by behaviour",
+                source.entries.len()
+            ),
+        ),
+        (
+            "SYSTEM MAP".into(),
+            format!(
+                "(this part, its links, laws and flows, and the parts next to it, as they are now)\n{}",
+                serde_json::to_string_pretty(&now).unwrap_or_default()
+            ),
+        ),
+        (
+            "MAP DIFF OVER THE FOG RANGE".into(),
+            format!(
+                "(only what concerns this part; \"before\" is the map as he last saw it)\n{}",
+                cut_to(&map_diff, MAP_DIFF)
+            ),
+        ),
+        (
+            "THE PART".into(),
+            part_section(&mj, part, &laws, &flows, &files),
         ),
     ];
-    // Only when the structure and the entries alone leave no room for the diff's note are the entries cut.
-    let over = (used(&sections) + CUT_NOTE_ROOM).saturating_sub(BUDGET);
-    if over > 0
-        && let Some((_, text)) = sections.iter_mut().find(|(n, _)| n == "FOG ENTRIES")
-    {
-        *text = cut_to(text, text.len().saturating_sub(over));
-    }
-    let room = BUDGET.saturating_sub(used(&sections) + CUT_NOTE_ROOM);
-    let (diff_text, cut, mut budget) = fit_diff(&files, room);
+    let room = BUDGET.saturating_sub(used(&sections) + 700);
     sections.push((
-        "DIFF NOT SENT".into(),
-        cut_note(&cut, "nothing: the whole diff of the part is below"),
+        "FOG ENTRIES".into(),
+        cut_to(&landed.section(part, room), room),
     ));
+    let room = BUDGET.saturating_sub(used(&sections) + 500);
+    let (diff_text, note, mut budget) = fit_hunks(&files, &ids(&now, "laws"), room);
+    sections.push(("DIFF NOT SENT".into(), note));
     sections.push(("DIFF".into(), diff_text.clone()));
     let text: String = sections.iter().map(|(n, t)| section(n, t)).collect();
     budget.total_bytes = text.len();
@@ -176,33 +237,17 @@ pub fn build_catch_up_facts(source: &CatchUpSource) -> Result<Facts, String> {
         .map(|(n, t)| (n.clone(), section(n, t).len()))
         .collect();
 
+    let where_step = where_step(&mj, part, &links);
+    let opening = vec![landed.page(part, files.len(), &changed), where_step.clone()];
     let required = vec![part.to_string()];
-    let context = CheckContext {
-        facts: text.clone(),
-        // A pick check's test must be in what the writer saw of the range.
-        diff: diff_text,
-        chapters_mode: false,
-        required: required.clone(),
-        files: vec![],
-        overview: false,
-        parts: all_parts,
-        actors: ids(&mj, "actors"),
-        links: ids(&mj, "links"),
-        laws: ids(&mj, "laws"),
-        flows: ids(&mj, "flows"),
-        law_texts: mj["laws"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|l| l["text"].as_str().map(str::to_lowercase))
-            .collect(),
-        flows_changed: flows_changed.clone(),
+    let context = check_context(
+        &mj,
+        part,
+        flows_changed.clone(),
         tagged,
-        spec_same_day: false,
-        // Every part catch-up carries a gist (#397), whatever the part's tier; the window offers explain-back on Core parts only.
-        core: required.clone(),
-    };
-    Ok(Facts {
+        (text.clone(), diff_text),
+    );
+    let facts = Facts {
         text,
         shape: Shape {
             chapters: false,
@@ -213,11 +258,439 @@ pub fn build_catch_up_facts(source: &CatchUpSource) -> Result<Facts, String> {
         },
         budget,
         context,
-        instructions: Some(instructions()),
+        instructions: Some(instructions(&where_step)),
         guard: None,
         partial_facts: PartialFacts::default(),
+    };
+    Ok(Packed {
+        facts,
+        opening,
+        part_name: part_json(&mj, part)["name"].as_str().unwrap_or(part).into(),
     })
 }
+
+/// What the code checks hold the reply to. `facts` and `diff`: what the writer saw of the range, the code apart, since a pick check's
+/// test must be in it.
+fn check_context(
+    map: &Value,
+    part: &str,
+    flows_changed: BTreeMap<String, Vec<String>>,
+    tagged: Vec<TaggedTest>,
+    (facts, diff): (String, String),
+) -> CheckContext {
+    let required = vec![part.to_string()];
+    CheckContext {
+        facts,
+        diff,
+        chapters_mode: false,
+        required: required.clone(),
+        files: vec![],
+        overview: false,
+        parts: ids(map, "parts"),
+        actors: ids(map, "actors"),
+        links: ids(map, "links"),
+        laws: ids(map, "laws"),
+        flows: ids(map, "flows"),
+        law_texts: items(map, "laws")
+            .filter_map(|l| l["text"].as_str().map(str::to_lowercase))
+            .collect(),
+        flows_changed,
+        tagged,
+        spec_same_day: false,
+        // Every part catch-up carries a gist (#397), whatever the part's tier; the window offers explain-back on Core parts only.
+        core: required,
+        any_length: true,
+    }
+}
+
+/// The items of `map`'s list `key`.
+fn items<'a>(map: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> {
+    map[key].as_array().into_iter().flatten()
+}
+
+fn part_json<'a>(map: &'a Value, part: &str) -> &'a Value {
+    items(map, "parts")
+        .find(|p| p["id"] == part)
+        .unwrap_or(&Value::Null)
+}
+
+/// The map as it concerns `part`: the part whole, what is next to it by name and caption, and its links, laws and flows.
+fn slice(map: &Value, part: &str) -> Value {
+    let links = part_links(map, part);
+    let near: BTreeSet<&str> = items(map, "links")
+        .filter(|l| links.iter().any(|id| l["id"] == id.as_str()))
+        .flat_map(|l| [&l["from"], &l["to"]])
+        .filter_map(Value::as_str)
+        .filter(|id| *id != part)
+        .collect();
+    let neighbours: Vec<Value> = items(map, "parts")
+        .chain(items(map, "actors"))
+        .filter(|p| p["id"].as_str().is_some_and(|id| near.contains(id)))
+        .map(|p| json!({ "id": p["id"], "name": p["name"], "caption": p["caption"] }))
+        .collect();
+    let on_part = |on: &Value| on == part || links.iter().any(|id| on == id.as_str());
+    json!({
+        "parts": items(map, "parts").filter(|p| p["id"] == part).collect::<Vec<_>>(),
+        "neighbours": neighbours,
+        "links": items(map, "links").filter(|l| links.iter().any(|id| l["id"] == id.as_str())).collect::<Vec<_>>(),
+        "laws": items(map, "laws").filter(|l| on_part(&l["on"])).collect::<Vec<_>>(),
+        "flows": flows_through(map, &links),
+    })
+}
+
+/// One item of the part's slice that differs between two maps, with each changed field before and now.
+struct Change {
+    kind: &'static str,
+    id: String,
+    text: String,
+}
+
+fn changes(before: &Value, now: &Value) -> Vec<Change> {
+    let mut out = Vec::new();
+    for (list, kind) in [
+        ("parts", "part"),
+        ("links", "link"),
+        ("laws", "law"),
+        ("flows", "flow"),
+    ] {
+        let find = |map, id: &str| items(map, list).find(|x| x["id"] == id);
+        for id in &ids(before, list) | &ids(now, list) {
+            let text = match (find(before, &id), find(now, &id)) {
+                (Some(was), Some(is)) if was == is => continue,
+                (Some(was), Some(is)) => {
+                    let keys = |x: &Value| -> BTreeSet<String> {
+                        x.as_object()
+                            .into_iter()
+                            .flat_map(|o| o.keys().cloned())
+                            .collect()
+                    };
+                    let fields: String = (&keys(was) | &keys(is))
+                        .iter()
+                        .filter(|k| was[k.as_str()] != is[k.as_str()])
+                        .map(|k| {
+                            format!(
+                                "\n  {k}\n    before: {}\n    now: {}",
+                                was[k.as_str()],
+                                is[k.as_str()]
+                            )
+                        })
+                        .collect();
+                    format!("{kind} {id} changed:{fields}")
+                }
+                (was, is) => format!(
+                    "{kind} {id} {}: {}",
+                    if is.is_some() { "added" } else { "removed" },
+                    is.or(was).unwrap_or(&Value::Null)
+                ),
+            };
+            out.push(Change { kind, id, text });
+        }
+    }
+    out
+}
+
+/// The fog entries as the facts and the first page read them.
+struct Landed<'a> {
+    entries: &'a [FogEntry],
+    /// Per entry, the part's files it changed and their lines added and removed.
+    files: Vec<BTreeMap<&'a str, usize>>,
+    /// The entries' places, the ones that matter most first: thick fog, then the most lines in the part.
+    rank: Vec<usize>,
+}
+
+impl<'a> Landed<'a> {
+    fn new(source: &'a CatchUpSource, mine: &[String]) -> Self {
+        let entries = source.entries.as_slice();
+        let files: Vec<BTreeMap<&str, usize>> = entries
+            .iter()
+            .map(|e| {
+                (e.files.iter())
+                    .filter(|(path, _)| mine.contains(path))
+                    .map(|(path, lines)| (path.as_str(), *lines))
+                    .collect()
+            })
+            .collect();
+        let mut rank: Vec<usize> = (0..entries.len()).collect();
+        rank.sort_by_key(|&i| (!entries[i].thick, Reverse(files[i].values().sum::<usize>())));
+        Self {
+            entries,
+            files,
+            rank,
+        }
+    }
+
+    /// FOG ENTRIES in `room` bytes: every entry's title, oldest first, and the texts that fit, by rank.
+    fn section(&self, part: &str, room: usize) -> String {
+        let heads: Vec<String> = (0..self.entries.len()).map(|i| self.head(i)).collect();
+        // Most of what the titles leave goes to the texts; the rest is the code's.
+        let mut left = room.saturating_sub(heads.iter().map(String::len).sum()) / 10 * 7;
+        let mut texts = vec![String::new(); self.entries.len()];
+        for most in TEXTS {
+            for &i in &self.rank {
+                let text = short(&self.text(i, part), most);
+                let more = text.len().saturating_sub(texts[i].len());
+                if more > 0 && more <= left {
+                    left -= more;
+                    texts[i] = text;
+                }
+            }
+        }
+        heads
+            .iter()
+            .zip(&texts)
+            .map(|(head, text)| match text.as_str() {
+                "" => format!("{head}\n"),
+                text => format!("{head}\n  {}\n", text.replace('\n', "\n  ")),
+            })
+            .collect()
+    }
+
+    fn head(&self, i: usize) -> String {
+        let (e, n) = (&self.entries[i], self.entries.len());
+        let from = match e.pr {
+            Some(pr) => format!("PR #{pr}"),
+            None => format!("commit {}, pushed with no PR:", short_commit(&e.commit)),
+        };
+        let lines: usize = self.files[i].values().sum();
+        let why = e.why.join(", ");
+        let why = &why[..why.floor_char_boundary(160)];
+        let why = if why.is_empty() {
+            String::new()
+        } else {
+            format!("; {why}")
+        };
+        format!(
+            "- {}/{n} {from} {} [{lines} lines here{why}]",
+            i + 1,
+            e.title
+        )
+    }
+
+    /// The entry's text: its PR's stored brief on the part, else the PR's or commit's own.
+    fn text(&self, i: usize, part: &str) -> String {
+        let e = &self.entries[i];
+        (e.brief.as_ref())
+            .and_then(|brief| retold(brief, part, &self.before(i)))
+            .unwrap_or_else(|| own_text(&e.body))
+    }
+
+    /// When the entry's own "before" was: a brief tells it from the PR's base, which is often the middle of the fog range.
+    fn before(&self, i: usize) -> String {
+        let shared = |j: &usize| {
+            let count = (self.files[*j].keys())
+                .filter(|path| self.files[i].contains_key(*path))
+                .count();
+            (count > 0).then_some((count, *j))
+        };
+        let mut prior: Vec<(usize, usize)> = (0..i).filter_map(|j| shared(&j)).collect();
+        prior.sort_by(|a, b| b.cmp(a));
+        prior.truncate(4);
+        prior.sort_by_key(|(_, j)| *j);
+        let names: Vec<String> = (prior.iter())
+            .map(|(_, j)| match self.entries[*j].pr {
+                Some(pr) => format!("#{pr}"),
+                None => short_commit(&self.entries[*j].commit).into(),
+            })
+            .collect();
+        let at = format!(
+            "Before this PR, at entry {} of {}, ",
+            i + 1,
+            self.entries.len()
+        );
+        if names.is_empty() {
+            at + "with no earlier entry on the same files, so as he last saw it"
+        } else {
+            format!(
+                "{at}already after {}, which changed the same files",
+                names.join(", ")
+            )
+        }
+    }
+
+    /// The story's first page: how much landed, what it did to the part on the map, and the entries that matter most.
+    fn page(&self, part: &str, files: usize, changed: &[Change]) -> Step {
+        let on_map: Vec<String> = ["link", "law", "flow"]
+            .iter()
+            .filter_map(|kind| {
+                let n = changed.iter().filter(|c| c.kind == *kind).count();
+                (n > 0).then(|| counted(n, kind))
+            })
+            .collect();
+        let own = changed.iter().any(|c| c.kind == "part");
+        let map = match (on_map.is_empty(), own) {
+            (true, false) => String::new(),
+            (true, true) => " Its own text on the map changed too.".into(),
+            (false, own) => format!(
+                " On the map: {}{}.",
+                on_map.join(", "),
+                if own { " and its own text" } else { "" }
+            ),
+        };
+        Step {
+            k: LANDED.into(),
+            h: format!("{} landed here", counted(self.entries.len(), "change")),
+            b: format!("{} changed in this part.{map}", counted(files, "file")),
+            on: vec![part.into()],
+            list: (self.rank.iter().take(FEW))
+                .map(|&i| {
+                    let e = &self.entries[i];
+                    let title = plain_title(&e.title);
+                    match e.pr {
+                        Some(pr) => format!("#{pr} {title}"),
+                        None => format!("{title} ({}, no PR)", short_commit(&e.commit)),
+                    }
+                })
+                .collect(),
+            ..Step::default()
+        }
+    }
+}
+
+fn counted(n: usize, what: &str) -> String {
+    format!("{n} {what}{}", if n == 1 { "" } else { "s" })
+}
+
+/// A PR's title as the first page says it: without a commit type (`feat(map): `) and the issues it ends with (` (#12)`).
+fn plain_title(title: &str) -> String {
+    let mut said = title.trim();
+    while let Some((rest, issue)) = said.rsplit_once(" (#")
+        && (issue.strip_suffix(')')).is_some_and(|n| n.parse::<u64>().is_ok())
+    {
+        said = rest;
+    }
+    let kinds = [
+        "feat", "fix", "docs", "test", "chore", "refactor", "perf", "ci", "build", "style",
+    ];
+    if let Some((kind, rest)) = said.split_once(": ")
+        && kinds.contains(&kind.split(['(', '!']).next().unwrap_or(kind))
+    {
+        said = rest;
+    }
+    let mut letters = said.chars();
+    (letters.next().into_iter().flat_map(char::to_uppercase))
+        .chain(letters)
+        .collect()
+}
+
+fn short_commit(commit: &str) -> &str {
+    &commit[..commit.floor_char_boundary(7)]
+}
+
+/// `text` in at most `most` bytes, cut at a word.
+fn short(text: &str, most: usize) -> String {
+    if text.len() <= most {
+        return text.into();
+    }
+    let head = &text[..text.floor_char_boundary(most)];
+    format!("{} …", head.rsplit_once(' ').map_or(head, |(head, _)| head))
+}
+
+/// The steps of a PR's `brief` about `part` that its checks let stand, as an entry's text; none when it has none. `before` stands for
+/// the label of its Before.
+fn retold(brief: &Brief, part: &str, before: &str) -> Option<String> {
+    let mut lines = Vec::new();
+    for c in &brief.chapters {
+        let steps: Vec<&Step> = (c.steps.iter())
+            .filter(|s| s.flags.is_empty() && s.on.iter().any(|on| on == part))
+            .collect();
+        if steps.is_empty() && !c.parts.iter().any(|p| p == part) {
+            continue;
+        }
+        let gist = if c.gist_flags.is_empty() { &c.gist } else { "" };
+        lines.push(format!("{}: {gist}", c.title));
+        for s in steps.iter().filter(|s| s.k != WHERE) {
+            let k = if s.k == "Before" { before } else { &s.k };
+            lines.push(format!("- {k}: {}. {}", s.h, s.b));
+        }
+    }
+    let text = lines.join("\n").replace("<b>", "").replace("</b>", "");
+    (!text.is_empty()).then(|| format!("retold by plotkeeper, not in the PR's words: {text}"))
+}
+
+/// A PR's or commit's own text without its sections on tests, checks and review, which tell nothing of the part, nor its trailers.
+fn own_text(body: &str) -> String {
+    let mut keep = true;
+    let mut lines = Vec::new();
+    for line in body.lines() {
+        let line = line.trim_end();
+        if line.starts_with('#') {
+            keep = !of_the_work(line.trim_start_matches('#').trim());
+        }
+        let start = line.trim_start().to_lowercase();
+        let trailer = [
+            "co-authored-by",
+            "claude-session",
+            "🤖",
+            "ci:",
+            "closes",
+            "fixes",
+            "part of",
+        ]
+        .iter()
+        .any(|t| start.starts_with(t));
+        if keep && !trailer && !line.is_empty() {
+            lines.push(line);
+        }
+    }
+    lines.join("\n")
+}
+
+/// Whether a PR's section titled `title` tells how the work was tested and reviewed, not what changed.
+fn of_the_work(title: &str) -> bool {
+    let title = title.to_lowercase();
+    let first = title
+        .split(|c: char| !c.is_alphanumeric())
+        .next()
+        .unwrap_or("");
+    matches!(
+        first,
+        "check"
+            | "checks"
+            | "test"
+            | "tests"
+            | "testing"
+            | "verification"
+            | "validation"
+            | "ci"
+            | "screenshot"
+            | "screenshots"
+    ) || title.starts_with("outside review")
+        || title.starts_with("how to test")
+        || title.starts_with("how it was test")
+        || (title.starts_with("removed") && title.contains("test"))
+}
+
+/// The Where step, from the map: the part's name and caption, its purpose, and the light along its first links.
+fn where_step(map: &Value, part: &str, links: &[String]) -> Step {
+    let it = part_json(map, part);
+    let name = it["name"].as_str().unwrap_or(part);
+    let caption = it["caption"].as_str().unwrap_or_default();
+    let mut letters = caption.chars();
+    let caption: String = (letters.next().into_iter().flat_map(char::to_lowercase))
+        .chain(letters)
+        .collect();
+    Step {
+        k: WHERE.into(),
+        h: if caption.is_empty() {
+            name.into()
+        } else {
+            format!("{name}: {caption}")
+        },
+        b: it["purpose"].as_str().unwrap_or_default().into(),
+        on: vec![part.into()],
+        hops: links
+            .iter()
+            .take(2)
+            .map(|l| Hop(l.clone(), false))
+            .collect(),
+        ..Step::default()
+    }
+}
+
+/// The pages code writes: first, second and last.
+const LANDED: &str = "What landed";
+const WHERE: &str = "Where";
+const ALSO: &str = "Also changed";
 
 /// The tagged tests, each marked by whether the range changed it (wherever the test lives).
 fn tagged_changes(tagged: &[TaggedTest], all: &[FileDiff]) -> Vec<TaggedTest> {
@@ -315,17 +788,11 @@ fn part_section(
     flows: &[&serde_json::Value],
     files: &[&FileDiff],
 ) -> String {
-    let pj = mj["parts"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|p| p["id"] == part)
-        .cloned()
-        .unwrap_or_default();
+    let pj = part_json(mj, part);
     let mut the_part = format!(
         "## {part} ({})\n{}\nlaws:\n  {}\nflows through it: {}\n",
         pj["name"].as_str().unwrap_or(""),
-        system_map::part_text(&pj),
+        system_map::part_text(pj),
         if laws.is_empty() {
             "none".into()
         } else {
@@ -348,20 +815,6 @@ fn part_section(
     the_part
 }
 
-/// One entry per fog entry: its PR, or its commit pushed with none.
-fn entry_lines(entries: &[FogEntry]) -> Vec<String> {
-    entries
-        .iter()
-        .map(|e| {
-            let short = &e.commit[..e.commit.len().min(9)];
-            match e.pr {
-                Some(n) => format!("- PR #{n} {} ({short})\n{}", e.title, e.body.trim_end()),
-                None => format!("- commit {short}, pushed with no PR: {}", e.title),
-            }
-        })
-        .collect()
-}
-
 /// The bytes the sections take in the facts.
 fn used(sections: &[(String, String)]) -> usize {
     sections
@@ -370,65 +823,86 @@ fn used(sections: &[(String, String)]) -> usize {
         .sum::<usize>()
 }
 
-/// The diff, the part's files only, in `room` bytes: smaller files first, hunk by hunk. Returns
-/// the diff sent, a line for each file not fully sent, and the budget's file counts.
-fn fit_diff(files: &[&FileDiff], mut room: usize) -> (String, Vec<String>, BudgetRecord) {
-    let mut order = files.to_vec();
-    order.sort_by_key(|f| f.added + f.removed);
-    let mut diff_text = String::new();
-    let mut cut: Vec<String> = Vec::new();
-    let mut budget = BudgetRecord {
+/// The part's most telling hunks in `room` bytes: the tests tagged with one of `laws`, then the code that explains itself most,
+/// then the rest of the code by its size, then the other tests. Returns the diff sent, the note of what was not, and the
+/// budget's counts.
+fn fit_hunks(
+    files: &[&FileDiff],
+    laws: &BTreeSet<String>,
+    mut room: usize,
+) -> (String, String, BudgetRecord) {
+    let mut hunks = Vec::new();
+    for (f, file) in files.iter().enumerate() {
+        let test = file.path.contains("test");
+        for hunk in &file.hunks {
+            let added = hunk.lines().filter_map(|l| l.strip_prefix('+'));
+            let (mut lines, mut told) = (0, 0);
+            for line in added.map(str::trim_start) {
+                lines += 1;
+                let comment = ["///", "//!", "/**", "*", "#"];
+                let says = comment.iter().any(|c| line.starts_with(c)) && !line.starts_with("#[");
+                told += usize::from(says);
+            }
+            let law = laws
+                .iter()
+                .any(|law| hunk.contains(&format!("@law: {law}")));
+            // The share of its bytes that explains it, in a whole number a sort can read.
+            let telling = told * 1_000_000 / (hunk.len() + 200);
+            let rank = match (law, test, told > 0) {
+                (true, ..) => 0,
+                (_, false, true) => 1,
+                (_, false, false) => 2,
+                (_, true, _) => 3,
+            };
+            let first = if rank == 2 { lines } else { telling };
+            hunks.push(((rank, Reverse(first)), f, hunk));
+        }
+    }
+    hunks.sort_by_key(|(rank, ..)| *rank);
+    let mut sent = vec![0; files.len()];
+    let mut diff = String::new();
+    for (_, f, hunk) in &hunks {
+        let text = format!("--- {}\n{hunk}", files[*f].path);
+        if hunk.len() < HUNK && text.len() <= room {
+            room -= text.len();
+            diff += &text;
+            sent[*f] += 1;
+        }
+    }
+    let count = |of: &dyn Fn(usize, usize) -> bool| {
+        (files.iter().zip(&sent))
+            .filter(|(f, n)| of(**n, f.hunks.len()))
+            .count()
+    };
+    let budget = BudgetRecord {
         diff_bytes_full: files
             .iter()
             .map(|f| f.header.len() + f.hunks.iter().map(String::len).sum::<usize>())
             .sum(),
+        files_sent: count(&|n, all| n == all),
+        files_partial: count(&|n, all| n > 0 && n < all),
+        files_cut: count(&|n, all| n == 0 && all > 0),
         ..BudgetRecord::default()
     };
-    for f in order {
-        let mut sent = 0;
-        let mut text = String::new();
-        if f.header.len() < room {
-            text += &f.header;
-            for h in &f.hunks {
-                if text.len() + h.len() <= room {
-                    text += h;
-                    sent += 1;
-                } else {
-                    break;
-                }
-            }
-        }
-        if sent > 0 || (f.hunks.is_empty() && !text.is_empty()) {
-            room -= text.len();
-            diff_text += &text;
-        }
-        if sent == f.hunks.len() && !text.is_empty() {
-            budget.files_sent += 1;
-        } else {
-            if sent > 0 {
-                budget.files_partial += 1;
-            } else {
-                budget.files_cut += 1;
-            }
-            cut.push(format!(
-                "- {}: +{}/-{}, {} of {} hunks not sent",
-                f.path,
-                f.added,
-                f.removed,
-                f.hunks.len() - sent,
-                f.hunks.len()
-            ));
-        }
-    }
-    (diff_text, cut, budget)
+    let total: usize = sent.iter().sum();
+    let note = if total == hunks.len() {
+        "nothing: the whole diff of the part is below".into()
+    } else {
+        format!(
+            "{} of the part's {} hunks; do not guess what they hold. Below are law tests first, then the code that explains itself most",
+            hunks.len() - total,
+            hunks.len()
+        )
+    };
+    (diff, note, budget)
 }
 
-/// The PR brief's code checks, plus the catch-up's own: its one story is 3 or 4 steps. Returns how many items are flagged.
+/// The PR brief's code checks, plus the catch-up's own: its one story is 2 or 3 steps. Returns how many items are flagged.
 pub fn check_catch_up(brief: &mut Brief, ctx: &CheckContext) -> usize {
     check_brief(brief, ctx);
     for c in &mut brief.chapters {
         let n = c.steps.len();
-        if !(3..=4).contains(&n) {
+        if !(2..=3).contains(&n) {
             c.flags.push(format!("part catch-up: {n} steps"));
         }
     }
@@ -456,38 +930,49 @@ pub struct StoredCatchUp {
     pub partial: bool,
     #[serde(default)]
     pub brief: Brief,
-    /// Over more than `FEW` fog entries: the line saying the story summarises the main shifts, and the full fog list behind it.
+    /// Over more than `FEW` fog entries: the full fog list behind the first page's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summary: Option<Summary>,
 }
 
-/// More fog entries than this and a catch-up says it summarises the main shifts (spec #378, "Reply").
-pub const FEW: usize = 3;
+/// The most fog entries the first page names; over more, the full list folds under them.
+pub const FEW: usize = 5;
 
-/// The summarising line and the full fog list, over more than `FEW` entries. The list keeps each entry's PR and title, not its
-/// body.
+/// The full fog list, over more than `FEW` entries: each entry's PR and title, not its body.
 fn summary(entries: &[FogEntry]) -> Option<Summary> {
     (entries.len() > FEW).then(|| Summary {
-        line: format!(
-            "This catch-up summarises the main shifts of {} fog entries; the full list is below.",
-            entries.len()
-        ),
+        line: String::new(),
         entries: entries
             .iter()
             .map(|e| FogEntry {
-                body: String::new(),
-                ..e.clone()
+                commit: e.commit.clone(),
+                pr: e.pr,
+                title: e.title.clone(),
+                ..FogEntry::default()
             })
             .collect(),
     })
 }
 
-/// A long catch-up's summarising line and the full fog list it links, oldest first (each entry's PR and title or its subject).
+/// The full fog list of a long catch-up, oldest first. `line`: what a catch-up stored before #1229 said of it, empty since.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Summary {
     pub line: String,
     #[serde(default)]
     pub entries: Vec<FogEntry>,
+}
+
+/// A catch-up while it is written (#1229): what can be read of it so far.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Draft {
+    /// When its write started, which tells one write of a fog list from the next.
+    pub started: u64,
+    /// The call that runs now.
+    pub stage: Stage,
+    /// The steps the retry rewrites now, by their place in the story.
+    pub fixing: Vec<usize>,
+    /// The story so far, its steps as first written: the title and the gist come with the stored one.
+    pub catch_up: StoredCatchUp,
 }
 
 /// The catch-ups and their records in a project's data folder: `part-catch-ups/`, one file per part, and
@@ -555,31 +1040,46 @@ impl CatchUpStore {
 // ---------------------------------------------------------------------------------------------------------------
 // The entry.
 
-/// Writes the catch-up of `source`'s part: builds the facts, asks the writer once, parses and checks the reply, runs the PR
-/// brief's claim check and one retry, stores it and appends its record line. `log` hears one line per problem that does not
-/// stop the write; `stage` hears each call as it starts (#450).
+/// Writes the catch-up of `source`'s part: code writes its first pages, the writer its story, read as it comes; then one claim
+/// check of the whole story and the PR brief's one retry of what failed. `told` hears the draft each time it can be read further
+/// and as each call starts; `log` one line per problem that does not stop the write. A claim check that gives nothing twice stops
+/// it, so nothing is stored as checked that was not.
 pub fn write_part_catch_up(
     writer: &(impl BriefWriter + ?Sized),
     model: &str,
     source: &CatchUpSource,
     store: &CatchUpStore,
     mut log: impl FnMut(String),
-    mut stage: impl FnMut(Stage),
+    mut told: impl FnMut(&Draft),
 ) -> Result<StoredCatchUp, String> {
-    let facts = build_catch_up_facts(source)?;
-    stage(Stage::Writing);
-    let reply = timed_write_facts(
-        writer,
-        model,
-        CallKind::Write,
-        &facts_block(&facts),
-        &prompt(&facts),
-    )?;
-    let mut brief = parse_reply(&reply.text)?;
-    // A catch-up ratifies nothing and has no overview.
-    brief.decisions.clear();
-    brief.overview.clear();
+    let Packed {
+        facts,
+        opening,
+        part_name,
+    } = pack(source)?;
+    let story = |steps: &[Step]| Chapter {
+        behaviour: "story".into(),
+        parts: vec![source.part.clone()],
+        steps: (opening.iter().chain(steps)).cloned().collect(),
+        ..Chapter::default()
+    };
+    let mut draft = first_draft(model, source, &facts, story(&[]));
+    told(&draft);
+    let asked = Instant::now();
+    let mut reply =
+        writer.write_heard(model, &facts_block(&facts), &prompt(&facts), &mut |text| {
+            let steps = story(&ours(closed_steps(text)));
+            let shown = &mut draft.catch_up.brief.chapters[0];
+            if steps.steps.len() > shown.steps.len() {
+                *shown = steps;
+                told(&draft);
+            }
+        })?;
+    reply.usage.duration_ms = asked.elapsed().as_millis() as u64;
+    reply.usage.role = "writer".into();
+    let (mut brief, lines) = read_story(&reply.text)?;
     check_catch_up(&mut brief, &facts.context);
+    brief.also = also_lines(lines, source, &facts.context);
     let mut record = BriefRecord {
         pr: 0,
         head: source.fog.last().cloned().unwrap_or_default(),
@@ -587,56 +1087,238 @@ pub fn write_part_catch_up(
         shape: format!("part catch-up of {}", source.part),
         budget: facts.budget.clone(),
         flags: brief.all_flags(),
+        calls: vec![reply.usage],
         ..BriefRecord::default()
     };
-    let mut usage = reply.usage;
-    usage.role = "writer".into();
-    record.calls.push(usage);
-    crate::pr_brief_check::claim_check_and_retry(
+
+    // What the code checks flagged shows once the write has ended, with what came of it.
+    let mut first = story(&brief.chapters[0].steps);
+    first.steps.iter_mut().for_each(|s| s.flags.clear());
+    draft.catch_up.brief.chapters = vec![first];
+    draft.stage = Stage::Checking;
+    told(&draft);
+    let (claims, also) = check_story(writer, model, &facts, &mut brief, &mut record, &mut log)?;
+    draft.fixing = (brief.chapters[0].steps.iter().enumerate())
+        .filter(|(_, s)| !s.flags.is_empty())
+        .map(|(i, _)| opening.len() + i)
+        .collect();
+    retry_flagged(
         writer,
         model,
         &facts,
         &facts.context,
         &mut brief,
+        claims,
         &mut record,
         &mut log,
-        &mut stage,
+        &mut |stage| {
+            draft.stage = stage;
+            told(&draft);
+        },
     );
-    // The retry's code check is the brief's; the catch-up's own step count is checked again.
-    for c in &mut brief.chapters {
-        let n = c.steps.len();
-        if !(3..=4).contains(&n) && !c.flags.iter().any(|f| f.starts_with("part catch-up:")) {
-            c.flags.push(format!("part catch-up: {n} steps"));
-        }
-    }
+
+    let chapter = &mut brief.chapters[0];
+    chapter.steps.iter_mut().for_each(drawable);
+    chapter.steps = story(&chapter.steps).steps;
+    chapter
+        .steps
+        .push(also_page(&source.part, &part_name, also));
     let stored = StoredCatchUp {
-        version: STORED_VERSION,
-        part: source.part.clone(),
-        fog: source.fog.clone(),
         written_at: millis(),
-        model: model.to_string(),
-        partial: facts.budget.files_cut + facts.budget.files_partial > 0,
         brief,
-        summary: summary(&source.entries),
+        ..draft.catch_up
     };
     store
         .put(&stored)
         .map_err(|e| format!("keep the catch-up of {}: {e}", stored.part))?;
-    record.at = stored.written_at;
-    record.flags_after = stored.brief.all_flags();
-    record.unconfirmed = stored
-        .brief
-        .steps()
-        .filter(|s| {
-            s.flags
-                .iter()
-                .any(|f| f == crate::pr_brief_check::UNCONFIRMED)
-        })
-        .count();
-    if let Err(e) = store.record(&record) {
+    if let Err(e) = store.record(&finished(record, &stored)) {
         log(format!("record the catch-up of {}: {e}", stored.part));
     }
     Ok(stored)
+}
+
+/// The draft as its write starts: `opening`, the pages code wrote.
+fn first_draft(model: &str, source: &CatchUpSource, facts: &Facts, opening: Chapter) -> Draft {
+    Draft {
+        started: millis(),
+        stage: Stage::Writing,
+        fixing: vec![],
+        catch_up: StoredCatchUp {
+            version: STORED_VERSION,
+            part: source.part.clone(),
+            fog: source.fog.clone(),
+            written_at: 0,
+            model: model.to_string(),
+            partial: facts.budget.files_cut + facts.budget.files_partial > 0,
+            brief: Brief {
+                chapters: vec![opening],
+                ..Brief::default()
+            },
+            summary: summary(&source.entries),
+        },
+    }
+}
+
+/// The one claim check of the whole story, asked once more when it gives nothing: what it found, marked on `brief`, and the `also`
+/// lines that hold. One that does not is left out: it is not worth a rewrite he would wait for.
+fn check_story(
+    writer: &(impl BriefWriter + ?Sized),
+    model: &str,
+    facts: &Facts,
+    brief: &mut Brief,
+    record: &mut BriefRecord,
+    log: &mut impl FnMut(String),
+) -> Result<(Vec<ClaimFlag>, Vec<Also>), String> {
+    let claims = check_claims(writer, model, facts, brief, record)
+        .or_else(|why| {
+            log(format!(
+                "{}, its claim check asked again: {why}",
+                record.shape
+            ));
+            check_claims(writer, model, facts, brief, record)
+        })
+        .map_err(|why| format!("the claim check gave nothing: {why}"))?;
+    let none = BTreeSet::new();
+    record.claim_flags_before = labelled(&claims, &none);
+    add_claim_flags(brief, &claims, &none);
+    let mut also = std::mem::take(&mut brief.also);
+    also.retain(|a| a.flags.is_empty());
+    Ok((claims, also))
+}
+
+/// The write's record with what it stored.
+fn finished(mut record: BriefRecord, stored: &StoredCatchUp) -> BriefRecord {
+    record.at = stored.written_at;
+    record.flags_after = stored.brief.all_flags();
+    let unconfirmed = |s: &&Step| (s.flags.iter()).any(|f| f == crate::pr_brief_check::UNCONFIRMED);
+    record.unconfirmed = stored.brief.steps().filter(unconfirmed).count();
+    record
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Reading the story.
+
+/// The steps a reply holds whole so far, of its first chapter: each one is there as soon as its last brace is.
+fn closed_steps(text: &str) -> Vec<Step> {
+    let Some((_, rest)) = text.split_once("\"steps\"") else {
+        return vec![];
+    };
+    let Some((_, mut rest)) = rest.split_once('[') else {
+        return vec![];
+    };
+    let mut steps = Vec::new();
+    loop {
+        rest = rest.trim_start_matches(|c: char| c.is_whitespace() || c == ',');
+        let mut read = serde_json::Deserializer::from_str(rest).into_iter::<Step>();
+        let Some(Ok(step)) = read.next() else {
+            return steps;
+        };
+        steps.push(step);
+        rest = &rest[read.byte_offset()..];
+    }
+}
+
+/// The writer's steps as they are shown: without a Where, which code wrote, and with nothing the page could not draw.
+fn ours(mut steps: Vec<Step>) -> Vec<Step> {
+    steps.retain(|s| s.k != WHERE);
+    for step in &mut steps {
+        step.flags.clear();
+        drawable(step);
+    }
+    steps
+}
+
+/// The longest figure label its box holds, in characters: two more than the writer is asked for.
+const LABEL: usize = 20;
+
+/// Leaves out a figure with a label its box would not hold: the words already say what it shows.
+fn drawable(step: &mut Step) {
+    let fits = |label: &String| label.chars().count() <= LABEL;
+    if let Some(fig) = &step.fig
+        && !(fig.items.iter().all(|i| fits(&i.label))
+            && fig.before.iter().chain(&fig.after).all(fits))
+    {
+        step.fig = None;
+    }
+}
+
+/// A line of the reply's `also`.
+#[derive(Deserialize)]
+struct AlsoLine {
+    text: String,
+    #[serde(default)]
+    prs: Vec<u64>,
+    #[serde(default)]
+    quote: String,
+}
+
+/// The reply's story, as one chapter of the writer's steps, and its `also` lines. A line that does not read is left out.
+fn read_story(text: &str) -> Result<(Brief, Vec<AlsoLine>), String> {
+    let mut reply: Value = object_in(text)?;
+    let also = match reply.as_object_mut().and_then(|r| r.remove("also")) {
+        Some(Value::Array(lines)) => lines,
+        _ => vec![],
+    };
+    let mut brief: Brief = serde_json::from_value(reply)
+        .map_err(|e| format!("the reply's JSON does not read: {e}"))?;
+    // A catch-up ratifies nothing, has no overview, and tells one story.
+    brief.decisions.clear();
+    brief.overview.clear();
+    brief.chapters.truncate(1);
+    for c in &mut brief.chapters {
+        c.steps = ours(std::mem::take(&mut c.steps));
+    }
+    if brief.steps().next().is_none() {
+        return Err("the reply has no steps".into());
+    }
+    let also = also
+        .into_iter()
+        .filter_map(|line| serde_json::from_value(line).ok());
+    Ok((brief, also.take(5).collect()))
+}
+
+/// The `also` lines that pass the code checks, each naming its PRs: its quote is in the facts and its words are allowed.
+fn also_lines(lines: Vec<AlsoLine>, source: &CatchUpSource, ctx: &CheckContext) -> Vec<Also> {
+    let facts = norm_quote(&ctx.facts);
+    lines
+        .into_iter()
+        .filter(|line| {
+            let quote = norm_quote(&line.quote);
+            let mut flags = Vec::new();
+            prose_flags(&line.text, ctx, &mut flags);
+            !line.text.is_empty() && !quote.is_empty() && facts.contains(&quote) && flags.is_empty()
+        })
+        .map(|line| {
+            let prs: Vec<String> = (line.prs.iter())
+                .filter(|pr| source.entries.iter().any(|e| e.pr == Some(**pr)))
+                .map(|pr| format!("#{pr}"))
+                .collect();
+            Also {
+                line: if prs.is_empty() {
+                    line.text
+                } else {
+                    format!("{} ({})", line.text, prs.join(", "))
+                },
+                ..Also::default()
+            }
+        })
+        .collect()
+}
+
+/// The story's last page. It is there with nothing to list too, so the end of the story never moves.
+fn also_page(part: &str, name: &str, also: Vec<Also>) -> Step {
+    Step {
+        k: ALSO.into(),
+        h: format!("Also changed in {name}"),
+        b: if also.is_empty() {
+            format!("No other change stood out. \u{201c}{LANDED}\u{201d} lists what came in.")
+        } else {
+            String::new()
+        },
+        on: vec![part.into()],
+        list: also.into_iter().map(|a| a.line).collect(),
+        ..Step::default()
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -645,9 +1327,10 @@ pub fn write_part_catch_up(
 /// The longest a read of the repository may take.
 const GIT_LIMIT: Duration = Duration::from_secs(30);
 
-fn git(repo: &Path, args: &[&str]) -> Result<String, String> {
-    use studio_workbench::run::{RunError, git, run_until};
-    let out = run_until(git(repo).args(args), GIT_LIMIT).map_err(|e| match e {
+fn git(repo: &Path, args: &[&str], input: &str) -> Result<String, String> {
+    use studio_workbench::run::{RunError, git, run_until_with_input};
+    let ran = run_until_with_input(git(repo).args(args), input.as_bytes(), GIT_LIMIT);
+    let out = ran.map_err(|e| match e {
         RunError::Start(e) => format!("git did not run: {e}"),
         RunError::Failed(out) => format!(
             "git {args:?} failed: {}",
@@ -669,42 +1352,83 @@ fn split_subject(subject: &str) -> (Option<u64>, String) {
 }
 
 /// What `git` gives for the catch-up of `part` over `fog` (its fog entries' commits, oldest first) in `repo`: the map at the
-/// newest, the map's diff and the whole diff from the oldest's parent, the tagged tests, and each entry's PR or subject.
+/// newest and before the oldest, the whole diff between them, the tagged tests, and each entry's text and files.
 pub fn gather_catch_up(repo: &Path, part: &str, fog: &[String]) -> Result<CatchUpSource, String> {
     let (Some(oldest), Some(newest)) = (fog.first(), fog.last()) else {
         return Err("the part has no fog".into());
     };
     // The oldest entry's parent; a root commit has none, so the empty tree stands in.
-    let base = git(repo, &["rev-parse", &format!("{oldest}^")])
-        .map(|s| s.trim().to_string())
-        .or_else(|_| {
-            git(repo, &["hash-object", "-t", "tree", "/dev/null"]).map(|s| s.trim().to_string())
-        })?;
+    let base = git(repo, &["rev-parse", &format!("{oldest}^")], "")
+        .or_else(|_| git(repo, &["hash-object", "-t", "tree", "--stdin"], ""))?
+        .trim()
+        .to_string();
     let pr = gather(repo, &base, newest, PrMeta::default(), None)?;
-    let mut entries = Vec::new();
-    for commit in fog {
-        let subject = git(repo, &["log", "-1", "--format=%s", commit])?;
-        let (number, title) = split_subject(&subject);
-        let body = match number {
-            Some(_) => git(repo, &["log", "-1", "--format=%b", commit])?,
-            None => String::new(),
-        };
-        entries.push(FogEntry {
-            commit: commit.clone(),
-            pr: number,
-            title,
-            body: body.trim_end().to_string(),
-        });
-    }
+    // No map before the oldest entry: everything on the part is new.
+    let map_before = git(
+        repo,
+        &["show", &format!("{base}:{}", system_map::MAP_FILE)],
+        "",
+    )
+    .unwrap_or_default();
+    // One read for every entry: a long fog list took over a second with two reads each. A merge commit is read against its first
+    // parent, as the fog walks it.
+    let log = git(
+        repo,
+        &[
+            "log",
+            "--no-walk=unsorted",
+            "--stdin",
+            "--first-parent",
+            "-m",
+            "--no-renames",
+            "--numstat",
+            "-z",
+            "--format=%x01%H%x02%s%x02%b%x03",
+        ],
+        &(fog.join("\n") + "\n"),
+    )?;
+    let mut read: BTreeMap<&str, FogEntry> = (log.split('\u{1}').filter_map(read_entry)).collect();
+    let entries = fog
+        .iter()
+        .map(|commit| {
+            read.remove(commit.as_str())
+                .ok_or_else(|| format!("git log says nothing of {commit}"))
+        })
+        .collect::<Result<_, _>>()?;
     Ok(CatchUpSource {
         part: part.to_string(),
         fog: fog.to_vec(),
         entries,
         map_text: pr.map_text,
-        map_diff: pr.map_diff,
+        map_before,
         diff: pr.diff,
         tagged: pr.tagged,
     })
+}
+
+/// One record of `gather_catch_up`'s log: the commit, its subject, its body, then its files with their lines.
+fn read_entry(record: &str) -> Option<(&str, FogEntry)> {
+    let (head, files) = record.split_once('\u{3}')?;
+    let mut head = head.splitn(3, '\u{2}');
+    let (commit, subject, body) = (head.next()?, head.next()?, head.next()?);
+    let (pr, title) = split_subject(subject);
+    let files = files.split('\0').filter_map(|line| {
+        let mut line = line.trim_start().splitn(3, '\t');
+        let lines = |n: &str| n.parse::<usize>().unwrap_or(0); // A binary file's is "-".
+        let changed = lines(line.next()?) + lines(line.next()?);
+        Some((line.next()?.to_string(), changed))
+    });
+    Some((
+        commit,
+        FogEntry {
+            commit: commit.into(),
+            pr,
+            title,
+            body: body.trim_end().into(),
+            files: files.collect(),
+            ..FogEntry::default()
+        },
+    ))
 }
 
 #[cfg(test)]

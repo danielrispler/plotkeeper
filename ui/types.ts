@@ -661,7 +661,7 @@ export type CatchUpOutline = { title: string; steps: { k: string; h: string; law
 export type CatchUpStage = { kind: "writing" } | { kind: "checking" } | { kind: "fixing"; claims: number };
 /**
  * A part catch-up as `part_catch_up` returns it (`understanding/src/part_catch_up.rs`): the story in the PR brief's shape and the fog list it covers.
- * Over more than a few fog entries it carries `summary`: the line saying it summarises the main shifts, and the full fog list, oldest first.
+ * Over more than a few fog entries it carries `summary`: the full fog list, oldest first, and the line an older one says of it, empty since #1229.
  * `body`: always empty in a summary's list; the window never reads it.
  */
 export type FogListEntry = { commit: string; pr: number | null; title: string; body?: string };
@@ -675,8 +675,13 @@ export type StoredCatchUp = {
   brief: PrBrief;
   summary?: { line: string; entries: FogListEntry[] };
 };
-/** What `part_catch_up` answers: the catch-up, or that its write has started. */
-export type CatchUpOpened = StoredCatchUp | { writing: true };
+/**
+ * A part catch-up while it is written (#1229, `part_catch_up::Draft`): the story so far, the call that runs now, the steps it rewrites
+ * (`fixing`, by their place), and when the write started, which tells it from a later one. `catch-up-draft` carries it as it grows.
+ */
+export type CatchUpDraft = { started: number; stage: CatchUpStage; fixing: number[]; catch_up: StoredCatchUp };
+/** What `part_catch_up` answers: the catch-up, or that its write runs, with what can be read of it so far. */
+export type CatchUpOpened = StoredCatchUp | { writing: true; draft?: CatchUpDraft };
 /**
  * A pre-flight (#394): the issue it started from (none for free text or parts picked by hand), the issue's title or the text, the part
  * ids, and whether the writer named them or Daniel picked them.

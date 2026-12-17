@@ -5,9 +5,12 @@
 //! runs at claude's own effort). `dry=1` builds the facts only, calls nothing and costs nothing.
 //!
 //!   cargo run --release -p studio-understanding --example writer_bench -- catch-up repo=<repo> part=<id> fog=<c1,c2,...> \
-//!       out=<dir> label=<name> [effort=low] [model=opus] [dry=1]
+//!       out=<dir> label=<name> [effort=low] [model=opus] [entries=<json>] [briefs=<dir>] [dry=1]
 //!   cargo run --release -p studio-understanding --example writer_bench -- brief repo=<repo> pr=<n> head=<sha> \
 //!       out=<dir> label=<name> [effort=low] [model=opus] [base-ref=origin/main] [dry=1]
+//!
+//! A catch-up's `entries` is the part's fog as `map-state.json` keeps it, and `briefs` the folder of the project's `pr-briefs/`: what
+//! the server adds to each entry. Its line also says when each page could be read (`read_ms`).
 //!
 //! A brief's text, checks and spec come from `gh` as they are now; its head is the recorded one.
 
@@ -72,22 +75,50 @@ fn main() {
             let fog: Vec<String> = need("fog").split(',').map(String::from).collect();
             result["target"] = json!(format!("{part}@{}", &fog.last().unwrap()[..9]));
             result["fog_entries"] = json!(fog.len());
-            let source = gather_catch_up(&repo, &part, &fog).expect("the catch-up's source");
+            let started = std::time::Instant::now();
+            let mut source = gather_catch_up(&repo, &part, &fog).expect("the catch-up's source");
+            let known: Vec<Value> = (opts.get("entries")).map_or(vec![], |file| {
+                let text = std::fs::read(file).expect("entries=<json>");
+                serde_json::from_slice(&text).expect("a list of fog entries")
+            });
+            let briefs = (opts.get("briefs"))
+                .map(|dir| BriefStore::open(Path::new(dir)).expect("briefs=<dir>"));
+            for entry in &mut source.entries {
+                if let Some(fog) = known.iter().find(|k| k["commit"] == entry.commit.as_str()) {
+                    entry.thick = fog["strength"] == "thick";
+                    entry.why = (fog["why"].as_array().into_iter().flatten())
+                        .filter_map(|w| w.as_str().map(String::from))
+                        .collect();
+                }
+                entry.brief = (briefs.as_ref().zip(entry.pr))
+                    .and_then(|(briefs, pr)| Some(briefs.latest(pr)?.brief));
+            }
+            result["gather_ms"] = json!(started.elapsed().as_millis() as u64);
             let facts = build_catch_up_facts(&source).expect("the catch-up's facts");
             result["facts_bytes"] = json!(facts.budget.total_bytes);
+            result["sections"] = json!(facts.budget.sections);
+            std::fs::write(data.join("facts.txt"), &facts.text).expect("keep the facts");
             if dry {
                 (None, None)
             } else {
                 let store = CatchUpStore::open(&data).expect("the bench's store");
-                let started = std::time::Instant::now();
+                let (mut read, mut drafts) = (vec![], vec![]);
                 let written = write_part_catch_up(
                     &writer,
                     &model,
                     &source,
                     &store,
                     |l| eprintln!("{l}"),
-                    |stage| eprintln!("stage: {stage:?}"),
+                    |draft| {
+                        let pages = draft.catch_up.brief.steps().count();
+                        read.resize(pages, started.elapsed().as_millis() as u64);
+                        drafts.push(json!(draft));
+                        eprintln!("{:?}, {pages} pages", draft.stage);
+                    },
                 );
+                result["read_ms"] = json!(read);
+                std::fs::write(data.join("drafts.json"), json!(drafts).to_string())
+                    .expect("keep the drafts");
                 result["wall_ms"] = json!(started.elapsed().as_millis() as u64);
                 match written {
                     Ok(stored) => (store.records().pop(), Some(stored.brief)),

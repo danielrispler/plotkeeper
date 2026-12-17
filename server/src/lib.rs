@@ -361,10 +361,15 @@ impl App {
         let laws = back_a_law::LawRuns::new(runner.clone(), back_a_law::Config::beside(log));
         let told = events.clone();
         laws.on_change(move |project| told.emit("map-landed", project.into()));
-        // A part catch-up's write that moves on to its next call draws its stage on the waiting card (#450).
+        // A part catch-up is read as it is written (#1229), and a write that moves on to its next call draws its stage on the
+        // waiting card (#450).
         let told = events.clone();
-        let catch_ups = part_catch_ups::CatchUps::telling(move |project| {
-            told.emit("map-landed", project.into());
+        let catch_ups = part_catch_ups::CatchUps::telling(move |project, draft, moved| {
+            let draft = serde_json::json!({ "project": project, "draft": draft });
+            told.emit("catch-up-draft", draft);
+            if moved {
+                told.emit("map-landed", project.into());
+            }
         });
         let store_notice = moved_notice(cards.lock().unwrap().moved_aside());
         let projects = projects::Projects::beside(log);

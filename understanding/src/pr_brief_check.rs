@@ -64,6 +64,8 @@ enum Item {
     /// A chapter's gist (#397), by chapter.
     Gist(usize),
     Decision(usize),
+    /// A line of a part catch-up's Also changed page (#1229), by its place in `also`; a PR brief has none.
+    Also(usize),
 }
 
 fn items(brief: &Brief) -> Vec<(String, Item)> {
@@ -82,6 +84,7 @@ fn items(brief: &Brief) -> Vec<(String, Item)> {
     out.extend(
         (0..brief.decisions.len()).map(|i| (format!("decision {}", i + 1), Item::Decision(i))),
     );
+    out.extend((0..brief.also.len()).map(|i| (format!("also {}", i + 1), Item::Also(i))));
     out
 }
 
@@ -90,6 +93,7 @@ fn flags_mut(brief: &mut Brief, item: Item) -> &mut Vec<String> {
         Item::Step(i) => &mut brief.steps_mut().nth(i).expect("a step").flags,
         Item::Gist(i) => &mut brief.chapters[i].gist_flags,
         Item::Decision(i) => &mut brief.decisions[i].flags,
+        Item::Also(i) => &mut brief.also[i].flags,
     }
 }
 
@@ -98,6 +102,7 @@ fn flags_of(brief: &Brief, item: Item) -> &[String] {
         Item::Step(i) => &brief.steps().nth(i).expect("a step").flags,
         Item::Gist(i) => &brief.chapters[i].gist_flags,
         Item::Decision(i) => &brief.decisions[i].flags,
+        Item::Also(i) => &brief.also[i].flags,
     }
 }
 
@@ -113,6 +118,7 @@ fn item_json(brief: &Brief, item: Item) -> Value {
             json!({ "chapter": brief.chapters[i].title, "gist": brief.chapters[i].gist })
         }
         Item::Decision(i) => json!({ "text": brief.decisions[i].text }),
+        Item::Also(i) => json!({ "text": brief.also[i].line }),
     }
 }
 
@@ -172,7 +178,7 @@ pub fn read_claim_reply(text: &str, brief: &Brief) -> Result<Vec<ClaimFlag>, Str
     Ok(flags)
 }
 
-fn add_claim_flags(brief: &mut Brief, claims: &[ClaimFlag], skip: &BTreeSet<String>) {
+pub(crate) fn add_claim_flags(brief: &mut Brief, claims: &[ClaimFlag], skip: &BTreeSet<String>) {
     let by_id: BTreeMap<String, Item> = items(brief).into_iter().collect();
     for c in claims.iter().filter(|c| !skip.contains(&c.id)) {
         if let Some(item) = by_id.get(&c.id) {
@@ -255,6 +261,8 @@ fn apply_retry(brief: &mut Brief, text: &str) -> Result<BTreeSet<String>, String
                 };
                 true
             }),
+            // A flagged one is dropped before the retry.
+            Item::Also(_) => false,
         };
         if ok {
             done.insert(id.to_string());
@@ -276,12 +284,31 @@ fn with_role(mut usage: CallUsage, role: &str) -> CallUsage {
     usage
 }
 
-fn labelled(claims: &[ClaimFlag], skip: &BTreeSet<String>) -> Vec<String> {
+pub(crate) fn labelled(claims: &[ClaimFlag], skip: &BTreeSet<String>) -> Vec<String> {
     claims
         .iter()
         .filter(|c| !skip.contains(&c.id))
         .map(|c| format!("{}: {}", c.id, c.text))
         .collect()
+}
+
+/// Asks the claim check of `brief` once: the claims the facts do not support. Its call goes on the record.
+pub(crate) fn check_claims(
+    writer: &(impl BriefWriter + ?Sized),
+    model: &str,
+    facts: &Facts,
+    brief: &Brief,
+    record: &mut BriefRecord,
+) -> Result<Vec<ClaimFlag>, String> {
+    let reply = timed_write_facts(
+        writer,
+        model,
+        CallKind::Check,
+        &facts_block(facts),
+        &claim_prompt(brief),
+    )?;
+    record.calls.push(with_role(reply.usage, "claim check"));
+    read_claim_reply(&reply.text, brief)
 }
 
 /// Runs the claim check on `brief` (already code-checked), then the one retry, and fills the record's claim
@@ -301,32 +328,35 @@ pub fn claim_check_and_retry(
     log: &mut impl FnMut(String),
     stage: &mut impl FnMut(Stage),
 ) {
-    let mut claims = Vec::new();
     stage(Stage::Checking);
-    let shared = facts_block(facts);
-    match timed_write_facts(
-        writer,
-        model,
-        CallKind::Check,
-        &shared,
-        &claim_prompt(brief),
-    ) {
-        Err(e) => record.claim_error = Some(e),
-        Ok(reply) => {
-            record.calls.push(with_role(reply.usage, "claim check"));
-            match read_claim_reply(&reply.text, brief) {
-                Ok(found) => claims = found,
-                Err(e) => record.claim_error = Some(e),
-            }
-        }
-    }
-    if let Some(e) = &record.claim_error {
+    let claims = check_claims(writer, model, facts, brief, record).unwrap_or_else(|e| {
         log(format!("claim check of #{}: {e}", record.pr));
-    }
+        record.claim_error = Some(e);
+        vec![]
+    });
     let none = BTreeSet::new();
     record.claim_flags_before = labelled(&claims, &none);
     add_claim_flags(brief, &claims, &none);
+    retry_flagged(writer, model, facts, ctx, brief, claims, record, log, stage);
+}
 
+/// The one retry: rewrites the flagged items of `brief`, whose claim flags `claims` are on it already, and marks those still
+/// flagged after it. Nothing flagged, it calls nothing.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "no type groups these inputs, and one made only for this call would be a new abstraction (#555)"
+)]
+pub(crate) fn retry_flagged(
+    writer: &(impl BriefWriter + ?Sized),
+    model: &str,
+    facts: &Facts,
+    ctx: &CheckContext,
+    brief: &mut Brief,
+    claims: Vec<ClaimFlag>,
+    record: &mut BriefRecord,
+    log: &mut impl FnMut(String),
+    stage: &mut impl FnMut(Stage),
+) {
     let Some(request) = retry_prompt(facts, brief) else {
         return;
     };
@@ -336,7 +366,13 @@ pub fn claim_check_and_retry(
         .count();
     stage(Stage::Fixing { claims: flagged });
     let mut rewritten = BTreeSet::new();
-    match timed_write_facts(writer, model, CallKind::Write, &shared, &request) {
+    match timed_write_facts(
+        writer,
+        model,
+        CallKind::Write,
+        &facts_block(facts),
+        &request,
+    ) {
         Err(e) => record.retry_error = Some(e),
         Ok(reply) => {
             record.calls.push(with_role(reply.usage, "retry"));

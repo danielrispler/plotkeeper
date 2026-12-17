@@ -182,6 +182,8 @@ test("while a newer catch-up is written, the card offers the one Daniel has, say
   tauri(calls);
   // The open's slow timer; the answer is no catch-up, so nothing plays.
   globalThis.window.setTimeout = setTimeout;
+  // It hears the drafts of the writes that run.
+  globalThis.window.__TAURI__.event = /** @type {any} */ ({ listen: () => Promise.resolve(() => {}) });
   read.listeners.click();
   await new Promise((resolve) => setTimeout(resolve, 0));
   assert.deepEqual(calls[0], ["part_catch_up", { project: "/w/app", part: "store", older: true }]);
@@ -204,7 +206,7 @@ test("the unwritten catch-up card gives the time estimate and the Clear fog hint
   /** @type {[string, any, string?][]} */
   const offers = [
     ["ready", ready],
-    ["not written yet", { kind: "catch-up", ready: false, writing: false, failed: false }, "takes about 30 s"],
+    ["not written yet", { kind: "catch-up", ready: false, writing: false, failed: false }, "the story starts in a few seconds"],
     ["writing", { kind: "catch-up", ready: false, writing: true, failed: false }, "Writing…"],
     ["failed", { kind: "catch-up", ready: false, writing: false, failed: true }, "The last write failed; press to try again"],
     ["older stored", { kind: "catch-up", ready: false, writing: false, failed: false, older: { outline, fog: ["c1"] } }],

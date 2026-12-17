@@ -8,7 +8,7 @@ use std::{
     collections::HashMap,
     io::Write,
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Output},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -16,7 +16,7 @@ use std::{
     time::Duration,
 };
 use studio_core::{CardRequest, RoundRequest, Session, SummaryRequest, Transcript};
-use studio_workbench::run::{RunError, run_until_with_input};
+use studio_workbench::run::{RunError, run_until_heard, run_until_with_input};
 
 mod brief;
 mod drift;
@@ -944,11 +944,62 @@ impl ClaudeWriter {
         }
     }
 
+    /// `brief_stdout` of a write's first call, telling `heard` the reply's text so far as it comes: the same envelope in the end.
+    pub(crate) fn brief_heard(
+        &self,
+        model: &str,
+        facts: &str,
+        prompt: &str,
+        heard: &mut dyn FnMut(&str),
+    ) -> Result<String, String> {
+        let timeout = self.timeout.unwrap_or(WriterKind::Claude.timeout());
+        let mut streamed = pr_brief::Streamed::default();
+        let run = self.heard_command(model, facts, prompt);
+        self.call_running(
+            WriterKind::Claude,
+            timeout,
+            run,
+            false,
+            true,
+            |c, input, limit| {
+                let mut output = run_until_heard(c, input, limit, &mut |piece| {
+                    if streamed.take(piece) {
+                        heard(streamed.text());
+                    }
+                });
+                if let Ok(out) | Err(RunError::Failed(out)) = &mut output {
+                    let said = String::from_utf8_lossy(&out.stdout);
+                    out.stdout = pr_brief::result_line(&said).as_bytes().to_vec();
+                }
+                output
+            },
+        )
+        .map(|reply| reply.text)
+        .map_err(|error| error.to_string())
+    }
+
+    /// `brief_command` of a write's first call, printing its reply as it is written.
+    pub fn heard_command(&self, model: &str, facts: &str, prompt: &str) -> (Command, String) {
+        let kind = pr_brief::CallKind::Write;
+        self.brief_command_as("stream-json", model, kind, Some(facts), prompt)
+    }
+
     /// The `claude -p --output-format json` run of a PR brief's call of kind `kind` at `model` on `prompt`, with `facts` appended to
     /// the system prompt, and its standard input. A write's and a retry's call runs at the brief effort; a claim check's and
     /// a plain call's (pre-flight, a law draft) at `claude`'s own (#450).
     pub fn brief_command(
         &self,
+        model: &str,
+        kind: pr_brief::CallKind,
+        facts: Option<&str>,
+        prompt: &str,
+    ) -> (Command, String) {
+        self.brief_command_as("json", model, kind, facts, prompt)
+    }
+
+    fn brief_command_as(
+        &self,
+        format: &str,
         model: &str,
         kind: pr_brief::CallKind,
         facts: Option<&str>,
@@ -966,7 +1017,11 @@ impl ClaudeWriter {
         };
         let (mut command, stdin) =
             build_command(WriterKind::Claude, &self.program, &self.folder, &request);
-        command.args(["--output-format", "json"]);
+        command.args(["--output-format", format]);
+        if format == "stream-json" {
+            // `claude -p` refuses `stream-json` without `--verbose`.
+            command.args(["--verbose", "--include-partial-messages"]);
+        }
         // Appended, so `claude`'s own system prompt stays and the facts follow it, the same text on every call of a write.
         // NUL bytes, which no argument can hold, are dropped, as standard input's are.
         if let Some(facts) = facts {
@@ -1107,9 +1162,22 @@ impl ClaudeWriter {
         &self,
         kind: WriterKind,
         timeout: Duration,
+        run: (Command, String),
+        schema: bool,
+        tell: bool,
+    ) -> Result<WriterReply, WriterError> {
+        self.call_running(kind, timeout, run, schema, tell, run_until_with_input)
+    }
+
+    /// `call_as`, with the command run by `run`.
+    fn call_running(
+        &self,
+        kind: WriterKind,
+        timeout: Duration,
         (mut command, prompt): (Command, String),
         schema: bool,
         tell: bool,
+        run: impl FnOnce(&mut Command, &[u8], Duration) -> Result<Output, RunError>,
     ) -> Result<WriterReply, WriterError> {
         self.refuse_windows(kind, tell)?;
         let tell_failed = |error: &WriterError| {
@@ -1130,7 +1198,7 @@ impl ClaudeWriter {
             }
             error
         };
-        let ran = run_until_with_input(&mut command, prompt.as_bytes(), timeout);
+        let ran = run(&mut command, prompt.as_bytes(), timeout);
         let output = match ran {
             Ok(output) | Err(RunError::Failed(output)) => output,
             Err(RunError::TimedOut(_)) => return Err(timed_out()),

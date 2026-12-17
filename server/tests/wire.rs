@@ -829,7 +829,8 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
         },
         stop_rules::{Facts, Kind as StopKind},
     };
-    use studio_understanding::part_catch_up::{FogEntry, StoredCatchUp, Summary};
+    use studio_understanding::part_catch_up::{Draft, FogEntry, StoredCatchUp, Summary};
+    use studio_understanding::pr_brief_check::Stage;
     let fold = serde_json::json!({ "kind": "fold", "zone": "web" });
     let entry = |fogged, brief| HistoryEntry {
         commit: COMMIT.into(),
@@ -974,7 +975,13 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
         commit: COMMIT.into(),
         pr,
         title: "PR briefs".into(),
-        body: String::new(),
+        ..FogEntry::default()
+    };
+    let draft = |stage, fixing| Draft {
+        started: 1_761_743_990,
+        stage,
+        fixing,
+        catch_up: catch_up(None),
     };
     let mut samples: Vec<Sample> = vec![
         ("HistoryEntry", json(entry(true, Some(334)))),
@@ -1332,7 +1339,21 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
         ),
         (
             "CatchUpOpened",
-            json(CatchUpOpened::Writing { writing: true }),
+            json(CatchUpOpened::Writing {
+                writing: true,
+                draft: None,
+            }),
+        ),
+        (
+            "CatchUpOpened",
+            json(CatchUpOpened::Writing {
+                writing: true,
+                draft: Some(Box::new(draft(Stage::Writing, vec![]))),
+            }),
+        ),
+        (
+            "CatchUpDraft",
+            json(draft(Stage::Fixing { claims: 1 }, vec![3])),
         ),
         (
             "IssueTitle",

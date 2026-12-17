@@ -391,7 +391,7 @@ struct Fake {
     /// The claim check finds the first step unsupported, so a retry runs.
     flags: bool,
     /// Read as each call starts: the stage the part's state carries then.
-    probe: Option<Arc<Mutex<Stages>>>,
+    probe: Option<Arc<Mutex<Drafts>>>,
     seen: Mutex<Vec<Option<Stage>>>,
 }
 
@@ -416,8 +416,8 @@ impl BriefWriter for Fake {
         _model: &str,
         prompt: &str,
     ) -> Result<studio_understanding::pr_brief::BriefReply, String> {
-        if let Some(stages) = &self.probe {
-            let stage = stages.lock().unwrap().values().next().cloned();
+        if let Some(drafts) = &self.probe {
+            let stage = (drafts.lock().unwrap().values().next()).map(|d| d.stage.clone());
             self.seen.lock().unwrap().push(stage);
         }
         let text = if prompt.contains("You write a part catch-up") && !prompt.contains("RETRY") {
@@ -436,7 +436,7 @@ impl BriefWriter for Fake {
             self.wrote.lock().unwrap().push(part.clone());
             let step = |k: &str| serde_json::json!({ "k": k, "h": "h", "b": "b", "on": [part], "cites": [] });
             serde_json::json!({ "title": "t", "chapters": [ { "behaviour": "story", "parts": [part], "title": "t",
-                "steps": [step("Where"), step("Before"), step("Now")] } ], "also": [], "unseen": [], "decisions": [] })
+                "steps": [step("Before"), step("Now")] } ], "also": [], "unseen": [], "decisions": [] })
             .to_string()
         } else if self.flags && !prompt.contains("RETRY") {
             r#"{"items":[{"id":"step 1","supported":false,"phrase":"h","why":"the facts say nothing"}]}"#
@@ -498,6 +498,7 @@ impl CatchUpRig {
             part,
             self.fog(part),
             older,
+            Box::new(|_| {}),
             self.store(),
             move || ended.send(()).unwrap(),
         )
@@ -524,11 +525,11 @@ fn pressing_catch_up_writes_once_and_opens_the_current_story_at_once() {
         let writer = Fake::shut();
         assert!(matches!(
             rig.press(part, &writer, false),
-            Opened::Writing { writing: true }
+            Opened::Writing { writing: true, .. }
         ));
         assert!(matches!(
             rig.press(part, &writer, false),
-            Opened::Writing { writing: true }
+            Opened::Writing { writing: true, .. }
         ));
         writer.open();
         rig.wait(1);
@@ -547,7 +548,7 @@ fn reading_the_older_catch_up_while_the_new_one_is_written_clears_only_what_it_c
     let writer = Arc::new(Fake::default());
     assert!(matches!(
         rig.press("a", &writer, false),
-        Opened::Writing { writing: true }
+        Opened::Writing { writing: true, .. }
     ));
     rig.wait(1);
     let first = rig.fog("a");
@@ -558,7 +559,7 @@ fn reading_the_older_catch_up_while_the_new_one_is_written_clears_only_what_it_c
     let writer = Fake::shut();
     assert!(matches!(
         rig.press("a", &writer, false),
-        Opened::Writing { writing: true }
+        Opened::Writing { writing: true, .. }
     ));
     let Opened::CatchUp(opened) = rig.press("a", &writer, true) else {
         panic!("the older catch-up opens");
@@ -571,7 +572,7 @@ fn reading_the_older_catch_up_while_the_new_one_is_written_clears_only_what_it_c
     // Its first entry is cleared now: asked for again, it is not handed over, and the new one is written as any click.
     assert!(matches!(
         rig.press("a", &writer, true),
-        Opened::Writing { writing: true }
+        Opened::Writing { writing: true, .. }
     ));
     writer.open();
     rig.wait(1);
@@ -585,14 +586,14 @@ fn a_click_for_a_longer_fog_list_while_the_shorter_one_is_written_gets_its_write
     let writer = Fake::shut();
     assert!(matches!(
         rig.press("a", &writer, false),
-        Opened::Writing { writing: true }
+        Opened::Writing { writing: true, .. }
     ));
     rig.push("a", "3");
     let list = rig.fog("a");
     assert_eq!(list.len(), 2);
     assert!(matches!(
         rig.press("a", &writer, false),
-        Opened::Writing { writing: true }
+        Opened::Writing { writing: true, .. }
     ));
     writer.open();
     rig.wait(1);
@@ -607,12 +608,12 @@ fn the_catch_ups_state_carries_the_stage_as_each_call_starts() {
     rig.push("a", "2");
     let writer = Arc::new(Fake {
         flags: true,
-        probe: Some(rig.catch_ups.stages.clone()),
+        probe: Some(rig.catch_ups.drafts.clone()),
         ..Default::default()
     });
     assert!(matches!(
         rig.press("a", &writer, false),
-        Opened::Writing { writing: true }
+        Opened::Writing { writing: true, .. }
     ));
     rig.wait(1);
     let seen = writer.seen.lock().unwrap().clone();
@@ -623,22 +624,70 @@ fn the_catch_ups_state_carries_the_stage_as_each_call_starts() {
         matches!(seen[2], Some(Stage::Fixing { claims }) if claims >= 1),
         "{seen:?}"
     );
-    assert_eq!(rig.catch_ups.stage(&rig.rig.main, "a"), None);
+    assert_eq!(rig.catch_ups.draft(&rig.rig.main, "a"), None);
 }
 
-// A claim that ended keeps its hands off the part: a new write claimed before the old guard drops keeps its stage
+/// Pressed again while it is written, it opens what can be read so far, and each part of the story is told as it comes.
+#[test]
+fn a_catch_up_is_read_while_it_is_written_and_its_draft_goes_when_it_ends() {
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let mut rig = CatchUpRig::new();
+    let heard = told.clone();
+    rig.catch_ups = CatchUps::telling(move |project, draft, moved| {
+        let pages = draft.catch_up.brief.steps().count();
+        let line = (project.to_string(), pages, draft.stage.clone(), moved);
+        heard.lock().unwrap().push(line);
+    });
+    rig.push("a", "2");
+    let writer = Fake::shut();
+    rig.press("a", &writer, false);
+    let first = std::time::Instant::now();
+    while told.lock().unwrap().is_empty() {
+        assert!(first.elapsed().as_secs() < 30, "the first pages come");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let Opened::Writing {
+        draft: Some(draft), ..
+    } = rig.press("a", &writer, false)
+    else {
+        panic!("the draft opens");
+    };
+    let pages: Vec<&str> = draft.catch_up.brief.steps().map(|s| s.k.as_str()).collect();
+    assert_eq!(pages, ["What landed", "Where"]);
+    assert_eq!(draft.catch_up.fog, rig.fog("a"));
+    writer.open();
+    rig.wait(1);
+    let main = &rig.rig.main;
+    assert_eq!(
+        told.lock().unwrap()[..3],
+        [
+            (main.clone(), 2, Stage::Writing, true),
+            (main.clone(), 4, Stage::Writing, false),
+            (main.clone(), 4, Stage::Checking, true),
+        ]
+    );
+    assert_eq!(rig.catch_ups.draft(main, "a"), None);
+}
+
+// A claim that ended keeps its hands off the part: a new write claimed before the old guard drops keeps its draft
 // (#443 review).
 #[test]
-fn an_ended_claim_dropping_late_keeps_the_new_writes_stage() {
+fn an_ended_claim_dropping_late_keeps_the_new_writes_draft() {
     let catch_ups = CatchUps::default();
     let fog = vec!["c1".to_string()];
     let mut old = catch_ups.claim("p", "a", &fog).unwrap();
     assert_eq!(old.next(), None);
     let _new = catch_ups.claim("p", "a", &fog).unwrap();
     let key = ("p".to_string(), "a".to_string());
-    catch_ups.stages.lock().unwrap().insert(key, Stage::Writing);
+    let draft = Draft {
+        started: 1,
+        stage: Stage::Writing,
+        fixing: vec![],
+        catch_up: StoredCatchUp::default(),
+    };
+    catch_ups.drafts.lock().unwrap().insert(key, draft.clone());
     drop(old);
-    assert_eq!(catch_ups.stage("p", "a"), Some(Stage::Writing));
+    assert_eq!(catch_ups.draft("p", "a"), Some(draft));
     assert!(catch_ups.writing("p", "a"));
 }
 
@@ -653,14 +702,14 @@ fn a_write_that_panics_tells_the_page_and_marks_the_newest_fog_list_failed() {
     *writer.gate.0.lock().unwrap() = true;
     assert!(matches!(
         rig.press("a", &writer, false),
-        Opened::Writing { writing: true }
+        Opened::Writing { writing: true, .. }
     ));
     // A longer list is asked for while the first is written: it waits its turn.
     rig.push("a", "3");
     let list = rig.fog("a");
     assert!(matches!(
         rig.press("a", &writer, false),
-        Opened::Writing { writing: true }
+        Opened::Writing { writing: true, .. }
     ));
     writer.open();
     // The page hears the write ended, and the sheet offers a retry of the newest list.

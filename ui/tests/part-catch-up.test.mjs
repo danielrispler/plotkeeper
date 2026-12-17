@@ -1,7 +1,7 @@
 // The part catch-up on a part's sheet (spec danielrispler/plotkeeper#378, ticket #391): pure logic, run on the `tsc` output.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { awaitedCatchUp, changesLine, fogActions, fogListLines, olderLine, stageLabel } from "../../dist/map-catch-up.js";
+import { awaitedCatchUp, changesLine, finishStream, fogActions, fogListLines, growStream, markWords, olderLine, sawStep, stageLabel, streamLine, streamOf, streamSettled, takeBetter } from "../../dist/map-catch-up.js";
 
 /** @returns {import("../../dist/types.js").CatchUpOffer} */
 const catchUp = (extra = {}) => ({ kind: "catch-up", ready: false, writing: false, failed: false, ...extra });
@@ -101,4 +101,62 @@ test("a catch-up rewritten for a new fog list starts at its first step, while th
   player.open("/p", id("/p", "a", ["c1", "c2"]), 0);
   assert.equal(player.current().step, 0, "the rewritten one starts over");
   assert.notEqual(id("/p", "b", ["c1"]), old, "another part's has its own");
+});
+
+// Read while it is written (#1229): words he has read change only when he asks, and only a settled story's end counts.
+const page = (k, h = k, flags = []) => ({ k, h, b: "", on: [], hops: [], law: null, covered_by: null, list: [], risks: [], fig: null, check: null, cites: [], flags });
+const story = (steps) => ({ brief: { chapters: [{ steps }] } });
+/** @returns {import("../../dist/types.js").CatchUpDraft} */
+const draft = (steps, stage = { kind: "writing" }, fixing = []) => /** @type {any} */ ({ started: 1, stage, fixing, catch_up: story(steps) });
+const code = [page("What landed"), page("Where")];
+const words = (stream) => stream.steps.map((step) => step.h);
+const marks = (stream) => stream.steps.map((step) => (stream.marks.has(step) ? markWords(stream.marks.get(step)) : "-"));
+
+test("a story's steps are added as they come, each marked with where its check stands, and code's pages have no mark", () => {
+  const stream = streamOf(draft(code));
+  assert.equal(streamLine(stream, 1).words, "Writing the next step…");
+  assert.equal(streamLine(stream, 0).words, "Writing the story…");
+  const first = stream.steps[0];
+  growStream(stream, draft([...code, page("Before"), page("Now")]));
+  assert.equal(stream.steps[0], first, "a page he reads is the same one");
+  assert.deepEqual(marks(stream), ["-", "-", "Checking…", "Checking…"]);
+  growStream(stream, draft([...code, page("Before"), page("Now")], { kind: "checking" }));
+  assert.equal(streamLine(stream, 3).words, "Checking claims…");
+  growStream(stream, draft([...code, page("Before"), page("Now")], { kind: "fixing", claims: 1 }, [3]));
+  assert.deepEqual(marks(stream), ["-", "-", "Checked", "Correcting a claim…"]);
+  assert.equal(streamSettled(stream), false);
+});
+
+test("what its check changed of a step he read waits for him, and the story settles once he has looked", () => {
+  // [what happened to Now, whether he had seen it, its words when the write ends, its mark, the foot's line on the page before it]
+  const rows = [
+    ["held", true, "Now", "Checked", ""],
+    ["rewritten", false, "Better", "Corrected", ""],
+    ["rewritten", true, "Now", "Corrected: show it", "“Now” was corrected"],
+    ["flagged", false, "Now", null, ""],
+    ["flagged", true, "Now", null, "“Now” was not confirmed"],
+  ];
+  for (const [what, seen, shown, mark, line] of rows) {
+    const stream = streamOf(draft([...code, page("Before"), page("Now")]));
+    const read = stream.steps[3];
+    if (seen) sawStep(stream, read);
+    const now = { held: page("Now"), rewritten: page("Now", "Better"), flagged: page("Now", "Now", ["not confirmed from the facts"]) }[what];
+    finishStream(stream, /** @type {any} */ (story([...code, page("Before"), now, page("Also changed")])));
+    const row = `${what}, ${seen ? "seen" : "not seen"}`;
+    assert.deepEqual(words(stream), ["What landed", "Where", "Before", shown, "Also changed"], row);
+    assert.equal(marks(stream)[3], mark, row);
+    assert.equal(streamLine(stream, 2).words, line, row);
+    assert.equal(streamSettled(stream), line === "", row);
+    if (!line) continue;
+    assert.equal(streamLine(stream, 2).go, 3, row);
+    // Looking at it is enough for one not confirmed; a rewrite is taken.
+    sawStep(stream, read);
+    if (what === "rewritten") {
+      assert.equal(streamSettled(stream), false, row);
+      takeBetter(stream, read);
+      assert.equal(words(stream)[3], "Better", row);
+      assert.equal(marks(stream)[3], "Corrected", row);
+    }
+    assert.equal(streamSettled(stream), true, row);
+  }
 });

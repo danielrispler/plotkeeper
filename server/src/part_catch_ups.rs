@@ -11,7 +11,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 use studio_understanding::part_catch_up::{
-    CatchUpStore, StoredCatchUp, gather_catch_up, write_part_catch_up,
+    CatchUpSource, CatchUpStore, Draft, StoredCatchUp, gather_catch_up, write_part_catch_up,
 };
 use studio_understanding::pr_brief::BriefWriter;
 use studio_understanding::pr_brief_check::Stage;
@@ -144,16 +144,16 @@ pub struct CatchUps {
     busy: Arc<Mutex<Busy>>,
     /// The fog list whose write failed, per project and part: the sheet says so, and a click tries again.
     failed: Arc<Mutex<Failed>>,
-    /// Which call of its write runs now, per project and part being written.
-    stages: Arc<Mutex<Stages>>,
-    /// Told the project whose write moved on to its next call, so the page draws the new stage.
-    on_stage: Option<Tell>,
+    /// What can be read so far of each write, per project and part being written (#1229).
+    drafts: Arc<Mutex<Drafts>>,
+    /// Told each draft as it grows, so the page shows it.
+    on_draft: Option<Tell>,
 }
 
-type Stages = HashMap<(String, String), Stage>;
+type Drafts = HashMap<(String, String), Draft>;
 
-/// Told a project's name.
-type Tell = Arc<dyn Fn(&str) + Send + Sync>;
+/// Told a project's name, a write's draft in it, and whether the write moved on to its next call with it.
+type Tell = Arc<dyn Fn(&str, &Draft, bool) + Send + Sync>;
 
 /// The fog list whose write failed, by project and part.
 type Failed = HashMap<(String, String), Vec<String>>;
@@ -164,7 +164,7 @@ type Busy = HashMap<(String, String), (Vec<String>, Option<Vec<String>>)>;
 struct Claim {
     busy: Arc<Mutex<Busy>>,
     failed: Arc<Mutex<Failed>>,
-    stages: Arc<Mutex<Stages>>,
+    drafts: Arc<Mutex<Drafts>>,
     key: (String, String),
     released: bool,
     /// Runs when the claim drops, so the page hears the writes ended even when one panicked.
@@ -180,9 +180,9 @@ impl Claim {
             *writing = next.clone();
             Some(next)
         });
+        // The draft goes while the part is still this claim's, so it never wipes a new write's.
+        self.drafts.lock().unwrap().remove(&self.key);
         if queued.is_none() {
-            // The stage goes while the part is still this claim's, so it never wipes a new write's.
-            self.stages.lock().unwrap().remove(&self.key);
             busy.remove(&self.key);
             drop(busy);
             self.released = true;
@@ -194,10 +194,10 @@ impl Claim {
 impl Drop for Claim {
     fn drop(&mut self) {
         // A write panicked: the newest list asked for is marked failed, so the sheet says so and a click tries it again.
-        // A released claim no longer owns the part, so it touches neither its stage nor its claim.
+        // A released claim no longer owns the part, so it touches neither its draft nor its claim.
         if !self.released {
             let mut busy = self.busy.lock().unwrap();
-            self.stages.lock().unwrap().remove(&self.key);
+            self.drafts.lock().unwrap().remove(&self.key);
             if let Some((writing, queued)) = busy.remove(&self.key) {
                 let list = queued.unwrap_or(writing);
                 self.failed.lock().unwrap().insert(self.key.clone(), list);
@@ -210,10 +210,10 @@ impl Drop for Claim {
 }
 
 impl CatchUps {
-    /// The catch-ups, telling `on_stage` the project whose write moved on to its next call.
-    pub fn telling(on_stage: impl Fn(&str) + Send + Sync + 'static) -> Self {
+    /// The catch-ups, telling `on_draft` each draft as it grows.
+    pub fn telling(on_draft: impl Fn(&str, &Draft, bool) + Send + Sync + 'static) -> Self {
         Self {
-            on_stage: Some(Arc::new(on_stage)),
+            on_draft: Some(Arc::new(on_draft)),
             ..Self::default()
         }
     }
@@ -233,7 +233,7 @@ impl CatchUps {
         Some(Claim {
             busy: self.busy.clone(),
             failed: self.failed.clone(),
-            stages: self.stages.clone(),
+            drafts: self.drafts.clone(),
             key,
             released: false,
             done: None,
@@ -247,8 +247,8 @@ impl CatchUps {
             .contains_key(&(project.to_string(), part.to_string()))
     }
 
-    fn stage(&self, project: &str, part: &str) -> Option<Stage> {
-        self.stages
+    fn draft(&self, project: &str, part: &str) -> Option<Draft> {
+        self.drafts
             .lock()
             .unwrap()
             .get(&(project.to_string(), part.to_string()))
@@ -333,7 +333,7 @@ fn catch_up_offer(
         ready: stored.is_some(),
         writing: catch_ups.writing(project, part),
         failed: catch_ups.failed(project, part, list),
-        stage: catch_ups.stage(project, part),
+        stage: catch_ups.draft(project, part).map(|d| d.stage),
         outline: stored.as_ref().map(outline),
         older: older.map(|o| Older {
             outline: outline(&o),
@@ -342,15 +342,40 @@ fn catch_up_offer(
     }
 }
 
-/// What a click on a part's catch-up answers: the catch-up, or that it is being written (it comes through `map-landed`).
+/// What a click on a part's catch-up answers: the catch-up, or that it is being written, with what can be read of it so far. The
+/// rest of the draft comes through `catch-up-draft`, and the catch-up through `map-landed`.
 #[derive(Debug, Clone, Serialize)]
 #[serde(untagged)]
 pub enum Opened {
     CatchUp(Box<StoredCatchUp>),
-    Writing { writing: bool },
+    Writing {
+        writing: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        draft: Option<Box<Draft>>,
+    },
 }
 
 type SharedWriter = Arc<dyn BriefWriter + Send + Sync>;
+
+/// Adds to a gathered source what the project knows of its entries beyond git.
+type Know = Box<dyn Fn(&mut CatchUpSource) + Send>;
+
+/// What `project` knows of a source's entries: how and why each fogs the part, and its PR's stored brief.
+fn know(file: &Path, project: &str) -> Know {
+    let (file, project) = (file.to_path_buf(), project.to_string());
+    Box::new(move |source| {
+        let fog = fog_of(&crate::map::read_user(&file, &project), &source.part);
+        let briefs = crate::pr_briefs::store_of(&project);
+        for entry in &mut source.entries {
+            if let Some(known) = fog.iter().find(|e| e.commit == entry.commit) {
+                entry.thick = known.strength == crate::fog::Strength::Thick;
+                entry.why.clone_from(&known.why);
+            }
+            entry.brief = (briefs.as_ref().zip(entry.pr))
+                .and_then(|(briefs, pr)| Some(briefs.latest(pr)?.brief));
+        }
+    })
+}
 
 /// Starts writing `part`'s catch-up over `fog` in the background. While one over another list is being written, `fog` is written
 /// once that one ends, so the part is never left with neither a write nor a catch-up for its list. `done` runs when the writes end,
@@ -366,6 +391,7 @@ fn start(
     project: &str,
     part: &str,
     fog: Vec<String>,
+    know: Know,
     store: CatchUpStore,
     done: impl FnOnce() + Send + 'static,
 ) {
@@ -374,28 +400,34 @@ fn start(
     };
     claim.done = Some(Box::new(done));
     let failed = catch_ups.failed.clone();
-    let (stages, on_stage) = (catch_ups.stages.clone(), catch_ups.on_stage.clone());
+    let (drafts, on_draft) = (catch_ups.drafts.clone(), catch_ups.on_draft.clone());
     let (project, part) = (project.to_string(), part.to_string());
     std::thread::spawn(move || {
         let mut fog = fog;
         let key = (project.clone(), part.clone());
-        let staged = |stage: Stage| {
-            stages.lock().unwrap().insert(key.clone(), stage);
-            if let Some(tell) = &on_stage {
-                tell(&project);
+        let told = |draft: &Draft| {
+            let before = drafts.lock().unwrap().insert(key.clone(), draft.clone());
+            if let Some(tell) = &on_draft {
+                tell(
+                    &project,
+                    draft,
+                    before.is_none_or(|b| b.stage != draft.stage),
+                );
             }
         };
         loop {
-            let written = gather_catch_up(Path::new(&project), &part, &fog).and_then(|source| {
-                write_part_catch_up(
-                    writer.as_ref(),
-                    &model,
-                    &source,
-                    &store,
-                    |line| log::warn!("part catch-up of {part}: {line}"),
-                    staged,
-                )
-            });
+            let written =
+                gather_catch_up(Path::new(&project), &part, &fog).and_then(|mut source| {
+                    know(&mut source);
+                    write_part_catch_up(
+                        writer.as_ref(),
+                        &model,
+                        &source,
+                        &store,
+                        |line| log::warn!("part catch-up of {part}: {line}"),
+                        told,
+                    )
+                });
             if let Err(why) = written {
                 log::warn!("write the part catch-up of {part}: {why}");
                 failed
@@ -428,6 +460,7 @@ pub fn ask(
     part: &str,
     fog: Vec<String>,
     older: bool,
+    know: Know,
     store: CatchUpStore,
     done: impl FnOnce() + Send + 'static,
 ) -> Result<Opened, String> {
@@ -444,8 +477,13 @@ pub fn ask(
         .lock()
         .unwrap()
         .remove(&(project.to_string(), part.to_string()));
-    start(catch_ups, writer, model, project, part, fog, store, done);
-    Ok(Opened::Writing { writing: true })
+    start(
+        catch_ups, writer, model, project, part, fog, know, store, done,
+    );
+    Ok(Opened::Writing {
+        writing: true,
+        draft: catch_ups.draft(project, part).map(Box::new),
+    })
 }
 
 /// Refresh a turn's project through the shared fetch cooldown, reading CI when the fetch ran.
@@ -526,6 +564,7 @@ pub fn part_catch_up(
         &part,
         fog,
         older,
+        know(&file, &project),
         store,
         move || events.emit("map-landed", serde_json::json!(landed)),
     )?;

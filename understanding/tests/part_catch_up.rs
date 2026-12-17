@@ -5,7 +5,10 @@ use serde_json::json;
 use std::cell::RefCell;
 use std::fmt::Write as _;
 use studio_understanding::part_catch_up::*;
-use studio_understanding::pr_brief::{BriefReply, BriefWriter, CallKind, CallUsage, TaggedTest};
+use studio_understanding::pr_brief::{
+    BUDGET, Brief, BriefReply, BriefWriter, CallKind, CallUsage, TaggedTest,
+};
+use studio_understanding::pr_brief_check::Stage;
 
 const MAP: &str = r#"{
   "version": 1,
@@ -41,16 +44,18 @@ fn source() -> CatchUpSource {
                 pr: Some(7),
                 title: "Alpha keeps order".into(),
                 body: "The PR body says Alpha now keeps order.".into(),
+                files: vec![("alpha/a.rs".into(), 3), ("beta/b.rs".into(), 900)],
+                ..FogEntry::default()
             },
             FogEntry {
                 commit: "c2".into(),
                 pr: None,
                 title: "Quick fix pushed straight to main".into(),
-                body: String::new(),
+                ..FogEntry::default()
             },
         ],
         map_text: MAP.into(),
-        map_diff: String::new(),
+        map_before: MAP.into(),
         diff: format!(
             "{}{}",
             file_diff("alpha/a.rs", 3),
@@ -138,29 +143,134 @@ fn the_part_is_quoted_by_its_purpose_and_held_items_on_either_version() {
     );
 }
 
+/// The part's slice of the map: what is next to it by name, and only its own changes.
 #[test]
-fn the_facts_hold_one_combined_diff_of_the_parts_paths_only() {
-    let facts = build_catch_up_facts(&source()).unwrap();
-    let diff = section(&facts.text, "DIFF");
-    assert_eq!(diff.matches("diff --git").count(), 1, "{diff}");
-    assert!(diff.contains("alpha/a.rs"));
+fn the_facts_hold_only_what_the_map_and_the_diff_say_of_the_part() {
+    let mut s = source();
+    let links = r#"{ "id": "alpha-beta", "from": "alpha", "to": "beta" }"#;
+    let more =
+        format!(r#"{links}, {{ "id": "beta-loop", "from": "beta", "to": "beta", "reason": "r" }}"#);
+    s.map_text = MAP.replace(links, &more).replace(
+        "Alpha never reorders what it was given.",
+        "Alpha keeps the order it was given.",
+    );
+    let facts = build_catch_up_facts(&s).unwrap();
+    let map = section(&facts.text, "SYSTEM MAP");
+    assert!(map.contains("alpha-beta") && map.contains("Beta"), "{map}");
+    assert!(!facts.text.contains("beta-loop"), "another part's link");
+    let diff = section(&facts.text, "MAP DIFF OVER THE FOG RANGE");
+    assert!(
+        diff.contains("law alpha-keeps-order changed:\n  text\n    before: \"Alpha never reorders what it was given.\"\n    now: \"Alpha keeps the order it was given.\""),
+        "{diff}"
+    );
+    let code = section(&facts.text, "DIFF");
+    assert!(code.starts_with("--- alpha/a.rs\n@@"), "{code}");
     assert!(!facts.text.contains("beta/b.rs"), "another part's file");
-    assert_eq!(facts.text.matches("=== DIFF ===").count(), 1);
+
+    s.map_text = MAP.into();
+    let same = build_catch_up_facts(&s).unwrap().text;
+    assert!(section(&same, "MAP DIFF OVER THE FOG RANGE").ends_with("\nnone\n"));
+    // A map born in the range: everything on the part is new.
+    s.map_before = String::new();
+    let born = build_catch_up_facts(&s).unwrap().text;
+    assert!(section(&born, "MAP DIFF OVER THE FOG RANGE").contains("part alpha added: "));
 }
 
 #[test]
-fn over_budget_the_code_is_cut_first_and_the_facts_say_so() {
-    let mut s = source();
-    s.diff = file_diff("alpha/a.rs", 9000);
-    s.entries[0].body = "A long PR body. ".repeat(200);
+fn over_budget_every_title_stays_and_the_most_telling_texts_and_code_are_kept() {
+    let mut s = long_source(60);
+    for (i, e) in s.entries.iter_mut().enumerate() {
+        e.body = format!("Text {i}. {}", "Long words about it. ".repeat(400));
+        e.files = vec![("alpha/a.rs".into(), i)];
+    }
+    s.entries[3].thick = true;
+    s.entries[3].why = vec!["law alpha-keeps-order".into()];
+    s.diff = file_diff("alpha/a.rs", 9000) + &file_diff("alpha/plain.rs", 70);
+    for i in 0..200 {
+        s.diff += &file_diff(&format!("alpha/d{i}.rs"), 60).replace("+line 0", "+/// It says why.");
+    }
+    s.diff += &file_diff("alpha/tests.rs", 2).replace("+line 0", "+// @law: alpha-keeps-order");
     let facts = build_catch_up_facts(&s).unwrap();
-    assert!(facts.text.len() <= studio_understanding::pr_brief::BUDGET);
-    // The entries are whole; the code is what was cut.
+    assert!(facts.text.len() <= BUDGET, "{}", facts.text.len());
+    let entries = section(&facts.text, "FOG ENTRIES");
+    for i in 1..=60 {
+        assert!(entries.contains(&format!("- {i}/60 ")), "entry {i}'s title");
+    }
+    assert!(entries.contains("[3 lines here; law alpha-keeps-order]"));
+    let text = |i: usize| entries.split(&format!("Text {i}. ")).nth(1);
+    let length = |i| text(i).map_or(0, |t| t.find('…').unwrap());
+    assert!(length(3) > 800, "thick fog first: {}", length(3));
+    assert!(length(59) > 800, "then the most lines: {}", length(59));
+    assert_eq!(length(0), 0, "the least is left with its title");
+    let code = section(&facts.text, "DIFF");
     assert!(
-        section(&facts.text, "FOG ENTRIES").contains("A long PR body. ".repeat(200).trim_end())
+        code.starts_with("--- alpha/tests.rs"),
+        "the law's test first"
     );
-    assert!(section(&facts.text, "DIFF NOT SENT").contains("alpha/a.rs"));
-    assert_eq!(facts.budget.files_partial + facts.budget.files_cut, 1);
+    assert!(code.contains("It says why.") && !code.contains("alpha/plain.rs"));
+    assert!(!code.contains("line 8999"), "a hunk that takes it all");
+    assert!(section(&facts.text, "DIFF NOT SENT").contains("do not guess what they hold"));
+    assert!(facts.budget.files_cut > 0);
+}
+
+/// A PR's stored brief tells of the part better than its text, but its Before is the PR's, often the middle of the fog range.
+#[test]
+fn a_prs_stored_brief_stands_in_for_its_text_with_its_before_dated() {
+    let brief: Brief = serde_json::from_value(json!({ "chapters": [
+        { "title": "Order", "gist": "Alpha keeps order.", "parts": ["alpha"], "steps": [
+            { "k": "Where", "h": "Alpha sits first", "on": ["alpha"] },
+            { "k": "Before", "h": "Alpha sorted late", "b": "It <b>sorted</b>.", "on": ["alpha"] },
+            { "k": "Now", "h": "A claim that failed", "on": ["alpha"], "flags": ["claim check: no"] },
+            { "k": "Now", "h": "Beta sorts", "on": ["beta"] } ] } ] }))
+    .unwrap();
+    let mut s = long_source(8);
+    for e in &mut s.entries[..6] {
+        e.files = vec![("alpha/a.rs".into(), 1), ("alpha/b.rs".into(), 1)];
+    }
+    s.entries[2].files.pop();
+    s.entries[6].files = vec![("alpha/c.rs".into(), 1)];
+    s.entries[7].files = vec![("alpha/b.rs".into(), 1)];
+    s.diff = ["a", "b", "c"]
+        .map(|f| file_diff(&format!("alpha/{f}.rs"), 1))
+        .concat();
+    s.entries[5].brief = Some(brief.clone());
+    s.entries[6].pr = Some(7);
+    s.entries[6].brief = Some(brief);
+    let facts = build_catch_up_facts(&s).unwrap().text;
+    let entries = section(&facts, "FOG ENTRIES");
+    // The 4 earlier entries with the most files in common, oldest first: c3 shares one file, so it is the one left out.
+    for dated in [
+        "retold by plotkeeper, not in the PR's words: Order: Alpha keeps order.\n  - Before this PR, at entry 6 of 8, already after c1, #2, #4, c5, which changed the same files: Alpha sorted late. It sorted.",
+        "- Before this PR, at entry 7 of 8, with no earlier entry on the same files, so as he last saw it: Alpha sorted late.",
+    ] {
+        assert!(entries.contains(dated), "{dated}\n{entries}");
+    }
+    for gone in [
+        "Body of entry 6",
+        "Alpha sits first",
+        "A claim that failed",
+        "Beta sorts",
+    ] {
+        assert!(!entries.contains(gone), "{gone}");
+    }
+    assert!(
+        entries.contains("Body of entry 8."),
+        "no brief: its own text"
+    );
+}
+
+#[test]
+fn a_prs_text_goes_without_its_sections_on_the_work_and_its_trailers() {
+    let mut s = source();
+    s.entries[0].body = "Intro.\n\n## What changed\nOrder kept.\n## Tests\n- one\n### Outside review\nGemini.\n## Checks in the sheet\ngone\n## Why\nIt shuffled.\nCI: Ubuntu only\nCo-authored-by: A\nCloses #4".into();
+    let facts = build_catch_up_facts(&s).unwrap().text;
+    assert!(
+        section(&facts, "FOG ENTRIES").contains(
+            "here]\n  Intro.\n  ## What changed\n  Order kept.\n  ## Why\n  It shuffled.\n- 2/2 "
+        ),
+        "{}",
+        section(&facts, "FOG ENTRIES")
+    );
 }
 
 #[test]
@@ -173,7 +283,7 @@ fn the_check_follows_the_brief_rule_a_changed_tagged_test_allows_a_pick_and_a_ch
     let mut s = source();
     s.diff += &file_diff("alpha/tests.rs", 2)
         .replace("+line 0", "+// @law: alpha-keeps-order\n+fn keeps_order");
-    s.map_diff = "-      { \"link\": \"alpha-beta\", \"text\": \"Alpha asks Beta.\" }\n+      { \"link\": \"alpha-beta\", \"text\": \"Alpha tells Beta.\" } ] } ]\n  \"the-flow\"".into();
+    s.map_before = MAP.replace("Alpha asks Beta.", "Alpha tells Beta.");
     let lively = build_catch_up_facts(&s).unwrap();
     assert!(lively.context.tagged.iter().any(|t| t.changed));
     assert!(section(&lively.text, "THE PART").contains("changed in the fog range"));
@@ -209,6 +319,9 @@ fn the_prompt_is_the_catch_ups_and_keeps_the_briefs_step_rules() {
         p.contains("at most 9 words"),
         "the title keeps its 9-word limit"
     );
+    // The owner reads each step as it is finished, after the one code wrote.
+    assert!(p.find("\"steps\": [ step") < p.find("\"title\": \"a specific"));
+    assert!(p.contains("\"h\":\"Alpha: c\"") && p.contains("Do not write a Where step"));
 }
 
 #[test]
@@ -254,11 +367,16 @@ fn reply() -> serde_json::Value {
     json!({
         "title": "Alpha now keeps order",
         "chapters": [ { "behaviour": "story", "parts": ["alpha"], "title": "Alpha keeps order", "gist": "Alpha now keeps the order it was given.", "steps": [
-            step("Where", "Alpha is where requests arrive", "Alpha keeps order"),
             step("Before", "Alpha could shuffle requests", "The PR body says Alpha now keeps order"),
-            step("Now", "Alpha keeps the order it was given", "Quick fix pushed straight to main")
+            step("Now", "Alpha keeps the order it was given", "Quick fix pushed straight to main"),
+            step("Must stay true", "Alpha's order is a law", "Alpha keeps order")
         ] } ],
-        "also": [],
+        "also": [
+            { "text": "Beta waits less", "prs": [7, 99], "quote": "Alpha keeps order" },
+            { "text": "Beta ensures it", "prs": [7], "quote": "Alpha keeps order" },
+            { "text": "Beta is new", "prs": [7], "quote": "words no entry holds" },
+            { "text": "A quick fix", "prs": [], "quote": "Quick fix" }
+        ],
         "unseen": [],
         "decisions": []
     })
@@ -279,10 +397,11 @@ fn a_recorded_catch_up_reply_parses_and_passes_the_code_checks() {
 #[test]
 fn a_reply_breaking_the_briefs_rules_is_flagged() {
     let facts = build_catch_up_facts(&source()).unwrap();
-    // Two steps only, a banned word, a part not in the map, and a pick check whose test is not in the diff.
+    // Four steps, a banned word, a part not in the map, and a pick check whose test is not in the diff.
     let mut r = reply();
     let steps = r["chapters"][0]["steps"].as_array_mut().unwrap();
-    steps.pop();
+    steps.push(steps[0].clone());
+    steps[0]["h"] = json!("Alpha could ".to_string() + &"very ".repeat(40) + "easily shuffle");
     steps[0]["b"] = json!("This ensures order.");
     steps[1]["on"] = json!(["nowhere"]);
     steps[1]["k"] = json!("Your turn");
@@ -290,7 +409,8 @@ fn a_reply_breaking_the_briefs_rules_is_flagged() {
     let mut brief = studio_understanding::pr_brief::parse_reply(&r.to_string()).unwrap();
     check_catch_up(&mut brief, &facts.context);
     let flags = brief.all_flags().join("\n");
-    assert!(flags.contains("2 steps"), "{flags}");
+    assert!(flags.contains("4 steps"), "{flags}");
+    assert!(!flags.contains("words"), "no length is flagged: {flags}");
     assert!(flags.contains("banned word \"ensures\""), "{flags}");
     assert!(
         flags.contains("lights `nowhere`, not in the map"),
@@ -328,40 +448,178 @@ impl BriefWriter for Canned {
     }
 }
 
-#[test]
-fn the_entry_runs_the_claim_check_and_one_retry_and_stores_the_catch_up_by_part_and_fog() {
+fn write(
+    writer: &impl BriefWriter,
+    source: &CatchUpSource,
+) -> (
+    Result<StoredCatchUp, String>,
+    Vec<Draft>,
+    CatchUpStore,
+    tempfile::TempDir,
+) {
     let data = tempfile::tempdir().unwrap();
     let store = CatchUpStore::open(data.path()).unwrap();
-    let flagged = json!({ "items": [ { "id": "step 3", "supported": false, "phrase": "keeps the order", "why": "the facts say nothing" } ] });
+    let mut drafts = Vec::new();
+    let told = |draft: &Draft| drafts.push(draft.clone());
+    let stored = write_part_catch_up(writer, "opus", source, &store, |_| {}, told);
+    (stored, drafts, store, data)
+}
+
+fn steps(catch_up: &StoredCatchUp) -> Vec<(&str, &str)> {
+    (catch_up.brief.steps())
+        .map(|s| (s.k.as_str(), s.h.as_str()))
+        .collect()
+}
+
+const OPENING: [(&str, &str); 2] = [
+    ("What landed", "2 changes landed here"),
+    ("Where", "Alpha: c"),
+];
+const STORY: [(&str, &str); 3] = [
+    ("Before", "Alpha could shuffle requests"),
+    ("Now", "Alpha keeps the order it was given"),
+    ("Must stay true", "Alpha's order is a law"),
+];
+
+fn verdict(id: &str) -> String {
+    json!({ "items": [ { "id": id, "supported": false, "phrase": "keeps the order", "why": "the facts say nothing" } ] }).to_string()
+}
+
+#[test]
+fn a_story_that_holds_takes_two_calls_between_the_pages_code_writes() {
+    let writer = Canned::new(vec![reply().to_string(), verdict("also 2")]);
+    let (stored, drafts, store, _data) = write(&writer, &source());
+    let stored = stored.unwrap();
+    assert_eq!(writer.prompts.borrow().len(), 2, "writer and claim check");
+
+    // Code's pages can be read before the writer has said a word.
+    assert_eq!(steps(&drafts[0].catch_up), OPENING);
+    assert_eq!(drafts[0].stage, Stage::Writing);
+    let landed = drafts[0].catch_up.brief.steps().next().unwrap().clone();
+    assert_eq!(landed.b, "1 file changed in this part.");
+    assert_eq!(
+        landed.list,
+        [
+            "#7 Alpha keeps order",
+            "Quick fix pushed straight to main (c2, no PR)"
+        ]
+    );
+    let last = drafts.last().unwrap();
+    assert_eq!(steps(&last.catch_up), [&OPENING[..], &STORY].concat());
+    assert_eq!(last.stage, Stage::Checking);
+    assert!(drafts.iter().all(|d| d.started == last.started));
+
+    let all = steps(&stored);
+    assert_eq!(all[..5], steps(&last.catch_up)[..], "what was read stays");
+    assert_eq!(all[5], ("Also changed", "Also changed in Alpha"));
+    // A line whose words, quote or claim do not hold is left out, and a PR that never landed here is not named.
+    assert_eq!(
+        stored.brief.steps().last().unwrap().list,
+        ["Beta waits less (#7)"]
+    );
+    assert!(stored.brief.also.is_empty() && stored.brief.all_flags().is_empty());
+    assert_eq!(stored.brief.title, "Alpha now keeps order");
+    assert_eq!((stored.part.as_str(), stored.fog.len()), ("alpha", 2));
+    assert_eq!(store.get("alpha"), Some(stored));
+    assert!(store.get("beta").is_none());
+}
+
+#[test]
+fn a_claim_that_fails_gets_one_rewrite_and_its_step_is_named_while_it_runs() {
     let mut fixed = step("Now", "Alpha keeps order now", "Alpha keeps order");
     fixed["b"] = json!("The PR says Alpha keeps order.");
-    let retry = json!({ "items": [ { "id": "step 3", "step": fixed } ] });
-    let writer = Canned::new(vec![
-        reply().to_string(),
-        flagged.to_string(),
-        retry.to_string(),
-    ]);
-    let stored = write_part_catch_up(&writer, "opus", &source(), &store, |_| {}, |_| {}).unwrap();
+    let retry = json!({ "items": [ { "id": "step 2", "step": fixed } ] });
+    let replies = vec![reply().to_string(), verdict("step 2"), retry.to_string()];
+    let writer = Canned::new(replies);
+    let (stored, drafts, store, _data) = write(&writer, &source());
+    let stored = stored.unwrap();
 
     let prompts = writer.prompts.borrow();
     assert_eq!(prompts.len(), 3, "writer, claim check, retry");
     assert!(prompts[1].contains("You check a written PR brief"));
     assert!(prompts[2].contains("You write a part catch-up") && prompts[2].contains("RETRY"));
-    assert_eq!(stored.brief.chapters[0].steps[2].h, "Alpha keeps order now");
-    assert!(
-        stored.brief.all_flags().is_empty(),
-        "{:?}",
-        stored.brief.all_flags()
-    );
-    assert_eq!(
-        (stored.part.as_str(), stored.fog.clone()),
-        ("alpha", vec!["c1".to_string(), "c2".to_string()])
-    );
-    assert_eq!(store.get("alpha"), Some(stored.clone()));
-    assert!(store.get("beta").is_none());
+    let last = drafts.last().unwrap();
+    assert_eq!(last.stage, Stage::Fixing { claims: 1 });
+    assert_eq!(last.fixing, [3], "its place in the story");
+    assert_eq!(steps(&last.catch_up)[3], STORY[1], "the text read stays");
+    assert_eq!(steps(&stored)[3], ("Now", "Alpha keeps order now"));
+    assert!(stored.brief.all_flags().is_empty());
     let records = store.records();
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].claim_flags_before.len(), 1);
+
+    // A retry that gives nothing leaves the step as it was, with its mark and its reason.
+    let writer = Canned::new(vec![reply().to_string(), verdict("step 2"), "no".into()]);
+    let stored = write(&writer, &source()).0.unwrap();
+    assert_eq!(steps(&stored)[3], STORY[1]);
+    let flags = &stored.brief.steps().nth(3).unwrap().flags;
+    assert!(flags[0].contains("the facts say nothing"), "{flags:?}");
+    assert_eq!(flags[1], "not confirmed from the facts");
+}
+
+#[test]
+fn a_claim_check_that_gives_nothing_is_asked_once_more_and_then_the_write_fails() {
+    let ok = json!({ "items": [] }).to_string();
+    let writer = Canned::new(vec![reply().to_string(), "no verdicts".into(), ok]);
+    assert!(write(&writer, &source()).0.is_ok());
+
+    let no = "no verdicts".to_string();
+    let writer = Canned::new(vec![reply().to_string(), no.clone(), no]);
+    let (stored, drafts, store, _data) = write(&writer, &source());
+    assert!(stored.unwrap_err().contains("the claim check gave nothing"));
+    assert_eq!(steps(&drafts.last().unwrap().catch_up).len(), 5);
+    assert_eq!(store.get("alpha"), None, "nothing unchecked is kept");
+}
+
+/// A writer whose reply comes a few bytes at a time, as `claude` streams it.
+struct Slow(Canned);
+
+impl BriefWriter for Slow {
+    fn write(&self, model: &str, prompt: &str) -> Result<BriefReply, String> {
+        self.0.write(model, prompt)
+    }
+    fn write_heard(
+        &self,
+        model: &str,
+        facts: &str,
+        prompt: &str,
+        heard: &mut dyn FnMut(&str),
+    ) -> Result<BriefReply, String> {
+        let reply = self.write_with_facts(model, CallKind::Write, facts, prompt)?;
+        for (i, _) in reply.text.char_indices().step_by(7) {
+            heard(&reply.text[..i]);
+        }
+        Ok(reply)
+    }
+}
+
+#[test]
+fn each_step_can_be_read_as_soon_as_it_is_written_and_never_changes_while_the_rest_is() {
+    let mut r = reply();
+    let chapter = &mut r["chapters"][0];
+    // Braces, brackets and quotes in the words do not end a step, a Where code already wrote is left out, and so is a figure
+    // with a label its box does not hold.
+    chapter["steps"][0]["b"] = json!("It said \"}], {\" and \u{e9}.");
+    let label = "a label far too long to draw";
+    chapter["steps"][1]["fig"] = json!({ "kind": "compare", "before": [label], "after": ["b"] });
+    let place = step("Where", "Alpha sits first", "Alpha keeps order");
+    chapter["steps"].as_array_mut().unwrap().insert(0, place);
+    let none = json!({ "items": [] }).to_string();
+    let writer = Slow(Canned::new(vec![r.to_string(), none]));
+    let (stored, drafts, ..) = write(&writer, &source());
+    let pages: Vec<usize> = drafts.iter().map(|d| steps(&d.catch_up).len()).collect();
+    assert_eq!(pages, [2, 3, 4, 5, 5], "{drafts:#?}");
+    let stored = stored.unwrap();
+    for draft in &drafts {
+        let told: Vec<_> = draft.catch_up.brief.steps().collect();
+        let kept: Vec<_> = stored.brief.steps().take(told.len()).collect();
+        assert_eq!(told, kept);
+    }
+    assert_eq!(
+        stored.brief.steps().nth(2).unwrap().b,
+        "It said \"}], {\" and \u{e9}."
+    );
+    assert_eq!(stored.brief.steps().nth(3).unwrap().fig, None);
 }
 
 /// A writer that keeps each call's shared facts and its own prompt apart, as `claude -p` gets them.
@@ -396,7 +654,7 @@ fn the_three_calls_share_the_facts_as_fenced_system_text_and_send_only_their_own
  {
     let data = tempfile::tempdir().unwrap();
     let store = CatchUpStore::open(data.path()).unwrap();
-    let flagged = json!({ "items": [ { "id": "step 3", "supported": false, "phrase": "keeps the order", "why": "the facts say nothing" } ] });
+    let flagged = json!({ "items": [ { "id": "step 2", "supported": false, "phrase": "keeps the order", "why": "the facts say nothing" } ] });
     let writer = Fenced {
         replies: RefCell::new(vec![
             reply().to_string(),
@@ -441,6 +699,7 @@ fn long_source(n: usize) -> CatchUpSource {
             pr: (i % 2 == 0).then_some(i as u64),
             title: format!("Entry number {i}"),
             body: format!("Body of entry {i}."),
+            ..FogEntry::default()
         })
         .collect();
     s.fog = s.entries.iter().map(|e| e.commit.clone()).collect();
@@ -448,39 +707,108 @@ fn long_source(n: usize) -> CatchUpSource {
 }
 
 #[test]
-fn a_long_fog_lists_catch_up_says_it_summarises_the_main_shifts_with_the_full_list_behind_it() {
-    let data = tempfile::tempdir().unwrap();
-    let store = CatchUpStore::open(data.path()).unwrap();
-    let no_claims = json!({ "items": [] }).to_string();
+fn a_long_fog_lists_first_page_names_five_entries_with_the_full_list_behind_them() {
+    let none = json!({ "items": [] }).to_string();
     let write = |n: usize| {
-        let writer = Canned::new(vec![
-            reply().to_string(),
-            no_claims.clone(),
-            no_claims.clone(),
-        ]);
-        write_part_catch_up(&writer, "opus", &long_source(n), &store, |_| {}, |_| {}).unwrap()
+        let mut s = long_source(n);
+        s.entries[n - 1].thick = true;
+        s.entries[1].title = "feat(map)!: entry: number 2 (#12) (#13)".into();
+        s.entries[0].files = vec![("alpha/a.rs".into(), 5)];
+        // Its quotes are the short list's, so the retry is asked too.
+        let writer = Canned::new(vec![reply().to_string(), none.clone(), none.clone()]);
+        let (stored, drafts, ..) = write(&writer, &s);
+        let stored = stored.unwrap();
+        assert_eq!(drafts[0].catch_up.summary, stored.summary);
+        stored
     };
 
     let long = write(9);
-    let summary = long
-        .summary
-        .clone()
-        .expect("a summarising line over 9 entries");
+    let landed = long.brief.steps().next().unwrap().clone();
+    assert_eq!(landed.h, "9 changes landed here");
+    // Thick fog first, then the most lines, then as they landed.
     assert_eq!(
-        summary.line,
-        "This catch-up summarises the main shifts of 9 fog entries; the full list is below."
+        landed.list,
+        [
+            "Entry number 9 (c9, no PR)",
+            "Entry number 1 (c1, no PR)",
+            "#2 Entry: number 2",
+            "Entry number 3 (c3, no PR)",
+            "#4 Entry number 4"
+        ]
     );
-    let listed: Vec<(&str, Option<u64>, &str)> = summary
-        .entries
-        .iter()
+    let listed = long.summary.expect("the full list").entries;
+    let listed: Vec<(&str, Option<u64>, &str)> = (listed.iter())
         .map(|e| (e.commit.as_str(), e.pr, e.title.as_str()))
         .collect();
-    assert_eq!(listed.len(), 9, "the full fog list");
+    assert_eq!(listed.len(), 9, "the full fog list, oldest first");
     assert_eq!(listed[0], ("c1", None, "Entry number 1"));
-    assert_eq!(listed[8], ("c9", None, "Entry number 9"));
-    assert_eq!(listed[1], ("c2", Some(2), "Entry number 2"));
-    assert_eq!(store.get("alpha").unwrap().summary, Some(summary));
+    assert_eq!(
+        listed[1],
+        ("c2", Some(2), "feat(map)!: entry: number 2 (#12) (#13)")
+    );
 
-    assert_eq!(write(3).summary, None, "a few entries need no line");
-    assert!(write(4).summary.is_some());
+    assert_eq!(write(5).summary, None, "the first page names them all");
+    assert!(write(6).summary.is_some());
+}
+
+/// What `git` says of a fog list: each entry's words and files, a merge read against its first parent, and the map before it.
+#[test]
+fn gathering_reads_each_entrys_text_and_files_from_git() {
+    use studio_test_support::{git, repo};
+    let (dir, main) = repo();
+    let path = dir.path();
+    let commit = |file: &str, text: &str, message: &str| {
+        let file = path.join(file);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+        git(path, &["add", "-A"]);
+        git(path, &["commit", "-q", "-m", message]);
+        git(path, &["rev-parse", "HEAD"]).trim().to_string()
+    };
+    commit("system-map.json", MAP, "the map");
+    let first = commit(
+        "alpha/a b.rs",
+        "1\n2\n",
+        "Alpha grows (#7)\n\nIts body.\n\nMore.",
+    );
+    git(path, &["checkout", "-q", "-b", "side"]);
+    commit("alpha/side.rs", "1\n", "on the side");
+    git(path, &["checkout", "-q", "-"]);
+    commit(
+        "system-map.json",
+        &MAP.replace("\"c\"", "\"C\""),
+        "a new map",
+    );
+    git(
+        path,
+        &["merge", "-q", "--no-ff", "-m", "Merge the side", "side"],
+    );
+    let merge = git(path, &["rev-parse", "HEAD"]).trim().to_string();
+
+    let fog = [first.clone(), merge.clone()];
+    let source = gather_catch_up(std::path::Path::new(&main), "alpha", &fog).unwrap();
+    let entry = |commit: &str, pr, title: &str, body: &str, file: &str, lines| FogEntry {
+        commit: commit.into(),
+        pr,
+        title: title.into(),
+        body: body.into(),
+        files: vec![(file.into(), lines)],
+        ..FogEntry::default()
+    };
+    assert_eq!(
+        source.entries,
+        [
+            entry(
+                &first,
+                Some(7),
+                "Alpha grows",
+                "Its body.\n\nMore.",
+                "alpha/a b.rs",
+                2
+            ),
+            entry(&merge, None, "Merge the side", "", "alpha/side.rs", 1),
+        ]
+    );
+    assert_eq!(source.map_before.trim(), MAP);
+    assert!(source.map_text.contains("\"C\""));
 }
