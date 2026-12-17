@@ -903,6 +903,12 @@ export type ScanEdit =
   | { kind: "rename"; part: string; name: string }
   | { kind: "leave-off"; part: string };
 
+export type DraftedLaw = { id: string; target: string; sentence: string; files: string[]; flag: string | null; why: string | null };
+export type LawFill = { id: string; part: string } & (
+  { state: "running" | "ready" } | { state: "failed"; why: string } | { state: "opened"; number: number; url: string }
+);
+export type LawDraft = { fills: LawFill[]; laws: DraftedLaw[]; dropped: number; gone: number; muted: string | null; estimate: Figure };
+
 /**
  * First map's Map draft (`server/src/map_draft.rs`, #762): `map`, the skeleton with each part's latest written text and the person's
  * edits, as text; each writer group (and each redraft of the redraft round) by index, which `map_draft_retry` takes, with its state and why it
@@ -1167,6 +1173,12 @@ export interface Commands {
   map_state: { args: Project & { fetch: boolean }; reply: MapState };
   map_scan: { args: Project; reply: MapScan };
   map_scan_edit: { args: Project & { map: string; edit: ScanEdit }; reply: MapScan };
+  law_draft: { args: Project; reply: LawDraft };
+  law_draft_start: { args: InPart; reply: void };
+  law_draft_keep: { args: Project & { law: string }; reply: void };
+  law_draft_keep_all: { args: Project; reply: void };
+  law_draft_edit: { args: Project & { law: string; sentence: string }; reply: void };
+  law_draft_drop: { args: Project & { law: string }; reply: void };
   map_draft: { args: Project; reply: MapDraft | null };
   map_draft_start: { args: Project & { skeleton?: string | null }; reply: MapDraft };
   map_draft_retry: { args: Project & { group: number }; reply: MapDraft };

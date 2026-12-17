@@ -2412,6 +2412,22 @@ impl Runner {
         }
     }
 
+    /// Reconciles a stored fill at startup. A known queued or running run will still tell its end.
+    pub(crate) fn saved_end(&self, id: &str) -> Result<Option<Ended>, String> {
+        let state = self.state();
+        let run = state
+            .runs
+            .iter()
+            .find(|r| r.stored.id == id)
+            .ok_or("Its run was lost when plotkeeper stopped")?;
+        let ended = match &run.phase {
+            Phase::Ended { outcome, .. } => Some(Self::ended_of(run, outcome.end)),
+            _ => None,
+        };
+        drop(state);
+        Ok(ended)
+    }
+
     /// What ended run `id` gave back; none while it is queued or running, and once it is removed.
     pub fn outcome(&self, id: &str) -> Option<Outcome> {
         let state = self.state();

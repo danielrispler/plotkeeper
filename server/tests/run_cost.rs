@@ -291,7 +291,10 @@ fn the_estimate_assumes_the_model_the_runs_will_use() {
     both.extend(reviews(SONNET, &[50.0, 50.0, 50.0], 10));
     both.extend(reviews(None, &[90.0, 90.0, 90.0], 20));
 
-    let law = |parts, cost, at| rec(Kind::LawDraft, parts, Some(cost), at);
+    let law = |parts, cost, at| Record {
+        subject: Some(format!("fill-{at}")),
+        ..rec(Kind::LawDraft, parts, Some(cost), at)
+    };
     let mut laws = on(opus, vec![law(Some(2), 0.20, 1), law(Some(4), 0.80, 2)]);
     laws.extend(on(opus, vec![law(None, 9.0, 3), law(Some(0), 9.0, 4)]));
     let few_laws = laws.clone();
@@ -314,6 +317,20 @@ fn the_estimate_assumes_the_model_the_runs_will_use() {
             Kind::FirstMap,
             4,
             "$0.14–$0.20",
+        ),
+        (
+            "a law fill includes the reviewer that carries its subject",
+            three_drafts()
+                .into_iter()
+                .map(|r| Record {
+                    kind: Kind::LawDraft,
+                    ..r
+                })
+                .collect(),
+            SONNET,
+            Kind::LawDraft,
+            1,
+            "$0.10–$0.14",
         ),
         (
             "two law drafts with part counts use the Opus trial",

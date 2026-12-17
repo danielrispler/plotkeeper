@@ -262,7 +262,7 @@ pub fn update_estimate(
     model: Option<&str>,
 ) -> Option<Estimate> {
     let records = of_family(records, Family::assumed(records, model));
-    let per_part = recent(drafts(&records, true));
+    let per_part = recent(drafts(&records, Kind::FirstMap, true));
     if per_part.is_empty() {
         return None;
     }
@@ -271,24 +271,17 @@ pub fn update_estimate(
 }
 
 /// Quartiles of the newest 20 costs for this family, or the trial range with fewer than three.
-/// First map counts whole drafts per part, Law draft counts runs per part, and other kinds count runs.
+/// First map and Law draft count whole drafts per part, and other kinds count runs.
 fn per_unit(records: &[Record], kind: Kind, family: Family) -> (f64, f64) {
     let records = of_family(records, family);
     // (when, dollars per unit) of each run, or for First map of each draft.
-    let per_unit = recent(if kind == Kind::FirstMap {
-        drafts(&records, false)
+    let per_unit = recent(if matches!(kind, Kind::FirstMap | Kind::LawDraft) {
+        drafts(&records, kind, false)
     } else {
         records
             .iter()
             .filter(|r| r.kind == kind)
-            .filter_map(|r| {
-                let units = if kind == Kind::LawDraft {
-                    r.units.filter(|&n| n > 0)?
-                } else {
-                    1
-                };
-                Some((r.at_ms, r.cost? / f64::from(units)))
-            })
+            .filter_map(|r| Some((r.at_ms, r.cost?)))
             .collect()
     });
     if per_unit.len() < MIN_RECORDS {
@@ -317,9 +310,12 @@ fn recent(mut costs: Vec<(u64, f64)>) -> Vec<f64> {
 /// Each First map draft's, or with `update` each Update map press's, (last run's time, dollars per part): every run's cost that
 /// keeps the draft's id, writers, reviewers, redrafts, retries and the zone run, over the parts its first runs recorded, which are
 /// each of the draft's parts once. A run with no draft id, a draft with no parts recorded or no cost, gives none.
-fn drafts(records: &[&Record], update: bool) -> Vec<(u64, f64)> {
+fn drafts(records: &[&Record], kind: Kind, update: bool) -> Vec<(u64, f64)> {
     let mut drafts: std::collections::BTreeMap<&str, (u64, u32, f64)> = Default::default();
-    for record in (records.iter()).filter(|r| r.kind == Kind::FirstMap && r.update == update) {
+    for record in records
+        .iter()
+        .filter(|r| r.kind == kind && r.update == update)
+    {
         let Some(subject) = record.subject.as_deref() else {
             continue;
         };

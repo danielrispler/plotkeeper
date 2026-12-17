@@ -389,6 +389,7 @@ fn run(
     app.worlds.pick_up();
     app.reviews.pick_up();
     app.drafts.pick_up();
+    app.law_drafts.pick_up();
     let project = register(|folder| studio_server::register_folder(&app, folder));
     let token = held.token()?;
     let page = Web::start(

@@ -299,6 +299,14 @@ The panel says how far the draft is ("1 of 3 parts checked · 1 being checked ·
 
 A Map draft also shows over a `system-map.json` in the checkout that does not read, one that came after the draft started (#764): the scan is not offered for an Unreadable file, but the draft is, so Write can ask before replacing it.
 
+### Draft laws on a checkout map
+
+**Draft laws** starts a writer for one part and its outgoing import links. It can propose up to three laws on the part and one per link. The server checks each sentence and its cited tracked files. A reviewer checks the surviving sentences against the code before the Law draft shows them. A flagged law stays with the reviewer’s reason. A missing verdict or a flag without a reason drops that law and counts it. A review with no readable verdicts fails the fill. The fill reports how many proposals were dropped, and a failed writer or reviewer leaves its reason. Draft laws is muted when the map comes from another source.
+
+Each fill adds to the project’s Law draft in the data folder, with a hash of the checkout map. Each part has one fill status. A second press while that part is running is refused, and the next press after it finishes replaces its status. Undecided laws survive a restart and have no expiry. **Edit** checks a replacement sentence and **Drop** forgets that proposal. **Keep** and **Keep all** read the current checkout map and add the selected laws with `"backing": "trust"`. A target removed since drafting counts as dropped. The server checks the resulting map, writes it in the accept writer’s key order and renames it over the plain file only after comparing the checkout again. An unreadable map, symbolic link, failed check or intervening edit leaves the decision pending. Keeping laws starts no Back a law run.
+
+The estimate beside Draft laws counts the writer and reviewer together by fill. Until three measured fills are available, it uses the trial’s per-part figures, which measured writers alone.
+
 ### Accepting
 
 The panel's foot holds **Finish** and **Discard**, the Map draft's only actions (#1092, "Finish"; tickets #1098, #1101; before it Accept had two buttons, Write and Open a draft PR). Finish is the main button, muted until the draft is done (above). It opens a modal dialog, "Your map is ready" (`ui/map-finish.ts`), which a click outside or Esc closes as **Not yet** does, and which holds:

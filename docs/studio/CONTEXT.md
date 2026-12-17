@@ -188,6 +188,9 @@ plotkeeper drafting a repository's first system map: a free scan, a few question
 **Map draft**:
 First map's output before it is accepted: kept by plotkeeper, never in the repository; accepting it writes the map, discarding it leaves nothing.
 
+**Law draft**:
+The laws plotkeeper drafted for a map’s parts and links. Plotkeeper keeps each until Daniel keeps or drops it. Keeping a law adds it to the map on trust.
+
 **Loose files**:
 Tracked files that no part owns and no ignored folder holds. The map check refuses a map that leaves any, so each one gets a part or goes off the map.
 _Avoid_: Unowned files, files in no part

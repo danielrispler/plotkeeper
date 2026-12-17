@@ -2223,7 +2223,7 @@ fn unwritten_why(group: &Group) -> Option<String> {
 }
 
 /// The id of the run whose working folder is `folder`, as [`Runner::new_folder`] names it: `<runs>/<id>/work`.
-fn run_id(folder: &Path) -> Option<String> {
+pub(crate) fn run_id(folder: &Path) -> Option<String> {
     let dir = folder.parent()?;
     Some(dir.file_name()?.to_string_lossy().into_owned())
 }
@@ -2244,7 +2244,7 @@ fn fail(group: &mut Group, state: GroupState, why: String) {
 }
 
 /// Why a `role` run that did not finish ended as it did.
-fn ended(role: &str, outcome: &Outcome) -> String {
+pub(crate) fn ended(role: &str, outcome: &Outcome) -> String {
     match outcome.end {
         End::TimedOut => format!("The {role} stopped at its time limit"),
         End::Died => format!("The {role}'s process went away before it finished"),
@@ -2826,6 +2826,7 @@ fn pr_state(asked: Result<Output, RunError>) -> Option<PrState> {
 /// failing if one comes meanwhile, else in place of a file that does not read, only when `replace` is the `seen` of the file as it
 /// is now. A file that reads is a map, and is never replaced.
 fn write_checkout(path: &Path, text: &str, replace: Option<&str>) -> Result<Accepted, String> {
+    let _guard = crate::map_edits::lock();
     let shown = path.display().to_string();
     let written = || Accepted::Written {
         path: shown.clone(),
@@ -2894,7 +2895,7 @@ fn write_checkout(path: &Path, text: &str, replace: Option<&str>) -> Result<Acce
 
 /// The files a run reads.
 #[derive(Clone, Copy)]
-enum Files<'a> {
+pub(crate) enum Files<'a> {
     /// The repository's files at a commit: First map's, and Update map's still-true check at the default branch's.
     At(&'a str),
     /// The checkout's files as the free check lists them (`map::checkout_files`), the untracked ones git does not ignore included:
@@ -2903,7 +2904,7 @@ enum Files<'a> {
 }
 
 /// Fills a run's working `folder` with the repository's `files` and `map` as its `system-map.json`.
-fn fill(root: &Path, files: Files<'_>, folder: &Path, map: &str) -> Result<(), String> {
+pub(crate) fn fill(root: &Path, files: Files<'_>, folder: &Path, map: &str) -> Result<(), String> {
     match files {
         Files::At(commit) => crate::micro_worlds::archive(root, commit, folder)?,
         Files::Checkout => copy_checkout(root, folder)?,

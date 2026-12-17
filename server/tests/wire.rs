@@ -1412,6 +1412,7 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
             }),
         ),
         ("About", json(studio_server::about())),
+        ("LawDraft", json(law_draft())),
         ("MapDraft", json(map_draft())),
         ("MapDraft", json(map_update())),
         (
@@ -1549,6 +1550,7 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
             "MapScan",
             "ScanEdit",
             "MapDraft",
+            "LawDraft",
             "MapAccepted",
             "MapPrOpened",
             "SessionCall",
@@ -1556,6 +1558,48 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
         ],
         &samples,
     );
+}
+
+fn law_draft() -> studio_server::law_draft::View {
+    use studio_server::{
+        law_answer::DraftLaw,
+        law_draft::{Fill, Law, State, View},
+    };
+    View {
+        laws: vec![Law {
+            id: "app-writes-once".into(),
+            law: DraftLaw {
+                target: "part:app".into(),
+                sentence: "Writes once.".into(),
+                files: vec!["app.rs".into()],
+            },
+            flag: Some("overreach".into()),
+            why: Some("It can retry.".into()),
+        }],
+        fills: [
+            State::Running,
+            State::Ready,
+            State::Failed {
+                why: "Writer cancelled".into(),
+            },
+            State::Opened {
+                number: 1,
+                url: "https://example.org/pull/1".into(),
+            },
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(i, state)| Fill {
+            id: i.to_string(),
+            part: "app".into(),
+            state,
+        })
+        .collect(),
+        dropped: 2,
+        gone: 1,
+        muted: Some("Claude Code was not found.".into()),
+        estimate: figure("$0.25", false),
+    }
 }
 
 fn map_scan(run_unavailable: Option<&'static str>) -> studio_server::map_scan::MapScan {
