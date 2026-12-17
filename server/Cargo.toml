@@ -24,9 +24,9 @@ ctrlc = { version = "3", features = ["termination"] }
 # The page's token, from the OS on every platform (#936).
 getrandom = "0.4"
 
-# Every Windows API the server calls in spec #936's Phase 1, so its tickets leave this list alone: the URL opener
-# (`ShellExecuteExW`, whose struct names a registry key, with COM set up first as its docs ask), whether a URL scheme is
-# registered, a session's agent process, whether it lives and when it started, and the API keys' Credential Manager (#1210).
+# Every Windows API the server calls: the URL opener (`ShellExecuteExW`, whose struct names a registry key, with COM set
+# up first as its docs ask), whether a URL scheme is registered, a session's agent process, whether it lives and when it
+# started, and the API keys' Credential Manager (#1210).
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",

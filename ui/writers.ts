@@ -5,8 +5,8 @@
 // PR briefs are written by `claude` whatever writer is picked, so without it the section, and the Map view's tray, say
 // "briefs need Claude".
 // An Anthropic API key (ticket #366) is pasted here and kept in the OS's key store, which the server names (`key_store`: the
-// macOS Keychain, or the Secret Service on Linux, #510); the server says only whether one is set, and the API-key writer is
-// listed, first, once it is. Below it, the OpenAI-compatible API (ticket #367): a base URL, kept in `settings.json` as
+// macOS Keychain, the Secret Service on Linux, #510, or the Windows Credential Manager, #1210); the server says only whether
+// one is set, and the API-key writer is listed, first, once it is. Below it, the OpenAI-compatible API (ticket #367): a base URL, kept in `settings.json` as
 // `summaries.base_url` (none: OpenAI's own), and an optional key, kept in the same store, as a local Ollama needs none.
 
 import { confirmed, drawWithStatus, failure, hint, invoke, messageOf, pressable, statusLine, text } from "./dom.js";
@@ -30,7 +30,6 @@ const OPENAI_URL = "https://api.openai.com/v1";
 export const keySet = (list: Writers, kind: WriterKind = "anthropic"): boolean => list.keys.includes(kind);
 export function keyLine(list: Writers, kind: WriterKind = "anthropic"): string {
   const writer = list.writers.find((w) => w.kind === kind);
-  if (writer?.reason) return writer.reason;
   if (kind === "anthropic") return keySet(list) ? `Anthropic API key: set, kept in ${list.key_store}.` : "Anthropic API key: not set.";
   if (!writer?.found) return "OpenAI-compatible API: not set.";
   const key = keySet(list, kind) ? `key: set, kept in ${list.key_store}` : "no key";
@@ -363,10 +362,8 @@ function openaiRow(panel: HTMLElement, hooks: Hooks, known: Writers): HTMLElemen
       .then((settings) => {
         delete keyErrors.openai;
         if (settings !== null) hooks.saved(settings);
-        if (!openai?.reason) {
-          choice = { writer: "openai", model: openai?.models[0] ?? "", effort: "" };
-          outcome = null;
-        }
+        choice = { writer: "openai", model: openai?.models[0] ?? "", effort: "" };
+        outcome = null;
       })
       .catch((e: unknown) => {
         keyErrors.openai = messageOf(e);

@@ -1432,7 +1432,6 @@ mod call_tests {
         unsafe { std::env::set_var("PATH", dir.path()) };
         let mut writer = ClaudeWriter::new("claude".into(), dir.path().into());
         writer.native_windows = true;
-        writer.use_base_url(Some("http://127.0.0.1:1/v1".into()));
         for (kind, reason) in [
             (
                 WriterKind::Claude,

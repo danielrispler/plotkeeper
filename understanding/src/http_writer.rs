@@ -159,6 +159,7 @@ fn post(
             &format!("(ran past {:?})", request.timeout),
         )
     };
+    let started = std::time::Instant::now();
     let unreached = || fail(FailureKind::Other, UNREACHED);
     let agent = ureq::AgentBuilder::new().timeout(request.timeout);
     // `ureq` never takes Windows' own TLS by itself: without this an `https` call there fails.
@@ -188,7 +189,9 @@ fn post(
             let io_timeout = std::error::Error::source(&transport)
                 .and_then(|e| e.downcast_ref::<io::Error>())
                 .is_some_and(timed_out);
-            Err(if io_timeout { late() } else { unreached() })
+            // Windows' TLS hides the I/O error of a handshake that timed out, so the clock tells it too.
+            let timeout = io_timeout || started.elapsed() >= request.timeout;
+            Err(if timeout { late() } else { unreached() })
         }
     }
 }
